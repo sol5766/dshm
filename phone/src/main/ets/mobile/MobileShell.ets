@@ -461,6 +461,10 @@ export struct MobileShell {
   private desiredEffort: string = '';
   private desiredMode: string = '';
   private lastSavedKey: string = '';
+  @State private modelDefaultBusy: boolean = false;
+  @State private modelDefaultDone: boolean = false;
+  private modelDefaultCloseTimer: number = -1;
+  private modelDefaultGen: number = 0;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
   @State private modelTarget: string = 'session';
@@ -3419,6 +3423,13 @@ export struct MobileShell {
 
   private clearModelPickSubpage(): void {
     this.cancelEffortAutoSave();
+    this.modelDefaultGen++;
+    if (this.modelDefaultCloseTimer >= 0) {
+      clearTimeout(this.modelDefaultCloseTimer);
+      this.modelDefaultCloseTimer = -1;
+    }
+    this.modelDefaultBusy = false;
+    this.modelDefaultDone = false;
     this.stopEffortStarTimer();
     this.clearEffortTitleTimers();
     this.effortHintOpacity = 0;
@@ -3530,7 +3541,12 @@ export struct MobileShell {
     }
     const effort: string = model.efforts.length === 1 ? model.efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
     this.applyModelSelection(model.provider, model.modelId,
-      model.modelName.length > 0 ? model.modelName : model.modelId, effort);
+      model.modelName.length > 0 ? model.modelName : model.modelId, effort)
+      .then((ok: boolean): void => {
+        if (ok) {
+          this.closeSheet();
+        }
+      }).catch((_err: Object) => {});
   }
 
   /** Codex 风格档位名称：内部仍是后端原始 id，仅展示层映射为 Codex 的称呼。 */
@@ -3906,7 +3922,7 @@ export struct MobileShell {
     this.currentModelEffort = this.desiredEffort;
   }
 
-  private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<void> {
+  private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<boolean> {
     this.cancelEffortAutoSave();
     const mode: string = this.modelTarget === 'default' ? 'default' : 'both';
     const key: string = `${mode}|${provider}|${modelId}|${effort}`;
@@ -3916,8 +3932,44 @@ export struct MobileShell {
       this.currentModelId = modelId;
       this.currentModelName = name;
       this.currentModelEffort = effort;
-      this.closeSheet();
+      return true;
     }
+    return false;
+  }
+
+  /** “设为默认”显式提交：处理中显示原生加载球，成功后短暂显示“设置成功”再关闭浮窗。 */
+  private onSetDefaultClick(): void {
+    if (this.modelDefaultBusy || this.modelDefaultDone) {
+      return;
+    }
+    const gen: number = this.modelDefaultGen;
+    this.modelDefaultBusy = true;
+    this.modelDefaultDone = false;
+    this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
+      this.modelPickName, this.modelPickEffort).then((ok: boolean): void => {
+      if (gen !== this.modelDefaultGen) {
+        return;
+      }
+      this.modelDefaultBusy = false;
+      if (!ok) {
+        return;
+      }
+      this.modelDefaultDone = true;
+      this.modelDefaultCloseTimer = setTimeout((): void => {
+        this.modelDefaultCloseTimer = -1;
+        if (gen !== this.modelDefaultGen) {
+          return;
+        }
+        this.modelDefaultDone = false;
+        this.closeSheet();
+      }, 900);
+    }).catch((_err: Object): void => {
+      if (gen !== this.modelDefaultGen) {
+        return;
+      }
+      this.modelDefaultBusy = false;
+      this.modelDefaultDone = false;
+    });
   }
 
   private openPermissionSheet(target: string = ''): void {
@@ -8713,12 +8765,29 @@ this.ComposerChip('camera', '拍照', false)
   @Builder
   ModelDefaultButton() {
     Column() {
-      Button('设为默认')
-        .fontSize(15)
-        .fontWeight(600)
+      Button() {
+        Row({ space: 8 }) {
+          if (this.modelDefaultBusy) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Light.ACCENT)
+          } else if (this.modelDefaultDone) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(15)
+              .fontColor([Light.ACCENT])
+          }
+          Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+        }
+        .height('100%')
+        .alignItems(VerticalAlign.Center)
+      }
         .height(50)
         .width('100%')
-        .fontColor(Light.ACCENT)
+        .padding(0)
         .backgroundColor(this.nativeDark ? '#332F6BFF' : '#99FFFFFF')
         .systemMaterial(tintedMaterial('thick', true,
           this.nativeDark ? '#66000000' : '#99FFFFFF', true))
@@ -8726,8 +8795,7 @@ this.ComposerChip('camera', '拍照', false)
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
         .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => {
-          this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
-            this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
+          this.onSetDefaultClick();
         })
     }
     .width('100%')
