@@ -511,6 +511,10 @@ export struct MobileShell {
   private tabPressStartX: number = 0;
   private tabPressStartY: number = 0;
   private tabBarMonitorWidth: number = 0;
+  /** 最近一次页签栏触摸时间：用于把点按/页签栏滑动引起的变化与内容区横滑区分开。 */
+  private lastTabBarTouchAt: number = 0;
+  /** 代码主动调用 changeIndex 切换页签时置位，避免把程序切换当成滑动而震动。 */
+  private tabSwitchProgrammatic: boolean = false;
   private homeScroller: Scroller = new Scroller();
   private sessionsScroller: Scroller = new Scroller();
   private tasksScroller: Scroller = new Scroller();
@@ -3503,15 +3507,27 @@ export struct MobileShell {
 
   private switchTab(tab: string): void {
     this.stopReadAloud();
+    const prevIndex: number = this.currentTabIndex();
     this.tab = tab;
     this.detailOpen = false;
     this.notice = '';
     if (tab === TAB_TASKS) {
       this.hub.refreshSessions().catch((_err: Object): void => {});
     }
+    const nextIndex: number = this.currentTabIndex();
+    if (prevIndex === nextIndex) {
+      return;
+    }
+    this.tabSwitchProgrammatic = true;
+    setTimeout((): void => {
+      this.tabSwitchProgrammatic = false;
+    }, 600);
     try {
-      this.hdsTabs.changeIndex(this.currentTabIndex());
-    } catch (e) { /* 首次渲染前控制器未绑定 */ }
+      this.hdsTabs.changeIndex(nextIndex);
+    } catch (e) {
+      /* 首次渲染前控制器未绑定 */
+      this.tabSwitchProgrammatic = false;
+    }
   }
 
   /** 长按拖选页签的触感：预置偏硬效果更易感知，不支持时退回短时振动。 */
@@ -3585,6 +3601,7 @@ export struct MobileShell {
     if (touch === undefined) {
       return;
     }
+    this.lastTabBarTouchAt = Date.now();
     if (event.type === TouchType.Down) {
       this.clearTabPressTimer();
       this.tabScrubActive = false;
@@ -3616,12 +3633,24 @@ export struct MobileShell {
           this.tabScrubIndex = nextIndex;
           this.tabScrubHaptic();
         }
-      } else {
+      } else if (this.tabPressIndex >= 0) {
         const dx: number = touch.x - this.tabPressStartX;
         const dy: number = touch.y - this.tabPressStartY;
         if (dx * dx + dy * dy > 400) {
           this.clearTabPressTimer();
-          this.tabPressIndex = -1;
+          /* 未长按但横向滑过页签栏时也进入滑动反馈；纵向移动视为误触并取消。 */
+          if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12) {
+            this.tabScrubActive = true;
+            const nextIndex: number = this.tabIndexFromBarX(touch.x);
+            if (nextIndex >= 0 && nextIndex !== this.tabPressIndex) {
+              this.tabScrubIndex = nextIndex;
+              this.tabScrubHaptic();
+            } else {
+              this.tabScrubIndex = this.tabPressIndex;
+            }
+          } else {
+            this.tabPressIndex = -1;
+          }
         }
       }
     } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
@@ -10162,7 +10191,14 @@ this.ComposerChip('camera', '拍照', false)
               }
             })
             .onChange((index: number) => {
+              const programmatic: boolean = this.tabSwitchProgrammatic;
+              const fromTabBar: boolean = Date.now() - this.lastTabBarTouchAt < 400;
+              this.tabSwitchProgrammatic = false;
               this.tab = this.tabFromIndex(index);
+              /* 页签栏自身的点按/滑动已由旁听层处理；内容区横滑翻页时补一次触觉反馈。 */
+              if (!programmatic && !fromTabBar) {
+                this.tabScrubHaptic();
+              }
             })
             if (!this.keyboardOpen) {
               Row()
