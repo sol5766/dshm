@@ -3226,8 +3226,14 @@ export struct MobileShell {
   }
 
   private isDefaultModelOption(model: ModelOption): boolean {
-    return model.modelId.length > 0 && model.modelId === this.currentModelId
-      && model.provider === this.currentModelProvider;
+    if (model.modelId.length === 0) {
+      return false;
+    }
+    const def = this.snap.defaultSelection;
+    if (def !== undefined && def.modelId.length > 0) {
+      return model.modelId === def.modelId && model.provider === def.provider;
+    }
+    return model.modelId === this.currentModelId && model.provider === this.currentModelProvider;
   }
 
   /** 模型列表高亮：优先对应当前浮层里正在预览的模型，避免改动未确认时勾选跳到旧模型。 */
@@ -3412,6 +3418,7 @@ export struct MobileShell {
   }
 
   private clearModelPickSubpage(): void {
+    this.cancelEffortAutoSave();
     this.stopEffortStarTimer();
     this.clearEffortTitleTimers();
     this.effortHintOpacity = 0;
@@ -3514,6 +3521,11 @@ export struct MobileShell {
       this.modelPickShowList = false;
       this.showEffortModelTitleDirect();
       this.syncEffortStarTimer();
+      if (this.modelTarget === 'session') {
+        this.cancelEffortAutoSave();
+        this.enqueueModelPersist(model.provider, model.modelId, this.modelPickName,
+          this.modelPickEffort, 'session').catch((_err: Object) => {});
+      }
       return;
     }
     const effort: string = model.efforts.length === 1 ? model.efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
@@ -3813,7 +3825,8 @@ export struct MobileShell {
     const modelId: string = this.modelPickModel;
     const name: string = this.modelPickName;
     const effort: string = this.modelPickEffort;
-    const mode: string = this.modelTarget === 'default' ? 'default' : 'session';
+    // 滑块自动保存只作用于当前会话；默认模型必须由“设为默认”显式提交。
+    const mode: string = this.modelTarget === 'session' ? 'session' : 'local';
     this.effortAutoSaveTimer = setTimeout(() => {
       this.effortAutoSaveTimer = -1;
       this.enqueueModelPersist(provider, modelId, name, effort, mode).catch((_err: Object) => {});
@@ -3843,7 +3856,9 @@ export struct MobileShell {
       return;
     }
     if (this.desiredKey === this.lastSavedKey) {
-      this.syncCurrentModelFromDesired();
+      if (this.desiredMode !== 'local') {
+        this.syncCurrentModelFromDesired();
+      }
       return;
     }
     const key: string = this.desiredKey;
@@ -3852,6 +3867,10 @@ export struct MobileShell {
     const name: string = this.desiredName;
     const effort: string = this.desiredEffort;
     const mode: string = this.desiredMode;
+    if (mode === 'local') {
+      this.lastSavedKey = key;
+      return;
+    }
     if (mode === 'session' || mode === 'both') {
       const note: ActionNotice = await this.hub.selectSessionModel(provider, modelId, effort);
       const err: string = this.actionError(note, ['model.selected']);
@@ -8750,7 +8769,7 @@ this.ComposerChip('camera', '拍照', false)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
-        if (this.isModelRowSelected(model)) {
+        if (this.isDefaultModelOption(model)) {
           Text('默认')
             .fontSize(11)
             .fontWeight(600)
