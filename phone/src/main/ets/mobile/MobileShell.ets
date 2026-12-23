@@ -515,6 +515,8 @@ export struct MobileShell {
   @State private cachedPermissionActive: boolean = false;
   private cachedPermissionPreset: string = '';
   private cachedPermissionLabel: string = '';
+  /** 首页工具条显示的权限文案（具体预设名，不使用泛称）。 */
+  @State private permissionChipLabel: string = '工作区内修改';
   private bootModelFromCache: boolean = false;
   private modelUserTouched: boolean = false;
   private mobileCacheHydrated: boolean = false;
@@ -531,6 +533,7 @@ export struct MobileShell {
   @State private permissionNote: string = '';
   @State private permissionBusy: boolean = false;
   @State private permissionDone: boolean = false;
+  private permissionBootRefreshed: boolean = false;
   private permissionCloseTimer: number = -1;
   private permissionGen: number = 0;
   /** 通用设置 / 预设 / 诊断交互态 */
@@ -952,6 +955,16 @@ export struct MobileShell {
 
   private systemAccentSolid(): string {
     return this.nativeDark ? '#317AF7' : '#0A59F7';
+  }
+
+  /** 危险操作按钮材质着色：与系统强调蓝同档透明度，保持同一套沉浸光感。 */
+  private systemDangerTint(): string {
+    return this.nativeDark ? '#B8D94A40' : '#B8D93025';
+  }
+
+  /** 次级按钮（取消）材质着色：中性半透明玻璃底。 */
+  private systemNeutralTint(): string {
+    return this.nativeDark ? '#40FFFFFF' : '#99FFFFFF';
   }
 
   /** 设置原生界面主题：跟随系统 / 浅色 / 深色；同时写入 Host 的 ui-theme.preference，让 WebUI 跟随。 */
@@ -2100,8 +2113,16 @@ export struct MobileShell {
       this.cacheDefaultModelFromSnapshot(snapshot);
     }
     this.reconcileCachedPermission(snapshot);
+    this.syncPermissionChipLabel();
     this.reconcileCachedWorkspace(snapshot);
     this.reconcileThemeFromHostSnapshot(snapshot);
+    if (snapshot.phase !== HubPhase.LIVE) {
+      this.permissionBootRefreshed = false;
+    } else if (!this.permissionBootRefreshed) {
+      this.permissionBootRefreshed = true;
+      this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+      this.hub.refreshSettings().catch((_err: Object) => {});
+    }
     if (this.detailOpen) {
       const key: string = `${snapshot.selectedSessionId}:${snapshot.trajectory.length}`;
       if (key !== this.detailScrollKey) {
@@ -2228,6 +2249,7 @@ export struct MobileShell {
       }
     }
     this.mobileCacheHydrated = true;
+    this.syncPermissionChipLabel();
   }
 
   /** 把当前内存中的默认值写入本机缓存（供下次启动首帧直接展示）。 */
@@ -4660,12 +4682,15 @@ export struct MobileShell {
         this.permissionAck = false;
         this.permissionConfirmOpen = false;
         const label: string = this.permissionLabelForTarget(preset, 'default');
-        this.cachedPermissionActive = false;
+        this.cachedPermissionActive = true;
         this.cachedPermissionPreset = preset;
         this.cachedPermissionLabel = permissionLabelOf(preset, this.permissionOptionsFor('default'));
+        this.syncPermissionChipLabel();
         this.persistMobileDefaultsCache();
         this.permissionDraft = preset;
         this.permissionNote = `已设置新会话默认权限：${label}`;
+        this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+        this.hub.refreshSettings().catch((_err: Object) => {});
         this.permissionDone = true;
         this.permissionCloseTimer = setTimeout((): void => {
           this.permissionCloseTimer = -1;
@@ -5663,7 +5688,7 @@ export struct MobileShell {
     return '默认模型';
   }
 
-  private homePermissionLabel(): string {
+  private computeHomePermissionLabel(): string {
     if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
       return this.cachedPermissionLabel.length > 0 ? this.cachedPermissionLabel
         : permissionLabelOf(this.cachedPermissionPreset, this.snap.permissionDefaultOptions);
@@ -5671,10 +5696,22 @@ export struct MobileShell {
     if (this.snap.permissionDefaultPreset.length > 0) {
       return permissionLabelOf(this.snap.permissionDefaultPreset, this.snap.permissionDefaultOptions);
     }
-    if (this.snap.permissionsCurrent.length > 0) {
-      return this.permissionLabel();
+    if (this.cachedPermissionPreset.length > 0) {
+      return this.cachedPermissionLabel.length > 0 ? this.cachedPermissionLabel
+        : permissionLabelOf(this.cachedPermissionPreset, this.snap.permissionDefaultOptions);
     }
-    return '默认权限';
+    return '工作区内修改';
+  }
+
+  private syncPermissionChipLabel(): void {
+    const next: string = this.computeHomePermissionLabel();
+    if (this.permissionChipLabel !== next) {
+      this.permissionChipLabel = next;
+    }
+  }
+
+  private homePermissionLabel(): string {
+    return this.permissionChipLabel;
   }
 
   private homePermissionGlyph(): WebUiGlyph {
@@ -5935,7 +5972,7 @@ export struct MobileShell {
       } else {
         WebUiIcon({ glyph: this.homePermissionGlyph(), iconSize: 15, color: Light.ICON, strokeWidth: 1.15 })
       }
-      Text(label)
+      Text(kind === 'permission' ? this.permissionChipLabel : label)
         .fontSize(12)
         .letterSpacing(0.1)
         .fontColor(Light.TEXT_SECONDARY)
@@ -6175,7 +6212,7 @@ export struct MobileShell {
         Row({ space: 10 }) {
           this.HomeMetaChip(this.activeHostLabel(), 'host')
           this.HomeMetaChip(this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip(this.homePermissionLabel(), 'permission')
+          this.HomeMetaChip(this.permissionChipLabel, 'permission')
         }
         .width('100%')
         .height(44)
@@ -10164,6 +10201,86 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  PermissionConfirmTabBar() {
+    Column() {
+      Row({ space: 10 }) {
+        Button() {
+          Text(this.permissionConfirmCancelLabel())
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(this.nativeDark ? Light.TEXT : '#1F2937')
+        }
+          .height(50)
+          .layoutWeight(1)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemNeutralTint()))
+          .enabled(!this.permissionBusy)
+          .opacity(this.permissionBusy ? 0.5 : 1)
+          .onClick(() => {
+            this.cancelPermissionConfirm();
+          })
+
+        Button() {
+          Row({ space: 8 }) {
+            if (this.permissionBusy) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White)
+            }
+            Text(this.permissionBusy ? '处理中' : this.permissionConfirmEnableLabel())
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(Color.White)
+          }
+          .height('100%')
+          .alignItems(VerticalAlign.Center)
+          .justifyContent(FlexAlign.Center)
+        }
+          .height(50)
+          .layoutWeight(1)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemDangerTint()))
+          .enabled(this.permissionAck && !this.permissionBusy)
+          .opacity(this.permissionAck ? (this.permissionBusy ? 0.86 : 1) : 0.55)
+          .onClick(() => {
+            this.applyPermission(this.permissionPending).catch((_err: Object) => {});
+          })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 完全权限确认子页底部的两个材质按钮，同样交给 HdsTabs 底栏承载系统沉浸光感。 */
+  @Builder
+  PermissionConfirmButtonBar() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.PermissionConfirmTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
+  }
+
+  @Builder
   PermissionConfirmPage() {
     Scroll() {
       Column({ space: 14 }) {
@@ -10191,58 +10308,65 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .padding({ left: 2, right: 2, top: 2 })
 
-        Column({ space: 14 }) {
-          Row({ space: 10 }) {
+        Column({ space: 16 }) {
+          Row({ space: 12 }) {
             Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-                .fontSize(19)
+                .fontSize(22)
                 .fontColor([Light.WARNING])
             }
-            .width(40)
-            .height(40)
-            .borderRadius(13)
-            .backgroundColor(this.nativeDark ? '#332F2415' : '#33FFFFFF')
+            .width(46)
+            .height(46)
+            .borderRadius(23)
+            .backgroundColor(this.nativeDark ? '#33F2A45E' : '#26D9772A')
 
-            Column({ space: 3 }) {
-              Text(this.permissionConfirmTitle())
-                .fontSize(17)
-                .fontWeight(600)
-                .fontColor(Light.TEXT)
-                .width('100%')
-              Text(this.permissionConfirmDescription())
-                .fontSize(12)
-                .lineHeight(18)
-                .fontColor(Light.TEXT_SECONDARY)
-                .width('100%')
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
+            Text(this.permissionConfirmTitle())
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .lineHeight(24)
+              .layoutWeight(1)
           }
           .width('100%')
-          .alignItems(VerticalAlign.Top)
+          .alignItems(VerticalAlign.Center)
 
-          Row({ space: 8 }) {
+          Text(this.permissionConfirmDescription())
+            .fontSize(13)
+            .lineHeight(21)
+            .fontColor(Light.TEXT_SECONDARY)
+            .width('100%')
+
+          Row({ space: 10 }) {
             Stack({ alignContent: Alignment.Center }) {
-              if (this.permissionAck) {
-                SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                  .fontSize(18)
-                  .fontColor([Light.ACCENT])
-              }
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(19)
+                .fontColor([Light.ACCENT])
+                .scale({ x: this.permissionAck ? 1 : 0.55, y: this.permissionAck ? 1 : 0.55 })
+                .opacity(this.permissionAck ? 1 : 0)
+                .animation({ duration: 220, curve: curves.springMotion(0.34, 0.78) })
             }
-            .width(20)
-            .height(20)
-            .borderRadius(10)
-            .border({ width: 1.5, color: this.permissionAck ? Light.ACCENT : Light.TEXT_TERTIARY })
+            .width(21)
+            .height(21)
+            .borderRadius(10.5)
+            .border({
+              width: this.permissionAck ? 0 : 1.5,
+              color: this.permissionAck ? Light.ACCENT : Light.TEXT_TERTIARY
+            })
             Text(this.permissionConfirmAckLabel())
-              .fontSize(12)
-              .lineHeight(17)
+              .fontSize(13)
+              .lineHeight(19)
+              .fontWeight(500)
               .fontColor(Light.TEXT)
               .layoutWeight(1)
           }
           .width('100%')
-          .padding(11)
-          .borderRadius(14)
-          .backgroundColor(this.nativeDark ? '#26FFFFFF' : '#99FFFFFF')
+          .padding({ left: 13, right: 13, top: 13, bottom: 13 })
+          .borderRadius(16)
+          .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+          .border({
+            width: 0.8,
+            color: this.permissionAck ? (this.nativeDark ? '#4D7AA7FF' : '#804F7FE0') : Light.BORDER
+          })
           .alignItems(VerticalAlign.Center)
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
           .onClick(() => {
@@ -10250,63 +10374,30 @@ this.ComposerChip('camera', '拍照', false)
               this.permissionAck = !this.permissionAck;
             }
           })
+          .animation({ duration: 240, curve: curves.springMotion(0.34, 0.82) })
 
           if (this.permissionNote.length > 0) {
-            Text(this.permissionNote)
-              .fontSize(12)
-              .lineHeight(18)
-              .fontColor(Light.DANGER)
-              .width('100%')
-          }
-
-          Row({ space: 8 }) {
-            Button(this.permissionConfirmCancelLabel())
-              .fontSize(13)
-              .fontWeight(600)
-              .height(44)
-              .layoutWeight(1)
-              .backgroundColor(this.nativeDark ? '#2A2D38' : '#FFFFFF')
-              .fontColor(Light.TEXT_SECONDARY)
-              .enabled(!this.permissionBusy)
-              .opacity(this.permissionBusy ? 0.5 : 1)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => { this.cancelPermissionConfirm(); })
-            Button() {
-              Row({ space: 6 }) {
-                if (this.permissionBusy) {
-                  LoadingProgress()
-                    .width(16)
-                    .height(16)
-                    .color(Color.White)
-                }
-                Text(this.permissionBusy ? '处理中' : this.permissionConfirmEnableLabel())
-                  .fontSize(13)
-                  .fontWeight(600)
-                  .fontColor(Light.ON_ACCENT)
-              }
-              .alignItems(VerticalAlign.Center)
-              .justifyContent(FlexAlign.Center)
+            Row({ space: 7 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+                .fontSize(14)
+                .fontColor([Light.DANGER])
+              Text(this.permissionNote)
+                .fontSize(12)
+                .lineHeight(18)
+                .fontColor(Light.DANGER)
+                .layoutWeight(1)
             }
-              .fontSize(13)
-              .fontWeight(600)
-              .height(44)
-              .layoutWeight(1)
-              .backgroundColor(Light.DANGER)
-              .fontColor(Light.ON_ACCENT)
-              .enabled(this.permissionAck && !this.permissionBusy)
-              .opacity(this.permissionAck ? (this.permissionBusy ? 0.86 : 1) : 0.5)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => {
-                this.applyPermission(this.permissionPending).catch((_err: Object) => {});
-              })
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
           }
-          .width('100%')
         }
         .width('100%')
-        .padding(16)
-        .borderRadius(24)
-        .backgroundColor(Light.WARNING_SOFT)
-        .border({ width: 0.8, color: Light.WARNING })
+        .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+        .borderRadius(26)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
         .alignItems(HorizontalAlign.Start)
         .opacity(this.sheetReveal ? 1 : 0)
         .translate({ y: this.sheetReveal ? 0 : 12 })
@@ -10321,7 +10412,6 @@ this.ComposerChip('camera', '拍照', false)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
-
   /** 主页面与完全权限确认子页横向滑入滑出，交互与模型列表子页一致。 */
   @Builder
   PermissionSheetContent() {
@@ -13789,6 +13879,8 @@ this.ComposerChip('camera', '拍照', false)
       if (this.sheet === 'permission' && !this.permissionConfirmOpen
         && this.permissionOptionsFor('default').length > 0) {
         this.PermissionDefaultButton()
+      } else if (this.sheet === 'permission' && this.permissionConfirmOpen) {
+        this.PermissionConfirmButtonBar()
       }
     }
     .width('100%')
