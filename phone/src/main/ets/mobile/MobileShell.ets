@@ -114,6 +114,7 @@ import {
   shareText,
   PickOutcome,
   adaptiveMaterial,
+  actionButtonMaterial,
   dialogMaterial,
   immersiveMaterialSupported,
   isOpenableUrl,
@@ -475,11 +476,7 @@ export struct MobileShell {
   private optimisticDefaultEffort: string = '';
   @State private modelDefaultBusy: boolean = false;
   @State private modelDefaultDone: boolean = false;
-  @State private modelDefaultPressed: boolean = false;
-  @State private modelDefaultHaloX: number = 0;
-  @State private modelDefaultHaloY: number = 0;
-  @State private modelDefaultHaloAlpha: number = 0;
-  private modelDefaultCloseTimer: number = -1;
+    private modelDefaultCloseTimer: number = -1;
   private modelDefaultGen: number = 0;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
@@ -9694,112 +9691,67 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
-  ModelDefaultButton() {
+  ModelDefaultTabBar() {
     Column() {
       Button() {
-        Stack() {
-          // 顶部玻璃高光层 + 随机身挤压的亮度变化
-          Row()
-            .width('100%')
-            .height('100%')
-            .linearGradient({
-              direction: GradientDirection.Bottom,
-              colors: [['#55FFFFFF', 0], ['#1AFFFFFF', 0.45], ['#260A2A75', 1]]
-            })
-            .opacity(this.modelDefaultPressed ? 1 : 0.72)
-            .animation({ duration: 180, curve: Curve.EaseOut })
-            .hitTestBehavior(HitTestMode.None)
-          // 跟手光圈：按下时出现在触点，移动时跟随，松手柔和消散
-          if (this.modelDefaultHaloAlpha > 0) {
-            Circle()
-              .width(128)
-              .height(128)
-              .fill('#99FFFFFF')
-              .blur(22)
-              .position({ x: this.modelDefaultHaloX - 64, y: this.modelDefaultHaloY - 64 })
-              .opacity(this.modelDefaultHaloAlpha)
-              .hitTestBehavior(HitTestMode.None)
-          }
-          Row({ space: 8 }) {
-            if (this.modelDefaultBusy) {
-              LoadingProgress()
-                .width(18)
-                .height(18)
-                .color(Color.White)
-            } else if (this.modelDefaultDone) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
-                .fontSize(15)
-                .fontColor([Light.SUCCESS])
-            }
-            Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
+        Row({ space: 8 }) {
+          if (this.modelDefaultBusy) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Color.White)
+          } else if (this.modelDefaultDone) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
               .fontSize(15)
-              .fontWeight(600)
-              .fontColor(this.modelDefaultDone ? Light.SUCCESS : Color.White)
+              .fontColor([Light.SUCCESS])
           }
-          .height('100%')
-          .alignItems(VerticalAlign.Center)
+          Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(this.modelDefaultDone ? Light.SUCCESS : Color.White)
         }
-        .width('100%')
         .height('100%')
-        .borderRadius(25)
-        .clip(true)
-        .alignContent(Alignment.Center)
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(FlexAlign.Center)
       }
         .height(50)
         .width('100%')
         .padding(0)
         .backgroundColor(this.modelDefaultDone
           ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
-          : (this.nativeDark ? '#E6317AF7' : '#E60A59F7'))
-        .systemMaterial(this.modelDefaultDone ? undefined : tintedMaterial('thick', true,
-          this.systemAccentTint(), true))
-        .border({ width: this.modelDefaultPressed ? 1.6 : 0.8, color: this.modelDefaultDone
-          ? (this.nativeDark ? '#6657C99A' : '#AA2F9E63')
-          : (this.modelDefaultPressed ? '#E6FFFFFF' : '#66FFFFFF') })
-        .shadow({
-          radius: this.modelDefaultPressed ? 8 : 20,
-          color: Light.SHADOW_SOFT,
-          offsetX: 0,
-          offsetY: this.modelDefaultPressed ? 2 : 7
-        })
-        .scale({
-          x: this.modelDefaultPressed ? 0.965 : 1,
-          y: this.modelDefaultPressed ? 0.94 : 1
-        })
-        .animation({ duration: 260, curve: curves.springMotion(0.36, 0.8) })
-        .onTouch((event: TouchEvent) => {
-          if (this.modelDefaultBusy || this.modelDefaultDone || event.touches.length === 0) {
-            return;
-          }
-          const touch: TouchObject = event.touches[0];
-          if (event.type === TouchType.Down) {
-            this.modelDefaultHaloX = touch.x;
-            this.modelDefaultHaloY = touch.y;
-            this.getUIContext().animateTo({ duration: 110, curve: Curve.EaseOut }, (): void => {
-              this.modelDefaultPressed = true;
-              this.modelDefaultHaloAlpha = 1;
-            });
-          } else if (event.type === TouchType.Move) {
-            this.modelDefaultHaloX = touch.x;
-            this.modelDefaultHaloY = touch.y;
-          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-            this.getUIContext().animateTo({
-              duration: 300,
-              curve: curves.springMotion(0.34, 0.82)
-            }, (): void => {
-              this.modelDefaultPressed = false;
-            });
-            this.getUIContext().animateTo({ duration: 360, curve: Curve.EaseOut }, (): void => {
-              this.modelDefaultHaloAlpha = 0;
-            });
-          }
-        })
+          : Color.Transparent)
+        .systemMaterial(this.modelDefaultDone
+          ? undefined
+          : actionButtonMaterial(this.systemAccentTint()))
         .onClick(() => {
           this.onSetDefaultClick();
         })
     }
     .width('100%')
+    .height('100%')
     .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  /**
+   * 「设为默认」主操作按钮。Button 的系统沉浸光感仅在底部 TabBar 区域生效，
+   * 因此与首页输入卡一样，用单页签透明背板的 HdsTabs 把按钮放进底部 TabBar 承载层，
+   * 由系统材质负责按压挤压、边缘流光与跟手光感，不叠加自定义触摸特效。
+   */
+  @Builder
+  ModelDefaultButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.ModelDefaultTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
     .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
       .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
         duration: 320,
