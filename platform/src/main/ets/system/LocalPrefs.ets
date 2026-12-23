@@ -122,6 +122,8 @@ export const KEY_NATIVE_DARK: string = 'dshmNativeDark';
 export const KEY_APP_FOREGROUND: string = 'dshForegroundTick';
 /** 应用是否处于前台（布尔；后台时原生壳暂停 UI 快照刷新与任务页轮询） */
 export const KEY_APP_FOREGROUND_ACTIVE: string = 'dshForegroundActive';
+/** 是否正在等待系统浏览器完成 DeepSeek 授权回调（后台期间据此临时保活 Host）。 */
+export const KEY_ACCOUNT_BROWSER_LOGIN: string = 'dshAccountBrowserLogin';
 
 /**
  * 把主题模式**真正应用到系统**（D1 §7.6.5 判据：1 秒内生效）。

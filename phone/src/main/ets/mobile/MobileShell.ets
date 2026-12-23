@@ -94,6 +94,7 @@ import {
   KEY_ACTIVE_HOST_NAME,
   KEY_APP_FOREGROUND,
   KEY_APP_FOREGROUND_ACTIVE,
+  KEY_ACCOUNT_BROWSER_LOGIN,
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_NATIVE_DARK,
   KEY_THEME_MODE,
@@ -352,7 +353,7 @@ export struct MobileShell {
   private accountSignInFlow: boolean = false;
   private accountAutoOpenUrl: string = '';
   private accountPollTimer: number = -1;
-  /** 内嵌 DeepSeek 登录页：回调地址同为 127.0.0.1，但系统浏览器切后台后 Host 可能被挂起/回收；放在应用内 ArkWeb 中可保持前台直接命中回调。 */
+  /** 内嵌 DeepSeek 登录页（系统浏览器不可用或回调失败时的备用通道）。 */
   @State private accountWebUrl: string = '';
   @State private accountWebLoading: boolean = false;
   private accountWebController: webview.WebviewController = new webview.WebviewController();
@@ -860,6 +861,7 @@ export struct MobileShell {
     if (overview.signedIn) {
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
+      this.setAccountBrowserLogin(false);
       this.closeAccountWeb();
       this.stopAccountPoll();
       if (!wasSignedIn) {
@@ -879,6 +881,7 @@ export struct MobileShell {
     if (phase === 'failed' || phase === 'expired') {
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
+      this.setAccountBrowserLogin(false);
       this.closeAccountWeb();
       this.stopAccountPoll();
       this.accountNote = phase === 'expired' ? '登录已超时，请重新尝试' : '登录失败，请重试';
@@ -938,6 +941,7 @@ export struct MobileShell {
     this.accountNote = '';
     this.notice = '';
     this.accountAutoOpenUrl = '';
+    this.setAccountBrowserLogin(false);
     this.showSheet('account');
     this.hub.startAccountSignIn().then((overview: AccountOverview): void => {
       this.accountSignInBusy = false;
@@ -983,12 +987,41 @@ export struct MobileShell {
     }
   }
 
+  /** 系统浏览器等待回调期间通知 EntryAbility 保活 Host；退出等待即释放。 */
+  private setAccountBrowserLogin(active: boolean): void {
+    const current: boolean = AppStorage.get<boolean>(KEY_ACCOUNT_BROWSER_LOGIN) ?? false;
+    if (current !== active) {
+      AppStorage.setOrCreate<boolean>(KEY_ACCOUNT_BROWSER_LOGIN, active);
+    }
+  }
+
   private launchAccountSignInUrl(url: string): void {
     if (url.indexOf('https://') !== 0 && url.indexOf('http://') !== 0) {
       this.accountNote = '登录链接无效，请重新尝试';
       return;
     }
     this.accountNote = '';
+    this.closeAccountWeb();
+    this.setAccountBrowserLogin(true);
+    openExternalUrl(url).then((ok: boolean): void => {
+      if (!ok) {
+        this.setAccountBrowserLogin(false);
+        this.openAccountInApp(url, '系统浏览器打开失败，已切换到应用内登录');
+      }
+    }).catch((_err: Object): void => {
+      this.setAccountBrowserLogin(false);
+      this.openAccountInApp(url, '系统浏览器打开失败，已切换到应用内登录');
+    });
+  }
+
+  /** 备用通道：在账号管理浮层内用 ArkWeb 完成授权，不依赖后台保活。 */
+  private openAccountInApp(url: string, note: string): void {
+    if (url.indexOf('https://') !== 0 && url.indexOf('http://') !== 0) {
+      this.accountNote = '登录链接无效，请重新尝试';
+      return;
+    }
+    this.setAccountBrowserLogin(false);
+    this.accountNote = note;
     if (this.accountWebUrl.length === 0) {
       this.accountWebController = new webview.WebviewController();
       this.accountWebUrl = url;
@@ -1013,6 +1046,7 @@ export struct MobileShell {
     }
     const attemptId: string = this.account.loginAttemptId;
     this.closeAccountWeb();
+    this.setAccountBrowserLogin(false);
     this.accountSignInFlow = false;
     this.accountAutoOpenUrl = '';
     if (attemptId.length === 0) {
@@ -1159,6 +1193,7 @@ export struct MobileShell {
       this.accountEntered = false;
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
+      this.setAccountBrowserLogin(false);
       this.stopAccountPoll();
       this.accountNote = '已退出 DeepSeek 账号';
     }).catch((_err: Object): void => {
@@ -2770,6 +2805,7 @@ export struct MobileShell {
 
   private resetSheetState(): void {
     this.closeAccountWeb();
+    this.setAccountBrowserLogin(false);
     this.stopOssPairPoll();
     if (this.floatingPollTimer >= 0) {
       clearInterval(this.floatingPollTimer);
@@ -6975,7 +7011,7 @@ this.ComposerChip('camera', '拍照', false)
               .fontColor(Light.TEXT)
             Text(this.accountLoginActive()
               ? (this.account.loginAuthorizeUrl.length > 0
-                ? '请在新窗口完成 DeepSeek 授权，完成后会自动返回当前账号。'
+                ? '请在系统浏览器完成 DeepSeek 授权，完成后会自动返回当前账号。若回调无响应，可改用应用内登录。'
                 : '正在准备登录页面，请稍候…')
               : '登录后可同步头像、昵称与余额，并可在账号管理中查看用量与充值。')
               .fontSize(12)
@@ -6984,7 +7020,7 @@ this.ComposerChip('camera', '拍照', false)
               .textAlign(TextAlign.Center)
             if (this.accountLoginActive()) {
               if (this.account.loginAuthorizeUrl.length > 0) {
-                Button('重新打开登录页')
+                Button('重新打开系统浏览器')
                   .fontSize(14)
                   .fontWeight(600)
                   .constraintSize({ minHeight: 44 })
@@ -6995,6 +7031,19 @@ this.ComposerChip('camera', '拍照', false)
                   .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                   .onClick(() => {
                     this.launchAccountSignInUrl(this.account.loginAuthorizeUrl);
+                  })
+                Button('改用应用内登录')
+                  .fontSize(14)
+                  .fontWeight(500)
+                  .constraintSize({ minHeight: 44 })
+                  .width('100%')
+                  .backgroundColor(Light.TILE_BG)
+                  .fontColor(Light.TEXT)
+                  .border({ width: 0.5, color: Light.BORDER })
+                  .borderRadius(14)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                  .onClick(() => {
+                    this.openAccountInApp(this.account.loginAuthorizeUrl, '');
                   })
               }
               Button(this.accountSignInBusy ? '正在取消…' : '取消登录')
@@ -7080,10 +7129,9 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   /**
-   * 内嵌 DeepSeek 授权页。
-   * 回环地址本身是同一个 Host origin，WebUI 走系统浏览器时也同样回到 127.0.0.1；
-   * 但系统浏览器进入前台后，DSHM 退后台可能被挂起/回收，导致回调访问 127.0.0.1 超时无响应。
-   * 放进应用内 ArkWeb 后，授权页与 Host 都在同一前台应用内，回调请求可直接到达 Host。
+   * 内嵌 DeepSeek 授权页（备用通道）。
+   * 默认仍跳系统浏览器，并在等待回调期间由 EntryAbility 临时保活 Host；
+   * 系统浏览器打不开或回调无响应时，可切换到应用内 ArkWeb，让授权页与 Host 同在前台应用内。
    */
   @Builder
   AccountWebLoginContent() {
