@@ -8270,72 +8270,70 @@ this.ComposerChip('camera', '拍照', false)
     }
   }
   @Builder
-  HostRow(id: string, name: string, provider: string, status: string) {
-    Row({ space: 10 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(this.hostIdValue(id).length === 0
-          ? $r('sys.symbol.link')
-          : $r('sys.symbol.folder'))
-          .fontSize(17)
-          .fontColor([this.isActiveHost(id) ? Light.ACCENT : Light.TEXT_SECONDARY])
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(13)
-      .backgroundColor(this.isActiveHost(id) ? Light.SURFACE : Light.SURFACE_ALT)
-
-      Column({ space: 3 }) {
-        Row({ space: 6 }) {
+  HostRow(id: string, name: string, provider: string, status: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
           Text(name)
-            .fontSize(14)
-            .fontWeight(this.isActiveHost(id) ? 600 : 500)
-            .fontColor(Light.TEXT)
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(this.isActiveHost(id) ? Light.ACCENT : Light.TEXT)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.isActiveHost(id)) {
-            Text('当前')
+          Row({ space: 5 }) {
+            Circle({ width: 7, height: 7 })
+              .fill(this.hostIdValue(id).length === 0 ? Light.SUCCESS : this.hostStatusColor(status))
+            Text(this.hostIdValue(id).length === 0
+              ? '本地核心 · 在线'
+              : `${provider === 'native' ? '原生远端' : '远端主机'} · ${this.hostStatusLabel(status)}`)
               .fontSize(11)
-              .fontWeight(600)
-              .fontColor(Light.ON_ACCENT)
-              .padding({ left: 6, right: 6, top: 1, bottom: 1 })
-              .borderRadius(7)
-              .backgroundColor(Light.ACCENT)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
+          .alignItems(VerticalAlign.Center)
         }
-        .alignItems(VerticalAlign.Center)
-        Row({ space: 5 }) {
-          Circle({ width: 7, height: 7 })
-            .fill(this.hostIdValue(id).length === 0 ? Light.SUCCESS : this.hostStatusColor(status))
-          Text(this.hostIdValue(id).length === 0
-            ? '本地核心 · 在线'
-            : `${provider === 'native' ? '原生远端' : '远端主机'} · ${this.hostStatusLabel(status)}`)
-            .fontSize(11)
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .alignItems(VerticalAlign.Center)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
 
-      if (this.isActiveHost(id)) {
-        SymbolGlyph($r('sys.symbol.checkmark_circle'))
-          .fontSize(18)
-          .fontColor([Light.ACCENT])
+        if (this.isActiveHost(id)) {
+          Text('当前')
+            .fontSize(11)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(11)
+            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+        }
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .linearGradient({
+        angle: 120,
+        colors: this.isActiveHost(id)
+          ? (this.nativeDark
+            ? [['#1C2A45', 0], ['#25213D', 1]]
+            : [['#EFF5FF', 0], ['#F5F1FF', 1]])
+          : (this.nativeDark
+            ? [['#181A21', 0], ['#181A21', 1]]
+            : [['#FFFFFF', 0], ['#FFFFFF', 1]])
+      })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => {
+        this.selectHost(id, name).catch((_err: Object) => {});
+      })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
       }
     }
     .width('100%')
-    .padding({ left: 10, right: 12, top: 10, bottom: 10 })
-    .borderRadius(16)
-    .backgroundColor(this.isActiveHost(id) ? Light.ACCENT_SOFT_2 : Color.Transparent)
-    .border({ width: this.isActiveHost(id) ? 1 : 0, color: Light.ACCENT_SOFT })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-    .onClick(() => {
-      this.selectHost(id, name).catch((_err: Object) => {});
-    })
   }
-
   @Builder
   HostChip(id: string, name: string, status: string) {
     Row({ space: 6 }) {
@@ -13590,165 +13588,252 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  WorkspaceDefaultRow(last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
+            ? '应用专属目录' : '默认工作区')
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(this.selectedWorkspacePath.length === 0 ? Light.ACCENT : Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
+            ? 'Host 沙箱默认工作区' : '使用 Host 默认工作区')
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        if (this.selectedWorkspacePath.length === 0) {
+          Text('当前')
+            .fontSize(11)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(11)
+            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+        }
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .linearGradient({
+        angle: 120,
+        colors: this.selectedWorkspacePath.length === 0
+          ? (this.nativeDark
+            ? [['#1C2A45', 0], ['#25213D', 1]]
+            : [['#EFF5FF', 0], ['#F5F1FF', 1]])
+          : (this.nativeDark
+            ? [['#181A21', 0], ['#181A21', 1]]
+            : [['#FFFFFF', 0], ['#FFFFFF', 1]])
+      })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => {
+        this.selectDefaultWorkspace();
+      })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  WorkspaceOptionRow(row: WorkspaceRow, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(row.title.length > 0 ? row.title : this.workspaceTitleFor(row.path))
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(row.path === this.selectedWorkspacePath ? Light.ACCENT : Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(`${row.path} · ${row.sessionCount} 个会话`)
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        if (row.path === this.selectedWorkspacePath) {
+          Text('当前')
+            .fontSize(11)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+            .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+            .borderRadius(11)
+            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+        }
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .linearGradient({
+        angle: 120,
+        colors: row.path === this.selectedWorkspacePath
+          ? (this.nativeDark
+            ? [['#1C2A45', 0], ['#25213D', 1]]
+            : [['#EFF5FF', 0], ['#F5F1FF', 1]])
+          : (this.nativeDark
+            ? [['#181A21', 0], ['#181A21', 1]]
+            : [['#FFFFFF', 0], ['#FFFFFF', 1]])
+      })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => {
+        this.chooseWorkspaceRow(row).catch((_err: Object) => {});
+      })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  WorkspaceActionTabBar() {
+    Column() {
+      Button() {
+        Row({ space: 8 }) {
+          if (this.workspacePicking) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Color.White)
+          }
+          Text(this.workspacePicking ? '正在处理…' : '选择文件夹并创建工作空间')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+        .height('100%')
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+      }
+        .height(50)
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+        .enabled(!this.workspacePicking)
+        .opacity(this.workspacePicking ? 0.65 : 1)
+        .onClick(() => {
+          this.pickNewWorkspace().catch((_err: Object) => {});
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  WorkspaceActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.WorkspaceActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
+  }
+
+  @Builder
   WorkspaceSheetContent() {
     Scroll() {
       Column({ space: 12 }) {
-        Column({ space: 4 }) {
-          Text('当前工作空间')
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
-          Text(this.selectedWorkspacePath.length > 0 ? this.selectedWorkspacePath
-            : (this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
-              ? this.localWorkspacePath() : 'Host 默认工作区'))
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Light.TEXT)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.workspaceNote.length > 0) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.lightbulb'))
+              .fontSize(15)
+              .fontColor([Light.ACCENT])
+            Text(this.workspaceNote)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(16)
+          .backgroundColor(Light.ACCENT_SOFT_2)
+          .alignItems(VerticalAlign.Top)
+        }
+
+        Column() {
+          this.WorkspaceDefaultRow(this.pickerWorkspaceRows().length === 0)
+          ForEach(this.pickerWorkspaceRows(), (row: WorkspaceRow, index: number) => {
+            this.WorkspaceOptionRow(row, index === this.pickerWorkspaceRows().length - 1)
+          }, (row: WorkspaceRow) => `ws:${row.id}`)
         }
         .width('100%')
-        .padding(12)
-        .borderRadius(16)
-        .backgroundColor(Light.ACCENT_SOFT_2)
-        .alignItems(HorizontalAlign.Start)
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
-        if (this.workspaceNote.length > 0) {
-          Text(this.workspaceNote)
+        if (this.pickerWorkspaceRows().length === 0) {
+          Text('还没有注册的工作区，可点下方按钮选择文件夹创建。')
             .fontSize(12)
             .lineHeight(18)
-            .fontColor(Light.TEXT_SECONDARY)
+            .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
-            .padding(10)
-            .borderRadius(12)
-            .backgroundColor(Light.SURFACE_ALT)
+            .padding({ left: 4, right: 4 })
         }
-
-        Button(this.workspacePicking ? '正在处理…' : '选择文件夹并创建工作空间')
-          .fontSize(14)
-          .fontWeight(500)
-          .constraintSize({ minHeight: 44 })
-          .width('100%')
-          .backgroundColor(Light.ACCENT)
-          .fontColor(Light.ON_ACCENT)
-          .enabled(!this.workspacePicking)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-          .onClick(() => {
-            this.pickNewWorkspace().catch((_err: Object) => {});
-          })
-
-        this.SectionTitle('DSH 工作区', `${this.pickerWorkspaceRows().length}`)
-        Column({ space: 6 }) {
-          PressSurface({
-            radius: 14,
-            baseColor: this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT,
-            weight: 0,
-            onTap: () => {
-              this.selectDefaultWorkspace();
-            }
-          }) {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.folder'))
-                .fontSize(16)
-                .fontColor([this.selectedWorkspacePath.length === 0 ? Light.ACCENT : Light.TEXT_SECONDARY])
-            }
-            .width(36)
-            .height(36)
-            .borderRadius(12)
-            .backgroundColor(this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-            Column({ space: 2 }) {
-              Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
-                ? '应用专属目录' : '默认工作区')
-                .fontSize(14)
-                .fontColor(Light.TEXT)
-              Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
-                ? 'Host 沙箱默认工作区' : '使用 Host 默认工作区')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            if (this.selectedWorkspacePath.length === 0) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
-            }
-          }
-          .width('100%')
-          .padding(11)
-          .borderRadius(14)
-          .alignItems(VerticalAlign.Center)
-          }
-
-          ForEach(this.pickerWorkspaceRows(), (row: WorkspaceRow) => {
-            Row({ space: 10 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.folder'))
-                  .fontSize(16)
-                  .fontColor([row.path === this.selectedWorkspacePath ? Light.ACCENT : Light.TEXT_SECONDARY])
-              }
-              .width(36)
-              .height(36)
-              .borderRadius(12)
-              .backgroundColor(row.path === this.selectedWorkspacePath ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-              Column({ space: 2 }) {
-                Text(row.title.length > 0 ? row.title : this.workspaceTitleFor(row.path))
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(`${row.path} · ${row.sessionCount} 个会话`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              if (row.path === this.selectedWorkspacePath) {
-                SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                  .fontSize(17)
-                  .fontColor([Light.ACCENT])
-              }
-            }
-            .width('100%')
-            .padding(11)
-            .borderRadius(14)
-            .backgroundColor(row.path === this.selectedWorkspacePath ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
-            .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => {
-              this.chooseWorkspaceRow(row).catch((_err: Object) => {});
-            })
-          }, (row: WorkspaceRow) => row.id)
-
-          if (this.pickerWorkspaceRows().length === 0) {
-            Text('还没有注册的工作区，可点上方按钮选择文件夹创建。')
-              .fontSize(12)
-              .fontColor(Light.TEXT_TERTIARY)
-              .width('100%')
-              .padding(10)
-          }
-        }
-        .width('100%')
 
         Text('选择工作区后，新会话会在该目录下创建；创建只登记目录，不会改动目录里的文件。')
           .fontSize(11)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
     }
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
   }
-
   @Builder
   ProjectAboutSheet() {
     WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
@@ -13881,6 +13966,8 @@ this.ComposerChip('camera', '拍照', false)
         this.PermissionDefaultButton()
       } else if (this.sheet === 'permission' && this.permissionConfirmOpen) {
         this.PermissionConfirmButtonBar()
+      } else if (this.sheet === 'workspace') {
+        this.WorkspaceActionButton()
       }
     }
     .width('100%')
@@ -13892,8 +13979,61 @@ this.ComposerChip('camera', '拍照', false)
   // ───────────────────────── 主机选择浮层 ─────────────────────────
 
   @Builder
+  HostActionTabBar() {
+    Column() {
+      Button() {
+        Row({ space: 8 }) {
+          if (this.hostsChecking || this.connectBusy) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Color.White)
+          }
+          Text(this.hostsChecking ? '正在检测在线主机…' : '检测在线并连接')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+        .height('100%')
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+      }
+        .height(50)
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+        .enabled(!this.hostsChecking && !this.connectBusy)
+        .opacity(!this.hostsChecking && !this.connectBusy ? 1 : 0.65)
+        .onClick(() => {
+          this.detectHosts(true).catch((_err: Object) => {});
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  HostActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.HostActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+  }
+
+  @Builder
   HostPickerLayer() {
-    Column({ space: 12 }) {
+    Column({ space: 10 }) {
       Row()
         .width(32)
         .height(4)
@@ -13902,7 +14042,7 @@ this.ComposerChip('camera', '拍照', false)
         .opacity(0.45)
         .margin({ top: 8 })
 
-      Row() {
+      Row({ space: 10 }) {
         Column({ space: 3 }) {
           Text('选择主机')
             .fontSize(22)
@@ -13913,6 +14053,8 @@ this.ComposerChip('camera', '拍照', false)
             .fontSize(12)
             .lineHeight(17)
             .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -13924,6 +14066,8 @@ this.ComposerChip('camera', '拍照', false)
         .width(34)
         .constraintSize({ minHeight: 44 })
         .backgroundColor(Light.TILE_BG)
+        .systemMaterial(tintedMaterial('thin', true,
+          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .border({ width: 0.5, color: Light.TILE_BORDER })
         .accessibilityText('关闭主机选择')
         .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
@@ -13933,62 +14077,92 @@ this.ComposerChip('camera', '拍照', false)
         })
       }
       .width('100%')
+      .padding({ left: 18, right: 18, top: 0 })
       .alignItems(VerticalAlign.Center)
 
-      Button(this.hostsChecking ? '正在检测在线主机…' : '检测在线并连接')
-        .fontSize(13)
-        .fontWeight(500)
-        .constraintSize({ minHeight: 44 })
-        .width('100%')
-        .backgroundColor(Light.ACCENT_SOFT)
-        .fontColor(Light.ACCENT)
-        .enabled(!this.hostsChecking && !this.connectBusy)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
-          this.detectHosts(true).catch((_err: Object) => {});
-        })
       if (this.hostsError.length > 0) {
-        Text(this.hostsError)
-          .fontSize(12)
-          .lineHeight(18)
-          .fontColor(Light.DANGER)
-          .width('100%')
-          .padding(10)
-          .borderRadius(12)
-          .backgroundColor(Light.DANGER_SOFT)
-      }
-      this.StatusHint()
-      Column({ space: 2 }) {
-        this.HostRow(LOCAL_HOST_ID, this.localName, '', 'online')
-        ForEach(this.hosts, (host: MobileHostInfo) => {
-          this.HostRow(host.id, host.name, host.provider, host.status)
-        }, (host: MobileHostInfo) => `pick:${host.id}`)
-        if (this.hosts.length === 0) {
-          Text(this.hostsLoading ? '正在读取已配对主机…' : '暂无已配对的远端主机，请点击下方「新增主机」或在「我的 → 新增主机」扫码配对')
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+            .fontSize(15)
+            .fontColor([Light.DANGER])
+          Text(this.hostsError)
             .fontSize(12)
-            .lineHeight(17)
-            .fontColor(Light.TEXT_TERTIARY)
-            .width('100%')
-            .padding(12)
+            .lineHeight(18)
+            .fontColor(Light.DANGER)
+            .layoutWeight(1)
         }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .alignItems(VerticalAlign.Top)
+      }
+      if (this.hostsError.length === 0) {
+        this.StatusHint()
+      }
+
+      Scroll() {
+        Column({ space: 12 }) {
+          Column() {
+            this.HostRow(LOCAL_HOST_ID, this.localName, '', 'online', this.hosts.length === 0)
+            ForEach(this.hosts, (host: MobileHostInfo, index: number) => {
+              this.HostRow(host.id, host.name, host.provider, host.status,
+                index === this.hosts.length - 1)
+            }, (host: MobileHostInfo) => `pick:${host.id}`)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .clip(true)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+
+          if (this.hosts.length === 0 && this.hostsError.length === 0) {
+            Text(this.hostsLoading ? '正在读取已配对主机…'
+              : '暂无已配对的远端主机，可点击下方「新增主机」扫码配对')
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_TERTIARY)
+              .width('100%')
+              .padding({ left: 4, right: 4 })
+          }
+
+          Button() {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(13)
+                .fontColor([Light.ACCENT])
+              Text('新增主机')
+                .fontSize(13)
+                .fontWeight(600)
+                .fontColor(Light.ACCENT)
+            }
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+          }
+            .height(42)
+            .width('100%')
+            .backgroundColor(Light.ACCENT_SOFT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+            .onClick(() => {
+              this.hostPickerOpen = false;
+              this.openPairingSheet();
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 2, bottom: 16 })
       }
       .width('100%')
-      Text('新增主机')
-        .fontSize(13)
-        .fontColor(Light.ACCENT)
-        .width('100%')
-        .padding({ left: 4, top: 4, bottom: 2 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
-          this.hostPickerOpen = false;
-          this.openPairingSheet();
-        })
+      .layoutWeight(1)
+      .align(Alignment.TopStart)
+      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+      .scrollBar(BarState.Off)
+
+      this.HostActionButton()
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 4, bottom: 12 + this.bottomInset })
+    .height('100%')
+    .padding({ bottom: 4 + this.bottomInset })
     .alignItems(HorizontalAlign.Center)
   }
-
   build() {
     WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       Stack() {
@@ -14222,7 +14396,7 @@ this.ComposerChip('camera', '拍照', false)
         .hitTestBehavior(HitTestMode.None)
         .bindSheet($$this.hostPickerOpen, this.HostPickerLayer(), {
           preferType: SheetType.BOTTOM,
-          height: 540,
+          height: 600,
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
