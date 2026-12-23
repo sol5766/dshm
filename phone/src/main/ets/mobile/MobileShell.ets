@@ -8119,103 +8119,152 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  TaskEmptyRow(icon: Resource, title: string, desc: string) {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(icon)
+          .fontSize(17)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width(36)
+      .height(36)
+      .borderRadius(12)
+      .backgroundColor(Light.TILE_BG)
+      .border({ width: 0.5, color: Light.TILE_BORDER })
+      Column({ space: 2 }) {
+        Text(title)
+          .fontSize(13)
+          .fontWeight(500)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+        Text(desc)
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 14, top: 12, bottom: 12 })
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .shadow({ radius: 16, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
   TasksTab() {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.tasksScroller) {
-      Column({ space: 16 }) {
-        Column({ space: 4 }) {
-          Text('任务')
-            .fontSize(30)
-            .fontWeight(700)
-            .letterSpacing(-0.2)
-            .fontColor(Light.TEXT)
-          Text('后台会话与子智能体的实时进展')
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
+      Column({ space: 14 }) {
+        Row() {
+          Column({ space: 2 }) {
+            Text('任务')
+              .fontSize(28)
+              .fontWeight(700)
+              .letterSpacing(-0.3)
+              .fontColor(Light.TEXT)
+            Text('后台会话与子智能体')
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+          }
+          .alignItems(HorizontalAlign.Start)
+          Blank()
+          Row({ space: 5 }) {
+            Circle()
+              .width(6)
+              .height(6)
+              .fill(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
+            Text(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? '运行中' : '空闲')
+              .fontSize(11)
+              .fontWeight(500)
+              .fontColor(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
+          }
+          .height(28)
+          .padding({ left: 10, right: 11 })
+          .borderRadius(14)
+          .backgroundColor(Light.TILE_BG)
+          .border({ width: 0.5, color: Light.TILE_BORDER })
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 4, top: 4, bottom: 2 })
-        Row({ space: 12 }) {
-          Column({ space: 12 }) {
-            Row({ space: 8 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                  .fontSize(16)
-                  .fontColor([Light.ICON])
-              }
-              .width(32)
-              .height(32)
-              .borderRadius(11)
-              .backgroundColor(Light.TILE_BG)
-              .border({ width: 0.5, color: Light.TILE_BORDER })
-              Text('运行中会话')
-                .fontSize(12)
-                .letterSpacing(0.2)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-            Text(`${this.mainRunningSessions().length}`)
-              .fontSize(28)
-              .fontWeight(600)
-              .letterSpacing(-0.4)
-              .fontColor(Light.TEXT)
-          }
-          .layoutWeight(1)
-          .padding(16)
-          .borderRadius(22)
-          .linearGradient({
-            angle: 135,
-            colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
-          })
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-          .alignItems(HorizontalAlign.Start)
+        .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+        .alignItems(VerticalAlign.Center)
 
-          Column({ space: 12 }) {
-            Row({ space: 8 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.person_2'))
-                  .fontSize(16)
-                  .fontColor([Light.ICON])
-              }
-              .width(32)
-              .height(32)
-              .borderRadius(11)
-              .backgroundColor(Light.TILE_BG)
-              .border({ width: 0.5, color: Light.TILE_BORDER })
-              Text('活跃子智能体')
-                .fontSize(12)
-                .letterSpacing(0.2)
+        Row() {
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(15)
+                .fontColor([Light.ACCENT])
+            }
+            .width(34)
+            .height(34)
+            .borderRadius(12)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 1 }) {
+              Text(`${this.mainRunningSessions().length}`)
+                .fontSize(22)
+                .fontWeight(700)
+                .letterSpacing(-0.3)
+                .fontColor(Light.TEXT)
+              Text('运行中会话')
+                .fontSize(10.5)
                 .fontColor(Light.TEXT_SECONDARY)
             }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-            Text(`${this.activeSubagentCount()}`)
-              .fontSize(28)
-              .fontWeight(600)
-              .letterSpacing(-0.4)
-              .fontColor(Light.TEXT)
+            .alignItems(HorizontalAlign.Start)
           }
           .layoutWeight(1)
-          .padding(16)
-          .borderRadius(22)
-          .linearGradient({
-            angle: 135,
-            colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
-          })
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-          .alignItems(HorizontalAlign.Start)
+          Divider()
+            .vertical(true)
+            .height(32)
+            .strokeWidth(0.5)
+            .color(Light.DIVIDER)
+          Row({ space: 10 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.person_2'))
+                .fontSize(15)
+                .fontColor([Light.SUCCESS])
+            }
+            .width(34)
+            .height(34)
+            .borderRadius(12)
+            .backgroundColor(Light.SUCCESS_SOFT)
+            Column({ space: 1 }) {
+              Text(`${this.activeSubagentCount()}`)
+                .fontSize(22)
+                .fontWeight(700)
+                .letterSpacing(-0.3)
+                .fontColor(Light.TEXT)
+              Text('活跃子智能体')
+                .fontSize(10.5)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+          }
+          .layoutWeight(1)
+          .padding({ left: 12 })
         }
         .width('100%')
+        .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+        .borderRadius(22)
+        .backgroundColor(Light.SURFACE)
+        .border({ width: 0.5, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .alignItems(VerticalAlign.Center)
 
         this.StatusHint()
 
         this.SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
         if (this.mainRunningSessions().length === 0) {
-          this.EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的会话', '会话开始运行后，这里会实时显示正在执行的任务。')
+          this.TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
         } else {
           Column() {
             ForEach(this.mainRunningSessions(), (item: SessionListItem, index: number) => {
@@ -8232,13 +8281,12 @@ this.ComposerChip('camera', '拍照', false)
                   Stack({ alignContent: Alignment.Center }) {
                     SymbolGlyph($r('sys.symbol.doc_text'))
                       .fontSize(18)
-                      .fontColor([Light.ICON])
+                      .fontColor([Light.ACCENT])
                   }
                   .width(40)
                   .height(40)
                   .borderRadius(13)
-                  .backgroundColor(Light.TILE_BG)
-                  .border({ width: 0.5, color: Light.TILE_BORDER })
+                  .backgroundColor(Light.ACCENT_SOFT)
                   Column({ space: 3 }) {
                     Row({ space: 6 }) {
                       Text(this.sessionTitle(item))
@@ -8281,7 +8329,7 @@ this.ComposerChip('camera', '拍照', false)
                   Divider()
                     .strokeWidth(0.5)
                     .color(Light.DIVIDER)
-                    .margin({ left: 68, right: 16 })
+                    .margin({ left: 66, right: 16 })
                 }
               }
               .width('100%')
@@ -8296,7 +8344,7 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('子智能体', `${this.activeSubagentCount()}`)
         if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
-          this.EmptyCard($r('sys.symbol.person_2'), '当前没有活跃的子智能体', '会话委派子智能体后，执行内容会显示在这里。')
+          this.TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
         } else {
           if (this.runningSubagentSessions().length > 0) {
             Column() {
@@ -8314,13 +8362,12 @@ this.ComposerChip('camera', '拍照', false)
                     Stack({ alignContent: Alignment.Center }) {
                       SymbolGlyph($r('sys.symbol.person_2'))
                         .fontSize(17)
-                        .fontColor([Light.ICON])
+                        .fontColor([Light.SUCCESS])
                     }
                     .width(40)
                     .height(40)
                     .borderRadius(13)
-                    .backgroundColor(Light.TILE_BG)
-                    .border({ width: 0.5, color: Light.TILE_BORDER })
+                    .backgroundColor(Light.SUCCESS_SOFT)
                     Column({ space: 3 }) {
                       Row({ space: 6 }) {
                         Text(this.sessionTitle(item))
@@ -8369,16 +8416,17 @@ this.ComposerChip('camera', '拍照', false)
             .borderRadius(22)
             .backgroundColor(Light.SURFACE)
             .border({ width: 0.5, color: Light.BORDER })
+            .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           }
           if (this.subagentTrajectoryItems().length > 0) {
             Column({ space: 8 }) {
               Row({ space: 6 }) {
                 SymbolGlyph($r('sys.symbol.person_2'))
-                  .fontSize(14)
-                  .fontColor([Light.ACCENT])
-                Text('当前会话子智能体')
                   .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
+                  .fontColor([Light.ACCENT])
+                Text('当前会话')
+                  .fontSize(12)
+                  .fontWeight(500)
                   .fontColor(Light.TEXT_SECONDARY)
                 Blank()
                 Text('运行中')
@@ -8427,9 +8475,10 @@ this.ComposerChip('camera', '拍照', false)
                 }
                 .width('100%')
                 .padding(12)
-                .borderRadius(16)
+                .borderRadius(18)
                 .backgroundColor(Light.SURFACE)
                 .border({ width: 0.5, color: Light.BORDER })
+                .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
                 .alignItems(HorizontalAlign.Start)
                 .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => {
@@ -8445,7 +8494,7 @@ this.ComposerChip('camera', '拍照', false)
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 18, bottom: 110 })
+      .padding({ left: 16, right: 16, top: 16, bottom: 110 })
     }
     .width('100%')
     .height('100%')
@@ -8468,7 +8517,6 @@ this.ComposerChip('camera', '拍照', false)
       this.hub.refreshSessions().catch((_err: Object): void => {});
     })
   }
-
   // ───────────────────────── 我的 ─────────────────────────
 
   /** 界面风格卡片：纯文字信息，无图形装饰；当前项用强调色边框与文字标签区分。 */
