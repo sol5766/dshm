@@ -108,6 +108,7 @@ import {
   immersiveMaterialSupported,
   isOpenableUrl,
   openExternalUrl,
+  hapticTap,
   tintedMaterial,
   UiStyle
 } from 'platform';
@@ -10035,7 +10036,12 @@ this.ComposerChip('camera', '拍照', false)
               }
             })
             .onChange((index: number) => {
-              this.tab = this.tabFromIndex(index);
+              const nextTab: string = this.tabFromIndex(index);
+              const switched: boolean = nextTab !== this.tab;
+              this.tab = nextTab;
+              if (switched) {
+                hapticTap().catch((_err: Object): void => {});
+              }
             })
           }
         }
