@@ -164,6 +164,7 @@ class Light {
   static get BUBBLE(): string { return NATIVE_DARK ? '#2F5BD8' : '#2A5CE6'; }
   static get ACCENT_SOFT(): string { return NATIVE_DARK ? '#182130' : '#EDF2FA'; }
   static get ON_ACCENT(): string { return NATIVE_DARK ? '#0B1220' : '#FFFFFF'; }
+  static get PRESS_BG(): string { return NATIVE_DARK ? '#14FFFFFF' : '#0D000000'; }
   static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#12161E' : '#F6F8FC'; }
   static get TEXT(): string { return NATIVE_DARK ? '#F4F5F7' : '#12151B'; }
   static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A0A6B2' : '#667085'; }
@@ -3434,6 +3435,7 @@ export struct MobileShell {
       .justifyContent(FlexAlign.Center)
       .borderRadius(16)
       .backgroundColor(this.tab === tab && !this.detailOpen ? Light.ACCENT_SOFT : Color.Transparent)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
       .onClick(() => {
         this.switchTab(tab);
       })
@@ -3568,6 +3570,8 @@ export struct MobileShell {
     .height(66)
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
+    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.openSession(item);
     })
@@ -3583,6 +3587,7 @@ export struct MobileShell {
     .backgroundColor(Light.SURFACE)
     .border({ width: 0.5, color: Light.BORDER })
     .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
   }
 
   @Builder
@@ -3711,6 +3716,8 @@ export struct MobileShell {
     .layoutWeight(1)
     .height(30)
     .alignItems(VerticalAlign.Center)
+    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.onHomeMeta(kind);
     })
@@ -3763,6 +3770,7 @@ export struct MobileShell {
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .accessibilityText('新建会话')
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.openNewSessionSheet();
             })
@@ -3788,8 +3796,10 @@ export struct MobileShell {
             .padding({ left: 11, right: 10 })
             .borderRadius(18)
             .backgroundColor(Light.SURFACE_ALT)
+            .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.openModelSheet('default');
             })
@@ -3806,6 +3816,7 @@ export struct MobileShell {
             .accessibilityText('发送消息')
             .enabled(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE)
             .opacity(this.draft.trim().length > 0 && !this.sending && this.snap.phase === HubPhase.LIVE ? 1 : 0.35)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.quickSend().catch((_err: Object) => {});
             })
@@ -3833,6 +3844,7 @@ export struct MobileShell {
         .padding({ left: 14, right: 14 })
         .borderRadius(22)
         .backgroundColor(Light.TOOLBAR_BG)
+        .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
 
@@ -3897,6 +3909,7 @@ export struct MobileShell {
           .backgroundColor(Light.CARD_STRONG)
           .border({ width: 0.5, color: Light.CARD_BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => {
             this.switchTab(TAB_TASKS);
           })
@@ -3960,6 +3973,7 @@ export struct MobileShell {
       .accessibilityText('新建会话')
       .systemMaterial(tintedMaterial('thick', true,
         this.nativeDark ? '#997AA7FF' : '#992A5CE6', true))
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
       })
@@ -3983,6 +3997,7 @@ export struct MobileShell {
           .borderRadius(12)
           .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
           .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => { this.showArchived = false; })
         Text(`归档 ${this.snap.archivedSessionIds.length}`)
           .fontSize(13)
@@ -3994,6 +4009,7 @@ export struct MobileShell {
           .borderRadius(12)
           .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
           .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick(() => { this.showArchived = true; })
       }
       .width('100%')
@@ -4060,6 +4076,8 @@ export struct MobileShell {
             .border({ width: 0.5, color: Light.BORDER })
             .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
             .alignItems(VerticalAlign.Center)
+            .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.openWorkspaceGroup(group, this.showArchived); })
           }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}`)
         }
@@ -4130,6 +4148,7 @@ export struct MobileShell {
             .layoutWeight(1)
             .backgroundColor(Light.SURFACE_ALT)
             .fontColor(Light.TEXT_SECONDARY)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.decidePending(item, false);
             })
@@ -4140,6 +4159,7 @@ export struct MobileShell {
             .layoutWeight(1)
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.decidePending(item, true);
             })
@@ -4155,6 +4175,7 @@ export struct MobileShell {
               .layoutWeight(1)
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
                 this.answerPending(item, choice.id);
               })
@@ -4240,6 +4261,8 @@ export struct MobileShell {
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
                 .accessibilityText(this.isReasoningExpanded(item.id) ? '思考过程，点击收起' : '思考过程，点击展开')
+                .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => {
                   this.toggleReasoning(item.id);
                 })
@@ -4504,6 +4527,7 @@ export struct MobileShell {
     .backgroundColor(Light.SURFACE_ALT)
     .border({ width: 1, color: Light.DIVIDER })
     .alignItems(VerticalAlign.Top)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.toggleTool(item.id);
     })
@@ -4561,6 +4585,8 @@ export struct MobileShell {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
+            .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.toggleReasoning(entry.id);
             })
@@ -4655,6 +4681,7 @@ export struct MobileShell {
             .borderRadius(14)
             .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.toggleReadAloud(entry);
             })
@@ -4671,6 +4698,7 @@ export struct MobileShell {
             .borderRadius(14)
             .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.shareAssistantText(entry);
             })
@@ -4728,6 +4756,7 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .accessibilityText('返回会话列表')
         .responseRegion({ x: -3, y: -3, width: 44, height: 44 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick(() => {
           this.closeDetail();
         })
@@ -4763,6 +4792,7 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE_ALT)
         .accessibilityText('归档当前会话')
         .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick(() => {
           this.archiveCurrentSession().catch((_err: Object) => {});
         })
@@ -4781,6 +4811,7 @@ export struct MobileShell {
           .padding({ left: 10, right: 12 })
           .borderRadius(17)
           .backgroundColor(Light.DANGER_SOFT)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => {
             this.stopTurn().catch((_err: Object) => {});
           })
@@ -4890,6 +4921,7 @@ export struct MobileShell {
         .borderRadius(16)
         .backgroundColor(Light.ACCENT_SOFT)
         .border({ width: 0.5, color: Light.BORDER })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => {
           this.scrollConversationToBottomNow();
         })
@@ -4926,6 +4958,7 @@ export struct MobileShell {
                   .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                   .borderRadius(10)
                   .backgroundColor(Light.ACCENT_SOFT)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                   .onClick(() => {
                     this.steerQueued(item).catch((_err: Object) => {});
                   })
@@ -4935,6 +4968,7 @@ export struct MobileShell {
                   .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                   .borderRadius(10)
                   .backgroundColor(Light.SURFACE_ALT)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                   .onClick(() => {
                     this.removeQueued(item).catch((_err: Object) => {});
                   })
@@ -4977,6 +5011,7 @@ export struct MobileShell {
                 .padding({ left: 9, right: 8 })
                 .borderRadius(15)
                 .backgroundColor(Light.ACCENT_SOFT)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => {
                   this.removeAttachment(att.receiptId);
                 })
@@ -5031,6 +5066,7 @@ this.ComposerChip('camera', '拍照', false)
           .accessibilityText('发送消息')
           .enabled(this.draft.trim().length > 0 && !this.sending)
           .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.45)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick(() => {
             this.sendDraft().catch((_err: Object) => {});
           })
@@ -5396,6 +5432,8 @@ this.ComposerChip('camera', '拍照', false)
                 .width('100%')
                 .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                 .alignItems(VerticalAlign.Center)
+                .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => { this.openSession(item, true); })
                 if (index < this.mainRunningSessions().length - 1) {
                   Divider()
@@ -5465,6 +5503,8 @@ this.ComposerChip('camera', '拍照', false)
                   .width('100%')
                   .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                   .alignItems(VerticalAlign.Center)
+                  .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                   .onClick(() => { this.openSubagentParent(item); })
                   if (index < this.runningSubagentSessions().length - 1 && this.subagentTrajectoryItems().length === 0) {
                     Divider()
@@ -5542,6 +5582,7 @@ this.ComposerChip('camera', '拍照', false)
                 .backgroundColor(Light.SURFACE)
                 .border({ width: 0.5, color: Light.BORDER })
                 .alignItems(HorizontalAlign.Start)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => {
                   const selected: SessionListItem | undefined = this.selectedSession();
                   if (selected !== undefined) {
@@ -5698,6 +5739,8 @@ this.ComposerChip('camera', '拍照', false)
       offsetX: 0,
       offsetY: 4
     })
+    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       if (style !== UiStyle.HARMONY) {
         this.switchStyle(style).catch((_err: Object) => {});
@@ -5766,6 +5809,7 @@ this.ComposerChip('camera', '拍照', false)
     .borderRadius(16)
     .backgroundColor(this.isActiveHost(id) ? Light.ACCENT_SOFT_2 : Color.Transparent)
     .border({ width: this.isActiveHost(id) ? 1 : 0, color: Light.ACCENT_SOFT })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.selectHost(id, name).catch((_err: Object) => {});
     })
@@ -5893,6 +5937,8 @@ this.ComposerChip('camera', '拍照', false)
     .height(62)
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
+    .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => { this.onMeFeature(action); })
   }
 
@@ -5919,6 +5965,7 @@ this.ComposerChip('camera', '拍照', false)
       offsetX: 0,
       offsetY: 2
     })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => { this.setNativeTheme(mode); })
   }
 
@@ -6061,6 +6108,7 @@ this.ComposerChip('camera', '拍照', false)
             .fontSize(12)
             .fontWeight(500)
             .fontColor(Light.ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.openHostPicker();
             })
@@ -6125,6 +6173,7 @@ this.ComposerChip('camera', '拍照', false)
               .layoutWeight(1)
               .backgroundColor(Light.SURFACE_ALT)
               .fontColor(Light.TEXT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
                 this.loadHosts().catch((_err: Object) => {});
               })
@@ -6134,6 +6183,7 @@ this.ComposerChip('camera', '拍照', false)
               .layoutWeight(1)
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
                 this.startOrRefresh(true).catch((_err: Object) => {});
               })
@@ -6218,6 +6268,8 @@ this.ComposerChip('camera', '拍照', false)
     .padding({ left: 10, right: 12 })
     .borderRadius(17)
     .backgroundColor(active ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
     .onClick(() => {
       this.onComposerChip(kind);
     })
@@ -6239,6 +6291,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.SURFACE_ALT)
             .accessibilityText('返回模型列表')
             .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.modelPickModel = '';
               this.modelPickProvider = '';
@@ -6270,6 +6323,7 @@ this.ComposerChip('camera', '拍照', false)
                 .padding({ left: 14, right: 14, top: 8, bottom: 8 })
                 .borderRadius(14)
                 .backgroundColor(this.modelPickEffort === effort ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick(() => { this.modelPickEffort = effort; })
             }, (effort: string) => effort)
           }
@@ -6282,6 +6336,7 @@ this.ComposerChip('camera', '拍照', false)
             .width('100%')
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.applyModelSelection(this.modelPickProvider, this.modelPickModel,
                 this.modelPickName, this.modelPickEffort).catch((_err: Object) => {});
@@ -6327,6 +6382,7 @@ this.ComposerChip('camera', '拍照', false)
             .borderRadius(16)
             .backgroundColor(this.currentModelProvider === model.provider && this.currentModelId === model.modelId
               ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.pickModel(model); })
           }, (model: ModelOption) => `${model.provider}/${model.modelId}`)
         }
@@ -6359,6 +6415,7 @@ this.ComposerChip('camera', '拍照', false)
             .padding({ left: 14, right: 14, top: 8, bottom: 8 })
             .borderRadius(15)
             .backgroundColor(this.permissionTarget === 'default' ? Light.ACCENT_SOFT : Light.TRACK_BG)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               if (this.permissionTarget !== 'default') {
                 this.permissionTarget = 'default';
@@ -6376,6 +6433,7 @@ this.ComposerChip('camera', '拍照', false)
             .padding({ left: 14, right: 14, top: 8, bottom: 8 })
             .borderRadius(15)
             .backgroundColor(this.permissionTarget === 'session' ? Light.ACCENT_SOFT : Light.TRACK_BG)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               if (this.permissionTarget !== 'session') {
                 this.permissionTarget = 'session';
@@ -6466,6 +6524,7 @@ this.ComposerChip('camera', '拍照', false)
             .borderRadius(12)
             .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.permissionAck = !this.permissionAck; })
             Row({ space: 8 }) {
               Button(this.permissionConfirmCancelLabel())
@@ -6474,6 +6533,7 @@ this.ComposerChip('camera', '拍照', false)
                 .layoutWeight(1)
                 .backgroundColor(Light.SURFACE_ALT)
                 .fontColor(Light.TEXT_SECONDARY)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick(() => {
                   this.permissionPending = '';
                   this.permissionAck = false;
@@ -6485,6 +6545,7 @@ this.ComposerChip('camera', '拍照', false)
                 .backgroundColor(Light.DANGER)
                 .fontColor(Light.ON_ACCENT)
                 .enabled(this.permissionAck && !this.permissionBusy)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick(() => {
                   this.applyPermission(this.permissionPending).catch((_err: Object) => {});
                 })
@@ -6521,6 +6582,7 @@ this.ComposerChip('camera', '拍照', false)
             .width('100%')
             .backgroundColor(Light.ACCENT_SOFT)
             .fontColor(Light.ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
             })
@@ -6568,6 +6630,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(this.permissionCurrentFor(this.permissionTarget) === opt.value
               ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
             .opacity(this.permissionCanEdit() ? 1 : 0.55)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               if (this.permissionCanEdit()) {
                 this.choosePermission(opt.value);
@@ -6638,6 +6701,7 @@ this.ComposerChip('camera', '拍照', false)
             .padding(12)
             .borderRadius(16)
             .backgroundColor(Light.SURFACE_ALT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.chooseCommand(cmd); })
           }, (cmd: CommandCandidate) => `${cmd.name}|${cmd.args}`)
         }
@@ -6684,6 +6748,7 @@ this.ComposerChip('camera', '拍照', false)
           .padding({ left: 12, right: 12 })
           .backgroundColor(Light.SURFACE_ALT)
           .fontColor(Light.TEXT)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick(() => {
             if (this.snap.selectedSessionId.length > 0) {
               this.hub.openWorkspace(this.snap.selectedSessionId).catch((_err: Object) => {});
@@ -6710,6 +6775,7 @@ this.ComposerChip('camera', '拍照', false)
             Text('关闭')
               .fontSize(12)
               .fontColor(Light.ACCENT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.hub.closeFilePreview(); })
           }
           .width('100%')
@@ -6780,6 +6846,8 @@ this.ComposerChip('camera', '拍照', false)
               .height(40)
               .padding({ left: 16 + row.depth * 16, right: 16 })
               .alignItems(VerticalAlign.Center)
+              .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.tapFileNode(row.node); })
             }, (row: FileTreeRow) => `${row.node.path}|${row.node.loaded ? '1' : '0'}`)
           }
@@ -6837,6 +6905,7 @@ this.ComposerChip('camera', '拍照', false)
             .padding({ left: 16, right: 16 })
             .backgroundColor(Light.ACCENT_SOFT)
             .fontColor(Light.ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => { this.openModelSheet('default'); })
         }
         .width('100%')
@@ -6896,6 +6965,8 @@ this.ComposerChip('camera', '拍照', false)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
+        .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
         .onClick(() => { this.openAddModelSheet(); })
 
         this.SectionTitle('可用模型与提供方', `${this.snap.models.length}`)
@@ -6951,6 +7022,7 @@ this.ComposerChip('camera', '拍照', false)
               .padding({ left: 12, right: 12, top: 10, bottom: 10 })
               .alignItems(VerticalAlign.Center)
               .accessibilityText(`${model.modelName.length > 0 ? model.modelName : model.modelId}，${model.providerName.length > 0 ? model.providerName : model.provider}`)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.openModelSheet('default'); })
 
               if (index < this.snap.models.length - 1) {
@@ -7101,6 +7173,7 @@ this.ComposerChip('camera', '拍照', false)
                   Text(cred.configured ? '修改' : '设置')
                     .fontSize(13)
                     .fontColor(Light.ACCENT)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                     .onClick(() => {
                       this.credentialEditing = cred.ref;
                       this.credentialDraft = '';
@@ -7111,6 +7184,7 @@ this.ComposerChip('camera', '拍照', false)
                   Text('清除')
                     .fontSize(13)
                     .fontColor(Light.DANGER)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                     .onClick(() => { this.clearCredential(cred.ref).catch((_err: Object) => {}); })
                 }
               }
@@ -7132,12 +7206,14 @@ this.ComposerChip('camera', '拍照', false)
                     .backgroundColor(Light.ACCENT)
                     .fontColor(Light.ON_ACCENT)
                     .enabled(!this.credentialBusy && this.credentialDraft.length > 0)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                     .onClick(() => { this.saveCredential().catch((_err: Object) => {}); })
                   Button('取消')
                     .fontSize(12)
                     .height(40)
                     .backgroundColor(Light.SURFACE_ALT)
                     .fontColor(Light.TEXT_SECONDARY)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                     .onClick(() => { this.credentialEditing = ''; this.credentialDraft = ''; })
                 }
                 .width('100%')
@@ -7435,15 +7511,18 @@ this.ComposerChip('camera', '拍照', false)
                   Text('查看')
                     .fontSize(12)
                     .fontColor(Light.ACCENT)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                     .onClick(() => { this.viewPreset(preset).catch((_err: Object) => {}); })
                   Text('复制')
                     .fontSize(12)
                     .fontColor(Light.ACCENT)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                     .onClick(() => { this.startCopyPreset(preset); })
                   if (!presetIsBundled(preset)) {
                     Text('删除')
                       .fontSize(12)
                       .fontColor(Light.DANGER)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                       .onClick(() => { this.deletePreset(preset.id).catch((_err: Object) => {}); })
                   }
                 }
@@ -7477,6 +7556,7 @@ this.ComposerChip('camera', '拍照', false)
                       .layoutWeight(1)
                       .backgroundColor(Light.SURFACE)
                       .fontColor(Light.TEXT_SECONDARY)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                       .onClick(() => { this.presetFromId = ''; })
                     Button('确认复制')
                       .fontSize(12)
@@ -7485,6 +7565,7 @@ this.ComposerChip('camera', '拍照', false)
                       .backgroundColor(Light.ACCENT)
                       .fontColor(Light.ON_ACCENT)
                       .enabled(this.presetCopyId.trim().length > 0 && this.presetCopyName.trim().length > 0)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                       .onClick(() => { this.confirmCopyPreset().catch((_err: Object) => {}); })
                   }
                   .width('100%')
@@ -7506,6 +7587,7 @@ this.ComposerChip('camera', '拍照', false)
                     Text('关闭')
                       .fontSize(12)
                       .fontColor(Light.ACCENT)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                       .onClick(() => {
                         this.presetViewId = '';
                         this.presetViewText = '';
@@ -7602,6 +7684,7 @@ this.ComposerChip('camera', '拍照', false)
               Text('编辑')
                 .fontSize(12)
                 .fontColor(Light.ACCENT)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
                 .onClick(() => { this.startSettingEdit(item); })
             }
           }
@@ -7630,6 +7713,7 @@ this.ComposerChip('camera', '拍照', false)
                 .borderRadius(12)
                 .backgroundColor(item.textValue === choice.value ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
                 .opacity(this.settingWritable(item) ? 1 : 0.6)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick(() => {
                   if (this.settingWritable(item)) {
                     this.chooseSettingItem(item, choice.value);
@@ -7653,6 +7737,7 @@ this.ComposerChip('camera', '拍照', false)
                 .borderRadius(12)
                 .backgroundColor(item.textValue === opt ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
                 .opacity(this.settingWritable(item) ? 1 : 0.6)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                 .onClick(() => {
                   if (this.settingWritable(item)) {
                     this.chooseSettingItem(item, opt);
@@ -7682,12 +7767,14 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
             .enabled(!this.settingBusy)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => { this.saveSettingEdit(item).catch((_err: Object) => {}); })
           Button('取消')
             .fontSize(12)
             .height(38)
             .backgroundColor(Light.SURFACE_ALT)
             .fontColor(Light.TEXT_SECONDARY)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.settingEditKey = '';
               this.settingEditDraft = '';
@@ -7714,6 +7801,7 @@ this.ComposerChip('camera', '拍照', false)
           Text('恢复默认')
             .fontSize(12)
             .fontColor(Light.ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => { this.unsetSettingItem(item).catch((_err: Object) => {}); })
         }
         .width('100%')
@@ -7822,6 +7910,7 @@ this.ComposerChip('camera', '拍照', false)
               .height(34)
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.openPermissionSheet('default'); })
           }
           .width('100%')
@@ -7867,6 +7956,7 @@ this.ComposerChip('camera', '拍照', false)
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
               .enabled(this.snap.selectedSessionId.length > 0)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.openPermissionSheet('session'); })
           }
           .width('100%')
@@ -7890,6 +7980,7 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .backgroundColor(Light.ACCENT_SOFT)
           .fontColor(Light.ACCENT)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick(() => {
             this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
           })
@@ -8059,6 +8150,7 @@ this.ComposerChip('camera', '拍照', false)
               .layoutWeight(1)
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.diagnoseNow().catch((_err: Object) => {}); })
             Button('清理本机缓存')
               .fontSize(13)
@@ -8066,6 +8158,7 @@ this.ComposerChip('camera', '拍照', false)
               .layoutWeight(1)
               .backgroundColor(Light.SURFACE_ALT)
               .fontColor(Light.TEXT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
                 this.hub.clearLocalCache();
                 this.diagnosticsNote = '已清理本机缓存';
@@ -8237,6 +8330,7 @@ this.ComposerChip('camera', '拍照', false)
               .fontSize(13)
               .fontColor(Light.ACCENT)
               .padding({ left: 8, right: 4, top: 6, bottom: 6 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.openWorkspaceSheet(); })
           }
           .width('100%')
@@ -8280,6 +8374,7 @@ this.ComposerChip('camera', '拍照', false)
               .borderRadius(14)
               .backgroundColor(this.newModelProvider === model.provider && this.newModelId === model.modelId
                 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.pickNewSessionModel(model); })
             }, (model: ModelOption) => `new-model:${model.provider}/${model.modelId}`)
           }
@@ -8294,6 +8389,7 @@ this.ComposerChip('camera', '拍照', false)
           .backgroundColor(Light.ACCENT)
           .fontColor(Light.ON_ACCENT)
           .enabled(!this.creatingSession)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => {
             this.confirmNewSession().catch((_err: Object) => {});
           })
@@ -8346,6 +8442,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
             .enabled(!this.scanning && !this.pairingBusy)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.scanPairing().catch((_err: Object) => {});
             })
@@ -8378,6 +8475,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT_SOFT)
             .fontColor(Light.ACCENT)
             .enabled(!this.pairingBusy && this.pairingUri.trim().length > 0)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.handlePairingText(this.pairingUri).catch((_err: Object) => {});
             })
@@ -8479,6 +8577,7 @@ this.ComposerChip('camera', '拍照', false)
                   .backgroundColor(Light.ACCENT_SOFT)
                   .fontColor(Light.ACCENT)
                   .enabled(!this.pairingBusy)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                   .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
                 Button('停止被连接')
                   .fontSize(12)
@@ -8487,6 +8586,7 @@ this.ComposerChip('camera', '拍照', false)
                   .backgroundColor(Light.SURFACE_ALT)
                   .fontColor(Light.TEXT_SECONDARY)
                   .enabled(!this.pairingBusy)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                   .onClick(() => { this.stopHostPairing().catch((_err: Object) => {}); })
               }
               .width('100%')
@@ -8505,6 +8605,7 @@ this.ComposerChip('camera', '拍照', false)
               .backgroundColor(Light.ACCENT)
               .fontColor(Light.ON_ACCENT)
               .enabled(!this.pairingBusy)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.generateHostPairing().catch((_err: Object) => {}); })
           }
         }
@@ -8600,6 +8701,7 @@ this.ComposerChip('camera', '拍照', false)
               .borderRadius(10)
               .backgroundColor(Light.ACCENT_SOFT)
               .opacity(this.deviceDiscovering ? 0.5 : 1)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => {
                 if (!this.deviceDiscovering) {
                   this.discoverDevicePort().catch((_err: Object) => {});
@@ -8633,6 +8735,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
             .enabled(!this.deviceBusy && !this.deviceAuthorized)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => { this.authorizeDevice().catch((_err: Object) => {}); })
           Row({ space: 10 }) {
             Column({ space: 2 }) {
@@ -8660,6 +8763,7 @@ this.ComposerChip('camera', '拍照', false)
             .width('100%')
             .backgroundColor(Light.SURFACE_ALT)
             .fontColor(Light.TEXT_SECONDARY)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
               this.deviceNote = '';
               this.refreshDeviceControl().catch((_err: Object) => {});
@@ -8745,6 +8849,7 @@ this.ComposerChip('camera', '拍照', false)
             .width('100%')
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.openNativeCloudSync(); })
         }
         .width('100%')
@@ -8858,6 +8963,7 @@ this.ComposerChip('camera', '拍照', false)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(11)
               .backgroundColor(this.floatingOpacity === 100 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.saveFloating({ 'opacity': 100 }).catch((_err: Object) => {}); })
             Text('85%')
               .fontSize(12)
@@ -8865,6 +8971,7 @@ this.ComposerChip('camera', '拍照', false)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(11)
               .backgroundColor(this.floatingOpacity === 85 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.saveFloating({ 'opacity': 85 }).catch((_err: Object) => {}); })
             Text('70%')
               .fontSize(12)
@@ -8872,6 +8979,7 @@ this.ComposerChip('camera', '拍照', false)
               .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(11)
               .backgroundColor(this.floatingOpacity === 70 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
               .onClick(() => { this.saveFloating({ 'opacity': 70 }).catch((_err: Object) => {}); })
           }
           .width('100%')
@@ -8933,6 +9041,7 @@ this.ComposerChip('camera', '拍照', false)
         width: this.floatingBg.toLowerCase() === color.toLowerCase() ? 2 : 0,
         color: Light.TEXT
       })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
       .onClick(() => {
         this.saveFloating({ 'bgColor': color }).catch((_err: Object) => {});
       })
@@ -9011,6 +9120,7 @@ this.ComposerChip('camera', '拍照', false)
                   .padding({ left: 12, right: 12, top: 8, bottom: 8 })
                   .borderRadius(14)
                   .backgroundColor(this.addModelApi === api ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
                   .onClick(() => { this.addModelApi = api; })
               }, (api: string) => api)
             }
@@ -9078,6 +9188,7 @@ this.ComposerChip('camera', '拍照', false)
             .layoutWeight(1)
             .backgroundColor(Light.SURFACE_ALT)
             .fontColor(Light.TEXT_SECONDARY)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.showSheet('modelsettings'); })
           Button(this.addModelBusy ? '正在保存…' : '添加')
             .fontSize(13)
@@ -9087,6 +9198,7 @@ this.ComposerChip('camera', '拍照', false)
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
             .enabled(!this.addModelBusy)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.submitAddModel().catch((_err: Object) => {}); })
         }
         .width('100%')
@@ -9128,6 +9240,8 @@ this.ComposerChip('camera', '拍照', false)
                 }
               }
               .width('100%')
+              .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
               .onClick(() => { this.openSession(item); })
             }, (item: SessionListItem) => item.id)
           }
@@ -9194,6 +9308,7 @@ this.ComposerChip('camera', '拍照', false)
           .backgroundColor(Light.ACCENT)
           .fontColor(Light.ON_ACCENT)
           .enabled(!this.workspacePicking)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick(() => {
             this.pickNewWorkspace().catch((_err: Object) => {});
           })
@@ -9233,6 +9348,8 @@ this.ComposerChip('camera', '拍照', false)
           .borderRadius(14)
           .backgroundColor(this.selectedWorkspacePath.length === 0 ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
           .alignItems(VerticalAlign.Center)
+          .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
           .onClick(() => { this.selectDefaultWorkspace(); })
 
           ForEach(this.pickerWorkspaceRows(), (row: WorkspaceRow) => {
@@ -9272,6 +9389,7 @@ this.ComposerChip('camera', '拍照', false)
             .borderRadius(14)
             .backgroundColor(row.path === this.selectedWorkspacePath ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => {
               this.chooseWorkspaceRow(row).catch((_err: Object) => {});
             })
@@ -9340,6 +9458,7 @@ this.ComposerChip('camera', '拍照', false)
           .border({ width: 0.5, color: Light.TILE_BORDER })
           .accessibilityText('返回')
           .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
           .onClick(() => { this.sheetGoBack(); })
         }
         if (this.sheetHasHeader()) {
@@ -9374,6 +9493,7 @@ this.ComposerChip('camera', '拍照', false)
         .border({ width: 0.5, color: Light.TILE_BORDER })
         .accessibilityText('关闭')
         .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick(() => { this.closeSheet(); })
       }
       .width('100%')
@@ -9461,6 +9581,7 @@ this.ComposerChip('camera', '拍照', false)
         .border({ width: 0.5, color: Light.TILE_BORDER })
         .accessibilityText('关闭主机选择')
         .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick(() => {
           this.hostPickerOpen = false;
         })
@@ -9476,6 +9597,7 @@ this.ComposerChip('camera', '拍照', false)
         .backgroundColor(Light.ACCENT_SOFT)
         .fontColor(Light.ACCENT)
         .enabled(!this.hostsChecking && !this.connectBusy)
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick(() => {
           this.detectHosts(true).catch((_err: Object) => {});
         })
@@ -9510,6 +9632,7 @@ this.ComposerChip('camera', '拍照', false)
         .fontColor(Light.ACCENT)
         .width('100%')
         .padding({ left: 4, top: 4, bottom: 2 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
         .onClick(() => {
           this.hostPickerOpen = false;
           this.openPairingSheet();
