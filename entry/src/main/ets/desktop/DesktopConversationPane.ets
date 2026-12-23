@@ -1185,6 +1185,9 @@ export struct DesktopConversationPane {
   private sessionPanelScrollDirection: number = 0;
   private sessionPanelScrollTimer: number = -1;
   @State private transcriptTop: number = 0;
+  /** R228：滚动窗口内暂时卸载区域 ArkWeb 面，停止滚动后 onAppear 重建恢复。 */
+  @State private transcriptScrolling: boolean = false;
+  private transcriptScrollIdleTimer: number = -1;
   private sessionPanelFocusTimer: number = -1;
   @State private historyProcessing: boolean = false;
   /**
@@ -1510,6 +1513,11 @@ export struct DesktopConversationPane {
       clearTimeout(this.scrollTimer);
       this.scrollTimer = -1;
     }
+    if (this.transcriptScrollIdleTimer !== -1) {
+      clearTimeout(this.transcriptScrollIdleTimer);
+      this.transcriptScrollIdleTimer = -1;
+    }
+    if (this.transcriptScrolling) { this.transcriptScrolling = false; }
     this.tailFollowPending = false;
     this.tailFollowAt = 0;
   }
@@ -2766,6 +2774,15 @@ export struct DesktopConversationPane {
     if (this.scrollTimer >= 0) { clearTimeout(this.scrollTimer); this.scrollTimer = -1; }
     this.tailFollowPending = false;
     this.onEarlier();
+  }
+
+  private markTranscriptScrolling(): void {
+    if (!this.transcriptScrolling) { this.transcriptScrolling = true; }
+    if (this.transcriptScrollIdleTimer !== -1) { clearTimeout(this.transcriptScrollIdleTimer); }
+    this.transcriptScrollIdleTimer = setTimeout((): void => {
+      this.transcriptScrollIdleTimer = -1;
+      if (this.transcriptScrolling) { this.transcriptScrolling = false; }
+    }, 700);
   }
 
   private trackChatScroll(): void {
@@ -8397,6 +8414,7 @@ export struct DesktopConversationPane {
           this.yieldTailToReader(offset, source);
         })
         .onDidScroll((offset: number, _state: ScrollState): void => {
+          this.markTranscriptScrolling();
           this.reasoningStickyScroll.refresh(this.getUIContext());
           this.trackChatScroll();
           this.onTranscriptScroll();
@@ -8833,7 +8851,7 @@ export struct DesktopConversationPane {
    */
   @Builder
   private ConversationRegionLayers() {
-    if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&
+    if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && !this.transcriptScrolling && this.pluginLaunchUrl.length > 0 &&
       this.sessionId.length > 0) {
       Stack({ alignContent: Alignment.TopStart }) {
         DesktopConversationRegionSurface({ launchUrl: this.pluginLaunchUrl,

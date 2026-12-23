@@ -134,7 +134,7 @@ function validate(input) {
     'pane：门禁翻假必须清掉逐槽 / 整域 / 轨迹结论，交还原生');
   need(pane.includes('return this.pluginCompatible && !this.embedded && this.sessionId.length > 0 &&'),
     'pane：conversation-node 1vp 探针（userNodeProbeAvailable）必须受门禁');
-  need(pane.includes('if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&'),
+  need(pane.includes('if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && !this.transcriptScrolling && this.pluginLaunchUrl.length > 0 &&'),
     'pane：conversation-header 整域探针必须受门禁');
   need((pane.match(/pageVisible: this\.pageVisible, pluginEpoch: this\.pluginEpoch,/g) ?? []).length === 2,
     'pane：header / body 两块整域面都要接 pageVisible 与 pluginEpoch（启停立即重探）');
@@ -266,8 +266,8 @@ if (process.argv.includes('--self-test')) {
   }, /PluginCatalogBootstrap/);
   expectRed('旧零第三方仍挂（会话整域探针）', (m) => {
     m.pane = replaceOnce(m.pane,
-      'if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&',
-      'if (!this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&');
+      'if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && !this.transcriptScrolling && this.pluginLaunchUrl.length > 0 &&',
+      'if (!this.embedded && !this.pluginToolsOpen && !this.transcriptScrolling && this.pluginLaunchUrl.length > 0 &&');
   }, /conversation-header/);
   expectRed('无插件轨迹页不挂载透明面', (m) => {
     m.pane = replaceOnce(m.pane, 'return this.pluginCompatible && this.showTrajectory &&', 'return this.showTrajectory &&');

@@ -218,6 +218,15 @@ function judge(input) {
     problems.push('✗ F1 延后任务缺 done/available 守卫：已完成或不可用任务不得在 drain 里重复执行');
   }
 
+  /* ── G. 滚动期区域 ArkWeb 面休眠：滚动窗口卸载，停止后重建 ───────────── */
+  if (!pane.includes('!this.transcriptScrolling &&') || !pane.includes('this.markTranscriptScrolling();')) {
+    problems.push('✗ G1 区域 ArkWeb 面未按滚动窗口休眠：滚动期间必须卸载常驻区域面，停止后 onAppear 重建');
+  }
+  if (!pane.includes('this.transcriptScrollIdleTimer = setTimeout(') ||
+    !pane.includes('if (this.transcriptScrolling) { this.transcriptScrolling = false; }')) {
+    problems.push('✗ G1 滚动休眠缺定时恢复：停止滚动后必须结束休眠窗口并恢复区域面');
+  }
+
   return problems;
 }
 
@@ -271,7 +280,9 @@ if (process.argv.includes('--self-test')) {
       s.replace('this.stopFollow?.();', '/* stopFollow released */')), /E2/],
     ['F1 冷启任务去掉单飞登记', mutate('startup', (s) =>
       s.replace('if (!tasks.has(key)) tasks.set(key, { run, available, done: false });',
-        'tasks.set(key, { run, available, done: false });')), /F1/]
+        'tasks.set(key, { run, available, done: false });')), /F1/],
+    ['G1 滚动休眠条件被移除', mutate('pane', (s) =>
+      s.replace('!this.transcriptScrolling &&', '')), /G1/]
   ];
 
   let missed = 0;

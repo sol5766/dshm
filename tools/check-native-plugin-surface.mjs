@@ -10589,7 +10589,7 @@ function checkEmbeddedComposerSurfaceBoundary(paneSource = conversationPane) {
     ['plugin-tools/session-panel', method('private pluginToolsAvailable(): boolean {').includes('if (this.embedded) { return false; }')],
     ['conversation-header', method('private regionHeaderReplacesNative(): boolean {').includes('!this.embedded')],
     ['conversation-body', method('private regionBodyReplacesNative(): boolean {').includes('!this.embedded') &&
-      paneSource.includes('if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && this.pluginLaunchUrl.length > 0 &&')],
+      paneSource.includes('if (this.pluginCompatible && !this.embedded && !this.pluginToolsOpen && !this.transcriptScrolling && this.pluginLaunchUrl.length > 0 &&')],
     ['session-panel', paneSource.includes('if (!this.embedded) {\n        this.SessionPanel()\n      }')],
     ['input-trigger', paneSource.includes("this.palette === 'reference' && this.referenceToken !== undefined && this.sessionId.length > 0 &&\n        !this.embedded && this.pluginLaunchUrl.length > 0 && this.pluginCompatible")],
     ['node/user probes', method('private userNodeProbeAvailable(): boolean {').includes('!this.embedded') &&
