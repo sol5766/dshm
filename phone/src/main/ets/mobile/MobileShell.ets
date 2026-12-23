@@ -573,6 +573,8 @@ export struct MobileShell {
   @State private deviceNote: string = '';
   @State private deviceBusy: boolean = false;
   @State private deviceDiscovering: boolean = false;
+  /** 设备控制子页：'' 主列表 | headset 耳机语音 | wireless 无线调试 */
+  @State private devicePage: string = '';
   /** 鸿蒙特性（悬浮球/隐私/云同步/后台继续任务） */
   @State private backgroundTransferEnabled: boolean = true;
   @State private floatingEnabled: boolean = false;
@@ -588,6 +590,8 @@ export struct MobileShell {
   @State private floatingWaiting: number = 0;
   @State private floatingNote: string = '';
   @State private floatingBusy: boolean = false;
+  /** 鸿蒙特性子页：'' 主列表 | cloud 云同步 | floating 悬浮球 | privacy 后台与隐私 */
+  @State private harmonyPage: string = '';
   /** 新增模型提供方 */
   @State private addModelRoute: string = '';
   @State private addModelName: string = '';
@@ -1832,9 +1836,23 @@ export struct MobileShell {
     } catch (_e) { /* ignore */ }
   }
 
+  private openDevicePage(page: string): void {
+    this.devicePage = page;
+    this.deviceNote = '';
+  }
+
+  private backDevicePage(): void {
+    if (this.deviceBusy || this.deviceDiscovering) {
+      return;
+    }
+    this.devicePage = '';
+    this.deviceNote = '';
+  }
+
   private openDeviceControlSheet(): void {
     this.deviceNote = '';
     this.deviceBusy = false;
+    this.devicePage = '';
     this.showSheet('devicecontrol');
     this.refreshDeviceControl().catch((_err: Object) => {});
   }
@@ -1927,8 +1945,19 @@ export struct MobileShell {
     }
   }
 
+  private openHarmonyPage(page: string): void {
+    this.harmonyPage = page;
+    this.floatingNote = '';
+  }
+
+  private backHarmonyPage(): void {
+    this.harmonyPage = '';
+    this.floatingNote = '';
+  }
+
   private openHarmonySheet(): void {
     this.floatingNote = '';
+    this.harmonyPage = '';
     this.showSheet('harmony');
     this.refreshFloating().catch((_err: Object) => {});
     if (this.floatingPollTimer >= 0) {
@@ -2651,10 +2680,8 @@ export struct MobileShell {
         } else {
           this.notice = `检测到在线主机：${onlineName}`;
         }
-      } else {
-        this.hostsError = targets.length === 0
-          ? '暂无已配对的远端主机，请先到「新增主机」扫码配对'
-          : (lastError.length > 0 ? `远端主机均不可用：${lastError}` : '未检测到在线的远端主机');
+      } else if (targets.length > 0) {
+        this.hostsError = lastError.length > 0 ? `远端主机均不可用：${lastError}` : '未检测到在线的远端主机';
         this.notice = this.hostsError;
       }
     } catch (e) {
@@ -3511,10 +3538,25 @@ export struct MobileShell {
       return '选择一种方式连接其他设备或本机';
     }
     if (this.sheet === 'devicecontrol') {
-      return '无线调试授权与本机操作开关';
+      if (this.devicePage === 'headset') {
+        return '耳机按键听写与自动播报';
+      }
+      if (this.devicePage === 'wireless') {
+        return '通过无线调试授权操作本机';
+      }
+      return '选择耳机语音或无线调试';
     }
     if (this.sheet === 'harmony') {
-      return '云同步、悬浮球与隐私';
+      if (this.harmonyPage === 'cloud') {
+        return '华为账号云同步、上传/拉取与云备份';
+      }
+      if (this.harmonyPage === 'floating') {
+        return '悬浮球开关、外观与运行状态';
+      }
+      if (this.harmonyPage === 'privacy') {
+        return '后台运行与会话隐私保护';
+      }
+      return '选择云同步、悬浮球或后台与隐私';
     }
     if (this.sheet === 'addmodel') {
       return '新增自定义模型 API 与模型';
@@ -3560,7 +3602,7 @@ export struct MobileShell {
       return '通用设置';
     }
     if (this.settingsTab === 'permissions') {
-      return '权限与会话模式';
+      return '默认会话权限';
     }
     if (this.settingsTab === 'models') {
       return '模型设置';
@@ -8400,7 +8442,7 @@ this.ComposerChip('camera', '拍照', false)
     } else if (action === 'presets') {
       this.openSettingsSubpage('presets');
     } else if (action === 'permissions') {
-      this.openSettingsSubpage('permissions');
+      this.openPermissionSheet('default');
     } else if (action === 'plugins') {
       this.openPluginsSheet();
     } else if (action === 'skills') {
@@ -9290,10 +9332,8 @@ this.ComposerChip('camera', '拍照', false)
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
           this.MeFeatureRow('presets', 'Agent 预设', `${this.snap.presets.length} 个预设`, 'presets')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('session', '权限与会话模式',
-            this.snap.selectedSessionId.length > 0
-              ? `默认：${this.homePermissionLabel()} · 当前：${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`
-              : `新会话默认：${this.homePermissionLabel()}`, 'permissions')
+          this.MeFeatureRow('session', '默认会话权限',
+            `新会话默认：${this.homePermissionLabel()}`, 'permissions')
         }
         .width('100%')
         .borderRadius(22)
@@ -13129,166 +13169,454 @@ this.ComposerChip('camera', '拍照', false)
     .clip(true)
   }
   @Builder
-  DeviceControlSheetContent() {
+  DeviceMethodRow(title: string, page: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(title)
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (page === 'headset') {
+            Text(this.headsetVoiceText(this.headsetVoiceStatus))
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else {
+            Text(this.deviceAuthorized ? '已授权 · 可通过无线调试操作本机' : '未连接 · 需要无线调试授权')
+              .fontSize(11)
+              .fontColor(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => { this.openDevicePage(page); })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  DeviceBackRow() {
+    Row() {
+      Row({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(15)
+          .fontColor([Light.TEXT_SECONDARY])
+        Text('设备控制')
+          .fontSize(13)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+      }
+      .height(36)
+      .padding({ left: 9, right: 13, top: 0, bottom: 0 })
+      .borderRadius(18)
+      .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
+      .border({ width: 0.8, color: Light.TILE_BORDER })
+      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+      .accessibilityText('返回设备控制')
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick(() => { this.backDevicePage(); })
+      Blank()
+    }
+    .width('100%')
+    .padding({ left: 2, right: 2, top: 2 })
+  }
+
+  @Builder
+  DeviceNoteCard() {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.lightbulb'))
+        .fontSize(15)
+        .fontColor([Light.ACCENT])
+      Text(this.deviceNote)
+        .fontSize(12)
+        .lineHeight(18)
+        .fontColor(Light.TEXT_SECONDARY)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(16)
+    .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder
+  DeviceControlHomePage() {
     Scroll() {
       Column({ space: 12 }) {
-        Column({ space: 8 }) {
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('耳机语音')
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              Text('按一下耳机键开始听写，再按一下结束并发送到当前会话；模型完成后自动播报')
-                .fontSize(11)
-                .lineHeight(16)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus) })
-              .selectedColor(Light.ACCENT)
-              .onChange((isOn: boolean) => {
-                this.toggleHeadsetVoice(isOn);
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Text(this.headsetVoiceText(this.headsetVoiceStatus))
-            .fontSize(11)
-            .lineHeight(16)
-            .fontColor(Light.TEXT_SECONDARY)
-            .width('100%')
+        Column() {
+          this.DeviceMethodRow('耳机语音', 'headset', false)
+          this.DeviceMethodRow('无线调试', 'wireless', true)
         }
         .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 1, color: Light.BORDER })
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
-        Column({ space: 10 }) {
-          Row({ space: 8 }) {
-            Circle({ width: 8, height: 8 })
-              .fill(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT_TERTIARY)
-            Text(this.deviceAuthorized ? '本机无线调试已授权' : '本机无线调试未连接')
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Row({ space: 8 }) {
-            Text('无线调试端口')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .layoutWeight(1)
-            Text('扫描本机监听端口')
-              .fontSize(11)
-              .fontColor(Light.ACCENT)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(10)
-              .backgroundColor(Light.ACCENT_SOFT)
-              .opacity(this.deviceDiscovering ? 0.5 : 1)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => {
-                if (!this.deviceDiscovering) {
-                  this.discoverDevicePort().catch((_err: Object) => {});
-                }
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          TextInput({ text: this.devicePort, placeholder: '输入无线调试页面显示的端口' })
-            .type(InputType.Number)
-            .fontSize(14)
-            .fontColor(Light.TEXT)
-            .placeholderColor(Light.TEXT_TERTIARY)
-            .backgroundColor(Light.SURFACE_ALT)
-            .borderRadius(12)
-            .height(42)
-            .width('100%')
-            .onChange((value: string) => {
-              this.devicePort = value.replace(/[^0-9]/g, '').slice(0, 5);
-            })
-          Text('开启路径：设置 → 系统 → 开发者选项 → 无线调试（需连接 Wi-Fi）')
-            .fontSize(11)
-            .lineHeight(16)
-            .fontColor(Light.TEXT_TERTIARY)
-            .width('100%')
-          Button(this.deviceBusy ? '正在授权…' : (this.deviceAuthorized ? '已授权' : '授权连接'))
-            .fontSize(14)
-            .fontWeight(500)
-            .constraintSize({ minHeight: 44 })
-            .width('100%')
-            .backgroundColor(Light.ACCENT)
-            .fontColor(Light.ON_ACCENT)
-            .enabled(!this.deviceBusy && !this.deviceAuthorized)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => { this.authorizeDevice().catch((_err: Object) => {}); })
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('自动重连')
-                .fontSize(13)
-                .fontColor(Light.TEXT)
-              Text('启动时自动连接上次授权的设备')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.deviceAutoReconnect })
-              .selectedColor(Light.ACCENT)
-              .onChange((isOn: boolean) => {
-                this.saveDeviceAutoReconnect(isOn).catch((_err: Object) => {});
-              })
-          }
-          .width('100%')
-          .padding({ top: 4 })
-          .alignItems(VerticalAlign.Center)
-          Button('刷新状态')
-            .fontSize(12)
-            .height(36)
-            .width('100%')
-            .backgroundColor(Light.SURFACE_ALT)
-            .fontColor(Light.TEXT_SECONDARY)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => {
-              this.deviceNote = '';
-              this.refreshDeviceControl().catch((_err: Object) => {});
-            })
-        }
-        .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-
-        if (this.deviceNote.length > 0) {
-          Text(this.deviceNote)
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(Light.TEXT_SECONDARY)
-            .width('100%')
-            .padding(10)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT_2)
-        }
         Text('授权后 AI 可在当前对话中通过无线调试操作本机；仅在你信任的任务中使用。')
           .fontSize(11)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
+    .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  @Builder
+  DeviceControlDetailPage() {
+    Scroll() {
+      Column({ space: 14 }) {
+        this.DeviceBackRow()
+
+        if (this.devicePage === 'headset') {
+          Column({ space: 16 }) {
+            Text('耳机语音')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+            Text('按一下耳机键开始听写，再按一下结束并发送到当前会话；模型完成后自动播报')
+              .fontSize(13)
+              .lineHeight(21)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+            Row({ space: 10 }) {
+              Text(this.headsetVoiceText(this.headsetVoiceStatus))
+                .fontSize(13)
+                .fontColor(Light.TEXT)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus) })
+                .selectedColor(Light.ACCENT)
+                .onChange((isOn: boolean) => {
+                  this.toggleHeadsetVoice(isOn);
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+            if (this.deviceNote.length > 0) {
+              this.DeviceNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        } else {
+          Column({ space: 14 }) {
+            Text('无线调试')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+            Row({ space: 8 }) {
+              Circle({ width: 8, height: 8 })
+                .fill(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT_TERTIARY)
+              Text(this.deviceAuthorized ? '本机无线调试已授权' : '本机无线调试未连接')
+                .fontSize(14)
+                .fontWeight(600)
+                .fontColor(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 8 }) {
+              Text('无线调试端口')
+                .fontSize(13)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+              Text('扫描本机监听端口')
+                .fontSize(12)
+                .fontWeight(500)
+                .fontColor(Light.ACCENT)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(13)
+                .backgroundColor(this.nativeDark ? '#1F2B44' : '#EAF2FF')
+                .opacity(this.deviceDiscovering ? 0.5 : 1)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => {
+                  if (!this.deviceDiscovering) {
+                    this.discoverDevicePort().catch((_err: Object) => {});
+                  }
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            TextInput({ text: this.devicePort, placeholder: '输入无线调试页面显示的端口' })
+              .type(InputType.Number)
+              .fontSize(14)
+              .fontColor(Light.TEXT)
+              .placeholderColor(Light.TEXT_TERTIARY)
+              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+              .borderRadius(14)
+              .height(46)
+              .padding({ left: 14, right: 14 })
+              .width('100%')
+              .onChange((value: string) => {
+                this.devicePort = value.replace(/[^0-9]/g, '').slice(0, 5);
+              })
+            Text('开启路径：设置 → 系统 → 开发者选项 → 无线调试（需连接 Wi-Fi）')
+              .fontSize(11)
+              .lineHeight(17)
+              .fontColor(Light.TEXT_TERTIARY)
+              .width('100%')
+
+            Row({ space: 10 }) {
+              Column({ space: 3 }) {
+                Text('自动重连')
+                  .fontSize(14)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT)
+                Text('启动时自动连接上次授权的设备')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.deviceAutoReconnect })
+                .selectedColor(Light.ACCENT)
+                .onChange((isOn: boolean) => {
+                  this.saveDeviceAutoReconnect(isOn).catch((_err: Object) => {});
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.deviceNote.length > 0) {
+              this.DeviceNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        }
+
+        if (this.devicePage !== 'headset') {
+          Text('授权后 AI 可在当前对话中通过无线调试操作本机；仅在你信任的任务中使用。')
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
+    }
+    .width('100%')
+    .height('100%')
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
+  @Builder
+  DeviceControlActionTabBar() {
+    Column() {
+      if (this.devicePage === 'wireless' && !this.deviceAuthorized) {
+        Row({ space: 10 }) {
+          Button() {
+            Text('刷新状态')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(this.nativeDark ? Light.TEXT : '#1F2937')
+          }
+            .height(50)
+            .layoutWeight(1)
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .systemMaterial(actionButtonMaterial(this.systemNeutralTint()))
+            .onClick(() => {
+              this.deviceNote = '';
+              this.refreshDeviceControl().catch((_err: Object) => {});
+            })
+
+          Button() {
+            Row({ space: 8 }) {
+              if (this.deviceBusy) {
+                LoadingProgress()
+                  .width(18)
+                  .height(18)
+                  .color(Color.White)
+              }
+              Text(this.deviceBusy ? '正在授权…' : '授权连接')
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(Color.White)
+            }
+            .height('100%')
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+          }
+            .height(50)
+            .layoutWeight(1)
+            .padding(0)
+            .backgroundColor(Color.Transparent)
+            .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+            .enabled(!this.deviceBusy)
+            .opacity(this.deviceBusy ? 0.65 : 1)
+            .onClick(() => { this.authorizeDevice().catch((_err: Object) => {}); })
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+        .alignItems(VerticalAlign.Center)
+      } else if (this.devicePage === 'headset') {
+        Button() {
+          Text(this.headsetVoiceEnabled(this.headsetVoiceStatus) ? '关闭耳机语音' : '开启耳机语音')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(this.headsetVoiceEnabled(this.headsetVoiceStatus) || this.nativeDark
+              ? Color.White : '#1F2937')
+        }
+          .height(50)
+          .width('100%')
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.headsetVoiceEnabled(this.headsetVoiceStatus)
+            ? this.systemNeutralTint() : this.systemAccentTint()))
+          .onClick(() => {
+            this.toggleHeadsetVoice(!this.headsetVoiceEnabled(this.headsetVoiceStatus));
+          })
+      } else {
+        Button() {
+          Text('刷新状态')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+          .height(50)
+          .width('100%')
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+          .onClick(() => {
+            this.deviceNote = '';
+            this.refreshDeviceControl().catch((_err: Object) => {});
+          })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  DeviceControlActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.DeviceControlActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+  }
+
+  @Builder
+  DeviceControlSheetContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.DeviceControlHomePage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.devicePage.length > 0 ? '-28%' : '0%' })
+      .scale({
+        x: this.devicePage.length > 0 ? 0.96 : 1,
+        y: this.devicePage.length > 0 ? 0.96 : 1
+      })
+      .opacity(this.devicePage.length > 0 ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.devicePage.length > 0
+        ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        this.DeviceControlDetailPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.devicePage.length > 0 ? '0%' : '28%' })
+      .scale({
+        x: this.devicePage.length > 0 ? 1 : 0.96,
+        y: this.devicePage.length > 0 ? 1 : 0.96
+      })
+      .opacity(this.devicePage.length > 0 ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.devicePage.length > 0
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
   private floatingPhaseLabel(): string {
     if (this.floatingPhase === 'waiting') {
       return '有待授权操作';
@@ -13303,234 +13631,482 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
-  HarmonySheetContent() {
+  HarmonyMethodRow(title: string, page: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(title)
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (page === 'cloud') {
+            Text('华为账号云同步、上传/拉取与云备份')
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else if (page === 'floating') {
+            Text(this.floatingEnabled
+              ? (this.floatingTitle.length > 0 ? this.floatingTitle
+                : (this.floatingSessionTitle.length > 0
+                  ? this.floatingSessionTitle : `已开启 · ${this.floatingPhaseLabel()}`))
+              : '在其他应用上方显示任务状态')
+              .fontSize(11)
+              .fontColor(this.floatingEnabled ? Light.SUCCESS : Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else {
+            Text('后台继续任务与会话防截屏')
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => { this.openHarmonyPage(page); })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  HarmonyBackRow() {
+    Row() {
+      Row({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(15)
+          .fontColor([Light.TEXT_SECONDARY])
+        Text('鸿蒙特性')
+          .fontSize(13)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+      }
+      .height(36)
+      .padding({ left: 9, right: 13, top: 0, bottom: 0 })
+      .borderRadius(18)
+      .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
+      .border({ width: 0.8, color: Light.TILE_BORDER })
+      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
+      .accessibilityText('返回鸿蒙特性')
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+      .onClick(() => { this.backHarmonyPage(); })
+      Blank()
+    }
+    .width('100%')
+    .padding({ left: 2, right: 2, top: 2 })
+  }
+
+  @Builder
+  HarmonyNoteCard() {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.lightbulb'))
+        .fontSize(15)
+        .fontColor([Light.ACCENT])
+      Text(this.floatingNote)
+        .fontSize(12)
+        .lineHeight(18)
+        .fontColor(Light.TEXT_SECONDARY)
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(16)
+    .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+    .alignItems(VerticalAlign.Top)
+  }
+
+  @Builder
+  HarmonyHomePage() {
     Scroll() {
       Column({ space: 12 }) {
-        Column({ space: 10 }) {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.archivebox'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
-            }
-            .width(38)
-            .height(38)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT)
-            Column({ space: 2 }) {
-              Text('云同步与云备份')
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              Text('华为账号云同步、上传/拉取与云备份')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Button('打开云同步')
-            .fontSize(14)
-            .fontWeight(500)
-            .constraintSize({ minHeight: 44 })
-            .width('100%')
-            .backgroundColor(Light.ACCENT)
-            .fontColor(Light.ON_ACCENT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => { this.openNativeCloudSync(); })
+        Column() {
+          this.HarmonyMethodRow('云同步与云备份', 'cloud', false)
+          this.HarmonyMethodRow('悬浮球', 'floating', false)
+          this.HarmonyMethodRow('后台与隐私', 'privacy', true)
         }
         .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
-        Column({ space: 10 }) {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.lightbulb'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
-            }
-            .width(38)
-            .height(38)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT)
-              Column({ space: 2 }) {
-              Text('悬浮球')
-                .fontSize(15)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              if (this.floatingEnabled) {
-                Text(this.floatingTitle.length > 0 ? this.floatingTitle
-                  : (this.floatingSessionTitle.length > 0 ? this.floatingSessionTitle : '空闲'))
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                Text(this.floatingContent.length > 0 ? this.floatingContent
-                  : `${this.floatingPhaseLabel()} · 执行中 ${this.floatingRunning} · 待授权 ${this.floatingWaiting}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-              } else {
-                Text('在其他应用上方显示任务状态')
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(2)
-              }
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.floatingEnabled })
-              .selectedColor(Light.ACCENT)
-              .enabled(!this.floatingBusy)
-              .onChange((isOn: boolean) => {
-                this.saveFloating({ 'enabled': isOn }).catch((_err: Object) => {});
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('后台继续任务')
-                .fontSize(13)
-                .fontColor(Light.TEXT)
-              Text('切到后台时保持会话运行，系统可能显示通知')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-                .maxLines(2)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.backgroundTransferEnabled })
-              .selectedColor(Light.ACCENT)
-              .onChange((isOn: boolean) => {
-                this.backgroundTransferEnabled = isOn;
-                BackgroundTransfer.confirm(isOn);
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Row({ space: 10 }) {
-            Column({ space: 2 }) {
-              Text('会话防截屏')
-                .fontSize(13)
-                .fontColor(Light.TEXT)
-              Text('截屏与录屏显示黑屏')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.floatingPrivacy })
-              .selectedColor(Light.ACCENT)
-              .enabled(!this.floatingBusy)
-              .onChange((isOn: boolean) => {
-                this.saveFloating({ 'privacy': isOn }).catch((_err: Object) => {});
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Row({ space: 8 }) {
-            Text('透明档位')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .layoutWeight(1)
-            Text('100%')
-              .fontSize(12)
-              .fontColor(this.floatingOpacity === 100 ? Light.ACCENT : Light.TEXT_SECONDARY)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(11)
-              .backgroundColor(this.floatingOpacity === 100 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => { this.saveFloating({ 'opacity': 100 }).catch((_err: Object) => {}); })
-            Text('85%')
-              .fontSize(12)
-              .fontColor(this.floatingOpacity === 85 ? Light.ACCENT : Light.TEXT_SECONDARY)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(11)
-              .backgroundColor(this.floatingOpacity === 85 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => { this.saveFloating({ 'opacity': 85 }).catch((_err: Object) => {}); })
-            Text('70%')
-              .fontSize(12)
-              .fontColor(this.floatingOpacity === 70 ? Light.ACCENT : Light.TEXT_SECONDARY)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .borderRadius(11)
-              .backgroundColor(this.floatingOpacity === 70 ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => { this.saveFloating({ 'opacity': 70 }).catch((_err: Object) => {}); })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Row({ space: 8 }) {
-            Text('悬浮球底色')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .layoutWeight(1)
-            this.FloatingColorDot('#1769df')
-            this.FloatingColorDot('#2eb872')
-            this.FloatingColorDot('#f59e0b')
-            this.FloatingColorDot('#8b5cf6')
-            this.FloatingColorDot('#1f2328')
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-
-        if (this.floatingNote.length > 0) {
-          Text(this.floatingNote)
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(Light.TEXT_SECONDARY)
-            .width('100%')
-            .padding(10)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT_2)
-        }
         Text('云同步使用 Host 原生云同步面板；悬浮球开关、防截屏与外观直接写入 Host 配置。')
           .fontSize(11)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
     }
     .width('100%')
-    .layoutWeight(1)
+    .height('100%')
+    .align(Alignment.TopStart)
+    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  @Builder
+  HarmonyDetailPage() {
+    Scroll() {
+      Column({ space: 14 }) {
+        this.HarmonyBackRow()
+
+        if (this.harmonyPage === 'cloud') {
+          Column({ space: 16 }) {
+            Text('云同步与云备份')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+            Text('华为账号云同步、上传/拉取与云备份')
+              .fontSize(13)
+              .lineHeight(21)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        } else if (this.harmonyPage === 'floating') {
+          Column({ space: 14 }) {
+            Text('悬浮球')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+
+            Row({ space: 10 }) {
+              Column({ space: 3 }) {
+                if (this.floatingEnabled) {
+                  Text(this.floatingTitle.length > 0 ? this.floatingTitle
+                    : (this.floatingSessionTitle.length > 0 ? this.floatingSessionTitle : '空闲'))
+                    .fontSize(14)
+                    .fontWeight(600)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(this.floatingContent.length > 0 ? this.floatingContent
+                    : `${this.floatingPhaseLabel()} · 执行中 ${this.floatingRunning} · 待授权 ${this.floatingWaiting}`)
+                    .fontSize(11)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                } else {
+                  Text('在其他应用上方显示任务状态')
+                    .fontSize(13)
+                    .fontColor(Light.TEXT_SECONDARY)
+                }
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.floatingEnabled })
+                .selectedColor(Light.ACCENT)
+                .enabled(!this.floatingBusy)
+                .onChange((isOn: boolean) => {
+                  this.saveFloating({ 'enabled': isOn }).catch((_err: Object) => {});
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 8 }) {
+              Text('透明档位')
+                .fontSize(13)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+              Text('100%')
+                .fontSize(12)
+                .fontColor(this.floatingOpacity === 100 ? Light.ACCENT : Light.TEXT_SECONDARY)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor(this.floatingOpacity === 100 ? Light.ACCENT_SOFT
+                  : (this.nativeDark ? '#1F2129' : '#F5F7FB'))
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => { this.saveFloating({ 'opacity': 100 }).catch((_err: Object) => {}); })
+              Text('85%')
+                .fontSize(12)
+                .fontColor(this.floatingOpacity === 85 ? Light.ACCENT : Light.TEXT_SECONDARY)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor(this.floatingOpacity === 85 ? Light.ACCENT_SOFT
+                  : (this.nativeDark ? '#1F2129' : '#F5F7FB'))
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => { this.saveFloating({ 'opacity': 85 }).catch((_err: Object) => {}); })
+              Text('70%')
+                .fontSize(12)
+                .fontColor(this.floatingOpacity === 70 ? Light.ACCENT : Light.TEXT_SECONDARY)
+                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+                .borderRadius(12)
+                .backgroundColor(this.floatingOpacity === 70 ? Light.ACCENT_SOFT
+                  : (this.nativeDark ? '#1F2129' : '#F5F7FB'))
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => { this.saveFloating({ 'opacity': 70 }).catch((_err: Object) => {}); })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 8 }) {
+              Text('悬浮球底色')
+                .fontSize(13)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+              this.FloatingColorDot('#1769df')
+              this.FloatingColorDot('#2eb872')
+              this.FloatingColorDot('#f59e0b')
+              this.FloatingColorDot('#8b5cf6')
+              this.FloatingColorDot('#1f2328')
+            }
+            .width('100%')
+            .padding({ left: 14, right: 10, top: 6, bottom: 6 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.floatingNote.length > 0) {
+              this.HarmonyNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        } else {
+          Column({ space: 12 }) {
+            Text('后台与隐私')
+              .fontSize(18)
+              .fontWeight(700)
+              .fontColor(Light.TEXT)
+              .width('100%')
+
+            Row({ space: 10 }) {
+              Column({ space: 3 }) {
+                Text('后台继续任务')
+                  .fontSize(14)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT)
+                Text('切到后台时保持会话运行，系统可能显示通知')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(2)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.backgroundTransferEnabled })
+                .selectedColor(Light.ACCENT)
+                .onChange((isOn: boolean) => {
+                  this.backgroundTransferEnabled = isOn;
+                  BackgroundTransfer.confirm(isOn);
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 10 }) {
+              Column({ space: 3 }) {
+                Text('会话防截屏')
+                  .fontSize(14)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT)
+                Text('截屏与录屏显示黑屏')
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.floatingPrivacy })
+                .selectedColor(Light.ACCENT)
+                .enabled(!this.floatingBusy)
+                .onChange((isOn: boolean) => {
+                  this.saveFloating({ 'privacy': isOn }).catch((_err: Object) => {});
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+            .borderRadius(16)
+            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.floatingNote.length > 0) {
+              this.HarmonyNoteCard()
+            }
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 20, bottom: 20 })
+          .borderRadius(26)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
+          .alignItems(HorizontalAlign.Start)
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
+        }
+
+        Text(this.harmonyPage === 'cloud' ? '云同步使用 Host 原生云同步面板。'
+          : (this.harmonyPage === 'floating' ? '悬浮球开关与外观直接写入 Host 配置。'
+            : '后台与防截屏设置直接写入 Host 配置。'))
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 16 })
+    }
+    .width('100%')
+    .height('100%')
     .align(Alignment.TopStart)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
   @Builder
+  HarmonyActionTabBar() {
+    Column() {
+      Button() {
+        Text(this.harmonyPage === 'cloud' ? '打开云同步' : '刷新状态')
+          .fontSize(15)
+          .fontWeight(600)
+          .fontColor(Color.White)
+      }
+        .height(50)
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+        .onClick(() => {
+          if (this.harmonyPage === 'cloud') {
+            this.openNativeCloudSync();
+            return;
+          }
+          this.floatingNote = '';
+          this.refreshFloating().catch((_err: Object) => {});
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  HarmonyActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.HarmonyActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+  }
+
+  @Builder
+  HarmonySheetContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.HarmonyHomePage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.harmonyPage.length > 0 ? '-28%' : '0%' })
+      .scale({
+        x: this.harmonyPage.length > 0 ? 0.96 : 1,
+        y: this.harmonyPage.length > 0 ? 0.96 : 1
+      })
+      .opacity(this.harmonyPage.length > 0 ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.harmonyPage.length > 0
+        ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        this.HarmonyDetailPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.harmonyPage.length > 0 ? '0%' : '28%' })
+      .scale({
+        x: this.harmonyPage.length > 0 ? 1 : 0.96,
+        y: this.harmonyPage.length > 0 ? 1 : 0.96
+      })
+      .opacity(this.harmonyPage.length > 0 ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.harmonyPage.length > 0
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
+  @Builder
   FloatingColorDot(color: string) {
     Column()
       .width(28)
-      .constraintSize({ minHeight: 44 })
+      .height(28)
       .borderRadius(14)
       .backgroundColor(color)
       .border({
-        width: this.floatingBg.toLowerCase() === color.toLowerCase() ? 2 : 0,
-        color: Light.TEXT
+        width: this.floatingBg.toLowerCase() === color.toLowerCase() ? 2 : 0.8,
+        color: this.floatingBg.toLowerCase() === color.toLowerCase() ? Light.TEXT : Light.TILE_BORDER
       })
+      .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
       .onClick(() => {
         this.saveFloating({ 'bgColor': color }).catch((_err: Object) => {});
@@ -14250,6 +14826,10 @@ this.ComposerChip('camera', '拍照', false)
         this.WorkspaceActionButton()
       } else if (this.sheet === 'pairing') {
         this.PairingActionButton()
+      } else if (this.sheet === 'devicecontrol') {
+        this.DeviceControlActionButton()
+      } else if (this.sheet === 'harmony') {
+        this.HarmonyActionButton()
       }
     }
     .width('100%')
@@ -14397,9 +14977,8 @@ this.ComposerChip('camera', '拍照', false)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-          if (this.hosts.length === 0 && this.hostsError.length === 0) {
-            Text(this.hostsLoading ? '正在读取已配对主机…'
-              : '暂无已配对的远端主机，可点击下方「新增主机」扫码配对')
+          if (this.hosts.length === 0 && this.hostsLoading) {
+            Text('正在读取已配对主机…')
               .fontSize(12)
               .lineHeight(18)
               .fontColor(Light.TEXT_TERTIARY)
