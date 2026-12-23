@@ -3680,8 +3680,10 @@ export struct MobileShell {
         this.enqueueModelPersist(model.provider, model.modelId, this.modelPickName,
           this.modelPickEffort, 'session').catch((_err: Object) => {});
       } else {
-        // 默认模型的草稿选择不能提前改动首页当前模型，只有“设为默认”成功后才同步。
+        // 默认模型浮层里的选择也直接提交 Host；成功后再由保存队列同步首页当前模型。
         this.cancelEffortAutoSave();
+        this.enqueueModelPersist(model.provider, model.modelId, this.modelPickName,
+          this.modelPickEffort, 'default').catch((_err: Object) => {});
       }
       return;
     }
@@ -3990,12 +3992,8 @@ export struct MobileShell {
     const modelId: string = this.modelPickModel;
     const name: string = this.modelPickName;
     const effort: string = this.modelPickEffort;
-    // 滑块自动保存只作用于当前会话；默认模型必须由“设为默认”显式提交。
-    if (this.modelTarget !== 'session') {
-      this.cancelEffortAutoSave();
-      return;
-    }
-    const mode: string = 'session';
+    // 当前会话直接保存当前模型；默认模型浮层则直接写 Host 默认模型，成功后同步首页当前模型。
+    const mode: string = this.modelTarget === 'session' ? 'session' : 'default';
     this.effortAutoSaveTimer = setTimeout(() => {
       this.effortAutoSaveTimer = -1;
       this.enqueueModelPersist(provider, modelId, name, effort, mode).catch((_err: Object) => {});
