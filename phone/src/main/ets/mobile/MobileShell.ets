@@ -3352,16 +3352,16 @@ export struct MobileShell {
   SectionTitle(title: string, hint: string) {
     Row({ space: 8 }) {
       Text(title)
-        .fontSize(12)
+        .fontSize(13)
         .fontWeight(600)
-        .letterSpacing(1.2)
-        .fontColor(Light.TEXT_TERTIARY)
+        .letterSpacing(0.6)
+        .fontColor(Light.TEXT_SECONDARY)
         .layoutWeight(1)
       if (hint.length > 0) {
         Text(hint)
           .fontSize(11)
           .fontWeight(500)
-          .fontColor(Light.TEXT_TERTIARY)
+          .fontColor(Light.TEXT_SECONDARY)
       }
     }
     .width('100%')
@@ -3543,7 +3543,7 @@ export struct MobileShell {
             .layoutWeight(1)
           if (item.running) {
             Text('运行中')
-              .fontSize(10)
+              .fontSize(11)
               .fontWeight(500)
               .letterSpacing(0.2)
               .fontColor(Light.SUCCESS)
@@ -3711,7 +3711,7 @@ export struct MobileShell {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(9)
+        .fontSize(10)
         .fontColor([Light.TEXT_TERTIARY])
         .rotate({ angle: 90 })
     }
@@ -3790,7 +3790,7 @@ export struct MobileShell {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .constraintSize({ maxWidth: 160 })
               SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(10)
+                .fontSize(11)
                 .fontColor([Light.TEXT_TERTIARY])
                 .rotate({ angle: 90 })
             }
@@ -4232,7 +4232,7 @@ export struct MobileShell {
             Row({ space: 6 }) {
               if (item.model.length > 0) {
                 Text(item.model)
-                  .fontSize(10)
+                  .fontSize(11)
                   .fontColor(Light.TEXT_TERTIARY)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -4240,7 +4240,7 @@ export struct MobileShell {
               }
               if (item.at > 0) {
                 Text(this.messageTime(item.at))
-                  .fontSize(10)
+                  .fontSize(11)
                   .fontColor(Light.TEXT_TERTIARY)
               }
             }
@@ -4252,12 +4252,12 @@ export struct MobileShell {
                     .fontSize(11)
                     .fontColor([Light.TEXT_TERTIARY])
                   Text('思考过程')
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontWeight(500)
                     .fontColor(Light.TEXT_SECONDARY)
                   Blank()
                   Text(this.isReasoningExpanded(item.id) ? '收起' : '展开')
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontColor(Light.ACCENT)
                 }
                 .width('100%')
@@ -4333,7 +4333,7 @@ export struct MobileShell {
               .layoutWeight(1)
             Text(item.toolState === ToolState.RUNNING ? '运行中'
               : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
-              .fontSize(10)
+              .fontSize(11)
               .fontWeight(600)
               .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
                 : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
@@ -4376,7 +4376,7 @@ export struct MobileShell {
             .fontSize(12)
             .fontColor([Light.TEXT_TERTIARY])
           Text('思考过程')
-            .fontSize(10)
+            .fontSize(11)
             .fontWeight(500)
             .fontColor(Light.TEXT_SECONDARY)
         }
@@ -4484,7 +4484,7 @@ export struct MobileShell {
             .layoutWeight(1)
           Text(item.toolState === ToolState.RUNNING ? '运行中'
             : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
-            .fontSize(9)
+            .fontSize(10)
             .fontWeight(600)
             .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
               : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
@@ -4494,7 +4494,7 @@ export struct MobileShell {
               : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE))
           if (item.toolOutput.length > 0 || item.toolArgs.length > 0) {
             SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(10)
+              .fontSize(11)
               .fontColor([Light.TEXT_TERTIARY])
               .rotate({ angle: this.isToolExpanded(item.id) ? 90 : 0 })
               .animation({ duration: 200, curve: Curve.FastOutSlowIn })
@@ -4556,7 +4556,7 @@ export struct MobileShell {
         Row({ space: 6 }) {
           if (entry.model.length > 0) {
             Text(entry.model)
-              .fontSize(10)
+              .fontSize(11)
               .fontColor(Light.TEXT_TERTIARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -4564,7 +4564,7 @@ export struct MobileShell {
           }
           if (entry.at > 0) {
             Text(this.messageTime(entry.at))
-              .fontSize(10)
+              .fontSize(11)
               .fontColor(Light.TEXT_TERTIARY)
           }
         }
@@ -4577,12 +4577,12 @@ export struct MobileShell {
                 .fontSize(11)
                 .fontColor([Light.TEXT_TERTIARY])
               Text('思考过程')
-                .fontSize(10)
+                .fontSize(11)
                 .fontWeight(500)
                 .fontColor(Light.TEXT_SECONDARY)
               Blank()
               Text(this.isReasoningExpanded(entry.id) ? '收起' : '展开')
-                .fontSize(10)
+                .fontSize(11)
                 .fontColor(Light.ACCENT)
             }
             .width('100%')
@@ -4845,7 +4845,7 @@ export struct MobileShell {
             .fontColor([Light.ACCENT])
           Column({ space: 1 }) {
             Text('当前目标')
-              .fontSize(10)
+              .fontSize(11)
               .fontWeight(600)
               .fontColor(Light.ACCENT)
             Text(this.snap.goalText)
@@ -4955,7 +4955,7 @@ export struct MobileShell {
               Row({ space: 8 }) {
                 Column({ space: 2 }) {
                   Text(item.placement === 'steering' ? '插话中' : '排队中')
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontWeight(600)
                     .fontColor(Light.WARNING)
                   Text(item.text)
@@ -5317,6 +5317,19 @@ this.ComposerChip('camera', '拍照', false)
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.tasksScroller) {
       Column({ space: 16 }) {
+        Column({ space: 4 }) {
+          Text('任务')
+            .fontSize(30)
+            .fontWeight(700)
+            .letterSpacing(-0.2)
+            .fontColor(Light.TEXT)
+          Text('后台会话与子智能体的实时进展')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 4, top: 4, bottom: 2 })
         Row({ space: 12 }) {
           Column({ space: 12 }) {
             Row({ space: 8 }) {
@@ -5423,7 +5436,7 @@ this.ComposerChip('camera', '拍照', false)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                         .layoutWeight(1)
                       Text('运行中')
-                        .fontSize(10)
+                        .fontSize(11)
                         .fontWeight(500)
                         .fontColor(Light.SUCCESS)
                         .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -5497,7 +5510,7 @@ this.ComposerChip('camera', '拍照', false)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
                         Text('运行中')
-                          .fontSize(10)
+                          .fontSize(11)
                           .fontWeight(500)
                           .fontColor(Light.SUCCESS)
                           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -5567,7 +5580,7 @@ this.ComposerChip('camera', '拍照', false)
                       .layoutWeight(1)
                     if (item.model.length > 0) {
                       Text(item.model)
-                        .fontSize(10)
+                        .fontSize(11)
                         .fontColor(Light.ACCENT)
                         .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                         .borderRadius(8)
@@ -5789,7 +5802,7 @@ this.ComposerChip('camera', '拍照', false)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.isActiveHost(id)) {
             Text('当前')
-              .fontSize(10)
+              .fontSize(11)
               .fontWeight(600)
               .fontColor(Light.ON_ACCENT)
               .padding({ left: 6, right: 6, top: 1, bottom: 1 })
@@ -5990,6 +6003,19 @@ this.ComposerChip('camera', '拍照', false)
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.meScroller) {
       Column({ space: 16 }) {
+        Column({ space: 4 }) {
+          Text('我的')
+            .fontSize(30)
+            .fontWeight(700)
+            .letterSpacing(-0.2)
+            .fontColor(Light.TEXT)
+          Text('外观、模型与连接设置')
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 4, top: 4, bottom: 2 })
         // 品牌与当前主机：低饱和渐变玻璃卡，弱化版本与状态信息的存在感
         Row({ space: 14 }) {
           Stack({ alignContent: Alignment.Center }) {
@@ -6013,7 +6039,7 @@ this.ComposerChip('camera', '拍照', false)
                 .letterSpacing(0.3)
                 .fontColor(Light.TEXT)
               Text('鸿蒙原生')
-                .fontSize(10)
+                .fontSize(11)
                 .fontWeight(500)
                 .letterSpacing(0.6)
                 .fontColor(Light.ACCENT)
@@ -6845,7 +6871,7 @@ this.ComposerChip('camera', '拍照', false)
                   .layoutWeight(1)
                 if (row.node.deliverable) {
                   Text('交付物')
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontColor(Light.ACCENT)
                     .padding({ left: 6, right: 6, top: 1, bottom: 1 })
                     .borderRadius(6)
@@ -7019,7 +7045,7 @@ this.ComposerChip('camera', '拍照', false)
 
                 if (this.isDefaultModelOption(model)) {
                   Text('默认')
-                    .fontSize(10)
+                    .fontSize(11)
                     .fontWeight(500)
                     .fontColor(Light.ACCENT)
                     .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -7498,7 +7524,7 @@ this.ComposerChip('camera', '拍照', false)
                       .layoutWeight(1)
                     if (preset.isDefault) {
                       Text('默认')
-                        .fontSize(10)
+                        .fontSize(11)
                         .fontColor(Light.ACCENT)
                         .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                         .borderRadius(7)
@@ -7506,7 +7532,7 @@ this.ComposerChip('camera', '拍照', false)
                     }
                     if (presetIsBundled(preset)) {
                       Text('随附')
-                        .fontSize(10)
+                        .fontSize(11)
                         .fontColor(Light.TEXT_TERTIARY)
                         .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                         .borderRadius(7)
@@ -7809,7 +7835,7 @@ this.ComposerChip('camera', '拍照', false)
       if (item.userSet && this.settingWritable(item)) {
         Row({ space: 6 }) {
           Text('已修改')
-            .fontSize(10)
+            .fontSize(11)
             .fontColor(Light.WARNING)
             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
             .borderRadius(7)
