@@ -3645,7 +3645,12 @@ export struct MobileShell {
     let modelId: string = this.currentModelId;
     let effort: string = this.currentModelEffort;
     const def = this.snap.defaultSelection;
-    if ((provider.length === 0 || modelId.length === 0) && def !== undefined) {
+    if (target === 'default' && def !== undefined && def.modelId.length > 0) {
+      // 从“模型设置 → 更换”进入时，以 Host 的默认模型作为草稿起点，不受首页当前会话选择影响。
+      provider = def.provider;
+      modelId = def.modelId;
+      effort = def.effort;
+    } else if ((provider.length === 0 || modelId.length === 0) && def !== undefined) {
       provider = def.provider;
       modelId = def.modelId;
       effort = def.effort;
@@ -3667,13 +3672,16 @@ export struct MobileShell {
     const sameDraft: boolean = model.provider === this.modelPickProvider && model.modelId === this.modelPickModel;
     if (this.enterModelPick(model, sameDraft ? this.modelPickEffort : model.defaultEffort)) {
       this.modelPickShowList = false;
-      this.syncActiveModelFromPick();
       this.showEffortModelTitleDirect();
       this.syncEffortStarTimer();
       if (this.modelTarget === 'session') {
+        this.syncActiveModelFromPick();
         this.cancelEffortAutoSave();
         this.enqueueModelPersist(model.provider, model.modelId, this.modelPickName,
           this.modelPickEffort, 'session').catch((_err: Object) => {});
+      } else {
+        // 默认模型的草稿选择不能提前改动首页当前模型，只有“设为默认”成功后才同步。
+        this.cancelEffortAutoSave();
       }
       return;
     }
@@ -3921,7 +3929,9 @@ export struct MobileShell {
     const wasMax: boolean = this.isModelPickMaxEffort();
     if (changed) {
       this.modelPickEffort = effort;
-      this.syncActiveModelFromPick();
+      if (this.modelTarget === 'session') {
+        this.syncActiveModelFromPick();
+      }
       this.effortHaptic();
       this.onEffortTitleChanged(wasMax);
     }
@@ -3981,7 +3991,11 @@ export struct MobileShell {
     const name: string = this.modelPickName;
     const effort: string = this.modelPickEffort;
     // 滑块自动保存只作用于当前会话；默认模型必须由“设为默认”显式提交。
-    const mode: string = this.modelTarget === 'session' ? 'session' : 'local';
+    if (this.modelTarget !== 'session') {
+      this.cancelEffortAutoSave();
+      return;
+    }
+    const mode: string = 'session';
     this.effortAutoSaveTimer = setTimeout(() => {
       this.effortAutoSaveTimer = -1;
       this.enqueueModelPersist(provider, modelId, name, effort, mode).catch((_err: Object) => {});
