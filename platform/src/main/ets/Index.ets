@@ -110,7 +110,7 @@ export {
   UiStyle,
   uiStyleOf
 } from './system/LocalPrefs';
-export type { ActiveHostChoice } from './system/LocalPrefs';
+export type { ActiveHostChoice, MobileDefaultsCache } from './system/LocalPrefs';
 export {
   // 【2026-10-03】启动期**幂等认领**本应用在公共 Download 下的专属目录
   //（DOWNLOAD 模式、无 UI、每次启动重认一次）。结果经 `buildHostEnv()` 的

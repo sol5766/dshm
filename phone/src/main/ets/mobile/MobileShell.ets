@@ -101,6 +101,7 @@ import {
   KEY_THEME_MODE,
   BackgroundTransfer,
   LocalPrefs,
+  MobileDefaultsCache,
   applyThemeMode,
   themeModeOf,
   ThemeMode,
@@ -501,8 +502,25 @@ export struct MobileShell {
   /** 当前选择的工作空间（空 = 使用 Host 默认工作区） */
   @State private selectedWorkspaceId: string = '';
   @State private selectedWorkspacePath: string = '';
+  @State private cachedWorkspaceName: string = '';
   @State private workspacePicking: boolean = false;
   @State private workspaceNote: string = '';
+  /** 启动时先从 ArkTS 本地缓存展示的默认值；Host 加载完成后核对并回退到 Host 真值。 */
+  @State private cachedModelActive: boolean = false;
+  private cachedModelProvider: string = '';
+  private cachedModelId: string = '';
+  private cachedModelName: string = '';
+  private cachedModelEffort: string = '';
+  @State private cachedPermissionActive: boolean = false;
+  private cachedPermissionPreset: string = '';
+  private cachedPermissionLabel: string = '';
+  private bootModelFromCache: boolean = false;
+  private modelUserTouched: boolean = false;
+  private mobileCacheHydrated: boolean = false;
+  private prefsReady: Promise<void> = Promise.resolve();
+  /** 主题双端同步：本地改了待写 Host / 正在写 Host（期间忽略旧快照回写，避免界面来回闪）。 */
+  private themeSyncPending: boolean = false;
+  private themeWriteBusy: boolean = false;
   /** 权限面板：default（新会话默认）| session（当前会话） */
   @State private permissionTarget: string = 'default';
   @State private permissionPending: string = '';
@@ -696,8 +714,8 @@ export struct MobileShell {
     this.hub.subscribe(this.listener);
     this.applySnapshot(this.hub.snapshot());
     this.startTaskPoll();
-    this.prefs.attach(getContext(this) as common.UIAbilityContext).then(async () => {
-      // 预加载界面风格/主机偏好（EntryAbility 已发布初始值；这里只确保本地偏好库已打开）
+    this.prefsReady = this.prefs.attach(getContext(this) as common.UIAbilityContext).then(async () => {
+      await this.restoreMobileDefaultsCache();
     }).catch((_err: Object) => {});
     if (this.launchUrl.length > 0) {
       this.onLaunchUrlChanged();
@@ -921,11 +939,19 @@ export struct MobileShell {
     this.syncThemeModeLabel();
   }
 
-  /** 设置原生界面主题：跟随系统 / 浅色 / 深色 */
+  /** 设置原生界面主题：跟随系统 / 浅色 / 深色；同时写入 Host 的 ui-theme.preference，让 WebUI 跟随。 */
   private setNativeTheme(mode: string): void {
+    this.applyNativeThemeLocally(mode, true);
+    this.themeSyncPending = true;
+    this.pushThemePreferenceToHost();
+  }
+
+  private applyNativeThemeLocally(mode: string, persistLocal: boolean): void {
     const next: ThemeMode = themeModeOf(mode);
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    this.prefs.saveThemeMode(next).catch((_err: Object) => {});
+    if (persistLocal) {
+      this.prefs.saveThemeMode(next).catch((_err: Object) => {});
+    }
     applyThemeMode(ctx, next);
     AppStorage.setOrCreate<string>(KEY_THEME_MODE, next as string);
     let dark: boolean = next === ThemeMode.DARK;
@@ -949,6 +975,78 @@ export struct MobileShell {
       }
       this.onNeedLightChrome();
     }, 160);
+  }
+
+  private themePreferenceInSnapshot(snapshot: HubSnapshot): string {
+    for (let i: number = 0; i < snapshot.settings.length; i++) {
+      const items: SettingItem[] = snapshot.settings[i].items;
+      for (let j: number = 0; j < items.length; j++) {
+        if (items[j].key === 'ui-theme.preference') {
+          return items[j].textValue;
+        }
+      }
+    }
+    return '';
+  }
+
+  /** Host 设置到达/更新时核对主题：WebUI 改了 Host 的 ui-theme.preference，ArkUI 跟随。 */
+  private reconcileThemeFromHostSnapshot(snapshot: HubSnapshot): void {
+    const hostMode: string = this.themePreferenceInSnapshot(snapshot);
+    if (hostMode !== 'light' && hostMode !== 'dark' && hostMode !== 'system') {
+      return;
+    }
+    if (this.themeSyncPending) {
+      this.pushThemePreferenceToHost();
+      return;
+    }
+    if (this.themeWriteBusy) {
+      return;
+    }
+    const localMode: string = AppStorage.get<string>(KEY_THEME_MODE) ?? (ThemeMode.SYSTEM as string);
+    if (hostMode !== localMode) {
+      this.applyNativeThemeLocally(hostMode, true);
+    }
+  }
+
+  /** 把本地主题模式写到 Host（ui-theme.preference）；设置尚未加载或离线时保留待同步标记。 */
+  private pushThemePreferenceToHost(): void {
+    if (this.themeWriteBusy || !this.themeSyncPending) {
+      return;
+    }
+    const item: SettingItem | undefined = this.findSettingItem('ui-theme.preference');
+    if (item === undefined) {
+      return;
+    }
+    const desired: string = AppStorage.get<string>(KEY_THEME_MODE) ?? this.themeModeSetting;
+    if (item.textValue === desired) {
+      this.themeSyncPending = false;
+      return;
+    }
+    this.themeWriteBusy = true;
+    this.hub.writeSetting('ui-theme.preference', desired as Object).then((result): void => {
+      this.themeWriteBusy = false;
+      this.themeSyncPending = false;
+      if (result.outcome !== SettingsWriteOutcome.OK) {
+        this.notice = `主题同步到 Host 失败：${result.message}`;
+      }
+    }).catch((e: Error): void => {
+      this.themeWriteBusy = false;
+      this.themeSyncPending = false;
+      this.notice = `主题同步到 Host 失败：${e.message}`;
+    });
+  }
+
+  private findSettingItem(key: string): SettingItem | undefined {
+    const groups: SettingGroup[] = this.snap.settings;
+    for (let i: number = 0; i < groups.length; i++) {
+      const items: SettingItem[] = groups[i].items;
+      for (let j: number = 0; j < items.length; j++) {
+        if (items[j].key === key) {
+          return items[j];
+        }
+      }
+    }
+    return undefined;
   }
 
   private clockLabel(ms: number): string {
@@ -1975,10 +2073,20 @@ export struct MobileShell {
     if (selectionChanged) {
       this.lastSelectedSession = snapshot.selectedSessionId;
     }
-    // 默认模型只在 App 启动（当前选择尚为空）时作为初始选择，之后保留用户当前选中的模型。
-    if (this.currentModelId.length === 0 && snapshot.defaultSelection !== undefined) {
-      this.syncDefaultModel(snapshot);
+    // 默认模型只在 App 启动（当前选择尚为空或仍来自本地启动缓存）时作为初始选择；
+    // Host 快照到达后核对：以 Host 的默认模型为准并回写本地缓存。
+    if (snapshot.defaultSelection !== undefined) {
+      if (this.currentModelId.length === 0
+        || (this.bootModelFromCache && !this.modelUserTouched && !this.optimisticDefaultActive)) {
+        this.bootModelFromCache = false;
+        this.cachedModelActive = false;
+        this.syncDefaultModel(snapshot);
+      }
+      this.cacheDefaultModelFromSnapshot(snapshot);
     }
+    this.reconcileCachedPermission(snapshot);
+    this.reconcileCachedWorkspace(snapshot);
+    this.reconcileThemeFromHostSnapshot(snapshot);
     if (this.detailOpen) {
       const key: string = `${snapshot.selectedSessionId}:${snapshot.trajectory.length}`;
       if (key !== this.detailScrollKey) {
@@ -2070,6 +2178,142 @@ export struct MobileShell {
     this.lastGoodModelId = def.modelId;
     this.lastGoodName = name;
     this.lastGoodEffort = def.effort;
+  }
+
+  /** 读取 ArkTS 启动缓存：先立刻展示上次与 Host 对齐的默认模型 / 工作空间 / 权限。 */
+  private async restoreMobileDefaultsCache(): Promise<void> {
+    const cached: MobileDefaultsCache | undefined = await this.prefs.loadMobileDefaultsCache();
+    if (cached !== undefined) {
+      this.cachedModelProvider = cached.modelProvider;
+      this.cachedModelId = cached.modelId;
+      this.cachedModelName = cached.modelName;
+      this.cachedModelEffort = cached.modelEffort;
+      if (this.snap.defaultSelection === undefined && this.currentModelId.length === 0
+        && cached.modelId.length > 0) {
+        this.cachedModelActive = true;
+        this.bootModelFromCache = true;
+        this.currentModelProvider = cached.modelProvider;
+        this.currentModelId = cached.modelId;
+        this.currentModelName = cached.modelName.length > 0 ? cached.modelName : cached.modelId;
+        this.currentModelEffort = cached.modelEffort;
+      }
+      if (this.selectedWorkspacePath.length === 0 && cached.workspacePath.length > 0) {
+        this.selectedWorkspacePath = cached.workspacePath;
+        this.selectedWorkspaceId = cached.workspaceId;
+        this.cachedWorkspaceName = cached.workspaceName;
+        this.hub.setDefaultWorkspace(cached.workspacePath);
+        if (this.hub.snapshot().connected) {
+          this.reconcileCachedWorkspaceWithHost();
+        }
+      }
+      if (this.snap.permissionDefaultPreset.length === 0 && cached.permissionPreset.length > 0) {
+        this.cachedPermissionActive = true;
+        this.cachedPermissionPreset = cached.permissionPreset;
+        this.cachedPermissionLabel = cached.permissionLabel;
+      }
+    }
+    this.mobileCacheHydrated = true;
+  }
+
+  /** 把当前内存中的默认值写入本机缓存（供下次启动首帧直接展示）。 */
+  private persistMobileDefaultsCache(): void {
+    const cache: MobileDefaultsCache = {
+      modelProvider: this.cachedModelProvider,
+      modelId: this.cachedModelId,
+      modelName: this.cachedModelName,
+      modelEffort: this.cachedModelEffort,
+      workspacePath: this.selectedWorkspacePath,
+      workspaceId: this.selectedWorkspaceId,
+      workspaceName: this.cachedWorkspaceName,
+      permissionPreset: this.cachedPermissionPreset,
+      permissionLabel: this.cachedPermissionLabel
+    };
+    this.prefsReady.then((): void => {
+      this.prefs.saveMobileDefaultsCache(cache).catch((_err: Object) => {});
+    }).catch((_err: Object) => {});
+  }
+
+  private cacheDefaultModel(provider: string, modelId: string, name: string, effort: string): void {
+    const displayName: string = name.length > 0 ? name : modelId;
+    if (this.cachedModelProvider === provider && this.cachedModelId === modelId
+      && this.cachedModelName === displayName && this.cachedModelEffort === effort) {
+      return;
+    }
+    this.cachedModelProvider = provider;
+    this.cachedModelId = modelId;
+    this.cachedModelName = displayName;
+    this.cachedModelEffort = effort;
+    if (this.mobileCacheHydrated) {
+      this.persistMobileDefaultsCache();
+    }
+  }
+
+  private cacheDefaultModelFromSnapshot(snapshot: HubSnapshot): void {
+    const def = snapshot.defaultSelection;
+    if (def === undefined || def.modelId.length === 0) {
+      return;
+    }
+    let name: string = def.modelId;
+    for (let i: number = 0; i < snapshot.models.length; i++) {
+      const m: ModelOption = snapshot.models[i];
+      if (m.provider === def.provider && m.modelId === def.modelId) {
+        name = m.modelName.length > 0 ? m.modelName : m.modelId;
+        break;
+      }
+    }
+    this.cacheDefaultModel(def.provider, def.modelId, name, def.effort);
+  }
+
+  private reconcileCachedPermission(snapshot: HubSnapshot): void {
+    const preset: string = snapshot.permissionDefaultPreset;
+    if (preset.length === 0) {
+      return;
+    }
+    const label: string = permissionLabelOf(preset,
+      snapshot.permissionDefaultOptions.length > 0 ? snapshot.permissionDefaultOptions : snapshot.permissionOptions);
+    const changed: boolean = this.cachedPermissionPreset !== preset || this.cachedPermissionLabel !== label;
+    this.cachedPermissionActive = false;
+    this.cachedPermissionPreset = preset;
+    this.cachedPermissionLabel = label;
+    if (changed && this.mobileCacheHydrated && !this.permissionBusy) {
+      this.persistMobileDefaultsCache();
+    }
+  }
+
+  private reconcileCachedWorkspace(snapshot: HubSnapshot): void {
+    if (this.selectedWorkspacePath.length === 0) {
+      return;
+    }
+    for (let i: number = 0; i < snapshot.workspaceRows.length; i++) {
+      const row: WorkspaceRow = snapshot.workspaceRows[i];
+      if (row.path === this.selectedWorkspacePath) {
+        const title: string = row.title.length > 0 ? row.title : this.cachedWorkspaceName;
+        if (this.selectedWorkspaceId !== row.id || this.cachedWorkspaceName !== title) {
+          this.selectedWorkspaceId = row.id;
+          this.cachedWorkspaceName = title;
+          if (this.mobileCacheHydrated) {
+            this.persistMobileDefaultsCache();
+          }
+        }
+        return;
+      }
+    }
+  }
+
+  /** 连接成功/缓存恢复后用 Host 重新注册工作空间，核对 workspaceId。 */
+  private reconcileCachedWorkspaceWithHost(): void {
+    const path: string = this.selectedWorkspacePath;
+    if (path.length === 0 || !this.hub.snapshot().connected) {
+      return;
+    }
+    this.hub.setDefaultWorkspace(path);
+    this.hub.ensureWorkspace(path).then((note: string): void => {
+      if (note.indexOf('工作区已') !== 0 || this.selectedWorkspacePath !== path) {
+        return;
+      }
+      this.reconcileCachedWorkspace(this.hub.snapshot());
+      this.hub.refreshWorkspaceRegistry();
+    }).catch((_err: Object): void => {});
   }
 
   private isSubagentSession(item: SessionListItem): boolean {
@@ -2291,6 +2535,8 @@ export struct MobileShell {
       && this.selectedWorkspacePath.length === 0) {
       this.hub.setDefaultWorkspace(localWs);
       this.hub.ensureWorkspace(localWs).catch((_err: Object) => {});
+    } else if (this.selectedWorkspacePath.length > 0) {
+      this.reconcileCachedWorkspaceWithHost();
     }
   }
 
@@ -2670,8 +2916,11 @@ export struct MobileShell {
         return row.title;
       }
     }
-    const tail: string = this.workspaceTail(this.selectedWorkspacePath);
-    return tail.length > 0 ? tail : this.selectedWorkspacePath;
+    if (this.cachedWorkspaceName.length > 0) {
+      return this.cachedWorkspaceName;
+    }
+    const fallbackName: string = this.workspaceTail(this.selectedWorkspacePath);
+    return fallbackName.length > 0 ? fallbackName : this.selectedWorkspacePath;
   }
 
   private openWorkspaceSheet(): void {
@@ -2688,7 +2937,11 @@ export struct MobileShell {
     this.hub.setDefaultWorkspace('');
     this.selectedWorkspaceId = '';
     this.selectedWorkspacePath = '';
+    this.cachedWorkspaceName = '';
     this.workspaceNote = '';
+    if (this.mobileCacheHydrated) {
+      this.persistMobileDefaultsCache();
+    }
     this.closeSheet();
   }
 
@@ -2704,6 +2957,8 @@ export struct MobileShell {
       if (note.indexOf('工作区已') === 0) {
         this.selectedWorkspaceId = row.id;
         this.selectedWorkspacePath = row.path;
+        this.cachedWorkspaceName = row.title.length > 0 ? row.title : this.workspaceTail(row.path);
+        this.persistMobileDefaultsCache();
         this.workspaceNote = '';
         this.closeSheet();
       } else {
@@ -2741,13 +2996,18 @@ export struct MobileShell {
       }
       this.selectedWorkspaceId = '';
       this.selectedWorkspacePath = path;
-      for (let i = 0; i < this.snap.workspaceRows.length; i++) {
+      this.cachedWorkspaceName = this.workspaceTail(path);
+      for (let i: number = 0; i < this.snap.workspaceRows.length; i++) {
         const row: WorkspaceRow = this.snap.workspaceRows[i];
         if (row.path === path) {
           this.selectedWorkspaceId = row.id;
+          if (row.title.length > 0) {
+            this.cachedWorkspaceName = row.title;
+          }
           break;
         }
       }
+      this.persistMobileDefaultsCache();
       this.hub.refreshWorkspaceRegistry();
       this.hub.refreshSessions().catch((_err: Object) => {});
       this.workspaceNote = picked.reason.length > 0 ? `${note}；${picked.reason}` : note;
@@ -3350,6 +3610,10 @@ export struct MobileShell {
       const oname: string = this.optimisticDefaultName.length > 0 ? this.optimisticDefaultName : this.optimisticDefaultModelId;
       return this.optimisticDefaultEffort.length > 0 ? `${oname} · ${this.optimisticDefaultEffort}` : oname;
     }
+    if (this.cachedModelActive) {
+      const cname: string = this.cachedModelName.length > 0 ? this.cachedModelName : this.cachedModelId;
+      return this.cachedModelEffort.length > 0 ? `${cname} · ${this.cachedModelEffort}` : cname;
+    }
     const def = this.snap.defaultSelection;
     if (def !== undefined && def.modelId.length > 0) {
       let name: string = def.modelId;
@@ -3369,6 +3633,9 @@ export struct MobileShell {
     if (this.optimisticDefaultActive) {
       return this.optimisticDefaultName.length > 0 ? this.optimisticDefaultName : this.optimisticDefaultModelId;
     }
+    if (this.cachedModelActive) {
+      return this.cachedModelName.length > 0 ? this.cachedModelName : this.cachedModelId;
+    }
     const def = this.snap.defaultSelection;
     if (def !== undefined && def.modelId.length > 0) {
       for (let i: number = 0; i < this.snap.models.length; i++) {
@@ -3386,6 +3653,9 @@ export struct MobileShell {
     if (this.optimisticDefaultActive) {
       return this.optimisticDefaultEffort.length > 0 ? this.effortDisplayName(this.optimisticDefaultEffort) : '';
     }
+    if (this.cachedModelActive) {
+      return this.cachedModelEffort.length > 0 ? this.effortDisplayName(this.cachedModelEffort) : '';
+    }
     const def = this.snap.defaultSelection;
     return def !== undefined && def.effort.length > 0 ? this.effortDisplayName(def.effort) : '';
   }
@@ -3396,6 +3666,9 @@ export struct MobileShell {
     }
     if (this.optimisticDefaultActive) {
       return model.modelId === this.optimisticDefaultModelId && model.provider === this.optimisticDefaultProvider;
+    }
+    if (this.cachedModelActive) {
+      return model.modelId === this.cachedModelId && model.provider === this.cachedModelProvider;
     }
     const def = this.snap.defaultSelection;
     if (def !== undefined && def.modelId.length > 0) {
@@ -3676,6 +3949,10 @@ export struct MobileShell {
       provider = this.optimisticDefaultProvider;
       modelId = this.optimisticDefaultModelId;
       effort = this.optimisticDefaultEffort;
+    } else if (target === 'default' && this.cachedModelActive) {
+      provider = this.cachedModelProvider;
+      modelId = this.cachedModelId;
+      effort = this.cachedModelEffort;
     } else if (target === 'default' && def !== undefined && def.modelId.length > 0) {
       // 从“模型设置 → 更换”进入时，以 Host 的默认模型作为草稿起点，不受首页当前会话选择影响。
       provider = def.provider;
@@ -4044,6 +4321,9 @@ export struct MobileShell {
     this.desiredMode = mode;
     this.desiredKey = `${mode}|${provider}|${modelId}|${effort}`;
     this.previewModelSelection(provider, modelId, name, effort, mode);
+    if (mode === 'default' || mode === 'both') {
+      this.cacheDefaultModel(provider, modelId, name, effort);
+    }
     this.saveChain = this.saveChain.then(async (): Promise<void> => {
       await this.drainDesiredModelSave();
     }).catch((_err: Object): void => {});
@@ -4078,6 +4358,9 @@ export struct MobileShell {
             this.optimisticDefaultActive = false;
           }
           this.restoreLastGoodModel();
+          if (mode === 'both' && this.lastGoodModelId.length > 0) {
+            this.cacheDefaultModel(this.lastGoodProvider, this.lastGoodModelId, this.lastGoodName, this.lastGoodEffort);
+          }
           this.notice = `切换模型失败：${err}`;
         }
         return;
@@ -4089,6 +4372,9 @@ export struct MobileShell {
         if (this.desiredKey === key) {
           this.optimisticDefaultActive = false;
           this.restoreLastGoodModel();
+          if (this.lastGoodModelId.length > 0) {
+            this.cacheDefaultModel(this.lastGoodProvider, this.lastGoodModelId, this.lastGoodName, this.lastGoodEffort);
+          }
           this.notice = message.length > 0 ? message : '设置默认模型失败';
         }
         return;
@@ -4102,6 +4388,7 @@ export struct MobileShell {
     if (this.desiredKey === key) {
       if (mode === 'default' || mode === 'both') {
         this.optimisticDefaultActive = false;
+        this.cachedModelActive = false;
       }
       this.syncCurrentModelFromDesired();
     }
@@ -4125,6 +4412,7 @@ export struct MobileShell {
     this.currentModelId = modelId;
     this.currentModelName = displayName;
     this.currentModelEffort = effort;
+    this.modelUserTouched = true;
   }
 
   private restoreLastGoodModel(): void {
@@ -4230,12 +4518,19 @@ export struct MobileShell {
   }
 
   private permissionCurrentFor(target: string): string {
+    if (target === 'default' && this.cachedPermissionActive) {
+      return this.cachedPermissionPreset;
+    }
     return target === 'default' ? this.snap.permissionDefaultPreset : this.snap.permissionsCurrent;
   }
 
   private permissionLabelForTarget(value: string, target: string): string {
     if (value.length === 0) {
       return target === 'default' ? '未设置' : '未报告';
+    }
+    if (target === 'default' && this.cachedPermissionActive && value === this.cachedPermissionPreset
+      && this.cachedPermissionLabel.length > 0) {
+      return this.cachedPermissionLabel;
     }
     return permissionLabelOf(value, this.permissionOptionsFor(target));
   }
@@ -4289,6 +4584,11 @@ export struct MobileShell {
           this.permissionPending = '';
           this.permissionAck = false;
           this.permissionNote = `已设置新会话默认权限：${this.permissionLabelForTarget(preset, 'default')}`;
+          this.cachedPermissionActive = false;
+          this.cachedPermissionPreset = preset;
+          this.cachedPermissionLabel = permissionLabelOf(preset,
+            this.permissionOptionsFor('default'));
+          this.persistMobileDefaultsCache();
         } else {
           const reason: string = note.params['reason'] ?? '';
           this.permissionNote = reason.length > 0
@@ -5285,6 +5585,10 @@ export struct MobileShell {
   }
 
   private homePermissionLabel(): string {
+    if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
+      return this.cachedPermissionLabel.length > 0 ? this.cachedPermissionLabel
+        : permissionLabelOf(this.cachedPermissionPreset, this.snap.permissionDefaultOptions);
+    }
     if (this.snap.permissionDefaultPreset.length > 0) {
       return permissionLabelOf(this.snap.permissionDefaultPreset, this.snap.permissionDefaultOptions);
     }
@@ -5295,6 +5599,9 @@ export struct MobileShell {
   }
 
   private homePermissionGlyph(): WebUiGlyph {
+    if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
+      return permissionWebGlyph(this.cachedPermissionPreset);
+    }
     if (this.snap.permissionDefaultPreset.length > 0) {
       return permissionWebGlyph(this.snap.permissionDefaultPreset);
     }
@@ -5307,6 +5614,9 @@ export struct MobileShell {
   private currentPermissionGlyph(): WebUiGlyph {
     if (this.snap.permissionsCurrent.length > 0) {
       return permissionWebGlyph(this.snap.permissionsCurrent);
+    }
+    if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
+      return permissionWebGlyph(this.cachedPermissionPreset);
     }
     if (this.snap.permissionDefaultPreset.length > 0) {
       return permissionWebGlyph(this.snap.permissionDefaultPreset);
