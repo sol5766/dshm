@@ -5570,7 +5570,7 @@ export struct MobileShell {
                   .fontSize(19)
                   .fontColor([this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
                     ? Light.ACCENT : Light.ICON])
-                  .rotate({ angle: this.sheet === 'composer' ? 45 : 0 })
+                  .rotate({ angle: this.featureSheetVisible && this.sheet === 'composer' ? 45 : 0 })
                   .animation({ duration: 280, curve: curves.springMotion(0.34, 0.82) })
               }
             }
