@@ -4026,71 +4026,124 @@ export struct MobileShell {
     .padding({ left: 16, right: 16, top: 2, bottom: 6 })
   }
 
+  private async archiveSessionFromList(item: SessionListItem): Promise<void> {
+    const note: ActionNotice = await this.hub.archiveSession(item.id);
+    if (note.code === 'session.archived') {
+      this.notice = `已归档「${this.sessionTitle(item)}」`;
+    } else {
+      const reason: string = note.params['reason'] ?? note.code;
+      this.notice = `归档失败：${reason}`;
+    }
+  }
+
+  private sessionSwipeAction(item: SessionListItem): SwipeActionOptions {
+    if (this.showArchived) {
+      return {};
+    }
+    return {
+      end: {
+        builder: (): void => {
+          this.SessionArchiveAction(item);
+        },
+        onAction: (): void => {
+          this.archiveSessionFromList(item).catch((_err: Object): void => {});
+        },
+        actionAreaDistance: 76
+      }
+    };
+  }
+
+  @Builder
+  SessionGroupHeader(group: SessionGroup) {
+    Row({ space: 6 }) {
+      SymbolGlyph($r('sys.symbol.folder'))
+        .fontSize(13)
+        .fontColor([Light.TEXT_SECONDARY])
+      Text(group.label)
+        .fontSize(13)
+        .fontWeight(600)
+        .letterSpacing(0.2)
+        .fontColor(Light.TEXT_SECONDARY)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      Text(`${group.sessions.length}`)
+        .fontSize(11)
+        .fontColor(Light.TEXT_TERTIARY)
+    }
+    .width('100%')
+    .padding({ left: 10, right: 10, top: 6, bottom: 8 })
+    .borderRadius(12)
+    .backgroundColor(Light.BG)
+    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#B3000000' : '#CCFFFFFF', false))
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  SessionArchiveAction(item: SessionListItem) {
+    Row({ space: 5 }) {
+      SymbolGlyph($r('sys.symbol.archivebox'))
+        .fontSize(16)
+        .fontColor([Light.ON_ACCENT])
+      Text('归档')
+        .fontSize(13)
+        .fontWeight(600)
+        .fontColor(Light.ON_ACCENT)
+    }
+    .width(76)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .borderRadius(22)
+    .backgroundColor(Light.ACCENT)
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.archiveSessionFromList(item).catch((_err: Object): void => {});
+    })
+  }
+
   @Builder
   SessionsTab() {
     Stack({ alignContent: Alignment.TopStart }) {
-    Scroll(this.sessionsScroller) {
-      Column({ space: 12 }) {
-        this.StatusHint()
-
-        if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
+    if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
+      Scroll(this.sessionsScroller) {
+        Column({ space: 12 }) {
+          this.StatusHint()
           this.EmptyCard($r('sys.symbol.doc_text'),
             this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…',
             this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
-        } else {
-          ForEach(this.showArchived ? this.archivedGroups : this.sessionGroups, (group: SessionGroup) => {
-            Row({ space: 12 }) {
-              Stack({ alignContent: Alignment.Center }) {
-                SymbolGlyph($r('sys.symbol.folder'))
-                  .fontSize(18)
-                  .fontColor([Light.ICON])
-              }
-              .width(40)
-              .height(40)
-              .borderRadius(13)
-              .backgroundColor(Light.TILE_BG)
-              .border({ width: 0.5, color: Light.TILE_BORDER })
-              Column({ space: 3 }) {
-                Text(group.label)
-                  .fontSize(15)
-                  .fontWeight(500)
-                  .letterSpacing(0.1)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                Text(`${group.sessions.length} 个会话`)
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .width('100%')
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(12)
-                .fontColor([Light.TEXT_TERTIARY])
-            }
-            .width('100%')
-            .height(66)
-            .padding({ left: 14, right: 12 })
-            .borderRadius(22)
-            .backgroundColor(Light.SURFACE)
-            .border({ width: 0.5, color: Light.BORDER })
-            .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-            .alignItems(VerticalAlign.Center)
-            .stateStyles({ pressed: { .backgroundColor(Light.PRESS_BG) } })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => { this.openWorkspaceGroup(group, this.showArchived); })
-          }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}`)
         }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 120, bottom: 110 })
       }
       .width('100%')
+      .height('100%')
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Off)
+    } else {
+      List({ space: 10, scroller: this.sessionsScroller }) {
+        if (this.notice.length > 0) {
+          ListItem() {
+            this.StatusHint()
+          }
+        }
+        ForEach(this.showArchived ? this.archivedGroups : this.sessionGroups, (group: SessionGroup) => {
+          ListItemGroup({ header: this.SessionGroupHeader(group), space: 10 }) {
+            ForEach(group.sessions, (item: SessionListItem) => {
+              ListItem() {
+                this.SessionCard(item)
+              }
+              .swipeAction(this.sessionSwipeAction(item))
+            }, (item: SessionListItem) => `session:${item.id}`)
+          }
+        }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}`)
+      }
+      .width('100%')
+      .height('100%')
       .padding({ left: 16, right: 16, top: 120, bottom: 110 })
+      .sticky(StickyStyle.Header)
+      .edgeEffect(EdgeEffect.Spring)
+      .scrollBar(BarState.Off)
     }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.TopStart)
-    .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
