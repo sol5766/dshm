@@ -939,6 +939,15 @@ export struct MobileShell {
     this.syncThemeModeLabel();
   }
 
+  /** 系统强调蓝：浅色 #0A59F7，深色使用更亮一档以避免过深；带透明度供沉浸材质着色。 */
+  private systemAccentTint(): string {
+    return this.nativeDark ? '#B8317AF7' : '#B80A59F7';
+  }
+
+  private systemAccentSolid(): string {
+    return this.nativeDark ? '#317AF7' : '#0A59F7';
+  }
+
   /** 设置原生界面主题：跟随系统 / 浅色 / 深色；同时写入 Host 的 ui-theme.preference，让 WebUI 跟随。 */
   private setNativeTheme(mode: string): void {
     this.applyNativeThemeLocally(mode, true);
@@ -6068,7 +6077,7 @@ export struct MobileShell {
             .width(46)
             .height(46)
             .backgroundColor($r('sys.color.brand'))
-            .systemMaterial(tintedMaterial('thick', true, '#CC0A59F7', true))
+            .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
             .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 5 })
             .accessibilityText('发送消息')
             .enabled(this.homeCanSend())
@@ -6089,7 +6098,7 @@ export struct MobileShell {
       .backgroundColor(Light.CARD)
       .border({ width: 0.5, color: Light.CARD_BORDER })
       .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
-      .systemMaterial(tintedMaterial('thick', true,
+      .systemMaterial(tintedMaterial('thick', false,
         this.nativeDark ? '#80000000' : '#99FFFFFF', true))
 
         // 输入框下方工具栏（本机 / 工作空间 / 权限）
@@ -6103,7 +6112,7 @@ export struct MobileShell {
         .padding({ left: 14, right: 14 })
         .borderRadius(22)
         .backgroundColor(Light.TOOLBAR_BG)
-        .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+        .systemMaterial(tintedMaterial('thin', false, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Center)
     }
@@ -6312,7 +6321,7 @@ export struct MobileShell {
       .height(44)
       .backgroundColor($r('sys.color.brand'))
       .accessibilityText('新建会话')
-      .systemMaterial(tintedMaterial('thick', true, '#CC0A59F7', true))
+      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
@@ -9708,9 +9717,9 @@ this.ComposerChip('camera', '拍照', false)
         .padding(0)
         .backgroundColor(this.modelDefaultDone
           ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
-          : $r('sys.color.brand'))
+          : (this.nativeDark ? '#E6317AF7' : '#E60A59F7'))
         .systemMaterial(this.modelDefaultDone ? undefined : tintedMaterial('thick', true,
-          '#CC0A59F7', true))
+          this.systemAccentTint(), true))
         .border({ width: this.modelDefaultDone ? 0.8 : 0, color: this.modelDefaultDone
           ? (this.nativeDark ? '#6657C99A' : '#AA2F9E63') : Color.Transparent })
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
