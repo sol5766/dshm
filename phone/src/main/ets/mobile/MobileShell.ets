@@ -14,7 +14,7 @@ import { webview } from '@kit.ArkWeb';
 import fs from '@ohos.file.fs';
 import { vibrator } from '@kit.SensorServiceKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { LengthMetrics, SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
+import { LengthMetrics, SymbolGlyphModifier, uiMaterial, curves } from '@kit.ArkUI';
 import {
   HdsNavigation,
   HdsNavigationTitleMode,
@@ -368,6 +368,14 @@ export struct MobileShell {
   @State private modelPickName: string = '';
   @State private modelPickEfforts: string[] = [];
   @State private modelPickEffort: string = '';
+  @State private modelPickDefaultEffort: string = '';
+  /** 思考强度滑块连续位置（0..档位数-1），松手后弹簧吸附到整数档位。 */
+  @State private modelPickEffortPos: number = 0;
+  @State private effortSliderWidth: number = 0;
+  @State private effortDragging: boolean = false;
+  @State private effortResetTurn: number = 0;
+  @State private effortLabelScale: number = 1;
+  private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
   @State private modelTarget: string = 'session';
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
@@ -2818,11 +2826,7 @@ export struct MobileShell {
     }
     this.sheet = '';
     this.settingsTab = '';
-    this.modelPickModel = '';
-    this.modelPickProvider = '';
-    this.modelPickName = '';
-    this.modelPickEfforts = [];
-    this.modelPickEffort = '';
+    this.clearModelPickSubpage();
   }
 
   /** 浮层/半模态材质：档位交给系统决定，仅用低透明度底色让抽屉略实心一点。 */
@@ -3145,13 +3149,23 @@ export struct MobileShell {
     return permissionLabelOf(current, this.snap.permissionOptions);
   }
 
-  private openModelSheet(target: string = 'session'): void {
-    this.modelTarget = target;
+  private clearModelPickSubpage(): void {
     this.modelPickModel = '';
     this.modelPickProvider = '';
     this.modelPickName = '';
     this.modelPickEfforts = [];
     this.modelPickEffort = '';
+    this.modelPickDefaultEffort = '';
+    this.modelPickEffortPos = 0;
+    this.effortSliderWidth = 0;
+    this.effortDragging = false;
+    this.effortLabelScale = 1;
+    this.effortResetTurn = 0;
+  }
+
+  private openModelSheet(target: string = 'session'): void {
+    this.modelTarget = target;
+    this.clearModelPickSubpage();
     this.notice = '';
     this.showSheet('model');
   }
@@ -3163,12 +3177,158 @@ export struct MobileShell {
       this.modelPickModel = model.modelId;
       this.modelPickName = model.modelName.length > 0 ? model.modelName : model.modelId;
       this.modelPickEfforts = efforts.slice();
-      this.modelPickEffort = model.defaultEffort.length > 0 ? model.defaultEffort : efforts[0];
+      const defaultEffort: string = model.defaultEffort.length > 0 ? model.defaultEffort : efforts[0];
+      this.modelPickDefaultEffort = defaultEffort;
+      this.modelPickEffort = defaultEffort;
+      this.modelPickEffortPos = Math.max(0, efforts.indexOf(defaultEffort));
+      this.effortSliderWidth = 0;
+      this.effortDragging = false;
+      this.effortLabelScale = 1;
+      this.effortResetTurn = 0;
       return;
     }
     const effort: string = efforts.length === 1 ? efforts[0] : (model.defaultEffort.length > 0 ? model.defaultEffort : '');
     this.applyModelSelection(model.provider, model.modelId,
       model.modelName.length > 0 ? model.modelName : model.modelId, effort);
+  }
+
+  /** Codex 风格档位名称：内部仍是后端原始 id，仅展示层映射为 Codex 的称呼。 */
+  private effortDisplayName(effort: string): string {
+    const key: string = effort.trim().toLowerCase();
+    if (key === 'off' || key === 'none') {
+      return 'Off';
+    }
+    if (key === 'minimal') {
+      return 'Minimal';
+    }
+    if (key === 'low' || key === 'light') {
+      return 'Light';
+    }
+    if (key === 'medium') {
+      return 'Medium';
+    }
+    if (key === 'high') {
+      return 'High';
+    }
+    if (key === 'xhigh' || key === 'extra-high' || key === 'extra_high' || key === 'extrahigh') {
+      return 'Extra High';
+    }
+    if (key === 'max') {
+      return 'Max';
+    }
+    if (key === 'ultra') {
+      return 'Ultra';
+    }
+    return effort.length > 0 ? effort.charAt(0).toUpperCase() + effort.substring(1) : '—';
+  }
+
+  private effortSliderMax(): number {
+    return Math.max(0, this.modelPickEfforts.length - 1);
+  }
+
+  private effortSliderRatio(): number {
+    const max: number = this.effortSliderMax();
+    if (max <= 0) {
+      return 0;
+    }
+    return Math.max(0, Math.min(max, this.modelPickEffortPos)) / max;
+  }
+
+  private effortFillWidth(): number {
+    const width: number = Math.max(0, this.effortSliderWidth);
+    return width * this.effortSliderRatio();
+  }
+
+  private effortThumbX(): number {
+    const width: number = Math.max(0, this.effortSliderWidth);
+    return width * this.effortSliderRatio() - 14;
+  }
+
+  private effortStopX(index: number): number {
+    const width: number = Math.max(0, this.effortSliderWidth);
+    const max: number = this.effortSliderMax();
+    if (max <= 0 || width <= 12) {
+      return 0;
+    }
+    const raw: number = width * index / max - 2;
+    return Math.max(4, Math.min(width - 8, raw));
+  }
+
+  private pulseEffortLabel(): void {
+    this.effortLabelScale = 0.88;
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.28, 0.68) }, () => {
+      this.effortLabelScale = 1;
+    });
+  }
+
+  /** 更新当前档位；animateToStop=true 时位置带物理弹簧吸附到整数档位。 */
+  private updateEffortSelection(position: number, animateToStop: boolean): void {
+    const max: number = this.effortSliderMax();
+    if (max <= 0) {
+      return;
+    }
+    const clampedPos: number = Math.max(0, Math.min(max, position));
+    const snapped: number = Math.max(0, Math.min(max, Math.round(clampedPos)));
+    const effort: string = this.modelPickEfforts[snapped] ?? '';
+    const changed: boolean = effort.length > 0 && effort !== this.modelPickEffort;
+    if (changed) {
+      this.modelPickEffort = effort;
+    }
+    if (animateToStop) {
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.84) }, () => {
+        this.modelPickEffortPos = snapped;
+      });
+    } else {
+      this.modelPickEffortPos = clampedPos;
+    }
+    if (changed) {
+      this.pulseEffortLabel();
+    }
+  }
+
+  private snapEffortSlider(): void {
+    this.updateEffortSelection(this.modelPickEffortPos, true);
+  }
+
+  private onEffortSliderPanUpdate(offsetX: number): void {
+    const max: number = this.effortSliderMax();
+    const width: number = this.effortSliderWidth;
+    if (max <= 0 || width <= 0) {
+      return;
+    }
+    const nextPos: number = this.effortPanStartPos + offsetX / width * max;
+    this.updateEffortSelection(nextPos, false);
+  }
+
+  private onEffortTrackClick(event: ClickEvent): void {
+    const max: number = this.effortSliderMax();
+    const width: number = this.effortSliderWidth;
+    if (max <= 0 || width <= 0) {
+      return;
+    }
+    const ratio: number = Math.max(0, Math.min(1, event.x / width));
+    this.updateEffortSelection(ratio * max, true);
+  }
+
+  private isModelPickEffortDefault(): boolean {
+    const fallback: string = this.modelPickEfforts[0] ?? '';
+    const target: string = this.modelPickDefaultEffort.length > 0 ? this.modelPickDefaultEffort : fallback;
+    return this.modelPickEffort === target;
+  }
+
+  private resetModelPickEffort(): void {
+    const max: number = this.effortSliderMax();
+    if (max <= 0) {
+      return;
+    }
+    const fallback: string = this.modelPickEfforts[0] ?? '';
+    const target: string = this.modelPickDefaultEffort.length > 0 ? this.modelPickDefaultEffort : fallback;
+    const idx: number = Math.max(0, this.modelPickEfforts.indexOf(target));
+    const nextTurn: number = this.effortResetTurn + 360;
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.42, 0.8) }, () => {
+      this.effortResetTurn = nextTurn;
+    });
+    this.updateEffortSelection(idx, true);
   }
 
   private async applyModelSelection(provider: string, modelId: string, name: string, effort: string): Promise<void> {
@@ -7630,6 +7790,134 @@ this.ComposerChip('camera', '拍照', false)
     })
   }
 
+  /** Codex 风格思考强度滑块：顶部档位标签 + 复位按钮，下方蓝色轨道、档位圆点与白色大滑块。 */
+  @Builder
+  EffortSliderCard() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Blank()
+          .width(34)
+        Column({ space: 3 }) {
+          Text(this.effortDisplayName(this.modelPickEffort))
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+            .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+            .borderRadius(10)
+            .backgroundColor(NATIVE_DARK ? '#20304A' : '#EEF1F6')
+            .scale({ x: this.effortLabelScale, y: this.effortLabelScale })
+            .animation({ duration: 120, curve: Curve.EaseOut })
+          Text(`${this.modelPickName} ›`)
+            .fontSize(12)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+            .accessibilityText('更换模型')
+            .onClick(() => { this.clearModelPickSubpage(); })
+        }
+        .alignItems(HorizontalAlign.Center)
+        .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.arrow_counterclockwise'))
+            .fontSize(17)
+            .fontColor([this.isModelPickEffortDefault() ? Light.TEXT_TERTIARY : Light.TEXT_SECONDARY])
+            .rotate({ angle: this.effortResetTurn })
+        }
+        .width(34)
+        .height(34)
+        .backgroundColor(Color.Transparent)
+        .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+        .accessibilityText('恢复默认思考强度')
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.9 })
+        .onClick(() => { this.resetModelPickEffort(); })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Column() {
+        Stack({ alignContent: Alignment.Start }) {
+          Row()
+            .width('100%')
+            .height(12)
+            .borderRadius(6)
+            .backgroundColor(NATIVE_DARK ? '#2B2E38' : '#E9EBF0')
+            .position({ x: 0, y: 16 })
+          Row()
+            .width(this.effortFillWidth())
+            .height(12)
+            .borderRadius(6)
+            .linearGradient({
+              angle: 90,
+              colors: [[Light.ACCENT, 0], ['#4C8DFF', 1]]
+            })
+            .position({ x: 0, y: 16 })
+          ForEach(this.modelPickEfforts, (effort: string, index: number) => {
+            Row()
+              .width(4)
+              .height(4)
+              .borderRadius(2)
+              .backgroundColor(index <= Math.round(this.modelPickEffortPos)
+                ? '#A6FFFFFF' : (NATIVE_DARK ? '#80FFFFFF' : '#66000000'))
+              .position({ x: this.effortStopX(index), y: 20 })
+          }, (effort: string) => effort)
+          Row()
+            .width(28)
+            .height(28)
+            .borderRadius(14)
+            .backgroundColor('#FFFFFF')
+            .border({ width: 0.5, color: '#14000000' })
+            .shadow({ radius: 8, color: '#26000000', offsetX: 0, offsetY: 2 })
+            .scale({
+              x: this.effortDragging ? 1.12 : 1,
+              y: this.effortDragging ? 1.12 : 1
+            })
+            .animation({ duration: 140, curve: Curve.EaseOut })
+            .position({ x: this.effortThumbX(), y: 8 })
+        }
+        .width('100%')
+        .height(44)
+        .accessibilityText(`思考强度滑块，当前${this.effortDisplayName(this.modelPickEffort)}`)
+        .onAreaChange((_oldArea: Area, newArea: Area) => {
+          const nextWidth: number = Number(newArea.width);
+          if (nextWidth > 0 && Math.abs(nextWidth - this.effortSliderWidth) > 0.5) {
+            this.effortSliderWidth = nextWidth;
+          }
+        })
+        .gesture(
+          PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 1 })
+            .onActionStart((_event: GestureEvent): void => {
+              this.effortDragging = true;
+              this.effortPanStartPos = this.modelPickEffortPos;
+            })
+            .onActionUpdate((event: GestureEvent): void => {
+              this.onEffortSliderPanUpdate(event.offsetX);
+            })
+            .onActionEnd((_event: GestureEvent): void => {
+              this.effortDragging = false;
+              this.snapEffortSlider();
+            })
+            .onActionCancel((_event: GestureEvent): void => {
+              this.effortDragging = false;
+              this.snapEffortSlider();
+            })
+        )
+        .onClick((event: ClickEvent): void => {
+          this.onEffortTrackClick(event);
+        })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14 })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+    .borderRadius(24)
+    .backgroundColor(Light.SURFACE)
+    .systemMaterial(tintedMaterial('thin', true, NATIVE_DARK ? '#66000000' : '#E6FFFFFF', false))
+    .border({ width: 0.5, color: Light.CARD_BORDER })
+    .shadow({ radius: 24, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 10 })
+  }
+
   @Builder
   ModelSheetContent() {
     Scroll() {
@@ -7648,18 +7936,16 @@ this.ComposerChip('camera', '拍照', false)
             .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => {
-              this.modelPickModel = '';
-              this.modelPickProvider = '';
-              this.modelPickName = '';
-              this.modelPickEfforts = [];
-              this.modelPickEffort = '';
+              this.clearModelPickSubpage();
             })
             Column({ space: 2 }) {
               Text(this.modelPickName)
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Light.TEXT)
-              Text('选择推理强度')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text('选择思考强度')
                 .fontSize(12)
                 .fontColor(Light.TEXT_SECONDARY)
             }
@@ -7669,20 +7955,7 @@ this.ComposerChip('camera', '拍照', false)
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          Row({ space: 8 }) {
-            ForEach(this.modelPickEfforts, (effort: string) => {
-              Text(effort)
-                .fontSize(13)
-                .fontWeight(this.modelPickEffort === effort ? 600 : 400)
-                .fontColor(this.modelPickEffort === effort ? Light.ACCENT : Light.TEXT_SECONDARY)
-                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-                .borderRadius(14)
-                .backgroundColor(this.modelPickEffort === effort ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => { this.modelPickEffort = effort; })
-            }, (effort: string) => effort)
-          }
-          .width('100%')
+          this.EffortSliderCard()
 
           Button('使用此模型')
             .fontSize(14)
