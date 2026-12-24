@@ -719,9 +719,8 @@ export struct MobileShell {
   private homeOverlayHeight: number = 0;
   /** 首页输入卡顶部位置（vp）：绝对定位，显式动画过渡，避免随窗口 RESIZE 的原生布局动画抖动。 */
   @State private homeComposerY: number = -1;
-  /** 首页/会话的纵向滚动偏移：让材质承载层和会话栏跟着内容一起滚动。 */
+  /** 首页纵向滚动偏移：让输入卡材质承载层跟着内容一起滚动。 */
   @State private homeScrollY: number = 0;
-  @State private detailScrollY: number = 0;
   @State private detailHeaderHeight: number = 62;
   /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
   @StorageProp('dshHeadsetVoiceStatus') private headsetVoiceStatus: string = '';
@@ -2818,7 +2817,6 @@ export struct MobileShell {
 
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
     this.stopReadAloud();
-    this.detailScrollY = 0;
     this.detailOpen = true;
     this.detailScrollKey = '';
     this.detailAtBottom = true;
@@ -2898,7 +2896,6 @@ export struct MobileShell {
       }
       this.closeSheet();
       this.tab = TAB_SESSIONS;
-      this.detailScrollY = 0;
       this.detailOpen = true;
     } finally {
       this.creatingSession = false;
@@ -3287,7 +3284,6 @@ export struct MobileShell {
       this.homeGoalNext = '';
       this.homePlanNext = false;
       this.tab = TAB_SESSIONS;
-      this.detailScrollY = 0;
       this.detailOpen = true;
     } else {
       const fresh: HubSnapshot = this.hub.snapshot();
@@ -7589,7 +7585,7 @@ export struct MobileShell {
   }
 
   @Builder
-  ConversationHeader() {
+  ConversationHeaderBar() {
     Column() {
       Row({ space: 10 }) {
         Button({ type: ButtonType.Circle }) {
@@ -7670,6 +7666,28 @@ export struct MobileShell {
       .systemMaterial(tintedMaterial('thin', false,
         this.nativeDark ? '#66000000' : '#80FFFFFF', false))
       .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  ConversationHeader() {
+    Column() {
+      HdsTabs() {
+        TabContent() {
+        }
+        .tabBar(this.ConversationHeaderBar())
+      }
+      .width('100%')
+      .height(62)
+      .vertical(false)
+      .scrollable(false)
+      .barPosition(BarPosition.End)
+      .barHeight(62)
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
 
       if (this.snap.goalText.length > 0) {
         Row({ space: 8 }) {
@@ -7699,6 +7717,81 @@ export struct MobileShell {
     .width('100%')
   }
 
+  @Builder
+  ConversationComposerTabBar() {
+    Column() {
+      Column({ space: 8 }) {
+        Scroll() {
+          Row({ space: 8 }) {
+            this.ComposerChip('model', this.modelLabel(), false)
+            this.ComposerChip('permission', this.permissionLabel(), false)
+            this.ComposerChip('commands', '命令', false)
+            this.ComposerChip('files', '文件', false)
+            this.ComposerChip('attach',
+              this.attachBusy ? '上传中…' : (this.snap.attachments.length > 0 ? `${this.snap.attachments.length} 个附件` : '附件'),
+              this.snap.attachments.length > 0)
+            this.ComposerChip('camera', '拍照', false)
+            this.ComposerChip('plan',
+              this.snap.planActive ? '计划中' : '计划', this.snap.planActive)
+          }
+        }
+        .width('100%')
+        .height(36)
+        .scrollable(ScrollDirection.Horizontal)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
+        .scrollBar(BarState.Off)
+        Row({ space: 10 }) {
+          TextInput({ text: $$this.draft, placeholder: '给 DSH 发消息…' })
+            .accessibilityText('消息输入框')
+            .fontSize(15)
+            .fontColor(Light.TEXT)
+            .placeholderColor(Light.TEXT_TERTIARY)
+            .backgroundColor(Color.Transparent)
+            .borderRadius(22)
+            .height(44)
+            .padding({ left: 4, right: 4 })
+            .layoutWeight(1)
+            .onSubmit(() => {
+              this.sendDraft().catch((_err: Object) => {});
+            })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.arrow_up'))
+              .fontSize(18)
+              .fontWeight(600)
+              .fontColor([Color.White])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('sys.color.brand'))
+          .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
+          .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
+          .accessibilityText('发送消息')
+          .enabled(this.draft.trim().length > 0 && !this.sending)
+          .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.35)
+          .scale({ x: this.draft.trim().length > 0 && !this.sending ? 1 : 0.92, y: this.draft.trim().length > 0 && !this.sending ? 1 : 0.92 })
+          .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
+          .onClick(() => {
+            this.sendDraft().catch((_err: Object) => {});
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .borderRadius(22)
+      .backgroundColor(Light.CARD_STRONG)
+      .border({ width: 1, color: Light.CARD_BORDER })
+      .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
+      .systemMaterial(tintedMaterial('thick', true,
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+  }
   @Builder
   ConversationView() {
     Column() {
@@ -7744,12 +7837,6 @@ export struct MobileShell {
         .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12, bottom: 12 })
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
-        .onScroll((_xOffset: number, _yOffset: number): void => {
-          const current: number = this.detailScroller.currentOffset().yOffset;
-          if (Math.abs(current - this.detailScrollY) > 0.25) {
-            this.detailScrollY = current;
-          }
-        })
         .onScrollIndex((_start: number, end: number, _center: number) => {
           const total: number = this.conversationEntries().length + this.pendingForSelected().length;
           const atBottom: boolean = total <= 0 || end >= total - 1;
@@ -7769,7 +7856,6 @@ export struct MobileShell {
         this.ConversationHeader()
       }
       .width('100%')
-      .translate({ y: -this.detailScrollY })
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         const next: number = Number(newArea.height);
         if (next > 0 && Math.abs(next - this.detailHeaderHeight) > 0.5) {
@@ -7804,163 +7890,121 @@ export struct MobileShell {
         })
       }
 
-      // 输入区（含 DSH 原生工具条、附件、排队项）：透明外层 + 悬浮玻璃卡片，露出氛围背景
-      Column() {
-        Column({ space: 8 }) {
-        if (this.notice.length > 0) {
-          this.StatusHint()
-        }
-        if (this.snap.queued.length > 0) {
-          Column({ space: 6 }) {
-            ForEach(this.snap.queued.slice(0, 2), (item: QueuedItem) => {
-              Row({ space: 8 }) {
-                Column({ space: 2 }) {
-                  Text(item.placement === 'steering' ? '插话中' : '排队中')
+      // 输入区（含 DSH 原生工具条、附件、排队项）：主卡片由 HdsTabs 底栏承载系统沉浸光感
+      Column({ space: 8 }) {
+        if (this.notice.length > 0 || this.snap.queued.length > 0 || this.snap.attachments.length > 0) {
+          Column({ space: 8 }) {
+            if (this.notice.length > 0) {
+              this.StatusHint()
+            }
+            if (this.snap.queued.length > 0) {
+              Column({ space: 6 }) {
+                ForEach(this.snap.queued.slice(0, 2), (item: QueuedItem) => {
+                  Row({ space: 8 }) {
+                    Column({ space: 2 }) {
+                      Text(item.placement === 'steering' ? '插话中' : '排队中')
+                        .fontSize(11)
+                        .fontWeight(600)
+                        .fontColor(Light.WARNING)
+                      Text(item.text)
+                        .fontSize(12)
+                        .lineHeight(17)
+                        .fontColor(Light.TEXT)
+                        .maxLines(2)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                    Text('插话')
+                      .fontSize(11)
+                      .fontWeight(600)
+                      .fontColor(Light.ACCENT)
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .borderRadius(10)
+                      .backgroundColor(Light.ACCENT_SOFT)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .onClick(() => {
+                        this.steerQueued(item).catch((_err: Object) => {});
+                      })
+                    Text('移除')
+                      .fontSize(11)
+                      .fontColor(Light.TEXT_SECONDARY)
+                      .padding({ left: 8, right: 8, top: 5, bottom: 5 })
+                      .borderRadius(10)
+                      .backgroundColor(Light.SURFACE_ALT)
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .onClick(() => {
+                        this.removeQueued(item).catch((_err: Object) => {});
+                      })
+                  }
+                  .width('100%')
+                  .padding({ left: 10, right: 8, top: 8, bottom: 8 })
+                  .borderRadius(14)
+                  .backgroundColor(Light.WARNING_SOFT)
+                  .alignItems(VerticalAlign.Top)
+                }, (item: QueuedItem) => `queued:${item.id}`)
+                if (this.snap.queued.length > 2) {
+                  Text(`另有 ${this.snap.queued.length - 2} 条排队消息`)
                     .fontSize(11)
-                    .fontWeight(600)
-                    .fontColor(Light.WARNING)
-                  Text(item.text)
-                    .fontSize(12)
-                    .lineHeight(17)
-                    .fontColor(Light.TEXT)
-                    .maxLines(2)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontColor(Light.TEXT_TERTIARY)
+                    .width('100%')
+                    .padding({ left: 4 })
                 }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Text('插话')
-                  .fontSize(11)
-                  .fontWeight(600)
-                  .fontColor(Light.ACCENT)
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(10)
-                  .backgroundColor(Light.ACCENT_SOFT)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                  .onClick(() => {
-                    this.steerQueued(item).catch((_err: Object) => {});
-                  })
-                Text('移除')
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .padding({ left: 8, right: 8, top: 5, bottom: 5 })
-                  .borderRadius(10)
-                  .backgroundColor(Light.SURFACE_ALT)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                  .onClick(() => {
-                    this.removeQueued(item).catch((_err: Object) => {});
-                  })
               }
               .width('100%')
-              .padding({ left: 10, right: 8, top: 8, bottom: 8 })
-              .borderRadius(14)
-              .backgroundColor(Light.WARNING_SOFT)
-              .alignItems(VerticalAlign.Top)
-            }, (item: QueuedItem) => `queued:${item.id}`)
-            if (this.snap.queued.length > 2) {
-              Text(`另有 ${this.snap.queued.length - 2} 条排队消息`)
-                .fontSize(11)
-                .fontColor(Light.TEXT_TERTIARY)
-                .width('100%')
-                .padding({ left: 4 })
             }
-          }
-          .width('100%')
-        }
-        if (this.snap.attachments.length > 0) {
-          Scroll() {
-            Row({ space: 8 }) {
-              ForEach(this.snap.attachments, (att: PendingAttachment) => {
-                Row({ space: 5 }) {
-                  SymbolGlyph($r('sys.symbol.paperclip'))
-                    .fontSize(12)
-                    .fontColor([Light.ACCENT])
-                  Text(att.name)
-                    .fontSize(11)
-                    .fontColor(Light.TEXT)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .constraintSize({ maxWidth: 140 })
-                  SymbolGlyph($r('sys.symbol.xmark'))
-                    .fontSize(11)
-                    .fontColor([Light.TEXT_TERTIARY])
+            if (this.snap.attachments.length > 0) {
+              Scroll() {
+                Row({ space: 8 }) {
+                  ForEach(this.snap.attachments, (att: PendingAttachment) => {
+                    Row({ space: 5 }) {
+                      SymbolGlyph($r('sys.symbol.paperclip'))
+                        .fontSize(12)
+                        .fontColor([Light.ACCENT])
+                      Text(att.name)
+                        .fontSize(11)
+                        .fontColor(Light.TEXT)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .constraintSize({ maxWidth: 140 })
+                      SymbolGlyph($r('sys.symbol.xmark'))
+                        .fontSize(11)
+                        .fontColor([Light.TEXT_TERTIARY])
+                    }
+                    .constraintSize({ minHeight: 44 })
+                    .padding({ left: 9, right: 8 })
+                    .borderRadius(15)
+                    .backgroundColor(Light.ACCENT_SOFT)
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                    .onClick(() => {
+                      this.removeAttachment(att.receiptId);
+                    })
+                  }, (att: PendingAttachment) => att.receiptId)
                 }
-                .constraintSize({ minHeight: 44 })
-                .padding({ left: 9, right: 8 })
-                .borderRadius(15)
-                .backgroundColor(Light.ACCENT_SOFT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-                .onClick(() => {
-                  this.removeAttachment(att.receiptId);
-                })
-              }, (att: PendingAttachment) => att.receiptId)
+              }
+              .width('100%')
+              .height(34)
+              .scrollable(ScrollDirection.Horizontal)
+              .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
+              .scrollBar(BarState.Off)
             }
           }
           .width('100%')
-          .height(34)
-          .scrollable(ScrollDirection.Horizontal)
-          .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
-          .scrollBar(BarState.Off)
+          .padding({ left: 12, right: 12 })
         }
-        Scroll() {
-          Row({ space: 8 }) {
-            this.ComposerChip('model', this.modelLabel(), false)
-            this.ComposerChip('permission', this.permissionLabel(), false)
-            this.ComposerChip('commands', '命令', false)
-            this.ComposerChip('files', '文件', false)
-            this.ComposerChip('attach',
-              this.attachBusy ? '上传中…' : (this.snap.attachments.length > 0 ? `${this.snap.attachments.length} 个附件` : '附件'),
-              this.snap.attachments.length > 0)
-this.ComposerChip('camera', '拍照', false)
-            this.ComposerChip('plan',
-              this.snap.planActive ? '计划中' : '计划', this.snap.planActive)
+        HdsTabs() {
+          TabContent() {
           }
+          .tabBar(this.ConversationComposerTabBar())
         }
         .width('100%')
-        .height(36)
-        .scrollable(ScrollDirection.Horizontal)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
-        .scrollBar(BarState.Off)
-        Row({ space: 10 }) {
-          TextInput({ text: $$this.draft, placeholder: '给 DSH 发消息…' })
-            .accessibilityText('消息输入框')
-            .fontSize(15)
-            .fontColor(Light.TEXT)
-            .placeholderColor(Light.TEXT_TERTIARY)
-            .backgroundColor(Light.SURFACE_ALT)
-            .borderRadius(22)
-            .height(44)
-            .padding({ left: 16, right: 16 })
-            .layoutWeight(1)
-            .onSubmit(() => {
-              this.sendDraft().catch((_err: Object) => {});
-            })
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_up'))
-              .fontSize(19)
-              .fontColor([Light.ON_ACCENT])
-          }
-          .width(44)
-          .height(44)
-          .backgroundColor(Light.ACCENT)
-          .accessibilityText('发送消息')
-          .enabled(this.draft.trim().length > 0 && !this.sending)
-          .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.45)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-          .onClick(() => {
-            this.sendDraft().catch((_err: Object) => {});
-          })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .borderRadius(22)
-        .backgroundColor(Light.CARD_STRONG)
-        .border({ width: 1, color: Light.CARD_BORDER })
-        .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-        .systemMaterial(tintedMaterial('thick', true,
-          this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        .height(108)
+        .vertical(false)
+        .scrollable(false)
+        .barPosition(BarPosition.End)
+        .barHeight(108)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 6, bottom: 8 + this.bottomInset })
@@ -9089,18 +9133,7 @@ this.ComposerChip('camera', '拍照', false)
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-          Button(this.accountSignOutBusy ? '正在退出…' : '退出登录')
-            .fontSize(14)
-            .fontWeight(500)
-            .constraintSize({ minHeight: 44 })
-            .width('100%')
-            .backgroundColor(Light.DANGER_SOFT)
-            .fontColor(Light.DANGER)
-            .enabled(!this.accountSignOutBusy)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-            .onClick(() => {
-              this.confirmAccountSignOut();
-            })
+          this.AccountSignOutButton()
         } else {
           Column({ space: 12 }) {
             this.DefaultAccountAvatar(56)
@@ -9224,6 +9257,61 @@ this.ComposerChip('camera', '拍照', false)
     }
     .width('100%')
     .layoutWeight(1)
+  }
+
+  @Builder
+  AccountSignOutTabBar() {
+    Column() {
+      Button() {
+        Row({ space: 8 }) {
+          if (this.accountSignOutBusy) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Color.White)
+          }
+          Text(this.accountSignOutBusy ? '正在退出…' : '退出登录')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+        .height('100%')
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+      }
+      .width('100%')
+      .height(50)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .systemMaterial(actionButtonMaterial(this.systemDangerTint()))
+      .enabled(!this.accountSignOutBusy)
+      .opacity(this.accountSignOutBusy ? 0.8 : 1)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+      .onClick(() => {
+        this.confirmAccountSignOut();
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 0, right: 0, top: 6, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  AccountSignOutButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.AccountSignOutTabBar())
+    }
+    .width('100%')
+    .height(62)
+    .vertical(false)
+    .scrollable(false)
+    .barPosition(BarPosition.End)
+    .barHeight(62)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
   }
 
   /**
@@ -14846,6 +14934,31 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
+  SheetCloseTabBar() {
+    Column() {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(14)
+          .fontColor([Light.ICON])
+      }
+      .width(34)
+      .constraintSize({ minHeight: 44 })
+      .backgroundColor(Light.TILE_BG)
+      .systemMaterial(tintedMaterial('thin', true,
+        this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+      .border({ width: 0.5, color: Light.TILE_BORDER })
+      .accessibilityText('关闭')
+      .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .onClick(() => { this.closeSheet(); })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
   FeatureSheetLayer() {
     Column({ space: 10 }) {
       Row()
@@ -14895,21 +15008,19 @@ this.ComposerChip('camera', '拍照', false)
         } else {
           Blank()
         }
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([Light.ICON])
+        HdsTabs() {
+          TabContent() {
+          }
+          .tabBar(this.SheetCloseTabBar())
         }
-        .width(34)
-        .constraintSize({ minHeight: 44 })
-        .backgroundColor(Light.TILE_BG)
-        .systemMaterial(tintedMaterial('thin', true,
-          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-        .border({ width: 0.5, color: Light.TILE_BORDER })
-        .accessibilityText('关闭')
-        .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => { this.closeSheet(); })
+        .width(44)
+        .height(44)
+        .vertical(false)
+        .scrollable(false)
+        .barPosition(BarPosition.End)
+        .barHeight(44)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: 0 })
