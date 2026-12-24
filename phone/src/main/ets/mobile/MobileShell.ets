@@ -6950,11 +6950,12 @@ export struct MobileShell {
         .tabBar(this.SessionsHeaderTabBar())
       }
       .width('100%')
-      .height(56)
+      .height(56 + SESSIONS_HEADER_SHADOW_ROOM * 2)
+      .translate({ y: -SESSIONS_HEADER_SHADOW_ROOM })
       .vertical(false)
       .scrollable(false)
       .barPosition(BarPosition.End)
-      .barHeight(56)
+      .barHeight(56 + SESSIONS_HEADER_SHADOW_ROOM * 2)
       .barBackgroundColor(Color.Transparent)
       .barBackgroundBlurStyle(BlurStyle.NONE)
     }
@@ -9606,7 +9607,7 @@ export struct MobileShell {
             .width('100%')
             .alignItems(VerticalAlign.Center)
 
-            if (this.hostsLoading || this.hostsError.length > 0) {
+            if (!this.hostPickerOpen && (this.hostsLoading || this.hostsError.length > 0)) {
               Text(this.hostsLoading ? '正在读取主机…' : this.hostsError)
                 .fontSize(11)
                 .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
