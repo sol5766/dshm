@@ -288,6 +288,59 @@ await (async () => {
   }
 })();
 
+// 6c) PC 开发权限读数：读取主进程 permission-probe.json（bm / aa）
+{
+  const root = tmp('perm');
+  try {
+    const files = join(root, 'files');
+    const home = join(files, 'dsh', 'home');
+    const probeFile = join(files, 'computer-control', 'permission-probe.json');
+    write(probeFile, JSON.stringify({
+      updatedAt: Date.now(),
+      permissions: {
+        controlDevice: true, screenCapture: true, allowUseBm: true, localDebugOtherApps: true,
+      },
+    }));
+    const fresh = toolchain.readDevPermissionProbe(home);
+    check('权限探针新鲜且两项已授权',
+      fresh.available === true && fresh.fresh === true
+        && fresh.allowUseBm === true && fresh.localDebugOtherApps === true
+        && fresh.devPermission === 'granted' && fresh.probeFile === probeFile,
+      JSON.stringify(fresh));
+
+    write(probeFile, JSON.stringify({
+      updatedAt: Date.now() - 31000,
+      permissions: {
+        controlDevice: true, screenCapture: true, allowUseBm: true, localDebugOtherApps: true,
+      },
+    }));
+    const stale = toolchain.readDevPermissionProbe(home);
+    check('权限探针超过 30 秒按陈旧处理且不报已授权',
+      stale.available === true && stale.fresh === false
+        && stale.allowUseBm === false && stale.localDebugOtherApps === false
+        && stale.devPermission === 'stale',
+      JSON.stringify(stale));
+
+    write(probeFile, JSON.stringify({
+      updatedAt: Date.now(),
+      permissions: { controlDevice: true, screenCapture: true },
+    }));
+    const partial = toolchain.readDevPermissionProbe(home);
+    check('旧版探针缺新字段时两项按未授权展示',
+      partial.fresh === true && partial.allowUseBm === false && partial.localDebugOtherApps === false
+        && partial.devPermission === 'needs-grant',
+      JSON.stringify(partial));
+
+    write(probeFile, '{not-json');
+    const invalid = toolchain.readDevPermissionProbe(home);
+    check('权限探针损坏时 fail-closed 为未就绪',
+      invalid.available === false && invalid.fresh === false && invalid.devPermission === 'unknown',
+      JSON.stringify(invalid));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // 7) 静态接线
 {
   const main = readFileSync(join(ROOT, 'hostcore/app/main.js'), 'utf8');
@@ -317,6 +370,24 @@ await (async () => {
   check('开发环境 UI 分区仅 desktop 注册',
     ui.includes("if (readForm() === 'desktop') {") && ui.includes("id: 'dshm-dev-env'")
       && ui.includes("id: 'dshm-user-extensions'"));
+  check('PC 环境端点返回权限探针读数',
+    main.includes('permissions: pcToolchain.readDevPermissionProbe(HOME_DIR)')
+      && main.includes('permissions: toolchain.permissions'));
+  check('开发环境 UI 展示 bm / aa 两项权限',
+    ui.includes('ALLOW_USE_BM') && ui.includes('LOCAL_DEBUG_OTHER_APPS')
+      && ui.includes('data.permissions') && ui.includes('perms.allowUseBm')
+      && ui.includes('perms.localDebugOtherApps'));
+  const launcher = readFileSync(join(ROOT, 'entry/src/main/ets/system/CuaLauncher.ets'), 'utf8');
+  const service = readFileSync(join(ROOT, 'entry/src/main/ets/computercontrol/ComputerControlService.ets'), 'utf8');
+  check('ArkTS 主进程探针写入 bm / aa 权限与 devPermission',
+    launcher.includes("ohos.permission.ALLOW_USE_BM")
+      && launcher.includes("ohos.permission.LOCAL_DEBUG_OTHER_APPS")
+      && launcher.includes('allowUseBm:') && launcher.includes('localDebugOtherApps:')
+      && launcher.includes('devPermission:'));
+  check('ArkTS CUA 服务探针同步读取 bm / aa 状态但不参与 CUA 门禁',
+    service.includes("ohos.permission.ALLOW_USE_BM")
+      && service.includes("ohos.permission.LOCAL_DEBUG_OTHER_APPS")
+      && /allPermissionsGranted\(permissions: ControlPermissions\): boolean \{\s*return permissions\.controlDevice && permissions\.screenCapture;/.test(service));
 }
 
 console.log(`RESULT: ${passed} passed, ${failed} failed`);

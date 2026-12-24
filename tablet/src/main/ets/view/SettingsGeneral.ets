@@ -29,6 +29,7 @@ import {
 } from 'appstate';
 import { SettingRow } from './SettingRow';
 import { SettingsUsage } from './SettingsUsage';
+import { ImmersiveCheckbox } from 'platform';
 
 
 /**
@@ -248,11 +249,12 @@ export struct SettingsGeneral {
         .fontColor($r('sys.color.font_secondary'))
         .width('100%')
       Row({ space: Sp.XS }) {
-        Checkbox({ name: 'default-permission-risk-ack' })
-          .select(this.pendingAck)
-          .onChange((checked: boolean) => {
+        ImmersiveCheckbox({
+          checked: this.pendingAck,
+          onChange: (checked: boolean): void => {
             this.pendingAck = checked;
-          })
+          }
+        })
         Text(permissionConfirmCopy(this.pendingPreset).ack)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))

@@ -46,7 +46,7 @@ import { common, ConfigurationConstant, bundleManager } from '@kit.AbilityKit';
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, router, window, uiMaterial, ComponentContent } from '@kit.ArkUI';
+import { curves, router, window, uiMaterial, ComponentContent, KeyboardAvoidMode } from '@kit.ArkUI';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
@@ -83,7 +83,7 @@ import { FloatingBallService, OcrService } from 'platform';
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, takePhoto, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, takePhoto, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, HeadsetVoiceController } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -2837,10 +2837,7 @@ const SCAN_SHIM_JS: string = `
     btn.title = title;
     btn.setAttribute('aria-label', title);
     btn.innerHTML = iconSvg(mode);
-    /* 无边框、无背景，由 16px 图标本身决定视觉尺寸，与输入区其他工具图标统一 */
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.style.cssText = actionButtonStyle();
     btn.addEventListener('click', function () {
       try {
         var bridges = window.__DSHM_BRIDGES__;
@@ -2858,21 +2855,71 @@ const SCAN_SHIM_JS: string = `
     });
     return btn;
   }
+
+  function ensureExtraRow(plus) {
+    var card = null;
+    try { card = plus.closest ? plus.closest('[data-composer-card]') : null; } catch (e) { card = null; }
+    if (!card) { return null; }
+    var existing = document.getElementById('dshm-extra-actions');
+    if (existing && card.contains(existing)) { return existing; }
+    if (existing && existing.parentElement) { existing.parentElement.removeChild(existing); }
+    var row = plus.parentElement;
+    while (row && row.parentElement !== card) { row = row.parentElement; }
+    if (!row || row.parentElement !== card) { return null; }
+    var extra = document.createElement('div');
+    extra.id = 'dshm-extra-actions';
+    /* 第二行只放 DSHM 新增动作；官方第一行（+ / 权限 / 模型 / 发送）保持不动。
+       负 margin 抵消卡片 12px gap 与第一行底部 padding，视觉间隙约 6px；左 padding 与第一行对齐。 */
+    extra.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;'
+      + 'width:100%;box-sizing:border-box;padding:0 8px 8px;margin-top:-14px;';
+    row.parentElement.insertBefore(extra, row.nextSibling);
+    return extra;
+  }
+  function actionButtonStyle() {
+    return 'margin:0;padding:6px;border:0;border-radius:8px;'
+      + 'background:var(--dsw-specific-selector,transparent);'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:30px;height:30px;box-sizing:border-box;cursor:pointer;color:inherit;flex:none;';
+  }
+
   /*
    * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
    * 用 MutationObserver 监听 DOM 变化，按钮不在就重新插入；再配一个低频定时轮询兜底。
+   * 新增动作统一追加到 #dshm-extra-actions 第二行，不再挤占官方第一行（避免模型选择被挤到下一行）。
    */
   function ensureButtons() {
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-scan-doc')) { return; }
-    host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
-    host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
+    var extra = ensureExtraRow(plus);
+    if (extra === null) {
+      /* 官方 DOM 结构变化时的回退：保持旧行为，至少保留入口。 */
+      var host = plus.parentElement;
+      if (!document.getElementById('dshm-scan-doc')) {
+        host.insertBefore(makeButton('dshm-scan-doc', '扫描文档', 0), plus.nextSibling);
+      }
+      if (!document.getElementById('dshm-scan-sheet')) {
+        host.insertBefore(makeButton('dshm-scan-sheet', '提取表格', 1), plus.nextSibling);
+      }
+      return;
+    }
+    var docBtn = document.getElementById('dshm-scan-doc');
+    var sheetBtn = document.getElementById('dshm-scan-sheet');
+    if (docBtn && docBtn.parentElement !== extra) { extra.appendChild(docBtn); }
+    if (sheetBtn && sheetBtn.parentElement !== extra) { extra.appendChild(sheetBtn); }
+    if (!document.getElementById('dshm-scan-doc')) {
+      extra.appendChild(makeButton('dshm-scan-doc', '扫描文档', 0));
+    }
+    if (!document.getElementById('dshm-scan-sheet')) {
+      extra.appendChild(makeButton('dshm-scan-sheet', '提取表格', 1));
+    }
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -2906,9 +2953,7 @@ const CAMERA_SHIM_JS: string = `
       + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
       + '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>'
       + '<circle cx="12" cy="13" r="4"/></svg>';
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.style.cssText = actionButtonStyle();
     btn.addEventListener('click', function () {
       try {
         var bridges = window.__DSHM_BRIDGES__;
@@ -2926,16 +2971,62 @@ const CAMERA_SHIM_JS: string = `
     });
     return btn;
   }
+
+  function ensureExtraRow(plus) {
+    var card = null;
+    try { card = plus.closest ? plus.closest('[data-composer-card]') : null; } catch (e) { card = null; }
+    if (!card) { return null; }
+    var existing = document.getElementById('dshm-extra-actions');
+    if (existing && card.contains(existing)) { return existing; }
+    if (existing && existing.parentElement) { existing.parentElement.removeChild(existing); }
+    var row = plus.parentElement;
+    while (row && row.parentElement !== card) { row = row.parentElement; }
+    if (!row || row.parentElement !== card) { return null; }
+    var extra = document.createElement('div');
+    extra.id = 'dshm-extra-actions';
+    /* 第二行只放 DSHM 新增动作；官方第一行（+ / 权限 / 模型 / 发送）保持不动。
+       负 margin 抵消卡片 12px gap 与第一行底部 padding，视觉间隙约 6px；左 padding 与第一行对齐。 */
+    extra.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;'
+      + 'width:100%;box-sizing:border-box;padding:0 8px 8px;margin-top:-14px;';
+    row.parentElement.insertBefore(extra, row.nextSibling);
+    return extra;
+  }
+  function actionButtonStyle() {
+    return 'margin:0;padding:6px;border:0;border-radius:8px;'
+      + 'background:var(--dsw-specific-selector,transparent);'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:30px;height:30px;box-sizing:border-box;cursor:pointer;color:inherit;flex:none;';
+  }
+
   function ensureButtons() {
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-take-photo')) { return; }
-    host.insertBefore(makeButton(), plus.nextSibling);
+    var extra = ensureExtraRow(plus);
+    if (extra === null) {
+      if (!document.getElementById('dshm-take-photo')) {
+        plus.parentElement.insertBefore(makeButton(), plus.nextSibling);
+      }
+      return;
+    }
+    var btn = document.getElementById('dshm-take-photo');
+    if (!btn) {
+      btn = makeButton();
+      var docBtn = extra.querySelector('#dshm-scan-doc');
+      if (docBtn) { extra.insertBefore(btn, docBtn); } else { extra.appendChild(btn); }
+      return;
+    }
+    if (btn.parentElement !== extra) {
+      var anchor = extra.querySelector('#dshm-scan-doc');
+      if (anchor) { extra.insertBefore(btn, anchor); } else { extra.appendChild(btn); }
+    }
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -5758,7 +5849,7 @@ struct WebApp {
     this.restoreShellFocus();
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
-  private readAloud: ReadAloud = new ReadAloud();
+  private readAloud: ReadAloud = ReadAloud.sharedInstance();
   /** 外观跟随桥（报告 5 §2.2）：web 侧观测到明暗变化 → 同步回调这里 */
   private themeBridge: DshThemeBridge = new DshThemeBridge((mode: string): void => {
     this.applySystemBarTheme(mode);
@@ -5780,6 +5871,8 @@ struct WebApp {
           return 'ok';
         },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
+    'headsetVoiceState': (): string => HeadsetVoiceController.sharedInstance().stateJson(),
+    'headsetVoiceToggle': (value: string): string => HeadsetVoiceController.sharedInstance().toggle(value),
     'allowTitleDrag': (): void => {
       if (this.titleDown !== undefined) { this.titleDragAllowed = true; }
     },
@@ -7133,6 +7226,13 @@ struct WebApp {
   private hmsE2eDetail: string = '';
 
   aboutToAppear(): void {
+    /* 移动端输入框/软键盘避让用 RESIZE：默认 OFFSET 会整页平移，收起输入法时容易停在中间再回落；
+       RESIZE 直接改变页面高度，输入框贴底跟随键盘，删除/收起时不再二次回弹。 */
+    if (this.handheld) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+      } catch (_e) { /* 低版本或非页面上下文忽略，保持系统默认 */ }
+    }
     this.keyboardMonitoring = true;
     this.refreshPhysicalKeyboard();
     try { inputDevice.on('change', this.keyboardChanged); } catch (e) {}
@@ -10438,7 +10538,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'tabletSafeArea', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'tabletSafeArea', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)

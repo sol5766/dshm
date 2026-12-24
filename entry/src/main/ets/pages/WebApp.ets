@@ -49,13 +49,13 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { picker, fileUri } from '@kit.CoreFileKit';
-import { common, ConfigurationConstant, bundleManager } from '@kit.AbilityKit';
+import { common, ConfigurationConstant, bundleManager, Want } from '@kit.AbilityKit';
 // `PermissionRequestResult` / `Permissions` 是 AbilityKit 的**顶层**导出，
 // 不在 `abilityAccessCtrl` 命名空间下（实测编译报错 "has no exported member"）。
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, window, uiMaterial, ComponentContent, FrameCallback } from '@kit.ArkUI';
+import { curves, window, uiMaterial, ComponentContent, FrameCallback, KeyboardAvoidMode } from '@kit.ArkUI';
 import { KeyCode } from '@kit.InputKit';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
@@ -96,7 +96,7 @@ import { FloatingBallService, OcrService } from 'platform';
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, takePhoto, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, takePhoto, publicDownloadFolder, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreenNow, FormFactor, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, HeadsetVoiceController } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -2891,6 +2891,7 @@ const CAMERA_SHIM_JS: string = `
     return btn;
   }
   function ensureButtons() {
+    if (document.getElementById('dshm-take-photo')) { return; }
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
     var host = plus.parentElement;
@@ -2899,7 +2900,11 @@ const CAMERA_SHIM_JS: string = `
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -5792,7 +5797,7 @@ struct WebApp {
     this.restoreShellFocus();
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
-  private readAloud: ReadAloud = new ReadAloud();
+  private readAloud: ReadAloud = ReadAloud.sharedInstance();
   /** 外观跟随桥（报告 5 §2.2）：web 侧观测到明暗变化 → 同步回调这里 */
   private themeBridge: DshThemeBridge = new DshThemeBridge((mode: string): void => {
     this.applySystemBarTheme(mode);
@@ -5814,6 +5819,8 @@ struct WebApp {
           return 'ok';
         },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
+    'headsetVoiceState': (): string => HeadsetVoiceController.sharedInstance().stateJson(),
+    'headsetVoiceToggle': (value: string): string => HeadsetVoiceController.sharedInstance().toggle(value),
     'allowTitleDrag': (): void => {
       if (this.titleDown !== undefined) { this.titleDragAllowed = true; }
     },
@@ -5843,6 +5850,8 @@ struct WebApp {
     ,'openProjectAbout': (): void => {
       if (this.webReady && this.startupMainWindow && !this.nativeModalOpen()) { this.aboutOpen = true; }
     }
+    /* 语音/屏幕伴随悬浮条（2026-12-22，PC/2in1）：网页菜单兜底入口调用，交给原生 CompanionAbility。 */
+    ,'openCompanion': (): string => this.openCompanionFromBridge()
     /*
      * 形态读数（2026-10-09）：侧栏垫片用它决定要不要开"移动端抽屉"（SIDEBAR_SHIM_JS §B）。
      * 【为什么必须由原生回答】手持档判据只有一处真源（platform.isHandheldForm()，
@@ -7173,6 +7182,13 @@ struct WebApp {
   private hmsE2eDetail: string = '';
 
   aboutToAppear(): void {
+    /* 移动端输入框/软键盘避让用 RESIZE：默认 OFFSET 会整页平移，收起输入法时容易停在中间再回落；
+       RESIZE 直接改变页面高度，输入框贴底跟随键盘，删除/收起时不再二次回弹。 */
+    if (this.handheld) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+      } catch (_e) { /* 低版本或非页面上下文忽略，保持系统默认 */ }
+    }
     this.keyboardMonitoring = true;
     this.refreshPhysicalKeyboard();
     try { inputDevice.on('change', this.keyboardChanged); } catch (e) {}
@@ -9963,6 +9979,17 @@ struct WebApp {
         });
       });
       if (category === 'account') {
+        // 语音/屏幕伴随：拉起原生 CompanionAbility（上游 2026-12-22，PC/2in1）。
+        const companionIndex: number = items.length;
+        items.push({
+          label: '语音伴随',
+          startIcon: this.accountMenuCompanionIcon(),
+          action: -1,
+          run: (): void => {
+            this.launchCompanion();
+            this.selectWebActionMenuItem(serial, companionIndex);
+          }
+        });
         // main 1.2.0：账号菜单末尾原生追加「关于DSHM」（等价于旧 WebAccountMenu 垫片的 addAbout）。
         // 选中只关闭源网页菜单（action -1），不触发登录/退出，再开关于面板。
         const aboutIndex: number = items.length;
@@ -9983,6 +10010,7 @@ struct WebApp {
         placement: above ? Placement.TopLeft : Placement.BottomLeft,
         material: material, themeDark: this.themeMode === 'dark',
         action: -1, visible: false
+
       };
       this.webActionFocus = undefined;
       this.webActionMenu = menu;
@@ -10185,6 +10213,41 @@ struct WebApp {
   /** 关于DSHM 图标：复用 DSH 原生 info-outline 的 1px 描边风格。 */
   private accountMenuAboutIcon(): Resource {
     return this.themeMode === 'dark' ? $r('app.media.dsh_account_info_dark') : $r('app.media.dsh_account_info_light');
+  }
+
+  /** 语音伴随图标：与账号菜单其它项同风格 1px 描边麦克风。 */
+  private accountMenuCompanionIcon(): Resource {
+    return this.themeMode === 'dark' ? $r('app.media.dsh_account_mic_dark') : $r('app.media.dsh_account_mic_light');
+  }
+
+  /** Web 菜单兜底入口：只接受本机官方页面的调用。 */
+  private openCompanionFromBridge(): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return '';
+    }
+    return this.launchCompanion() ? 'ok' : '';
+  }
+
+  /** 拉起语音伴随悬浮条（CompanionAbility）；失败返回 false 并记日志。 */
+  private launchCompanion(): boolean {
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      if (ctx === undefined) {
+        return false;
+      }
+      const want: Want = {
+        bundleName: ctx.abilityInfo.bundleName,
+        abilityName: 'CompanionAbility',
+        moduleName: ctx.abilityInfo.moduleName
+      };
+      ctx.startAbility(want).catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '启动语音伴随失败 code=%{public}d %{public}s', err.code, err.message);
+      });
+      return true;
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '启动语音伴随异常：%{public}s', (e as BusinessError).message ?? String(e));
+      return false;
+    }
   }
 
   private selectWebActionMenuItem(serial: number, action: number): void {
@@ -11009,7 +11072,7 @@ struct WebApp {
               'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack',
               'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText',
               'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard',
-              'platformNetworkType', 'platformOcrStart', 'reportActiveSession'],
+              'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'openCompanion', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)

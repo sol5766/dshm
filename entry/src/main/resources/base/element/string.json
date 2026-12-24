@@ -10097,6 +10097,14 @@
       "value": "用于将桌宠的透明宿主窗口背景与阴影设为透明，避免拖动桌宠时露出白色底块"
     },
     {
+      "name": "perm_allow_use_bm_reason",
+      "value": "用于在应用调测场景下，经 DSHM 终端或 Agent 主动使用 bm 对本地构建应用做安装、更新、查询、清缓存等基础调试"
+    },
+    {
+      "name": "perm_local_debug_other_apps_reason",
+      "value": "用于在开发者主动调测本地应用时，通过 aa 启动、停止被测应用 Ability 验证改动并拉起系统浏览器完成登录授权与 BrowserUSE 操作"
+    },
+    {
       "name": "shortcut_recent_session",
       "value": "最近会话"
     },

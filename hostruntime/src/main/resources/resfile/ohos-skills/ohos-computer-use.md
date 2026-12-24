@@ -29,12 +29,21 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
 3. 只能从**当前返回的截图**读取坐标：`0 <= x < capture.width`、`0 <= y < capture.height`，原样提交；
    运行时按截图/显示比例还原到整屏物理像素。旧截图的坐标作废；目标太小或看不清就重新截屏，不要猜。
 4. 观察 → 动作 → 再观察验证。工具返回「已点击/已发送」只代表事件已发出，只有下一张截图显示目标状态才算完成。
+   关键动作可传 `verify_change:true`，工具会等待画面真实变化并返回 `verification.changed/stable/timed_out`；`changed:false` 时先截图确认，不要重复点击。
 
 ## 工具用法
 
 - **应用**：`computer_list_apps` 返回的是已知候选、不是完整安装列表；用 `{bundle_id}` 精确拉起，
   或把 `{name}`/`bundle_id` 传给 `computer_get_state` 的 `app_ref`（自带拉起）。
-- **点击**：`computer_click({ target:{x,y}, mouse_button:"left", click_count:1, modifiers:"Ctrl+Shift" })`；
+- **文字定位**：`computer_find_text({query:"保存更改", min_score:0.72, max_results:5})` 用系统 OCR 返回
+  `matches[].target`（image 坐标，可直接传给 `computer_click`）；`matches=[]` 时必须重新截图或换关键词，绝不猜坐标。
+- **局部放大**：小字/小图标看不清时用 `computer_zoom({x,y,width,height,zoom:2})` 裁剪放大，用 `read_image` 读取返回的
+  `screenshot_path`；点击前按 `source_x = crop.x + zoom_x / scale`、`source_y = crop.y + zoom_y / scale` 换算回整屏截图坐标。
+- **等待变化**：加载、弹窗、启动后用 `computer_wait({timeout_ms:3000})` 等画面真实变化并稳定（返回 `changed/stable/timed_out`）；
+  `changed:false` 时先重新截图确认，不要重复等待或重复点同一坐标。
+- **控件记忆**：`computer_memory({op:"remember", label:"保存按钮", rect:{x,y,width,height}, verified:true})` 仅在确认点击生效后保存；
+  `recall` 返回 `target`，屏幕比例变化超过 15% 会返回 `mismatch` 且不得复用旧坐标；不保存用户输入文本。
+- **点击**：`computer_click({ target:{x,y}, mouse_button:"left", click_count:1, modifiers:"Ctrl+Shift", verify_change:true })`；
   `strategy:"a11y"` 不可用。拖拽用 `computer_drag({from_target, to})`；滚动用
   `computer_scroll({target, scroll_direction:"up|down|left|right", scroll_amount:1})`。
 - **输入**：中文/长文本用 `computer_paste` 或默认 `computer_type`（**会覆盖用户剪贴板**，先说明）；
@@ -44,6 +53,8 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
   `computer_record_stop` 返回目录与帧数；用 `read_image` 逐帧查看。
 - **状态**：`computer_request_access` 返回 `permissions` / `enabled` / `bridge_alive`；缺权限时提示用户到
   「设备与连接 → 本机电脑控制」或「鸿蒙特性设置 → 电脑控制」点对应权限行「去开启」。开启后按系统提示操作，部分开关需停止应用后再切换。
+- **效率纪律**：能先 `computer_find_text` / `computer_memory` 就不猜坐标；小目标先 `computer_zoom`；同一坐标点击未生效先换策略或重新观察；
+  多步任务完成前重新截图对照目标核对，仍有遗漏就继续；用户中途纠偏时保留已完成步骤，不要重做。
 - **停止**：`computer_stop` 清输入状态并结束执行进程；下次调用其它电脑控制工具会按需重新拉起。
 
 ## 错误处置
@@ -57,6 +68,9 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
 | `screenshot_unavailable` | 截屏权限/API 失败；如实告知用户，不降级取图 |
 | `window_layout_unavailable` | 窗口矩形不可得；按整屏坐标操作 |
 | `timeout` | 动作可能已发出（`action_sent:true`）；先重新观察，不盲目重试 |
+| `ocr_unavailable` | 系统 OCR 不可用；改用 `computer_get_state` 截图人工辨认，不伪造坐标 |
+| `verification_required` / `screenshot_required` | 未确认效果或缺少最新截图；先观察/验证后再 remember/recall |
+| `cua_circuit_open` | 连续硬失败触发熔断；先 `computer_request_access` 或让用户检查，等待冷却后再试 |
 | `policy_denied` | 命中敏感/受保护应用；交还用户手动操作 |
 
 不记录、不复述截图内容与用户输入的敏感文本；截图只用于本次视觉判断。

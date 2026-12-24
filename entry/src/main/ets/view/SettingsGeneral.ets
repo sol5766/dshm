@@ -61,6 +61,7 @@ import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LI
   from '../desktop/DesktopSurfaceTokens';
 import { desktopGeneralSwitchStyle } from '../desktop/DesktopGeneralSwitch';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { ImmersiveCheckbox } from 'platform';
 
 const RECOMMENDATIONS_KEY: string = DESKTOP_RECOMMENDATIONS_SETTINGS_NS + '.enabled';
 
@@ -1262,11 +1263,12 @@ export struct SettingsGeneral {
         .fontColor($r('sys.color.font_secondary'))
         .width('100%')
       Row({ space: Sp.XS }) {
-        Checkbox({ name: 'default-permission-risk-ack' })
-          .select(this.pendingAck)
-          .onChange((checked: boolean) => {
+        ImmersiveCheckbox({
+          checked: this.pendingAck,
+          onChange: (checked: boolean): void => {
             this.pendingAck = checked;
-          })
+          }
+        })
         Text(permissionConfirmCopy(this.pendingPreset).ack)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))

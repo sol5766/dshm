@@ -17,6 +17,10 @@ export { NotificationCenter, priorityAllowsBypassDnd, stableId } from './notify/
 export { NotifyPriority, NotifySlot } from './notify/NotifyTypes';
 export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/NotifyTypes';
 
+// ── 耳机语音（AVSession + Core Speech Kit + 自动播报） ──
+export { HeadsetVoiceController } from './voice/HeadsetVoiceController';
+export type { HeadsetVoiceStatus } from './voice/HeadsetVoiceController';
+
 // ── 后台保活 ──
 export { BackgroundTransfer } from './notify/BackgroundTransfer';
 export { gripHandednessSupported, watchGripHandedness } from './system/GripHandedness';
@@ -88,8 +92,11 @@ export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
 export { immersiveMaterialOf, immersiveMaterialSupported, dialogMaterial, shellMaterial, controlMaterial,
-  composerMaterial, composerButtonMaterial, actionButtonMaterial, settingsGlassMaterial, tintedMaterial }
+  composerMaterial, composerButtonMaterial, actionButtonMaterial, settingsGlassMaterial,
+  adaptiveMaterial, tintedMaterial, toggleMaterial }
   from './ui/ImmersiveMaterialKit';
+// ── 沉浸光感开关 / 勾选控件（共享单源；phone 与 entry 统一使用）──
+export { ImmersiveSwitch, ImmersiveCheckbox } from './ui/ImmersiveControls';
 
 // ── 输入设备采集（P3：输入模态的**真实事实**来源；SDK 枚举，不靠形态猜） ──
 export { readInputSources, watchInputSources } from './system/InputDevices';
@@ -101,17 +108,20 @@ export {
   KEY_ACTIVE_HOST_NAME,
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_APP_FOREGROUND,
+  KEY_APP_FOREGROUND_ACTIVE,
+  KEY_ACCOUNT_BROWSER_LOGIN,
   KEY_THEME_MODE,
   KEY_NATIVE_DARK,
   KEY_UI_STYLE,
   KEY_UI_STYLE_NOTICE,
+  UI_STYLE_POLICY_VERSION,
   LocalPrefs,
   ThemeMode,
   themeModeOf,
   UiStyle,
   uiStyleOf
 } from './system/LocalPrefs';
-export type { ActiveHostChoice } from './system/LocalPrefs';
+export type { ActiveHostChoice, MobileDefaultsCache } from './system/LocalPrefs';
 export {
   // 【2026-10-03】启动期**幂等认领**本应用在公共 Download 下的专属目录
   //（DOWNLOAD 模式、无 UI、每次启动重认一次）。结果经 `buildHostEnv()` 的
@@ -125,6 +135,7 @@ export {
   pickDocumentUris,
   readDocumentBytes,
   readDocumentUri,
+  pickImage,
   pickFolder,
   // 【2026-10-03】"用户可见目录 + agent 可读写删"用到的两件设备能力
   // （见 dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md）。

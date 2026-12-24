@@ -1,8 +1,19 @@
+import type { ImageFragment } from './image-frame.js';
+export { imageFrameReceiver, imageFragmentSchema, MAX_IMAGE_FRAME_LENGTH, MAX_IMAGE_FRAME_PARTS, type ImageFragment } from './image-frame.js';
+export { acpContentBlocks, acpReplyImages, codexImagePath, codexToolImageSources } from './reply-images.js';
 export { LAN_UPLOAD_CAPABILITY, LAN_UPLOAD_MIN_BYTES, LAN_UPLOAD_TICKET_MS, LAN_UPLOAD_CONNECT_MS, lanUploadScopeSchema, lanUploadRequestSchema, lanUploadOfferSchema, isLanUploadAddress, validateLanUploadOffer, createLanUploadPrologue, type LanUploadOffer } from './lan-upload.js';
 export { TRANSPORT_UPGRADE_METHODS, TRANSPORT_UPGRADE_CAPABILITY, UPGRADE_SEQUENCE_HEADER_BYTES, MAX_REORDER_BUFFERED_FRAMES, MAX_REORDER_BUFFERED_BYTES, DEFAULT_REORDER_GAP_TIMEOUT_MS, DEFAULT_PREVIOUS_LEG_DRAIN_MS, transportUpgradeCandidateSchema, transportUpgradeOfferSchema, transportUpgradeIceSchema, transportUpgradeActivateSchema, transportUpgradeDrainSchema, transportUpgradeAbortSchema, transportTierRank, wireFromTransportTier, wrapUpgradedTransportFrame, unwrapUpgradedTransportFrame, SequencedCiphertextReorderBuffer, type TransportTier, } from './transport-upgrade.js';
 export { BINARY_WORKSPACE_READ_CAPABILITY } from './binary-workspace-read.js';
 export { BINARY_UPLOAD_CAPABILITY, BINARY_UPLOAD_CHUNK_BYTES } from './binary-upload.js';
 export * from './loopback.js';
+export declare const GATEWAY_CACHE_MS: number;
+export declare function isGatewayOrigin(server: string, api: unknown): api is string;
+export interface GatewayRoute {
+    lane: 'standard' | 'pro';
+    origin: string;
+}
+/** Trust only the authenticated Server's complete endpoint pair. IDs are opaque. */
+export declare function parseGatewayRoute(server: string, value: unknown): GatewayRoute | undefined;
 export { parseWireJson } from './wire-json.js';
 import { type AttentionDigest } from './attention.js';
 export * from './attention.js';
@@ -93,6 +104,7 @@ export declare const ACP_OPENCODE_CAPABILITY: "agent.acp.opencode.v1";
 export declare const ACP_OPENCODE_ARCHIVE_CAPABILITY: "agent.acp.opencode.archive.v1";
 export declare const ACP_SESSION_TOOLS_CAPABILITY: "agent.acp.session.tools.v1";
 export declare const ACP_HISTORY_PAGE_CAPABILITY: "agent.acp.history.page.v1";
+export declare const ACP_FORK_MESSAGE_CAPABILITY: "agent.acp.fork.message.v1";
 export declare const ACP_TOOL_CALL_ENDPOINTS: readonly ["workspaceFiles/list", "workspaceFiles/stat", "workspaceFiles/read", "workspaceFiles/readBytes", "workspaceFiles/readAll", "terminal/environment", "terminal/shells", "terminal/list", "terminal/create", "terminal/write", "terminal/resize", "terminal/rename", "terminal/close"];
 export declare const ACP_TOOL_STREAM_ENDPOINTS: readonly ["workspaceFiles/changes", "terminal/follow", "terminal/retain"];
 export interface AcpModelSelection {
@@ -179,7 +191,7 @@ export declare const MAX_ACP_UPDATE_BYTES: number;
 export declare const messageTypes: readonly ["rpc.request", "rpc.response", "rpc.error", "event"];
 export declare const controlFrameTypes: readonly ["hello", "hello.ack", "connect.request", "connect.incoming", "connect.accepted", "connect.rejected", "secure.handshake", "relay", "signal.offer", "signal.answer", "signal.ice", "transport.selected", "connection.lease.request", "connection.lease.ack", "connection.lease.close", "host.attention.signal", "ping", "pong", "error"];
 export declare const sessionTransferMethods: readonly ["session.transfer.export.open", "session.transfer.export.read", "session.transfer.export.close", "session.transfer.import.open", "session.transfer.import.chunk", "session.transfer.import.commit", "session.transfer.import.status", "session.transfer.import.abort"];
-export declare const rpcMethods: readonly ["remote.transport.upgrade.offer", "remote.transport.upgrade.ice", "remote.transport.upgrade.activate", "remote.transport.upgrade.drain", "remote.transport.upgrade.abort", "session.transfer.export.open", "session.transfer.export.read", "session.transfer.export.close", "session.transfer.import.open", "session.transfer.import.chunk", "session.transfer.import.commit", "session.transfer.import.status", "session.transfer.import.abort", "attention.list", "attention.follow", "attention.unfollow", "attention.resolveToken", "attention.ackUnread", "workspace.git.status", "workspace.git.diff", "workspace.git.turns", "workspace.upload.lan.open", "workspace.upload.open", "workspace.upload.chunk", "workspace.upload.chunk.binary", "workspace.upload.commit", "workspace.upload.abort", "harness.transport.describe", "remote.secure.negotiate", "dsh.web.open", "dsh.web.close", "dsh.web.lan.direct.open", "dsh.web.lan.direct.close", "remote.history.configure", "harness.api.call", "harness.api.transfer.open", "harness.api.transfer.chunk", "harness.api.transfer.commit", "harness.api.transfer.read", "harness.api.transfer.close", "harness.api.respond", "harness.api.stream.open", "harness.api.stream.close", "harness.remote.call", "harness.remote.transfer.open", "harness.remote.transfer.chunk", "harness.remote.transfer.commit", "harness.remote.transfer.read", "workspace.read.binary.open", "workspace.read.binary.chunk", "workspace.download.open", "workspace.download.chunk", "workspace.download.close", "harness.remote.transfer.close", "harness.remote.stream.open", "harness.remote.stream.close", "harness.remote.compaction.submit", "harness.remote.compaction.status", "harness.remote.compaction.cancel", "loopback.call", "codex.app.call", "codex.app.respond", "codex.app.stream.open", "codex.app.stream.close", "codex.app.transfer.open", "codex.app.transfer.chunk", "codex.app.transfer.commit", "codex.app.transfer.read", "codex.app.transfer.close", "agent.acp.call", "agent.acp.respond", "agent.acp.stream.open", "agent.acp.stream.close", "agent.acp.transfer.open", "agent.acp.transfer.chunk", "agent.acp.transfer.commit", "agent.acp.transfer.read", "agent.acp.transfer.close", "acp.initialize", "acp.session.new", "acp.session.load", "acp.session.prompt", "acp.session.respond_permission", "acp.session.cancel", "acp.session.set_mode", "plugin.route.call"];
+export declare const rpcMethods: readonly ["remote.transport.upgrade.offer", "remote.transport.upgrade.ice", "remote.transport.upgrade.activate", "remote.transport.upgrade.drain", "remote.transport.upgrade.abort", "session.transfer.export.open", "session.transfer.export.read", "session.transfer.export.close", "session.transfer.import.open", "session.transfer.import.chunk", "session.transfer.import.commit", "session.transfer.import.status", "session.transfer.import.abort", "attention.list", "attention.follow", "attention.unfollow", "attention.resolveToken", "attention.ackUnread", "workspace.git.status", "workspace.git.diff", "workspace.git.turns", "model.share.list", "model.share.open", "model.share.chunk", "model.share.close", "model.share.attach", "workspace.upload.lan.open", "workspace.upload.open", "workspace.upload.chunk", "workspace.upload.chunk.binary", "workspace.upload.commit", "workspace.upload.abort", "harness.transport.describe", "remote.secure.negotiate", "dsh.web.open", "dsh.web.close", "dsh.web.lan.direct.open", "dsh.web.lan.direct.close", "remote.history.configure", "harness.api.call", "harness.api.transfer.open", "harness.api.transfer.chunk", "harness.api.transfer.commit", "harness.api.transfer.read", "harness.api.transfer.close", "harness.api.respond", "harness.api.stream.open", "harness.api.stream.close", "harness.remote.call", "harness.remote.transfer.open", "harness.remote.transfer.chunk", "harness.remote.transfer.commit", "harness.remote.transfer.read", "workspace.read.binary.open", "workspace.read.binary.chunk", "workspace.download.open", "workspace.download.chunk", "workspace.download.close", "harness.remote.transfer.close", "harness.remote.stream.open", "harness.remote.stream.close", "harness.remote.compaction.submit", "harness.remote.compaction.status", "harness.remote.compaction.cancel", "loopback.call", "codex.app.call", "codex.app.respond", "codex.app.stream.open", "codex.app.stream.close", "codex.app.transfer.open", "codex.app.transfer.chunk", "codex.app.transfer.commit", "codex.app.transfer.read", "codex.app.transfer.close", "agent.acp.call", "agent.acp.respond", "agent.acp.stream.open", "agent.acp.stream.close", "agent.acp.transfer.open", "agent.acp.transfer.chunk", "agent.acp.transfer.commit", "agent.acp.transfer.read", "agent.acp.transfer.close", "acp.initialize", "acp.session.new", "acp.session.load", "acp.session.prompt", "acp.session.respond_permission", "acp.session.cancel", "acp.session.set_mode", "plugin.route.call"];
 export declare const remoteEvents: readonly ["harness.api.frame", "harness.api.stream.closed", "harness.remote.frame", "harness.remote.stream.closed", "codex.app.frame", "codex.app.stream.closed", "agent.acp.frame", "agent.acp.stream.closed", "agent.acp.catalog.changed", "acp.session.update", "acp.session.request_permission", "acp.session.closed", "remote.transport.upgrade.ice", "attention.follow.event"];
 export declare const errorCodes: readonly ["INVALID_MESSAGE", "UNSUPPORTED_VERSION", "CAPABILITY_NOT_SUPPORTED", "METHOD_NOT_FOUND", "METHOD_NOT_ALLOWED", "REQUEST_CONFLICT", "FRAME_TOO_LARGE", "RATE_LIMITED", "AUTH_REQUIRED", "AUTH_INVALID", "ACCOUNT_AUTH_REQUIRED", "TOKEN_EXPIRED", "DEVICE_NOT_FOUND", "DEVICE_REVOKED", "DEVICE_OWNERSHIP_REQUIRED", "MEMBERSHIP_REQUIRED", "PEER_IDENTITY_MISMATCH", "HOST_REGISTRATION_CODE_NOT_FOUND", "HOST_REGISTRATION_CODE_EXPIRED", "HOST_REGISTRATION_CODE_CONSUMED", "HOST_OFFLINE", "CONNECTION_NOT_FOUND", "CONNECTION_FAILED", "CONNECTION_REPLACED", "P2P_FAILED", "TURN_UNAVAILABLE", "RELAY_UNAVAILABLE", "SLOW_CONSUMER", "SECURE_CHANNEL_FAILED", "HARNESS_UNAVAILABLE", "HARNESS_VERSION_INCOMPATIBLE", "RESPONSE_TOO_LARGE", "SESSION_NOT_FOUND", "SESSION_NOT_READY", "AGENT_BUSY", "PERMISSION_DENIED", "PERMISSION_NOT_PENDING", "RPC_TIMEOUT", "FULL_RESYNC_REQUIRED", "INTERNAL_ERROR"];
 /**
@@ -379,9 +391,56 @@ export declare const controlCapabilities: readonly ["transport.lan", "transport.
  * harness.remote.v3); advertising both is a protocol violation.
  */
 export declare const WORKSPACE_DOWNLOAD_CAPABILITY: "workspace.download.binary.v1";
+export declare const WORKSPACE_OFFICE_DOWNLOAD_CAPABILITY: "workspace.download.office.v1";
 export declare const WORKSPACE_DOWNLOAD_LARGE_CHUNK_CAPABILITY: "workspace.download.chunk.1m.v1";
+export declare const AGENT_BACKENDS_CAPABILITY: "agent.backends.v1";
+export declare const DSH_GO_AGENTS_CAPABILITY: "dsh.go.agents.v1";
+export declare const DSH_GO_AGENTS_ONLY_CAPABILITY: "dshgo.agents-only.v1";
 export declare const WORKSPACE_DOWNLOAD_LARGE_CHUNK_BYTES: number;
-export declare const harnessCapabilityValues: readonly ["session.transfer.export.v1", "session.transfer.import.v1", "remote.history.compact.v1", "remote.compaction.async.v1", "remote.session.events.v1", "workspace.upload.v1", "workspace.upload.binary.v1", "harness.api.v1", "harness.api.transfer.v1", "harness.remote.v1", "harness.remote.v3", "harness.remote.transfer.v1", "harness.remote.stream.transfer.v1", "workspace.download.binary.v1", "workspace.download.chunk.1m.v1", "workspace.read.binary.v1", "codex.appserver.v1", "codex.appserver.transfer.v1", "codex.project.manage.v1", "plugin.route.v1"];
+export declare const workspaceDownloadFileSchema: z.ZodObject<{
+    sessionId: z.ZodString;
+    path: z.ZodString;
+}, z.core.$strict>;
+export declare const workspaceDownloadOpenSchema: z.ZodObject<{
+    sessionId: z.ZodString;
+    path: z.ZodString;
+    chunkBytes: z.ZodOptional<z.ZodLiteral<number>>;
+    office: z.ZodOptional<z.ZodEnum<{
+        officeKit: "officeKit";
+        officeToPdf: "officeToPdf";
+    }>>;
+}, z.core.$strict>;
+export declare const workspaceOfficeMetadataSchema: z.ZodObject<{
+    absolutePath: z.ZodString;
+    version: z.ZodString;
+    generation: z.ZodString;
+    missingFonts: z.ZodArray<z.ZodString>;
+}, z.core.$strip>;
+export declare const workspaceDownloadDescriptorSchema: z.ZodObject<{
+    transferId: z.ZodString;
+    totalBytes: z.ZodNumber;
+    chunkBytes: z.ZodOptional<z.ZodLiteral<number>>;
+    office: z.ZodOptional<z.ZodObject<{
+        absolutePath: z.ZodString;
+        version: z.ZodString;
+        generation: z.ZodString;
+        missingFonts: z.ZodArray<z.ZodString>;
+    }, z.core.$strict>>;
+}, z.core.$strict>;
+export declare function compactPageBoundary(value: unknown, beforeSeq?: number, events?: readonly {
+    event: {
+        seq: number;
+    };
+}[]): {
+    compactOldestSeq?: number;
+};
+export declare const historyConfigureSchema: z.ZodUnion<readonly [z.ZodObject<{
+    compact: z.ZodBoolean;
+}, z.core.$strict>, z.ZodObject<{
+    compact: z.ZodLiteral<true>;
+    filterTools: z.ZodLiteral<true>;
+}, z.core.$strict>]>;
+export declare const harnessCapabilityValues: readonly ["session.transfer.export.v1", "session.transfer.import.v1", "remote.history.compact.v1", "remote.history.filter-tools.v1", "remote.compaction.async.v1", "remote.session.events.v1", "remote.session.list.archive-filter.v1", "workspace.upload.v1", "workspace.upload.binary.v1", "harness.api.v1", "harness.api.transfer.v1", "harness.remote.v1", "harness.remote.v3", "harness.remote.transfer.v1", "harness.remote.stream.transfer.v1", "workspace.download.binary.v1", "workspace.download.office.v1", "workspace.download.chunk.1m.v1", "workspace.read.binary.v1", "codex.appserver.v1", "codex.appserver.transfer.v1", "codex.project.manage.v1", "plugin.route.v1", "agent.backends.v1", "dsh.go.agents.v1", "dshgo.agents-only.v1"];
 export type TransportCapability = typeof transportCapabilities[number];
 export type ControlCapability = typeof controlCapabilities[number];
 export type HarnessCapabilityValue = typeof harnessCapabilityValues[number];
@@ -399,7 +458,7 @@ export interface RpcRequestPayload<TParams = unknown> {
     method: RpcMethod;
     params: TParams;
 }
-export type AcpBackend = 'cursor' | 'claude' | 'opencode' | 'pi' | 'hermes' | 'kimi' | 'antigravity' | (string & {});
+export type AcpBackend = 'cursor' | 'claude' | 'opencode' | 'pi' | 'hermes' | 'kimi' | 'copilot' | 'antigravity' | (string & {});
 export interface AcpInitializeParams {
     protocolVersion: 1;
     backend?: AcpBackend;
@@ -486,8 +545,18 @@ export interface TransportStats {
     bytesSent?: number;
     bytesReceived?: number;
 }
+/** Exact registration key, never a URL, prefix, query or caller-selected authority. */
+export declare const pluginHttpCallSchema: z.ZodObject<{
+    route: z.ZodLiteral<"plugin.http">;
+    body: z.ZodObject<{
+        packageName: z.ZodString;
+        endpoint: z.ZodString;
+        payload: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodUnknown>>;
+    }, z.core.$strict>;
+}, z.core.$strict>;
+export type PluginHttpCall = z.infer<typeof pluginHttpCallSchema>;
 /** Local plugin web route call tunneled inside the authenticated business channel. */
-export type PluginRouteCallParams = {
+export type PluginRouteCallParams = PluginHttpCall | {
     route: 'api/bot' | 'api/session/uploadFileBinary';
     body: {
         endpoint: string;
@@ -582,6 +651,8 @@ export interface HarnessApiStreamClosedData {
 export interface HarnessRemoteCallParams {
     endpoint: string;
     payload: unknown;
+    /** Optional archive filter for `session/list` when Host advertises `remote.session.list.archive-filter.v1`. */
+    archivedFilter?: SessionListArchivedFilter;
 }
 export interface HarnessRemoteStreamOpenParams {
     streamId: string;
@@ -626,6 +697,9 @@ export interface HarnessRemoteStreamClosedData {
  */
 export declare const REMOTE_COMPACTION_CAPABILITY = "remote.compaction.async.v1";
 export declare const REMOTE_SESSION_EVENTS_CAPABILITY = "remote.session.events.v1";
+export declare const REMOTE_SESSION_LIST_ARCHIVE_FILTER_CAPABILITY = "remote.session.list.archive-filter.v1";
+export declare const sessionListArchivedFilters: readonly ["active", "archived", "all"];
+export type SessionListArchivedFilter = typeof sessionListArchivedFilters[number];
 /** Operation states visible to Remote clients. */
 export type RemoteCompactionState = 'accepted' | 'running' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 /** The run committed, but cancellation/timing hid the final persistence result. */
@@ -671,6 +745,9 @@ export interface RemoteHistoryConfigureParams {
 }
 export interface HarnessTransportDescription {
     capabilities: string[];
+    harnessVersion?: string | null;
+    hasDsh?: boolean;
+    gatewayId?: string | null;
     workspaceTypes?: RemoteWorkspaceTypeDescription[];
     sameLinkIpv6Endpoints?: string[];
     sameLinkIpv6PairProbe?: true;
@@ -679,6 +756,8 @@ export type CodexPermissionPreset = 'workspace-write' | 'danger-full-access';
 /** Optional dsh/sessionHistory metadata; null means the Host has no confirmed preset. */
 export interface CodexPermissionSnapshot {
     permissionPreset?: CodexPermissionPreset | null;
+    /** Display only when permissionPreset is null. Never send as an execution policy. */
+    lastConfirmedPermissionPreset?: CodexPermissionPreset;
 }
 /** Fixed allowlisted Codex App Server call carried inside Remote. */
 export interface CodexAppCallParams {
@@ -697,6 +776,7 @@ export interface CodexAppStreamCloseParams {
     streamId: string;
 }
 export interface CodexAppFrameData {
+    imageFragment?: ImageFragment;
     streamId: string;
     frame: {
         method: string;
@@ -786,6 +866,11 @@ export interface AgentAcpStreamCloseParams {
     streamId: string;
 }
 export interface AgentAcpFrameData {
+    imageFragment?: ImageFragment;
+    /** Host-owned prompt state at delivery. External clients can still be active. */
+    hostTurnActive?: boolean;
+    /** Delivered from the offline frame buffer, never a new prompt. */
+    replayed?: true;
     streamId: string;
     frame: {
         method: string;
@@ -872,6 +957,8 @@ export declare const errorCodeSchema: z.ZodEnum<{
     FULL_RESYNC_REQUIRED: "FULL_RESYNC_REQUIRED";
     INTERNAL_ERROR: "INTERNAL_ERROR";
 }>;
+export declare const deviceNameSchema: z.ZodType<string, unknown, z.core.$ZodTypeInternals<string, unknown>>;
+export declare const devicePlatformSchema: z.ZodString;
 export declare const hostDeviceDescriptorSchema: z.ZodType<HostDeviceDescriptor>;
 export declare const clientDeviceDescriptorSchema: z.ZodType<ClientDeviceDescriptor>;
 export declare const accountDeviceDescriptorSchema: z.ZodType<AccountDeviceDescriptor>;
@@ -1073,6 +1160,8 @@ export declare class SecureMessageCodec {
 }
 export * from './dsh-web.js';
 export * from './workspace-git.js';
+export * from './model-share.js';
 export * from './base64.js';
+export * from './base64url.js';
 export * from './ice-servers.js';
 //# sourceMappingURL=index.d.ts.map

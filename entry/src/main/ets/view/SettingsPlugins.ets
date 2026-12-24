@@ -43,11 +43,11 @@
 
 import { Fs, PluginItem, Radius, Sp, classifyPlugin, pluginSummary } from 'appstate';
 import { PluginNative } from 'appstate';
+import { ImmersiveSwitch } from 'platform';
 import type { PluginRow } from 'appstate';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { accessibility } from '@kit.AccessibilityKit';
-import { controlMaterial } from 'platform';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
@@ -301,12 +301,12 @@ export struct SettingsPlugins {
         // acceptRisk !== true 时会直接抛错（不是端侧加的装饰性确认），所以这里
         // 默认 false 且「授予」按钮在未勾选时禁用——避免点了才被上游拒绝。
         Row({ space: Sp.S }) {
-          Toggle({ type: ToggleType.Switch, isOn: this.compatAcceptRisk }).systemMaterial(controlMaterial())
-            .key('desktopSettingsCompatRisk')
-            .accessibilityText($r('app.string.desktop_settings_compat_risk_confirm'))
-            .onChange((isOn: boolean) => {
+          ImmersiveSwitch({
+            isOn: this.compatAcceptRisk,
+            onChange: (isOn: boolean): void => {
               this.compatAcceptRisk = isOn;
-            })
+            }
+          })
           Text($r('app.string.desktop_settings_compat_risk_confirm'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))

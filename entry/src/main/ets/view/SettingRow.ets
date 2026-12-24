@@ -23,7 +23,7 @@ import { KeyCode } from '@kit.InputKit';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopSettingsChoiceItem, desktopMenuOptions, desktopSettingsChoiceMenu } from '../desktop/DesktopMenuOptions';
 import { DesktopChatLinkCopy, desktopChatLinkCopy, desktopChatLinkValueLabel } from '../desktop/DesktopChatLinkCopy';
-import { controlMaterial } from 'platform';
+import { controlMaterial, ImmersiveSwitch } from 'platform';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 const LINK_OPENING_KEY: string = 'ui-chat.linkOpening';
@@ -682,13 +682,15 @@ export struct SettingRow {
       }
 
       if (this.item.kind === SettingKind.TOGGLE) {
-        Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue }).systemMaterial(this.rowMaterial)
-          .enabled(!this.item.readOnly)
-          .onChange((on: boolean) => {
+        ImmersiveSwitch({
+          isOn: this.item.boolValue,
+          isEnabled: !this.item.readOnly,
+          onChange: (on: boolean): void => {
             // 同值回调来自宿主回显，跳过它以免复位后再写入用户覆盖。
             if (on === this.item.boolValue) { return; }
             this.onToggleSetting(this.item.key, on);
-          })
+          }
+        })
       } else if (this.item.kind === SettingKind.CHOICE) {
         if (this.item.key === LINK_OPENING_KEY && (this.preferenceRow || (!this.item.readOnly && this.item.choices.length > 0))) {
           if (this.preferenceRow) { this.LinkOpeningSelector() } else { this.LinkOpeningButton() }

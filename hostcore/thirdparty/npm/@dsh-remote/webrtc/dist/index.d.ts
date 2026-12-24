@@ -1,10 +1,7 @@
-export { DirectPreferredRace } from './direct-preferred-race.js';
 import { type TransportStats } from '@dsh-remote/protocol';
 import { BaseTransport } from './transport.js';
 export * from './transport.js';
-export * from './rtc-adapter.js';
-export * from './rtc-chunking.js';
-export * from './rtc-data-channel.js';
+export * from './rtc.js';
 export * from './adaptive-transport.js';
 export * from './upgraded-rtc-transport.js';
 export interface RelayTransportOptions {
@@ -53,7 +50,7 @@ export declare class RelayTransport extends BaseTransport {
     private failConnection;
     private clearHandshake;
 }
-export { paceRelayFragments, waitForRelayCapacity } from './websocket-backpressure.js';
-export { SerialSend } from './serial-send.js';
+export { paceRelayFragments, waitForRelayCapacity, RelaySendPacer, type RelayCapacityWaitOptions, type RelaySendPacerOptions, } from './websocket-backpressure.js';
+export { SerialSend, type SerialSendOptions, type SerialSendPriority, } from './serial-send.js';
 export * from './control-lease.js';
 //# sourceMappingURL=index.d.ts.map

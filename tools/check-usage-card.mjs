@@ -66,6 +66,17 @@ function inspect(files) {
   ok(host.includes('card-state.json'), 'Host：写 card-state.json');
   ok(host.includes('cardSessionStillExists') && host.includes('sessionCleanupTimer'),
     'Host：会话删除后 30s 内清空当前卡片会话（不残留旧标题）');
+  {
+    const cardFnAt = host.indexOf('function registerCardState(ctx)');
+    const cardFn = cardFnAt >= 0 ? host.slice(cardFnAt) : '';
+    const taskDeclAt = cardFn.indexOf('let taskActive = false;');
+    const activeDeclAt = cardFn.indexOf('const activeTasks = new Map();');
+    const onBlockAt = cardFn.indexOf("if (typeof ctx.on === 'function') {");
+    const cleanupAt = cardFn.indexOf('const sessionCleanupTimer');
+    ok(taskDeclAt >= 0 && activeDeclAt >= 0 && onBlockAt >= 0 && cleanupAt > onBlockAt
+      && taskDeclAt < onBlockAt && activeDeclAt < onBlockAt,
+      'Host：会话清理定时器依赖的 taskActive/activeTasks 必须声明在 if(ctx.on) 块外层（防任务启动后 ReferenceError 拖垮 Host）');
+  }
 
   // ② FormExtensionAbility
   ok(ability.includes('formInfo.FormParam.IDENTITY_KEY'), 'FormAbility：onAddForm 取 formId');
@@ -251,6 +262,15 @@ const arms = [
   {
     name: 'P：材质构造摘掉 catch 兜底（低版本/异常闪退回归）',
     files: { ...files, material: files.material.replace('  } catch (e) {\n    return undefined;\n  }', '  }') },
+  },
+  {
+    name: 'Q：taskActive/activeTasks 缩回 if(ctx.on) 块内（任务启动后 Host 崩溃回归）',
+    files: {
+      ...files,
+      host: files.host.replace(
+        '    let taskActive = false;\n    const activeTasks = new Map();\n    if (typeof ctx.on',
+        '    if (typeof ctx.on'),
+    },
   },
   {
     name: 'J：卡片直达不再使用 data-row-key（退回 session-not-found）',

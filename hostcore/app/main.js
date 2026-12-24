@@ -47,6 +47,10 @@ const marketPatch = require('./dshm-market-patch.cjs');
 const deviceControl = require('./dshm-device-control.cjs');
 // 电脑控制（CUA，仅 entry/2in1）：工具语义/文件桥/权限门禁（见 dshm-computer-control.cjs 头注）。
 const computerControl = require('./dshm-computer-control.cjs');
+// 语音/屏幕伴随模式（方案 B 第一版）：按模式给 CUA 加只读门禁（见 dshm-companion.cjs 头注）。
+const companion = require('./dshm-companion.cjs');
+// 耳机语音助手：耳机键听写→发送当前会话→自动播报（见 dshm-headset.cjs 头注）。
+const headset = require('./dshm-headset.cjs');
 const floatingBall = require('./dshm-floating.cjs');
 // 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
 const remotePc = require('./dshm-remote.cjs');
@@ -5712,7 +5716,7 @@ function pyBridgeTimeoutSec(url) {
 
 /**
  * PC 端开发环境 HTTP 端点（仅 desktop 注册）：
- *   GET  /dshm-pc-env/status?token=...   当前 shell 快照摘要 + runtime.toolchain
+ *   GET  /dshm-pc-env/status?token=...   当前 shell 快照摘要 + runtime.toolchain + 权限探针读数
  *   POST /dshm-pc-env/refresh?token=...  重新捕获登录 shell 环境并重跑工具链探针
  * 手机/平板不注册、不暴露任何新面。
  */
@@ -5765,6 +5769,7 @@ function registerPcEnvHttp(ctx) {
           snapshot: currentShellEnv(),
         } : { ok: false, source: 'none', snapshot: currentShellEnv() },
         toolchain: PENDING_RUNTIME_PROBES.toolchain || null,
+        permissions: pcToolchain.readDevPermissionProbe(HOME_DIR),
         wrappers: PC_DEVECO_WRAPPERS_STATUS || pcDevecoEnv.readWrapperStatus(HOME_DIR),
       });
     },
@@ -5801,6 +5806,7 @@ function registerPcEnvHttp(ctx) {
           shellEnv: PC_SHELL_ENV_STATUS,
           wrappers: PC_DEVECO_WRAPPERS_STATUS,
           toolchain,
+          permissions: toolchain.permissions || pcToolchain.readDevPermissionProbe(HOME_DIR),
         });
       } catch (e) {
         send(response, 500, { ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) });
@@ -6535,8 +6541,10 @@ function registerCardState(ctx) {
     setTimeout(backfillUsage, 8000);
 
     /*
-     * 任务活动表与总开关在任务事件订阅块之外也要留给 30s 会话清理定时器读取；
-     * 原先只在 `if (ctx.on)` 块内声明，有会话事件后定时器会抛 ReferenceError 打崩 Host。
+     * 任务活跃态（总开关 taskActive 与活动表 activeTasks）必须在 `if (typeof ctx.on === 'function')`
+     * 之外声明：下方 30s `sessionCleanupTimer` 在块外读取它们；原先只在 `if (ctx.on)` 块内声明，
+     * 用户一发起任务（current.sessionId 非空）定时器就会抛 ReferenceError: activeTasks is not
+     * defined，未捕获异常拖垮 Host 进程，表现为左下角「重新连接中」且诊断/任务全断。
      */
     let taskActive = false;
     const activeTasks = new Map();
@@ -9974,7 +9982,11 @@ async function start() {
     diag('PC 环境端点：注册异常 ' + String(e && e.message ? e.message : e));
   }
   try {
-    officeContent.register(ctx, pythonProcess, { tokenOk: pyBridgeTokenOk });
+    officeContent.register(ctx, pythonProcess, {
+      tokenOk: pyBridgeTokenOk,
+      workspace: WORKSPACE_DIR,
+      roots: [WORKSPACE_DIR, ORIGINAL_HOME, SANDBOX_HOME].filter(Boolean),
+    });
   } catch (e) {
     diag('Office 内容服务：注册失败 ' + String(e && e.message ? e.message : e));
   }
@@ -10003,9 +10015,30 @@ async function start() {
   } else {
     diag('设备操控：PC 已改用原生 CUA，HDC 本机通道停用（代码保留备份）');
   }
+  /*
+   * 语音/屏幕伴随（2026-12-22，仅 entry 2in1）：先注册，把只读门禁交给 CUA；
+   * 未武装/普通会话时门禁恒放行，不改变既有电脑控制行为。
+   */
+  let companionBridge = null;
+  try {
+    companionBridge = companion.registerCompanion(ctx, { home: HOME_DIR, workspace: WORKSPACE_DIR, diag });
+  } catch (e) {
+    diag('语音伴随：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  /* 耳机语音助手（2026-12-23，三端）：/dshm-headset/status|control。 */
+  try {
+    headset.registerHeadset(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('耳机语音：注册异常 ' + String(e && e.message ? e.message : e));
+  }
   /* 电脑控制 CUA（2026-12-16，仅 2in1）：/dshm-computer-control/{status,settings,tool}。 */
   try {
-    computerControl.registerComputerControl(ctx, { home: HOME_DIR, diag });
+    computerControl.registerComputerControl(ctx, {
+      home: HOME_DIR,
+      diag,
+      companionGate: companionBridge && typeof companionBridge.toolGate === 'function'
+        ? companionBridge.toolGate : undefined,
+    });
   } catch (e) {
     diag('电脑控制：注册异常 ' + String(e && e.message ? e.message : e));
   }

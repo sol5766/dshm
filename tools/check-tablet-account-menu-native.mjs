@@ -47,7 +47,8 @@ function replayEntry(source) {
       desktopForced: form === 'desktop', startupMainWindow: true, webReady: true,
       desktopWebPicker: { isActive: () => false }, lastWebAreaWidth: 800, lastWebAreaHeight: 600,
       webActionMenuSerial: 0, desktopWebDocument: 1, launchUrl: 'http://127.0.0.1:80/',
-      accountMenuItemIcon() {}, accountMenuAboutIcon() {}, webActionMenuOpening() {},
+      accountMenuItemIcon() {}, accountMenuAboutIcon() {}, accountMenuCompanionIcon() {},
+      launchCompanion() {}, webActionMenuOpening() {},
       isWorkbenchMenuCaller: () => true, ...options
     });
     const ok = page.openWebActionMenu(1, 0.3, 0.4, category, options.rows ?? '0Item', true);
@@ -63,12 +64,20 @@ function replayEntry(source) {
       rows: '0设置\n0关于DSHM\n0登录\n0关于DSHM',
       selectWebActionMenuItem: (_serial, index) => { selected = index; }
     });
-    assert.deepEqual(Array.from(menu.items, item => item.label), ['设置', '登录', '关于DSHM']);
+    // 上游 2026-12-22 在账号菜单末尾追加原生「语音伴随」入口，位于「关于DSHM」之前。
+    assert.deepEqual(Array.from(menu.items, item => item.label), ['设置', '登录', '语音伴随', '关于DSHM']);
     menu.items[1].run();
     assert.equal(selected, 1);
     assert.equal(menu.items[selected].action, 2, 'native index must replay the original web row');
-    menu.items[2].run();
-    assert.equal(menu.items[selected].action, -1, 'About must never replay login');
+    const about = menu.items.at(-1);
+    assert.equal(about.label, '关于DSHM', '关于DSHM 必须保持在账号菜单末尾');
+    assert.equal(about.action, -1, 'About must never replay login');
+    about.run();
+    assert.equal(selected, 3, 'About must close the source web menu without replaying it');
+    assert.equal(menu.items[selected].action, -1);
+    assert.equal(menu.items.at(-2).label, '语音伴随');
+    menu.items.at(-2).run();
+    assert.equal(menu.items[selected].action, -1, '语音伴随 only launches CompanionAbility and closes the source web menu');
   }
   assert.equal(open('desktop', 'account')?.material, 'thick');
   for (const category of ['sidebar', 'navigation', 'context', 'action']) {
@@ -116,6 +125,12 @@ const entry = readFileSync(ENTRY, 'utf8');
 
 const problems = judgeTablet(tablet);
 problems.push(...judgeEntry(entry));
+// 上游门禁：entry（2in1）原有的 desktopForced 门槛不得被误改；兼容 HEAD 动作菜单守卫
+// （(!this.desktopForced && !tabletAccount)）与上游账号菜单守卫（!this.desktopForced）两种写法。
+if (!entry.includes('if (!this.desktopForced || !this.startupMainWindow || !this.webReady') &&
+  !entry.includes('(!this.desktopForced && !tabletAccount) || !this.startupMainWindow || !this.webReady')) {
+  problems.push('entry（2in1）原有的 desktopForced 门槛被误改');
+}
 if (problems.length > 0) {
   console.error(problems.join('\n'));
   process.exit(1);

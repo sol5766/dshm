@@ -68,6 +68,7 @@ expect(RUNTIME, /dshm-uml-root\.json/, 'NodeRuntime 指向同一 filesDir 状态
 // buildHostEnv 尾部后来追加了 pcMode 实参；正则与变异锚点都要覆盖这个尾参（锚点滞后）。
 const hostEnvArgs = /buildHostEnv\([^;]*this\.compileCacheDir,\s*umlRootFile,\s*entryModule(?:\s*,\s*\w+)*\)/;
 expect(RUNTIME, hostEnvArgs, 'NodeRuntime 把状态文件和入口形态按顺序传给 buildHostEnv');
+expect(RUNTIME, /this\.compileCacheDir,\s*umlRootFile\b[^)]*buildHostEnv|this\.compileCacheDir,\s*umlRootFile,\s*entryModule,\s*pcMode\)/, 'NodeRuntime 把状态文件传给 buildHostEnv');
 if (process.argv.includes('--self-test')) {
   const src = read(RUNTIME);
   const hostEnvCallTail = 'umlRootFile, entryModule, pcMode);';

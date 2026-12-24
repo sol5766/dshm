@@ -31,6 +31,7 @@ import { t, tf } from './Strings';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fileUri } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 // 形态事实（手机/平板 vs 2in1）：判据只对前者收口，见 isHandheldForm() 的长注释。
@@ -927,6 +928,35 @@ export async function readDocumentUri(uri: string): Promise<PickedFile> {
     return outcomeOf(PickOutcome.FAILED, uri,
       t(undefined, $r('app.string.platform_fp_encode_failed'), 'Could not encode the selected file'));
   }
+}
+
+/** 从系统相册选择一张图片并读成附件输入。 */
+export async function pickImage(context: common.Context): Promise<PickedFile> {
+  try {
+    const view: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
+    const options: photoAccessHelper.PhotoSelectOptions = {
+      MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
+      maxSelectNumber: 1
+    };
+    const result: photoAccessHelper.PhotoSelectResult = await view.select(options);
+    const uris: string[] = result.photoUris ?? [];
+    if (uris.length === 0) {
+      return outcomeOf(PickOutcome.CANCELLED, '', '');
+    }
+    return await readPickedFile(uris[0]);
+  } catch (err) {
+    const e = err as BusinessError;
+    const message: string = e.message !== undefined ? e.message : '';
+    const cancelled: boolean = message.toLowerCase().indexOf('cancel') >= 0;
+    return outcomeOf(cancelled ? PickOutcome.CANCELLED : PickOutcome.FAILED, '',
+      cancelled ? '' : tf(context, $r('app.string.platform_fp_launch_failed'),
+        [message, String(e.code)], 'Could not launch the photo picker.'));
+  }
+}
+
+/** 读取一个已选中的 URI 并把内容编码成 base64（相册图片入口复用同一读取链路）。 */
+async function readPickedFile(uri: string): Promise<PickedFile> {
+  return readDocumentUri(uri);
 }
 
 export async function readDocumentBytes(uri: string, imageLimit?: number, maxBytes?: number): Promise<PickedDocumentBytes> {

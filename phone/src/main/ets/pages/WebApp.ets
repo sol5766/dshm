@@ -46,8 +46,8 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, window, FrameCallback } from '@kit.ArkUI';
-import { Border, Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
+import { curves, window, FrameCallback, uiMaterial, KeyboardAvoidMode } from '@kit.ArkUI';
+import { Border, Fs, HarmonyColor, HarmonyAppColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer, SemanticColor } from 'platform';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { ACCOUNT_MENU_SHIM_JS, finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS } from 'dshcompat';
@@ -63,7 +63,7 @@ import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
-import { copyText, hapticTap , dialogMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import { copyText, hapticTap, dialogMaterial, adaptiveMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
 import {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
@@ -80,7 +80,7 @@ import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@ki
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText } from 'platform';
+import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, HeadsetVoiceController } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -2481,9 +2481,7 @@ const CAMERA_SHIM_JS: string = `
       + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
       + '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>'
       + '<circle cx="12" cy="13" r="4"/></svg>';
-    btn.style.cssText = 'margin:0 2px;padding:2px;border:0;background:transparent;'
-      + 'display:inline-flex;align-items:center;justify-content:center;'
-      + 'width:20px;height:20px;box-sizing:border-box;cursor:pointer;color:inherit;';
+    btn.style.cssText = actionButtonStyle();
     btn.addEventListener('click', function () {
       try {
         var bridges = window.__DSHM_BRIDGES__;
@@ -2501,16 +2499,62 @@ const CAMERA_SHIM_JS: string = `
     });
     return btn;
   }
+
+  function ensureExtraRow(plus) {
+    var card = null;
+    try { card = plus.closest ? plus.closest('[data-composer-card]') : null; } catch (e) { card = null; }
+    if (!card) { return null; }
+    var existing = document.getElementById('dshm-extra-actions');
+    if (existing && card.contains(existing)) { return existing; }
+    if (existing && existing.parentElement) { existing.parentElement.removeChild(existing); }
+    var row = plus.parentElement;
+    while (row && row.parentElement !== card) { row = row.parentElement; }
+    if (!row || row.parentElement !== card) { return null; }
+    var extra = document.createElement('div');
+    extra.id = 'dshm-extra-actions';
+    /* 第二行只放 DSHM 新增动作；官方第一行（+ / 权限 / 模型 / 发送）保持不动。
+       负 margin 抵消卡片 12px gap 与第一行底部 padding，视觉间隙约 6px；左 padding 与第一行对齐。 */
+    extra.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;'
+      + 'width:100%;box-sizing:border-box;padding:0 8px 8px;margin-top:-14px;';
+    row.parentElement.insertBefore(extra, row.nextSibling);
+    return extra;
+  }
+  function actionButtonStyle() {
+    return 'margin:0;padding:6px;border:0;border-radius:8px;'
+      + 'background:var(--dsw-specific-selector,transparent);'
+      + 'display:inline-flex;align-items:center;justify-content:center;'
+      + 'width:30px;height:30px;box-sizing:border-box;cursor:pointer;color:inherit;flex:none;';
+  }
+
   function ensureButtons() {
     var plus = findPlus();
     if (!plus || !plus.parentElement) { return; }
-    var host = plus.parentElement;
-    if (host.querySelector('#dshm-take-photo')) { return; }
-    host.insertBefore(makeButton(), plus.nextSibling);
+    var extra = ensureExtraRow(plus);
+    if (extra === null) {
+      if (!document.getElementById('dshm-take-photo')) {
+        plus.parentElement.insertBefore(makeButton(), plus.nextSibling);
+      }
+      return;
+    }
+    var btn = document.getElementById('dshm-take-photo');
+    if (!btn) {
+      btn = makeButton();
+      var docBtn = extra.querySelector('#dshm-scan-doc');
+      if (docBtn) { extra.insertBefore(btn, docBtn); } else { extra.appendChild(btn); }
+      return;
+    }
+    if (btn.parentElement !== extra) {
+      var anchor = extra.querySelector('#dshm-scan-doc');
+      if (anchor) { extra.insertBefore(btn, anchor); } else { extra.appendChild(btn); }
+    }
   }
   function start() {
     ensureButtons();
-    var observer = new MutationObserver(function () { ensureButtons(); });
+    var pending = 0;
+    var observer = new MutationObserver(function () {
+      if (pending !== 0) { return; }
+      pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200);
+    });
     observer.observe(document.body || document.documentElement, { childList: true, subtree: true });
     setInterval(ensureButtons, 1500);
   }
@@ -4500,6 +4544,11 @@ const KEY_HOST_LAUNCH_URL: string = 'dshHostLaunchUrl';
 const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';
 /** 【与 PC 壳对齐（2026-11-26）：Web 预挂】预挂期 ArkWeb 承载的空页（entry 壳同名常量） */
 const STARTUP_BLANK_URL: string = 'about:blank';
+/**
+ * 半模态「居中样式」成立的最小窗口宽度（vp）——框架明文规则：窗口 <600vp 只有底部 / 全屏两种样式，
+ * preferType 写 CENTER 也不被采用。关于面板据此决定要不要传 width（见 aboutSheetOptions）。
+ */
+const SHEET_CENTER_MIN_WINDOW_VP: number = 600;
 
 /** EntryAbility 发布的三键可见性（自由窗口 ⟺ 三键在）：与能力层**同名同值**的约定键 */
 const KEY_DECOR_KEYS_VISIBLE: string = 'dshDecorKeysVisible';
@@ -4736,46 +4785,71 @@ const SCAN_SHIM_JS: string = `
       if (el && el.parentNode) { el.parentNode.removeChild(el); }
     } catch (e) { /* 已被 React 移除：忽略 */ }
   }
+  function ensureExtraRow(plus) {
+    var card = null;
+    try { card = plus.closest ? plus.closest('[data-composer-card]') : null; } catch (e) { card = null; }
+    if (!card) { return null; }
+    var existing = document.getElementById('dshm-extra-actions');
+    if (existing && card.contains(existing)) { return existing; }
+    if (existing && existing.parentElement) { existing.parentElement.removeChild(existing); }
+    var row = plus.parentElement;
+    while (row && row.parentElement !== card) { row = row.parentElement; }
+    if (!row || row.parentElement !== card) { return null; }
+    var extra = document.createElement('div');
+    extra.id = 'dshm-extra-actions';
+    /* 第二行只放 DSHM 新增动作；官方第一行（+ / 权限 / 模型 / 发送）保持不动。
+       负 margin 抵消卡片 12px gap 与第一行底部 padding，视觉间隙约 6px；左 padding 与第一行对齐。 */
+    extra.style.cssText = 'display:flex;align-items:center;flex-wrap:wrap;gap:6px;'
+      + 'width:100%;box-sizing:border-box;padding:0 8px 8px;margin-top:-14px;';
+    row.parentElement.insertBefore(extra, row.nextSibling);
+    return extra;
+  }
+
+  /*
+   * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
+   * 新增动作统一追加到 #dshm-extra-actions 第二行，不再挤占官方第一行（避免模型选择被挤到下一行）；
+   * 按钮文案走 scanTitles/applyLang 多语言，禁用态镜像官方加号。
+   */
   function ensureButtons() {
     var titles = scanTitles();
-    var existingDoc = document.getElementById('dshm-scan-doc');
-    var existingSheet = document.getElementById('dshm-scan-sheet');
-    /* 已在场且连着：O(1) 只刷语言，不扫 DOM（N10 性能关键路径） */
-    if (existingDoc && existingDoc.isConnected && existingSheet && existingSheet.isConnected) {
-      applyLang(existingDoc, titles.doc);
-      applyLang(existingSheet, titles.sheet);
-      /* O(1) 同步禁用态：doc 是紧跟在加号后面的插入节点，前兄弟就是加号（不查 DOM） */
-      var mirrorPlus = existingDoc.previousElementSibling;
-      if (mirrorPlus) {
-        syncDisabled(existingDoc, mirrorPlus);
-        syncDisabled(existingSheet, mirrorPlus);
+    var plus = findPlus();
+    if (!plus || !plus.parentElement) {
+      removeStale(document.getElementById('dshm-scan-doc'));
+      removeStale(document.getElementById('dshm-scan-sheet'));
+      return;
+    }
+    var extra = ensureExtraRow(plus);
+    if (extra === null) {
+      /* 官方 DOM 结构变化时的回退：保持旧行为，至少保留入口。 */
+      var host = plus.parentElement;
+      if (!document.getElementById('dshm-scan-sheet')) {
+        host.insertBefore(makeButton('dshm-scan-sheet', titles.sheet, 1), plus.nextSibling);
+      }
+      if (!document.getElementById('dshm-scan-doc')) {
+        host.insertBefore(makeButton('dshm-scan-doc', titles.doc, 0), plus.nextSibling);
       }
       return;
     }
-    var plus = findPlus();
-    var host = plus && plus.parentElement ? plus.parentElement : null;
-    if (!host) {
-      removeStale(existingDoc);
-      removeStale(existingSheet);
-      return;
+    var docBtn = document.getElementById('dshm-scan-doc');
+    var sheetBtn = document.getElementById('dshm-scan-sheet');
+    if (docBtn && docBtn.parentElement !== extra) { extra.appendChild(docBtn); }
+    if (sheetBtn && sheetBtn.parentElement !== extra) { extra.appendChild(sheetBtn); }
+    if (!document.getElementById('dshm-scan-sheet')) {
+      extra.appendChild(makeButton('dshm-scan-sheet', titles.sheet, 1));
     }
-    /* 宿主换了（SPA 重渲染）：先摘旧节点，再按「加号 → 扫描 → 表格」顺序重插 */
-    removeStale(existingDoc);
-    removeStale(existingSheet);
-    var sheetBtn = makeButton('dshm-scan-sheet', titles.sheet, 1);
-    var docBtn = makeButton('dshm-scan-doc', titles.doc, 0);
-    host.insertBefore(sheetBtn, plus.nextSibling);
-    host.insertBefore(docBtn, plus.nextSibling);
-    syncDisabled(docBtn, plus);
-    syncDisabled(sheetBtn, plus);
+    if (!document.getElementById('dshm-scan-doc')) {
+      extra.appendChild(makeButton('dshm-scan-doc', titles.doc, 0));
+    }
+    var liveDoc = document.getElementById('dshm-scan-doc');
+    var liveSheet = document.getElementById('dshm-scan-sheet');
+    applyLang(liveDoc, titles.doc);
+    applyLang(liveSheet, titles.sheet);
+    syncDisabled(liveDoc, plus);
+    syncDisabled(liveSheet, plus);
   }
   /*
-   * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
-   * 【第 11 轮 N10：给流式 DOM 减负】旧实现每次 childList 变更都同步全量
-   * querySelectorAll('button')；流式输出每 token 都在改 DOM。现在：
-   *   · 按钮在场时 observer 回调只做两次 getElementById + 一次字符串比对；
-   *   · 按钮不在场时按 300ms 节流（并发变更合并），findPlus 先查 composer 局部；
-   *   · 1.5s 轮询兜底保留；<html lang> 单独用属性观察器即时热更新文案。
+   * 【第 11 轮 N10：给流式 DOM 减负】按钮不在场时按 300ms 节流（并发变更合并），
+   * 1.5s 轮询兜底；<html lang> 单独用属性观察器即时热更新文案。
    */
   var lastScanAt = 0;
   var SCAN_RETRY_MS = 300;
@@ -4868,6 +4942,8 @@ struct WebApp {
   @State @Watch('onCloudSyncOpenChanged') cloudSyncOpen: boolean = false;
   /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
   @State aboutOpen: boolean = false;
+  /** 主窗宽度（vp）；0 = 尚未读到。关于面板的 sheet 参数随它重算（见 aboutSheetOptions）。 */
+  @State windowWidthVp: number = 0;
   /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
   @State cloudSyncAutoLogin: boolean = false;
   /** R24-5 云同步浮层模态：当前焦点锚点（根 / 尾哨），用于首尾 Tab 循环；空串表示焦点在浮层子控件上。 */
@@ -5193,10 +5269,25 @@ struct WebApp {
   private lastWebAreaHeight: number = -1;
   /** 软键盘是否占用底部区域；键盘期间禁止补发 resize，避免 xterm 反复重排 */
   private keyboardVisible: boolean = false;
+  /** 同步给鸿蒙原生壳：键盘弹出时隐藏底部四页签，避免被键盘顶起占位 */
+  @State private shellKeyboardOpen: boolean = false;
   /** 主窗几何变化：与 EntryAbility 的几何记忆监听并存，只负责页面视口回正 */
   private onWindowGeometryChanged: () => void = (): void => {
+    this.applyWindowWidth(this.decorWin);
     this.scheduleViewportReconcile('window-geometry');
   };
+
+  /** 读一次主窗宽度（vp）记进状态；窗口已销毁等时序性异常时保持上一次的值。 */
+  private applyWindowWidth(win: window.Window | undefined): void {
+    if (win === undefined) {
+      return;
+    }
+    try {
+      this.windowWidthVp = px2vp(win.getWindowProperties().windowRect.width);
+    } catch (e) {
+      // 窗口已销毁等时序性异常：忽略
+    }
+  }
 
   // ── 窗口外观取色 ──
   @State windowBg: string = '#FFFFFF';
@@ -5572,7 +5663,7 @@ struct WebApp {
     }, 60);
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
-  private readAloud: ReadAloud = new ReadAloud();
+  private readAloud: ReadAloud = ReadAloud.sharedInstance();
   /** 外观跟随桥（报告 5 §2.2）：web 侧观测到明暗变化 → 同步回调这里 */
   private themeBridge: DshThemeBridge = new DshThemeBridge((mode: string): void => {
     /* 第 12 轮 P1：web 主题桥真正上报过 ⇒ 之后系统切深浅不再覆盖 web 外观 */
@@ -5596,6 +5687,8 @@ struct WebApp {
           return 'ok';
         },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
+    'headsetVoiceState': (): string => HeadsetVoiceController.sharedInstance().stateJson(),
+    'headsetVoiceToggle': (value: string): string => HeadsetVoiceController.sharedInstance().toggle(value),
     'setHorizontalGesture': (blocked: string): string => {
       this.horizontalGestureBlocked = blocked === '1';
       return 'ok';
@@ -6059,7 +6152,7 @@ struct WebApp {
       return;
     }
     AppStorage.setOrCreate<string>(KEY_UI_STYLE_NOTICE, '');
-    this.toast('已保留官方 DSH 界面，可在左下角账号菜单「界面风格」切换为鸿蒙原生界面');
+    this.toast('已切换为官方 DSH 界面，可在左下角账号菜单「界面风格」切换为鸿蒙原生界面');
   }
 
   private onWebActiveHost(id: string, name: string): void {
@@ -6092,74 +6185,130 @@ struct WebApp {
     }
   }
 
-  @Builder
-  UiStyleSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      Column({ space: 14 }) {
-        Text('界面风格')
-          .fontSize(Fs.TITLE_M)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('sys.color.font_primary'))
-        Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
-          .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-        Column({ space: 10 }) {
-          Column({ space: 4 }) {
-            Row() {
-              Text('鸿蒙原生')
-                .fontSize(Fs.BODY)
-                .fontWeight(600)
-                .fontColor($r('sys.color.font_primary'))
-                .layoutWeight(1)
-              Text(this.uiStyle === 'harmony' ? '✓ 当前' : '切换')
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'harmony' ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
-            }
-            .width('100%')
-            Text('ArkUI 原生界面，适合手机高频使用')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(12)
-          .backgroundColor(SemanticColor.BG_SECONDARY)
-          .border({ width: 1, color: this.uiStyle === 'harmony' ? $r('app.color.desktop_state_business_primary') : SemanticColor.DIVIDER })
-          .onClick(() => { this.applyUiStyle('harmony'); })
-
-          Column({ space: 4 }) {
-            Row() {
-              Text('官方 DSH 网页')
-                .fontSize(Fs.BODY)
-                .fontWeight(600)
-                .fontColor($r('sys.color.font_primary'))
-                .layoutWeight(1)
-              Text(this.uiStyle === 'dsh' ? '✓ 当前' : '切换')
-                .fontSize(Fs.CAPTION)
-                .fontColor(this.uiStyle === 'dsh' ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
-            }
-            .width('100%')
-            Text('保留完整官方 Web UI，适合熟悉桌面端的操作')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(12)
-          .borderRadius(12)
-          .backgroundColor(SemanticColor.BG_SECONDARY)
-          .border({ width: 1, color: this.uiStyle === 'dsh' ? $r('app.color.desktop_state_business_primary') : SemanticColor.DIVIDER })
-          .onClick(() => { this.applyUiStyle('dsh'); })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .padding(20)
-      .alignItems(HorizontalAlign.Start)
+  /**
+   * 界面风格面板的 sheet 参数：与关于面板同源——手机（窗口 <600vp）是铺满宽度的
+   * 底部半模态（不传 width，由 detents 定高），大屏才保留 360 宽的居中弹窗。
+   * 沉浸光感材质复用 aboutSheetMaterial()（系统自适应档位，低透明度底色略增实心度），系统拖拽条关掉，
+   * 底部形态由面板自画指示条，文字深浅跟 systemAppearance（材质同侧）走。
+   */
+  private styleSheetOptions(): SheetOptions {
+    const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
+    const opts: SheetOptions = {
+      preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
+      height: wide ? 360 : 320,
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.styleSheetOpen = false; }
+    };
+    if (wide) {
+      opts.width = 360;
     }
+    return opts;
   }
 
+  /** 界面风格选项：纯文字极简卡片，无图标；当前项仅保留强调色边框和「当前」标签。 */
+  @Builder
+  StyleOptionCard(style: string, title: string, desc: string) {
+    Column({ space: 5 }) {
+      Row({ space: Sp.S }) {
+        Text(title)
+          .fontSize(Fs.BODY)
+          .fontWeight(600)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.uiStyle === style) {
+          Text('当前')
+            .fontSize(Fs.CAPTION)
+            .fontWeight(600)
+            .fontColor($r('sys.color.brand'))
+            .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
+            .borderRadius(Radius.S)
+            .backgroundColor($r('sys.color.background_primary'))
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Text(desc)
+        .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * 1.45)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: Sp.M })
+    .borderRadius(Radius.L)
+    .backgroundColor($r('sys.color.background_secondary'))
+    .border({
+      width: this.uiStyle === style ? 1.5 : 1,
+      color: this.uiStyle === style ? $r('sys.color.brand') : $r('sys.color.comp_divider')
+    })
+    .onClick(() => { this.applyUiStyle(style); })
+  }
+  @Builder
+  UiStyleSheet() {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Column() {
+        if (this.aboutSheetIsBottom()) {
+          Row()
+            .width(36)
+            .height(Sp.XS)
+            .borderRadius(Radius.XS)
+            .backgroundColor($r('sys.color.font_tertiary'))
+            .margin({ top: Sp.S })
+        }
+        Row({ space: Sp.M }) {
+          Column({ space: 4 }) {
+            Text('界面风格')
+              .fontSize(Fs.TITLE_M)
+              .fontWeight(FontWeight.Bold)
+              .fontColor($r('sys.color.font_primary'))
+            Text('两套界面共用同一 Host 连接与数据，切换不重启核心、不丢失当前会话。')
+              .fontSize(Fs.CAPTION)
+              .lineHeight(Fs.CAPTION * 1.45)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(16)
+              .fontColor([$r('sys.color.font_secondary')])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor($r('sys.color.background_secondary'))
+          .onClick(() => { this.styleSheetOpen = false; })
+        }
+        .width('100%')
+        .margin({ top: this.aboutSheetIsBottom() ? Sp.M : 0 })
+        .alignItems(VerticalAlign.Center)
+
+        Scroll() {
+          Column({ space: Sp.M }) {
+            this.StyleOptionCard('harmony', '鸿蒙原生', 'ArkUI 原生界面，轻快流畅，适合日常使用')
+            this.StyleOptionCard('dsh', '官方 DSH 网页', '保留完整官方网页界面，适合桌面端习惯')
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .align(Alignment.TopStart)
+        .margin({ top: Sp.M })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: Sp.L, right: Sp.L, top: Sp.S, bottom: HarmonySpacing.PAGE })
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(this.aboutSheetMaterial() === undefined
+        ? HarmonyAppColor.surface(this.aboutSheetDark()) : Color.Transparent)
+    }
+  }
   /** 开关落地（异步，不阻塞桥）。 */
   private applyCloudEnabled(on: boolean): void {
     SyncEngine.setEnabled(on).then((reason: string): void => {
@@ -6970,6 +7119,13 @@ struct WebApp {
   }
 
   aboutToAppear(): void {
+    /* 移动端输入框/软键盘避让用 RESIZE：默认 OFFSET 会整页平移，收起输入法时容易停在中间再回落；
+       RESIZE 直接改变页面高度，输入框贴底跟随键盘，删除/收起时不再二次回弹。 */
+    if (this.handheld) {
+      try {
+        this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+      } catch (_e) { /* 低版本或非页面上下文忽略，保持系统默认 */ }
+    }
     try {
       const probeCtx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.windowProbeBeta = probeCtx.abilityInfo.bundleName === 'com.dshm.dshmbeta';
@@ -7520,6 +7676,7 @@ struct WebApp {
       if (this.pageBgKey.length > 0 && this.pageBg.length > 0) {
         AppStorage.setOrCreate<string>(this.pageBgKey, this.pageBg);
       }
+      this.applyWindowWidth(win);
       this.applyDecorRect(win.getTitleButtonRect());
       win.on('windowTitleButtonRectChange', (rect: window.TitleButtonRect) => {
         this.applyDecorRect(rect);
@@ -7846,6 +8003,7 @@ struct WebApp {
         return;
       }
       this.keyboardVisible = visible;
+      this.shellKeyboardOpen = visible;
       this.applyWebKeyboardState(visible);
       if (visible && this.viewportReconcileTimer >= 0) {
         clearTimeout(this.viewportReconcileTimer);
@@ -8895,7 +9053,8 @@ struct WebApp {
      * 【第 11 轮 N1：主题切换重采页面底色】pageBg 是上一主题下采到的真实背景（浅 #FFFFFF /
      * 深 #151517）。不随 mode 作废的话，下面的 windowBg 仍会用旧色，状态栏透明后配新主题
      * 图标色 ⇒ 深色下白底白图标 / 浅色下黑底黑图标，直到下次整页 onPageEnd。
-     * 先清旧采样退回 chrome.bg（下方 windowBg 计算立刻生效），再两拍重采主题样式落定后的底色。
+     * 先清旧采样退回 chrome.bg（下方 windowBg 计算立刻生效），立即重采一次；
+     * 样式可能稍晚稳定，再两拍（80ms / 400ms）补采主题样式落定后的底色。
      */
     if (this.pageBgMode !== mode) {
       this.pageBg = '';
@@ -8906,6 +9065,7 @@ struct WebApp {
       if (this.pageBgKey) {
         AppStorage.setOrCreate<string>(this.pageBgKey, '');
       }
+      this.samplePageBackground();
       this.schedulePageBackgroundResample();
     }
     // 取色只有一份真源（平台侧 windowChromeFor）：能力层在切后台时的"再收敛一次"用同一份，
@@ -9608,12 +9768,76 @@ struct WebApp {
     }
   }
 
+  /**
+   * 关于面板的 sheet 参数（随窗口宽度、应用外观重算，故读 @State windowWidthVp / themeMode）。
+   *
+   * 形态由框架按窗口宽度裁定，preferType 说了不算：窗口 <600vp（手机）只有底部样式，居中样式
+   * 要 ≥600vp（折叠展开）才成立。两种形态各取所需：
+   * - 底部样式：**不传 width**，sheet 默认铺满窗口宽。此前恒传 360vp，手机上左右各留一条边
+   *   （2026-12-21 真机：sheet 页 [53..1268] / 1320px）。此形态下 height 无效、高度由 detents 定：
+   *   两档停靠 —— 中档约等于原先的 448vp，大档留给开源声明的长清单（原先固定 448vp，几百行
+   *   只能在小半屏里滚）。系统拖拽条关掉：它建在系统主题作用域里，底色跟**系统**深浅色，
+   *   系统深色 + 应用浅色时浅色面板顶上横一条深色带（同次真机复现）；指示条改由 AboutPanel
+   *   自画（dragHandle，随应用外观取色）。
+   * - 居中样式：保留 360×448 的紧凑弹窗（此形态下 MEDIUM / LARGE 档位无效，height 生效）。
+   *
+   * 材质：沉浸光感（系统自适应档位）——不写死档位，让系统按沉浸光感配置决定强度；
+   * 仅用低透明度底色小幅提高浮层实心度，保留材质滤镜/折射/高光；高不透明度会盖掉光感
+   * （2026-12-21 真机：90% 白赋色下用户反馈"没感觉有沉浸光感"）。
+   * 材质层自身深浅跟**当前显示外观**走，所以面板文字也按 `systemAppearance()` 取深浅（与材质同一侧），
+   * 不再用赋色去硬掰应用外观；材质不可用（API<26 等）时 AboutPanel 退回实底兜底。
+   */
+  private aboutSheetOptions(): SheetOptions {
+    const opts: SheetOptions = {
+      preferType: SheetType.CENTER, height: 448,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.aboutOpen = false; }
+    };
+    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+      opts.width = 360;
+    }
+    return opts;
+  }
+
+  /** 关于 sheet 的材质是否已构造过（含"判定为不可用"的结果，避免每帧重建材质对象）。 */
+  private aboutMaterialBuilt: boolean = false;
+  private aboutMaterialDark: boolean = false;
+  private aboutMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
+
+  /**
+   * 关于/界面风格 sheet 的沉浸光感材质（系统自适应档位，低透明度底色让抽屉略实心）：
+   * 返回 undefined = 挂不上（API<26 / 设备不支持），此时 AboutPanel 改用自带实底兜底（solidSurface）。
+   */
+  private aboutSheetMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+    const dark: boolean = this.aboutSheetDark();
+    if (!this.aboutMaterialBuilt || this.aboutMaterialDark !== dark) {
+      this.aboutMaterialBuilt = true;
+      this.aboutMaterialDark = dark;
+      this.aboutMaterial = adaptiveMaterial(false, dark ? '#80000000' : '#80FFFFFF');
+    }
+    return this.aboutMaterial;
+  }
+
+  /** 当前窗口是否窄到只落成底部样式（见 aboutSheetOptions）。 */
+  private aboutSheetIsBottom(): boolean {
+    return this.windowWidthVp < SHEET_CENTER_MIN_WINDOW_VP;
+  }
+
+  /** 面板文字深浅跟材质层的实际外观（systemAppearance，与 config.colorMode 同源）走，不跟 Web 应用外观。 */
+  private aboutSheetDark(): boolean {
+    return this.systemAppearance() === 'dark';
+  }
+
   @Builder
   ProjectAboutSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       AboutPanel({
         coreVersion: this.dshCoreVersion(),
-        themeDark: this.themeMode === 'dark',
+        themeDark: this.aboutSheetDark(),
+        dragHandle: this.aboutSheetIsBottom(),
+        solidSurface: this.aboutSheetMaterial() === undefined,
         onLink: (url: string): void => this.openExternal(url, 'confirm'),
         onClose: (): void => { this.aboutOpen = false; }
       })
@@ -9678,7 +9902,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -10150,18 +10374,18 @@ struct WebApp {
           this.handheld ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : this.bottomSafeAreaEdges())
       }
 
-      /* 关于本项目 Sheet（账号菜单回调打开；手机宽度自适应居中）。 */
+      /* 关于本项目 Sheet（账号菜单回调打开）。
+       * 【sheet 外框管不到主题】sheet 页（材质 / 系统拖拽条）建在系统主题作用域里：锚点外再包一层
+       * WithTheme 也不跟应用外观（2026-12-21 手机真机验证过，浅色面板顶上仍是一条系统深色的拖拽条区）。
+       * 所以应用外观只由面板这一侧负责：材质按应用外观赋色（aboutSheetOptions）、系统拖拽条关掉改由
+       * AboutPanel 自画指示条，builder 内再包 WithTheme 管内容里的滚动条。 */
       Column()
         .width(1)
         .height(1)
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-account-anchor')
-        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
-          preferType: SheetType.CENTER, width: 360, height: 448, showClose: false, dragBar: false,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.aboutOpen = false; }
-        })
+        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), this.aboutSheetOptions())
 
       /* 界面风格 Sheet（账号菜单 → 界面风格打开；手机端原生居中浮层）。 */
       Column()
@@ -10170,11 +10394,7 @@ struct WebApp {
         .position({ x: 0, y: 0 })
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-ui-style-anchor')
-        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), {
-          preferType: SheetType.CENTER, width: 340, height: 360, showClose: true, dragBar: true,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.styleSheetOpen = false; }
-        })
+        .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), this.styleSheetOptions())
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
@@ -10190,8 +10410,8 @@ struct WebApp {
           active: this.uiStyle === 'harmony',
           launchUrl: this.launchUrl,
           hostBootError: this.hostBootError,
-          themeDark: this.themeMode === 'dark',
           bottomInset: this.bottomInsetVp,
+          keyboardOpen: this.shellKeyboardOpen,
           onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
           onNeedLightChrome: (): void => { this.applyNativeLightChrome(); },
           onOpenCloudSync: (): void => {

@@ -3,8 +3,8 @@
  *
  * 与宿主 `hostcore/app/dshm-browser-arkweb.cjs` + `/dshm-browser/*` 配套：
  *   · 宿主写 `<DSHM_HOME>/browser-arkweb/cmd-<id>.json`（tool/args/timeoutMs）；
- *   · 本组件每 120ms 轮询命令，用 ArkWeb WebviewController 执行后写 `ack-<id>.json`；
- *   · 每 2 秒写 `status.json` 心跳（updatedAt/mounted/active/ready/url/title）；
+ *   · 未使用时每 1000ms 轮询命令；浏览器面挂载/执行中 120ms，用 ArkWeb WebviewController 执行后写 `ack-<id>.json`；
+ *   · 每 5 秒写 `status.json` 心跳（updatedAt/mounted/active/ready/url/title）；
  *   · 通过可见的 ArkWeb 面板覆盖在 WebApp 之上，用户能看到/接管浏览器（关闭按钮仅隐藏，
  *     页面实例保留，后续 browser_* 调用可继续）。
  *
@@ -23,8 +23,9 @@ import { Fs, Radius } from '../ui/Tokens';
 const TAG: string = 'BrowserSurface';
 const DOMAIN: number = 0x0000;
 const WEB_ID: string = 'dshm-browser-surface-web';
-const CMD_POLL_MS: number = 120;
-const STATUS_MS: number = 2000;
+const CMD_POLL_ACTIVE_MS: number = 120;
+const CMD_POLL_IDLE_MS: number = 1000;
+const STATUS_MS: number = 5000;
 const NAV_TIMEOUT_MS: number = 30000;
 const EVAL_TIMEOUT_MS: number = 20000;
 const MAX_SHOT_WIDTH: number = 1280;
@@ -202,9 +203,7 @@ export struct BrowserSurfaceHost {
       this.queueDir = `${this.filesDir}/dsh/home/browser-arkweb`;
       this.ensureDir(this.queueDir);
       this.writeStatus();
-      this.pollTimer = setInterval((): void => {
-        this.pollOnce();
-      }, CMD_POLL_MS);
+      this.schedulePoll();
       this.statusTimer = setInterval((): void => {
         this.writeStatus();
       }, STATUS_MS);
@@ -216,7 +215,7 @@ export struct BrowserSurfaceHost {
 
   aboutToDisappear(): void {
     if (this.pollTimer !== -1) {
-      clearInterval(this.pollTimer);
+      clearTimeout(this.pollTimer);
       this.pollTimer = -1;
     }
     if (this.statusTimer !== -1) {
@@ -354,6 +353,19 @@ export struct BrowserSurfaceHost {
     }
   }
 
+  /** 空闲慢轮询、浏览器挂载或执行命令时快轮询；避免未使用浏览器时每 120ms 扫目录。 */
+  private schedulePoll(): void {
+    if (this.pollTimer !== -1) {
+      return;
+    }
+    const delay: number = (this.mounted || this.busy) ? CMD_POLL_ACTIVE_MS : CMD_POLL_IDLE_MS;
+    this.pollTimer = setTimeout((): void => {
+      this.pollTimer = -1;
+      this.pollOnce();
+      this.schedulePoll();
+    }, delay);
+  }
+
   private pollOnce(): void {
     if (this.busy || this.queueDir.length === 0) {
       return;
@@ -364,12 +376,18 @@ export struct BrowserSurfaceHost {
     } catch (error) {
       return;
     }
-    const candidates: string[] = names.filter((name: string): boolean =>
-      name.startsWith('cmd-') && name.endsWith('.json')).sort();
-    if (candidates.length === 0) {
+    let candidate: string = '';
+    for (let i = 0; i < names.length; i++) {
+      const name: string = names[i];
+      if (name.startsWith('cmd-') && name.endsWith('.json')
+        && (candidate.length === 0 || name < candidate)) {
+        candidate = name;
+      }
+    }
+    if (candidate.length === 0) {
       return;
     }
-    const cmdPath: string = `${this.queueDir}/${candidates[0]}`;
+    const cmdPath: string = `${this.queueDir}/${candidate}`;
     this.busy = true;
     this.consumeCommand(cmdPath).catch((error: Object): void => {
       hilog.warn(DOMAIN, TAG, 'consume command failed: %{public}s', errorMessage(error));

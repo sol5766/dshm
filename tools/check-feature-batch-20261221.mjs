@@ -43,9 +43,17 @@ ok(read('hostcore/app/main.js').includes('cardSessionStillExists')
 
 // F3
 ok(existsSync(join(ROOT, 'platform/src/main/ets/system/CameraPicker.ets')), 'CameraPicker 平台封装存在');
-ok(read('platform/src/main/ets/system/CameraPicker.ets').includes('cameraPicker.pick')
-  && !read('platform/src/main/ets/system/CameraPicker.ets').includes('ohos.permission.CAMERA'),
-  '相机使用 cameraPicker 且不申请 CAMERA 权限');
+{
+  const cam = read('platform/src/main/ets/system/CameraPicker.ets');
+  ok(cam.includes('cameraPicker.pick') && !cam.includes('ohos.permission.CAMERA'),
+    '相机使用 cameraPicker 且不申请 CAMERA 权限');
+  /* PickerProfile 实测运行时字段只读：new + 属性赋值会在拉相机前抛
+     "Cannot assign to read only property"（表现为点拍照按钮完全没反应）。按官方对象字面量构造。 */
+  ok(cam.includes('cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK')
+    && cam.includes('saveUri: fileUri.getUriFromPath(path)')
+    && !cam.includes('new cameraPicker.PickerProfile()'),
+    'PickerProfile 用对象字面量构造（不写只读字段）');
+}
 for (const mod of mods) {
   const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
   ok(web.includes('CAMERA_SHIM_JS') && web.includes("'startCamera'") && web.includes('runTakePhoto'),
@@ -92,6 +100,24 @@ ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes("id === 'stop-task
   'phone 原生壳处理停止任务动作');
 ok(read('appstate/src/main/ets/store/SessionHub.ets').includes('cancelTurn(sessionIdOverride?: string)'),
   'SessionHub 支持按通知会话 id 取消');
+
+// 移动端输入法/输入框体验：RESIZE 避让 + 原生草稿双向绑定
+for (const mod of mods) {
+  ok(read(`${mod}/src/main/ets/pages/WebApp.ets`).includes('setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)'),
+    `${mod} 使用 RESIZE 键盘避让（输入框贴底跟随键盘，不悬停回弹）`);
+}
+ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes('$this.draft'),
+  'phone 原生壳输入框使用双向绑定（降低删除卡顿）');
+
+// Web 垫片输入性能：插入按钮观察器必须防抖，AI 标识扫描不得每个 DOM 变更立即全树扫描
+for (const mod of mods) {
+  const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
+  ok(!web.includes('new MutationObserver(function () { ensureButtons(); })')
+    && web.includes('pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200)'),
+    `${mod} 拍照/扫描按钮观察器已防抖（避免输入删除触发全 DOM 查询）`);
+  ok(web.includes('pending = 0; tick(); }, 250)'),
+    `${mod} AI 标识扫描已节流到 250ms`);
+}
 
 // 闪控球回归：恢复最初版本（系统 floatingBall 模板，不拉起自绘 Ability）
 for (const mod of ['entry', 'tablet', 'phone']) {

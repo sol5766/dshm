@@ -119,21 +119,41 @@ function patchFsLocal(coreDir, diag) {
  */
 function patchSandboxLocal(coreDir, diag) {
   const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-sandbox-local', 'lib', 'index.js');
-  applyOnce(file, 'DSHM 手机 UML 工作区隔离补丁', (source) => swapAll(source, [[
-    '\tasync confine(argv, policy, signal) {\n\t\tsignal?.throwIfAborted();\n',
-    [
-      '\tasync confine(argv, policy, signal) {',
-      '\t\tsignal?.throwIfAborted();',
-      '\t\t/* DSHM 端侧补丁 2026-12-20：手机/平板由 UML guest hostfs 做工作区隔离，',
-      '\t\t * 外层 bwrap/landlock 不可用时 workspace-write 透传给 dshm-vm-bash。 */',
-      '\t\tif (["phone", "tablet"].includes(String(process.env.DSHM_DEVICE_FORM || "").trim().toLowerCase())',
-      '\t\t\t&& String(process.env.DSHM_NATIVE_TERMINAL_ONLY || "") !== "1"',
-      '\t\t\t&& policy && policy.mode === "workspace-write") {',
-      '\t\t\treturn Promise.resolve({ argv, enforcement: "full", denialSignatures: [], runnerFailureRules: [] });',
+  try {
+    if (!fs.existsSync(file)) return;
+    const source = fs.readFileSync(file, 'utf8');
+    const anchor = '\tasync confine(argv, policy, signal) {\n\t\tsignal?.throwIfAborted();\n';
+    if (!source.includes(anchor)) { diag('[patch] 锚点未命中，保持原样：' + file); return; }
+    const newCount = source.split('DSHM 端侧补丁 2026-12-20（desktop 2026-12-22）').length - 1;
+    if (newCount === 1 && !source.includes('DSHM 端侧补丁 2026-12-20：')) return;
+    /* 旧版补丁每启动会重复注入（marker 与实际注释不一致）；这里先剥掉历史块再写单份。 */
+    const stale = /\t\t\/\* DSHM 端侧补丁 2026-12-20(?:：|（desktop 2026-12-22）：)[\s\S]*?\n\t\t\}\n/g;
+    let cleaned = source.replace(stale, '\n');
+    const block = [
+      '\t\t/* DSHM 端侧补丁 2026-12-20（desktop 2026-12-22）：手机/平板由 UML guest hostfs 做工作区隔离，',
+      '\t\t * workspace-write 透传给 dshm-vm-bash；PC/2in1 的 HarmonyOS 沙箱无 bwrap/landlock，',
+      '\t\t * workspace-write 透传并由应用沙箱兜底（enforcement 如实标 none，不虚报 full）。 */',
+      '\t\tif (policy && policy.mode === "workspace-write") {',
+      '\t\t\tconst form = String(process.env.DSHM_DEVICE_FORM || "").trim().toLowerCase();',
+      '\t\t\tif (["phone", "tablet"].includes(form) && String(process.env.DSHM_NATIVE_TERMINAL_ONLY || "") !== "1") {',
+      '\t\t\t\treturn Promise.resolve({ argv, enforcement: "full", denialSignatures: [], runnerFailureRules: [] });',
+      '\t\t\t}',
+      '\t\t\tif (form === "desktop" && String(process.env.DSHM_PLATFORM || "").trim().toLowerCase() === "ohos") {',
+      '\t\t\t\treturn Promise.resolve({ argv, enforcement: "none", denialSignatures: [], runnerFailureRules: [] });',
+      '\t\t\t}',
       '\t\t}',
       '',
-    ].join('\n'),
-  ]]), diag);
+    ].join('\n');
+    const next = cleaned.replace(anchor, anchor + block);
+    if (next !== source) {
+      const tmp = file + '.dshm-runtime.tmp';
+      fs.writeFileSync(tmp, next);
+      fs.renameSync(tmp, file);
+      diag('[patch] 已应用：' + file);
+    }
+  } catch (e) {
+    diag('[patch] 运行时补丁失败（忽略）：' + file + ' ' + String(e).slice(0, 160));
+  }
 }
 
 /**
@@ -142,7 +162,7 @@ function patchSandboxLocal(coreDir, diag) {
  */
 function patchCuaToolsGate(coreDir, diag) {
   const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dshm-computer-control-tools', 'lib', 'index.js');
-  applyOnce(file, 'DSHM PC 模式 CUA 工具补丁', (source) => swapAll(source, [[
+  applyOnce(file, 'DSHM 端侧补丁 2026-12-20：双形态平板 PC 模式也允许 entry 包注册 CUA 工具', (source) => swapAll(source, [[
     '  const entryModule = String(env.DSHM_ENTRY_MODULE || \'\').trim().toLowerCase();\n  return form === \'desktop\' && entryModule === \'entry\';',
     [
       '  const entryModule = String(env.DSHM_ENTRY_MODULE || \'\').trim().toLowerCase();',
@@ -177,7 +197,30 @@ function patchSidebarRightLazyAdopt(coreDir, diag) {
 }
 
 /**
- * ⑥ 同名 bundle 解析回退：上游 `resolveBundleDir` 锚点核心包优先于 profile。核心内置的
+ * ⑥ 手机端 Office 技能文案对齐：手机 jitless 无 WebAssembly，document_render/convert/recalculate
+ *    不可用；上游 office 技能却声明可用，模型会误调后失败。按设备形态裁剪说明，PC/平板不动。
+ */
+function patchOfficeSkillForPhone(coreDir, diag) {
+  if (String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase() !== 'phone') return;
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-skill-office', 'assets', 'office', 'SKILL.md');
+  applyOnce(file, 'DSHM 手机端 Office 能力裁剪', (source) => {
+    if (!source.includes('document_render')) return source;
+    const lines = source.split('\n').filter((line) => !line.startsWith('`document_render`, `document_convert`, and `document_recalculate` become available'));
+    const mapped = lines.map((line) => {
+      if (line.startsWith('description:')) {
+        return 'description: Create, read, edit, and validate Word, PowerPoint, and Excel files with Python libraries. On this phone build document_render, document_convert, and document_recalculate are unavailable (no WebAssembly); use system preview for viewing.';
+      }
+      if (line.includes('document_render') && line.includes('document_convert')) {
+        return '本机为手机端（无 WebAssembly）：document_render、document_convert、document_recalculate 不可用，不要调用；请用 python 工具与系统预览完成查看、生成与编辑。';
+      }
+      return line.replace('use `document_recalculate` when results must show.', 'on this phone build document_recalculate is unavailable.');
+    });
+    return mapped.join('\n') + '\n\n<!-- DSHM 手机端 Office 能力裁剪 -->\n';
+  }, diag);
+}
+
+/**
+ * ⑦ 同名 bundle 解析回退：上游 `resolveBundleDir` 锚点核心包优先于 profile。核心内置的
  *    `@deepseek-ai/dsh-client-ui-action-cards` 只声明 `dsh.client`（web-app 内置 client 行），
  *    没有 `dsh.bundle`；本地同名 alpha 组合包在 profile 声明了 `dsh.bundle.patch`。上游仍先
  *    读到核心纯客户端行 ⇒ `bundleManifest` 为空 ⇒ 安装报 `not-bundle`，启动加载也会跳过该层。
@@ -224,6 +267,7 @@ function patchCoreRuntimeFixes(options) {
   patchCuaToolsGate(coreDir, diag);
   patchSidebarRightLazyAdopt(coreDir, diag);
   patchBundleProfileFallback(coreDir, diag);
+  patchOfficeSkillForPhone(coreDir, diag);
 }
 
 module.exports = { patchCoreRuntimeFixes };

@@ -218,7 +218,9 @@
          * 连接与任务随之中断。
          */
         "backgroundModes": [
-          "dataTransfer"
+          "dataTransfer",
+          "audioRecording",
+          "audioPlayback"
         ],
         "exported": true,
         "skills": [

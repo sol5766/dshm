@@ -29,8 +29,8 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { controlMaterial } from 'platform';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { ImmersiveSwitch } from 'platform';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -406,12 +406,12 @@ export struct CorePane {
               // 启停开关：只对**有行 id** 的行显示（没有 id 就无法写 patch 行，
               // 硬给一个开关会变成"点了没反应"的假入口）
               if (p.id.length > 0) {
-                Toggle({ type: ToggleType.Switch, isOn: !p.disabled }).systemMaterial(controlMaterial())
-                  .accessibilityText($r('app.string.core_plugin_toggle_name', p.id.length > 0 ? p.id : p.name))
-                  .focusBox(desktopFocusBox()).focusOnTouch(false)
-                  .onChange((isOn: boolean) => {
+                ImmersiveSwitch({
+                  isOn: !p.disabled,
+                  onChange: (isOn: boolean): void => {
                     this.onTogglePlugin(p.id, !isOn);
-                  })
+                  }
+                })
               }
             }
             .width('100%')

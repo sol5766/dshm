@@ -11,6 +11,7 @@
 import { inputEventClient, Button, Axis, KeyCode } from '@kit.InputKit';
 import { screenshot, window } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
+import { textRecognition } from '@kit.CoreVisionKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { abilityAccessCtrl, bundleManager, common, Permissions, StartOptions, Want } from '@kit.AbilityKit';
 import { BusinessError } from '@ohos.base';
@@ -31,6 +32,12 @@ const SCREENSHOT_JPEG_QUALITY: number = 60;
 // 真屏 3120×2080 原图会把 Node/模型侧撑爆。
 // 截图缩到 1280 宽，坐标由 Node 侧按 display_width / width 反算。
 const SCREENSHOT_MAX_WIDTH: number = 1280;
+// 局部放大：最近截图内圈选小区域后放大，长边上限 1600，避免模型看不清小字/小图标。
+const ZOOM_DEFAULT: number = 2;
+const ZOOM_MIN: number = 1;
+const ZOOM_MAX: number = 4;
+const ZOOM_MAX_SIDE: number = 1600;
+const ZOOM_JPEG_QUALITY: number = 80;
 // 录屏（帧流）：不申请系统录屏权限；用公开截屏 API 的连续帧实现，只依赖截屏权限。
 const RECORDINGS_DIR_NAME: string = 'recordings';
 const RECORD_FPS_MIN: number = 1;
@@ -46,6 +53,11 @@ const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
 // 屏幕捕获（impl-06）：AVScreenCapture 的自定义录制要求该 user_grant 权限；缺失时取帧
 // 调用永不返回（系统日志 Verify custom screen recording failed）。
 const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
+// PC 开发全流程权限：状态只用于诊断/环境检测展示，不参与电脑控制门禁。
+const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
+// R238 合并兼容：本机 SDK 26.0.0.105 的 permissions.d.ts 尚未收录该权限字面量（运行时系统已定义），
+// 仅编译期按 Permissions 断言；SDK 更新后可直接去掉 as Permissions。
+const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS' as Permissions;
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
 
@@ -127,9 +139,55 @@ interface ShotResult {
   provider: string;
 }
 
+interface CropImageResult {
+  path: string;
+  bytes: number;
+  width: number;
+  height: number;
+  source_width: number;
+  source_height: number;
+  crop_x: number;
+  crop_y: number;
+  crop_width: number;
+  crop_height: number;
+  scale: number;
+  mime_type: string;
+}
+
 interface WindowLayoutResult {
   ownWindowRect: window.Rect | null;
   windows: window.Rect[];
+}
+
+interface OcrBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface OcrWordResult extends OcrBox {
+  text: string;
+}
+
+interface OcrLineResult extends OcrBox {
+  text: string;
+  words: OcrWordResult[];
+}
+
+interface OcrLocateResult {
+  width: number;
+  height: number;
+  lines: OcrLineResult[];
+}
+
+interface ScreenDigestResult {
+  hash: string;
+  width: number;
+  height: number;
+  bytes: number;
+  display_width: number;
+  display_height: number;
 }
 
 interface LaunchResult {
@@ -158,6 +216,8 @@ interface BridgeAckError {
 interface ControlPermissions {
   controlDevice: boolean;
   screenCapture: boolean;
+  allowUseBm: boolean;
+  localDebugOtherApps: boolean;
 }
 
 interface ControlStatus {
@@ -310,6 +370,7 @@ export class ComputerControlService {
   private lastShotHeight: number = 0;
   private lastDisplayWidth: number = 0;
   private lastDisplayHeight: number = 0;
+  private ocrReady: boolean = false;
 
   private token: string = '';
   private pollTimer: number = -1;
@@ -322,7 +383,7 @@ export class ComputerControlService {
   private status: ControlStatus = {
     apiAvailable: false,
     permission: 'unknown',
-    permissions: { controlDevice: false, screenCapture: false },
+    permissions: { controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false },
     bridgeAlive: false,
     capture: 'unsupported',
     updatedAt: 0,
@@ -491,6 +552,15 @@ export class ComputerControlService {
       // 鸿蒙公开截屏 API（@ohos.screenshot，impl-06）：要求 CUSTOM_SCREEN_CAPTURE。
       // 不走 AVScreenCapture「自定义录屏」——那条在本厂商端口被系统拒绝（真机实证）。
       return await this.captureScreen(command.args);
+    }
+    if (command.type === 'screen_digest') {
+      return await this.screenDigest(command.args);
+    }
+    if (command.type === 'ocr_locate') {
+      return await this.ocrLocate(command.args);
+    }
+    if (command.type === 'crop_image') {
+      return await this.cropImage(command.args);
     }
     if (command.type === 'list_apps') {
       return this.listApps();
@@ -929,6 +999,326 @@ export class ComputerControlService {
     }
   }
 
+  private hex32(value: number): string {
+    const text: string = (value >>> 0).toString(16);
+    let out: string = text;
+    while (out.length < 8) {
+      out = '0' + out;
+    }
+    return out;
+  }
+
+  /** 截取当前屏幕并返回像素采样摘要，用于动作后的 changed/stable 校验（不落盘）。 */
+  private async screenDigest(args: Record<string, Object> | undefined): Promise<Object> {
+    const displayArg = args?.['displayId'];
+    const displayId = typeof displayArg === 'number' ? displayArg : 0;
+    const option: screenshot.CaptureOption = { displayId: displayId };
+    let pixelMap: image.PixelMap | undefined = undefined;
+    try {
+      pixelMap = await screenshot.capture(option);
+      const info = await pixelMap.getImageInfo();
+      const byteCount: number = pixelMap.getPixelBytesNumber();
+      const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
+      await pixelMap.readPixelsToBuffer(buffer);
+      const bytes: Uint8Array = new Uint8Array(buffer);
+      let h1: number = 0x811c9dc5;
+      let h2: number = 0x9e3779b9;
+      for (let i = 0; i + 2 < bytes.length; i += 4) {
+        h1 = Math.imul(h1 ^ bytes[i], 16777619) >>> 0;
+        h1 = Math.imul(h1 ^ bytes[i + 1], 16777619) >>> 0;
+        h1 = Math.imul(h1 ^ bytes[i + 2], 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ bytes[i + 2], 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ bytes[i + 1], 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ bytes[i], 16777619) >>> 0;
+      }
+      const result: ScreenDigestResult = {
+        hash: this.hex32(h1) + this.hex32(h2),
+        width: info.size.width,
+        height: info.size.height,
+        bytes: byteCount,
+        display_width: info.size.width,
+        display_height: info.size.height,
+      };
+      return result;
+    } catch (err) {
+      const be = err as BusinessError<void>;
+      hilog.error(0x0000, TAG, 'screen_digest failed: code=%{public}d msg=%{public}s',
+        be.code ?? -1, `${be.message ?? JSON.stringify(err)}`);
+      if (be.code === 201) {
+        if (this.status.capture !== 'denied') {
+          this.status.capture = 'denied';
+          this.flushStatus();
+        }
+        this.openScreenCaptureSetting();
+      }
+      throw fail(be.code ?? 999999, `screen_digest failed: ${JSON.stringify(err)}`);
+    } finally {
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  private boxOfPoints(points: textRecognition.PixelPoint[]): OcrBox {
+    if (points === undefined || points.length === 0) {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+    let minX: number = points[0].x;
+    let maxX: number = points[0].x;
+    let minY: number = points[0].y;
+    let maxY: number = points[0].y;
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }
+
+  /** 对已保存的截图做 CoreVisionKit 文字识别，返回 image 坐标系下的行/词框。 */
+  private async ocrLocate(args: Record<string, Object> | undefined): Promise<Object> {
+    const imagePathArg = args?.['imagePath'];
+    const imagePath: string = typeof imagePathArg === 'string' ? imagePathArg.trim() : '';
+    if (imagePath.length === 0) {
+      throw fail(999999, 'ocr_locate needs imagePath');
+    }
+    let source: image.ImageSource | undefined = undefined;
+    let pixelMap: image.PixelMap | undefined = undefined;
+    try {
+      const file = fs.openSync(imagePath, fs.OpenMode.READ_ONLY);
+      let width: number = 0;
+      let height: number = 0;
+      try {
+        source = image.createImageSource(file.fd);
+        if (source === undefined) {
+          throw fail(999999, 'ocr_locate: createImageSource returned undefined');
+        }
+        pixelMap = await source.createPixelMap({
+          editable: false,
+          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        });
+        const info = await pixelMap.getImageInfo();
+        width = info.size.width;
+        height = info.size.height;
+      } finally {
+        try {
+          fs.closeSync(file);
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+      if (pixelMap === undefined) {
+        throw fail(999999, 'ocr_locate: pixelMap unavailable');
+      }
+      if (!this.ocrReady) {
+        const initialized: boolean = await textRecognition.init();
+        this.ocrReady = initialized !== false;
+      }
+      if (!this.ocrReady) {
+        throw fail(1001400002, 'ocr service init returned false');
+      }
+      const recognized: textRecognition.TextRecognitionResult =
+        await textRecognition.recognizeText({ pixelMap: pixelMap }, { isDirectionDetectionSupported: false });
+      const lines: OcrLineResult[] = [];
+      const blocks = recognized.blocks ?? [];
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const block = blocks[bi];
+        const blockLines = block.lines ?? [];
+        for (let li = 0; li < blockLines.length; li++) {
+          const line = blockLines[li];
+          const lineBox = this.boxOfPoints(line.cornerPoints);
+          const words: OcrWordResult[] = [];
+          const lineWords = line.words ?? [];
+          for (let wi = 0; wi < lineWords.length; wi++) {
+            const word = lineWords[wi];
+            const wordBox = this.boxOfPoints(word.cornerPoints);
+            words.push({
+              text: word.value,
+              x: wordBox.x,
+              y: wordBox.y,
+              width: wordBox.width,
+              height: wordBox.height,
+            });
+          }
+          lines.push({
+            text: line.value,
+            x: lineBox.x,
+            y: lineBox.y,
+            width: lineBox.width,
+            height: lineBox.height,
+            words: words,
+          });
+        }
+      }
+      const result: OcrLocateResult = { width: width, height: height, lines: lines };
+      return result;
+    } catch (err) {
+      const be = err as BusinessError<void>;
+      hilog.warn(0x0000, TAG, 'ocr_locate failed: %{public}s', JSON.stringify(err));
+      if (err instanceof ControlError) {
+        throw err;
+      }
+      throw fail(be.code ?? 1001400001, `ocr_locate failed: ${be.message ?? JSON.stringify(err)}`);
+    } finally {
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+      if (source !== undefined) {
+        try {
+          await source.release();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  /** 对已保存的整屏截图做局部裁剪并放大，返回 image 坐标下的 crop 与路径。 */
+  private async cropImage(args: Record<string, Object> | undefined): Promise<Object> {
+    const imagePathArg = args?.['imagePath'];
+    const imagePath: string = typeof imagePathArg === 'string' ? imagePathArg.trim() : '';
+    if (imagePath.length === 0) {
+      throw fail(999999, 'crop_image needs imagePath');
+    }
+    const xArg = args?.['x'];
+    const yArg = args?.['y'];
+    const widthArg = args?.['width'];
+    const heightArg = args?.['height'];
+    const x: number = typeof xArg === 'number' ? xArg : NaN;
+    const y: number = typeof yArg === 'number' ? yArg : NaN;
+    const reqWidth: number = typeof widthArg === 'number' ? widthArg : NaN;
+    const reqHeight: number = typeof heightArg === 'number' ? heightArg : NaN;
+    if (!Number.isFinite(x) || !Number.isFinite(y)
+      || !Number.isFinite(reqWidth) || !Number.isFinite(reqHeight)
+      || reqWidth <= 0 || reqHeight <= 0) {
+      throw fail(999999, 'crop_image needs finite x/y/width/height');
+    }
+    const zoomArg = args?.['zoom'];
+    const zoom: number = typeof zoomArg === 'number' && Number.isFinite(zoomArg)
+      ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, zoomArg)) : ZOOM_DEFAULT;
+    let source: image.ImageSource | undefined = undefined;
+    let pixelMap: image.PixelMap | undefined = undefined;
+    let packer: image.ImagePacker | undefined = undefined;
+    try {
+      const file = fs.openSync(imagePath, fs.OpenMode.READ_ONLY);
+      let sourceWidth: number = 0;
+      let sourceHeight: number = 0;
+      try {
+        source = image.createImageSource(file.fd);
+        if (source === undefined) {
+          throw fail(999999, 'crop_image: createImageSource returned undefined');
+        }
+        pixelMap = await source.createPixelMap({
+          editable: true,
+          desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
+        });
+        const info = await pixelMap.getImageInfo();
+        sourceWidth = info.size.width;
+        sourceHeight = info.size.height;
+      } finally {
+        try {
+          fs.closeSync(file);
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+      if (pixelMap === undefined) {
+        throw fail(999999, 'crop_image: pixelMap unavailable');
+      }
+      if (!(sourceWidth > 0) || !(sourceHeight > 0)) {
+        throw fail(999999, 'crop_image: source image has no pixels');
+      }
+      const rx: number = Math.min(sourceWidth - 1, Math.max(0, Math.round(x)));
+      const ry: number = Math.min(sourceHeight - 1, Math.max(0, Math.round(y)));
+      const rw: number = Math.min(sourceWidth - rx, Math.max(1, Math.round(reqWidth)));
+      const rh: number = Math.min(sourceHeight - ry, Math.max(1, Math.round(reqHeight)));
+      const region: image.Region = { x: rx, y: ry, size: { width: rw, height: rh } };
+      pixelMap.cropSync(region);
+      const maxScaleX: number = ZOOM_MAX_SIDE / rw;
+      const maxScaleY: number = ZOOM_MAX_SIDE / rh;
+      let scale: number = Math.min(zoom, maxScaleX, maxScaleY);
+      if (!(scale > 0.05)) {
+        scale = 0.05;
+      }
+      if (Math.abs(scale - 1) > 0.001) {
+        await pixelMap.scale(scale, scale);
+      }
+      const outInfo = await pixelMap.getImageInfo();
+      const outWidth: number = outInfo.size.width;
+      const outHeight: number = outInfo.size.height;
+      packer = image.createImagePacker();
+      const packOption: image.PackingOption = { format: 'image/jpeg', quality: ZOOM_JPEG_QUALITY };
+      const buffer: ArrayBuffer = await packer.packToData(pixelMap, packOption);
+      const shotsDir = `${this.bridgeDir}/${SHOTS_DIR_NAME}`;
+      try {
+        fs.mkdirSync(shotsDir, true);
+      } catch (err) {
+        // 目录已存在属预期
+      }
+      const outPath = `${shotsDir}/zoom-${Date.now()}.jpeg`;
+      const outFile = fs.openSync(outPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(outFile.fd, buffer);
+      } finally {
+        fs.closeSync(outFile);
+      }
+      const result: CropImageResult = {
+        path: outPath,
+        bytes: buffer.byteLength,
+        width: outWidth,
+        height: outHeight,
+        source_width: sourceWidth,
+        source_height: sourceHeight,
+        crop_x: rx,
+        crop_y: ry,
+        crop_width: rw,
+        crop_height: rh,
+        scale: Math.round((outWidth / rw) * 1000) / 1000,
+        mime_type: 'image/jpeg',
+      };
+      return result;
+    } catch (err) {
+      const be = err as BusinessError<void>;
+      hilog.warn(0x0000, TAG, 'crop_image failed: %{public}s', JSON.stringify(err));
+      if (err instanceof ControlError) {
+        throw err;
+      }
+      throw fail(be.code ?? 1001400002, `crop_image failed: ${be.message ?? JSON.stringify(err)}`);
+    } finally {
+      if (packer !== undefined) {
+        try {
+          await packer.release();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+      if (pixelMap !== undefined) {
+        try {
+          await pixelMap.release();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+      if (source !== undefined) {
+        try {
+          await source.release();
+        } catch (_e) {
+          /* ignore */
+        }
+      }
+    }
+  }
+
   // manual_settings 权限（电脑控制/录屏）在本运行时无法用 requestPermissionOnSetting 打开
   // （恒 12100014，真机实证），与全盘访问同一范式：跳应用信息设置页，用户手动开启。
   openAppSettingsPage(reason: string): void {
@@ -1184,7 +1574,9 @@ export class ComputerControlService {
     const previous = this.status.permissions;
     const unchanged = previous !== undefined &&
       previous.controlDevice === next.controlDevice &&
-      previous.screenCapture === next.screenCapture;
+      previous.screenCapture === next.screenCapture &&
+      previous.allowUseBm === next.allowUseBm &&
+      previous.localDebugOtherApps === next.localDebugOtherApps;
     if (unchanged) {
       return;
     }
@@ -1228,7 +1620,7 @@ export class ComputerControlService {
 
   private probePermissions(): ControlPermissions {
     const denied: ControlPermissions = {
-      controlDevice: false, screenCapture: false,
+      controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false,
     };
     const ctx = this.contextForPermission;
     if (ctx === undefined) {
@@ -1245,6 +1637,8 @@ export class ComputerControlService {
       return {
         controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
         screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
+        allowUseBm: atManager.checkAccessTokenSync(tokenId, ALLOW_USE_BM_PERMISSION) === 0,
+        localDebugOtherApps: atManager.checkAccessTokenSync(tokenId, LOCAL_DEBUG_OTHER_APPS_PERMISSION) === 0,
       };
     } catch (err) {
       hilog.warn(0x0000, TAG, 'probe permissions failed: %{public}s', JSON.stringify(err));

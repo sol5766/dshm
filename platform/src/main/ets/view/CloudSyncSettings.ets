@@ -33,6 +33,7 @@
  * 令牌已随本文件一起搬到 platform 的 `ui/Tokens.ets`（唯一来源，appstate 侧只是再导出）。
  */
 import { Fs, Radius, Sp, Sz } from '../ui/Tokens';
+import { ImmersiveCheckbox, ImmersiveSwitch } from '../ui/ImmersiveControls';
 import { silentSignIn, SilentSignInKind, fetchAccountDisplayName } from '../system/HuaweiCloud';
 import type { SilentSignInResult, AccountDisplayNameResult } from '../system/HuaweiCloud';
 /* 云同步中枢与类型都在 platform 内部（同目录/上级目录的相对导入） */
@@ -1026,7 +1027,13 @@ export struct CloudSyncSettings {
                     ? this.tr($r('app.string.platform_sync_backup_on'))
                     : this.tr($r('app.string.platform_sync_backup_off'))
                 }) {
-                  Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
+                  ImmersiveSwitch({
+                    isOn: this.engineState.enabled,
+                    isEnabled: !this.busy,
+                    onChange: (on: boolean): void => {
+                      this.toggleSync(on);
+                    }
+                  })
                     /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
                     .accessibilityText(this.syncA11yEnable)
                     .id('cloudSyncToggle')
@@ -1034,10 +1041,6 @@ export struct CloudSyncSettings {
                     .onFocus((): void => {
                       this.cloudSyncFocusKey = 'cloudSyncToggle';
                     })
-                    .onChange((on: boolean): void => {
-                      this.toggleSync(on);
-                    })
-                    .enabled(!this.busy)
                 }
                 SettingLine({
                   title: this.tr($r('app.string.platform_sync_backup_local')),
@@ -1084,7 +1087,16 @@ export struct CloudSyncSettings {
                     : this.tr($r('app.string.platform_sync_no_plugins_installed')),
                   showDivider: false
                 }) {
-                  Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
+                  ImmersiveSwitch({
+                    isOn: this.pluginSyncOn,
+                    isEnabled: !this.busy && this.engineState.pluginCount > 0,
+                    onChange: (on: boolean): void => {
+                      this.pluginSyncOn = on;
+                      if (on && this.engineState.pluginCount === 0) {
+                        this.setNotice(this.tr($r('app.string.platform_sync_nothing_to_sync')), true);
+                      }
+                    }
+                  })
                     /* AR-14：开关自身可读名（标题在相邻 SettingLine，不合并则开关匿名） */
                     .accessibilityText(this.syncA11yPlugins)
                     .id('cloudSyncPluginToggle')
@@ -1092,13 +1104,6 @@ export struct CloudSyncSettings {
                     .onFocus((): void => {
                       this.cloudSyncFocusKey = 'cloudSyncPluginToggle';
                     })
-                    .onChange((on: boolean): void => {
-                      this.pluginSyncOn = on;
-                      if (on && this.engineState.pluginCount === 0) {
-                        this.setNotice(this.tr($r('app.string.platform_sync_nothing_to_sync')), true);
-                      }
-                    })
-                    .enabled(!this.busy && this.engineState.pluginCount > 0)
                 }
               }
 
@@ -1176,16 +1181,9 @@ export struct CloudSyncSettings {
                 if (this.pluginCandidates.length > 0) {
                   ForEach(this.pluginCandidates, (p: PluginSpec, index: number) => {
                     Row({ space: Sp.M }) {
-                      Checkbox()
-                        .select(this.pluginPicked.has(p.name))
-                        /* AR-14：候选插件复选框以插件名为可读名 */
-                        .accessibilityText(p.name)
-                        .id('cloudSyncPlugin-' + index)
-                        .focusable(true)
-                        .onFocus((): void => {
-                          this.cloudSyncFocusKey = 'cloudSyncPlugin-' + index;
-                        })
-                        .onChange((checked: boolean): void => {
+                      ImmersiveCheckbox({
+                        checked: this.pluginPicked.has(p.name),
+                        onChange: (checked: boolean): void => {
                           if (checked) {
                             this.pluginPicked.add(p.name);
                           } else {
@@ -1193,6 +1191,14 @@ export struct CloudSyncSettings {
                           }
                           const next: Set<string> = new Set<string>(this.pluginPicked);
                           this.pluginPicked = next;
+                        }
+                      })
+                        /* AR-14：候选插件复选框以插件名为可读名 */
+                        .accessibilityText(p.name)
+                        .id('cloudSyncPlugin-' + index)
+                        .focusable(true)
+                        .onFocus((): void => {
+                          this.cloudSyncFocusKey = 'cloudSyncPlugin-' + index;
                         })
                       Column({ space: Sp.XS }) {
                         Text(p.name)

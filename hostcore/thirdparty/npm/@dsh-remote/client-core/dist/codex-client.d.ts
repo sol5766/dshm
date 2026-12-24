@@ -1,6 +1,15 @@
 import type { CodexAppFrameData, CodexAppStreamClosedData } from '@dsh-remote/protocol';
 import type { RemoteClientCore } from './index.js';
 export type AgentBackend = 'harness' | 'codex';
+declare const codexGoalStatuses: readonly ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"];
+type CodexGoalStatus = typeof codexGoalStatuses[number];
+export interface CodexThreadGoal {
+    threadId: string;
+    objective: string;
+    status: CodexGoalStatus;
+    tokensUsed: number;
+    tokenBudget?: number | null;
+}
 export interface DisplaySession {
     id: string;
     backend: AgentBackend;
@@ -16,6 +25,7 @@ export interface DisplaySession {
     updatedAt: number;
     status: 'idle' | 'running' | 'waiting' | 'failed';
     goalActive?: boolean;
+    goal?: CodexThreadGoal | null;
     archived?: boolean;
     pinned?: boolean;
 }
@@ -90,6 +100,13 @@ export declare class CodexRemoteClient {
     resume(threadId: string, signal?: AbortSignal): Promise<DisplaySession>;
     fork(threadId: string, lastTurnId?: string, signal?: AbortSignal): Promise<DisplaySession>;
     rename(threadId: string, name: string, signal?: AbortSignal): Promise<void>;
+    getGoal(threadId: string, signal?: AbortSignal): Promise<CodexThreadGoal | null>;
+    setGoal(threadId: string, update: {
+        objective: string;
+    } | {
+        status: 'active' | 'paused';
+    }): Promise<CodexThreadGoal>;
+    clearGoal(threadId: string): Promise<void>;
     prompt(threadId: string, text: string, signal?: AbortSignal): Promise<unknown>;
     steer(threadId: string, expectedTurnId: string, text: string, signal?: AbortSignal): Promise<unknown>;
     interrupt(threadId: string, turnId: string, signal?: AbortSignal): Promise<void>;
@@ -127,4 +144,5 @@ export declare function reduceCodexTimelineFrame(state: CodexTimelineState, fram
     params: unknown;
 }): CodexTimelineState;
 export declare function projectCodexItem(value: unknown, threadId: string, turnId: string, sessionId: string, index: number): DisplayHistoryItem;
+export {};
 //# sourceMappingURL=codex-client.d.ts.map

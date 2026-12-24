@@ -1,4 +1,6 @@
-import { ACP_HISTORY_PAGE_CAPABILITY, AGENT_ACP_TRANSFER_CHUNK_BYTES, MAX_AGENT_ACP_TRANSFER_BYTES, } from '@dsh-remote/protocol';
+import { compactPageBoundary, imageFrameReceiver } from '@dsh-remote/protocol';
+import { isImageBase64 } from './inline-image.js';
+import { ACP_FORK_MESSAGE_CAPABILITY, ACP_HISTORY_PAGE_CAPABILITY, AGENT_ACP_TRANSFER_CHUNK_BYTES, MAX_AGENT_ACP_TRANSFER_BYTES, } from '@dsh-remote/protocol';
 import { createRemoteId, RemoteGatewayError } from './remote-gateway.js';
 const REPLAYABLE_WORKSPACE_READS = new Set([
     'workspaceFiles/list', 'workspaceFiles/stat', 'workspaceFiles/read', 'workspaceFiles/readBytes', 'workspaceFiles/readAll',
@@ -16,6 +18,7 @@ export const ACP_PROMPT_RPC_TIMEOUT_MS = 10 * 60_000;
 export const ACP_HISTORY_RPC_TIMEOUT_MS = 150_000;
 /** A session mutation can reload the session and then issue two upstream requests. */
 export const ACP_RELOAD_MUTATION_RPC_TIMEOUT_MS = 270_000;
+const STRICT_CATALOG_BACKENDS = new Set(['antigravity', 'pi', 'claude', 'hermes', 'kimi', 'copilot']);
 /** Shared Web/Android client for the generic Agent ACP domain in Remote. */
 export class AgentAcpClient {
     core;
@@ -24,11 +27,17 @@ export class AgentAcpClient {
         this.core = core;
         this.capabilities = capabilities;
     }
+    updateCapabilities(capabilities) {
+        this.capabilities = capabilities;
+    }
     supportsArchive(backend) {
         return backend === 'opencode' && this.capabilities.includes('agent.acp.opencode.archive.v1');
     }
     supportsHistoryPagination() {
         return this.capabilities.includes(ACP_HISTORY_PAGE_CAPABILITY);
+    }
+    supportsMessageFork() {
+        return this.capabilities.includes(ACP_FORK_MESSAGE_CAPABILITY);
     }
     onSessionArchived(handler) {
         return this.core.onEvent(event => {
@@ -102,12 +111,35 @@ export class AgentAcpClient {
                 }]
             : []));
     }
-    async forkSession(sessionId, backend, signal) {
-        const result = await this.call('session/fork', { sessionId, backend }, signal);
+    async forkSession(sessionId, backend, signal, options) {
+        let messageId;
+        if (options?.messageId !== undefined) {
+            const trimmed = options.messageId.trim();
+            if (trimmed.length === 0 || trimmed.length > 256 || /[\r\n\0]/u.test(trimmed)) {
+                throw new RemoteGatewayError('INVALID_MESSAGE', 'ACP session/fork messageId must be a non-empty single-line identifier.');
+            }
+            messageId = trimmed;
+        }
+        const result = await this.call('session/fork', {
+            sessionId,
+            backend,
+            ...(messageId !== undefined ? { messageId } : {}),
+        }, signal);
         const forkedId = readString(result, 'sessionId');
         if (forkedId === undefined)
             throw new RemoteGatewayError('INVALID_RESPONSE', 'ACP session/fork did not return sessionId.');
         return { sessionId: forkedId };
+    }
+    async renameSession(sessionId, backend, title, signal) {
+        const trimmed = title.trim();
+        if (!trimmed)
+            throw new RemoteGatewayError('INVALID_MESSAGE', 'The session title must not be empty.');
+        const result = await this.call('dsh/sessionRename', { backend, sessionId, title: trimmed }, signal);
+        const confirmedTitle = readString(result, 'title');
+        if (confirmedTitle === undefined || confirmedTitle.trim().length === 0) {
+            throw new RemoteGatewayError('INVALID_RESPONSE', 'ACP did not confirm the renamed session title.');
+        }
+        return { sessionId: readString(result, 'sessionId') ?? sessionId, title: confirmedTitle };
     }
     async createWorkspace(path, backend, title, signal) {
         const result = await this.call('dsh/workspaceCreate', { backend, path, ...(title ? { title } : {}) }, signal);
@@ -160,29 +192,31 @@ export class AgentAcpClient {
         }
     }
     async listWorkspaces(backend, signal) {
+        const strict = backend !== undefined && STRICT_CATALOG_BACKENDS.has(backend);
         const result = await this.call('dsh/workspaceList', {
             ...(backend === undefined ? {} : { backend }),
         }, signal).catch(error => {
-            if (backend === 'pi' || backend === 'claude' || backend === 'hermes' || backend === 'kimi')
+            if (strict)
                 throw error;
             return [];
         });
-        if ((backend === 'pi' || backend === 'claude' || backend === 'hermes' || backend === 'kimi') && !Array.isArray(result)) {
+        if (strict && !Array.isArray(result)) {
             throw new RemoteGatewayError('INVALID_RESPONSE', 'ACP workspace catalog is invalid.');
         }
         return Array.isArray(result) ? result : [];
     }
     async listSessions(path, backend, limit, signal) {
+        const strict = backend !== undefined && STRICT_CATALOG_BACKENDS.has(backend);
         const result = await this.call('dsh/sessionList', {
             path,
             ...(backend === undefined ? {} : { backend }),
             ...(limit === undefined ? {} : { limit }),
         }, signal).catch(error => {
-            if (backend === 'pi' || backend === 'claude' || backend === 'hermes' || backend === 'kimi')
+            if (strict)
                 throw error;
             return { items: [] };
         });
-        if ((backend === 'pi' || backend === 'claude' || backend === 'hermes' || backend === 'kimi') && (!isRecord(result) || !Array.isArray(result.items))) {
+        if (strict && (!isRecord(result) || !Array.isArray(result.items))) {
             throw new RemoteGatewayError('INVALID_RESPONSE', 'ACP session catalog is invalid.');
         }
         return isRecord(result) && Array.isArray(result.items) ? result.items : [];
@@ -243,14 +277,21 @@ export class AgentAcpClient {
                     }]
                 : []))
             : undefined;
+        const contextUsage = isRecord(result.contextUsage)
+            && typeof result.contextUsage.used === 'number' && Number.isFinite(result.contextUsage.used) && result.contextUsage.used >= 0
+            && typeof result.contextUsage.size === 'number' && Number.isFinite(result.contextUsage.size) && result.contextUsage.size > 0
+            ? { used: result.contextUsage.used, size: result.contextUsage.size }
+            : undefined;
         return {
             events,
             ...(permissionPreset ? { permissionPreset } : {}),
             ...(models ? { models } : {}),
             ...(modes ? { modes } : {}),
             ...(commands ? { commands } : {}),
+            ...(contextUsage ? { contextUsage } : {}),
             ...(running !== undefined ? { running } : {}),
             ...(hasMore !== undefined ? { hasMore } : {}),
+            ...compactPageBoundary(result.compactOldestSeq, options?.beforeSeq),
             ...(oldestSeq !== undefined ? { oldestSeq } : {}),
         };
     }
@@ -304,12 +345,15 @@ export class AgentAcpClient {
             signal?.removeEventListener('abort', onAbort);
             return true;
         };
+        const receive = imageFrameReceiver('acp');
         unsubscribe = this.core.onEvent(event => {
             if (event.event === 'agent.acp.frame' && isRecord(event.data)) {
                 const data = event.data;
-                if (tool ? data.streamId !== streamId : !frameMatchesSubscription(data, streamId, sessionId))
+                if (!isRecord(data.frame) || (tool ? data.streamId !== streamId : !frameMatchesSubscription(data, streamId, sessionId)))
                     return;
-                onFrame(data);
+                const complete = receive(data);
+                if (complete)
+                    onFrame(complete);
             }
             if (event.event === 'agent.acp.stream.closed' && isRecord(event.data) && event.data.streamId === streamId) {
                 if (!markClosed())
@@ -426,7 +470,7 @@ export class AgentAcpClient {
                 const part = await this.core.rpc('agent.acp.transfer.read', { transferId, index }, signal);
                 if (part.transferId !== transferId || part.index !== index || typeof part.data !== 'string'
                     || part.data.length > Math.ceil(AGENT_ACP_TRANSFER_CHUNK_BYTES / 3) * 4
-                    || !CANONICAL_BASE64_RE.test(part.data)) {
+                    || !isImageBase64(part.data) || !CANONICAL_TAIL.test(part.data.slice(-4))) {
                     throw new RemoteGatewayError('INVALID_RESPONSE', 'Invalid ACP transfer chunk.');
                 }
                 const chunk = canonicalBase64ToBytes(part.data);
@@ -483,7 +527,7 @@ function concat(chunks, totalBytes) {
     }
     return output;
 }
-const CANONICAL_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
+const CANONICAL_TAIL = /^(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)$/;
 function bytesToCanonicalBase64(bytes) {
     const parts = [];
     for (let offset = 0; offset < bytes.length; offset += 0x8000) {

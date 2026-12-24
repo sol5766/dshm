@@ -41,6 +41,7 @@
  */
 import { AgentExtensionAbility, common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import fs from '@ohos.file.fs';
 import {
@@ -89,8 +90,6 @@ export default class AgentExtAbility extends AgentExtensionAbility {
   private hostProxy: common.AgentHostProxy | null = null;
   /** A2A 协议 Server（onCreate 创建；协议栈处理请求/状态/产物） */
   private server: Server | null = null;
-  /** 消息序号（messageId 生成用） */
-  private msgSeq: number = 0;
 
   /**
    * A2A 指令分发（协议栈回调）：按 method 分发到各 handler。
@@ -229,7 +228,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     const payload: ExecuteResult = { code: 0, msg: 'session creation started' };
     const part: Part = { mediaType: 'application/json', data: payload };
     const artifact: TaskArtifactParam = {
-      artifactId: 'new-session-result',
+      artifactId: this.newUuid(),
+      name: 'new-session-result',
       parts: [part],
       append: false,
       lastChunk: true
@@ -253,7 +253,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     const chips: ChipsData = { suggestionCandidates: [candidate] };
     const part: Part = { mediaType: 'application/json', data: chips };
     const artifact: TaskArtifactParam = {
-      artifactId: 'agent-chips',
+      artifactId: this.newUuid(),
+      name: 'agent-chips',
       parts: [part],
       append: false,
       lastChunk: true
@@ -273,7 +274,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     const opening: string = this.t($r('app.string.platform_agent_opening'), OPENING_FALLBACK);
     const part: Part = { mediaType: 'text/plain', text: opening };
     const artifact: TaskArtifactParam = {
-      artifactId: 'opening',
+      artifactId: this.newUuid(),
+      name: 'opening',
       parts: [part],
       append: false,
       lastChunk: true
@@ -287,7 +289,7 @@ export default class AgentExtAbility extends AgentExtensionAbility {
   private buildStatus(state: TaskState, text: string): TaskStatus {
     const part: Part = { mediaType: 'text/plain', text: text };
     const msg: Message = {
-      messageId: this.nextMsgId(),
+      messageId: this.newUuid(),
       role: Role.AGENT,
       parts: [part]
     };
@@ -295,8 +297,8 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     return status;
   }
 
-  private nextMsgId(): string {
-    this.msgSeq += 1;
-    return `a2a-msg-${this.msgSeq}`;
+  /** A2A 协议要求 Message / Artifact 标识为 UUID；使用系统安全随机 RFC 4122 v4 UUID。 */
+  private newUuid(): string {
+    return util.generateRandomUUID(true);
   }
 }

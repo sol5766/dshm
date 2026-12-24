@@ -31,16 +31,23 @@ const PERMISSION_REQUEST_FILENAME: string = 'permission.request';
 const PERMISSION_PROBE_FILENAME: string = 'permission-probe.json';
 const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
 const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
+const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
+// R238 合并兼容：本机 SDK 26.0.0.105 的 permissions.d.ts 尚未收录该权限字面量（运行时系统已定义），
+// 仅编译期按 Permissions 断言；SDK 更新后可直接去掉 as Permissions。
+const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS' as Permissions;
 
 interface PermissionProbe {
   controlDevice: boolean;
   screenCapture: boolean;
+  allowUseBm: boolean;
+  localDebugOtherApps: boolean;
 }
 
 interface PermissionProbeFile {
   updatedAt: number;
   permissions: PermissionProbe;
   permission: string;
+  devPermission: string;
 }
 
 interface PermissionRequestFile {
@@ -53,7 +60,9 @@ let launcherStarted: boolean = false;
 let cachedAccessTokenId: number = -1;
 
 function probePermissions(): PermissionProbe {
-  const denied: PermissionProbe = { controlDevice: false, screenCapture: false };
+  const denied: PermissionProbe = {
+    controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false,
+  };
   try {
     if (cachedAccessTokenId < 0) {
       const info = bundleManager.getBundleInfoForSelfSync(
@@ -65,6 +74,8 @@ function probePermissions(): PermissionProbe {
     return {
       controlDevice: atManager.checkAccessTokenSync(tokenId, CONTROL_DEVICE_PERMISSION) === 0,
       screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
+      allowUseBm: atManager.checkAccessTokenSync(tokenId, ALLOW_USE_BM_PERMISSION) === 0,
+      localDebugOtherApps: atManager.checkAccessTokenSync(tokenId, LOCAL_DEBUG_OTHER_APPS_PERMISSION) === 0,
     };
   } catch (err) {
     hilog.warn(DOMAIN, TAG, 'probe permissions failed: %{public}s', JSON.stringify(err));
@@ -77,6 +88,7 @@ function writeProbeFile(probePath: string, probe: PermissionProbe): void {
     updatedAt: Date.now(),
     permissions: probe,
     permission: probe.controlDevice && probe.screenCapture ? 'granted' : 'needs-grant',
+    devPermission: probe.allowUseBm && probe.localDebugOtherApps ? 'granted' : 'needs-grant',
   };
   const text: string = `${JSON.stringify(payload)}\n`;
   const tmp: string = `${probePath}.tmp`;
@@ -216,7 +228,7 @@ export function startCuaLauncher(filesDir: string, abilityCtx: common.UIAbilityC
   let lastWriteAt: number = 0;
   const refreshProbe = (): void => {
     const probe = probePermissions();
-    const key = `${probe.controlDevice}|${probe.screenCapture}`;
+    const key = `${probe.controlDevice}|${probe.screenCapture}|${probe.allowUseBm}|${probe.localDebugOtherApps}`;
     const now: number = Date.now();
     if (key === lastProbe && now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS) {
       return;

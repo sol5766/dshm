@@ -275,6 +275,21 @@ export class StatusBarTray {
   }
 
   /**
+   * 按需拉起托盘后台 Ability：正常前台启动不创建第二个进程，只有主窗真正进入后台/
+   * 收进后台时才确保图标已挂并 hold。重复调用由 install/hold 的幂等守卫收敛。
+   */
+  static ensureBackground(context: common.UIAbilityContext): void {
+    if (StatusBarTray.bgHeld) {
+      return;
+    }
+    StatusBarTray.install(context).then((): void => {
+      StatusBarTray.hold(context);
+    }).catch((err: BusinessError): void => {
+      hilog.warn(DOMAIN, TAG, '托盘后台 Ability 按需启动失败（降级运行）：%{public}s', errOf(err as Object));
+    });
+  }
+
+  /**
    * 把**本进程**挂到托盘图标上（独立进程、无窗口、不进 Dock、不触发 onForeground 之外的一切）。
    *
    * 幂等：`specified` 启动模式下主 Ability 会被反复重建，不守卫就会重复起进程。

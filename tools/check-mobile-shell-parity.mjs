@@ -52,8 +52,10 @@ const PURE_SHARED = new Set([
  * 不属于 tablet ↔ phone 共享面；后续平板接入时再移入共享清单。
  */
 const PHONE_ONLY = new Set([
+  'mobile/MarkdownView.ets',
   'mobile/MobileHostClient.ets',
   'mobile/MobileShell.ets',
+  'mobile/WebUiIcon.ets',
 ]);
 
 /** 已知分叉：带形态适配或历史版本差异，允许两端不同，但必须两端都在。 */

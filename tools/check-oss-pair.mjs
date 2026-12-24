@@ -95,6 +95,13 @@ function evaluate({ panelCode, pairCode, profileCode, packCode, mainCode, placeC
     && hostCode.includes('CALL_ALLOWLIST') && hostCode.includes('STREAM_ALLOWLIST')
     && hostCode.includes('/dshm-oss/api/host/state') && hostCode.includes('/api/v1/auth/refresh'),
     'P25 受控端 host 侧缺件（Noise responder/relay 数据腿/本地网关分派/令牌刷新）');
+  /* 远程登录页三端紧凑排版：去掉与页头重复的标题/说明、调小字号，保留开源项目链接。 */
+  need(panelCode.includes('.dshRemoteLoginHeading{display:none !important')
+    && panelCode.includes('.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader p{display:none !important')
+    && panelCode.includes('.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader strong{font-size:14px !important')
+    && panelCode.includes('.dshRemotePage .dshRemoteStarLink{font-size:11px !important')
+    && !/\.dshRemoteStarLink\{[^}]*display:none/.test(panelCode),
+    'P31 远程登录页紧凑排版缺失（重复标题/说明隐藏、字号压缩、保留开源链接）');
   return fails;
 }
 

@@ -24,6 +24,8 @@ const FILES = [
   ...storageBindingRuntimeFiles,
   'dshm-device-control.cjs',
   'dshm-computer-control.cjs',
+  'dshm-companion.cjs',
+  'dshm-headset.cjs',
   'dshm-floating.cjs',
 'dshm-cloud-import.cjs',
   'dshm-remote.cjs',

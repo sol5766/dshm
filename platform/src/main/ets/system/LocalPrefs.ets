@@ -56,7 +56,17 @@ const KEY_SIDEBAR_EXPANDED: string = 'sidebarExpanded';
  * 每台设备独立保存，不随云同步跨设备覆盖；与深浅色主题正交。
  */
 const PREF_KEY_UI_STYLE: string = 'uiStyle';
+/** 界面风格默认策略版本：2 = 新装与升级统一默认官方 DSH 原生界面（旧版自动落盘的鸿蒙原生一次性归一） */
+const PREF_KEY_UI_STYLE_POLICY: string = 'uiStylePolicyVersion';
 const PREF_KEY_ACTIVE_HOST: string = 'activeHost';
+/** 启动缓存：默认模型 / 默认工作空间 / 默认权限（JSON，见 MobileDefaultsCache） */
+const PREF_KEY_MOBILE_DEFAULTS_CACHE: string = 'mobileDefaultsCache';
+/** 语音伴随悬浮条播报音色：female / male / online（2026-12-22） */
+const PREF_KEY_COMPANION_VOICE: string = 'companionVoice';
+/** 语音伴随悬浮条背景透明度百分比（35-100，2026-12-22） */
+const PREF_KEY_COMPANION_OPACITY: string = 'companionOpacity';
+/** 语音伴随悬浮条是否播报助手回复（on/off，2026-12-22） */
+const PREF_KEY_COMPANION_SPEAK: string = 'companionSpeakReplies';
 
 /** 界面风格取值（与 AppStorage 键 `dshMobileUiStyle` 共用同一组字面量） */
 export enum UiStyle {
@@ -66,6 +76,8 @@ export enum UiStyle {
 
 /** AppStorage 中当前界面风格的键（能力层 / WebApp / 原生移动壳共用） */
 export const KEY_UI_STYLE: string = 'dshMobileUiStyle';
+/** 手机端界面风格默认策略版本（见 EntryAbility.bootstrapUiStyleSync） */
+export const UI_STYLE_POLICY_VERSION: string = '2';
 /** 升级用户首次启动的一次性提示开关（读完即清） */
 export const KEY_UI_STYLE_NOTICE: string = 'dshMobileUiStyleNotice';
 /** 当前选中的远端主机 id（空串或未设置 = 本机）；原生壳与 Web 壳共享 */
@@ -77,6 +89,22 @@ export const KEY_ACTIVE_HOST_NAME: string = 'dshmActiveHostName';
 export interface ActiveHostChoice {
   id: string;
   name: string;
+}
+
+/**
+ * 移动端启动缓存：把最近一次与 Host 对齐的默认模型 / 默认工作空间 / 默认权限
+ * 存在本机，App 启动首帧即可展示；Host 加载完成后由调用方重新核对并回写。
+ */
+export interface MobileDefaultsCache {
+  modelProvider: string;
+  modelId: string;
+  modelName: string;
+  modelEffort: string;
+  workspacePath: string;
+  workspaceId: string;
+  workspaceName: string;
+  permissionPreset: string;
+  permissionLabel: string;
 }
 
 /** 把任意输入收窄为界面风格；未知值回退到 fallback（默认官方 DSH 界面） */
@@ -110,6 +138,10 @@ export const KEY_THEME_MODE: string = 'dshThemeMode';
 export const KEY_NATIVE_DARK: string = 'dshmNativeDark';
 /** 回前台递增信号（原生壳据此刷新当前会话历史与运行态，补齐后台期间事件） */
 export const KEY_APP_FOREGROUND: string = 'dshForegroundTick';
+/** 应用是否处于前台（布尔；后台时原生壳暂停 UI 快照刷新与任务页轮询） */
+export const KEY_APP_FOREGROUND_ACTIVE: string = 'dshForegroundActive';
+/** 是否正在等待系统浏览器完成 DeepSeek 授权回调（后台期间据此临时保活 Host）。 */
+export const KEY_ACCOUNT_BROWSER_LOGIN: string = 'dshAccountBrowserLogin';
 
 /**
  * 把主题模式**真正应用到系统**（D1 §7.6.5 判据：1 秒内生效）。
@@ -338,6 +370,33 @@ export class LocalPrefs {
     }
   }
 
+  /** 同步读取界面风格默认策略版本；旧版本无记录返回空串。 */
+  loadUiStylePolicyVersionSync(context: common.UIAbilityContext): string {
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE });
+      const raw: preferences.ValueType = store.getSync(PREF_KEY_UI_STYLE_POLICY, '');
+      return typeof raw === 'string' ? raw as string : `${raw}`;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadUiStylePolicyVersionSync failed: %{public}s', e.message);
+      return '';
+    }
+  }
+
+  /** 同步写入界面风格默认策略版本（一次性迁移落盘，之后保留用户手动选择）。 */
+  saveUiStylePolicyVersionSync(context: common.UIAbilityContext, version: string): boolean {
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE });
+      store.putSync(PREF_KEY_UI_STYLE_POLICY, version);
+      store.flushSync();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveUiStylePolicyVersionSync failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
   /** 读取界面风格；**没有记录时返回 `undefined`**（由启动策略决定新装/升级默认值） */
   async loadUiStyle(): Promise<UiStyle | undefined> {
     if (this.store === undefined) {
@@ -406,6 +465,151 @@ export class LocalPrefs {
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'saveActiveHost failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取移动端启动缓存；无记录或解析失败返回 undefined。 */
+  async loadMobileDefaultsCache(): Promise<MobileDefaultsCache | undefined> {
+    if (this.store === undefined) {
+      return undefined;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_MOBILE_DEFAULTS_CACHE, '');
+      const text: string = typeof raw === 'string' ? raw : '';
+      if (text.length === 0) {
+        return undefined;
+      }
+      const parsed = JSON.parse(text) as MobileDefaultsCache;
+      if (parsed === null || parsed === undefined) {
+        return undefined;
+      }
+      return {
+        modelProvider: typeof parsed.modelProvider === 'string' ? parsed.modelProvider : '',
+        modelId: typeof parsed.modelId === 'string' ? parsed.modelId : '',
+        modelName: typeof parsed.modelName === 'string' ? parsed.modelName : '',
+        modelEffort: typeof parsed.modelEffort === 'string' ? parsed.modelEffort : '',
+        workspacePath: typeof parsed.workspacePath === 'string' ? parsed.workspacePath : '',
+        workspaceId: typeof parsed.workspaceId === 'string' ? parsed.workspaceId : '',
+        workspaceName: typeof parsed.workspaceName === 'string' ? parsed.workspaceName : '',
+        permissionPreset: typeof parsed.permissionPreset === 'string' ? parsed.permissionPreset : '',
+        permissionLabel: typeof parsed.permissionLabel === 'string' ? parsed.permissionLabel : ''
+      };
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadMobileDefaultsCache failed: %{public}s', e.message);
+      return undefined;
+    }
+  }
+
+  /** 写入移动端启动缓存（最佳努力；失败只记诊断日志）。 */
+  async saveMobileDefaultsCache(cache: MobileDefaultsCache): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_MOBILE_DEFAULTS_CACHE, JSON.stringify(cache));
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveMobileDefaultsCache failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取伴随播报音色；没有记录或失败返回空串（调用方按默认女声处理）。 */
+  async loadCompanionVoice(): Promise<string> {
+    if (this.store === undefined) {
+      return '';
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_COMPANION_VOICE, '');
+      return typeof raw === 'string' ? raw : `${raw}`;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadCompanionVoice failed: %{public}s', e.message);
+      return '';
+    }
+  }
+
+  async saveCompanionVoice(voice: string): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_COMPANION_VOICE, voice);
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveCompanionVoice failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取伴随悬浮条背景透明度（35-100）；缺失/失败返回 100。 */
+  async loadCompanionOpacity(): Promise<number> {
+    if (this.store === undefined) {
+      return 100;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_COMPANION_OPACITY, 100);
+      const value: number = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(value)) {
+        return 100;
+      }
+      return Math.min(100, Math.max(35, Math.round(value)));
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadCompanionOpacity failed: %{public}s', e.message);
+      return 100;
+    }
+  }
+
+  async saveCompanionOpacity(percent: number): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      const value: number = Math.min(100, Math.max(35, Math.round(percent)));
+      await this.store.put(PREF_KEY_COMPANION_OPACITY, value);
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveCompanionOpacity failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取伴随回复播报开关；缺失/失败默认开启。 */
+  async loadCompanionSpeak(): Promise<boolean> {
+    if (this.store === undefined) {
+      return true;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_COMPANION_SPEAK, 'on');
+      const text: string = typeof raw === 'string' ? raw : `${raw}`;
+      return text !== 'off' && text !== 'false';
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadCompanionSpeak failed: %{public}s', e.message);
+      return true;
+    }
+  }
+
+  async saveCompanionSpeak(enabled: boolean): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_COMPANION_SPEAK, enabled ? 'on' : 'off');
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveCompanionSpeak failed: %{public}s', e.message);
       return false;
     }
   }

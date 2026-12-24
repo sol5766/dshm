@@ -20,6 +20,7 @@ import {
 } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { NativeButton } from './NativePrimitives';
+import { ImmersiveCheckbox } from 'platform';
 
 @Component
 export struct PendingPane {
@@ -258,11 +259,12 @@ export struct PendingPane {
   @Builder
   multiChoiceRow(item: PendingItem, choice: PendingChoice) {
     Row({ space: Sp.S }) {
-      Checkbox({ name: `${item.id}-${choice.id}`, group: item.id })
-        .select(this.chosen.indexOf(choice.id) >= 0)
-        .onChange((checked: boolean) => {
+      ImmersiveCheckbox({
+        checked: this.chosen.indexOf(choice.id) >= 0,
+        onChange: (checked: boolean): void => {
           this.chosen = this.toggle(this.chosen, choice.id, checked);
-        })
+        }
+      })
       Column({ space: 2 }) {
         Text(choice.label)
           .fontSize(Fs.SECONDARY)

@@ -89,6 +89,7 @@ if (process.argv.includes('--tool-level')) {
     const ctx = {
       tools: { register: (tool) => calls.push(tool) },
       systemPrompt: { section() {}, getSectionOrder() { return 0; } },
+      inject() {},
       on() {},
       workingDirectory: { ensure: async () => fixture },
       subprocess: { spawn(options) {
@@ -191,7 +192,7 @@ ok(t.includes('function expandBraces('), 'helpers: expandBraces 定义在位');
 ok(t.includes('function buildFallbackArgv('), 'helpers: buildFallbackArgv 定义在位');
 ok(t.includes('function grepTextToNdjson('), 'helpers: grepTextToNdjson 定义在位');
 ok(t.includes('function accessibilityDenial('), 'helpers: accessibilityDenial 定义在位');
-ok(t.includes('if (outcome.exitCode === 1 && stdout.text.length === 0) {'),
+ok(t.includes('if (run.exitCode === 1 && found === 0 && run.stdout.length === 0) {'),
   '输出后守卫：「空结果 + 访问被拒 ⇒ 升级为错误」的判据在位');
 ok(t.includes('await rgExecutable(ctx, rgPath, exec.signal)'), 'spawn 段：exec 探测调用在位');
 ok(t.includes('const fb = buildFallbackArgv(toolName, argv);'), 'spawn 段：降级 argv 构造在位');
@@ -289,6 +290,8 @@ if (blockStart >= 0 && blockEnd > blockStart) {
     'glob：花括号展开成 -o 分组');
   eq(api.buildFallbackArgv('glob', ['--files', '--glob=!**/node_modules', '--', '/ws']),
     ['/system/bin/find', '/ws', '-type', 'f'], 'glob：negation（--glob=!…）忽略');
+  eq(api.buildFallbackArgv('glob', ['--files', '--glob=!**', '--glob={auditdir}/', '--glob=auditdir/**', '--', '.']),
+    ['/system/bin/find', './auditdir', '-type', 'f', '-name', '**'], 'glob：剪枝 glob 后最后一个正 pattern 生效');
   eq(api.buildFallbackArgv('glob', ['--files', '--glob=!**/node_modules', '--glob=*.ets', '--', '/ws']),
     ['/system/bin/find', '/ws', '-type', 'f', '-name', '*.ets'],
     'glob：negation 跳过后首个正 pattern 生效');

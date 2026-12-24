@@ -1,10 +1,8 @@
 import { ControlLease } from './control-lease.js';
 import { waitForRelayCapacity } from './websocket-backpressure.js';
-import { DEFAULT_HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION, errorCodeSchema, WEBRTC_RESUME_CAPABILITY, RELAY_RESUME_CAPABILITY, acceptNegotiatedCapabilities, createControlFrame, createRelayDataFrame, decodeControlFrame, decodeRelayDataFrame, encodeControlFrame, encodeRelayDataFrame, isHeartbeatTimeoutClose, isServerShutdownClose, } from '@dsh-remote/protocol';
-import { browserRtcFactory } from './rtc-adapter.js';
-import { RtcConnectError, RtcDataChannelTransport, } from './rtc-data-channel.js';
+import { DEFAULT_HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION, errorCodeSchema, WEBRTC_RESUME_CAPABILITY, RELAY_RESUME_CAPABILITY, acceptNegotiatedCapabilities, createControlFrame, createRelayDataFrame, decodeControlFrame, decodeRelayDataFrame, encodeControlFrame, encodeRelayDataFrame, fromBase64Url, toBase64Url, isHeartbeatTimeoutClose, isServerShutdownClose, } from '@dsh-remote/protocol';
+import { browserRtcFactory, RtcConnectError, RtcDataChannelTransport, } from './rtc.js';
 import { BaseTransport } from './transport.js';
-import { fromBase64Url, toBase64Url } from './util.js';
 export const DEFAULT_ADAPTIVE_CAPABILITIES = [WEBRTC_RESUME_CAPABILITY, RELAY_RESUME_CAPABILITY, 'transport.lan', 'transport.p2p', 'transport.turn', 'transport.relay', 'transport.relay.attach', 'harness.api.v1'];
 const DEFAULT_PREFERRED_TRANSPORTS = ['lan', 'p2p', 'turn', 'relay'];
 /**
@@ -281,7 +279,10 @@ export class AdaptiveTransport extends BaseTransport {
                     this.serverNegotiateTimeoutMs = payload.webrtcFallbackTimeoutMs;
                 }
                 this.parallelConnectionsSupported = payload.parallelConnections === true;
-                this.options.onConnectAccepted?.({ parallelConnections: this.parallelConnectionsSupported });
+                this.options.onConnectAccepted?.({
+                    parallelConnections: this.parallelConnectionsSupported,
+                    turnAvailable: this.webrtcEnabled && this.negotiatedCapabilities.includes('transport.turn'),
+                });
                 if (this.parallelConnectionsSupported)
                     this.options.onParallelConnections?.();
                 if (this.negotiatedCapabilities.includes(WEBRTC_RESUME_CAPABILITY))
@@ -595,7 +596,8 @@ export class AdaptiveTransport extends BaseTransport {
     controlLost(error, diagnostic) {
         if (diagnostic.closeCode === 1013 && diagnostic.closeReason === 'rediscover gateway') {
             // A lease can recover on the same gateway only. Let the App resolve the next endpoint.
-            this.failConnection(error, { ...diagnostic, rediscoverGateway: true });
+            // Before establishment connect() rejects without an onDisconnect callback.
+            this.failConnection(Object.assign(error, { rediscoverGateway: true }), { ...diagnostic, rediscoverGateway: true });
             return;
         }
         const dataPlaneAlive = this.dataMode === 'webrtc'

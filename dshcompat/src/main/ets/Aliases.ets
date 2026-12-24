@@ -127,6 +127,22 @@ export const MODEL_CATALOG_ENDPOINT: string = 'models/catalog';
 export const LEGACY_MODEL_CATALOG_ENDPOINT: string = 'session/modelCatalog';
 /** 插件清单（无参数，只读） */
 export const PLUGIN_INVENTORY_ENDPOINT: string = 'pluginInventory/list';
+
+// ── DeepSeek 账号（Host 账号服务；profile/balance/signOut 需传 client 元数据）──
+/** 账号状态（无参数） */
+export const ACCOUNT_GET_STATE_ENDPOINT: string = 'account/getState';
+/** 账号资料（参数 {client}） */
+export const ACCOUNT_GET_PROFILE_ENDPOINT: string = 'account/getProfile';
+/** 账号余额（参数 {client}） */
+export const ACCOUNT_GET_BALANCE_ENDPOINT: string = 'account/getBalance';
+/** 退出登录（参数 {client}） */
+export const ACCOUNT_SIGN_OUT_ENDPOINT: string = 'account/signOut';
+/** 开始浏览器登录（参数 {client, callbackOrigin, loginSource}） */
+export const ACCOUNT_START_SIGN_IN_ENDPOINT: string = 'account/startSignIn';
+/** 取消登录尝试（参数 {attemptId}） */
+export const ACCOUNT_CANCEL_SIGN_IN_ENDPOINT: string = 'account/cancelSignIn';
+/** 是否有正在使用账号凭据的任务（无参数） */
+export const ACCOUNT_HAS_RUNNING_TASKS_ENDPOINT: string = 'account/hasRunningAccountTasks';
 /** 凭据描述 */
 export const CREDENTIALS_DESCRIBE_ENDPOINT: string = 'credentials/describe';
 /**
@@ -175,6 +191,9 @@ export const WORKSPACE_RENAME_ENDPOINT: string = 'workspace/rename';
 export const WORKSPACE_ARCHIVE_SESSION_ENDPOINT: string = 'workspace/archiveSession';
 export const WORKSPACE_PIN_SESSION_ENDPOINT: string = 'workspace/pinSession';
 export const WORKSPACE_UNPIN_SESSION_ENDPOINT: string = 'workspace/unpinSession';
+/**
+ * 取消归档一个会话（请求 {sessionId}，回复 {archivedSessionIds}——完整归档集合）。
+ */
 export const WORKSPACE_UNARCHIVE_SESSION_ENDPOINT: string = 'workspace/unarchiveSession';
 export const SESSION_STATUS_MARK_ENDPOINT: string = 'sessionStatus/mark';
 
@@ -243,6 +262,8 @@ export const WORKSPACE_FILES_CHANGES_ENDPOINT: string = 'workspaceFiles/changes'
 export const FILE_UPLOAD_ENDPOINT: string = 'fileUploads/upload';
 /** 读取单个目标 */
 export const GOALS_GET_ENDPOINT: string = 'goals/get';
+/** 创建目标 */
+export const GOALS_CREATE_ENDPOINT: string = 'goals/create';
 /** 记录会话反馈 */
 export const SESSION_FEEDBACK_RECORD_ENDPOINT: string = 'sessionFeedback/record';
 

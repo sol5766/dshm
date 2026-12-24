@@ -1,4 +1,4 @@
-import { LARGE_SECURE_MESSAGES_CAPABILITY, base64ToBytes as decodeCanonicalBase64, bytesToBase64, HARNESS_API_TRANSFER_CHUNK_BYTES, MAX_HARNESS_API_TRANSFER_BYTES, MAX_REMOTE_CAPABILITY_ENTRIES, REMOTE_SESSION_EVENTS_CAPABILITY, parseRemoteWorkspaceTypes, } from '@dsh-remote/protocol';
+import { AGENT_BACKENDS_CAPABILITY, DSH_GO_AGENTS_CAPABILITY, DSH_GO_AGENTS_ONLY_CAPABILITY, LARGE_SECURE_MESSAGES_CAPABILITY, base64ToBytes as decodeCanonicalBase64, bytesToBase64, HARNESS_API_TRANSFER_CHUNK_BYTES, MAX_HARNESS_API_TRANSFER_BYTES, MAX_REMOTE_CAPABILITY_ENTRIES, REMOTE_SESSION_EVENTS_CAPABILITY, REMOTE_SESSION_LIST_ARCHIVE_FILTER_CAPABILITY, parseRemoteWorkspaceTypes, } from '@dsh-remote/protocol';
 // A size error is returned after the Host has already executed the endpoint.
 const replayableReads = new Set([
     'agentPresets/list', 'agentPresets/read', 'commands/list', 'credentials/describe',
@@ -7,7 +7,7 @@ const replayableReads = new Set([
     'pluginManager/listBundles', 'pluginManager/listPlugins', 'pluginManager/listVersions',
     'pluginManager/readBundleDetail', 'schedule/list', 'schedule/catalog', 'schedule/history',
     'session/attachment', 'session/list', 'session/events', 'session/history', 'session/page', 'session/projections',
-    'session/search', 'session/modelCatalog', 'sessionReferenceResolver/candidates', 'settings/describe',
+    'session/search', 'session/modelCatalog', 'models/catalog', 'sessionReferenceResolver/candidates', 'settings/describe',
     'skills/list', 'speech/catalog', 'subagent/history', 'subagents/list',
     'workspaceFiles/list', 'workspaceFiles/stat', 'workspaceFiles/read', 'workspaceFiles/readBytes',
     'workspaceFiles/readAll', 'workspaceFiles/readRelated', 'workspaceFiles/search', 'workspaceFiles/changes',
@@ -69,6 +69,7 @@ export function remoteHostFeatures(clientVersion) {
         remoteGateway: false,
         remoteTransfer: false,
         sessionEvents: false,
+        sessionListArchiveFilter: false,
         pluginRoute: false,
         capabilities: ['harness.api.v1'],
     };
@@ -99,12 +100,15 @@ export async function probeRemoteHostFeatures(client, clientVersion) {
     const apiProxy = capabilities.has('harness.api.v1');
     const remoteV1 = capabilities.has('harness.remote.v1');
     const remoteV3 = capabilities.has('harness.remote.v3');
+    const agentBackends = capabilities.has(AGENT_BACKENDS_CAPABILITY) || capabilities.has(DSH_GO_AGENTS_CAPABILITY);
+    const agentsOnlyCap = capabilities.has(DSH_GO_AGENTS_ONLY_CAPABILITY);
     if (remoteV1 && remoteV3) {
         throw new RemoteGatewayError('INVALID_MESSAGE', 'The remote Host advertised conflicting Harness Session formats.');
     }
     const sessionFormat = remoteV3 ? 3 : undefined;
     const remoteGateway = remoteV3 || remoteV1;
-    if (!apiProxy && !remoteGateway) {
+    const agentsOnly = !apiProxy && !remoteGateway && (agentBackends || agentsOnlyCap);
+    if (!apiProxy && !remoteGateway && !agentsOnly) {
         throw new RemoteGatewayError('FEATURE_NOT_SUPPORTED', 'The remote Host exposes no supported Harness transport.');
     }
     const workspaceTypes = isRecord(value) && 'workspaceTypes' in value ? parseRemoteWorkspaceTypes(value.workspaceTypes) : undefined;
@@ -127,7 +131,10 @@ export async function probeRemoteHostFeatures(client, clientVersion) {
         ...(sessionFormat === undefined ? {} : { sessionFormat }),
         remoteTransfer: capabilities.has('harness.remote.transfer.v1'),
         sessionEvents: capabilities.has(REMOTE_SESSION_EVENTS_CAPABILITY),
+        sessionListArchiveFilter: capabilities.has(REMOTE_SESSION_LIST_ARCHIVE_FILTER_CAPABILITY),
         pluginRoute: capabilities.has('plugin.route.v1'),
+        ...(agentBackends ? { agentBackends: true } : {}),
+        ...(agentsOnly || agentsOnlyCap ? { agentsOnly: true } : {}),
         capabilities: description.capabilities,
         ...(sameLinkIpv6Endpoints?.length ? { sameLinkIpv6Endpoints } : {}),
         ...(description.sameLinkIpv6PairProbe === true ? { sameLinkIpv6PairProbe: true } : {}),
@@ -178,7 +185,9 @@ export class RemoteTypertGateway {
         const directOptions = defaultDirectTimeoutMs !== undefined && options?.timeoutMs === undefined
             ? { ...options, timeoutMs: defaultDirectTimeoutMs }
             : options;
-        const request = { endpoint, payload };
+        const request = options?.archivedFilter === undefined
+            ? { endpoint, payload }
+            : { endpoint, payload, archivedFilter: options.archivedFilter };
         const encoded = new TextEncoder().encode(JSON.stringify(request));
         let response;
         const activeSignal = signal ?? new AbortController().signal;

@@ -160,7 +160,7 @@ window.__ModuleLoader__.load({
 /* 远程登录弹窗（ds-harness-remote）：页签是切换 DSHM 配对 / 各扫码登录 / 密码登录的唯一入口。
    平板上视口高度偏矮时，弹窗正文需要滚动，页签容易被滚出视口；这里强制页签保持可见并允许换行，
    同时在矮屏压缩二维码与内边距，让整个登录区一屏放下（PC 高窗口不受影响）。 */
-.dshRemoteLoginHeading{display:flex !important;visibility:visible !important;opacity:1 !important}
+.dshRemoteLoginHeading{display:none !important}
 .dshRemoteLoginTabs{display:flex !important;visibility:visible !important;opacity:1 !important;flex-wrap:wrap !important;height:auto !important;overflow:visible !important}
 @media (max-height:760px){
 .dshRemotePage{max-height:calc(100vh - 16px) !important}
@@ -174,6 +174,33 @@ window.__ModuleLoader__.load({
 .dshRemoteLoginContent .dshRemoteQrPlaceholder,.dshRemoteLoginContent .dshRemoteInlineSignInQrState{height:160px !important;min-height:160px !important}
 .dshRemoteServiceAddress{height:auto !important;min-height:30px !important;margin:0 !important}
 }
+/* 远程登录页（三端共用）：压缩字号与留白，隐藏与页头重复的登录标题/说明；保留页头「开源项目，欢迎Star~」链接。 */
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader{min-height:0 !important;padding:10px 16px !important;gap:10px !important}
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader strong{font-size:14px !important;line-height:1.35 !important}
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageHeader p{display:none !important}
+.dshRemotePage .dshRemoteStarLink{font-size:11px !important;line-height:1.4 !important}
+.dshRemotePage:has(.dshRemoteEnable) .dshRemotePageBody{padding:14px 18px 14px !important;gap:10px !important}
+.dshRemotePage .dshRemoteEnable{min-height:0 !important;gap:8px !important;margin-top:0 !important}
+.dshRemotePage .dshRemoteLoginTabs{margin-bottom:8px !important;padding:2px !important;border-radius:9px !important}
+.dshRemotePage .dshRemoteLoginTabs>button{min-height:30px !important;padding:4px 10px !important;font-size:12px !important;line-height:1.35 !important;border-radius:7px !important}
+.dshRemotePage .dshRemoteLoginContent{height:auto !important;min-height:0 !important;max-height:none !important;padding-top:2px !important;overflow:visible !important;scrollbar-gutter:auto !important}
+.dshRemotePage .dshRemotePairing{padding:2px 0 4px !important;border-bottom:0 !important}
+.dshRemotePage .dshRemotePairingHeading{margin-bottom:8px !important}
+.dshRemotePage .dshRemotePairingInstructions{font-size:12px !important;line-height:1.55 !important}
+.dshRemotePage .dshRemotePairingInstructionPrimary{font-size:13px !important;line-height:1.5 !important;font-weight:600 !important}
+.dshRemotePage .dshRemotePairingInstructionSecondary{font-size:11px !important;line-height:1.5 !important}
+.dshRemotePage .dshRemotePairingCountdown{font-size:12px !important}
+.dshRemotePage .dshRemotePairingQrActions>button{min-height:32px !important;padding:5px 12px !important;font-size:12px !important}
+.dshRemotePage .dshRemotePairingActions{margin:8px 0 0 !important}
+.dshRemotePage .dshRemotePairingActions>button{min-height:34px !important;padding:6px 14px !important;font-size:12px !important;border-radius:8px !important}
+.dshRemotePage .dshRemoteSave{background:var(--dsw-alias-label-primary,#1f2329) !important;color:var(--dsw-alias-label-primary-foreground,#fff) !important}
+.dshRemotePage .dshRemotePairingCodeForm>label,.dshRemotePage .dshRemotePairingCodeWarning,.dshRemotePage .dshRemotePairingCodeActions>button{font-size:12px !important}
+.dshRemotePage .dshRemotePairingCodeForm input{height:38px !important;font-size:16px !important}
+.dshRemotePage .dshRemoteQrLogin>strong{font-size:13px !important}
+.dshRemotePage .dshRemoteQrLogin>p,.dshRemotePage .dshRemoteQrOpen,.dshRemotePage .dshRemoteError,.dshRemotePage .dshRemoteNotice{font-size:11px !important}
+.dshRemotePage .dshRemoteClientLogin input{height:36px !important;font-size:12px !important}
+.dshRemotePage .dshRemoteClientLogin>button{min-height:36px !important;font-size:12px !important}
+.dshRemotePage .dshRemoteServiceAddress{height:auto !important;min-height:0 !important;margin:8px 0 0 !important;padding-top:8px !important;font-size:11px !important}
 `;
 		function installPanelStyles() {
 			try {
@@ -373,6 +400,113 @@ window.__ModuleLoader__.load({
 			 * 点「去开启」只跳对应权限页（辅助操作 = openPermissionOnSetting，
 			 * 截屏 = 应用信息页）。
 			 */
+			/**
+			 * 「设备与连接 → 控制设备 → 耳机语音」（2026-12-23，三端）。
+			 *
+			 * 原生桥：`__DSHM_BRIDGES__.headsetVoiceState()` / `headsetVoiceToggle('1'|'0')`。
+			 * 耳机语音控制器在 platform 共享层，实际听写/播放/后台任务都由原生完成；
+			 * 这里只做开关与状态展示。桥不可用时退回宿主 /dshm-headset/status 只读展示。
+			 */
+			function HeadsetVoiceCard() {
+				const [state, setState] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [note, setNote] = React.useState('');
+				const readState = () => {
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						if (bridge && typeof bridge.headsetVoiceState === 'function') {
+							const raw = bridge.headsetVoiceState();
+							const parsed = JSON.parse(String(raw || '{}'));
+							if (parsed && typeof parsed === 'object') {
+								setState(parsed);
+								setNote('');
+								return;
+							}
+						}
+					} catch (_) { /* 桥不可用时尝试宿主状态 */ }
+					fetch('/dshm-headset/status', { cache: 'no-store' }).then((response) => {
+						return response.ok ? response.json() : null;
+					}).then((result) => {
+						if (result && result.ok === true) setState(result);
+					}).catch(() => {});
+				};
+				React.useEffect(() => {
+					let active = true;
+					const tick = () => {
+						if (active) readState();
+					};
+					tick();
+					const timer = setInterval(tick, 1500);
+					const wake = () => { if (typeof document === 'undefined' || !document.hidden) tick(); };
+					if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake);
+					if (typeof window !== 'undefined') window.addEventListener('focus', wake);
+					return () => {
+						active = false;
+						clearInterval(timer);
+						if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake);
+						if (typeof window !== 'undefined') window.removeEventListener('focus', wake);
+					};
+				}, []);
+				const toggle = () => {
+					if (busy) return;
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					if (!bridge || typeof bridge.headsetVoiceToggle !== 'function') {
+						setNote('当前环境不支持耳机语音原生控制');
+						return;
+					}
+					const enabled = !!(state && state.enabled === true);
+					setBusy(true);
+					setNote('');
+					try {
+						bridge.headsetVoiceToggle(enabled ? '0' : '1');
+						setNote(enabled ? '正在关闭耳机语音…' : '正在开启耳机语音…');
+						setTimeout(() => {
+							setBusy(false);
+							readState();
+						}, 600);
+					} catch (error) {
+						setBusy(false);
+						setNote('操作失败：' + String(error && error.message ? error.message : error));
+					}
+				};
+				const enabled = !!(state && state.enabled === true);
+				const phase = state && typeof state.phase === 'string' ? state.phase : 'disabled';
+				const phaseLabels = {
+					disabled: '已关闭',
+					idle: '等待耳机键',
+					listening: '正在听写',
+					transcribing: '正在识别',
+					thinking: '正在执行',
+					speaking: '正在播报',
+					error: '异常'
+				};
+				const sessionTitle = state && typeof state.sessionTitle === 'string' && state.sessionTitle.length > 0
+					? state.sessionTitle
+					: (state && typeof state.sessionId === 'string' && state.sessionId.length > 0 ? state.sessionId : '');
+				const errorText = state && typeof state.error === 'string' && state.error.length > 0 ? state.error : '';
+				const statusText = errorText.length > 0
+					? errorText
+					: ((phaseLabels[phase] || phase) + (sessionTitle.length > 0 ? ' · 当前会话：' + sessionTitle : ''));
+				return HCard({
+					title: '耳机语音',
+					children: [
+						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
+							'开启后按一下耳机键开始听写，再按一下结束录音；识别完成后直接发送到当前选中会话，模型完成后自动播报回复。听写和播报之外不占用麦克风。'),
+						HRow({
+							title: '启用耳机语音',
+							desc: enabled ? '耳机键将由 DSHM 接管，直到关闭' : '关闭时耳机键保持系统/音乐 App 原有行为',
+							trailing: HSwitch({ on: enabled, disabled: busy }),
+							onClick: toggle
+						}),
+						jsx('p', {
+							className: 'dshm-cardNote',
+							style: { paddingBottom: 14 },
+							role: 'status'
+						}, note.length > 0 ? note : ('状态：' + statusText))
+					]
+				});
+			}
+
 			function CuaDeviceCard() {
 				const [cua, setCua] = React.useState(null);
 				const [busy, setBusy] = React.useState(false);
@@ -1750,6 +1884,7 @@ window.__ModuleLoader__.load({
 				);
 				const browserExtSection = desktopForm ? jsx(BrowserExtensionCard, null) : null;
 				const controlPane = jsx('div', { className: 'dshm-stack', role: 'tabpanel', 'aria-label': '控制设备' },
+					jsx(HeadsetVoiceCard, null),
 					cuaSection,
 					browserExtSection,
 					hostInner,
