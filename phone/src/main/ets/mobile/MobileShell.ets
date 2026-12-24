@@ -10094,7 +10094,8 @@ export struct MobileShell {
       } else if (kind === 'goal') {
         WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
       }
-      Text(kind === 'permission' ? this.permissionLabel() : label)
+      Text(kind === 'permission' ? this.permissionLabel()
+        : (kind === 'model' ? this.modelLabel() : label))
         .fontSize(12)
         .fontWeight(active ? 600 : 400)
         .fontColor(active ? Light.ACCENT : Light.TEXT_SECONDARY)
