@@ -206,3 +206,31 @@ export function tintedMaterial(weight: string, interactive: boolean,
     return undefined;
   }
 }
+
+/**
+ * 开关 / 勾选框等双态小控件的沉浸光感材质（API 26）。
+ *
+ * · 开启态沿用主操作按钮的着色口径：THICK + 半透明强调蓝 + 交互形变与触点光感；
+ * · 关闭态用薄玻璃中性色，保留轨道的材质层次而不用死灰纯色；
+ * · 低版本 / 不支持材质的设备返回 undefined，调用方按纯色底 + 描边兜底。
+ */
+export function toggleMaterial(on: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function'
+      && !uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: on ? uiMaterial.ImmersiveStyle.THICK : uiMaterial.ImmersiveStyle.THIN,
+      materialColor: on ? (dark ? '#B8317AF7' : '#B80A59F7') : (dark ? '#66181A21' : '#99FFFFFF'),
+      applyShadow: true,
+      interactive: true,
+      lightEffect: { color: '#66FFFFFF' }
+    });
+  } catch (e) {
+    return undefined;
+  }
+}

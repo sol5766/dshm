@@ -33,6 +33,7 @@
  * 令牌已随本文件一起搬到 platform 的 `ui/Tokens.ets`（唯一来源，appstate 侧只是再导出）。
  */
 import { Fs, Radius, Sp, Sz } from '../ui/Tokens';
+import { ImmersiveCheckbox, ImmersiveSwitch } from '../ui/ImmersiveControls';
 import { silentSignIn, SilentSignInKind, fetchAccountDisplayName } from '../system/HuaweiCloud';
 import type { SilentSignInResult, AccountDisplayNameResult } from '../system/HuaweiCloud';
 /* 云同步中枢与类型都在 platform 内部（同目录/上级目录的相对导入） */
@@ -816,11 +817,13 @@ export struct CloudSyncSettings {
                     ? '已开启 · 数据变更后可同步到云端'
                     : '已关闭 · 仅保存在本机，不会上传'
                 }) {
-                  Toggle({ type: ToggleType.Switch, isOn: this.engineState.enabled })
-                    .onChange((on: boolean): void => {
+                  ImmersiveSwitch({
+                    isOn: this.engineState.enabled,
+                    isEnabled: !this.busy,
+                    onChange: (on: boolean): void => {
                       this.toggleSync(on);
-                    })
-                    .enabled(!this.busy)
+                    }
+                  })
                 }
                 SettingLine({
                   title: '备份本机数据',
@@ -855,14 +858,16 @@ export struct CloudSyncSettings {
                     : '本机没有安装用户插件',
                   showDivider: false
                 }) {
-                  Toggle({ type: ToggleType.Switch, isOn: this.pluginSyncOn })
-                    .onChange((on: boolean): void => {
+                  ImmersiveSwitch({
+                    isOn: this.pluginSyncOn,
+                    isEnabled: !this.busy && this.engineState.pluginCount > 0,
+                    onChange: (on: boolean): void => {
                       this.pluginSyncOn = on;
                       if (on && this.engineState.pluginCount === 0) {
                         this.setNotice('本机没有可同步的插件', true);
                       }
-                    })
-                    .enabled(!this.busy && this.engineState.pluginCount > 0)
+                    }
+                  })
                 }
               }
 
@@ -934,9 +939,9 @@ export struct CloudSyncSettings {
                 if (this.pluginCandidates.length > 0) {
                   ForEach(this.pluginCandidates, (p: PluginSpec) => {
                     Row({ space: Sp.M }) {
-                      Checkbox()
-                        .select(this.pluginPicked.has(p.name))
-                        .onChange((checked: boolean): void => {
+                      ImmersiveCheckbox({
+                        checked: this.pluginPicked.has(p.name),
+                        onChange: (checked: boolean): void => {
                           if (checked) {
                             this.pluginPicked.add(p.name);
                           } else {
@@ -944,7 +949,8 @@ export struct CloudSyncSettings {
                           }
                           const next: Set<string> = new Set<string>(this.pluginPicked);
                           this.pluginPicked = next;
-                        })
+                        }
+                      })
                       Column({ space: Sp.XS }) {
                         Text(p.name)
                           .fontSize(Fs.CAPTION)

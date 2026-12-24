@@ -14,6 +14,7 @@
  */
 
 import { Fs, Radius, SettingItem, SettingKind, SettingOrigin, Sp, splitSettingKey } from 'appstate';
+import { ImmersiveSwitch } from 'platform';
 
 /**
  * 选择项的显示文案：优先用选项自带的显示名，找不到就回退到取值本身。
@@ -215,11 +216,13 @@ export struct SettingRow {
       }
 
       if (this.item.kind === SettingKind.TOGGLE) {
-        Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue })
-          .enabled(!this.item.readOnly)
-          .onChange((on: boolean) => {
+        ImmersiveSwitch({
+          isOn: this.item.boolValue,
+          isEnabled: !this.item.readOnly,
+          onChange: (on: boolean): void => {
             this.onToggleSetting(this.item.key, on);
-          })
+          }
+        })
       } else if (this.item.kind === SettingKind.CHOICE) {
         Text(this.valueLabelOf(this.item))
           .fontSize(Fs.SECONDARY)
