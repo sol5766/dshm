@@ -8842,105 +8842,163 @@ export struct MobileShell {
   }
 
   @Builder
-  MeFeatureRow(iconKind: string, title: string, subtitle: string, action: string) {
+  MeFeatureRow(iconKind: string, title: string, action: string) {
     PressSurface({
-      radius: 22,
+      radius: 16,
       baseColor: '#00000000',
       weight: 0,
       onTap: () => {
         this.onMeFeature(action);
       }
     }) {
-    Row({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        if (iconKind === 'model') {
-          WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
-        } else if (iconKind === 'session') {
-          WebUiIcon({
-            glyph: this.snap.selectedSessionId.length > 0 ? this.currentPermissionGlyph() : this.homePermissionGlyph(),
-            iconSize: 18,
-            color: Light.ICON,
-            strokeWidth: 1.2
-          })
-        } else if (iconKind === 'plugin') {
-          WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
-        } else if (iconKind === 'appearance') {
-          SymbolGlyph($r('sys.symbol.picture'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'presets') {
-          SymbolGlyph($r('sys.symbol.person_2'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'skills') {
-          SymbolGlyph($r('sys.symbol.lightbulb'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'credentials') {
-          SymbolGlyph($r('sys.symbol.key'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'usage') {
-          SymbolGlyph($r('sys.symbol.doc_text'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'general') {
-          WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
-        } else if (iconKind === 'diagnostics') {
-          SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'harmony') {
-          WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
-        } else if (iconKind === 'about') {
-          Image($r('app.media.logo_dark'))
-            .width(20)
-            .height(20)
-            .objectFit(ImageFit.Contain)
-        } else if (iconKind === 'pair') {
-          SymbolGlyph($r('sys.symbol.plus_circle'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else if (iconKind === 'device') {
-          SymbolGlyph($r('sys.symbol.link'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
-        } else {
-          SymbolGlyph($r('sys.symbol.list_bullet'))
-            .fontSize(17)
-            .fontColor([Light.ICON])
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (iconKind === 'model') {
+            WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
+          } else if (iconKind === 'session') {
+            WebUiIcon({
+              glyph: this.snap.selectedSessionId.length > 0 ? this.currentPermissionGlyph() : this.homePermissionGlyph(),
+              iconSize: 18,
+              color: Light.ICON,
+              strokeWidth: 1.2
+            })
+          } else if (iconKind === 'plugin') {
+            WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
+          } else if (iconKind === 'appearance') {
+            SymbolGlyph($r('sys.symbol.picture'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'presets') {
+            SymbolGlyph($r('sys.symbol.person_2'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'skills') {
+            SymbolGlyph($r('sys.symbol.lightbulb'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'credentials') {
+            SymbolGlyph($r('sys.symbol.key'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'usage') {
+            SymbolGlyph($r('sys.symbol.doc_text'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'general') {
+            WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
+          } else if (iconKind === 'diagnostics') {
+            SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'harmony') {
+            WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
+          } else if (iconKind === 'about') {
+            Image($r('app.media.logo_dark'))
+              .width(20)
+              .height(20)
+              .objectFit(ImageFit.Contain)
+          } else if (iconKind === 'pair') {
+            SymbolGlyph($r('sys.symbol.plus_circle'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'device') {
+            SymbolGlyph($r('sys.symbol.link'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else {
+            SymbolGlyph($r('sys.symbol.list_bullet'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          }
         }
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(11)
-      .backgroundColor(Light.TILE_BG)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      Column({ space: 3 }) {
+        .width(28)
+        .height(28)
         Text(title)
           .fontSize(15)
           .fontWeight(500)
           .letterSpacing(0.1)
           .fontColor(Light.TEXT)
-        Text(iconKind === 'appearance' ? `${this.themeModeLabel} · 鸿蒙原生`
-          : (iconKind === 'model' ? `当前 ${this.modelLabel()}` : subtitle))
-          .fontSize(12)
-          .lineHeight(17)
-          .fontColor(Light.TEXT_SECONDARY)
+          .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(12)
-        .fontColor([Light.TEXT_TERTIARY])
+      .width('100%')
+      .constraintSize({ minHeight: 52 })
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
     }
-    .width('100%')
-    .constraintSize({ minHeight: 62 })
-    .padding({ left: 14, right: 12 })
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(22)
+  }
+
+  @Builder
+  MeAccountListRow() {
+    PressSurface({
+      radius: 16,
+      baseColor: '#00000000',
+      weight: 0,
+      onTap: () => {
+        this.openAccountSheet();
+      }
+    }) {
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.account.signedIn) {
+            this.AccountAvatar(28)
+          } else {
+            this.DefaultAccountAvatar(28)
+          }
+        }
+        .width(28)
+        .height(28)
+        Text('账号管理')
+          .fontSize(15)
+          .fontWeight(500)
+          .letterSpacing(0.1)
+          .fontColor(Light.TEXT)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 52 })
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .opacity(this.account.signedIn ? (this.accountEntered ? 1 : 0) : 1)
+      .translate({ y: this.account.signedIn ? (this.accountEntered ? 0 : 6) : 0 })
+      .animation({ duration: 280, curve: Curve.EaseOut })
+    }
+  }
+
+  @Builder
+  MeHostListRow() {
+    PressSurface({
+      radius: 16,
+      baseColor: '#00000000',
+      weight: 0,
+      onTap: () => {
+        this.openHostPicker();
+      }
+    }) {
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          SymbolGlyph($r('sys.symbol.house_fill'))
+            .fontSize(18)
+            .fontColor([Light.ICON])
+        }
+        .width(28)
+        .height(28)
+        Text(`${this.activeHostLabel()} · ${this.phaseLabel()}`)
+          .fontSize(15)
+          .fontWeight(500)
+          .letterSpacing(0.1)
+          .fontColor(Light.TEXT)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 52 })
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
     }
   }
 
@@ -9457,166 +9515,22 @@ export struct MobileShell {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .padding({ left: 4, top: 4, bottom: 2 })
-        // 账号管理放最上方，主机与连接信息统一收进同一张简洁卡片
+        // 账号与主机均按「图标 + 单行文本」极简列表行呈现
         Column() {
-          if (this.account.signedIn) {
-            PressSurface({
-              radius: 24,
-              baseColor: '#00000000',
-              weight: 0,
-              onTap: () => {
-                this.openAccountSheet();
-              }
-            }) {
-              Row({ space: 12 }) {
-                this.AccountAvatar(40)
-                Column({ space: 2 }) {
-                  Text(this.accountDisplayName())
-                    .fontSize(15)
-                    .fontWeight(600)
-                    .fontColor(Light.TEXT)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(this.accountSubtitle())
-                    .fontSize(11)
-                    .lineHeight(15)
-                    .fontColor(Light.TEXT_SECONDARY)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                Text('账号管理')
-                  .fontSize(12)
-                  .fontWeight(500)
-                  .fontColor(Light.ACCENT)
-              }
-              .width('100%')
-              .padding({ left: 14, right: 14, top: 13, bottom: 13 })
-              .alignItems(VerticalAlign.Center)
-              .opacity(this.accountEntered ? 1 : 0)
-              .translate({ y: this.accountEntered ? 0 : 6 })
-              .animation({ duration: 280, curve: Curve.EaseOut })
-            }
-          } else {
-            Row({ space: 12 }) {
-              this.DefaultAccountAvatar(40)
-              Column({ space: 2 }) {
-                Text('账号管理')
-                  .fontSize(15)
-                  .fontWeight(600)
-                  .fontColor(Light.TEXT)
-                Text(this.accountLoginActive() ? '正在等待完成登录…' : '登录 DeepSeek 账号同步余额与用量')
-                  .fontSize(11)
-                  .lineHeight(15)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Button(this.accountSignInBusy ? '准备中…'
-                : (this.accountLoginActive() ? '继续登录' : '登录'))
-                .fontSize(12)
-                .fontWeight(600)
-                .height(34)
-                .padding({ left: 16, right: 16 })
-                .backgroundColor(Light.ACCENT)
-                .fontColor(Light.ON_ACCENT)
-                .borderRadius(17)
-                .enabled(!this.accountSignInBusy)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  if (this.accountLoginActive()) {
-                    this.resumeAccountSignIn();
-                  } else {
-                    this.beginAccountSignIn();
-                  }
-                })
-            }
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 13, bottom: 13 })
-            .alignItems(VerticalAlign.Center)
-          }
-
-          Divider()
-            .strokeWidth(0.5)
-            .color(Light.DIVIDER)
-            .margin({ left: 14, right: 14 })
-
-          Column({ space: 8 }) {
-            Row({ space: 7 }) {
-              Circle({ width: 7, height: 7 })
-                .fill(this.phaseColor())
-              Text(this.activeHostLabel())
-                .fontSize(13)
-                .fontWeight(600)
-                .fontColor(Light.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 110 })
-              Text(`· ${this.phaseLabel()}`)
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
-                .maxLines(1)
-              if (this.snap.authority.length > 0) {
-                Text(`· ${this.snap.authority}`)
-                  .fontSize(11)
-                  .fontColor(Light.TEXT_TERTIARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-              } else {
-                Blank()
-              }
-              Text('管理')
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(Light.ACCENT)
-                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-                .borderRadius(14)
-                .backgroundColor(Light.ACCENT_SOFT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  this.openHostPicker();
-                })
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-
-            if (this.hostsLoading || this.hostsError.length > 0) {
-              Text(this.hostsLoading ? '正在读取主机…' : this.hostsError)
-                .fontSize(11)
-                .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
-                .width('100%')
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-
-            if (this.snap.lastError.length > 0) {
-              Text(this.snap.lastError)
-                .fontSize(12)
-                .lineHeight(18)
-                .fontColor(Light.DANGER)
-                .width('100%')
-                .maxLines(3)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-          }
-          .width('100%')
-          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-          .alignItems(HorizontalAlign.Start)
+          this.MeAccountListRow()
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeHostListRow()
         }
         .width('100%')
-        .borderRadius(24)
+        .borderRadius(22)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
-        .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+
         // 设置项直接整合在设置页（我的）内，不再经过设置中心抽屉首页。
         this.SectionTitle('外观与个性化', '')
         Column() {
-          this.MeFeatureRow('appearance', '主题与界面风格', `${this.themeModeLabel} · 鸿蒙原生`, 'appearance')
+          this.MeFeatureRow('appearance', '主题与界面风格', 'appearance')
         }
         .width('100%')
         .borderRadius(22)
@@ -9626,12 +9540,11 @@ export struct MobileShell {
 
         this.SectionTitle('模型与对话', '')
         Column() {
-          this.MeFeatureRow('model', '模型设置', `当前 ${this.modelLabel()}`, 'models')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('presets', 'Agent 预设', `${this.snap.presets.length} 个预设`, 'presets')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('session', '默认会话权限',
-            `新会话默认：${this.homePermissionLabel()}`, 'permissions')
+          this.MeFeatureRow('model', '模型设置', 'models')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('presets', 'Agent 预设', 'presets')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('session', '默认会话权限', 'permissions')
         }
         .width('100%')
         .borderRadius(22)
@@ -9641,11 +9554,11 @@ export struct MobileShell {
 
         this.SectionTitle('扩展与凭据', '')
         Column() {
-          this.MeFeatureRow('plugin', '插件', pluginSummary(this.visiblePlugins()), 'plugins')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('skills', '技能', `${this.snap.skills.length} 个技能`, 'skills')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('credentials', '凭据', this.credentialSummary(), 'credentials')
+          this.MeFeatureRow('plugin', '插件', 'plugins')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('skills', '技能', 'skills')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('credentials', '凭据', 'credentials')
         }
         .width('100%')
         .borderRadius(22)
@@ -9655,11 +9568,11 @@ export struct MobileShell {
 
         this.SectionTitle('系统与运行', '')
         Column() {
-          this.MeFeatureRow('general', '通用设置', `${this.generalGroups().length} 个设置分组`, 'general')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('usage', '用量统计', `${this.snap.statsTurns} 轮 · ${this.snap.statsSteps} 步`, 'usage')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('diagnostics', '诊断与日志', `${this.phaseLabel()} · ${this.snap.trace.length} 条日志`, 'diagnostics')
+          this.MeFeatureRow('general', '通用设置', 'general')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('usage', '用量统计', 'usage')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('diagnostics', '诊断与日志', 'diagnostics')
         }
         .width('100%')
         .borderRadius(22)
@@ -9669,11 +9582,11 @@ export struct MobileShell {
 
         this.SectionTitle('连接与设备', '')
         Column() {
-          this.MeFeatureRow('pair', '新增主机', '扫码配对或生成本机配对码', 'pair')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('device', '设备控制', '无线调试授权与本机操作', 'device')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('harmony', '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
+          this.MeFeatureRow('pair', '新增主机', 'pair')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('device', '设备控制', 'device')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('harmony', '鸿蒙特性', 'harmony')
         }
         .width('100%')
         .borderRadius(22)
@@ -9683,7 +9596,7 @@ export struct MobileShell {
 
         this.SectionTitle('关于', '')
         Column() {
-          this.MeFeatureRow('about', '关于 DSHM', '版本、核心版本与开源组件声明', 'about')
+          this.MeFeatureRow('about', '关于 DSHM', 'about')
         }
         .width('100%')
         .borderRadius(22)
