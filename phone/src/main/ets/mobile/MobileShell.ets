@@ -9123,31 +9123,55 @@ export struct MobileShell {
     }
   }
 
-  @Builder
-  ThemeChoice(mode: string, label: string) {
-    Row() {
-      Text(label)
-        .fontSize(13)
-        .fontWeight(this.themeModeSetting === mode ? 600 : 400)
-        .letterSpacing(0.2)
-        .fontColor(this.themeModeSetting === mode ? Light.TEXT : Light.TEXT_SECONDARY)
+  /** 使用系统原生 Radio 的单选列表行：主题与界面风格共用，点击整行即可切换。 */
+  private handleSystemRadio(kind: string, value: string): void {
+    if (kind === 'theme') {
+      if (this.themeModeSetting !== value) {
+        this.setNativeTheme(value);
+      }
+      return;
     }
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .constraintSize({ minHeight: 44 })
-    .layoutWeight(1)
-    .borderRadius(13)
-    .backgroundColor(this.themeModeSetting === mode ? Light.PILL_BG : Color.Transparent)
-    .border({ width: this.themeModeSetting === mode ? 0.5 : 0,
-      color: this.themeModeSetting === mode ? Light.TILE_BORDER : Color.Transparent })
-    .shadow({
-      radius: 8,
-      color: this.themeModeSetting === mode ? Light.SHADOW_SOFT : '#00000000',
-      offsetX: 0,
-      offsetY: 2
-    })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-    .onClick(() => { this.setNativeTheme(mode); })
+    if (value !== UiStyle.HARMONY) {
+      this.switchStyle(value).catch((_err: Object) => {});
+    }
+  }
+
+  @Builder
+  SystemRadioRow(kind: string, value: string, title: string, desc: string, last: boolean) {
+    Column() {
+      Row({ space: 12 }) {
+        Column({ space: 2 }) {
+          Text(title)
+            .fontSize(15)
+            .fontWeight(500)
+            .fontColor(Light.TEXT)
+          if (desc.length > 0) {
+            Text(desc)
+              .fontSize(12)
+              .lineHeight(17)
+              .fontColor(Light.TEXT_SECONDARY)
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        Radio({ value: `${kind}:${value}`, group: kind === 'theme' ? 'theme-radio' : 'style-radio' })
+          .checked(kind === 'theme' ? this.themeModeSetting === value : value === UiStyle.HARMONY)
+          .width(24)
+          .height(24)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width('100%')
+      .constraintSize({ minHeight: desc.length > 0 ? 64 : 54 })
+      .padding({ left: 16, right: 14, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .onClick(() => {
+        this.handleSystemRadio(kind, value);
+      })
+      if (!last) {
+        Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 16, right: 16 })
+      }
+    }
+    .width('100%')
   }
 
   @Builder
@@ -12965,30 +12989,23 @@ export struct MobileShell {
   @Builder
   ThemeSheetContent() {
     Scroll() {
-      Column() {
-        Column({ space: 12 }) {
-          Row({ space: 3 }) {
-            this.ThemeChoice('system', '跟随系统')
-            this.ThemeChoice('light', '浅色')
-            this.ThemeChoice('dark', '深色')
-          }
-          .width('100%')
-          .padding(3)
-          .borderRadius(17)
-          .backgroundColor(Light.TRACK_BG)
-          Text('选择「跟随系统」时，会随设备深浅色自动切换。')
-            .fontSize(12)
-            .lineHeight(17)
-            .fontColor(Light.TEXT_TERTIARY)
-            .width('100%')
-            .padding({ left: 4, right: 4 })
+      Column({ space: 12 }) {
+        Column() {
+          this.SystemRadioRow('theme', 'system', '跟随系统', '', false)
+          this.SystemRadioRow('theme', 'light', '浅色', '', false)
+          this.SystemRadioRow('theme', 'dark', '深色', '', true)
         }
         .width('100%')
-        .padding(14)
         .borderRadius(22)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        Text('选择「跟随系统」时，会随设备深浅色自动切换。')
+          .fontSize(12)
+          .lineHeight(17)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 6, bottom: 24 })
@@ -13003,27 +13020,22 @@ export struct MobileShell {
   @Builder
   StyleSheetContent() {
     Scroll() {
-      Column() {
-        Column({ space: 12 }) {
-          Row({ space: 12 }) {
-            this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合日常使用')
-            this.StyleCard(UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面')
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
-          Text('切换风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
-            .fontSize(12)
-            .lineHeight(17)
-            .fontColor(Light.TEXT_TERTIARY)
-            .width('100%')
-            .padding({ left: 4, right: 4 })
+      Column({ space: 12 }) {
+        Column() {
+          this.SystemRadioRow('style', UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合日常使用', false)
+          this.SystemRadioRow('style', UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面', true)
         }
         .width('100%')
-        .padding(14)
         .borderRadius(22)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        Text('切换风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
+          .fontSize(12)
+          .lineHeight(17)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 6, bottom: 24 })
