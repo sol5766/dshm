@@ -17,7 +17,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { ImmersiveSwitch } from 'platform';
+import { controlMaterial } from 'platform';
 
 @Component
 export struct DiagnosticsPane {
@@ -296,12 +296,11 @@ export struct DiagnosticsPane {
             .width('100%')
         }
         .layoutWeight(1)
-        ImmersiveSwitch({
-          isOn: this.traceEnabled,
-          onChange: (on: boolean): void => {
+        Toggle({ type: ToggleType.Switch, isOn: this.traceEnabled })
+          .onChange((on: boolean) => {
             this.onToggleTrace(on);
-          }
-        })
+          })
+          .systemMaterial(controlMaterial())
       }
       .width('100%')
 

@@ -27,7 +27,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { ImmersiveSwitch } from 'platform';
+import { controlMaterial } from 'platform';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -315,12 +315,11 @@ export struct CorePane {
               // 启停开关：只对**有行 id** 的行显示（没有 id 就无法写 patch 行，
               // 硬给一个开关会变成"点了没反应"的假入口）
               if (p.id.length > 0) {
-                ImmersiveSwitch({
-                  isOn: !p.disabled,
-                  onChange: (isOn: boolean): void => {
+                Toggle({ type: ToggleType.Switch, isOn: !p.disabled })
+                  .onChange((isOn: boolean) => {
                     this.onTogglePlugin(p.id, !isOn);
-                  }
-                })
+                  })
+                  .systemMaterial(controlMaterial())
               }
             }
             .width('100%')

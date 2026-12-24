@@ -20,7 +20,7 @@ import {
   Border
 } from 'appstate';
 import { NativeButton } from './NativePrimitives';
-import { ImmersiveCheckbox } from 'platform';
+import { controlMaterial } from 'platform';
 
 @Component
 export struct PendingPane {
@@ -252,12 +252,15 @@ export struct PendingPane {
   @Builder
   multiChoiceRow(item: PendingItem, choice: PendingChoice) {
     Row({ space: Sp.S }) {
-      ImmersiveCheckbox({
-        checked: this.chosen.indexOf(choice.id) >= 0,
-        onChange: (checked: boolean): void => {
+      Checkbox({ name: `${item.id}-${choice.id}`, group: item.id })
+        .select(this.chosen.indexOf(choice.id) >= 0)
+        .onChange((checked: boolean) => {
           this.chosen = this.toggle(this.chosen, choice.id, checked);
-        }
-      })
+        })
+        .width(24)
+        .height(24)
+        .borderRadius(12)
+        .systemMaterial(controlMaterial())
       Column({ space: 2 }) {
         Text(choice.label)
           .fontSize(Fs.SECONDARY)

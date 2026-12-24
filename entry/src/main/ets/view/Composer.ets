@@ -27,7 +27,7 @@ import {
   Sz
 } from 'appstate';
 import { NativeButton, NativeChip } from './NativePrimitives';
-import { ImmersiveCheckbox } from 'platform';
+import { controlMaterial } from 'platform';
 
 /**
  * 附件条目的展示文本：`名字 · 大小`。
@@ -578,12 +578,15 @@ export struct Composer {
         .fontColor($r('sys.color.font_secondary'))
         .width('100%')
       Row({ space: Sp.XS }) {
-        ImmersiveCheckbox({
-          checked: this.permissionAck,
-          onChange: (checked: boolean): void => {
+        Checkbox({ name: 'permission-risk-ack' })
+          .select(this.permissionAck)
+          .onChange((checked: boolean) => {
             this.permissionAck = checked;
-          }
-        })
+          })
+          .width(24)
+          .height(24)
+          .borderRadius(12)
+          .systemMaterial(controlMaterial())
         Text(permissionConfirmCopy(this.permissionPending).ack)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))

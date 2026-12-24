@@ -44,9 +44,9 @@
 import { Fs, PluginItem, Radius, Sp, classifyPlugin, pluginSummary } from 'appstate';
 import { PluginNative } from 'appstate';
 import type { PluginRow } from 'appstate';
-import { ImmersiveSwitch } from 'platform';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
+import { controlMaterial } from 'platform';
 
 /** 安装结果轮询间隔（ms），与 Host 队列轮询同拍。 */
 const INSTALL_POLL_MS = 2000;
@@ -214,12 +214,11 @@ export struct SettingsPlugins {
         // acceptRisk !== true 时会直接抛错（不是端侧加的装饰性确认），所以这里
         // 默认 false 且「授予」按钮在未勾选时禁用——避免点了才被上游拒绝。
         Row({ space: Sp.S }) {
-          ImmersiveSwitch({
-            isOn: this.compatAcceptRisk,
-            onChange: (isOn: boolean): void => {
+          Toggle({ type: ToggleType.Switch, isOn: this.compatAcceptRisk })
+            .onChange((isOn: boolean) => {
               this.compatAcceptRisk = isOn;
-            }
-          })
+            })
+            .systemMaterial(controlMaterial())
           Text('我了解：不兼容的插件可能导致崩溃或数据丢失')
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
