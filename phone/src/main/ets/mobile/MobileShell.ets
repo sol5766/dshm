@@ -6225,6 +6225,7 @@ export struct MobileShell {
               } else {
                 SymbolGlyph($r('sys.symbol.plus'))
                   .fontSize(18)
+                  .fontWeight(600)
                   .fontColor([this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
                     ? Light.ACCENT : Light.ICON])
                   .rotate({ angle: this.featureSheetVisible && this.sheet === 'composer' && !this.sheetDismissing ? 45 : 0 })
@@ -6278,6 +6279,7 @@ export struct MobileShell {
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph($r('sys.symbol.arrow_up'))
                 .fontSize(18)
+                .fontWeight(600)
                 .fontColor([Color.White])
             }
             .width(40)
