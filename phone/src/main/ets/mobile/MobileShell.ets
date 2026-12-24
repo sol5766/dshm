@@ -722,6 +722,8 @@ export struct MobileShell {
   /** 首页纵向滚动偏移：让输入卡材质承载层跟着内容一起滚动。 */
   @State private homeScrollY: number = 0;
   @State private detailHeaderHeight: number = 62;
+  /** 对话底部输入浮层实测高度：列表据此预留底部滚动余量，滚动内容可从输入卡下方穿过。 */
+  @State private detailComposerHeight: number = 0;
   /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
   @StorageProp('dshHeadsetVoiceStatus') private headsetVoiceStatus: string = '';
   /** 关于 DSHM 独立浮层（与 Web 壳同一份 AboutPanel，从设置页最后一项进入）。 */
@@ -7785,7 +7787,7 @@ export struct MobileShell {
       .backgroundColor(Light.CARD_STRONG)
       .border({ width: 1, color: Light.CARD_BORDER })
       .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-      .systemMaterial(tintedMaterial('thick', true,
+      .systemMaterial(tintedMaterial('thick', false,
         this.nativeDark ? '#80000000' : '#99FFFFFF', true))
     }
     .width('100%')
@@ -7794,7 +7796,7 @@ export struct MobileShell {
   }
   @Builder
   ConversationView() {
-    Column() {
+    Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.TopStart }) {
       if (this.snap.trajectory.length === 0) {
         Column({ space: 12 }) {
@@ -7817,6 +7819,7 @@ export struct MobileShell {
         }
         .width('100%')
         .height('100%')
+        .padding({ bottom: this.detailComposerHeight })
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
@@ -7834,7 +7837,7 @@ export struct MobileShell {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12, bottom: 12 })
+        .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12, bottom: this.detailComposerHeight + 12 })
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
         .onScrollIndex((_start: number, end: number, _center: number) => {
@@ -7864,9 +7867,12 @@ export struct MobileShell {
       })
       }
       .width('100%')
-      .layoutWeight(1)
+      .height('100%')
       .clip(true)
 
+      // 底部输入浮层：覆盖在列表上方，让消息内容延伸到输入卡下方
+      Column() {
+        Column({ space: 8 }) {
       if (this.detailHasNew) {
         Row({ space: 5 }) {
           SymbolGlyph($r('sys.symbol.chevron_down'))
@@ -8008,6 +8014,20 @@ export struct MobileShell {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 6, bottom: 8 + this.bottomInset })
+      }
+      .width('100%')
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const next: number = Number(newArea.height);
+        if (next > 0 && Math.abs(next - this.detailComposerHeight) > 0.5) {
+          this.detailComposerHeight = next;
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.End)
+    .alignItems(HorizontalAlign.Center)
+    .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .layoutWeight(1)
