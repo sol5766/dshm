@@ -6359,6 +6359,7 @@ export struct MobileShell {
         .width(this.homeComposerWidth)
         .height(340)
         .vertical(false)
+        .scrollable(false)
         .barPosition(BarPosition.End)
         .barHeight(340)
         .barBackgroundColor(Color.Transparent)
@@ -6509,6 +6510,7 @@ export struct MobileShell {
     if (this.homeScrolled) {
       this.TopGlassOverlay()
     }
+    this.HomeComposerOverlay()
     }
     .width('100%')
     .height('100%')
@@ -6517,9 +6519,9 @@ export struct MobileShell {
   // ───────────────────────── 会话列表 ─────────────────────────
 
   /*
-   * 会话页顶部控件放进 HdsNavigation 标题栏的自定义区域：
+   * 会话页顶部导航栏放在会话页 TabContent 内部，随根 HdsTabs 横向滑页一起移动。
    * ArkUI 沉浸光感对普通组件仅限定在导航标题栏 / 横向页签底栏区域生效，
-   * 放在 TabContent 内容区里的 systemMaterial 不会渲染材质。
+   * 因此用单页签透明背板的 HdsTabs 底部 TabBar 作为材质承载层。
    */
   @Builder
   SessionsHeaderRow() {
@@ -6667,6 +6669,16 @@ export struct MobileShell {
     .width('100%')
     .padding({ left: 16, right: 16, top: 6, bottom: 6 })
     .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  SessionsHeaderTabBar() {
+    Column() {
+      this.SessionsHeaderRow()
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
   }
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
     const sid: string = item.id;
@@ -6887,6 +6899,19 @@ export struct MobileShell {
       .height('100%')
       .padding({ left: 16, right: 16, bottom: 92 })
       .hitTestBehavior(HitTestMode.Transparent)
+      HdsTabs() {
+        TabContent() {
+        }
+        .tabBar(this.SessionsHeaderTabBar())
+      }
+      .width('100%')
+      .height(56)
+      .vertical(false)
+      .scrollable(false)
+      .barPosition(BarPosition.End)
+      .barHeight(56)
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
     }
     .width('100%')
     .height('100%')
@@ -15299,9 +15324,6 @@ this.ComposerChip('camera', '拍照', false)
                 this.tabScrubHaptic();
               }
             })
-            if (this.tab === TAB_HOME && !this.detailOpen) {
-              this.HomeComposerOverlay()
-            }
             if (!this.keyboardOpen) {
               Row()
                 .width('100%')
@@ -15325,7 +15347,7 @@ this.ComposerChip('camera', '拍照', false)
         .height('100%')
         .mode(NavigationMode.Stack)
         .hideBackButton(true)
-        .hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)
+        .hideTitleBar(true)
         .titleMode(HdsNavigationTitleMode.MINI)
         .bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
         .titleBar({
@@ -15371,10 +15393,6 @@ this.ComposerChip('camera', '拍照', false)
               materialType: hdsMaterial.MaterialType.IMMERSIVE,
               materialLevel: hdsMaterial.MaterialLevel.GENTLE
             }
-          },
-          content: {
-            // 会话页搜索框、新建按钮、会话/归档切换滑块：放进标题栏的沉浸光感生效区域
-            stackBuilder: (): void => this.SessionsHeaderRow(),
           }
         })
       }
