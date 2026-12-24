@@ -3385,7 +3385,7 @@ export struct MobileShell {
 
   private showSheet(name: string): void {
     if (name === 'settings' && this.settingsTab.length === 0) {
-      this.settingsTab = 'appearance';
+      this.settingsTab = 'theme';
     }
     if (this.featureSheetVisible) {
       this.sheet = name;
@@ -3691,8 +3691,11 @@ export struct MobileShell {
   }
 
   private settingsPageTitle(): string {
-    if (this.settingsTab === 'appearance') {
-      return '外观与个性化';
+    if (this.settingsTab === 'theme' || this.settingsTab === 'appearance') {
+      return '主题';
+    }
+    if (this.settingsTab === 'style') {
+      return '界面风格';
     }
     if (this.settingsTab === 'general') {
       return '通用设置';
@@ -3722,8 +3725,11 @@ export struct MobileShell {
   }
 
   private settingsPageSubtitle(): string {
-    if (this.settingsTab === 'appearance') {
-      return '主题与界面风格';
+    if (this.settingsTab === 'theme' || this.settingsTab === 'appearance') {
+      return '选择浅色、深色或跟随系统';
+    }
+    if (this.settingsTab === 'style') {
+      return '选择鸿蒙原生或官方 DSH 界面';
     }
     if (this.settingsTab === 'general') {
       return 'Host 提供的通用设置分组';
@@ -8994,8 +9000,10 @@ export struct MobileShell {
   private onMeFeature(action: string): void {
     if (action === 'models') {
       this.openModelsSheet();
-    } else if (action === 'appearance') {
-      this.openSettingsSubpage('appearance');
+    } else if (action === 'theme') {
+      this.openSettingsSubpage('theme');
+    } else if (action === 'style' || action === 'appearance') {
+      this.openSettingsSubpage('style');
     } else if (action === 'presets') {
       this.openSettingsSubpage('presets');
     } else if (action === 'permissions') {
@@ -9046,6 +9054,10 @@ export struct MobileShell {
             })
           } else if (iconKind === 'plugin') {
             WebUiIcon({ glyph: WebUiGlyph.PLUGIN, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
+          } else if (iconKind === 'theme') {
+            SymbolGlyph($r('sys.symbol.sun_max'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
           } else if (iconKind === 'appearance') {
             SymbolGlyph($r('sys.symbol.picture'))
               .fontSize(18)
@@ -9786,7 +9798,9 @@ export struct MobileShell {
         // 设置项直接整合在设置页（我的）内，不再经过设置中心抽屉首页。
         this.SectionTitle('外观与个性化', '')
         Column() {
-          this.MeFeatureRow('appearance', '主题与界面风格', 'appearance')
+          this.MeFeatureRow('theme', '主题', 'theme')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+          this.MeFeatureRow('appearance', '界面风格', 'style')
         }
         .width('100%')
         .borderRadius(22)
@@ -12949,10 +12963,9 @@ export struct MobileShell {
   }
 
   @Builder
-  SettingsAppearanceContent() {
+  ThemeSheetContent() {
     Scroll() {
-      Column({ space: 14 }) {
-        this.SectionTitle('主题', '')
+      Column() {
         Column({ space: 12 }) {
           Row({ space: 3 }) {
             this.ThemeChoice('system', '跟随系统')
@@ -12976,8 +12989,21 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 6, bottom: 24 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
 
-        this.SectionTitle('界面风格', '')
+  @Builder
+  StyleSheetContent() {
+    Scroll() {
+      Column() {
         Column({ space: 12 }) {
           Row({ space: 12 }) {
             this.StyleCard(UiStyle.HARMONY, '鸿蒙原生', '更轻快，适合日常使用')
@@ -13000,7 +13026,7 @@ export struct MobileShell {
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 6, bottom: 28 })
+      .padding({ left: 16, right: 16, top: 6, bottom: 24 })
       .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
@@ -13011,8 +13037,10 @@ export struct MobileShell {
 
   @Builder
   SettingsSheetContent() {
-    if (this.settingsTab === 'appearance') {
-      this.SettingsAppearanceContent()
+    if (this.settingsTab === 'theme' || this.settingsTab === 'appearance') {
+      this.ThemeSheetContent()
+    } else if (this.settingsTab === 'style') {
+      this.StyleSheetContent()
     } else if (this.settingsTab === 'general') {
       this.SettingsGeneralContent()
     } else if (this.settingsTab === 'permissions') {
@@ -13032,7 +13060,7 @@ export struct MobileShell {
     } else if (this.settingsTab === 'diagnostics') {
       this.SettingsDiagnosticsContent()
     } else {
-      this.SettingsAppearanceContent()
+      this.ThemeSheetContent()
     }
   }
 
@@ -15820,9 +15848,11 @@ export struct MobileShell {
         .hitTestBehavior(HitTestMode.None)
         .bindSheet($$this.featureSheetVisible, this.FeatureSheetLayer(), {
           preferType: SheetType.BOTTOM,
-          height: this.sheet === 'composer'
-            ? 566
-            : (this.sheet === 'goal' ? 420 : (this.accountWebVisible() ? 760 : 620)),
+          height: this.sheet === 'settings' && (this.settingsTab === 'theme' || this.settingsTab === 'style')
+            ? 384
+            : (this.sheet === 'composer'
+              ? 566
+              : (this.sheet === 'goal' ? 420 : (this.accountWebVisible() ? 760 : 620))),
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
