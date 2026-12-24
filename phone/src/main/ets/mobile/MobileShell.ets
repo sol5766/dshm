@@ -179,6 +179,8 @@ const EFFORT_STAR_CYCLE_MS: number = 1500;
 const EFFORT_HINT_DELAY_MS: number = 1700;
 /** 悬浮输入卡承载层顶部为阴影留出的透明空间，不计入列表占位高度。 */
 const COMPOSER_SHADOW_TOP_ROOM: number = 14;
+/** 会话页顶部悬浮控件承载层上下为系统材质阴影预留的透明空间。 */
+const SESSIONS_HEADER_SHADOW_ROOM: number = 22;
 
 class EffortStarSpec {
   size: number = 2;
@@ -6710,7 +6712,7 @@ export struct MobileShell {
       })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .padding({ left: 16, right: 16, top: 6 + SESSIONS_HEADER_SHADOW_ROOM, bottom: 6 + SESSIONS_HEADER_SHADOW_ROOM })
     .alignItems(VerticalAlign.Center)
   }
 
