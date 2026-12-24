@@ -396,22 +396,53 @@ export struct AboutPanel {
   }
 
   @Builder
+  private SheetBackTabBar() {
+    Column() {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([this.txtPrimary()])
+      }
+      .width(40)
+      .height(40)
+      .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
+      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.dividerColor() })
+      .accessibilityText('返回关于DSHM')
+      .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+      .onClick((): void => { this.switchPage(false); })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
   private Header() {
     Row({ space: 10 }) {
       if (this.showLicenses) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(15)
-            .fontColor([this.txtPrimary()])
+        // 与关闭按钮同款承载层与沉浸材质，保留按压形变、高光与跟手光圈
+        Stack({ alignContent: Alignment.Center }) {
+          HdsTabs() {
+            TabContent() {
+            }
+            .tabBar(this.SheetBackTabBar())
+          }
+          .width(84)
+          .height(88)
+          .position({ x: -16, y: -18 })
+          .vertical(false)
+          .scrollable(false)
+          .barPosition(BarPosition.End)
+          .barHeight(88)
+          .barBackgroundColor(Color.Transparent)
+          .barBackgroundBlurStyle(BlurStyle.NONE)
+          .hitTestBehavior(HitTestMode.Transparent)
         }
-        .width(34)
-        .height(34)
-        .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
-        .systemMaterial(tintedMaterial('thin', true, this.themeDark ? '#66000000' : '#80FFFFFF', false))
-        .border({ width: 0.5, color: this.dividerColor() })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .accessibilityText('返回关于DSHM')
-        .onClick((): void => { this.switchPage(false); })
+        .width(52)
+        .height(52)
       }
       Column({ space: 3 }) {
         Text(this.showLicenses ? '开源组件声明' : '关于DSHM')
@@ -545,40 +576,44 @@ export struct AboutPanel {
         .border({ width: 0.5, color: this.cardBorder() })
         .shadow({ radius: 18, color: this.cardShadow(), offsetX: 0, offsetY: 6 })
 
-        Button({ type: ButtonType.Normal }) {
-          Row({ space: 12 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.doc_text'))
-                .fontSize(17)
-                .fontColor([this.accent()])
-            }
-            .width(36)
-            .height(36)
-            .borderRadius(12)
-            .backgroundColor(this.accentSoft())
+        Column() {
+          Button({ type: ButtonType.Normal }) {
+            Row({ space: 12 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                SymbolGlyph($r('sys.symbol.doc_text'))
+                  .fontSize(17)
+                  .fontColor([this.accent()])
+              }
+              .width(36)
+              .height(36)
+              .borderRadius(12)
+              .backgroundColor(this.accentSoft())
 
-            Text('开源组件声明')
-              .fontSize(15)
-              .fontWeight(500)
-              .fontColor(this.txtPrimary())
-              .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(13)
-              .fontColor([this.txtTertiary()])
+              Text('开源组件声明')
+                .fontSize(15)
+                .fontWeight(500)
+                .fontColor(this.txtPrimary())
+                .layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(13)
+                .fontColor([this.txtTertiary()])
+            }
+            .width('100%')
+            .padding({ left: 12, right: 14 })
+            .alignItems(VerticalAlign.Center)
           }
           .width('100%')
-          .padding({ left: 12, right: 14 })
-          .alignItems(VerticalAlign.Center)
+          .height(56)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .onClick((): void => { this.switchPage(true); })
         }
         .width('100%')
-        .height(56)
-        .padding(0)
         .borderRadius(20)
         .backgroundColor(this.cardBg())
         .border({ width: 0.5, color: this.cardBorder() })
         .shadow({ radius: 18, color: this.cardShadow(), offsetX: 0, offsetY: 6 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
-        .onClick((): void => { this.switchPage(true); })
 
         if (this.links.length > 0) {
           Row({ space: 8 }) {

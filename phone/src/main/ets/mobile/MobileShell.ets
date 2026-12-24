@@ -10436,26 +10436,7 @@ export struct MobileShell {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           Row() {
-            Row({ space: 5 }) {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(15)
-                .fontColor([Light.TEXT_SECONDARY])
-              Text('思考强度')
-                .fontSize(13)
-                .fontWeight(500)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .height(36)
-            .padding({ left: 9, right: 13, top: 0, bottom: 0 })
-            .borderRadius(18)
-            .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
-            .border({ width: 0.8, color: Light.TILE_BORDER })
-            .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-            .accessibilityText('返回思考强度')
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-            .onClick(() => {
-              this.closeModelPickList();
-            })
+            this.SheetBackPill('effort', 104)
 
             Blank()
           }
@@ -10876,24 +10857,7 @@ export struct MobileShell {
     Scroll() {
       Column({ space: 14 }) {
         Row() {
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(15)
-              .fontColor([Light.TEXT_SECONDARY])
-            Text(this.permissionTarget === 'session' ? '会话权限' : '默认会话权限')
-              .fontSize(13)
-              .fontWeight(500)
-              .fontColor(Light.TEXT_SECONDARY)
-          }
-          .height(36)
-          .padding({ left: 9, right: 13, top: 0, bottom: 0 })
-          .borderRadius(18)
-          .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
-          .border({ width: 0.8, color: Light.TILE_BORDER })
-          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-          .accessibilityText(this.permissionTarget === 'session' ? '返回会话权限' : '返回默认会话权限')
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-          .onClick(() => { this.cancelPermissionConfirm(); })
+          this.SheetBackPill('permission', 132)
           Blank()
         }
         .width('100%')
@@ -13250,24 +13214,7 @@ export struct MobileShell {
   @Builder
   PairingBackRow() {
     Row() {
-      Row({ space: 5 }) {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(15)
-          .fontColor([Light.TEXT_SECONDARY])
-        Text('新增主机')
-          .fontSize(13)
-          .fontWeight(500)
-          .fontColor(Light.TEXT_SECONDARY)
-      }
-      .height(36)
-      .padding({ left: 9, right: 13, top: 0, bottom: 0 })
-      .borderRadius(18)
-      .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
-      .border({ width: 0.8, color: Light.TILE_BORDER })
-      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-      .accessibilityText('返回新增主机')
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-      .onClick(() => { this.backPairingPage(); })
+      this.SheetBackPill('pairing', 104)
       Blank()
     }
     .width('100%')
@@ -13731,24 +13678,7 @@ export struct MobileShell {
   @Builder
   DeviceBackRow() {
     Row() {
-      Row({ space: 5 }) {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(15)
-          .fontColor([Light.TEXT_SECONDARY])
-        Text('设备控制')
-          .fontSize(13)
-          .fontWeight(500)
-          .fontColor(Light.TEXT_SECONDARY)
-      }
-      .height(36)
-      .padding({ left: 9, right: 13, top: 0, bottom: 0 })
-      .borderRadius(18)
-      .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
-      .border({ width: 0.8, color: Light.TILE_BORDER })
-      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-      .accessibilityText('返回设备控制')
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-      .onClick(() => { this.backDevicePage(); })
+      this.SheetBackPill('device', 104)
       Blank()
     }
     .width('100%')
@@ -14201,24 +14131,7 @@ export struct MobileShell {
   @Builder
   HarmonyBackRow() {
     Row() {
-      Row({ space: 5 }) {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(15)
-          .fontColor([Light.TEXT_SECONDARY])
-        Text('鸿蒙特性')
-          .fontSize(13)
-          .fontWeight(500)
-          .fontColor(Light.TEXT_SECONDARY)
-      }
-      .height(36)
-      .padding({ left: 9, right: 13, top: 0, bottom: 0 })
-      .borderRadius(18)
-      .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
-      .border({ width: 0.8, color: Light.TILE_BORDER })
-      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-      .accessibilityText('返回鸿蒙特性')
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
-      .onClick(() => { this.backHarmonyPage(); })
+      this.SheetBackPill('harmony', 104)
       Blank()
     }
     .width('100%')
@@ -15234,6 +15147,107 @@ export struct MobileShell {
   }
 
   @Builder
+  SheetBackTabBar() {
+    Column() {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([Light.ICON])
+      }
+      .width(40)
+      .height(40)
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .accessibilityText('返回')
+      .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+      .onClick(() => { this.sheetGoBack(); })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  /** 子页正文里的胶囊返回按钮：与关闭按钮同一套沉浸光感材质。 */
+  @Builder
+  SheetBackPillTabBar(kind: string) {
+    Column() {
+      Button({ type: ButtonType.Capsule, stateEffect: true }) {
+        Row({ space: 5 }) {
+          SymbolGlyph($r('sys.symbol.chevron_left'))
+            .fontSize(15)
+            .fontColor([Light.TEXT_SECONDARY])
+          Text(kind === 'permission'
+            ? (this.permissionTarget === 'session' ? '会话权限' : '默认会话权限')
+            : (kind === 'pairing' ? '新增主机'
+              : (kind === 'device' ? '设备控制' : (kind === 'harmony' ? '鸿蒙特性' : '思考强度'))))
+            .fontSize(13)
+            .fontWeight(500)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+      }
+      .width(kind === 'permission' ? 132 : 104)
+      .height(40)
+      .padding(0)
+      .backgroundColor(this.materialSupported ? Color.Transparent : (this.nativeDark ? '#1E2129' : '#FFFFFF'))
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .border({ width: this.materialSupported ? 0 : 0.8, color: Light.TILE_BORDER })
+      .accessibilityText(kind === 'effort' ? '返回思考强度'
+        : (kind === 'permission'
+          ? (this.permissionTarget === 'session' ? '返回会话权限' : '返回默认会话权限')
+          : (kind === 'pairing' ? '返回新增主机' : (kind === 'device' ? '返回设备控制' : '返回鸿蒙特性'))))
+      .onClick(() => {
+        if (kind === 'effort') {
+          this.closeModelPickList();
+        } else if (kind === 'permission') {
+          this.cancelPermissionConfirm();
+        } else if (kind === 'pairing') {
+          this.backPairingPage();
+        } else if (kind === 'device') {
+          this.backDevicePage();
+        } else if (kind === 'harmony') {
+          this.backHarmonyPage();
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  /** 用 HdsTabs 承载胶囊返回按钮，保留系统材质的按压形变、高光与跟手光圈。 */
+  @Builder
+  SheetBackPill(kind: string, width: number) {
+    Stack({ alignContent: Alignment.Center }) {
+      HdsTabs() {
+        TabContent() {
+        }
+        .tabBar(this.SheetBackPillTabBar(kind))
+      }
+      .width(width + 32)
+      .height(80)
+      .position({ x: -16, y: -18 })
+      .vertical(false)
+      .scrollable(false)
+      .barPosition(BarPosition.End)
+      .barHeight(80)
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+      .hitTestBehavior(HitTestMode.Transparent)
+    }
+    .width(width)
+    .height(44)
+  }
+
+  @Builder
   FeatureSheetLayer() {
     Column({ space: 10 }) {
       Row()
@@ -15246,21 +15260,26 @@ export struct MobileShell {
 
       Row({ space: 10 }) {
         if (this.sheetCanGoBack()) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.chevron_left'))
-              .fontSize(15)
-              .fontColor([Light.ICON])
+          // 返回按钮复用关闭按钮的承载层与沉浸材质，保留按压形变、高光与跟手光圈
+          Stack({ alignContent: Alignment.Center }) {
+            HdsTabs() {
+              TabContent() {
+              }
+              .tabBar(this.SheetBackTabBar())
+            }
+            .width(84)
+            .height(88)
+            .position({ x: -16, y: -18 })
+            .vertical(false)
+            .scrollable(false)
+            .barPosition(BarPosition.End)
+            .barHeight(88)
+            .barBackgroundColor(Color.Transparent)
+            .barBackgroundBlurStyle(BlurStyle.NONE)
+            .hitTestBehavior(HitTestMode.Transparent)
           }
-          .width(34)
-          .constraintSize({ minHeight: 44 })
-          .backgroundColor(Light.TILE_BG)
-          .systemMaterial(tintedMaterial('thin', true,
-            this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-          .border({ width: 0.5, color: Light.TILE_BORDER })
-          .accessibilityText('返回')
-          .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-          .onClick(() => { this.sheetGoBack(); })
+          .width(52)
+          .height(52)
         }
         if (this.sheetHasHeader()) {
           Column({ space: 3 }) {
