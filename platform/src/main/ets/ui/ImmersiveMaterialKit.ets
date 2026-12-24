@@ -188,9 +188,11 @@ export function actionButtonMaterial(materialColor: string):
 /**
  * 带色调/交互参数的原生沉浸材质（API 26），供原生移动界面统一使用。
  * 风格参数用中性字符串表达，调用方不需要接触 `uiMaterial` 枚举（避免低版本求值崩溃）。
+ * lightColor 非空时为交互材质开启系统光感反馈（按压光圈跟随）。
  */
 export function tintedMaterial(weight: string, interactive: boolean,
-  materialColor: string, applyShadow: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  materialColor: string, applyShadow: boolean,
+  lightColor: string = ''): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
     return undefined;
   }
@@ -216,6 +218,9 @@ export function tintedMaterial(weight: string, interactive: boolean,
     };
     if (materialColor.length > 0) {
       opts.materialColor = materialColor;
+    }
+    if (lightColor.length > 0) {
+      opts.lightEffect = { color: lightColor };
     }
     return new uiMaterial.ImmersiveMaterial(opts);
   } catch (e) {

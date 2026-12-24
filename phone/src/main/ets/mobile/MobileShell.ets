@@ -14969,21 +14969,25 @@ export struct MobileShell {
   @Builder
   SheetCloseTabBar() {
     Column() {
-      Button({ type: ButtonType.Circle }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Button({ type: ButtonType.Circle }) {
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+        .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
+        .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+        .accessibilityText('关闭')
+        .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+        .onClick(() => { this.closeSheet(); })
         SymbolGlyph($r('sys.symbol.xmark'))
-          .fontSize(14)
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
           .fontColor([Light.ICON])
+          .hitTestBehavior(HitTestMode.None)
       }
-      .width(34)
-      .constraintSize({ minHeight: 44 })
-      .backgroundColor(Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thin', true,
-        this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      .accessibilityText('关闭')
-      .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-      .onClick(() => { this.closeSheet(); })
+      .width(52)
+      .height(52)
     }
     .width('100%')
     .height('100%')
@@ -15046,12 +15050,12 @@ export struct MobileShell {
           }
           .tabBar(this.SheetCloseTabBar())
         }
-        .width(44)
-        .height(44)
+        .width(52)
+        .height(52)
         .vertical(false)
         .scrollable(false)
         .barPosition(BarPosition.End)
-        .barHeight(44)
+        .barHeight(52)
         .barBackgroundColor(Color.Transparent)
         .barBackgroundBlurStyle(BlurStyle.NONE)
       }
@@ -15179,6 +15183,37 @@ export struct MobileShell {
   }
 
   @Builder
+  HostPickerCloseTabBar() {
+    Column() {
+      Stack({ alignContent: Alignment.Center }) {
+        Button({ type: ButtonType.Circle }) {
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+        .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
+        .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+        .accessibilityText('关闭主机选择')
+        .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+        .onClick(() => {
+          this.hostPickerOpen = false;
+        })
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([Light.ICON])
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width(52)
+      .height(52)
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
   HostPickerLayer() {
     Column({ space: 10 }) {
       Row()
@@ -15205,23 +15240,19 @@ export struct MobileShell {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([Light.ICON])
+        HdsTabs() {
+          TabContent() {
+          }
+          .tabBar(this.HostPickerCloseTabBar())
         }
-        .width(34)
-        .constraintSize({ minHeight: 44 })
-        .backgroundColor(Light.TILE_BG)
-        .systemMaterial(tintedMaterial('thin', true,
-          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-        .border({ width: 0.5, color: Light.TILE_BORDER })
-        .accessibilityText('关闭主机选择')
-        .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
-          this.hostPickerOpen = false;
-        })
+        .width(52)
+        .height(52)
+        .vertical(false)
+        .scrollable(false)
+        .barPosition(BarPosition.End)
+        .barHeight(52)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: 0 })

@@ -28,6 +28,8 @@
  * @module AboutPanel
  */
 import { Fs, HarmonyAppColor, HarmonySpacing, Radius, Sp } from 'appstate';
+import { HdsTabs } from '@kit.UIDesignKit';
+import { immersiveMaterialSupported, tintedMaterial } from 'platform';
 import { bundleManager, common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -375,6 +377,35 @@ export struct AboutPanel {
   }
 
   @Builder
+  private SheetCloseTabBar() {
+    Column() {
+      Stack({ alignContent: Alignment.Center }) {
+        Button({ type: ButtonType.Circle }) {
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
+        .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
+        .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.dividerColor() })
+        .accessibilityText('关闭')
+        .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+        .onClick((): void => { this.onClose(); })
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([this.txtPrimary()])
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .width(52)
+      .height(52)
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
   private Header() {
     Row({ space: Sp.S }) {
       if (this.showLicenses) {
@@ -388,12 +419,28 @@ export struct AboutPanel {
       Text(this.showLicenses ? '开源组件声明' : '关于DSHM')
         .fontSize(Fs.TITLE_M).fontWeight(FontWeight.Bold).fontColor(this.txtPrimary())
         .layoutWeight(1)
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.xmark')).fontSize(Fs.TITLE_M).fontColor([this.txtPrimary()])
+      if (this.dragHandle) {
+        HdsTabs() {
+          TabContent() {
+          }
+          .tabBar(this.SheetCloseTabBar())
+        }
+        .width(52)
+        .height(52)
+        .vertical(false)
+        .scrollable(false)
+        .barPosition(BarPosition.End)
+        .barHeight(52)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
+      } else {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark')).fontSize(Fs.TITLE_M).fontColor([this.txtPrimary()])
+        }
+        .width(36).height(36).backgroundColor(this.groupBg())
+        .accessibilityText('关闭')
+        .onClick((): void => { this.onClose(); })
       }
-      .width(36).height(36).backgroundColor(this.groupBg())
-      .accessibilityText('关闭')
-      .onClick((): void => { this.onClose(); })
     }
     .width('100%')
     .padding({ left: Sp.L, right: Sp.M, top: Sp.M, bottom: Sp.S })
