@@ -116,6 +116,7 @@ import {
   adaptiveMaterial,
   actionButtonMaterial,
   toggleSystemMaterial,
+  TOGGLE_POINT_COLOR,
   dialogMaterial,
   immersiveMaterialSupported,
   isOpenableUrl,
@@ -11987,6 +11988,7 @@ this.ComposerChip('camera', '拍照', false)
               this.toggleSettingItem(item, isOn);
             })
             .systemMaterial(toggleSystemMaterial())
+            .switchPointColor(TOGGLE_POINT_COLOR)
         } else if (item.kind === SettingKind.TEXT && this.settingEditKey !== item.key) {
           Row({ space: 6 }) {
             Text(item.textValue.length > 0 ? item.textValue : '未设置')
@@ -13066,6 +13068,7 @@ this.ComposerChip('camera', '拍照', false)
               Toggle({ type: ToggleType.Switch, isOn: this.pairIncludeToken })
                 .onChange((isOn: boolean) => { this.pairIncludeToken = isOn; })
                 .systemMaterial(toggleSystemMaterial())
+                .switchPointColor(TOGGLE_POINT_COLOR)
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13447,6 +13450,7 @@ this.ComposerChip('camera', '拍照', false)
                   this.toggleHeadsetVoice(isOn);
                 })
                 .systemMaterial(toggleSystemMaterial())
+                .switchPointColor(TOGGLE_POINT_COLOR)
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13544,6 +13548,7 @@ this.ComposerChip('camera', '拍照', false)
                   this.saveDeviceAutoReconnect(isOn).catch((_err: Object) => {});
                 })
                 .systemMaterial(toggleSystemMaterial())
+                .switchPointColor(TOGGLE_POINT_COLOR)
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13959,6 +13964,7 @@ this.ComposerChip('camera', '拍照', false)
                   this.saveFloating({ 'enabled': isOn }).catch((_err: Object) => {});
                 })
                 .systemMaterial(toggleSystemMaterial())
+                .switchPointColor(TOGGLE_POINT_COLOR)
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -14060,6 +14066,7 @@ this.ComposerChip('camera', '拍照', false)
                   BackgroundTransfer.confirm(isOn);
                 })
                 .systemMaterial(toggleSystemMaterial())
+                .switchPointColor(TOGGLE_POINT_COLOR)
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -14085,6 +14092,7 @@ this.ComposerChip('camera', '拍照', false)
                   this.saveFloating({ 'privacy': isOn }).catch((_err: Object) => {});
                 })
                 .systemMaterial(toggleSystemMaterial())
+                .switchPointColor(TOGGLE_POINT_COLOR)
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })

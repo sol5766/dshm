@@ -27,7 +27,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { toggleSystemMaterial } from 'platform';
+import { toggleSystemMaterial, TOGGLE_POINT_COLOR } from 'platform';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -320,6 +320,7 @@ export struct CorePane {
                     this.onTogglePlugin(p.id, !isOn);
                   })
                   .systemMaterial(toggleSystemMaterial())
+                  .switchPointColor(TOGGLE_POINT_COLOR)
               }
             }
             .width('100%')
