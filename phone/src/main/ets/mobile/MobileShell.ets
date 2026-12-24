@@ -659,8 +659,6 @@ export struct MobileShell {
   };
   private pendingSnapshot: HubSnapshot | undefined = undefined;
   private snapshotFlushTimer: number = -1;
-  private tabsThemeTimer: number = -1;
-  private tabsThemePending: boolean = false;
   /** 隐藏/后台期间跳过的快照更新标记：重新激活时一次性补齐。 */
   private snapshotDirty: boolean = false;
   /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
@@ -945,30 +943,7 @@ export struct MobileShell {
   private onNativeDarkChanged(): void {
     NATIVE_DARK = this.nativeDark;
     this.onNeedLightChrome();
-    this.tabsThemePending = true;
-    this.scheduleTabsThemeSync();
-  }
-
-  /** 浮窗打开时不重建 HdsTabs，等浮窗完全收起后再重建，避免底栏沉浸光感材质注册失败。 */
-  private scheduleTabsThemeSync(): void {
-    if (!this.tabsThemePending) {
-      return;
-    }
-    if (this.tabsThemeTimer >= 0) {
-      clearTimeout(this.tabsThemeTimer);
-      this.tabsThemeTimer = -1;
-    }
-    if (this.featureSheetVisible || this.sheetDismissing || this.hostPickerOpen || this.aboutOpen) {
-      return;
-    }
-    this.tabsThemeTimer = setTimeout((): void => {
-      this.tabsThemeTimer = -1;
-      if (this.featureSheetVisible || this.sheetDismissing || this.hostPickerOpen || this.aboutOpen) {
-        return;
-      }
-      this.tabsThemePending = false;
-      this.tabsThemeDark = this.nativeDark;
-    }, 360);
+    this.tabsThemeDark = this.nativeDark;
   }
 
   /** 回到前台补拉当前会话历史与运行态：后台期间模型/工具结果可能已结束但事件流未送达。 */
@@ -3387,7 +3362,6 @@ export struct MobileShell {
   /** 关闭动画结束回调：若收起期间有新请求，等原生彻底结束后再弹出新浮层。 */
   private onFeatureSheetDisappear(): void {
     this.sheetDismissing = false;
-    this.scheduleTabsThemeSync();
     if (this.pendingSheet.length > 0) {
       const next: string = this.pendingSheet;
       this.pendingSheet = '';
@@ -15641,7 +15615,7 @@ export struct MobileShell {
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
-          onDisappear: () => { this.hostPickerOpen = false; this.scheduleTabsThemeSync(); }
+          onDisappear: () => { this.hostPickerOpen = false; }
         })
 
       Column()
