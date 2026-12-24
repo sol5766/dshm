@@ -4759,7 +4759,7 @@ export struct MobileShell {
     this.permissionDone = false;
   }
 
-  /** 打开权限浮层：首页/会话编辑当前会话权限，我的页编辑新会话默认权限。 */
+  /** 打开权限浮层：首页与我的页编辑新会话默认权限，会话内编辑当前会话权限。 */
   private openPermissionSheet(target: string = 'default'): void {
     const resolved: string = target === 'session' ? 'session' : 'default';
     this.clearPermissionSheetState();
@@ -6033,15 +6033,6 @@ export struct MobileShell {
     return this.permissionChipLabel;
   }
 
-  private homeSessionPermissionLabel(): string {
-    const value: string = this.sessionPermissionValue();
-    if (value.length === 0) {
-      return this.homePermissionLabel();
-    }
-    const options: PermissionOption[] = this.permissionOptionsFor('session');
-    return permissionLabelOf(value, options.length > 0 ? options : this.snap.permissionDefaultOptions);
-  }
-
   private homePermissionGlyph(): WebUiGlyph {
     if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
       return permissionWebGlyph(this.cachedPermissionPreset);
@@ -6069,7 +6060,8 @@ export struct MobileShell {
     } else if (kind === 'workspace') {
       this.openWorkspaceSheet();
     } else if (kind === 'permission') {
-      this.openPermissionSheet('session');
+      // 首页尚未创建新会话，权限胶囊设置的是新会话默认权限
+      this.openPermissionSheet('default');
     }
   }
 
@@ -6294,7 +6286,7 @@ export struct MobileShell {
               .fontSize(11)
               .fontColor([Light.WARNING])
           } else {
-            WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
+            WebUiIcon({ glyph: this.homePermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
           }
         }
         .width(22)
@@ -6303,7 +6295,7 @@ export struct MobileShell {
         .backgroundColor(kind === 'host' ? Light.ACCENT_SOFT : (kind === 'workspace' ? Light.WARNING_SOFT : Light.SUCCESS_SOFT))
         .alignContent(Alignment.Center)
 
-        Text(kind === 'permission' ? this.homeSessionPermissionLabel() : label)
+        Text(kind === 'permission' ? this.homePermissionLabel() : label)
           .fontSize(11.5)
           .fontWeight(500)
           .letterSpacing(0.1)
@@ -6547,7 +6539,7 @@ export struct MobileShell {
         Row({ space: 8 }) {
           this.HomeMetaChip(this.activeHostLabel(), 'host')
           this.HomeMetaChip(this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip(this.homeSessionPermissionLabel(), 'permission')
+          this.HomeMetaChip(this.homePermissionLabel(), 'permission')
         }
         .width('100%')
         .height(40)
