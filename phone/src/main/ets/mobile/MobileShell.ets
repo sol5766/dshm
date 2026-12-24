@@ -253,6 +253,8 @@ class Light {
   static get TILE_BG(): string { return NATIVE_DARK ? '#1E2028' : '#F2F4F8'; }
   static get PILL_BG(): string { return NATIVE_DARK ? '#2A2D37' : '#FFFFFF'; }
   static get TILE_BORDER(): string { return NATIVE_DARK ? '#2B2E3A' : '#E7EBF2'; }
+  static get AVATAR_BG(): string { return NATIVE_DARK ? '#2A2D35' : '#E9EBEF'; }
+  static get AVATAR_FG(): string { return NATIVE_DARK ? '#A0A6B2' : '#7B8391'; }
   static get ICON(): string { return NATIVE_DARK ? '#C3C9D4' : '#4E5766'; }
   static get BRAND_GRAD_1(): string { return NATIVE_DARK ? '#1B1E26' : '#FFFFFF'; }
   static get BRAND_GRAD_2(): string { return NATIVE_DARK ? '#0F1116' : '#F1F6FF'; }
@@ -361,6 +363,7 @@ export struct MobileShell {
   /** 本机 Host 沙箱默认工作区（EntryAbility 从 host-ready.json 发布） */
   @StorageProp(KEY_LOCAL_HOST_WORKSPACE) localHostWorkspace: string = '';
   @StorageProp(KEY_NATIVE_DARK) @Watch('onNativeDarkChanged') private nativeDark: boolean = false;
+  @State private tabsThemeDark: boolean = false;
   @StorageProp(KEY_THEME_MODE) @Watch('onThemeModeChanged') private themeModeSetting: string = 'system';
   @State private themeModeLabel: string = '跟随系统';
   @StorageProp(KEY_APP_FOREGROUND) @Watch('onAppForeground') private appForegroundTick: number = 0;
@@ -654,6 +657,8 @@ export struct MobileShell {
   };
   private pendingSnapshot: HubSnapshot | undefined = undefined;
   private snapshotFlushTimer: number = -1;
+  private tabsThemeTimer: number = -1;
+  private tabsThemePending: boolean = false;
   /** 隐藏/后台期间跳过的快照更新标记：重新激活时一次性补齐。 */
   private snapshotDirty: boolean = false;
   /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
@@ -736,6 +741,7 @@ export struct MobileShell {
   private pendingSheet: string = '';
 
   aboutToAppear(): void {
+    this.tabsThemeDark = this.nativeDark;
     NATIVE_DARK = this.nativeDark;
     this.syncThemeModeLabel();
     this.materialSupported = immersiveMaterialSupported();
@@ -937,6 +943,30 @@ export struct MobileShell {
   private onNativeDarkChanged(): void {
     NATIVE_DARK = this.nativeDark;
     this.onNeedLightChrome();
+    this.tabsThemePending = true;
+    this.scheduleTabsThemeSync();
+  }
+
+  /** 浮窗打开时不重建 HdsTabs，等浮窗完全收起后再重建，避免底栏沉浸光感材质注册失败。 */
+  private scheduleTabsThemeSync(): void {
+    if (!this.tabsThemePending) {
+      return;
+    }
+    if (this.tabsThemeTimer >= 0) {
+      clearTimeout(this.tabsThemeTimer);
+      this.tabsThemeTimer = -1;
+    }
+    if (this.featureSheetVisible || this.sheetDismissing || this.hostPickerOpen || this.aboutOpen) {
+      return;
+    }
+    this.tabsThemeTimer = setTimeout((): void => {
+      this.tabsThemeTimer = -1;
+      if (this.featureSheetVisible || this.sheetDismissing || this.hostPickerOpen || this.aboutOpen) {
+        return;
+      }
+      this.tabsThemePending = false;
+      this.tabsThemeDark = this.nativeDark;
+    }, 360);
   }
 
   /** 回到前台补拉当前会话历史与运行态：后台期间模型/工具结果可能已结束但事件流未送达。 */
@@ -3355,6 +3385,7 @@ export struct MobileShell {
   /** 关闭动画结束回调：若收起期间有新请求，等原生彻底结束后再弹出新浮层。 */
   private onFeatureSheetDisappear(): void {
     this.sheetDismissing = false;
+    this.scheduleTabsThemeSync();
     if (this.pendingSheet.length > 0) {
       const next: string = this.pendingSheet;
       this.pendingSheet = '';
@@ -8958,13 +8989,16 @@ export struct MobileShell {
 
   @Builder
   DefaultAccountAvatar(size: number) {
-    Image($r('app.media.ic_user_portrait'))
-      .width(size)
-      .height(size)
-      .objectFit(ImageFit.Cover)
-      .borderRadius(size / 2)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      .clip(true)
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph($r('sys.symbol.person_fill'))
+        .fontSize(size * 0.52)
+        .fontColor([Light.AVATAR_FG])
+    }
+    .width(size)
+    .height(size)
+    .borderRadius(size / 2)
+    .backgroundColor(Light.AVATAR_BG)
+    .border({ width: 0.5, color: Light.TILE_BORDER })
   }
 
   @Builder
@@ -15457,6 +15491,10 @@ export struct MobileShell {
     })
   }
 
+  private rootTabsThemes(): boolean[] {
+    return [this.tabsThemeDark];
+  }
+
   build() {
     WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       Stack() {
@@ -15520,12 +15558,10 @@ export struct MobileShell {
           if (this.detailOpen) {
             this.ConversationView()
           } else {
-            /* HdsTabs 会缓存 BottomTabBarStyle 的颜色；主题变化时重建页签树，避免切换页签后回落到旧主题色。 */
-            if (this.nativeDark) {
-              this.RootTabsStack(true)
-            } else {
-              this.RootTabsStack(false)
-            }
+            /* HdsTabs 会缓存底栏样式与材质；用 ForEach 主题 key 强制销毁重建页签树，避免复用旧节点。 */
+            ForEach(this.rootTabsThemes(), (dark: boolean) => {
+              this.RootTabsStack(dark)
+            }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
           }
         }
         .width('100%')
@@ -15602,7 +15638,7 @@ export struct MobileShell {
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
-          onDisappear: () => { this.hostPickerOpen = false; }
+          onDisappear: () => { this.hostPickerOpen = false; this.scheduleTabsThemeSync(); }
         })
 
       Column()
