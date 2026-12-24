@@ -50,7 +50,14 @@ const PERM_DESKTOP_ONLY = new Set([
 /** LOC15-12 已裁决的跨壳 perm 漂移（不阻断，保留待产品决定）。 */
 const PERM_DRIFT_ALLOW = new Set(['perm_read_pasteboard_reason', ...PERM_DESKTOP_ONLY]);
 // These reasons belong to permissions declared exclusively by the 2in1 entry module.
-const ENTRY_ONLY_REASONS = new Set(['perm_computer_control_reason', 'perm_full_disk_reason', 'perm_screen_capture_reason']);
+// ALLOW_USE_BM / LOCAL_DEBUG_OTHER_APPS are PC/2in1-only (check-permission-surface.mjs:237).
+const ENTRY_ONLY_REASONS = new Set([
+  'perm_computer_control_reason',
+  'perm_full_disk_reason',
+  'perm_screen_capture_reason',
+  'perm_allow_use_bm_reason',
+  'perm_local_debug_other_apps_reason'
+]);
 const PERM_OWNERS = ['entry', 'phone', 'tablet'];
 
 function elementDir(module, locale) {

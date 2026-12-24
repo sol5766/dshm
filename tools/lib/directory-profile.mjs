@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 
 const legacy = '0.2.3-alpha.3+dshm.28';
-const current = '0.3.0-rc.4+dshm.47';
-const previous = '0.3.0-rc.4+dshm.41';
+// 0.3.0-rc.4+dshm.50 与 .47/.41 同一目录选择器归属：web 原生 picker + ondevice 目录流插层。
+const current = '0.3.0-rc.4+dshm.50';
+const previous = ['0.3.0-rc.4+dshm.47', '0.3.0-rc.4+dshm.41'];
 const nativeId = 'ui-directory-picker-native';
 const nativeName = '@deepseek-ai/dsh-client-ui-directory-picker-native';
 const flow = "- insert:\n    - id: dshm-directory-flow\n      name: '@deepseek-ai/dshm-directory-flow'";
 
 export function needsDirectoryFlow(version) {
-  if (version !== current && version !== previous && version !== legacy) {
+  if (version !== current && !previous.includes(version) && version !== legacy) {
     throw new Error('Unreviewed directory picker ownership for ' + version);
   }
-  return version === current || version === previous;
+  return version === current || previous.includes(version);
 }
 
 // Cordis appends inserts even when another layer already mounted the same id.

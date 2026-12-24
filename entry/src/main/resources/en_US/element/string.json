@@ -10101,6 +10101,14 @@
       "value": "Keep the pet's transparent host window background and shadow clear to avoid a white block while dragging"
     },
     {
+      "name": "perm_allow_use_bm_reason",
+      "value": "Lets DSHM's terminal or agent use bm for local app testing: installing, updating, querying, and clearing cache of locally built apps"
+    },
+    {
+      "name": "perm_local_debug_other_apps_reason",
+      "value": "Lets you debug local apps by starting and stopping their abilities with aa and opening the system browser for sign-in and BrowserUSE tasks"
+    },
+    {
       "name": "shortcut_recent_session",
       "value": "Recent session"
     },
