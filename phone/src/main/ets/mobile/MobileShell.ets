@@ -979,11 +979,11 @@ export struct MobileShell {
   }
 
   /** 底部 HdsTabs 图标颜色：直接随 nativeDark 重算，避免切换深浅后系统资源色被缓存成旧模式。 */
-  private tabBarIconColor(selected: boolean): string {
+  private tabBarIconColor(selected: boolean, dark: boolean): string {
     if (selected) {
-      return this.nativeDark ? '#317AF7' : '#0A59F7';
+      return dark ? '#317AF7' : '#0A59F7';
     }
-    return this.nativeDark ? '#99FFFFFF' : '#99000000';
+    return dark ? '#99FFFFFF' : '#99000000';
   }
 
   /** 危险操作按钮材质着色：与系统强调蓝同档透明度，保持同一套沉浸光感。 */
@@ -8930,79 +8930,6 @@ export struct MobileShell {
   }
 
   @Builder
-  MeAccountListRow() {
-    PressSurface({
-      radius: 16,
-      baseColor: '#00000000',
-      weight: 0,
-      onTap: () => {
-        this.openAccountSheet();
-      }
-    }) {
-      Row({ space: 12 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          if (this.account.signedIn) {
-            this.AccountAvatar(28)
-          } else {
-            this.DefaultAccountAvatar(28)
-          }
-        }
-        .width(28)
-        .height(28)
-        Text('账号管理')
-          .fontSize(15)
-          .fontWeight(500)
-          .letterSpacing(0.1)
-          .fontColor(Light.TEXT)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .constraintSize({ minHeight: 52 })
-      .padding({ left: 16, right: 16 })
-      .alignItems(VerticalAlign.Center)
-      .opacity(this.account.signedIn ? (this.accountEntered ? 1 : 0) : 1)
-      .translate({ y: this.account.signedIn ? (this.accountEntered ? 0 : 6) : 0 })
-      .animation({ duration: 280, curve: Curve.EaseOut })
-    }
-  }
-
-  @Builder
-  MeHostListRow() {
-    PressSurface({
-      radius: 16,
-      baseColor: '#00000000',
-      weight: 0,
-      onTap: () => {
-        this.openHostPicker();
-      }
-    }) {
-      Row({ space: 12 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.house_fill'))
-            .fontSize(18)
-            .fontColor([Light.ICON])
-        }
-        .width(28)
-        .height(28)
-        Text(`${this.activeHostLabel()} · ${this.phaseLabel()}`)
-          .fontSize(15)
-          .fontWeight(500)
-          .letterSpacing(0.1)
-          .fontColor(Light.TEXT)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .constraintSize({ minHeight: 52 })
-      .padding({ left: 16, right: 16 })
-      .alignItems(VerticalAlign.Center)
-    }
-  }
-
-  @Builder
   ThemeChoice(mode: string, label: string) {
     Row() {
       Text(label)
@@ -9515,18 +9442,162 @@ export struct MobileShell {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .padding({ left: 4, top: 4, bottom: 2 })
-        // 账号与主机均按「图标 + 单行文本」极简列表行呈现
+        // 账号管理放最上方，主机与连接信息统一收进同一张简洁卡片
         Column() {
-          this.MeAccountListRow()
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
-          this.MeHostListRow()
+          if (this.account.signedIn) {
+            PressSurface({
+              radius: 24,
+              baseColor: '#00000000',
+              weight: 0,
+              onTap: () => {
+                this.openAccountSheet();
+              }
+            }) {
+              Row({ space: 12 }) {
+                this.AccountAvatar(40)
+                Column({ space: 2 }) {
+                  Text(this.accountDisplayName())
+                    .fontSize(15)
+                    .fontWeight(600)
+                    .fontColor(Light.TEXT)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(this.accountSubtitle())
+                    .fontSize(11)
+                    .lineHeight(15)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                Text('账号管理')
+                  .fontSize(12)
+                  .fontWeight(500)
+                  .fontColor(Light.ACCENT)
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+              .alignItems(VerticalAlign.Center)
+              .opacity(this.accountEntered ? 1 : 0)
+              .translate({ y: this.accountEntered ? 0 : 6 })
+              .animation({ duration: 280, curve: Curve.EaseOut })
+            }
+          } else {
+            Row({ space: 12 }) {
+              this.DefaultAccountAvatar(40)
+              Column({ space: 2 }) {
+                Text('账号管理')
+                  .fontSize(15)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT)
+                Text(this.accountLoginActive() ? '正在等待完成登录…' : '登录 DeepSeek 账号同步余额与用量')
+                  .fontSize(11)
+                  .lineHeight(15)
+                  .fontColor(Light.TEXT_SECONDARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Button(this.accountSignInBusy ? '准备中…'
+                : (this.accountLoginActive() ? '继续登录' : '登录'))
+                .fontSize(12)
+                .fontWeight(600)
+                .height(34)
+                .padding({ left: 16, right: 16 })
+                .backgroundColor(Light.ACCENT)
+                .fontColor(Light.ON_ACCENT)
+                .borderRadius(17)
+                .enabled(!this.accountSignInBusy)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => {
+                  if (this.accountLoginActive()) {
+                    this.resumeAccountSignIn();
+                  } else {
+                    this.beginAccountSignIn();
+                  }
+                })
+            }
+            .width('100%')
+            .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+            .alignItems(VerticalAlign.Center)
+          }
+
+          Divider()
+            .strokeWidth(0.5)
+            .color(Light.DIVIDER)
+            .margin({ left: 14, right: 14 })
+
+          Column({ space: 8 }) {
+            Row({ space: 7 }) {
+              Circle({ width: 7, height: 7 })
+                .fill(this.phaseColor())
+              Text(this.activeHostLabel())
+                .fontSize(13)
+                .fontWeight(600)
+                .fontColor(Light.TEXT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 110 })
+              Text(`· ${this.phaseLabel()}`)
+                .fontSize(12)
+                .fontWeight(500)
+                .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
+                .maxLines(1)
+              if (this.snap.authority.length > 0) {
+                Text(`· ${this.snap.authority}`)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_TERTIARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+              } else {
+                Blank()
+              }
+              Text('管理')
+                .fontSize(12)
+                .fontWeight(500)
+                .fontColor(Light.ACCENT)
+                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+                .borderRadius(14)
+                .backgroundColor(Light.ACCENT_SOFT)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .onClick(() => {
+                  this.openHostPicker();
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.hostsLoading || this.hostsError.length > 0) {
+              Text(this.hostsLoading ? '正在读取主机…' : this.hostsError)
+                .fontSize(11)
+                .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
+                .width('100%')
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+
+            if (this.snap.lastError.length > 0) {
+              Text(this.snap.lastError)
+                .fontSize(12)
+                .lineHeight(18)
+                .fontColor(Light.DANGER)
+                .width('100%')
+                .maxLines(3)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(24)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
-        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
+        .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
         // 设置项直接整合在设置页（我的）内，不再经过设置中心抽屉首页。
         this.SectionTitle('外观与个性化', '')
         Column() {
@@ -15295,6 +15366,97 @@ export struct MobileShell {
     .padding({ bottom: 4 + this.bottomInset })
     .alignItems(HorizontalAlign.Center)
   }
+  @Builder
+  RootTabsStack(dark: boolean) {
+    Stack({ alignContent: Alignment.Bottom }) {
+    HdsTabs({ controller: this.hdsTabs, index: this.currentTabIndex() }) {
+      TabContent() {
+        this.HomeTab()
+      }
+      .tabBar(new BottomTabBarStyle({
+        normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
+          .fontColor([this.tabBarIconColor(false, dark)]),
+        selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
+          .fontColor([this.tabBarIconColor(true, dark)])
+      }, '首页'))
+
+      TabContent() {
+        this.SessionsTab()
+      }
+      .tabBar(new BottomTabBarStyle({
+        normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
+          .fontColor([this.tabBarIconColor(false, dark)]),
+        selected: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
+          .fontColor([this.tabBarIconColor(true, dark)])
+      }, '会话'))
+
+      TabContent() {
+        this.TasksTab()
+      }
+      .tabBar(new BottomTabBarStyle({
+        normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
+          .fontColor([this.tabBarIconColor(false, dark)]),
+        selected: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
+          .fontColor([this.tabBarIconColor(true, dark)])
+      }, '任务'))
+
+      TabContent() {
+        this.MeTab()
+      }
+      .tabBar(new BottomTabBarStyle({
+        normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
+          .fontColor([this.tabBarIconColor(false, dark)]),
+        selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
+          .fontColor([this.tabBarIconColor(true, dark)])
+      }, '我的'))
+    }
+    .width('100%')
+    .height('100%')
+    .barOverlap(true)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(this.keyboardOpen ? 0 : 56)
+    .barFloatingStyle(this.keyboardOpen ? undefined : {
+      barBottomMargin: 14,
+      adaptToHandedness: true,
+      systemMaterialEffect: {
+        materialType: hdsMaterial.MaterialType.IMMERSIVE,
+        materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+      }
+    })
+    .onChange((index: number) => {
+      const programmatic: boolean = this.tabSwitchProgrammatic;
+      const fromTabBar: boolean = Date.now() - this.lastTabBarTouchAt < 400;
+      const prevTab: string = this.tab;
+      this.tabSwitchProgrammatic = false;
+      this.tab = this.tabFromIndex(index);
+      if (this.tab === TAB_ME && prevTab !== TAB_ME) {
+        this.refreshAccountHeader();
+      }
+      /* 页签栏自身的点按/滑动已由旁听层处理；内容区横滑翻页时补一次触觉反馈。 */
+      if (!programmatic && !fromTabBar) {
+        this.tabScrubHaptic();
+      }
+    })
+    if (!this.keyboardOpen) {
+      Row()
+        .width('100%')
+        .height(110)
+        .backgroundColor(Color.Transparent)
+        /* 仅被动旁听，不消费事件：HdsTabs 原生点击、长按滑动和切换动画照常工作。 */
+        .hitTestBehavior(HitTestMode.Transparent)
+        .onTouch((event: TouchEvent) => {
+          this.onTabBarTouchObserve(event);
+        })
+    }
+    }
+    .width('100%')
+    .height('100%')
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      this.tabBarMonitorWidth = Number(newArea.width);
+    })
+  }
+
   build() {
     WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       Stack() {
@@ -15358,93 +15520,12 @@ export struct MobileShell {
           if (this.detailOpen) {
             this.ConversationView()
           } else {
-            Stack({ alignContent: Alignment.Bottom }) {
-            HdsTabs({ controller: this.hdsTabs, index: this.currentTabIndex() }) {
-              TabContent() {
-                this.HomeTab()
-              }
-              .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-                  .fontColor([this.tabBarIconColor(false)]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-                  .fontColor([this.tabBarIconColor(true)])
-              }, '首页'))
-
-              TabContent() {
-                this.SessionsTab()
-              }
-              .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-                  .fontColor([this.tabBarIconColor(false)]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-                  .fontColor([this.tabBarIconColor(true)])
-              }, '会话'))
-
-              TabContent() {
-                this.TasksTab()
-              }
-              .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-                  .fontColor([this.tabBarIconColor(false)]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-                  .fontColor([this.tabBarIconColor(true)])
-              }, '任务'))
-
-              TabContent() {
-                this.MeTab()
-              }
-              .tabBar(new BottomTabBarStyle({
-                normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-                  .fontColor([this.tabBarIconColor(false)]),
-                selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-                  .fontColor([this.tabBarIconColor(true)])
-              }, '我的'))
+            /* HdsTabs 会缓存 BottomTabBarStyle 的颜色；主题变化时重建页签树，避免切换页签后回落到旧主题色。 */
+            if (this.nativeDark) {
+              this.RootTabsStack(true)
+            } else {
+              this.RootTabsStack(false)
             }
-            .width('100%')
-            .height('100%')
-            .barOverlap(true)
-            .vertical(false)
-            .barPosition(BarPosition.End)
-            .barHeight(this.keyboardOpen ? 0 : 56)
-            .barFloatingStyle(this.keyboardOpen ? undefined : {
-              barBottomMargin: 14,
-              adaptToHandedness: true,
-              systemMaterialEffect: {
-                materialType: hdsMaterial.MaterialType.IMMERSIVE,
-                materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-              }
-            })
-            .onChange((index: number) => {
-              const programmatic: boolean = this.tabSwitchProgrammatic;
-              const fromTabBar: boolean = Date.now() - this.lastTabBarTouchAt < 400;
-              const prevTab: string = this.tab;
-              this.tabSwitchProgrammatic = false;
-              this.tab = this.tabFromIndex(index);
-              if (this.tab === TAB_ME && prevTab !== TAB_ME) {
-                this.refreshAccountHeader();
-              }
-              /* 页签栏自身的点按/滑动已由旁听层处理；内容区横滑翻页时补一次触觉反馈。 */
-              if (!programmatic && !fromTabBar) {
-                this.tabScrubHaptic();
-              }
-            })
-            if (!this.keyboardOpen) {
-              Row()
-                .width('100%')
-                .height(110)
-                .backgroundColor(Color.Transparent)
-                /* 仅被动旁听，不消费事件：HdsTabs 原生点击、长按滑动和切换动画照常工作。 */
-                .hitTestBehavior(HitTestMode.Transparent)
-                .onTouch((event: TouchEvent) => {
-                  this.onTabBarTouchObserve(event);
-                })
-            }
-            }
-            .width('100%')
-            .height('100%')
-            .onAreaChange((_oldArea: Area, newArea: Area) => {
-              this.tabBarMonitorWidth = Number(newArea.width);
-            })
           }
         }
         .width('100%')
