@@ -334,6 +334,8 @@ const SIDEBAR_TRACK_TRANSITION_MS: number = 300;
 const SIDEBAR_FADE_OUT_MS: number = 150;
 const SIDEBAR_RAIL_IN_MS: number = 150;
 const SIDEBAR_WIDE_IN_MS: number = 200;
+// 原生壳图标悬停提示延迟：上游 Tooltip delayMs=500（HeaderLeadingControls / SidebarRoot 各锚点一致）。
+const CHROME_TOOLTIP_DELAY_MS: number = 500;
 // 落布局点后让出一帧，收起态内容先以 49px 位移画出来，再把位移归位到 0。
 const SIDEBAR_RAIL_FRAME_MS: number = 16;
 // 侧栏可拖宽的范围取自 ui-layout 的 columns.ts：SIDEBAR_MIN 264 / SIDEBAR_MAX 420。
@@ -1466,7 +1468,7 @@ struct DesktopWorkspace {
   @State private sidebarOrdering: DesktopSessionOrdering = DesktopSessionOrdering.UPDATED;
   private manualOrders: Map<string, string[]> = new Map<string, string[]>();
   private sidebarExpansionLoaded: boolean = false;
-  @State private sidebarCollapsed: boolean = false;
+  @State @Watch('onSidebarCollapsedChanged') private sidebarCollapsed: boolean = false;
   @State private originalSkinArtwork: DesktopOriginalSkinArtwork = { swag: '', corner: '', composerLace: '' };
   /** 当前是否因为窗口太窄而被自动收起；窗口变宽时按用户上次的手动选择恢复。 */
   @State private sidebarAutoCollapsed: boolean = false;
@@ -1798,6 +1800,12 @@ struct DesktopWorkspace {
   @State private hoverPointer: boolean = false;
   /** 顶栏/侧栏/坞条图标钮当前 hover 的控件 id（同一时刻只会有一个）。 */
   @State private hoveredChromeButton: string = '';
+  /** 原生壳悬停提示：当前挂起或可见气泡的锚点 id（空串 = 无提示）。 */
+  @State private chromeTipAnchor: string = '';
+  @State private chromeTipVisible: boolean = false;
+  @State private chromeTipLabel: ResourceStr = '';
+  private chromeTipTimer: number = -1;
+  private chromeTipShortcut: string = '';
   @State private hoveredDockTabRow: string = '';
   @State private focusedDockTabButton: string = '';
   private dockTabFocusContinuation: number = 0;
@@ -1813,6 +1821,7 @@ struct DesktopWorkspace {
       if (this.hoveredDockTabRow) { this.hoveredDockTabRow = ''; }
       if (this.hoveredSessionRow) { this.hoveredSessionRow = ''; }
       if (this.hoveredWorkspaceRow) { this.hoveredWorkspaceRow = ''; }
+      this.cancelChromeTip();
       this.releaseRowProjectionSoon();
     }
   };
@@ -2370,6 +2379,7 @@ struct DesktopWorkspace {
     this.teardownVisibleSettingsOverlay();
     this.cancelSidebarAnimation();
     this.cancelRowProjectionHold();
+    this.cancelChromeTip();
     if (this.pluginBootstrapSettleTimer !== -1) {
       clearTimeout(this.pluginBootstrapSettleTimer);
       this.pluginBootstrapSettleTimer = -1;
@@ -9434,6 +9444,53 @@ struct DesktopWorkspace {
   }
 
   /**
+   * 解析快捷键在当前绑定下的展示文本；被占用 / 无主键时返回空串（与 dockGuideShortcut 同口径）。
+   */
+  private chromeTipShortcutText(command: DesktopShortcut): string {
+    const row = this.shortcutBindings.find((item: DesktopShortcutRow): boolean =>
+      item.id === command && !item.occupiedBy);
+    if (row === undefined || row.binding.code === 0) { return ''; }
+    return desktopShortcutLabels(row.binding).join(' + ');
+  }
+
+  /**
+   * 挂起原生壳悬停提示：对齐上游 Tooltip 语义——
+   *   · 500ms 延迟（Tooltip.tsx delayMs=500；HeaderLeadingControls / SidebarRoot 各锚点一致）；
+   *   · 触屏不触发（hoverPointer 是整窗 `(any-hover: hover)`，false 时直接忽略）；
+   *   · 离开 / 卸载清定时器与气泡；气泡内容在挂起时锁定，避免悬停中途漂移。
+   */
+  private armChromeTip(anchor: string, label: ResourceStr, on: boolean, command?: DesktopShortcut): void {
+    if (!on) { this.releaseChromeTip(anchor); return; }
+    if (!this.hoverPointer) { return; }
+    if (this.chromeTipAnchor !== anchor) { this.cancelChromeTip(); }
+    this.chromeTipAnchor = anchor;
+    this.chromeTipLabel = label;
+    this.chromeTipShortcut = command === undefined ? '' : this.chromeTipShortcutText(command);
+    if (this.chromeTipVisible || this.chromeTipTimer !== -1) { return; }
+    const pendingAnchor: string = anchor;
+    this.chromeTipTimer = setTimeout((): void => {
+      this.chromeTipTimer = -1;
+      if (this.chromeTipAnchor === pendingAnchor) { this.chromeTipVisible = true; }
+    }, CHROME_TOOLTIP_DELAY_MS);
+  }
+
+  private releaseChromeTip(anchor: string): void {
+    if (this.chromeTipAnchor !== anchor) { return; }
+    this.cancelChromeTip();
+  }
+
+  private cancelChromeTip(): void {
+    if (this.chromeTipTimer !== -1) { clearTimeout(this.chromeTipTimer); this.chromeTipTimer = -1; }
+    this.chromeTipVisible = false;
+    this.chromeTipAnchor = '';
+  }
+
+  /** 收起/展开切换即撤掉未收起的提示：对齐上游 `disabled={wide}` 中途变 true 时撤泡语义。 */
+  private onSidebarCollapsedChanged(): void {
+    this.cancelChromeTip();
+  }
+
+  /**
    * WebUI `.newSession:hover` 用 button-floating-hover（深色 rgb(53,54,56)），比静止的
    * button-elevated-fill 更暗；收起态轨道按钮则用 interactive-bg-hover。
    */
@@ -14074,6 +14131,23 @@ struct DesktopWorkspace {
     }
   }
 
+  /**
+   * 原生壳悬停提示气泡：对齐上游 Tooltip.module.css——label 主字色 + 快捷键副字色、
+   * 间距 8、内距 3/7；气泡不接收命中、不进读屏树。
+   */
+  @Builder
+  private ChromeTip() {
+    Row({ space: 8 }) {
+      Text(this.chromeTipLabel).fontSize(Fs.CAPTION).lineHeight(20)
+        .fontColor($r('sys.color.font_primary')).maxLines(1)
+      if (this.chromeTipShortcut.length > 0) {
+        Text(this.chromeTipShortcut).fontSize(Fs.CAPTION).lineHeight(20)
+          .fontColor($r('sys.color.font_secondary')).maxLines(1)
+      }
+    }.padding({ left: 7, right: 7, top: 3, bottom: 3 })
+    .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
+  }
+
   @Builder
   private SidebarNewSession() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -14106,11 +14180,25 @@ struct DesktopWorkspace {
         color: $r('app.color.desktop_sidebar_new_session_border') })
       .backgroundColor(this.newSessionFill())
       .hoverEffect(HoverEffect.None)
-      .onHover((hovered: boolean): void => { this.chromeHover('newSession', hovered); })
+      .onHover((hovered: boolean): void => {
+        this.chromeHover('newSession', hovered);
+        // 上游 SidebarRoot newSession 提示在展开态（wide）禁用、不可用时不挂；收起态轨道按钮才出泡。
+        if (this.sidebarCollapsed && this.canStartNewSession()) {
+          this.armChromeTip('newSession', $r('app.string.action_new_session'), hovered, DesktopShortcut.NEW_SESSION);
+        } else {
+          this.releaseChromeTip('newSession');
+        }
+      })
       .accessibilityText($r('app.string.action_new_session')).enabled(this.canStartNewSession()).focusOnTouch(false)
       .focusBox(desktopFocusBox())
       .accessibilityStateDescription(this.newSessionEntryState())
       .onClick((): void => { this.newSession(); })
+      .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'newSession', {
+        builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
+        focusable: false, mask: false, autoCancel: false,
+        systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+      })
   }
 
   private unpinScheduleLauncher(): void {
@@ -14141,7 +14229,21 @@ struct DesktopWorkspace {
         .accessibilityText($r('app.string.desktop_experiment_schedule')).accessibilitySelected(this.panel === 'schedule')
         .focusOnTouch(false).focusBox(desktopFocusBox()).onFocus((): void => { this.scheduleLauncherFocus = true; })
         .onBlur((): void => { this.scheduleLauncherFocus = false; })
-        .onHover((hovered: boolean): void => { this.chromeHover('navSchedule', hovered); })
+        .onHover((hovered: boolean): void => {
+          this.chromeHover('navSchedule', hovered);
+          // 上游 PanelRow 提示在展开态（wide）禁用；收起态轨道按钮才出泡。
+          if (this.sidebarCollapsed) {
+            this.armChromeTip('navSchedule', $r('app.string.desktop_experiment_schedule'), hovered);
+          } else {
+            this.releaseChromeTip('navSchedule');
+          }
+        })
+        .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'navSchedule', {
+          builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
+          focusable: false, mask: false, autoCancel: false,
+          systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+          onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+        })
         .onClick((): void => { this.panel = 'schedule'; })
       if (!this.sidebarCollapsed) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
@@ -14242,8 +14344,22 @@ struct DesktopWorkspace {
       .backgroundColor(this.sidebarPanelMenuOpen || this.sidebarPanelActive('') ? $r('app.color.desktop_surface_hover') : this.chromeHoverFill('navMore'))
       .hoverEffect(HoverEffect.None)
       .accessibilityText($r('app.string.desktop_experiment_more')).accessibilitySelected(this.sidebarPanelMenuOpen || this.sidebarPanelActive(''))
-      .onHover((hovered: boolean): void => { this.chromeHover('navMore', hovered); })
+      .onHover((hovered: boolean): void => {
+        this.chromeHover('navMore', hovered);
+        // 上游 PanelMoreMenu 提示在展开态（wide）禁用；菜单打开时不挂泡。
+        if (this.sidebarCollapsed && !this.sidebarPanelMenuOpen) {
+          this.armChromeTip('navMore', $r('app.string.desktop_experiment_more'), hovered);
+        } else {
+          this.releaseChromeTip('navMore');
+        }
+      })
       .onClick((): void => { this.sidebarPanelMenuOpen = !this.sidebarPanelMenuOpen; })
+      .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'navMore' && !this.sidebarPanelMenuOpen, {
+        builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
+        focusable: false, mask: false, autoCancel: false,
+        systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+      })
       .bindMenu(this.sidebarPanelMenuOpen, this.SidebarPanelMenuBody, this.sidebarMoreOptions())
   }
 
@@ -15541,7 +15657,21 @@ struct DesktopWorkspace {
       .hoverEffect(HoverEffect.None)
       .accessibilityText($r('app.string.desktop_experiment_plugins')).accessibilitySelected(this.panel === 'plugins')
       .enabled(!this.switching).focusOnTouch(false).focusBox(desktopFocusBox()).onClick((): void => { this.openPlugins(); })
-      .onHover((hovered: boolean): void => { this.chromeHover('navPlugins', hovered); })
+      .onHover((hovered: boolean): void => {
+        this.chromeHover('navPlugins', hovered);
+        // 上游 PanelRow 提示在展开态（wide）禁用；收起态轨道按钮才出泡。
+        if (this.sidebarCollapsed) {
+          this.armChromeTip('navPlugins', $r('app.string.desktop_experiment_plugins'), hovered);
+        } else {
+          this.releaseChromeTip('navPlugins');
+        }
+      })
+      .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'navPlugins', {
+        builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
+        focusable: false, mask: false, autoCancel: false,
+        systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+      })
   }
 
 
@@ -15605,11 +15735,25 @@ struct DesktopWorkspace {
           .borderRadius(Radius.M).clip(true).hoverEffect(HoverEffect.None)
           .backgroundColor(this.sidebarPanelActive(panel.panelId) || (this.keyboardModality && this.focusedPanelRow === panel.panelId) ?
             $r('app.color.desktop_surface_hover') : this.chromeHoverFill('panel:' + panel.panelId))
-          .onHover((over: boolean): void => { this.chromeHover('panel:' + panel.panelId, over); })
+          .onHover((over: boolean): void => {
+            this.chromeHover('panel:' + panel.panelId, over);
+            // 上游 PanelRow 提示在展开态（wide）禁用；收起态轨道按钮才出泡。
+            if (this.sidebarCollapsed) {
+              this.armChromeTip('panel:' + panel.panelId, panel.label, over);
+            } else {
+              this.releaseChromeTip('panel:' + panel.panelId);
+            }
+          })
           .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.switching)
           .onFocus((): void => { this.focusedPanelRow = panel.panelId; })
           .onBlur((): void => { if (this.focusedPanelRow === panel.panelId) { this.focusedPanelRow = ''; } })
           .accessibilityText(panel.label).accessibilitySelected(this.sidebarPanelActive(panel.panelId))
+          .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'panel:' + panel.panelId, {
+            builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
+            focusable: false, mask: false, autoCancel: false,
+            systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+            onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+          })
           .onClick(this.sidebarPanelAction(panel.panelId, this.data))
       }, (panel: DesktopNativeSidebarPanelSlot): string =>
         JSON.stringify([panel.panelId, panel.label, panel.icon ? '1' : '0', panel.trailing ? '1' : '0']))
@@ -15651,10 +15795,20 @@ struct DesktopWorkspace {
             // WebUI 侧栏折叠钮的 hover 是 `interactive-bg-hover` 的薄纱（SidebarRoot.module.css:367-371），
             // 不是系统灰高亮；收起/展开两档同一套 wash。
             .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
-            .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
+            .onHover((hovered: boolean): void => {
+              this.chromeHover('sidebarToggle', hovered);
+              this.armChromeTip('sidebarToggle', this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
+                $r('app.string.desktop_experiment_collapse_sidebar'), hovered, DesktopShortcut.LEFT_SIDEBAR);
+            })
             .accessibilityText(this.sidebarCollapsed ? $r('app.string.desktop_experiment_expand_sidebar') :
               $r('app.string.desktop_experiment_collapse_sidebar'))
             .onClick((): void => { this.toggleSidebar(); }).hoverEffect(HoverEffect.None)
+            .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'sidebarToggle', {
+              builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
+              focusable: false, mask: false, autoCancel: false,
+              systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
+              onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+            })
           }
           .width('100%').height(this.sidebarCollapsed ? 36 : 60).padding({ left: this.sidebarCollapsed ? 0 : 8 })
           .justifyContent(this.sidebarCollapsed ? FlexAlign.Center : FlexAlign.Start)
@@ -18317,10 +18471,20 @@ private SidebarDrawerScrim() {
     }
     .width(36).height(36).borderRadius(12).padding(0)
     .backgroundColor(this.chromeHoverFill('sidebarToggle')).focusOnTouch(false).focusBox(desktopFocusBox())
-    .onHover((hovered: boolean): void => { this.chromeHover('sidebarToggle', hovered); })
+    .onHover((hovered: boolean): void => {
+      this.chromeHover('sidebarToggle', hovered);
+      this.armChromeTip('sidebarDrawerOpener', this.sidebarDrawerOpen ? $r('app.string.desktop_experiment_collapse_sidebar') :
+        $r('app.string.desktop_experiment_expand_sidebar'), hovered, DesktopShortcut.LEFT_SIDEBAR);
+    })
     .accessibilityText(this.sidebarDrawerOpen ? $r('app.string.desktop_experiment_collapse_sidebar') :
       $r('app.string.desktop_experiment_expand_sidebar'))
     .onClick((): void => { this.toggleSidebarDrawer(); }).hoverEffect(HoverEffect.None)
+    .bindPopup(this.chromeTipVisible && this.chromeTipAnchor === 'sidebarDrawerOpener', {
+      builder: this.ChromeTip(), placement: Placement.Bottom, targetSpace: 6, enableArrow: false,
+      focusable: false, mask: false, autoCancel: false,
+      systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
+      onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+    })
   }
 
   @Builder

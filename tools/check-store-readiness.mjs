@@ -53,6 +53,22 @@ function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
+/** 取 `definePermissions` 数组的括号区间文本（平衡括号）；未声明返回空串。 */
+function definePermissionsBlock(code) {
+  const at = code.search(/"definePermissions"\s*:\s*\[/);
+  if (at < 0) return '';
+  const open = code.indexOf('[', at);
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    if (code[i] === '[') depth += 1;
+    else if (code[i] === ']') {
+      depth -= 1;
+      if (depth === 0) return code.slice(open, i + 1);
+    }
+  }
+  return code.slice(open);
+}
+
 export function jitWiringFailures(sources) {
   const fails = [];
   for (const [name, required] of Object.entries({entry: true, tablet: true, phone: false, hsp: false})) {
@@ -94,28 +110,84 @@ if (process.argv.includes('--self-test')) {
     nodeRuntime: 'const argv = buildHostArgv(this.entryScript, true);',
   });
   const badHas = (needle) => bad.some((m) => m.includes(needle));
+
+  // 解析加固自检：JSON5 裸键 / 单引号串必须能解析；双引号 JSON 不受影响；真语法错误仍抛。
+  const json5Parsed = looseJson("{ app: { bundleName: 'com.dshm.dshclient', products: ['default', 'phone'] } }");
+  const looseOk = json5Parsed.app.bundleName === 'com.dshm.dshclient'
+    && looseJson('{"module":{"deviceTypes":["2in1"]}}').module.deviceTypes[0] === '2in1';
+  let looseThrows = false;
+  try { looseJson('{app: {'); } catch { looseThrows = true; }
+
+  // definePermissions 作用域自检：kernel.* 只在 requestPermissions 不得误报；
+  // kernel.* 进 definePermissions 定义块必须被红。
+  const defineGood = JSON.stringify({ module: {
+    requestPermissions: [{ name: 'ohos.permission.kernel.IGNORE_LIBRARY_VALIDATION' }],
+    definePermissions: [{ name: 'ohos.permission.LOCAL_DEBUG_OTHER_APPS' }]
+  }});
+  const defineBad = JSON.stringify({ module: {
+    definePermissions: [{ name: 'ohos.permission.kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY' }]
+  }});
+  const defineScopeOk = !/kernel\./.test(definePermissionsBlock(defineGood))
+    && /kernel\./.test(definePermissionsBlock(defineBad));
+
   const ok = good.length === 0
     && badHas('phone/module.json5')
     && badHas('tablet/module.json5')
-    && badHas('硬编码');
+    && badHas('硬编码')
+    && looseOk && looseThrows
+    && defineScopeOk;
   if (ok) {
-    console.log('RESULT: self-test PASS（正例 0 红；反例命中 phone 声明 / tablet 缺声明 / 硬编码 true）');
+    console.log('RESULT: self-test PASS（正例 0 红；反例命中 phone 声明 / tablet 缺声明 / 硬编码 true；'
+      + 'JSON5 裸键单引号解析与 definePermissions 作用域变异被拦截）');
     process.exit(0);
   }
   console.error('RESULT: self-test FAIL');
   console.error(`  正例误报：${JSON.stringify(good)}`);
   console.error(`  反例命中：${JSON.stringify(bad)}`);
+  console.error(`  解析加固：looseOk=${looseOk} looseThrows=${looseThrows} defineScopeOk=${defineScopeOk}`);
   process.exit(1);
 }
 
-/** Parse JSON5 well enough for the few keys we read (BOM + comments + trailing commas). */
+/** 把单引号串转成双引号串（保留反斜杠转义，串内双引号做 JSON 转义）。 */
+function normalizeSingleQuotedStrings(text) {
+  let out = '';
+  let i = 0;
+  const n = text.length;
+  let dbl = false, sgl = false, esc = false;
+  while (i < n) {
+    const ch = text[i];
+    if (esc) { out += ch; esc = false; i++; continue; }
+    if (ch === '\\' && (dbl || sgl)) { out += ch; esc = true; i++; continue; }
+    if (dbl) { out += ch; if (ch === '"') dbl = false; i++; continue; }
+    if (sgl) {
+      if (ch === "'") { out += '"'; sgl = false; i++; continue; }
+      if (ch === '"') { out += '\\"'; i++; continue; }
+      out += ch; i++; continue;
+    }
+    if (ch === '"') { dbl = true; out += ch; i++; continue; }
+    if (ch === "'") { sgl = true; out += '"'; i++; continue; }
+    out += ch; i++;
+  }
+  return out;
+}
+
+/**
+ * Parse JSON5 well enough for the few keys we read (BOM + comments + trailing commas +
+ * 裸键 + 单引号串)。
+ *
+ * 纯解析加固：本机 gitignored 的根 `build-profile.json5` 是 DevEco 生成物，使用 JSON5
+ * 裸键（`app: {`）与单引号串；跟踪的 module.json5 / app.json5 仍是双引号 JSON，
+ * 裸键正则只匹配未加引号的标识符键，不会改写双引号内容。真实语法错误仍由 JSON.parse 抛出，
+ * 这里不放宽任何交付面 / 权限面断言。
+ */
 function looseJson(text) {
-  const cleaned = text
-    // 实测：仓库里确实有带 UTF-8 BOM 的 module.json5（JSON.parse 会直接抛）
+  const withoutComments = text
     .replace(/^\uFEFF/, '')
     .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '')
-    .replace(/,(\s*[}\]])/g, '$1');
+    .replace(/^\s*\/\/.*$/gm, '');
+  const quoted = normalizeSingleQuotedStrings(withoutComments)
+    .replace(/([{,]\s*)([A-Za-z_$][A-Za-z0-9_$]*)(\s*:)/g, '$1"$2"$3');
+  const cleaned = quoted.replace(/,(\s*[}\]])/g, '$1');
   return JSON.parse(cleaned);
 }
 
@@ -144,8 +216,10 @@ for (const path of findFiles(ROOT, 'module.json5').concat(findFiles(ROOT, 'app.j
       fail(`${rel}: 申请了未批准的内核权限 ${match[1]}`);
     }
   }
-  // `definePermissions` is how a HAR smuggles the restricted permission into its host
-  if (/"definePermissions"\s*:\s*\[/.test(code) && /kernel\./.test(code)) {
+  // `definePermissions` is how a HAR smuggles the restricted permission into its host.
+  // 只核对定义块自身：requestPermissions 里的 kernel.* 已由上面的批准集合循环核对；
+  // 整文件共现会把 entry 定义块（LOCAL_DEBUG_OTHER_APPS）误判为夹带内核权限。
+  if (/kernel\./.test(definePermissionsBlock(code))) {
     fail(`${rel}: definePermissions 里出现了 kernel.* 权限`);
   }
   // 2026-12-15 用户裁决：全盘权限评审通过，仅允许 entry（2in1）声明；tablet/phone/app 不得声明。
