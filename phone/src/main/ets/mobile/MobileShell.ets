@@ -2248,7 +2248,8 @@ export struct MobileShell {
         return;
       }
       try {
-        this.detailScroller.scrollToIndex(total - 1, false, ScrollAlign.END);
+        // total 是尾部留白占位项的下标：滚到占位项底部，最新消息才会完整停在输入浮层上方
+        this.detailScroller.scrollToIndex(total, false, ScrollAlign.END);
       } catch (e) { /* 列表尚未挂载时忽略，下一次快照会再试 */ }
     }, 160);
   }
@@ -7784,11 +7785,11 @@ export struct MobileShell {
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(22)
-      .backgroundColor(Light.CARD_STRONG)
+      .backgroundColor(Color.Transparent)
       .border({ width: 1, color: Light.CARD_BORDER })
       .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-      .systemMaterial(tintedMaterial('thick', false,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+      .systemMaterial(tintedMaterial('regular', false,
+        this.nativeDark ? '#33000000' : '#33FFFFFF', true))
     }
     .width('100%')
     .height('100%')
@@ -7834,15 +7835,22 @@ export struct MobileShell {
               this.PendingCard(item)
             }
           }, (item: PendingItem) => `pending:${item.id}`)
+          // 底部输入浮层占位：用尾部留白项撑起滚动空间，避免 List padding 裁掉输入卡下方内容
+          ListItem() {
+            Column()
+              .width('100%')
+              .height(this.detailComposerHeight + 12)
+          }
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12, bottom: this.detailComposerHeight + 12 })
+        .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12 })
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
         .onScrollIndex((_start: number, end: number, _center: number) => {
           const total: number = this.conversationEntries().length + this.pendingForSelected().length;
-          const atBottom: boolean = total <= 0 || end >= total - 1;
+          // 末尾还有一项输入浮层留白占位（下标为 total）
+          const atBottom: boolean = total <= 0 || end >= total;
           if (atBottom !== this.detailAtBottom) {
             this.detailAtBottom = atBottom;
           }
