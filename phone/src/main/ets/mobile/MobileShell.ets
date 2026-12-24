@@ -12175,7 +12175,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
     .scrollBar(BarState.Off)
   }
 
@@ -13132,7 +13132,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
     .scrollBar(BarState.Off)
   }
 
@@ -13587,7 +13587,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
     .scrollBar(BarState.Off)
   }
 
@@ -14131,7 +14131,7 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
     .scrollBar(BarState.Off)
   }
 
