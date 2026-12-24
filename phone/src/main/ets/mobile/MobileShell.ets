@@ -715,6 +715,8 @@ export struct MobileShell {
   @State private featureSheetVisible: boolean = false;
   /** 首页输入区承载层宽度：随窗口变化，确保横向页签底栏材质区贴合输入卡。 */
   @State private homeComposerWidth: number = 380;
+  /** 首页输入浮层当前高度（vp）：随软键盘 RESIZE 连续变化，驱动输入卡的连续位置插值。 */
+  @State private homeOverlayHeight: number = 0;
   /** 首页/会话的纵向滚动偏移：让材质承载层和会话栏跟着内容一起滚动。 */
   @State private homeScrollY: number = 0;
   @State private detailScrollY: number = 0;
@@ -6354,13 +6356,21 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
-    .padding({ bottom: this.keyboardOpen ? 0 : 110 })
-    .translate({ y: this.keyboardOpen ? 0 : -this.homeScrollY })
+    // 位置只随浮层实际高度连续变化：不再用 keyboardOpen 切换 padding/translate，
+    // 避免 RESIZE 与布尔状态不同步时输入卡先弹一段再回弹。
+    .padding({ bottom: this.homeOverlayHeight > 0
+      ? Math.max(0, Math.min(110, (this.homeOverlayHeight - 491) * 0.35))
+      : 110 })
+    .translate({ y: -this.homeScrollY })
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
       const next: number = Math.max(300, Number(newArea.width) - 36);
       if (Math.abs(next - this.homeComposerWidth) > 1) {
         this.homeComposerWidth = next;
+      }
+      const nextHeight: number = Number(newArea.height);
+      if (nextHeight > 0 && Math.abs(nextHeight - this.homeOverlayHeight) > 0.5) {
+        this.homeOverlayHeight = nextHeight;
       }
     })
   }
