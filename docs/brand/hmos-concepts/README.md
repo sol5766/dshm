@@ -20,3 +20,7 @@
 | [H · 冰蓝虎鲸](ice.png) | 浅蓝底和蓝色镜框，与 G 对照 · [SVG](ice.svg) |
 
 这些是 AI 辅助制作的静态概念图，桌面尺寸用浏览器模拟。角色采用独立造型，镜片上的 `hmos` 仅为构思示意。若将来考虑采用，还需结合[项目品牌要求](../../../tools/check-brand-surface.mjs)复核鲸类形象和平台字样是否会造成混淆。当前应用继续使用[原有图标](../README.md)。
+
+## 桌宠插件
+
+这六张图已被独立插件仓库 [dshm-animal-pet](../../../dshm-animal-pet/README.md) 用作桌宠素材：插件注册原生桌宠窗所需的 `/dsh-pet-native/probe.html` 与图片路由，安装后拖动移动窗口、单击切换动物。插件不依赖 dsh-pet，也不改 HAP 内任何图标资源。

@@ -21,9 +21,12 @@ const tablet = [...largeScreen, 'FILE_ACCESS_PERSIST', ...largeScreenTools, ...f
 const entryOnlyComputerControl = ['CONTROL_DEVICE'];
 /* 2026-12-22：PC/2in1 本地应用调测（仅 entry；Release Profile DSHM1222 已含 ACL）。 */
 const entryOnlyDevDebug = ['ALLOW_USE_BM', 'LOCAL_DEBUG_OTHER_APPS'];
+/* 2026-12-23：经系统 cliManager.execCmd 在 HAP token 下执行 aa/bm（normal/system_grant，无需 ACL）。 */
+const entryOnlyCliTool = ['EXEC_PUBLIC_CLI_TOOL'];
 const entry = [...largeScreen, 'ALLOW_EXTERNAL_NATIVE_CODE', 'FILE_ACCESS_PERSIST', 'CUSTOM_SANDBOX',
   'kernel.IGNORE_LIBRARY_VALIDATION', 'kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY', ...entryTools, ...floatingBall,
-  'DETECT_GESTURE', ...entryOnlyComputerControl, ...screenCapture, 'SET_WINDOW_TRANSPARENT', ...entryOnlyDevDebug];
+  'DETECT_GESTURE', ...entryOnlyComputerControl, ...screenCapture, 'SET_WINDOW_TRANSPARENT', ...entryOnlyDevDebug,
+  ...entryOnlyCliTool];
 const qualify = names => names.map(name => `ohos.permission.${name}`);
 export const permissions = { entry: qualify(entry), tablet: qualify(tablet), phone: qualify(phone), hostruntime: [] };
 

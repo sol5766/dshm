@@ -74,7 +74,7 @@ export interface RuntimePort {
    *                     否则按包名推导的端口会与主宿主撞车（EADDRINUSE）。
    */
   start(coreDir: string, homeDir: string, profile: string,
-    portOverride?: number): Promise<HostHandle>;
+    portOverride?: number, safeMode?: boolean): Promise<HostHandle>;
 
   /** 停止 Host。未启动时应是幂等的 no-op。 */
   stop(): Promise<void>;
@@ -206,7 +206,8 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   deviceModel: string = '', nativeTerminalOnly: boolean = false, deviceFamily: string = '',
   nativeLibsDir: string = '', hostResourceDir: string = '',
   pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = '',
-  entryModule: string = '', pcMode: boolean = false): string[] {
+  entryModule: string = '', pcMode: boolean = false,
+  recoveryDir: string = '', safeMode: boolean = false): string[] {
   const env: string[] = [
     `DSHM_CORE_DIR=${coreDir}`,
     `DSHM_HOME=${homeDir}`,
@@ -283,6 +284,12 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
    */
   if (compileCacheDir.length > 0) {
     env.push(`NODE_COMPILE_CACHE=${compileCacheDir}`);
+  }
+  if (recoveryDir.length > 0) {
+    env.push(`DSHM_RECOVERY_DIR=${recoveryDir}`);
+  }
+  if (safeMode) {
+    env.push('DSHM_SAFE_MODE=1');
   }
   return env;
 }

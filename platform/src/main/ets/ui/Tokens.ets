@@ -101,6 +101,8 @@ export class Sz {
 
 /** 断点阈值（vp，D3 §2） */
 export class Breakpoint {
+  /** < 360：极窄分屏 —— 强制单栏，避免把主内容挤到不可用 */
+  static readonly XS: number = 360;
   /** < 600：单栏（手机） */
   static readonly MD: number = 600;
   /** >= 840：三栏（平板横屏 / 2in1） */

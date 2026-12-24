@@ -165,6 +165,36 @@ export class DshHost {
     return this.port.label();
   }
 
+  /** 恢复页写入的安全模式标记（与 RecoveryController 对齐）；存在时使用隔离 safe-home。 */
+  private safeModeMarkerPath(): string {
+    return `${this.store.baseDir()}/recovery/safe-mode.flag`;
+  }
+
+  isSafeMode(): boolean {
+    try {
+      return fs.accessSync(this.safeModeMarkerPath());
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  /**
+   * 安全模式的有效 HOME：<files>/dsh/recovery/safe-home。
+   * 真实用户 home / profile / 插件配置不被读取，也不被改写；恢复快照同样由 Host 跳过。
+   */
+  private effectiveHomeDir(): string {
+    return this.isSafeMode() ? `${this.store.baseDir()}/recovery/safe-home` : this.store.homeDir();
+  }
+
+  private ensureEffectiveHomeDir(): void {
+    const dir: string = this.effectiveHomeDir();
+    try {
+      if (!fs.accessSync(dir)) {
+        fs.mkdirSync(dir, true);
+      }
+    } catch (_e) { /* 启动阶段会如实报错 */ }
+  }
+
   /** 查状态。**先探测运行时**——没接线就如实说未接线，不看仓库里有没有版本。 */
   async status(): Promise<HostStatus> {
     const probed: RuntimeProbe = await this.port.probe();
@@ -254,7 +284,7 @@ export class DshHost {
   /** 读 `<home>/host-ready.json` 里的 runtime 段；任何异常都返回 undefined（不猜）。 */
   private readHostReadyRuntime(): HostReadyRuntime | undefined {
     try {
-      const p: string = `${this.store.homeDir()}/host-ready.json`;
+      const p: string = `${this.effectiveHomeDir()}/host-ready.json`;
       if (!fs.accessSync(p)) {
         return undefined;
       }
@@ -270,7 +300,7 @@ export class DshHost {
 
   /** profile 目录（用户行的落点；dsh 读取的用户 patch 层也在这一层）。 */
   private profileDir(): string {
-    return `${this.store.homeDir()}/profiles/${this.profile}`;
+    return `${this.effectiveHomeDir()}/profiles/${this.profile}`;
   }
 
   /**
@@ -459,10 +489,12 @@ export class DshHost {
     this.transient = HostState.STARTING;
     this.lastFailureNote = '';
     this.clearStaleStopRequest();
+    this.ensureEffectiveHomeDir();
     let startedHandle: HostHandle | null = null;
     try {
       const handle: HostHandle = await this.port.start(
-        this.store.coreDir(launchVersion), this.store.homeDir(), this.profile, this.portOverride);
+        this.store.coreDir(launchVersion), this.effectiveHomeDir(), this.profile, this.portOverride,
+        this.isSafeMode());
       startedHandle = handle;
       this.handle = handle;
       this.finishBundledUpgrade();
@@ -487,7 +519,8 @@ export class DshHost {
         if (rolled.action !== ActivationAction.REFUSE) {
           try {
             const backHandle: HostHandle = await this.port.start(
-              this.store.coreDir(rolled.next.current), this.store.homeDir(), this.profile, this.portOverride);
+              this.store.coreDir(rolled.next.current), this.effectiveHomeDir(), this.profile, this.portOverride,
+              this.isSafeMode());
             this.handle = backHandle;
             this.transient = null;
             return { ok: true, note: `${note}；已自动回滚到 ${rolled.next.current}`, handle: backHandle };
@@ -507,7 +540,7 @@ export class DshHost {
     if (this.bundledUpgrade.length === 0) return;
     const coreDir: string = this.store.coreDir(this.bundledUpgrade);
     try {
-      const ready = JSON.parse(fs.readTextSync(`${this.store.homeDir()}/host-ready.json`)) as HostReadyFile;
+      const ready = JSON.parse(fs.readTextSync(`${this.effectiveHomeDir()}/host-ready.json`)) as HostReadyFile;
       const id = ready.bootIdentity;
       if (ready.pid !== process.pid || id === undefined || id.coreVersion !== this.bundledUpgrade ||
         id.coreDir !== coreDir || id.profile !== this.profile || id.profileDir !== this.profileDir() ||
@@ -591,7 +624,9 @@ return { ok: false, message: `切换前必须停下当前核心，但停止失�
     let candidate: HostHandle | null = null;
     let failure: string = '';
     try {
-      candidate = await this.port.start(this.store.coreDir(version), this.store.homeDir(), this.profile, this.portOverride);
+      this.ensureEffectiveHomeDir();
+      candidate = await this.port.start(this.store.coreDir(version), this.effectiveHomeDir(), this.profile,
+        this.portOverride, this.isSafeMode());
       this.handle = candidate;
     } catch (e) {
       failure = (e as Error).message;
@@ -614,7 +649,8 @@ await this.stop('DshHost.switchCore：激活被拒后收掉候选');
     this.lastFailureNote = `候选 ${version} 启动失败：${failure}`;
     if (wasRunning && currentBefore.length > 0 && installed.includes(currentBefore)) {
       try {
-        this.handle = await this.port.start(this.store.coreDir(currentBefore), this.store.homeDir(), DshHost.PROFILE);
+        this.handle = await this.port.start(this.store.coreDir(currentBefore), this.effectiveHomeDir(), DshHost.PROFILE,
+          undefined, this.isSafeMode());
         return { ok: false, message: `切换失败（${failure}）；已把 ${currentBefore} 起回来，当前仍是 ${currentBefore}` };
       } catch (e) {
         this.handle = null;
@@ -667,7 +703,9 @@ return { ok: false, message: `回滚前停止当前核心失败：${stopped.mess
     const target: string = decision.next.current;
     this.transient = HostState.STARTING;
     try {
-      this.handle = await this.port.start(this.store.coreDir(target), this.store.homeDir(), DshHost.PROFILE);
+      this.ensureEffectiveHomeDir();
+      this.handle = await this.port.start(this.store.coreDir(target), this.effectiveHomeDir(), DshHost.PROFILE,
+        undefined, this.isSafeMode());
       this.transient = null;
       this.lastFailureNote = '';
       return { ok: true, message: `已回滚到 ${target} 并已在运行（退回的版本：${decision.next.previous}）` };
@@ -688,7 +726,7 @@ return { ok: false, message: `回滚前停止当前核心失败：${stopped.mess
    */
   private readCurrentPidReadyUrl(): string {
     try {
-      const p: string = `${this.store.homeDir()}/host-ready.json`;
+      const p: string = `${this.effectiveHomeDir()}/host-ready.json`;
       if (!fs.accessSync(p)) {
         return '';
       }
@@ -754,7 +792,7 @@ return { ok: false, message: `回滚前停止当前核心失败：${stopped.mess
    */
   localHostReadyUrl(): string {
     try {
-      const p: string = `${this.store.homeDir()}/host-ready.json`;
+      const p: string = `${this.effectiveHomeDir()}/host-ready.json`;
       if (!fs.accessSync(p)) {
         return '';
       }
@@ -776,7 +814,7 @@ return { ok: false, message: `回滚前停止当前核心失败：${stopped.mess
    */
   localHostWorkspace(): string {
     try {
-      const p: string = `${this.store.homeDir()}/host-ready.json`;
+      const p: string = `${this.effectiveHomeDir()}/host-ready.json`;
       if (!fs.accessSync(p)) {
         return '';
       }
@@ -805,7 +843,7 @@ return { ok: false, message: `回滚前停止当前核心失败：${stopped.mess
     const name: string = this.profile === DshHost.PROFILE
       ? 'host-stop-request'
       : `host-stop-request-${this.profile}`;
-    return `${this.store.homeDir()}/${name}`;
+    return `${this.effectiveHomeDir()}/${name}`;
   }
 
   private clearStaleStopRequest(): void {

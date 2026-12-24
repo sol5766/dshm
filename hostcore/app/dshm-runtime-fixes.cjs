@@ -197,6 +197,23 @@ function patchOfficeSkillForPhone(coreDir, diag) {
 }
 
 /**
+ * ⑥ pi-ai 自定义模型 API 的图像输入能力（2026-12-24 上架审核）。
+ *
+ * DSHM「添加自定义模型 API」表单只写 id/name/contextWindow/maxTokens，不写 input；
+ * 上游 dsh-llm-pi-ai 的 DEFAULT_INPUT 默认 ["text"]，于是用户配置的视觉模型（如
+ * aliyun / deepseek-v4.1-flash-1214）会被 read_image 判成“does not declare image input”。
+ * 这里把缺省输入模态扩成 text+image（pi-ai 自带目录模型通常自带 input，不受影响）。
+ * 显式写了 input: ["text"] 的文本模型仍保持文本限制。
+ */
+function patchPiAiDefaultInput(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-llm-pi-ai', 'lib', 'index.js');
+  applyOnce(file, 'DSHM 端侧补丁 2026-12-24：自定义模型默认支持图像输入', (source) => swapAll(source, [[
+    'const DEFAULT_INPUT = ["text"];',
+    '/* DSHM 端侧补丁 2026-12-24：自定义模型默认支持图像输入 */\nconst DEFAULT_INPUT = ["text", "image"];',
+  ]]), diag);
+}
+
+/**
  * @param {{ coreDir: string, diag: (line: string) => void }} options
  */
 function patchCoreRuntimeFixes(options) {
@@ -206,6 +223,7 @@ function patchCoreRuntimeFixes(options) {
   patchFsLocal(coreDir, diag);
   patchSandboxLocal(coreDir, diag);
   patchCuaToolsGate(coreDir, diag);
+  patchPiAiDefaultInput(coreDir, diag);
   patchOfficeSkillForPhone(coreDir, diag);
 }
 

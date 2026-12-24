@@ -72,6 +72,16 @@ function migrateLegacyRowsName(dir, newName) {
 
 const USER_ROWS_BEGIN = '# >>> dshm-user-rows（端侧「插件」页写入，勿手工编辑）';
 const USER_ROWS_END = '# <<< dshm-user-rows';
+/**
+ * 上一轮托管块里由 DSHM 自己生成的 entry id 账本（JSON）。
+ *
+ * 【为什么需要】dsh ConfigEditor 首次为 llm-pi-ai 写 config 时用 YAML document.add 追加到
+ * 文件末尾；若末尾是托管块的 `# <<< dshm-user-rows` 注释，新行会落在 BEGIN/END 之间。
+ * 旧实现把整个标记区间直接掐掉，于是「设置 → 模型」里用户自己配的中转站 API 重启就丢。
+ * 有了这份账本，carry 只丢上一轮真正由托管块生成的 id，其余（哪怕夹在标记中间）都按
+ * 用户配置保留；同时用户卸载/删除的托管行也不会被误捞回来。
+ */
+const MANAGED_BLOCK_LEDGER_FILENAME = '.dshm-managed-block-ids.json';
 
 /**
  * 市场配置托管块（P0，2026-09-26）。
@@ -861,13 +871,59 @@ function carrySeedConfigOverrides(key, seedEntry, prevEntry, iLog) {
   return changed ? merged : '';
 }
 
-function carryForeignTopLevelEntries(seedText, prevText, io) {
+/** 取一段 patch 片段里的顶层 `- id:`（托管片段生成器输出；用于登记本轮托管 id）。 */
+function idsInPatchFragment(text) {
+  const ids = new Set();
+  for (const line of String(text || '').split('\n')) {
+    const m = /^-\s*id:\s*(.+)$/.exec(line);
+    if (m !== null) {
+      ids.add(m[1].trim().replace(/^['"]|['"]$/g, ''));
+    }
+  }
+  return ids;
+}
+
+function readManagedBlockLedger(profileDir) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(profileDir, MANAGED_BLOCK_LEDGER_FILENAME), 'utf8'));
+    return new Set(Array.isArray(parsed && parsed.ids) ? parsed.ids.filter((id) => typeof id === 'string' && id.length > 0) : []);
+  } catch (_e) {
+    return new Set();
+  }
+}
+
+function writeManagedBlockLedger(profileDir, ids, iLog) {
+  try {
+    const list = Array.from(ids).filter((id) => typeof id === 'string' && id.length > 0).sort();
+    writeFileAtomic(path.join(profileDir, MANAGED_BLOCK_LEDGER_FILENAME),
+      `${JSON.stringify({ version: 1, ids: list }, null, 2)}\n`);
+  } catch (e) {
+    if (typeof iLog === 'function') {
+      iLog('托管块 id 账本写入失败（不影响启动）：' + (e && e.message ? e.message : String(e)));
+    }
+  }
+}
+
+function carryForeignTopLevelEntries(seedText, prevText, io, options) {
   const iLog = typeof (io || {}).log === 'function' ? io.log : () => {};
   if (typeof prevText !== 'string' || prevText.length === 0) {
     return '';
   }
-  // 排除托管块（我们自己的用户行段）
+  const carryOpts = options !== null && typeof options === 'object' ? options : {};
+  const managedIds = carryOpts.managedIds instanceof Set ? carryOpts.managedIds : new Set();
+  const preserveInManaged = carryOpts.preserveInManaged === true;
+  /* 去掉托管标记注释行本身（保留标记之间的真实条目，供 preserveInManaged 逐条判定）。 */
+  const stripMarkers = (t) => String(t).split('\n')
+    .filter((line) => {
+      const trimmed = line.trim();
+      return trimmed !== USER_ROWS_BEGIN && trimmed !== USER_ROWS_END;
+    })
+    .join('\n');
+  // 默认（直接调用/无 managedIds）：仍整体排除托管块（兼容既有调用方）。
   const withoutManaged = (t) => {
+    if (preserveInManaged) {
+      return stripMarkers(t);
+    }
     const b = t.indexOf(USER_ROWS_BEGIN);
     if (b === -1) {
       return t;
@@ -921,6 +977,11 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
     const key = keyOf(entry);
     // 无主键的条目（纯注释块等）不主动保留——避免把垃圾带进来
     if (key.length === 0) {
+      continue;
+    }
+    /* 上一轮/本轮由其托管通道生成的 entry 一律跳过，由本轮重新拼装；
+       夹在托管块内但不是托管生成的新行（例如设置页追加的 llm-pi-ai）继续往下保留。 */
+    if (managedIds.has(key)) {
       continue;
     }
     if (seedKeys.has(key)) {
@@ -1338,6 +1399,52 @@ function syncToggleOverrides(profileDir, prevPatchText, seedText, io) {
 }
 
 /**
+ * 一次性放开「思考过程翻译」的用户行（2026-12-23）。
+ *
+ * 背景：CoT 翻译 bundle 曾被写进种子 `removeBundles` 强制关闭；用户此时在
+ * 「设置 → 插件」里拨过开关的话，账本里会留下 `translator` / `cot-translation`
+ * 的 `disabled: true`。把 bundle 放开之后，这两行仍会把服务按住，
+ * 表现就是“插件已启用但不生效”。这里只迁移一次（写 marker），
+ * 之后用户再关它仍然有效。
+ */
+function releaseCotRowsOnce(profileDir, rowsPath, iLog) {
+  const marker = path.join(profileDir, '.dshm-cot-rows-released');
+  try {
+    if (fs.existsSync(marker)) return;
+  } catch (_error) { /* 读不到 marker 就按未迁移处理 */ }
+  const COT_IDS = new Set(['translator', 'cot-translation']);
+  try {
+    let text = '';
+    try {
+      text = fs.readFileSync(rowsPath, 'utf8');
+    } catch (_error) {
+      text = '';
+    }
+    if (text.length > 0) {
+      const entries = topLevelEntriesById(text);
+      const kept = [];
+      let dropped = 0;
+      for (const [id, entry] of entries) {
+        if (COT_IDS.has(id)) {
+          dropped += 1;
+          continue;
+        }
+        kept.push(entry);
+      }
+      if (dropped > 0) {
+        writeFileAtomic(rowsPath, kept.length > 0
+          ? `# DSHM 用户插件行账本：「设置 → 插件」写入（完整条目，勿手工编辑）\n${kept.join('\n')}\n`
+          : '# DSHM 用户插件行账本：「设置 → 插件」写入（完整条目，勿手工编辑）\n');
+        iLog(`插件启停：已放开思考过程翻译的历史用户行 ${dropped} 条（一次性迁移）`);
+      }
+    }
+    writeFileAtomic(marker, `${new Date().toISOString()}\n`);
+  } catch (error) {
+    iLog('插件启停：放开 CoT 用户行失败（不影响启动）：' + (error && error.message ? error.message : String(error)));
+  }
+}
+
+/**
  * 把用户行拼到 profile 的 patch 文件末尾（E91 原逻辑）+ 预处理（D27 新增）。
  * io 注入 log/diag（与 dshm-installer.installSpec 的注入模式一致）：
  *   · log  → node-output.log（每次启动截断，流程性信息）
@@ -1356,6 +1463,8 @@ function composeUserRows(profileDir, io) {
   }
   const rowsPath = path.join(profileDir, USER_ROWS_FILENAME);
   ensureUserRowsLedger(rowsPath, iLog);
+  /* 一次性放开被历史 removeBundles 连坐的 CoT 翻译行（见函数注释）。 */
+  releaseCotRowsOnce(profileDir, rowsPath, iLog);
   /*
    * ── 内置救援插件让位（2026-11-12，docs/410）─────────────────────────────
    *
@@ -1428,11 +1537,6 @@ function composeUserRows(profileDir, io) {
       seed = selected;
     }
   }
-  const pendingCarried = carryForeignTopLevelEntries(seed, prevPatchText, opts);
-  if (rows.length === 0 && !hasMarket && pendingCarried.length === 0 && rescue.text.length === 0) {
-    return;
-  }
-
   const { keptText, dropped } = rows.length > 0
     ? prefilterUserRows(rows, profileDir, seedRowIds(seed))
     : { keptText: '', dropped: [] };
@@ -1458,10 +1562,6 @@ function composeUserRows(profileDir, io) {
       }
     }
   }
-  if (keptText.length === 0 && marketText.length === 0 && pendingCarried.length === 0 && rescue.text.length === 0) {
-    iLog(`用户插件行全部未通过预检（${dropped.length} 行），本次不拼接`);
-    return;
-  }
   // 把 `- id: @scope/name` 这类需要引号的 id 加上单引号再拼进 patch（防 cordis.patch.yml
   // YAML 解析崩 → profile 整体起不来。真机实证 2026-09-24：@liustack/modlens 未加引号
   // 的行直接把 DSHM 卡在启动画面）。
@@ -1476,32 +1576,59 @@ function composeUserRows(profileDir, io) {
     })
     .join('\n');
   const sanitized = sanitize(keptText);
+  /*
+   * 托管块 id 账本：本轮由托管通道生成的条目（市场/救援/用户行）+ 上一轮账本。
+   * carry 只跳过这些 id；设置页新写进托管块区间的行（如 llm-pi-ai 的 providers）不是
+   * 托管生成，会被保留并迁到托管块之前。
+   */
+  const currentManagedIds = new Set();
+  for (const fragment of [marketText, rescue.text, sanitized]) {
+    for (const id of idsInPatchFragment(fragment)) {
+      currentManagedIds.add(id);
+    }
+  }
+  const managedIds = new Set([...readManagedBlockLedger(profileDir), ...currentManagedIds]);
+  const pendingCarried = carryForeignTopLevelEntries(seed, prevPatchText, opts, { managedIds, preserveInManaged: true });
+  if (keptText.length === 0 && marketText.length === 0 && pendingCarried.length === 0 && rescue.text.length === 0) {
+    if (dropped.length > 0) {
+      iLog(`用户插件行全部未通过预检（${dropped.length} 行），本次不拼接`);
+    }
+    writeManagedBlockLedger(profileDir, currentManagedIds, iLog);
+    return;
+  }
   // 市场行排在用户行**之前**：它是本机托管的配置，用户行（含同名包的自定义行）在后、
   // 按"后写覆盖先写"的既有约定取得更高优先级——保持用户意图最后生效。
   // 救援让位行同理排在用户行之前：用户若在插件页显式重开内置，那条用户行照样最后生效。
   const bodyParts = [marketText, rescue.text, sanitized].filter((s) => s.length > 0);
-  // pendingCarried 已在上方（提前返回判定处）算好：那里读的是**覆盖后的种子**，
-  // 与这里的 seed 同一个文件，所以直接复用，不再重复解析。
   const carried = pendingCarried;
   /*
    * 【拼装顺序（后写覆盖先写）】
    *   种子 → carried（种子没有的、设置页写的配置）→ 托管块（市场行 + 用户插件行）
    * 这样托管行优先级最高（用户显式装的插件最后生效），
    * 而设置页写的配置排在种子之后、不会被种子压掉。
+   *
+   * 托管块标记始终写出（即使本轮无托管行）：设置页 ConfigEditor 用 YAML document.add
+   * 追加新行时，若文件末尾有 `# <<< dshm-user-rows` 注释，新行会落在 BEGIN/END 之间；
+   * 下一次启动靠 managedIds 账本识别并迁出，不会再被整块剥离。
    */
   const composed = `${seed.replace(/\s*$/, '')}\n\n${carried}${carried.length > 0 ? '\n' : ''}`
-    + (bodyParts.length ? `${USER_ROWS_BEGIN}\n${bodyParts.join('\n')}\n${USER_ROWS_END}\n` : '');
+    + `${USER_ROWS_BEGIN}\n${bodyParts.length > 0 ? `${bodyParts.join('\n')}\n` : ''}${USER_ROWS_END}\n`;
   if (typeof opts.validatePatch === 'function' && !opts.validatePatch(composed)) return;
   // 同目录原子替换：不因写入中断把运行配置留成半份。
   const tmpPatch = `${patchPath}.compose-${process.pid}-${require('node:crypto').randomUUID()}`;
+  let composedOk = false;
   try {
     const composedVerdict = checkOverlayText(composed);
     if (!composedVerdict.ok) { iLog('cordis.patch.yml 合成结果校验失败（保留旧文件）：' + String(composedVerdict.reason)); return; }
     fs.writeFileSync(tmpPatch, composed, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     if (fs.readFileSync(tmpPatch, 'utf8') !== composed) { throw new Error('合成运行配置读回不一致'); }
     fs.renameSync(tmpPatch, patchPath);
+    composedOk = true;
   } finally {
     try { fs.unlinkSync(tmpPatch); } catch (e) { if (e.code !== 'ENOENT') { iLog('暂存文件清理失败：' + e.message); } }
+  }
+  if (composedOk) {
+    writeManagedBlockLedger(profileDir, currentManagedIds, iLog);
   }
   // 过滤与补引号只用于本次运行时 patch。用户启停原件不得被筛后的内容覆盖。
   /*

@@ -16,7 +16,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 
-const DIR = 'hostruntime/src/main/resources/resfile/vm/guestpkgs';
+// 构建期输入目录（不随 HSP 分发；initramfs 内已包含这些包）
+const DIR = 'third_party/vmhish/guestpkgs';
 const GROUPS = [
   { prefix: 'libcurl-', need: ['usr/lib/libcurl.so.4'] },
   { prefix: 'libcrypto3-', need: ['usr/lib/'] },

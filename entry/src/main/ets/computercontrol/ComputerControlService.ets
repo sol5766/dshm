@@ -58,6 +58,8 @@ const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
 const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS';
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
+// 需要显式 EntryAbility 启动的浏览器包：走 launcher home want 会得到不开放 9222 CDP 的实例。
+const BROWSER_CDP_BUNDLES: string[] = ['com.haitai.htbrowser'];
 
 // Node 侧 ohos-computer-use.js 编排的 op；字段按 op 类型部分使用。
 interface ControlOp {
@@ -186,6 +188,18 @@ interface ScreenDigestResult {
   bytes: number;
   display_width: number;
   display_height: number;
+  region_left: number;
+  region_top: number;
+  region_right: number;
+  region_bottom: number;
+  sampled_pixels: number;
+}
+
+interface DigestRegion {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 interface LaunchResult {
@@ -673,9 +687,14 @@ export class ComputerControlService {
       throw fail(801, 'ability context unavailable');
     }
     const abilityArg = args?.['ability'];
-    const ability = typeof abilityArg === 'string' && abilityArg.trim().length > 0
+    const requestedAbility = typeof abilityArg === 'string' && abilityArg.trim().length > 0
       ? abilityArg.trim()
       : undefined;
+    /* 海泰浏览器必须显式 EntryAbility 启动才会开放内置 CDP(127.0.0.1:9222)；
+     * 系统 launcher home want 启动的实例不开放调试端口，官方 browser_* 工具会不可用。 */
+    const ability = requestedAbility !== undefined
+      ? requestedAbility
+      : (BROWSER_CDP_BUNDLES.indexOf(target) >= 0 ? DEFAULT_LAUNCH_ABILITY : undefined);
     // 真机实证（2026-11-16）：显式 EntryAbility 对多数三方应用不成立（浏览器报 ability not
     // found）；launcher want（action=home + entity.system.home）能命中启动入口，且只在栈顶
     // 已存在时前置，不重启。显式 ability 仅作为调用方指定/回退路径。
@@ -1006,7 +1025,55 @@ export class ComputerControlService {
     return out;
   }
 
-  /** 截取当前屏幕并返回像素采样摘要，用于动作后的 changed/stable 校验（不落盘）。 */
+  private digestRegionOf(rawInput: Object | undefined, width: number, height: number): DigestRegion {
+    const full: DigestRegion = { left: 0, top: 0, right: width, bottom: height };
+    if (rawInput === undefined || rawInput === null || typeof rawInput !== 'object') {
+      return full;
+    }
+    const raw = rawInput as Record<string, Object>;
+    let left: number = 0;
+    let top: number = 0;
+    let right: number = width;
+    let bottom: number = height;
+    const x = raw['x'];
+    const y = raw['y'];
+    const w = raw['width'];
+    const h = raw['height'];
+    const l = raw['left'];
+    const t = raw['top'];
+    const r = raw['right'];
+    const b = raw['bottom'];
+    if (typeof x === 'number' && typeof y === 'number' && typeof w === 'number' && typeof h === 'number') {
+      left = x;
+      top = y;
+      right = x + w;
+      bottom = y + h;
+    } else if (typeof l === 'number' && typeof t === 'number' && typeof r === 'number' && typeof b === 'number') {
+      left = l;
+      top = t;
+      right = r;
+      bottom = b;
+    } else {
+      return full;
+    }
+    const clampLeft: number = Math.min(Math.max(Math.floor(left), 0), Math.max(0, width - 1));
+    const clampTop: number = Math.min(Math.max(Math.floor(top), 0), Math.max(0, height - 1));
+    const clampRight: number = Math.min(Math.max(Math.floor(right), clampLeft + 1), width);
+    const clampBottom: number = Math.min(Math.max(Math.floor(bottom), clampTop + 1), height);
+    if (clampRight <= clampLeft || clampBottom <= clampTop) {
+      return full;
+    }
+    const region: DigestRegion = { left: clampLeft, top: clampTop, right: clampRight, bottom: clampBottom };
+    return region;
+  }
+
+  /**
+   * 截取当前屏幕并返回像素采样摘要，用于动作后的 changed/stable 校验（不落盘）。
+   *
+   * P0-3：args.region 支持只对内容区做摘要（image 坐标，不含状态栏/标题栏），
+   * 避免时钟跳秒、光标闪烁把整屏 hash 打成假变化。
+   * region = { x, y, width, height } 或 { left, top, right, bottom }；越界自动裁剪。
+   */
   private async screenDigest(args: Record<string, Object> | undefined): Promise<Object> {
     const displayArg = args?.['displayId'];
     const displayId = typeof displayArg === 'number' ? displayArg : 0;
@@ -1015,27 +1082,42 @@ export class ComputerControlService {
     try {
       pixelMap = await screenshot.capture(option);
       const info = await pixelMap.getImageInfo();
+      const width: number = info.size.width;
+      const height: number = info.size.height;
       const byteCount: number = pixelMap.getPixelBytesNumber();
       const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
       await pixelMap.readPixelsToBuffer(buffer);
       const bytes: Uint8Array = new Uint8Array(buffer);
+      const rowBytes: number = height > 0 ? Math.floor(byteCount / height) : width * 4;
+      const region = this.digestRegionOf(args?.['region'], width, height);
       let h1: number = 0x811c9dc5;
       let h2: number = 0x9e3779b9;
-      for (let i = 0; i + 2 < bytes.length; i += 4) {
-        h1 = Math.imul(h1 ^ bytes[i], 16777619) >>> 0;
-        h1 = Math.imul(h1 ^ bytes[i + 1], 16777619) >>> 0;
-        h1 = Math.imul(h1 ^ bytes[i + 2], 16777619) >>> 0;
-        h2 = Math.imul(h2 ^ bytes[i + 2], 16777619) >>> 0;
-        h2 = Math.imul(h2 ^ bytes[i + 1], 16777619) >>> 0;
-        h2 = Math.imul(h2 ^ bytes[i], 16777619) >>> 0;
+      let sampled: number = 0;
+      for (let y: number = region.top; y < region.bottom; y++) {
+        const rowStart: number = y * rowBytes + region.left * 4;
+        const rowEnd: number = y * rowBytes + region.right * 4;
+        for (let i: number = rowStart; i + 2 < rowEnd && i + 2 < bytes.length; i += 4) {
+          h1 = Math.imul(h1 ^ bytes[i], 16777619) >>> 0;
+          h1 = Math.imul(h1 ^ bytes[i + 1], 16777619) >>> 0;
+          h1 = Math.imul(h1 ^ bytes[i + 2], 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ bytes[i + 2], 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ bytes[i + 1], 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ bytes[i], 16777619) >>> 0;
+          sampled += 1;
+        }
       }
       const result: ScreenDigestResult = {
         hash: this.hex32(h1) + this.hex32(h2),
-        width: info.size.width,
-        height: info.size.height,
+        width: width,
+        height: height,
         bytes: byteCount,
-        display_width: info.size.width,
-        display_height: info.size.height,
+        display_width: width,
+        display_height: height,
+        region_left: region.left,
+        region_top: region.top,
+        region_right: region.right,
+        region_bottom: region.bottom,
+        sampled_pixels: sampled,
       };
       return result;
     } catch (err) {

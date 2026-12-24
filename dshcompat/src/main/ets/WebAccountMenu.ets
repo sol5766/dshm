@@ -13,6 +13,26 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
   var active = null;
   var requestId = 0;
 
+  function isFeedbackLabel(label) {
+    var text = String(label || '').trim().toLowerCase();
+    return text.indexOf('意见反馈') >= 0 || text.indexOf('问题反馈') >= 0 ||
+      text === 'feedback' || text === 'problem feedback';
+  }
+
+  function nativeFeedbackLabel(label) {
+    var text = String(label || '').trim();
+    if (text.indexOf('意见反馈') >= 0) { return text.replace('意见反馈', '问题反馈'); }
+    return text;
+  }
+
+  function normalizeFeedbackItem(item, labelNode) {
+    var text = labelNode ? labelNode.textContent.trim() : String(item.textContent || '').trim();
+    if (!isFeedbackLabel(text)) { return; }
+    var next = nativeFeedbackLabel(text);
+    if (labelNode && next !== text) { labelNode.textContent = next; }
+    if (!item.hasAttribute('data-dshm-feedback')) { item.setAttribute('data-dshm-feedback', ''); }
+  }
+
   function findMenu(before) {
     var menus = Array.from(document.querySelectorAll(menuSelector)).filter(function (menu) {
       return before.indexOf(menu) < 0 && menu.getBoundingClientRect().width > 0;
@@ -32,8 +52,15 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     });
     if (labels.some(function (label) { return !label || label.length > 80; }) ||
       new Set(labels).size !== labels.length) { return null; }
+    // DSH 原生文案「意见反馈」→ DSHM「问题反馈」；Web 菜单兜底与原生菜单共用这份规范化标签。
+    items.forEach(function (item, index) {
+      if (isFeedbackLabel(labels[index])) {
+        normalizeFeedbackItem(item, item.querySelector('span[class*="itemLabel"]') || item.querySelector('span'));
+        labels[index] = nativeFeedbackLabel(labels[index]);
+      }
+    });
     // 只认账号菜单（含设置/反馈/登录/退出登录/账号等语义项），避免误改其它菜单。
-    var hints = ['设置', '意见反馈', '登录', '退出登录', '账号', '关于dshm', 'settings', 'feedback', 'sign out', 'log out', 'account'];
+    var hints = ['设置', '意见反馈', '问题反馈', '登录', '退出登录', '账号', '关于dshm', 'settings', 'feedback', 'sign out', 'log out', 'account'];
     var looksAccount = labels.some(function (label) {
       var lower = label.toLowerCase();
       return hints.some(function (hint) { return lower.indexOf(hint) >= 0; });
@@ -168,6 +195,26 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       else if (frames > 1) { whenOpen(trigger, before, visit, frames - 1); }
     });
   }
+
+  /*
+   * Web 菜单兜底（手机 / 无原生菜单）：点「问题反馈」不走上游 contactUs/window.open，
+   * 改走 DSHM 原生反馈面板（自动带日志上传到飞书）。
+   */
+  document.addEventListener('click', function (event) {
+    if (!event.isTrusted || !(event.target instanceof Element)) { return; }
+    var item = event.target.closest(itemSelector);
+    if (!item) { return; }
+    var labelNode = item.querySelector('span[class*="itemLabel"]') || item.querySelector('span');
+    var label = labelNode ? labelNode.textContent.trim() : String(item.textContent || '').trim();
+    if (!isFeedbackLabel(label)) { return; }
+    var feedbackBridge = window.__DSHM_BRIDGES__;
+    if (!feedbackBridge || typeof feedbackBridge.openProblemFeedback !== 'function') { return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    var feedbackTrigger = document.querySelector(triggerSelector);
+    if (feedbackTrigger && feedbackTrigger.getAttribute('aria-expanded') === 'true') { feedbackTrigger.click(); }
+    feedbackBridge.openProblemFeedback();
+  }, true);
 
   document.addEventListener('click', function (event) {
     if (!event.isTrusted || active || !(event.target instanceof Element)) { return; }

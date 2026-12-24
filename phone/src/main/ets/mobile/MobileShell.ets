@@ -352,6 +352,10 @@ export struct MobileShell {
   onNeedLightChrome: () => void = (): void => {};
   /** 打开宿主原生云同步/云备份面板 */
   onOpenCloudSync: () => void = (): void => {};
+  /** 打开原生恢复页（Host 启动失败时仍可用的本地修复入口） */
+  onOpenRecovery: () => void = (): void => {};
+  /** 打开原生问题反馈面板（与关于DSHM 同一套 Sheet 形态） */
+  onOpenFeedback: () => void = (): void => {};
 
   @StorageProp(KEY_ACTIVE_HOST_ID) @Watch('onActiveHostStorageChanged') activeHostId: string = '';
   @StorageProp(KEY_ACTIVE_HOST_NAME) activeHostName: string = '';
@@ -1955,6 +1959,10 @@ export struct MobileShell {
   }
 
   private openHarmonyPage(page: string): void {
+    if (page === 'recovery') {
+      this.openRecoveryFromHarmony();
+      return;
+    }
     this.harmonyPage = page;
     this.floatingNote = '';
   }
@@ -3431,6 +3439,16 @@ export struct MobileShell {
     this.aboutOpen = true;
   }
 
+  private openFeedbackFromSettings(): void {
+    this.closeSheet();
+    setTimeout((): void => { this.onOpenFeedback(); }, 120);
+  }
+
+  private openRecoveryFromHarmony(): void {
+    this.closeSheet();
+    setTimeout((): void => { this.onOpenRecovery(); }, 120);
+  }
+
   private closeAbout(): void {
     this.aboutOpen = false;
   }
@@ -3574,7 +3592,7 @@ export struct MobileShell {
       if (this.harmonyPage === 'privacy') {
         return '后台运行与会话隐私保护';
       }
-      return '选择云同步、悬浮球或后台与隐私';
+      return '云同步、悬浮球、恢复模式与后台隐私';
     }
     if (this.sheet === 'addmodel') {
       return '新增自定义模型 API 与模型';
@@ -6353,7 +6371,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
-    .padding({ bottom: this.keyboardOpen ? 0 : 110 })
+    /* 不再把输入卡整体上移 55vp：与首页占位区居中对齐，完整露出上方问候语与副标题。 */
     .translate({ y: this.keyboardOpen ? 0 : -this.homeScrollY })
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
@@ -6405,6 +6423,12 @@ export struct MobileShell {
                   .fontSize(12)
                   .fontColor(Light.DANGER)
                   .maxLines(2)
+                Button('恢复模式')
+                  .height(32)
+                  .fontSize(12)
+                  .onClick((): void => {
+                    this.onOpenRecovery();
+                  })
               }
             }
             .alignItems(HorizontalAlign.Start)
@@ -8694,6 +8718,8 @@ this.ComposerChip('camera', '拍照', false)
       this.openDeviceControlSheet();
     } else if (action === 'harmony') {
       this.openHarmonySheet();
+    } else if (action === 'feedback') {
+      this.openFeedbackFromSettings();
     } else if (action === 'about') {
       this.openAboutFromSettings();
     }
@@ -8755,6 +8781,10 @@ this.ComposerChip('camera', '拍照', false)
             .width(20)
             .height(20)
             .objectFit(ImageFit.Contain)
+        } else if (iconKind === 'feedback') {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+            .fontSize(17)
+            .fontColor([Light.ICON])
         } else if (iconKind === 'pair') {
           SymbolGlyph($r('sys.symbol.plus_circle'))
             .fontSize(17)
@@ -9488,7 +9518,7 @@ this.ComposerChip('camera', '拍照', false)
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
           this.MeFeatureRow('device', '设备控制', '无线调试授权与本机操作', 'device')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
-          this.MeFeatureRow('harmony', '鸿蒙特性', '云同步、悬浮球与隐私', 'harmony')
+          this.MeFeatureRow('harmony', '鸿蒙特性', '云同步、悬浮球、恢复模式与隐私', 'harmony')
         }
         .width('100%')
         .borderRadius(22)
@@ -9498,6 +9528,8 @@ this.ComposerChip('camera', '拍照', false)
 
         this.SectionTitle('关于', '')
         Column() {
+          this.MeFeatureRow('feedback', '问题反馈', '描述问题并附带版本、系统、环境与插件日志', 'feedback')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 64, right: 14 })
           this.MeFeatureRow('about', '关于 DSHM', '版本、核心版本与开源组件声明', 'about')
         }
         .width('100%')
@@ -13754,7 +13786,13 @@ this.ComposerChip('camera', '拍照', false)
             .fontColor(Light.TEXT)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (page === 'cloud') {
+          if (page === 'recovery') {
+            Text('不启动 Host，本地修复核心、插件与配置')
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else if (page === 'cloud') {
             Text('华为账号云同步、上传/拉取与云备份')
               .fontSize(11)
               .fontColor(Light.TEXT_SECONDARY)
@@ -13852,6 +13890,7 @@ this.ComposerChip('camera', '拍照', false)
     Scroll() {
       Column({ space: 12 }) {
         Column() {
+          this.HarmonyMethodRow('恢复模式', 'recovery', false)
           this.HarmonyMethodRow('云同步与云备份', 'cloud', false)
           this.HarmonyMethodRow('悬浮球', 'floating', false)
           this.HarmonyMethodRow('后台与隐私', 'privacy', true)

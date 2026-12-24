@@ -823,7 +823,12 @@ test('r70: 插件按需启动、失败仅回退一次，范围外不启UML', asy
       assert.equal(executed, scenario === 'execution-error' ? 1 : 0);
       assert.equal(qemu, 0, 'UML-only：绝不回退 QEMU');
       if (scenario === 'failure') {
-        assert.ok(resets >= 1, 'acquire 失败必须复位坏会话（第14轮 P0：失败后不重启导致永久卡死）');
+        /*
+         * 2026-12-25（飞书 #143）：acquire 失败不再默认 stopUmlExecution()。
+         * 多会话并发时另一个工作区可能正在启动/执行共享 UML；解析/授权/启动失败由
+         * uml-exec 内部在真正坏会话时自行清理，单条 acquire 失败不得连坐共享 VM。
+         */
+        assert.equal(resets, 0, '单条 acquire 失败不得停掉共享 UML 会话');
       }
       for (const cleanup of cleanups) cleanup();
       continue;

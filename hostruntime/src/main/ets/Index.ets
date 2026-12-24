@@ -33,3 +33,5 @@ export * from './runtime/RuntimePort';
 export * from './runtime/DshHost';
 export * from './runtime/NodeRuntime';
 export * from './runtime/HostModules';
+export { RecoveryController } from './recovery/RecoveryController';
+export { FeedbackController } from './feedback/FeedbackController';

@@ -651,6 +651,12 @@ async function probePcToolchain(options = {}) {
   const brewBin = brewRef.prefix ? path.join(brewRef.prefix, 'bin') : '';
   const probeCwd = probeWorkingDir(env, options);
   const probeEnv = probeSpawnEnv(env, nodeRef.path, probeCwd);
+  /* devecocli auth status 与登录态按 HOME 读取；Host 进程 HOME 是沙箱目录，
+   * 探针必须显式用真实用户 home，否则已登录会被误报 not_logged_in。 */
+  if (userHome.length > 0) {
+    probeEnv.HOME = userHome;
+    probeEnv.USERPROFILE = userHome;
+  }
 
   const jobs = [
     ['node', nodeRef.path, ['--version'], 5000],

@@ -73,7 +73,10 @@ export function patchOpenInAppReveal(stage) {
   const file = join(stage, 'node_modules', '@deepseek-ai', RELATIVE);
   const source = readFileSync(file, 'utf8');
   const digest = hash(source);
-  if (digest === pair.patched) return;
+  /* 宿主启动时 patchOpenInAppRevealRuntime() 会把已打补丁的文件升级为「桥优先」变体；
+     host 测试直接复用 dist/core/work 跑过之后，这里必须接受该变体，避免二次打包失败。 */
+  const runtimeUpgraded = 'b20ac9550f4719536a151783ce9e814bcc8fcb90a6797bc27055e14633746013';
+  if (digest === pair.patched || digest === runtimeUpgraded) return;
   if (digest !== pair.original) {
     throw new Error('Review upstream open-in-app reveal behavior: ' + RELATIVE);
   }

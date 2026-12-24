@@ -245,3 +245,12 @@ test('rescue scan reads every file of an array-declared bundle patch instead of 
     rmSync(profileDir, { recursive: true, force: true });
   }
 });
+
+
+test('Device control tap auto double-clicks in accessibility activation mode and launch falls back abilities', () => {
+  const host = source('hostcore/app/dshm-device-control.cjs');
+  const plugin = source('hostcore/plugins/dshm-device-control-tools/lib/index.js');
+  assert.ok(host.includes('accessibilityDoubleTap') && host.includes('双击即可执行') && host.includes('uitest uiInput ${verb}'));
+  assert.ok(plugin.includes('double_click') && plugin.includes('doubleClick'));
+  assert.ok(host.includes("for (const fallback of ['EntryAbility', 'MainAbility'])"));
+});

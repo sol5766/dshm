@@ -46,6 +46,8 @@ export interface LayoutInput {
   hasKeyboard: boolean;
   /** 是否存在指针设备（鼠标/触控笔：决定 hover 与右键菜单可用性） */
   hasPointer: boolean;
+  /** 半折叠/悬停态（2026-12-23）：强制双栏，避免三栏并排 */
+  halfFold?: boolean;
 }
 
 /** 详情栏让到了哪一步（D3 §2.1 的让步链，顺序即优先级） */
@@ -246,7 +248,7 @@ export function decideLayout(input: LayoutInput): LayoutDecision {
  * @param desiredDetailVp 期望的详情栏宽度（会被 `concedeDetail` 按可用空间收敛）
  */
 export function decideLayoutWithDetail(input: LayoutInput, desiredDetailVp: number): LayoutDecision {
-  const mode: LayoutMode = layoutModeOf(input.widthVp);
+  const mode: LayoutMode = layoutModeOf(input.widthVp, input.halfFold === true);
   const nav: NavPresentation = navPresentation(mode);
   const navWidthVp: number = navWidthOf(nav);
   const sideBySide: boolean = detailPanelAvailable(mode);

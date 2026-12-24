@@ -48,6 +48,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { curves, window, FrameCallback, uiMaterial, KeyboardAvoidMode } from '@kit.ArkUI';
 import { Fs, HarmonyAppColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { BackgroundTransfer } from 'platform';
+import { FeedbackController, RecoveryController, resolveHostDataDir } from 'hostruntime';
 import { BRAND_SHIM_JS } from 'dshcompat';
 import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
 import { AboutPanel } from '../view/AboutPanel';
@@ -62,7 +63,7 @@ import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
 // 听写→剪贴板：把识别文本写进系统剪贴板，供用户长按黏贴
-import { copyText, hapticTap, dialogMaterial, adaptiveMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
+import { FeedbackView, RecoveryView, copyText, hapticTap, dialogMaterial, adaptiveMaterial, ScanSaveKind, persistScanResults, scanUris } from 'platform';
 import {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
@@ -78,7 +79,7 @@ import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@ki
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, HeadsetVoiceController } from 'platform';
+import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, HeadsetVoiceController, ImmersiveBars } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -4178,6 +4179,8 @@ class DshDirectoryPickerBridge {
 /** EntryAbility 发布的完整启动 URL（含 token）：本端自起或启动参数，见文件头 */
 const KEY_HOST_LAUNCH_URL: string = 'dshHostLaunchUrl';
 const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';
+/** EntryAbility 发布的显式恢复模式（dshAction=recovery；不启动 Host） */
+const KEY_RECOVERY_MODE: string = 'dshRecoveryMode';
 /** 【与 PC 壳对齐（2026-11-26）：Web 预挂】预挂期 ArkWeb 承载的空页（entry 壳同名常量） */
 const STARTUP_BLANK_URL: string = 'about:blank';
 /**
@@ -4450,6 +4453,11 @@ class StartupWebFrameCallback extends FrameCallback {
 struct WebApp {
   @StorageProp(KEY_HOST_LAUNCH_URL) @Watch('onLaunchUrlChanged') launchUrl: string = '';
   @StorageProp(KEY_HOST_BOOT_ERROR) @Watch('onHostBootErrorChanged') hostBootError: string = '';
+  @StorageProp(KEY_RECOVERY_MODE) @Watch('onRecoveryModeChanged') private recoveryForced: boolean = false;
+  @State private recoveryOpen: boolean = false;
+  private recoveryController: RecoveryController | undefined = undefined;
+  @State private feedbackOpen: boolean = false;
+  private feedbackController: FeedbackController | undefined = undefined;
   /** 移动端界面风格：harmony = 鸿蒙原生界面；dsh = 官方 DSH Web 界面 */
   @StorageProp(KEY_UI_STYLE) @Watch('onUiStyleChanged') uiStyle: string = 'dsh';
   @StorageProp(KEY_UI_STYLE_NOTICE) @Watch('onUiStyleNoticeChanged') uiStyleNotice: string = '';
@@ -5141,6 +5149,8 @@ struct WebApp {
     ,'platformBackgroundTransfer': (action: string): string => this.backgroundTransfer(action)
     ,'platformNetworkType': (): string => this.networkType
     ,'openProjectAbout': (): void => { this.aboutOpen = true; }
+    ,'openProblemFeedback': (): void => this.openProblemFeedbackFromBridge()
+    ,'openRecoveryPanel': (): boolean => this.openRecoveryPanelFromBridge()
     /* 移动端界面风格与当前主机同步（原生移动壳 ↔ Web 壳）。 */
     ,'openUiStyleSwitch': (): void => { this.styleSheetOpen = true; }
     ,'platformActiveHost': (): string => AppStorage.get<string>(KEY_ACTIVE_HOST_ID) ?? ''
@@ -6473,6 +6483,7 @@ struct WebApp {
       const probeCtx = this.getUIContext().getHostContext() as common.UIAbilityContext;
       this.windowProbeBeta = probeCtx.abilityInfo.bundleName === 'com.dshm.dshmbeta';
     } catch (_) { this.windowProbeBeta = false; }
+    this.prepareRecoveryController();
     this.startupPageActive = true;
     this.nativeCaptureDisposed = false;
     this.showUiStyleNotice();
@@ -6774,6 +6785,11 @@ struct WebApp {
       return;
     }
     AppStorage.setOrCreate<string>('dshLaunchAction', '');
+    if (id === 'recovery') {
+      this.prepareRecoveryController();
+      this.recoveryOpen = true;
+      return;
+    }
     if (id === 'open-last-session') {
       if (this.uiStyle === 'harmony') {
         AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
@@ -7452,6 +7468,67 @@ struct WebApp {
       this.loadPreparedHostPage();
     } else {
       this.preparedLaunchUrl = '';
+    }
+  }
+
+  /** 初始化恢复控制器（filesDir 与 EntryAbility 的 Host 数据根保持一致；不启动 Host）。 */
+  private prepareRecoveryController(): void {
+    if (this.recoveryController !== undefined) {
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
+      this.recoveryController = new RecoveryController(dataDir, ctx);
+    } catch (_e) {
+      this.recoveryController = undefined;
+    }
+  }
+
+  /** 初始化问题反馈控制器（数据根与 Host 一致；打开面板时生成脱敏日志预览）。 */
+  private prepareFeedbackController(): void {
+    if (this.feedbackController !== undefined) {
+      return;
+    }
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
+      this.feedbackController = new FeedbackController(dataDir, ctx);
+    } catch (_e) {
+      this.feedbackController = undefined;
+    }
+  }
+
+  /** 原生问题反馈入口：Web 账号菜单兜底点击「问题反馈」时调用。 */
+  private openProblemFeedbackFromBridge(): void {
+    if (!this.isTrustedBridgeCaller()) {
+      return;
+    }
+    this.prepareFeedbackController();
+    if (this.feedbackController !== undefined) {
+      this.feedbackOpen = true;
+    }
+  }
+
+  /** Web「鸿蒙特性设置 → 恢复模式」桥：打开原生恢复页（不重启 Host）。 */
+  private openRecoveryPanelFromBridge(): boolean {
+    if (!this.isTrustedBridgeCaller()) {
+      return false;
+    }
+    this.prepareRecoveryController();
+    if (this.recoveryController === undefined) {
+      return false;
+    }
+    this.recoveryOpen = true;
+    return true;
+  }
+
+  private onRecoveryModeChanged(): void {
+    if (this.recoveryForced) {
+      this.clearAutoRetry();
+      this.prepareRecoveryController();
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-recovery', '进入原生恢复模式（Host 不启动）');
+      hilog.warn(DOMAIN, TAG, '恢复模式已开启：渲染原生恢复页，不连接 Host');
     }
   }
 
@@ -8824,6 +8901,62 @@ struct WebApp {
     }
   }
 
+  private feedbackSheetOptions(): SheetOptions {
+    const opts: SheetOptions = {
+      preferType: SheetType.CENTER, height: 620,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.feedbackOpen = false; }
+    };
+    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+      opts.width = 360;
+    }
+    return opts;
+  }
+
+  private recoverySheetOptions(): SheetOptions {
+    const opts: SheetOptions = {
+      preferType: SheetType.CENTER, height: 640,
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: false, dragBar: false,
+      systemMaterial: this.aboutSheetMaterial(),
+      onDisappear: (): void => { this.recoveryOpen = false; }
+    };
+    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+      opts.width = 360;
+    }
+    return opts;
+  }
+
+  @Builder
+  ProjectFeedbackSheet() {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      FeedbackView({
+        controller: this.feedbackController,
+        dragHandle: this.aboutSheetIsBottom(),
+        solidSurface: this.aboutSheetMaterial() === undefined,
+        themeDark: this.aboutSheetDark(),
+        onClose: (): void => { this.feedbackOpen = false; }
+      })
+    }
+  }
+
+  @Builder
+  ProjectRecoverySheet() {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      RecoveryView({
+        controller: this.recoveryController,
+        sheetMode: true,
+        dragHandle: this.aboutSheetIsBottom(),
+        solidSurface: this.aboutSheetMaterial() === undefined,
+        themeDark: this.aboutSheetDark(),
+        showClose: true,
+        onClose: (): void => { this.recoveryOpen = false; }
+      })
+    }
+  }
+
   build() {
     Column() {
       Stack() {
@@ -8841,6 +8974,9 @@ struct WebApp {
           .javaScriptAccess(true)
           .domStorageAccess(true)
           .fileAccess(false)
+          /* 真沉浸：网页全屏视频/图片灯箱时隐藏系统栏，退出即恢复（引用计数、失败静默）。 */
+          .onFullScreenEnter((): void => { void ImmersiveBars.enter(this.decorWin); })
+          .onFullScreenExit((): void => { void ImmersiveBars.exit(); })
           // ── 目录选择三段式（2026-09-21，见 PICKER_SHIM_JS 注释）──
           // 第 2 段之垫片：javaScriptOnDocumentStart 保证脚本先于页面任何
           // JS 执行（官方文档原文），即先于官方 wire bootstrap → 官方前端
@@ -8878,7 +9014,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -9242,6 +9378,11 @@ struct WebApp {
             .onClick(() => {
               this.retry();
             })
+          Button('恢复模式')
+            .onClick(() => {
+              this.prepareRecoveryController();
+              this.recoveryOpen = true;
+            })
         }
         .width('100%')
         .height('100%')
@@ -9286,6 +9427,23 @@ struct WebApp {
         .id('dshm-ui-style-anchor')
         .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), this.styleSheetOptions())
 
+      /* 问题反馈 / 恢复模式 Sheet：与关于DSHM 同一套系统材质与 Sheet 形态。 */
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .id('dshm-feedback-anchor')
+        .bindSheet($$this.feedbackOpen, this.ProjectFeedbackSheet(), this.feedbackSheetOptions())
+
+      Column()
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .id('dshm-recovery-anchor')
+        .bindSheet($$this.recoveryOpen, this.ProjectRecoverySheet(), this.recoverySheetOptions())
+
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
 
@@ -9307,6 +9465,14 @@ struct WebApp {
           onOpenCloudSync: (): void => {
             this.cloudSyncOpen = true;
             this.cloudSyncAutoLogin = false;
+          },
+          onOpenRecovery: (): void => {
+            this.prepareRecoveryController();
+            this.recoveryOpen = true;
+          },
+          onOpenFeedback: (): void => {
+            this.prepareFeedbackController();
+            this.feedbackOpen = true;
           }
         })
       }
@@ -9330,6 +9496,25 @@ struct WebApp {
         .width('100%')
         .height('100%')
         .zIndex(60)
+      }
+
+      /* 问题反馈（2026-12-23）：DSH 账号菜单「问题反馈」→ 系统 Sheet（与关于DSHM 一致） */
+      /* 原生恢复页（2026-12-23）：仅强制恢复模式（Host 未启动）使用全屏覆盖；常规入口走系统 Sheet */
+      if (this.recoveryForced && this.recoveryController !== undefined) {
+        Column() {
+          RecoveryView({
+            controller: this.recoveryController,
+            initialError: this.hostBootError,
+            themeDark: this.aboutSheetDark(),
+            showClose: false,
+            onClose: (): void => {
+              this.recoveryOpen = false;
+            }
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .zIndex(100)
       }
 
       /*

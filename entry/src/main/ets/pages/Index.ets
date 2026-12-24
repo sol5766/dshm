@@ -1744,12 +1744,23 @@ struct Index {
    * 输入模态现在传**真实事实**（此前硬编码 false，因为 `pointerRich` 当时没有消费点；
    * 事实链路打通后按实际值传，避免"决策里写着 false、别处却按有鼠标渲染"这种两个真值）。
    */
+  /** 半折叠/悬停：只用于几何决策，失败按非悬停处理。 */
+  private halfFoldNow(): boolean {
+    try {
+      return display.isFoldable()
+        && display.getFoldStatus() === display.FoldStatus.FOLD_STATUS_HALF_FOLDED;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   private layoutDecision(): LayoutDecision {
     const input: LayoutInput = {
       widthVp: this.winWidthVp,
       heightVp: this.winHeightVp,
       hasKeyboard: this.modality.hasKeyboard,
-      hasPointer: this.modality.hasPointer
+      hasPointer: this.modality.hasPointer,
+      halfFold: this.halfFoldNow()
     };
     // 用**用户想要的**栏宽（拖拽把手会改它；窗口装不下时由让步链夹取）
     return decideLayoutWithDetail(input, this.detailWidthDesired);

@@ -225,6 +225,10 @@ function evaluate(f) {
   need(f.controller.includes('REASON_OLD_DEVICE_UNAVAILABLE') && f.controller.includes("routing.on('deviceChange'"), 'B6 缺音频路由/佩戴保护');
   need(f.controller.includes("postControl('ask'") && f.controller.includes('dshActiveSessionId'), 'B7 未发送当前选中会话');
   need(f.speech.includes('speechRecognizer.createEngine') && f.speech.includes('writeAudio'), 'B8 耳机听写识别层缺失');
+  need(f.controller.includes('MAX_PREROLL_BYTES') && f.controller.includes('speechReady') && f.controller.includes('kickPcmDrain')
+    && f.controller.includes('listening ready capture='), 'B10 耳机听写未先启动录音并做引擎预录缓冲（开头 2-4 字会丢）');
+  need(f.controller.includes('Math.ceil(this.pendingPcm.length / CHUNK_BYTES) * CHUNK_BYTES') && f.controller.includes('padded.set(this.pendingPcm, 0)'),
+    'B11 耳机听写收尾未补齐不足 640B 的 PCM 尾包');
   need(f.index.includes('HeadsetVoiceController'), 'B9 platform 未导出耳机语音控制器');
   for (const [i, manifest] of f.manifests.entries()) {
     const name = ['entry', 'tablet', 'phone'][i];
@@ -253,6 +257,8 @@ if (SELF_TEST) {
     ['M2 漏 Web 桥', (f) => ({ ...f, phoneWeb: f.phoneWeb.replaceAll('headsetVoiceState', 'removedVoiceState') })],
     ['M3 漏卡片', (f) => ({ ...f, panel: f.panel.replace('jsx(HeadsetVoiceCard, null)', 'null') })],
     ['M4 phone 缺 audioRecording', (f) => ({ ...f, manifests: [f.manifests[0], f.manifests[1], f.manifests[2].replace('"audioRecording",', '')] })],
+    ['M5 删掉预录缓冲', (f) => ({ ...f, controller: f.controller.replaceAll('kickPcmDrain', 'drainRemoved') })],
+    ['M6 删掉尾包补齐', (f) => ({ ...f, controller: f.controller.replace('Math.ceil(this.pendingPcm.length / CHUNK_BYTES) * CHUNK_BYTES', 'this.pendingPcm.length') })],
   ];
   for (const [label, mutate] of mutations) {
     const mutated = mutate(base);

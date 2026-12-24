@@ -17,14 +17,13 @@ const TAG: string = 'companion-ability';
  */
 export default class CompanionAbility extends UIAbility {
   private hostWin: window.Window | undefined = undefined;
-  private overlaySub: window.Window | undefined = undefined;
 
   onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'CompanionAbility onCreate');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    windowStage.loadContent('pages/CompanionHost', (err: BusinessError): void => {
+    windowStage.loadContent('pages/CompanionOverlay', (err: BusinessError): void => {
       if (err.code !== 0) {
         hilog.error(DOMAIN, TAG, 'loadContent failed: %{public}d', err.code);
         return;
@@ -68,7 +67,6 @@ export default class CompanionAbility extends UIAbility {
     try {
       await host.setWindowLimits({ minWidth: 40, minHeight: 40 }, true);
     } catch (_e) { /* 忽略 */ }
-    await host.resize(24, 24);
     host.setWindowDecorVisible(false);
     host.setWindowTitleButtonVisible(false, false, false);
     /* 默认不置顶；用户点悬浮条上的置顶按钮后才常驻最上层。 */
@@ -79,40 +77,28 @@ export default class CompanionAbility extends UIAbility {
       await host.setWindowFocusable(false);
     } catch (_e) { /* 忽略 */ }
 
-    const options: window.SubWindowOptions = {
-      title: 'DshCompanion',
-      decorEnabled: false,
-      outlineEnabled: false
-    };
-    const sub: window.Window = await stage.createSubWindowWithOptions('DshCompanion', options);
-    this.overlaySub = sub;
-    CompanionWindowHolder.attach(host, sub, d.width, d.height, density);
-    await sub.resize(overlayW, overlayH);
-    await sub.moveWindowTo(x, y);
-    await sub.setUIContent('pages/CompanionOverlay');
+    /*
+     * 单窗口形态：主窗直接承载悬浮条，不再额外创建「24×24 锚点主窗 + 子窗」。
+     * 依据 2026-12-23 真机反馈：多出来的透明/空白窗来自锚点主窗，Alt+Tab 里会多一张卡片。
+     */
+    CompanionWindowHolder.attach(host, host, d.width, d.height, density);
+    await host.resize(overlayW, overlayH);
     try {
-      sub.setWindowBackgroundColor('#00000000');
+      await host.setWindowCornerRadius(Math.round(24 * density));
     } catch (_e) { /* 忽略 */ }
     try {
-      await sub.setWindowCornerRadius(0);
+      host.setWindowShadowRadius(0);
     } catch (_e) { /* 忽略 */ }
     try {
-      sub.setWindowShadowRadius(0);
+      await host.setWindowTitle('DSHM 语音伴随');
     } catch (_e) { /* 忽略 */ }
-    try {
-      await sub.setWindowFocusable(false);
-    } catch (_e) { /* 忽略 */ }
-
-    /* 宿主主窗只做置顶父窗，放到屏幕角落，避免材质透明时从卡片背后露出锚点窗。 */
-    await host.moveWindowTo(Math.max(0, d.width - 24), 0);
+    await host.moveWindowTo(x, y);
     await host.showWindow();
-    await sub.showWindow();
     hilog.info(DOMAIN, TAG, 'companion overlay ready %{public}dx%{public}d', overlayW, overlayH);
   }
 
   onDestroy(): void {
     CompanionWindowHolder.detach();
     this.hostWin = undefined;
-    this.overlaySub = undefined;
   }
 }

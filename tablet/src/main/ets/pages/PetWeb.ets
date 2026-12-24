@@ -3,7 +3,7 @@ import { window, display } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
-import { PetWindowHolder } from './PetWindowHolder';
+import { PetWindowHolder, PET_VIEW_SCALE } from './PetWindowHolder';
 
 const DOMAIN: number = 0xD004;
 const TAG: string = 'entry/pet';
@@ -318,6 +318,9 @@ class PetBridge {
 
   private finishBounds(): void {
     this.boundsBusy = false;
+    if (this.lastWinW > 0 && this.lastWinH > 0) {
+      PetWindowHolder.notifyPetReady();
+    }
     const pending: number[] | undefined = this.pendingBounds;
     if (pending !== undefined) {
       this.pendingBounds = undefined;
@@ -515,6 +518,7 @@ struct PetWeb {
       Web({ src: this.url, controller: this.controller })
         .javaScriptAccess(true)
         .domStorageAccess(true)
+        .zoomAccess(true)
         .fileAccess(false)
         .backgroundColor(Color.Transparent)
         .javaScriptProxy({
@@ -533,7 +537,16 @@ struct PetWeb {
             this.bridge.noteNativePointer(e.changedTouches[0].displayX, e.changedTouches[0].displayY);
           }
         })
+        .onControllerAttached((): void => {
+          try {
+            this.controller.zoom(PET_VIEW_SCALE);
+          } catch (_e) { /* 旧版 ArkWeb 不支持页面缩放时保持原尺寸 */ }
+        })
         .onPageEnd((): void => {
+          try {
+            this.controller.zoom(PET_VIEW_SCALE);
+            this.controller.runJavaScript('window.dispatchEvent(new Event("resize"))').catch((): void => {});
+          } catch (_e) { /* 旧版 ArkWeb 不支持页面缩放时保持原尺寸 */ }
           this.bridge.deliverDisplays();
           this.bridge.refreshTouchableAreas();
         })

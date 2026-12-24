@@ -193,6 +193,9 @@ JD/**/*-evidence/
 /tablet/src/main/resources/resfile/toolchain/
 /plugins-external/dsh-official-brand/lib/client.js
 
+# 独立插件仓库（自己的 .git 与远端），不并入本应用仓库
+/dshm-animal-pet/
+
 # 证书/密钥材料通配：放在仓库任何目录都不入库
 *.p12
 *.p7b

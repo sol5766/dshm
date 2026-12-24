@@ -64,6 +64,10 @@ export class ReadAloud {
   private textReaderInit: Promise<boolean> | null = null;
   private ttsEngine: textToSpeech.TextToSpeechEngine | null = null;
   private requestSeq: number = 0;
+  /** 当前正在朗读的文章/请求 ID；用于过滤停止或上一轮朗读的迟到状态事件。 */
+  private currentRequestId: string = '';
+  /** 当前请求是否已经收到 PLAYING（TextReader 启动前的 NOT_IN_READ_LIST 不能当作播报结束）。 */
+  private readerPlayingId: string = '';
   /** 当前音色：female（默认女声）/ male（离线男声）/ online（在线小艺） */
   private voice: string = 'female';
   /** 播报自然结束回调（连续对话据此自动重新开始收音）；只保留一个消费者。 */
@@ -100,7 +104,19 @@ export class ReadAloud {
     this.readerListenerAttached = true;
     try {
       TextReader.on('stateChange', (state: TextReader.ReadState): void => {
-        if (state.state === ReadStateCode.COMPLETED || state.state === ReadStateCode.NOT_IN_READ_LIST) {
+        if (state.id.length === 0 || state.id !== this.currentRequestId) {
+          return;
+        }
+        if (state.state === ReadStateCode.PLAYING) {
+          this.readerPlayingId = state.id;
+          return;
+        }
+        const completed: boolean = state.state === ReadStateCode.COMPLETED;
+        const leftListAfterPlaying: boolean = state.state === ReadStateCode.NOT_IN_READ_LIST &&
+          this.readerPlayingId === state.id;
+        if (completed || leftListAfterPlaying) {
+          this.currentRequestId = '';
+          this.readerPlayingId = '';
           this.notifyFinished();
         }
       });
@@ -141,9 +157,10 @@ export class ReadAloud {
    *
    * @param context UIAbility 上下文（TextReader.init 与 textToSpeech 都需要）
    * @param text 已剥掉 Markdown 标记的正文
+   * @param hideMinibar 是否隐藏系统 TextReader 的悬浮播放控制条（语音伴随需要独占音频且不弹出播放按钮）
    * @returns `started` / `fallback` / `empty` / `unavailable`
    */
-  start(context: common.UIAbilityContext, text: string): string {
+  start(context: common.UIAbilityContext, text: string, hideMinibar: boolean = false): string {
     const clean: string = text.trim();
     if (clean.length === 0) {
       return 'empty';
@@ -151,9 +168,12 @@ export class ReadAloud {
     this.stop();
     this.requestSeq++;
     const requestId: string = 'dshm-read-' + Date.now().toString() + '-' + this.requestSeq.toString();
+    this.currentRequestId = requestId;
+    this.readerPlayingId = '';
     if (this.textReaderAvailable()) {
-      hilog.info(DOMAIN, TAG, '朗读走系统 TextReader（音色=%{public}s）', this.voice);
-      this.startTextReader(context, clean, requestId);
+      hilog.info(DOMAIN, TAG, '朗读走系统 TextReader（音色=%{public}s hideMinibar=%{public}s）',
+        this.voice, String(hideMinibar));
+      this.startTextReader(context, clean, requestId, hideMinibar);
       return 'started';
     }
     hilog.warn(DOMAIN, TAG, '本机无 TextReader 能力，回退离线 TTS（音色=%{public}s）', this.voice);
@@ -163,6 +183,9 @@ export class ReadAloud {
 
   /** 停止当前朗读（TextReader.stop / TTS.stop 都是幂等的） */
   stop(): void {
+    // 先作废当前请求，避免 stop 自身产生的 NOT_IN_READ_LIST/COMPLETED 被当成自然播报结束。
+    this.currentRequestId = '';
+    this.readerPlayingId = '';
     if (this.textReaderReady) {
       try {
         TextReader.stop().catch((e: BusinessError): void => {
@@ -288,7 +311,9 @@ export class ReadAloud {
       isVoiceBrandVisible: false,
       online: offline ? 1 : 0,
       keepBackgroundRunning: true,
-      isMinibarNeeded: true,
+      /* Minibar 就是播报时叠在网页/应用上的系统播放控制条；必须关闭整个能力，
+       * 仅靠 StartParams.isMinibarHidden 实测长文本播报中途仍会 Attach。 */
+      isMinibarNeeded: false,
       person: person
     };
     return params;
@@ -345,11 +370,20 @@ export class ReadAloud {
     }
   }
 
-  private startTextReader(context: common.UIAbilityContext, text: string, requestId: string): void {
+  private startTextReader(context: common.UIAbilityContext, text: string, requestId: string,
+    hideMinibar: boolean): void {
     this.ensureTextReader(context).then((ready: boolean): void => {
+      if (requestId !== this.currentRequestId) {
+        return;
+      }
       if (!ready) {
         this.startFallback(text, requestId);
         return;
+      }
+      if (hideMinibar) {
+        try {
+          TextReader.hideMinibar();
+        } catch (_e) { /* minibar 未显示或系统版本不支持时忽略 */ }
       }
       const title: TextReader.TextInfo = { text: 'DSHM 回答', isClickable: false };
       const info: TextReader.ReadInfo = {
@@ -358,13 +392,19 @@ export class ReadAloud {
         bodyInfo: text
       };
       const list: TextReader.ReadInfo[] = [info];
-      const params: TextReader.StartParams = { startPercent: 0 };
+      const params: TextReader.StartParams = { startPercent: 0, isMinibarHidden: hideMinibar };
       try {
         TextReader.start(list, requestId, params).catch((e: BusinessError): void => {
+          if (requestId !== this.currentRequestId) {
+            return;
+          }
           hilog.warn(DOMAIN, TAG, 'TextReader.start 失败，降级 textToSpeech：%{public}s', e.message);
           this.startFallback(text, requestId);
         });
       } catch (err) {
+        if (requestId !== this.currentRequestId) {
+          return;
+        }
         hilog.warn(DOMAIN, TAG, 'TextReader.start 同步失败，降级 textToSpeech：%{public}s',
           (err as BusinessError).message);
         this.startFallback(text, requestId);
@@ -391,17 +431,27 @@ export class ReadAloud {
         engine.setListener({
           onStart: (_requestId: string, _response: textToSpeech.StartResponse): void => {
           },
-          onComplete: (_requestId: string, _response: textToSpeech.CompleteResponse): void => {
+          onComplete: (rid: string, _response: textToSpeech.CompleteResponse): void => {
+            if (rid !== this.currentRequestId) {
+              return;
+            }
+            this.currentRequestId = '';
             this.notifyFinished();
           },
           onStop: (_requestId: string, _response: textToSpeech.StopResponse): void => {
           },
-          onError: (_requestId: string, errorCode: number, errorMessage: string): void => {
+          onError: (rid: string, errorCode: number, errorMessage: string): void => {
             hilog.warn(DOMAIN, TAG, 'TTS 错误 %{public}d：%{public}s', errorCode, errorMessage);
+            if (rid !== this.currentRequestId) {
+              return;
+            }
+            this.currentRequestId = '';
             this.notifyFinished();
           }
         });
-        this.speakWithEngine(engine, clipped, requestId);
+        if (requestId === this.currentRequestId) {
+          this.speakWithEngine(engine, clipped, requestId);
+        }
       }).catch((e: BusinessError): void => {
         hilog.warn(DOMAIN, TAG, 'TTS 引擎创建失败：%{public}s', e.message);
       });

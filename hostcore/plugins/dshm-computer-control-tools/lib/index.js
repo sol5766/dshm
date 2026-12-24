@@ -270,6 +270,17 @@ function apply(ctx) {
   const VERIFY_OPTIONS = {
     verify_change: { type: 'boolean', description: '设为 true 时等待画面真实变化并返回 verification(changed/stable/timeout) 回执；默认 false' },
     verify_timeout_ms: { type: 'integer', description: 'verify_change 最长等待毫秒，300-10000，默认 2000' },
+    digest_ignore: {
+      type: 'object',
+      additionalProperties: false,
+      description: '可选：画面校验摘要忽略的边缘比例（0-0.4）；默认已忽略顶部状态栏/时钟与底部提示条，通常不用传',
+      properties: {
+        top: { type: 'number', description: '顶部忽略比例，默认 0.015' },
+        bottom: { type: 'number', description: '底部忽略比例，默认 0.005' },
+        left: { type: 'number', description: '左侧忽略比例，默认 0' },
+        right: { type: 'number', description: '右侧忽略比例，默认 0' },
+      },
+    },
   };
   add('computer_click',
     '按最近一次截图的 image 坐标点击/双击/右键。鼠标按钮 left|right|middle，click_count 1-3，可用 modifiers（如 Ctrl+Shift）。危险动作（删除/支付/发送/授权）请先向用户确认。关键操作建议传 verify_change:true。',
@@ -337,7 +348,36 @@ function apply(ctx) {
   add('computer_record_stop',
     '停止当前截屏帧流录制，返回会话 id、目录、帧数、字节数与时长。',
     {});
-  globalThis.__DSHM_CUA_TOOLS__.count = 20;
+  const ACTION_STEP = {
+    type: 'object',
+    additionalProperties: false,
+    description: '一个原子动作；kind 决定其余字段',
+    properties: {
+      kind: { type: 'string', enum: ['click', 'drag', 'scroll', 'type', 'paste', 'key', 'wait'], required: true, description: '动作类型' },
+      target: TARGET,
+      to: TARGET,
+      from_target: TARGET,
+      text: { type: 'string', description: 'type/paste/key 的文本或按键和弦' },
+      mouse_button: { type: 'string', enum: ['left', 'right', 'middle'], description: '鼠标按钮' },
+      click_count: { type: 'integer', description: '点击次数 1-3' },
+      modifiers: { type: 'string', description: '修饰键和弦，如 Ctrl+Shift' },
+      scroll_direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向' },
+      scroll_amount: { type: 'number', description: '滚动页数' },
+      timeout_ms: { type: 'integer', description: 'wait 的最长等待毫秒' },
+      stop_if_changed: { type: 'boolean', description: '该步验证到 changed:true 后停止后续动作' },
+      ...VERIFY_OPTIONS,
+    },
+  };
+  add('computer_actions',
+    '一次提交 1-4 个顺序原子动作（click/drag/scroll/type/paste/key/wait），适合连续填表、切页、导航。每步仍走同一门禁与坐标校验，任一步失败立即截断并返回步号；某步 changed:false 时默认停止后续派发。reduce 轮次但不越过验证。',
+    {
+      actions: { type: 'array', items: ACTION_STEP, description: '顺序执行的原子动作列表（1-4 步，宿主执行时校验）' },
+      stop_on_no_change: { type: 'boolean', description: '某步 changed:false 时停止后续动作，默认 true' },
+    });
+  add('computer_journal',
+    '读取最近的操作日志（只读）：返回每步工具名/结果/耗时/目标 bundle，不含输入文本或截图内容；用于回答"刚才做了什么"或失败复盘，不能重放输入。',
+    { limit: { type: 'integer', description: '返回最近条数 1-50，默认 20' } });
+  globalThis.__DSHM_CUA_TOOLS__.count = 22;
 }
 
 export { apply, name, inject };

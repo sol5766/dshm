@@ -105,8 +105,12 @@ function inspect(f) {
     && f.main.includes('(arrayBuffersMiB !== null && arrayBuffersMiB > arrayBuffersLimit)'),
     'B6 堆外 external/arrayBuffers 阈值与环境可调（反馈 #6）');
   ok(f.main.includes('overSamples >= stopSamples') && f.main.includes('requestMemoryStop = requestStop;')
-    && f.main.includes('requestMemoryStop(reason)') && f.main.includes('ALLOW_EXIT = true; realExit(1)'),
-    'B7 连续超限后协作停止 Host，并有强制退出保底');
+    && f.main.includes('requestMemoryStop(reason)') && f.main.includes('ALLOW_EXIT = true; realExit(0)'),
+    'B7 连续超限后协作停止 Host，并有保底退出（正常退出码，避免误闪退级联）');
+  ok(f.main.includes('DSHM_MEM_RSS_AVAIL_GUARD_MIB') && f.main.includes('rssAvailGuard')
+    && f.main.includes('pressureByRss = rssHigh && avail !== null && avail < rssAvailGuard')
+    && f.main.includes('if (!over)'),
+    'B7b RSS 单指标仅在系统可用内存低于保护线时计危急；avail 充足时只告警不杀 Host');
   ok(f.runtime.includes('HOST_MAX_OLD_SPACE_MB') && f.runtime.includes('--max-old-space-size=')
     && f.runtime.includes('argv.push(`--max-old-space-size=${HOST_MAX_OLD_SPACE_MB}`)'),
     'B8 宿主 Node 带 old-space 硬上限（反馈 #6）');
@@ -237,6 +241,9 @@ const arms = [
   }],
   ['M17 危急内存仍保留长时任务', (f) => {
     f.entry = f.entry.replace("writeMemDiag(this.context.filesDir, 'keepalive=force-release(memory-critical)');", '');
+  }],
+  ['M18 RSS 高无视可用内存直接判危急（回到误杀策略）', (f) => {
+    f.main = f.main.replace('const pressureByRss = rssHigh && avail !== null && avail < rssAvailGuard;', 'const pressureByRss = rssHigh;');
   }],
 ];
 

@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const require = createRequire(import.meta.url);
-const { ensureMarketPolicy, CATALOG_ID, CATALOG_LABEL, REFRESH_OFF_ENV } = require('../hostcore/app/dshm-market-policy.cjs');
+const { ensureMarketPolicy, refreshCatalogFile, CATALOG_ID, CATALOG_LABEL, REFRESH_OFF_ENV } = require('../hostcore/app/dshm-market-policy.cjs');
 
 const base = mkdtempSync(join(tmpdir(), 'dshm-market-policy-'));
 let count = 0;
@@ -120,6 +120,23 @@ try {
   assert.deepEqual(JSON.parse(readFileSync(badShapeFile, 'utf8')), { catalogs: {} });
   ok('catalogs 非数组不覆盖');
 
+  /*
+   * 已有安装留下的旧目录文件（没有新加的随包固定插件）：启动时应补一次，
+   * 不依赖网络刷新。
+   */
+  const stale = join(base, 'stale-catalog');
+  mkdirSync(join(stale, 'dsh-market', 'catalogs'), { recursive: true });
+  writeFileSync(join(stale, 'dsh-market', 'catalogs', 'dshm-exclusive.json'), JSON.stringify({
+    name: 'dshm-exclusive',
+    url: 'https://github.com/sol5766/dshm-market',
+    plugins: [{ name: 'old-only', url: 'https://example.com/old', install: 'x' }],
+  }));
+  ensureMarketPolicy({ homeDir: stale, env });
+  const staleDoc = catalogOf(stale);
+  assert.ok(staleDoc.plugins.some((p) => p.name === 'dshm-animal-pet'), '旧目录文件应补回随包固定插件');
+  assert.ok(staleDoc.plugins.some((p) => p.name === 'old-only'), '旧条目应保留');
+  ok('旧目录文件启动时补回随包固定插件');
+
   const envHome = join(base, 'env');
   const r8 = ensureMarketPolicy({ homeDir: envHome, env: { ...env, DSH_MARKET_POLICY: '/tmp/other.json' } });
   assert.equal(r8.changed, false);
@@ -141,6 +158,35 @@ try {
   assert.equal(r10.changed, true);
   assert.ok(catalogOf(corrupt).plugins.length > 0);
   ok('目录文件损坏时用随包快照重建');
+
+  /*
+   * 远端目录刷新会把本地目录整份覆盖；随包固定插件必须在刷新后补回，
+   * 否则「刚发布的本地插件」会在首次刷新后从市场里消失。
+   */
+  const mergeHome = join(base, 'merge');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      name: 'dshm-exclusive',
+      url: 'https://github.com/sol5766/dshm-market',
+      plugins: [{ name: 'remote-only', url: 'https://example.com/remote-plugin', install: 'x' }],
+    }),
+  });
+  try {
+    const refreshed = await refreshCatalogFile(mergeHome, {});
+    assert.equal(refreshed, true);
+    const merged = catalogOf(mergeHome);
+    assert.ok(merged.plugins.some((p) => p.name === 'dshm-animal-pet'), '刷新后应补回随包固定插件');
+    assert.ok(merged.plugins.some((p) => p.name === 'remote-only'), '远端条目应保留');
+    assert.equal(merged.count, merged.plugins.length);
+    const again = await refreshCatalogFile(mergeHome, {});
+    assert.equal(again, false, '补回后再次刷新应幂等');
+  } finally {
+    if (originalFetch === undefined) delete globalThis.fetch;
+    else globalThis.fetch = originalFetch;
+  }
+  ok('远端刷新后补回随包固定插件且幂等');
 
   console.log(`check-dshm-market-policy：${count} 项通过`);
 } finally {

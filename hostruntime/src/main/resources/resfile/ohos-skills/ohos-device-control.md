@@ -41,11 +41,11 @@ whenToUse: 用户明确要求操作手机/折叠屏/平板的本机 App，或任
 
 ## 3. 实操要点（来自真机验证）
 
-1. **确认焦点**：`device_observe` 首行给出 `应用=<包名> 页面=<pagePath>`。不是目标应用就先 `device_launch`（包名拉起，ability 可选），等 2–3 秒再观察，避免抓到启动中的空界面。
+1. **确认焦点**：`device_observe` 首行给出 `应用=<包名> 页面=<pagePath>`。不是目标应用就先 `device_launch`（包名拉起；ability 可选，省略时会自动尝试隐式入口并回退 EntryAbility/MainAbility），等 2–3 秒再观察，避免抓到启动中的空界面。
 2. **忽略非目标窗口节点**：dump 会带上状态栏（时间、电量、网速）、输入法按键（KeyMenu/KeyCustom）、悬浮球（LiveMetaBall）等系统的窗口。它们不属于目标页面，**不要点**；用户说“别动那个球/别关窗口”时尤其注意。
 3. **文本节点常常不可点**：可点区域通常是包住它的父容器（Row/ListItem）。按文本点击点在其中心一般能落到父容器上；若界面没变化，改点同一行区域的中点（bounds 上下扩展），而不是继续重复点同一个像素。
 4. **一次观察拿全**：`device_observe` 默认返回 60 个节点；大界面用 `snapshotId` + `offset` 翻页（快照 30 秒有效），一次确认“当前页 + 下一步控件 + 有无弹窗”。
-5. **输入**：先 `device_tap` 聚焦输入框，再 `device_input`；不支持引号、分号、竖线、美元符号等组合字符，遇到就分段输入或换路径。软键盘会遮挡列表底部，必要时先 `device_key` Back 收起再观察。
+5. **点击/输入**：`device_tap` 会自动识别无障碍“单击聚焦、双击执行”提示并改用 `doubleClick`，也可显式传 `double_click`。先 `device_tap` 聚焦输入框，再 `device_input`；不支持引号、分号、竖线、美元符号等组合字符，遇到就分段输入或换路径。软键盘会遮挡列表底部，必要时先 `device_key` Back 收起再观察。
 6. **滑动**：`device_swipe` 优先 `direction`（up/down/left/right）；长列表/长文章一次滚足够距离，每次滚动后重新 observe（旧快照的节点和坐标会失效）。
 7. **返回/回桌面**：`device_key` 的 Back / Home / Power；长按类操作先短按定位，确认无误再长按目标。
 8. **别重复观察**：坐标有效期内不要连续 observe；每次动作之后再观察验证。

@@ -243,6 +243,10 @@
     {
       "name": "shortcut_task_status",
       "value": "Task status"
+    },
+    {
+      "name": "shortcut_recovery_mode",
+      "value": "Recovery mode"
     }
   ]
 }

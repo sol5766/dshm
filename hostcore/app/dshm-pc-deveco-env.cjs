@@ -67,16 +67,47 @@ function wrapperEnvLines(tech, userHome) {
   return lines;
 }
 
+/* 让 devecocli 内部解析到的 CLT hdc 路径改走 DSHM 本机 hdc 包装器。 */
+const DEVECO_HDC_HOOK_SOURCE = `'use strict';
+const cp = require('node:child_process');
+const target = process.env.DSHM_HDC_WRAPPER || '';
+if (target.length > 0) {
+  const shouldRewrite = (command) => typeof command === 'string'
+    && /(^|\\/)sdk\\/default\\/openharmony\\/toolchains\\/hdc$/.test(command);
+  for (const name of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
+    const original = cp[name];
+    if (typeof original !== 'function') continue;
+    cp[name] = function patchedHdcCommand(command, ...rest) {
+      if (shouldRewrite(command)) return original.call(this, target, ...rest);
+      return original.apply(this, arguments);
+    };
+  }
+}
+`;
+
 function buildWrapper(name, shebang, tech, userHome) {
   const lines = [shebang, `# DSHM PC ${name} wrapper（自动生成，源：dshm-pc-deveco-env.cjs）`, ...wrapperEnvLines(tech, userHome)];
   if (name === 'devecocli') {
-    lines.push(`exec ${shQuote(tech.nodePath)} ${shQuote(tech.devecocli.realPath)} "$@"`);
+    if (tech.hdcHookPath && tech.hdcWrapperPath) {
+      lines.push(`export DSHM_HDC_WRAPPER=${shQuote(tech.hdcWrapperPath)}`);
+      lines.push(`exec ${shQuote(tech.nodePath)} --require ${shQuote(tech.hdcHookPath)} ${shQuote(tech.devecocli.realPath)} "$@"`);
+    } else {
+      lines.push(`exec ${shQuote(tech.nodePath)} ${shQuote(tech.devecocli.realPath)} "$@"`);
+    }
   } else if (name === 'hvigorw') {
     lines.push(`exec ${shQuote(tech.nodePath)} ${shQuote(tech.hvigor.path)} "$@"`);
   } else if (name === 'ohpm') {
     lines.push(`exec ${shQuote(tech.ohpm.path)} "$@"`);
   } else if (name === 'hdc') {
-    lines.push(`exec ${shQuote(tech.hdc.path)} "$@"`);
+    /* 本机 2in1：hdc 包装器经 dshm-hdc-local.cjs 接管 list targets/shell/file/install，
+       走 DSHM 已授权的本机 hdcd 通道；-v/未知命令仍回退真实 CLT hdc。 */
+    if (tech.dshmHome) lines.push(`export DSHM_HOME=${shQuote(tech.dshmHome)}`);
+    if (tech.dshmSandboxHome) lines.push(`export DSHM_SANDBOX_HOME=${shQuote(tech.dshmSandboxHome)}`);
+    if (tech.hdcLocalCli) {
+      lines.push(`exec ${shQuote(tech.nodePath)} ${shQuote(tech.hdcLocalCli)} ${shQuote(tech.hdc.path)} "$@"`);
+    } else {
+      lines.push(`exec ${shQuote(tech.hdc.path)} "$@"`);
+    }
   } else if (name === 'deveco') {
     lines.push(`exec ${shQuote(tech.nodePath)} ${shQuote(tech.devecoCli)} "$@"`);
   }
@@ -153,6 +184,19 @@ function installPcDevecoWrappers(options = {}) {
     const result = { ok: false, error: tech.error, binDir, wrappers: [], generatedAt: new Date().toISOString() };
     writeWrapperStatus(home, result);
     return result;
+  }
+  tech.hdcLocalCli = path.join(__dirname, 'dshm-hdc-local.cjs');
+  tech.dshmHome = home;
+  tech.dshmSandboxHome = path.dirname(binDir);
+  const hdcHookPath = path.join(binDir, 'dshm-deveco-hdc-hook.cjs');
+  try {
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(hdcHookPath, DEVECO_HDC_HOOK_SOURCE, { encoding: 'utf8', mode: 0o644 });
+    tech.hdcHookPath = hdcHookPath;
+    tech.hdcWrapperPath = path.join(binDir, 'hdc');
+  } catch {
+    tech.hdcHookPath = '';
+    tech.hdcWrapperPath = '';
   }
   const shebang = readShebang(binDir);
   const specs = [

@@ -464,7 +464,7 @@ export class NodeRuntime implements RuntimePort {
    * —— 源码里那条 beta 撞端口的注释就是同一个坑。
    */
   async start(coreDir: string, homeDir: string, profile: string,
-    portOverride?: number): Promise<HostHandle> {
+    portOverride?: number, safeMode: boolean = false): Promise<HostHandle> {
     await this.ensureHostModulePaths();
     const port: number = (portOverride !== undefined && portOverride > 0)
       ? portOverride
@@ -508,17 +508,19 @@ export class NodeRuntime implements RuntimePort {
     const umlRootFile: string = this.abilityContext !== undefined
       ? `${this.abilityContext.filesDir}/dshm-uml-root.json` : '';
     const pcMode: boolean = AppStorage.get<boolean>('dshPcMode') === true;
+    const recoveryDir: string = this.sandboxHome.length > 0
+      ? `${this.sandboxHome}/dsh/recovery` : '';
     const env: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
       publicDownload, facts.form, facts.productModel, nativeTerminalOnly,
       familyModel, this.resolvedNativeLibsDir, this.resolvedResourceDir, this.pcResfileDir,
-      this.compileCacheDir, umlRootFile, entryModule, pcMode);
+      this.compileCacheDir, umlRootFile, entryModule, pcMode, recoveryDir, safeMode);
     hilog.info(DOMAIN, TAG,
       'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s nativeTerminalOnly=%{public}s pcMode=%{public}s',
       facts.form, facts.productModel, facts.model, familyModel.length > 0 ? familyModel : '(空)',
       entryModule.length > 0 ? entryModule : '(空)', nativeTerminalOnly ? 'true' : 'false',
       pcMode ? 'true' : 'false');
-    hilog.info(DOMAIN, TAG, 'startHost：入口=%{public}s 核心=%{public}s profile=%{public}s 端口=%{public}d',
-      this.entryScript, coreDir, profile, port);
+    hilog.info(DOMAIN, TAG, 'startHost：入口=%{public}s 核心=%{public}s home=%{public}s profile=%{public}s 端口=%{public}d safeMode=%{public}s',
+      this.entryScript, coreDir, homeDir, profile, port, safeMode ? '1' : '0');
     hilog.info(DOMAIN, TAG, 'startHost：DSHM_PUBLIC_DOWNLOAD=%{public}s（空=Host 会回退沙箱工作区）',
       publicDownload.length > 0 ? publicDownload : '(空)');
     hilog.info(DOMAIN, TAG, 'startHost：NODE_COMPILE_CACHE=%{public}s（空=不启用）',

@@ -52,6 +52,11 @@ const PROGRESS_GUARD_DEFAULTS = {
   cooldownMs: 30 * 1000,
 };
 const PROGRESS_GUARD_EXEMPT = new Set(['computer_stop', 'computer_request_access', 'computer_list_apps']);
+/* 屏幕摘要默认忽略的边缘比例：上边缘状态栏/时钟、下边缘手势提示条；可在 settings.observe.digestIgnore 覆盖。 */
+const DIGEST_IGNORE_DEFAULTS = { top: 0.015, bottom: 0.005, left: 0, right: 0 };
+/* 同目标重复动作保护：窗口内连续同一目标（坐标/等待）达到阈值后拒绝，逼模型重新观察。 */
+const ACTION_GUARD_WINDOW_MS = 20 * 1000;
+const ACTION_GUARD_SAME_LIMIT = 3;
 const MEMORY_MAX_ENTRIES = 128;
 const MEMORY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MEMORY_MAX_ASPECT_DELTA = 0.15;
@@ -133,6 +138,51 @@ function createCuaProgressGuard(options = {}) {
     openUntil = 0;
   };
   return { check, recordFailure, snapshot, reset, threshold, windowMs, cooldownMs };
+}
+
+/**
+ * P0-3：同一目标重复动作保护（与硬失败熔断互补）。
+ *   · 上一次同目标的动作已确认 changed:false ⇒ 立即拒绝再次执行，要求重新截图/换策略；
+ *   · 同目标在窗口内累计达到上限 ⇒ 拒绝，避免模型"点不动就再点一次"的死循环。
+ */
+function createCuaActionGuard(options = {}) {
+  const windowMs = Number.isFinite(Number(options.windowMs))
+    ? Math.max(1000, Number(options.windowMs)) : ACTION_GUARD_WINDOW_MS;
+  const limit = Number.isInteger(options.limit)
+    ? Math.min(6, Math.max(2, options.limit)) : ACTION_GUARD_SAME_LIMIT;
+  const nowFn = typeof options.now === 'function' ? options.now : () => Date.now();
+  let last = null;
+  const check = (key, now = nowFn()) => {
+    if (typeof key !== 'string' || key.length === 0 || last === null) return null;
+    if (last.key !== key || now - last.at > windowMs) return null;
+    if (last.changed === false) {
+      return {
+        code: 'stale_action',
+        message: '上一次对同一目标的操作没有引起画面变化（changed:false）；'
+          + '请先重新截图确认当前状态，再换策略或换目标，不要重复同一动作',
+      };
+    }
+    if (last.count >= limit - 1) {
+      return {
+        code: 'repeat_action_denied',
+        message: `同一目标在 ${Math.round(windowMs / 1000)}s 内已连续操作 ${last.count + 1} 次；`
+          + '请先 computer_get_state 重新观察或 computer_zoom 放大确认，不要继续重复',
+      };
+    }
+    return null;
+  };
+  const record = (key, changed, now = nowFn()) => {
+    if (typeof key !== 'string' || key.length === 0) return;
+    if (last !== null && last.key === key && now - last.at <= windowMs) {
+      last.count += 1;
+      last.at = now;
+      last.changed = changed === true ? true : (changed === false ? false : last.changed);
+      return;
+    }
+    last = { key, at: now, count: 1, changed: changed === true ? true : (changed === false ? false : null) };
+  };
+  const reset = () => { last = null; };
+  return { check, record, reset, snapshot: () => (last === null ? null : { ...last }), windowMs, limit };
 }
 
 function normalizeSearchText(text) {
@@ -326,14 +376,29 @@ function createControlMemoryStore(file, options = {}) {
 
 const SETTINGS_DEFAULTS = {
   enabled: false,
-  observe: { maxImageWidth: 1280, jpegQuality: 60 },
+  observe: { maxImageWidth: 1280, jpegQuality: 60, digestIgnore: { ...DIGEST_IGNORE_DEFAULTS } },
   timeouts: { bridgeMs: 10000, commandMs: 30000, actionMs: 15000 },
   policy: {
     denyBundles: ['com.dshm.dshmbeta', 'com.dshm.dshclient'],
     confirmDangerous: true,
     maxTextLength: MAX_TEXT_LENGTH,
+    sensitiveFailClosed: true,
   },
   cache: { shotsTtlHours: 24, maxFiles: 200 },
+};
+
+/*
+ * P0-5：高风险类别（可被 settings.policy.sensitiveCategories 覆盖/扩展）。
+ * 命中即 fail-closed，交还用户手动操作；宁可少做一步，也不把密码/支付界面交给模型。
+ * 只做模式匹配，不枚举"完整应用名单"——未列出的应用不会因此被误伤。
+ */
+const SENSITIVE_CATEGORY_DEFAULTS = {
+  banking: [
+    'com.icbc.*', 'com.ccb.*', 'com.abchina.*', 'com.bankcomm.*',
+    'com.cmbchina.*', 'com.spdb.*', 'com.citicbank.*', 'com.psbc.*',
+  ],
+  payment: ['com.huawei.wallet', 'com.unionpay.*', 'com.alipay.*', 'com.tencent.mobileqq.wallet'],
+  password_manager: ['com.huawei.password*', 'com.bitwarden.*', 'com.onepassword.*', 'com.agilebits.*'],
 };
 
 const TOOL_NAMES = [
@@ -357,6 +422,8 @@ const TOOL_NAMES = [
   'computer_select_text',
   'computer_record_start',
   'computer_record_stop',
+  'computer_actions',
+  'computer_journal',
 ];
 const TOOL_NAME_SET = new Set(TOOL_NAMES);
 
@@ -502,11 +569,36 @@ function normalizeSettings(raw) {
   const deny = Array.isArray(policy.denyBundles)
     ? policy.denyBundles.filter((item) => typeof item === 'string' && item.trim() !== '').map((item) => item.trim())
     : [...SETTINGS_DEFAULTS.policy.denyBundles];
+  const ignoreRaw = isPlainObject(observe.digestIgnore) ? observe.digestIgnore : {};
+  const ignoreRatio = (value, fallback) => {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(0.4, Math.max(0, Math.round(num * 10000) / 10000));
+  };
+  const categories = {};
+  for (const key of Object.keys(SENSITIVE_CATEGORY_DEFAULTS)) {
+    categories[key] = [...SENSITIVE_CATEGORY_DEFAULTS[key]];
+  }
+  if (isPlainObject(policy.sensitiveCategories)) {
+    for (const key of Object.keys(policy.sensitiveCategories)) {
+      const list = policy.sensitiveCategories[key];
+      if (Array.isArray(list)) {
+        categories[key] = list.filter((item) => typeof item === 'string' && item.trim() !== '')
+          .map((item) => item.trim());
+      }
+    }
+  }
   return {
     enabled: src.enabled === true,
     observe: {
       maxImageWidth: clampNumber(observe.maxImageWidth, 640, 2560, 1280),
       jpegQuality: clampNumber(observe.jpegQuality, 30, 95, 60),
+      digestIgnore: {
+        top: ignoreRatio(ignoreRaw.top, DIGEST_IGNORE_DEFAULTS.top),
+        bottom: ignoreRatio(ignoreRaw.bottom, DIGEST_IGNORE_DEFAULTS.bottom),
+        left: ignoreRatio(ignoreRaw.left, DIGEST_IGNORE_DEFAULTS.left),
+        right: ignoreRatio(ignoreRaw.right, DIGEST_IGNORE_DEFAULTS.right),
+      },
     },
     timeouts: {
       bridgeMs: clampNumber(timeouts.bridgeMs, 1000, 30000, 10000),
@@ -517,6 +609,8 @@ function normalizeSettings(raw) {
       denyBundles: deny,
       confirmDangerous: policy.confirmDangerous !== false,
       maxTextLength: clampNumber(policy.maxTextLength, 100, MAX_TEXT_LENGTH, MAX_TEXT_LENGTH),
+      sensitiveFailClosed: policy.sensitiveFailClosed !== false,
+      sensitiveCategories: categories,
     },
     cache: {
       shotsTtlHours: clampNumber(cache.shotsTtlHours, 1, 168, 24),
@@ -692,6 +786,27 @@ function resolveAppRef(args) {
   };
 }
 
+function matchBundlePattern(bundleId, pattern) {
+  if (typeof pattern !== 'string' || pattern.length === 0) return false;
+  if (pattern.endsWith('*')) return bundleId.startsWith(pattern.slice(0, -1));
+  return bundleId === pattern;
+}
+
+/** P0-5：返回命中的高风险类别名（banking/payment/password_manager…），未命中返回空字符串。 */
+function sensitiveCategoryOf(bundleId, settings) {
+  if (typeof bundleId !== 'string' || bundleId.length === 0) return '';
+  const categories = settings?.policy?.sensitiveCategories;
+  if (!isPlainObject(categories)) return '';
+  for (const name of Object.keys(categories)) {
+    const patterns = categories[name];
+    if (!Array.isArray(patterns)) continue;
+    for (const pattern of patterns) {
+      if (matchBundlePattern(bundleId, pattern)) return name;
+    }
+  }
+  return '';
+}
+
 function isDeniedBundle(bundleId, settings) {
   if (typeof bundleId !== 'string' || bundleId.length === 0) return false;
   // DSHM 自身（beta/release/generic）一律拒绝，防自我循环。
@@ -713,6 +828,15 @@ function assertAllowedBundles(appRef, settings, toolName) {
     throw fail('policy_denied',
       `${toolName}: 拒绝操作受保护/敏感的包名 ${appRef.bundle_id}（DSHM 自身或 policy.denyBundles 命中）；请交还用户手动操作`,
       false);
+  }
+  if (settings?.policy?.sensitiveFailClosed !== false) {
+    const category = sensitiveCategoryOf(appRef.bundle_id, settings);
+    if (category.length > 0) {
+      throw fail('sensitive_app',
+        `${toolName}: ${appRef.bundle_id} 属于高风险类别「${category}」，电脑控制默认不做自动化；`
+          + '请让用户手动完成，或由用户在设置中关闭 policy.sensitiveFailClosed 后再试',
+        false);
+    }
   }
 }
 
@@ -810,6 +934,7 @@ function registerComputerControl(ctx, options) {
     lastApp: null,
   };
   const progressGuard = createCuaProgressGuard(opts.progressGuard || {});
+  const actionGuard = createCuaActionGuard(opts.actionGuard || {});
   const memoryStore = createControlMemoryStore(path.join(home, 'computer-control-memory.json'));
 
   function bridgeExists() {
@@ -980,8 +1105,31 @@ function registerComputerControl(ctx, options) {
     }
   }
 
-  function clearIdleTimer() {
-    if (state.idleTimer !== null) {
+  /* P2-1：只读操作日志（审计同源，只有工具名/结果/耗时/bundle，不含文本或截图）。 */
+  function readAuditTail(limit) {
+    try {
+      const text = fs.readFileSync(auditFile, 'utf8').trim();
+      if (text.length === 0) return [];
+      const lines = text.split('\n').slice(-limit);
+      const entries = [];
+      for (const line of lines) {
+        try {
+          const entry = JSON.parse(line);
+          entries.push({
+            at: typeof entry.at === 'string' ? entry.at : '',
+            tool: typeof entry.tool === 'string' ? entry.tool : '',
+            ok: entry.ok === true,
+            ...(typeof entry.code === 'string' ? { code: entry.code } : {}),
+            ...(typeof entry.ms === 'number' ? { ms: entry.ms } : {}),
+            ...(typeof entry.bundle === 'string' && entry.bundle.length > 0 ? { bundle: entry.bundle } : {}),
+          });
+        } catch { /* 忽略损坏行 */ }
+      }
+      return entries;
+    } catch { return []; }
+  }
+
+  function clearIdleTimer() {    if (state.idleTimer !== null) {
       clearTimeout(state.idleTimer);
       state.idleTimer = null;
     }
@@ -1135,8 +1283,29 @@ function registerComputerControl(ctx, options) {
     };
   }
 
-  async function screenDigestOnce(timeouts) {
-    const result = await callBridge('screen_digest', {}, Math.min(timeouts.commandMs || 30000, 5000));
+  /** P0-3：按配置与最新截图算出内容区 ROI（image 坐标）；无法确定时返回 null（整屏）。 */
+  function digestRegionFor(settings, override) {
+    const shot = state.shot;
+    if (shot === null || !(shot.width > 0) || !(shot.height > 0)) return null;
+    const base = settings && settings.observe && isPlainObject(settings.observe.digestIgnore)
+      ? settings.observe.digestIgnore : {};
+    const cfg = { ...DIGEST_IGNORE_DEFAULTS, ...base, ...(isPlainObject(override) ? override : {}) };
+    const ratio = (value) => {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return 0;
+      return Math.min(0.4, Math.max(0, num));
+    };
+    const left = Math.floor(shot.width * ratio(cfg.left));
+    const right = shot.width - Math.floor(shot.width * ratio(cfg.right));
+    const top = Math.floor(shot.height * ratio(cfg.top));
+    const bottom = shot.height - Math.floor(shot.height * ratio(cfg.bottom));
+    if (right - left < 2 || bottom - top < 2) return null;
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  async function screenDigestOnce(timeouts, region) {
+    const args = region ? { region } : {};
+    const result = await callBridge('screen_digest', args, Math.min(timeouts.commandMs || 30000, 5000));
     const hash = typeof result?.hash === 'string' ? result.hash : '';
     if (hash.length === 0) throw fail('screenshot_unavailable', 'screen_digest 未返回有效 hash');
     return {
@@ -1144,11 +1313,15 @@ function registerComputerControl(ctx, options) {
       width: Number(result?.width) || 0,
       height: Number(result?.height) || 0,
       bytes: Number(result?.bytes) || 0,
+      region: region || null,
     };
   }
 
   async function verifyScreenChange(baseline, args, timeouts) {
     const timeoutMs = clampNumber(args?.verify_timeout_ms, VERIFY_TIMEOUT_MIN_MS, VERIFY_TIMEOUT_MAX_MS, VERIFY_TIMEOUT_DEFAULT_MS);
+    const region = baseline && baseline.region
+      ? baseline.region
+      : digestRegionFor(loadSettings(), args && args.digest_ignore);
     const started = Date.now();
     let changed = false;
     let stable = false;
@@ -1162,7 +1335,7 @@ function registerComputerControl(ctx, options) {
       await sleep(Math.min(intervalMs, Math.max(1, timeoutMs - (Date.now() - started))));
       polls += 1;
       try {
-        last = await screenDigestOnce(timeouts);
+        last = await screenDigestOnce(timeouts, region);
       } catch (error) {
         lastError = String(error?.message ?? error).slice(0, 120);
         continue;
@@ -1204,6 +1377,7 @@ function registerComputerControl(ctx, options) {
       receipt.width = last.width;
       receipt.height = last.height;
     }
+    if (region) receipt.region = region;
     if (lastError.length > 0) receipt.last_error = lastError;
     return receipt;
   }
@@ -1215,7 +1389,7 @@ function registerComputerControl(ctx, options) {
     let baseline = null;
     if (wantVerify) {
       try {
-        baseline = await screenDigestOnce(timeouts);
+        baseline = await screenDigestOnce(timeouts, digestRegionFor(loadSettings(), args && args.digest_ignore));
       } catch {
         baseline = null;
       }
@@ -1226,6 +1400,34 @@ function registerComputerControl(ctx, options) {
       return { action_sent: true, verification: { requested: true, skipped: true, reason: 'baseline_unavailable' } };
     }
     return { action_sent: true, verification: await verifyScreenChange(baseline, args, timeouts) };
+  }
+
+  /* P1-3：批量动作的单步参数白名单——不复制任意字段，也不透传 executeTool 之外的键。 */
+  const ACTION_STEP_FIELDS = {
+    click: ['target', 'mouse_button', 'click_count', 'modifiers', 'hold_ms', 'verify_change', 'verify_timeout_ms', 'digest_ignore'],
+    drag: ['from_target', 'from', 'to', 'to_target', 'modifiers', 'mouse_button', 'steps', 'duration_ms', 'verify_change', 'verify_timeout_ms', 'digest_ignore'],
+    scroll: ['target', 'scroll_direction', 'scroll_amount', 'delta_lines_x', 'delta_lines_y', 'verify_change', 'verify_timeout_ms', 'digest_ignore'],
+    type: ['text', 'target', 'strategy', 'verify_change', 'verify_timeout_ms', 'digest_ignore'],
+    paste: ['text', 'verify_change', 'verify_timeout_ms', 'digest_ignore'],
+    key: ['text', 'repeat', 'hold_seconds', 'verify_change', 'verify_timeout_ms', 'digest_ignore'],
+    wait: ['timeout_ms', 'digest_ignore'],
+  };
+  const ACTION_STEP_TOOLS = {
+    click: 'computer_click',
+    drag: 'computer_drag',
+    scroll: 'computer_scroll',
+    type: 'computer_type',
+    paste: 'computer_paste',
+    key: 'computer_key',
+    wait: 'computer_wait',
+  };
+  function actionStepArgsOf(kind, step) {
+    const fields = ACTION_STEP_FIELDS[kind];
+    const out = {};
+    for (const field of fields) {
+      if (step[field] !== undefined) out[field] = step[field];
+    }
+    return out;
   }
 
   async function executeTool(toolName, argsInput) {
@@ -1257,11 +1459,20 @@ function registerComputerControl(ctx, options) {
         };
       }
       if (toolName === 'computer_stop') {
+        actionGuard.reset();
         const result = await stopHelper(false);
         return { ...result, note: '已清理输入状态并停止 :cua 进程' };
       }
-      if (toolName === 'computer_perform_action') {
-        throw fail('action_unavailable',
+      if (toolName === 'computer_journal') {
+        const limit = clampNumber(args.limit, 1, 50, 20);
+        const entries = readAuditTail(limit);
+        scheduleIdleShutdown();
+        return {
+          entries,
+          note: '只读操作日志（最近若干条）：只有工具名/结果/耗时/目标 bundle，不含输入文本或截图内容；不能据此重放输入。',
+        };
+      }
+      if (toolName === 'computer_perform_action') {        throw fail('action_unavailable',
           'perform_action 需要无障碍元素索引，本平台没有无障碍树；请改用 computer_get_state 截图后按坐标 computer_click');
       }
       if (toolName === 'computer_set_value') {
@@ -1384,6 +1595,8 @@ function registerComputerControl(ctx, options) {
             }
           }
           state.lastApp = app;
+          /* 新一次观察即视为"重新看屏"，清掉同目标重复动作的计数。 */
+          if (includeScreenshot) actionGuard.reset();
           scheduleIdleShutdown();
           auditBundle = auditBundle || app?.bundle_id || '';
           return payload;
@@ -1470,14 +1683,17 @@ function registerComputerControl(ctx, options) {
         }
         case 'computer_wait': {
           const timeoutMs = clampNumber(args.timeout_ms, VERIFY_TIMEOUT_MIN_MS, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_DEFAULT_MS);
+          const waitDenied = actionGuard.check('wait');
+          if (waitDenied !== null) throw fail(waitDenied.code, waitDenied.message);
           let baseline = null;
           try {
-            baseline = await screenDigestOnce(timeouts);
+            baseline = await screenDigestOnce(timeouts, digestRegionFor(settings, args.digest_ignore));
           } catch (error) {
             if (error && error.code) throw error;
             throw fail('screenshot_unavailable', `等待画面变化前取基线失败：${error?.message ?? error}`);
           }
           const receipt = await verifyScreenChange(baseline, { verify_timeout_ms: timeoutMs }, timeouts);
+          actionGuard.record('wait', receipt.changed === true);
           scheduleIdleShutdown();
           const status = receipt.changed && receipt.stable
             ? 'changed' : (receipt.changed ? 'changing' : 'unchanged');
@@ -1593,8 +1809,12 @@ function registerComputerControl(ctx, options) {
         case 'computer_click': {
           const button = buttonOf(args.mouse_button);
           if (args.cua_toggle === 'down' || args.cua_toggle === 'up') {
+            const toggleKey = `mouse:${button}:${args.cua_toggle}`;
+            const toggleDenied = actionGuard.check(toggleKey);
+            if (toggleDenied !== null) throw fail(toggleDenied.code, toggleDenied.message);
             const ops = [{ op: args.cua_toggle === 'down' ? 'button_down' : 'button_up', button }];
             const result = await execOpsWithVerify(ops, args, undefined, timeouts);
+            actionGuard.record(toggleKey, result && result.verification ? result.verification.changed === true : null);
             scheduleIdleShutdown();
             return result;
           }
@@ -1610,6 +1830,9 @@ function registerComputerControl(ctx, options) {
             return { ...result, moved: true };
           }
           const holdMs = clampNumber(args.hold_ms, 0, 5000, 0);
+          const actionKey = `click:${x},${y}:${count}:${button}`;
+          const repeatDenied = actionGuard.check(actionKey);
+          if (repeatDenied !== null) throw fail(repeatDenied.code, repeatDenied.message);
           const ops = [{ op: 'move', x, y }];
           for (const key of mods) ops.push({ op: 'key_down', key });
           for (let i = 0; i < count; i += 1) {
@@ -1619,6 +1842,7 @@ function registerComputerControl(ctx, options) {
           }
           for (const key of [...mods].reverse()) ops.push({ op: 'key_up', key });
           const result = await execOpsWithVerify(ops, args, args.coordinate_space, timeouts);
+          actionGuard.record(actionKey, result && result.verification ? result.verification.changed === true : null);
           scheduleIdleShutdown();
           return result;
         }
@@ -1649,6 +1873,9 @@ function registerComputerControl(ctx, options) {
         }
         case 'computer_scroll': {
           const { x, y } = requireCoordinateTarget(args.target, toolName);
+          const scrollKey = `scroll:${x},${y}:${String(args.scroll_direction ?? 'down')}:${Number(args.scroll_amount) || 1}`;
+          const scrollDenied = actionGuard.check(scrollKey);
+          if (scrollDenied !== null) throw fail(scrollDenied.code, scrollDenied.message);
           let ops;
           if (args.delta_lines_x !== undefined || args.delta_lines_y !== undefined) {
             const dx = Math.min(10, Math.max(-10, Math.trunc(Number(args.delta_lines_x) || 0)));
@@ -1667,6 +1894,7 @@ function registerComputerControl(ctx, options) {
             ops = [{ op: 'move', x, y }, ...wheelOps(direction, args.scroll_amount)];
           }
           const result = await execOpsWithVerify(ops, args, args.coordinate_space, timeouts);
+          actionGuard.record(scrollKey, result && result.verification ? result.verification.changed === true : null);
           scheduleIdleShutdown();
           return result;
         }
@@ -1753,6 +1981,68 @@ function registerComputerControl(ctx, options) {
           state.recordingActive = false;
           scheduleIdleShutdown();
           return result;
+        }
+        /*
+         * P1-3：一次提交 1-4 个顺序原子动作。每步仍走 executeTool（同一门禁/坐标换算/
+         * 重复保护/校验），任一步抛错立即截断并把步号带回；验证显示 no-change 时
+         * 默认停止后续派发，避免模型"点不动还接着点"。
+         */
+        case 'computer_actions': {
+          const list = Array.isArray(args.actions) ? args.actions : [];
+          if (list.length === 0 || list.length > 4) {
+            throw fail('invalid_request', 'computer_actions 需要 actions 数组，1-4 个原子动作');
+          }
+          const stopOnNoChange = args.stop_on_no_change !== false;
+          const results = [];
+          let stoppedAt = 0;
+          let stoppedReason = '';
+          for (let index = 0; index < list.length; index += 1) {
+            const step = list[index];
+            if (!isPlainObject(step) || typeof step.kind !== 'string') {
+              throw fail('invalid_request', `第 ${index + 1} 步缺少 kind`);
+            }
+            const kind = step.kind.trim().toLowerCase();
+            const tool = ACTION_STEP_TOOLS[kind];
+            if (tool === undefined) {
+              throw fail('invalid_request', `第 ${index + 1} 步 kind 不支持：${kind}`);
+            }
+            let stepResult;
+            try {
+              stepResult = await executeTool(tool, actionStepArgsOf(kind, step));
+            } catch (error) {
+              const code = typeof error?.code === 'string' && error.code.length > 0 ? error.code : 'internal';
+              const message = error instanceof Error ? error.message : String(error);
+              throw fail(code, `computer_actions 第 ${index + 1} 步（${kind}）失败：${message}`,
+                error instanceof ComputerControlError ? error.actionSent === true : false);
+            }
+            const verification = stepResult && stepResult.verification;
+            results.push({
+              index: index + 1,
+              kind,
+              ok: true,
+              ...(verification ? { verification } : {}),
+              result: stepResult,
+            });
+            if (verification && verification.changed === false && stopOnNoChange) {
+              stoppedAt = index + 1;
+              stoppedReason = 'changed_false';
+              break;
+            }
+            if (step.stop_if_changed === true && verification && verification.changed === true) {
+              stoppedAt = index + 1;
+              stoppedReason = 'stop_if_changed';
+              break;
+            }
+          }
+          scheduleIdleShutdown();
+          return {
+            status: stoppedAt > 0 ? 'stopped' : 'ok',
+            steps: results,
+            ...(stoppedAt > 0 ? { stopped_at: stoppedAt, stopped_reason: stoppedReason } : {}),
+            note: stoppedAt > 0
+              ? '批量动作已提前停止；请重新观察当前界面后再决定下一步，不要原样重放剩余动作。'
+              : '批量动作已按顺序执行；请重新观察确认最终状态。',
+          };
         }
         default:
           throw fail('invalid_request', `unknown Computer Use tool: ${toolName}`);
@@ -2026,6 +2316,7 @@ function registerComputerControl(ctx, options) {
 module.exports = {
   registerComputerControl,
   createCuaProgressGuard,
+  createCuaActionGuard,
   createControlMemoryStore,
   CUA_HARD_FAILURE_CODES,
   textSimilarity,
@@ -2038,6 +2329,7 @@ module.exports = {
   requireCoordinateTarget,
   resolveAppRef,
   isDeniedBundle,
+  sensitiveCategoryOf,
   CURATED_APPS,
   TOOL_NAMES,
   BRIDGE_DIR_NAME,

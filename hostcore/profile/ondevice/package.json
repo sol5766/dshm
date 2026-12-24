@@ -10,9 +10,7 @@
         "@deepseek-ai/dsh-base",
         "@deepseek-ai/dsh-web-app"
       ],
-      "removeBundles": [
-        "@deepseek-ai/dsh-experimental-cot-translation-bundle"
-      ],
+      "removeBundles": [],
       "patchReload": "startup"
     }
   }

@@ -22,7 +22,7 @@ devecocli auth status 2>&1 | head -5
 ```
 
 - `node`、`devecocli`、`hvigorw`、`ohpm` 应能由 PATH 命中；缺失时先看下面的诊断读数，不要自己猜安装路径。
-- `hdc` 包装器指向 CLT 自带 hdc 客户端（`hdc -v` 可确认版本）；首次使用可能要设备授权或连接无线调试端口；`hdc list targets` 为空时如实报告，不要伪造 target。
+- `hdc` 包装器在 PC/2in1 把 `list targets / shell / file send|recv / install` 接到 DSHM 已授权的本机 hdcd 通道（`hdc -v` 仍回退 CLT 客户端）；`hdc list targets` 会返回本机 `127.0.0.1:<port>` 目标，`devecocli device list/run --skip-build/log/ui` 可直接使用。若本机 hdcd 授权未建立，命令会明确报错，不要伪造 target。
 - **签名材料先看**：`devecocli auth status` 不是已登录态时，先停下问用户要签名材料或完成 devecocli 登录，不要先构建再返工。
 
 ## 1. 真实读数（不要猜）
@@ -84,9 +84,13 @@ devecocli auth status 2>&1 | head -5
    hdc -t <target> shell "hilog -x | grep <bundle>"
    ```
 
-   若 `hdc list targets` 为空，先确认设备已开启无线调试并完成连接/授权；不要伪造 target 或安装成功。
+   若 `hdc list targets` 为空，先确认设备已开启无线调试并在 DSHM 设备控制中完成 hdcd 授权；不要伪造 target 或安装成功。PC 本机目标由 DSHM hdc 包装器映射到本机 hdcd，首次使用前需已完成设备控制授权。
    同一设备调试可用 `bm install -r -p <hap> <hsp>`（保留应用数据；**绝不 `bm uninstall`**）。
    PC 版 release/beta 已获批 `ALLOW_USE_BM` 与 `LOCAL_DEBUG_OTHER_APPS`，可在设置「开发环境（PC / 2in1）」查看两项权限的实时授权状态；未授权时先如实报告，不要假设命令一定可用。
+   DSHM 终端 / Agent 环境已内置 `aa`、`bm` 包装器（`bm install/clean/help`、`aa start/help` 经系统 `cliManager` / `ohos-aa`，`aa force-stop` 经 `appManager`；只读查询与 aa 调试子命令优先走本机已授权的 hdcd shell；**不要绕过包装器直接调 `/bin/aa`、`/bin/bm`**）：
+   - `bm install -r -p <hap> [hsp]`（工作区里的 `.hap`/`.hsp`/`.app` 路径会自动暂存到沙箱可见的 `/tmp`，安装后清理）、`bm clean -n <bundle> -c`、`bm help` 可用；`bm dump`（`-a/-g/-n/-l` 等）、`bm get -u`、`bm dump-dependencies` / `dump-shared` / `dump-overlay` 在本机 hdcd 通道可用时按系统 shell 身份执行并返回原生输出。
+   - `aa start -a <ability> -b <bundle> [-m <module>] [--ps key value ...]`（`--ps`/`--pi`/`--pb` 支持键值对或 JSON 对象）、`aa force-stop <bundle>`、`aa help` 可用；`aa dump`（如 `-l`）、`aa appdebug`（如 `-g`）、`aa pre-start` 经本机 hdcd 通道执行（`pre-start` 可能被系统权限 10107101 拒绝，属系统限制）；若本机无线调试未开启或 hdcd 授权未建立，包装器会明确提示需要本机 HDC 调试通道，不要伪造成功输出。
+   - 包装器依赖 DSHM 前台运行；若报 `dshm-cli-bridge: timed out` / `请确认 ... CliToolBridge`，先检查设置「开发环境（PC / 2in1）」的实时授权以及 `$DSHM_SANDBOX_HOME/cli-bridge/heartbeat`；若报本机 HDC 调试通道未就绪，请确认本机无线调试已开启并在设备控制中完成 hdcd 授权，不要伪造成功输出。
 
 5. **界面调试（仅本工作区构建的应用）**：
 

@@ -230,22 +230,31 @@ async function handleRequest(queueDir: string, req: OpenLinkRequest,
 /**
  * 显式拉起指定 bundle 的浏览器打开 URL。
  *
- * 只钉 `bundleName` + `viewData` + `browsable`（**不钉 abilityName** —— 由系统在该 bundle 内
- * 按 skills 解析，换浏览器版本/改 ability 名都不受影响）。
+ * 优先用隐式 Want（bundle + viewData + browsable + uri），由系统按 skills 解析；
+ * 部分浏览器冷启动时隐式 Want 会落空，再补一次带 `EntryAbility` 的显式 Want
+ * （海泰主 Ability 实测为 EntryAbility；失败仍由调用方回退 openLink）。
  */
 async function startBrowserBundle(bundle: string, url: string,
   abilityCtx: common.UIAbilityContext): Promise<boolean> {
+  const want: Want = {
+    bundleName: bundle,
+    action: 'ohos.want.action.viewData',
+    entities: ['entity.system.browsable'],
+    uri: url,
+  };
   try {
-    const want: Want = {
-      bundleName: bundle,
-      action: 'ohos.want.action.viewData',
-      entities: ['entity.system.browsable'],
-      uri: url,
-    };
     await abilityCtx.startAbility(want);
     return true;
   } catch (e) {
-    hilog.warn(DOMAIN, TAG, 'startAbility(%{public}s) 失败：%{public}s', bundle, String(e));
+    hilog.warn(DOMAIN, TAG, 'startAbility(%{public}s) 隐式拉起失败：%{public}s', bundle, String(e));
+  }
+  try {
+    want.abilityName = 'EntryAbility';
+    await abilityCtx.startAbility(want);
+    hilog.info(DOMAIN, TAG, 'startAbility(%{public}s) 显式拉起成功', bundle);
+    return true;
+  } catch (e) {
+    hilog.warn(DOMAIN, TAG, 'startAbility(%{public}s) 显式拉起失败：%{public}s', bundle, String(e));
     return false;
   }
 }

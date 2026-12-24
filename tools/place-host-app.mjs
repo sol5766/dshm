@@ -115,6 +115,13 @@ FILES.push('dshm-pc-shell-env.cjs');
 FILES.push('dshm-pc-toolchain.cjs');
 FILES.push('dshm-pc-deveco-env.cjs');
 FILES.push('dshm-deveco-cli.cjs');
+FILES.push('dshm-hdc-local.cjs');
+// PC CLI 工具桥（2026-12-23）：main.js 顶层 require；生成 aa/bm 包装器并交给 ArkTS cliManager。
+FILES.push('dshm-cli-bridge.cjs');
+// 恢复快照 / 安全模式（2026-12-23）：main.js 顶层 require；漏掉会被启动链吞成 diag，last-good/checkpoint 静默不写。
+FILES.push('dshm-recovery.cjs');
+// 问题反馈（2026-12-23）：main.js 顶层 require；漏掉会被启动链吞成 diag，问题反馈提交静默不可用。
+FILES.push('dshm-feedback.cjs');
 // DSHM 专属插件目录的默认 dshmarket policy（2026-12-18）：main.js 在核心树装载前
 // require；漏掉会被 try/catch 吞成一行 diag，市场不再自带 DSHM 专属收集。
 FILES.push('dshm-market-policy.cjs');

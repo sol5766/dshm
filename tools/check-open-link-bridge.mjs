@@ -73,7 +73,9 @@ function inspect(files) {
   ok(bridge.includes('startBrowserBundle(req.bundle, req.url, abilityCtx)'),
     '壳层：带 bundle 时优先显式 startAbility 拉起目标浏览器');
   ok(bridge.includes("action: 'ohos.want.action.viewData'") && bridge.includes("entities: ['entity.system.browsable']"),
-    '壳层：startAbility 的 Want 用 viewData + browsable（不钉 abilityName）');
+    '壳层：startAbility 的 Want 用 viewData + browsable（优先由 skills 解析）');
+  ok(bridge.includes("want.abilityName = 'EntryAbility'"),
+    '壳层：隐式 startAbility 冷启动失败时补显式 EntryAbility 拉起');
   ok(bridge.includes('isOpenableUrl(url)'), '壳层：二次校验只放行 http(s)');
   ok(bridge.includes('reapStale(queueDir, names)') && bridge.includes("n.endsWith('.req') || n.endsWith('.wip')"),
     '壳层：陈旧回收**包含 .req**（半截请求堵死队列的语音桥实证）');

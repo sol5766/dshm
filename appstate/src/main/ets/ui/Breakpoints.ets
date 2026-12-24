@@ -17,8 +17,20 @@ export enum LayoutMode {
   TRIPLE = 'triple'
 }
 
-/** 由窗口宽度推导档位 */
-export function layoutModeOf(widthVp: number): LayoutMode {
+/**
+ * 由窗口宽度推导档位。
+ *
+ * 2026-12-23 两条补充：
+ *   · 极窄分屏（< 360vp）强制单栏 —— 1:9 分屏时三栏会把主内容挤到不可用；
+ *   · 半折叠/悬停态强制双栏 —— 上内容 + 下操作的姿态不适合三栏并排。
+ */
+export function layoutModeOf(widthVp: number, halfFold: boolean = false): LayoutMode {
+  if (widthVp < Breakpoint.XS) {
+    return LayoutMode.SINGLE;
+  }
+  if (halfFold) {
+    return LayoutMode.DOUBLE;
+  }
   if (widthVp >= Breakpoint.LG) {
     return LayoutMode.TRIPLE;
   }

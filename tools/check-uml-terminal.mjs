@@ -10,9 +10,9 @@
  * “UML-only”的**可验证事实**：
  *
  *   ① 代码面：插件 lib 里不得再出现 QEMU 模块与引用；index 只接 UML 后端；
- *   ② 资产面：resfile/vm 里 UML 三件（initramfs / 内核镜像 / worker lib）+ guestpkgs
- *      在位，且 QEMU 资产（kernel_aarch64 / rootfs / efi-virtio.rom / libqemu /
- *      libslirp）不得回潮；
+ *   ② 资产面：resfile/vm 里 UML 三件（initramfs / 内核镜像 / worker lib）在位，
+ *      且 QEMU 资产（kernel_aarch64 / rootfs / efi-virtio.rom / libqemu /
+ *      libslirp）与构建期输入（guestpkgs / python-documents.pack）不得随包回潮；
  *   ③ 行为面：UML 命令脚本必须显式设置 UTF-8 locale（LANG/LC_ALL/LC_CTYPE=C.UTF-8）——
  *      这是「中文文件名显示 ?」的修复（guest 只有 busybox ls，非 UTF-8 locale 下会把
  *      非 ASCII 替换成 ?）；
@@ -75,7 +75,8 @@ async function evaluate(pluginRoot) {
     for (const name of ['libuml_kernel_image.so', 'libuml_shell_worker.so']) {
       need(existsSync(join(libsDir, name)), `UML 资产缺失：libs/${name}`);
     }
-    need(existsSync(join(vmDir, 'guestpkgs')), 'UML guest 包闭包目录缺失：resfile/vm/guestpkgs');
+    need(!existsSync(join(vmDir, 'guestpkgs')), '构建期 guestpkgs 不应随包：resfile/vm/guestpkgs');
+    need(!existsSync(join(vmDir, 'python-documents.pack')), '构建期 python-documents.pack 不应随包：resfile/vm/python-documents.pack');
     for (const name of ['kernel_aarch64', 'rootfs_aarch64.qcow2', 'efi-virtio.rom']) {
       need(!existsSync(join(vmDir, name)), `QEMU 资产不得回潮：resfile/vm/${name}`);
     }
