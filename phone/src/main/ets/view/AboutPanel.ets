@@ -400,7 +400,7 @@ export struct AboutPanel {
     Column() {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(16)
+          .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor([this.txtPrimary()])
       }

@@ -3758,9 +3758,24 @@ export struct MobileShell {
     return '连接状态、未识别事件与运行日志';
   }
 
-  /** 浮层头部是否需要返回按钮（添加模型返回模型设置）。 */
+  /** 浮层头部是否需要返回按钮：所有子页面统一把返回收到标题栏左侧。 */
   private sheetCanGoBack(): boolean {
-    return this.sheet === 'addmodel' || this.sheet === 'goal' || this.accountWebVisible();
+    if (this.sheet === 'addmodel' || this.sheet === 'goal' || this.accountWebVisible()) {
+      return true;
+    }
+    if (this.sheet === 'model' && this.modelPickShowList) {
+      return true;
+    }
+    if (this.sheet === 'permission' && this.permissionConfirmOpen) {
+      return true;
+    }
+    if (this.sheet === 'pairing' && this.pairingPage.length > 0) {
+      return true;
+    }
+    if (this.sheet === 'devicecontrol' && this.devicePage.length > 0) {
+      return true;
+    }
+    return this.sheet === 'harmony' && this.harmonyPage.length > 0;
   }
 
   private sheetGoBack(): void {
@@ -3775,6 +3790,26 @@ export struct MobileShell {
     if (this.sheet === 'goal') {
       this.sheet = 'composer';
       this.startComposerReveal();
+      return;
+    }
+    if (this.sheet === 'model' && this.modelPickShowList) {
+      this.closeModelPickList();
+      return;
+    }
+    if (this.sheet === 'permission' && this.permissionConfirmOpen) {
+      this.cancelPermissionConfirm();
+      return;
+    }
+    if (this.sheet === 'pairing' && this.pairingPage.length > 0) {
+      this.backPairingPage();
+      return;
+    }
+    if (this.sheet === 'devicecontrol' && this.devicePage.length > 0) {
+      this.backDevicePage();
+      return;
+    }
+    if (this.sheet === 'harmony' && this.harmonyPage.length > 0) {
+      this.backHarmonyPage();
     }
   }
 
@@ -10435,14 +10470,6 @@ export struct MobileShell {
         if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
-          Row() {
-            this.SheetBackPill('effort', 104)
-
-            Blank()
-          }
-          .width('100%')
-          .padding({ left: 2, top: 2 })
-
           ForEach(this.modelProviderGroups(), (group: ModelProviderGroup) => {
             Column({ space: 8 }) {
               Text(group.label)
@@ -10856,13 +10883,6 @@ export struct MobileShell {
   PermissionConfirmPage() {
     Scroll() {
       Column({ space: 14 }) {
-        Row() {
-          this.SheetBackPill('permission', 132)
-          Blank()
-        }
-        .width('100%')
-        .padding({ left: 2, right: 2, top: 2 })
-
         Column({ space: 16 }) {
           Row({ space: 12 }) {
             Stack({ alignContent: Alignment.Center }) {
@@ -13212,16 +13232,6 @@ export struct MobileShell {
   }
 
   @Builder
-  PairingBackRow() {
-    Row() {
-      this.SheetBackPill('pairing', 104)
-      Blank()
-    }
-    .width('100%')
-    .padding({ left: 2, right: 2, top: 2 })
-  }
-
-  @Builder
   PairingNoteCard() {
     Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.lightbulb'))
@@ -13291,8 +13301,6 @@ export struct MobileShell {
   PairingDetailPage() {
     Scroll() {
       Column({ space: 14 }) {
-        this.PairingBackRow()
-
         if (this.pairingPage === 'scan') {
           Column({ space: 16 }) {
             Text('扫码添加主机')
@@ -13676,16 +13684,6 @@ export struct MobileShell {
   }
 
   @Builder
-  DeviceBackRow() {
-    Row() {
-      this.SheetBackPill('device', 104)
-      Blank()
-    }
-    .width('100%')
-    .padding({ left: 2, right: 2, top: 2 })
-  }
-
-  @Builder
   DeviceNoteCard() {
     Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.lightbulb'))
@@ -13748,8 +13746,6 @@ export struct MobileShell {
   DeviceControlDetailPage() {
     Scroll() {
       Column({ space: 14 }) {
-        this.DeviceBackRow()
-
         if (this.devicePage === 'headset') {
           Column({ space: 16 }) {
             Text('耳机语音')
@@ -14129,16 +14125,6 @@ export struct MobileShell {
   }
 
   @Builder
-  HarmonyBackRow() {
-    Row() {
-      this.SheetBackPill('harmony', 104)
-      Blank()
-    }
-    .width('100%')
-    .padding({ left: 2, right: 2, top: 2 })
-  }
-
-  @Builder
   HarmonyNoteCard() {
     Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.lightbulb'))
@@ -14202,8 +14188,6 @@ export struct MobileShell {
   HarmonyDetailPage() {
     Scroll() {
       Column({ space: 14 }) {
-        this.HarmonyBackRow()
-
         if (this.harmonyPage === 'cloud') {
           Column({ space: 16 }) {
             Text('云同步与云备份')
@@ -15151,7 +15135,7 @@ export struct MobileShell {
     Column() {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(16)
+          .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor([Light.ICON])
       }
@@ -15168,83 +15152,6 @@ export struct MobileShell {
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-  }
-
-  /** 子页正文里的胶囊返回按钮：与关闭按钮同一套沉浸光感材质。 */
-  @Builder
-  SheetBackPillTabBar(kind: string) {
-    Column() {
-      Button({ type: ButtonType.Capsule, stateEffect: true }) {
-        Row({ space: 5 }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(15)
-            .fontColor([Light.TEXT_SECONDARY])
-          Text(kind === 'permission'
-            ? (this.permissionTarget === 'session' ? '会话权限' : '默认会话权限')
-            : (kind === 'pairing' ? '新增主机'
-              : (kind === 'device' ? '设备控制' : (kind === 'harmony' ? '鸿蒙特性' : '思考强度'))))
-            .fontSize(13)
-            .fontWeight(500)
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(1)
-        }
-        .width('100%')
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .alignItems(VerticalAlign.Center)
-      }
-      .width(kind === 'permission' ? 132 : 104)
-      .height(40)
-      .padding(0)
-      .backgroundColor(this.materialSupported ? Color.Transparent : (this.nativeDark ? '#1E2129' : '#FFFFFF'))
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
-      .border({ width: this.materialSupported ? 0 : 0.8, color: Light.TILE_BORDER })
-      .accessibilityText(kind === 'effort' ? '返回思考强度'
-        : (kind === 'permission'
-          ? (this.permissionTarget === 'session' ? '返回会话权限' : '返回默认会话权限')
-          : (kind === 'pairing' ? '返回新增主机' : (kind === 'device' ? '返回设备控制' : '返回鸿蒙特性'))))
-      .onClick(() => {
-        if (kind === 'effort') {
-          this.closeModelPickList();
-        } else if (kind === 'permission') {
-          this.cancelPermissionConfirm();
-        } else if (kind === 'pairing') {
-          this.backPairingPage();
-        } else if (kind === 'device') {
-          this.backDevicePage();
-        } else if (kind === 'harmony') {
-          this.backHarmonyPage();
-        }
-      })
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  /** 用 HdsTabs 承载胶囊返回按钮，保留系统材质的按压形变、高光与跟手光圈。 */
-  @Builder
-  SheetBackPill(kind: string, width: number) {
-    Stack({ alignContent: Alignment.Center }) {
-      HdsTabs() {
-        TabContent() {
-        }
-        .tabBar(this.SheetBackPillTabBar(kind))
-      }
-      .width(width + 32)
-      .height(80)
-      .position({ x: -16, y: -18 })
-      .vertical(false)
-      .scrollable(false)
-      .barPosition(BarPosition.End)
-      .barHeight(80)
-      .barBackgroundColor(Color.Transparent)
-      .barBackgroundBlurStyle(BlurStyle.NONE)
-      .hitTestBehavior(HitTestMode.Transparent)
-    }
-    .width(width)
-    .height(44)
   }
 
   @Builder
