@@ -115,6 +115,22 @@ export function controlMaterial(): uiMaterial.ImmersiveMaterial | undefined {
 }
 
 /**
+ * 原生 Toggle（Switch）开启系统沉浸光感的标记材质（API 26）。
+ * 官方约定：ToggleType.Switch 传入的材质对象仅作开关标记，实际视觉使用组件内部预设参数；
+ * 按官方示例传空基类 uiMaterial.Material，不要传自定义 materialColor/interactive 参数。
+ */
+export function toggleSystemMaterial(): uiMaterial.Material | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    return new uiMaterial.Material();
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/**
  * 系统自适应沉浸材质（API 26）：不指定档位，由系统沉浸光感配置与设备算力档位决定材质
  * 强度（对应 HDS 的 ADAPTIVE 语义）。用于抽屉/半模态等浮层，避免写死档位。
  * 可选 materialColor 只用于小幅调节浮层实心度；透明度不能太低，否则会盖掉材质滤镜/高光。

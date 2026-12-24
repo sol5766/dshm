@@ -27,7 +27,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { controlMaterial } from 'platform';
+import { toggleSystemMaterial } from 'platform';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -319,7 +319,7 @@ export struct CorePane {
                   .onChange((isOn: boolean) => {
                     this.onTogglePlugin(p.id, !isOn);
                   })
-                  .systemMaterial(controlMaterial())
+                  .systemMaterial(toggleSystemMaterial())
               }
             }
             .width('100%')

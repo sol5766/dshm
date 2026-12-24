@@ -115,7 +115,7 @@ import {
   PickOutcome,
   adaptiveMaterial,
   actionButtonMaterial,
-  controlMaterial,
+  toggleSystemMaterial,
   dialogMaterial,
   immersiveMaterialSupported,
   isOpenableUrl,
@@ -11982,12 +11982,11 @@ this.ComposerChip('camera', '拍照', false)
 
         if (item.kind === SettingKind.TOGGLE) {
           Toggle({ type: ToggleType.Switch, isOn: item.boolValue })
-            .selectedColor(Light.ACCENT)
             .enabled(this.settingWritable(item))
             .onChange((isOn: boolean) => {
               this.toggleSettingItem(item, isOn);
             })
-            .systemMaterial(controlMaterial())
+            .systemMaterial(toggleSystemMaterial())
         } else if (item.kind === SettingKind.TEXT && this.settingEditKey !== item.key) {
           Row({ space: 6 }) {
             Text(item.textValue.length > 0 ? item.textValue : '未设置')
@@ -13065,9 +13064,8 @@ this.ComposerChip('camera', '拍照', false)
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.pairIncludeToken })
-                .selectedColor(Light.ACCENT)
                 .onChange((isOn: boolean) => { this.pairIncludeToken = isOn; })
-                .systemMaterial(controlMaterial())
+                .systemMaterial(toggleSystemMaterial())
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13445,11 +13443,10 @@ this.ComposerChip('camera', '拍照', false)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus) })
-                .selectedColor(Light.ACCENT)
                 .onChange((isOn: boolean) => {
                   this.toggleHeadsetVoice(isOn);
                 })
-                .systemMaterial(controlMaterial())
+                .systemMaterial(toggleSystemMaterial())
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13543,11 +13540,10 @@ this.ComposerChip('camera', '拍照', false)
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.deviceAutoReconnect })
-                .selectedColor(Light.ACCENT)
                 .onChange((isOn: boolean) => {
                   this.saveDeviceAutoReconnect(isOn).catch((_err: Object) => {});
                 })
-                .systemMaterial(controlMaterial())
+                .systemMaterial(toggleSystemMaterial())
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13958,12 +13954,11 @@ this.ComposerChip('camera', '拍照', false)
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.floatingEnabled })
-                .selectedColor(Light.ACCENT)
                 .enabled(!this.floatingBusy)
                 .onChange((isOn: boolean) => {
                   this.saveFloating({ 'enabled': isOn }).catch((_err: Object) => {});
                 })
-                .systemMaterial(controlMaterial())
+                .systemMaterial(toggleSystemMaterial())
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -14060,12 +14055,11 @@ this.ComposerChip('camera', '拍照', false)
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.backgroundTransferEnabled })
-                .selectedColor(Light.ACCENT)
                 .onChange((isOn: boolean) => {
                   this.backgroundTransferEnabled = isOn;
                   BackgroundTransfer.confirm(isOn);
                 })
-                .systemMaterial(controlMaterial())
+                .systemMaterial(toggleSystemMaterial())
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -14086,12 +14080,11 @@ this.ComposerChip('camera', '拍照', false)
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.floatingPrivacy })
-                .selectedColor(Light.ACCENT)
                 .enabled(!this.floatingBusy)
                 .onChange((isOn: boolean) => {
                   this.saveFloating({ 'privacy': isOn }).catch((_err: Object) => {});
                 })
-                .systemMaterial(controlMaterial())
+                .systemMaterial(toggleSystemMaterial())
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })

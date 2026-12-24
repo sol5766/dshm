@@ -14,7 +14,7 @@
  */
 
 import { Fs, Radius, SettingItem, SettingKind, SettingOrigin, Sp, splitSettingKey } from 'appstate';
-import { controlMaterial } from 'platform';
+import { toggleSystemMaterial } from 'platform';
 
 /**
  * 选择项的显示文案：优先用选项自带的显示名，找不到就回退到取值本身。
@@ -221,7 +221,7 @@ export struct SettingRow {
           .onChange((on: boolean) => {
             this.onToggleSetting(this.item.key, on);
           })
-          .systemMaterial(controlMaterial())
+          .systemMaterial(toggleSystemMaterial())
       } else if (this.item.kind === SettingKind.CHOICE) {
         Text(this.valueLabelOf(this.item))
           .fontSize(Fs.SECONDARY)

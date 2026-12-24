@@ -17,7 +17,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { controlMaterial } from 'platform';
+import { toggleSystemMaterial } from 'platform';
 
 @Component
 export struct DiagnosticsPane {
@@ -300,7 +300,7 @@ export struct DiagnosticsPane {
           .onChange((on: boolean) => {
             this.onToggleTrace(on);
           })
-          .systemMaterial(controlMaterial())
+          .systemMaterial(toggleSystemMaterial())
       }
       .width('100%')
 
