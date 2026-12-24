@@ -4645,6 +4645,10 @@
       "value": "Other third-party npm dependencies (%d packages)"
     },
     {
+      "name": "desktop_about_design_refs",
+      "value": "Design references (sources/binaries not bundled, %d items)"
+    },
+    {
       "name": "desktop_about_footer",
       "value": "Every bundled third-party open-source component is listed above; this app uses no third-party library outside that list."
     },

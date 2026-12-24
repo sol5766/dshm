@@ -4765,6 +4765,10 @@
       "value": "其余第三方 npm 依赖（%d 个包）"
     },
     {
+      "name": "desktop_about_design_refs",
+      "value": "设计参考（未随包分发源码或二进制，%d 项）"
+    },
+    {
       "name": "desktop_about_footer",
       "value": "以上为随包全部第三方开源组件；本应用未使用上述清单之外的第三方开源库。"
     },

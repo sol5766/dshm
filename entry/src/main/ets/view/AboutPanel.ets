@@ -137,6 +137,8 @@ export struct AboutPanel {
   /** `@deepseek-ai/*`（随 dsh 核心分发的上游组件）单独成组，默认收起。 */
   @State private upstreamRows: string[] = [];
   @State private copyleftRows: string[] = [];
+  /** 设计参考项（未随包分发源码或二进制，仅列明方案出处）。 */
+  @State private designRefRows: string[] = [];
   @State private selfLibsLine: ResourceStr = '';
   @State private selfLibsPresent: boolean = false;
   @State private supportRows: SupportLinkRow[] = [];
@@ -208,6 +210,28 @@ export struct AboutPanel {
       this.nativeRows = this.rowsOf(root['nativeLibs'], false);
       this.ohpmRows = this.rowsOf(root['ohpm'], true);
       this.splitNpm(root['npm']);
+
+      /* 设计参考：未随包分发源码或二进制，仅在声明页列明方案出处与版权，不计入随包第三方库。 */
+      const refs = root['designReferences'] as Object[];
+      if (refs !== null && refs !== undefined && refs.length > 0) {
+        const rows: string[] = [];
+        for (let i = 0; i < refs.length; i++) {
+          const r = refs[i] as Record<string, Object>;
+          const name = r['name'] as string;
+          const ver = r['version'] as string;
+          const lic = r['license'] as string;
+          const copy = r['copyright'] as string;
+          const src = r['source'] as string;
+          const note = r['note'] as string;
+          const shownName = name !== null && name !== undefined ? name : this.resText($r('app.string.about_unknown_name'));
+          const shownVer = ver !== null && ver !== undefined && ver.length > 0 ? ` ${ver}` : '';
+          const shownCopy = copy !== null && copy !== undefined && copy.length > 0 ? `（${copy}）` : '';
+          const shownSrc = src !== null && src !== undefined && src.length > 0 ? `\n    来源：${src}` : '';
+          const shownNote = note !== null && note !== undefined && note.length > 0 ? `\n    说明：${note}` : '';
+          rows.push(`${shownName}${shownVer} - ${lic}${shownCopy}${shownSrc}${shownNote}`);
+        }
+        this.designRefRows = rows;
+      }
 
       const copyleft = root['copyleft'] as Object[];
       if (copyleft !== null && copyleft !== undefined) {
@@ -545,6 +569,15 @@ export struct AboutPanel {
                 .width('100%')
                 .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
               this.NumberedList(this.npmRows)
+              if (this.designRefRows.length > 0) {
+                Text($r('app.string.desktop_about_design_refs', this.designRefRows.length))
+                  .fontSize(Fs.CAPTION) /* was 12 */
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.textStrong())
+                  .width('100%')
+                  .padding({ top: Sp.S, bottom: 2 })  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token
+                this.NumberedList(this.designRefRows)
+              }
               Text($r('app.string.desktop_about_footer'))
                 .fontSize(11)  // token-exempt: 关于页紧随官方信息面板的排版密度，无对应 token（颜色无 token 体系）
                 .fontColor(this.textMuted())
