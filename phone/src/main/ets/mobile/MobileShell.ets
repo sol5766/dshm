@@ -715,8 +715,10 @@ export struct MobileShell {
   @State private featureSheetVisible: boolean = false;
   /** 首页输入区承载层宽度：随窗口变化，确保横向页签底栏材质区贴合输入卡。 */
   @State private homeComposerWidth: number = 380;
-  /** 首页输入浮层当前高度（vp）：随软键盘 RESIZE 连续变化，驱动输入卡的连续位置插值。 */
-  @State private homeOverlayHeight: number = 0;
+  /** 首页输入浮层上一次布局高度（vp）：用于判断视口高度变化并驱动输入卡位置过渡。 */
+  private homeOverlayHeight: number = 0;
+  /** 首页输入卡顶部位置（vp）：绝对定位，显式动画过渡，避免随窗口 RESIZE 的原生布局动画抖动。 */
+  @State private homeComposerY: number = -1;
   /** 首页/会话的纵向滚动偏移：让材质承载层和会话栏跟着内容一起滚动。 */
   @State private homeScrollY: number = 0;
   @State private detailScrollY: number = 0;
@@ -6333,34 +6335,43 @@ export struct MobileShell {
     .alignItems(HorizontalAlign.Center)
   }
 
+  private homeComposerTopY(height: number): number {
+    const h: number = height > 0 ? height : 805.037;
+    const pad: number = Math.max(0, Math.min(110, (h - 491) * 0.35));
+    return Math.max(0, (h - 340 - pad) / 2);
+  }
+
   /**
    * 沉浸光感材质仅对导航标题栏 / 横向 Tabs 底部 TabBar 生效。
    * 用一个单页签、透明背板的 HdsTabs 作为承载层，把输入卡放进底部 TabBar 区域；
-   * 外层再按视口居中，从而在不移动内容区结构的前提下获得真实系统材质。
+   * 外层按视口高度计算顶部 Y 并绝对定位，用显式动画过渡，避免窗口 RESIZE 的原生布局动画
+   * 先把承载层下推再拉回造成的输入卡抖动。
    */
   @Builder
   HomeComposerOverlay() {
-    Stack({ alignContent: Alignment.Center }) {
-      HdsTabs() {
-        TabContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Row() {
+        HdsTabs() {
+          TabContent() {
+          }
+          .tabBar(this.HomeComposerTabBar())
         }
-        .tabBar(this.HomeComposerTabBar())
+        .width(this.homeComposerWidth)
+        .height(340)
+        .vertical(false)
+        .barPosition(BarPosition.End)
+        .barHeight(340)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
-      .width(this.homeComposerWidth)
+      .width('100%')
       .height(340)
-      .vertical(false)
-      .barPosition(BarPosition.End)
-      .barHeight(340)
-      .barBackgroundColor(Color.Transparent)
-      .barBackgroundBlurStyle(BlurStyle.NONE)
+      .justifyContent(FlexAlign.Center)
+      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : this.homeComposerTopY(805.037) })
+      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .height('100%')
-    // 位置只随浮层实际高度连续变化：不再用 keyboardOpen 切换 padding/translate，
-    // 避免 RESIZE 与布尔状态不同步时输入卡先弹一段再回弹。
-    .padding({ bottom: this.homeOverlayHeight > 0
-      ? Math.max(0, Math.min(110, (this.homeOverlayHeight - 491) * 0.35))
-      : 110 })
     .translate({ y: -this.homeScrollY })
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
@@ -6371,6 +6382,14 @@ export struct MobileShell {
       const nextHeight: number = Number(newArea.height);
       if (nextHeight > 0 && Math.abs(nextHeight - this.homeOverlayHeight) > 0.5) {
         this.homeOverlayHeight = nextHeight;
+        const nextY: number = this.homeComposerTopY(nextHeight);
+        if (this.homeComposerY < 0) {
+          this.homeComposerY = nextY;
+        } else if (Math.abs(nextY - this.homeComposerY) > 0.1) {
+          this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, (): void => {
+            this.homeComposerY = nextY;
+          });
+        }
       }
     })
   }
