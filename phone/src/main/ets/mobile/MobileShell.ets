@@ -3470,7 +3470,7 @@ export struct MobileShell {
   private aboutSheetOptions(): SheetOptions {
     return {
       preferType: SheetType.BOTTOM,
-      height: 448,
+      height: 560,
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       dragBar: false,
       showClose: false,
