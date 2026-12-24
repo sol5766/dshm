@@ -12133,6 +12133,38 @@ this.ComposerChip('camera', '拍照', false)
     .alignItems(HorizontalAlign.Start)
   }
 
+  /**
+   * Scroll 边缘模拟渐隐：原生 fadingEdge 通过离屏 blendMode 实现，会截断子节点 systemMaterial，
+   * 这里改用不参与离屏混合的上下渐变遮罩，颜色对齐半模态玻璃底色，保住开关按压玻璃球效果。
+   */
+  @Builder
+  ScrollEdgeFade() {
+    Column() {
+      Column()
+        .width('100%')
+        .height(28)
+        .linearGradient({
+          angle: 180,
+          colors: this.nativeDark
+            ? [['#F217181C', 0], ['#0017181C', 1]]
+            : [['#F2E1E2E4', 0], ['#00E1E2E4', 1]]
+        })
+      Blank()
+      Column()
+        .width('100%')
+        .height(28)
+        .linearGradient({
+          angle: 0,
+          colors: this.nativeDark
+            ? [['#F217181C', 0], ['#0017181C', 1]]
+            : [['#F2E1E2E4', 0], ['#00E1E2E4', 1]]
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   @Builder
   SettingsGeneralContent() {
     Scroll() {
@@ -12173,7 +12205,8 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
+    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
+    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
   }
 
@@ -13129,7 +13162,8 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
+    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
+    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
   }
 
@@ -13582,7 +13616,8 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
+    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
+    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
   }
 
@@ -14123,7 +14158,8 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    // 不启用 fadingEdge：它会截断子节点系统材质，使沉浸光感开关按压旋钮退化为实心
+    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
+    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
   }
 
