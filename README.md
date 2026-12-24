@@ -16,7 +16,7 @@ HAP `libs/` 下的 ELF 不能作为命令直接 `exec`。可写目录中的原�
 
 **它不是 PC 上 dsh 的遥控器**，也不需要在电脑上常驻任何服务：装上即用，数据只在本机应用沙箱内。
 
-**当前版本**：`1.2.1 / 1010042`，端侧核心 `0.3.0-rc.4+dshm.50`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
+**当前版本**：`1.2.1 / 1010042`，端侧核心 `0.3.0-rc.4+dshm.51`（真源分别为 `AppScope/app.json5` 与 `hostcore/core-recipe.json`）。
 
 支持 HarmonyOS 手机 / 折叠屏 / 平板 / 2in1。三端各自独立 HAP（2026-12-01 起，经 AGC 包解析实测）：**`entry` = 2in1**、**`tablet` = 平板**、**`phone` = 手机**，共享 `hostruntime` HSP。三端各自改各自的：平板与手机（移动端）ArkTS 壳保持一致，entry（PC/2in1）不向移动端同步；共性功能三端同步落地。
 

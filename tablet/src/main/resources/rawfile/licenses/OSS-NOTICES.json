@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-24T06:14:05.269Z",
-  "coreVersion": "0.3.0-rc.4+dshm.50",
+  "generatedAt": "2026-12-24T15:56:23.269Z",
+  "coreVersion": "0.3.0-rc.4+dshm.51",
   "app": {
     "name": "DSHM",
     "license": "MIT License",
@@ -3706,12 +3706,6 @@
       "note": ""
     },
     {
-      "file": "libc++_shared.so",
-      "project": "LLVM libc++",
-      "license": "Apache-2.0 WITH LLVM-exception",
-      "note": ""
-    },
-    {
       "file": "libcairo.so",
       "project": "cairo",
       "license": "LGPL-2.1-or-later OR MPL-1.1",
@@ -3799,12 +3793,6 @@
       "file": "libjpeg.so",
       "project": "libjpeg-turbo",
       "license": "IJG OR BSD-3-Clause OR Zlib",
-      "note": ""
-    },
-    {
-      "file": "libkoffi.so",
-      "project": "koffi",
-      "license": "MIT",
       "note": ""
     },
     {
@@ -3990,16 +3978,10 @@
   ],
   "nativeLibsSource": {
     "dirCount": 52,
-    "builtApp": "hostruntime/build/phone/outputs/default/app/hostruntime-default.hsp",
-    "builtCount": 59
+    "builtApp": "",
+    "builtCount": 0
   },
-  "selfLibs": [
-    "libdshhost.so",
-    "libdshm-gitcompat.so",
-    "libentryprobe.so",
-    "libpython_runner.so",
-    "libsystem.so"
-  ],
+  "selfLibs": [],
   "designReferences": [
     {
       "name": "Freefall",

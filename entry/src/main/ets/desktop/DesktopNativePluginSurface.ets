@@ -2694,6 +2694,12 @@ export struct DesktopNativePluginSurface {
    */
   @State private bodyReady: boolean = false;
   /**
+   * action-card 壳页桥已回包（只要收到过一次快照即可）：此时页面已注入 body 隐藏 CSS，
+   * 可让 ArkWeb 上屏以解除后台页定时器冻结（会话列表加载 / openSession 重试依赖定时器）；
+   * 卡片是否放行仍只由 bodyReady 与页面精确可见属性决定，命中测试在 bodyReady 前保持 None。
+   */
+  @State private actionCardBridgeSeen: boolean = false;
+  /**
    * 会话面板两个官方工厂当前在屏的组合（`details` / `fold`）。
    * 只在组合变化时打一行诊断，证明原生在会话面板位置真的消费了页面上报的工厂挂载事实。
    */
@@ -4896,6 +4902,7 @@ export struct DesktopNativePluginSurface {
     this.emptyRegistrationLogged = false;
     this.cordisPending = false;
     this.bodyReady = false;
+    this.actionCardBridgeSeen = false;
     this.assistantEmpty = false;
     this.assistantStale = false;
     this.optionsEmpty = false;
@@ -8344,6 +8351,9 @@ export struct DesktopNativePluginSurface {
       return;
     }
     if (this.assistantActionsMode()) {
+      if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD && !this.actionCardBridgeSeen) {
+        this.actionCardBridgeSeen = true;
+      }
       this.applyAssistantActionsSnapshot(snapshot);
       return;
     }
@@ -10870,6 +10880,12 @@ export struct DesktopNativePluginSurface {
     }
     // 助手消息操作面只在"这条消息的目标 + 会话"都对上时露出；否则等超时。
     // 插件配置面同理：只有 stock 详情里的原版配置区块真的在屏上（ready）才露出页面。
+    // action-card：桥已回包即让 ArkWeb 上屏（页面已注入 body 隐藏 CSS，不露正文），
+    // 避免后台隐藏态冻结页面定时器，导致会话列表 / openSession 重试永不推进；
+    // 卡片放行与命中仍由 bodyReady 闸门决定（webHitTest 在 bodyReady 前恒为 None）。
+    if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD) {
+      return this.bodyReady || this.actionCardBridgeSeen ? 1 : 0;
+    }
     if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() ||
       this.sessionPanelMode() || this.pluginConfigMode()) {
       return this.bodyReady ? 1 : 0;

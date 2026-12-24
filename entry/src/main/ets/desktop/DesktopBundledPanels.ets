@@ -7,8 +7,8 @@ import type { DesktopNativeSidebarPanelSlot } from './DesktopNativePluginSurface
 import type { DesktopSurfaceManifest, DesktopSurfaceManifestEntry } from './DesktopSurfaceManifest';
 
 // Generated from the reviewed first-party client by tools/lib/qa-bundled-panels.mjs.
-// R238 合并上游后同步：coreVersion 0.3.0-rc.4+dshm.50，随附 client.js 已更新。
-const BUNDLED_PANEL_CORE: string = '0.3.0-rc.4+dshm.50';
+// R247 核心重打：coreVersion 0.3.0-rc.4+dshm.51，随附 client.js 不变。
+const BUNDLED_PANEL_CORE: string = '0.3.0-rc.4+dshm.51';
 const BUNDLED_PANEL_MODULE: string = '@deepseek-ai/dshm-remote-pc-entry';
 const BUNDLED_PANEL_DIGEST: string = '9109d52d76e5b989624bcdefa7d5dfc1dfbaa127d8366dcc687f5f5a01ad8a46';
 const BUNDLED_PANEL_BYTES: number = 142854;

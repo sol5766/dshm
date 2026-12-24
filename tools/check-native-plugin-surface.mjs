@@ -4812,6 +4812,7 @@ function checkActionCard(source) {
   // 所以首帧就要有唯一精确卡片，先验「挂上」，再用后续快照验「判定」。
   const shortCard = card('card-1', 700);
   let roots = [root('card-1', 's', [shortCard])];
+  const flatCards = [];
   const state = boot(source, 'action-card', {
     globals: {
       __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 's',
@@ -4826,7 +4827,11 @@ function checkActionCard(source) {
       clearTimeout: () => {},
       innerHeight: 800,
     },
-    querySelectorAll: (selector) => selector === '[data-dshm-native-action-card-turn]' ? roots : [],
+    querySelectorAll: (selector) => {
+      if (selector === '[data-dshm-native-action-card-turn]') return roots;
+      if (selector === '[data-action-card]') return flatCards;
+      return [];
+    },
   });
   const api = state.api;
   assert.equal(typeof api, 'object', 'the action-card mode must publish its surface api');
@@ -4858,6 +4863,27 @@ function checkActionCard(source) {
   assert.equal(api.snapshot().status, 'assistant-actions-ambiguous');
   roots = [root('card-1', 's', [card('card-2')])];
   assert.equal(api.snapshot().status, 'assistant-actions-target-mismatch');
+
+  // 容错兜底：turn-root 包裹缺失时，文档内唯一匹配卡 id 的标记仍判 ready，挂上可见属性。
+  flatCards.length = 0;
+  const looseCard = card('card-1', 700);
+  flatCards.push(looseCard);
+  roots = [];
+  snapshot = api.snapshot();
+  assert.equal(snapshot.ready, true);
+  assert.equal(snapshot.status, 'ready');
+  // 兜底多命中 ⇒ ambiguous；卡 id 不符 ⇒ missing；包裹会话属性不符 ⇒ target-mismatch。
+  flatCards.push(card('card-1', 700));
+  assert.equal(api.snapshot().status, 'assistant-actions-ambiguous');
+  flatCards.length = 0;
+  flatCards.push(card('card-2', 700));
+  assert.equal(api.snapshot().status, 'assistant-actions-missing');
+  const looseSession = card('card-1', 700);
+  looseSession.setAttribute('data-dshm-native-plugin-session', 'other');
+  flatCards.length = 0;
+  flatCards.push(looseSession);
+  assert.equal(api.snapshot().status, 'assistant-actions-target-mismatch');
+  flatCards.length = 0;
 
   // 长内容（innerHeight=800，留 32px 边）：同一张卡必须落到有界滚动；变短后释放。
   const tallCard = card('card-1', 900);

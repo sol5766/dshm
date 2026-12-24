@@ -13245,7 +13245,32 @@ function scanActionCard(target) {
 	} catch (error) {
 		return fail('assistant-actions-missing');
 	}
-	if (list.length === 0) return fail('assistant-actions-missing');
+	if (list.length === 0) {
+		// 容错兜底：chat hook 的 turn-root 包裹在历史回放 / hook 条件未命中时整体缺失，
+		// 此时动作卡由 action-cards 包直接落在文档里。仍按卡 id 在文档内取唯一标记，
+		// 保留「唯一标记 + 卡 id 校验 + 多命中拒绝」；包裹会话属性只在节点携带时校验。
+		let allCards = [];
+		try {
+			allCards = document.querySelectorAll(ACTION_CARD_MARKER_SELECTOR);
+		} catch (error) {
+			return fail('assistant-actions-missing');
+		}
+		const fallbackCards = [];
+		for (let i = 0; i < allCards.length; i++) {
+			if (readAssistantActionsAttrText(allCards[i], ACTION_CARD_MARKER_ATTR) === target.cardId) {
+				fallbackCards.push(allCards[i]);
+			}
+		}
+		if (fallbackCards.length === 0) return fail('assistant-actions-missing');
+		if (fallbackCards.length > 1) return fail('assistant-actions-ambiguous');
+		const fallbackMarker = fallbackCards[0];
+		const fallbackSession = readAssistantActionsAttrText(fallbackMarker, ACTION_CARD_SESSION_ATTR);
+		if (fallbackSession !== '' && fallbackSession !== target.sessionId) {
+			return fail('assistant-actions-target-mismatch');
+		}
+		applyCardScrollGuard(fallbackMarker);
+		return { status: 'ready', children: fallbackCards.length, marker: fallbackMarker };
+	}
 	if (list.length > 1) return fail('assistant-actions-ambiguous');
 	const root = list[0];
 	const ownerTurn = readAssistantActionsAttrText(root, ACTION_CARD_ROOT_ATTR);
