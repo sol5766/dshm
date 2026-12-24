@@ -1,0 +1,106 @@
+<!doctype html>
+<!--
+  离线 fixture：左侧栏壳层（g4-sidebar-shell）。
+  DOM 锚定随包核心树 dsh-client-ui-sidebar/src/client/SidebarRoot.tsx；
+  品牌行 / 新建会话行 / 面板列表 / 滚动区 / 底部区几何取自
+  SidebarRoot.module.css（.root/.logoRow/.brandIdentity/.brandMark/.brandName/
+  .newSessionRow/.newSession/.panelList/.panelEntry/.panelRow/.panelGlyph/.panelTitle/
+  .scrollRegion/.scrollArea/.regionArea/.footArea/.footerActions/.settingsArea）。
+  样式由 capture-offline.mjs 从核心树注入 base.css + design-platform.css +
+  SidebarRoot.module.css；本文件只放静态结构与合成样本，不发起任何网络请求。
+  并列呈现：面板普通行、选中行（panelEntryActive）、工作区合成会话行；
+  会话数据来自宿主工作区，离线为合成样本。折叠（rail）态栏宽与拖动区由真机复核。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 0; height: 560px; }
+      .stage .root { height: 560px; width: 260px; }
+      .workspaceRow {
+        display: flex; align-items: center; gap: 6px; min-height: 32px;
+        padding: 5px 12px; border-radius: var(--dsw-radius-md);
+        color: var(--dsw-alias-label-primary); font: inherit; line-height: 22px;
+        text-align: left;
+      }
+      .workspaceRow.rowSelected { background-color: var(--dsw-alias-interactive-bg-hover); }
+      .workspaceRow .rowTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .workspaceRow .rowTrailing { margin-left: auto; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="root" data-sidebar-shell data-key="sidebar-shell">
+        <div class="logoRow" data-window-drag="">
+          <span class="brandIdentity" aria-hidden="true">
+            <span class="brandMark">
+              <svg width="24" height="24" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 8.5c1.5-3 3.5-4.5 5.5-4.5s4 1.5 5.5 4.5c-1.5 3-3.5 4.5-5.5 4.5S4 11.5 2.5 8.5z" stroke-linejoin="round"/><circle cx="8" cy="8.5" r="1.6"/></svg>
+            </span>
+            <span class="brandName">DSHM</span>
+          </span>
+          <button type="button" class="iconButton toggle" aria-label="收起侧栏" data-key="sidebar-toggle">
+            <svg class="panelIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M9.5 3.5L5.5 8l4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <div class="newSessionRow">
+          <button type="button" class="newSession" aria-label="新建会话" data-key="new-session">
+            <span class="newSessionLabelMask"><span class="newSessionContent">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke-linecap="round"/></svg>
+              <span class="newSessionLabel">新建会话</span>
+            </span></span>
+          </button>
+        </div>
+
+        <div class="scrollRegion">
+          <div class="scrollArea">
+            <nav class="panelList" aria-label="面板">
+              <div class="panelEntry panelEntryWide panelEntryActive">
+                <button type="button" class="panelRow" aria-current="page" data-key="panel-chat">
+                  <span class="panelGlyph" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 3.5h11v7h-7l-3 3v-3z" stroke-linejoin="round"/></svg>
+                  </span>
+                  <span class="panelTitle">会话</span>
+                </button>
+              </div>
+              <div class="panelEntry panelEntryWide">
+                <button type="button" class="panelRow" data-key="panel-plugins">
+                  <span class="panelGlyph" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>
+                  </span>
+                  <span class="panelTitle">插件</span>
+                </button>
+              </div>
+            </nav>
+            <div class="regionArea">
+              <div class="workspaceRow rowSelected" data-key="session-row-selected">
+                <span class="rowTitle">选中会话行：离线合成样本</span>
+                <span class="rowTrailing">12:04</span>
+              </div>
+              <div class="workspaceRow" data-key="session-row-idle">
+                <span class="rowTitle">普通会话行：离线合成样本</span>
+                <span class="rowTrailing">11:58</span>
+              </div>
+              <div class="workspaceRow" data-key="session-row-idle-2">
+                <span class="rowTitle">第二条普通会话行</span>
+                <span class="rowTrailing">11:40</span>
+              </div>
+            </div>
+          </div>
+          <span class="scrollFade" aria-hidden="true"></span>
+        </div>
+
+        <div class="footArea">
+          <div class="footerActions"></div>
+          <div class="settingsArea">
+            <div class="panelRow" data-key="settings-seat">
+              <span class="panelGlyph" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.8M8 12.4v1.8M1.8 8h1.8M12.4 8h1.8M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M12.4 3.6l-1.3 1.3M4.9 11.1l-1.3 1.3" stroke-linecap="round"/></svg>
+              </span>
+              <span class="panelTitle">设置</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

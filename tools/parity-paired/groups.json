@@ -136,16 +136,25 @@
         {
           "id": "g1-commands-popup",
           "title": "命令弹出层（commands 候选）",
-          "fixture": null,
+          "fixture": "fixtures/g1-commands-popup.html",
           "webuiAnchors": [
-            { "package": "dsh-client-ui-commands", "path": "src/client/PopupSelectView.tsx" }
+            { "package": "dsh-client-ui-commands", "path": "src/client/PopupSelectView.tsx" },
+            { "package": "dsh-client-ui-commands", "path": "src/client/PopupSelectView.module.css" },
+            { "package": "dsh-client-ui-primitives", "path": "src/client/MenuSurface.module.css" },
+            { "package": "dsh-client-ui-primitives", "path": "src/client/MenuGroup.module.css" }
           ],
-          "cssAssets": [],
+          "cssAssets": [
+            "/dsh-client-ui-theme/src/styles/base.css",
+            "/dsh-client-ui-theme/src/styles/design-platform.css",
+            "/dsh-client-ui-primitives/src/client/MenuSurface.module.css",
+            "/dsh-client-ui-primitives/src/client/MenuGroup.module.css",
+            "/dsh-client-ui-commands/src/client/PopupSelectView.module.css"
+          ],
           "states": ["idle", "active", "disabled"],
-          "dataNote": "待锚定后补充命令行结构与 CSS。",
-          "selectors": [".viewport", ".item", ".groupTitle"],
-          "offline": { "status": "anchor-mapped" },
-          "gaps": ["commands 包 CSS 资产尚未列入；需先读 PopupSelectView.tsx 与其样式表。"],
+          "dataNote": "合成样本：搜索框、分组标题、普通行、高亮行、选中行、禁用行；命令清单与排序来自宿主注册。",
+          "selectors": [".surface", ".card", ".search", ".viewport", ".group", ".heading", ".row", ".rowActive", ".label", ".labelText", ".badge", ".detail", ".check"],
+          "offline": { "status": "fixture-ready" },
+          "gaps": ["候选集合与排序随宿主命令/插件注册变化，离线样本不代表真机；分组 sticky 标题底色由真机核对。"],
           "deviceSteps": ["真机唤起命令弹出层，核对候选分组、选中行与键盘导航。"]
         },
         {
@@ -483,19 +492,21 @@
         {
           "id": "g4-sidebar-shell",
           "title": "左侧栏：品牌 / 工作区 / 会话列表 / 底部菜单",
-          "fixture": null,
+          "fixture": "fixtures/g4-sidebar-shell.html",
           "webuiAnchors": [
-            { "package": "dsh-client-ui-sidebar", "path": "src/client/（SidebarRoot / WebBrand / workspaces / footer actions）" }
+            { "package": "dsh-client-ui-sidebar", "path": "src/client/SidebarRoot.tsx" },
+            { "package": "dsh-client-ui-sidebar", "path": "src/client/SidebarRoot.module.css" }
           ],
           "cssAssets": [
             "/dsh-client-ui-theme/src/styles/base.css",
-            "/dsh-client-ui-theme/src/styles/design-platform.css"
+            "/dsh-client-ui-theme/src/styles/design-platform.css",
+            "/dsh-client-ui-sidebar/src/client/SidebarRoot.module.css"
           ],
           "states": ["idle", "hover", "selected", "collapsed"],
-          "dataNote": "合成品牌区、工作区标题、若干会话行、底部动作；记录栏宽、品牌间距、行高。",
-          "selectors": [".sidebar", ".brandMark", ".brandName", ".workspaces", ".sessionRow", ".sidebarFooter"],
-          "offline": { "status": "anchor-mapped" },
-          "gaps": ["折叠态栏宽与拖动区在离线 fixture 中静态复现；真实会话数据留真机。"],
+          "dataNote": "合成品牌区、面板列表、工作区合成会话行、底部设置座；记录栏宽、品牌间距、行高。",
+          "selectors": [".root", ".logoRow", ".brandIdentity", ".brandMark", ".brandName", ".newSessionRow", ".newSession", ".panelList", ".panelEntry", ".panelRow", ".panelGlyph", ".panelTitle", ".regionArea", ".footArea", ".settingsArea"],
+          "offline": { "status": "fixture-ready" },
+          "gaps": ["会话列表由工作区槽位提供，离线为合成行；折叠 rail 态栏宽、拖动区与会话数据留真机复核。"],
           "deviceSteps": ["真机核对侧栏品牌、工作区、会话列表与底部菜单，含折叠/展开。"]
         },
         {
