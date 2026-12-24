@@ -532,7 +532,7 @@ export struct MobileShell {
   /** 主题双端同步：本地改了待写 Host / 正在写 Host（期间忽略旧快照回写，避免界面来回闪）。 */
   private themeSyncPending: boolean = false;
   private themeWriteBusy: boolean = false;
-  /** 会话模式面板：只编辑新会话默认权限；其内再以子页确认完全权限。 */
+  /** 权限浮层：首页/会话编辑当前会话权限（点击即乐观生效），我的页编辑新会话默认权限。 */
   @State private permissionTarget: string = 'default';
   @State private permissionDraft: string = '';
   @State private permissionConfirmOpen: boolean = false;
@@ -541,6 +541,13 @@ export struct MobileShell {
   @State private permissionNote: string = '';
   @State private permissionBusy: boolean = false;
   @State private permissionDone: boolean = false;
+  @State private optimisticSessionPermissionActive: boolean = false;
+  @State private optimisticSessionPermissionPreset: string = '';
+  private desiredSessionPermission: string = '';
+  private desiredSessionPermissionSession: string = '';
+  private desiredSessionPermissionKey: string = '';
+  private lastSavedSessionPermissionKey: string = '';
+  private permissionSaveChain: Promise<void> = Promise.resolve();
   private permissionBootRefreshed: boolean = false;
   private permissionCloseTimer: number = -1;
   private permissionGen: number = 0;
@@ -2175,6 +2182,13 @@ export struct MobileShell {
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     if (selectionChanged) {
       this.lastSelectedSession = snapshot.selectedSessionId;
+      this.optimisticSessionPermissionActive = false;
+      this.optimisticSessionPermissionPreset = '';
+      this.desiredSessionPermissionKey = '';
+    } else if (this.optimisticSessionPermissionActive
+      && snapshot.permissionsCurrent === this.optimisticSessionPermissionPreset) {
+      this.optimisticSessionPermissionActive = false;
+      this.optimisticSessionPermissionPreset = '';
     }
     // 默认模型只在 App 启动（当前选择尚为空或仍来自本地启动缓存）时作为初始选择；
     // Host 快照到达后核对：以 Host 的默认模型为准并回写本地缓存。
@@ -3502,7 +3516,7 @@ export struct MobileShell {
       return '选择模型';
     }
     if (this.sheet === 'permission') {
-      return '会话模式';
+      return this.permissionTarget === 'session' ? '会话权限' : '默认会话权限';
     }
     if (this.sheet === 'modelsettings') {
       return '模型设置';
@@ -3559,7 +3573,9 @@ export struct MobileShell {
         : '选择当前会话使用的模型与推理强度';
     }
     if (this.sheet === 'permission') {
-      return '选择新会话默认使用的权限模式';
+      return this.permissionTarget === 'session'
+        ? '选择当前会话的权限模式'
+        : '选择新会话默认使用的权限模式';
     }
     if (this.sheet === 'modelsettings') {
       return '默认模型、自定义模型提供方与模型目录';
@@ -3858,11 +3874,11 @@ export struct MobileShell {
   }
 
   private permissionLabel(): string {
-    const current: string = this.snap.permissionsCurrent;
+    const current: string = this.sessionPermissionValue();
     if (current.length === 0) {
       return '权限';
     }
-    return permissionLabelOf(current, this.snap.permissionOptions);
+    return this.permissionLabelForTarget(current, 'session');
   }
 
   private clearEffortTitleTimers(): void {
@@ -4664,11 +4680,12 @@ export struct MobileShell {
     this.permissionDone = false;
   }
 
-  /** 打开会话模式面板：始终编辑新会话默认权限，不再让用户在默认/当前会话之间切换。 */
-  private openPermissionSheet(_target: string = ''): void {
+  /** 打开权限浮层：首页/会话编辑当前会话权限，我的页编辑新会话默认权限。 */
+  private openPermissionSheet(target: string = 'default'): void {
+    const resolved: string = target === 'session' ? 'session' : 'default';
     this.clearPermissionSheetState();
-    this.permissionTarget = 'default';
-    this.permissionDraft = this.permissionCurrentFor('default');
+    this.permissionTarget = resolved;
+    this.permissionDraft = resolved === 'default' ? this.permissionCurrentFor('default') : '';
     this.notice = '';
     this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
     this.hub.refreshSettings().catch((_err: Object) => {});
@@ -4680,18 +4697,38 @@ export struct MobileShell {
       return this.snap.permissionDefaultOptions.length > 0
         ? this.snap.permissionDefaultOptions : this.snap.permissionOptions;
     }
-    return this.snap.permissionOptions;
+    return this.snap.permissionOptions.length > 0
+      ? this.snap.permissionOptions : this.snap.permissionDefaultOptions;
+  }
+
+  private sessionPermissionValue(): string {
+    if (this.optimisticSessionPermissionActive && this.optimisticSessionPermissionPreset.length > 0) {
+      return this.optimisticSessionPermissionPreset;
+    }
+    if (this.snap.permissionsCurrent.length > 0) {
+      return this.snap.permissionsCurrent;
+    }
+    if (this.snap.permissionDefaultPreset.length > 0) {
+      return this.snap.permissionDefaultPreset;
+    }
+    if (this.cachedPermissionPreset.length > 0) {
+      return this.cachedPermissionPreset;
+    }
+    return '';
   }
 
   private permissionCurrentFor(target: string): string {
-    if (target === 'default' && this.cachedPermissionActive) {
+    if (target === 'session') {
+      return this.sessionPermissionValue();
+    }
+    if (this.cachedPermissionActive) {
       return this.cachedPermissionPreset;
     }
-    return target === 'default' ? this.snap.permissionDefaultPreset : this.snap.permissionsCurrent;
+    return this.snap.permissionDefaultPreset;
   }
 
   private permissionDraftValue(): string {
-    return this.permissionDraft.length > 0 ? this.permissionDraft : this.permissionCurrentFor('default');
+    return this.permissionDraft.length > 0 ? this.permissionDraft : this.permissionCurrentFor(this.permissionTarget);
   }
 
   private permissionLabelForTarget(value: string, target: string): string {
@@ -4710,7 +4747,11 @@ export struct MobileShell {
   }
 
   private permissionConfirmDescription(): string {
-    return permissionConfirmCopy(this.permissionPending).description;
+    const text: string = permissionConfirmCopy(this.permissionPending).description;
+    if (this.permissionTarget === 'session') {
+      return text.replace('新会话', '当前会话');
+    }
+    return text;
   }
 
   private permissionConfirmAckLabel(): string {
@@ -4735,9 +4776,26 @@ export struct MobileShell {
     this.permissionNote = '';
   }
 
-  /** 点击权限项只改草稿；完全权限先进入子页确认，普通项由底部「设为默认」统一提交。 */
+  /** 点击权限项：会话权限立即乐观生效并后台等待 Host；默认权限只改草稿，由底部「设为默认」统一提交。 */
   private choosePermission(preset: string): void {
     if (!this.permissionCanEdit() || this.permissionBusy || this.permissionDone) {
+      return;
+    }
+    if (this.permissionTarget === 'session') {
+      if (preset === this.permissionCurrentFor('session')) {
+        this.permissionDraft = '';
+        this.permissionNote = '';
+        this.closeSheet();
+        return;
+      }
+      if (permissionNeedsConfirm(preset)) {
+        this.permissionPending = preset;
+        this.permissionAck = false;
+        this.permissionNote = '';
+        this.permissionConfirmOpen = true;
+        return;
+      }
+      this.applySessionPermissionSelection(preset);
       return;
     }
     if (preset === this.permissionCurrentFor('default')) {
@@ -4756,8 +4814,74 @@ export struct MobileShell {
     this.permissionNote = '';
   }
 
+  /** 会话权限乐观更新：UI 立即选中并关闭面板，Host 命令在串行队列里后台执行，失败再回滚提示。 */
+  private applySessionPermissionSelection(preset: string): void {
+    if (preset.length === 0) {
+      return;
+    }
+    this.permissionConfirmOpen = false;
+    this.permissionPending = '';
+    this.permissionAck = false;
+    this.permissionNote = '';
+    this.enqueueSessionPermission(preset);
+    this.closeSheet();
+  }
+
+  private enqueueSessionPermission(preset: string): void {
+    const sessionId: string = this.snap.selectedSessionId;
+    if (preset.length === 0 || sessionId.length === 0) {
+      return;
+    }
+    this.desiredSessionPermission = preset;
+    this.desiredSessionPermissionSession = sessionId;
+    this.desiredSessionPermissionKey = `${sessionId}|${preset}`;
+    this.lastSavedSessionPermissionKey = '';
+    this.optimisticSessionPermissionPreset = preset;
+    this.optimisticSessionPermissionActive = true;
+    this.notice = '';
+    this.permissionSaveChain = this.permissionSaveChain.then(async (): Promise<void> => {
+      await this.drainDesiredSessionPermission();
+    }).catch((_err: Object): void => {});
+  }
+
+  private async drainDesiredSessionPermission(): Promise<void> {
+    const key: string = this.desiredSessionPermissionKey;
+    if (key.length === 0 || key === this.lastSavedSessionPermissionKey) {
+      return;
+    }
+    if (this.desiredSessionPermissionSession !== this.snap.selectedSessionId) {
+      return;
+    }
+    const preset: string = this.desiredSessionPermission;
+    let note: ActionNotice;
+    try {
+      note = await this.hub.setSessionPermission(preset);
+    } catch (e) {
+      if (this.desiredSessionPermissionKey === key) {
+        this.optimisticSessionPermissionActive = false;
+        this.optimisticSessionPermissionPreset = '';
+        this.notice = `切换会话权限失败：${(e as Error).message}`;
+      }
+      return;
+    }
+    if (this.desiredSessionPermissionKey !== key) {
+      return;
+    }
+    const err: string = this.actionError(note, ['command.executed']);
+    if (err.length > 0) {
+      this.optimisticSessionPermissionActive = false;
+      this.optimisticSessionPermissionPreset = '';
+      const reason: string = note.code === 'permission.session.none' ? '请先选择一个会话'
+        : (note.code === 'offline' ? '当前未连接 Host' : err);
+      this.notice = `切换会话权限失败：${reason}`;
+      return;
+    }
+    this.lastSavedSessionPermissionKey = key;
+  }
+
   private onPermissionDefaultClick(): void {
-    if (this.permissionBusy || this.permissionDone || !this.permissionCanEdit()) {
+    if (this.permissionTarget !== 'default' || this.permissionBusy || this.permissionDone
+      || !this.permissionCanEdit()) {
       return;
     }
     const preset: string = this.permissionDraftValue();
@@ -4775,6 +4899,13 @@ export struct MobileShell {
   }
 
   private async applyPermission(preset: string): Promise<void> {
+    if (this.permissionTarget === 'session') {
+      if (preset.length === 0 || !this.permissionCanEdit()) {
+        return;
+      }
+      this.applySessionPermissionSelection(preset);
+      return;
+    }
     if (this.permissionBusy || this.permissionDone || preset.length === 0) {
       return;
     }
@@ -5823,6 +5954,15 @@ export struct MobileShell {
     return this.permissionChipLabel;
   }
 
+  private homeSessionPermissionLabel(): string {
+    const value: string = this.sessionPermissionValue();
+    if (value.length === 0) {
+      return this.homePermissionLabel();
+    }
+    const options: PermissionOption[] = this.permissionOptionsFor('session');
+    return permissionLabelOf(value, options.length > 0 ? options : this.snap.permissionDefaultOptions);
+  }
+
   private homePermissionGlyph(): WebUiGlyph {
     if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
       return permissionWebGlyph(this.cachedPermissionPreset);
@@ -5837,14 +5977,9 @@ export struct MobileShell {
   }
 
   private currentPermissionGlyph(): WebUiGlyph {
-    if (this.snap.permissionsCurrent.length > 0) {
-      return permissionWebGlyph(this.snap.permissionsCurrent);
-    }
-    if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
-      return permissionWebGlyph(this.cachedPermissionPreset);
-    }
-    if (this.snap.permissionDefaultPreset.length > 0) {
-      return permissionWebGlyph(this.snap.permissionDefaultPreset);
+    const current: string = this.sessionPermissionValue();
+    if (current.length > 0) {
+      return permissionWebGlyph(current);
     }
     return WebUiGlyph.SHIELD;
   }
@@ -5855,7 +5990,7 @@ export struct MobileShell {
     } else if (kind === 'workspace') {
       this.openWorkspaceSheet();
     } else if (kind === 'permission') {
-      this.openPermissionSheet('default');
+      this.openPermissionSheet('session');
     }
   }
 
@@ -6080,7 +6215,7 @@ export struct MobileShell {
               .fontSize(11)
               .fontColor([Light.WARNING])
           } else {
-            WebUiIcon({ glyph: this.homePermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
+            WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
           }
         }
         .width(22)
@@ -6089,7 +6224,7 @@ export struct MobileShell {
         .backgroundColor(kind === 'host' ? Light.ACCENT_SOFT : (kind === 'workspace' ? Light.WARNING_SOFT : Light.SUCCESS_SOFT))
         .alignContent(Alignment.Center)
 
-        Text(kind === 'permission' ? this.permissionChipLabel : label)
+        Text(kind === 'permission' ? this.homeSessionPermissionLabel() : label)
           .fontSize(11.5)
           .fontWeight(500)
           .letterSpacing(0.1)
@@ -6333,7 +6468,7 @@ export struct MobileShell {
         Row({ space: 8 }) {
           this.HomeMetaChip(this.activeHostLabel(), 'host')
           this.HomeMetaChip(this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip(this.permissionChipLabel, 'permission')
+          this.HomeMetaChip(this.homeSessionPermissionLabel(), 'permission')
         }
         .width('100%')
         .height(40)
@@ -7300,8 +7435,9 @@ export struct MobileShell {
   }
 
   private composerHint(): string {
-    if (this.snap.permissionsCurrent.length > 0) {
-      return `${this.activeHostLabel()} · 权限 ${this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')}`;
+    const current: string = this.sessionPermissionValue();
+    if (current.length > 0) {
+      return `${this.activeHostLabel()} · 权限 ${this.permissionLabelForTarget(current, 'session')}`;
     }
     return `${this.activeHostLabel()} · ${this.phaseLabel()}`;
   }
@@ -9736,7 +9872,7 @@ export struct MobileShell {
       } else if (kind === 'goal') {
         WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
       }
-      Text(label)
+      Text(kind === 'permission' ? this.permissionLabel() : label)
         .fontSize(12)
         .fontWeight(active ? 600 : 400)
         .fontColor(active ? Light.ACCENT : Light.TEXT_SECONDARY)
@@ -10316,6 +10452,9 @@ export struct MobileShell {
   }
 
   private permissionCanEdit(): boolean {
+    if (this.permissionTarget === 'session') {
+      return this.snap.selectedSessionId.length > 0 && this.permissionOptionsFor('session').length > 0;
+    }
     return this.snap.permissionDefaultPresent && this.snap.permissionDefaultWritable;
   }
 
@@ -10485,7 +10624,8 @@ export struct MobileShell {
           .backgroundColor(Light.DANGER_SOFT)
           .alignItems(VerticalAlign.Top)
         }
-        if (!this.snap.permissionDefaultPresent || !this.snap.permissionDefaultWritable) {
+        if (this.permissionTarget === 'default'
+          && (!this.snap.permissionDefaultPresent || !this.snap.permissionDefaultWritable)) {
           Row({ space: 8 }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
               .fontSize(15)
@@ -10504,8 +10644,25 @@ export struct MobileShell {
           .backgroundColor(Light.WARNING_SOFT)
           .alignItems(VerticalAlign.Top)
         }
+        if (this.permissionTarget === 'session' && this.snap.selectedSessionId.length === 0) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+              .fontSize(15)
+              .fontColor([Light.WARNING])
+            Text('请先选择一个会话后再设置当前会话权限。')
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(16)
+          .backgroundColor(Light.WARNING_SOFT)
+          .alignItems(VerticalAlign.Top)
+        }
 
-        if (this.permissionOptionsFor('default').length === 0) {
+        if (this.permissionOptionsFor(this.permissionTarget).length === 0) {
           Column({ space: 12 }) {
             this.WebEmptyCard(WebUiGlyph.SHIELD, '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
             Button('重新读取权限目录')
@@ -10523,8 +10680,8 @@ export struct MobileShell {
           .width('100%')
         } else {
           Column() {
-            ForEach(this.permissionOptionsFor('default'), (opt: PermissionOption, index: number) => {
-              this.PermissionOptionRow(opt, index === this.permissionOptionsFor('default').length - 1)
+            ForEach(this.permissionOptionsFor(this.permissionTarget), (opt: PermissionOption, index: number) => {
+              this.PermissionOptionRow(opt, index === this.permissionOptionsFor(this.permissionTarget).length - 1)
             }, (opt: PermissionOption) => `permission:${opt.value}`)
           }
           .width('100%')
@@ -10642,7 +10799,7 @@ export struct MobileShell {
             SymbolGlyph($r('sys.symbol.chevron_left'))
               .fontSize(15)
               .fontColor([Light.TEXT_SECONDARY])
-            Text('会话模式')
+            Text(this.permissionTarget === 'session' ? '会话权限' : '默认会话权限')
               .fontSize(13)
               .fontWeight(500)
               .fontColor(Light.TEXT_SECONDARY)
@@ -10653,7 +10810,7 @@ export struct MobileShell {
           .backgroundColor(this.nativeDark ? '#1E2129' : '#FFFFFF')
           .border({ width: 0.8, color: Light.TILE_BORDER })
           .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-          .accessibilityText('返回会话模式')
+          .accessibilityText(this.permissionTarget === 'session' ? '返回会话权限' : '返回默认会话权限')
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
           .onClick(() => { this.cancelPermissionConfirm(); })
           Blank()
@@ -12460,7 +12617,7 @@ export struct MobileShell {
                 .fontWeight(600)
                 .fontColor(Light.TEXT)
               Text(this.snap.selectedSessionId.length > 0
-                ? this.permissionLabelForTarget(this.snap.permissionsCurrent, 'session')
+                ? this.permissionLabelForTarget(this.sessionPermissionValue(), 'session')
                 : '未选择会话')
                 .fontSize(12)
                 .fontColor(Light.TEXT_SECONDARY)
@@ -15112,8 +15269,8 @@ export struct MobileShell {
       if (this.sheet === 'model' && !this.modelPickShowList && this.modelPickModel.length > 0) {
         this.ModelDefaultButton()
       }
-      if (this.sheet === 'permission' && !this.permissionConfirmOpen
-        && this.permissionOptionsFor('default').length > 0) {
+      if (this.sheet === 'permission' && this.permissionTarget === 'default'
+        && !this.permissionConfirmOpen && this.permissionOptionsFor('default').length > 0) {
         this.PermissionDefaultButton()
       } else if (this.sheet === 'permission' && this.permissionConfirmOpen) {
         this.PermissionConfirmButtonBar()
