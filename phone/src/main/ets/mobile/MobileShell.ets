@@ -12150,7 +12150,7 @@ this.ComposerChip('camera', '拍照', false)
             ? [['#F217181C', 0], ['#0017181C', 1]]
             : [['#F2E1E2E4', 0], ['#00E1E2E4', 1]]
         })
-      Blank()
+        .hitTestBehavior(HitTestMode.None)
       Column()
         .width('100%')
         .height(28)
@@ -12160,9 +12160,11 @@ this.ComposerChip('camera', '拍照', false)
             ? [['#F217181C', 0], ['#0017181C', 1]]
             : [['#F2E1E2E4', 0], ['#00E1E2E4', 1]]
         })
+        .hitTestBehavior(HitTestMode.None)
     }
     .width('100%')
     .height('100%')
+    .justifyContent(FlexAlign.SpaceBetween)
     .hitTestBehavior(HitTestMode.None)
   }
 
