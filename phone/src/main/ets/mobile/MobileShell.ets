@@ -532,6 +532,7 @@ export struct MobileShell {
   /** 主题双端同步：本地改了待写 Host / 正在写 Host（期间忽略旧快照回写，避免界面来回闪）。 */
   private themeSyncPending: boolean = false;
   private themeWriteBusy: boolean = false;
+  private themeWriteRetries: number = 0;
   /** 权限浮层：首页/会话编辑当前会话权限（点击即乐观生效），我的页编辑新会话默认权限。 */
   @State private permissionTarget: string = 'default';
   @State private permissionDraft: string = '';
@@ -1012,6 +1013,7 @@ export struct MobileShell {
 
   /** 设置原生界面主题：跟随系统 / 浅色 / 深色；同时写入 Host 的 ui-theme.preference，让 WebUI 跟随。 */
   private setNativeTheme(mode: string): void {
+    this.themeWriteRetries = 0;
     this.applyNativeThemeLocally(mode, true);
     this.themeSyncPending = true;
     this.pushThemePreferenceToHost();
@@ -1066,14 +1068,20 @@ export struct MobileShell {
     if (hostMode !== 'light' && hostMode !== 'dark' && hostMode !== 'system') {
       return;
     }
+    const localMode: string = AppStorage.get<string>(KEY_THEME_MODE) ?? (ThemeMode.SYSTEM as string);
     if (this.themeSyncPending) {
+      // 本地切换后 Host 设置可能还在路上：只有 Host 追平到当前本地模式才解除保护，
+      // 期间旧快照一律不能把本地主题回滚。
+      if (hostMode === localMode) {
+        this.themeSyncPending = false;
+        return;
+      }
       this.pushThemePreferenceToHost();
       return;
     }
     if (this.themeWriteBusy) {
       return;
     }
-    const localMode: string = AppStorage.get<string>(KEY_THEME_MODE) ?? (ThemeMode.SYSTEM as string);
     if (hostMode !== localMode) {
       this.applyNativeThemeLocally(hostMode, true);
     }
@@ -1095,16 +1103,46 @@ export struct MobileShell {
     }
     this.themeWriteBusy = true;
     this.hub.writeSetting('ui-theme.preference', desired as Object).then((result): void => {
-      this.themeWriteBusy = false;
-      this.themeSyncPending = false;
-      if (result.outcome !== SettingsWriteOutcome.OK) {
-        this.notice = `主题同步到 Host 失败：${result.message}`;
-      }
+      this.finishThemeWrite(desired, result.outcome === SettingsWriteOutcome.OK,
+        result.outcome === SettingsWriteOutcome.OK ? '' : result.message);
     }).catch((e: Error): void => {
-      this.themeWriteBusy = false;
-      this.themeSyncPending = false;
-      this.notice = `主题同步到 Host 失败：${e.message}`;
+      this.finishThemeWrite(desired, false, e.message);
     });
+  }
+
+  /** 写入收尾：写入期间用户又切了主题时继续同步最新值，而不是清掉 pending 让旧快照回滚。 */
+  private finishThemeWrite(written: string, ok: boolean, message: string): void {
+    this.themeWriteBusy = false;
+    const localMode: string = AppStorage.get<string>(KEY_THEME_MODE) ?? this.themeModeSetting;
+    if (ok) {
+      if (localMode !== written) {
+        this.themeWriteRetries = 0;
+        this.themeSyncPending = true;
+        this.pushThemePreferenceToHost();
+        return;
+      }
+      const hostMode: string = this.themePreferenceInSnapshot(this.hub.snapshot());
+      if (hostMode === localMode) {
+        this.themeSyncPending = false;
+        return;
+      }
+      if (this.themeWriteRetries < 2) {
+        this.themeWriteRetries += 1;
+        this.themeSyncPending = true;
+        this.pushThemePreferenceToHost();
+        return;
+      }
+      this.themeSyncPending = false;
+      return;
+    }
+    if (localMode !== written) {
+      this.themeWriteRetries = 0;
+      this.themeSyncPending = true;
+      this.pushThemePreferenceToHost();
+      return;
+    }
+    this.themeSyncPending = false;
+    this.notice = `主题同步到 Host 失败：${message}`;
   }
 
   private findSettingItem(key: string): SettingItem | undefined {
