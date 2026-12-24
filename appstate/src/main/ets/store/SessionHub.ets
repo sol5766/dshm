@@ -114,7 +114,8 @@ import {
   AGENT_PRESETS_READ_ENDPOINT,
   LLM_LIST_PROVIDERS_ENDPOINT,
   LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT,
-  PERMISSION_PRESETS_CATALOG_ENDPOINT
+  PERMISSION_PRESETS_CATALOG_ENDPOINT,
+  PERMISSION_PRESETS_SET_ENDPOINT
 } from 'dshcompat';
 import type { SessionEventShape, SlotBinding } from 'dshcompat';
 import { projectSessionList } from '../model/SessionList';
@@ -3841,20 +3842,39 @@ export class SessionHub {
   /**
    * 切换**当前会话**的权限预设。
    *
-   * 官方当前会话控件走 `/permission <preset>` 斜杠命令（与命令面板同一条路径），
-   * 而不是直接改投影。
+   * 走 `permissionPresets/set`（`{ sessionId, preset }`，由 `argsFor` 包进 `request`）。
+   * 这条依赖当前会话仍是 live Session；`commands/execute` 的 `/permission` 需要先拿到
+   * agentId（新会话可能尚未加载命令目录），不可靠且会撞参数契约。
    */
   async setSessionPermission(preset: string): Promise<ActionNotice> {
     if (!this.unaryReady) {
       return noticeWith('offline', 'action', 'permission.session');
     }
-    if (this.selectedSessionId.length === 0) {
+    const session: string = this.selectedSessionId;
+    if (session.length === 0) {
       return notice('permission.session.none');
     }
     if (preset.length === 0) {
       return notice('permission.session.empty');
     }
-    return this.executeCommand('/permission ' + preset);
+    const body: Record<string, Object> = {
+      'sessionId': session,
+      'preset': preset
+    };
+    const payload: Object | undefined = argsFor(PERMISSION_PRESETS_SET_ENDPOINT, body as Object);
+    if (payload === undefined) {
+      return noticeWith('contract.missing', 'endpoint', PERMISSION_PRESETS_SET_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(PERMISSION_PRESETS_SET_ENDPOINT, payload);
+    if (!result.ok) {
+      const f: RemoteFailure | undefined = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      const why: string = friendlyFailure(code, f === undefined ? '' : f.message);
+      this.record(`permissionPresets/set fail ${code}`);
+      return noticeWith('permission.session.failed', 'reason', why);
+    }
+    this.record(`permissionPresets/set ok ${preset}`);
+    return noticeWith('permission.session.set', 'preset', preset);
   }
 
   async executeCommand(name: string): Promise<ActionNotice> {

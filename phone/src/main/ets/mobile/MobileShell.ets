@@ -3330,7 +3330,7 @@ export struct MobileShell {
     if (pendingPreset.length > 0) {
       // 直接把首页所选权限补给刚创建的会话，再发送首条消息，避免首轮沿用全局默认
       const pNote: ActionNotice = await this.hub.setSessionPermission(pendingPreset);
-      const pErr: string = this.actionError(pNote, ['command.executed']);
+      const pErr: string = this.actionError(pNote, ['permission.session.set']);
       if (pErr.length > 0) {
         this.sending = false;
         this.notice = `设置新会话权限失败：${pErr}`;
@@ -5039,7 +5039,7 @@ export struct MobileShell {
     if (this.desiredSessionPermissionKey !== key) {
       return;
     }
-    const err: string = this.actionError(note, ['command.executed']);
+    const err: string = this.actionError(note, ['permission.session.set']);
     if (err.length > 0) {
       this.optimisticSessionPermissionActive = false;
       this.optimisticSessionPermissionPreset = '';
@@ -12823,7 +12823,7 @@ export struct MobileShell {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          Text('通过 Host 斜杠命令 /permission 切换当前会话权限，需要先选中会话。')
+          Text('通过 Host 权限预设接口切换当前会话权限，需要先选中会话。')
             .fontSize(11)
             .lineHeight(16)
             .fontColor(Light.TEXT_TERTIARY)
