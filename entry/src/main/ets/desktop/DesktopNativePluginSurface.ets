@@ -998,6 +998,10 @@ export interface DesktopNativePluginSnapshot {
   overlayActionRegions: DesktopNativeToastActionRegion[];
   /** 页面给出的失败原因（如 `menu-empty`）；空串表示没有额外原因。 */
   error: string;
+  /** 助手/动作卡扫描结论原样回传（`ready / assistant-actions-missing / -ambiguous / -target-mismatch / -empty`）；非助手族为空串。 */
+  status: string;
+  /** 动作卡/操作面扫描命中的后代节点数；非助手族为 0。 */
+  children: number;
   /** 命令菜单里用户显式选中了原版 `/file` 且原版文件选择器绑定已调用（先于原生系统选择器打开）；仅 command-menu 消费。 */
   attachmentRequested: boolean;
   /**
@@ -1176,6 +1180,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
   return { ready: false, sections: [], selected: '', closeRequested: false,
     details: false, fold: false,
     menuOpen: false, menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false, overlayActionRegions: [], error: '',
+    status: '', children: 0,
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
     sessionId: '', sidebarAction: '', sidebarPrompt: '',
     dockTabMenuId: '', contentHeight: 0, contributionMask: 0, inputTriggerRevision: -1,
@@ -1911,6 +1916,8 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const overlayVisible: boolean = getBoolean(root, 'overlayVisible') ?? false;
   const overlayInteractive: boolean = getBoolean(root, 'overlayInteractive') ?? false;
   const error: string = getString(root, 'error') ?? '';
+  const status: string = getString(root, 'status') ?? '';
+  const children: number = getNumber(root, 'children') ?? 0;
   const attachmentRequested: boolean = getBoolean(root, 'attachmentRequested') ?? false;
   // 会话必须由页面显式给出字符串（sidebar-more 允许真实的空串）：脚本对缺失 / 非字符串写 null，
   // 因此这里不带默认值，把"没报会话"与"报了空会话"区分开；超长值同样不再放行。
@@ -2225,6 +2232,7 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     details: sessionPanelDetails, fold: sessionPanelFold,
     menuOpen: menuOpen, menuItems: menuItems, commandSearch: commandSearch, overlayVisible: overlayVisible,
     overlayInteractive: overlayInteractive, overlayActionRegions: parseToastActionRegions(root), error: error,
+    status: status, children: children,
     attachmentRequested: attachmentRequested, commandDraftKind: commandDraftKind,
     commandDraftText: commandDraftText, commandDraftContinue: commandDraftContinue,
     sessionId: sessionId, sidebarAction: sidebarAction, sidebarPrompt: sidebarPrompt,
@@ -2694,6 +2702,8 @@ export struct DesktopNativePluginSurface {
   @State private assistantEmpty: boolean = false;
   /** 助手消息操作已过期 / 目标失配：失败卡必须同时给出重试与关闭。 */
   @State private assistantStale: boolean = false;
+  /** 助手/动作卡非就绪快照诊断的去重键（mode|session|target|status|error|selected），变化才打一行。 */
+  private assistantSnapshotDiagKey: string = '';
   /** 会话级选项浮层的可显示原生空态（页面针对精确会话报告 `hero-options-empty` / `sidebar-session-details-empty`）。 */
   @State private optionsEmpty: boolean = false;
   /** 通用扩展页的原生空态（页面 ready 且报告 `general-extensions-empty`）。 */
@@ -7398,6 +7408,8 @@ export struct DesktopNativePluginSurface {
           overlayInteractive: value.overlayInteractive === true,
           overlayActionRegions: overlayActionRegions,
           error: typeof value.error === "string" ? value.error : "",
+          status: typeof value.status === "string" ? value.status : "",
+          children: Number.isSafeInteger(value.children) ? value.children : 0,
           attachmentRequested: value.attachmentRequested === true,
           commandDraftKind: typeof value.commandDraftKind === "string" ? value.commandDraftKind : "",
           commandDraftText: typeof value.commandDraftText === "string" ? value.commandDraftText : null,
@@ -8820,6 +8832,25 @@ export struct DesktopNativePluginSurface {
 
   private applyAssistantActionsSnapshot(snapshot: DesktopNativePluginSnapshot): void {
     const exactSession: boolean = this.sessionId.trim().length > 0 && snapshot.sessionId === this.sessionId;
+    // R246：助手操作面 / 动作卡 / 助手渲染非就绪诊断（内联，避免独立方法未被宿主投影装配）。
+    // 只在三族模式、结论键变化时打一行：桥侧扫描 status / 命中数 / 错误 / 匹配位，便于离线区分
+    // 「桥未挂上」与「桥已回但扫描未命中」（missing / ambiguous / target-mismatch / empty）。
+    if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
+      this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER) {
+      if (!snapshot.ready) {
+        const exactTarget: boolean = this.assistantTargetId.length > 0 &&
+          snapshot.selected === this.assistantTargetId;
+        const selected: string = snapshot.selected.length > 12 ? snapshot.selected.slice(0, 12) : snapshot.selected;
+        const diagKey: string = `${this.mode}|${snapshot.sessionId}|${snapshot.selected}|${snapshot.status}|${snapshot.error}|${exactSession ? 1 : 0}|${exactTarget ? 1 : 0}`;
+        if (diagKey !== this.assistantSnapshotDiagKey) {
+          this.assistantSnapshotDiagKey = diagKey;
+          hilog.info(0x0D5A, 'DshPluginDiag', 'surface.snapshot mode=%{public}s ready=0 sess=%{public}d target=%{public}d status=%{public}s err=%{public}s children=%{public}d selected=%{public}s',
+            this.mode, exactSession ? 1 : 0, exactTarget ? 1 : 0, snapshot.status, snapshot.error,
+            snapshot.children, selected);
+        }
+      }
+    }
     // 只有当前消息的已渲染内容才能占据原生气泡。等待页面时保持透明，失效后释放原位空间。
     if (this.userSlotMode()) {
       const owned: boolean = exactSession && this.assistantTargetId.length > 0 &&
