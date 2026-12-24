@@ -9164,7 +9164,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     }
     .width('100%')
@@ -9981,7 +9980,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -10098,7 +10096,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -10367,7 +10364,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -10586,7 +10582,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
   /** 主页面与完全权限确认子页横向滑入滑出，交互与模型列表子页一致。 */
@@ -10925,7 +10920,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -11079,7 +11073,6 @@ this.ComposerChip('camera', '拍照', false)
         .width('100%')
         .layoutWeight(1)
         .align(Alignment.TopStart)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
       }
     }
@@ -11429,7 +11422,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -11544,7 +11536,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -11674,7 +11665,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -11745,7 +11735,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -11943,7 +11932,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -12039,7 +12027,6 @@ this.ComposerChip('camera', '拍照', false)
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
       } else if (item.kind === SettingKind.CHOICE && item.options.length > 0) {
         Scroll() {
@@ -12064,7 +12051,6 @@ this.ComposerChip('camera', '拍照', false)
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
       }
 
@@ -12133,45 +12119,9 @@ this.ComposerChip('camera', '拍照', false)
     .alignItems(HorizontalAlign.Start)
   }
 
-  /**
-   * Scroll 边缘模拟渐隐：原生 fadingEdge 通过离屏 blendMode 实现，会截断子节点 systemMaterial；
-   * 且两者挂在 Scroll 上时会在滚动视口裁剪底边留下 1px 亮线。
-   * 这里把渐变作为 Scroll 外层的普通兄弟节点叠放，既保住开关按压玻璃球，也避免底边断层。
-   */
-  @Builder
-  ScrollEdgeFade() {
-    Column() {
-      Column()
-        .width('100%')
-        .height(28)
-        .linearGradient({
-          angle: 180,
-          colors: this.nativeDark
-            ? [['#F217181C', 0], ['#0017181C', 1]]
-            : [['#F2E1E2E4', 0], ['#00E1E2E4', 1]]
-        })
-        .hitTestBehavior(HitTestMode.None)
-      Column()
-        .width('100%')
-        .height(28)
-        .linearGradient({
-          angle: 0,
-          colors: this.nativeDark
-            ? [['#F217181C', 0], ['#0017181C', 1]]
-            : [['#F2E1E2E4', 0], ['#00E1E2E4', 1]]
-        })
-        .hitTestBehavior(HitTestMode.None)
-    }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.SpaceBetween)
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   @Builder
   SettingsGeneralContent() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Scroll() {
+    Scroll() {
       Column({ space: 12 }) {
         if (this.settingsNote.length > 0) {
           Text(this.settingsNote)
@@ -12205,15 +12155,11 @@ this.ComposerChip('camera', '拍照', false)
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 24 })
-      }
-      .width('100%')
-      .height('100%')
-      .align(Alignment.TopStart)
-      .scrollBar(BarState.Off)
-      this.ScrollEdgeFade()
     }
     .width('100%')
     .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
   }
 
 @Builder
@@ -12405,7 +12351,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -12523,7 +12468,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -12626,7 +12570,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -12688,7 +12631,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -12824,7 +12766,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -12970,7 +12911,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -12982,7 +12922,6 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   PairingDetailPage() {
-    Stack({ alignContent: Alignment.TopStart }) {
     Scroll() {
       Column({ space: 14 }) {
         this.PairingBackRow()
@@ -13170,10 +13109,6 @@ this.ComposerChip('camera', '拍照', false)
     .height('100%')
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
-    this.ScrollEdgeFade()
-    }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
@@ -13450,7 +13385,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -13462,7 +13396,6 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   DeviceControlDetailPage() {
-    Stack({ alignContent: Alignment.TopStart }) {
     Scroll() {
       Column({ space: 14 }) {
         this.DeviceBackRow()
@@ -13627,10 +13560,6 @@ this.ComposerChip('camera', '拍照', false)
     .height('100%')
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
-    this.ScrollEdgeFade()
-    }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
@@ -13927,7 +13856,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -13939,7 +13867,6 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   HarmonyDetailPage() {
-    Stack({ alignContent: Alignment.TopStart }) {
     Scroll() {
       Column({ space: 14 }) {
         this.HarmonyBackRow()
@@ -14172,10 +14099,6 @@ this.ComposerChip('camera', '拍照', false)
     .height('100%')
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
-    this.ScrollEdgeFade()
-    }
-    .width('100%')
-    .height('100%')
   }
 
   @Builder
@@ -14543,7 +14466,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -14604,7 +14526,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
   }
 
@@ -14846,7 +14767,6 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
     .onAppear(() => {
       this.startSheetReveal();
@@ -15208,7 +15128,6 @@ this.ComposerChip('camera', '拍照', false)
       .width('100%')
       .layoutWeight(1)
       .align(Alignment.TopStart)
-      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
       .scrollBar(BarState.Off)
 
       this.HostActionButton()
