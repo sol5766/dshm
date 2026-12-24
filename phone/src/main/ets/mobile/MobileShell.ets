@@ -177,6 +177,8 @@ const EFFORT_THUMB_SIZE: number = 36;
 const EFFORT_STAR_CYCLE_MS: number = 1500;
 /** 最高档先展示“使用额度消耗更快”的停留时长，随后墨汁晕染回模型名与箭头。 */
 const EFFORT_HINT_DELAY_MS: number = 1700;
+/** 悬浮输入卡承载层顶部为阴影留出的透明空间，不计入列表占位高度。 */
+const COMPOSER_SHADOW_TOP_ROOM: number = 14;
 
 class EffortStarSpec {
   size: number = 2;
@@ -713,8 +715,6 @@ export struct MobileShell {
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
   @State private featureSheetVisible: boolean = false;
-  /** 首页输入区承载层宽度：随窗口变化，确保横向页签底栏材质区贴合输入卡。 */
-  @State private homeComposerWidth: number = 380;
   /** 首页输入浮层上一次布局高度（vp）：用于判断视口高度变化并驱动输入卡位置过渡。 */
   private homeOverlayHeight: number = 0;
   /** 首页输入卡顶部位置（vp）：绝对定位，显式动画过渡，避免随窗口 RESIZE 的原生布局动画抖动。 */
@@ -2230,6 +2230,11 @@ export struct MobileShell {
     this.detailAtBottom = true;
     this.detailHasNew = false;
     this.scrollConversationToBottom();
+  }
+
+  /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
+  private detailComposerContentHeight(): number {
+    return Math.max(0, this.detailComposerHeight - COMPOSER_SHADOW_TOP_ROOM);
   }
 
   /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
@@ -6332,6 +6337,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
+    .padding({ left: 18, right: 18 })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
   }
@@ -6357,7 +6363,8 @@ export struct MobileShell {
           }
           .tabBar(this.HomeComposerTabBar())
         }
-        .width(this.homeComposerWidth)
+        // 承载层铺满屏幕，给输入卡四周阴影留出绘制空间；卡片自身由 TabBar 内边距保持原宽度
+        .width('100%')
         .height(340)
         .vertical(false)
         .scrollable(false)
@@ -6377,10 +6384,6 @@ export struct MobileShell {
     .translate({ y: -this.homeScrollY })
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
-      const next: number = Math.max(300, Number(newArea.width) - 36);
-      if (Math.abs(next - this.homeComposerWidth) > 1) {
-        this.homeComposerWidth = next;
-      }
       const nextHeight: number = Number(newArea.height);
       if (nextHeight > 0 && Math.abs(nextHeight - this.homeOverlayHeight) > 0.5) {
         this.homeOverlayHeight = nextHeight;
@@ -7793,6 +7796,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
+    .padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.bottomInset })
     .justifyContent(FlexAlign.Center)
   }
   @Builder
@@ -7820,7 +7824,7 @@ export struct MobileShell {
         }
         .width('100%')
         .height('100%')
-        .padding({ bottom: this.detailComposerHeight })
+        .padding({ bottom: this.detailComposerContentHeight() })
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
@@ -7839,7 +7843,7 @@ export struct MobileShell {
           ListItem() {
             Column()
               .width('100%')
-              .height(this.detailComposerHeight + 12)
+              .height(this.detailComposerContentHeight() + 12)
           }
         }
         .width('100%')
@@ -8011,17 +8015,18 @@ export struct MobileShell {
           }
           .tabBar(this.ConversationComposerTabBar())
         }
+        // 承载层铺满屏幕宽度并向下延伸到屏幕底部，给卡片四周阴影留出完整绘制空间
         .width('100%')
-        .height(108)
+        .height(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.bottomInset)
         .vertical(false)
         .scrollable(false)
         .barPosition(BarPosition.End)
-        .barHeight(108)
+        .barHeight(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.bottomInset)
         .barBackgroundColor(Color.Transparent)
         .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 6, bottom: 8 + this.bottomInset })
+      .padding({ left: 0, right: 0, top: 6, bottom: 0 })
       }
       .width('100%')
       .onAreaChange((_oldArea: Area, newArea: Area) => {
