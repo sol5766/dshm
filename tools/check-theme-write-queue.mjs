@@ -1644,7 +1644,12 @@ function checkStatic(sources) {
     '入队项在下发前必须校验世代');
   assert.match(sources.queue, /if \(!this\.sameFence\(entry\.fence, after\)\)/,
     '写入回包后必须再次校验世代，不能把旧宿主 ok 当成功');
-  assert.doesNotMatch(sources.phone, /writeSettingPath\(/, '手机端不得绕过/误用这条桌面设置写入口');
+  // 2026-12-24 手机模型设置页合法复用共享分道队列写 pi-ai（模型提供方配置），
+  // 与桌面外观/字号队列按 ns 分道；手机端只允许 PIAI_SETTINGS_NS，禁止触碰 ui-theme 等桌面命名空间。
+  const phoneWriteSettingPaths = [...sources.phone.matchAll(/writeSettingPath\(\s*([^,)]+)/g)]
+    .map((match) => match[1].trim());
+  assert.ok(phoneWriteSettingPaths.length > 0 && phoneWriteSettingPaths.every((ns) => ns === 'PIAI_SETTINGS_NS'),
+    '手机端仅允许经共享分道队列写 PIAI_SETTINGS_NS（pi-ai 模型配置），不得触碰桌面外观写入口');
   assert.ok(sources.phone.length > 0, '手机端源码必须真的被读到（不能空树通过）');
   assert.equal((sources.index.match(/hub\.writeSettingPath\(\s*PIAI_SETTINGS_NS/g) || []).length, 3,
     '另一命名空间（pi-ai）的 3 个调用点必须仍是共享入口的受测对象');
@@ -1721,8 +1726,8 @@ const MUTANTS = [
   {
     name: '去掉 Host 世代递增',
     file: 'hub',
-    from: '    this.hostEpoch += 1;\n    // 旧表在飞的请求会按旧 fence 结算失败；新表的写不再排在它后面等网络超时。\n    this.settingWrites.reset();\n    this.settingsDescribes.reset();\n    this.credentialReadClock = 0;\n    this.credentialAppliedClock = -1;\n    this.lastError',
-    to: '    this.settingWrites.reset();\n    this.settingsDescribes.reset();\n    this.credentialReadClock = 0;\n    this.credentialAppliedClock = -1;\n    this.lastError'
+    from: '    this.hostEpoch += 1;\n    // 旧表在飞的请求会按旧 fence 结算失败；新表的写不再排在它后面等网络超时。\n    this.settingWrites.reset();\n    this.settingsDescribes.reset();\n    this.credentialReadClock = 0;\n    this.credentialAppliedClock = -1;\n    this.accountCallbackOrigin = `${cfg.scheme}://${cfg.authority}`;\n    this.lastError',
+    to: '    this.settingWrites.reset();\n    this.settingsDescribes.reset();\n    this.credentialReadClock = 0;\n    this.credentialAppliedClock = -1;\n    this.accountCallbackOrigin = `${cfg.scheme}://${cfg.authority}`;\n    this.lastError'
   },
   {
     name: '写后不检查回读',
@@ -1915,6 +1920,12 @@ const MUTANTS = [
     file: 'hub',
     from: '    if (this.phase === HubPhase.LIVE && this.conn.isSameAuthenticatedTarget(address)) {',
     to: '    if (this.conn.isSameAuthenticatedTarget(address)) {'
+  },
+  {
+    name: '手机端误写桌面外观命名空间',
+    file: 'phone',
+    from: 'writeSettingPath(PIAI_SETTINGS_NS',
+    to: 'writeSettingPath(THEME_NS'
   }
 ];
 

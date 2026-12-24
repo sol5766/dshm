@@ -7,12 +7,6 @@ const ROOT = process.cwd();
 // E89 时代红线写的是 com.hnmrxz.hdsh，此处随正式包名同步——红线语义（可上架）不变。
 const BUNDLE_NAME = 'com.dshm.dshclient';
 const REQUIRED_DEVICE_TYPES = ['phone', 'tablet', '2in1'];
-const EXPECTED_DELIVERY_DEVICE_TYPES = new Map([
-  ['tablet', ['tablet']],
-  ['entry', ['2in1']],
-  ['phone', ['phone']],
-  ['hostruntime', ['phone', 'tablet', '2in1']],
-]);
 const APPROVED_KERNEL_PERMISSIONS = new Set([
   JIT_PERMISSION,
   'ohos.permission.kernel.IGNORE_LIBRARY_VALIDATION',
@@ -91,6 +85,84 @@ export function jitWiringFailures(sources) {
   return fails;
 }
 
+/**
+ * 交付设备面核对（三端构建图 2026-12-14 口径）：
+ * tablet 产品复用 entry，由 entry/hvigorfile.ts 在 product=tablet 时把
+ * tablet/src/main/module.json5 的 deviceTypes/requestPermissions/abilities 合入 entry；
+ * tablet/ 不是 build-profile.json5 的模块，因此不能再用「modules 里必须有 tablet」判红。
+ * 但仍须钉住：entry target 映射 default+tablet、phone target 映射 phone、三份设备清单
+ * deviceTypes 与 hvigor 合入入口都在，防止某个形态静默掉出交付包。
+ */
+export function deliverySurfaceFailures(profileText, sources, hvigorText) {
+  const fails = [];
+  let profile;
+  try {
+    profile = looseJson(profileText);
+  } catch (error) {
+    return ['build-profile.json5 解析失败：' + (error?.message ?? String(error))];
+  }
+  const modules = profile?.modules ?? [];
+  if (!Array.isArray(modules) || modules.length === 0) return ['build-profile.json5 没有任何模块'];
+  const byName = new Map(modules.map((mod) => [String(mod.name ?? ''), mod]));
+
+  const entry = byName.get('entry');
+  if (entry === undefined) {
+    fails.push('build-profile.json5 缺少交付模块 entry');
+  } else {
+    const applies = (entry.targets ?? []).flatMap((target) => target?.applyToProducts ?? []);
+    for (const product of ['default', 'tablet']) {
+      if (!applies.includes(product)) fails.push(`build-profile.json5 entry target 未映射到产品 ${product}`);
+    }
+  }
+  const phone = byName.get('phone');
+  if (phone === undefined) {
+    fails.push('build-profile.json5 缺少交付模块 phone');
+  } else {
+    const applies = (phone.targets ?? []).flatMap((target) => target?.applyToProducts ?? []);
+    if (!applies.includes('phone')) fails.push('build-profile.json5 phone target 未映射到产品 phone');
+  }
+  if (byName.get('hostruntime') === undefined) fails.push('build-profile.json5 缺少交付模块 hostruntime');
+
+  if (!hvigorText.includes('tablet/src/main/module.json5')
+    || !/config\.module\.deviceTypes\s*=\s*tablet\.deviceTypes/.test(hvigorText)
+    || !/setModuleJsonOpt\(config\)/.test(hvigorText)) {
+    fails.push('entry/hvigorfile.ts 未把 tablet/src/main/module.json5 的 deviceTypes 合入 entry（tablet 产品平台清单入口缺失）');
+  }
+
+  const seenTypes = new Set();
+  const expectedSources = [
+    ['entry', ['2in1'], sources.entryModule],
+    ['tablet', ['tablet'], sources.tabletModule],
+    ['phone', ['phone'], sources.phoneModule],
+    ['hostruntime', ['phone', 'tablet', '2in1'], sources.hspModule],
+  ];
+  for (const [name, expected, text] of expectedSources) {
+    let json;
+    try {
+      json = looseJson(text);
+    } catch {
+      fails.push(`${name}/module.json5 解析失败`);
+      continue;
+    }
+    const types = json?.module?.deviceTypes ?? [];
+    for (const type of types) seenTypes.add(type);
+    if (JSON.stringify(types) !== JSON.stringify(expected)) {
+      fails.push(`模块 ${name} 的 deviceTypes=${JSON.stringify(types)}，期望 ${JSON.stringify(expected)}`);
+    }
+  }
+  const missingDevices = REQUIRED_DEVICE_TYPES.filter((type) => !seenTypes.has(type));
+  if (missingDevices.length > 0) {
+    fails.push(`交付模块合计缺少设备类型 ${missingDevices.join('/')}`);
+  }
+  for (const mod of modules) {
+    const srcPath = String(mod.srcPath ?? '');
+    if (/\b(?:web_engine|electron)\b/i.test(`${String(mod.name ?? '')} ${srcPath}`)) {
+      fails.push(`build-profile.json5 里仍有阶段一遗留模块 ${String(mod.name)}（${srcPath}）：那条通道依赖 JIT，不可上架`);
+    }
+  }
+  return fails;
+}
+
 /*
  * 变异自检：正例必须全绿、反例必须红。
  * 用内存夹具，不落盘、不碰真实源码。
@@ -130,21 +202,61 @@ if (process.argv.includes('--self-test')) {
   const defineScopeOk = !/kernel\./.test(definePermissionsBlock(defineGood))
     && /kernel\./.test(definePermissionsBlock(defineBad));
 
+  // 交付面自检：三端构建图里 tablet 复用 entry（无独立 tablet 模块）必须判 PASS；
+  // 一旦 entry 丢 tablet 映射 / hvigor 丢 tablet 清单合并 / tablet 清单丢 tablet 面 / phone 模块缺失必须判红。
+  const deliveryProfile = JSON.stringify({ modules: [
+    { name: 'entry', targets: [{ name: 'default', applyToProducts: ['default', 'tablet'] }] },
+    { name: 'phone', targets: [{ name: 'default', applyToProducts: ['phone'] }] },
+    { name: 'hostruntime', targets: [{ name: 'default', applyToProducts: ['default', 'phone', 'tablet'] }] },
+  ] });
+  const deliverySources = {
+    entryModule: JSON.stringify({ module: { deviceTypes: ['2in1'] } }),
+    tabletModule: JSON.stringify({ module: { deviceTypes: ['tablet'] } }),
+    phoneModule: JSON.stringify({ module: { deviceTypes: ['phone'] } }),
+    hspModule: JSON.stringify({ module: { deviceTypes: ['phone', 'tablet', '2in1'] } }),
+  };
+  const hvigorGood = "const tablet = FileUtil.readJson5(join(app.getProjectPath(), 'tablet/src/main/module.json5')).module; config.module.deviceTypes = tablet.deviceTypes; hap.setModuleJsonOpt(config);";
+  const deliveryGood = deliverySurfaceFailures(deliveryProfile, deliverySources, hvigorGood);
+  const deliveryBad = {
+    noTabletProductMap: deliverySurfaceFailures(JSON.stringify({ modules: [
+      { name: 'entry', targets: [{ name: 'default', applyToProducts: ['default'] }] },
+      { name: 'phone', targets: [{ name: 'default', applyToProducts: ['phone'] }] },
+      { name: 'hostruntime', targets: [{ name: 'default', applyToProducts: ['default', 'phone', 'tablet'] }] },
+    ] }), deliverySources, hvigorGood),
+    noHvigorTabletManifest: deliverySurfaceFailures(deliveryProfile, deliverySources, 'hap.setModuleJsonOpt(config);'),
+    badTabletManifest: deliverySurfaceFailures(deliveryProfile, {
+      ...deliverySources, tabletModule: JSON.stringify({ module: { deviceTypes: ['2in1'] } })
+    }, hvigorGood),
+    missingPhoneModule: deliverySurfaceFailures(JSON.stringify({ modules: [
+      { name: 'entry', targets: [{ name: 'default', applyToProducts: ['default', 'tablet'] }] },
+      { name: 'hostruntime', targets: [{ name: 'default', applyToProducts: ['default', 'phone', 'tablet'] }] },
+    ] }), deliverySources, hvigorGood),
+  };
+  const badHasText = (list, needle) => list.some((m) => m.includes(needle));
+  const deliveryOk = deliveryGood.length === 0
+    && badHasText(deliveryBad.noTabletProductMap, '未映射到产品 tablet')
+    && badHasText(deliveryBad.noHvigorTabletManifest, 'entry/hvigorfile.ts')
+    && badHasText(deliveryBad.badTabletManifest, '模块 tablet 的 deviceTypes')
+    && badHasText(deliveryBad.missingPhoneModule, '缺少交付模块 phone');
+
   const ok = good.length === 0
     && badHas('phone/module.json5')
     && badHas('tablet/module.json5')
     && badHas('硬编码')
     && looseOk && looseThrows
-    && defineScopeOk;
+    && defineScopeOk
+    && deliveryOk;
   if (ok) {
     console.log('RESULT: self-test PASS（正例 0 红；反例命中 phone 声明 / tablet 缺声明 / 硬编码 true；'
-      + 'JSON5 裸键单引号解析与 definePermissions 作用域变异被拦截）');
+      + 'JSON5 裸键单引号解析与 definePermissions 作用域变异被拦截；'
+      + '交付面正例 tablet 复用 entry 0 红，4 个交付面变异被拦截）');
     process.exit(0);
   }
   console.error('RESULT: self-test FAIL');
   console.error(`  正例误报：${JSON.stringify(good)}`);
   console.error(`  反例命中：${JSON.stringify(bad)}`);
   console.error(`  解析加固：looseOk=${looseOk} looseThrows=${looseThrows} defineScopeOk=${defineScopeOk}`);
+  console.error(`  交付面自检：deliveryGood=${JSON.stringify(deliveryGood)} deliveryBad=${JSON.stringify(deliveryBad)}`);
   process.exit(1);
 }
 
@@ -229,44 +341,27 @@ for (const path of findFiles(ROOT, 'module.json5').concat(findFiles(ROOT, 'app.j
 }
 
 // ── 3. delivery modules must cover the intended AGC device surface ─────────
+// 2026-12-14 起 tablet 产品复用 entry（无独立 build-profile tablet 模块），
+// 由 entry/hvigorfile.ts 在 product=tablet 时合入 tablet/src/main/module.json5；
+// 判据落在产品映射 + 三份设备清单 + hvigor 合入入口（见 deliverySurfaceFailures）。
 const profilePath = join(ROOT, 'build-profile.json5');
+const hvigorPath = join(ROOT, 'entry', 'hvigorfile.ts');
 if (!existsSync(profilePath)) {
   fail('build-profile.json5 不存在');
+} else if (!existsSync(hvigorPath)) {
+  fail('entry/hvigorfile.ts 不存在（无法核对 tablet 产品清单合并入口）');
 } else {
-  const profile = looseJson(readFileSync(profilePath, 'utf8'));
-  const modules = profile?.modules ?? [];
-  const byName = new Map(modules.map((mod) => [String(mod.name ?? ''), mod]));
-  const seenTypes = new Set();
-  for (const [name, expected] of EXPECTED_DELIVERY_DEVICE_TYPES) {
-    const mod = byName.get(name);
-    if (mod === undefined) {
-      fail(`build-profile.json5 缺少交付模块 ${name}`);
-      continue;
-    }
-    const srcPath = String(mod.srcPath ?? '').replace(/^\.\//, '');
-    const moduleJson = join(ROOT, srcPath, 'src', 'main', 'module.json5');
-    if (!existsSync(moduleJson)) {
-      fail(`模块 ${name} 的 module.json5 不存在（${relative(ROOT, moduleJson)}）`);
-      continue;
-    }
-    const json = looseJson(readFileSync(moduleJson, 'utf8'));
-    const types = json?.module?.deviceTypes ?? [];
-    for (const type of types) seenTypes.add(type);
-    if (JSON.stringify(types) !== JSON.stringify(expected)) {
-      fail(`模块 ${name} 的 deviceTypes=${JSON.stringify(types)}，期望 ${JSON.stringify(expected)}`);
-    }
-  }
-  const missingDevices = REQUIRED_DEVICE_TYPES.filter((type) => !seenTypes.has(type));
-  if (missingDevices.length > 0) {
-    fail(`交付模块合计缺少设备类型 ${missingDevices.join('/')}`);
-  }
-  for (const mod of modules) {
-    const srcPath = String(mod.srcPath ?? '');
-    if (/\b(?:web_engine|electron)\b/i.test(`${String(mod.name ?? '')} ${srcPath}`)) {
-      fail(`build-profile.json5 里仍有阶段一遗留模块 ${String(mod.name)}（${srcPath}）：那条通道依赖 JIT，不可上架`);
-    }
-  }
-  if (modules.length === 0) fail('build-profile.json5 没有任何模块');
+  const deliveryFails = deliverySurfaceFailures(
+    readFileSync(profilePath, 'utf8'),
+    {
+      entryModule: readFileSync(join(ROOT, 'entry', 'src', 'main', 'module.json5'), 'utf8'),
+      tabletModule: readFileSync(join(ROOT, 'tablet', 'src', 'main', 'module.json5'), 'utf8'),
+      phoneModule: readFileSync(join(ROOT, 'phone', 'src', 'main', 'module.json5'), 'utf8'),
+      hspModule: readFileSync(join(ROOT, 'hostruntime', 'src', 'main', 'module.json5'), 'utf8'),
+    },
+    readFileSync(hvigorPath, 'utf8'),
+  );
+  for (const message of deliveryFails) fail(message);
 }
 
 // ── 4. JIT 接线（2026-11-30）：回退分支在、硬编码不在 ──────────────────────
