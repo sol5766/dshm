@@ -5082,6 +5082,9 @@ export struct DesktopNativePluginSurface {
     this.startLiteSettingsAuth(this.revision, liteTarget);
     this.compatShadowLoadDiag?.(`restart lite=${liteTarget.length > 0 ? 1 : 0} exhausted=${this.liteSettingsExhausted ? 1 : 0}` +
       ` rev=${this.revision} state=${this.surfaceState} originOk=1`);
+    hilog.info(0x0D5A, 'DshPluginDiag', 'surface.restart mode=%{public}s rev=%{public}d state=%{public}s shellLen=%{public}d sessionLen=%{public}d targetLen=%{public}d cardLen=%{public}d',
+      this.mode, this.revision, this.surfaceState, this.shellUrl.length, this.sessionId.length,
+      this.assistantTargetId.length, this.actionCardId.length);
     this.loadSurface();
   }
 
@@ -6207,7 +6210,11 @@ export struct DesktopNativePluginSurface {
   }
 
   private loadSurface(): void {
-    if (!this.alive || !this.controllerAttached || this.surfaceState === STATE_UNAVAILABLE) { return; }
+    if (!this.alive || !this.controllerAttached || this.surfaceState === STATE_UNAVAILABLE) {
+      hilog.info(0x0D5A, 'DshPluginDiag', 'surface.skip mode=%{public}s reason=unavailable alive=%{public}d ctl=%{public}d state=%{public}s',
+        this.mode, this.alive ? 1 : 0, this.controllerAttached ? 1 : 0, this.surfaceState);
+      return;
+    }
     // R57-1：Visibility.None 预挂期间的 lite 先不 loadUrl（ArkWeb 不渲染，导航会被吞）；
     // 可见后由 resumeDeferredLiteSettings() 重新武装期限再进这里。
     if (this.liteSettingsDeferred) { return; }
@@ -6228,7 +6235,11 @@ export struct DesktopNativePluginSurface {
     }
     // Wait for the Web node to apply its document-start attributes before navigation.
     setTimeout((): void => {
-      if (!this.alive || !this.controllerAttached || revision !== this.revision) { return; }
+      if (!this.alive || !this.controllerAttached || revision !== this.revision) {
+        hilog.info(0x0D5A, 'DshPluginDiag', 'surface.url.abort mode=%{public}s alive=%{public}d ctl=%{public}d rev=%{public}d nowRev=%{public}d',
+          this.mode, this.alive ? 1 : 0, this.controllerAttached ? 1 : 0, revision, this.revision);
+        return;
+      }
       try {
         if (this.shellBarMode() && this.shareOriginalWebStorage && !this.shareShellBarStorage()) {
           this.fail();
@@ -6237,6 +6248,8 @@ export struct DesktopNativePluginSurface {
         if (this.inspectorProfile === 'inspector' && !this.shareInspectorStorage()) { this.fail(); return; }
         this.compatShadowLoadDiag?.(`url lite=${this.liteSettingsAttempt ? 1 : 0} rev=${revision}` +
           ` shellLen=${this.shellUrl.length} originOk=${this.origin.length > 0 ? 1 : 0}`);
+        hilog.info(0x0D5A, 'DshPluginDiag', 'surface.url mode=%{public}s rev=%{public}d shellLen=%{public}d originOk=%{public}d',
+          this.mode, revision, this.shellUrl.length, this.origin.length > 0 ? 1 : 0);
         if (this.liteSettingsAttempt && this.liteTimingSession) {
           this.liteTimingDiag('url', `vis=${this.hostVisible ? 1 : 0}` +
             ` hpoll=${this.hiddenPollActive ? 1 : 0}`);
@@ -6247,6 +6260,7 @@ export struct DesktopNativePluginSurface {
         }
       } catch (_) {
         this.compatShadowLoadDiag?.('url-throw');
+        hilog.warn(0x0D5A, 'DshPluginDiag', 'surface.url.throw mode=%{public}s rev=%{public}d', this.mode, revision);
         if (this.liteSettingsAttempt && this.liteTimingSession) {
           this.liteTimingDiag('url.throw', `vis=${this.hostVisible ? 1 : 0}`);
         }
@@ -10453,6 +10467,7 @@ export struct DesktopNativePluginSurface {
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       this.conversationNodeMode()) {
       return this.assistantStale ?
         $r('app.string.desktop_native_plugin_assistant_actions_stale') :
@@ -10484,6 +10499,7 @@ export struct DesktopNativePluginSurface {
     }
     if (mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS ||
       mode === DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER ||
+      mode === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD ||
       this.conversationNodeMode()) {
       return $r('app.string.desktop_native_plugin_assistant_actions_empty');
     }
