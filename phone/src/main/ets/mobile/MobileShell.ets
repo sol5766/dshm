@@ -9156,6 +9156,11 @@ export struct MobileShell {
         .layoutWeight(1)
         Radio({ value: `${kind}:${value}`, group: kind === 'theme' ? 'theme-radio' : 'style-radio' })
           .checked(kind === 'theme' ? this.themeModeSetting === value : value === UiStyle.HARMONY)
+          .radioStyle({
+            checkedBackgroundColor: this.systemAccentSolid(),
+            uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
+            indicatorColor: '#FFFFFF'
+          })
           .width(24)
           .height(24)
           .hitTestBehavior(HitTestMode.None)
