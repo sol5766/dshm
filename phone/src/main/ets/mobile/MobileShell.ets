@@ -12134,8 +12134,9 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   /**
-   * Scroll 边缘模拟渐隐：原生 fadingEdge 通过离屏 blendMode 实现，会截断子节点 systemMaterial，
-   * 这里改用不参与离屏混合的上下渐变遮罩，颜色对齐半模态玻璃底色，保住开关按压玻璃球效果。
+   * Scroll 边缘模拟渐隐：原生 fadingEdge 通过离屏 blendMode 实现，会截断子节点 systemMaterial；
+   * 且两者挂在 Scroll 上时会在滚动视口裁剪底边留下 1px 亮线。
+   * 这里把渐变作为 Scroll 外层的普通兄弟节点叠放，既保住开关按压玻璃球，也避免底边断层。
    */
   @Builder
   ScrollEdgeFade() {
@@ -12167,7 +12168,8 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   SettingsGeneralContent() {
-    Scroll() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Scroll() {
       Column({ space: 12 }) {
         if (this.settingsNote.length > 0) {
           Text(this.settingsNote)
@@ -12201,13 +12203,15 @@ this.ComposerChip('camera', '拍照', false)
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 24 })
+      }
+      .width('100%')
+      .height('100%')
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Off)
+      this.ScrollEdgeFade()
     }
     .width('100%')
     .layoutWeight(1)
-    .align(Alignment.TopStart)
-    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
-    .overlay(this.ScrollEdgeFade())
-    .scrollBar(BarState.Off)
   }
 
 @Builder
@@ -12976,6 +12980,7 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   PairingDetailPage() {
+    Stack({ alignContent: Alignment.TopStart }) {
     Scroll() {
       Column({ space: 14 }) {
         this.PairingBackRow()
@@ -13162,9 +13167,11 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
-    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
+    this.ScrollEdgeFade()
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -13453,6 +13460,7 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   DeviceControlDetailPage() {
+    Stack({ alignContent: Alignment.TopStart }) {
     Scroll() {
       Column({ space: 14 }) {
         this.DeviceBackRow()
@@ -13616,9 +13624,11 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
-    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
+    this.ScrollEdgeFade()
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -13927,6 +13937,7 @@ this.ComposerChip('camera', '拍照', false)
 
   @Builder
   HarmonyDetailPage() {
+    Stack({ alignContent: Alignment.TopStart }) {
     Scroll() {
       Column({ space: 14 }) {
         this.HarmonyBackRow()
@@ -14158,9 +14169,11 @@ this.ComposerChip('camera', '拍照', false)
     .width('100%')
     .height('100%')
     .align(Alignment.TopStart)
-    // 不用原生 fadingEdge（离屏 blend 会截断系统材质），用覆盖层模拟边缘渐隐
-    .overlay(this.ScrollEdgeFade())
     .scrollBar(BarState.Off)
+    this.ScrollEdgeFade()
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
