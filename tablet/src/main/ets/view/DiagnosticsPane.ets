@@ -17,7 +17,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { toggleSystemMaterial, TOGGLE_POINT_COLOR } from 'platform';
+import { toggleSystemMaterial } from 'platform';
 
 @Component
 export struct DiagnosticsPane {
@@ -301,7 +301,6 @@ export struct DiagnosticsPane {
             this.onToggleTrace(on);
           })
           .systemMaterial(toggleSystemMaterial())
-          .switchPointColor(TOGGLE_POINT_COLOR)
       }
       .width('100%')
 

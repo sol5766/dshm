@@ -131,13 +131,6 @@ export function toggleSystemMaterial(): uiMaterial.Material | undefined {
 }
 
 /**
- * 原生 Toggle（Switch）滑块的统一点颜色：70% 白色。
- * 系统沉浸光感预设在按住放大时旋钮仍是实心圆盘；switchPointColor 是唯一旋钮样式入口，
- * 半透明色让常态和按压态都能透出轨道。注意它会覆盖系统默认点光源颜色，且全状态生效。
- */
-export const TOGGLE_POINT_COLOR: string = '#B3FFFFFF';
-
-/**
  * 系统自适应沉浸材质（API 26）：不指定档位，由系统沉浸光感配置与设备算力档位决定材质
  * 强度（对应 HDS 的 ADAPTIVE 语义）。用于抽屉/半模态等浮层，避免写死档位。
  * 可选 materialColor 只用于小幅调节浮层实心度；透明度不能太低，否则会盖掉材质滤镜/高光。

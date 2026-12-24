@@ -14,7 +14,7 @@
  */
 
 import { Fs, Radius, SettingItem, SettingKind, SettingOrigin, Sp, splitSettingKey } from 'appstate';
-import { toggleSystemMaterial, TOGGLE_POINT_COLOR } from 'platform';
+import { toggleSystemMaterial } from 'platform';
 
 /**
  * 选择项的显示文案：优先用选项自带的显示名，找不到就回退到取值本身。
@@ -222,7 +222,6 @@ export struct SettingRow {
             this.onToggleSetting(this.item.key, on);
           })
           .systemMaterial(toggleSystemMaterial())
-          .switchPointColor(TOGGLE_POINT_COLOR)
       } else if (this.item.kind === SettingKind.CHOICE) {
         Text(this.valueLabelOf(this.item))
           .fontSize(Fs.SECONDARY)

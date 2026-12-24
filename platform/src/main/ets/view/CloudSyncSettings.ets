@@ -33,7 +33,7 @@
  * 令牌已随本文件一起搬到 platform 的 `ui/Tokens.ets`（唯一来源，appstate 侧只是再导出）。
  */
 import { Fs, Radius, Sp, Sz } from '../ui/Tokens';
-import { controlMaterial, toggleSystemMaterial, TOGGLE_POINT_COLOR } from '../ui/ImmersiveMaterialKit';
+import { controlMaterial, toggleSystemMaterial } from '../ui/ImmersiveMaterialKit';
 import { silentSignIn, SilentSignInKind, fetchAccountDisplayName } from '../system/HuaweiCloud';
 import type { SilentSignInResult, AccountDisplayNameResult } from '../system/HuaweiCloud';
 /* 云同步中枢与类型都在 platform 内部（同目录/上级目录的相对导入） */
@@ -823,7 +823,6 @@ export struct CloudSyncSettings {
                     })
                     .enabled(!this.busy)
                     .systemMaterial(toggleSystemMaterial())
-                    .switchPointColor(TOGGLE_POINT_COLOR)
                 }
                 SettingLine({
                   title: '备份本机数据',
@@ -867,7 +866,6 @@ export struct CloudSyncSettings {
                     })
                     .enabled(!this.busy && this.engineState.pluginCount > 0)
                     .systemMaterial(toggleSystemMaterial())
-                    .switchPointColor(TOGGLE_POINT_COLOR)
                 }
               }
 
