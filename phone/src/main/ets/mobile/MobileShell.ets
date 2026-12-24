@@ -731,7 +731,7 @@ export struct MobileShell {
   private sheetMaterialDark: boolean = false;
   private sheetMaterial: uiMaterial.ImmersiveMaterial | undefined = undefined;
   /** 半模态是否处于收起动画中；此期间的新打开请求挂起，等收起结束再呈现。 */
-  private sheetDismissing: boolean = false;
+  @State private sheetDismissing: boolean = false;
   private pendingSheet: string = '';
 
   aboutToAppear(): void {
@@ -6227,7 +6227,7 @@ export struct MobileShell {
                   .fontSize(18)
                   .fontColor([this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
                     ? Light.ACCENT : Light.ICON])
-                  .rotate({ angle: this.featureSheetVisible && this.sheet === 'composer' ? 45 : 0 })
+                  .rotate({ angle: this.featureSheetVisible && this.sheet === 'composer' && !this.sheetDismissing ? 45 : 0 })
                   .animation({ duration: 280, curve: curves.springMotion(0.34, 0.82) })
               }
             }
