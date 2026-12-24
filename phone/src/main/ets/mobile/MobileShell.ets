@@ -533,9 +533,11 @@ export struct MobileShell {
   private themeSyncPending: boolean = false;
   private themeWriteBusy: boolean = false;
   private themeWriteRetries: number = 0;
-  /** 权限浮层：首页/会话编辑当前会话权限（点击即乐观生效），我的页编辑新会话默认权限。 */
+  /** 权限浮层：首页编辑当前新会话权限（UI 立即生效），会话内编辑当前会话，我的页编辑新会话默认权限。 */
   @State private permissionTarget: string = 'default';
   @State private permissionDraft: string = '';
+  /** 首页为下一个新会话单独选择的权限；创建会话后再补给 Host，不污染默认权限。 */
+  @State private newPermissionPreset: string = '';
   @State private permissionConfirmOpen: boolean = false;
   @State private permissionPending: string = '';
   @State private permissionAck: boolean = false;
@@ -547,6 +549,9 @@ export struct MobileShell {
   private desiredSessionPermission: string = '';
   private desiredSessionPermissionSession: string = '';
   private desiredSessionPermissionKey: string = '';
+  /** 新建会话的权限补给先挂起，等 UI 快照切到新会话后再进入会话权限队列，避免误改上一个会话。 */
+  private pendingCreatedSessionPermissionId: string = '';
+  private pendingCreatedSessionPermissionPreset: string = '';
   private lastSavedSessionPermissionKey: string = '';
   private permissionSaveChain: Promise<void> = Promise.resolve();
   private permissionBootRefreshed: boolean = false;
@@ -2223,6 +2228,10 @@ export struct MobileShell {
       this.optimisticSessionPermissionActive = false;
       this.optimisticSessionPermissionPreset = '';
       this.desiredSessionPermissionKey = '';
+      if (this.pendingCreatedSessionPermissionId.length > 0
+        && snapshot.selectedSessionId === this.pendingCreatedSessionPermissionId) {
+        this.activatePendingCreatedSessionPermission();
+      }
     } else if (this.optimisticSessionPermissionActive
       && snapshot.permissionsCurrent === this.optimisticSessionPermissionPreset) {
       this.optimisticSessionPermissionActive = false;
@@ -2960,15 +2969,20 @@ export struct MobileShell {
       if (!workspaceReady) {
         return;
       }
+      const pendingPreset: string = this.newPermissionPreset;
       const id: string | undefined = await this.hub.createSession();
       if (id === undefined) {
         const fresh: HubSnapshot = this.hub.snapshot();
         this.notice = fresh.lastError.length > 0 ? fresh.lastError : '新建会话失败';
         return;
       }
+      if (pendingPreset.length > 0) {
+        this.newPermissionPreset = '';
+      }
       if (this.newModelProvider.length > 0 && this.newModelId.length > 0) {
         await this.hub.selectSessionModel(this.newModelProvider, this.newModelId, this.newModelEffort);
       }
+      this.scheduleCreatedSessionPermission(id, pendingPreset);
       this.closeSheet();
       this.tab = TAB_SESSIONS;
       this.detailOpen = true;
@@ -3299,6 +3313,7 @@ export struct MobileShell {
       this.sending = false;
       return;
     }
+    const pendingPreset: string = this.newPermissionPreset;
     const id: string | undefined = await this.hub.createSession();
     if (id === undefined) {
       this.sending = false;
@@ -3306,8 +3321,23 @@ export struct MobileShell {
       this.notice = fresh.lastError.length > 0 ? fresh.lastError : '新建会话失败';
       return;
     }
+    if (pendingPreset.length > 0) {
+      this.newPermissionPreset = '';
+    }
     if (this.currentModelProvider.length > 0 && this.currentModelId.length > 0) {
       await this.hub.selectSessionModel(this.currentModelProvider, this.currentModelId, this.currentModelEffort);
+    }
+    if (pendingPreset.length > 0) {
+      // 直接把首页所选权限补给刚创建的会话，再发送首条消息，避免首轮沿用全局默认
+      const pNote: ActionNotice = await this.hub.setSessionPermission(pendingPreset);
+      const pErr: string = this.actionError(pNote, ['command.executed']);
+      if (pErr.length > 0) {
+        this.sending = false;
+        this.notice = `设置新会话权限失败：${pErr}`;
+        return;
+      }
+      this.optimisticSessionPermissionPreset = pendingPreset;
+      this.optimisticSessionPermissionActive = true;
     }
     if (this.homeGoalNext.trim().length > 0) {
       const goalText: string = this.homeGoalNext.trim();
@@ -3554,7 +3584,10 @@ export struct MobileShell {
       return '选择模型';
     }
     if (this.sheet === 'permission') {
-      return this.permissionTarget === 'session' ? '会话权限' : '默认会话权限';
+      if (this.permissionTarget === 'default') {
+        return '默认会话权限';
+      }
+      return '会话权限';
     }
     if (this.sheet === 'modelsettings') {
       return '模型设置';
@@ -3611,9 +3644,12 @@ export struct MobileShell {
         : '选择当前会话使用的模型与推理强度';
     }
     if (this.sheet === 'permission') {
+      if (this.permissionTarget === 'default') {
+        return '选择新会话默认使用的权限模式';
+      }
       return this.permissionTarget === 'session'
         ? '选择当前会话的权限模式'
-        : '选择新会话默认使用的权限模式';
+        : '选择当前新会话的权限模式';
     }
     if (this.sheet === 'modelsettings') {
       return '默认模型、自定义模型提供方与模型目录';
@@ -4759,12 +4795,13 @@ export struct MobileShell {
     this.permissionDone = false;
   }
 
-  /** 打开权限浮层：首页与我的页编辑新会话默认权限，会话内编辑当前会话权限。 */
+  /** 打开权限浮层：首页编辑当前新会话权限，会话内编辑当前会话，我的页编辑新会话默认权限。 */
   private openPermissionSheet(target: string = 'default'): void {
-    const resolved: string = target === 'session' ? 'session' : 'default';
+    const resolved: string = target === 'session' ? 'session' : (target === 'new' ? 'new' : 'default');
     this.clearPermissionSheetState();
     this.permissionTarget = resolved;
-    this.permissionDraft = resolved === 'default' ? this.permissionCurrentFor('default') : '';
+    this.permissionDraft = resolved === 'default' ? this.permissionCurrentFor('default')
+      : (resolved === 'new' ? this.permissionCurrentFor('new') : '');
     this.notice = '';
     this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
     this.hub.refreshSettings().catch((_err: Object) => {});
@@ -4772,7 +4809,7 @@ export struct MobileShell {
   }
 
   private permissionOptionsFor(target: string): PermissionOption[] {
-    if (target === 'default') {
+    if (target === 'default' || target === 'new') {
       return this.snap.permissionDefaultOptions.length > 0
         ? this.snap.permissionDefaultOptions : this.snap.permissionOptions;
     }
@@ -4799,6 +4836,12 @@ export struct MobileShell {
   private permissionCurrentFor(target: string): string {
     if (target === 'session') {
       return this.sessionPermissionValue();
+    }
+    if (target === 'new') {
+      if (this.newPermissionPreset.length > 0) {
+        return this.newPermissionPreset;
+      }
+      return this.cachedPermissionActive ? this.cachedPermissionPreset : this.snap.permissionDefaultPreset;
     }
     if (this.cachedPermissionActive) {
       return this.cachedPermissionPreset;
@@ -4877,6 +4920,21 @@ export struct MobileShell {
       this.applySessionPermissionSelection(preset);
       return;
     }
+    if (this.permissionTarget === 'new') {
+      if (preset === this.permissionCurrentFor('new')) {
+        this.closeSheet();
+        return;
+      }
+      if (permissionNeedsConfirm(preset)) {
+        this.permissionPending = preset;
+        this.permissionAck = false;
+        this.permissionNote = '';
+        this.permissionConfirmOpen = true;
+        return;
+      }
+      this.applyNewPermissionSelection(preset);
+      return;
+    }
     if (preset === this.permissionCurrentFor('default')) {
       this.permissionDraft = preset;
       this.permissionNote = '';
@@ -4891,6 +4949,41 @@ export struct MobileShell {
     }
     this.permissionDraft = preset;
     this.permissionNote = '';
+  }
+
+  /** 首页新会话权限：UI 立即生效并关闭浮窗，不等待 Host；创建会话后再补给该会话。 */
+  private applyNewPermissionSelection(preset: string): void {
+    if (preset.length === 0) {
+      return;
+    }
+    this.permissionConfirmOpen = false;
+    this.permissionPending = '';
+    this.permissionAck = false;
+    this.permissionNote = '';
+    this.newPermissionPreset = preset;
+    this.closeSheet();
+  }
+
+  /** 新会话建好后等 UI 快照切到该会话，再乐观应用权限并后台补发 Host 命令。 */
+  private scheduleCreatedSessionPermission(sessionId: string, preset: string): void {
+    if (sessionId.length === 0 || preset.length === 0) {
+      return;
+    }
+    this.pendingCreatedSessionPermissionId = sessionId;
+    this.pendingCreatedSessionPermissionPreset = preset;
+    if (this.snap.selectedSessionId === sessionId) {
+      this.activatePendingCreatedSessionPermission();
+    }
+  }
+
+  private activatePendingCreatedSessionPermission(): void {
+    const preset: string = this.pendingCreatedSessionPermissionPreset;
+    this.pendingCreatedSessionPermissionId = '';
+    this.pendingCreatedSessionPermissionPreset = '';
+    if (preset.length === 0) {
+      return;
+    }
+    this.enqueueSessionPermission(preset);
   }
 
   /** 会话权限乐观更新：UI 立即选中并关闭面板，Host 命令在串行队列里后台执行，失败再回滚提示。 */
@@ -4983,6 +5076,13 @@ export struct MobileShell {
         return;
       }
       this.applySessionPermissionSelection(preset);
+      return;
+    }
+    if (this.permissionTarget === 'new') {
+      if (preset.length === 0 || !this.permissionCanEdit()) {
+        return;
+      }
+      this.applyNewPermissionSelection(preset);
       return;
     }
     if (this.permissionBusy || this.permissionDone || preset.length === 0) {
@@ -6033,6 +6133,20 @@ export struct MobileShell {
     return this.permissionChipLabel;
   }
 
+  private homeNewPermissionLabel(): string {
+    if (this.newPermissionPreset.length > 0) {
+      return this.permissionLabelForTarget(this.newPermissionPreset, 'default');
+    }
+    return this.homePermissionLabel();
+  }
+
+  private homeNewPermissionGlyph(): WebUiGlyph {
+    if (this.newPermissionPreset.length > 0) {
+      return permissionWebGlyph(this.newPermissionPreset);
+    }
+    return this.homePermissionGlyph();
+  }
+
   private homePermissionGlyph(): WebUiGlyph {
     if (this.cachedPermissionActive && this.cachedPermissionPreset.length > 0) {
       return permissionWebGlyph(this.cachedPermissionPreset);
@@ -6060,8 +6174,8 @@ export struct MobileShell {
     } else if (kind === 'workspace') {
       this.openWorkspaceSheet();
     } else if (kind === 'permission') {
-      // 首页尚未创建新会话，权限胶囊设置的是新会话默认权限
-      this.openPermissionSheet('default');
+      // 首页权限胶囊只设置当前新会话的权限，不改全局默认权限
+      this.openPermissionSheet('new');
     }
   }
 
@@ -6286,7 +6400,7 @@ export struct MobileShell {
               .fontSize(11)
               .fontColor([Light.WARNING])
           } else {
-            WebUiIcon({ glyph: this.homePermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
+            WebUiIcon({ glyph: this.homeNewPermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
           }
         }
         .width(22)
@@ -6295,7 +6409,7 @@ export struct MobileShell {
         .backgroundColor(kind === 'host' ? Light.ACCENT_SOFT : (kind === 'workspace' ? Light.WARNING_SOFT : Light.SUCCESS_SOFT))
         .alignContent(Alignment.Center)
 
-        Text(kind === 'permission' ? this.homePermissionLabel() : label)
+        Text(kind === 'permission' ? this.homeNewPermissionLabel() : label)
           .fontSize(11.5)
           .fontWeight(500)
           .letterSpacing(0.1)
@@ -6539,7 +6653,7 @@ export struct MobileShell {
         Row({ space: 8 }) {
           this.HomeMetaChip(this.activeHostLabel(), 'host')
           this.HomeMetaChip(this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip(this.homePermissionLabel(), 'permission')
+          this.HomeMetaChip(this.homeNewPermissionLabel(), 'permission')
         }
         .width('100%')
         .height(40)
@@ -10535,6 +10649,9 @@ export struct MobileShell {
   private permissionCanEdit(): boolean {
     if (this.permissionTarget === 'session') {
       return this.snap.selectedSessionId.length > 0 && this.permissionOptionsFor('session').length > 0;
+    }
+    if (this.permissionTarget === 'new') {
+      return this.permissionOptionsFor('new').length > 0;
     }
     return this.snap.permissionDefaultPresent && this.snap.permissionDefaultWritable;
   }
