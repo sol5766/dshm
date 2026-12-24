@@ -978,6 +978,14 @@ export struct MobileShell {
     return this.nativeDark ? '#317AF7' : '#0A59F7';
   }
 
+  /** 底部 HdsTabs 图标颜色：直接随 nativeDark 重算，避免切换深浅后系统资源色被缓存成旧模式。 */
+  private tabBarIconColor(selected: boolean): string {
+    if (selected) {
+      return this.nativeDark ? '#317AF7' : '#0A59F7';
+    }
+    return this.nativeDark ? '#99FFFFFF' : '#99000000';
+  }
+
   /** 危险操作按钮材质着色：与系统强调蓝同档透明度，保持同一套沉浸光感。 */
   private systemDangerTint(): string {
     return this.nativeDark ? '#B8D94A40' : '#B8D93025';
@@ -14969,25 +14977,20 @@ export struct MobileShell {
   @Builder
   SheetCloseTabBar() {
     Column() {
-      Stack({ alignContent: Alignment.Center }) {
-        Button({ type: ButtonType.Circle }) {
-        }
-        .width(40)
-        .height(40)
-        .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-        .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
-        .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
-        .accessibilityText('关闭')
-        .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
-        .onClick(() => { this.closeSheet(); })
+      Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor([Light.ICON])
-          .hitTestBehavior(HitTestMode.None)
       }
-      .width(52)
-      .height(52)
+      .width(40)
+      .height(40)
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .accessibilityText('关闭')
+      .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+      .onClick(() => { this.closeSheet(); })
     }
     .width('100%')
     .height('100%')
@@ -15045,23 +15048,31 @@ export struct MobileShell {
         } else {
           Blank()
         }
-        HdsTabs() {
-          TabContent() {
+        // 承载层向外扩出阴影空间，避免原生材质阴影被 HdsTabs 自身边界裁切
+        Stack({ alignContent: Alignment.Center }) {
+          HdsTabs() {
+            TabContent() {
+            }
+            .tabBar(this.SheetCloseTabBar())
           }
-          .tabBar(this.SheetCloseTabBar())
+          .width(84)
+          .height(88)
+          .position({ x: -16, y: -18 })
+          .vertical(false)
+          .scrollable(false)
+          .barPosition(BarPosition.End)
+          .barHeight(88)
+          .barBackgroundColor(Color.Transparent)
+          .barBackgroundBlurStyle(BlurStyle.NONE)
+          .hitTestBehavior(HitTestMode.Transparent)
         }
         .width(52)
         .height(52)
-        .vertical(false)
-        .scrollable(false)
-        .barPosition(BarPosition.End)
-        .barHeight(52)
-        .barBackgroundColor(Color.Transparent)
-        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: 0 })
       .alignItems(VerticalAlign.Center)
+      .margin({ bottom: 8 })
 
       if (this.notice.length > 0 && !this.accountWebVisible()) {
         Column() {
@@ -15185,27 +15196,22 @@ export struct MobileShell {
   @Builder
   HostPickerCloseTabBar() {
     Column() {
-      Stack({ alignContent: Alignment.Center }) {
-        Button({ type: ButtonType.Circle }) {
-        }
-        .width(40)
-        .height(40)
-        .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-        .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
-        .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
-        .accessibilityText('关闭主机选择')
-        .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
-        .onClick(() => {
-          this.hostPickerOpen = false;
-        })
+      Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor([Light.ICON])
-          .hitTestBehavior(HitTestMode.None)
       }
-      .width(52)
-      .height(52)
+      .width(40)
+      .height(40)
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .accessibilityText('关闭主机选择')
+      .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+      .onClick(() => {
+        this.hostPickerOpen = false;
+      })
     }
     .width('100%')
     .height('100%')
@@ -15240,23 +15246,31 @@ export struct MobileShell {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
-        HdsTabs() {
-          TabContent() {
+        // 承载层向外扩出阴影空间，避免原生材质阴影被 HdsTabs 自身边界裁切
+        Stack({ alignContent: Alignment.Center }) {
+          HdsTabs() {
+            TabContent() {
+            }
+            .tabBar(this.HostPickerCloseTabBar())
           }
-          .tabBar(this.HostPickerCloseTabBar())
+          .width(84)
+          .height(88)
+          .position({ x: -16, y: -18 })
+          .vertical(false)
+          .scrollable(false)
+          .barPosition(BarPosition.End)
+          .barHeight(88)
+          .barBackgroundColor(Color.Transparent)
+          .barBackgroundBlurStyle(BlurStyle.NONE)
+          .hitTestBehavior(HitTestMode.Transparent)
         }
         .width(52)
         .height(52)
-        .vertical(false)
-        .scrollable(false)
-        .barPosition(BarPosition.End)
-        .barHeight(52)
-        .barBackgroundColor(Color.Transparent)
-        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
       .padding({ left: 18, right: 18, top: 0 })
       .alignItems(VerticalAlign.Center)
+      .margin({ bottom: 8 })
 
       if (this.hostsError.length > 0) {
         Row({ space: 8 }) {
@@ -15438,9 +15452,9 @@ export struct MobileShell {
               }
               .tabBar(new BottomTabBarStyle({
                 normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-                  .fontColor([$r('sys.color.font_secondary')]),
+                  .fontColor([this.tabBarIconColor(false)]),
                 selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-                  .fontColor([$r('sys.color.brand')])
+                  .fontColor([this.tabBarIconColor(true)])
               }, '首页'))
 
               TabContent() {
@@ -15448,9 +15462,9 @@ export struct MobileShell {
               }
               .tabBar(new BottomTabBarStyle({
                 normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-                  .fontColor([$r('sys.color.font_secondary')]),
+                  .fontColor([this.tabBarIconColor(false)]),
                 selected: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-                  .fontColor([$r('sys.color.brand')])
+                  .fontColor([this.tabBarIconColor(true)])
               }, '会话'))
 
               TabContent() {
@@ -15458,9 +15472,9 @@ export struct MobileShell {
               }
               .tabBar(new BottomTabBarStyle({
                 normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-                  .fontColor([$r('sys.color.font_secondary')]),
+                  .fontColor([this.tabBarIconColor(false)]),
                 selected: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-                  .fontColor([$r('sys.color.brand')])
+                  .fontColor([this.tabBarIconColor(true)])
               }, '任务'))
 
               TabContent() {
@@ -15468,9 +15482,9 @@ export struct MobileShell {
               }
               .tabBar(new BottomTabBarStyle({
                 normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-                  .fontColor([$r('sys.color.font_secondary')]),
+                  .fontColor([this.tabBarIconColor(false)]),
                 selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-                  .fontColor([$r('sys.color.brand')])
+                  .fontColor([this.tabBarIconColor(true)])
               }, '我的'))
             }
             .width('100%')
