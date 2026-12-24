@@ -1,0 +1,16 @@
+{
+  "string": [
+    { "name": "desktop_frame_session_unavailable", "value": "会话暂不可用" },
+    { "name": "desktop_frame_session_id_copied", "value": "Session ID 已复制" },
+    { "name": "desktop_frame_session_id_copy_failed", "value": "复制失败，请重试" },
+    { "name": "desktop_frame_account_dialog_open_failed", "value": "无法打开账号弹窗" },
+    { "name": "desktop_frame_dock_move_other_side", "value": "移到另一侧" },
+    { "name": "desktop_frame_dock_split_right", "value": "向右分屏" },
+    { "name": "desktop_frame_dock_float_panel", "value": "浮动面板" },
+    { "name": "desktop_frame_dock_changes_tab", "value": "改动审阅" },
+    { "name": "desktop_frame_dock_forked_tab", "value": "分叉会话" },
+    { "name": "desktop_knock_unsupported", "value": "当前会话不支持碰一碰附件" },
+    { "name": "desktop_knock_read_failed", "value": "碰一碰附件读取失败" },
+    { "name": "desktop_knock_upload_failed", "value": "碰一碰附件上传失败" }
+  ]
+}

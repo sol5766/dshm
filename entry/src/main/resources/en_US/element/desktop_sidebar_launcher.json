@@ -1,0 +1,13 @@
+{
+  "string": [
+    { "name": "desktop_security_center_loading", "value": "Opening Security Center…" },
+    { "name": "desktop_security_center_failed", "value": "Unable to open Security Center. Close and try again." },
+    { "name": "desktop_security_center_unavailable", "value": "The Security Center plugin is not ready. Try again later." },
+    { "name": "desktop_security_center_timeout", "value": "Security Center took too long to load. Try again later." },
+    { "name": "desktop_sidebar_security_center", "value": "Security Center" },
+    { "name": "desktop_sidebar_session_untitled", "value": "Untitled" },
+    { "name": "desktop_sidebar_new_session_label", "value": "New Session" },
+    { "name": "desktop_sidebar_schedule_pin", "value": "Pin %s to sidebar" },
+    { "name": "desktop_sidebar_schedule_unpin", "value": "Unpin %s from sidebar" }
+  ]
+}

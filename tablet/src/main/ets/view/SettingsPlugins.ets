@@ -44,6 +44,7 @@
 import { Fs, PluginItem, Radius, Sp, classifyPlugin, pluginSummary } from 'appstate';
 import { PluginNative } from 'appstate';
 import type { PluginRow } from 'appstate';
+import { ImmersiveSwitch } from 'platform';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 
@@ -169,6 +170,7 @@ export struct SettingsPlugins {
           Button(this.installPhase === 'busy' ? '安装中…' : '安装')
             .enabled(this.installPhase !== 'busy')
             .onClick(() => this.startInstall())
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
         if (this.installMsg.length > 0) {
@@ -204,19 +206,23 @@ export struct SettingsPlugins {
           Button('授予')
             .enabled(this.compatPhase !== 'busy' && this.compatAcceptRisk)
             .onClick(() => this.startCompat(true))
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button('撤销')
             .enabled(this.compatPhase !== 'busy')
             .onClick(() => this.startCompat(false))
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
         // 风险确认必须由用户主动勾选：上游 setProfileVersionExemption 在
         // acceptRisk !== true 时会直接抛错（不是端侧加的装饰性确认），所以这里
         // 默认 false 且「授予」按钮在未勾选时禁用——避免点了才被上游拒绝。
         Row({ space: Sp.S }) {
-          Toggle({ type: ToggleType.Switch, isOn: this.compatAcceptRisk })
-            .onChange((isOn: boolean) => {
+          ImmersiveSwitch({
+            isOn: this.compatAcceptRisk,
+            onChange: (isOn: boolean): void => {
               this.compatAcceptRisk = isOn;
-            })
+            }
+          })
           Text('我了解：不兼容的插件可能导致崩溃或数据丢失')
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
@@ -286,25 +292,29 @@ export struct SettingsPlugins {
   private pollInstallResult(queueDir: string, spec: string, startedAt: number): void {
     const donePath: string = `${queueDir}/${this.installReqBase}.done`;
     const failPath: string = `${queueDir}/${this.installReqBase}.fail`;
-    try {
-      const text: string = fileIo.readTextSync(donePath);
-      this.deleteQuietly(donePath);
-      this.stopInstallPolling();
-      this.installPhase = 'done';
-      this.installMsg = this.describeDone(text, spec);
-      return;
-    } catch (e) {
-      // .done 不存在：继续看 .fail
+    if (fileIo.accessSync(donePath)) {
+      try {
+        const text: string = fileIo.readTextSync(donePath);
+        this.deleteQuietly(donePath);
+        this.stopInstallPolling();
+        this.installPhase = 'done';
+        this.installMsg = this.describeDone(text, spec);
+        return;
+      } catch (e) {
+        // .done 存在但读失败：继续看 .fail，下一拍重试
+      }
     }
-    try {
-      const text: string = fileIo.readTextSync(failPath);
-      this.deleteQuietly(failPath);
-      this.stopInstallPolling();
-      this.installPhase = 'fail';
-      this.installMsg = `安装失败：${this.describeError(text)}`;
-      return;
-    } catch (e) {
-      // .fail 也不存在：Host 还在装，继续等
+    if (fileIo.accessSync(failPath)) {
+      try {
+        const text: string = fileIo.readTextSync(failPath);
+        this.deleteQuietly(failPath);
+        this.stopInstallPolling();
+        this.installPhase = 'fail';
+        this.installMsg = `安装失败：${this.describeError(text)}`;
+        return;
+      } catch (e) {
+        // .fail 存在但读失败：下一拍重试
+      }
     }
     if (Date.now() - startedAt > INSTALL_TIMEOUT_MS) {
       this.stopInstallPolling();
@@ -409,25 +419,29 @@ export struct SettingsPlugins {
   private pollCompatResult(queueDir: string, pkg: string, enable: boolean, startedAt: number): void {
     const donePath: string = `${queueDir}/${this.compatReqBase}.done`;
     const failPath: string = `${queueDir}/${this.compatReqBase}.fail`;
-    try {
-      const text: string = fileIo.readTextSync(donePath);
-      this.deleteQuietly(donePath);
-      this.stopCompatPolling();
-      this.compatPhase = 'done';
-      this.compatMsg = this.describeCompatDone(text, pkg, enable);
-      return;
-    } catch (e) {
-      // .done 不存在：继续看 .fail
+    if (fileIo.accessSync(donePath)) {
+      try {
+        const text: string = fileIo.readTextSync(donePath);
+        this.deleteQuietly(donePath);
+        this.stopCompatPolling();
+        this.compatPhase = 'done';
+        this.compatMsg = this.describeCompatDone(text, pkg, enable);
+        return;
+      } catch (e) {
+        // .done 存在但读失败：继续看 .fail，下一拍重试
+      }
     }
-    try {
-      const text: string = fileIo.readTextSync(failPath);
-      this.deleteQuietly(failPath);
-      this.stopCompatPolling();
-      this.compatPhase = 'fail';
-      this.compatMsg = `豁免未生效：${this.describeError(text)}`;
-      return;
-    } catch (e) {
-      // .fail 也不存在：Host 还在处理，继续等
+    if (fileIo.accessSync(failPath)) {
+      try {
+        const text: string = fileIo.readTextSync(failPath);
+        this.deleteQuietly(failPath);
+        this.stopCompatPolling();
+        this.compatPhase = 'fail';
+        this.compatMsg = `豁免未生效：${this.describeError(text)}`;
+        return;
+      } catch (e) {
+        // .fail 存在但读失败：下一拍重试
+      }
     }
     if (Date.now() - startedAt > INSTALL_TIMEOUT_MS) {
       this.stopCompatPolling();

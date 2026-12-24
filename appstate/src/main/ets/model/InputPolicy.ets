@@ -67,6 +67,8 @@ export function hoverEnabled(input: InputModality): boolean {
  * 【为什么要提示】长按/右键都是**不可见**的入口——不写出来，用户永远不会发现。
  * 文案随模态变：有指针时两个手势都提，纯触控时只提长按。
  */
-export function contextMenuHintLabel(input: InputModality): string {
-  return input.hasPointer ? '长按或右键' : '长按';
+export function contextMenuHintLabel(input: InputModality): ResourceStr {
+  return input.hasPointer
+    ? $r('app.string.model_input_hint_long_press_or_right_click')
+    : $r('app.string.model_input_hint_long_press');
 }

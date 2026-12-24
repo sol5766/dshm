@@ -1,4 +1,6 @@
 /** Cooperative cancellation: cannot undo a system request already submitted. */
+import { t } from '../system/Strings';
+
 export class SyncTask {
   private valid: boolean = true;
 
@@ -12,7 +14,7 @@ export class SyncTask {
 
   check(): void {
     if (!this.valid) {
-      throw new Error('同步任务已取消；已提交的系统操作无法撤回');
+      throw new Error(t(undefined, $r('app.string.platform_sync_task_cancelled_error'), "Sync task cancelled; submitted system operations cannot be rolled back"));
     }
   }
 }

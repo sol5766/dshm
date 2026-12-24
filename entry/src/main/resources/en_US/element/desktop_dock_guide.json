@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "desktop_dock_guide_title", "value": "Start" },
+    { "name": "desktop_dock_guide_add_tab", "value": "New tab" },
+    { "name": "desktop_dock_guide_split", "value": "Split" },
+    { "name": "desktop_dock_guide_merge", "value": "Merge panes" },
+    { "name": "desktop_dock_guide_files", "value": "Workspace files" },
+    { "name": "desktop_dock_guide_files_hint", "value": "Browse files in this session's workspace" },
+    { "name": "desktop_dock_guide_browser_hint", "value": "Browse web pages" },
+    { "name": "desktop_dock_guide_timeline_hint", "value": "Task trees and timed reports" },
+    { "name": "desktop_native_plugin_dock_title", "value": "Original plugin panels" },
+    { "name": "desktop_native_plugin_dock_tab_menu", "value": "Current tab menu" },
+    { "name": "desktop_native_plugin_dock_hint", "value": "The plugin's own settings and panels, beside the current session" }
+  ]
+}

@@ -20,6 +20,7 @@
  * 所以这个组件**不是多余的转发层**——它是那次崩溃的修复形态。
  */
 
+import { accessibility } from '@kit.AccessibilityKit';
 import { CoreViewState, emptyCoreView, Fs, Radius, Sp } from 'appstate';
 import { CorePane } from './CorePane';
 
@@ -29,7 +30,9 @@ export struct SettingsCore {
   /** 核心页的呈现模型（状态 / 事实 / 版本 / 插件行） */
   @Prop view: CoreViewState = emptyCoreView();
   /** 核心操作的一次性提示（宿主维护；空串不占位置） */
-  @Prop notice: string = '';
+  @Prop @Watch('noticeChanged') notice: string = '';
+  /** 最近一次已播报的提示，避免同一文案重复播报。 */
+  private announcedNotice: string = '';
   /** 插件行操作的结果提示（`CorePane` 内部会显示，这里只转达） */
   @Prop pluginNotice: string = '';
   /** 核心动作（未实现的动作由宿主给出如实提示，不在这里编造） */
@@ -45,6 +48,39 @@ export struct SettingsCore {
   onResetPluginRows: () => void = () => {
   };
 
+  /** 核心操作结果提示（WebUI 提示条 role="status" 语义）：文案变化时动态播报一次。 */
+  private noticeChanged(): void {
+    if (this.notice === '') {
+      this.announcedNotice = '';
+      return;
+    }
+    if (this.notice === this.announcedNotice) {
+      return;
+    }
+    this.announcedNotice = this.notice;
+    this.announce(this.notice);
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') {
+      return;
+    }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') {
+        event.textAnnouncedForAccessibility = message;
+      } else {
+        event.textResourceAnnouncedForAccessibility = message;
+      }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
   build() {
     Column({ space: Sp.S }) {
       if (this.notice.length > 0) {
@@ -54,7 +90,7 @@ export struct SettingsCore {
           .width('100%')
           .padding(Sp.S)
           .borderRadius(Radius.S)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       CorePane({
         view: this.view,

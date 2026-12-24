@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_web_draft_title", "value": "切换到原生工作台？" },
+    { "name": "desktop_web_draft_message", "value": "WebUI 输入框里的文字会带回原生工作台；引用和附件不会保留。" },
+    { "name": "desktop_web_draft_cancel", "value": "留在 WebUI" },
+    { "name": "desktop_web_draft_continue", "value": "继续切换" }
+  ]
+}

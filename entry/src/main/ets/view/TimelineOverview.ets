@@ -56,7 +56,7 @@ export struct TimelineOverview {
         Text(timelineTotalLabel(this.timelineScale()))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
-        Text(`${this.timelineScale().count} 格`)
+        Text($r('app.string.desktop_timeline_cells', this.timelineScale().count))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
         Blank()
@@ -84,8 +84,10 @@ export struct TimelineOverview {
           .height(Sp.M)
           .borderRadius(Radius.XS)
           .clip(true)
+          .accessibilityLevel('no')
         }
         .width('100%')
+        .accessibilityText($r('app.string.a11y_timeline_seek'))
         .onAreaChange((_oldArea: Area, newArea: Area) => {
           this.barWidth = Number(newArea.width);
         })
@@ -118,7 +120,7 @@ export struct TimelineOverview {
         }
       } else {
         // 官方 `timeline.noTimingData` 的情形：如实说"无计时数据"，而不是画一条空条
-        Text('这一轮的条目没有计时数据，无法给出时间分布。')
+        Text($r('app.string.desktop_timeline_no_timing'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
       }
@@ -136,6 +138,15 @@ export struct TimelineOverview {
     return timelineScaleOf(this.timelineCells());
   }
 
+  /** 资源 / 纯文本统一解析成最终文本（标签已本地化为 `ResourceStr`，拼接前必须有这一步） */
+  private resText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? '' : context.resourceManager.getStringSync(value.id);
+  }
+
   private focusedTimelineNote(): string {
     const cells: TimelineCell[] = this.timelineCells();
     let cell: TimelineCell | undefined = undefined;
@@ -149,10 +160,11 @@ export struct TimelineOverview {
       return '';
     }
     const parts: string[] = [];
-    parts.push(`${timelineKindLabel(cell.kind)} · ${segmentOrdinalOf(this.timelineScale().segments, cell.id)}/${this.timelineScale().segments.length}`);
-    const started: string = timelineStartedLabel(cell, (at: number) => (at > 0 ? formatClock(at) : ''));
-    if (started.length > 0) {
-      parts.push(started);
+    parts.push(`${this.resText(timelineKindLabel(cell.kind))} · ${segmentOrdinalOf(this.timelineScale().segments, cell.id)}/${this.timelineScale().segments.length}`);
+    const started: ResourceStr = timelineStartedLabel(cell, (at: number) => (at > 0 ? formatClock(at) : ''));
+    const hasStarted: boolean = typeof started === 'string' ? started.length > 0 : true;
+    if (hasStarted) {
+      parts.push(this.resText(started));
     }
     if (cell.durationMs > 0) {
       parts.push(formatDuration(cell.durationMs));
@@ -162,12 +174,12 @@ export struct TimelineOverview {
 
   private statsLineText(line: StatsLine): string {
     if (line.unit === StatsUnit.MS) {
-      return `${line.label} ${formatDuration(Math.round(line.value))}`;
+      return `${this.resText(line.label)} ${formatDuration(Math.round(line.value))}`;
     }
     if (line.unit === StatsUnit.TPS) {
-      return `${line.label} ${line.value.toFixed(1)}`;
+      return `${this.resText(line.label)} ${line.value.toFixed(1)}`;
     }
-    return `${line.label} ${line.value}`;
+    return `${this.resText(line.label)} ${line.value}`;
   }
 
   private focusTimelineAt(deltaXVp: number): void {

@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "desktop_session_jobs_running_indicator",
+      "value": "Background jobs running: %d"
+    },
+    {
+      "name": "desktop_session_environment_panel",
+      "value": "Session panel"
+    },
+    {
+      "name": "desktop_session_environment_heading",
+      "value": "Environment"
+    },
+    {
+      "name": "desktop_session_environment_show",
+      "value": "Show session panel"
+    },
+    {
+      "name": "desktop_session_environment_hide",
+      "value": "Hide session panel"
+    },
+    {
+      "name": "desktop_session_environment_unavailable",
+      "value": "Switch to the Chat view to show the session panel"
+    },
+    {
+      "name": "desktop_session_working_directory_label",
+      "value": "Working folder"
+    },
+    {
+      "name": "desktop_session_working_directory_actions",
+      "value": "Working folder actions"
+    },
+    {
+      "name": "desktop_session_working_directory_reveal",
+      "value": "Show in folder"
+    },
+    {
+      "name": "desktop_session_working_directory_copy",
+      "value": "Copy folder path"
+    }
+  ]
+}

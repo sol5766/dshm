@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_shell_settings_title", "value": "终端" },
+    { "name": "desktop_shell_settings_timeout", "value": "命令超时（毫秒）" },
+    { "name": "desktop_shell_settings_timeout_hint", "value": "单条命令允许运行多久，超时即终止。" },
+    { "name": "desktop_shell_settings_output", "value": "单流输出上限（字节）" },
+    { "name": "desktop_shell_settings_output_hint", "value": "超出部分会转存到临时文件，而不是被丢弃。" },
+    { "name": "desktop_shell_settings_overridden", "value": "已覆盖" },
+    { "name": "desktop_shell_settings_reset", "value": "恢复默认" },
+    { "name": "desktop_shell_settings_invalid_integer", "value": "请输入正整数，留空使用默认值。" }
+  ]
+}

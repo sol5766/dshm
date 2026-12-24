@@ -136,6 +136,14 @@ export struct TimelineOverview {
     return timelineScaleOf(this.timelineCells());
   }
 
+  private resText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? '' : context.resourceManager.getStringSync(value.id);
+  }
+
   private focusedTimelineNote(): string {
     const cells: TimelineCell[] = this.timelineCells();
     let cell: TimelineCell | undefined = undefined;
@@ -149,10 +157,11 @@ export struct TimelineOverview {
       return '';
     }
     const parts: string[] = [];
-    parts.push(`${timelineKindLabel(cell.kind)} · ${segmentOrdinalOf(this.timelineScale().segments, cell.id)}/${this.timelineScale().segments.length}`);
-    const started: string = timelineStartedLabel(cell, (at: number) => (at > 0 ? formatClock(at) : ''));
-    if (started.length > 0) {
-      parts.push(started);
+    parts.push(`${this.resText(timelineKindLabel(cell.kind))} · ${segmentOrdinalOf(this.timelineScale().segments, cell.id)}/${this.timelineScale().segments.length}`);
+    const started: ResourceStr = timelineStartedLabel(cell, (at: number) => (at > 0 ? formatClock(at) : ''));
+    const hasStarted: boolean = typeof started === 'string' ? started.length > 0 : true;
+    if (hasStarted) {
+      parts.push(this.resText(started));
     }
     if (cell.durationMs > 0) {
       parts.push(formatDuration(cell.durationMs));

@@ -169,6 +169,13 @@ function safeAreaBehavior(src) {
   state.decorWin = { getWindowStatus: () => 4 }
   fire(areaType.TYPE_SYSTEM, 0)
   assert.equal(state.topInsetVp, 0, '自由窗口的合法零值必须接受（否则多一条 39vp 空白）')
+  fire(areaType.TYPE_SYSTEM, 60)
+  state.decorWin = { getWindowStatus: () => 5 }
+  fire(areaType.TYPE_SYSTEM, 0)
+  assert.equal(state.topInsetVp, 0, '分屏切换必须接受系统报告的顶部零值')
+  state.decorWin = { getWindowStatus: () => 1 }
+  fire(areaType.TYPE_SYSTEM, 78)
+  assert.equal(state.topInsetVp, 39, '退出分屏必须恢复全屏让位')
   state.decorWin = {}
   fire(areaType.TYPE_SYSTEM, 60)
   fire(areaType.TYPE_CUTOUT, 0)
@@ -210,11 +217,12 @@ function selfTest(base) {
     ['取消 global-panel 排除', mutate(1, '[data-global-panel]', '[data-no-panel]')],
     ['取消 hero 排除', mutate(1, '[class*="composerHero"]', '[class*="nothing"]')],
     ['取消可见性检查', mutate(0, 'if (!visible(el)) { return false; }', 'if (false) { return false; }')],
-    ['不再补挂样式', mutate(1, 'function tick() {\n    ensureStyle();', 'function tick() {')],
+    ['不再补挂样式', mutate(1, "if (document.visibilityState === 'hidden') { return; }\n    ensureStyle();", "if (document.visibilityState === 'hidden') { return; }")],
     ['恢复 transform 合成提示', mutate(1, 'will-change:auto !important', 'will-change:transform !important')],
     ['未接入注入表', mutate(1, '{ script: COMPOSER_PIN_SHIM_JS, scriptRules', '{ script: COMPOSER_PIN_X, scriptRules')],
     ['indicator 也更新顶部', mutate(0, 'opt.type === window.AvoidAreaType.TYPE_SYSTEM && this.topInsetArmed', 'this.topInsetArmed')],
     ['SYSTEM 瞬态零值清零（回归）', mutate(0, 'if (rounded === 0 && this.topInsetVp > 0 && this.shouldPreserveTopZero()) {', 'if (false) {')],
+    ['误保留分屏顶部空白', mutate(0, '&& status !== window.WindowStatusType.SPLIT_SCREEN;', ';')],
     ['取消底部更新', mutate(0, 'this.applyBottomInsetPx(this.readBottomAvoidPx(this.decorWin));', 'void 0;')],
     ['模板提前闭合', mutate(0, "var PIN_CLASS = 'dshm-seat-pin';", "var PIN_CLASS = 'x`';")],
   ]

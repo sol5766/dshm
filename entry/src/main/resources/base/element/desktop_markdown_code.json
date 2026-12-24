@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_markdown_code_label", "value": "代码块" },
+    { "name": "desktop_markdown_code_copy", "value": "复制" },
+    { "name": "desktop_markdown_code_copied", "value": "复制成功" },
+    { "name": "desktop_markdown_code_wrap", "value": "自动换行" },
+    { "name": "desktop_markdown_code_unwrap", "value": "取消自动换行" }
+  ]
+}

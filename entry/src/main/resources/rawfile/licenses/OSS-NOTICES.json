@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-22T14:35:54.855Z",
+  "generatedAt": "2026-12-24T06:14:05.269Z",
   "coreVersion": "0.3.0-rc.4+dshm.50",
   "app": {
     "name": "DSHM",
@@ -16,7 +16,7 @@
   "summary": [
     {
       "license": "MIT",
-      "count": 605
+      "count": 608
     },
     {
       "license": "Apache-2.0",
@@ -151,7 +151,7 @@
     },
     {
       "name": "@aws-sdk/token-providers",
-      "version": "3.1193.0",
+      "version": "3.1194.0",
       "license": "Apache-2.0"
     },
     {
@@ -2165,6 +2165,11 @@
       "license": "MIT"
     },
     {
+      "name": "@deepseek-ai/dshm-native-plugin-surface",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "@deepseek-ai/dshm-office-system-preview",
       "version": "0.0.0",
       "license": "MIT"
@@ -2186,6 +2191,16 @@
     },
     {
       "name": "@deepseek-ai/dshm-remote-pc-entry",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "@deepseek-ai/dshm-settings-lite",
+      "version": "0.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "@deepseek-ai/dshm-surface-manifest",
       "version": "0.0.0",
       "license": "MIT"
     },
@@ -2521,7 +2536,7 @@
     },
     {
       "name": "@smithy/core",
-      "version": "3.43.2",
+      "version": "3.43.3",
       "license": "Apache-2.0"
     },
     {
@@ -3041,7 +3056,7 @@
     },
     {
       "name": "js-yaml",
-      "version": "4.3.3",
+      "version": "4.3.2",
       "license": "MIT"
     },
     {
@@ -3096,7 +3111,7 @@
     },
     {
       "name": "lru-cache",
-      "version": "11.6.0",
+      "version": "11.6.3",
       "license": "BlueOak-1.0.0"
     },
     {
@@ -3521,7 +3536,7 @@
     },
     {
       "name": "ws",
-      "version": "8.23.3",
+      "version": "8.23.4",
       "license": "MIT"
     },
     {
@@ -3607,11 +3622,43 @@
       "note": "GPL 系列：随包仅提供可执行件，源码获取见上游地址"
     },
     {
+      "name": "QEMU",
+      "version": "",
+      "license": "GPL-2.0",
+      "copyright": "Copyright (c) QEMU contributors",
+      "source": "https://www.qemu.org/",
+      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
+    },
+    {
       "name": "HiSH 运行件（guest VM 资产与构建配方）",
       "version": "release-20260516",
       "license": "MIT",
       "copyright": "Copyright (c) 2025 hackeris",
       "source": "随包 NOTICE：resfile/vm/NOTICE.md",
+      "note": ""
+    },
+    {
+      "name": "Linux kernel（guest 内核）",
+      "version": "6.12.60",
+      "license": "GPL-2.0",
+      "copyright": "Copyright (c) Linus Torvalds and the Linux kernel contributors",
+      "source": "https://www.kernel.org/",
+      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
+    },
+    {
+      "name": "Alpine Linux root filesystem",
+      "version": "3.22 (aarch64)",
+      "license": "集合许可（含 BusyBox GPL-2.0、musl MIT 等）",
+      "copyright": "Copyright (c) Alpine Linux contributors",
+      "source": "https://alpinelinux.org/",
+      "note": ""
+    },
+    {
+      "name": "QEMU virtio option ROM (efi-virtio.rom)",
+      "version": "",
+      "license": "GPL-2.0",
+      "copyright": "Copyright (c) QEMU contributors",
+      "source": "https://www.qemu.org/",
       "note": ""
     }
   ],
@@ -3669,18 +3716,6 @@
       "project": "cairo",
       "license": "LGPL-2.1-or-later OR MPL-1.1",
       "note": ""
-    },
-    {
-      "file": "libdshm_lxml__elementpath.so",
-      "project": "lxml（_elementpath 扩展）",
-      "license": "BSD-3-Clause",
-      "note": "取自 PyPI lxml 6.1.3 wheel，钉版与校验见 tools/place-document-preset.py"
-    },
-    {
-      "file": "libdshm_lxml_etree.so",
-      "project": "lxml（etree 扩展）",
-      "license": "BSD-3-Clause",
-      "note": "取自 PyPI lxml 6.1.3 wheel，钉版与校验见 tools/place-document-preset.py"
     },
     {
       "file": "libexpat.so",
@@ -3768,7 +3803,7 @@
     },
     {
       "file": "libkoffi.so",
-      "project": "koffi（@ohos-ports 移植件）",
+      "project": "koffi",
       "license": "MIT",
       "note": ""
     },
@@ -3821,6 +3856,12 @@
       "note": ""
     },
     {
+      "file": "libpcre2-8.so.0",
+      "project": "PCRE2",
+      "license": "BSD-3-Clause",
+      "note": ""
+    },
+    {
       "file": "libpixman-1.so",
       "project": "Pixman",
       "license": "MIT",
@@ -3845,6 +3886,12 @@
       "note": ""
     },
     {
+      "file": "libqemu-system-aarch64.so",
+      "project": "QEMU",
+      "license": "GPL-2.0",
+      "note": ""
+    },
+    {
       "file": "librsvg-2.so",
       "project": "librsvg",
       "license": "LGPL-2.1-or-later",
@@ -3863,22 +3910,16 @@
       "note": ""
     },
     {
+      "file": "libslirp.so.0",
+      "project": "libslirp",
+      "license": "BSD-3-Clause",
+      "note": ""
+    },
+    {
       "file": "libtiff.so",
       "project": "libtiff",
       "license": "libtiff（BSD 风格）",
       "note": ""
-    },
-    {
-      "file": "libuml_kernel_image.so",
-      "project": "Linux 内核（User-Mode Linux 镜像，含 uml-ohos hostfs 补丁）",
-      "license": "GPL-2.0-or-later",
-      "note": "GPL 系列：随包为内核镜像件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
-    },
-    {
-      "file": "libuml_shell_worker.so",
-      "project": "UML hostfs worker 运行件（uml-ohos）",
-      "license": "GPL-2.0-or-later",
-      "note": "GPL 系列：随包为可执行件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
     },
     {
       "file": "libvips-cpp.so",
@@ -3948,9 +3989,9 @@
     }
   ],
   "nativeLibsSource": {
-    "dirCount": 53,
-    "builtApp": "DSHM-beta-1.2.1-1010042-20261222T141505/DSHM-beta-1.2.1-1010042-combined-debug.app",
-    "builtCount": 60
+    "dirCount": 52,
+    "builtApp": "hostruntime/build/phone/outputs/default/app/hostruntime-default.hsp",
+    "builtCount": 59
   },
   "selfLibs": [
     "libdshhost.so",
@@ -3989,9 +4030,39 @@
       "note": "GPL 系列：随包仅提供可执行件，源码获取见上游地址"
     },
     {
+      "name": "QEMU",
+      "license": "GPL-2.0",
+      "source": "https://www.qemu.org/",
+      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
+    },
+    {
+      "name": "Linux kernel（guest 内核）",
+      "license": "GPL-2.0",
+      "source": "https://www.kernel.org/",
+      "note": "GPL 系列：随包内附 LICENSE.GPL-2.0.txt 全文；源码获取见上游地址"
+    },
+    {
+      "name": "Alpine Linux root filesystem",
+      "license": "集合许可（含 BusyBox GPL-2.0、musl MIT 等）",
+      "source": "https://alpinelinux.org/",
+      "note": ""
+    },
+    {
+      "name": "QEMU virtio option ROM (efi-virtio.rom)",
+      "license": "GPL-2.0",
+      "source": "https://www.qemu.org/",
+      "note": ""
+    },
+    {
       "name": "bash (Alpine guest)",
       "license": "GPL-3.0-or-later",
       "source": "https://www.gnu.org/software/bash/",
+      "note": ""
+    },
+    {
+      "name": "ca-certificates-bundle (Alpine guest)",
+      "license": "MPL-2.0",
+      "source": "https://www.mozilla.org/en-US/about/governance/policies/security-group/certs/",
       "note": ""
     },
     {
@@ -4121,22 +4192,16 @@
       "note": ""
     },
     {
-      "name": "librsvg",
-      "license": "LGPL-2.1-or-later",
+      "name": "QEMU",
+      "license": "GPL-2.0",
       "source": "",
       "note": ""
     },
     {
-      "name": "Linux 内核（User-Mode Linux 镜像，含 uml-ohos hostfs 补丁）",
-      "license": "GPL-2.0-or-later",
+      "name": "librsvg",
+      "license": "LGPL-2.1-or-later",
       "source": "",
-      "note": "GPL 系列：随包为内核镜像件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
-    },
-    {
-      "name": "UML hostfs worker 运行件（uml-ohos）",
-      "license": "GPL-2.0-or-later",
-      "source": "",
-      "note": "GPL 系列：随包为可执行件，源码获取与复建步骤见 third_party/uml-ohos/NOTICE.md"
+      "note": ""
     },
     {
       "name": "libvips (C++ API)",
@@ -4174,11 +4239,6 @@
     "docs": "https://github.com/sol5766/dshm",
     "privacy": "https://agreement-drcn.hispace.dbankcloud.cn/index.html?lang=zh&agreementId=2058241561019327424"
   },
-  "droppedRuntimes": [
-    "QEMU",
-    "Linux kernel（guest 内核）",
-    "Alpine Linux root filesystem",
-    "QEMU virtio option ROM (efi-virtio.rom)"
-  ],
+  "droppedRuntimes": [],
   "selfLibsNote": "DSHM 自有原生件，不属于第三方开源组件"
 }

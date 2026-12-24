@@ -1,0 +1,13 @@
+{
+  "string": [
+    { "name": "desktop_web_billing", "value": "计费方式" },
+    { "name": "desktop_web_billing_auto", "value": "自动" },
+    { "name": "desktop_web_billing_account", "value": "已登录的 DeepSeek 账号" },
+    { "name": "desktop_web_billing_api_key", "value": "DeepSeek API Key" },
+    { "name": "desktop_web_billing_auto_hint", "value": "跟随当前会话的 DeepSeek 账号或 API Key；会话用其他模型时，优先用 API Key，没有则用已登录账号。" },
+    { "name": "desktop_web_billing_account_hint", "value": "需要先登录 DeepSeek 账号。" },
+    { "name": "desktop_web_billing_api_key_hint", "value": "使用「模型」页配置的 API Key，需要先配置。" },
+    { "name": "desktop_web_billing_override", "value": "已被 %s 覆盖" },
+    { "name": "desktop_web_billing_separator", "value": "、" }
+  ]
+}

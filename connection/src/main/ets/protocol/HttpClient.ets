@@ -11,8 +11,11 @@
 
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
+import lazy { rcp } from '@kit.RemoteCommunicationKit';
 import { isRecord } from './JsonValue';
 import { CookieJar, parseCookieString, parseSetCookieHeader } from './Cookies';
+import type { RpcCancellation } from './Types';
 
 /** HTTP 调用返回（区分「已获响应」与「载体失败」） */
 export interface HttpOutcome {
@@ -20,6 +23,7 @@ export interface HttpOutcome {
   status: number;
   /** 响应体文本；无响应时为 '' */
   body: string;
+  bytes?: ArrayBuffer;
   /** 是否已获得 HTTP 响应（false = 连接/DNS/TLS/超时等载体失败） */
   responded: boolean;
   /** 载体失败原因（responded=false 时有值） */
@@ -47,6 +51,7 @@ function readBody(response: http.HttpResponse): string {
 
 export class HttpClient {
   private jar: CookieJar;
+  private readonly downloads = new Set<() => void>();
 
   constructor(jar: CookieJar) {
     this.jar = jar;
@@ -61,13 +66,14 @@ export class HttpClient {
    * @param timeoutMs 超时毫秒
    * @param collectCookies 是否解析并合并 Set-Cookie
    */
-  async send(url: string, authority: string, post: boolean, body: string | undefined,
-    timeoutMs: number, collectCookies: boolean, origin?: string): Promise<HttpOutcome> {
-    const request: http.HttpRequest = http.createHttp();
+  async send(url: string, authority: string, post: boolean, body: string | ArrayBuffer | undefined,
+    timeoutMs: number, collectCookies: boolean, responseLimit?: number, sensitiveBody?: boolean,
+    byteAttachment: boolean = false, cancellation?: RpcCancellation, maxRedirects?: number,
+    redactQuery: boolean = false, origin?: string): Promise<HttpOutcome> {
     const header: Record<string, string> = {};
-    header['accept'] = 'application/json, text/plain, */*';
-    if (post) {
-      header['content-type'] = 'application/json';
+    header['accept'] = byteAttachment ? 'multipart/form-data, application/json' : 'application/json, text/plain, */*';
+    if (post && body !== undefined) {
+      header['content-type'] = body instanceof ArrayBuffer ? 'application/octet-stream' : 'application/json';
     }
     if (origin !== undefined && origin.length > 0) {
       header['origin'] = origin;
@@ -85,7 +91,9 @@ export class HttpClient {
      * 这里对**纯 ASCII** 体显式声明字节数（我们的 JSON 封装是 ASCII；含非 ASCII 时先不声明，
      * 避免写错长度反而更糟——那种情况需要按 UTF-8 计算字节数）。
      */
-    if (body !== undefined && /^[\x00-\x7F]*$/.test(body)) {
+    if (body instanceof ArrayBuffer) {
+      header['content-length'] = String(body.byteLength);
+    } else if (body !== undefined && /^[\x00-\x7F]*$/.test(body)) {
       header['content-length'] = String(body.length);
     }
 
@@ -97,37 +105,67 @@ export class HttpClient {
      * 用 `console.info` 而不是 `hilog`：本文件没有 hilog 导入，而 console 同样进 hilog
      * （此前几轮因"用了没导入的 hilog"把构建打挂过两次，这里避开该坑）。
      */
-    const safeUrl: string = url.replace(/([?&](?:token|dshToken|key|code)=)[^&]*/gi, '$1***');
-    /* 日志纪律：配对 URI / 启动令牌 / 凭据请求体不得进日志；普通诊断体只保留前 120 字节。 */
-    const sensitiveBody: boolean = body !== undefined &&
-      (/token|secret|password|passwd|api[_-]?key|credential|authorization|dshkit:|qrText/i.test(body)
-        || /"(?:key|value|uri)"\s*:/i.test(body));
-    const bodyForLog: string = body === undefined ? '' :
-      (sensitiveBody ? ' body=[redacted]' : ` body=${body.substring(0, 120)}`);
-    console.info(`DSHM-REQ ${post ? 'POST' : 'GET'} ${safeUrl}`
-      + ` content-type=${header['content-type'] ?? '(none)'}`
-      + ` cookie=${cookie === undefined ? '(none)' : `${cookie.length}B`}`
-      + ` bodyLen=${body === undefined ? 0 : body.length}`
-      + bodyForLog);
+    if (!(body instanceof ArrayBuffer)) {
+      const safeUrl: string = redactQuery ? url.split('?')[0].split('#')[0]
+        : url.replace(/([?&](?:token|dshToken|key|code)=)[^&]*/gi, '$1***');
+      /* 日志纪律：配对 URI / 启动令牌 / 凭据请求体不得进日志；普通诊断体只保留前 120 字节。 */
+      const bodySensitive: boolean = sensitiveBody === true || (body !== undefined &&
+        (/token|secret|password|passwd|api[_-]?key|credential|authorization|dshkit:|qrText/i.test(body)
+          || /"(?:key|value|uri)"\s*:/i.test(body)));
+      const bodyForLog: string = body === undefined ? '' :
+        (bodySensitive ? ' body=[redacted]' : ` body=${body.substring(0, 120)}`);
+      console.info(`DSHM-REQ ${post ? 'POST' : 'GET'} ${safeUrl}`
+        + ` content-type=${header['content-type'] ?? '(none)'}`
+        + ` cookie=${cookie === undefined ? '(none)' : `${cookie.length}B`}`
+        + ` bodyLen=${body === undefined ? 0 : body.length}`
+        + bodyForLog);
+    }
+    if (cancellation !== undefined && typeof body === 'string' && post && !byteAttachment) {
+      const reply = await this.sendCancellable(url, header, body, timeoutMs, responseLimit ?? 1024 * 1024, cancellation);
+      if (reply.responded && collectCookies) { this.harvestCookies(reply.responseHeader, reply.rawCookies, authority); }
+      return reply;
+    }
+    const request: http.HttpRequest = http.createHttp();
+    let stopWatching: (() => void) | undefined;
+    let destroyed: boolean = false;
+    const destroyOnce = (): void => {
+      if (destroyed) { return; }
+      destroyed = true;
+      try { request.destroy(); } catch (_) {}
+    };
     try {
+      if (cancellation !== undefined) {
+        if (cancellation.cancelled) {
+          return { status: 0, body: '', responded: false, transportError: '请求已取消', rawCookies: '' };
+        }
+        stopWatching = cancellation.watch(destroyOnce);
+      }
       const options: http.HttpRequestOptions = {
         method: post ? http.RequestMethod.POST : http.RequestMethod.GET,
         header: header,
         readTimeout: timeoutMs,
         connectTimeout: timeoutMs,
-        expectDataType: http.HttpDataType.STRING,
+        expectDataType: byteAttachment ? http.HttpDataType.ARRAY_BUFFER : http.HttpDataType.STRING,
         usingCache: false
       };
+      if (maxRedirects !== undefined) { options.maxRedirects = maxRedirects; }
+      if (responseLimit !== undefined) {
+        options.maxLimit = responseLimit;
+      }
       if (body !== undefined) {
         options.extraData = body;
       }
       const response: http.HttpResponse = await request.request(url, options);
+      if (cancellation?.cancelled) {
+        return { status: 0, body: '', responded: false, transportError: '请求已取消', rawCookies: '' };
+      }
       outcome = {
         status: response.responseCode as number,
         body: readBody(response),
         responded: true,
         rawCookies: response.cookies ?? ''
       };
+      if (byteAttachment && response.result instanceof ArrayBuffer) { outcome.bytes = response.result; }
       const responseHeader: Object | undefined = readHeader(response);
       if (responseHeader !== undefined) {
         outcome.responseHeader = responseHeader;
@@ -141,13 +179,124 @@ export class HttpClient {
         status: 0,
         body: '',
         responded: false,
-        transportError: `code=${businessError.code} message=${businessError.message}`,
+        transportError: cancellation?.cancelled ? '请求已取消' :
+          `code=${businessError.code} message=${businessError.message}`,
         rawCookies: ''
       };
     } finally {
-      request.destroy();
+      // Single cleanup point: detach the watcher and destroy the request at most once.
+      stopWatching?.();
+      destroyOnce();
     }
     return outcome;
+  }
+
+  private async sendCancellable(url: string, headers: Record<string, string>, body: string, timeoutMs: number,
+    limit: number, cancellation: RpcCancellation): Promise<HttpOutcome> {
+    const failure = (message: string): HttpOutcome =>
+      ({ status: 0, body: '', responded: false, transportError: message, rawCookies: '' });
+    if (cancellation.cancelled) { return failure('请求已取消'); }
+    const chunks: ArrayBuffer[] = [];
+    let bytes = 0;
+    let exceeded = false;
+    let session: rcp.Session | undefined;
+    let stopWatching: (() => void) | undefined;
+    let stopResponse: () => void = (): void => {};
+    try {
+      session = rcp.createSession();
+      const transport = session;
+      const options: rcp.Configuration = {
+        transfer: { autoRedirect: false, timeout: { connectMs: timeoutMs, transferMs: timeoutMs } },
+        tracing: { httpEventsHandler: { onDataReceive: (chunk: ArrayBuffer, request?: rcp.Request): void => {
+          if (exceeded || cancellation.cancelled) { return; }
+          if (bytes + chunk.byteLength > limit) {
+            exceeded = true;
+            stopResponse();
+            try { transport.cancel(request); } catch (_) {}
+            return;
+          }
+          bytes += chunk.byteLength;
+          chunks.push(chunk);
+        } } }
+      };
+      const request = new rcp.Request(url, 'POST', headers, body, undefined, undefined, options);
+      const interrupted = new Promise<rcp.Response | undefined>((resolve): void => {
+        stopResponse = (): void => { resolve(undefined); };
+        stopWatching = cancellation.watch((): void => {
+          stopResponse();
+          try { transport.cancel(request); } catch (_) {}
+        });
+      });
+      const response = cancellation.cancelled ? undefined :
+        await Promise.race<rcp.Response | undefined>([transport.fetch(request), interrupted]);
+      if (exceeded) { return failure('宿主响应超过大小限制'); }
+      if (response === undefined || cancellation.cancelled) { return failure('请求已取消'); }
+      const payload = new Uint8Array(bytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        payload.set(new Uint8Array(chunk), offset);
+        offset += chunk.byteLength;
+      }
+      const text = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(payload);
+      return { status: response.statusCode, body: text, responded: true,
+        responseHeader: response.headers, rawCookies: '' };
+    } catch (_) {
+      return failure(exceeded ? '宿主响应超过大小限制' : (cancellation.cancelled ? '请求已取消' : '请求失败'));
+    } finally {
+      stopWatching?.();
+      try { session?.close(); } catch (_) {}
+    }
+  }
+
+  /** Stream an authenticated download to the caller's private staging file. */
+  async download(url: string, authority: string, onData: (chunk: ArrayBuffer) => void): Promise<string> {
+    const request = http.createHttp();
+    const cookie = this.jar.headerFor(authority);
+    if (cookie === undefined) {
+      request.destroy();
+      return '宿主会话未认证';
+    }
+    let writeError = '';
+    let stopped = false;
+    let finishStream: () => void = (): void => {};
+    let stopStream: (reason: string) => void = (_reason: string): void => {};
+    const drained = new Promise<void>((resolve): void => { finishStream = resolve; });
+    const interrupted = new Promise<string>((resolve): void => { stopStream = resolve; });
+    const cancel = (): void => {
+      stopped = true;
+      stopStream('下载已停止');
+    };
+    this.downloads.add(cancel);
+    try {
+      request.on('dataReceive', (chunk: ArrayBuffer): void => {
+        if (stopped || writeError) { return; }
+        try {
+          onData(chunk);
+        } catch (_) {
+          writeError = '无法写入下载缓存';
+        }
+      });
+      request.on('dataEnd', (): void => { finishStream(); });
+      const header: Record<string, string> = { 'accept': 'application/zip', 'cookie': cookie };
+      const outcome = request.requestInStream(url, { method: http.RequestMethod.GET, header: header,
+        readTimeout: 120000, connectTimeout: 15000, usingCache: false }).then(async (status: number): Promise<string> => {
+        if (status !== 200) { return `下载失败（HTTP ${status}）`; }
+        await drained;
+        return writeError;
+      });
+      return await Promise.race<string>([outcome, interrupted]);
+    } catch (_) {
+      return writeError || '下载连接中断';
+    } finally {
+      stopped = true;
+      finishStream();
+      this.downloads.delete(cancel);
+      request.destroy();
+    }
+  }
+
+  cancelDownloads(): void {
+    this.downloads.forEach((cancel: () => void): void => { cancel(); });
   }
 
   /** 从响应头或原始 cookie 字符串中收获 cookie 并合并进 jar */

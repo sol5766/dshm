@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_web_provider_read_failed", "value": "Couldn't load the provider list, so this menu may be incomplete." },
+    { "name": "desktop_web_provider_retry", "value": "Retry" },
+    { "name": "desktop_web_provider_automatic", "value": "Automatic" }
+  ]
+}

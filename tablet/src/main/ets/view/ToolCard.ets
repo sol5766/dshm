@@ -77,11 +77,30 @@ export struct ToolCard {
         : (this.item.toolOutput.length > 0 ? '▸ 查看结果' : ''),
       expanded: this.expanded
         || presentTool(this.item, toolStateLabel(this.item.toolState)).defaultExpanded,
-      a11y: presentTool(this.item, toolStateLabel(this.item.toolState)).a11y,
+      a11y: this.joinParts(presentTool(this.item, toolStateLabel(this.item.toolState)).a11y),
       onToggle: () => {
         this.onToggle();
       }
     })
+  }
+
+  private res(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    return this.res(value);
+  }
+
+  private joinParts(parts: ResourceStr[]): string {
+    let out: string = '';
+    for (let i = 0; i < parts.length; i++) {
+      out += this.resText(parts[i]);
+    }
+    return out;
   }
 
   private diffOf(): DiffPresentation | null {
@@ -129,8 +148,8 @@ export struct ToolCard {
 
   private toolBadge(): string {
     const p: ToolPresentation = presentTool(this.item, toolStateLabel(this.item.toolState));
-    const state: string = toolStateLabel(this.item.toolState);
-    return p.kind === ToolKind.GENERIC ? state : `${p.kindLabel} · ${state}`;
+    const state: string = this.resText(toolStateLabel(this.item.toolState));
+    return p.kind === ToolKind.GENERIC ? state : `${this.resText(p.kindLabel)} · ${state}`;
   }
 
   private toolIcon(kind: ToolKind): Resource {

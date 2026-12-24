@@ -127,6 +127,10 @@ function shimRunnable() {
 		return false;
 	}
 	try {
+		const probe = globalThis[Symbol.for("dshm.host.pnpmVersionProbe")];
+		if (typeof probe === "function" && probe(shim) === true) return false;
+	} catch { /* An unavailable or invalid Host proof keeps the existing spawn probe. */ }
+	try {
 		const result = spawnSync(shim, ["--version"], { stdio: "ignore", timeout: 5000 });
 		return result.status === 0;
 	} catch {

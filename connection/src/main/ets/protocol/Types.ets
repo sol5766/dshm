@@ -103,10 +103,47 @@ export interface StreamSink {
   onEnd: () => void;
 }
 
+/** 双向逻辑流句柄，关闭后不能再发送。 */
+export interface DuplexStream {
+  send: (item: Object) => Promise<boolean>;
+  close: () => void;
+}
+
+export class RpcCancellation {
+  private stopped: boolean = false;
+  private readonly listeners: Set<() => void> = new Set<() => void>();
+
+  get cancelled(): boolean { return this.stopped; }
+
+  watch(listener: () => void): () => void {
+    if (this.stopped) {
+      listener();
+      return (): void => {};
+    }
+    this.listeners.add(listener);
+    return (): void => { this.listeners.delete(listener); };
+  }
+
+  cancel(): void {
+    if (this.stopped) { return; }
+    this.stopped = true;
+    this.listeners.forEach((listener: () => void): void => { listener(); });
+    this.listeners.clear();
+  }
+}
+
 /** 请求可选项 */
 export interface CallOptions {
   /** 超时毫秒数；缺省使用 ConnectionOptions.defaultTimeoutMs */
   timeoutMs?: number;
   /** 401 时是否允许自动重绑认证并重放（最多一次） */
   allowAuthRetry?: boolean;
+  /** 最大响应字节数，用于有界的大型宿主资源。 */
+  responseLimit?: number;
+  /** Omit the request body from diagnostic logs. */
+  sensitiveBody?: boolean;
+  /** Expect the Host's bounded multipart reply with one `data` bytes attachment. */
+  byteAttachment?: boolean;
+  /** Abort only this caller's request, including a pending authentication retry. */
+  cancellation?: RpcCancellation;
 }

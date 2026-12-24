@@ -348,7 +348,19 @@ window.__ModuleLoader__.load({
 			return Number.isInteger(value) && value >= 1 && value <= 65535;
 		}
 
-		/* 读取原生侧缓存的网络类型（同步桥；读不到按 unknown 处理）。 */
+		/*
+		 * 安全取适配层（`__DSHM_COMPAT__`，由壳在文档开始时注入）。
+		 *
+		 * 【为什么每次现取】注入与插件脚本的加载时机不保证同序；浏览器里开更没有这个全局。
+		 * 能力名、壳归属与降级口径只在适配层维护，插件不再自己探原始桥对象。
+		 */
+		function compatLayer() {
+			try {
+				const layer = globalThis.__DSHM_COMPAT__;
+				return layer !== undefined && layer !== null && typeof layer.call === 'function' ? layer : null;
+			} catch (_) { return null; }
+		}
+
 		function apply(ctx) {
 			let settingsWrite = Promise.resolve();
 			let officeFile = null;
@@ -920,21 +932,21 @@ window.__ModuleLoader__.load({
 				};
 				const scanRemote = () => {
 					if (scanning || remoteBusy) return;
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					if (bridge === null || typeof bridge !== 'object' || typeof bridge.deviceControlScanQr !== 'function') {
+					const compat = compatLayer();
+					if (compat === null || compat.has('deviceControlScanQr') !== true) {
 						setRemoteText('当前设备不支持扫码，请粘贴配对 URL');
 						return;
 					}
 					setScanning(true);
 					setRemoteText('正在打开扫码…');
 					scanGuard(() => { setScanning(false); setRemoteText('扫码界面未打开（该设备可能不支持扫码），请粘贴配对 URL。'); });
-					try {
-						const accepted = bridge.deviceControlScanQr();
-						if (accepted !== 'ok') { clearScanGuard(); setScanning(false); setRemoteText('扫码未启动，可粘贴配对 URL'); }
-					} catch (error) {
+					const started = compat.call('deviceControlScanQr');
+					if (started.ok !== true || started.value !== 'ok') {
 						clearScanGuard();
 						setScanning(false);
-						setRemoteText('扫码失败：' + String(error && error.message ? error.message : error) + '；可粘贴配对 URL');
+						setRemoteText(started.reason === 'threw'
+							? '扫码失败：' + String(started.error) + '；可粘贴配对 URL'
+							: '扫码未启动，可粘贴配对 URL');
 					}
 				};
 				const disconnectRemote = async () => {
@@ -1048,8 +1060,8 @@ window.__ModuleLoader__.load({
 				};
 				const ossScan = () => {
 					if (scanning || ossBusy) return;
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					if (bridge === null || typeof bridge !== 'object' || typeof bridge.deviceControlScanQr !== 'function') {
+					const compat = compatLayer();
+					if (!compat?.has('deviceControlScanQr')) {
 						setOssText('当前设备不支持扫码，请粘贴配对二维码内容。');
 						return;
 					}
@@ -1058,7 +1070,9 @@ window.__ModuleLoader__.load({
 					setOssText('正在打开扫码…');
 					scanGuard(() => { ossScanPending.current = false; setScanning(false); setOssText('扫码界面未打开（该设备可能不支持扫码），请粘贴配对链接。'); });
 					try {
-						const accepted = bridge.deviceControlScanQr();
+						const result = compat.call('deviceControlScanQr');
+						if (result.reason === 'threw') throw result.error;
+						const accepted = result.ok ? result.value : '';
 						if (accepted !== 'ok') { ossScanPending.current = false; clearScanGuard(); setScanning(false); setOssText('扫码未启动，可粘贴配对码。'); }
 					} catch (error) {
 						ossScanPending.current = false;
@@ -1694,9 +1708,9 @@ window.__ModuleLoader__.load({
 				const openLocal = (location) => {
 					if (!file?.visible || file !== officeFile) return;
 					try {
-						const bridge = globalThis.__DSHM_BRIDGES__;
-						const result = location ? bridge?.openFileLocation?.(file.path) : bridge?.openFilePreview?.(file.path);
-						if (result === 'ok') {
+						const compat = compatLayer();
+						const result = compat?.call(location ? 'openFileLocation' : 'openFilePreview', file.path);
+						if (result?.ok && result.value === 'ok') {
 							setFileMessage(location ? '已请求打开文件位置。' : '已请求预览本机最新版本。');
 							return;
 						}
@@ -1706,9 +1720,9 @@ window.__ModuleLoader__.load({
 				const openOfficeCopy = (location) => {
 					if (!officeJob || typeof officeJob.copy !== 'string' || officeJob.copy.length === 0) return;
 					try {
-						const bridge = globalThis.__DSHM_BRIDGES__;
-						const result = location ? bridge?.openFileLocation?.(officeJob.copy) : bridge?.openFilePreview?.(officeJob.copy);
-						if (result === 'ok') { setOfficeText(location ? '已请求打开手机副本位置。' : '已请求预览手机副本。'); return; }
+						const compat = compatLayer();
+						const result = compat?.call(location ? 'openFileLocation' : 'openFilePreview', officeJob.copy);
+						if (result?.ok && result.value === 'ok') { setOfficeText(location ? '已请求打开手机副本位置。' : '已请求预览手机副本。'); return; }
 					} catch {}
 					setOfficeText('本机无法打开副本，请在文件管理中检查文件和权限。');
 				};
@@ -1915,9 +1929,9 @@ window.__ModuleLoader__.load({
 			// 后台传输偏好仅在手机端原生确认后写入，不依赖悬浮球开关。
 			function transferSnapshot(action) {
 				try {
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					if (!bridge || typeof bridge.platformBackgroundTransfer !== 'function') return '';
-					const raw = bridge.platformBackgroundTransfer(action);
+					const compat = compatLayer();
+					const result = compat?.call('platformBackgroundTransfer', action);
+					const raw = result?.ok ? result.value : '';
 					return typeof raw === 'string' ? raw : '';
 				} catch (_) { return ''; }
 			}
@@ -2435,8 +2449,8 @@ window.__ModuleLoader__.load({
 					}
 				};
 				const runOcr = () => {
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					if (bridge === null || typeof bridge !== 'object' || typeof bridge.platformOcrStart !== 'function') {
+					const compat = compatLayer();
+					if (compat === null || compat.has('platformOcrStart') !== true) {
 						setText('当前设备不支持图片文字识别');
 						return;
 					}
@@ -2445,12 +2459,10 @@ window.__ModuleLoader__.load({
 					setOcrBusy(true);
 					setOcrText('');
 					setText('');
-					try {
-						const accepted = bridge.platformOcrStart(id, ocrPage.current);
-						if (accepted !== 'ok') { setOcrBusy(false); setText('识别未启动，可重试'); }
-					} catch (error) {
+					const started = compat.call('platformOcrStart', id, ocrPage.current);
+					if (started.ok !== true || started.value !== 'ok') {
 						setOcrBusy(false);
-						setText('识别失败：' + String(error && error.message ? error.message : error));
+						setText(started.reason === 'threw' ? '识别失败：' + String(started.error) : '识别未启动，可重试');
 					}
 				};
 				const copyOcr = () => {
@@ -2683,17 +2695,16 @@ window.__ModuleLoader__.load({
 			};
 			const readForm = () => {
 				try {
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					const form = bridge !== null && typeof bridge === 'object'
-						&& typeof bridge.platformForm === 'function' ? bridge.platformForm() : '';
-					return typeof form === 'string' ? form : '';
+					const compat = compatLayer();
+					if (compat === null) return '';
+					const result = compat.call('platformForm');
+					return result.ok === true && typeof result.value === 'string' ? result.value : '';
 				} catch (_) { return ''; }
 			};
 			const shellSupportsControl = () => {
 				try {
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					return bridge !== null && typeof bridge === 'object'
-						&& typeof bridge.deviceControlDiscover === 'function';
+					const compat = compatLayer();
+					return compat !== null && compat.has('deviceControlDiscover') === true;
 				} catch (_) { return false; }
 			};
 			const mobile = (form) => form === 'phone' || form === 'foldable';

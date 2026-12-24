@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_model_provider_models_count",
+      "value": "%d 个模型"
+    },
+    {
+      "name": "desktop_model_provider_models_current",
+      "value": "当前"
+    },
+    {
+      "name": "desktop_model_provider_models_efforts",
+      "value": "%d 档推理"
+    },
+    {
+      "name": "desktop_model_provider_models_row",
+      "value": "模型 %1$s，提供方 %2$s，设为新会话默认模型"
+    },
+    {
+      "name": "desktop_model_provider_models_show",
+      "value": "展开模型目录"
+    },
+    {
+      "name": "desktop_model_provider_models_hide",
+      "value": "收起模型目录"
+    }
+  ]
+}

@@ -14,7 +14,7 @@
  *   node tools/check-deveco-skill.mjs --self-test  # 四个变异体
  */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inspectSkill } from './lib/skill-fanout.mjs'
@@ -59,11 +59,22 @@ export function checkSkillText(text) {
   return problems
 }
 
-/** 副本一致性：已存在的 Agent 根下不许 missing/stale。 */
-export function checkFanout(info) {
+// DevEco 可以仅创建空的 arkts-grammar-standards 目录。只识别这种空占位，
+// 任何文件、链接、同名目标或其他技能目录都保留原有的 missing/stale 判据。
+const ideRoot = join(ROOT, '.deveco', 'skills')
+function emptyIdeRoot(target, list) {
+  if (target.state !== 'missing' || target.dir !== join(ideRoot, NAME)) return false
+  const entries = list(ideRoot, { withFileTypes: true })
+  return entries.length === 0 || (entries.length === 1 &&
+    entries[0].name === 'arkts-grammar-standards' && entries[0].isDirectory() &&
+    list(join(ideRoot, entries[0].name)).length === 0)
+}
+
+export function checkFanout(info, list = readdirSync) {
   const problems = []
   for (const target of info.targets) {
     if (target.state === 'ok' || target.state === 'absent') continue
+    if (emptyIdeRoot(target, list)) continue
     problems.push(`${target.dir} ${target.state === 'missing' ? '缺少副本' : '副本与真源不一致'}`)
   }
   return problems
@@ -86,11 +97,18 @@ function selfTest() {
     if (!ok) failed += 1
   }
   /* 扇出变异：把某个副本内容改一个字节必须判红。 */
-  const info = inspectSkill(ROOT, NAME)
-  const mutated = {
-    ...info,
-    targets: info.targets.map((t) => (t.state === 'absent' ? t : { ...t, state: 'stale' })),
-  }
+  const missing = { dir: join(ideRoot, NAME), state: 'missing' }
+  const placeholder = { name: 'arkts-grammar-standards', isDirectory: () => true }
+  const mock = (entries, children = []) => dir => dir === ideRoot ? entries : children
+  for (const [target, list, violations] of [
+    [missing, mock([]), 0],
+    [missing, mock([placeholder]), 0],
+    [missing, mock([placeholder], ['SKILL.md']), 1],
+    [missing, mock([{ ...placeholder, name: NAME }]), 1],
+    [missing, mock([{ ...placeholder, isDirectory: () => false }]), 1],
+    [{ ...missing, dir: join(ROOT, '.agents', 'skills', NAME) }, mock([]), 1],
+  ]) assert.equal(checkFanout({ targets: [target] }, list).length, violations)
+  const mutated = { targets: [{ ...missing, state: 'stale' }] }
   const fanoutRed = checkFanout(mutated).length > 0
   console.log(`  ${fanoutRed ? 'ok  ' : 'FAIL'}  副本漂移（期望判红）`)
   if (!fanoutRed) failed += 1

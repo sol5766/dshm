@@ -49,7 +49,7 @@ export function immersiveMaterialSupported(): boolean {
 }
 
 export function immersiveMaterialOf(style: uiMaterial.ImmersiveStyle,
-  interactive: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  interactive: boolean, tint?: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
     return undefined;
   }
@@ -59,6 +59,10 @@ export function immersiveMaterialOf(style: uiMaterial.ImmersiveStyle,
       applyShadow: true,
       interactive: interactive
     };
+    /* 需要底色时只走 materialColor（SDK：材质不要与 backgroundColor 同点设置）。 */
+    if (tint !== undefined) {
+      opts.materialColor = tint;
+    }
     return new uiMaterial.ImmersiveMaterial(opts);
   } catch (e) {
     return undefined;
@@ -69,6 +73,19 @@ export function immersiveMaterialOf(style: uiMaterial.ImmersiveStyle,
  * 弹窗/半模态 options 用的材质（THICK + 非交互）。
  * `AlertDialogParam.systemMaterial` 等字段直接吃这个函数的返回值；
  * undefined 时该字段**省略**（options 里传 undefined 等于不设置）。
+ *
+ * 【PEND-01：API<26 / 能力缺席时的回退面口径】本函数在 SDK<26 或 try/catch
+ * 失败时返回 `undefined`。此时**自定义弹窗**（`prompt.openCustomDialog` 的 builder）
+ * 不许再落不透明的 `workspace_panel` 实底，改贴随包 WebUI 模态卡片
+ * `dsh-client-ui-primitives/src/client/Modal.module.css:33-48` 的 `.dialog` 配方：
+ *   · 底色 `--dsw-alias-bg-layer-2` → 原生 `app.color.desktop_surface_layer2`；
+ *   · 0.5px `--dsw-alias-border-l4` 发丝描边 → `app.color.desktop_hairline_l4`
+ *     （宽度 `DESKTOP_HAIRLINE_BORDER`）；
+ *   · `--dsw-elevation-prominent` 投影 → `app.color.desktop_surface_shadow_prominent`；
+ *   · 圆角 `--dsw-radius-panel` = 28 → `DESKTOP_RADIUS_PANEL`。
+ * 系统 `showAlertDialog` 仍走系统默认面，不套这张回退卡；API≥26 继续走上面的
+ * 沉浸光感路径，行为不变。三端（entry / tablet 镜像 / phone 薄壳）共用本文件，
+ * 口径只在此处定一份。
  */
 export function dialogMaterial(): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
@@ -114,6 +131,103 @@ export function controlMaterial(): uiMaterial.ImmersiveMaterial | undefined {
   }
 }
 
+/** 厚材质压低底层正文的对比度，把输入文字和停靠条文字留在前景。 */
+export function composerMaterial(): uiMaterial.ImmersiveMaterial | undefined {
+  return composerImmersiveMaterial(false);
+}
+
+/**
+ * 交互按钮用的「品牌玻璃」材质：REGULAR + 按压挤压形变（`interactive`）+ 点光源（`lightEffect`）。
+ *
+ * 纪律：`tint` **必须带 alpha**（材质是过滤层，纯色会挡住过滤），且本材质只在**系统表面**
+ * （Navigation 标题栏 / 菜单 / 弹层）里出层；挂到普通内容区组件上是不渲染的（2026-12-08 真机实测）。
+ */
+export function actionButtonMaterial(materialColor: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function'
+      && !uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    if (typeof materialColor === 'string') {
+      // 上游手机壳主操作按钮口径：THICK + 交互形变 + 触点光感 + 彩色材质层（沉浸光感统一）。
+      return new uiMaterial.ImmersiveMaterial({
+        style: uiMaterial.ImmersiveStyle.THICK,
+        materialColor: materialColor,
+        applyShadow: true,
+        interactive: true,
+        lightEffect: { color: '#66FFFFFF' }
+      });
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.REGULAR,
+      materialColor: materialColor,
+      applyShadow: true,
+      interactive: true,
+      lightEffect: {}
+    });
+  } catch (e) {
+    return undefined;
+  }
+}
+
+export function composerButtonMaterial(tint?: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
+  return composerImmersiveMaterial(true, tint);
+}
+
+/**
+ * R42-1：页面树设置面板恢复 bindSheet 同档沉浸光感（THICK + 非交互 + materialColor tint + 材质阴影）。
+ *
+ * 与 `dialogMaterial()` 的差别：
+ *   · 显式检查 `isImmersiveMaterialSupported()` 与 `getMaterialInfo().state === DISABLE`；任一不满足
+ *     返回 `undefined`，由调用方走 `backdropBlur` + 半透明 tint 的回退玻璃（R30 真机在 API 26 但
+ *     `isImmersiveMaterialSupported()=false` 的 2in1 上把 `systemMaterial` 当已生效，结果面板透明）；
+ *   · `tint` **必须带 alpha**（材质过滤层不能被纯色堵死）；调用方必须提供非透明回退，绝不让面板无底色。
+ *   · SDK 纪律：挂 `systemMaterial` 的节点不与 `backgroundColor`/`borderWidth`/`shadow` 同点设置。
+ */
+export function settingsGlassMaterial(tint: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (!uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    if (uiMaterial.getMaterialInfo().state === uiMaterial.MaterialState.DISABLE) {
+      return undefined;
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: uiMaterial.ImmersiveStyle.THICK,
+      materialColor: tint,
+      applyShadow: true,
+      interactive: false,
+      lightEffect: null
+    });
+  } catch (e) {
+    return undefined;
+  }
+}
+
+function composerImmersiveMaterial(interactive: boolean, tint?: ResourceColor): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (!uiMaterial.isImmersiveMaterialSupported()) { return undefined; }
+    return new uiMaterial.ImmersiveMaterial({
+      style: interactive ? uiMaterial.ImmersiveStyle.REGULAR : uiMaterial.ImmersiveStyle.THICK,
+      materialColor: tint,
+      applyShadow: false,
+      interactive: interactive,
+      lightEffect: interactive ? {} : null
+    });
+  } catch (e) {
+    return undefined;
+  }
+}
+
 /**
  * 系统自适应沉浸材质（API 26）：不指定档位，由系统沉浸光感配置与设备算力档位决定材质
  * 强度（对应 HDS 的 ADAPTIVE 语义）。用于抽屉/半模态等浮层，避免写死档位。
@@ -142,37 +256,6 @@ export function adaptiveMaterial(interactive: boolean,
   }
 }
 
-/**
- * 半模态等系统浮层内的主操作按钮材质（API 26）：THICK + 交互形变 + 触点光感 + 彩色材质层。
- * 官方约束：Button 的 systemMaterial 需开启 interactive / lightEffect 才带系统形变与光感反馈；
- * 不再叠加自定义按压缩放、描边或光圈，避免遮挡材质滤镜。
- */
-export function actionButtonMaterial(materialColor: string):
-  uiMaterial.ImmersiveMaterial | undefined {
-  if (deviceInfo.sdkApiVersion < 26) {
-    return undefined;
-  }
-  try {
-    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function'
-      && !uiMaterial.isImmersiveMaterialSupported()) {
-      return undefined;
-    }
-    return new uiMaterial.ImmersiveMaterial({
-      style: uiMaterial.ImmersiveStyle.THICK,
-      materialColor: materialColor,
-      applyShadow: true,
-      interactive: true,
-      lightEffect: { color: '#66FFFFFF' }
-    });
-  } catch (e) {
-    return undefined;
-  }
-}
-
-/**
- * 带色调/交互参数的原生沉浸材质（API 26），供原生移动界面统一使用。
- * 风格参数用中性字符串表达，调用方不需要接触 `uiMaterial` 枚举（避免低版本求值崩溃）。
- */
 export function tintedMaterial(weight: string, interactive: boolean,
   materialColor: string, applyShadow: boolean): uiMaterial.ImmersiveMaterial | undefined {
   if (deviceInfo.sdkApiVersion < 26) {
@@ -202,6 +285,34 @@ export function tintedMaterial(weight: string, interactive: boolean,
       opts.materialColor = materialColor;
     }
     return new uiMaterial.ImmersiveMaterial(opts);
+  } catch (e) {
+    return undefined;
+  }
+}
+
+/**
+ * 开关 / 勾选框等双态小控件的沉浸光感材质（API 26）。
+ *
+ * · 开启态沿用主操作按钮的着色口径：THICK + 半透明强调蓝 + 交互形变与触点光感；
+ * · 关闭态用薄玻璃中性色，保留轨道的材质层次而不用死灰纯色；
+ * · 低版本 / 不支持材质的设备返回 undefined，调用方按纯色底 + 描边兜底。
+ */
+export function toggleMaterial(on: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
+  if (deviceInfo.sdkApiVersion < 26) {
+    return undefined;
+  }
+  try {
+    if (typeof uiMaterial.isImmersiveMaterialSupported === 'function'
+      && !uiMaterial.isImmersiveMaterialSupported()) {
+      return undefined;
+    }
+    return new uiMaterial.ImmersiveMaterial({
+      style: on ? uiMaterial.ImmersiveStyle.THICK : uiMaterial.ImmersiveStyle.THIN,
+      materialColor: on ? (dark ? '#B8317AF7' : '#B80A59F7') : (dark ? '#66181A21' : '#99FFFFFF'),
+      applyShadow: true,
+      interactive: true,
+      lightEffect: { color: '#66FFFFFF' }
+    });
   } catch (e) {
     return undefined;
   }

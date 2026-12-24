@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_reply_rating_good", "value": "Good response" },
+    { "name": "desktop_reply_rating_bad", "value": "Bad response" },
+    { "name": "desktop_reply_rating_remove", "value": "Remove rating" },
+    { "name": "desktop_reply_rating_load_failed", "value": "Could not load feedback" },
+    { "name": "desktop_reply_rating_save_failed", "value": "Could not save feedback" },
+    { "name": "desktop_reply_rating_conflict", "value": "This feedback changed elsewhere; the latest state is shown" }
+  ]
+}

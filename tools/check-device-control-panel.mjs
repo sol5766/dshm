@@ -7,6 +7,35 @@ const pkg = JSON.parse(fs.readFileSync('hostcore/plugins/dshm-remote-pc-entry/pa
 
 if (pkg.name !== '@deepseek-ai/dshm-remote-pc-entry') throw Error('historical package name must remain stable');
 /*
+ * 插件在 vm 里跑，能力入口是壳注入的 `__DSHM_COMPAT__`。这里装**真垫片**
+ * （从 entry 的 WebApp.ets 里取同一段文本），否则测的就不是设备上跑的代码路径。
+ */
+const SHELL_SRC = fs.readFileSync('entry/src/main/ets/pages/WebApp.ets', 'utf8');
+const SHIM_START = 'const PLUGIN_COMPAT_JS: string = ' + String.fromCharCode(96);
+const SHIM_BODY_END = '\n})();';
+const shimBegin = SHELL_SRC.indexOf(SHIM_START);
+const shimEnd = SHELL_SRC.indexOf(SHIM_BODY_END, shimBegin);
+if (shimBegin < 0 || shimEnd < 0) throw Error('PLUGIN_COMPAT_JS shim not found in entry WebApp.ets');
+const COMPAT_SHIM = SHELL_SRC.slice(shimBegin + SHIM_START.length, shimEnd + SHIM_BODY_END.length);
+if (/openRemotePc|手机远程PC|Remote PC/.test(src)) {
+  throw Error('remote PC UI code must be absent from the client');
+}
+if (/测试本机端口|读取界面|允许 AI 操作手机/.test(src)) {
+  throw Error('test-only controls must be absent');
+}
+for (const page of ['entry/src/main/ets/pages/WebApp.ets', 'tablet/src/main/ets/pages/WebApp.ets']) {
+  const text = fs.readFileSync(page, 'utf8');
+  if (text.includes('只读一次本窗')) throw Error('test-only window probe must be absent: ' + page);
+  if (!text.includes("'deviceControlDiscover'") || !text.includes("'deviceControlProbe'") || !text.includes('pickerProbe')) {
+    throw Error('device discovery/probe bridge missing: ' + page);
+  }
+}
+if (!src.includes("compat.call('deviceControlScanQr')")) {
+  throw Error('scan must use the compatibility bridge');
+}
+/*
+ * 2026-12-13 改口径：移除「查找端口」自动发现（长期不可用），端口由用户填写；
+ * 面板整体按鸿蒙设计重写 ⇒ 断言改为「旧的发现链路必须消失 + 鸿蒙控件必须存在」。
  * 2026-12-19 改口径：面板改用 DSH 原生设计 token（--dsw-alias-* / --dsw-radius-*），
  * 不再维护鸿蒙自定义配色；断言改为「旧发现链路必须消失 + DSH 原生控件/分组必须存在」。
  */
@@ -68,6 +97,7 @@ function run(forms) {
   };
   ctx.window = ctx;
   ctx.globalThis = ctx;
+  vm.runInNewContext(COMPAT_SHIM, ctx);
   vm.runInNewContext(src, ctx);
   while (index < forms.length) {
     const fn = timers.shift();
@@ -148,6 +178,7 @@ async function checkPanelUi() {
   };
   ctx.window = ctx;
   ctx.globalThis = ctx;
+  vm.runInNewContext(COMPAT_SHIM, ctx);
   vm.runInNewContext(src, ctx);
 
   function elements(node, out = []) {

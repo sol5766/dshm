@@ -1,0 +1,24 @@
+{
+  "string": [
+    { "name": "desktop_source_find", "value": "在文件中查找" },
+    { "name": "desktop_source_find_next", "value": "下一个匹配" },
+    { "name": "desktop_source_find_previous", "value": "上一个匹配" },
+    { "name": "desktop_source_find_close", "value": "关闭查找" },
+    { "name": "desktop_source_find_match_case", "value": "区分大小写" },
+    { "name": "desktop_source_find_whole_word", "value": "全字匹配" },
+    { "name": "desktop_source_find_count", "value": "%1$d / %2$d" },
+    { "name": "desktop_source_find_no_matches", "value": "无匹配" },
+    { "name": "desktop_source_find_partial", "value": "仅在已加载内容中查找" },
+    { "name": "desktop_source_find_limited", "value": "匹配数已达上限" },
+    { "name": "desktop_source_find_regexp", "value": "正则表达式" },
+    { "name": "desktop_source_find_invalid_regexp", "value": "无效的正则表达式" },
+    { "name": "desktop_source_find_timeout", "value": "正则查找超时" },
+    { "name": "desktop_source_find_unavailable", "value": "正则查找暂不可用" },
+    { "name": "desktop_source_find_searching", "value": "正在查找" },
+    { "name": "desktop_source_find_select_all", "value": "选中全部匹配" },
+    { "name": "desktop_source_find_selected_count", "value": "已选中 %d 处匹配" },
+    { "name": "desktop_source_find_selection_limited", "value": "仅选中前 100000 处匹配" },
+    { "name": "desktop_source_find_selection_copied", "value": "已复制选中的匹配" },
+    { "name": "desktop_source_find_selection_copy_failed", "value": "无法复制选中的匹配" }
+  ]
+}

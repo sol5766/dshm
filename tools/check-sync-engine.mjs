@@ -7,9 +7,24 @@ import { runInNewContext } from 'node:vm';
 const engineSource = readFileSync(new URL('../platform/src/main/ets/sync/SyncEngine.ets', import.meta.url), 'utf8');
 const taskSource = readFileSync(new URL('../platform/src/main/ets/sync/SyncTask.ets', import.meta.url), 'utf8');
 const panelSource = readFileSync(new URL('../platform/src/main/ets/view/CloudSyncSettings.ets', import.meta.url), 'utf8');
+/* R14-10：sync/* 文案已资源化到 platform HAR。这里按 base 资源真值解析 $r/t/tf，
+   旧断言（已登录 / 工作区 / 已有同步任务在进行 / 同步任务已取消 …）继续对真实文案生效。 */
+const baseStrings = JSON.parse(readFileSync(new URL('../platform/src/main/resources/base/element/string.json', import.meta.url), 'utf8')).string;
+const baseMap = new Map(baseStrings.map((item) => [item.name, item.value]));
+const resName = (ref) => String(ref && ref.id ? ref.id : ref).replace(/^app\.string\./, '');
+const $r = (name) => ({ id: resName(name) });
+const t = (ctx, ref, fallback) => baseMap.get(resName(ref)) ?? fallback ?? '';
+const tf = (ctx, ref, args, fallback) => {
+  let text = baseMap.get(resName(ref)) ?? fallback ?? '';
+  for (let i = 0; i < (args || []).length; i++) {
+    text = text.split('%' + (i + 1) + '$d').join(String(args[i])).split('%' + (i + 1) + '$s').join(String(args[i]));
+  }
+  return text;
+};
+const bindStringsContext = () => {};
 const eraseTypes = (source) => stripTypeScriptTypes(source, { mode: 'strip' }).replace(/^export /gm, '');
 const engineCode = eraseTypes(engineSource.replace(/^import[\s\S]*?;\r?\n/gm, ''));
-const taskCode = eraseTypes(taskSource);
+const taskCode = eraseTypes(taskSource.replace(/^import[\s\S]*?;\r?\n/gm, ''));
 const panelMethod = (name) => {
   const match = new RegExp(`^  (?:private )?(?:async )?${name}\\(`, 'm').exec(panelSource);
   assert.ok(match, `Missing native settings method: ${name}`);
@@ -22,9 +37,18 @@ const panelCode = eraseTypes(`class NativeSettingsHarness {
   autoLogin = false;
   refreshTimer = -1;
   notice = '';
-  setNotice(text, isError) { this.notice = text; this.noticeIsError = isError; }
+  noticeSeq = 0;
+  summary = '';
+  pluginRestoreText = '';
+  engineState = {};
+  progress = null;
+  trCache = new Map();
+  trfCache = new Map();
+  tr(id) { return t(undefined, id, ''); }
+  trf(id, args) { return tf(undefined, id, args, ''); }
+  setNotice(text, isError) { this.notice = text; this.noticeIsError = isError; this.noticeSeq += 1; }
   confirmSignIn() { this.confirmed = true; }
-  ${['signIn', 'refresh', 'refreshState', 'aboutToAppear', 'aboutToDisappear'].map(panelMethod).join('\n')}
+  ${['signIn', 'refresh', 'refreshState', 'aboutToAppear', 'aboutToDisappear', 'sameEngineState', 'sameProgress'].map(panelMethod).join('\n')}
 }`);
 const deferred = () => {
   let resolve;
@@ -93,6 +117,7 @@ function fixture(seed = {}) {
     }
   };
   const sandbox = {
+    $r, t, tf, bindStringsContext,
     maskUnionId: (id) => id.length > 0 ? '****test' : '',
     preferences: { getPreferencesSync: () => {
       env.opens++;

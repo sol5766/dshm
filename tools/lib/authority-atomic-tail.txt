@@ -1,0 +1,80 @@
+import { constants as dshmTailFileFlags } from 'node:fs';
+
+const dshmTailCopyChunkBytes = 256 * 1024;
+
+async function dshmWriteAllAt(file, buffer, length, at) {
+  for (let written = 0; written < length;) {
+    const { bytesWritten } = await file.write(buffer, written, length - written, at + written);
+    if (bytesWritten <= 0) throw new Error('short write while staging recovered session');
+    written += bytesWritten;
+  }
+}
+
+async function dshmCopyStablePrefix(source, target, length) {
+  const buffer = Buffer.allocUnsafe(Math.min(length, dshmTailCopyChunkBytes));
+  for (let copied = 0; copied < length;) {
+    const { bytesRead } = await source.read(buffer, 0, Math.min(buffer.byteLength, length - copied), copied);
+    if (bytesRead <= 0) throw new Error('session ended while staging its committed prefix');
+    await dshmWriteAllAt(target, buffer, bytesRead, copied);
+    copied += bytesRead;
+  }
+}
+
+function dshmAssertRecoverySource(path, observed, expectedRevision) {
+  if (!observed.isFile() || observed.nlink !== 1n || fileRevision(observed) !== expectedRevision) {
+    throw new JsonlGenerationSourceChangedError(path);
+  }
+}
+
+async function dshmPublishRecoveredTail(path, prefixLength, tail, expectedRevision, mark, installed, syncDirectory) {
+  if (!Number.isSafeInteger(prefixLength) || prefixLength <= 0 || !expectedRevision) {
+    throw new Error('session recovery is missing its committed prefix or source revision');
+  }
+  const directory = dirname(path);
+  const stage = join(directory, `.dshm-tail-${randomBytes(12).toString('hex')}.tmp`);
+  let staged = false;
+  let published = false;
+  try {
+    const old = await open(path, dshmTailFileFlags.O_RDONLY | dshmTailFileFlags.O_NOFOLLOW | dshmTailFileFlags.O_NONBLOCK);
+    try {
+      const initial = await old.stat({ bigint: true });
+      dshmAssertRecoverySource(path, initial, expectedRevision);
+      dshmAssertRecoverySource(path, await lstat(path, { bigint: true }), expectedRevision);
+      if (BigInt(prefixLength) >= initial.size || (initial.mode & 0o7000n) !== 0n) {
+        throw new Error('unsupported physical file for atomic session recovery');
+      }
+      const next = await open(stage, 'wx', 0o600);
+      staged = true;
+      try {
+        const target = await next.stat({ bigint: true });
+        if (target.uid !== initial.uid || target.gid !== initial.gid) {
+          throw new Error('atomic session recovery would change file ownership');
+        }
+        await dshmCopyStablePrefix(old, next, prefixLength);
+        await dshmWriteAllAt(next, tail, tail.byteLength, prefixLength);
+        await next.chmod(Number(initial.mode & 0o777n));
+        await next.sync();
+      } finally {
+        await next.close();
+      }
+      dshmAssertRecoverySource(path, await old.stat({ bigint: true }), expectedRevision);
+    } finally {
+      await old.close();
+    }
+    dshmAssertRecoverySource(path, await lstat(path, { bigint: true }), expectedRevision);
+    mark();
+    await rename(stage, path);
+    published = true;
+    installed();
+    await syncDirectory(directory);
+  } catch (error) {
+    if (staged && !published) {
+      try {
+        await rm(stage, { force: true });
+      } catch (cleanup) {
+        throw new AggregateError([error, cleanup], 'atomic session recovery failed and staging cleanup failed');
+      }
+    }
+    throw error;
+  }
+}

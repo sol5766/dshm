@@ -1,0 +1,224 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_discover_provided",
+      "value": "随 DSH 提供"
+    },
+    {
+      "name": "desktop_plugin_discover_update_available",
+      "value": "有新版本"
+    },
+    {
+      "name": "desktop_plugin_discover_view_installed",
+      "value": "在已安装中查看 %1$s"
+    },
+    {
+      "name": "desktop_plugin_discover_update_title",
+      "value": "将 %1$s 更新到 %2$s"
+    },
+    {
+      "name": "desktop_plugin_discover_source",
+      "value": "索引来源"
+    },
+    {
+      "name": "desktop_plugin_discover_search",
+      "value": "搜索插件"
+    },
+    {
+      "name": "desktop_plugin_discover_labels",
+      "value": "标签"
+    },
+    {
+      "name": "desktop_plugin_discover_label_count",
+      "value": "标签 · %s"
+    },
+    {
+      "name": "desktop_plugin_discover_sort",
+      "value": "排序：%s"
+    },
+    {
+      "name": "desktop_plugin_discover_relevance",
+      "value": "最佳匹配"
+    },
+    {
+      "name": "desktop_plugin_discover_index_order",
+      "value": "默认顺序"
+    },
+    {
+      "name": "desktop_plugin_discover_published",
+      "value": "发布时间"
+    },
+    {
+      "name": "desktop_plugin_discover_ascending",
+      "value": "改为升序"
+    },
+    {
+      "name": "desktop_plugin_discover_descending",
+      "value": "改为降序"
+    },
+    {
+      "name": "desktop_plugin_discover_refresh",
+      "value": "刷新"
+    },
+    {
+      "name": "desktop_plugin_discover_all",
+      "value": "全部"
+    },
+    {
+      "name": "desktop_plugin_discover_empty",
+      "value": "此索引没有插件"
+    },
+    {
+      "name": "desktop_plugin_discover_no_matches",
+      "value": "没有符合条件的插件"
+    },
+    {
+      "name": "desktop_plugin_discover_more",
+      "value": "显示更多"
+    },
+    {
+      "name": "desktop_plugin_discover_retry",
+      "value": "重试"
+    },
+    {
+      "name": "desktop_plugin_discover_changed",
+      "value": "此索引在加载过程中发生了变化"
+    },
+    {
+      "name": "desktop_plugin_discover_failed",
+      "value": "无法读取此索引"
+    },
+    {
+      "name": "desktop_plugin_discover_invalid",
+      "value": "此索引的格式无效"
+    },
+    {
+      "name": "desktop_plugin_discover_manage_sources",
+      "value": "管理索引源…"
+    },
+    {
+      "name": "desktop_plugin_discover_sources_title",
+      "value": "索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_sources_description",
+      "value": "可以从 JSON 地址或 Git 仓库添加插件索引"
+    },
+    {
+      "name": "desktop_plugin_discover_sources_label",
+      "value": "已添加的索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_sources_trust",
+      "value": "索引由第三方提供。只添加你信任的来源：其中的插件安装后以你的权限运行"
+    },
+    {
+      "name": "desktop_plugin_discover_sources_open_failed",
+      "value": "无法打开索引源管理。"
+    },
+    {
+      "name": "desktop_plugin_discover_source_address",
+      "value": "源地址"
+    },
+    {
+      "name": "desktop_plugin_discover_source_placeholder",
+      "value": "https://example.com/index.json"
+    },
+    {
+      "name": "desktop_plugin_discover_repository_placeholder",
+      "value": "https://github.com/owner/repository"
+    },
+    {
+      "name": "desktop_plugin_discover_source_path",
+      "value": "索引文件路径"
+    },
+    {
+      "name": "desktop_plugin_discover_source_path_default",
+      "value": "index.json"
+    },
+    {
+      "name": "desktop_plugin_discover_source_ref",
+      "value": "Git 引用"
+    },
+    {
+      "name": "desktop_plugin_discover_source_ref_default",
+      "value": "默认分支"
+    },
+    {
+      "name": "desktop_plugin_discover_source_add",
+      "value": "添加"
+    },
+    {
+      "name": "desktop_plugin_discover_source_remove",
+      "value": "移除 %s"
+    },
+    {
+      "name": "desktop_plugin_discover_source_invalid_git",
+      "value": "请使用 HTTPS 或 SSH 仓库地址，并填写有效的索引路径和 Git 引用"
+    },
+    {
+      "name": "desktop_plugin_discover_source_invalid",
+      "value": "请使用 http 或 https 地址，且不要包含用户名、密码或 # 片段"
+    },
+    {
+      "name": "desktop_plugin_discover_source_duplicate",
+      "value": "已添加过这个索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_source_unavailable",
+      "value": "当前环境无法保存索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_source_failed",
+      "value": "无法保存索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_market_disabled",
+      "value": "当前核心未启用插件市场"
+    },
+    {
+      "name": "desktop_plugin_discover_enable_market",
+      "value": "启用插件市场"
+    },
+    {
+      "name": "desktop_plugin_discover_no_index",
+      "value": "未配置可用的市场索引"
+    },
+    {
+      "name": "desktop_plugin_discover_choose_version",
+      "value": "选择版本"
+    },
+    {
+      "name": "desktop_plugin_discover_loading",
+      "value": "正在读取索引"
+    },
+    {
+      "name": "desktop_plugin_discover_sources_failed",
+      "value": "无法读取索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_empty_title",
+      "value": "还没有插件索引"
+    },
+    {
+      "name": "desktop_plugin_discover_empty_description",
+      "value": "添加一个插件索引，即可在这里浏览和安装其中的插件"
+    },
+    {
+      "name": "desktop_plugin_discover_add_source",
+      "value": "添加索引源"
+    },
+    {
+      "name": "desktop_plugin_discover_open_entry",
+      "value": "查看 %1$s"
+    },
+    {
+      "name": "desktop_plugin_discover_market_menu",
+      "value": "切换插件索引，当前为 %1$s"
+    },
+    {
+      "name": "desktop_plugin_discover_categories_label",
+      "value": "分类"
+    }
+  ]
+}

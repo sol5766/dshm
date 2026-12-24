@@ -7,6 +7,13 @@ const { createReadStream } = require('node:fs');
 
 const ROUTE = '/dshm-office/content';
 const VIEW_ROUTE = '/dshm-office/view';
+// Only the authenticated view handler knows whether a poll delivered real work.
+// The marker is private to this process and disappears with the response.
+const quietViewPolls = new WeakSet();
+function isQuietViewPoll(response) {
+  return response.statusCode === 200 && quietViewPolls.has(response);
+}
+
 const TOOL_ROUTE = '/dshm-office/tool';
 const EXTENSIONS = new Set(['.docx', '.xlsx', '.pptx']);
 const MAX_BODY = 128 * 1024;
@@ -522,6 +529,10 @@ function register(ctx, pythonProcess, options = {}) {
       const since = Number(sinceRaw);
       if (!Number.isSafeInteger(since) || since < 0) { sendJson(response, 400, { ok: false, error: 'Invalid since' }); return; }
       const events = viewState.events.filter((event) => event.seq > since).slice(-50);
+      if (since === viewState.seq && events.length === 0 && request.url === VIEW_ROUTE + '?since=' + since &&
+          request.headers['sec-fetch-mode'] !== 'navigate' && !request.headers['sec-fetch-user']) {
+        quietViewPolls.add(response);
+      }
       sendJson(response, 200, { ok: true, seq: viewState.seq, events });
     }
   });
@@ -576,4 +587,4 @@ function register(ctx, pythonProcess, options = {}) {
   return () => downloads.clear();
 }
 
-module.exports = { register, pythonCode: PYTHON_CODE };
+module.exports = { register, pythonCode: PYTHON_CODE, isQuietViewPoll };

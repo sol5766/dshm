@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_workspace_removal_title", "value": "Delete workspace" },
+    { "name": "desktop_workspace_removal_description", "value": "This removes “%s” from the workspace list. The folder and session logs will be kept. Its sessions will appear under Ungrouped." },
+    { "name": "desktop_workspace_removal_pending", "value": "Deleting workspace…" },
+    { "name": "desktop_workspace_removal_cancel", "value": "Cancel" },
+    { "name": "desktop_workspace_removal_close", "value": "Close" },
+    { "name": "desktop_workspace_removal_error", "value": "Could not delete the workspace. Try again." }
+  ]
+}

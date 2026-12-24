@@ -29,7 +29,7 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 const ROOT = process.cwd();
 const ENDS = ['tablet', 'phone'];
@@ -99,7 +99,7 @@ function check() {
   if (problems.length > 0) return problems;
 
   /* 1) phone 文件集 = 共享面基准：未登记的新共享文件判红。 */
-  const phoneFiles = walk(dirs.phone).map((f) => relative(dirs.phone, f));
+  const phoneFiles = walk(dirs.phone).map((f) => relative(dirs.phone, f).split(sep).join('/'));
   for (const rel of phoneFiles) {
     if (!PURE_SHARED.has(rel) && !KNOWN_DIVERGENT.has(rel) && !PHONE_ONLY.has(rel)) {
       problems.push(`phone 新增共享文件未登记：${rel}（归入纯共享、已知分叉或 PHONE_ONLY 后才能过闸）`);

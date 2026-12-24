@@ -1,0 +1,80 @@
+{
+  "string": [
+    {
+      "name": "remote_workspace_title",
+      "value": "选择远程工作区目录"
+    },
+    {
+      "name": "remote_workspace_home",
+      "value": "主目录"
+    },
+    {
+      "name": "remote_workspace_parent",
+      "value": "上一级"
+    },
+    {
+      "name": "remote_workspace_address",
+      "value": "远程目录路径"
+    },
+    {
+      "name": "remote_workspace_go",
+      "value": "前往"
+    },
+    {
+      "name": "remote_workspace_bad_path",
+      "value": "请输入远程主机上的绝对路径。"
+    },
+    {
+      "name": "remote_workspace_new",
+      "value": "新建文件夹"
+    },
+    {
+      "name": "remote_workspace_name",
+      "value": "文件夹名称"
+    },
+    {
+      "name": "remote_workspace_create",
+      "value": "创建"
+    },
+    {
+      "name": "remote_workspace_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "remote_workspace_open",
+      "value": "打开"
+    },
+    {
+      "name": "remote_workspace_show",
+      "value": "显示隐藏文件夹"
+    },
+    {
+      "name": "remote_workspace_truncated",
+      "value": "文件夹过多，仅显示开头部分。"
+    },
+    {
+      "name": "remote_workspace_unavailable",
+      "value": "远程主机未提供目录浏览、无权访问或读取失败。"
+    },
+    {
+      "name": "remote_workspace_create_failed",
+      "value": "无法创建远程文件夹，请检查名称与权限。"
+    },
+    {
+      "name": "remote_workspace_open_failed",
+      "value": "无法打开远程工作区，请检查访问权限。"
+    },
+    {
+      "name": "remote_workspace_edit",
+      "value": "编辑路径"
+    },
+    {
+      "name": "remote_workspace_create_in",
+      "value": "在“%s”中新建文件夹"
+    },
+    {
+      "name": "remote_workspace_untitled",
+      "value": "未命名文件夹"
+    }
+  ]
+}

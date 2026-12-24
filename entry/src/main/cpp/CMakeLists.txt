@@ -28,6 +28,30 @@ set(ENTRY_LIBS ${NATIVE_ROOT}/../../../libs)
 add_library(entryprobe SHARED probe.cpp)
 target_link_libraries(entryprobe PUBLIC libace_napi.z.so)
 
+# ArkUI 的独立读取器在入口 HAP 中加载同一份已随宿主分发的 Zstandard 库。
+set(STORAGE_AUTHORITY_DIR "${REPO_ROOT}/hostruntime/src/main/cpp/storage-authority")
+set(DIRECT_ZSTD_LIBRARY "${REPO_ROOT}/hostruntime/libs/${OHOS_ARCH}/libzstd.so")
+set(DIRECT_ZSTD_OUTPUT_DIR "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+if(NOT DIRECT_ZSTD_OUTPUT_DIR)
+  set(DIRECT_ZSTD_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+set(DIRECT_ZSTD_PAYLOAD "${DIRECT_ZSTD_OUTPUT_DIR}/libzstd.so")
+add_custom_command(OUTPUT "${DIRECT_ZSTD_PAYLOAD}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${DIRECT_ZSTD_OUTPUT_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DIRECT_ZSTD_LIBRARY}" "${DIRECT_ZSTD_PAYLOAD}"
+  DEPENDS "${DIRECT_ZSTD_LIBRARY}" VERBATIM)
+add_custom_target(dshdirect_zstd_payload DEPENDS "${DIRECT_ZSTD_PAYLOAD}")
+add_library(dshdirect SHARED direct/DirectNativeNapi.cpp direct/DirectDurableZstd.cpp direct/DirectFileAt.cpp direct/DirectBindingReceipt.cpp
+  "${STORAGE_AUTHORITY_DIR}/DshAuthority.cpp")
+add_dependencies(dshdirect dshdirect_zstd_payload)
+set_target_properties(dshdirect PROPERTIES SKIP_BUILD_RPATH TRUE)
+set_source_files_properties("${STORAGE_AUTHORITY_DIR}/DshAuthority.cpp" PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
+target_include_directories(dshdirect PRIVATE direct/header "${STORAGE_AUTHORITY_DIR}")
+# Keep bounded cold-read decoding fast in Debug builds.
+set_property(SOURCE direct/DirectDurableZstd.cpp APPEND PROPERTY COMPILE_OPTIONS "$<$<CONFIG:Debug>:-O2>")
+target_link_options(dshdirect PRIVATE -Wl,--no-undefined)
+target_link_libraries(dshdirect PRIVATE libace_napi.z.so "${DIRECT_ZSTD_LIBRARY}")
+
 # 2) 真正的引导模块：dshhost（源码在 hostruntime 里，那一层才是它的归属）。
 add_library(dshhost SHARED
     ${NATIVE_ROOT}/../../../../hostruntime/src/main/cpp/dshhost.cc)

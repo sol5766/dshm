@@ -1,0 +1,10 @@
+{
+  "color": [
+    { "name": "desktop_settings_panel", "value": "#CC2C2C2E" },
+    { "name": "desktop_settings_badge_fill", "value": "#24FFFFFF" },
+    { "name": "desktop_settings_surface", "value": "#2C2C2E" },
+    { "name": "desktop_settings_glass_tint", "value": "#D92C2C2E" },
+    { "name": "desktop_settings_mask", "value": "#80000000" },
+    { "name": "desktop_settings_nav_selected", "value": "#43454A" }
+  ]
+}

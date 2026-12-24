@@ -26,11 +26,26 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { createRequire, stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { devecoRootCandidates } from './lib/deveco-home.mjs';
 
 const ROOT = process.cwd();
-const WORK = join(ROOT, 'dist', 'layout-fixtures');
+// 仅改编译副本。负测中断时，工程里的 ArkTS 源码和正常 fixture 输出都不受影响。
+const mutation = process.argv.find(arg => arg.startsWith('--piai-mutation='))?.split('=')[1];
+const WORK = join(ROOT, 'dist', mutation ? 'layout-fixtures-piai-negative' : 'layout-fixtures');
+
+function mutateProvider(source) {
+  const variants = new Map([
+    ['key', ["return `${route.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`;", "return 'WRONG_KEY';"]],
+    ['url', ['export function isHttpUrl(value: string): boolean {', '$& return true;']],
+    ['empty', ['if (models.length === 0) {', 'if (false) {']],
+    ['index', ["return ['providers', route, 'models'];", "return ['providers', route, 'models', '0'];"]]
+  ]);
+  const pair = variants.get(mutation);
+  if (!pair || source.split(pair[0]).length !== 2) throw Error('模型负测缺少唯一锚点 ' + mutation);
+  return source.replace(pair[0], pair[1]);
+}
 const SRC = join(WORK, 'src');
 const OUT = join(WORK, 'out');
 
@@ -46,6 +61,8 @@ const PURE_FILES = [
   'appstate/src/main/ets/model/Turns.ets',
   'appstate/src/main/ets/model/Search.ets',
   'appstate/src/main/ets/model/Markdown.ets',
+  'appstate/src/main/ets/model/MarkdownMath.ets',
+  'appstate/src/main/ets/model/MarkdownStream.ets',
   // 设置域判定（P4-6）：零依赖，故可以被本 fixture 直接执行
   'appstate/src/main/ets/model/SettingsDomains.ets',
   // 会话头上下文行（P2-7）：零依赖，故可以被本 fixture 直接执行
@@ -83,10 +100,11 @@ const PURE_FILES = [
   'appstate/src/main/ets/model/Present.ets'
 ];
 
-/** ArkUI 全局的声明补丁：Tokens.ets 用它取系统资源色/符号 */
+/** 补齐纯 TS 夹具所需的 ArkUI 全局类型。ResourceStr 与 SDK component/units.d.ts 一致。 */
 const GLOBALS_DTS = `
-declare function $r(value: string): Resource;
+declare function $r(value: string, ...params: (ResourceStr | number)[]): Resource;
 declare type Resource = object;
+declare type ResourceStr = string | Resource;
 `;
 
 /**
@@ -150,7 +168,11 @@ function buildAndLoad() {
       process.exit(2);
     }
     const to = join(SRC, rel.split('/').pop().replace(/\.ets$/, '.ts'));
-    cpSync(from, to);
+    if (mutation && rel.endsWith('/PiAiProviders.ets')) {
+      writeFileSync(to, mutateProvider(readFileSync(from, 'utf8')), 'utf8');
+    } else {
+      cpSync(from, to);
+    }
     tsFiles.push(to);
   }
   const globals = join(SRC, 'globals.d.ts');
@@ -208,20 +230,27 @@ function buildAndLoad() {
     `${JSON.stringify({ name: 'platform', version: '0.0.0', main: 'index.js' }, null, 2)}\n`, 'utf8');
   writeFileSync(join(outPlatform, 'index.js'), "module.exports = require('../../platform.js');\n", 'utf8');
 
-  // 运行时垫片：`Tokens.ets` 在**模块顶层**就调 ArkUI 全局 `$r(...)` 取系统资源，
-  // 而 Node 里没有这个全局（实测：直接 require 会 `ReferenceError: $r is not defined`）。
-  // 决策逻辑本身与它无关，故给一个恒等垫片即可——注意这是"让纯逻辑跑起来"，
-  // 不是"假装 ArkUI 环境"：本文件只断言几何/档位，不碰颜色与资源。
-  const bootstrap = join(OUT, '__bootstrap.cjs');
-  writeFileSync(bootstrap,
-    "'use strict';\n"
-    + 'globalThis.$r = (value) => value;\n'
-    + "module.exports = require('./LayoutController.js');\n", 'utf8');
-
-  // bootstrap 先装 `$r` 垫片，再转出 LayoutController。
-  // 返回 **require 函数**：本文件现在要加载两个模块（布局 + 导航），都从同一个 OUT 目录取。
-  const req = createRequire(bootstrap);
-  req(bootstrap);   // 触发垫片安装
+  // 必须先安装再加载 Tokens。模型断言使用中文基线，按真实资源格式化，系统色等仍保留资源名。
+  const resourceFile = join(ROOT, 'entry/src/main/resources/base/element/string.json');
+  const strings = new Map(JSON.parse(readFileSync(resourceFile, 'utf8')).string.map(({ name, value }) =>
+    ['app.string.' + name, value]));
+  globalThis.$r = (key, ...params) => {
+    if (!key.startsWith('app.string.')) return key;
+    const template = strings.get(key);
+    if (typeof template !== 'string') throw new Error('缺少布局夹具字符串资源 ' + key);
+    let index = 0;
+    const value = template.replace(/%[sd%]/g, token => {
+      if (token === '%%') return '%';
+      const arg = params[index++];
+      if (arg === undefined || (token === '%d' && !Number.isInteger(arg))) {
+        throw new Error('布局夹具字符串参数不匹配 ' + key);
+      }
+      return String(arg);
+    });
+    if (index !== params.length) throw new Error('布局夹具字符串参数多余 ' + key);
+    return value;
+  };
+  const req = createRequire(join(OUT, 'LayoutController.js'));
   return req;
 }
 
@@ -241,21 +270,20 @@ function makeAsserter(selfTest) {
     },
     done() {
       // 自检模式：故意制造一条失败，验证"断言真的会失败、且退出码会变"
-      if (selfTest) {
-        checked++;
-        failures.push('  ✗ [self-test] 注入的必然失败断言');
-      }
+      const unexpected = failures.length;
+      if (selfTest) this.eq('[self-test] 注入的必然失败断言', false, true);
       console.log(`\n断言 ${checked} 条，失败 ${failures.length} 条。`);
-      if (failures.length === 0) {
+      if (!selfTest && failures.length === 0) {
         console.log('✅ 四形态 fixture 与边界全部符合预期。');
         process.exit(0);
       }
       for (const f of failures) console.log(f);
-      console.log(selfTest
+      const injectedOnly = selfTest && unexpected === 0 && failures.length === 1;
+      console.log(injectedOnly
         ? '\n✅ 自检通过：注入的失败被如实报出（断言器有效）。'
         : '\n❌ 失败：布局决策与 fixture 期望不符（或本文件是重构中的临时状态）。');
-      // 自检模式下"有失败"正是期望结果
-      process.exit(selfTest ? 0 : 1);
+      // 实际回归不可被自检注入的失败掩盖。
+      process.exit(injectedOnly ? 0 : 1);
     }
   };
 }
@@ -281,6 +309,7 @@ const PR = require2('./PanelRegistry.js');
 const ST = require2('./ShellTracks.js');
 const NS = require2('./NavigationState.js');
 const MD = require2('./Markdown.js');
+const MS = require2('./MarkdownStream.js');
 const SD = require2('./SettingsDomains.js');
 const SC = require2('./SessionContext.js');
 const SH = require2('./Sheets.js');
@@ -599,6 +628,8 @@ console.log('\n## 工具呈现（§11：按工具类别区分，而不是一视�
   t.eq('read → 读取', toolKindOf('read'), ToolKind.READ);
   t.eq('write → 写入', toolKindOf('write'), ToolKind.WRITE);
   t.eq('str_replace → 编辑', toolKindOf('str_replace'), ToolKind.EDIT);
+  // apply_patch（2026-12-13）：原版 WebUI 把它算编辑组；此前落进 generic，原生因此把整段补丁当摘要显示。
+  t.eq('apply_patch → 编辑', toolKindOf('apply_patch'), ToolKind.EDIT);
   t.eq('grep → 搜索', toolKindOf('grep'), ToolKind.SEARCH);
   t.eq('glob → 搜索', toolKindOf('glob'), ToolKind.SEARCH);
   t.eq('web_search → 网络', toolKindOf('web_search'), ToolKind.WEB);
@@ -611,12 +642,18 @@ console.log('\n## 工具呈现（§11：按工具类别区分，而不是一视�
   t.eq('失败默认展开（§11 的展开规则）', toolDefaultExpanded('failed'), true);
   t.eq('被拒默认展开', toolDefaultExpanded('rejected'), true);
   t.eq('成功默认折叠（长会话不刷屏）', toolDefaultExpanded('success'), false);
-  console.log('  ok    17 条断言：10 个真实工具名归类 + 语气 + 展开规则');
+  console.log('  ok    18 条断言：11 个真实工具名归类 + 语气 + 展开规则');
 
   // 摘要提炼（§11 的 path summary）：要点从参数里挖出来，而不是整段糊上去
   t.eq('终端：取 command', toolSummaryOf(ToolKind.TERMINAL, '{"command":"npm run build"}'), 'npm run build');
   t.eq('终端：忽略其它键', toolSummaryOf(ToolKind.TERMINAL, '{"command":"ls -la","timeout":60000}'), 'ls -la');
   t.eq('读取：取 file_path', toolSummaryOf(ToolKind.READ, '{"file_path":"/a/b.ts"}'), '/a/b.ts');
+  // apply_patch 的参数只有补丁文本：摘要要取补丁头里的目标文件，不能把整段补丁糊上来。
+  t.eq('apply_patch：取补丁头里的目标文件',
+    toolSummaryOf(ToolKind.EDIT, '{"input":"*** Begin Patch\\n*** Add File: qa/a.txt\\n+x\\n*** End Patch"}'), 'qa/a.txt');
+  // 真机投影形态：键名是 `patch`（工具声明里叫 `input`，投影存的是 `patch`）
+  t.eq('apply_patch：投影键名 patch 也能取到文件',
+    toolSummaryOf(ToolKind.EDIT, '{"patch":"*** Begin Patch\\n*** Add File: qa/c.txt\\n+z\\n*** End Patch"}'), 'qa/c.txt');
   t.eq('搜索：模式 + 范围', toolSummaryOf(ToolKind.SEARCH, '{"pattern":"foo","path":"src"}'), 'foo · src');
   t.eq('搜索：无范围时不加分隔符', toolSummaryOf(ToolKind.SEARCH, '{"pattern":"foo"}'), 'foo');
   t.eq('网络：取 url', toolSummaryOf(ToolKind.WEB, '{"url":"https://example.com/a"}'), 'https://example.com/a');
@@ -1106,13 +1143,13 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('killed 文案是「已取消」', jobStatusLabel('killed'), '已取消');
   t.eq('failed 文案', jobStatusLabel('failed'), '已失败');
 
-  // ── 时长：最多两个相邻单位，小时封顶 ──
-  t.eq('12 秒', jobDurationText(12 * 1000), '12秒');
-  t.eq('0 秒（负数也被夹到 0）', jobDurationText(-5), '0秒');
-  t.eq('1 分 5 秒', jobDurationText(65 * 1000), '1分5秒');
-  t.eq('59 分 59 秒', jobDurationText(3599 * 1000), '59分59秒');
-  t.eq('1 小时 0 分（小时是最大单位，不再长出天/月）', jobDurationText(3600 * 1000), '1小时0分');
-  t.eq('30 小时 0 分（不折成"天"）', jobDurationText(30 * 3600 * 1000), '30小时0分');
+  // Jobs.ets 自模型文案资源化后，时长使用与语言无关的 s/m/h，标题仍取中文资源。
+  t.eq('12 秒', jobDurationText(12 * 1000), '12s');
+  t.eq('0 秒（负数也被夹到 0）', jobDurationText(-5), '0s');
+  t.eq('1 分 5 秒', jobDurationText(65 * 1000), '1m 5s');
+  t.eq('59 分 59 秒', jobDurationText(3599 * 1000), '59m 59s');
+  t.eq('1 小时 0 分（小时是最大单位，不再长出天/月）', jobDurationText(3600 * 1000), '1h 0m');
+  t.eq('30 小时 0 分（不折成"天"）', jobDurationText(30 * 3600 * 1000), '30h 0m');
 
   // ── 时长算法 ──
   t.eq('进行中按 now 算', jobElapsedMs(job('a', 'running', 1000), 5000), 4000);
@@ -1120,7 +1157,7 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('已结束但缺 finishedAt ⇒ 算 0（不拿"现在"去算已结束的任务）', jobElapsedMs(job('c', 'completed', 1000), 999999), 0);
   t.eq('时钟回退也不出负时长', jobElapsedMs(job('d', 'running', 5000), 1000), 0);
 
-  // ── 排序（官方 ordered）：进行中在前按开始升序，已结束按结束倒序 ──
+  // ── 排序（官方 ordered）：进行中在前按开始倒序，已结束按结束倒序 ──
   const jobs = [
     job('done-old', 'completed', 100, 1000),
     job('live-late', 'running', 500),
@@ -1129,8 +1166,8 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
     job('killed', 'killed', 150, 3000),
   ];
   const order = orderedJobs(jobs).map((j) => j.id).join(',');
-  t.eq('进行中在前（按开始时间升序），已结束按结束时间倒序',
-    order, 'live-early,live-late,done-new,killed,done-old');
+  t.eq('进行中在前（按开始时间倒序），已结束按结束时间倒序',
+    order, 'live-late,live-early,done-new,killed,done-old');
   t.eq('原数组不被就地改动（返回副本）', jobs[0].id, 'done-old');
   // 同毫秒结束的两条退回开始时间升序 —— 官方为了"不依赖宿主 map 迭代顺序"
   const tie = orderedJobs([
@@ -1152,8 +1189,8 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('空串 detail 也退回状态文案', jobRowStatusText(job('c', 'running', 0, undefined, undefined, undefined, '')), '运行中');
 
   // ── 时长标题（官方 duration.title.live） ──
-  t.eq('进行中的标题是"已运行 …"', jobDurationTitle(job('a', 'running', 0), 65 * 1000), '已运行 1分5秒');
-  t.eq('已结束的标题是"共 …"', jobDurationTitle(job('b', 'completed', 0, 2000), 0), '共 2秒');
+  t.eq('进行中的标题是"已运行 …"', jobDurationTitle(job('a', 'running', 0), 65 * 1000), '已运行 1m 5s');
+  t.eq('已结束的标题是"共 …"', jobDurationTitle(job('b', 'completed', 0, 2000), 0), '共 2s');
 
   // ── 定时器只在需要时起（移动端不多耗电） ──
   t.eq('有进行中 ⇒ 需要定时器', jobTickerNeeded([job('a', 'running', 0)]), true);
@@ -1161,7 +1198,7 @@ console.log('\n## 后台任务（P2：会话头部的任务注册表；官方 ds
   t.eq('空列表 ⇒ 不需要定时器', jobTickerNeeded([]), false);
 
   // ── 无障碍 ──
-  t.eq('列表无障碍文案含计数', jobListA11y([job('a', 'running', 0)]), '后台任务：1 个后台任务运行中');
+  t.eq('列表无障碍文案含计数', jobListA11y([job('a', 'running', 0)]), '后台任务：1 个运行中');
 
   console.log('  ok    40 条断言：live 判定 / 状态点语义 / 五种文案 / 时长三档与小时封顶 / 排序（含同毫秒退回） / 计数与"无任务不出现" / detail 优先 / 定时器按需');
 }
@@ -1472,12 +1509,12 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   const sections = reg.descriptors(PanelLocation.SETTINGS).map((d) => d.id);
   t.eq('官方四段排在最前（通用 / 模型 / 插件 / 插件清单）', sections.slice(0, 4).join(','),
     'settings.general,settings.models,settings.plugins,settings.plugin-inventory');
-  t.eq('本仓特有四项排在后面（核心 / 预设 / 技能 / 设备）', sections.slice(4).join(','),
-    'settings.core,settings.presets,settings.skills,settings.device');
-  t.eq('分区总量 8（官方 4 + 本仓 4）', settingsSections().length, 8);
+  t.eq('本仓特有七项排在后面（核心 / 预设 / 技能 / 设备 / 关于 / 开源声明 / 兼容模式）', sections.slice(4).join(','),
+    'settings.core,settings.presets,settings.skills,settings.device,settings.about,settings.licenses,settings.compatibility');
+  t.eq('分区总量 11（官方 4 + 本仓 7）', settingsSections().length, 11);
   t.eq('owner 能区分"官方对齐项"与"端侧补充"',
     settingsSections().filter((d) => d.owner === 'dshm').map((d) => d.id).join(','),
-    'settings.core,settings.presets,settings.skills,settings.device');
+    'settings.core,settings.presets,settings.skills,settings.device,settings.about,settings.licenses,settings.compatibility');
   t.eq('默认分区是通用（初值）', initialNavigationState().settingsSection, 'settings.general');
   t.eq('切分区经注册表校验后写入', openSettings(initialNavigationState(), 'settings.skills', reg).settingsSection,
     'settings.skills');
@@ -1554,13 +1591,13 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
      * 【docs/330：收起不得跨启动持久化】纯函数判不了这件事 —— 它只回答"给定 stored 返回什么"。
      * 真正让平板上侧栏"永远不常驻"的，是**启动时把 preferences 里旧存的 `false` 读回来**
      * （用户历史上点过一次收起，那条 `false` 就永久生效了）。
-     * 这里直接钉住宿主的接线：`Index.ets` 不得再调用 `loadSidebarExpanded()` /
+     * 这里直接钉住宿主的接线：`IndexContent.ets` 不得再调用 `loadSidebarExpanded()` /
      * `saveSidebarExpanded()` —— 收起只是一次运行内的动作。
      */
     {
       // 【2026-11-10 修】原来写的是未定义的 `read()`（本文件只 import 了 `readFileSync`）。
       // 该分支此前永远到不了：门禁在找 tsc 时就 exit 3，把这个 ReferenceError 一起盖住了。
-      const idx = readFileSync(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+      const idx = readFileSync(join(ROOT, 'entry/src/main/ets/pages/IndexContent.ets'), 'utf8');
       t.eq('宿主启动时不再读回侧栏旧偏好（否则"点过一次收起"会永久生效）',
         !idx.includes('loadSidebarExpanded'), true);
       t.eq('宿主点收起时不再落盘（收起只对本次运行有效）',
@@ -1640,7 +1677,55 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   t.eq('行内：相邻纯文本合并为一个片段', parseInline('甲乙丙').length, 1);
   t.eq('纯文本去标记：用于无障碍/降级', plainTextOf(parseMarkdown('**粗**与`码`')), '粗与码');
 
-  console.log('  ok    24 条断言：标题 / 围栏（含未闭合） / 列表 / 引用 / 分隔线 / 段落 / 行内五标记 / 未配对原样 / 转义 / 边界');
+  const referenceImages = parseMarkdown('前 ![图][ PHOTO   ID ] 后 [![badge][]][details] ![photo id]\n\n' +
+    '[photo id]: <./first image.png>\n[PHOTO ID]: ./second.png\n[badge]: ./badge.png\n[details]: https://example.invalid/item');
+  const images = referenceImages[0].spans.filter(span => span.image !== undefined);
+  t.eq('图片引用：定义行从正文移除', referenceImages.length, 1);
+  t.eq('图片引用：完整、折叠和简写均解析', images.length, 3);
+  t.eq('图片引用：大小写、空白和重复定义', images[0]?.image?.destination, './first image.png');
+  t.eq('图片引用：折叠标签与外层链接', images[1]?.image?.destination, './badge.png');
+  t.eq('图片引用：外层链接保留目标', images[1]?.href, 'https://example.invalid/item');
+  t.eq('图片引用：简写可使用后置定义', images[2]?.image?.destination, './first image.png');
+  t.eq('图片引用：未解析引用保留原文', plainTextOf(parseMarkdown('前 ![未知][bad] 后\n\n[else]: ./a.png')),
+    '前 ![未知][bad] 后');
+  t.eq('图片引用：围栏内定义不生效', plainTextOf(parseMarkdown('![图][id]\n\n```md\n[id]: ./hidden.png\n```')).startsWith('![图][id]'), true);
+
+  const notes = parseMarkdown('A[^second], B[^FIRST], C[^second].\n\n[^first]: 乙\n[^SECOND]: 甲\n[^unused]: 不显示');
+  t.eq('脚注：重复引用沿用首个编号', notes[0]?.spans.filter(span => span.footnote !== undefined)
+    .map(span => span.footnote).join(','), '1,2,1');
+  t.eq('脚注：末尾按首次出现排列', notes[1]?.kind, MdBlockKind.FOOTNOTES);
+  t.eq('脚注：忽略未引用的定义', notes[1]?.children?.length, 2);
+  t.eq('脚注：重复回返符保留在脚注内容后',
+    notes[1]?.children?.[0]?.children?.[0]?.spans.map(span => span.text).join(''), '甲 ↩ ↩2');
+  t.eq('脚注：纯文本省略编号及尾注', plainTextOf(notes), 'A, B, C.');
+  t.eq('脚注：未解析引用保留原文', plainTextOf(parseMarkdown('A[^missing]')), 'A[^missing]');
+
+  const math = parseMarkdown('行内 $a^2$ 与 \\(\\frac{1}{2}\\)。\n\n$$\\sqrt{x}$$');
+  t.eq('公式：行内 TeX', math[0]?.spans.find(span => span.math === '\\frac{1}{2}')?.math, '\\frac{1}{2}');
+  t.eq('公式：块级 TeX', math[1]?.kind, MdBlockKind.MATH);
+  t.eq('公式：块级原始内容', math[1]?.math, '\\sqrt{x}');
+  t.eq('公式：流式禁用公式识别', parseMarkdown('$$x^2$$', false)[0]?.kind, MdBlockKind.PARAGRAPH);
+  t.eq('公式：匹配多反引号代码隔离公式',
+    parseMarkdown('普通 ' + String.fromCharCode(96).repeat(2) + '$x$' + String.fromCharCode(96).repeat(2))
+      [0]?.spans.some(span => span.math !== undefined), false);
+  t.eq('公式：四格缩进的公式源码是代码', parseMarkdown('    $$x$$')[0]?.kind, MdBlockKind.CODE);
+
+  const streaming = new MS.MarkdownStreamParser();
+  const start = '首段 **粗体**。\n\n第二段。\n\n第三段。\n\n第四段。\n\n- 列表一\n- 列表二';
+  const prior = streaming.update(start);
+  const fence = String.fromCharCode(96).repeat(3);
+  const openText = start + '\n\n' + fence + 'ts\nconst count = 1';
+  const pendingCode = streaming.update(openText);
+  t.eq('流式 Markdown：追加代码沿用稳定前缀', pendingCode.blocks[0] === prior.blocks[0], true);
+  t.eq('流式 Markdown：未闭合围栏可排版', pendingCode.blocks.at(-1)?.kind, MdBlockKind.CODE);
+  t.eq('流式 Markdown：围栏收尾等待追加', pendingCode.blocks.at(-1)?.closed, false);
+  const allText = openText + '\n' + fence + '\n\n' + fence + 'math\nx^2\n' + fence;
+  t.eq('流式 Markdown：数学围栏在生成时显示源码', streaming.update(allText).blocks.at(-1)?.kind, MdBlockKind.CODE);
+  t.eq('流式 Markdown：相同内容在完成时重新排版公式',
+    streaming.update(allText, false).blocks.at(-1)?.kind, MdBlockKind.MATH);
+  t.eq('流式 Markdown：换成新正文时清除旧前缀', streaming.update('另一个回复').blocks[0]?.text, '另一个回复');
+
+  console.log('  ok    Markdown 块、行内标记、图片引用、脚注、公式与流式边界');
 
   // ── P3-4：按种类筛选（右栏「交付物」等面板的判据）──
   {
@@ -1694,8 +1779,8 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
     t.eq('key：点在最前 ⇒ 域未知', settingsDomainOfKey('.fontSize'), SETTINGS_DOMAIN_UNKNOWN);
 
     // 白名单本身也要钉住：多一个/少一个都会让"通用"页的内容变样
-    t.eq('通用白名单五项', GENERAL_NAMESPACES.length, 5);
-    t.eq('通用白名单内容', GENERAL_NAMESPACES.join(','), 'ui-theme,locale,ui-conversation,ui-chat,ui-onboarding');
+    t.eq('通用白名单六项', GENERAL_NAMESPACES.length, 6);
+    t.eq('通用白名单内容', GENERAL_NAMESPACES.join(','), 'ui-theme,locale,ui-conversation,ui-chat,ui-onboarding,action-cards');
   }
 
   // ── P2-7：会话头上下文行（工作区名 · 模型 · 最近活动）──
@@ -1754,29 +1839,37 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   // ── P2-10：设置编辑浮层的输入提示（把服务端约束在输入前讲清楚）──
   {
     const { textSettingEditorHints, structSettingEditorHints, placeholderOf } = SE2;
+    // 约束文案已拆为 hintParts。执行视图当前使用的纯拼接方法，覆盖分隔符与资源的组合。
+    const settingRow = readFileSync(join(ROOT, 'entry/src/main/ets/view/SettingRow.ets'), 'utf8');
+    const method = settingRow.match(/  private localHintText\([^]*?\n  \}/)?.[0];
+    if (!method) throw new Error('未找到 SettingRow.localHintText');
+    const renderer = runInNewContext(stripTypeScriptTypes('class Row {\n' + method + '\n} new Row()'),
+      { $r: globalThis.$r });
+    renderer.resText = value => value;
+    const hint = item => renderer.localHintText(item);
 
     // 数字项：范围 + 步长
     const num = textSettingEditorHints(true, true, 1, true, 4096, 1, '', false, '1024');
-    t.eq('数字项：类型 + 范围', num.hint, '请输入数字；范围 1 – 4096');
+    t.eq('数字项：类型 + 范围', hint(num), '请输入数字；范围 1 – 4096');
     t.eq('数字项：占位给当前值', num.placeholder, '当前：1024');
     t.eq('数字项：步长 >1 才说',
-      textSettingEditorHints(true, false, 0, false, 0, 256, '', false, '').hint,
-      '请输入数字；须为 256 的整数倍');
+      hint(textSettingEditorHints(true, false, 0, false, 0, 256, '', false, '')),
+      '请输入数字；必须为步长 256');
     // 只给一侧界：另一侧说"不限"（不编 ∞）
     t.eq('数字项：只有上界',
-      textSettingEditorHints(true, false, 0, true, 17, 0, '', false, '').hint,
+      hint(textSettingEditorHints(true, false, 0, true, 17, 0, '', false, '')),
       '请输入数字；范围 不限 – 17');
     t.eq('数字项：上下界都没有就不提范围',
-      textSettingEditorHints(true, false, 0, false, 0, 0, '', false, '').hint, '请输入数字');
+      hint(textSettingEditorHints(true, false, 0, false, 0, 0, '', false, '')), '请输入数字');
 
     // 文本项：正则 + 必填
     t.eq('文本项：正则',
-      textSettingEditorHints(false, false, 0, false, 0, 0, '^[a-z]+$', false, '').hint,
+      hint(textSettingEditorHints(false, false, 0, false, 0, 0, '^[a-z]+$', false, '')),
       '请输入文本；须匹配 ^[a-z]+$');
     t.eq('文本项：必填追加在最后',
-      textSettingEditorHints(false, false, 0, false, 0, 0, '', true, '').hint, '请输入文本；必填');
+      hint(textSettingEditorHints(false, false, 0, false, 0, 0, '', true, '')), '请输入文本；必填');
     t.eq('文本项：什么都没有也至少说"请输入文本"',
-      textSettingEditorHints(false, false, 0, false, 0, 0, '', false, '').hint, '请输入文本');
+      hint(textSettingEditorHints(false, false, 0, false, 0, 0, '', false, '')), '请输入文本');
 
     // 占位：空值说"未设置"（不显示空白）
     t.eq('占位：有值', placeholderOf('256000'), '当前：256000');
@@ -1971,6 +2064,16 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   t.eq('schema：读到三个协议候选',
     PA.piAiProtocolChoices(REFS, 1).join(','),
     'openai-completions,openai-responses,anthropic-messages');
+  const referenced = {
+    ...REFS,
+    '4': { type: 'union', list: [5, 99, 6, 5, 7] },
+    '5': { type: 'const', value: 'openai-completions' },
+    '6': { type: 'const', value: 'openai-responses' },
+    '7': { type: 'const', value: 'google-generative-ai' },
+  };
+  t.eq('schema：按宿主引用表读取协议，跳过缺失引用和重复值',
+    PA.piAiProtocolChoices(referenced, 1).join(','),
+    'openai-completions,openai-responses,google-generative-ai');
   // 结构不认识 ⇒ 空数组（界面据此禁用协议选择，而不是编候选）
   t.eq('schema：rootUid 错 ⇒ 空（不炸）', PA.piAiProtocolChoices(REFS, 99).length, 0);
   t.eq('schema：refs 非对象 ⇒ 空（不炸）', PA.piAiProtocolChoices(undefined, 1).length, 0);

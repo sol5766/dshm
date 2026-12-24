@@ -32,6 +32,7 @@ import {
   SYNC_DB_NAME, SYNC_TABLE_NAME, syncMigrationColumns, syncTableDdl
 } from './SyncContract';
 import { sha256OfFile } from '../system/FileDigest';
+import { t, tf } from '../system/Strings';
 
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/sync';
@@ -356,9 +357,8 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
    */
   const problems: string[] = contractProblems();
   if (problems.length > 0) {
-    return fail<relationalStore.RdbStore>('云侧契约自检未通过：' + problems.join('；')
-      + '（云侧应配：容器 ' + SYNC_CONTAINER + '、数据类型 ' + SYNC_CLOUD_OBJECT_TYPE
-      + '、「本地表名称」' + SYNC_TABLE_NAME + '、' + SYNC_COLUMNS.length + ' 个字段且无 NOT NULL）');
+    const problemText: string = problems.join(t(undefined, $r('app.string.platform_sync_list_separator'), ", "));
+    return fail<relationalStore.RdbStore>(tf(undefined, $r('app.string.platform_sync_contract_check_failed_detail'), [problemText, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE, SYNC_TABLE_NAME, String(SYNC_COLUMNS.length)], "'Cloud contract self-check failed: ' + problemText + ' (container ' + SYNC_CONTAINER + ', data type ' + SYNC_CLOUD_OBJECT_TYPE + ', local table name ' + SYNC_TABLE_NAME + ', ' + SYNC_COLUMNS.length + ' fields with no NOT NULL)'"));
   }
   const config: relationalStore.StoreConfig = {
     name: SYNC_DB,
@@ -368,10 +368,10 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
   try {
     store = await relationalStore.getRdbStore(ctx, config);
   } catch (e) {
-    return fail<relationalStore.RdbStore>(`打开同步库失败：${errText(e as Object)}`);
+    return fail<relationalStore.RdbStore>(tf(undefined, $r('app.string.platform_sync_store_open_failed'), [errText(e as Object)], "'Failed to open sync database: ' + errText(e as Object)"));
   }
   if (store === null) {
-    return fail<relationalStore.RdbStore>('打开同步库失败：实例为空');
+    return fail<relationalStore.RdbStore>(t(undefined, $r('app.string.platform_sync_store_open_empty'), "Failed to open sync database: instance is null"));
   }
   /*
    * 建表 DDL **由 `SyncContract` 逐字生成**（2026-12-09 起）。
@@ -386,7 +386,7 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
   try {
     await store.executeSql(ddl);
   } catch (e) {
-    return fail<relationalStore.RdbStore>(`建表失败：${errText(e as Object)}`);
+    return fail<relationalStore.RdbStore>(tf(undefined, $r('app.string.platform_sync_create_table_failed'), [errText(e as Object)], "'Failed to create table: ' + errText(e as Object)"));
   }
   /*
    * 迁移：老库已存在时 `CREATE TABLE IF NOT EXISTS` 不会补列 ⇒ 逐列 `ALTER TABLE ADD COLUMN`。
@@ -451,7 +451,7 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     }
     const sourceBytes: number = fs.statSync(srcPath).size;
     if (retainedAssetBytes(dir) + sourceBytes > ASSET_BUDGET_BYTES) {
-      return fail<relationalStore.Asset>('同步资产保留空间预算不足（512 MiB）；已登记资产可能仍被系统引用，不自动删除，请先减少同步范围');
+      return fail<relationalStore.Asset>(t(undefined, $r('app.string.platform_sync_asset_budget_insufficient'), "Sync asset reserve budget is insufficient (512 MiB); registered assets may still be referenced by the system and are not deleted automatically. Reduce the sync scope first."));
     }
     const safe: string = String(assetName === undefined ? '' : assetName)
       .replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
@@ -471,7 +471,7 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     fs.renameSync(tmpPath, target);
     tmpPath = '';
     if (retainedAssetBytes(dir) > ASSET_BUDGET_BYTES) {
-      throw new Error('复制期间源文件增长，资产超过512 MiB预算；本次未登记副本已拒绝');
+      throw new Error(t(undefined, $r('app.string.platform_sync_asset_grew_over_budget'), "The source file grew during copy and the asset exceeded the 512 MiB budget; the unregistered copy was rejected"));
     }
     /* 云同步 Asset.uri 必须是系统 file URI（file://docs/...），不能用 'file://' + 裸路径拼：
      * 拼出来的 URI 在云端/端侧都解析不到真实文件，表现为「文件不存在」。
@@ -482,10 +482,10 @@ export function stageAsset(ctx: common.Context, srcPath: string,
       assetUri = fileUri.getUriFromPath(target);
     } catch (err) {
       const e = err as BusinessError;
-      throw new Error(`资产路径转 file URI 失败（code=${e.code}）：${e.message}`);
+      throw new Error(tf(undefined, $r('app.string.platform_sync_asset_uri_failed'), [String(e.code), e.message], "'Failed to convert asset path to file URI (code=' + e.code + '): ' + e.message"));
     }
     if (assetUri.length === 0) {
-      throw new Error('资产路径转 file URI 返回空值，拒绝登记');
+      throw new Error(t(undefined, $r('app.string.platform_sync_asset_uri_empty'), "Converting asset path to file URI returned empty; registration rejected"));
     }
     const asset: relationalStore.Asset = {
       name: name,
@@ -503,7 +503,7 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     if (tmpPath.length > 0) {
       try { fs.unlinkSync(tmpPath); } catch (cleanupError) { /* 可能未创建 */ }
     }
-    return fail<relationalStore.Asset>(`暂存资产失败：${errText(e as Object)}`);
+    return fail<relationalStore.Asset>(tf(undefined, $r('app.string.platform_sync_stage_asset_failed'), [errText(e as Object)], "'Failed to stage asset: ' + errText(e as Object)"));
   }
 }
 
@@ -578,7 +578,7 @@ export async function insertUnit(store: relationalStore.RdbStore,
     await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
     return okOf(true);
   } catch (e) {
-    return fail<boolean>(`新增单元失败：${errText(e as Object)}`);
+    return fail<boolean>(tf(undefined, $r('app.string.platform_sync_write_unit_failed'), [errText(e as Object)], "'Failed to write unit: ' + errText(e as Object)"));
   }
 }
 
@@ -600,12 +600,12 @@ export async function updateUnit(store: relationalStore.RdbStore,
     const changed: number = await store.update(bucket, predicates);
     task.check();
     if (changed === 0) {
-      return fail<boolean>('更新单元失败：同步表中没有对应行');
+      return fail<boolean>(t(undefined, $r('app.string.platform_sync_update_unit_no_row'), "Failed to update unit: no matching row in the sync table"));
     }
     await recordLocalAsset(store, unit.unitId, asset.path, unit.sha256, String(asset.size));
     return okOf(true);
   } catch (e) {
-    return fail<boolean>(`更新单元失败：${errText(e as Object)}`);
+    return fail<boolean>(tf(undefined, $r('app.string.platform_sync_write_unit_failed'), [errText(e as Object)], "Failed to write unit: " + errText(e as Object)));
   }
 }
 
@@ -628,7 +628,7 @@ export async function deleteUnits(store: relationalStore.RdbStore,
     }
     return okOf(deleted);
   } catch (e) {
-    return fail<number>(`删除单元失败（已删 ${deleted}）：${errText(e as Object)}`);
+    return fail<number>(tf(undefined, $r('app.string.platform_sync_delete_units_failed'), [String(deleted), errText(e as Object)], "Failed to delete unit(s) (deleted " + deleted + "): " + errText(e as Object)));
   }
 }
 
@@ -671,7 +671,7 @@ export async function loadUnitSnapshot(store: relationalStore.RdbStore): Promise
     }
     return okOf(out);
   } catch (e) {
-    return fail<SyncRow[]>(`读取同步表快照失败：${errText(e as Object)}`);
+    return fail<SyncRow[]>(tf(undefined, $r('app.string.platform_sync_load_snapshot_failed'), [errText(e as Object)], "Failed to read the sync table snapshot: " + errText(e as Object)));
   }
 }
 
@@ -819,7 +819,7 @@ export async function loadUnitIndex(store: relationalStore.RdbStore): Promise<St
     }
     return okOf(idx);
   } catch (e) {
-    return fail<Map<string, string>>(`读取单元索引失败：${errText(e as Object)}`);
+    return fail<Map<string, string>>(tf(undefined, $r('app.string.platform_sync_load_index_failed'), [errText(e as Object)], "'Failed to read unit index: ' + errText(e as Object)"));
   }
 }
 
@@ -841,11 +841,11 @@ export async function enableCloudSync(store: relationalStore.RdbStore): Promise<
   } catch (e) {
     const be: BusinessError = e as BusinessError;
     const hint: string = (be !== undefined && be.code === 801)
-      ? '（设备不支持端云同步）'
-      : ((be !== undefined && be.code >= 14800000) ? '（多为 AGC 云侧未配置或字段不一致）' : '');
+      ? t(undefined, $r('app.string.platform_sync_hint_device_unsupported'), " (device does not support device-cloud sync)")
+      : ((be !== undefined && be.code >= 14800000) ? t(undefined, $r('app.string.platform_sync_hint_agc_misconfigured'), " (usually AGC cloud side is not configured or fields do not match)") : '');
     hilog.error(DOMAIN, TAG, 'setDistributedTables fail raw=%{public}s text=%{public}s',
       JSON.stringify(e), errText(e as Object));
-    return fail<boolean>(`声明云端分布式表失败：${errText(e as Object)}${hint}`);
+    return fail<boolean>(tf(undefined, $r('app.string.platform_sync_declare_table_failed'), [errText(e as Object), hint], "'Failed to declare cloud distributed table: ' + errText(e as Object) + hint"));
   }
 }
 
@@ -910,7 +910,7 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
         hilog.info(DOMAIN, TAG, 'progress schedule=%{public}d code=%{public}d details=%{public}s raw=%{public}s',
           lastSchedule, lastCode, JSON.stringify(p.details), JSON.stringify(p));
       } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'progress 日志失败：%{public}s', String(e));
+        hilog.warn(DOMAIN, TAG, 'progress log failed: %{public}s', String(e));
       }
       onProgress(lastSchedule, lastCode);
     }).then(() => { accepted = true; }).catch((e: BusinessError) => {
@@ -918,9 +918,9 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
         hilog.error(DOMAIN, TAG, 'cloudSync reject raw=%{public}s text=%{public}s',
           JSON.stringify(e), errText(e as Object));
       } catch (le) {
-        hilog.warn(DOMAIN, TAG, 'reject 日志失败：%{public}s', String(le));
+        hilog.warn(DOMAIN, TAG, 'reject log failed: %{public}s', String(le));
       }
-      rejected = `cloudSync 调用失败：${errText(e as Object)}`;
+      rejected = tf(undefined, $r('app.string.platform_sync_cloud_call_failed'), [errText(e as Object)], "'cloudSync call failed: ' + errText(e as Object)");
     });
     while (isCurrent() && rejected.length === 0 && Date.now() - lastEvent < idleTimeoutMs) {
       if (accepted && lastSchedule === relationalStore.Progress.SYNC_FINISH) { break; }
@@ -929,7 +929,7 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
   } catch (e) {
     hilog.error(DOMAIN, TAG, 'runSyncAttempt throw raw=%{public}s text=%{public}s',
       JSON.stringify(e), errText(e as Object));
-    return { finished: false, code: lastCode, schedule: lastSchedule, error: `cloudSync 调用失败：${errText(e as Object)}` };
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: tf(undefined, $r('app.string.platform_sync_cloud_call_failed'), [errText(e as Object)], "'cloudSync call failed: ' + errText(e as Object)") };
   } finally {
     closed = true;
   }
@@ -937,13 +937,13 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
     String(accepted), String(accepted && lastSchedule === relationalStore.Progress.SYNC_FINISH),
     lastSchedule, lastCode, rejected, String(isCurrent()));
   if (!isCurrent()) {
-    return { finished: false, code: lastCode, schedule: lastSchedule, error: '同步任务已取消' };
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: t(undefined, $r('app.string.platform_sync_cancelled'), "Sync task cancelled") };
   }
   if (rejected.length > 0) {
     return { finished: false, code: lastCode, schedule: lastSchedule, error: rejected };
   }
   if (!accepted || lastSchedule !== relationalStore.Progress.SYNC_FINISH) {
-    return { finished: false, code: lastCode, schedule: lastSchedule, error: '等待云端确认超时；未确认数据已同步' };
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: t(undefined, $r('app.string.platform_sync_confirm_timeout'), "Timed out waiting for cloud confirmation; data is not confirmed synced") };
   }
   return { finished: true, code: lastCode, schedule: lastSchedule, error: '' };
 }
@@ -970,8 +970,10 @@ export async function runCloudSync(store: relationalStore.RdbStore,
   }
   lastSyncNotice = '';
   /* 【诊断】把云侧原始 ProgressDetails 附在失败文案后面（API 26 起含 message）。 */
-  const diag: string = lastProgressRaw.length > 0 ? `【诊断 raw=${lastProgressRaw}】` : '【诊断 raw=空】';
-  return fail<boolean>(`云端同步未成功：code=${syncCodeName(first.code)} schedule=${first.schedule}${syncHint(first.code)}${diag}`);
+  const diag: string = lastProgressRaw.length > 0
+    ? tf(undefined, $r('app.string.platform_sync_diag_raw'), [lastProgressRaw], "'[diagnostic raw=' + lastProgressRaw + ']'")
+    : t(undefined, $r('app.string.platform_sync_diag_raw_empty'), "[diagnostic raw=empty]");
+  return fail<boolean>(tf(undefined, $r('app.string.platform_sync_cloud_sync_failed'), [syncCodeName(first.code), String(first.schedule), syncHint(first.code), diag], "'Cloud sync failed: code=' + syncCodeName(first.code) + ' schedule=' + first.schedule + syncHint(first.code) + diag"));
 }
 
 /**
@@ -985,22 +987,19 @@ export async function runCloudSync(store: relationalStore.RdbStore,
  */
 function syncHint(code: number): string {
   if (code === 3) {
-    const pkg: string = runtimeBundleName.length > 0 ? runtimeBundleName : '本应用包名';
+    const pkg: string = runtimeBundleName.length > 0
+      ? runtimeBundleName
+      : t(undefined, $r('app.string.platform_sync_bundle_name_placeholder'), "this app's bundle name");
     const fields: string[] = [];
     for (let i: number = 0; i < SYNC_COLUMNS.length; i++) {
       fields.push(SYNC_COLUMNS[i].name);
     }
-    return '（端云同步不可用：①确认已登录华为账号、系统设置里云空间已开启、本应用同步开关已打开；'
-      + `②AGC 已为 ${pkg} 开启云空间服务并启用端云同步，且已配置本应用签名证书指纹；`
-      + `③AGC 云空间：容器 ${SYNC_CONTAINER}；数据类型名 ${SYNC_CLOUD_OBJECT_TYPE}（只允许字母数字），`
-      + `「本地表名称」必须填 ${SYNC_TABLE_NAME}；`
-      + `④字段须与本地 ${SYNC_COLUMNS.length} 列逐字一致且**都不要勾 NOT NULL**：${fields.join('、')}；`
-      + '⑤配置改动后须「实施变更到生产环境」，并退出华为账号重新登录再复测'
-      + '（云侧 schema 有 24 小时缓存）';
+    const sep: string = t(undefined, $r('app.string.platform_sync_list_separator'), ", ");
+    const fieldList: string = fields.join(sep);
+    return tf(undefined, $r('app.string.platform_sync_hint_cloud_disabled'), [pkg, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE, SYNC_TABLE_NAME, String(SYNC_COLUMNS.length), fieldList], "'(Sync unavailable: sign in and enable Cloud Space; enable device-cloud sync for ' + pkg + ' in AGC; container ' + SYNC_CONTAINER + '; data type ' + SYNC_CLOUD_OBJECT_TYPE + '; local table name ' + SYNC_TABLE_NAME + '; ' + SYNC_COLUMNS.length + ' matching fields with no NOT NULL: ' + fieldList + '; deploy changes to production and sign in again)'");
   }
   if (code === 1) {
-    return '（多为引擎内部错：上传侧常见 CloudKit 资产回填失败 -1108，数据通常已落云；'
-      + '可再点一次重试或改用「拉取并导入」核对云端条目数，反复重试会在云端留下幽灵资产）';
+    return t(undefined, $r('app.string.platform_sync_hint_internal_error'), "(usually an internal engine error: upload-side CloudKit asset write-back failure -1108; data has usually reached the cloud; retry once or use Pull and import to verify the cloud item count)");
   }
   return '';
 }
@@ -1016,7 +1015,7 @@ export function syncCodeName(code: number): string {
     case 6: return 'NO_SPACE_FOR_ASSET';
     case 7: return 'BLOCKED_BY_NETWORK_STRATEGY';
     case 8: return 'STOP_CLOUD_SYNC';
-    case 1027: return '云端创建文件失败（1027），请检查网络及文件可访问性后重试';
+    case 1027: return t(undefined, $r('app.string.platform_sync_code_1027'), "Cloud file creation failed (1027); check the network and file accessibility and try again");
     default: return `code-${code}`;
   }
 }
@@ -1052,6 +1051,38 @@ export async function statByKind(store: relationalStore.RdbStore): Promise<Store
     }
     return okOf(out);
   } catch (e) {
-    return fail<KindStat[]>(`统计失败：${errText(e as Object)}`);
+    return fail<KindStat[]>(tf(undefined, $r('app.string.platform_sync_stat_failed'), [errText(e as Object)], "'Failed to count: ' + errText(e as Object)"));
+  }
+}
+/** 把一个 kind 的全部单元读出来（清单页展示；不取 Asset 本体）。 */
+export async function listUnits(store: relationalStore.RdbStore,
+  kind: UnitKind): Promise<StoreResult<SyncUnit[]>> {
+  const out: SyncUnit[] = [];
+  try {
+    const rs = await store.querySql(
+      `SELECT unit_id, kind, workspace_id, session_id, version, sha256, bytes, updated_at, metadata, device_id, uploaded_at `
+      + `FROM ${SYNC_TABLE} WHERE kind = '${String(kind)}' ORDER BY updated_at DESC`);
+    try {
+      while (await rs.goToNextRow()) {
+        out.push({
+          unitId: rs.getString(rs.getColumnIndex('unit_id')),
+          kind: kind,
+          workspaceId: rs.getString(rs.getColumnIndex('workspace_id')),
+          sessionId: rs.getString(rs.getColumnIndex('session_id')),
+          version: rs.getLong(rs.getColumnIndex('version')),
+          sha256: rs.getString(rs.getColumnIndex('sha256')),
+          bytes: rs.getLong(rs.getColumnIndex('bytes')),
+          updatedAt: rs.getLong(rs.getColumnIndex('updated_at')),
+          metadata: rs.getString(rs.getColumnIndex('metadata')),
+          deviceId: rs.getString(rs.getColumnIndex('device_id')),
+          uploadedAt: rs.getLong(rs.getColumnIndex('uploaded_at'))
+        });
+      }
+    } finally {
+      await rs.close();
+    }
+    return okOf(out);
+  } catch (e) {
+    return fail<SyncUnit[]>(tf(undefined, $r('app.string.platform_sync_list_units_failed'), [errText(e as Object)], "'Failed to read the list: ' + errText(e as Object)"));
   }
 }

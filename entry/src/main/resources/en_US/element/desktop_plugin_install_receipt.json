@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_receipt_no_dependency", "value": "Install finished with no new dependency." },
+    { "name": "desktop_plugin_install_receipt_restart", "value": "Installed; restart DSH to load it. %1$s" },
+    { "name": "desktop_plugin_install_receipt_no_hmr", "value": "This profile applies changes only at startup." },
+    { "name": "desktop_plugin_install_receipt_package_moved", "value": "An installed package now resolves to another directory, or the change replaces a package the DSH installation provides. Uninstall a package before installing it from another location." },
+    { "name": "desktop_plugin_install_receipt_host_module", "value": "The change reaches modules DSH itself loaded." },
+    { "name": "desktop_plugin_install_receipt_unmanaged", "value": "The change reaches a plugin running outside the plugin list." },
+    { "name": "desktop_plugin_install_receipt_comparison", "value": "DSH could not compare the loaded plugins with their files." },
+    { "name": "desktop_plugin_install_receipt_other_version", "value": "Under pnpm's supply-chain security policy (minimumReleaseAge), versions published more recently than the required age are not installed automatically, so this installation used %1$s instead of the latest version %2$s. A newly published version has not completed this waiting period and may contain undetected malicious code or defects. If you need %2$s, uninstall the current version and then install %3$s to request that version." }
+  ]
+}

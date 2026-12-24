@@ -1,4 +1,5 @@
 import { curves } from '@kit.ArkUI';
+import { motionDuration } from 'platform';
 import { HarmonyColor } from 'appstate';
 import { DesktopProgressMotion, DesktopProgressSegment, DesktopProgressTimeline, StartupFrameCallback,
   desktopStartupMotion } from './DesktopStartup';
@@ -98,7 +99,7 @@ export struct DesktopStartupProgress {
         Stack({ alignContent: Alignment.Start }) {
           if (this.scan) {
             DesktopStartupScan()
-              .transition(TransitionEffect.opacity(0).animation({ duration: 120, curve: Curve.EaseOut }))
+              .transition(TransitionEffect.opacity(0).animation({ duration: motionDuration(120, this.getUIContext().getHostContext()), curve: Curve.EaseOut }))
           }
         }
         .width('100%')
@@ -147,7 +148,7 @@ struct DesktopStartupScan {
       .translate({ x: this.sweepX })
       .accessibilityLevel('no')
       .onAppear((): void => {
-        this.getUIContext().animateTo({ duration: 1350, curve: Curve.Linear, iterations: -1 }, (): void => {
+        this.getUIContext().animateTo({ duration: motionDuration(1350, this.getUIContext().getHostContext()), curve: Curve.Linear, iterations: -1 }, (): void => {
           this.sweepX = 200;
         });
       })

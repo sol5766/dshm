@@ -24,8 +24,8 @@ export struct SubagentCard {
 
   build() {
     NativeCard({
-      iconSymbol: $r('sys.symbol.person_2'),
-      title: `子代理 ${this.item.subagentName}`,
+      iconSymbol: $r('app.media.dsh_team_users_outline'),
+      title: this.namedTitle(),
       tone: 'brand',
       meta: this.item.elapsedMs > 0
         ? (this.item.at > 0
@@ -34,7 +34,13 @@ export struct SubagentCard {
         : '',
       bodyText: this.item.body,
       expanded: true,
-      a11y: `子代理 ${this.item.subagentName}`
+      a11y: this.namedTitle()
     })
+  }
+
+  /** 标题与无障碍文案共用一句「子代理 <名字>」 */
+  private namedTitle(): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(
+      $r('app.string.desktop_subagent_named').id, this.item.subagentName) ?? '';
   }
 }

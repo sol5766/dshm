@@ -1,0 +1,17 @@
+{
+  "string": [
+    { "name": "desktop_market_confirm_title", "value": "Install \"%1$s\"?" },
+    { "name": "desktop_market_confirm_close", "value": "Close" },
+    { "name": "desktop_market_confirm_cancel", "value": "Cancel" },
+    { "name": "desktop_market_confirm_install", "value": "Install" },
+    { "name": "desktop_market_confirm_author", "value": "Author" },
+    { "name": "desktop_market_confirm_package", "value": "Package" },
+    { "name": "desktop_market_confirm_registry", "value": "Registry" },
+    { "name": "desktop_market_confirm_repository", "value": "Repository" },
+    { "name": "desktop_market_confirm_commit", "value": "Commit" },
+    { "name": "desktop_market_confirm_directory", "value": "Directory" },
+    { "name": "desktop_market_confirm_exempted", "value": "This version is not compatible with the running DSH, but you set a compatibility exemption for it." },
+    { "name": "desktop_market_confirm_trust", "value": "Plugins run on this machine with your permissions. Make sure you trust where this one comes from." },
+    { "name": "desktop_market_confirm_stale", "value": "The plugin version or source changed. Select it again and confirm." }
+  ]
+}

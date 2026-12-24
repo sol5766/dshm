@@ -1,0 +1,13 @@
+{
+  "string": [
+    { "name": "desktop_web_billing", "value": "Billing" },
+    { "name": "desktop_web_billing_auto", "value": "Automatic" },
+    { "name": "desktop_web_billing_account", "value": "Signed-in DeepSeek account" },
+    { "name": "desktop_web_billing_api_key", "value": "DeepSeek API key" },
+    { "name": "desktop_web_billing_auto_hint", "value": "Follows the conversation's DeepSeek account or API key; with other models, uses the API key first, then the signed-in account." },
+    { "name": "desktop_web_billing_account_hint", "value": "Requires signing in to DeepSeek." },
+    { "name": "desktop_web_billing_api_key_hint", "value": "Uses the API key from the Models page; set one first." },
+    { "name": "desktop_web_billing_override", "value": "Overridden by %s" },
+    { "name": "desktop_web_billing_separator", "value": ", " }
+  ]
+}

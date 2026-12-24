@@ -254,7 +254,7 @@ if (process.argv.includes('--self-test')) {
   for (const p of problems) console.log(`     · ${p}`);
   const arms = [
     ['契约把 payload 降级成 TEXT', CONTRACT, (s) => s.replace("name: 'payload', type: SyncColumnType.ASSET", "name: 'payload', type: SyncColumnType.TEXT")],
-    ['契约删掉 uploaded_at 列', CONTRACT, (s) => s.replace(/name: 'uploaded_at'[\s\S]{0,120}?\n\s*\}/, '}')],
+    ['契约删掉 uploaded_at 列', CONTRACT, (s) => s.replace(/name: 'uploaded_at'[\s\S]{0,400}?\n\s*\}/, '}')],
     ['契约把主键挪到 kind', CONTRACT, (s) => s.replace("name: 'unit_id', type: SyncColumnType.TEXT, primaryKey: true", "name: 'unit_id', type: SyncColumnType.TEXT, primaryKey: false").replace("name: 'kind', type: SyncColumnType.TEXT, primaryKey: false", "name: 'kind', type: SyncColumnType.TEXT, primaryKey: true")],
     ['契约给列加 NOT NULL', CONTRACT, (s) => s.replace("return `${c.name} ${c.type}${c.primaryKey ? ' PRIMARY KEY' : ''}`;", "return `${c.name} ${c.type} NOT NULL`;")],
     ['契约数据类型名带下划线', CONTRACT, (s) => s.replace("SYNC_CLOUD_OBJECT_TYPE: string = 'dshmsyncunits'", "SYNC_CLOUD_OBJECT_TYPE: string = 'dshm_sync_units'")],

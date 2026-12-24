@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_install_bundled_title",
+      "value": "插件已随 DSH 提供"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_description",
+      "value": "无需下载，启用即可使用"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_enable",
+      "value": "立即启用"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_locked",
+      "value": "该插件随 DSH 提供，升级 DSH 即可获得新版本"
+    },
+    {
+      "name": "desktop_plugin_install_installed_locked",
+      "value": "该插件已安装。如需升级，请卸载后重新安装"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_refresh_failed",
+      "value": "无法刷新已安装插件，请重试启用。"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_changed",
+      "value": "随包插件的状态已变化，请重新检查。"
+    }
+  ]
+}

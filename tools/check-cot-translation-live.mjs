@@ -53,7 +53,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync,
+  rmdirSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -240,21 +241,24 @@ console.log('RESULT: PASS');
 function selfTest() {
   /*
    * 三个变异体各咬一条判据：
-   *   ① 目标语言 → en：译文不再含汉字 ⇒ C 的"含汉字"必须判红；
+   *   ① 目标语言改为 en，在线验证译文，离线验证 resolve 的目标语言；
    *   ② maxTextChars 调到极大 ⇒ D 的"超长抛 TEXT_LIMIT"必须判红；
    *   ③ 断言的期望值改错 ⇒ E 的 provider 判据必须判红（证明断言真的在跑）。
    */
   const mutations = [
-    ['目标语言改成英文（译文不该含汉字）', (src) =>
+    OFFLINE
+      ? ['目标语言改成英文（离线 resolve）', 'E resolve 保留目标语言', (src) =>
+        src.replace("text: 'Hello',\n    targetLanguage: 'zh-Hans'", "text: 'Hello',\n    targetLanguage: 'en'")]
+      : ['目标语言改成英文（译文不该含汉字）', 'C 译文含汉字', (src) =>
       src.replace('targetLanguage: \'zh-Hans\',\n      provider: \'bing\',', 'targetLanguage: \'en\',\n      provider: \'bing\',')],
-    ['maxTextChars 调到极大（超长文本不该再抛）', (src) =>
+    ['maxTextChars 调到极大（超长文本不该再抛）', 'D 5000 字文本', (src) =>
       src.replace('maxTextChars: 4000,', 'maxTextChars: 100000000,')],
-    ['provider 断言期望值改错（E 判据必须发现）', (src) =>
+    ['provider 断言期望值改错（E 判据必须发现）', 'E resolve 保留 bing provider', (src) =>
       src.replace("ok(spec.provider === 'bing', 'E resolve 保留 bing provider');",
                   "ok(spec.provider === 'nope', 'E resolve 保留 bing provider');")],
   ];
   let failed = 0;
-  for (const [label, mutate] of mutations) {
+  for (const [label, expected, mutate] of mutations) {
     const mutated = mutate(RUNNER);
     if (mutated === RUNNER) {
       console.log(`  ⚠️  变异未生效（锚点没命中）：${label}`);
@@ -267,7 +271,7 @@ function selfTest() {
       const run = spawnSync(process.execPath, [join(stage, 'runner.mjs')], {
         encoding: 'utf8', cwd: stage, timeout: 120000,
       });
-      const red = run.status !== 0;
+      const red = run.status === 1 && run.stdout.includes('  FAIL  ' + expected);
       console.log(`  ${red ? 'PASS' : 'FAIL'}  判红：${label}`);
       if (!red) failed += 1;
     } finally {
@@ -291,31 +295,42 @@ function buildStage(stage, runnerSource) {
   for (const name of PEER_ALIAS) {
     const target = join(CORE, 'node_modules', '@deepseek-ai', name);
     if (!existsSync(target)) continue;
-    try {
-      symlinkSync(target, join(nm, name), 'dir');
-    } catch {
-      cpSync(target, join(nm, name), { recursive: true });
-    }
+    linkOrCopy(target, join(nm, name));
   }
   const topNM = join(CORE, 'node_modules');
   for (const name of ['zod']) {
     const target = join(topNM, name);
-    if (existsSync(target)) {
-      try {
-        symlinkSync(target, join(stage, 'node_modules', name), 'dir');
-      } catch { /* 已有就跳过 */ }
-    }
+    if (existsSync(target)) linkOrCopy(target, join(stage, 'node_modules', name));
   }
   writeFileSync(join(stage, 'package.json'), JSON.stringify({ type: 'module' }), 'utf8');
   writeFileSync(join(stage, 'runner.mjs'), runnerSource, 'utf8');
 }
 
-function main() {
-  if (SELF_TEST) {
-    if (OFFLINE) selfTest();
-    /* 联网臂的自检不跑 C（否则每个变异体都发真请求，慢且浪费） */
-    selfTest();
+/**
+ * 优先建符号链接（Windows 用 junction，免管理员权限）；不可用时复制。
+ * Windows 上 symlinkSync 在无权限时可能先留下链接再抛 EPERM，先清理残留再复制，
+ * 否则 cpSync 会把同源的已存在链接判成 src/dest 相同（ERR_FS_CP_EINVAL）。
+ */
+function linkOrCopy(target, dest) {
+  try {
+    symlinkSync(target, dest, process.platform === 'win32' ? 'junction' : 'dir');
+    return;
+  } catch { /* 无权限或平台不支持：清理残留后复制 */ }
+  try {
+    if (lstatSync(dest).isSymbolicLink()) unlinkSync(dest);
+    else if (lstatSync(dest).isDirectory()) rmSync(dest, { recursive: true, force: true });
+    else unlinkSync(dest);
+  } catch { /* 还没建出链接 */ }
+  try {
+    cpSync(target, dest, { recursive: true });
+  } catch (e) {
+    try { rmdirSync(dest, { recursive: true }); } catch { /* 无残留 */ }
+    cpSync(target, dest, { recursive: true });
   }
+}
+
+function main() {
+  if (SELF_TEST) selfTest();
   if (!existsSync(CORE)) {
     console.log(`环境受阻：找不到核心树 ${CORE}`);
     console.log('  先跑 node tools/pack-core.mjs（需要网络与 DevEco CLT）。');
@@ -354,7 +369,8 @@ function main() {
     if (SELF_TEST) {
       console.log('  ℹ️  --self-test：真跑臂本身即对照（端点不可达时 C 会判红）');
     }
-    console.log('✅ 通过：官方 CoT 翻译在端侧真的能翻（模块面 / provider / 端点契约 / 文本上限 / 真翻译）');
+    if (OFFLINE) console.log('✅ 离线检查通过，未请求外部翻译服务。');
+    else console.log('✅ 通过：官方 CoT 翻译在端侧真的能翻（模块面 / provider / 端点契约 / 文本上限 / 真翻译）');
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

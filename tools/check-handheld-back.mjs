@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 
-const files = ['entry', 'phone'].map(name => name + '/src/main/ets/pages/WebApp.ets');
+const files = ['entry', 'phone', 'tablet'].map(name => name + '/src/main/ets/pages/WebApp.ets');
 function shimOf(src) {
   const marker = 'const BACK_SHIM_JS: string = `';
   const at = src.indexOf(marker);
@@ -242,13 +242,19 @@ function nativeBehavior(src, code, ability) {
   const calls = [];
   const advance = f.advance;
   const names = ['onBackPress', 'onBackTickRequest', 'requestWebRootBack', 'consumeWebBack', 'finishWebBack', 'readWebVerdict'];
+  names.push('consumeNativeOverlayBack');
+  if (src.includes('private closeProjectAbout(')) names.push('closeProjectAbout');
   const Host = runInNewContext('(class { ' + names.map(name => method(src, name)).join('\n') + ' })', {
     setTimeout: f.context.setTimeout, clearTimeout: f.context.clearTimeout, Date: { now: () => f.model.at },
     hilog: { info() {}, warn() {} }, DOMAIN: 0, TAG: ''
   });
   const host = new Host();
+  const closedOverlays = [];
   Object.assign(host, { handheld: true, backInFlight: false, backSettled: false, backRequestId: 0,
     backFallbackTimer: -1, lastBackHandledAt: -10000,
+    workspaceBrowserOpen: false, cloudSyncOpen: false, cloudSyncAutoLogin: false,
+    aboutOpen: false, nativeBackConsumed: false, restoreShellFocus() {},
+    closeWorkspaceBrowser: (result) => { closedOverlays.push(result); host.workspaceBrowserOpen = false; },
     dirPickerBridge: { writeDiagMarkerPublic() {} }, minimizeToBackground: () => { f.model.exits++; },
     controller: { runJavaScript: (script, callback) => { calls.push({ callback, result: JSON.stringify(runInNewContext(script, f.context)) }); },
       accessBackward: () => false, backward() {} } });
@@ -289,6 +295,44 @@ function nativeBehavior(src, code, ability) {
   f.model.panel = false; host.requestWebRootBack(); reply(); advance(0);
   assert.equal(f.model.exits, 2);
   f.model.editor = false; page(); reply(); advance(0); assert.equal(f.model.exits, 2);
+  if (names.includes('consumeNativeOverlayBack')) {
+    const beforeNative = calls.length;
+    for (const order of [false, true]) {
+      host.aboutOpen = true;
+      dual(order);
+      assert.equal(host.aboutOpen, false, 'About must close before the Web layer');
+      assert.equal(calls.length, beforeNative, 'one gesture must not close About and the Web layer');
+      advance(0);
+      assert.equal(host.nativeBackConsumed, false);
+    }
+    host.workspaceBrowserOpen = true;
+    host.aboutOpen = true;
+    dual(true);
+    assert.equal(host.aboutOpen, false);
+    assert.equal(host.workspaceBrowserOpen, true, 'second callback must leave the underlying overlay intact');
+    advance(0);
+    assert.equal(host.onBackPress(), true);
+    assert.equal(host.workspaceBrowserOpen, false, 'Back must close the native workspace browser');
+    assert.equal(closedOverlays.length, 1);
+    assert.equal(closedOverlays[0].path, null, 'closing the native overlay must cancel the pick');
+    assert.equal(closedOverlays[0].error, '');
+    assert.equal(calls.length, beforeNative, 'native workspace overlay must close before web layers');
+    assert.equal(f.model.exits, 2);
+    advance(0);
+    host.cloudSyncOpen = true; host.cloudSyncAutoLogin = true;
+    host.requestWebRootBack();
+    assert.equal(host.cloudSyncOpen, false, 'Back must close the native cloud-sync panel');
+    assert.equal(host.cloudSyncAutoLogin, false);
+    assert.equal(calls.length, beforeNative, 'native cloud-sync panel must close before web layers');
+    advance(0);
+    host.cloudSyncOpen = true; host.cloudSyncAutoLogin = true;
+    host.onBackTickRequest();
+    assert.equal(host.cloudSyncOpen, false, 'tick-driven Back must close the native cloud-sync panel');
+    assert.equal(host.cloudSyncAutoLogin, false);
+    assert.equal(calls.length, beforeNative);
+    assert.equal(f.model.exits, 2);
+  }
+  advance(0);
   host.handheld = false;
   const count = calls.length;
   const trayCalls = [];
@@ -338,6 +382,7 @@ for (const file of files) {
   catch (error) { failures++; console.error('FAIL ' + file, error.message); }
   if (process.argv.includes('--self-test')) {
     const mutations = [
+      ['this.nativeBackConsumed = true;', 'this.nativeBackConsumed = false;'],
       ["if (br && typeof br.platformHandheld === 'function') { return br.platformHandheld() === true; }", ''],
       ["'platformHandheld': (): boolean => this.handheld", "'platformHandheld': (): boolean => this.pcMode"],
       ["'platformHandheld', 'platformForm'", "'platformForm'"],

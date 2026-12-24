@@ -1,0 +1,84 @@
+{
+  "string": [
+    {
+      "name": "desktop_model_discover_fetch",
+      "value": "获取可用模型"
+    },
+    {
+      "name": "desktop_model_discover_loading",
+      "value": "正在询问提供商…"
+    },
+    {
+      "name": "desktop_model_discover_needs_url",
+      "value": "请先填写 API 地址，再获取。"
+    },
+    {
+      "name": "desktop_model_discover_empty",
+      "value": "该提供商没有列出任何模型，请手动添加。"
+    },
+    {
+      "name": "desktop_model_discover_title",
+      "value": "选择模型"
+    },
+    {
+      "name": "desktop_model_discover_description",
+      "value": "以下是模型提供商的可用模型，勾选的模型即为模型列表。"
+    },
+    {
+      "name": "desktop_model_discover_search",
+      "value": "搜索模型"
+    },
+    {
+      "name": "desktop_model_discover_search_pending",
+      "value": "正在搜索模型…"
+    },
+    {
+      "name": "desktop_model_discover_search_failed",
+      "value": "无法搜索模型，请修改搜索词后重试。"
+    },
+    {
+      "name": "desktop_model_discover_no_matches",
+      "value": "没有匹配的模型。"
+    },
+    {
+      "name": "desktop_model_discover_select_all",
+      "value": "全选"
+    },
+    {
+      "name": "desktop_model_discover_deselect_all",
+      "value": "取消全选"
+    },
+    {
+      "name": "desktop_model_discover_apply",
+      "value": "更新列表"
+    },
+    {
+      "name": "desktop_model_discover_keep_one",
+      "value": "请至少保留一个勾选的模型。"
+    },
+    {
+      "name": "desktop_model_discover_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "desktop_model_discover_invalid_url",
+      "value": "请输入有效的 HTTP 或 HTTPS 地址。"
+    },
+    {
+      "name": "desktop_model_discover_required_key",
+      "value": "请输入 API 密钥后继续。"
+    },
+    {
+      "name": "desktop_model_discover_blank_key",
+      "value": "请输入 API 密钥；若该提供商以其他方式鉴权，可以留空。"
+    },
+    {
+      "name": "desktop_model_discover_invalid_key",
+      "value": "该 API 密钥格式错误，请检查。"
+    },
+    {
+      "name": "desktop_model_discover_failed",
+      "value": "无法获取可用模型，请手动添加或重试。"
+    }
+  ]
+}

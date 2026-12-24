@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyPlans, backupDirFor, planWrite } from './lib/safe-apply.mjs';
+import { packagedStorageBindingPolicy, storageBindingPolicyName, storageBindingRuntimeFiles } from './lib/storage-binding-policy.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = join(ROOT, 'hostcore', 'app');
@@ -134,6 +135,8 @@ if (!dryRun) mkdirSync(DEST, { recursive: true });
 FILES.push('dshm-update-transaction.cjs');
 FILES.push('dshm-profile-writer.cjs');
 FILES.push('startup-work.cjs');
+FILES.push('dshm-storage-authority.cjs');
+FILES.push('workspace-recovery-host.cjs', ...storageBindingRuntimeFiles);
 FILES.push('dshm-plugin-state.js');
 FILES.push('dshm-device-control.cjs');
 // 电脑控制 CUA 宿主编排（2026-12-16）：漏掉它 main.js 顶层 require 直接 MODULE_NOT_FOUND。
@@ -183,6 +186,10 @@ for (const name of [...FILES, 'package.json']) {
   contents.set(dst, content);
   plans.push(planWrite(dst, content));
 }
+const policyDestination = join(DEST, storageBindingPolicyName);
+const bindingPolicy = packagedStorageBindingPolicy(SRC_DIR);
+contents.set(policyDestination, bindingPolicy);
+plans.push(planWrite(policyDestination, bindingPolicy));
 const listFiles = (base) => {
   const out = [];
   const walk = (dir, prefix) => {

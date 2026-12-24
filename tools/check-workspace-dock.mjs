@@ -1,0 +1,719 @@
+#!/usr/bin/env node
+/**
+ * 门禁：右坞 / 工作台 1:1 残差（任务 B / 任务 J 第二轮）。
+ *
+ * 真源（dsh-core-0.3.0-rc.2+dshm.40）：
+ *   · dsh-client-ui-dockkit/src/client/components/dockkit.module.css
+ *       :239-250 `.tabStrip`（38 = 10 上内外 + 28 带；左 10 / 右 6；不画底部发丝线）
+ *       :290-315 `.stripTabs`（--dsh-dockkit-strip-fade: 24px）
+ *       :403-420 `.tab`（max-width 170 / min-width 80 内容盒 + 左右 10 padding；secondary 13px；radius-sm 8；
+ *                @media (hover:hover) `.tab:hover` 以 0,2,0 覆盖 `.tabActive` 0,1,0 的底色）
+ *       :428-437 `.tabTitle`（gap 5px；mask-image：末端 16px 渐隐）；:443-452 激活/悬停加宽到 30/14（关闭钮压在标题末端 14px 上）
+ *       :456-476 `.tabClose`（20 × 20 命中靶、radius-sm 8；常态透明且 pointer-events:none，active/hover 显，hover 换 label-primary）
+ *       :527-530 `.tabActive`（color label-primary + background markdown-tag）
+ *       :535-547 `.tab.tabQuiet`（单窗格唯一不可关闭页签：无激活底、无悬停底、字色 label-primary；
+ *                0,2,0 优先级压过 `.tabActive`）
+ *       :841-849 `.floatTitle`（浮板标题：无 tabActive/tabQuiet，走 `.tabTitle` 基础 16px 渐隐；但浮板走
+ *                玻璃材质 `TabStrip`/`FloatHeader`，原生用不透明底层渐隐会破坏系统材质 ⇒ 保留现状）
+ *   · dsh-client-ui-dockkit/src/client/components/TabPanel.tsx
+ *       :108-123 `chipToFocus`：水平页签条 Left/Right 环绕、Home/End 跳两端（手动激活，只用焦点移动）；
+ *       :285-288 `quiet = !closable && pane.tabs.length === 1`
+ *       :289-294 `onKeyDown`：Ctrl/Alt/Meta/Shift 组合不拦截，单页签仍消费导航键，空窗格无 chip 不消费。
+ *   · dsh-client-ui-sidebar-right/src/client/stores.ts
+ *       :68-72 `canCloseTab`：唯一 GUIDE 且为单窗格唯一停靠页签时不可关闭
+ *   · dsh-client-ui-theme/src/styles/design-platform.css
+ *       :57-75 静态中性蓝阶；:275 / :430 `--dsw-alias-markdown-tag` = neutral-bluish-75 / 850
+ *       = rgb(241,243,245) / rgb(44,44,46)
+ *   · dsh-client-ui-dockkit/src/client/engine/constraints.ts
+ *       :10 MAX_DOCK_PANES = 4（嵌套 split 树）；:13 MIN_PANE_FRACTION = 0.12 是 engine 通用默认；
+ *       :19 FLOAT_MIN_SIZE = 220 × 140
+ *      原生为水平两分栏（单 fraction、version 1 偏好、只渲染 panes[0..1]），保持 2 并锁定三处一致性。
+ *   · dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.tsx:366-368
+ *      右坞嵌入层 `minPaneFraction={0.2}` 且栏数 < 2；stores.ts:518 resize `planResizeSplit(splitId, sizes, 0.2)`
+ *      ⇒ 右坞分栏份额 0.2–0.8（总份额 1），不是 engine 的 0.12。
+ *   · dshm-native-plugin-surface/lib/client.js:8447-8465 覆盖层只露出 `[data-plugin-config]`，
+ *     原版详情头部（PluginManagerPage.tsx DetailTop 的 chevron + 包名）被隐藏 ⇒ 原生补最小壳。
+ *
+ * 用法：node tools/check-workspace-dock.mjs [--self-test]
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+export const FILES = {
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  dock: 'entry/src/main/ets/desktop/DesktopRightDock.ets',
+  preference: 'entry/src/main/ets/desktop/DesktopRightDockPreference.ets',
+  baseline: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
+  darkTokens: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+  surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
+};
+
+function sliceUntil(text, anchor, stopAnchors) {
+  const at = text.indexOf(anchor);
+  if (at < 0) { return ''; }
+  let end = text.length;
+  for (const stop of stopAnchors) {
+    const next = text.indexOf(stop, at + anchor.length);
+    if (next >= 0 && next < end) { end = next; }
+  }
+  return text.slice(at, end);
+}
+
+export function judge(sources) {
+  const problems = [];
+  const { workspace, dock, preference, baseline, darkTokens, surface } = sources;
+
+  // 1. chip 最大宽 = WebUI 170 内容盒 + 20 padding；最小宽 = 80 内容盒 + 20 padding。
+  if (!/const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;/.test(workspace)) {
+    problems.push('chip 最大宽不是 190（dockkit `.tab` max-width 170 + padding 20）');
+  }
+  if (!/const DOCK_TAB_MIN_WIDTH: number = 100;/.test(workspace)) {
+    problems.push('chip 最小宽不是 100（dockkit `.tab` min-width 80 内容盒 + padding 20）');
+  }
+  if (!/const DOCK_TAB_TITLE_GAP: number = 5;/.test(workspace)) {
+    problems.push('标题图标间距不是 5（dockkit `.tabTitle` gap: 5px）');
+  }
+  // 2. 渐隐带宽 = 24。
+  if (!/const DOCK_TAB_STRIP_FADE: number = 24;/.test(workspace) ||
+    !/\.fadingEdge\(true, \{ fadingEdgeLength: LengthMetrics\.vp\(DOCK_TAB_STRIP_FADE\) \}\)/.test(workspace)) {
+    problems.push('页签条渐隐带宽没有取 24（dockkit --dsh-dockkit-strip-fade）');
+  }
+
+  const tab = sliceUntil(workspace, 'private DockTab(index: number, tab: DesktopDockTab) {',
+    ['\n  @Builder']);
+  if (tab.length === 0) {
+    problems.push('找不到 DockTab（坞页签）');
+  } else {
+    if (!/\.fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)/.test(tab)) {
+      problems.push('chip 字号未取 secondary 档（desktopSecondaryFontSize）');
+    }
+    if (!/\.key\('desktopDockClose-'.*?\)\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)/.test(tab)) {
+      problems.push('关闭按钮命中靶不是 20 × 20');
+    }
+    if (!/\.borderRadius\(8\)\.backgroundColor\(this\.chromeHoverFill\('dockClose-/.test(tab)) {
+      problems.push('关闭按钮圆角不是 radius-sm(8)');
+    }
+    if (!/\.height\(28\)\.borderRadius\(8\)/.test(tab)) {
+      problems.push('chip 外框高度不是 28（dockkit `.tab` 28px 带）');
+    }
+    if (!workspace.includes("import { desktopFocusBox } from '../desktop/DesktopFocus';")) {
+      problems.push('DesktopWorkspace 未导入共享 desktopFocusBox');
+    }
+    if (!/\.constraintSize\(\{ minWidth: DOCK_TAB_MIN_WIDTH - this\.dockTabActionWidth\(index, tab\), maxWidth: this\.dockTabTitleMaxWidth\(index, tab\) \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(tab)) {
+      problems.push('Dock 页签 chip 未接 minWidth(100 - 动作预算)/maxWidth 且紧接 focusBox/focusOnTouch(false)');
+    }
+    if (!/\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(tab)) {
+      problems.push('Dock 页签标题 Button 链终端圆角不是 Radius.S');
+    }
+    if (!/Row\(\{ space: DOCK_TAB_TITLE_GAP \}\)/.test(tab)) {
+      problems.push('标题行图标与文字间距未取 tabTitle gap 5');
+    }
+    if (!/\.backgroundColor\(this\.dockTabQuiet\(index, tab\.id\) \? Color\.Transparent :\s*this\.dockTabHovered\(index, tab\.id\) \? \$r\('app\.color\.desktop_surface_hover'\) :\s*this\.rightDock\.panes\[index\]\?\.active === tab\.id \? \$r\('app\.color\.desktop_dock_tab_active'\) : Color\.Transparent\)/.test(tab)) {
+      problems.push('chip 外底未按 quiet / hover wash（覆盖 active hover）/ 激活底顺序绘制');
+    }
+    if (!/\.colorFilter\(this\.hoveredChromeButton === 'dockClose-' \+ index \+ '-' \+ tab\.id \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(tab)) {
+      problems.push('关闭按钮 hover 字色未从 label-tertiary 换到 label-primary');
+    }
+    if (!/\.opacity\(this\.dockTabCloseShown\(index, tab\.id\) \? 1 : 0\)/.test(tab) ||
+      !/\.hitTestBehavior\(this\.dockTabCloseShown\(index, tab\.id\) \? HitTestMode\.Default : HitTestMode\.None\)/.test(tab)) {
+      problems.push('关闭按钮未按 active/悬停显隐，隐藏时仍可命中');
+    }
+    if (!/\.borderRadius\(8\)\.backgroundColor\(this\.chromeHoverFill\('dockClose-[\s\S]{0,220}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(tab)) {
+      problems.push('Dock 关闭按钮未接 focusBox/focusOnTouch(false)');
+    }
+    const focusButton = (id) => new RegExp(
+      "\\.onFocus\\(\\(\\): void => \\{ this\\.dockTabFocus\\('" + id + "-' \\+ index \\+ '-' \\+ tab\\.id, true\\); \\}\\)\\s*\\n\\s*" +
+      "\\.onBlur\\(\\(\\): void => \\{ this\\.dockTabFocus\\('" + id + "-' \\+ index \\+ '-' \\+ tab\\.id, false\\); \\}\\)");
+    if (!focusButton('dockTab').test(tab) || !focusButton('dockClose').test(tab) || !focusButton('dockMore').test(tab)) {
+      problems.push('页签标题/关闭/更多按钮未按精确元素（index + tabId）追踪 onFocus/onBlur');
+    }
+    if (/requestFocus\(/.test(tab)) {
+      problems.push('DockTab 焦点追踪不应新增 focus 请求');
+    }
+    const closeSlot = sliceUntil(tab, 'if (this.dockTabMayClose(index, tab)) {',
+      ["\n      }\n      if (this.rightDock.panes[index]?.active === tab.id)"]);
+    const closeHit = sliceUntil(tab, 'if (!this.dockTabCloseShown(index, tab.id)) {', ['\n          }']);
+    if (closeSlot.length === 0 ||
+      !/Stack\(\{ alignContent: Alignment\.Center \}\) \{[\s\S]*?\}\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)/.test(closeSlot)) {
+      problems.push('关闭槽 Stack 未与关闭钮等宽（隐藏兜底/真实关闭钮必须同尺寸）');
+    }
+    if (closeHit.length === 0 ||
+      !/Row\(\)\s*\.key\('desktopDockCloseHit-' \+ index \+ '-' \+ tab\.id\)\s*\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)\s*\.backgroundColor\(Color\.Transparent\)\s*\.accessibilityLevel\('no'\)\.focusable\(false\)\s*\.onClick\(\(\): void => \{ this\.selectDockTab\(index, tab\.id\); \}\)/.test(closeHit)) {
+      problems.push('隐藏关闭钮的透明兜底命中未只 selectDockTab（不得关闭页签）');
+    }
+    if (!/\.onHover\(\(hovered: boolean\): void => \{ this\.dockTabRowHover\(index, tab\.id, hovered\); \}\)/.test(tab)) {
+      problems.push('DockTab 外 Row 未挂 dockTabRowHover 维持悬停态');
+    }
+  }
+
+  const actionWidth = sliceUntil(workspace, 'private dockTabActionWidth(index: number, tab: DesktopDockTab): number {', ['\n  }']);
+  if (!actionWidth ||
+    !/let extras: number = DOCK_TAB_START_BORDER;/.test(actionWidth) ||
+    !/if \(this\.dockTabMayClose\(index, tab\)\) \{ extras \+= DOCK_TAB_CLOSE_WIDTH \+ DOCK_TAB_ACTION_GAP; \}/.test(actionWidth) ||
+    !/if \(this\.rightDock\.panes\[index\]\?\.active === tab\.id\) \{ extras \+= DOCK_TAB_MORE_WIDTH \+ DOCK_TAB_ACTION_GAP; \}/.test(actionWidth)) {
+    problems.push('dockTabActionWidth 未按关闭/更多动作靶与间距累计动作预算');
+  }
+  const titleMaxWidth = sliceUntil(workspace, 'private dockTabTitleMaxWidth(index: number, tab: DesktopDockTab): number {', ['\n  }']);
+  if (!titleMaxWidth ||
+    !/const extras: number = this\.dockTabActionWidth\(index, tab\);/.test(titleMaxWidth) ||
+    !/const cap: number = DOCK_TAB_TITLE_MAX_WIDTH - extras;/.test(titleMaxWidth) ||
+    !/return available >= DOCK_TAB_TITLE_HEIGHT \?\s*\n\s*Math\.max\(DOCK_TAB_MIN_WIDTH - extras, Math\.min\(cap, available\)\) : cap;/.test(titleMaxWidth)) {
+    problems.push('dockTabTitleMaxWidth 未按 cap = 190 - extras 与 min = 100 - extras 计算标题宽');
+  }
+
+  if (!/@State private focusedDockTabButton: string = '';/.test(workspace)) {
+    problems.push('缺少 focusedDockTabButton 状态，无法按页签内部焦点显示关闭钮');
+  }
+  const focusHelper = sliceUntil(workspace, 'private dockTabFocus(id: string, focused: boolean): void {', ['\n  }']);
+  if (!focusHelper ||
+    !/if \(focused\) \{ this\.focusedDockTabButton = id; return; \}/.test(focusHelper) ||
+    !/if \(this\.focusedDockTabButton === id\) \{ this\.focusedDockTabButton = ''; \}/.test(focusHelper)) {
+    problems.push('dockTabFocus 未按精确元素记录焦点，或 onBlur 会清掉其它元素');
+  }
+  const focusedHelper = sliceUntil(workspace, 'private dockTabFocused(index: number, tabId: string): boolean {', ['\n  /**']);
+  if (!focusedHelper ||
+    !/const focused = this\.focusedDockTabButton;/.test(focusedHelper) ||
+    !/focused === 'dockTab-' \+ index \+ '-' \+ tabId/.test(focusedHelper) ||
+    !/focused === 'dockClose-' \+ index \+ '-' \+ tabId/.test(focusedHelper) ||
+    !/focused === 'dockMore-' \+ index \+ '-' \+ tabId/.test(focusedHelper) ||
+    (focusedHelper.match(/index \+ '-' \+ tabId/g) || []).length !== 3) {
+    problems.push('dockTabFocused 未把焦点严格限定在 dockTab/dockClose/dockMore + index + tabId');
+  }
+
+  // 关闭后焦点续接（WebUI close-focus.ts `closeWithPaneFocus`）：只在实际 removeDockTab 后调度，
+  // 下一帧握手 page/session/host/layout、未转移焦点与同 pane.id active/空 pane 合并回退。
+  if (!/private dockTabFocusContinuation: number = 0;/.test(workspace)) {
+    problems.push('缺少关闭后焦点续接令牌，无法作废晚到的 after-layout 回调');
+  }
+  const removeFocus = sliceUntil(workspace, 'private removeDockTab(index: number, id: string): void {', ['\n  }']);
+  if (removeFocus.length === 0 ||
+    !/const closing = pane\?\.tabs\.find\(\(tab: DesktopDockTab\): boolean => tab\.id === id\);/.test(removeFocus) ||
+    !/const closedFocus = this\.focusedDockTabButton;/.test(removeFocus) ||
+    !/const continueFocus = pane !== undefined && closing !== undefined && this\.dockTabFocused\(index, id\);/.test(removeFocus) ||
+    !/const next = index < 0 \? desktopDockCloseFloat\(layout, id\) : desktopDockCloseTab\(layout, index, id\);/.test(removeFocus) ||
+    !/this\.setDock\(next\);\s*const committed = this\.rightDock;\s*if \(continueFocus && pane !== undefined && next !== layout\) \{\s*this\.scheduleDockTabFocusContinuation\(committed, pane\.id, id, closedFocus, owner, host, session\);/.test(removeFocus)) {
+    problems.push('removeDockTab 未先记录被移除页签 chrome 焦点、只在实际移除后调度续接（关闭被拒/未变布局不调度）');
+  }
+  const closeOnly = sliceUntil(workspace, 'private closeDockTab(index: number, id: string): void {', ['\n  }']);
+  if (closeOnly.length === 0 || /scheduleDockTabFocusContinuation/.test(closeOnly) ||
+    !/if \(terminalId\) \{ this\.closeDockTerminal\(this\.sessionId, id, terminalId\); \}\s*else \{ this\.removeDockTab\(index, id\); \}/.test(closeOnly)) {
+    problems.push('closeDockTab 不应直接调度焦点续接（异步终端关闭须在实际 removeDockTab 成功后判定）');
+  }
+  const continuation = sliceUntil(workspace,
+    'private scheduleDockTabFocusContinuation(layout: DesktopDockLayout, paneId: number, removedId: string,', ['\n  /**']);
+  if (continuation.length === 0 ||
+    !/this\.getUIContext\(\)\.postFrameCallback\(new StartupFrameCallback\(\(\): void => \{/.test(continuation) ||
+    !/this\.getUIContext\(\)\.getFocusController\(\)\.requestFocus\(key\);/.test(continuation) ||
+    !/if \(token !== this\.dockTabFocusContinuation \|\| !this\.pageActive \|\| !this\.pageVisible \|\|\s*this\.panel !== 'session' \|\| this\.settingsOpen \|\| this\.switching \|\| !this\.readingFocused\) \{ return; \}/.test(continuation) ||
+    !/if \(this\.data !== owner \|\| this\.data\?\.actions !== host \|\| this\.sessionId !== session\) \{ return; \}/.test(continuation) ||
+    !/if \(this\.rightDock !== layout \|\| !this\.rightDock\.expanded \|\| this\.rightDock\.focusedFloat\.length > 0\) \{ return; \}/.test(continuation) ||
+    !/if \(this\.focusedDockTabButton\.length > 0 && this\.focusedDockTabButton !== closedFocus\) \{ return; \}/.test(continuation) ||
+    !/this\.focusedSessionRow\.length > 0 \|\| this\.focusedWorkspaceRow\.length > 0/.test(continuation) ||
+    !/this\.scheduleLauncherFocus \|\| this\.schedulePinFocus \|\| this\.sidebarRowContext !== undefined/.test(continuation) ||
+    !/this\.searchOpen \|\| this\.renameOpen \|\| this\.logDialog >= 0/.test(continuation) ||
+    !/const samePaneIndex: number = layout\.panes\.findIndex\(\(pane: DesktopDockPane\): boolean => pane\.id === paneId\);/.test(continuation) ||
+    !/const targetIndex: number = samePaneIndex >= 0 \? samePaneIndex : layout\.focus;/.test(continuation) ||
+    !/if \(samePaneIndex >= 0 && pane\.id !== paneId\) \{ return; \}/.test(continuation) ||
+    !/if \(samePaneIndex < 0 && pane\.id === paneId\) \{ return; \}/.test(continuation) ||
+    !/pane\.active !== target/.test(continuation) ||
+    !/pane\.tabs\.some\(\(tab: DesktopDockTab\): boolean => tab\.id === target\)/.test(continuation)) {
+    problems.push('关闭后焦点续接未按 WebUI closeWithPaneFocus 在 after-layout 握手后才 requestFocus（同 pane.id active / 空 pane 合并回退 / 焦点已转移保护）');
+  }
+  if (!/this\.focusedDockTabButton = '';\s*this\.dockTabFocusContinuation\+\+;/.test(workspace)) {
+    problems.push('会话切换未作废关闭后焦点续接令牌');
+  }
+  const closeShown = sliceUntil(workspace, 'private dockTabCloseShown(index: number, tabId: string): boolean {', ['\n  }']);
+  if (!closeShown ||
+    !/return this\.dockTabHovered\(index, tabId\) \|\| this\.dockTabFocused\(index, tabId\) \|\|\s*this\.rightDock\.panes\[index\]\?\.active === tabId;/.test(closeShown)) {
+    problems.push('dockTabCloseShown 未合并页签内部焦点（hover / focus-within / active）');
+  }
+  const rowHover = sliceUntil(workspace, 'private dockTabRowHover(index: number, tabId: string, hovered: boolean): void {', ['\n  }']);
+  if (!rowHover ||
+    !/if \(!this\.hoverPointer\) \{ return; \}/.test(rowHover) ||
+    !/const id: string = 'dockTab-' \+ index \+ '-' \+ tabId;/.test(rowHover) ||
+    !/if \(hovered\) \{\s*if \(this\.hoveredDockTabRow !== id\) \{ this\.hoveredDockTabRow = id; \}\s*return;\s*\}/.test(rowHover) ||
+    !/if \(this\.hoveredDockTabRow === id\) \{ this\.hoveredDockTabRow = ''; \}/.test(rowHover)) {
+    problems.push('dockTabRowHover 未按同一 id 记录/清理行悬停（防止关闭钮显隐自动抖动）');
+  }
+  const sessionChanged = sliceUntil(workspace, 'private onPluginShellSessionChanged(): void {', ['\n  }']);
+  if (!sessionChanged ||
+    !/this\.focusedDockTabButton = '';/.test(sessionChanged) ||
+    !/this\.hoveredDockTabRow = '';/.test(sessionChanged) ||
+    !/const hoveredDockButton: string = this\.hoveredChromeButton;/.test(sessionChanged) ||
+    !/hoveredDockButton\.startsWith\('dockTab-'\) \|\| hoveredDockButton\.startsWith\('dockClose-'\) \|\|\s*hoveredDockButton\.startsWith\('dockMore-'\)/.test(sessionChanged) ||
+    !/this\.hoveredChromeButton = '';/.test(sessionChanged)) {
+    problems.push('会话切换未清空 focusedDockTabButton / hoveredDockTabRow / 所属 dockChrome 悬停');
+  }
+
+  // 3. 页签条：左 10 / 右 6 / 上 10，且不画底部发丝线。
+  if (!/\.width\('100%'\)\.height\(38\)\.padding\(\{ left: 10, right: 6, top: 10 \}\)/.test(workspace)) {
+    problems.push('页签条内距不是 10/6/10（dockkit `.tabStrip` padding: 10px 6px 0 10px）');
+  }
+  const strip = sliceUntil(workspace, "}.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })",
+    ['\n      Stack() {']);
+  if (strip.length > 0 && /\.border\(/.test(strip)) {
+    problems.push('页签条仍画边框（dockkit 明示 strip 不画线，由 body 自己画）');
+  }
+
+  // 4. PLUGIN 页签标题优先 TabRecord.title。
+  const title = sliceUntil(workspace, 'private dockTabTitle(tab: DesktopDockTab): ResourceStr {',
+    ['\n  private dockTabTitleMaxWidth']);
+  if (title.length === 0) {
+    problems.push('找不到 dockTabTitle');
+  } else if (!/if \(tab\.kind === DesktopDockKind\.PLUGIN\) \{[\s\S]*?return tab\.title\.length > 0 \? tab\.title : \$r\('app\.string\.desktop_native_plugin_dock_title'\);/.test(title)) {
+    problems.push('PLUGIN 页签标题没有先取已打开页签标题、再回退定义标题');
+  }
+
+  // 5. 分栏份额 0.2–0.8（SidebarRight.tsx:368 minPaneFraction={0.2}；stores.ts:518 resize 夹 0.2）：
+  //    divide/split/resize/decode 统一走 desktopDockSplitFraction。
+  if (!/export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0\.2;/.test(dock) ||
+    !/export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 1 - DESKTOP_DOCK_MIN_PANE_FRACTION;/.test(dock)) {
+    problems.push('分栏份额常量不是下限 0.2 / 镜像上限 1 - 下限（SidebarRight.tsx:368 minPaneFraction={0.2}）');
+  }
+  const splitFraction = sliceUntil(dock, 'export function desktopDockSplitFraction(fraction: number): number {', ['\n}']);
+  if (splitFraction.length === 0 ||
+    !/Number\.isFinite\(fraction\)/.test(splitFraction) ||
+    !/Math\.min\(DESKTOP_DOCK_MAX_PANE_FRACTION, Math\.max\(DESKTOP_DOCK_MIN_PANE_FRACTION, fraction\)\)/.test(splitFraction) ||
+    !/: 0\.5;/.test(splitFraction)) {
+    problems.push('desktopDockSplitFraction 未用共享常量夹取 0.2–0.8 或兜底 0.5 被改');
+  }
+  if (/Math\.(?:min|max)\(0\.(?:88|12)/.test(dock)) {
+    problems.push('DesktopRightDock 仍残留 0.12–0.88 硬编码夹取（右坞嵌入层为 0.2）');
+  }
+  const dockResize = sliceUntil(dock,
+    'export function desktopDockResize(layout: DesktopDockLayout, width: number, fraction: number): DesktopDockLayout {', ['\n}']);
+  if (dockResize.length === 0 || !/fraction: desktopDockSplitFraction\(fraction\) \};/.test(dockResize)) {
+    problems.push('desktopDockResize 未经过 desktopDockSplitFraction 夹取（resize 口径须与拖拽一致）');
+  }
+  if (!/layout\.fraction = rows\.length === 2 \? desktopDockSplitFraction\(getNumber\(state, 'fraction'\) \?\? 0\.5\) : 0\.5;/.test(preference)) {
+    problems.push('右坞偏好解码未经过 desktopDockSplitFraction 夹取（decode 口径须与拖拽一致）');
+  }
+  // 6. 浮板最小尺寸 220 × 140（dockkit FLOAT_MIN_SIZE）。
+  if (!/Math\.min\(220, maxWidth\)/.test(dock) || !/Math\.min\(140, maxHeight\)/.test(dock)) {
+    problems.push('浮板最小尺寸不是 220 × 140（dockkit FLOAT_MIN_SIZE）');
+  }
+
+  // 7. plugin-config 覆盖层最小壳：标出包名（原版头部被隐）。
+  if (!/this\.pluginConfigMode\(\) && this\.pluginConfigBundle\.trim\(\)\.length > 0/.test(surface) ||
+    !/Text\(this\.pluginConfigBundle\.trim\(\)\)\.key\('desktopPluginStockConfigBundle'\)/.test(surface)) {
+    problems.push('plugin-config 覆盖层缺少包名壳（原版详情面包屑被隐）');
+  }
+
+  // 8. 激活 chip 底色 = WebUI `--dsw-alias-markdown-tag`（neutral-bluish-75 / 850）。
+  const tokenValue = (text, name) => {
+    try {
+      const parsed = JSON.parse(text);
+      const row = (parsed.color ?? []).find((entry) => entry.name === name);
+      return row?.value?.toUpperCase() ?? '';
+    } catch {
+      return '';
+    }
+  };
+  if (tokenValue(baseline, 'desktop_dock_tab_active') !== '#F1F3F5') {
+    problems.push('desktop_dock_tab_active 亮档不是 #F1F3F5（WebUI markdown-tag = neutral-bluish-75 rgb(241,243,245)）');
+  }
+  if (tokenValue(darkTokens, 'desktop_dock_tab_active') !== '#2C2C2E') {
+    problems.push('desktop_dock_tab_active 暗档不是 #2C2C2E（WebUI markdown-tag = neutral-bluish-850 rgb(44,44,46)）');
+  }
+
+  // 9. 标题 16px 末端渐隐（dockkit `.tabTitle` mask-image）与激活字色（`.tabActive` label-primary）。
+  if (!/const DOCK_TAB_TITLE_FADE: number = 16;/.test(workspace)) {
+    problems.push('标题渐隐宽不是 16（dockkit `.tabTitle` mask-image calc(100% - 16px)）');
+  }
+  if (!/\.overlay\(this\.DockTabTitleFade\(index, tab\.id\), \{ align: Alignment\.End \}\)/.test(tab)) {
+    problems.push('chip 标题行没有挂末端渐隐覆盖层');
+  }
+  const fade = sliceUntil(workspace, 'private DockTabTitleFade(index: number, tabId: string) {', ['\n  @Builder']);
+  if (fade.length === 0) {
+    problems.push('找不到 DockTabTitleFade');
+  } else {
+    if (!/linearGradient\(\{ direction: GradientDirection\.Right, colors: \[\s*\[Color\.Transparent, 0\], \[this\.dockTabFadeFill\(index, tabId\), 1\]/.test(fade)) {
+      problems.push('标题渐隐覆盖层不是左透明 → 右 chip 底色的 16px 渐变');
+    }
+    if (!/this\.dockTabHovered\(index, tabId\)/.test(fade) ||
+      !/\[Color\.Transparent, 0\], \[\$r\('app\.color\.desktop_surface_hover'\), 1\]/.test(fade)) {
+      problems.push('悬停 chip 的标题渐隐层没有补上桌面 hover wash');
+    }
+    if (!/\.width\(DOCK_TAB_TITLE_FADE\)\.height\('100%'\)\.hitTestBehavior\(HitTestMode\.None\)\.accessibilityLevel\('no'\)/.test(fade)) {
+      problems.push('标题渐隐覆盖层宽度不是 16 或会拦截命中/进入无障碍树');
+    }
+  }
+  const fadeFill = sliceUntil(workspace, 'private dockTabFadeFill(index: number, tabId: string): ResourceColor {',
+    ['\n  /**']);
+  if (!/if \(this\.rightDock\.panes\[index\]\?\.active === tabId && !this\.dockTabHovered\(index, tabId\)\) \{\s*return \$r\('app\.color\.desktop_dock_tab_active'\);\s*\}/.test(fadeFill) ||
+    !/if \(this\.dockDropCue === 'pane-' \+ index\) \{ return \$r\('app\.color\.workspace_selection'\); \}/.test(fadeFill) ||
+    !/return \$r\('app\.color\.start_window_background'\);/.test(fadeFill)) {
+    problems.push('标题渐隐层底色没有跟随 chip 实际底色（markdown-tag / hover wash / 拖拽提示 / 坞底）');
+  }
+  if (!/\.fontColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(tab)) {
+    problems.push('chip 字色没有随激活态/quiet 切到 label-primary（dockkit `.tabActive`/`.tab.tabQuiet`）');
+  }
+
+  // 11. quiet 页签（TabPanel.tsx:285-288 `!closable && pane.tabs.length === 1`，原生即单窗格唯一 GUIDE）：
+  //     dockkit.module.css:535-547 `.tab.tabQuiet` 无激活底、无悬停底、字色恒 label-primary。
+  if (!/private dockTabMayClose\(index: number, tab: DesktopDockTab\): boolean \{\s*return tab\.kind !== DesktopDockKind\.GUIDE \|\| index < 0 \|\| this\.rightDock\.panes\.length > 1 \|\|\s*\(this\.rightDock\.panes\[index\]\?\.tabs\.length \?\? 0\) > 1;/.test(workspace)) {
+    problems.push('dockTabMayClose 判定被改动（quiet 依赖 WebUI canCloseTab：唯一 GUIDE 且单窗格唯一页签不可关闭）');
+  }
+  const quiet = sliceUntil(workspace, 'private dockTabQuiet(index: number, tabId: string): boolean {',
+    ['\n  private ', '\n  @Builder']);
+  if (quiet.length === 0 || !/if \(pane === undefined \|\| pane\.tabs\.length !== 1\) \{ return false; \}/.test(quiet) ||
+    !/return tab\.id === tabId && !this\.dockTabMayClose\(index, tab\);/.test(quiet)) {
+    problems.push('dockTabQuiet 未按 TabPanel.tsx:286-288 以“单页签 + 不可关闭”判定 quiet');
+  }
+  if (!/\.backgroundColor\(this\.dockTabQuiet\(index, tab\.id\) \? Color\.Transparent :\s*this\.dockTabHovered\(index, tab\.id\) \? \$r\('app\.color\.desktop_surface_hover'\) :\s*this\.rightDock\.panes\[index\]\?\.active === tab\.id \? \$r\('app\.color\.desktop_dock_tab_active'\) : Color\.Transparent\)/.test(tab)) {
+    problems.push('quiet 页签未抑制激活/悬停底色（dockkit.module.css:535-547 quiet 无底色）');
+  }
+  if (fadeFill.indexOf('if (this.dockTabQuiet(index, tabId)) {') < 0 ||
+    !/if \(this\.dockTabQuiet\(index, tabId\)\) \{\s*return this\.dockDropCue === 'pane-' \+ index \?\s*\$r\('app\.color\.workspace_selection'\) :\s*\$r\('app\.color\.start_window_background'\);\s*\}/.test(fadeFill)) {
+    problems.push('quiet 页签标题渐隐底色没有落在坞底/拖拽提示（无激活底）');
+  }
+  if (fadeFill.indexOf('if (this.dockTabQuiet(index, tabId)) {') >= 0 &&
+    fadeFill.indexOf('if (this.dockTabQuiet(index, tabId)) {') >
+    fadeFill.indexOf("if (this.rightDock.panes[index]?.active === tabId && !this.dockTabHovered(index, tabId)) {")) {
+    problems.push('quiet 页签渐隐底色分支必须排在激活底分支之前');
+  }
+  if (!/if \(!this\.dockTabQuiet\(index, tabId\) && this\.dockTabHovered\(index, tabId\)\)/.test(fade)) {
+    problems.push('quiet 页签标题渐隐层仍叠悬停 wash（dockkit.module.css:541-547 quiet hover 无底色）');
+  }
+
+  // 12. 浮板标题：WebUI `.floatTitle`（FloatLayer.tsx:326 + dockkit.module.css:841-849）仍走 `.tabTitle` 基础 16px 渐隐，
+  //     但原生浮板头部承载 `controlMaterial()` 玻璃材质，`DockTabTitleFade` 的不透明底色覆盖层会压住玻璃 ⇒ 保留现状。
+  const floatPane = sliceUntil(workspace, 'private FloatingDockPane(panel: DesktopDockFloat) {', ['\n  @Builder']);
+  if (floatPane.length === 0) {
+    problems.push('找不到 FloatingDockPane（浮板外壳）');
+  } else {
+    if (!/\.systemMaterial\(controlMaterial\(\)\)/.test(floatPane)) {
+      problems.push('浮板头部不再使用 controlMaterial() 玻璃材质（沉浸光感不得删除）');
+    }
+    if (/DockTabTitleFade/.test(floatPane)) {
+      problems.push('浮板标题叠加了不透明 DockTabTitleFade 覆盖层（会压住 controlMaterial 玻璃材质）');
+    }
+  }
+
+  // 12b. 右坞页签菜单外框对齐 WebUI MenuOverlay 默认 Menu（--dsw-radius-lg = 16vp），
+  //      经 desktopMenuOptions 可选 radius（默认仍为 DESKTOP_MENU_RADIUS = 12，不改其它菜单）。
+  const dockTabOptions = sliceUntil(workspace, 'private dockTabContextOptions(pane: number, tab: string): MenuOptions {', ['\n  }']);
+  if (dockTabOptions.length === 0 ||
+    !/const options = desktopMenuOptions\(Placement\.BottomLeft, DESKTOP_RADIUS_LG\);/.test(dockTabOptions) ||
+    !/options\.offset = menu\.offset;/.test(dockTabOptions) ||
+    !/options\.onDisappear = \(\): void => \{/.test(dockTabOptions)) {
+    problems.push('dockTabContextOptions 未以 DESKTOP_RADIUS_LG 取菜单外框（或丢失 offset/onDisappear 行为）');
+  }
+  if (!workspace.includes('.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG))')) {
+    problems.push('DockTab 更多钮 bindMenu(DockTabMenu) 未以 DESKTOP_RADIUS_LG 取菜单外框');
+  }
+
+  // 10. 分栏上限保持 2：偏好恢复 / 模型拆分 / 宿主渲染三处一致（MAX_DOCK_PANES=4 需嵌套 split 树，原生为单 fraction 两分栏）。
+  if (!/if \(rows\.length > 2\) \{ return layout; \}/.test(preference) ||
+    !/fraction: panes\.length === 2 \? layout\.fraction : 0\.5/.test(preference)) {
+    problems.push('右坞偏好恢复/保存不再统一按两分栏处理（4 分栏需完整 split 树与迁移，不能半套）');
+  }
+  if (!/if \(layout\.panes\.length > 1\) \{ return layout; \}/.test(dock) ||
+    !/if \(layout\.panes\.length !== 2 \|\| target < 0 \|\| target > 1\) \{ return layout; \}/.test(dock)) {
+    problems.push('分栏模型护栏被改动（desktopDockSplit / desktopDockMerge 仅支持两栏）');
+  }
+  const rightDock = sliceUntil(workspace, 'private RightDock() {', ['\n  @Builder']);
+  if (rightDock.length === 0 ||
+    !/Row\(\) \{\s*Row\(\) \{\s*this\.DockPane\(0\)\s*if \(this\.rightDock\.panes\.length === 2\) \{\s*this\.DockResizeHandle\(true\)\s*this\.DockPane\(1\)\s*\}\s*\}\.width\('100%'\)\.height\('100%'\)/.test(rightDock)) {
+    problems.push('右坞两栏宿主必须在行轴 Row 内同级渲染 DockPane(0)/DockResizeHandle(true)/DockPane(1)（不能竖排 Column）');
+  }
+  const dockPane = sliceUntil(workspace, 'private DockPane(index: number) {', ['\n  @Builder']);
+  if (dockPane.length === 0 ||
+    !/\.key\('desktopDockPane-' \+ index\)\.layoutWeight\(this\.dockPaneWeight\(index\)\)\.height\('100%'\)/.test(dockPane)) {
+    problems.push('右坞两窗格未按 dockPaneWeight 分配同级 layoutWeight 并竖向满高');
+  }
+  const resizeHandle = sliceUntil(workspace, 'private DockResizeHandle(split: boolean) {', ['\n  private ']);
+  if (resizeHandle.length === 0 ||
+    !/Divider\(\)\.vertical\(true\)\.height\('100%'\)/.test(resizeHandle) ||
+    !/\.width\(DOCK_HANDLE_WIDTH\)\.height\('100%'\)/.test(resizeHandle) ||
+    !/PanGesture\(\{ direction: PanDirection\.Horizontal, distance: 1 \}\)/.test(resizeHandle)) {
+    problems.push('右坞分隔把手不是竖向满高细分隔或已丢水平拖曳方向');
+  }
+
+  // 13. 页签键盘（TabPanel.tsx:108-123,289-294）：水平条左右环绕 + Home/End 仅移焦点（手动激活）；
+  //     组合键不拦截、单页签仍消费、空窗格不消费，且只在本窗格 tabs 内取目标。
+  const navTarget = sliceUntil(workspace, 'private dockTabNavTarget(pane: number, tab: string, code: number): string {', ['\n  }']);
+  if (navTarget.length === 0 ||
+    !/const tabs = this\.rightDock\.panes\[pane\]\?\.tabs \?\? \[\];/.test(navTarget) ||
+    !/const count = tabs\.length;/.test(navTarget) ||
+    !/if \(count === 0\) \{ return ''; \}/.test(navTarget) ||
+    !/const index = tabs\.findIndex\(\(item: DesktopDockTab\): boolean => item\.id === tab\);/.test(navTarget) ||
+    !/if \(index < 0\) \{ return ''; \}/.test(navTarget) ||
+    !/if \(code === KeyCode\.KEYCODE_DPAD_LEFT\) \{ target = \(index \+ count - 1\) % count; \}/.test(navTarget) ||
+    !/else if \(code === KeyCode\.KEYCODE_DPAD_RIGHT\) \{ target = \(index \+ 1\) % count; \}/.test(navTarget) ||
+    !/else if \(code === KeyCode\.KEYCODE_MOVE_HOME\) \{ target = 0; \}/.test(navTarget) ||
+    !/else if \(code === KeyCode\.KEYCODE_MOVE_END\) \{ target = count - 1; \}/.test(navTarget) ||
+    !/else \{ return ''; \}/.test(navTarget) ||
+    !/return tabs\[target\]\.id;/.test(navTarget)) {
+    problems.push('页签键盘导航未按 TabPanel.tsx:108-123 在同一窗格内实现左右环绕/Home/End（空窗格不消费）');
+  }
+  const dockTabKey = sliceUntil(workspace, 'private dockTabKey(event: KeyEvent, pane: number, tab: string): boolean {', ['\n  }']);
+  const navKeys = sliceUntil(dockTabKey, 'if (!key.ctrl && !key.alt && !key.shift) {', ['\n    if (key.ctrl || key.alt ||']);
+  if (dockTabKey.length === 0 ||
+    !/if \(this\.dockOccurrenceShortcut\(event, pane, tab\)\) \{ return true; \}/.test(dockTabKey) ||
+    !/if \(event\.type !== KeyType\.Down \|\| event\.metaKey === 1\) \{ return false; \}/.test(dockTabKey) ||
+    !/const key = desktopShortcutFromEvent\(event\);\s*if \(!key\.ctrl && !key\.alt && !key\.shift\) \{/.test(dockTabKey) ||
+    navKeys.length === 0 ||
+    !/const target = this\.dockTabNavTarget\(pane, tab, key\.code\);/.test(navKeys) ||
+    !/if \(target\.length > 0\) \{/.test(navKeys) ||
+    !/if \(target !== tab\) \{[\s\S]*?requestFocus\('desktopDockTab-' \+ pane \+ '-' \+ target\);/.test(navKeys) ||
+    !/event\.stopPropagation\(\);\s*return true;/.test(navKeys) ||
+    /selectDockTab\(|closeDockTab\(/.test(navKeys) ||
+    !/if \(key\.ctrl \|\| key\.alt \|\| !\(key\.code === KeyCode\.KEYCODE_MENU \|\| \(key\.code === KeyCode\.KEYCODE_F10 && key\.shift\)\)\) \{\s*return false;\s*\}[\s\S]*?showDockTabContext\(pane, tab, \{ x: 0, y: 0 \}\)/.test(dockTabKey)) {
+    problems.push('页签键盘未按 TabPanel.tsx:108-123,289-294 保持手动激活/组合键放过/单页签消费与菜单键行为');
+  }
+
+  return problems;
+}
+
+export function loadSources(root = ROOT) {
+  return {
+    workspace: readFileSync(join(root, FILES.workspace), 'utf8'),
+    dock: readFileSync(join(root, FILES.dock), 'utf8'),
+    preference: readFileSync(join(root, FILES.preference), 'utf8'),
+    baseline: readFileSync(join(root, FILES.baseline), 'utf8'),
+    darkTokens: readFileSync(join(root, FILES.darkTokens), 'utf8'),
+    surface: readFileSync(join(root, FILES.surface), 'utf8'),
+  };
+}
+
+function mutate(sources, file, from, to) {
+  assert.ok(sources[file].includes(from), `变异锚点不存在：${file} :: ${from}`);
+  return { ...sources, [file]: sources[file].replace(from, to) };
+}
+
+function selfTest(sources) {
+  const arms = [
+    ['chip 最大宽回 126', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;', 'const DOCK_TAB_TITLE_MAX_WIDTH: number = 126;')],
+    ['渐隐带宽回 32', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_STRIP_FADE: number = 24;', 'const DOCK_TAB_STRIP_FADE: number = 32;')],
+    ['关闭靶回 20 × 24', () => mutate(sources, 'workspace',
+      ".key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(DOCK_TAB_CLOSE_WIDTH)",
+      ".key('desktopDockClose-' + index + '-' + tab.id).width(DOCK_TAB_CLOSE_WIDTH).height(24)")],
+    ['关闭钮圆角回 6', () => mutate(sources, 'workspace',
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-",
+      ".borderRadius(6).backgroundColor(this.chromeHoverFill('dockClose-")],
+    ['chip 高度回 30', () => mutate(sources, 'workspace',
+      ".height(28).borderRadius(8).hoverEffect(HoverEffect.None)\n      .border({ width: { left: DOCK_TAB_START_BORDER }",
+      ".height(30).borderRadius(8).hoverEffect(HoverEffect.None)\n      .border({ width: { left: DOCK_TAB_START_BORDER }")],
+    ['页签条内距丢上 10', () => mutate(sources, 'workspace',
+      ".width('100%').height(38).padding({ left: 10, right: 6, top: 10 })",
+      ".width('100%').height(38).padding({ left: 10, right: 6 })")],
+    ['页签条回画底部发丝线', () => mutate(sources, 'workspace',
+      "}.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })\n        .backgroundColor(",
+      "}.width('100%').height(38).padding({ left: 10, right: 6, top: 10 })\n        .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })\n        .backgroundColor(")],
+    ['PLUGIN 标题丢 TabRecord.title', () => mutate(sources, 'workspace',
+      'return tab.title.length > 0 ? tab.title : $r(\'app.string.desktop_native_plugin_dock_title\');',
+      'return $r(\'app.string.desktop_native_plugin_dock_title\');')],
+    ['分栏份额下限回 0.12', () => mutate(sources, 'dock',
+      'export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0.2;',
+      'export const DESKTOP_DOCK_MIN_PANE_FRACTION: number = 0.12;')],
+    ['分栏份额夹取回 0.12–0.88', () => mutate(sources, 'dock',
+      'Math.min(DESKTOP_DOCK_MAX_PANE_FRACTION, Math.max(DESKTOP_DOCK_MIN_PANE_FRACTION, fraction))',
+      'Math.min(0.88, Math.max(0.12, fraction))')],
+    ['分栏份额上限非镜像', () => mutate(sources, 'dock',
+      'export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 1 - DESKTOP_DOCK_MIN_PANE_FRACTION;',
+      'export const DESKTOP_DOCK_MAX_PANE_FRACTION: number = 0.88;')],
+    ['resize 绕过共享夹取', () => mutate(sources, 'dock',
+      'fraction: desktopDockSplitFraction(fraction) };', 'fraction: fraction };')],
+    ['偏好解码绕过共享夹取', () => mutate(sources, 'preference',
+      "layout.fraction = rows.length === 2 ? desktopDockSplitFraction(getNumber(state, 'fraction') ?? 0.5) : 0.5;",
+      "layout.fraction = rows.length === 2 ? getNumber(state, 'fraction') ?? 0.5 : 0.5;")],
+    ['浮板最小宽回 240', () => mutate(sources, 'dock',
+      'Math.min(220, maxWidth)', 'Math.min(240, maxWidth)')],
+    ['浮板最小高回 180', () => mutate(sources, 'dock',
+      'Math.min(140, maxHeight)', 'Math.min(180, maxHeight)')],
+    ['覆盖层丢包名壳', () => mutate(sources, 'surface',
+      "Text(this.pluginConfigBundle.trim()).key('desktopPluginStockConfigBundle')",
+      "Text(this.pluginConfigBundle.trim()).key('desktopPluginStockConfigBundleX')")],
+    ['亮档激活底偏离 markdown-tag', () => mutate(sources, 'baseline',
+      '{ "name": "desktop_dock_tab_active", "value": "#F1F3F5" }',
+      '{ "name": "desktop_dock_tab_active", "value": "#ECEEF0" }')],
+    ['暗档激活底偏离 markdown-tag', () => mutate(sources, 'darkTokens',
+      '{ "name": "desktop_dock_tab_active", "value": "#2C2C2E" }',
+      '{ "name": "desktop_dock_tab_active", "value": "#2D2D2E" }')],
+    ['标题渐隐宽回 12', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_TITLE_FADE: number = 16;', 'const DOCK_TAB_TITLE_FADE: number = 12;')],
+    ['标题渐隐方向反转', () => mutate(sources, 'workspace',
+      '[Color.Transparent, 0], [this.dockTabFadeFill(index, tabId), 1]',
+      '[this.dockTabFadeFill(index, tabId), 0], [Color.Transparent, 1]')],
+    ['标题渐隐层拦截命中', () => mutate(sources, 'workspace',
+      ".width(DOCK_TAB_TITLE_FADE).height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no')",
+      ".width(DOCK_TAB_TITLE_FADE).height('100%')")],
+    ['标题渐隐层活动态底色回退', () => mutate(sources, 'workspace',
+      "if (this.rightDock.panes[index]?.active === tabId && !this.dockTabHovered(index, tabId)) {\n      return $r('app.color.desktop_dock_tab_active');\n    }",
+      "if (this.rightDock.panes[index]?.active === tabId && !this.dockTabHovered(index, tabId)) {\n      return $r('app.color.start_window_background');\n    }")],
+    ['激活 chip 字色回退 secondary', () => {
+      const title = sliceUntil(sources.workspace, 'Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN',
+        ['}.overlay(this.DockTabTitleFade(']);
+      const changed = title.replace('app.color.desktop_surface_label_primary', 'app.color.desktop_surface_label_secondary');
+      assert.notEqual(changed, title, '找不到 DockTab 标题激活色');
+      return mutate(sources, 'workspace', title, changed);
+    }],
+    ['偏好恢复放行超过两栏', () => mutate(sources, 'preference',
+      'if (rows.length > 2) { return layout; }', 'if (rows.length > 4) { return layout; }')],
+    ['分栏模型放行超过两栏', () => mutate(sources, 'dock',
+      'if (layout.panes.length > 1) { return layout; }', 'if (layout.panes.length > 3) { return layout; }')],
+    ['右坞宿主渲染第三栏但无模型支持', () => mutate(sources, 'workspace',
+      'if (this.rightDock.panes.length === 2) {\n          this.DockResizeHandle(true)\n          this.DockPane(1)',
+      'if (this.rightDock.panes.length === 3) {\n          this.DockResizeHandle(true)\n          this.DockPane(1)')],
+    ['右坞两栏宿主改回竖排 Column', () => mutate(sources, 'workspace',
+      'private RightDock() {\n    Row() {\n      Row() {',
+      'private RightDock() {\n    Row() {\n      Column() {')],
+    ['quiet 判定放开多页签窗格', () => mutate(sources, 'workspace',
+      'if (pane === undefined || pane.tabs.length !== 1) { return false; }',
+      'if (pane === undefined || pane.tabs.length < 1) { return false; }')],
+    ['quiet 判定丢不可关闭条件', () => mutate(sources, 'workspace',
+      'return tab.id === tabId && !this.dockTabMayClose(index, tab);',
+      'return tab.id === tabId;')],
+    ['quiet 页签回铺激活底', () => mutate(sources, 'workspace',
+      'this.dockTabQuiet(index, tab.id) ? Color.Transparent :\n        this.dockTabHovered(index, tab.id)',
+      'this.dockTabQuiet(index, tab.id) ? $r(\'app.color.desktop_dock_tab_active\') :\n        this.dockTabHovered(index, tab.id)')],
+    ['quiet 页签回铺悬停 wash', () => mutate(sources, 'workspace',
+      'this.dockTabQuiet(index, tab.id) ? Color.Transparent :\n        this.dockTabHovered(index, tab.id) ? $r(\'app.color.desktop_surface_hover\') :',
+      'this.dockTabHovered(index, tab.id) ? $r(\'app.color.desktop_surface_hover\') :')],
+    ['quiet 页签字色回退 secondary', () => mutate(sources, 'workspace',
+      '.fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?',
+      '.fontColor(this.rightDock.panes[index]?.active === tab.id ?')],
+    ['quiet 渐隐底色回激活底', () => mutate(sources, 'workspace',
+      "if (this.dockTabQuiet(index, tabId)) {\n      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :\n        $r('app.color.start_window_background');\n    }",
+      "if (this.dockTabQuiet(index, tabId)) {\n      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :\n        $r('app.color.desktop_dock_tab_active');\n    }")],
+    ['quiet 渐隐层叠悬停 wash', () => mutate(sources, 'workspace',
+      'if (!this.dockTabQuiet(index, tabId) && this.dockTabHovered(index, tabId)) {',
+      'if (this.dockTabHovered(index, tabId)) {')],
+    ['浮板头部丢玻璃材质', () => mutate(sources, 'workspace',
+      '.systemMaterial(controlMaterial())\n          .border({ width: { bottom: 0.5 }',
+      '.systemMaterial(undefined)\n          .border({ width: { bottom: 0.5 }')],
+    ['浮板标题叠不透明渐隐覆盖层', () => mutate(sources, 'workspace',
+      ".backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)",
+      ".overlay(this.DockTabTitleFade(-1, panel.tab.id), { align: Alignment.End })\n          .backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)")],
+    ['Dock chip 丢 focusBox', () => mutate(sources, 'workspace',
+      '.constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)',
+      '.constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })')],
+    ['漏扣 min 动作宽', () => mutate(sources, 'workspace',
+      'minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab)',
+      'minWidth: DOCK_TAB_MIN_WIDTH')],
+    ['Dock 关闭按钮丢 focusBox', () => mutate(sources, 'workspace',
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n            .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".borderRadius(8).backgroundColor(this.chromeHoverFill('dockClose-' + index + '-' + tab.id))\n            .hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)")],
+    ['chip 最小宽回 80', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_MIN_WIDTH: number = 100;', 'const DOCK_TAB_MIN_WIDTH: number = 80;')],
+    ['标题图标间距回 4', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_TITLE_GAP: number = 5;', 'const DOCK_TAB_TITLE_GAP: number = 4;')],
+    ['隐藏关闭钮仍可命中', () => mutate(sources, 'workspace',
+      '.hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)',
+      '.hitTestBehavior(HitTestMode.Default)')],
+    ['关闭钮忽略页签内部焦点', () => mutate(sources, 'workspace',
+      "return this.dockTabHovered(index, tabId) || this.dockTabFocused(index, tabId) ||\n      this.rightDock.panes[index]?.active === tabId;",
+      "return this.dockTabHovered(index, tabId) ||\n      this.rightDock.panes[index]?.active === tabId;")],
+    ['焦点显示漏掉更多钮', () => mutate(sources, 'workspace',
+      "return focused === 'dockTab-' + index + '-' + tabId || focused === 'dockClose-' + index + '-' + tabId ||\n      focused === 'dockMore-' + index + '-' + tabId;",
+      "return focused === 'dockTab-' + index + '-' + tabId || focused === 'dockClose-' + index + '-' + tabId;")],
+    ['迟到的 blur 无条件清空焦点', () => mutate(sources, 'workspace',
+      "if (this.focusedDockTabButton === id) { this.focusedDockTabButton = ''; }",
+      "this.focusedDockTabButton = '';")],
+    ['焦点键丢页签作用域', () => mutate(sources, 'workspace',
+      ".onFocus((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, true); })\n          .onBlur((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, false); })",
+      ".onFocus((): void => { this.dockTabFocus('dockTab', true); })\n          .onBlur((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, false); })")],
+    ['更多钮丢焦点追踪', () => mutate(sources, 'workspace',
+      ".onFocus((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, true); })\n          .onBlur((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, false); })",
+      ".onBlur((): void => { this.dockTabFocus('dockMore-' + index + '-' + tab.id, false); })")],
+    ['隐藏兜底命中改关页签', () => mutate(sources, 'workspace',
+      ".accessibilityLevel('no').focusable(false)\n              .onClick((): void => { this.selectDockTab(index, tab.id); })",
+      ".accessibilityLevel('no').focusable(false)\n              .onClick((): void => { this.closeDockTab(index, tab.id); })")],
+    ['页签键盘丢左环绕', () => mutate(sources, 'workspace',
+      'if (code === KeyCode.KEYCODE_DPAD_LEFT) { target = (index + count - 1) % count; }',
+      'if (code === KeyCode.KEYCODE_DPAD_LEFT) { target = Math.max(0, index - 1); }')],
+    ['页签键盘丢右环绕', () => mutate(sources, 'workspace',
+      'else if (code === KeyCode.KEYCODE_DPAD_RIGHT) { target = (index + 1) % count; }',
+      'else if (code === KeyCode.KEYCODE_DPAD_RIGHT) { target = Math.min(count - 1, index + 1); }')],
+    ['页签键盘丢 Home', () => mutate(sources, 'workspace',
+      'else if (code === KeyCode.KEYCODE_MOVE_HOME) { target = 0; }',
+      'else if (code === KeyCode.KEYCODE_MOVE_HOME) { target = index; }')],
+    ['页签键盘丢 End', () => mutate(sources, 'workspace',
+      'else if (code === KeyCode.KEYCODE_MOVE_END) { target = count - 1; }',
+      'else if (code === KeyCode.KEYCODE_MOVE_END) { target = index; }')],
+    ['页签键盘空窗格仍消费', () => mutate(sources, 'workspace',
+      "if (count === 0) { return ''; }", 'if (count === 0) { return tab; }')],
+    ['页签键盘跨窗格取页签', () => mutate(sources, 'workspace',
+      'const tabs = this.rightDock.panes[pane]?.tabs ?? [];',
+      'const tabs = this.rightDock.panes.flatMap((item: DesktopDockPane): DesktopDockTab[] => item.tabs);')],
+    ['页签键盘不放过组合键', () => mutate(sources, 'workspace',
+      'if (!key.ctrl && !key.alt && !key.shift) {', 'if (key.ctrl || key.alt || key.shift) {')],
+    ['页签键盘单页签不消费', () => mutate(sources, 'workspace',
+      'const target = this.dockTabNavTarget(pane, tab, key.code);\n      if (target.length > 0) {',
+      'const target = this.dockTabNavTarget(pane, tab, key.code);\n      if (target.length > 0 && target !== tab) {')],
+    ['页签键盘焦点键丢窗格', () => mutate(sources, 'workspace',
+      "requestFocus('desktopDockTab-' + pane + '-' + target)",
+      "requestFocus('desktopDockTab-0-' + target)")],
+    ['页签键盘导航误激活页签', () => mutate(sources, 'workspace',
+      'if (target !== tab) {\n          try {',
+      'if (target !== tab) {\n          this.selectDockTab(pane, target);\n          try {')],
+    ['页签键盘丢 F10+Shift 菜单键', () => mutate(sources, 'workspace',
+      'key.code === KeyCode.KEYCODE_MENU || (key.code === KeyCode.KEYCODE_F10 && key.shift)',
+      'key.code === KeyCode.KEYCODE_MENU')],
+    ['关闭续接丢 after-layout 调度', () => mutate(sources, 'workspace',
+      'const token: number = ++this.dockTabFocusContinuation;\n    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {',
+      'const token: number = ++this.dockTabFocusContinuation;\n    ((): void => {')],
+    ['关闭续接不判定真实移除页签焦点', () => mutate(sources, 'workspace',
+      'const continueFocus = pane !== undefined && closing !== undefined && this.dockTabFocused(index, id);',
+      'const continueFocus = pane !== undefined && closing !== undefined;')],
+    ['关闭续接绕过未实际移除判定', () => mutate(sources, 'workspace',
+      'if (continueFocus && pane !== undefined && next !== layout) {',
+      'if (continueFocus && pane !== undefined) {')],
+    ['关闭续接传原始 next 而非提交态引用', () => mutate(sources, 'workspace',
+      'this.scheduleDockTabFocusContinuation(committed, pane.id, id, closedFocus, owner, host, session);',
+      'this.scheduleDockTabFocusContinuation(next, pane.id, id, closedFocus, owner, host, session);')],
+    ['关闭续接忽略宿主切换', () => mutate(sources, 'workspace',
+      'if (this.data !== owner || this.data?.actions !== host || this.sessionId !== session) { return; }',
+      'if (this.sessionId !== session) { return; }')],
+    ['关闭续接忽略布局/浮板变化', () => mutate(sources, 'workspace',
+      'if (this.rightDock !== layout || !this.rightDock.expanded || this.rightDock.focusedFloat.length > 0) { return; }',
+      'if (!this.rightDock.expanded || this.rightDock.focusedFloat.length > 0) { return; }')],
+    ['关闭续接夺其它 dock 焦点', () => mutate(sources, 'workspace',
+      'if (this.focusedDockTabButton.length > 0 && this.focusedDockTabButton !== closedFocus) { return; }',
+      'if (false) { return; }')],
+    ['关闭续接空 pane 合并回退索引 0', () => mutate(sources, 'workspace',
+      'const targetIndex: number = samePaneIndex >= 0 ? samePaneIndex : layout.focus;',
+      'const targetIndex: number = samePaneIndex >= 0 ? samePaneIndex : 0;')],
+    ['关闭续接忽略同 pane.id', () => mutate(sources, 'workspace',
+      'if (samePaneIndex >= 0 && pane.id !== paneId) { return; }',
+      'if (false) { return; }')],
+    ['关闭续接丢 page/panel 握手', () => mutate(sources, 'workspace',
+      "if (token !== this.dockTabFocusContinuation || !this.pageActive || !this.pageVisible ||\n        this.panel !== 'session' || this.settingsOpen || this.switching || !this.readingFocused) { return; }",
+      "if (token !== this.dockTabFocusContinuation || !this.panel !== 'session') { return; }")],
+    ['DockTab 页签菜单外框回退 12', () => mutate(sources, 'workspace',
+      'const options = desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG);',
+      'const options = desktopMenuOptions(Placement.BottomLeft);')],
+    ['DockTab 更多钮菜单外框回退 12', () => mutate(sources, 'workspace',
+      '.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG))',
+      '.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft))')],
+    ['DockTab 菜单选项丢 offset', () => mutate(sources, 'workspace',
+      '    options.offset = menu.offset;\n', '')],
+    ['closeDockTab 直接调度续接', () => mutate(sources, 'workspace',
+      'else { this.removeDockTab(index, id); }',
+      "else { this.removeDockTab(index, id); this.scheduleDockTabFocusContinuation(this.rightDock, 0, id, '', this.data, undefined, this.sessionId); }")],
+  ];
+  let bad = 0;
+  for (const [name, run] of arms) {
+    const problems = judge(run());
+    console.log(`  ${problems.length ? '通过' : '失败'}：${name}（${problems.length} 项命中）`);
+    if (!problems.length) { bad++; }
+  }
+  return bad;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const sources = loadSources();
+  const problems = judge(sources);
+  console.log('== 右坞 / 工作台 1:1 残差 ==');
+  for (const problem of problems) { console.error('失败：' + problem); }
+  const bad = process.argv.includes('--self-test') ? selfTest(sources) : 0;
+  if (problems.length || bad) { process.exit(1); }
+  console.log('通过：chip 尺寸/最小宽/圆角/标题间距与字色/激活与悬停底/关闭钮显隐与配色/末端渐隐、页签条内距与渐隐、分栏份额与两栏一致性、浮板最小尺寸、plugin-config 包名壳均已对齐。');
+}

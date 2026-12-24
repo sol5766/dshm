@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_web_invalid_count", "value": "Enter an integer from 1 to 50, or leave blank to use the default." },
+    { "name": "desktop_web_invalid_max_uses", "value": "Enter a positive integer, or leave blank to use the default." }
+  ]
+}

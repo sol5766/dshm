@@ -1,0 +1,93 @@
+<!doctype html>
+<!--
+  离线 fixture：输入框斜杠触发菜单（g1-trigger-menu-root / g1-menu-state-matrix）。
+  DOM 锚定随包核心树 dsh-client-ui-input-trigger/src/client/MenuView.tsx；
+  样式由 capture-offline.mjs 从核心树注入（theme base + design-platform +
+  MenuSurface + Menu + MenuView.module.css）。本文件只放静态结构与合成样本，
+  不发起任何网络请求。状态行并列展示：normal / active / selected / disabled / skeleton。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      /* 离线 fixture 复位锚点定位：真实弹层锚定由真机与 r193 宽度门禁覆盖，
+         本基线只测卡片内部度量（行高/内距/圆角/色值/状态）。 */
+      .stage { padding: 24px; }
+      .stage .menu, .stage .list { position: static; }
+      .stage .menu { max-height: none; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="surface list menu" data-trigger-menu data-key="trigger-menu">
+        <nav class="crumbs" aria-label="菜单层级">
+          <button type="button" class="crumb" data-key="crumb-parent">上一级来源</button>
+          <span class="crumbSeparator" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.5 3.5l5 4.5-5 4.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <button type="button" class="crumb crumbCurrent" aria-current="location" disabled data-key="crumb-current">当前来源</button>
+        </nav>
+
+        <div class="viewport" role="listbox" aria-label="建议项">
+          <div class="groupTitle" role="presentation" data-source="builtin">内置命令</div>
+
+          <div class="sectionTitle" role="presentation">常用</div>
+          <button type="button" role="option" class="item" data-key="row-normal">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke-linecap="round"/></svg>
+            </span>
+            <span class="itemName">新建会话</span>
+            <span class="itemAlias">/new</span>
+            <span class="itemDescription">开始一个干净的对话</span>
+            <span class="trailing">
+              <span class="drillHintText" aria-hidden="true">Tab</span>
+              <kbd class="drillHint" aria-hidden="true">Tab</kbd>
+              <span role="button" aria-label="展开" class="drill" data-key="drill-normal">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5.5 3.5l5 4.5-5 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </span>
+          </button>
+
+          <button type="button" role="option" class="item active" aria-selected="true" data-key="row-active">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="itemName">已高亮行</span>
+            <span class="itemAlias">/active</span>
+            <span class="itemDescription">共享高亮落在此行</span>
+            <span class="trailing">
+              <span class="drillHintText" aria-hidden="true">Tab</span>
+              <kbd class="drillHint" aria-hidden="true">Tab</kbd>
+              <span role="button" aria-label="展开" class="drill" data-key="drill-active">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5.5 3.5l5 4.5-5 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </span>
+          </button>
+
+          <div class="sectionTitle" role="presentation">插件与工具</div>
+          <button type="button" role="option" class="item" aria-selected="false" data-key="row-selected">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>
+            </span>
+            <span class="itemName">选中标记行</span>
+            <span class="itemAlias">/selected</span>
+            <span class="itemDescription">aria-selected=true 的对照行</span>
+          </button>
+
+          <button type="button" role="option" class="item" disabled aria-disabled="true" data-key="row-disabled">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 7V5a3 3 0 016 0v2M3.5 7h9v5a2 2 0 01-2 2h-5a2 2 0 01-2-2z" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="itemName">禁用行</span>
+            <span class="itemAlias">/disabled</span>
+            <span class="itemDescription">不可选，悬停不亮底色</span>
+          </button>
+
+          <div role="status" aria-label="加载中" data-source="pending">
+            <div class="skeletonRow"><span class="skeletonBar" style="width: 32%"></span></div>
+            <div class="skeletonRow"><span class="skeletonBar" style="width: 48%"></span></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

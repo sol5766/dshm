@@ -73,8 +73,8 @@
  * 注：仓库根由**脚本自身位置**推出，不依赖 cwd —— 本轮曾因 cwd 不在仓库根，
  * 让两条门禁报出「找不到矩阵」的假红（见 `docs/90` §2.4）。
  */
-import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -422,8 +422,31 @@ function selfTest() {
 
 // ── 主流程 ───────────────────────────────────────────────────────────
 
+// 这两份导航同时含通往业务源码的普通相对链接。历史文档继续沿用编号行号规则。
+function missingNavigationLinks(document, lines, exists = existsSync) {
+  const missing = [];
+  for (const line of lines) {
+    for (const match of line.matchAll(/\]\(([^)\s]+)\)/g)) {
+      const target = match[1].split(/[?#]/u)[0];
+      if (!target || /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
+      if (!exists(resolve(dirname(document), target))) missing.push(target);
+    }
+  }
+  return missing;
+}
+
 function main(argv) {
-  if (argv.includes('--self-test')) selfTest();
+  if (argv.includes('--self-test')) {
+    const links = missingNavigationLinks(join(ROOT, 'docs', 'README.md'),
+      ['[现存](one.md) [缺失](two.md#section) [外部](https://example.com) [当前](#section)'],
+      target => target === join(ROOT, 'docs', 'one.md'));
+    if (links.length !== 1 || links[0] !== 'two.md') {
+      console.error('导航相对链接自检失败');
+      process.exit(1);
+    }
+    console.log('✓ 导航中缺失的相对链接必须判红');
+    selfTest();
+  }
 
   let names;
   try {
@@ -448,6 +471,13 @@ function main(argv) {
   }
 
   const { issues, records } = scanSources(sources);
+  for (const name of ['README.md', 'native-workbench.md']) {
+    const path = join(ROOT, 'docs', name);
+    if (!existsSync(path)) continue;
+    for (const detail of missingNavigationLinks(path, readFileSync(path, 'utf8').split(/\r?\n/))) {
+      issues.push({ kind: 'G 导航链接', where: 'docs/' + name, detail });
+    }
+  }
   console.log('# 文档引用门禁：docs/ 内的「文件:行号」引用要落在它声称的那一节上\n');
   console.log(`扫描文档 ${sources.length} 个 · 带行号的引用 ${records.length} 条`);
 
@@ -464,8 +494,7 @@ function main(argv) {
   }
   console.log(`\n❌ 检测到 ${issues.length} 处引用问题：\n`);
   for (const i of issues) console.log(`  [${i.kind}] ${i.where} :: ${i.detail}`);
-  console.log('\n处置：改行号让它落回所声称的节；若那一节本身已被移走/删除，');
-  console.log('      就连同声称一起改写——**不要**留一条指向别处的引用。');
+  console.log('\n修正行号的落点或导航目标。若目标已移走，更新相应引用。');
   process.exit(1);
 }
 

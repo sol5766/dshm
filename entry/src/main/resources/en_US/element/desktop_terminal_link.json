@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_terminal_link_title", "value": "Open terminal link?" },
+    { "name": "desktop_terminal_link_warning", "value": "This link came from terminal output. Check the destination before opening it." },
+    { "name": "desktop_terminal_link_cancel", "value": "Cancel" },
+    { "name": "desktop_terminal_link_open", "value": "Open link" },
+    { "name": "desktop_terminal_link_failed", "value": "Could not open the terminal link." }
+  ]
+}

@@ -23,6 +23,8 @@ import type { SettingItem } from 'appstate';
 import { HarmonySpacing } from 'appstate';
 import type { EditorHints } from 'appstate';
 import { textSettingEditorHints } from 'appstate';
+import { accessibility } from '@kit.AccessibilityKit';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /** 文本 / 数字设置项的编辑浮层 */
 @Component
@@ -41,9 +43,9 @@ export struct SettingTextSheet {
   /** 用户正在编辑的文本（真值在宿主） */
   @Prop draft: string = '';
   /** 结果 / 进度文案（空串 = 不显示） */
-  @Prop note: string = '';
+  @Prop @Watch('noteChanged') note: string = '';
   /** 这一层的回执是否属于自己（归属标记由宿主统一管，见 E353） */
-  @Prop noteOwned: boolean = false;
+  @Prop @Watch('noteChanged') noteOwned: boolean = false;
   /** 写入进行中（按钮防重复提交） */
   @Prop busy: boolean = false;
   /** 输入变化（宿主落状态） */
@@ -72,18 +74,71 @@ export struct SettingTextSheet {
       it.textValue);
   }
 
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private lastAnnouncedNote: string = '';
+
+  /** 写入回执（写入中/校验失败/冲突）变化单次动态播报；清空时复位。 */
+  private noteChanged(): void {
+    if (!this.noteOwned || this.note.length === 0) {
+      this.lastAnnouncedNote = '';
+      return;
+    }
+    if (this.note === this.lastAnnouncedNote) { return; }
+    this.lastAnnouncedNote = this.note;
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) { return; }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      event.textAnnouncedForAccessibility = this.note;
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private noteDescription(): string {
+    return this.noteOwned ? this.note : '';
+  }
+
+  /**
+   * 把模型带出的「句子 → 片段」拼成一句当前语言的文本。
+   *
+   * 片段之间用空格、句子之间用 `settings_hint_sentence_sep`：模型层没有 UI 上下文，
+   * 解析不了 `Resource`，所以解析这一步只能在视图里做（见 `EditorHints.hintParts`）。
+   */
+  private hintText(): string {
+    const hints: EditorHints = this.hints();
+    const separator: string = this.resText($r('app.string.settings_hint_sentence_sep'));
+    let out: string = hints.hint;
+    for (let i = 0; i < hints.hintParts.length; i++) {
+      const tokens: ResourceStr[] = hints.hintParts[i];
+      let sentence: string = '';
+      for (let j = 0; j < tokens.length; j++) {
+        const token: ResourceStr = tokens[j];
+        const text: string = typeof token === 'string' ? token : this.resText(token);
+        if (text.length === 0) { continue; }
+        sentence = sentence.length === 0 ? text : sentence + ' ' + text;
+      }
+      if (sentence.length === 0) { continue; }
+      out = out.length === 0 ? sentence : out + separator + sentence;
+    }
+    return out;
+  }
+
   build() {
     if (this.item !== undefined) {
       Column() {
         Column({ space: Sp.S }) {
-            Text(`编辑「${this.label}」`)
+            Text($r('app.string.desktop_settings_struct_edit_title', this.label))
             .fontSize(Fs.BODY)
             .width('100%')
-          Text(this.hints().hint)
+          Text(this.hintText())
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
-          Text(`上游设置项 ${this.item.key}`)
+          Text($r('app.string.desktop_settings_struct_upstream_key', this.item.key))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -91,24 +146,29 @@ export struct SettingTextSheet {
           TextInput({ placeholder: this.hints().placeholder, text: this.draft })
             .type(InputType.Normal)
             .width('100%')
+            // fields.tsx:68,95-104：label htmlFor + aria-invalid/aria-describedby 等价物。
+            .accessibilityText(this.label)
+            .accessibilityDescription(this.noteDescription())
             .onChange((v: string) => {
               this.onDraftChange(v);
             })
 
           Row({ space: Sp.S }) {
-            Button('取消')
+            Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal })
               .layoutWeight(1)
-              .backgroundColor($r('sys.color.background_secondary'))
+              .backgroundColor($r('app.color.desktop_surface_layer2'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onClose();
-              })
-            Button('写入 Host')
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+            Button($r('app.string.desktop_settings_struct_write_host'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .enabled(this.draft.length > 0 && !this.busy)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onSubmit();
-              })
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           .width('100%')
 
@@ -122,7 +182,7 @@ export struct SettingTextSheet {
         .width('86%')
         .padding(Sp.L)
         .borderRadius(Radius.L)
-        .backgroundColor($r('sys.color.background_secondary'))
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       .width('100%')
       .padding(HarmonySpacing.CONTAINER)

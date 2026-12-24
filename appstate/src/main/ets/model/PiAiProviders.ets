@@ -42,6 +42,10 @@ export interface PiAiModelRow {
   name: string;
   contextWindow: number;
   maxTokens: number;
+  contextWindowText?: string;
+  maxTokensText?: string;
+  /** Settings fields this editor leaves to the Host, including input capabilities. */
+  extraFields?: Record<string, Object>;
 }
 
 /** 一个 pi-ai 路由的完整可编辑视图 */
@@ -56,7 +60,20 @@ export interface PiAiProviderView {
   api: string;
   /** 该路由记录的凭据引用（如 `WB2API_API_KEY`） */
   apiKeyEnv: string;
+  defaultInput?: string[];
   models: PiAiModelRow[];
+  modelLayer?: PiAiModelLayer;
+}
+
+export interface PiAiModelLayer {
+  userOverride: boolean;
+  inherited: PiAiModelRow[];
+}
+
+export interface PiAiProviderLayers {
+  baseProviders?: Object;
+  userProviders?: Object;
+  schemaDefaultModels?: Object;
 }
 
 /** 一个字段的编辑结果：合法性与原因 */
@@ -135,6 +152,17 @@ function numOf(source: Object | undefined, key: string): number {
   return typeof value === 'number' ? value : 0;
 }
 
+function routeInputOf(profile: Object): string[] | undefined {
+  const input = recOf(profile, 'defaultInput');
+  if (!Array.isArray(input)) { return undefined; }
+  const modes: string[] = [];
+  for (let i = 0; i < input.length; i++) {
+    const mode: Object = input[i];
+    if (typeof mode === 'string' && (mode === 'text' || mode === 'image') && !modes.includes(mode)) { modes.push(mode); }
+  }
+  return modes.length > 0 ? modes : undefined;
+}
+
 // ── schema 读取：协议候选 ──────────────────────────────────────────────────
 
 /**
@@ -148,7 +176,7 @@ function numOf(source: Object | undefined, key: string): number {
  *   refs[rootUid].dict.providers  →  providers 节点（type=dict）
  *   refs[providersUid].inner      →  该 dict 的**值类型**（一个 provider profile，type=object）
  *   refs[innerUid].dict.api       →  api 字段（type=union）
- *   refs[apiUid].list[]           →  每个候选（type=const, value=<协议标识符>）
+ *   refs[apiUid].list[]           →  const 节点或指向该节点的数字引用
  *
  * @param refs schema 的 `refs`（uid 字符串 → 节点）
  * @param rootUid schema 的根 uid
@@ -180,12 +208,91 @@ export function piAiProtocolChoices(refs: Object | undefined, rootUid: number): 
   }
   for (let i = 0; i < list.length; i++) {
     const entry: Object = list[i] as Object;
-    const value: Object | undefined = recOf(entry, 'value');
+    const node: Object | undefined = typeof entry === 'number' ? recOf(refs, `${entry}`) : entry;
+    const value: Object | undefined = recOf(node, 'value');
     if (typeof value === 'string' && value.length > 0 && out.indexOf(value) < 0) {
       out.push(value);
     }
   }
   return out;
+}
+
+function piAiSchemaNode(refs: Object | undefined, source?: Object): Object | undefined {
+  return typeof source === 'number' ? recOf(refs, source.toString()) : source;
+}
+
+function piAiModelsSchemaNode(refs: Object | undefined, rootUid: number): Object | undefined {
+  const root = piAiSchemaNode(refs, rootUid);
+  const providers = piAiSchemaNode(refs, recOf(recOf(root, 'dict'), 'providers'));
+  const profile = piAiSchemaNode(refs, recOf(providers, 'inner'));
+  return piAiSchemaNode(refs, recOf(recOf(profile, 'dict'), 'models'));
+}
+
+export function piAiSchemaDefaultModels(refs: Object | undefined, rootUid: number): Object | undefined {
+  return recOf(recOf(piAiModelsSchemaNode(refs, rootUid), 'meta'), 'default');
+}
+
+/** Read `reasoningEfforts` dict keys from the serialized provider-model schema. */
+export function piAiReasoningLevelChoices(refs: Object | undefined, rootUid: number): string[] {
+  const models = piAiModelsSchemaNode(refs, rootUid);
+  const model = piAiSchemaNode(refs, recOf(models, 'inner'));
+  const effort = piAiSchemaNode(refs, recOf(recOf(model, 'dict'), 'reasoningEfforts'));
+  const branches = recOf(effort, 'list');
+  if (!Array.isArray(branches)) { return []; }
+  for (let i = 0; i < branches.length; i++) {
+    const entry: Object = branches[i];
+    const branch = piAiSchemaNode(refs, entry);
+    if (recOf(branch, 'type') !== 'dict') { continue; }
+    const keySchema = piAiSchemaNode(refs, recOf(branch, 'sKey'));
+    const values = recOf(keySchema, 'list');
+    if (!Array.isArray(values)) { return []; }
+    const levels: string[] = [];
+    for (let index = 0; index < values.length; index++) {
+      const item: Object = values[index];
+      const value = recOf(piAiSchemaNode(refs, item), 'value');
+      if (typeof value === 'string' && value && !levels.includes(value)) { levels.push(value); }
+    }
+    return levels;
+  }
+  return [];
+}
+
+export interface PiAiReasoningProtocol {
+  levels: string[];
+  levelsOnly: boolean;
+}
+
+export interface PiAiReasoningEntry {
+  level: string;
+  wire: Object | null | undefined;
+}
+
+export type PiAiReasoningProblem = '' | 'levels-only' | 'missing-value' | 'missing-level';
+
+export function piAiReasoningProtocol(api: string, schemaLevels: string[]): PiAiReasoningProtocol {
+  if (api !== 'google-generative-ai') { return { levels: schemaLevels, levelsOnly: false }; }
+  return { levels: schemaLevels.filter((level: string): boolean =>
+    level === 'minimal' || level === 'low' || level === 'medium' || level === 'high'), levelsOnly: true };
+}
+
+export function readPiAiReasoningEntries(model: PiAiModelRow): PiAiReasoningEntry[] | undefined {
+  const efforts = recOf(model.extraFields, 'reasoningEfforts');
+  if (efforts === null) { return []; }
+  if (efforts === undefined || !isRec(efforts)) { return undefined; }
+  return Object.keys(efforts).map((level: string): PiAiReasoningEntry => ({ level: level, wire: recOf(efforts, level) }));
+}
+
+export function piAiReasoningWireValid(entry: PiAiReasoningEntry): boolean {
+  return typeof entry.wire === 'string' ? entry.wire.length > 0 : entry.wire === null && entry.level === 'off';
+}
+
+export function checkPiAiModelReasoning(model: PiAiModelRow, protocol: PiAiReasoningProtocol): PiAiReasoningProblem {
+  const entries = readPiAiReasoningEntries(model);
+  if (entries === undefined || protocol.levels.length === 0) { return ''; }
+  if (protocol.levelsOnly && entries.some((entry: PiAiReasoningEntry): boolean =>
+      !protocol.levels.includes(entry.level) || entry.wire !== entry.level)) { return 'levels-only'; }
+  if (entries.some((entry: PiAiReasoningEntry): boolean => !piAiReasoningWireValid(entry))) { return 'missing-value'; }
+  return entries.some((entry: PiAiReasoningEntry): boolean => entry.level !== 'off') ? '' : 'missing-level';
 }
 
 // ── 投影：providers 值 → 可编辑视图 ────────────────────────────────────────
@@ -197,7 +304,7 @@ export function piAiProtocolChoices(refs: Object | undefined, rootUid: number): 
  * `api` 缺就是空串（界面显示"未选择"，与官方 `customApiUnset` 同语义）。
  * 编一个默认协议出来会让"用户没配"与"配了 openai-completions"两件事长得一样。
  */
-export function projectPiAiProviders(providers: Object | undefined): PiAiProviderView[] {
+export function projectPiAiProviders(providers: Object | undefined, layers?: PiAiProviderLayers): PiAiProviderView[] {
   const out: PiAiProviderView[] = [];
   if (!isRec(providers)) {
     return out;
@@ -210,14 +317,23 @@ export function projectPiAiProviders(providers: Object | undefined): PiAiProvide
     if (!isRec(profile)) {
       continue;
     }
-    out.push({
+    const provider: PiAiProviderView = {
       route: route,
       displayName: strOf(profile, 'displayName'),
       baseURL: strOf(profile, 'baseURL'),
       api: strOf(profile, 'api'),
       apiKeyEnv: strOf(profile, 'apiKeyEnv'),
-      models: projectPiAiModels(recOf(profile, 'models')),
-    });
+      models: projectPiAiModels(recOf(profile, 'models'))
+    };
+    const input = routeInputOf(profile);
+    if (input !== undefined) { provider.defaultInput = input; }
+    if (layers !== undefined) {
+      const baseModels = recOf(recOf(layers.baseProviders, route), 'models');
+      const userModels = recOf(recOf(layers.userProviders, route), 'models');
+      provider.modelLayer = { userOverride: userModels !== undefined,
+        inherited: projectPiAiModels(baseModels ?? layers.schemaDefaultModels) };
+    }
+    out.push(provider);
   }
   return out;
 }
@@ -233,12 +349,20 @@ export function projectPiAiModels(models: Object | undefined): PiAiModelRow[] {
     if (!isRec(row)) {
       continue;
     }
-    out.push({
+    const model: PiAiModelRow = {
       id: strOf(row, 'id'),
       name: strOf(row, 'name'),
       contextWindow: numOf(row, 'contextWindow'),
       maxTokens: numOf(row, 'maxTokens'),
-    });
+    };
+    const source = row as Record<string, Object>;
+    const extra: Record<string, Object> = {};
+    for (const key of Object.keys(source)) {
+      if (key !== 'id' && key !== 'name' && key !== 'contextWindow' && key !== 'maxTokens' &&
+          key !== '__proto__' && key !== 'constructor' && key !== 'prototype') { extra[key] = source[key]; }
+    }
+    if (Object.keys(extra).length > 0) { model.extraFields = extra; }
+    out.push(model);
   }
   return out;
 }
@@ -339,9 +463,20 @@ export function checkModels(models: PiAiModelRow[]): PiAiFieldCheck {
     if (seen.indexOf(id) >= 0) {
       return { ok: false, message: `模型 id「${id}」重复了。` };
     }
+    if (invalidPiAiCapacity(models[i].contextWindow)) {
+      return { ok: false, message: `第 ${i + 1} 个模型的上下文窗口必须是正数，例如 131072、256K 或 1M。` };
+    }
+    if (invalidPiAiCapacity(models[i].maxTokens)) {
+      return { ok: false, message: `第 ${i + 1} 个模型的最大输出 token 数必须是正数，例如 8192、64K 或 1M。` };
+    }
     seen.push(id);
   }
   return { ok: true, message: '' };
+}
+
+/** Zero represents an inherited capacity in the form. */
+export function invalidPiAiCapacity(value: number): boolean {
+  return value !== 0 && (!Number.isInteger(value) || value <= 0);
 }
 
 /**
@@ -439,6 +574,10 @@ export function modelsPayload(models: PiAiModelRow[]): Object[] {
   for (let i = 0; i < models.length; i++) {
     const row: PiAiModelRow = models[i];
     const item: Record<string, Object> = {};
+    const extra = row.extraFields;
+    if (extra !== undefined) {
+      for (const key of Object.keys(extra)) { item[key] = extra[key]; }
+    }
     item['id'] = row.id.trim();
     const name: string = row.name.trim();
     if (name.length > 0) {
@@ -483,10 +622,10 @@ export function emptyProviderView(api: string): PiAiProviderView {
 export function changedScalarFields(before: PiAiProviderView,
   after: PiAiProviderView): string[] {
   const out: string[] = [];
-  if (before.displayName !== after.displayName.trim()) {
+  if (before.displayName !== after.displayName && before.displayName !== after.displayName.trim()) {
     out.push('displayName');
   }
-  if (before.baseURL !== after.baseURL.trim()) {
+  if (before.baseURL !== after.baseURL && before.baseURL !== after.baseURL.trim()) {
     out.push('baseURL');
   }
   if (before.api !== after.api) {

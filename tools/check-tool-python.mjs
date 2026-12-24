@@ -26,7 +26,7 @@ import { createServer } from 'node:http';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = process.cwd();
@@ -270,23 +270,34 @@ try {
 
   /* ③ file 模式：argv 用 \x1f 分隔、参数按序带上；相对路径按当前工作区解析。 */
   canned = { ok: true, stdout: 'argv-ok\n', errStderr: '', rc: 'None' };
-  value = await tool.execute({ file: 'subdir/script.py', args: ['a'] }, {
-    agent: { currentWorkspace: '/work/current', session: { header: { cwd: '/work/stale-download' } } },
-  });
-  const relativeUrl = new URL(lastUrl, bridgeBase);
-  check('相对 file 跟随当前工作区而非陈旧会话 cwd，并转为绝对路径',
-    relativeUrl.searchParams.get('workspace') === '/work/current'
-      && relativeUrl.searchParams.get('cwd') === '/work/current'
-      && relativeUrl.searchParams.get('argv') === '/work/current/subdir/script.py\u001fa',
-    JSON.stringify({ workspace: relativeUrl.searchParams.get('workspace'), cwd: relativeUrl.searchParams.get('cwd'), argv: relativeUrl.searchParams.get('argv') }));
-  value = await tool.execute({ file: 'other.py', cwd: '/work/override' }, {
-    agent: { currentWorkspace: '/work/current', session: { header: { cwd: '/work/stale-download' } } },
-  });
-  const overrideUrl = new URL(lastUrl, bridgeBase);
-  check('显式绝对 cwd 优先于工作区解析相对 file',
-    overrideUrl.searchParams.get('workspace') === '/work/current'
-      && overrideUrl.searchParams.get('cwd') === '/work/override'
-      && overrideUrl.searchParams.get('argv') === '/work/override/other.py');
+  // Exercise the host path implementation and HarmonyOS POSIX resolution independently.
+  const pathCases = [{ subject: tool, expected: resolve, label: 'host' }];
+  if (process.platform === 'win32') {
+    const posix = PLUGIN_SRC.replace("from 'node:path'", "from 'node:path/posix'");
+    if (posix === PLUGIN_SRC) throw new Error('Python tool path import changed');
+    const arm = stagePlugin(posix);
+    cleanups.push({ close: () => rmSync(arm, { recursive: true, force: true }) });
+    pathCases.push({ subject: await loadTool(arm), expected: (dir, name) => dir + '/' + name, label: 'HarmonyOS' });
+  }
+  for (const { subject, expected, label } of pathCases) {
+    value = await subject.execute({ file: 'subdir/script.py', args: ['a'] }, {
+      agent: { currentWorkspace: '/work/current', session: { header: { cwd: '/work/stale-download' } } },
+    });
+    const relativeUrl = new URL(lastUrl, bridgeBase);
+    check(label + ' 相对 file 跟随当前工作区而非陈旧会话 cwd，并转为绝对路径',
+      relativeUrl.searchParams.get('workspace') === '/work/current'
+        && relativeUrl.searchParams.get('cwd') === '/work/current'
+        && relativeUrl.searchParams.get('argv') === expected('/work/current', 'subdir/script.py') + '\u001fa',
+      JSON.stringify({ workspace: relativeUrl.searchParams.get('workspace'), cwd: relativeUrl.searchParams.get('cwd'), argv: relativeUrl.searchParams.get('argv') }));
+    value = await subject.execute({ file: 'other.py', cwd: '/work/override' }, {
+      agent: { currentWorkspace: '/work/current', session: { header: { cwd: '/work/stale-download' } } },
+    });
+    const overrideUrl = new URL(lastUrl, bridgeBase);
+    check(label + ' 显式绝对 cwd 优先于工作区解析相对 file',
+      overrideUrl.searchParams.get('workspace') === '/work/current'
+        && overrideUrl.searchParams.get('cwd') === '/work/override'
+        && overrideUrl.searchParams.get('argv') === expected('/work/override', 'other.py'));
+  }
   value = await tool.execute({ file: '/data/storage/el2/.../x.py', args: ['a', 'b c'] });
   const argvRaw = new URL(lastUrl, bridgeBase).searchParams.get('argv');
   check('file 模式：走 exec 且 argv 以 \\x1f 分隔（脚本 + 参数按序）',

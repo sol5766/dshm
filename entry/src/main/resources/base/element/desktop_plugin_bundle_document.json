@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "desktop_plugin_document_title", "value": "详细介绍" },
+    { "name": "desktop_plugin_document_loading", "value": "正在读取详细介绍" },
+    { "name": "desktop_plugin_document_too_large", "value": "详细介绍超过大小限制，未加载" },
+    { "name": "desktop_plugin_document_network", "value": "无法连接到详细介绍的来源" },
+    { "name": "desktop_plugin_document_invalid", "value": "插件声明的详细介绍文件无效" },
+    { "name": "desktop_plugin_document_failed", "value": "无法读取详细介绍" },
+    { "name": "desktop_plugin_document_retry", "value": "重试" }
+  ]
+}

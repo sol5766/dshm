@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plan_mode_label", "value": "Plan" },
+    { "name": "desktop_plan_mode_close", "value": "Plan mode on, press to turn off" },
+    { "name": "desktop_plan_mode_info", "value": "Plan mode on — click to turn off (/plan off)" },
+    { "name": "desktop_plan_mode_failure", "value": "Failed to exit plan mode" }
+  ]
+}

@@ -7,7 +7,7 @@
  *   A 核心容器 sha256 缓存（BundledCore）
  *   B 启动后延迟 import（tools/lib/post-startup-imports.mjs + pack-core 接线）
  *   C 前台 64ms 端口轮询（NodeRuntime）
- *   D 启动期同步环默认开启 + 锁快扫（main.js）
+ *   D 启动期同步环策略 + 锁快扫（main.js）
  *   E 用户安装 bundle 延迟挂载（dshm-deferred-bundles.js → 清单 → dshm-boot-extras）
  *   F 移动端「在文件夹显示」桥（tools/lib/open-in-app-reveal.mjs）
  * 任何一环被"顺手重构"掉，速度都会静默退回，而单测/功能测试都不会红。
@@ -107,8 +107,18 @@ must('hostruntime/src/main/ets/runtime/NodeRuntime.ets', 'setStartupListeningCal
   assert.equal(fs.realpathSync, realpathSync);
   results.push('启动诊断保留 realpathSync.native');
 }
-must('hostcore/app/main.js', "const DSHM_BOOT_RING_ON = process.env.DSHM_BOOT_RING !== '0';",
-  'D 层：启动期同步环必须默认开启（否则 SYNC-COUNT 归因永远测不到）');
+/*
+ * 合并 main 1.2.0 与 codex/arkts-ui（6456a3dc perf：桌面本机工作台默认关闭同步环）：
+ * 设备端仍默认开启（DSHM_BOOT_RING=0 可关），桌面 + ondevice 宿主默认关闭、显式 =1/DSHM_RUNTIME_DIAG=1 可开。
+ */
+must('hostcore/app/main.js', "const DSHM_BOOT_RING_ON = process.env.DSHM_BOOT_RING === undefined",
+  'D 层：启动期同步环开关保留显式覆盖入口');
+must('hostcore/app/main.js', '  ? !DSHM_DESKTOP_RING_DEFAULT_OFF',
+  'D 层：未显式指定时设备端默认开启同步环（桌面本机由 DSHM_DESKTOP_RING_DEFAULT_OFF 关闭）');
+must('hostcore/app/main.js', "  : process.env.DSHM_BOOT_RING !== '0';",
+  'D 层：沿用 main 的 DSHM_BOOT_RING=0 关闭口径');
+must('hostcore/app/main.js', "const DSHM_DESKTOP_RING_DEFAULT_OFF = process.env.DSHM_DEVICE_FORM === 'desktop'",
+  'D 层：仅桌面本机工作台走默认关闭（保留 codex/arkts-ui 启动性能优化）');
 must('hostcore/app/main.js', 'recoverOrphanLocks(HOME_DIR, 4000)',
   'D 层：启动路径必须只做 4000 项快扫（完整巡检放 host-ready 之后）');
 

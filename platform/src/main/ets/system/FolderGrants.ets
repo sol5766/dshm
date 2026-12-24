@@ -23,7 +23,7 @@
  */
 
 import { common } from '@kit.AbilityKit';
-import { fileShare } from '@kit.CoreFileKit';
+import { fileShare, fileUri } from '@kit.CoreFileKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { preferences } from '@kit.ArkData';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -58,6 +58,7 @@ const STORE: string = 'dsh_folder_grants';
 const KEY_GRANTS: string = 'grants';
 const RESTORE_WORKERS: number = 4;
 const restoresInFlight: Map<string, Promise<string>> = new Map<string, Promise<string>>();
+const restoredPickerPaths = new Map<string, string[]>();
 type RestoreWorker = () => Promise<void>;
 
 /** 一条"用户选过的目录"登记。 */
@@ -385,10 +386,31 @@ export async function rememberFolderGrant(context: common.Context,
  *
  * @returns 一行汇总（给启动日志用）
  */
+function folderGrantOwner(context: common.Context): string {
+  return JSON.stringify([context.filesDir, context.applicationInfo.name]);
+}
+
+function pickerPaths(grants: FolderGrant[]): string[] {
+  const paths: string[] = [];
+  for (const grant of grants) {
+    if (typeof grant.uri !== 'string' || !grant.uri.startsWith('file://docs/') ||
+      typeof grant.path !== 'string' || !grant.path.startsWith('/') || grant.path.length < 2) { continue; }
+    try {
+      if (new fileUri.FileUri(grant.uri).path === grant.path && !paths.includes(grant.path)) { paths.push(grant.path); }
+    } catch (_) {}
+  }
+  return paths;
+}
+
+export function restoredWorkspacePickerPaths(context: common.Context): string[] {
+  try { return restoredPickerPaths.get(folderGrantOwner(context))?.slice() ?? []; }
+  catch (_) { return []; }
+}
+
 export function restoreFolderGrants(context: common.Context): Promise<string> {
   let key: string;
   try {
-    key = JSON.stringify([context.filesDir, context.applicationInfo.name]);
+    key = folderGrantOwner(context);
   } catch (e) {
     return Promise.reject<string>(e);
   }
@@ -396,7 +418,8 @@ export function restoreFolderGrants(context: common.Context): Promise<string> {
   if (existing !== undefined) {
     return existing;
   }
-  const pending: Promise<string> = runFolderGrantRestore(context).then((summary: string): string => {
+  restoredPickerPaths.delete(key);
+  const pending: Promise<string> = runFolderGrantRestore(context, key).then((summary: string): string => {
     restoresInFlight.delete(key);
     return summary;
   }, (reason: Object): Promise<string> => {
@@ -407,7 +430,7 @@ export function restoreFolderGrants(context: common.Context): Promise<string> {
   return pending;
 }
 
-async function runFolderGrantRestore(context: common.Context): Promise<string> {
+async function runFolderGrantRestore(context: common.Context, owner: string): Promise<string> {
   const list: FolderGrant[] = await storedGrants(context);
   if (list.length === 0) {
     diag(context, 'restore：无已登记目录（跳过）');
@@ -444,6 +467,7 @@ async function runFolderGrantRestore(context: common.Context): Promise<string> {
     workers.push(worker());
   }
   await Promise.all<void>(workers);
+  if (ok === list.length) { restoredPickerPaths.set(owner, pickerPaths(list)); }
   /*
    * r72 冷启动补写 UML 授权根（真因收口）。
    *

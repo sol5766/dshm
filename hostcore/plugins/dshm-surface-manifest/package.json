@@ -1,0 +1,22 @@
+{
+  "name": "@deepseek-ai/dshm-surface-manifest",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 宿主只读远程接口（dshmSurface/manifest）：把 @deepseek-ai/dsh-client-modules 实际加载的客户端模块清单以元数据形式暴露给原生宿主（rev / release / hasThirdPartyClient / clientEntries / batches）。不返回 url、源码路径、用户数据、密钥或凭据；用于原生侧精确判断是否存在第三方 client 模块并按 rev 缓存探针结果。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.4"
+  }
+}

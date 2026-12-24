@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_native_plugin_general_extensions", "value": "Plugin settings extensions" },
+    { "name": "desktop_native_plugin_general_extensions_empty", "value": "No plugin settings extensions are available" }
+  ]
+}

@@ -186,3 +186,8 @@ export function newestVersion(installed: string[]): string {
   }
   return best;
 }
+
+/** Pick the same installed version for launch and early local reads. */
+export function selectBootCoreVersion(current: string, installed: string[]): string {
+  return current.length > 0 && installed.includes(current) ? current : newestVersion(installed);
+}

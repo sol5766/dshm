@@ -85,6 +85,62 @@ export interface SettingChoice {
   label: string;
 }
 
+/**
+ * 结构化 schema 节点的类型（通用描述，不绑定任何插件）。
+ *
+ * 只承载「这一层是什么形状、有哪些字段/选项/约束」——不承担校验的唯一权威，
+ * 写回仍由 Host 判定；视图用它生成通用数组/嵌套对象编辑器。
+ */
+export enum SettingSchemaKind {
+  STRING = 'string',
+  NUMBER = 'number',
+  BOOLEAN = 'boolean',
+  ENUM = 'enum',
+  ARRAY = 'array',
+  OBJECT = 'object',
+  UNKNOWN = 'unknown'
+}
+
+/** 结构化枚举选项（`raw` 保留上游 const 的原始 JSON 值，如数字/布尔） */
+export interface SettingSchemaChoice {
+  value: string;
+  label: string;
+  raw?: Object;
+}
+
+/** 结构化对象的一个字段（`key` 是上游 dict 的键） */
+export interface SettingSchemaField {
+  key: string;
+  node: SettingSchemaNode;
+}
+
+/**
+ * 一个结构化 schema 节点（递归、扁平可序列化）。
+ *
+ * `label` 来自 `meta.title`（缺省时由字段键 humanize 得到），`hint` 来自
+ * `meta.description`；枚举显示名来自 const 分支的 `meta.title`（缺省回退取值）。
+ * `defaultJson` 保留 `meta.default` 的紧凑 JSON，用于数组「添加一项」的初始值。
+ * `truncated` 表示超出深度/字段上限被截断；遇到循环引用或未知类型一律为 UNKNOWN。
+ */
+export interface SettingSchemaNode {
+  kind: SettingSchemaKind;
+  label: string;
+  hint: string;
+  choices: SettingSchemaChoice[];
+  fields: SettingSchemaField[];
+  element?: SettingSchemaNode;
+  required: boolean;
+  readOnly: boolean;
+  hasMin: boolean;
+  hasMax: boolean;
+  minValue: number;
+  maxValue: number;
+  stepValue: number;
+  pattern: string;
+  defaultJson: string;
+  truncated: boolean;
+}
+
 /** 设置项 */
 export interface SettingItem {
   /** 上游设置键（ns 内的路径，用 `.` 连接；本地项为本地键） */
@@ -92,6 +148,15 @@ export interface SettingItem {
   label: string;
   /** 说明文字（必填：设置项不能只有名字，D3 §4 文案纪律） */
   hint: string;
+  /**
+   * 说明文字的**本地化片段**：外层一个元素 = 一句话，内层按空格拼接。
+   *
+   * 【为什么不是拼好的字符串】模型层没有 UI 上下文，拿不到 `ResourceManager`；
+   * 而 ArkTS 里多个 `Resource` 无法拼成一个字符串。所以这里只带出**键**与语言无关的
+   * 取值（数字、正则、`ns.field`），由视图（`SettingRow`）解析成当前语言的文本，
+   * 句子之间用 `settings_hint_sentence_sep` 连接。`hint` 仍保留上游 `description` 原文。
+   */
+  hintParts?: ResourceStr[][];
   kind: SettingKind;
   /** 当前值（布尔/字符串） */
   boolValue: boolean;
@@ -155,6 +220,14 @@ export interface SettingItem {
    */
   rawJson: string;
   /**
+   * 结构化字段的**通用 schema 描述**（仅 `STRUCT` 且根为 object/array 时有值）。
+   *
+   * 由 `settings/describe` 的扁平 refs 投影得到：对象字段列表、数组元素 schema、
+   * 枚举选项与本地化 label/hint、约束与只读标记。不带任何插件名/字段名特判；
+   * 未知/异构/递归/过深的节点一律降级为 UNKNOWN（不猜）。
+   */
+  structSchema?: SettingSchemaNode;
+  /**
    * 结构化字段期望的外层类型（`'array'` / `'object'` / 空串 = 不校验）。
    *
    * 空串的情形是复杂 `union`（实测 `retryPolicy` 是
@@ -171,6 +244,48 @@ export interface SettingGroup {
   title: string;
   items: SettingItem[];
 }
+
+/**
+ * 复制一项设置并换成新的值：**用于写入在途期间的乐观显示**。
+ *
+ * 为什么必须换新对象而不是就地改：视图拿的是 `@Prop item`，ArkUI 只在**引用**
+ * 变化时重建这一行；就地改字段会让开关停在旧值上，直到 Host 回读把整页换掉
+ * （那正是「点一下要等一会才动」的成因）。
+ *
+ * 只改「当前值」相关字段，其余（标签、约束、来源…）原样带过。
+ */
+export function withSettingValue(item: SettingItem, value: Object): SettingItem {
+  const next: SettingItem = {
+    key: item.key, label: item.label, hint: item.hint, hintParts: item.hintParts,
+    kind: item.kind, boolValue: item.boolValue, textValue: item.textValue,
+    options: item.options, choices: item.choices,
+    readOnly: item.readOnly, hostWritable: item.hostWritable, appliesLive: item.appliesLive,
+    origin: item.origin, userSet: item.userSet, credentialRef: item.credentialRef,
+    valueType: item.valueType,
+    minValue: item.minValue, maxValue: item.maxValue, stepValue: item.stepValue,
+    hasMin: item.hasMin, hasMax: item.hasMax, pattern: item.pattern, required: item.required,
+    rawJson: item.rawJson, structType: item.structType, structSchema: item.structSchema
+  };
+  if (typeof value === 'boolean') {
+    next.boolValue = value;
+  } else if (typeof value === 'string') {
+    next.textValue = value;
+    next.rawJson = JSON.stringify(value) ?? '';
+  } else if (typeof value === 'number') {
+    next.textValue = `${value}`;
+    next.rawJson = JSON.stringify(value) ?? '';
+  }
+  return next;
+}
+
+/**
+ * 「其他已修改项」分组的**稳定标识**（不是可显示文案）。
+ *
+ * 组标题平时就是宿主命名空间名（英文标识，直接显示）；只有这一组是端侧自己造的，
+ * 原先直接写中文标题，应用语言切成 English 后它是整页唯一的中文（真机 2026-12-06）。
+ * 端侧模型层不持有可翻译文案，所以这里只给标识，视图层按应用语言换成资源文案。
+ */
+export const GENERAL_OTHER_OVERRIDES: string = 'general-other-overrides';
 
 /**
  * 「通用」分区承载的命名空间（E114，对齐官方 web 的层级）。
@@ -213,7 +328,7 @@ export function projectGeneralGroups(groups: SettingGroup[]): SettingGroup[] {
     }
   }
   if (others.length > 0) {
-    out.push({ title: '其他已修改项', items: others });
+    out.push({ title: GENERAL_OTHER_OVERRIDES, items: others });
   }
   return out;
 }
@@ -261,6 +376,31 @@ export interface SettingsWriteResult {
   message: string;
   /** 冲突时的实际 revision（若 Host 给出） */
   actualRevision: number;
+  /**
+   * 写成功后是否已经从 Host 回读到最新值。
+   *
+   * 只在 `outcome === OK` 时有意义：`false` 表示 Host 已接受这次写入，
+   * 但随后的 `settings/describe` 失败，界面手上的 `items` 可能仍是旧值。
+   * 这时不能把"写入成功"说成"界面已经同步"，否则用户会看到
+   * 「提示已保存、界面却没变」——正是本项目反复踩过的错位。
+   * 未填写的历史结果按"不声明回读状态"处理，不强行当成 true。
+   */
+  confirmed?: boolean;
+}
+
+/**
+ * 页面关闭时还没等到结果的设置写，留给下一次打开设置时提示。
+ *
+ * 只用于**界面已销毁、无法当场显示**的失败：不是因为写失败才记录，
+ * 而是因为失败结果原本没有任何地方可以落地。`generation` 是发起时的
+ * 宿主/账号世代；读回时世代已经变了就丢弃，旧身份的问题不冒充当前身份。
+ */
+export interface SettingsWriteRecovery {
+  ns: string;
+  path: string[];
+  value: string;
+  message: string;
+  generation: number;
 }
 
 /**
@@ -403,8 +543,9 @@ function choicesOf(refs: Object, uid: number): SettingChoice[] {
     if (text.length === 0) {
       return [];
     }
-    // 实测：上游**没有**枚举显示名，显示值就是取值本身
-    out.push({ value: text, label: text });
+    // 通用本地化：const 分支的 meta.title 若存在则作为显示名，缺省回退到取值本身
+    const childTitle: string = schemaLocalizedText(fieldOf(child, 'meta'), 'title');
+    out.push({ value: text, label: childTitle.length > 0 ? childTitle : text });
   }
   return out;
 }
@@ -458,50 +599,383 @@ function structOuterType(refs: Object, uid: number, type: string): string {
   return seen;
 }
 
+/** 结构化 schema 投影的深度/字段上限：防止递归/超大 schema 拖垮投影与界面 */
+const SETTINGS_SCHEMA_MAX_DEPTH = 6;
+const SETTINGS_SCHEMA_MAX_FIELDS = 64;
+
+/**
+ * 读取 `meta.title` 这类可能本地化的文本。
+ *
+ * 通用支持三种形态：
+ *   - 普通字符串（上游最常见）；
+ *   - 本地化映射（`Record<string, string>`，优先 default / en / zh / zh-CN，再取首个非空）；
+ *   - 缺失 → 空串，由调用方回退到 humanizeKey 或取值本身。
+ */
+function schemaLocalizedText(meta: Object | undefined, key: string): string {
+  if (meta === undefined) {
+    return '';
+  }
+  const raw: Object | undefined = fieldOf(meta, key);
+  if (typeof raw === 'string') {
+    return raw as string;
+  }
+  if (raw !== undefined && isRecord(raw)) {
+    const rec: Record<string, Object> = raw as Record<string, Object>;
+    const preferred: string[] = ['default', 'en', 'zh', 'zh-CN'];
+    for (let i = 0; i < preferred.length; i++) {
+      const value: Object | undefined = rec[preferred[i]];
+      if (typeof value === 'string' && (value as string).length > 0) {
+        return value as string;
+      }
+    }
+    const keys: string[] = Object.keys(rec);
+    for (let i = 0; i < keys.length; i++) {
+      const value: Object | undefined = rec[keys[i]];
+      if (typeof value === 'string' && (value as string).length > 0) {
+        return value as string;
+      }
+    }
+  }
+  return '';
+}
+
+function settingSchemaUnknown(truncated: boolean): SettingSchemaNode {
+  return {
+    kind: SettingSchemaKind.UNKNOWN,
+    label: '',
+    hint: '',
+    choices: [],
+    fields: [],
+    required: false,
+    readOnly: true,
+    hasMin: false,
+    hasMax: false,
+    minValue: 0,
+    maxValue: 0,
+    stepValue: 0,
+    pattern: '',
+    defaultJson: '',
+    truncated: truncated
+  };
+}
+
+/** 给一个节点填上通用的 meta 派生信息（label/hint/约束/只读/default） */
+function settingSchemaNodeBase(refs: Object, uid: number): SettingSchemaNode {
+  const node: Object | undefined = fieldOf(refs, `${uid}`);
+  const meta: Object | undefined = node === undefined ? undefined : fieldOf(node, 'meta');
+  const role: string = meta === undefined ? '' : (getString(meta, 'role') ?? '');
+  const minValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'min');
+  const maxValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'max');
+  const stepValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'step');
+  const patternObj: Object | undefined = meta === undefined ? undefined : fieldOf(meta, 'pattern');
+  const pattern: string = patternObj === undefined ? '' : (getString(patternObj, 'source') ?? '');
+  const defaultRaw: Object | undefined = meta === undefined ? undefined : fieldOf(meta, 'default');
+  return {
+    kind: SettingSchemaKind.UNKNOWN,
+    label: schemaLocalizedText(meta, 'title'),
+    hint: describedHint(meta),
+    choices: [],
+    fields: [],
+    required: meta === undefined ? false : getBoolean(meta, 'required') === true,
+    readOnly: role === META_ROLE_CREDENTIAL_REF,
+    hasMin: minValue !== undefined,
+    hasMax: maxValue !== undefined,
+    minValue: minValue === undefined ? 0 : minValue,
+    maxValue: maxValue === undefined ? 0 : maxValue,
+    stepValue: stepValue === undefined ? 0 : stepValue,
+    pattern: pattern,
+    defaultJson: defaultRaw === undefined ? '' : (JSON.stringify(defaultRaw) ?? ''),
+    truncated: false
+  };
+}
+
+/** 枚举分支（const 或 union(const…)) 的选项：label 优先取 const 的 meta.title */
+function settingSchemaChoiceOf(refs: Object, uid: number): SettingSchemaChoice | undefined {
+  const node: Object | undefined = fieldOf(refs, `${uid}`);
+  if (node === undefined || getString(node, 'type') !== SCHEMA_KIND_CONST) {
+    return undefined;
+  }
+  const value: Object | undefined = fieldOf(node, 'value');
+  const text: string = scalarText(value);
+  if (text.length === 0) {
+    return undefined;
+  }
+  const meta: Object | undefined = fieldOf(node, 'meta');
+  const titled: string = schemaLocalizedText(meta, 'title');
+  const choice: SettingSchemaChoice = { value: text, label: titled.length > 0 ? titled : text };
+  if (value !== undefined) {
+    choice.raw = value;
+  }
+  return choice;
+}
+
+/** 把 object dict 的字段投影到 out.fields（按 dict 键序，去重、限流、填充 label 回退） */
+function settingSchemaFillObject(out: SettingSchemaNode, refs: Object, node: Object,
+  depth: number, seen: Set<number>): void {
+  const dict: Object | undefined = fieldOf(node, 'dict');
+  if (dict === undefined || !isRecord(dict)) {
+    return;
+  }
+  const keys: string[] = Object.keys(dict as Record<string, Object>);
+  const fields: Record<string, Object> = dict as Record<string, Object>;
+  for (let i = 0; i < keys.length; i++) {
+    if (out.fields.length >= SETTINGS_SCHEMA_MAX_FIELDS) {
+      out.truncated = true;
+      break;
+    }
+    const key: string = keys[i];
+    const childUid: Object = fields[key];
+    if (typeof childUid !== 'number') {
+      continue;
+    }
+    let duplicated: boolean = false;
+    for (let f = 0; f < out.fields.length; f++) {
+      if (out.fields[f].key === key) {
+        duplicated = true;
+        break;
+      }
+    }
+    if (duplicated) {
+      continue;
+    }
+    const child: SettingSchemaNode = settingSchemaNodeOf(refs, childUid as number, depth + 1, seen);
+    if (child.label.length === 0) {
+      child.label = humanizeKey(key);
+    }
+    out.fields.push({ key: key, node: child });
+  }
+}
+
+/**
+ * 从扁平 refs 投影一个通用 schema 节点。
+ *
+ * 保守原则（与 structOuterType 一致）：异构 union、非 uid 的内联节点、循环引用、
+ * 超深/超大结构一律降级为 UNKNOWN（`truncated` 标明原因），绝不猜测结构。
+ */
+function settingSchemaNodeOf(refs: Object, uid: number, depth: number, seen: Set<number>): SettingSchemaNode {
+  if (depth > SETTINGS_SCHEMA_MAX_DEPTH || seen.has(uid)) {
+    return settingSchemaUnknown(true);
+  }
+  const node: Object | undefined = fieldOf(refs, `${uid}`);
+  if (node === undefined) {
+    return settingSchemaUnknown(false);
+  }
+  const type: string = getString(node, 'type') ?? '';
+  const out: SettingSchemaNode = settingSchemaNodeBase(refs, uid);
+  if (type === SCHEMA_KIND_BOOLEAN) {
+    out.kind = SettingSchemaKind.BOOLEAN;
+    return out;
+  }
+  if (type === SCHEMA_KIND_STRING) {
+    out.kind = SettingSchemaKind.STRING;
+    return out;
+  }
+  if (type === SCHEMA_KIND_NUMBER) {
+    out.kind = SettingSchemaKind.NUMBER;
+    return out;
+  }
+  if (type === SCHEMA_KIND_CONST) {
+    const choice: SettingSchemaChoice | undefined = settingSchemaChoiceOf(refs, uid);
+    out.kind = SettingSchemaKind.ENUM;
+    out.readOnly = true;
+    if (choice !== undefined) {
+      out.choices.push(choice);
+    }
+    return out;
+  }
+  if (type === SCHEMA_KIND_ARRAY) {
+    out.kind = SettingSchemaKind.ARRAY;
+    const inner: Object | undefined = fieldOf(node, 'inner');
+    if (typeof inner === 'number') {
+      seen.add(uid);
+      out.element = settingSchemaNodeOf(refs, inner as number, depth + 1, seen);
+      seen.delete(uid);
+    } else {
+      out.element = settingSchemaUnknown(false);
+      out.truncated = true;
+    }
+    return out;
+  }
+  if (type === SCHEMA_KIND_OBJECT) {
+    out.kind = SettingSchemaKind.OBJECT;
+    seen.add(uid);
+    settingSchemaFillObject(out, refs, node, depth, seen);
+    seen.delete(uid);
+    return out;
+  }
+  if (type === SCHEMA_KIND_UNION) {
+    const list: Object[] | undefined = getArray(node, 'list');
+    if (list === undefined || list.length === 0) {
+      return out;
+    }
+    const choices: SettingSchemaChoice[] = [];
+    let allConst: boolean = true;
+    for (let i = 0; i < list.length; i++) {
+      const childUid: Object = list[i];
+      if (typeof childUid !== 'number') {
+        allConst = false;
+        break;
+      }
+      const choice: SettingSchemaChoice | undefined = settingSchemaChoiceOf(refs, childUid as number);
+      if (choice === undefined) {
+        allConst = false;
+        break;
+      }
+      choices.push(choice);
+    }
+    if (allConst && choices.length > 0) {
+      out.kind = SettingSchemaKind.ENUM;
+      out.choices = choices;
+      return out;
+    }
+    // 结构化 union：只有所有分支都是同一种外层类型（object / object 或 array / array）才构建；
+    // 异构 union 与 structOuterType 一样返回 UNKNOWN。
+    let outer: string = '';
+    for (let i = 0; i < list.length; i++) {
+      const childUid: Object = list[i];
+      if (typeof childUid !== 'number') {
+        return out;
+      }
+      const child: Object | undefined = fieldOf(refs, `${childUid as number}`);
+      if (child === undefined) {
+        return out;
+      }
+      const childType: string = getString(child, 'type') ?? '';
+      if (childType !== SCHEMA_KIND_ARRAY && childType !== SCHEMA_KIND_OBJECT) {
+        return out;
+      }
+      if (outer.length === 0) {
+        outer = childType;
+      } else if (outer !== childType) {
+        return out;
+      }
+    }
+    seen.add(uid);
+    if (outer === SCHEMA_KIND_ARRAY) {
+      const first: SettingSchemaNode = settingSchemaNodeOf(refs, list[0] as number, depth + 1, seen);
+      out.kind = SettingSchemaKind.ARRAY;
+      out.element = first.element === undefined ? settingSchemaUnknown(false) : first.element;
+      if (first.truncated) {
+        out.truncated = true;
+      }
+    } else if (outer === SCHEMA_KIND_OBJECT) {
+      out.kind = SettingSchemaKind.OBJECT;
+      for (let i = 0; i < list.length; i++) {
+        const branchSeen: Set<number> = new Set<number>();
+        branchSeen.add(uid);
+        const branch: SettingSchemaNode = settingSchemaNodeOf(refs, list[i] as number, depth + 1, branchSeen);
+        if (branch.truncated) {
+          out.truncated = true;
+        }
+        for (let f = 0; f < branch.fields.length; f++) {
+          if (out.fields.length >= SETTINGS_SCHEMA_MAX_FIELDS) {
+            out.truncated = true;
+            break;
+          }
+          let duplicated: boolean = false;
+          for (let e = 0; e < out.fields.length; e++) {
+            if (out.fields[e].key === branch.fields[f].key) {
+              duplicated = true;
+              break;
+            }
+          }
+          if (!duplicated) {
+            out.fields.push(branch.fields[f]);
+          }
+        }
+      }
+    }
+    seen.delete(uid);
+    return out;
+  }
+  return out;
+}
+
 /** `null` 与 `undefined` 在 JSON 里语义不同，但本层都表示「没有值」 */
 function metaOf(refs: Object, uid: number): Object | undefined {  const node: Object | undefined = fieldOf(refs, `${uid}`);
   return node === undefined ? undefined : fieldOf(node, 'meta');
 }
 
 /**
- * 为一个字段生成**非空**的说明文字。
+ * 上游给的说明原文（有就用，没有就交给 `hintPartsFor` 拼本地化说明）。
  *
- * D3 §4 要求设置项不能只有名字。实测**多数字段没有 `description`**，
- * 因此这里逐级降级到「上游字段名 + 约束」，而不是留下空串：
- * 空说明比没有说明更糟——它看起来像「这项没什么可说的」。
+ * 实测**多数字段没有 `description`**，因此不能停在这里：空说明比没有说明更糟——
+ * 它看起来像「这项没什么可说的」。
  */
-function hintFor(ns: string, field: string, meta: Object | undefined,
-  credentialRef: boolean): string {
+function describedHint(meta: Object | undefined): string {
   const described: string | undefined = meta === undefined ? undefined : getString(meta, 'description');
-  if (described !== undefined && described.length > 0) {
-    return described;
+  return described === undefined ? '' : described;
+}
+
+/**
+ * 写回语义的补充说明（仅结构化项）。
+ *
+ * **按外层类型不同，必须讲清（实测）**：
+ *   - 对象：`set` 一个对象是**逐键合并**，没提到的键保留旧值；
+ *   - 数组：`set` 一个数组是**整体替换**（写成 [] 就真的清空了）。
+ * 这条差异是用户最容易猜错的地方，而猜错的后果是「以为清空了其实没清」
+ * 或「以为保留了其实被删了」——两种都很难察觉。
+ */
+function structHintOf(structType: string): ResourceStr[][] {
+  if (structType === 'object') {
+    return [[$r('app.string.settings_hint_write_merge')]];
   }
-  const parts: string[] = [];  if (credentialRef) {
-    parts.push('凭据引用（不是明文；值由「凭据」页管理）');
+  if (structType === 'array') {
+    return [[$r('app.string.settings_hint_write_replace')]];
+  }
+  return [];
+}
+
+/**
+ * 为一个字段生成**本地化说明片段**（逐级降级到「上游字段名 + 约束」）。
+ *
+ * 返回的是「句子 → 片段」两级数组：句子内片段按空格拼接，句子之间按分号拼接。
+ * 这样模型层可以只带出键与语言无关的取值，不必在这里拼中文（模型层没有 UI 上下文，
+ * `Resource` 之间也无法做字符串拼接）。数字与 `ns.field` 以普通字符串形式带出。
+ *
+ * `described` 非空时沿用旧行为：只显示上游原文，不追加字段名与约束，
+ * 但仍补上写回语义（那是本地补充的、上游没有的事实）。
+ */
+function hintPartsFor(ns: string, field: string, meta: Object | undefined,
+  credentialRef: boolean, structType: string, described: string): ResourceStr[][] {
+  if (described.length > 0) {
+    return structHintOf(structType);
+  }
+  const sentences: ResourceStr[][] = [];
+  if (credentialRef) {
+    sentences.push([$r('app.string.settings_hint_credential_ref')]);
   }
   const min: number | undefined = meta === undefined ? undefined : getNumber(meta, 'min');
   const max: number | undefined = meta === undefined ? undefined : getNumber(meta, 'max');
   if (min !== undefined || max !== undefined) {
-    parts.push(`取值范围 ${min === undefined ? '不限' : min} – ${max === undefined ? '不限' : max}`);
+    const range: ResourceStr[] = [$r('app.string.settings_hint_range')];
+    range.push(min === undefined ? $r('app.string.settings_hint_unlimited') : `${min}`);
+    range.push('–');
+    range.push(max === undefined ? $r('app.string.settings_hint_unlimited') : `${max}`);
+    sentences.push(range);
   }
   const step: number | undefined = meta === undefined ? undefined : getNumber(meta, 'step');
   if (step !== undefined && step > 1) {
-    parts.push(`步长 ${step}`);
+    sentences.push([$r('app.string.settings_hint_step'), `${step}`]);
   }
   if (meta !== undefined) {
     const pattern: Object | undefined = fieldOf(meta, 'pattern');
     if (pattern !== undefined) {
       const source: string | undefined = getString(pattern, 'source');
       if (source !== undefined && source.length > 0) {
-        parts.push(`须匹配 ${source}`);
+        sentences.push([$r('app.string.settings_hint_pattern'), source]);
       }
     }
     if (getBoolean(meta, 'required') === true) {
-      parts.push('必填');
+      sentences.push([$r('app.string.settings_hint_required')]);
     }
   }
-  parts.push(`Host 设置项 ${ns}.${field}`);
-  return parts.join('；');
+  sentences.push([$r('app.string.settings_hint_host_key'), `${ns}.${field}`]);
+  const structHints: ResourceStr[][] = structHintOf(structType);
+  for (let i = 0; i < structHints.length; i++) {
+    sentences.push(structHints[i]);
+  }
+  return sentences;
 }
 
 /** 一个命名空间的投影结果 */
@@ -557,6 +1031,7 @@ export function projectSettingsNamespace(view: Object, writable: boolean): Setti
       (meta === undefined ? '' : (getString(meta, 'role') ?? '')) === META_ROLE_CREDENTIAL_REF;
     const current: Object | undefined = fieldOf(value, field);
     const itemKey: string = `${ns}.${field}`;
+    const recommendations = itemKey === 'action-cards.enabled';
     const minValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'min');
     const maxValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'max');
     const stepValue: number | undefined = meta === undefined ? undefined : getNumber(meta, 'step');
@@ -571,10 +1046,18 @@ export function projectSettingsNamespace(view: Object, writable: boolean): Setti
     } else if (type === SCHEMA_KIND_BOOLEAN) {
       valueType = SettingValueType.BOOLEAN;
     }
+    const structType: string = structOuterType(refs, uid, type);
+    const described: string = recommendations ? '' : describedHint(meta);
+    const recommendationPart: ResourceStr[] = [$r('app.string.settings_recommendation_hint')];
+    const hintParts: ResourceStr[][] = recommendations
+      ? [recommendationPart]
+      : hintPartsFor(ns, field, meta, credentialRef, structType, described);
+    const metaTitle: string = schemaLocalizedText(meta, 'title');
     const base: SettingItem = {
       key: itemKey,
-      label: humanizeKey(field),
-      hint: hintFor(ns, field, meta, credentialRef),
+      label: metaTitle.length > 0 ? metaTitle : humanizeKey(field),
+      hint: described,
+      hintParts: hintParts,
       kind: SettingKind.INFO,
       boolValue: false,
       textValue: '',
@@ -596,7 +1079,7 @@ export function projectSettingsNamespace(view: Object, writable: boolean): Setti
       pattern: patternSource,
       required: meta === undefined ? false : getBoolean(meta, 'required') === true,
       rawJson: current === undefined ? '' : (JSON.stringify(current) ?? ''),
-      structType: structOuterType(refs, uid, type)
+      structType: structType
     };
 
     if (type === SCHEMA_KIND_BOOLEAN) {
@@ -632,19 +1115,16 @@ export function projectSettingsNamespace(view: Object, writable: boolean): Setti
     //
     // Host 不接受写时仍然只读（`readOnly` 已由 `!writable` 置好）。
     base.kind = SettingKind.STRUCT;
-    // 写回语义**按外层类型不同**，必须在说明里讲清（实测）：
-    //   - 对象：`set` 一个对象是**逐键合并**，没提到的键保留旧值；
-    //   - 数组：`set` 一个数组是**整体替换**（写成 [] 就真的清空了）。
-    // 这条差异是用户最容易猜错的地方，而猜错的后果是「以为清空了其实没清」
-    // 或「以为保留了其实被删了」——两种都很难察觉。
-    if (base.structType === 'object') {
-      base.hint = `${base.hint}；写回为逐键合并（未提到的键保留）`;
-    } else if (base.structType === 'array') {
-      base.hint = `${base.hint}；写回为整体替换（未列出的元素会被删除）`;
+    // 通用结构化 schema 投影（只描述形状/约束；不接管路由，也不对具体插件做特判）
+    if (structType === 'array' || structType === 'object') {
+      const structSchema: SettingSchemaNode = settingSchemaNodeOf(refs, uid, 0, new Set<number>());
+      if (structSchema.kind === SettingSchemaKind.ARRAY || structSchema.kind === SettingSchemaKind.OBJECT) {
+        base.structSchema = structSchema;
+      }
     }
-    base.textValue = current === undefined
-      ? '（未设置）'
-      : `${type} · ${scalarText(current).length} 字符`;
+    // 结构化项的"当前值"是一段**给人看的摘要**（`object · 123 字符` / 未设置），
+    // 不含可写回的真值（真值在 `rawJson`）。它不是设置值，因此不放进 `textValue`：
+    // 那里必须是能参与比较与写回的原值。摘要由视图按 `rawJson` / `structType` 现算。
     out.items.push(base);
   }
   return out;
@@ -986,7 +1466,7 @@ export interface PluginItem {
 }
 
 /** 插件健康度（用于设置页的一行摘要） */
-export function pluginSummary(items: PluginItem[]): string {
+export function pluginSummary(items: PluginItem[]): Resource {
   let enabled: number = 0;
   let active: number = 0;
   for (let i = 0; i < items.length; i++) {
@@ -997,7 +1477,7 @@ export function pluginSummary(items: PluginItem[]): string {
       active++;
     }
   }
-  return `${items.length} 个条目 · ${enabled} 已启用 · ${active} 运行中`;
+  return $r('app.string.settings_plugin_summary', items.length, enabled, active);
 }
 
 /**
@@ -1235,6 +1715,10 @@ export interface ModelOption {
   /** 推理强度选项（空 = 不支持） */
   efforts: string[];
   defaultEffort: string;
+  /** 宿主提供的显示文案与附加信息，供支持该形态的选择器读取。 */
+  effortLabels?: string[];
+  supportsReasoning?: boolean;
+  badge?: Object;
 }
 
 /**
@@ -1249,8 +1733,7 @@ export interface ModelOption {
  * 模型 chip 都按这个粒度选择）。provider 名与 id 都保留下来，
  * 以便选择后能构造上游要求的 `{provider, model, reasoningEffort}`。
  *
- * `efforts` 取的是**强度 id 列表**（不是显示名）——下游要把它原样发回上游。
- * 显示名由界面按需查表，不在这里混入。
+ * `efforts` 保留宿主的强度 ID，用于提交选择。`effortLabels` 同顺序保存用于显示的文案。
  */
 export function projectModelCatalog(value: Object | undefined): ModelOption[] {
   const out: ModelOption[] = [];
@@ -1277,6 +1760,7 @@ export function projectModelCatalog(value: Object | undefined): ModelOption[] {
         continue;
       }
       const efforts: string[] = [];
+      const effortLabels: string[] = [];
       let defaultEffort: string = '';
       const reasoning: Object | undefined = getRecord(model, 'reasoning');
       if (reasoning !== undefined) {
@@ -1286,6 +1770,7 @@ export function projectModelCatalog(value: Object | undefined): ModelOption[] {
             const id: string = getString(list[e], 'id') ?? '';
             if (id.length > 0) {
               efforts.push(id);
+            effortLabels.push(getString(list[e], 'name') || id);
             }
           }
         }
@@ -1298,7 +1783,10 @@ export function projectModelCatalog(value: Object | undefined): ModelOption[] {
         modelName: getString(model, 'name') ?? modelId,
         description: getString(model, 'description') ?? '',
         efforts: efforts,
-        defaultEffort: defaultEffort
+        defaultEffort: defaultEffort,
+        effortLabels: effortLabels,
+        supportsReasoning: reasoning !== undefined,
+        badge: getRecord(model, 'badge')
       });
     }
   }

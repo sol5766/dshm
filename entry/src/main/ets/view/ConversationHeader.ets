@@ -26,12 +26,13 @@
  */
 
 import {
-  Fs, HarmonyColor, JobDot, Radius, SemanticColor, Sp, Sz,
-  jobCountLabel, jobDotState, jobDurationText, jobDurationTitle, jobElapsedMs,
+  Fs, HarmonyColor, Radius, Sp, Sz,
+  jobCountLabel, jobDurationText, jobDurationTitle, jobElapsedMs,
   jobListA11y, jobListVisible, jobRowStatusText, matchCounterText, orderedJobs,
-  relativeTime, sessionContextLine
+  relativeTimeText, sessionContextLine
 } from 'appstate';
 import type { SessionJob, SessionStatsInput, TrajectoryItem } from 'appstate';
+import { activateOnKey } from './KeyboardActivation';
 import { TimelineOverview } from './TimelineOverview';
 
 /** 会话头的呈现（视图切换 / 任务条 / 时间总览 / 搜索） */
@@ -105,24 +106,9 @@ export struct ConversationHeader {
    */
   private contextLine(): string {
     const updated: string = this.sessionUpdatedAt > 0
-      ? relativeTime(this.sessionUpdatedAt, Date.now())
+      ? this.plainText(relativeTimeText(this.sessionUpdatedAt, Date.now()))
       : '';
     return sessionContextLine(this.workspaceName, this.modelLabel, updated);
-  }
-
-  /** 状态点 → 语义色（模型给语义 `JobDot`，颜色是视图的事） */
-  private jobDotColor(status: string): Resource {
-    const dot: JobDot = jobDotState(status);
-    if (dot === JobDot.ONGOING) {
-      return SemanticColor.BRAND;
-    }
-    if (dot === JobDot.WARNING) {
-      return SemanticColor.WARNING;
-    }
-    if (dot === JobDot.DONE) {
-      return SemanticColor.CONFIRM;
-    }
-    return SemanticColor.ALERT;
   }
 
   build() {
@@ -154,19 +140,23 @@ export struct ConversationHeader {
         Blank()
         if (this.view === 'trajectory') {
           // E197：官方的"展开/收起所有"（`toolbar.expandTurns`/`collapseTurns`、`expandCalls`/`collapseCalls`）
-          Text('展开全部')
+          Text($r('app.string.conversation_expand_all'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
+            .focusable(true)
+            .onKeyEvent((event: KeyEvent): boolean => activateOnKey(event, (): void => { this.onExpandAll(); }))
             .onClick(() => {
               this.onExpandAll();
             })
-          Text('收起全部')
+          Text($r('app.string.conversation_collapse_all'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
+            .focusable(true)
+            .onKeyEvent((event: KeyEvent): boolean => activateOnKey(event, (): void => { this.onCollapseAll(); }))
             .onClick(() => {
               this.onCollapseAll();
             })
-          Text(`${this.items.length} 条事件`)
+          Text($r('app.string.conversation_event_count', this.items.length))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -224,34 +214,34 @@ export struct ConversationHeader {
   @Builder
   searchBar() {
     Row({ space: Sp.S }) {
-      TextInput({ text: this.searchQuery, placeholder: '在本次会话中搜索…' })
+      TextInput({ text: this.searchQuery, placeholder: $r('app.string.conversation_search_placeholder') })
         .layoutWeight(1)
         .constraintSize({ minHeight: Sz.TOUCH_MIN - 8 })
         .onChange((value: string) => {
           this.onQueryChange(value);
         })
-        .accessibilityText('会话内搜索输入框')
+        .accessibilityText($r('app.string.a11y_search_input'))
       Text(matchCounterText(this.matchPos, this.hitCount))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
-      Text('↑')
-        .fontSize(Fs.SECONDARY)
-        .fontColor($r('sys.color.brand'))
+      Image($r('app.media.dsh_queue_chevron_up_outline')).width(14).height(14).supportSvg2(true)
+
         .padding(Sp.XS)
+        .accessibilityText($r('app.string.a11y_search_previous'))
         .onClick(() => {
           this.onStep(-1);
         })
-      Text('↓')
-        .fontSize(Fs.SECONDARY)
-        .fontColor($r('sys.color.brand'))
+      Image($r('app.media.dsh_queue_chevron_down_outline')).width(14).height(14).supportSvg2(true)
+
         .padding(Sp.XS)
+        .accessibilityText($r('app.string.a11y_search_next'))
         .onClick(() => {
           this.onStep(1);
         })
-      Text('×')
-        .fontSize(Fs.SECONDARY)
-        .fontColor($r('sys.color.font_secondary'))
+      Image($r('app.media.dsh_dock_close_fill')).width(14).height(14).supportSvg2(true)
+
         .padding(Sp.XS)
+        .accessibilityText($r('app.string.a11y_search_close'))
         .onClick(() => {
           this.onCloseSearch();
         })
@@ -259,6 +249,21 @@ export struct ConversationHeader {
     .width('100%')
     .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
     .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  /**
+   * 无障碍文本只接受 `string` 或 `Resource` 两个重载，模型层把它们扩宽成了 `ResourceStr`。
+   * 这里做一次收窄：字符串直接用，资源按当前语言解析。
+   */
+  private a11yText(value: ResourceStr): string {
+    return this.plainText(value);
+  }
+
+  /** 资源或字符串 → 当前语言下的纯字符串（要拼进复合文案时用）。 */
+  private plainText(value: ResourceStr): string {
+    if (typeof value === 'string') { return value; }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? '' : context.resourceManager.getStringSync(value.id);
   }
 
   /**
@@ -277,7 +282,7 @@ export struct ConversationHeader {
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .layoutWeight(1)
-        Text('展开收起全部任务在「轨迹」')
+        Text($r('app.string.conversation_jobs_hint'))
           .fontSize(Fs.CAPTION_XS)
           .fontColor($r('sys.color.font_tertiary'))
       }
@@ -286,9 +291,10 @@ export struct ConversationHeader {
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(orderedJobs(this.jobs), (job: SessionJob) => {
           Row({ space: Sp.XS }) {
-            SymbolGlyph($r('sys.symbol.circle'))
-              .fontSize(Fs.CAPTION_XS)
-              .fontColor([this.jobDotColor(job.status)])
+            Image($r('app.media.dsh_account_loading_outline')).width(16).height(16)
+              .width(Fs.CAPTION_XS).height(Fs.CAPTION_XS)
+
+              .accessibilityLevel('no')
             Text(job.label.length > 0 ? job.label : job.kind)
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_secondary'))
@@ -305,7 +311,7 @@ export struct ConversationHeader {
           .margin({ right: Sp.XS, bottom: Sp.XS })
           .borderRadius(Radius.S)
           .backgroundColor($r('sys.color.background_secondary'))
-          .accessibilityText(jobDurationTitle(job, Date.now()))
+          .accessibilityText(this.a11yText(jobDurationTitle(job, Date.now())))
           // key 带上"每秒刻度"：live 任务的耗时才会走字（读 `jobsTick` 也让刻度成为本组件的真实依赖）
         }, (job: SessionJob) => `${job.id}:${this.jobsTick}`)
       }
@@ -313,6 +319,6 @@ export struct ConversationHeader {
     }
     .width('100%')
     .padding({ left: Sp.M, right: Sp.M, top: Sp.XS })
-    .accessibilityText(jobListA11y(this.jobs))
+    .accessibilityText(this.a11yText(jobListA11y(this.jobs)))
   }
 }

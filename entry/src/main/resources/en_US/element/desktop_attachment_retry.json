@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_attachment_image_loading", "value": "Loading image…" },
+    { "name": "desktop_attachment_image_retry", "value": "Image failed to load; click to retry" }
+  ]
+}

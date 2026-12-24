@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_add_method",
+      "value": "选择添加插件方式"
+    },
+    {
+      "name": "desktop_plugin_add_install",
+      "value": "安装第三方插件"
+    },
+    {
+      "name": "desktop_plugin_add_install_description",
+      "value": "支持 npm 包、Git 仓库和本地目录"
+    },
+    {
+      "name": "desktop_plugin_add_creator",
+      "value": "让 Agent 创建插件"
+    },
+    {
+      "name": "desktop_plugin_add_creator_description",
+      "value": "进入创造模式，制作属于你的 DSH 插件"
+    },
+    {
+      "name": "desktop_plugin_add_creator_checking",
+      "value": "正在确认创造模式是否可用"
+    },
+    {
+      "name": "desktop_plugin_add_creator_unavailable",
+      "value": "暂时不可用，请重新打开菜单重试"
+    },
+    {
+      "name": "desktop_plugin_add_creator_missing",
+      "value": "当前配置未提供创造模式"
+    }
+  ]
+}

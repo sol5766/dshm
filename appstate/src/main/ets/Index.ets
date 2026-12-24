@@ -53,7 +53,7 @@ export {
 } from './model/SpeechPcm';
 
 // ── 会话列表 ──
-export { projectSessionList, sessionListEndpoint, sessionListPayload } from './model/SessionList';
+export { projectSessionList, sessionListEndpoint, sessionListPayload, sessionListStoredTitle } from './model/SessionList';
 export type { SessionListItem, SessionListPage } from './model/SessionList';
 
 // ── 轨迹与待决的呈现层契约 ──
@@ -84,11 +84,13 @@ export {
   formatClock,
   formatDate,
   formatDuration,
+  formatStamp,
   LARGE_OUTPUT_BYTES,
   LARGE_OUTPUT_PREVIEW,
   pendingSortKey,
   previewOutput,
   relativeTime,
+  relativeTimeText,
   riskLabel,
   sessionSubtitle,
   sortPending,
@@ -97,6 +99,10 @@ export {
   toolStateLabel
 } from './model/Present';
 export type { OutputPreview } from './model/Present';
+
+// ── 模型层界面文案钩子（壳层启动时注入解析器）──
+export { setUiTextResolver, uiText } from './model/UiText';
+export type { UiTextResolver } from './model/UiText';
 
 // ── 工作区与文件 ──
 export {
@@ -115,6 +121,7 @@ export type { AgentPresetRow } from './store/SessionHub';
 /** E253：消息反馈行（供界面按 messageId 取用） */
 export type { FeedbackCategory, FeedbackRow } from './store/SessionHub';
 export { presetIsBundled } from './store/SessionHub';
+export type { SettingsPathWrite } from './store/SessionHub';
 /** E135：技能清单行 */
 export type { SkillRow } from './store/SessionHub';
 /** E145：结构化操作回执（中枢产出码+参数，视图层本地化） */
@@ -142,6 +149,7 @@ export {
   SettingOrigin,
   SettingValueType,
   DEFAULT_MODEL_NS,
+  GENERAL_OTHER_OVERRIDES,
   SettingsWriteOutcome,
   settingsDomainOfNs,
   settingsMutateArgs,
@@ -160,6 +168,7 @@ export {
   changedScalarFields,
   checkApiKeyDraft,
   checkBaseURL,
+  invalidPiAiCapacity,
   checkModels,
   checkProtocol,
   checkRoute,
@@ -173,6 +182,12 @@ export {
   piAiFieldPath,
   piAiModelsPath,
   piAiProtocolChoices,
+  piAiReasoningLevelChoices,
+  piAiSchemaDefaultModels,
+  piAiReasoningProtocol,
+  readPiAiReasoningEntries,
+  piAiReasoningWireValid,
+  checkPiAiModelReasoning,
   piAiRoutePath,
   projectPiAiModels,
   projectPiAiProviders,
@@ -180,6 +195,7 @@ export {
   scalarFieldValue
 } from './model/PiAiProviders';
 export type { PiAiFieldCheck, PiAiModelRow, PiAiProviderView } from './model/PiAiProviders';
+export type { PiAiReasoningEntry, PiAiReasoningProblem, PiAiReasoningProtocol } from './model/PiAiProviders';
 export type {
   AboutInfo,
   ConnectionBanner,
@@ -199,6 +215,7 @@ export type {
   SettingsKeyParts,
   SettingsNamespaceItems,
   SettingsNamespaceState,
+  SettingsWriteRecovery,
   SettingsWriteResult
 } from './model/Settings';
 
@@ -212,8 +229,8 @@ export { DiagMode, diagHintOf, diagModeOf, diagTitleOf, filterDiagEntries } from
 export { chatRowOfItemIndex, matchConversationIndices, matchCounterText, matchTrajectoryIndices, stepMatch } from './model/Search';
 
 // ── 详情栏分区（从真实轨迹派生，D3 §3.6） ──
-export { projectDetailSections } from './model/Detail';
-export type { DetailSection } from './model/Detail';
+export { DetailKind, projectDetailSections } from './model/Detail';
+export type { DetailLine, DetailSection } from './model/Detail';
 
 // ── 端侧核心的呈现契约（D6 §2/§6）：阶段、运行时事实、版本行、插件分类、动作可用性 ──
 export {
@@ -252,8 +269,10 @@ export {
 export { Border, Breakpoint, Dur, Fs, Lh, Radius, SemanticColor, Sp, Sz } from './ui/Tokens';
 
 // ── 工具呈现（P2 §11：按工具类别区分呈现；纯函数，可本机直接测） ──
-export { presentTool, toolA11y, toolDefaultExpanded, ToolKind, toolKindLabel, toolKindOf, toolSummaryOf, toolToneOf } from './model/ToolPresentation';
-export { parseMarkdown, parseInline, plainTextOf, MdBlock, MdBlockKind, MdSpan } from './model/Markdown';
+export { patchTargetPath, presentTool, toolA11y, toolDefaultExpanded, ToolKind, toolKindLabel, toolKindOf, toolSummaryOf, toolToneOf } from './model/ToolPresentation';
+export { parseMarkdown, parseInline, plainTextOf, MdBlock, MdBlockKind, MdSpan, MdImage, MdTable, MdTableAlignment,
+  MdTableCell } from './model/Markdown';
+export { MarkdownStreamParser, MarkdownStreamResult } from './model/MarkdownStream';
 export type { ToolPresentation } from './model/ToolPresentation';
 
 // ── 改动对照（P2 §11：编辑类工具出"改了什么"；纯函数，可本机直接测） ──

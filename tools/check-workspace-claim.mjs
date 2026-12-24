@@ -71,7 +71,9 @@ async function runApply(mod, rows, envDir) {
 }
 
 const base = mkdtempSync(join(tmpdir(), 'dshm-claim-gate-'));
-const claimed = join(base, 'Download', 'com.dshm.dshclient');
+// 门禁传给模块的认领目录统一用 POSIX 斜杠：真机注册表里是 POSIX 路径，模块的固定形态
+// 兜底判据按 `/Download/<包名>` 尾段解析；Windows 反斜杠会让尾段正则失配（离线夹具滞后）。
+const claimed = join(base, 'Download', 'com.dshm.dshclient').replace(/\\/g, '/');
 mkdirSync(claimed, { recursive: true });
 const mod = await import(pathToFileURL(resolve(MODULE_REL)).href);
 

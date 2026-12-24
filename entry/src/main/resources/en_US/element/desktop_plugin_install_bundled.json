@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_install_bundled_title",
+      "value": "This plugin ships with DSH"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_description",
+      "value": "Enable it without downloading another copy"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_enable",
+      "value": "Enable now"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_locked",
+      "value": "This plugin ships with DSH; upgrading DSH updates it"
+    },
+    {
+      "name": "desktop_plugin_install_installed_locked",
+      "value": "This plugin is already installed. To upgrade it, uninstall it and install it again"
+    },
+    {
+      "name": "desktop_plugin_install_bundled_refresh_failed",
+      "value": "Could not refresh installed plugins. Retry to enable this plugin."
+    },
+    {
+      "name": "desktop_plugin_install_bundled_changed",
+      "value": "The bundled plugin has changed. Check again before enabling it."
+    }
+  ]
+}

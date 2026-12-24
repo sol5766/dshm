@@ -30,12 +30,12 @@ export struct FilePreviewPane {
     Column() {
       if (this.preview === undefined) {
         Column({ space: Sp.S }) {
-          SymbolGlyph($r('sys.symbol.doc_text')).fontSize(32)   // token-exempt: 空态插画尺寸，不属于排版层级
-            .fontColor([$r('sys.color.font_tertiary')])
-          Text('选择文件以预览')
+          Image($r('app.media.dsh_file_type_markdown')).width(32).height(32)   // token-exempt: 空态插画尺寸，不属于排版层级
+
+          Text($r('app.string.preview_select_file'))
             .fontSize(Fs.SECONDARY)
             .fontColor($r('sys.color.font_secondary'))
-          Text('支持文本、代码、Markdown 与图片')
+          Text($r('app.string.preview_supported'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -63,7 +63,7 @@ export struct FilePreviewPane {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text('投喂')
+        Text($r('app.string.preview_attach'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
           .onClick(() => {
@@ -85,11 +85,11 @@ export struct FilePreviewPane {
   previewBody() {
     if (this.preview!.kind === PreviewKind.TOO_LARGE) {
       Column({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.exclamationmark_triangle')).fontSize(28)   // token-exempt: 空态插画尺寸，不属于排版层级
-          .fontColor([$r('sys.color.warning')])
-        Text('文件过大，未在端侧预览')
+        Image($r('app.media.dsh_action_card_warning')).width(28).height(28)   // token-exempt: 空态插画尺寸，不属于排版层级
+
+        Text($r('app.string.preview_too_large'))
           .fontSize(Fs.SECONDARY)
-        Text(`大小 ${formatBytes(this.preview!.size)}，超过端侧预览上限。可在 Host 侧用工具读取。`)
+        Text(this.resText1($r('app.string.preview_too_large_hint'), formatBytes(this.preview!.size)))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .textAlign(TextAlign.Center)
@@ -100,9 +100,9 @@ export struct FilePreviewPane {
       .justifyContent(FlexAlign.Center)
     } else if (this.preview!.kind === PreviewKind.BINARY) {
       Column({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.doc_text')).fontSize(28)   // token-exempt: 空态插画尺寸，不属于排版层级
-          .fontColor([$r('sys.color.font_tertiary')])
-        Text('二进制文件，无文本预览')
+        Image($r('app.media.dsh_file_type_markdown')).width(28).height(28)   // token-exempt: 空态插画尺寸，不属于排版层级
+
+        Text($r('app.string.preview_binary'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -113,9 +113,10 @@ export struct FilePreviewPane {
       Scroll() {
         Column({ space: Sp.S }) {
           if (this.preview!.truncated) {
-            Text(`仅显示前 ${formatBytes(this.preview!.text.length)}（原文件 ${formatBytes(this.preview!.size)}）`)
+            Text(this.resText2($r('app.string.preview_truncated'),
+              formatBytes(this.preview!.text.length), formatBytes(this.preview!.size)))
               .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.warning'))
+              .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
           }
           Text(this.preview!.text)
@@ -127,6 +128,7 @@ export struct FilePreviewPane {
         .width('100%')
         .padding(Sp.M)
       }
+      .fadingEdge(true)
       .layoutWeight(1)
       .width('100%')
       .align(Alignment.TopStart)
@@ -137,14 +139,28 @@ export struct FilePreviewPane {
   private previewMeta(): string {
     const p: FilePreview = this.preview!;
     const kindText: string = p.kind === PreviewKind.CODE
-      ? `代码 · ${p.language}`
-      : (p.kind === PreviewKind.MARKDOWN ? 'Markdown' : (p.kind === PreviewKind.IMAGE ? '图片' : '文本'));
+      ? this.resText1($r('app.string.preview_kind_code'), p.language)
+      : (p.kind === PreviewKind.MARKDOWN ? 'Markdown'
+        : (p.kind === PreviewKind.IMAGE
+          ? this.resText($r('app.string.preview_kind_image'))
+          : this.resText($r('app.string.preview_kind_text'))));
     const sizeText: string = formatBytes(p.size);
     return sizeText.length > 0 ? `${kindText} · ${sizeText}` : kindText;
   }
 
-  private previewAsNode(): FileNode {
-    return {
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
+  private resText2(res: Resource, a: string, b: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a, b) ?? '';
+  }
+
+  private previewAsNode(): FileNode {    return {
       name: this.preview!.name,
       path: this.preview!.path,
       kind: NodeKind.FILE,

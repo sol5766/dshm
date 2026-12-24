@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_general_app_version", "value": "DSHM app version: %s" },
+    { "name": "desktop_general_core_version", "value": "Local DSH core version: %s" }
+  ]
+}

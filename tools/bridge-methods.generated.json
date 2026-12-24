@@ -3,6 +3,7 @@
     "defined": [
       "allowTitleDrag",
       "cancelNativeCapture",
+      "closeWebPicker",
       "cloudSyncAction",
       "cloudSyncState",
       "deviceControlDiscover",
@@ -19,7 +20,8 @@
       "openFileLocation",
       "openFilePreview",
       "openProjectAbout",
-      "openWebAccountMenu",
+      "openWebActionMenu",
+      "openWebPicker",
       "platformForm",
       "platformHandheld",
       "platformNetworkType",
@@ -37,11 +39,13 @@
       "stopReadAloud",
       "takeNativeCapture",
       "titleButtonInset",
+      "updateWebPicker",
       "writeGlassDiag"
     ],
     "registered": [
       "allowTitleDrag",
       "cancelNativeCapture",
+      "closeWebPicker",
       "cloudSyncAction",
       "cloudSyncState",
       "deviceControlDiscover",
@@ -58,7 +62,8 @@
       "openFileLocation",
       "openFilePreview",
       "openProjectAbout",
-      "openWebAccountMenu",
+      "openWebActionMenu",
+      "openWebPicker",
       "platformForm",
       "platformHandheld",
       "platformNetworkType",
@@ -76,6 +81,7 @@
       "stopReadAloud",
       "takeNativeCapture",
       "titleButtonInset",
+      "updateWebPicker",
       "writeGlassDiag"
     ]
   },

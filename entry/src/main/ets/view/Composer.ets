@@ -26,7 +26,9 @@ import {
   Sp,
   Sz
 } from 'appstate';
+import { activateOnKey } from './KeyboardActivation';
 import { NativeButton, NativeChip } from './NativePrimitives';
+import { ImmersiveCheckbox } from 'platform';
 
 /**
  * 附件条目的展示文本：`名字 · 大小`。
@@ -48,18 +50,6 @@ function attachmentLabel(item: PendingAttachment): string {
  * 猜错会让用户以为点下"插话"才生效，而它其实已经会插话了。
  * 因此未知取值一律**原样带上**，让用户与日志都能看到真实值。
  */
-function placementLabel(placement: string): string {
-  if (placement === 'queued') {
-    return '轮次结束后发送';
-  }
-  if (placement === 'steering') {
-    return '插话（已在打断中）';
-  }
-  if (placement === 'context') {
-    return '作为上下文';
-  }
-  return placement.length > 0 ? placement : '位置未知';
-}
 
 @Component
 export struct Composer {
@@ -203,7 +193,7 @@ export struct Composer {
           })
           .layoutWeight(1)
           .constraintSize({ minHeight: Sz.TOUCH_MIN, maxHeight: Sz.TOUCH_MIN * 5 })
-          .accessibilityText('消息输入框')
+          .accessibilityText($r('app.string.a11y_composer_input'))
 
         this.sendButton()
       }
@@ -218,14 +208,14 @@ export struct Composer {
   @Builder
   offlineNotice() {
     Row({ space: Sp.S }) {
-      SymbolGlyph($r('sys.symbol.wifi_slash'))
-        .fontSize(14)
-        .fontColor([$r('sys.color.warning')])
+      Image($r('app.media.dsh_account_notice')).width(16).height(16)
+        .width(14).height(14)
+
       Text(this.queuedCount > 0
-        ? `离线中：已排队 ${this.queuedCount} 条，连接恢复后按序发送`
-        : '离线中：发送的消息将在连接恢复后按序发送')
+        ? $r('app.string.composer_offline_queued', this.queuedCount)
+        : $r('app.string.composer_offline'))
         .fontSize(Fs.CAPTION)
-        .fontColor($r('sys.color.warning'))
+        .fontColor($r('app.color.desktop_state_warn_label'))
         .layoutWeight(1)
     }
     .width('100%')
@@ -238,11 +228,11 @@ export struct Composer {
   queuePanel() {
     Column({ space: Sp.XS }) {
       Row({ space: Sp.S }) {
-        Text(`待发队列 ${this.queued.length} 条`)
+        Text($r('app.string.composer_queue_count', this.queued.length))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .layoutWeight(1)
-        Text('由 Host 维护')
+        Text($r('app.string.composer_queue_host'))
           .fontSize(Fs.CAPTION_XS)
           .fontColor($r('sys.color.font_tertiary'))
       }
@@ -257,25 +247,31 @@ export struct Composer {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
           Row({ space: Sp.L }) {
-            Text('取回编辑')
+            Text($r('app.string.composer_pull_edit'))
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.brand'))
+              .focusable(true)
+              .onKeyEvent((event: KeyEvent): boolean => activateOnKey(event, (): void => { this.onPullQueued(item.id, item.text); }))
               .onClick(() => {
                 this.onPullQueued(item.id, item.text);
               })
-            Text(placementLabel(item.placement))
+            Text(this.placementLabel(item.placement))
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.font_tertiary'))
             Blank()
-            Text('插话')
+            Text($r('app.string.composer_steer'))
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.brand'))
+              .focusable(true)
+              .onKeyEvent((event: KeyEvent): boolean => activateOnKey(event, (): void => { this.onSteerQueued(item.id); }))
               .onClick(() => {
                 this.onSteerQueued(item.id);
               })
-            Text('移除')
+            Text($r('app.string.composer_remove'))
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.alert'))
+              .focusable(true)
+              .onKeyEvent((event: KeyEvent): boolean => activateOnKey(event, (): void => { this.onRemoveQueued(item.id); }))
               .onClick(() => {
                 this.onRemoveQueued(item.id);
               })
@@ -294,9 +290,9 @@ export struct Composer {
   @Builder
   capabilityNotice() {
     Row({ space: Sp.S }) {
-      SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-        .fontSize(14)
-        .fontColor([$r('sys.color.font_secondary')])
+      Image($r('app.media.dsh_action_card_warning')).width(16).height(16)
+        .width(14).height(14)
+
       Text(this.notice)
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_secondary'))
@@ -315,15 +311,15 @@ export struct Composer {
       Row({ space: Sp.S }) {
         ForEach(this.attachments, (item: PendingAttachment) => {
           Row({ space: Sp.XS }) {
-            SymbolGlyph($r('sys.symbol.paperclip')).fontSize(12)
-              .fontColor([$r('sys.color.font_secondary')])
+            Image($r('app.media.dsh_reference_file')).width(12).height(12)
+
             Text(attachmentLabel(item))
               .fontSize(Fs.CAPTION)
               .maxLines(1)
               .constraintSize({ maxWidth: 160 })
-            Text('×')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.alert'))
+            Image($r('app.media.dsh_dock_close_fill')).width(12).height(12).supportSvg2(true)
+
+              .accessibilityText($r('app.string.a11y_remove_attachment_named', attachmentLabel(item)))
               .onClick(() => {
                 // 以**回执**为键移除，而不是文件名：同名文件可以加两次，
                 // 按名字移除会一次删掉两个（用户以为只删了一个）。
@@ -336,6 +332,7 @@ export struct Composer {
         }, (item: PendingAttachment) => item.receiptId)
       }
     }
+    .fadingEdge(true)
     .scrollable(ScrollDirection.Horizontal)
     .scrollBar(BarState.Off)
     .width('100%')
@@ -351,9 +348,9 @@ export struct Composer {
   toolRow() {
     Row({ space: Sp.XS }) {
       NativeChip({
-        label: '@ 引用',
+        label: this.resText($r('app.string.composer_ref_chip')),
         active: this.panel === 'ref',
-        a11y: '插入文件或会话引用',
+        a11y: $r('app.string.a11y_composer_insert_ref'),
         onTap: () => {
           this.panel = this.panel === 'ref' ? '' : 'ref';
           this.filter = '';
@@ -361,9 +358,9 @@ export struct Composer {
       })
 
       NativeChip({
-        label: '/ 命令',
+        label: this.resText($r('app.string.composer_command_chip')),
         active: this.panel === 'cmd',
-        a11y: '运行命令',
+        a11y: $r('app.string.a11y_composer_run_command'),
         onTap: () => {
           this.panel = this.panel === 'cmd' ? '' : 'cmd';
           this.filter = '';
@@ -371,19 +368,22 @@ export struct Composer {
       })
 
       Button() {
-        SymbolGlyph($r('sys.symbol.paperclip')).fontSize(Sz.TOUCH_MIN / 2)
+        Image($r('app.media.dsh_reference_file')).width(Sz.TOUCH_MIN / 2).height(Sz.TOUCH_MIN / 2)
+          .accessibilityLevel('no')
       }
       .buttonStyle(ButtonStyleMode.TEXTUAL)
-      .accessibilityText('添加附件')
+      .accessibilityText($r('app.string.a11y_composer_attach'))
       .onClick(() => {
         this.onAddAttachment();
       })
 
       // ── 计划模式（官方 ui-plan：输入区的一级 chip；E202 的判据）──
       NativeChip({
-        label: '计划',
+        label: this.resText($r('app.string.composer_plan_chip')),
         active: this.planOn(),
-        a11y: `计划模式：${this.planOn() ? '已开启' : '已关闭'}，点击切换`,
+        a11y: this.planOn()
+          ? $r('app.string.a11y_composer_plan')
+          : $r('app.string.a11y_composer_plan_off'),
         onTap: () => {
           this.onTogglePlan();
         }
@@ -392,12 +392,12 @@ export struct Composer {
       // ── 权限模式：与官方一致的输入区 chip，点开可选预设 ──
       if (this.permissionLabel.length > 0) {
         NativeChip({
-          label: `权限：${this.permissionLabel}`,
+          label: this.resText1($r('app.string.composer_permission_chip'), this.permissionLabel),
           active: this.panel === 'perm',
           disabled: this.permissionOptions.length === 0,
           maxWidth: 160,
           a11y: this.permissionOptions.length === 0
-            ? `当前权限模式：${this.permissionLabel}（宿主未提供可切换的权限预设）`
+            ? $r('app.string.a11y_composer_permission', this.permissionLabel)
             : `当前权限模式：${this.permissionLabel}，点击切换`,
           onTap: () => {
             if (this.permissionOptions.length === 0) {
@@ -415,7 +415,7 @@ export struct Composer {
       NativeChip({
         label: this.modelLabel(),
         maxWidth: 160,
-        a11y: `当前模型：${this.modelLabel()}，点击切换`,
+        a11y: $r('app.string.a11y_composer_model', this.modelLabel()),
         onTap: () => {
           this.onPickModel();
         }
@@ -430,7 +430,8 @@ export struct Composer {
       this.permissionPanel()
     } else {
       Column() {
-        Text(this.panel === 'ref' ? '插入引用' : '运行命令')
+        Text(this.panel === 'ref'
+          ? $r('app.string.composer_insert_ref') : $r('app.string.composer_run_command'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -498,6 +499,7 @@ export struct Composer {
             }, (c: CommandCandidate) => c.name)
           }
         }
+        .fadingEdge(true)
         .height(180)
         .width('100%')
         .scrollBar(BarState.Auto)
@@ -577,11 +579,12 @@ export struct Composer {
         .fontColor($r('sys.color.font_secondary'))
         .width('100%')
       Row({ space: Sp.XS }) {
-        Checkbox({ name: 'permission-risk-ack' })
-          .select(this.permissionAck)
-          .onChange((checked: boolean) => {
+        ImmersiveCheckbox({
+          checked: this.permissionAck,
+          onChange: (checked: boolean): void => {
             this.permissionAck = checked;
-          })
+          }
+        })
         Text(permissionConfirmCopy(this.permissionPending).ack)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
@@ -623,13 +626,15 @@ export struct Composer {
     // 图标色用系统"底色之上"的语义色（此前写死 Color.White，换品牌色/深色模式就不一定对）。
     NativeButton({
       showIcon: true,
-      iconSymbol: this.running ? $r('sys.symbol.xmark') : $r('sys.symbol.arrow_up'),
+      iconSymbol: this.running ? $r('app.media.dsh_dock_close_fill') : $r('app.media.dsh_feedback_paper_plane_outline'),
       iconSize: 18,
       square: true,
       emphasis: 'solid',
       tone: this.running ? 'danger' : 'brand',
       disabled: !(this.running || this.draft.trim().length > 0),
-      a11y: this.running ? '停止当前轮次' : '发送消息',
+      a11y: this.running
+        ? $r('app.string.desktop_chat_stop')
+        : $r('app.string.desktop_chat_send'),
       onTap: () => {
         if (this.running) {
           this.onStop();
@@ -690,6 +695,27 @@ export struct Composer {
       }
     }
     return out;
+  }
+
+  private placementLabel(placement: string): string {
+    if (placement === 'queued') {
+      return this.resText($r('app.string.composer_placement_queued'));
+    }
+    if (placement === 'steering') {
+      return this.resText($r('app.string.composer_placement_steering'));
+    }
+    if (placement === 'context') {
+      return this.resText($r('app.string.composer_placement_context'));
+    }
+    return placement.length > 0 ? placement : this.resText($r('app.string.composer_placement_unknown'));
+  }
+
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
   }
 
   private modelLabel(): string {

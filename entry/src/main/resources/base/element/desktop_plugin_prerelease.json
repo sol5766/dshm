@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_plugin_versions_show_prereleases", "value": "显示预发布版本" },
+    { "name": "desktop_plugin_versions_installed_tag", "value": "已安装" }
+  ]
+}

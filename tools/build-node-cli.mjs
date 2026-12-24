@@ -2,7 +2,7 @@
 /**
  * 编译并自签名随包 `nodecli`。
  *
- * 产物：hostruntime/src/main/resources/resfile/toolchain/node/nodecli
+ * 产物：hostruntime/src/main/resources/resfile/toolchain/node/ 下的 nodecli 与 pnpm-probe.json
  *
  * 为什么需要：
  *   dsh-bili-whale 等插件会 spawn 独立 `node`，而 DSHM Host 只有内嵌
@@ -19,16 +19,19 @@
  *   node tools/build-node-cli.mjs --check
  */
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import nodeRuntimeProvision from '../hostcore/app/node-runtime-provision.cjs';
 import { devecoPath, devecoSdkHomeCandidates } from './lib/deveco-home.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE = join(ROOT, 'hostruntime', 'src', 'main', 'cpp', 'nodecli.c');
-const DEST = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile', 'toolchain', 'node', 'nodecli');
+const RESFILE = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile');
+const DEST = join(RESFILE, nodeRuntimeProvision.BUNDLED_SOURCE_REL);
+const PROBE_MANIFEST = join(RESFILE, nodeRuntimeProvision.PNPM_PROBE_MANIFEST_REL);
 const SELF_SIGN = join(ROOT, 'third_party', 'ohos-selfsign', 'selfsign.js');
 
 function fail(message) {
@@ -60,7 +63,8 @@ function findNativeSdk() {
     candidates.unshift(explicit);
   }
   for (const native of candidates) {
-    const clang = join(native, 'llvm', 'bin', 'aarch64-unknown-linux-ohos-clang');
+    // The target-named shim is a POSIX script in the Windows SDK as well.
+    const clang = join(native, 'llvm', 'bin', process.platform === 'win32' ? 'clang.exe' : 'aarch64-unknown-linux-ohos-clang');
     const sysroot = join(native, 'sysroot');
     if (existsSync(clang) && existsSync(sysroot)) {
       return { clang, sysroot };
@@ -99,11 +103,23 @@ function checkSigned() {
   if (signer.prefix[0] === SELF_SIGN) {
     run(signer.file, [...signer.prefix, DEST, '--check']);
   }
-  console.log(`build-node-cli: OK ${DEST} (${statSync(DEST).size} B)`);
+  const signed = readFileSync(DEST);
+  if (!signed.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) ||
+      !signed.includes(Buffer.from('.codesign\0'))) fail('产物缺少 ELF 或 .codesign');
+  return signed;
+}
+
+function pnpmManifest(signed) {
+  const capability = nodeRuntimeProvision.describeBundledPnpmLauncher(signed);
+  return capability ? JSON.stringify(capability) + '\n' : null;
 }
 
 if (process.argv.includes('--check')) {
-  checkSigned();
+  const signed = checkSigned();
+  const expected = pnpmManifest(signed);
+  const current = existsSync(PROBE_MANIFEST) ? readFileSync(PROBE_MANIFEST, 'utf8') : null;
+  if (current !== expected) fail('pnpm-probe.json 与已签名的 nodecli 不一致');
+  console.log(`build-node-cli: OK ${DEST} (${signed.length} B)`);
   process.exit(0);
 }
 if (!existsSync(SOURCE)) fail(`源码不存在：${SOURCE}`);
@@ -112,6 +128,7 @@ const sdk = findNativeSdk();
 mkdirSync(dirname(DEST), { recursive: true });
 const stage = mkdtempSync(join(tmpdir(), 'dshm-node-cli-build-'));
 const unsigned = join(stage, 'nodecli');
+const stagedManifest = `${PROBE_MANIFEST}.${process.pid}.new`;
 try {
   run(sdk.clang, [
     '--target=aarch64-linux-ohos',
@@ -159,15 +176,17 @@ try {
     }
     run(signer.file, args);
   }
-  const magic = readFileSync(DEST).subarray(0, 4);
-  if (!magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) {
-    fail('签名产物不是 ELF');
-  }
-  checkSigned();
+  const signed = checkSigned();
+  const manifest = pnpmManifest(signed);
+  if (manifest === null) throw new Error('新编译签名的 nodecli 缺少可验证的 pnpm 启动能力');
+  writeFileSync(stagedManifest, manifest);
+  renameSync(stagedManifest, PROBE_MANIFEST);
+  console.log(`build-node-cli: OK ${DEST} (${signed.length} B)`);
   console.log(`build-node-cli: 源码 ${SOURCE}`);
   console.log(`build-node-cli: 签名 ${signer.file}`);
 } finally {
   try {
+    rmSync(stagedManifest, { force: true });
     rmSync(stage, { recursive: true, force: true });
   } catch {
     // 临时目录清理失败不影响产物。

@@ -11,6 +11,7 @@
  */
 
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { resourceManager } from '@kit.LocalizationKit';
 
 export interface CardSession {
   sessionId: string;
@@ -88,31 +89,67 @@ export function readCardState(filesDir: string): CardState {
   }
 }
 
+/**
+ * 取卡片本地化文案；资源/上下文不可用时回落英文常量（**不出现中文字面量**）。
+ * 占位符用 `%1$d/%1$s/%2$s`，取原串后自行替换（`getStringSync(res, args)` 在部分 API 上会崩）。
+ */
+function cardString(res: resourceManager.ResourceManager | undefined, id: Resource, fallback: string,
+  arg1?: string, arg2?: string): string {
+  if (res === undefined) {
+    return fallback;
+  }
+  try {
+    let text: string = res.getStringSync(id.id);
+    if (arg1 !== undefined) {
+      text = text.split('%1$d').join(arg1).split('%1$s').join(arg1);
+    }
+    if (arg2 !== undefined) {
+      text = text.split('%2$s').join(arg2);
+    }
+    return text.length > 0 ? text : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
 /** 状态 → 卡片绑定数据（key 与 UsageCard 的 @LocalStorageProp 一一对应）。 */
-export function buildCardBinding(state: CardState, formDimension: string = '2'): Record<string, string | boolean> {
+export function buildCardBinding(state: CardState, res?: resourceManager.ResourceManager, formDimension: string = '2'): Record<string, string | boolean> {
   const running: boolean = state.session.state === 'running';
   const done: boolean = state.session.state === 'done';
   let sessionTitle: string = state.session.title;
-  if (sessionTitle.length === 0) sessionTitle = running ? '正在执行任务' : '暂无会话';
-  const sessionStateText: string = running ? '执行中' : (done ? '已完成' : '空闲');
+  if (sessionTitle.length === 0) {
+    sessionTitle = cardString(res, $r('app.string.platform_card_no_session'), 'No session');
+  }
+  const sessionStateText: string = running
+    ? cardString(res, $r('app.string.platform_card_state_running'), 'Running')
+    : (done ? cardString(res, $r('app.string.platform_card_state_done'), 'Done')
+      : cardString(res, $r('app.string.platform_card_state_idle'), 'Idle'));
   // 进度在"执行中"和"已完成"都显示（用户反馈：只有"执行中"、看不到第几步）
-  const sessionProgress: string = state.session.step > 0 ? `第 ${state.session.step} 步` : '';
-  const sessionTurnText: string = state.session.turn > 0 ? `第 ${state.session.turn} 轮` : '';
+  const sessionProgress: string = state.session.step > 0
+    ? cardString(res, $r('app.string.platform_card_step'), `Step ${state.session.step}`, String(state.session.step))
+    : '';
+  const sessionTurnText: string = state.session.turn > 0
+    ? cardString(res, $r('app.string.platform_card_turn'), `Round ${state.session.turn}`, String(state.session.turn))
+    : '';
   const useBalance: boolean = state.balance.available && state.balance.display.length > 0;
-  const balanceText: string = useBalance ? `余额 ${state.balance.display}` : '';
+  const balanceText: string = useBalance
+    ? cardString(res, $r('app.string.platform_card_balance'), `Balance ${state.balance.display}`, state.balance.display)
+    : '';
   const balanceValue: string = useBalance ? state.balance.display : '';
-  let updatedText: string = '等待数据';
+  let updatedText: string = cardString(res, $r('app.string.platform_card_waiting'), 'Waiting for data');
   if (state.updatedAt > 0) {
     const d: Date = new Date(state.updatedAt);
     const hh: string = d.getHours() < 10 ? '0' + d.getHours() : String(d.getHours());
     const mm: string = d.getMinutes() < 10 ? '0' + d.getMinutes() : String(d.getMinutes());
-    updatedText = `${hh}:${mm} 更新`;
+    updatedText = cardString(res, $r('app.string.platform_card_updated'), `${hh}:${mm} updated`, `${hh}:${mm}`);
   }
   return {
     'sessionId': state.session.sessionId,
     'sessionTitle': sessionTitle,
     'sessionState': state.session.state,
     'sessionStateText': sessionStateText,
+    /* 稳定布尔：UsageCard 配色只看它，绝不比较本地化文案 */
+    'sessionRunning': running,
     'sessionProgress': sessionProgress,
     'sessionTurnText': sessionTurnText,
     'useBalance': useBalance,

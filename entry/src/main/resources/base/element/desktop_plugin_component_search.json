@@ -1,0 +1,48 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_component_search_title",
+      "value": "包含的组件"
+    },
+    {
+      "name": "desktop_plugin_component_search_filter",
+      "value": "筛选组件"
+    },
+    {
+      "name": "desktop_plugin_component_search_empty",
+      "value": "这个插件包不包含任何组件。"
+    },
+    {
+      "name": "desktop_plugin_component_search_no_matches",
+      "value": "没有匹配的组件。"
+    },
+    {
+      "name": "desktop_plugin_component_search_error",
+      "value": "组件筛选暂时不可用。"
+    },
+    {
+      "name": "desktop_plugin_component_count_total",
+      "value": "共 %1$s 个"
+    },
+    {
+      "name": "desktop_plugin_component_count_running",
+      "value": "%1$s 运行中"
+    },
+    {
+      "name": "desktop_plugin_component_count_off",
+      "value": "%1$s 已停用"
+    },
+    {
+      "name": "desktop_plugin_component_count_failed",
+      "value": "%1$s 异常"
+    },
+    {
+      "name": "desktop_plugin_component_metadata_error",
+      "value": "包元信息错误：%s"
+    },
+    {
+      "name": "desktop_plugin_component_runtime_error",
+      "value": "原因：%s"
+    }
+  ]
+}

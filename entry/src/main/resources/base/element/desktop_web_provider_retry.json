@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_web_provider_read_failed", "value": "无法读取提供方列表，此菜单可能不完整" },
+    { "name": "desktop_web_provider_retry", "value": "重试" },
+    { "name": "desktop_web_provider_automatic", "value": "自动选择" }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_session_menu_pin", "value": "置顶会话" },
+    { "name": "desktop_session_menu_unpin", "value": "取消置顶" },
+    { "name": "desktop_session_menu_mark_read", "value": "标为已读" },
+    { "name": "desktop_session_menu_mark_unread", "value": "标为未读" },
+    { "name": "desktop_session_menu_fork", "value": "分叉会话" },
+    { "name": "desktop_session_menu_copy_id", "value": "复制 Session ID" },
+    { "name": "desktop_session_menu_archive", "value": "归档会话" },
+    { "name": "desktop_session_menu_unarchive", "value": "取消归档" }
+  ]
+}

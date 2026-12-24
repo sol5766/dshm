@@ -42,25 +42,37 @@ export struct ReasoningRow {
   /** 标题：流式 > 有耗时 > 通用措辞（不编读数） */
   private title(): string {
     if (this.item.streaming) {
-      return '思考中…';
+      return this.res($r('app.string.desktop_reasoning_streaming'));
     }
     if (this.item.elapsedMs > 0) {
-      return `已思考 ${formatDuration(this.item.elapsedMs)}`;
+      return this.res1($r('app.string.desktop_reasoning_elapsed'), formatDuration(this.item.elapsedMs));
     }
-    return '思考过程';
+    return this.res($r('app.string.desktop_transcript_reasoning'));
+  }
+
+  /** 资源文案 → 字符串（标题是纯文本拼装，先落成当前语言文本） */
+  private res(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private res1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
   }
 
   build() {
     Column({ space: Sp.XS }) {
       Row({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.lightbulb'))
-          .fontSize(14)   // token-exempt: 行内图标尺寸（搬迁不改视觉；与 Fs.CAPTION 同值但语义不同）
-          .fontColor([$r('sys.color.font_tertiary')])
+        Image($r('app.media.dsh_chat_think_outline')).width(16).height(16)
+          .width(14).height(14)   // token-exempt: 行内图标尺寸（搬迁不改视觉；与 Fs.CAPTION 同值但语义不同）
+
+          .accessibilityLevel('no')
         Text(this.title())
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .layoutWeight(1)
-        Text(this.expanded ? '收起' : '展开')
+        Text(this.expanded
+          ? $r('app.string.desktop_action_fold_collapse')
+          : $r('app.string.desktop_action_fold_expand'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
       }
@@ -75,7 +87,7 @@ export struct ReasoningRow {
     .borderRadius(Radius.S)
     .borderWidth(Border.HAIRLINE)
     .borderColor($r('sys.color.comp_divider'))
-    .accessibilityText(`思考过程，${this.expanded ? '点击收起' : '点击展开'}`)
+    .accessibilityText($r('app.string.a11y_thinking_toggle'))
     .onClick(() => {
       this.onToggle();
     })

@@ -5,12 +5,104 @@ import { join as nativeJoin, posix, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { startupSnapshotSource } from './lib/hmr-startup-snapshot.mjs';
 
+import { bundledOverlayStartupSource, overlayDigest, overlayIndexFile, portableOverlay } from './lib/core-overlay-startup.mjs';
+import { createHash } from 'node:crypto';
+
+function checkOverlayIndex() {
+  const key = 'node_modules/@deepseek-ai/dsh-base/cordis.patch.yml';
+  const core = '/signed/core';
+  const yaml = '[{"config":{"enabled":true}}]';
+  const entries = { [key]: [overlayDigest(yaml), JSON.parse(yaml)] };
+  const payload = JSON.stringify(entries);
+  const baseSource = 'function parsePatchList(binName, file, content, label) {\n\tlet parsed;\n' +
+    '  parsed = JSON.parse(content); reportParse(); return parsed;\n}';
+  const patched = bundledOverlayStartupSource(baseSource, entries, overlayDigest(payload));
+  assert.equal(bundledOverlayStartupSource(patched, entries, overlayDigest(payload)), patched);
+
+  function exercise(source) {
+    function boot(readIndex) {
+      let parses = 0;
+      let indexReads = 0;
+      const env = { DSHM_PLATFORM: 'ohos', DSHM_DEVICE_FORM: 'desktop', DSHM_WORKBENCH_STARTUP: '1', DSHM_CORE_DIR: core };
+      const parse = runInNewContext(source + '\nparsePatchList', {
+        process: { env }, join: posix.join, structuredClone,
+        __require: name => { assert.equal(name, 'node:crypto'); return { createHash }; },
+        readFileSync: file => {
+          assert.equal(file, core + '/' + overlayIndexFile);
+          indexReads++;
+          return Buffer.from(readIndex());
+        },
+        reportParse: () => parses++,
+      });
+      const load = (path = core + '/' + key, text = yaml, label = 'overlay') => parse('dsh', path, text, label);
+      return { env, load, parses: () => parses, indexReads: () => indexReads };
+    }
+    const live = boot(() => payload);
+    live.load()[0].config.enabled = false;
+    assert.equal(live.load()[0].config.enabled, true, 'one caller mutated another overlay');
+    assert.equal(live.parses(), 0, 'identical indexed YAML should use the fast path');
+    assert.equal(live.indexReads(), 1);
+    assert.equal(live.load(undefined, '[{"changed":1}]')[0].changed, 1);
+    assert.equal(live.parses(), 1, 'modified YAML must run the original parser');
+    assert.throws(() => live.load(undefined, 'malformed YAML'), /JSON/);
+    live.load('/user/cordis.patch.yml');
+    live.load(core + '/node_modules/other/cordis.patch.yml');
+    live.load(undefined, yaml, 'patches');
+    live.env.DSHM_DEVICE_FORM = 'phone';
+    live.load();
+    live.env.DSHM_DEVICE_FORM = 'desktop';
+    live.env.DSHM_WORKBENCH_STARTUP = '0';
+    live.load();
+    assert.equal(live.parses(), 6, 'external, unlisted, non-overlay and inactive scopes must use the original parser');
+    for (const readIndex of [() => JSON.stringify({ [key]: [overlayDigest(yaml), []] }), () => '{', () => { throw Error('missing'); }]) {
+      const invalid = boot(readIndex);
+      assert.equal(invalid.load()[0].config.enabled, true);
+      assert.equal(invalid.parses(), 1, 'an unverifiable packaged index must fall back');
+    }
+  }
+  exercise(patched);
+  for (const [before, after] of [
+    [' === entry[0]', ' !== ""'],
+    ['return structuredClone(entry[1])', 'return entry[1]'],
+    [' === ' + JSON.stringify(overlayDigest(payload)), ' !== ""'],
+  ]) {
+    const mutant = patched.replace(before, after);
+    assert.notEqual(mutant, patched);
+    assert.throws(() => exercise(mutant), 'mutation escaped the behavioral checks: ' + before);
+  }
+  const alias = { id: 'shared' };
+  const cycle = {}; cycle.self = cycle;
+  assert.ok(portableOverlay([{ config: { plain: true, nil: null, order: [2, 1] } }]));
+  for (const value of [[alias, alias], cycle, new Date(), Object.create(null), [, 1], { get value() { throw Error('getter executed'); } }]) {
+    assert.equal(portableOverlay(value), false, 'non-JSON object or reference semantics must be rejected');
+  }
+}
+
+if (process.argv.includes('--self-test')) {
+  checkOverlayIndex();
+  if (process.argv.includes('--overlay-only')) {
+    console.log('PASS packaged overlay lookup, independent result copies and verified fallbacks');
+    process.exit(0);
+  }
+}
+
 const arg = process.argv.indexOf('--stage');
 if (arg === -1 || !process.argv[arg + 1]) throw new Error('Use --stage <packed core tree>');
 const { basename, dirname, join, relative, sep } = posix;
 const root = resolve(process.argv[arg + 1], 'node_modules/@deepseek-ai');
 const originalApp = readFileSync(nativeJoin(root, 'dsh-app-boot/lib/index.js'), 'utf8');
 const originalHmr = readFileSync(nativeJoin(root, 'dsh-hmr/lib/index.js'), 'utf8');
+if (process.argv.includes('--self-test')) {
+  const core = resolve(process.argv[arg + 1]);
+  const payload = readFileSync(nativeJoin(core, overlayIndexFile));
+  const entries = JSON.parse(payload);
+  assert.equal(bundledOverlayStartupSource(originalApp, entries, overlayDigest(payload)), originalApp,
+    'packed app loader must bind the exact emitted index');
+  for (const [file, [digest, overlays]] of Object.entries(entries)) {
+    assert.equal(overlayDigest(readFileSync(nativeJoin(core, file))), digest, 'packed YAML changed: ' + file);
+    assert.ok(portableOverlay(overlays), 'nonportable indexed overlay: ' + file);
+  }
+}
 const app = startupSnapshotSource(originalApp, 'app');
 const hmr = startupSnapshotSource(originalHmr, 'hmr');
 assert.equal(app, originalApp, 'packed app boot is missing the startup snapshot');
@@ -155,10 +247,16 @@ async function checkWatcher(source, trackInitial) {
   });
   const calls = [];
   const turn = () => new Promise(resolve => setImmediate(resolve));
+  let registered = false;
   const pending = watchConfig({ effect: callback => callback(), logger: { warn() {} } },
-    patchName, {}, (...args) => calls.push(args), () => false, trackInitial);
+    patchName, {}, (...args) => calls.push(args), () => false, trackInitial).then(dispose => {
+    registered = true;
+    return dispose;
+  });
   await turn();
   watcher.emit('add', patchName);
+  await turn();
+  assert.equal(registered, false, 'watchConfig must wait for the initial scan even after the first file event');
   watcher.emit('ready');
   const stop = await pending;
   await turn();
@@ -172,16 +270,73 @@ async function checkWatcher(source, trackInitial) {
   assert.deepEqual(calls, trackInitial ? [[true], [false], [false], [false]] : [[], [], [], []]);
 }
 
+function checkBundledOverlayCache(source) {
+  const root = '/signed/core';
+  const bundle = root + '/node_modules/sample/overlay.yml';
+  const user = '/local/profiles/ondevice/cordis.patch.yml';
+  const config = { DSHM_PLATFORM: 'ohos', DSHM_DEVICE_FORM: 'desktop',
+    DSHM_WORKBENCH_STARTUP: '1', DSHM_CORE_DIR: root };
+  const originals = new Map([[bundle, '[{"config":{"option":{"__jsExpr":"test"}}}]'], [user, '[]']]);
+  let reads = 0;
+  let parses = 0;
+  const load = runInNewContext(between(source, 'const dshmBundledOverlays =', '\n/** Convert inserted') +
+    '\nloadOverlayPatches', {
+    process: { env: config }, structuredClone,
+    readFileSync: file => {
+      reads++;
+      if (!originals.has(file)) throw missing();
+      return originals.get(file);
+    },
+    parsePatchList: (_bin, _file, value) => { parses++; return JSON.parse(value); },
+  });
+  const initial = load('dsh', bundle);
+  initial[0].config.option.__jsExpr = 'changed after parse';
+  const repeated = load('dsh', bundle, text => assert.equal(text, originals.get(bundle)));
+  assert.equal(repeated[0].config.option.__jsExpr, 'test');
+  repeated[0].config.option.__jsExpr = 'changed after reuse';
+  assert.equal(load('dsh', bundle)[0].config.option.__jsExpr, 'test');
+  assert.equal(reads, 3, 'a cache hit must still read the file');
+  assert.equal(parses, 1, 'identical shipped overlays skip repeated parsing');
+  originals.set(bundle, '[{"config":{"option":2}}]');
+  assert.equal(load('dsh', bundle)[0].config.option, 2);
+  originals.set(bundle, 'invalid');
+  assert.throws(() => load('dsh', bundle), /Unexpected token/);
+  originals.delete(bundle);
+  assert.throws(() => load('dsh', bundle), /failed to read overlay/);
+  load('dsh', user);
+  load('dsh', user);
+  assert.equal(parses, 5, 'user overlays are always parsed');
+  originals.set(bundle, '[]');
+  load('dsh', bundle);
+  config.DSHM_DEVICE_FORM = 'phone';
+  load('dsh', bundle);
+  assert.equal(parses, 7, 'phone overlays bypass desktop reuse');
+  config.DSHM_DEVICE_FORM = 'desktop';
+  for (let i = 0; i < 24; i++) {
+    const file = bundle + i;
+    originals.set(file, '[]');
+    load('dsh', file);
+  }
+  load('dsh', bundle);
+  assert.equal(parses, 32, 'the oldest parsed overlay is evicted at capacity');
+}
+
 await checkRefresh(hmr);
 await checkWatcher(hmr, true);
 await checkWatcher(hmr, false);
+checkBundledOverlayCache(app);
 if (process.argv.includes('--self-test')) {
   await assert.rejects(() => checkRefresh(hmr.replace('const snapshot = initial ? startupSnapshot : undefined;',
     'const snapshot = startupSnapshot;')));
   await assert.rejects(() => checkRefresh(hmr.replace('snapshot.manifest === manifest && ', '')));
   await assert.rejects(() => checkRefresh(hmr.replace('startupSnapshot = undefined;', '')));
   await assert.rejects(() => checkWatcher(hmr.replace('onChange(path, pending)', 'onChange(path, true)'), true));
+  await assert.rejects(() => checkWatcher(hmr.replace('await ready.promise;', ''), true),
+    /watchConfig must wait for the initial scan/);
   assert.throws(() => startupSnapshotSource(startupSnapshotSource(app, 'app', false)
     .replace('function loadOverlayPatches(', 'function loadOverlayPatchesChanged('), 'app'));
+  assert.throws(() => checkBundledOverlayCache(app.replace('cached?.content === content', 'cached !== void 0')));
+  assert.throws(() => checkBundledOverlayCache(app.replace('return structuredClone(cached.patches);', 'return cached.patches;')));
+  assert.throws(() => checkBundledOverlayCache(app.replace('!file.startsWith(core + "/node_modules/") || ', '')));
 }
-console.log('PASS HMR startup snapshot, unchanged input reuse, concurrent writes, mutable profiles and live watcher events');
+console.log('PASS HMR startup snapshot, bundled overlay reuse, concurrent writes, mutable profiles and live watcher events');

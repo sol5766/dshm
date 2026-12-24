@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_general_app_version", "value": "DSHM 应用版本：%s" },
+    { "name": "desktop_general_core_version", "value": "本机 DSH 核心版本：%s" }
+  ]
+}

@@ -34,14 +34,20 @@ export {
   buildWebClipboardPasteScript,
   readWebClipboardPayload,
   requestClipboardReadPermission,
-  WEB_CLIPBOARD_PASTE_SHIM_JS
+  WEB_CLIPBOARD_PASTE_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
 } from './system/WebClipboard';
 export type { WebClipboardPayload } from './system/WebClipboard';
 export { WEB_MOUSE_SELECTION_SHIM_JS } from './system/WebSelection';
 export { hapticTap } from './system/Haptic';
 export { isOpenableUrl, openExternalUrl, OPEN_LINK_CTX_KEY } from './system/OpenLink';
 // ArkWeb 网页下载落地（Session 日志 / 工作区文件）：见 system/WebDownloads.ets
-export { installWebDownloadDelegate, safeDownloadName } from './system/WebDownloads';
+export {
+  installWebDownloadDelegate,
+  installScopedWebDownloadDelegate,
+  safeDownloadName,
+  saveCachedDownload
+} from './system/WebDownloads';
 // 原生朗读（TextReader 优先，textToSpeech 兜底）：见 system/ReadAloud.ets
 export { ReadAloud } from './system/ReadAloud';
 export { shareText } from './system/ShareBoard';
@@ -85,7 +91,12 @@ export { FloatingBallService, fetchFloatingStatus } from './system/FloatingBall'
 export { OcrService } from './system/OcrService';
 export type { FloatingStatus } from './system/FloatingBall';
 // ── 沉浸光感材质工具（API 26 uiMaterial；docs/280 步①② 的共享单源）──
-export { immersiveMaterialOf, immersiveMaterialSupported, dialogMaterial, shellMaterial, controlMaterial, adaptiveMaterial, tintedMaterial, actionButtonMaterial } from './ui/ImmersiveMaterialKit';
+export { immersiveMaterialOf, immersiveMaterialSupported, dialogMaterial, shellMaterial, controlMaterial,
+  composerMaterial, composerButtonMaterial, actionButtonMaterial, settingsGlassMaterial,
+  adaptiveMaterial, tintedMaterial, toggleMaterial }
+  from './ui/ImmersiveMaterialKit';
+// ── 沉浸光感开关 / 勾选控件（共享单源；phone 与 entry 统一使用）──
+export { ImmersiveSwitch, ImmersiveCheckbox } from './ui/ImmersiveControls';
 
 // ── 输入设备采集（P3：输入模态的**真实事实**来源；SDK 枚举，不靠形态猜） ──
 export { readInputSources, watchInputSources } from './system/InputDevices';
@@ -121,6 +132,9 @@ export {
   MAX_ATTACHMENT_BYTES,
   PickOutcome,
   pickDocument,
+  pickDocumentUris,
+  readDocumentBytes,
+  readDocumentUri,
   pickImage,
   pickFolder,
   // 【2026-10-03】"用户可见目录 + agent 可读写删"用到的两件设备能力
@@ -150,12 +164,12 @@ export {
   // 曾经写死 `'1.1.0 (1010000)'` 而包已到 1.1.2 —— 上架自检的 P0，见 docs/163。
   readAppVersionText
 } from './system/FilePicker';
-export type { PickedFile, PickedFolder } from './system/FilePicker';
+export type { PickedDocumentBytes, PickedDocumentUris, PickedFile, PickedFolder } from './system/FilePicker';
 export { takePhoto } from './system/CameraPicker';
 // 【2026-10-06】目录授权的**持久化与跨启动恢复**（`persistPermission` 记下来 +
 // 启动 `activatePermission` 启用回来）。手持档"侧边栏工作区文件"选完当场能读、重启后也能读
 // 靠的就是这一对；判据与真机原始读数见 docs/105。
-export { rememberFolderGrant, restoreFolderGrants, storedGrants, setUmlWorkspaceRoot, clearUmlWorkspaceRootOnConflict } from './system/FolderGrants';
+export { rememberFolderGrant, restoreFolderGrants, restoredWorkspacePickerPaths, storedGrants, setUmlWorkspaceRoot, clearUmlWorkspaceRootOnConflict } from './system/FolderGrants';
 export type { FolderGrant, GrantOutcome } from './system/FolderGrants';
 // 【2026-10-29，docs/298 P0】华为账号（Account Kit）与云盘（Drive Kit / CloudFoundationKit）
 // 的**能力封装**。只给机制：能力探测、缓存暂存、上传/下载/列目录/删除、登录按钮参数。
@@ -208,7 +222,7 @@ export {
   uriFromPath
 } from './system/FilePreview';
 /** E147：字符串资源取值入口（状态字符串不能用 `$r`，须经此函数） */
-export { localized, localizedOr } from './system/Strings';
+export { localized, localizedOr, localizedArgs, bindStringsContext, boundStringsContext, t, tf } from './system/Strings';
 
 // ── 窗口与形态 ──
 export {
@@ -227,6 +241,9 @@ export {
   // 非折叠屏早退，既有行为不变。见 WindowRegistry 里的策略说明。
   applyFoldableOrientation,
   releaseFoldableOrientation,
+  // 【2026-12-07】系统窗口标题（「会话名 — 产品名」/ 面板打开时只显示产品名）。
+  // 只在 WindowRegistry 里实现一份；EntryAbility 在会话切换与面板开合处调用。
+  setWindowTitle,
   WindowKind
 } from './window/WindowRegistry';
 export type { WindowParams } from './window/WindowRegistry';
@@ -291,4 +308,5 @@ export type { ScanPersistedFile } from './system/DocumentScan';
 // 启动分段标记（docs/201 §3-P2）：S0–S7 双时间戳 + JSONL，供启动耗时取证与回归对比。
 export { StartupPhase, startupMarks } from './diagnostics/StartupMarks';
 export { Border, Breakpoint, Dur, Fs, Lh, Radius, SemanticColor, Sp, Sz } from './ui/Tokens';
+export { forgetMotionPreference, motionDuration, systemReduceMotion } from './ui/Motion';
 export { WEB_TITLE_SURFACE_JS } from './window/WebTitleSurface';

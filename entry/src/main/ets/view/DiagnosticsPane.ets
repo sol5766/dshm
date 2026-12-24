@@ -13,13 +13,16 @@ import {
   DiagReport,
   formatClock,
   Fs,
+  Lh,
   Radius,
   Sp,
   Sz
 } from 'appstate';
+import { ImmersiveSwitch } from 'platform';
 
 @Component
 export struct DiagnosticsPane {
+  @Prop desktopSettings: boolean = false;
   @Prop report: DiagReport = {
     entries: [], healthy: false, generatedAt: 0, versionVerdict: '',
     versionMessage: '', versionAdvice: '', tableStats: '', surface: ''
@@ -34,11 +37,12 @@ export struct DiagnosticsPane {
    */
   @Prop entries: DiagEntry[] = [];
   /** 模式化标题与说明（本地核心 / 远程 Host / 未接线） */
-  @Prop modeTitle: string = '连接诊断';
+  @Prop modeTitle: string = '';
   @Prop modeHint: string = '';
   /** 是否允许展示协议旁路日志（默认关闭，D1 §7.8.3） */
   @Prop traceEnabled: boolean = false;
   @Prop traceLines: string[] = [];
+  @Prop codeFamily: string = 'monospace';
 
   onRerun: () => void = () => {
   };
@@ -64,29 +68,34 @@ export struct DiagnosticsPane {
     Column() {
       Row({ space: Sp.S }) {
         Button() {
-          SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(18)
+          Image($r('app.media.dsh_browser_chevron_left_outline')).width(18).height(18)
+            .accessibilityLevel('no')
         }
         .buttonStyle(ButtonStyleMode.TEXTUAL)
+        .id('desktopDiagnosticsBack').key('desktopDiagnosticsBack')
+        .constraintSize({ minWidth: this.desktopSettings ? 36 : undefined })
+        .accessibilityText($r('app.string.desktop_general_diagnostics_back'))
         .onClick(() => {
           this.onBack();
         })
-        Text(this.modeTitle)
+        Text(this.modeTitle.length > 0 ? this.modeTitle : this.resText($r('app.string.diagnostics_title')))
           .fontSize(Fs.TITLE_S)
           .fontWeight(FontWeight.Medium)
           .layoutWeight(1)
-        Button(this.running ? '诊断中…' : '重新诊断')
+        Button(this.running ? $r('app.string.diagnostics_running') : $r('app.string.diagnostics_rerun'))
           .buttonStyle(ButtonStyleMode.NORMAL)
           .fontSize(Fs.CAPTION)
           .enabled(!this.running)
           .onClick(() => {
             this.onRerun();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
       }
       .width('100%')
       .height(Sz.TOUCH_MIN + 8)
       .padding({ left: Sp.S, right: Sp.M })
 
-      Divider().color($r('sys.color.comp_divider'))
+      Divider().color($r('app.color.desktop_hairline_l2'))
 
       Scroll() {
         Column({ space: Sp.M }) {
@@ -99,6 +108,7 @@ export struct DiagnosticsPane {
         .width('100%')
         .padding(Sp.M)
       }
+      .fadingEdge(true)
       .layoutWeight(1)
       .width('100%')
       .align(Alignment.TopStart)
@@ -111,17 +121,17 @@ export struct DiagnosticsPane {
   @Builder
   summaryCard() {
     Row({ space: Sp.M }) {
-      SymbolGlyph(this.report.healthy ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.exclamationmark_triangle'))
-        .fontSize(28)
-        .fontColor([this.report.healthy ? $r('sys.color.confirm') : $r('sys.color.alert')])
+      Image(this.report.healthy ? $r('app.media.dsh_remote_feedback_check') : $r('app.media.dsh_action_card_warning')).width(16).height(16)
+        .width(28).height(28)
+
       Column({ space: 2 }) {
-        Text(this.report.healthy ? '连接健康' : '连接存在问题')
+        Text(this.report.healthy ? $r('app.string.diagnostics_healthy') : $r('app.string.diagnostics_unhealthy'))
           .fontSize(Fs.BODY)
           .fontWeight(FontWeight.Medium)
           .width('100%')
         Text(this.report.generatedAt > 0
-          ? `生成于 ${formatClock(this.report.generatedAt)}`
-          : '尚未诊断')
+          ? $r('app.string.diagnostics_generated_at', formatClock(this.report.generatedAt))
+          : $r('app.string.diagnostics_not_run'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -131,7 +141,7 @@ export struct DiagnosticsPane {
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
@@ -140,16 +150,16 @@ export struct DiagnosticsPane {
       ForEach(this.entries, (entry: DiagEntry) => {
         Column({ space: Sp.XS }) {
           Row({ space: Sp.S }) {
-            SymbolGlyph(entry.passed ? $r('sys.symbol.checkmark_circle') : $r('sys.symbol.xmark_circle'))
-              .fontSize(16)
-              .fontColor([entry.passed ? $r('sys.color.confirm') : $r('sys.color.alert')])
+            Image(entry.passed ? $r('app.media.dsh_remote_feedback_check') : $r('app.media.dsh_plan_mode_close')).width(16).height(16)
+              .width(16).height(16)
+
             Text(entry.name)
               .fontSize(Fs.SECONDARY)
               .fontWeight(FontWeight.Medium)
               .layoutWeight(1)
-            Text(entry.passed ? '通过' : '未通过')
+            Text(entry.passed ? $r('app.string.diagnostics_passed') : $r('app.string.diagnostics_failed'))
               .fontSize(Fs.CAPTION)
-              .fontColor(entry.passed ? $r('sys.color.confirm') : $r('sys.color.alert'))
+              .fontColor(entry.passed ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_error_primary'))
           }
           .width('100%')
 
@@ -160,9 +170,9 @@ export struct DiagnosticsPane {
 
           if (!entry.passed && entry.advice.length > 0) {
             Row({ space: Sp.XS }) {
-              Text('建议：')
+              Text($r('app.string.diagnostics_advice'))
                 .fontSize(Fs.CAPTION)
-                .fontColor($r('sys.color.brand'))
+                .fontColor($r('app.color.desktop_state_business_primary'))
               Text(entry.advice)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_secondary'))
@@ -171,17 +181,17 @@ export struct DiagnosticsPane {
             .width('100%')
             .padding(Sp.S)
             .borderRadius(Radius.S)
-            .backgroundColor($r('sys.color.background_primary'))
+            .backgroundColor($r('app.color.desktop_surface_layer1'))
           }
         }
         .width('100%')
         .padding(Sp.M)
         .borderRadius(Radius.M)
-        .backgroundColor($r('sys.color.background_secondary'))
+        .backgroundColor($r('app.color.desktop_surface_layer2'))
       }, (entry: DiagEntry) => entry.name)
 
       if (this.entries.length === 0) {
-        Text(this.modeHint.length > 0 ? this.modeHint : '点「重新诊断」开始五项判定。')
+        Text(this.modeHint.length > 0 ? this.modeHint : this.resText($r('app.string.diagnostics_start_hint')))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -195,13 +205,13 @@ export struct DiagnosticsPane {
   @Builder
   compatCard() {
     Column({ space: Sp.XS }) {
-      Text('兼容面自检')
+      Text($r('app.string.diagnostics_compat_title'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
 
       Row({ space: Sp.S }) {
-        Text('版本判定')
+        Text($r('app.string.diagnostics_version_verdict'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .layoutWeight(1)
@@ -219,14 +229,14 @@ export struct DiagnosticsPane {
       if (this.report.versionAdvice.length > 0) {
         Text(this.report.versionAdvice)
           .fontSize(Fs.CAPTION)
-          .fontColor($r('sys.color.warning'))
+          .fontColor($r('app.color.desktop_state_warn_label'))
           .width('100%')
       }
 
-      Divider().color($r('sys.color.comp_divider'))
+      Divider().color($r('app.color.desktop_hairline_l2'))
 
       Row({ space: Sp.S }) {
-        Text('接口面')
+        Text($r('app.string.diagnostics_surface'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .layoutWeight(1)
@@ -238,7 +248,7 @@ export struct DiagnosticsPane {
       .width('100%')
 
       Row({ space: Sp.S }) {
-        Text('端点上表')
+        Text($r('app.string.diagnostics_table'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .layoutWeight(1)
@@ -251,31 +261,35 @@ export struct DiagnosticsPane {
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   private verdictLabel(): string {
     if (this.report.versionVerdict === 'supported') {
-      return '受支持';
+      return this.resText($r('app.string.diagnostics_verdict_supported'));
     }
     if (this.report.versionVerdict === 'unverified') {
-      return '未验证';
+      return this.resText($r('app.string.diagnostics_verdict_unverified'));
     }
     if (this.report.versionVerdict === 'incompatible') {
-      return '不兼容';
+      return this.resText($r('app.string.diagnostics_verdict_incompatible'));
     }
-    return '未知';
+    return this.resText($r('app.string.diagnostics_verdict_unknown'));
+  }
+
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
   }
 
   private verdictColor(): ResourceColor {
     if (this.report.versionVerdict === 'supported') {
-      return $r('sys.color.confirm');
+      return $r('app.color.desktop_state_success_primary');
     }
     if (this.report.versionVerdict === 'unverified') {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_warn_label');
     }
     if (this.report.versionVerdict === 'incompatible') {
-      return $r('sys.color.alert');
+      return $r('app.color.desktop_state_error_primary');
     }
     return $r('sys.color.font_tertiary');
   }
@@ -286,26 +300,28 @@ export struct DiagnosticsPane {
     Column({ space: Sp.S }) {
       Row({ space: Sp.S }) {
         Column({ space: 2 }) {
-          Text('协议旁路日志')
+          Text($r('app.string.diagnostics_trace_title'))
             .fontSize(Fs.SECONDARY)
             .width('100%')
-          Text('只记录 RPC 方法名与耗时、WS 帧类型与大小，不含消息内容')
+          Text($r('app.string.diagnostics_trace_hint'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
         }
         .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.traceEnabled })
-          .onChange((on: boolean) => {
+        ImmersiveSwitch({
+          isOn: this.traceEnabled,
+          onChange: (on: boolean): void => {
             this.onToggleTrace(on);
-          })
+          }
+        })
       }
       .width('100%')
 
       if (this.traceEnabled) {
         Column({ space: 2 }) {
           if (this.traceLines.length === 0) {
-            Text('暂无记录。触发一次会话操作后再回来查看。')
+            Text($r('app.string.diagnostics_trace_empty'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
@@ -313,7 +329,7 @@ export struct DiagnosticsPane {
             ForEach(this.traceLines, (line: string, index: number) => {
               Text(line)
                 .fontSize(Fs.CAPTION_XS)
-                .fontFamily('monospace')
+                .fontFamily(this.codeFamily)
                 .fontColor($r('sys.color.font_secondary'))
                 .width('100%')
             }, (line: string, index: number) => `trace-${index}`)
@@ -322,58 +338,64 @@ export struct DiagnosticsPane {
         .width('100%')
         .padding(Sp.S)
         .borderRadius(Radius.S)
-        .backgroundColor($r('sys.color.background_primary'))
+        .backgroundColor($r('app.color.desktop_surface_layer1'))
         .constraintSize({ maxHeight: 200 })
       }
     }
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 
   @Builder
   actionsCard() {
     Column({ space: Sp.S }) {
       Row({ space: Sp.S }) {
-        Button('导出日志')
+        Button($r('app.string.diagnostics_export'))
           .buttonStyle(ButtonStyleMode.NORMAL)
           .fontSize(Fs.CAPTION)
           .layoutWeight(1)
           .onClick(() => {
             this.onExportLog();
           })
-        Button('清理离线缓存')
+          .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
+        Button($r('app.string.diagnostics_clear_cache'))
           .buttonStyle(ButtonStyleMode.NORMAL)
           .fontSize(Fs.CAPTION)
           .layoutWeight(1)
           .onClick(() => {
             this.onClearCache();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
         // 本地调试第二步：从"哪一项没过"下钻到"哪一步错了"（token→cookie→/api→WS 逐步证据）
-        Button('协议往返验证')
+        Button($r('app.string.diagnostics_roundtrip'))
           .buttonStyle(ButtonStyleMode.NORMAL)
           .fontSize(Fs.CAPTION)
           .layoutWeight(1)
           .onClick(() => {
             this.onOpenPoc();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.M).height(36)
       }
       .width('100%')
 
-      Text('导出日志已做脱敏处理：不含 token、cookie、设备密钥与消息内容（D1 §11.5 S4）。')
+      // R15 回归 R15-REG-03：两句长说明会折行，显式行高与其它说明行一致（12/18）。
+      Text($r('app.string.diagnostics_export_note'))
         .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
 
-      Text('bm、aa、hilog、hidumper 或 hdc 不可用时，不模拟系统命令结果。本页与导出的本应用报告是 DSHM 的诊断出口；报告不是整机系统日志。')
+      Text($r('app.string.desktop_settings_r14_diagnostics_note'))
         .fontSize(Fs.CAPTION)
+        .lineHeight(Fs.CAPTION * Lh.BODY)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
     }
     .width('100%')
     .padding(Sp.M)
     .borderRadius(Radius.M)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor($r('app.color.desktop_surface_layer2'))
   }
 }

@@ -1,0 +1,24 @@
+{
+  "string": [
+    { "name": "desktop_cot_translation_provider", "value": "翻译服务" },
+    { "name": "desktop_cot_translation_bing", "value": "Bing" },
+    { "name": "desktop_cot_translation_google", "value": "Google" },
+    { "name": "desktop_cot_translation_account", "value": "DeepSeek Flash · 账号（付费）" },
+    { "name": "desktop_cot_translation_official", "value": "DeepSeek Flash · 官方 API（付费）" },
+    { "name": "desktop_cot_translation_unavailable_provider", "value": "%1$s — 不可用" },
+    { "name": "desktop_cot_translation_unavailable_provider_note", "value": "此服务暂不可用，请配置 DeepSeek 账号或官方 API 服务，或选择可用的翻译服务" },
+    { "name": "desktop_cot_translation_paid", "value": "每个未缓存片段都会通过所选账号或官方 API 凭据单独发送一次付费的 DeepSeek Flash 请求；重新展开会复用已保存的译文，更改服务、语言、原文或请求设置可能发送新的付费请求" },
+    { "name": "desktop_cot_translation_anonymous", "value": "Bing 和 Google 翻译无需额外登录或 API key，但匿名接口可能拒绝或限制请求" },
+    { "name": "desktop_cot_translation_language", "value": "目标语言" },
+    { "name": "desktop_cot_translation_language_hint", "value": "auto 使用界面语言；也可填写语言代码，例如 zh、en、ja" },
+    { "name": "desktop_cot_translation_privacy", "value": "展开的思考内容会发送给所选翻译服务，可能包含私有代码或对话细节。" },
+    { "name": "desktop_cot_translation_invalid_language", "value": "请填写 auto 或语言代码，例如 zh、en、ja" },
+    { "name": "desktop_cot_translation_overridden", "value": "已覆盖" },
+    { "name": "desktop_cot_translation_reset", "value": "恢复默认" },
+    { "name": "desktop_cot_translation_unavailable", "value": "翻译设置暂不可用" },
+    { "name": "desktop_cot_translation_read_only", "value": "本部署的设置为只读" },
+    { "name": "desktop_cot_translation_save_failed", "value": "本部署没有接受这些值，已保留供你修改" },
+    { "name": "desktop_cot_translation_save", "value": "保存" },
+    { "name": "desktop_cot_translation_saving", "value": "保存中…" }
+  ]
+}

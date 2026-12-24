@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_terminal_connecting",
+      "value": "正在连接…"
+    },
+    {
+      "name": "desktop_terminal_disconnected",
+      "value": "连接已断开。"
+    },
+    {
+      "name": "desktop_terminal_reconnect",
+      "value": "重新连接"
+    },
+    {
+      "name": "desktop_terminal_unavailable",
+      "value": "不可用"
+    },
+    {
+      "name": "desktop_terminal_process_error",
+      "value": "终端错误：%s"
+    }
+  ]
+}

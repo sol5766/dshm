@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_session_rename_title", "value": "重命名会话" },
+    { "name": "desktop_session_rename_name", "value": "会话名称" },
+    { "name": "desktop_session_rename_error", "value": "无法重命名会话，请重试" }
+  ]
+}

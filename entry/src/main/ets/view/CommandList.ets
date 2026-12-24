@@ -33,8 +33,8 @@ export struct CommandList {
     Column({ space: Sp.XS }) {
       if (this.commands.length === 0) {
         Text(this.sessionId.length === 0
-          ? '命令取决于具体会话：请先在工作区里选中一个会话。'
-          : '宿主没有报告该会话可用的命令（或尚未读取）。')
+          ? $r('app.string.desktop_command_empty_no_session')
+          : $r('app.string.desktop_command_empty_unreported'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')

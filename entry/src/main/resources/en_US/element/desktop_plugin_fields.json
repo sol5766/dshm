@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_plugin_fields_native", "value": "Native fields" },
+    { "name": "desktop_plugin_fields_web", "value": "Original Web UI" },
+    { "name": "desktop_plugin_fields_empty", "value": "The enabled plugins have no settings fields to display here." },
+    { "name": "desktop_plugin_fields_scope", "value": "Module" },
+    { "name": "desktop_plugin_fields_all", "value": "All plugins" }
+  ]
+}

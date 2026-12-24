@@ -125,6 +125,8 @@ Thumbs.db
 
 # hostruntime resfile 的大件（与 entry resfile 同口径）：核心容器 / 工具链归档 / VM 镜像
 /hostruntime/src/main/resources/resfile/*.zip
+# 核心容器的写入能力清单与 ZIP 一起由 pack-core 生成。
+/hostruntime/src/main/resources/resfile/resources/app/dshm-storage-authority.json
 /hostruntime/src/main/resources/resfile/toolchain/
 /hostruntime/src/main/resources/resfile/vm/
 
@@ -174,6 +176,18 @@ JD/**/*-evidence/
 /docs/19[0-9]-*.md
 /docs/2[0-9][0-9]-*.md
 /docs/HarmonyOS生态能力接入/
+tools/qa-identity/backup/
+tools/qa-identity/qa-signing.json
+
+# 本地 QA 临时产物（截图、dump、只读报告）不入库
+qa-*.json
+qa-*.jpeg
+qa-*.jpg
+qa-*.png
+qa-*.md
+qa-*.log
+qa-*.py
+qa-*.txt
 
 # ── 公开仓库边界补充（2026-12-08）：内部运营物与本机探针 ──────────────────
 # 【output/】生态报告的 feishu/bili 采集原文与 PDF 产物（可重跑 pipeline 重建）。

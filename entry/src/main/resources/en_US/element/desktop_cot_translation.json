@@ -1,0 +1,24 @@
+{
+  "string": [
+    { "name": "desktop_cot_translation_provider", "value": "Translation service" },
+    { "name": "desktop_cot_translation_bing", "value": "Bing" },
+    { "name": "desktop_cot_translation_google", "value": "Google" },
+    { "name": "desktop_cot_translation_account", "value": "DeepSeek Flash — account (paid)" },
+    { "name": "desktop_cot_translation_official", "value": "DeepSeek Flash — official API (paid)" },
+    { "name": "desktop_cot_translation_unavailable_provider", "value": "%1$s — unavailable" },
+    { "name": "desktop_cot_translation_unavailable_provider_note", "value": "This provider is unavailable. Configure your DeepSeek account or official API provider, or choose an available service." },
+    { "name": "desktop_cot_translation_paid", "value": "Each uncached fragment sends a separate paid DeepSeek Flash request through the selected account or official API credentials. Reopening reasoning reuses saved results; changing the provider, language, source text, or request settings may send a new paid request." },
+    { "name": "desktop_cot_translation_anonymous", "value": "Bing and Google need no translation login or API key. Their anonymous endpoints may reject or limit requests." },
+    { "name": "desktop_cot_translation_language", "value": "Target language" },
+    { "name": "desktop_cot_translation_language_hint", "value": "auto follows the UI language; language codes such as zh, en, and ja also work." },
+    { "name": "desktop_cot_translation_privacy", "value": "Expanded reasoning is sent to the selected service. It may contain private code or conversation details." },
+    { "name": "desktop_cot_translation_invalid_language", "value": "Enter auto or a language code, such as zh, en, or ja." },
+    { "name": "desktop_cot_translation_overridden", "value": "Overridden" },
+    { "name": "desktop_cot_translation_reset", "value": "Reset to default" },
+    { "name": "desktop_cot_translation_unavailable", "value": "Translation preferences are unavailable." },
+    { "name": "desktop_cot_translation_read_only", "value": "This deployment stores settings read-only." },
+    { "name": "desktop_cot_translation_save_failed", "value": "The deployment did not accept these values; they were left for you to correct." },
+    { "name": "desktop_cot_translation_save", "value": "Save" },
+    { "name": "desktop_cot_translation_saving", "value": "Saving…" }
+  ]
+}

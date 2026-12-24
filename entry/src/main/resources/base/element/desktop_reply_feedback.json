@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_reply_rating_good", "value": "好的回答" },
+    { "name": "desktop_reply_rating_bad", "value": "有问题的回答" },
+    { "name": "desktop_reply_rating_remove", "value": "取消标记" },
+    { "name": "desktop_reply_rating_load_failed", "value": "反馈状态加载失败" },
+    { "name": "desktop_reply_rating_save_failed", "value": "反馈保存失败" },
+    { "name": "desktop_reply_rating_conflict", "value": "这条反馈已在别处改动，已显示最新状态" }
+  ]
+}

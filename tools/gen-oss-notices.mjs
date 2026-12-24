@@ -127,7 +127,7 @@ const NATIVE_LIBS = {
   'libharfbuzz.so': { project: 'HarfBuzz', license: 'MIT' },
   'libintl.so': { project: 'GNU gettext (libintl)', license: 'LGPL-2.1-or-later' },
   'libjpeg.so': { project: 'libjpeg-turbo', license: 'IJG OR BSD-3-Clause OR Zlib' },
-  'libkoffi.so': { project: 'koffi（@ohos-ports 移植件）', license: 'MIT' },
+  'libkoffi.so': { project: 'koffi', license: 'MIT' },
   'liblcms2.so': { project: 'Little CMS 2', license: 'MIT' },
   'liblzma.so': { project: 'XZ Utils (liblzma)', license: '0BSD OR LGPL-2.1-or-later' },
   'libnode.so.147': { project: 'Node.js', license: 'MIT' },
@@ -135,6 +135,8 @@ const NATIVE_LIBS = {
   'libpangocairo-1.0.so': { project: 'Pango (cairo 后端)', license: 'LGPL-2.1-or-later' },
   'libpangoft2-1.0.so': { project: 'Pango (FreeType 后端)', license: 'LGPL-2.1-or-later' },
   'libpcre2-8.so': { project: 'PCRE2', license: 'BSD-3-Clause' },
+  /* 随包文件名带 soname 主版本：`libpcre2-8.so` 只匹配裸名，真机是 `.so.0`。 */
+  'libpcre2-8.so.0': { project: 'PCRE2', license: 'BSD-3-Clause' },
   'libpixman-1.so': { project: 'Pixman', license: 'MIT' },
   'libpng16.so': { project: 'libpng', license: 'libpng-2.0' },
   'libpty.so': { project: 'node-pty（@ohos-ports 移植件）', license: 'MIT' },
@@ -277,9 +279,11 @@ const GUEST_PKG_LICENSES = {
   'dsh-guest': { license: 'DSHM 自有（本仓生成的 wrapper，无第三方代码）', project: 'DSHM guest wrapper', source: '本仓 hostcore/dsh-guest' },
   git: { license: 'GPL-2.0-only', project: 'Git', source: 'https://git-scm.com/' },
   'github-cli': { license: 'MIT', project: 'GitHub CLI', source: 'https://github.com/cli/cli' },
+  'ca-certificates-bundle': { license: 'MPL-2.0', project: 'ca-certificates (Mozilla CA bundle)', source: 'https://www.mozilla.org/en-US/about/governance/policies/security-group/certs/' },
   libcrypto3: { license: 'Apache-2.0', project: 'OpenSSL 3 (libcrypto)', source: 'https://www.openssl.org/' },
   libcurl: { license: 'curl（MIT 风格，以随包 LICENSE 为准）', project: 'curl / libcurl', source: 'https://curl.se/' },
   libevent: { license: 'BSD-3-Clause', project: 'libevent', source: 'https://libevent.org/' },
+  libexpat: { license: 'MIT', project: 'Expat XML parser', source: 'https://libexpat.github.io/' },
   libidn2: { license: 'LGPL-3.0-or-later OR GPL-2.0-or-later', project: 'GNU libidn2', source: 'https://www.gnu.org/software/libidn/' },
   libncursesw: { license: 'MIT', project: 'ncurses (wide)', source: 'https://invisible-island.net/ncurses/' },
   libpsl: { license: 'MIT', project: 'libpsl', source: 'https://github.com/rockdaboot/libpsl' },
@@ -287,6 +291,7 @@ const GUEST_PKG_LICENSES = {
   libunistring: { license: 'LGPL-3.0-or-later OR GPL-2.0-or-later', project: 'GNU libunistring', source: 'https://www.gnu.org/software/libunistring/' },
   'ncurses-terminfo-base': { license: 'MIT', project: 'ncurses (terminfo)', source: 'https://invisible-island.net/ncurses/' },
   'nghttp2-libs': { license: 'MIT', project: 'nghttp2', source: 'https://nghttp2.org/' },
+  pcre2: { license: 'BSD-3-Clause', project: 'PCRE2', source: 'https://github.com/PCRE2Project/pcre2' },
   pnpm: { license: 'MIT', project: 'pnpm', source: 'https://pnpm.io/' },
   readline: { license: 'GPL-3.0-or-later', project: 'GNU Readline', source: 'https://tiswww.case.edu/php/chet/readline/rltop.html' },
   'skalibs-libs': { license: 'ISC', project: 'skalibs', source: 'https://skarnet.org/software/skalibs/' },
@@ -351,8 +356,7 @@ function hspBufferFromApp(appFile) {
 
 function shippedLibsFromBuiltApp() {
   const dir = join(ROOT, 'dist', 'beta');
-  if (!existsSync(dir)) return { libs: [], from: '' };
-  const stamps = readdirSync(dir).filter((s) => s.startsWith('DSHM-beta-')).sort();
+  const stamps = (existsSync(dir) ? readdirSync(dir) : []).filter((s) => s.startsWith('DSHM-beta-')).sort();
   for (let i = stamps.length - 1; i >= 0; i--) {
     const appDir = join(dir, stamps[i]);
     const apps = existsSync(appDir) ? readdirSync(appDir).filter((f) => f.endsWith('.app')) : [];
@@ -366,7 +370,19 @@ function shippedLibsFromBuiltApp() {
       continue;
     }
   }
-  return { libs: [], from: '' };
+  // 本机开发通常只生成 HSP。核对两种产品的实际库，避免遗漏 SDK 和 CMake 注入的库。
+  const libs = new Set();
+  const sources = [];
+  for (const product of ['default', 'phone']) {
+    const rel = `hostruntime/build/${product}/outputs/default/app/hostruntime-default.hsp`;
+    const file = join(ROOT, rel);
+    if (!existsSync(file)) continue;
+    const names = zipEntryNames(readFileSync(file)).filter((n) => n.startsWith('libs/arm64-v8a/') && basename(n).includes('.so'));
+    if (!names.length) throw new Error(`无法读取 ${rel} 的 arm64-v8a 原生库清单`);
+    for (const name of names) libs.add(basename(name));
+    sources.push(rel);
+  }
+  return { libs: [...libs], from: sources.join(', ') };
 }
 
 /* ── 采集 ─────────────────────────────────────────────────────────────────── */

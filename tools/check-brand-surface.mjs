@@ -337,14 +337,53 @@ function testSources() {
     'PC 在账号菜单末尾提供关于DSHM，顶栏不再单独显示三点菜单');
   ok(!entryWebSrc.includes('this.appMenu') && !entryWebSrc.includes('function goHome') && !entryWebSrc.includes('function refreshView'),
     '「应用」菜单（主页 / 刷新）及其实现在顶栏删除');
-  ok(aboutPanel.includes('this.appVersion') && aboutPanel.includes("Text('开源组件声明')"),
-    '关于页保留版本信息与开源入口');
-  ok(aboutPanel.includes('this.switchPage(true)') && aboutPanel.includes('this.switchPage(false)'),
-    '开源组件声明可进入和返回');
-  ok(aboutPanel.includes("Copyright (c) 2026 DeepSeek"), 'PC 关于页保留上游版权归属');
-  ok(aboutPanel.includes('不存在隶属、授权、代理'),
+  /*
+   * 【2026-12-06 两壳文案双语化】菜单项也从代码字面量搬进了资源（英文界面要显示英文），
+   * 判据跟「关于页署名」同口径：代码字面量或 base 资源其一在位即可。
+   */
+  const aboutMenuFromCode = entryWebSrc.includes("value: '版本信息'")
+    && entryWebSrc.includes("value: '开源组件声明'");
+  /*
+   * 资源 JSON 里 name 与 value 是分行书写的，按单行文本匹配会被格式一改就打回；
+   * 这里解析成对象再按键取文案。
+   */
+  const baseStringValue = (name) => {
+    try {
+      const list = JSON.parse(read('entry/src/main/resources/base/element/string.json')).string;
+      const hit = list.find((row) => row.name === name);
+      return hit === undefined ? '' : String(hit.value);
+    } catch {
+      return '';
+    }
+  };
+  const aboutMenuFromResource = (entryWebSrc.includes("$r('app.string.desktop_about_version')")
+    || aboutPanel.includes("$r('app.string.desktop_about_version')"))
+    && (entryWebSrc.includes("$r('app.string.desktop_about_oss')")
+    || aboutPanel.includes("$r('app.string.desktop_about_oss')"))
+    && baseStringValue('desktop_about_version') === '版本信息'
+    && baseStringValue('desktop_about_oss') === '开源组件声明';
+  ok(aboutMenuFromCode || aboutMenuFromResource,
+    '「关于」菜单含「版本信息 / 开源组件声明」两个子项');
+  /*
+   * 【同日二次裁决】两个子项各自单页：点哪个入口只显示哪一页，面板内不再并列页签。
+   * 反向判据 —— 防止后续「顺手加回页签」把这条裁决冲掉。
+   */
+  ok(!aboutPanel.includes('TabButton') && (aboutPanel.includes("this.activeTab === 'version'") || aboutPanel.includes("this.initialTab === 'version'")),
+    '关于面板保持版本/开源单页视图，不并列页签');
+  ok(aboutPanel.includes("this.activeTab = this.activeTab === 'version' ? 'oss' : 'version'"),
+    '关于面板浮层内可在版本信息与开源组件声明间切换');
+  ok(aboutPanel.includes("Copyright (c) 2026 DeepSeek")
+    || baseStringValue('about_upstream_license').includes("Copyright (c) 2026 DeepSeek"),
+    'PC 关于页保留上游版权归属');
+  ok(aboutPanel.includes('不存在隶属、授权、代理')
+    || baseStringValue('about_brand_disclaimer').includes('不存在隶属、授权、代理'),
     'PC 关于页明确无隶属/授权关系');
-  ok(aboutPanel.includes('DSHM自有原生件（不计入第三方）'),
+  /*
+   * 【2026-12-06 关于页双语化】署名从代码字面量搬进了资源文件（英文界面要显示英文），
+   * 判据跟着看"用户实际看到的那份文案"：代码字面量或 base 资源其一在位即可。
+   */
+  ok(aboutPanel.includes('自有原生件（不计入第三方）')
+    || read('entry/src/main/resources/base/element/string.json').includes('自有原生件（不计入第三方）'),
     'PC 关于页的自有原生件署名已同步为DSHM');
 
   /*

@@ -41,6 +41,7 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
+import { t, tf } from './Strings';
 
 const DOMAIN: number = 0xD5A2;
 const TAG: string = 'platform/huawei-cloud';
@@ -60,11 +61,11 @@ export interface Capability {
 export function huaweiAccountCapability(): Capability {
   try {
     if (!canIUse('SystemCapability.AuthenticationServices.HuaweiID.UIComponent')) {
-      return { supported: false, reason: '本设备不支持华为账号登录组件（缺少 HuaweiID.UIComponent）' };
+      return { supported: false, reason: t(undefined, $r('app.string.platform_cloud_err_unsupported_component'), 'Huawei Account sign-in component is not supported on this device (missing HuaweiID.UIComponent)') };
     }
     return { supported: true, reason: '' };
   } catch (e) {
-    return { supported: false, reason: `能力探测异常：${(e as BusinessError).message}` };
+    return { supported: false, reason: tf(undefined, $r('app.string.platform_cloud_err_probe_failed'), [(e as BusinessError).message], 'Capability probe failed') };
   }
 }
 
@@ -150,7 +151,7 @@ export async function fetchAccountDisplayName(
   const unsupported: AccountDisplayNameResult = {
     ok: false,
     label: '',
-    reason: '本设备不支持读取华为账号展示名',
+    reason: t(context, $r('app.string.platform_cloud_err_no_display_name_support'), 'Reading the Huawei Account display name is not supported on this device'),
     code: 0
   };
   try {
@@ -173,23 +174,23 @@ export async function fetchAccountDisplayName(
     const returned: string = response.state === undefined || response.state === null
       ? '' : String(response.state);
     if (returned.length > 0 && returned !== String(request.state)) {
-      return { ok: false, label: '', reason: '账号资料响应校验未通过', code: 0 };
+      return { ok: false, label: '', reason: t(context, $r('app.string.platform_cloud_err_profile_state_mismatch'), 'Account profile response validation failed'), code: 0 };
     }
     const credential: authentication.AuthorizationWithHuaweiIDCredential | undefined = response?.data;
     if (credential === undefined || credential === null) {
-      return { ok: false, label: '', reason: '未获得账号资料授权', code: 0 };
+      return { ok: false, label: '', reason: t(context, $r('app.string.platform_cloud_err_profile_not_granted'), 'Profile authorization was not granted'), code: 0 };
     }
     const raw: string = credential.nickName === undefined || credential.nickName === null
       ? '' : String(credential.nickName);
     const label: string = maskAccountLabel(raw);
     if (label.length === 0) {
-      return { ok: false, label: '', reason: '账号未返回可用的展示名', code: 0 };
+      return { ok: false, label: '', reason: t(context, $r('app.string.platform_cloud_err_profile_empty'), 'The account did not return a usable display name'), code: 0 };
     }
     return { ok: true, label: label, reason: '', code: 0 };
   } catch (e) {
     const err: BusinessError = e as BusinessError;
     const code: number = err === undefined || err === null || err.code === undefined ? 0 : Number(err.code);
-    return { ok: false, label: '', reason: `未读取到账号展示名（code=${code}）`, code: code };
+    return { ok: false, label: '', reason: tf(context, $r('app.string.platform_cloud_err_profile_failed'), [String(code)], `Could not read the account display name (code=${code})`), code: code };
   }
 }
 
@@ -322,7 +323,7 @@ export async function silentSignIn(context?: common.UIAbilityContext, interactiv
   const unsupported: SilentSignInResult = {
     kind: SilentSignInKind.UNSUPPORTED,
     unionId: '',
-    reason: '本设备不支持华为账号登录',
+    reason: t(context, $r('app.string.platform_cloud_err_signin_unsupported'), 'Huawei Account sign-in is not supported on this device'),
     code: 0
   };
   try {
@@ -348,15 +349,15 @@ export async function silentSignIn(context?: common.UIAbilityContext, interactiv
     const returnedState: string = response.state === undefined || response.state === null
       ? '' : String(response.state);
     if (returnedState !== String(request.state)) {
-      return { kind: SilentSignInKind.FAILED, unionId: '', reason: '账号登录响应校验未通过', code: 0 };
+      return { kind: SilentSignInKind.FAILED, unionId: '', reason: t(context, $r('app.string.platform_cloud_err_login_state_mismatch'), 'Sign-in response validation failed'), code: 0 };
     }
     const credential: authentication.LoginWithHuaweiIDCredential | undefined = response?.data;
     if (credential === undefined || credential === null || credential.unionID === undefined) {
-      return { kind: SilentSignInKind.FAILED, unionId: '', reason: '登录未返回账号标识', code: 0 };
+      return { kind: SilentSignInKind.FAILED, unionId: '', reason: t(context, $r('app.string.platform_cloud_err_login_no_id'), 'Sign-in did not return an account identifier'), code: 0 };
     }
     const unionId: string = String(credential.unionID);
     if (unionId.length === 0) {
-      return { kind: SilentSignInKind.FAILED, unionId: '', reason: '登录返回的账号标识为空', code: 0 };
+      return { kind: SilentSignInKind.FAILED, unionId: '', reason: t(context, $r('app.string.platform_cloud_err_login_empty_id'), 'The account identifier returned by sign-in is empty'), code: 0 };
     }
     return { kind: SilentSignInKind.OK, unionId: unionId, reason: '', code: 0 };
   } catch (e) {
@@ -364,25 +365,27 @@ export async function silentSignIn(context?: common.UIAbilityContext, interactiv
       return {
         kind: SilentSignInKind.TIMEOUT,
         unionId: '',
-        reason: `登录超时（${Math.round((timeoutMs > 0 ? timeoutMs : SILENT_SIGN_IN_TIMEOUT_MS) / 1000)} 秒未返回）。`
-          + '常见原因：AGC 未登记本应用签名证书指纹或未创建对应应用，导致系统授权无法落地',
+        reason: tf(context, $r('app.string.platform_cloud_err_login_timeout'),
+          [String(Math.round((timeoutMs > 0 ? timeoutMs : SILENT_SIGN_IN_TIMEOUT_MS) / 1000))],
+          'Sign-in timed out. The app signing certificate fingerprint may not be registered in AGC.'),
         code: 0
       };
     }
     const err: BusinessError = e as BusinessError;
     const code: number = err === undefined || err === null || err.code === undefined ? 0 : Number(err.code);
     if (code === 1001502012) {
-      return { kind: SilentSignInKind.CANCELED, unionId: '', reason: '已取消华为账号登录', code: code };
+      return { kind: SilentSignInKind.CANCELED, unionId: '', reason: t(context, $r('app.string.platform_cloud_err_canceled'), 'Huawei Account sign-in canceled'), code: code };
     }
     if (code === ERR_NOT_SIGNED_IN) {
       return {
         kind: SilentSignInKind.NOT_SIGNED_IN,
         unionId: '',
-        reason: '华为账号尚未登录，请重试或在系统设置中登录',
+        reason: t(context, $r('app.string.platform_cloud_err_not_signed_in'), 'Not signed in to a Huawei Account. Try again or sign in from System Settings.'),
         code: code
       };
     }
-    const msg: string = err === undefined || err === null || err.message === undefined ? '未知错误' : err.message;
-    return { kind: SilentSignInKind.FAILED, unionId: '', reason: `华为账号登录失败：${msg}`, code: code };
+    const msg: string = err === undefined || err === null || err.message === undefined
+      ? t(context, $r('app.string.platform_cloud_err_unknown'), 'Unknown error') : err.message;
+    return { kind: SilentSignInKind.FAILED, unionId: '', reason: tf(context, $r('app.string.platform_cloud_err_login_failed'), [msg], `Huawei Account sign-in failed: ${msg}`), code: code };
   }
 }

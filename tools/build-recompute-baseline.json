@@ -1,0 +1,14 @@
+{
+  "entry/src/main/ets/desktop/DesktopConnectorAccountView.ets|join": 1,
+  "entry/src/main/ets/desktop/DesktopConnectorAccountView.ets|stringify": 2,
+  "entry/src/main/ets/desktop/DesktopDockChatPane.ets|filter": 1,
+  "entry/src/main/ets/desktop/DesktopPluginCompatibility.ets|join": 1,
+  "entry/src/main/ets/desktop/DesktopPluginInstallDialog.ets|join": 1,
+  "entry/src/main/ets/desktop/DesktopShortcutDialog.ets|join": 1,
+  "entry/src/main/ets/desktop/DesktopSubagentsControl.ets|stringify": 1,
+  "entry/src/main/ets/desktop/DesktopTerminalCleanupOverlay.ets|stringify": 1,
+  "entry/src/main/ets/view/DesktopPiAiAddProfile.ets|filter": 2,
+  "entry/src/main/ets/view/MarkdownRenderer.ets|stringify": 1,
+  "entry/src/main/ets/view/SettingsGeneral.ets|filter": 1,
+  "entry/src/main/ets/view/SettingsGeneral.ets|stringify": 1
+}

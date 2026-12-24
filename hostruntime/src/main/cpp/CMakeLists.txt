@@ -214,8 +214,11 @@ if(NOT EXISTS ${SYSTEM_LIBNODE})
           "flock 无法构建：缺少 ${SYSTEM_LIBNODE}（libsystem.so 必须链接 libnode）")
 endif()
 if(EXISTS ${SYSTEM_ADDON_SRC} AND EXISTS ${SYSTEM_LIBNODE})
-  add_library(system MODULE ${SYSTEM_ADDON_SRC})
-  target_include_directories(system PRIVATE ${NATIVE_ROOT}/node-headers/src)
+  add_library(system MODULE ${SYSTEM_ADDON_SRC}
+    storage-authority/node_authority.c storage-authority/DshAuthority.cpp)
+  target_compile_definitions(system PRIVATE DSHM_STORAGE_AUTHORITY=1)
+  set_source_files_properties(storage-authority/DshAuthority.cpp PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
+  target_include_directories(system PRIVATE ${NATIVE_ROOT}/node-headers/src storage-authority)
   target_link_libraries(system PRIVATE ${SYSTEM_LIBNODE})
   message(STATUS "flock（node-addon-system）编入 HSP：libsystem.so ← ${SYSTEM_ADDON_SRC}")
 

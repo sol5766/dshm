@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_session_row_archive", "value": "归档会话" },
+    { "name": "desktop_session_row_pin", "value": "置顶会话" },
+    { "name": "desktop_session_row_unpin", "value": "取消置顶" }
+  ]
+}

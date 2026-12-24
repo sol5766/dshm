@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_cua_approval_always", "value": "始终允许" },
+    { "name": "desktop_cua_approval_risks", "value": "风险提示" },
+    { "name": "desktop_cua_approval_risk_title", "value": "Computer Use 风险提示" },
+    { "name": "desktop_cua_approval_risk_notice", "value": "智能体只能访问你已授权的应用，并可在后台读取应用内容、操作应用。\n\n网络游戏、即时通讯等应用可能对自动化操作有所限制。违反相关规则可能导致你在该应用中的账号被暂停使用或封禁。\n\n请自行承担使用风险。如需停止自动化操作，可随时点击 DeepSeek Harness 中的停止按钮。" }
+  ]
+}

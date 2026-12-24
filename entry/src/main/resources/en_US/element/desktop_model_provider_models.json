@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_model_provider_models_count",
+      "value": "%d models"
+    },
+    {
+      "name": "desktop_model_provider_models_current",
+      "value": "Current"
+    },
+    {
+      "name": "desktop_model_provider_models_efforts",
+      "value": "%d reasoning levels"
+    },
+    {
+      "name": "desktop_model_provider_models_row",
+      "value": "Model %1$s, provider %2$s; set as the default for new sessions"
+    },
+    {
+      "name": "desktop_model_provider_models_show",
+      "value": "Show models"
+    },
+    {
+      "name": "desktop_model_provider_models_hide",
+      "value": "Hide models"
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+<!doctype html>
+<!--
+  离线 fixture：插件市场（g3-plugin-market）。
+  DOM 锚定随包核心树 dsh-client-ui-plugin-market/src/client/DiscoverSection.tsx、
+  PluginDetailSection.tsx；Pill/Input 样式取自 dsh-client-ui-primitives。
+  度量沿用 r51 实测契约：Pill h24/r999/12-18；搜索框 h32/r12；工具条 sm 按钮 h28/r8/12-18/500。
+  样式由 capture-offline.mjs 从核心树注入。本文件只放静态结构与合成样本，不发起网络请求。
+  含：工具条（搜索框 + 分类 Pill）、三张合成市场卡片（标题/摘要/动作），其中一张不可安装。
+  市场卡片来自远程目录；离线为合成卡片。分类/排序/来源按钮的真实选项留真机。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="discoverSection section" data-plugin-market data-key="plugin-market">
+        <div class="toolbar">
+          <span class="wrap search">
+            <span class="icon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3" stroke-linecap="round"/></svg>
+            </span>
+            <input class="input" type="text" placeholder="搜索插件" aria-label="搜索插件" data-key="market-search" />
+          </span>
+          <div class="categories">
+            <button type="button" class="pill interactive active" aria-pressed="true" data-key="pill-all">全部</button>
+            <button type="button" class="pill interactive" aria-pressed="false" data-key="pill-tool">工具</button>
+            <button type="button" class="pill interactive" aria-pressed="false" data-key="pill-skill">技能</button>
+            <button type="button" class="pill interactive" aria-pressed="false" data-key="pill-integration">集成</button>
+          </div>
+          <button type="button" class="marketButton" data-key="market-source">来源</button>
+        </div>
+
+        <ul class="cards">
+          <li class="card" data-key="card-web">
+            <span class="icon" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M2.5 6.5h11M5.5 4.5v.1" stroke-linecap="round"/></svg>
+            </span>
+            <div class="main">
+              <div class="titleRow">
+                <button type="button" class="cardOpen"><span class="cardTitle">网页浏览</span></button>
+                <span class="meta">v1.2.0</span>
+              </div>
+              <p class="description">在会话中打开并抓取网页内容，支持链接摘要与正文提取。</p>
+            </div>
+            <div class="cardEnd">
+              <button type="button" class="marketButton" data-key="install-web">安装</button>
+            </div>
+          </li>
+
+          <li class="card" data-key="card-code">
+            <span class="icon" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3L10.5 2.5z" stroke-linejoin="round"/></svg>
+            </span>
+            <div class="main">
+              <div class="titleRow">
+                <button type="button" class="cardOpen"><span class="cardTitle">代码执行</span></button>
+                <span class="meta">v0.9.4</span>
+              </div>
+              <p class="description">运行隔离脚本并返回输出，支持多种语言与环境变量。</p>
+            </div>
+            <div class="cardEnd">
+              <button type="button" class="marketButton" data-key="open-code">查看</button>
+            </div>
+          </li>
+
+          <li class="card" data-key="card-blocked">
+            <span class="icon" aria-hidden="true">
+              <svg width="36" height="36" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" stroke-linecap="round"/></svg>
+            </span>
+            <div class="main">
+              <div class="titleRow">
+                <button type="button" class="cardOpen"><span class="cardTitle">不可用集成</span></button>
+                <span class="meta muted">不兼容</span>
+              </div>
+              <p class="description">当前运行时版本不兼容，暂不可安装（合成对照行）。</p>
+            </div>
+            <div class="cardEnd">
+              <button type="button" class="marketButton blocked" aria-disabled="true" data-key="install-blocked">安装</button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </main>
+  </body>
+</html>

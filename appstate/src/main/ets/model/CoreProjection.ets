@@ -35,14 +35,16 @@ export interface PluginInventoryTotals {
 export function pluginInventoryFact(note: string, version: string,
   totals: PluginInventoryTotals, nativePackageCount: number): CoreFact {
   if (note.length > 0) {
-    return unknownFact('插件清单', note);
+    return unknownFact($r('app.string.core_fact_plugin_inventory'), note);
   }
-  return fact('插件清单',
-    `${totals.pluginRows} 行 · 纯 JS ${totals.pureJs} · 依赖原生 ${totals.native}`
-      + (totals.disabled > 0 ? ` · 默认禁用 ${totals.disabled}` : ''),
+  const value: ResourceStr = totals.disabled > 0
+    ? $r('app.string.core_plugin_inventory_value_disabled', String(totals.pluginRows),
+      String(totals.pureJs), String(totals.native), String(totals.disabled))
+    : $r('app.string.core_plugin_inventory_value', String(totals.pluginRows),
+      String(totals.pureJs), String(totals.native));
+  return fact($r('app.string.core_fact_plugin_inventory'), value,
     totals.native > 0 ? 'warn' : 'ok',
-    `来自核心 ${version}；含原生模块的包 ${nativePackageCount} 个。`
-      + '「依赖原生」的插件受签名策略约束，只能随应用发版。');
+    $r('app.string.core_plugin_inventory_hint', version, String(nativePackageCount)));
 }
 
 /**

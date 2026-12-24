@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_shortcut_review_latest", "value": "已核对最新配置" },
+    { "name": "desktop_shortcut_retry_save", "value": "重试保存" },
+    { "name": "desktop_shortcut_stale", "value": "快捷键配置或可用命令已更新。请核对最新键位后再保存。" }
+  ]
+}

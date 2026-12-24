@@ -1,0 +1,44 @@
+{
+  "color": [
+    {
+      "name": "platform_brand",
+      "value": "#4176E6"
+    },
+    {
+      "name": "platform_warning",
+      "value": "#F59E0B"
+    },
+    {
+      "name": "platform_alert",
+      "value": "#EC1313"
+    },
+    {
+      "name": "platform_confirm",
+      "value": "#22C55E"
+    },
+    {
+      "name": "platform_surface_1",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "platform_surface_2",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "platform_divider",
+      "value": "#1A000000"
+    },
+    {
+      "name": "platform_confirm_text",
+      "value": "#15803D"
+    },
+    {
+      "name": "platform_warning_text",
+      "value": "#B45309"
+    },
+    {
+      "name": "platform_alert_text",
+      "value": "#EC1313"
+    }
+  ]
+}

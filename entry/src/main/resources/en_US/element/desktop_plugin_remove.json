@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_remove_title", "value": "Uninstall \"%s\"?" },
+    { "name": "desktop_plugin_remove_description", "value": "What it provides goes away once it is uninstalled." },
+    { "name": "desktop_plugin_remove_label", "value": "Uninstall %s" },
+    { "name": "desktop_plugin_remove_stale", "value": "The plugin has changed. Review it before uninstalling." }
+  ]
+}

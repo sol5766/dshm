@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_web_search_automatic_hint", "value": "跟随当前会话的模型：DeepSeek 模型使用 DeepSeek 服务端搜索，搜索不按次收费；其他模型使用 DeepSeek Search API。" },
+    { "name": "desktop_web_search_guide", "value": "网页搜索与获取指南" },
+    { "name": "desktop_web_search_guide_url", "value": "https://api-docs.deepseek.com/zh-cn/guides/search" }
+  ]
+}

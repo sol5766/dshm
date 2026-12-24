@@ -1,0 +1,228 @@
+{
+  "string": [
+    {
+      "name": "desktop_cua_perm_preview_notice",
+      "value": "Computer use is an experimental preview. The agent may click the wrong button or type in the wrong window. Use caution in production environments. We recommend native PTC mode so the agent can operate apps and call other tools in the same program."
+    },
+    {
+      "name": "desktop_cua_perm_windows_helper_build",
+      "value": "If you installed DSH through npm, build the Windows helper from the matching DSH source. In packages/experimental/cua-windows, run pnpm run build:native:x64 or pnpm run build:native:arm64 with the .NET 10 SDK for your architecture."
+    },
+    {
+      "name": "desktop_cua_perm_windows_helper_path",
+      "value": "In the active profile’s cordis.patch.yml, find or add the entry with ID cua-windows. Set helperPath under its config to the absolute path of dsh-cua-windows.exe."
+    },
+    {
+      "name": "desktop_cua_perm_provider_lookup_failed",
+      "value": "Could not identify the computer use provider: %s"
+    },
+    {
+      "name": "desktop_cua_perm_title",
+      "value": "Authorize computer use"
+    },
+    {
+      "name": "desktop_cua_perm_applications_title",
+      "value": "Manage applications computer use can access"
+    },
+    {
+      "name": "desktop_cua_perm_windows_desktop",
+      "value": "Interactive desktop"
+    },
+    {
+      "name": "desktop_cua_perm_windows_desktop_use",
+      "value": "An unlocked desktop is required for observation and input."
+    },
+    {
+      "name": "desktop_cua_perm_windows_capture",
+      "value": "Window capture"
+    },
+    {
+      "name": "desktop_cua_perm_screen_recording_use",
+      "value": "Capture the selected application window."
+    },
+    {
+      "name": "desktop_cua_perm_windows_instructions",
+      "value": "Keep the Windows desktop unlocked. Some input needs the target application in front. Applications running with higher privileges can refuse access."
+    },
+    {
+      "name": "desktop_cua_perm_elevated",
+      "value": "The native component is running with administrator privileges."
+    },
+    {
+      "name": "desktop_cua_perm_standard_privileges",
+      "value": "The native component is running with standard user privileges."
+    },
+    {
+      "name": "desktop_cua_perm_locked",
+      "value": "Locked or disconnected"
+    },
+    {
+      "name": "desktop_cua_perm_unknown",
+      "value": "Unknown"
+    },
+    {
+      "name": "desktop_cua_perm_available",
+      "value": "Available"
+    },
+    {
+      "name": "desktop_cua_perm_unavailable",
+      "value": "Unavailable"
+    },
+    {
+      "name": "desktop_cua_perm_default_title",
+      "value": "Default mode for new sessions"
+    },
+    {
+      "name": "desktop_cua_perm_default_body",
+      "value": "Computer use is available in Standard, Creator, and PTC modes. Choose PTC here to make it the default for new sessions."
+    },
+    {
+      "name": "desktop_cua_perm_default_confirm",
+      "value": "Set to PTC"
+    },
+    {
+      "name": "desktop_cua_perm_default_set",
+      "value": "PTC is the default"
+    },
+    {
+      "name": "desktop_cua_perm_default_unavailable",
+      "value": "Could not read the default mode. Check it in Settings."
+    },
+    {
+      "name": "desktop_cua_perm_default_read_only",
+      "value": "Default-mode settings are read-only."
+    },
+    {
+      "name": "desktop_cua_perm_default_not_saved",
+      "value": "The default mode was not saved. Try again."
+    },
+    {
+      "name": "desktop_cua_perm_default_failed",
+      "value": "Could not change the default mode: %s"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_title",
+      "value": "PTC execution mode"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_body",
+      "value": "Keep variables and application objects across PTC tool calls. Switching restarts the PTC runtime. Other modes always keep their computer use state separately."
+    },
+    {
+      "name": "desktop_cua_perm_persistent_confirm",
+      "value": "Use persistent mode"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_set",
+      "value": "Persistent mode enabled"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_unavailable",
+      "value": "Could not read the PTC execution mode. Check it in Settings."
+    },
+    {
+      "name": "desktop_cua_perm_persistent_read_only",
+      "value": "PTC execution settings are read-only."
+    },
+    {
+      "name": "desktop_cua_perm_persistent_not_saved",
+      "value": "The PTC execution mode was not saved. Try again."
+    },
+    {
+      "name": "desktop_cua_perm_persistent_failed",
+      "value": "Could not change the PTC execution mode: %s"
+    },
+    {
+      "name": "desktop_cua_perm_accessibility",
+      "value": "Accessibility"
+    },
+    {
+      "name": "desktop_cua_perm_screen_recording",
+      "value": "Screen Recording"
+    },
+    {
+      "name": "desktop_cua_perm_accessibility_use",
+      "value": "Read interface controls, click, and type."
+    },
+    {
+      "name": "desktop_cua_perm_accessibility_permission",
+      "value": "In System Settings, allow %s to read interface controls, click, and type."
+    },
+    {
+      "name": "desktop_cua_perm_screen_recording_permission",
+      "value": "In System Settings, allow %s to capture application windows."
+    },
+    {
+      "name": "desktop_cua_perm_permission_hint",
+      "value": "Manage Accessibility and Screen Recording permissions in System Settings."
+    },
+    {
+      "name": "desktop_cua_perm_granted",
+      "value": "Allowed"
+    },
+    {
+      "name": "desktop_cua_perm_request",
+      "value": "Request permission"
+    },
+    {
+      "name": "desktop_cua_perm_settings",
+      "value": "Open System Settings"
+    },
+    {
+      "name": "desktop_cua_perm_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "desktop_cua_perm_allowed_apps",
+      "value": "Always-allowed applications"
+    },
+    {
+      "name": "desktop_cua_perm_blocked_apps",
+      "value": "Applications not allowed"
+    },
+    {
+      "name": "desktop_cua_perm_retry_approval",
+      "value": "Allow asking again"
+    },
+    {
+      "name": "desktop_cua_perm_retry_allowed",
+      "value": "The next application selection will ask again; access has not been granted"
+    },
+    {
+      "name": "desktop_cua_perm_no_apps",
+      "value": "No always-allowed or blocked applications."
+    },
+    {
+      "name": "desktop_cua_perm_revoke",
+      "value": "Revoke"
+    },
+    {
+      "name": "desktop_cua_perm_revoked",
+      "value": "Application access revoked"
+    },
+    {
+      "name": "desktop_cua_perm_requested",
+      "value": "Follow the guide at the bottom of System Settings"
+    },
+    {
+      "name": "desktop_cua_perm_opened",
+      "value": "System Settings opened"
+    },
+    {
+      "name": "desktop_cua_perm_applications_failed",
+      "value": "Could not load application access: %s"
+    },
+    {
+      "name": "desktop_cua_perm_icons_failed",
+      "value": "Could not load application icons: %s"
+    },
+    {
+      "name": "desktop_cua_perm_failed",
+      "value": "Could not update permissions: %s"
+    },
+    {
+      "name": "desktop_cua_perm_query_failed",
+      "value": "Could not check permissions: %s"
+    }
+  ]
+}

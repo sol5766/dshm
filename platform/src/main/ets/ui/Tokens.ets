@@ -16,11 +16,24 @@ export class Sp {
 
 /** 圆角 */
 export class Radius {
-  /** 小徽标 / 药丸（P1 补：原先散落着 5/6/9 三种魔数，取出现最多的 6） */
-  static readonly XS: number = 6;
+  /** 小圆角（`--dsw-radius-xs` = 4px，W:`dsh-client-ui-theme/src/styles/base.css:18`）；徽标药丸用 `PILL`。 */
+  static readonly XS: number = 4;
   static readonly S: number = 8;
   static readonly M: number = 12;
   static readonly L: number = 16;
+  /**
+   * 卡片外框（20）＝ WebUI 的 `radius-xl`
+   * （W:`dsh-client-ui-agent-preset/src/client/AgentPresetSection.module.css:53` 的 `.card`）。
+   *
+   * 【为什么不再由各处写 20】预览卡此前在「20 / 12」之间随形态变，同一个「卡片」有两个圆角；
+   * 20 本身也在 WebUI 圆角集合里（`check-radius-scale` 的集合含 20），缺的只是**名字**。
+   */
+  static readonly XL: number = 20;
+  /**
+   * 全圆药丸（999）＝ WebUI 徽标药丸的写法
+   * （W:`AgentPresetSection.module.css:90-100` 的 `.brokenBadge`、`dsh-client-ui-primitives/src/Tag.module.css:7`）。
+   */
+  static readonly PILL: number = 999;
 }
 
 /**
@@ -50,6 +63,27 @@ export class Fs {
    * 各处自己写 10 会让"到底还有没有更小的档"永远说不清。
    */
   static readonly CAPTION_XS: number = 10;
+  /**
+   * 标识符 / 徽标最小档（11）。W:`AgentPresetSection.module.css:256` 的 `.cardId`（11/21 等宽）、
+   * `:90-100` 的 `.brokenBadge`（11/17 药丸文字）。
+   *
+   * 【为什么 10 与 11 要分开】`CAPTION_XS` 是**最小可读档**（10），11 是 WebUI 自己在
+   * 徽标与等宽标识符上用的那一档；两者在 WebUI 原文里同时存在，合并任何一侧都会让另一边
+   * 要么偏小一档、要么偏大一档——而这正是「对齐 WebUI」不肯让步的地方。
+   */
+  static readonly MICRO: number = 11;
+  /**
+   * 紧凑正文档（13）＝ WebUI 卡片描述 / 次级正文
+   * （W:`AgentPresetSection.module.css:237` 的 `.cardDesc`，13/1.55 换算行高 20）。
+   *
+   * 这是原生面里出现最多的一档（全仓 387 处，仅次于 12 号的 440 处）——没有名字才叫魔数。
+   */
+  static readonly COMPACT: number = 13;
+  /**
+   * 小标题 / 卡片名档（15）＝ WebUI 卡片名
+   * （W:`AgentPresetSection.module.css:222` 的 `.cardName`，15/600/1.4 换算行高 21）。
+   */
+  static readonly SUBHEAD: number = 15;
 }
 
 /** 行高倍数 */
@@ -60,8 +94,10 @@ export class Lh {
 
 /** 动效时长（毫秒，D3 §8） */
 export class Dur {
-  static readonly FAST: number = 150;
-  static readonly NORMAL: number = 200;
+  /** 状态切换：120ms（对齐 WebUI 组件实际档 ModelSelect:85 / PlanPreview:21 的 120ms） */
+  static readonly FAST: number = 120;
+  /** 常规过渡：160ms（对齐 WebUI 会话面板/折叠让位 SessionPanel:96 / ChatView:115） */
+  static readonly NORMAL: number = 160;
   static readonly PAGE: number = 250;
 }
 
@@ -112,11 +148,14 @@ export class SemanticColor {
   static readonly TEXT_PRIMARY: Resource = $r('sys.color.font_primary');
   static readonly TEXT_SECONDARY: Resource = $r('sys.color.font_secondary');
   static readonly TEXT_TERTIARY: Resource = $r('sys.color.font_tertiary');
-  static readonly BG: Resource = $r('sys.color.background_primary');
-  static readonly BG_SECONDARY: Resource = $r('sys.color.background_secondary');
-  static readonly DIVIDER: Resource = $r('sys.color.comp_divider');
-  static readonly BRAND: Resource = $r('sys.color.brand');
-  static readonly WARNING: Resource = $r('sys.color.warning');
-  static readonly ALERT: Resource = $r('sys.color.alert');
-  static readonly CONFIRM: Resource = $r('sys.color.confirm');
+  /* R16（R15 D15-03）：表面/分隔改走 platform HAR 亮暗成对资源，对齐 WebUI bg-layer-1/2 与 border-l2。 */
+  static readonly BG: Resource = $r('app.color.platform_surface_1');
+  static readonly BG_SECONDARY: Resource = $r('app.color.platform_surface_2');
+  static readonly DIVIDER: Resource = $r('app.color.platform_divider');
+  /* R14（R13D-19）：品牌/状态色改走 platform HAR 自带的亮暗成对资源（base/dark/element/color.json），
+     与 WebUI design-platform.css / entry desktop_state_* 同值；不再落回系统 Harmony 蓝。 */
+  static readonly BRAND: Resource = $r('app.color.platform_brand');
+  static readonly WARNING: Resource = $r('app.color.platform_warning');
+  static readonly ALERT: Resource = $r('app.color.platform_alert');
+  static readonly CONFIRM: Resource = $r('app.color.platform_confirm');
 }

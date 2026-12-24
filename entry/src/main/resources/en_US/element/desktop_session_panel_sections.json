@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "value": "Reorder %s",
+      "name": "desktop_session_panel_reorder_section"
+    },
+    {
+      "value": "Drag or use the Up and Down keys to move",
+      "name": "desktop_session_panel_reorder_hint"
+    }
+  ]
+}

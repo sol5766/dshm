@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_maintenance_restart_notice",
+      "value": "请重启 DSH 使更改生效。%1$s"
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_no_hmr",
+      "value": "这个 profile 只在启动时应用更改。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_package_moved",
+      "value": "已安装的插件包解析到了另一个目录，或者更改替换了 DSH 安装自带的包。从其他位置安装前请先卸载。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_host_module",
+      "value": "更改涉及 DSH 自身已加载的模块。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_unmanaged_plugin",
+      "value": "更改涉及一个不受插件列表管理的插件。"
+    },
+    {
+      "name": "desktop_plugin_maintenance_restart_reason_module_comparison",
+      "value": "DSH 无法将已加载的插件与磁盘上的文件进行比较。"
+    }
+  ]
+}

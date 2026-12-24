@@ -19,7 +19,9 @@
  * 不在构件里写 `if (设备是手机)`——设备差异属于布局层（`LayoutController`）与输入层（P3）。
  */
 
+import { curves } from '@kit.ArkUI';
 import type { ShadowLevel } from 'appstate';
+import { dialogMaterial, motionDuration } from 'platform';
 import {
   HarmonyBorder,
   HarmonyColor,
@@ -47,11 +49,20 @@ export struct NativeChip {
   /** 是否禁用（不可用时也**说明原因**由调用方给 accessibilityText） */
   @Prop disabled: boolean = false;
   /** 无障碍文案（缺省用 label；调用方应给出"点击会发生什么"） */
-  @Prop a11y: string = '';
+  @Prop a11y: ResourceStr = '';
   /** 最宽（长模型名/长路径要截断，而不是把工具栏顶开） */
   @Prop maxWidth: number = 180;
   onTap: () => void = () => {
   };
+
+  private a11yText(): string {
+    const value = this.a11y;
+    if (typeof value === 'string') {
+      return value.length > 0 ? value : this.label;
+    }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? this.label : context.resourceManager.getStringSync(value.id);
+  }
 
   private textColor(): Resource {
     if (this.disabled) {
@@ -82,11 +93,12 @@ export struct NativeChip {
       })
       .borderRadius(HarmonyRadius.CHIP)
       .backgroundColor(this.active ? HarmonyColor.SURFACE_TERTIARY : HarmonyColor.SURFACE_RAISED)
-      .animation({ duration: HarmonyMotion.STATE })
+      // 状态切换 120ms + 设计曲线（WebUI ModelSelect:85 / PlanPreview:21 同档同曲线）
+      .animation({ duration: motionDuration(HarmonyMotion.STATE, this.getUIContext().getHostContext()), curve: curves.cubicBezierCurve(0.4, 0, 0.2, 1) })
       // 触控底线：文字 chip 的高度由内距撑起，这里确保可点高度不缩水
       .constraintSize({ minHeight: HarmonyTouch.MIN_TARGET })
       .textAlign(TextAlign.Center)
-      .accessibilityText(this.a11y.length > 0 ? this.a11y : this.label)
+      .accessibilityText(this.a11yText())
       .enabled(!this.disabled)
       .onClick(() => {
         if (!this.disabled) {
@@ -147,6 +159,7 @@ export function harmonySheetOptions(onGone: () => void, height: SheetSize = Shee
     height: height,
     dragBar: true,
     showClose: true,
+    systemMaterial: dialogMaterial(),
     // 关闭路径统一在这里收敛：拖拽/关闭按钮/点击遮罩都会走到它
     shouldDismiss: (dismiss: SheetDismiss) => {
       onGone();
@@ -179,7 +192,7 @@ export function harmonySheetOptions(onGone: () => void, height: SheetSize = Shee
 @Component
 export struct NativeCard {
   /** 图标（系统符号；调用方按事件类型给） */
-  @Prop iconSymbol: Resource = $r('sys.symbol.circle');
+  @Prop iconSymbol: Resource = $r('app.media.dsh_account_loading_outline');
   /** 名称（工具名 / 子代理名 / 文件名） */
   @Prop title: string = '';
   /** 状态徽标文字（运行中 / 成功 / 失败 / 被拒…） */
@@ -190,6 +203,8 @@ export struct NativeCard {
   @Prop meta: string = '';
   /** 参数摘要（等宽单行，超出省略） */
   @Prop summary: string = '';
+  /** 等宽正文的字体族（跟随主题 codeFamily） */
+  @Prop codeFamily: string = 'monospace';
   /** 结果正文（已由调用方截断/预览；空串表示没有结果） */
   @Prop bodyText: string = '';
   /**
@@ -270,9 +285,9 @@ export struct NativeCard {
   build() {
     Column({ space: HarmonySpacing.INLINE }) {
       Row({ space: HarmonySpacing.CONTROL_INNER }) {
-        SymbolGlyph(this.iconSymbol)
-          .fontSize(HarmonyIconSize.INLINE)
-          .fontColor([this.accent()])
+        Image(this.iconSymbol).width(16).height(16)
+          .width(HarmonyIconSize.INLINE).height(HarmonyIconSize.INLINE)
+
         Text(this.title)
           .fontSize(HarmonyType.CAPTION.size)
           .fontWeight(HarmonyType.CAPTION.weight + 100)
@@ -302,7 +317,7 @@ export struct NativeCard {
       if (this.summary.length > 0) {
         Text(this.summary)
           .fontSize(HarmonyType.LABEL.size)
-          .fontFamily('monospace')
+          .fontFamily(this.codeFamily)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -316,7 +331,7 @@ export struct NativeCard {
                 ForEach(this.diffLines, (line: string, index: number) => {
                   Text(line)
                     .fontSize(HarmonyType.LABEL.size)
-                    .fontFamily('monospace')
+                    .fontFamily(this.codeFamily)
                     .fontColor(this.diffColorOf(index))
                     .width('100%')
                     .textAlign(TextAlign.Start)
@@ -327,7 +342,7 @@ export struct NativeCard {
             } else {
               Text(this.bodyText)
                 .fontSize(HarmonyType.LABEL.size)
-                .fontFamily('monospace')
+                .fontFamily(this.codeFamily)
                 .width('100%')
                 .textAlign(TextAlign.Start)
                 .copyOption(CopyOptions.LocalDevice)
@@ -363,7 +378,9 @@ export struct NativeCard {
       color: HarmonyColor.SURFACE,
       offsetY: this.shadowOf().offsetY
     })
-    .animation({ duration: HarmonyMotion.TRANSITION })
+    // 展开/收起 160ms + 设计曲线（WebUI SessionPanel:96 / ChatView:115 同档）；
+    // 底色、描边与阴影的过渡属"沉浸光感"，保留原样，只换时长与曲线。
+    .animation({ duration: motionDuration(HarmonyMotion.TRANSITION, this.getUIContext().getHostContext()), curve: curves.cubicBezierCurve(0.4, 0, 0.2, 1) })
     .accessibilityText(this.a11y.length > 0 ? this.a11y : `${this.title}，${this.badge}`)
   }
 }
@@ -390,20 +407,29 @@ export struct NativeCard {
 export struct NativeButton {
   @Prop label: string = '';
   /** 可选图标（与 label 二选一或同时给） */
-  @Prop iconSymbol: Resource = $r('sys.symbol.circle');
+  @Prop iconSymbol: Resource = $r('app.media.dsh_account_loading_outline');
   @Prop showIcon: boolean = false;
   /** 强调：solid | tonal | outline | text */
   @Prop emphasis: string = 'solid';
   /** 语气：brand | danger | warning | success | neutral */
   @Prop tone: string = 'brand';
   @Prop disabled: boolean = false;
-  @Prop a11y: string = '';
+  @Prop a11y: ResourceStr = '';
   /** 是否为方形图标按钮（如发送键：图标居中、不给文字） */
   @Prop square: boolean = false;
   @Prop iconSize: number = HarmonyIconSize.INLINE;
 
   onTap: () => void = () => {
   };
+
+  private a11yText(): string {
+    const value = this.a11y;
+    if (typeof value === 'string') {
+      return value.length > 0 ? value : this.label;
+    }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? this.label : context.resourceManager.getStringSync(value.id);
+  }
 
   private toneColor(): Resource {
     if (this.tone === 'danger') {
@@ -452,9 +478,10 @@ export struct NativeButton {
     Button({ type: ButtonType.Normal, stateEffect: !this.disabled }) {
       Row({ space: HarmonySpacing.INLINE }) {
         if (this.showIcon) {
-          SymbolGlyph(this.iconSymbol)
-            .fontSize(this.iconSize)
-            .fontColor([this.foregroundRes()])
+          Image(this.iconSymbol).width(16).height(16)
+            .width(this.iconSize).height(this.iconSize)
+
+            .accessibilityLevel('no')
         }
         if (this.label.length > 0) {
           Text(this.label)
@@ -478,7 +505,7 @@ export struct NativeButton {
     .borderWidth(this.emphasis === 'outline' ? HarmonyBorder.HAIRLINE : 0)
     .borderColor(this.toneColor())
     .enabled(!this.disabled)
-    .accessibilityText(this.a11y.length > 0 ? this.a11y : this.label)
+    .accessibilityText(this.a11yText())
     .onClick(() => {
       if (!this.disabled) {
         this.onTap();
@@ -497,7 +524,7 @@ export interface NativeAction {
   /** 语气：neutral | alert */
   tone?: string;
   disabled?: boolean;
-  a11y?: string;
+  a11y?: ResourceStr;
 }
 
 /**

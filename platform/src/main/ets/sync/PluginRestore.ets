@@ -26,6 +26,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { PluginSpec } from './PluginManifest';
 import { SyncTask } from './SyncTask';
+import { t, tf } from '../system/Strings';
 
 /** 单个插件的安装状态。 */
 export enum PluginInstallState {
@@ -121,7 +122,7 @@ export async function installOne(queueDir: string, spec: string,
     }
   } catch (e) {
     outcome.state = PluginInstallState.FAILED;
-    outcome.reason = '创建安装队列目录失败';
+    outcome.reason = t(undefined, $r('app.string.platform_sync_restore_mkdir_failed'), "Failed to create install queue directory");
     return outcome;
   }
   const base: string = `sync-${Date.now()}-${Math.floor(Math.random() * 10000)}`;
@@ -136,7 +137,7 @@ export async function installOne(queueDir: string, spec: string,
     }
   } catch (e) {
     outcome.state = PluginInstallState.FAILED;
-    outcome.reason = '写入安装请求失败';
+    outcome.reason = t(undefined, $r('app.string.platform_sync_restore_write_req_failed'), "Failed to write install request");
     return outcome;
   }
 
@@ -168,7 +169,7 @@ export async function installOne(queueDir: string, spec: string,
     await sleep(1200);
   }
   outcome.state = PluginInstallState.FAILED;
-  outcome.reason = '等待安装结果超时';
+  outcome.reason = t(undefined, $r('app.string.platform_sync_restore_timeout'), "Timed out waiting for install result");
   return outcome;
 }
 
@@ -207,8 +208,8 @@ export async function runPluginRestore(ctx: common.Context, specs: PluginSpec[],
     }
   }
   const summary: string = specs.length === 0
-    ? '没有需要安装的插件'
-    : (failCount === 0 ? `已安装 ${okCount} 个插件` : `安装完成：成功 ${okCount}、失败 ${failCount}`);
+    ? t(undefined, $r('app.string.platform_sync_restore_none_to_install'), "No plugins to install")
+    : (failCount === 0 ? tf(undefined, $r('app.string.platform_sync_restore_installed_count'), [String(okCount)], "'Installed ' + okCount + ' plugin(s)'") : tf(undefined, $r('app.string.platform_sync_restore_done'), [String(okCount), String(failCount)], "'Installation complete: ' + okCount + ' succeeded, ' + failCount + ' failed'"));
   return {
     ok: failCount === 0,
     summary: summary,
@@ -220,23 +221,23 @@ export async function runPluginRestore(ctx: common.Context, specs: PluginSpec[],
 
 /** 从回执 JSON 里取一句人话。 */
 function describeReceipt(text: string): string {
-  const t: string = String(text === undefined ? '' : text).trim();
-  if (t.length === 0) {
-    return '已安装';
+  const receipt: string = String(text === undefined ? '' : text).trim();
+  if (receipt.length === 0) {
+    return t(undefined, $r('app.string.platform_sync_restore_installed'), "Installed");
   }
   /* 回执是 JSON；取 error 或 note 字段，取不到就截断原文 */
-  const errMatch: RegExpMatchArray | null = t.match(/"error"\s*:\s*"([^"]*)"/);
+  const errMatch: RegExpMatchArray | null = receipt.match(/"error"\s*:\s*"([^"]*)"/);
   if (errMatch !== null && errMatch[1].length > 0) {
     return errMatch[1].slice(0, 160);
   }
-  const noteMatch: RegExpMatchArray | null = t.match(/"note"\s*:\s*"([^"]*)"/);
+  const noteMatch: RegExpMatchArray | null = receipt.match(/"note"\s*:\s*"([^"]*)"/);
   if (noteMatch !== null && noteMatch[1].length > 0) {
     return noteMatch[1].slice(0, 160);
   }
-  if (t.indexOf('"ok":true') >= 0) {
-    return '已安装';
+  if (receipt.indexOf('"ok":true') >= 0) {
+    return t(undefined, $r('app.string.platform_sync_restore_installed'), "Installed");
   }
-  return t.slice(0, 160);
+  return receipt.slice(0, 160);
 }
 
 function removeQuietly(path: string): void {

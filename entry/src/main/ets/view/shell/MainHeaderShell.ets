@@ -51,39 +51,42 @@ export struct MainHeaderShell {
       if (this.showNav) {
         Button() {
           // 用"列表"符号表达"另一条轨道在这里"——手机侧栏抽屉（官方同位置也是这个语义）
-          SymbolGlyph($r('sys.symbol.list_bullet')).fontSize(HarmonyIconSize.NAV)
+          Image($r('app.media.dsh_plan_mode_icon')).width(HarmonyIconSize.NAV).height(HarmonyIconSize.NAV)
+            .accessibilityLevel('no')
         }
         .buttonStyle(ButtonStyleMode.TEXTUAL)
-        .accessibilityText('打开导航（工作区与会话列表）')
+        .accessibilityText($r('app.string.a11y_nav_open'))
         .onClick(() => {
           this.onOpenNav();
         })
       }
       if (this.showBack) {
         Button() {
-          SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(HarmonyIconSize.NAV)
+          Image($r('app.media.dsh_browser_chevron_left_outline')).width(HarmonyIconSize.NAV).height(HarmonyIconSize.NAV)
+            .accessibilityLevel('no')
         }
         .buttonStyle(ButtonStyleMode.TEXTUAL)
-        .accessibilityText('返回')
+        .accessibilityText($r('app.string.a11y_go_back'))
         .onClick(() => {
           this.onBack();
         })
       }
       Text(this.title)
         .fontSize(Fs.TITLE_L)
-        .fontWeight(FontWeight.Bold)
+        .lineHeight(28)
+        .fontWeight(FontWeight.Medium)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
 
       if (this.showDetailEntry) {
-        Text('详情')
+        Text($r('app.string.shell_detail'))
           .fontSize(HarmonyType.LABEL.size)
           .fontColor(HarmonyColor.BRAND)
           .padding({ left: Sp.S, right: Sp.S, top: Sp.XS, bottom: Sp.XS })
           .borderRadius(HarmonyRadius.CHIP)
           .backgroundColor(HarmonyColor.SURFACE_RAISED)
-          .accessibilityText('打开详情面板（会话内容保持可见）')
+          .accessibilityText($r('app.string.a11y_detail_open'))
           .onClick(() => {
             this.onOpenDetail();
           })

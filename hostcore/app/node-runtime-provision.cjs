@@ -27,6 +27,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const NODE_CLI_PLUGINS = new Set([
@@ -44,6 +45,76 @@ const RUNTIME_REL = path.join(
   process.platform === 'win32' ? 'node.exe' : 'node',
 );
 const BUNDLED_SOURCE_REL = path.join('toolchain', 'node', 'nodecli');
+const PNPM_PROBE_MANIFEST_REL = path.join(path.dirname(BUNDLED_SOURCE_REL), 'pnpm-probe.json');
+const PNPM_RUNTIME_PROBE = Symbol.for('dshm.host.pnpmVersionProbe');
+const PNPM_ENTRY_REL = '../toolchain/pnpmroot/bin/pnpm.cjs';
+const PNPM_ELF_MARKER = Buffer.from(`${PNPM_ENTRY_REL}\0DSHM_NODECLI_PNPM_NO_QUEUE_V1\0`);
+
+function describeBundledPnpmLauncher(bytes) {
+  // The bundled PIE uses the AArch64 OHOS loader and carries nodecli's pnpm marker.
+  if (bytes.length < 64 || bytes.length > 128 * 1024 ||
+      !bytes.subarray(0, 7).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1])) ||
+      bytes.readUInt16LE(16) !== 3 || bytes.readUInt16LE(18) !== 183 ||
+      !bytes.includes(Buffer.from('/lib/ld-musl-aarch64.so.1\0')) || !bytes.includes(PNPM_ELF_MARKER) ||
+      !bytes.includes(Buffer.from('.codesign\0'))) return null;
+  return {
+    version: 1,
+    abi: 'aarch64-linux-ohos',
+    pnpmEntry: PNPM_ENTRY_REL,
+    missingExitCode: 127,
+    usesQueue: false,
+    bytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+
+function sameLauncherFile(left, right) {
+  return left.dev === right.dev && left.ino === right.ino && left.mode === right.mode &&
+    left.nlink === right.nlink && left.size === right.size && left.mtimeNs === right.mtimeNs &&
+    left.ctimeNs === right.ctimeNs;
+}
+
+function createBundledPnpmProbe(resRoot, launcher, bundledBytes) {
+  try {
+    const capability = describeBundledPnpmLauncher(bundledBytes);
+    if (!capability || !fs.constants.O_NOFOLLOW || !fs.constants.O_NONBLOCK) return null;
+    const manifest = path.join(resRoot, PNPM_PROBE_MANIFEST_REL);
+    const expected = JSON.stringify(capability) + '\n';
+    if (fs.statSync(manifest, { throwIfNoEntry: false })?.size !== Buffer.byteLength(expected) ||
+        fs.readFileSync(manifest, 'utf8') !== expected) return null;
+
+    const installed = fs.lstatSync(launcher, { bigint: true });
+    if (!installed.isFile() || installed.nlink !== 1n || installed.size !== BigInt(capability.bytes) ||
+        fs.realpathSync.native(launcher) !== launcher) return null;
+    const entry = path.join(path.dirname(launcher), capability.pnpmEntry);
+    // This option bypasses the Host's negative stat cache. The entry can be extracted in the background.
+    const entryMissing = () => fs.statSync(entry, { throwIfNoEntry: false }) === undefined;
+    return function bundledPnpmEntryMissing(file) {
+      if (file !== launcher || process.arch !== 'arm64' || process.env.DSHM_PLATFORM !== 'ohos' ||
+          process.env.DSHM_DEVICE_FORM !== 'desktop' || process.env.DSHM_NODE_LIBNODE ||
+          process.env.LD_LIBRARY_PATH || process.env.LD_PRELOAD || process.env.LD_AUDIT) return false;
+      try {
+        if (!entryMissing() || !sameLauncherFile(installed, fs.lstatSync(file, { bigint: true }))) return false;
+        const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        try {
+          if (!sameLauncherFile(installed, fs.fstatSync(fd, { bigint: true }))) return false;
+          const bytes = Buffer.alloc(capability.bytes);
+          return fs.readSync(fd, bytes, 0, bytes.length, 0) === bytes.length &&
+            createHash('sha256').update(bytes).digest('hex') === capability.sha256 &&
+            sameLauncherFile(installed, fs.fstatSync(fd, { bigint: true })) &&
+            sameLauncherFile(installed, fs.lstatSync(file, { bigint: true })) &&
+            fs.realpathSync.native(file) === file && entryMissing();
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return null;
+  }
+}
 
 function fileExists(file) {
   try {
@@ -419,8 +490,12 @@ function ensureForProfile(options = {}) {
 module.exports = {
   BUNDLED_SOURCE_REL,
   NODE_CLI_PLUGINS,
+  PNPM_PROBE_MANIFEST_REL,
+  PNPM_RUNTIME_PROBE,
   RUNTIME_REL,
   candidateSources,
+  createBundledPnpmProbe,
+  describeBundledPnpmLauncher,
   ensureBundledNodeCli,
   ensureForProfile,
   profileNeedsNodeCli,

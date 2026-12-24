@@ -1,0 +1,56 @@
+{
+  "string": [
+    {
+      "name": "desktop_plan_review_heading",
+      "value": "计划待审"
+    },
+    {
+      "name": "desktop_plan_review_preview",
+      "value": "查看完整计划"
+    },
+    {
+      "name": "desktop_plan_review_discuss",
+      "value": "要求修改"
+    },
+    {
+      "name": "desktop_plan_review_approve",
+      "value": "同意执行"
+    },
+    {
+      "name": "desktop_plan_preview_title",
+      "value": "计划预览"
+    },
+    {
+      "name": "desktop_plan_preview_close",
+      "value": "关闭计划预览"
+    },
+    {
+      "name": "desktop_plan_preview_loading",
+      "value": "正在读取计划"
+    },
+    {
+      "name": "desktop_plan_preview_failed",
+      "value": "无法读取计划"
+    },
+    {
+      "name": "desktop_plan_preview_invalid_address",
+      "value": "计划地址无效"
+    },
+    {
+      "name": "desktop_plan_preview_not_found",
+      "value": "未找到这份计划"
+    },
+    {
+      "name": "desktop_plan_preview_unavailable",
+      "value": "计划预览不可用"
+    },
+    {
+      "name": "desktop_plan_preview_expired",
+      "value": "临时计划预览已失效，请从仍在等待审批的卡片重新打开。"
+    },
+    {
+      "name": "desktop_plan_preview_retry",
+      "value": "重试"
+    }
+  ]
+}

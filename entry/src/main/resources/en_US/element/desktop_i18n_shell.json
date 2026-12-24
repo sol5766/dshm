@@ -1,0 +1,16 @@
+{
+  "string": [
+    { "name": "desktop_frame_session_unavailable", "value": "Session unavailable" },
+    { "name": "desktop_frame_session_id_copied", "value": "Session ID copied" },
+    { "name": "desktop_frame_session_id_copy_failed", "value": "Copy failed. Try again." },
+    { "name": "desktop_frame_account_dialog_open_failed", "value": "Couldn’t open the account dialog" },
+    { "name": "desktop_frame_dock_move_other_side", "value": "Move to the other side" },
+    { "name": "desktop_frame_dock_split_right", "value": "Split right" },
+    { "name": "desktop_frame_dock_float_panel", "value": "Float panel" },
+    { "name": "desktop_frame_dock_changes_tab", "value": "Review changes" },
+    { "name": "desktop_frame_dock_forked_tab", "value": "Forked session" },
+    { "name": "desktop_knock_unsupported", "value": "This session cannot take a Tap-to-share attachment" },
+    { "name": "desktop_knock_read_failed", "value": "Could not read the Tap-to-share attachment" },
+    { "name": "desktop_knock_upload_failed", "value": "Could not upload the Tap-to-share attachment" }
+  ]
+}

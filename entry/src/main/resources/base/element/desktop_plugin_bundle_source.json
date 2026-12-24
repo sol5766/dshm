@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_source_title", "value": "来源信息" },
+    { "name": "desktop_plugin_source_code", "value": "代码来源" },
+    { "name": "desktop_plugin_source_current_version", "value": "当前版本" },
+    { "name": "desktop_plugin_source_target_code", "value": "当前 DSH 对应来源" },
+    { "name": "desktop_plugin_source_target_version", "value": "当前 DSH 对应版本" },
+    { "name": "desktop_plugin_source_builtin", "value": "内置" },
+    { "name": "desktop_plugin_source_unavailable", "value": "包不可用" },
+    { "name": "desktop_plugin_source_not_installed", "value": "未安装" }
+  ]
+}

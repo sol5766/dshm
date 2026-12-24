@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_component_toggle", "value": "Enable component %1$s" },
+    { "name": "desktop_plugin_component_configure_row", "value": "Configure %1$s" },
+    { "name": "desktop_cordis_read_failed", "value": "Reading the plugin inventory failed: %s" },
+    { "name": "desktop_cordis_purpose_missing", "value": "(no purpose given)" }
+  ]
+}

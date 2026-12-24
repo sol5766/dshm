@@ -10,6 +10,21 @@ const require = createRequire(import.meta.url);
 const appRequire = createRequire(new URL('../hostcore/app/dshm-installer.js', import.meta.url));
 const root = fs.mkdtempSync(join(tmpdir(), 'review-production-'));
 const read = p => fs.readFileSync(p, 'utf8');
+/* R14-10：sync/* 文案已资源化到 platform HAR；按 base 资源真值解析 $r/t/tf。 */
+const baseStrings = JSON.parse(read('platform/src/main/resources/base/element/string.json')).string;
+const baseMap = new Map(baseStrings.map((item) => [item.name, item.value]));
+const resName = (ref) => String(ref && ref.id ? ref.id : ref).replace(/^app\.string\./, '');
+const $r = (name) => ({ id: resName(name) });
+const t = (ctx, ref, fallback) => baseMap.get(resName(ref)) ?? fallback ?? '';
+const tf = (ctx, ref, args, fallback) => {
+  let text = baseMap.get(resName(ref)) ?? fallback ?? '';
+  for (let i = 0; i < (args || []).length; i++) {
+    text = text.split('%' + (i + 1) + '$d').join(String(args[i])).split('%' + (i + 1) + '$s').join(String(args[i]));
+  }
+  return text;
+};
+const resDeps = { $r, t, tf };
+
 function stripTypesCompat(code, mode) {
   if (mode !== 'transform') return stripTypeScriptTypes(code, { mode: 'strip' });
   /* Node 26 的 stripTypeScriptTypes 只接受 'strip'；这里把简单 enum 降级成 const 对象后再剥类型 */
@@ -34,7 +49,7 @@ try {
     module: { exports: {} }, exports: {}, __dirname: process.cwd() + '/hostcore/app', process, console, Buffer, URL, setTimeout, clearTimeout };
   vm.runInNewContext(installer + '\nmodule.exports.dependencyValueFor = dependencyValueFor; module.exports.parseNpm = parseNpm; module.exports.parseGitHub = parseGitHub;', context);
   const api = context.module.exports;
-  const manifest = ets(read('platform/src/main/ets/sync/PluginManifest.ets'), '({parsePluginManifest,toInstallPayload})', {});
+  const manifest = ets(read('platform/src/main/ets/sync/PluginManifest.ets'), '({parsePluginManifest,toInstallPayload})', { ...resDeps });
   const restoreText = read('platform/src/main/ets/sync/PluginRestore.ets');
   const restoreStart = restoreText.indexOf('export function restoreInstallSpec(');
   const restore = ets(restoreText.slice(restoreStart, restoreText.indexOf('\n/**', restoreStart)), 'restoreInstallSpec', {});
@@ -59,12 +74,13 @@ try {
   console.log('R4 producer→manifest→payload→restore→real parser 7/7 PASS');
 
   const taskText = read('platform/src/main/ets/sync/SyncTask.ets');
-  const Task = ets(taskText, 'SyncTask', {});
+  const Task = ets(taskText, 'SyncTask', { ...resDeps });
   const uploadText = read('platform/src/main/ets/sync/UploadRunner.ets');
   async function cancelUpload(text, rejectHash) {
     const task = new Task();
     let sinkAfter = 0, stageCount = 0, hashCount = 0, nativePushes = 0, enableCalls = 0;
     const run = ets(text, 'runUpload', {
+      ...resDeps,
       SyncTask: Task, fs: {
         accessSync: () => false, mkdirSync: () => {}, openSync: () => ({ fd: 1 }), writeSync: () => {}, closeSync: () => {},
         unlinkSync: () => {}, OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 }
@@ -190,6 +206,11 @@ try {
   const contract = ets(read('platform/src/main/ets/sync/SyncContract.ets'),
     '({SYNC_CONTAINER,SYNC_DB_NAME,SYNC_TABLE_NAME,SYNC_CLOUD_OBJECT_TYPE,SYNC_COLUMNS,syncMigrationColumns,syncTableDdl,contractProblems,contractText})', {}, 'transform');
   const assetDeps = {
+    ...resDeps,
+    SYNC_TABLE_NAME: 'sync_units', SYNC_DB_NAME: 'DSHM.db',
+    SYNC_CONTAINER: 'DSHM', SYNC_CLOUD_OBJECT_TYPE: 'dshmsyncunits',
+    SYNC_COLUMNS: [], SYNC_COLUMN_COUNT: 12,
+    contractProblems: () => [], contractText: () => '',
     fileUri: { getUriFromPath: p => require('node:url').pathToFileURL(p).href },
     fs: io, SyncTask: Task, relationalStore: { AssetStatus: {}, ConflictResolution: {} },
     ...contract,
@@ -225,7 +246,7 @@ try {
   assert.equal(staged.ok, true);
   assert.deepEqual(fs.readFileSync(staged.value.path), binary);
   assert.equal(staged.value.size, String(binary.length));
-  assert.equal(require('node:url').fileURLToPath(staged.value.uri), staged.value.path);
+  assert.equal(require('node:path').resolve(require('node:url').fileURLToPath(staged.value.uri)), require('node:path').resolve(staged.value.path));
   assets.discardUnregisteredAsset(staged.value);
   const big = root + '/large'; fs.truncateSync(input, 513 * 1024 * 1024);
   const refused = assets.stageAsset(ctx, input, 'large'); assert.equal(refused.ok, false);
@@ -248,8 +269,9 @@ try {
     assert.match(safeBudget(ctx, input, 'large').error, /512 MiB/);
     const badReuse = ets(storeText.replace('digest === sha && fs.statSync(asset.path).size === Number(asset.size)', 'true'), 'reusableAsset', assetDeps);
     fs.writeFileSync(second.value.path, 'EDIT');
-    const rows = { querySql: async () => ({ goToFirstRow: async () => true, getColumnIndex: p => p,
-      getString: () => registered.sha256, getAsset: () => registered.payload, close: async () => {} }) };
+    const rows = { querySql: async () => ({
+      goToFirstRow: async () => true, isColumnNull: () => false, getColumnIndex: p => p,
+      getString: p => ledgerRow[p], getAsset: () => registered.payload, close: async () => {} }) };
     assert.equal(await assets.reusableAsset(rows, 'unit', registered.sha256, new Task()), undefined);
     assert.notEqual(await badReuse(rows, 'unit', registered.sha256, new Task()), undefined);
     console.log('R8 removed-budget/unchecked-reuse mutation contrasts 2/2 PASS');

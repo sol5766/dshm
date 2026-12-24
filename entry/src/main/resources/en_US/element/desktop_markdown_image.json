@@ -1,0 +1,16 @@
+{
+  "string": [
+    { "name": "desktop_markdown_image_open", "value": "View full image" },
+    { "name": "desktop_markdown_image_loading", "value": "Loading image…" },
+    { "name": "desktop_markdown_image_failed", "value": "Image preview unavailable" },
+    { "name": "desktop_markdown_image_dialog", "value": "Image preview" },
+    { "name": "desktop_markdown_image_too_large", "value": "Image is too large to preview" },
+    { "name": "desktop_markdown_image_download_original", "value": "Download original" },
+    { "name": "desktop_markdown_image_oversized_inline", "value": "Large image · Download original" },
+    { "name": "desktop_markdown_image_prepare_drag", "value": "Prepare original for drag" },
+    { "name": "desktop_markdown_image_drag_preparing", "value": "Preparing the original. Drag again when ready." },
+    { "name": "desktop_markdown_image_drag_ready", "value": "Original is ready. Drag it again." },
+    { "name": "desktop_markdown_image_drag_prepare_failed", "value": "Could not prepare the original. Retry or download it." },
+    { "name": "desktop_markdown_image_close", "value": "Close image preview" }
+  ]
+}

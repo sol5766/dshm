@@ -62,7 +62,7 @@ const zlib = require('node:zlib');
 const crypto = require('node:crypto');
 // 与启动期预检（composeUserRows/sanitizeDependencies）同判据的入口检查——
 // 两边判据不一致就是"装完即被拒拼/隔离"的配方（真机实证见 installSpecInner 落位校验注释）。
-const { userRowLoadable } = require('./dshm-user-rows.js');
+const { userRowLoadable, userRowDependencyLoadable } = require('./dshm-user-rows.js');
 // 出网镜像改写（**单份判据**在 fetch-shim.js）：本文件用 node:https 直连下载，
 // 走不到 fetch 垫片那处改写 ⇒ 下载点必须显式过这一跳（原因与实测数字见文件头注）。
 const { mirrorUrlFor } = require('./fetch-shim.js');
@@ -862,9 +862,16 @@ function patchCodexSubagentForExternalCodex(profileDir, packageName) {
   if (externalBin.length === 0) {
     return { patched: false, reason: 'external-codex-missing' };
   }
-  const file = path.join(profileDir, 'node_modules', packageName, 'lib', 'index.js');
+  const modules = path.join(profileDir, 'node_modules');
+  const packageDir = path.join(modules, packageName);
+  const file = path.join(packageDir, 'lib', 'index.js');
   if (!fs.existsSync(file)) {
     return { patched: false, reason: 'plugin-entry-missing' };
+  }
+  const realPackage = fs.realpathSync(packageDir);
+  if (fs.lstatSync(packageDir).isSymbolicLink() || !pathInside(fs.realpathSync(modules), realPackage)
+      || !pathInside(realPackage, fs.realpathSync(file))) {
+    return { patched: false, reason: 'plugin-entry-linked' };
   }
   let text = fs.readFileSync(file, 'utf8');
   const externalCa = externalCodexCaFile();
@@ -1231,6 +1238,8 @@ function dependencyValueFor(item) {
   if (raw.length === 0) {
     return item.exact === true ? version : '^' + version;
   }
+  if (raw.startsWith('link:')) return raw;
+  if (path.isAbsolute(raw)) return 'file:' + raw;
   // git / GitHub 形态：原样记录（市场就是按这个字符串做来源比对）。
   if (parseGitHub(raw) !== null) {
     return raw;
@@ -1320,6 +1329,12 @@ function appendProfileBundle(profileDir, name) {
   if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg)) {
     return false;
   }
+  if (!selectProfileBundle(pkg, name)) return false;
+  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+  return true;
+}
+
+function selectProfileBundle(pkg, name) {
   pkg.dsh = pkg.dsh !== null && typeof pkg.dsh === 'object' && !Array.isArray(pkg.dsh) ? pkg.dsh : {};
   pkg.dsh.profile = pkg.dsh.profile !== null && typeof pkg.dsh.profile === 'object' && !Array.isArray(pkg.dsh.profile)
     ? pkg.dsh.profile : {};
@@ -1329,7 +1344,6 @@ function appendProfileBundle(profileDir, name) {
   }
   bundles.push(name);
   pkg.dsh.profile.bundles = bundles;
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
   return true;
 }
 
@@ -1394,10 +1408,164 @@ function readRegistry(homeDir) {
 
 // ── 安装主体 ───────────────────────────────────────────────────────────
 
+function packageNameIsSafe(name) {
+  return typeof name === 'string' && /^(?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+$/.test(name)
+    && name.split('/').every(part => part !== '.' && part !== '..' && part !== '@.' && part !== '@..')
+    && name !== '__proto__';
+}
+
+function installRefusal(unmet, message) {
+  const error = new Error(message);
+  error.unmet = unmet;
+  return error;
+}
+
+function validateExpectedInstall(expected, pkg, name) {
+  if (expected === undefined) return;
+  if (name !== expected.name || pkg?.name !== expected.name || pkg?.version !== expected.version) {
+    throw installRefusal('unexpected-package', '安装目标与目录记录不一致：需要 '
+      + expected.name + '@' + expected.version + '，实际为 ' + String(pkg?.name ?? name)
+      + '@' + String(pkg?.version ?? ''));
+  }
+  const bundle = pkg.dsh?.bundle;
+  if (bundle === null || typeof bundle !== 'object' || Array.isArray(bundle)) {
+    throw installRefusal('not-bundle', expected.name + ' 未声明可安装的 dsh.bundle');
+  }
+}
+
+function pathInside(root, child) {
+  const rel = path.relative(root, child);
+  return rel.length > 0 && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+
+function catalogLinkDirectory(spec, profileDir, trustedLinkRoot) {
+  if (typeof spec !== 'string' || !spec.startsWith('link:') || !path.isAbsolute(spec.slice(5))
+      || typeof trustedLinkRoot !== 'string' || !path.isAbsolute(trustedLinkRoot)) return '';
+  try {
+    const root = fs.realpathSync(trustedLinkRoot);
+    const directory = fs.realpathSync(spec.slice(5));
+    const profile = fs.realpathSync(profileDir);
+    if (!pathInside(root, directory) || directory === profile || pathInside(profile, directory)
+      || pathInside(directory, profile) || !fs.statSync(directory).isDirectory()) return '';
+    return directory;
+  } catch (_) {
+    return '';
+  }
+}
+
+function linkDirectory(source, target) {
+  fs.symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');
+}
+
+function linkedPackageFile(directory, name) {
+  if (typeof name !== 'string' || !name || path.isAbsolute(name)) return false;
+  try {
+    const file = fs.realpathSync(path.resolve(directory, name));
+    return pathInside(directory, file) && fs.statSync(file).isFile();
+  } catch (_) {
+    return false;
+  }
+}
+
+function linkedBundleManifest(directory) {
+  return linkedPackageFile(directory, 'package.json') ? readJsonSafe(path.join(directory, 'package.json')) : null;
+}
+
+function linkedBundleIsBuilt(directory, pkg) {
+  const patch = pkg?.dsh?.bundle?.patch;
+  const patches = typeof patch === 'string' ? [patch] : patch;
+  return linkedPackageFile(directory, pkg?.main) && Array.isArray(patches) &&
+    patches.every(file => linkedPackageFile(directory, file));
+}
+
+function canInstallCatalogLink(spec, { profileDir, trustedLinkRoot }) {
+  const directory = catalogLinkDirectory(spec, profileDir, trustedLinkRoot);
+  if (!directory) return false;
+  const pkg = linkedBundleManifest(directory);
+  if (!packageNameIsSafe(pkg?.name) || typeof pkg.version !== 'string' || !pkg.version ||
+      !linkedBundleIsBuilt(directory, pkg)) return false;
+  // Some packaged Hosts can read source trees but deliberately disallow symlinks.
+  let probe = '';
+  let link = '';
+  try {
+    const modules = path.join(profileDir, 'node_modules');
+    if (fs.lstatSync(modules, { throwIfNoEntry: false }) !== undefined) ownedModuleDestination(profileDir, pkg.name);
+    probe = fs.mkdtempSync(path.join(profileDir, '.dshm-link-probe-'));
+    link = path.join(probe, 'link');
+    linkDirectory(directory, link);
+    return fs.realpathSync(link) === directory;
+  } catch (_) {
+    return false;
+  } finally {
+    if (link) { try { fs.unlinkSync(link); } catch (_) {} }
+    if (probe) { try { fs.rmdirSync(probe); } catch (_) {} }
+  }
+}
+
+function ownedModuleDestination(profileDir, name) {
+  if (!packageNameIsSafe(name)) throw new Error('无效的包名：' + String(name));
+  const modules = path.join(profileDir, 'node_modules');
+  const profile = fs.realpathSync(profileDir);
+  if (!fs.lstatSync(modules).isDirectory() || !pathInside(profile, fs.realpathSync(modules))) {
+    throw new Error('插件目标目录超出配置范围');
+  }
+  const dest = path.join(modules, name);
+  const scope = path.dirname(dest);
+  const parent = fs.lstatSync(scope, { throwIfNoEntry: false });
+  if (parent !== undefined && !parent.isDirectory()) throw new Error('插件 scope 不是配置内的普通目录');
+  return dest;
+}
+
+function commitExpectedInstall(profileDir, item, enabled) {
+  const pkgPath = path.join(profileDir, 'package.json');
+  const file = fs.lstatSync(pkgPath, { throwIfNoEntry: false });
+  if (file !== undefined && !file.isFile()) throw new Error('配置 package.json 不是普通文件');
+  const pkg = file === undefined ? {} : JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  if (pkg === null || typeof pkg !== 'object' || Array.isArray(pkg)) throw new Error('配置 package.json 无效');
+  pkg.dependencies = pkg.dependencies || {};
+  pkg.dependencies[item.name] = dependencyValueFor(item);
+  if (enabled !== false) selectProfileBundle(pkg, item.name);
+  const staging = fs.mkdtempSync(path.join(profileDir, '.dshm-manifest-'));
+  const next = path.join(staging, 'package.json');
+  try {
+    fs.writeFileSync(next, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+    fs.renameSync(next, pkgPath);
+  } finally {
+    try { fs.unlinkSync(next); } catch (_) {}
+    try { fs.rmdirSync(staging); } catch (_) {}
+  }
+}
+
+function installCatalogLink(spec, opts, profileDir) {
+  const directory = catalogLinkDirectory(spec, profileDir, opts.trustedLinkRoot);
+  if (!directory || opts.expected === undefined) {
+    throw new Error('指定目录不是此宿主可用的插件目录链接');
+  }
+  const { name, version } = opts.expected;
+  const pkg = linkedBundleManifest(directory);
+  validateExpectedInstall(opts.expected, pkg, name);
+  if (!linkedBundleIsBuilt(directory, pkg)) throw new Error('链接插件缺少目录内的构建入口或配置补丁');
+  const dest = ownedModuleDestination(profileDir, name);
+  opts.signal?.throwIfAborted();
+  const existing = fs.lstatSync(dest, { throwIfNoEntry: false });
+  const reuse = existing?.isSymbolicLink() && fs.existsSync(dest) && fs.realpathSync(dest) === directory;
+  if (!reuse) {
+    opts.preserve(dest);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    linkDirectory(directory, dest);
+  }
+  const loadable = userRowLoadable(profileDir, name);
+  if (loadable) throw new Error('链接插件入口不可用：' + loadable);
+  opts.signal?.throwIfAborted();
+  commitExpectedInstall(profileDir, { name, version, spec, exact: opts.saveExact === true }, opts.enabled);
+  return { ok: true, name, version, installed: reuse ? [] : [{ name, version, files: 0, skippedLinks: 0 }],
+    note: opts.enabled === false ? '插件目录已链接' : '插件目录已链接并登记，重启应用后生效' };
+}
+
 /**
  * 安装一个插件 spec 到 profile。返回结果对象（不抛错：失败也走返回值，
  * 调用方（main.js 队列段）按 ok 字段写 .done/.fail）。
- * opts: { homeDir, profile, log? }
+ * opts: { homeDir, profile, log?, enabled?, expected?, saveExact?, signal?, trustedLinkRoot? }
  */
 async function installSpec(spec, opts) {
   const writer = require('./dshm-profile-writer.cjs');
@@ -1407,36 +1575,97 @@ async function installSpec(spec, opts) {
   return writer.withProfileWriter(profileDir, () => installSpecOwned(spec, opts), opts.writerToken);
 }
 
+// Local imports are snapshots, never live links. Only an explicit top-level
+// package in the app's import directory is eligible. Catalog links retain
+// their separate checkout and expected-version requirements.
+function localImportSpec(spec) {
+  return typeof spec === 'string' && path.isAbsolute(spec.trim());
+}
+
+function stageLocalPackage(spec, homeDir, profileDir, tmpRoot, signal) {
+  const home = fs.realpathSync(homeDir);
+  if (path.basename(home) !== 'home' || path.basename(path.dirname(home)) !== 'dsh') {
+    throw new Error('本地插件安装需要应用数据目录');
+  }
+  const root = path.join(path.dirname(path.dirname(home)), 'plugin-imports');
+  const source = path.resolve(spec);
+  const invalid = () => new Error('请选择应用 plugin-imports 下独立的已构建插件目录');
+  if (!pathInside(root, source) || !fs.existsSync(root) || fs.realpathSync(root) !== root ||
+      fs.realpathSync(source) !== source || !fs.statSync(source).isDirectory()) throw invalid();
+  const profile = fs.realpathSync(profileDir);
+  if (profile === source || pathInside(profile, source) || pathInside(source, profile)) throw invalid();
+  const staged = path.join(tmpRoot, 'local');
+  let written = 0;
+  fs.cpSync(source, staged, {
+    recursive: true, force: false, errorOnExist: true,
+    filter(file) {
+      signal?.throwIfAborted();
+      const name = path.basename(file);
+      if (file !== source && (name === 'node_modules' || name === '.git')) return false;
+      const stat = fs.lstatSync(file);
+      if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory()) ||
+          fs.realpathSync(file) !== file) throw invalid();
+      if (stat.isFile()) written++;
+      return true;
+    },
+  });
+  const pkg = linkedBundleManifest(staged);
+  const patch = pkg?.dsh?.bundle?.patch;
+  const patches = Array.isArray(patch) ? patch : [patch];
+  if (!packageNameIsSafe(pkg?.name) || typeof pkg.version !== 'string' || !pkg.version.trim() ||
+      !patches.length || !patches.every(file => linkedPackageFile(staged, file))) throw invalid();
+  return { kind: 'directory', name: pkg.name, version: pkg.version, staged, written };
+}
+
 async function installSpecOwned(spec, opts) {
   const backups = new Map();
+  const ownedInstall = opts.expected !== undefined || opts.signal !== undefined || localImportSpec(spec);
   const preserve = (dest) => {
-    if (backups.has(dest) || !fs.existsSync(dest)) return;
+    if (backups.has(dest)) return;
+    const exists = ownedInstall ? fs.lstatSync(dest, { throwIfNoEntry: false }) !== undefined : fs.existsSync(dest);
+    if (!exists) {
+      if (ownedInstall) backups.set(dest, null);
+      return;
+    }
     const owned = fs.mkdtempSync(path.join(path.dirname(dest), '.dshm-install-'));
     const backup = path.join(owned, 'package');
     fs.renameSync(dest, backup);
     backups.set(dest, { owned, backup });
   };
+  let tempRoot = '';
+  const allocateTempRoot = () => {
+    const base = path.join(opts.homeDir, '.installer-tmp');
+    fs.mkdirSync(base, { recursive: true });
+    tempRoot = fs.mkdtempSync(path.join(base, 'install-'));
+    return tempRoot;
+  };
   let succeeded = false;
   let result;
   try {
-    result = await installSpecInner(spec, { ...opts, preserve });
+    opts.signal?.throwIfAborted();
+    result = await installSpecInner(spec, { ...opts, preserve, allocateTempRoot });
     succeeded = result.ok === true;
   } catch (e) {
     // 契约：本函数不抛错，失败也走返回值（main.js 队列段按 ok 字段写 .done/.fail）
     result = { ok: false, error: e && e.message ? e.message : String(e) };
+    if (e?.unmet) result.unmet = e.unmet;
+    if (opts.signal?.aborted) result.cancelled = true;
   } finally {
     for (const [dest, entry] of backups) {
       try {
         if (!succeeded) {
           fs.rmSync(dest, { recursive: true, force: true });
-          fs.renameSync(entry.backup, dest);
+          if (entry !== null) fs.renameSync(entry.backup, dest);
         }
-        fs.rmSync(entry.owned, { recursive: true, force: true });
+        if (entry !== null) fs.rmSync(entry.owned, { recursive: true, force: true });
       } catch (rollbackError) {
-        const diagnostic = `本地${succeeded ? '清理' : '恢复'}失败：${rollbackError.message}；备份=${entry.owned}`;
+        const diagnostic = `本地${succeeded ? '清理' : '恢复'}失败：${rollbackError.message}；备份=${entry?.owned ?? dest}`;
         if (succeeded) result.note = (result.note || '') + '；' + diagnostic;
         else result.error = (result.error || '') + '；' + diagnostic;
       }
+    }
+    if (tempRoot) {
+      try { fs.rmSync(tempRoot, { recursive: true, force: true }); } catch (_) {}
     }
   }
   return result;
@@ -1452,14 +1681,24 @@ async function installSpecInner(spec, opts) {
   const profileDir = (typeof opts.profileDir === 'string' && opts.profileDir.length > 0)
     ? opts.profileDir
     : path.join(homeDir, 'profiles', profile);
-  const requestedRegistry = opts.registry === undefined ? '' : normalizeRegistry(opts.registry);
-  if (opts.registry !== undefined && requestedRegistry.length === 0) {
+  const expected = opts.expected;
+  if (expected !== undefined && (!packageNameIsSafe(expected?.name) ||
+      typeof expected.version !== 'string' || !expected.version || expected.version.trim() !== expected.version)) {
+    throw installRefusal('unexpected-package', '目录安装目标缺少有效的包名或版本');
+  }
+  const ownedInstall = expected !== undefined || opts.signal !== undefined || localImportSpec(spec);
+  opts.signal?.throwIfAborted();
+  if (spec.trim().startsWith('link:')) {
+    ensureProfileDirs(profileDir);
+    return installCatalogLink(spec.trim(), opts, profileDir);
+  }
+  const requestedRegistry = opts.registry == null ? '' : normalizeRegistry(opts.registry);
+  if (opts.registry != null && requestedRegistry.length === 0) {
     return { ok: false, error: '无效的 registry：只接受无账号、无 query/hash 的 HTTPS 地址' };
   }
   const registry = requestedRegistry.length > 0 ? requestedRegistry : readRegistry(homeDir);
   ensureProfileDirs(profileDir);
-  const tmpRoot = path.join(homeDir, '.installer-tmp');
-  fs.mkdirSync(tmpRoot, { recursive: true });
+  const tmpRoot = opts.allocateTempRoot();
 
   const installed = [];
   const seen = new Set();
@@ -1474,7 +1713,8 @@ async function installSpecInner(spec, opts) {
   // 判据与落点见 topPackageDisposition 的注释（声明 dsh.bundle ⇒ 进 dsh.profile.bundles；
   // 否则什么都不登记）。旧写法用一个 `topHasBundle` 布尔并去写**用户行**，方向是反的。
   let topPkgForRow = null;
-  let note = '重启应用后生效（bundle 型插件已登记，启动时随 profile 挂载）';
+  let note = opts.enabled === false ? '插件包已安装，启用状态保持不变'
+    : '重启应用后生效（bundle 型插件已登记，启动时随 profile 挂载）';
   /* 【GitHub 回退的记账】见落位校验失败那段：回退到 npm 同名包后，把"改用了谁"记下来
    * 进 note（.done JSON 自证），并把 npm 名留给幂等分支用作 id——GitHub spec 推出来的
    * 占位名是 `owner--repo`，与 tarball 内真名（如 `dshmarket`）不同，不记就会在"第二次
@@ -1483,12 +1723,14 @@ async function installSpecInner(spec, opts) {
   let claudeJsCliQueued = false;
   const queue = [{ spec: spec.trim(), depth: 0 }];
   while (queue.length > 0) {
+    opts.signal?.throwIfAborted();
     const job = queue.shift();
     const directNpm = parseNpm(job.spec);
-    if (directNpm !== null && directNpm.name === '@openai/codex'
+    if ((expected === undefined || job.depth !== 0) && directNpm !== null && directNpm.name === '@openai/codex'
       && directNpm.aliasName === undefined) {
       const externalBin = externalCodexBinary();
       if (externalBin.length > 0) {
+        if (ownedInstall) opts.preserve(ownedModuleDestination(profileDir, '@openai/codex'));
         const shim = installExternalCodexShim(profileDir, externalBin, directNpm.range);
         seen.add('@openai/codex');
         installed.push(shim);
@@ -1502,13 +1744,21 @@ async function installSpecInner(spec, opts) {
     }
     let resolved = null;
     try {
-      resolved = await resolveSpec(job.spec, registry);
+      resolved = job.depth === 0 && localImportSpec(job.spec)
+        ? stageLocalPackage(job.spec, homeDir, profileDir, tmpRoot, opts.signal)
+        : await resolveSpec(job.spec, registry);
     } catch (e) {
       if (job.depth === 0) {
         throw e; // 顶层失败 = 整体失败
       }
       log('依赖解析失败（跳过）：' + job.spec + '：' + (e && e.message));
       continue; // 子依赖失败：如实记录、不阻断
+    }
+    opts.signal?.throwIfAborted();
+    if (!packageNameIsSafe(resolved.name)) throw new Error('无效的包名：' + String(resolved.name));
+    if (expected !== undefined && job.depth === 0 && resolved.kind === 'npm' && (resolved.name !== expected.name ||
+        resolved.version !== expected.version || (resolved.aliasName !== undefined && resolved.aliasName !== expected.name))) {
+      validateExpectedInstall(expected, resolved, resolved.aliasName || resolved.name);
     }
     if (job.depth === 0 && resolved.name === CLAUDE_SUBAGENT_PACKAGE && !claudeJsCliQueued) {
       claudeJsCliQueued = true;
@@ -1522,8 +1772,8 @@ async function installSpecInner(spec, opts) {
     if (seen.has(resolved.name)) {
       continue;
     }
-    const dest = path.join(profileDir, 'node_modules', resolved.name);
-    if (fs.existsSync(path.join(dest, 'package.json'))) {
+    const dest = ownedInstall ? ownedModuleDestination(profileDir, resolved.name) : path.join(profileDir, 'node_modules', resolved.name);
+    if (resolved.kind !== 'directory' && fs.existsSync(path.join(dest, 'package.json'))) {
       // 【残留自愈（2026-09-24）】市场安装失败"没有新装任何包"的根因：上次安装
       // 留下半残 node_modules/<name>（package.json 在但入口缺失，装完即含不入 UI）。
       // 既有逻辑见目录在就直接 seen+跳过 ⇒ topName 空、installed=[] ⇒ 返回"没有
@@ -1537,8 +1787,9 @@ async function installSpecInner(spec, opts) {
       // 磁盘 manifest 的 version 与本次解析出的目标版本不一致 ⇒ 视为未装、重落位。
       const haveVersion = readInstalledVersion(dest);
       const drifted = versionDrifted(resolved, haveVersion);
+      const relink = expected !== undefined && job.depth === 0 && fs.lstatSync(dest).isSymbolicLink();
       const existingLoadable = placementLoadabilityReason(profileDir, resolved.name, job, dest);
-      if (existingLoadable.length === 0 && !drifted) {
+      if (existingLoadable.length === 0 && !drifted && !relink) {
         /*
          * 【顶层包已在但依赖缺失的修复路径】上次整单在后续依赖失败后可能留下顶层包
          *（例如 Claude 子智能体老版本死在 @modelcontextprotocol/sdk 校验，主包与部分
@@ -1568,7 +1819,14 @@ async function installSpecInner(spec, opts) {
          * 真机现场：subagent-codex 主包已在，@openai/codex 缺失，启动时才报
          * Cannot find module '@openai/codex/package.json'。
          */
-        enqueuePackageDependencies(queue, readJsonSafe(path.join(dest, 'package.json')), job.depth, job);
+        const current = readJsonSafe(path.join(dest, 'package.json'));
+        if (expected !== undefined && job.depth === 0) {
+          validateExpectedInstall(expected, current, resolved.name);
+          topName = expected.name;
+          topVersion = expected.version;
+          topPkgForRow = current;
+        }
+        enqueuePackageDependencies(queue, current, job.depth, job);
         continue; // 已装、完整、且版本一致（真幂等）
       }
       if (drifted) {
@@ -1578,10 +1836,12 @@ async function installSpecInner(spec, opts) {
         log('已装目录不完整（' + resolved.name + '），清除残留并重新安装…');
       }
       beforeVersions.set(resolved.name, haveVersion);
-      opts.preserve(dest);
+      if (expected === undefined) opts.preserve(dest);
     }
-    log('下载 ' + resolved.name + '@' + resolved.version + ' …');
-    const tgz = await fetchBuffer(resolved.tarballUrl);
+    const local = resolved.kind === 'directory';
+    log((local ? '导入 ' : '下载 ') + resolved.name + '@' + resolved.version + ' …');
+    const tgz = local ? null : await fetchBuffer(resolved.tarballUrl);
+    opts.signal?.throwIfAborted();
     /*
      * 【解包之前先验完整性（2026-10-29）】npm 形态必须是"registry 声明什么就装什么"；
      * 校验失败直接抛（由外层 job 记成失败），**绝不**把未经验证的字节解包落位。
@@ -1593,10 +1853,16 @@ async function installSpecInner(spec, opts) {
         throw new Error(integrityError);
       }
     }
-    const tar = zlib.gunzipSync(tgz);
-    const tmp = path.join(tmpRoot, resolved.name.replace(/[\/@:]/g, '_') + '-' + Date.now());
-    fs.rmSync(tmp, { recursive: true, force: true });
-    const ext = extractTar(tar, tmp);
+    let tmp, ext;
+    if (local) {
+      tmp = resolved.staged;
+      ext = { written: resolved.written, skipped: [] };
+    } else {
+      const tar = zlib.gunzipSync(tgz);
+      tmp = path.join(tmpRoot, resolved.name.replace(/[\/@:]/g, '_') + '-' + Date.now());
+      fs.rmSync(tmp, { recursive: true, force: true });
+      ext = extractTar(tar, tmp);
+    }
     // npm tarball 根是 package/；GitHub codeload 根是 <repo>-<ref>/
     let realRoot = tmp;
     const entries = fs.readdirSync(tmp);
@@ -1683,11 +1949,12 @@ async function installSpecInner(spec, opts) {
     const finalName = typeof resolved.aliasName === 'string' && resolved.aliasName.length > 0
       ? resolved.aliasName
       : pkgMeta.name;
-    if (!isSafePackageName(finalName)) {
+    if (job.depth === 0) validateExpectedInstall(expected, pkgMeta, finalName);
+    if (!packageNameIsSafe(finalName)) {
       fs.rmSync(tmp, { recursive: true, force: true });
       throw new Error('包名不合法（拒绝落位）：' + String(finalName).slice(0, 80));
     }
-    const finalDest = path.join(profileDir, 'node_modules', finalName);
+    const finalDest = ownedInstall ? ownedModuleDestination(profileDir, finalName) : path.join(profileDir, 'node_modules', finalName);
     if (!path.resolve(finalDest).startsWith(path.resolve(profileDir, 'node_modules') + path.sep)) {
       fs.rmSync(tmp, { recursive: true, force: true });
       throw new Error('落位路径越界（拒绝落位）：' + String(finalName).slice(0, 80));
@@ -1710,7 +1977,7 @@ async function installSpecInner(spec, opts) {
     // （.fail JSON 持久化），下次复现可直接定位是下载截断还是解包丢文件。
     // 顶层插件才做根入口校验；传递依赖只需 manifest 完整（不少合法 npm 包只保留
     // 子路径 exports，例如 @modelcontextprotocol/sdk 1.32.x 的 published tarball 就没有
-    // dist/esm/index.js 根入口；缺根入口不应让整个插件安装回滚）。
+    // dist/esm/index.js 根入口；缺根入口不应让整个插件安装回滚）。辅助 JS CLI 包只要求 cli.js 存在。
     const loadableReason = placementLoadabilityReason(profileDir, finalName, job, finalDest);
     if (loadableReason.length > 0) {
       fs.rmSync(finalDest, { recursive: true, force: true });
@@ -1737,7 +2004,7 @@ async function installSpecInner(spec, opts) {
        *      `dsh plugin add <name>` 行为一致；profile 里记的依赖值仍是**用户原始
        *      GitHub spec**（见 mergeDependencies 注释：市场按这个字符串做来源比对）。
        */
-      if (resolved.kind === 'github' && subpath.length === 0 && job.noFallback !== true
+      if (expected === undefined && resolved.kind === 'github' && subpath.length === 0 && job.noFallback !== true
         && repositoryMatchesRequest(pkgMeta, job.spec)) {
         let npmResolved = null;
         try {
@@ -1760,7 +2027,7 @@ async function installSpecInner(spec, opts) {
       }
       fs.rmSync(tmpRoot, { recursive: true, force: true });
       throw new Error('落位校验失败（已回滚，不留半残包）：' + loadableReason
-        + '；tgz=' + tgz.length + 'B，解包写入 ' + ext.written + ' 文件'
+        + '；tgz=' + (tgz?.length ?? 0) + 'B，解包写入 ' + ext.written + ' 文件'
         + (ext.skipped.length > 0 ? '，跳过 ' + ext.skipped.length + ' 个 link 条目' : ''));
     }
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -1786,6 +2053,8 @@ async function installSpecInner(spec, opts) {
     enqueuePackageDependencies(queue, pkgMeta, job.depth, job);
   }
   fs.rmSync(tmpRoot, { recursive: true, force: true });
+  opts.signal?.throwIfAborted();
+  if (expected !== undefined) validateExpectedInstall(expected, topPkgForRow, topName);
   const requestedNpm = parseNpm(spec.trim());
   const topPatchName = topName.length > 0
     ? topName
@@ -1803,6 +2072,13 @@ async function installSpecInner(spec, opts) {
     } catch (e) {
       throw e;
     }
+  }
+  opts.signal?.throwIfAborted();
+  if (expected !== undefined || localImportSpec(spec)) {
+    commitExpectedInstall(profileDir, { name: topName, version: topVersion, spec: spec.trim(), exact: opts.saveExact === true },
+      opts.enabled);
+    return { ok: true, name: topName, version: topVersion, beforeVersion: topBeforeVersion, afterVersion: topVersion,
+      installed: installed, registry: registry, note: note };
   }
   if (installed.length === 0) {
     // 之前 "没有新装任何包" 被 web/市场侧判成失败（ok:false + .fail），但真 pnpm add
@@ -1839,7 +2115,7 @@ async function installSpecInner(spec, opts) {
       mergeDependencies(profileDir, [{
         name: topIdRaw, version: ver, spec: spec.trim(), exact: opts.saveExact === true,
       }]);
-      if (disp2.kind === 'bundle') {
+      if (disp2.kind === 'bundle' && opts.enabled !== false) {
         const added2 = appendProfileBundle(profileDir, topIdRaw);
         log(added2
           ? 'bundle 型包已补登记进 dsh.profile.bundles：' + topIdRaw
@@ -1850,7 +2126,7 @@ async function installSpecInner(spec, opts) {
         name: topIdRaw,
         version: ver,
         installed: [],
-        note: disp2.kind === 'bundle'
+        note: opts.enabled === false ? '包已存在，启用状态保持不变' : disp2.kind === 'bundle'
           ? '包已存在，已确认登记进 profile（重启应用后挂载生效）'
           : '包已存在（幂等；plain dependency 不登记为 profile 层）',
       };
@@ -1872,12 +2148,12 @@ async function installSpecInner(spec, opts) {
   // 的完整证据：声明 dsh.bundle 的包落点是 **dsh.profile.bundles**（与上游 reconcile 一致），
   // **不写用户行**（它的 entry 由它自己的 patch 插入，行名对不上 ⇒ 孤儿行 + 市场 toggle 报错）。
   const disp = topPackageDisposition(topPkgForRow);
-  if (disp.kind === 'bundle') {
+  if (disp.kind === 'bundle' && opts.enabled !== false) {
     const added = appendProfileBundle(profileDir, topName);
     log(added
       ? 'bundle 型包已登记进 dsh.profile.bundles：' + topName + '（重启应用后挂载生效）'
       : 'bundle 型包已在 dsh.profile.bundles 中：' + topName);
-  } else {
+  } else if (disp.kind !== 'bundle') {
     log('顶层包未声明 dsh.bundle（plain dependency），只落 node_modules、不登记为 profile 层：' + topName);
   }
   return {
@@ -2282,6 +2558,7 @@ async function removeSpecInner(spec, opts) {
 
 module.exports = {
   installSpec,
+  canInstallCatalogLink,
   removeSpec,
   extractTar,
   resolveSpec,

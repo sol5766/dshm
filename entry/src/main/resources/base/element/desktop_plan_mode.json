@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plan_mode_label", "value": "计划" },
+    { "name": "desktop_plan_mode_close", "value": "计划模式已开启，按下关闭" },
+    { "name": "desktop_plan_mode_info", "value": "计划模式已开启 — 点击关闭（/plan off）" },
+    { "name": "desktop_plan_mode_failure", "value": "退出计划模式失败" }
+  ]
+}

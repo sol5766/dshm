@@ -65,8 +65,9 @@ export const SYSTEM_PREVIEW_SUFFIXES: string[] = [
   'mp4', 'mkv', 'ts',
   // Document
   'pdf',
-  // Office
-  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'ofd'
+  // Office（与 WebUI 的 dshm-office-system-preview 认领面 9 项对齐：doc/docx/ppt/pptx/xls/xlsx/odt/ods/odp）
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'ofd',
+  'odt', 'ods', 'odp'
 ];
 
 /**
@@ -82,6 +83,9 @@ const MIME_BY_SUFFIX: Record<string, string> = {
   'xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'ppt': 'application/vnd.ms-powerpoint',
   'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'odt': 'application/vnd.oasis.opendocument.text',
+  'ods': 'application/vnd.oasis.opendocument.spreadsheet',
+  'odp': 'application/vnd.oasis.opendocument.presentation',
   'csv': 'text/csv',
   'ofd': 'general.ofd',
   'pdf': 'application/pdf',

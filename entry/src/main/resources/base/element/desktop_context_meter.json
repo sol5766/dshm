@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_context_meter_aria",
+      "value": "上下文已用 %1$s"
+    },
+    {
+      "name": "desktop_context_meter_used",
+      "value": "上下文已用"
+    },
+    {
+      "name": "desktop_context_meter_system",
+      "value": "系统提示词"
+    },
+    {
+      "name": "desktop_context_meter_tools",
+      "value": "工具定义"
+    },
+    {
+      "name": "desktop_context_meter_messages",
+      "value": "对话消息"
+    }
+  ]
+}

@@ -54,15 +54,28 @@ if (!full.includes('DSHM_TAB_ID_GUARD')) {
   process.exit(1);
 }
 
+/*
+ * R14 收尾：核心树改为单文件打包形态后，注册表与 RANKS / DEFAULT_BAND / coexists / matcherFor
+ * 内联在同一段（`const RANKS={...}` … `var SidebarRightTabRegistry=class{...}};` … `const zh={`），
+ * 不再有 `* Observe low-frequency registry changes.` 文档注释锚点。两种形态都支持，旧形态优先。
+ */
+let slice = '';
 const from = full.indexOf('const RANKS = {');
 const docMark = full.indexOf('* Observe low-frequency registry changes.', from);
 const to = docMark < 0 ? -1 : full.lastIndexOf('/**', docMark);
-if (from < 0 || to <= from) {
+if (from >= 0 && to > from) {
+  slice = full.slice(from, to) + '\n\t\t};\n';
+} else {
+  const fromNew = full.indexOf('const RANKS={');
+  const toNew = fromNew < 0 ? -1 : full.indexOf('const zh={', fromNew);
+  if (fromNew >= 0 && toNew > fromNew && full.slice(fromNew, toNew).includes('var SidebarRightTabRegistry=class{')) {
+    slice = full.slice(fromNew, toNew);
+  }
+}
+if (slice.length === 0) {
   console.error('FAIL  抽不出注册表源码段（RANKS…subscribe 之间）。上游结构已变，门禁需要同步。');
   process.exit(1);
 }
-
-const slice = full.slice(from, to) + '\n\t\t};\n';
 
 // 反向还原成上游原样，作为对照组 —— 否则"测试通过"可能只是测试没在测东西
 const PATCHED_BODY = `\t\t\t\tconst dispose = this.ctx.effect(() => {

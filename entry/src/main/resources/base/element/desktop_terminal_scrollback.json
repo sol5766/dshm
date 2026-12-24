@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_terminal_scrollback", "value": "终端历史滚动条" },
+    { "name": "desktop_terminal_scrollback_position", "value": "历史滚动位置 %d%%" }
+  ]
+}

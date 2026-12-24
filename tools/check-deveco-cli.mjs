@@ -99,7 +99,18 @@ export function checkSchema(report) {
   return problems
 }
 
+// Windows 文件系统没有 POSIX 执行位。只接受 Git 索引中唯一、无冲突的可执行普通文件。
+function executableIndexEntry(output) {
+  return /^100755 (?:[0-9a-f]{40}|[0-9a-f]{64}) 0\ttools\/deveco\0$/.test(output)
+}
+
 function selfTest() {
+  const entry = '100755 ' + 'a'.repeat(40) + ' 0\ttools/deveco\0'
+  assert.ok(executableIndexEntry(entry))
+  for (const wrong of ['', entry.replace('100755', '100644'), entry.replace(' 0\t', ' 2\t'),
+    entry.replace('tools/deveco', 'tools/deveco.ps1'), entry + entry]) {
+    assert.equal(executableIndexEntry(wrong), false)
+  }
   const dir = mkdtempSync(join(tmpdir(), 'dshm-deveco-cli-'))
   let failed = 0
   const cases = [
@@ -164,8 +175,14 @@ console.log('# 门禁：DevEco CLI 统一入口\n')
 
 assert.ok(existsSync(SH), 'tools/deveco 缺失')
 assert.ok(existsSync(MJS), 'tools/deveco.mjs 缺失')
-const mode = statSync(SH).mode
-assert.ok((mode & 0o111) !== 0, 'tools/deveco 必须可执行')
+if (process.platform === 'win32') {
+  const index = spawnSync('git', ['ls-files', '--stage', '-z', '--', 'tools/deveco'],
+    { cwd: REPO, encoding: 'utf8', windowsHide: true, timeout: 10000 })
+  assert.equal(index.status, 0, '无法读取 tools/deveco 的 Git 索引')
+  assert.ok(executableIndexEntry(index.stdout), 'tools/deveco 必须在 Git 索引登记为 100755')
+} else {
+  assert.ok((statSync(SH).mode & 0o111) !== 0, 'tools/deveco 必须可执行')
+}
 console.log('  PASS  入口存在且可执行（tools/deveco、tools/deveco.mjs）')
 
 const builds = {}

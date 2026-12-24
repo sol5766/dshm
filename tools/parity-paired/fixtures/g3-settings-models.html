@@ -1,0 +1,146 @@
+<!doctype html>
+<!--
+  离线 fixture：模型 / 供应商卡片与密钥行（g3-settings-models）。
+  DOM 锚定随包核心树 dsh-client-ui-settings-models/src/client/ModelsSection.tsx、
+  ProviderEditor.tsx；卡片 / 行 / 编辑器 / 模型行 / 密钥输入样式取自
+  ModelsSection.module.css（.section/.rows/.rowCard/.rowHead/.rowIdentity/.rowName/.rowTag/
+  .credentialDot/.rowActions/.editor/.fieldPair/.field/.modelList/.modelEntry/.modelRow/
+  .modelSummary/.keyInput/.editorFooter/.addBlock/.addButton）。
+  样式由 capture-offline.mjs 从核心树注入 base.css + design-platform.css +
+  ModelsSection.module.css；本文件只放静态结构与合成样本，不发起网络请求。
+  含：已配置供应商卡片（绿点 + 编辑/移除）、缺密钥自定义卡片（红点 + 未配置文案）、
+  展开编辑态（路由/显示名字段、掩码密钥行、两条模型行、页脚取消/保存）、添加供应商虚线按钮。
+  密钥与已配置模型来自后端；离线不写真实凭据，占位输入行样式待实测。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 24px; }
+      .modelsSection { max-width: 720px; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="modelsSection section" data-settings-models data-key="settings-models">
+        <div class="sectionHeader">
+          <h2 class="title">模型</h2>
+          <p class="intro">管理模型服务及其接入配置，离线为合成样本。</p>
+        </div>
+
+        <ul class="rows">
+          <li class="rowCard providerCard" data-provider="deepseek-official" data-key="provider-official">
+            <div class="rowHead">
+              <span class="rowIdentity">
+                <span class="rowName">官方模型</span>
+                <span class="credentialDot credentialDotConfigured" role="img" aria-label="密钥已配置" title="密钥已配置"></span>
+              </span>
+              <span class="rowActions">
+                <button type="button" class="secondaryButton" aria-label="编辑官方模型" data-key="official-edit">编辑</button>
+                <button type="button" class="dangerButton" aria-label="移除官方模型" data-key="official-remove">移除</button>
+              </span>
+            </div>
+          </li>
+
+          <li class="rowCard providerCard" data-provider="custom-gateway" data-key="provider-custom">
+            <div class="rowHead">
+              <span class="rowIdentity">
+                <span class="rowName">自定义网关</span>
+                <span class="rowTag">自定义</span>
+                <span class="credentialMissing">
+                  <span class="credentialDot credentialDotMissing" aria-hidden="true"></span>
+                  未配置密钥
+                </span>
+              </span>
+              <span class="rowActions">
+                <button type="button" class="secondaryButton" aria-label="编辑自定义网关" data-key="custom-edit">编辑</button>
+                <button type="button" class="dangerButton" aria-label="移除自定义网关" data-key="custom-remove">移除</button>
+              </span>
+            </div>
+          </li>
+
+          <li class="rowCard rowCardOpen providerCard" data-provider="custom-gateway-editor" data-key="provider-custom-editor">
+            <div class="rowHead">
+              <span class="rowIdentity">
+                <span class="rowName">自定义网关</span>
+                <span class="editorRoute">custom-gateway</span>
+              </span>
+              <span class="rowActions"></span>
+            </div>
+            <div class="editor">
+              <div class="fieldPair">
+                <div class="field">
+                  <span class="fieldLabel">提供商路由</span>
+                  <input class="input" type="text" placeholder="acme-gateway" aria-label="提供商路由" data-key="editor-route" />
+                </div>
+                <div class="field">
+                  <span class="fieldLabel">显示名称</span>
+                  <input class="input" type="text" placeholder="自定义网关" aria-label="显示名称" data-key="editor-display-name" />
+                </div>
+              </div>
+
+              <div class="field">
+                <span class="fieldLabel">API 密钥</span>
+                <div class="keyInput apiKeyInput">
+                  <div class="keyDisplay">
+                    <span class="keyDisplayValue">sk-••••••••••••••••</span>
+                    <button type="button" class="iconButton" aria-label="显示或隐藏密钥" data-key="key-toggle">
+                      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.5 8S3.8 3.5 8 3.5 14.5 8 14.5 8 12.2 12.5 8 12.5 1.5 8 1.5 8z" stroke-linejoin="round"/><circle cx="8" cy="8" r="2" stroke-linejoin="round"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="modelList">
+                <div class="modelEntry" draggable="false">
+                  <div class="modelRow">
+                    <div class="modelSummary">
+                      <span class="modelSummaryId">deepseek-chat</span>
+                      <span class="modelSummaryName">对话模型</span>
+                    </div>
+                    <button type="button" class="iconButton" aria-label="展开模型 1" aria-expanded="false" title="高级" data-key="model-1-advanced">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button type="button" class="iconButton iconButtonDanger" aria-label="移除模型 1" title="移除" data-key="model-1-remove">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="modelEntry" draggable="false">
+                  <div class="modelRow">
+                    <div class="modelSummary">
+                      <span class="modelSummaryId">deepseek-reasoner</span>
+                      <span class="modelSummaryName">推理模型</span>
+                    </div>
+                    <button type="button" class="iconButton" aria-label="展开模型 2" aria-expanded="false" title="高级" data-key="model-2-advanced">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                    <button type="button" class="iconButton iconButtonDanger" aria-label="移除模型 2" title="移除" data-key="model-2-remove">
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="editorFooter">
+                <div class="editorNotes">
+                  <p class="advancedHint">重试策略与上下文窗口为高级配置，离线占位。</p>
+                </div>
+                <div class="editorActions">
+                  <button type="button" class="secondaryButton" data-key="editor-cancel">取消</button>
+                  <button type="button" class="primaryButton" data-key="editor-save">保存</button>
+                </div>
+              </div>
+            </div>
+          </li>
+        </ul>
+
+        <div class="addBlock">
+          <button type="button" class="addButton" data-key="add-provider">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke-linecap="round"/></svg>
+            添加自定义供应商
+          </button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

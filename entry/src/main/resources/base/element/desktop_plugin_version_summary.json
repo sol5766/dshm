@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_plugin_versions_available", "value": "可更新到 %s" },
+    { "name": "desktop_plugin_versions_none_installable", "value": "没有可直接安装的新版本" },
+    { "name": "desktop_plugin_versions_newer_count", "value": "%s 个新版本" },
+    { "name": "desktop_plugin_versions_collapse", "value": "收起" },
+    { "name": "desktop_plugin_versions_checking", "value": "正在检查更新" }
+  ]
+}

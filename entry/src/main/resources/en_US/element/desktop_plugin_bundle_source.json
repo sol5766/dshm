@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_source_title", "value": "Source" },
+    { "name": "desktop_plugin_source_code", "value": "Code source" },
+    { "name": "desktop_plugin_source_current_version", "value": "Current version" },
+    { "name": "desktop_plugin_source_target_code", "value": "Source for this DSH" },
+    { "name": "desktop_plugin_source_target_version", "value": "Version for this DSH" },
+    { "name": "desktop_plugin_source_builtin", "value": "Built in" },
+    { "name": "desktop_plugin_source_unavailable", "value": "Package unavailable" },
+    { "name": "desktop_plugin_source_not_installed", "value": "Not installed" }
+  ]
+}

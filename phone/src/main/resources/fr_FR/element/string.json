@@ -1,0 +1,376 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "Tâche DSHM"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Tour %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "En cours d’exécution"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "Tâche DSHM en cours"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Échec de la tâche"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Tâche terminée"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Terminé · %d s"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Échec de l’exécution"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Terminé"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Erreur de restauration : %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Fenêtre de session : %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Fenêtre de session"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Fenêtre principale"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "Impossible de se connecter au cœur local"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Réessayer"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "Le processus de rendu de la page a quitté anormalement (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "Impossible d’ouvrir la page du cœur local"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "Continuer les tâches en arrière-plan ?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "Désactiver la continuation en arrière-plan ?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "Lors du prochain passage en arrière-plan, les sessions en cours pourront demander une tâche de transfert de données au système. Le système peut afficher une notification."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "Lors du prochain passage en arrière-plan, aucune tâche de transfert de données ne sera demandée. Les réponses peuvent s’interrompre ou s’arrêter."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "Activer"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Désactiver"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Recevoir du texte, des images ou des fichiers partagés depuis d’autres applications"
+    },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "Afficher la bulle flottante d’état des tâches DSHM au-dessus des autres applications"
+    },
+    {
+      "name": "module_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "DSHM"
+    },
+    {
+      "name": "agent_ext_desc",
+      "value": "Service d’agent A2A DSHM sur l’appareil"
+    },
+    {
+      "name": "perm_internet_reason",
+      "value": "Se connecter à l’hôte DSHM que vous indiquez (sur cet appareil ou via une adresse LAN/tunnel) pour échanger sessions et événements"
+    },
+    {
+      "name": "perm_keep_background_reason",
+      "value": "Maintenir la connexion permanente à l’hôte en arrière-plan et recevoir les événements d’approbation et de question, afin de ne manquer aucune action en attente"
+    },
+    {
+      "name": "perm_file_access_persist_reason",
+      "value": "Conserver l’accès au dossier d’espace de travail que vous avez autorisé afin que les fichiers du projet restent lisibles et modifiables d’une session à l’autre"
+    },
+    {
+      "name": "perm_store_persist_reason",
+      "value": "Stocker les données d’exécution du cœur dans le stockage persistant du bac à sable de l’application afin d’éviter de les décompresser à chaque lancement"
+    },
+    {
+      "name": "perm_microphone_reason",
+      "value": "La saisie vocale nécessite le microphone : l’enregistrement ne commence qu’après votre confirmation ; l’audio sert uniquement à la transcription sur cet appareil ou par le service que vous avez configuré, et n’est jamais écrit dans l’historique de la session"
+    },
+    {
+      "name": "action_paste",
+      "value": "Coller"
+    },
+    {
+      "name": "UsageFormAbility_label",
+      "value": "Carte de session DSHM"
+    },
+    {
+      "name": "UsageFormAbility_desc",
+      "value": "Afficher la progression de la session en cours, le solde du compte ou l’utilisation des jetons"
+    },
+    {
+      "name": "perm_read_pasteboard_reason",
+      "value": "Lire le texte brut du presse-papiers système uniquement lorsque l’utilisateur choisit « Édition > Coller », puis l’insérer dans le champ actif ; aucune lecture en arrière-plan, aucune image lue et aucun envoi du presse-papiers"
+    },
+    {
+      "name": "perm_vibrate_reason",
+      "value": "Fournir un léger retour haptique lors de la copie, du collage et du début ou de la fin d’un enregistrement de réunion ; se désactiver automatiquement si l’appareil ne peut pas vibrer"
+    },
+    {
+      "name": "perm_get_network_info_reason",
+      "value": "Lire le type et l’état de connexion du réseau actuel afin que l’hôte local puisse basculer hors ligne immédiatement au lieu d’attendre l’expiration des requêtes"
+    },
+    {
+      "name": "perm_running_lock_reason",
+      "value": "Maintenir le processeur éveillé pendant les tâches longues (décompression du cœur, démarrage de l’hôte, installation de plugins) afin qu’il ne soit pas bridé ou suspendu en cours de route"
+    },
+    {
+      "name": "desktop_webapp_no_subfolders",
+      "value": "(Aucun sous-dossier à ce niveau)"
+    },
+    {
+      "name": "desktop_webapp_up_one_level",
+      "value": "Niveau supérieur"
+    },
+    {
+      "name": "desktop_webapp_new_folder",
+      "value": "Nouveau dossier"
+    },
+    {
+      "name": "desktop_webapp_use_this_folder",
+      "value": "Utiliser ce dossier"
+    },
+    {
+      "name": "desktop_ai_disclosure",
+      "value": "(Contenu généré par IA)"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "Bloquer les captures d’écran et l’enregistrement vidéo des sessions afin que leur contenu ne puisse pas être capturé"
+    },
+    {
+      "name": "desktop_webapp_root_downloads",
+      "value": "Dossier de téléchargement de l’application"
+    },
+    {
+      "name": "desktop_webapp_root_downloads_unavailable",
+      "value": "Dossier de téléchargement de l’application indisponible : %s"
+    },
+    {
+      "name": "desktop_webapp_root_sandbox",
+      "value": "Bac à sable de l’application"
+    },
+    {
+      "name": "desktop_webapp_list_dir_failed",
+      "value": "Impossible de lire le dossier : %s"
+    },
+    {
+      "name": "desktop_webapp_at_root",
+      "value": "Vous êtes déjà à la racine de la plage accessible."
+    },
+    {
+      "name": "desktop_webapp_create_dir_failed",
+      "value": "Impossible de créer le dossier : %s"
+    },
+    {
+      "name": "desktop_webapp_pick_workspace",
+      "value": "Choisir un espace de travail"
+    },
+    {
+      "name": "desktop_webapp_api_no_folder_picker",
+      "value": "L’API système actuelle %s ne propose pas de sélecteur de dossier libre. Ci-dessous figurent les dossiers que cette application peut réellement lire et écrire ; ouvrez ou créez un sous-dossier, puis sélectionnez-le."
+    },
+    {
+      "name": "desktop_common_cancel",
+      "value": "Annuler"
+    },
+    {
+      "name": "desktop_webapp_share_title",
+      "value": "Réponse DSHM"
+    },
+    {
+      "name": "desktop_webapp_open_browser_title",
+      "value": "Ouvrir dans un navigateur externe ?"
+    },
+    {
+      "name": "desktop_webapp_open_action",
+      "value": "Ouvrir"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_title",
+      "value": "Impossible d’ouvrir le navigateur externe"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_message",
+      "value": "Le système n’a pas accepté ce lien. Vérifiez qu’un navigateur est installé.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_title",
+      "value": "L’aperçu n’a pas été accepté"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_message",
+      "value": "Le système n’a pas pu ouvrir de fenêtre d’aperçu pour ce fichier.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_error_main_resource",
+      "value": "Impossible de charger la ressource principale : %s"
+    },
+    {
+      "name": "desktop_webapp_error_token_rejected",
+      "value": "L’hôte a refusé ce jeton (401). Le cœur a peut-être redémarré ; veuillez réessayer."
+    },
+    {
+      "name": "desktop_webapp_error_http_status",
+      "value": "L’hôte a renvoyé HTTP %d"
+    },
+    {
+      "name": "desktop_cloud_login",
+      "value": "Se connecter avec un compte HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_confirm",
+      "value": "Après vous être connecté, vous pourrez synchroniser conversations, pièces jointes et liste de plugins avec votre compte HUAWEI ID. Si vous continuez, la connexion se fera avec HUAWEI ID pour déterminer le compte de synchronisation ; si vous n’êtes pas connecté, le système ouvrira la page de connexion ou d’autorisation HUAWEI ID, puis reviendra à cette application. L’application demandera aussi l’autorisation de profil pour afficher votre pseudo, votre numéro de téléphone masqué ou votre adresse e-mail ; vous pouvez annuler."
+    },
+    {
+      "name": "desktop_cloud_login_submit",
+      "value": "Se connecter"
+    },
+    {
+      "name": "desktop_cloud_login_done",
+      "value": "Connecté avec HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_failed",
+      "value": "Échec de la connexion avec HUAWEI ID"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "Espace de travail-"
+    },
+    {
+      "name": "desktop_webapp_cloud_disabled",
+      "value": "La synchronisation cloud est en cours de développement et sera disponible ultérieurement"
+    },
+    {
+      "name": "desktop_webapp_sync_failed",
+      "value": "Échec de la synchronisation : %s"
+    },
+    {
+      "name": "desktop_webapp_sync_unknown_error",
+      "value": "Erreur inconnue"
+    },
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "Le sélecteur de dossier natif est indisponible (le pont __DSHM_BRIDGES__.startPick n’est pas enregistré)"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "Délai d’expiration dépassé pour la sélection du dossier (aucun résultat du sélecteur système)"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "Impossible de démarrer le sélecteur de dossier (état : %s)"
+    },
+    {
+      "name": "phone_host_boot_failed",
+      "value": "Échec du démarrage du cœur : %s"
+    },
+    {
+      "name": "phone_host_runtime_unavailable",
+      "value": "Runtime du cœur indisponible : %s"
+    },
+    {
+      "name": "phone_host_no_handle",
+      "value": "aucun hôte exploitable n’a été renvoyé"
+    },
+    {
+      "name": "phone_speech_err_json",
+      "value": "Échec de l’analyse du JSON de la requête : %s"
+    },
+    {
+      "name": "phone_speech_err_no_audio",
+      "value": "La requête ne contient pas de champ audio"
+    },
+    {
+      "name": "phone_speech_err_too_short",
+      "value": "Audio trop court (%s octets ; même pas un en-tête WAV complet)"
+    },
+    {
+      "name": "phone_speech_err_no_source",
+      "value": "Aucune source audio disponible (fichier rawfile manquant ; la synthèse TTS a été supprimée)"
+    },
+    {
+      "name": "phone_speech_err_busy",
+      "value": "La reconnaissance vocale est occupée (mode réunion ou une autre dictée en cours)"
+    },
+    {
+      "name": "phone_speech_err_start_timeout",
+      "value": "Le moteur vocal système n’est pas entré dans onStart en 3 secondes"
+    },
+    {
+      "name": "form_display_name",
+      "value": "Session DSHM"
+    },
+    {
+      "name": "form_description",
+      "value": "Progression de la session en cours + solde du compte ; utilisation des jetons lorsque le solde est indisponible"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "Nouvelle session"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Session récente"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "État de la tâche"
+    }
+  ]
+}

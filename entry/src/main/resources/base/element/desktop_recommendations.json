@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_recommendations_title", "value": "个性化推荐" },
+    { "name": "desktop_recommendations_description", "value": "针对你对 DSH 的个性化需求，在回答下方展示推荐卡片" },
+    { "name": "desktop_recommendations_details", "value": "想要能长期使用的页面或小工具时，提议新增个性化页面，点击创建后在后台生成；问到本应用怎么做某件事或缺少某项能力时，推荐对应的内置插件，点击启用后开启。" },
+    { "name": "desktop_recommendations_details_label", "value": "个性化推荐说明" },
+    { "name": "desktop_recommendations_failed", "value": "保存失败，请重试" }
+  ]
+}

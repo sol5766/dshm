@@ -1,0 +1,13 @@
+{
+  "string": [
+    { "name": "desktop_security_center_loading", "value": "正在打开安全中心…" },
+    { "name": "desktop_security_center_failed", "value": "无法打开安全中心，请关闭后重试。" },
+    { "name": "desktop_security_center_unavailable", "value": "安全中心插件尚未就绪，请稍后重试。" },
+    { "name": "desktop_security_center_timeout", "value": "安全中心加载超时，请稍后重试。" },
+    { "name": "desktop_sidebar_security_center", "value": "安全中心" },
+    { "name": "desktop_sidebar_session_untitled", "value": "未命名" },
+    { "name": "desktop_sidebar_new_session_label", "value": "新会话" },
+    { "name": "desktop_sidebar_schedule_pin", "value": "将%s固定到侧边栏" },
+    { "name": "desktop_sidebar_schedule_unpin", "value": "从侧边栏取消固定%s" }
+  ]
+}

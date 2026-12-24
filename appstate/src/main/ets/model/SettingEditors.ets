@@ -25,10 +25,17 @@
  * 分成两次调用会让"读哪几个字段"散在两处；合成一处之后调用点只有一行。
  */
 export interface EditorHints {
-  /** 约束说明（"请输入数字；范围 1 – 4096；必填"） */
+  /** 约束说明（上游原文 / 空串；本地化片段见 `hintParts`） */
   hint: string;
-  /** 输入框占位（"当前：256000" / "当前未设置"） */
-  placeholder: string;
+  /**
+   * 约束说明的**本地化片段**：外层一个元素 = 一句话，内层按空格拼接。
+   *
+   * 模型层没有 UI 上下文，解析不了 `Resource`，也无法把多个 `Resource` 拼成字符串，
+   * 所以只带出键与语言无关的取值（数字、正则），由视图解析后按分号连接成句。
+   */
+  hintParts: ResourceStr[][];
+  /** 输入框占位（随语言变化的资源；数值以资源参数带出） */
+  placeholder: ResourceStr;
 }
 
 /**
@@ -40,28 +47,31 @@ export interface EditorHints {
 export function textSettingEditorHints(isNumber: boolean, hasMin: boolean, minValue: number,
   hasMax: boolean, maxValue: number, stepValue: number, pattern: string, required: boolean,
   currentValue: string): EditorHints {
-  const parts: string[] = [];
+  const parts: ResourceStr[][] = [];
   if (isNumber) {
-    parts.push('请输入数字');
+    parts.push([$r('app.string.settings_editor_hint_number')]);
     if (hasMin || hasMax) {
-      const lo: string = hasMin ? `${minValue}` : '不限';
-      const hi: string = hasMax ? `${maxValue}` : '不限';
-      parts.push(`范围 ${lo} – ${hi}`);
+      const range: ResourceStr[] = [$r('app.string.settings_editor_hint_range')];
+      range.push(hasMin ? `${minValue}` : $r('app.string.settings_hint_unlimited'));
+      range.push('–');
+      range.push(hasMax ? `${maxValue}` : $r('app.string.settings_hint_unlimited'));
+      parts.push(range);
     }
     if (stepValue > 1) {
-      parts.push(`须为 ${stepValue} 的整数倍`);
+      parts.push([$r('app.string.settings_editor_hint_step'), `${stepValue}`]);
     }
   } else {
-    parts.push('请输入文本');
+    parts.push([$r('app.string.settings_editor_hint_text')]);
     if (pattern.length > 0) {
-      parts.push(`须匹配 ${pattern}`);
+      parts.push([$r('app.string.settings_hint_pattern'), pattern]);
     }
   }
   if (required) {
-    parts.push('必填');
+    parts.push([$r('app.string.settings_hint_required')]);
   }
   return {
-    hint: parts.join('；'),
+    hint: '',
+    hintParts: parts,
     placeholder: placeholderOf(currentValue)
   };
 }
@@ -73,10 +83,12 @@ export function textSettingEditorHints(isNumber: boolean, hasMin: boolean, minVa
  * ⇒ 抽成 `placeholderOf`，避免两处各写一份文案（这正是"共用呈现"的最小形态）。
  */
 export function structSettingEditorHints(currentValue: string): EditorHints {
-  return { hint: '', placeholder: placeholderOf(currentValue) };
+  return { hint: '', hintParts: [], placeholder: placeholderOf(currentValue) };
 }
 
 /** "当前值"那一句（空值说"未设置"，不显示空白） */
-export function placeholderOf(currentValue: string): string {
-  return currentValue.length > 0 ? `当前：${currentValue}` : '当前未设置';
+export function placeholderOf(currentValue: string): ResourceStr {
+  return currentValue.length > 0
+    ? $r('app.string.settings_editor_placeholder_current', currentValue)
+    : $r('app.string.settings_editor_placeholder_empty');
 }

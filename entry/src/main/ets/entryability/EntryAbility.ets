@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, Configuration, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -39,10 +39,16 @@ import { commonEventManager } from '@kit.BasicServicesKit';
 import { appRecovery } from '@kit.AbilityKit';
 import { process, util } from '@kit.ArkTS';
 import { http, connection } from '@kit.NetworkKit';
+import { externalDirectoryOrigin } from '../desktop/DesktopExternalDirectoryScript';
 import fs from '@ohos.file.fs';
 
-import { DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveHostModulePaths } from 'hostruntime';
-import { preverifyBundledCore } from 'hostruntime';
+import BuildProfile from 'BuildProfile';
+import { runTornTailProbeOnce } from './TornTailProbe';
+import { runSessionFixtureImporterOnce } from './SessionFixtureImporter';
+import { resumeDesktopFrameSampler, startDesktopFrameSampler, stopDesktopFrameSampler } from '../common/DesktopFrameSampler';
+import { applyDesktopAppLanguage, readDesktopAppLanguage } from '../desktop/DesktopAppLanguage';
+import { CoreStore, DshHost, NodeRuntime, probeNativeBindings, resolveHostDataDir, resolveHostModulePaths } from 'hostruntime';
+import { matchesBundledIdentity, parseArchiveName, preverifyBundledCore } from 'hostruntime';
 import type { BundledCoreVerification, HostModulePaths, HostStartResult, OpResult } from 'hostruntime';
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
@@ -55,6 +61,18 @@ import { DESKTOP_PROGRESSIVE_STARTUP, DesktopHostStartupStage, KEY_DESKTOP_HOST_
   DESKTOP_WORKBENCH_PAINTED_EVENT, StartupFrameCallback } from '../common/DesktopStartup';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
 import { startCardStateWatcher } from '../system/CardStateWatcher';
+import { desktopWorkspaceAppearance, desktopWorkspaceEnabled, desktopWorkspaceLocalPublicationKey, desktopWorkspaceSelectionHost, readDesktopWorkspaceSelection,
+  DESKTOP_WORKSPACE_LOCAL_PUBLICATION, DESKTOP_WORKSPACE_PAGE, WEB_WORKSPACE_PAGE } from '../desktop/DesktopWorkspacePreference';
+import { createDesktopDirectWorkspaceLease, getDesktopDirectWorkspaceLease, dropDesktopDirectWorkspaceLease,
+  DESKTOP_DIRECT_WORKSPACE_LEASE, installDesktopDirectWorkspaceAdapter } from '../desktop/DesktopDirectWorkspaceSeed';
+import { DesktopDirectWorkspaceTrial } from '../desktop/DesktopDirectWorkspaceTrial';
+import { DesktopStartupStorageBinding, DesktopStorageBindingPolicy, readBundledStorageBindingPolicy,
+  readDesktopStartupStorageBinding } from '../desktop/DesktopStorageBindingAuthority';
+import { BundledStorageAuthority, readBundledStorageAuthority, verifiesBundledStorageWriters }
+  from '../desktop/BundledStorageAuthority';
+// 桌面强制 MAIN 启动的窗口级交付契约（冷/热两条路径共用，见 deliverNativeDesktopMainLaunch / onWindowStageCreate）
+import { DESKTOP_LAUNCH_REQUEST_KEY, encodeDesktopLaunchRequest, validateDesktopLaunch }
+  from '../desktop/DesktopLaunchRoute';
 // 系统托盘（PC 顶栏 / 托盘区状态图标）：运行时挂图标 + 左键唤回主窗（退出用系统自带菜单项）
 import { StatusBarTray } from '../system/StatusBarTray';
 import { KnockShareReceiver } from '../system/KnockShareReceiver';
@@ -80,15 +98,21 @@ import {
   KEY_THEME_MODE,
   LocalPrefs,
   NotificationCenter,
-  parseWindowParams,
+  PARAM_ACTION,
+  PARAM_ROUTE,
   PARAM_SESSION_ID,
+  PARAM_WINDOW_KIND,
+  parseWindowParams,
+  ReadAloud,
   PARAM_TITLE,
   readDeviceFacts,
   registerWindow,
   relabelWindow,
   restoreFolderGrants,
   SecretLoadState,
+  setWindowTitle,
   ThemeMode,
+  themeModeOf,
   unregisterWindow,
   windowCount,
   WindowKind,
@@ -102,7 +126,7 @@ import {
   OPEN_LINK_CTX_KEY,
 } from 'platform';
 import type { NotificationDraft, RememberedHost, RememberedToken } from 'platform';
-import { assertNoSensitiveContent, notificationFor, SessionHub } from 'appstate';
+import { assertNoSensitiveContent, notificationFor, SessionHub, setUiTextResolver } from 'appstate';
 import type { NotifyHooks, NotifyInput } from 'appstate';
 
 
@@ -131,6 +155,36 @@ const ENTRY_ABILITY_NAME: string = 'EntryAbility';
 /** DeepSeek 账号授权完成页回到原生客户端的固定 URI。 */
 const AUTH_RETURN_URI: string = 'dsh://open';
 /**
+ * 页面 → 能力层的窗口标题通道（`eventHub`）。
+ *
+ * 【为什么走 eventHub】页面拿不到 `windowStage`，而系统标题必须在「会话切换 / 面板开合」
+ * 时跟着变（WebUI 口径：`会话名 — 产品名`，面板打开时只显示产品名）。eventHub 是本仓
+ * 已有的跨层通道（同 `DESKTOP_WORKBENCH_PAINTED_EVENT`），且每个窗口的页面只发给
+ * 自己这个 Ability 实例，不会串到别的会话窗。
+ * 载荷：两个参数 `(sessionTitle: string, panelOpen: '1' | '0')`（布尔不进 `Object`，故用字符串）。
+ */
+const EVENT_DESKTOP_WINDOW_TITLE: string = 'dshDesktopWindowTitle';
+const KEY_DESKTOP_STARTUP_LOCAL_ORIGIN: string = 'dshDesktopStartupLocalOrigin';
+const KEY_DESKTOP_STARTUP_LOCAL_SCOPE: string = 'dshDesktopStartupLocalScope';
+// Explicit Host Wants can change the shared connection from a different window.
+let desktopStartupExternalHostRequested: boolean = false;
+let desktopStartupMainStorage: LocalStorage | undefined = undefined;
+
+function revokeDesktopDirectWorkspaceLease(storage: LocalStorage | undefined): void {
+  const ticket = storage?.get<number>(DESKTOP_DIRECT_WORKSPACE_LEASE) ?? 0;
+  if (ticket <= 0) { return; }
+  dropDesktopDirectWorkspaceLease(ticket);
+  storage?.set<number>(DESKTOP_DIRECT_WORKSPACE_LEASE, 0);
+}
+
+function clearDesktopStartupLocalOrigin(storage: LocalStorage | undefined = desktopStartupMainStorage,
+  preserveDirectLease: boolean = false): void {
+  if (!preserveDirectLease) { revokeDesktopDirectWorkspaceLease(storage); }
+  storage?.setOrCreate<string>(KEY_DESKTOP_STARTUP_LOCAL_ORIGIN, '');
+  storage?.setOrCreate<string>(KEY_DESKTOP_STARTUP_LOCAL_SCOPE, '');
+}
+
+/**
  * 「整机冷启动」的兜底等待窗口（ms）。
  *
  * 【为什么需要这个兜底】就算把平台的前置开关补上（见 AppAbilityStage.onCreate），
@@ -147,6 +201,16 @@ const AUTH_RETURN_URI: string = 'dsh://open';
 const RESTART_FALLBACK_MS: number = 5000;
 
 /**
+ * 冷启动通道的轮询周期（ms，qP2-2）。
+ *
+ * 原先 1500ms（0.67 次/秒）且每拍都是 `fs.accessSync + readTextSync` 同步落盘，全压在
+ * ArkTS 线程上；而这条通道只服务"Host 已停、需要整机冷启动"这一种低频事件。放宽到
+ * 4000ms 并把文件读改成异步 `fs.readText`，真机可见的代价只是重启晚几秒。
+ */
+const RESTART_WATCH_INTERVAL_MS: number = 4000;
+
+
+/**
  * 冷启动监视器是否已挂（报告 4 ②）。
  *
  * 【为什么是模块级而不是实例字段】`launchType = specified` 下同一个 UIAbility 会被
@@ -154,6 +218,28 @@ const RESTART_FALLBACK_MS: number = 5000;
  * 且可能对同一个 host-exit-mode 并发触发多次冷启动。模块级只挂一个。
  */
 let restartWatcherStarted: boolean = false;
+/**
+ * 冷启动监视器的计时器句柄（qP2-2）。
+ *
+ * 【为什么要有】原实现把 `setInterval` 的返回值放在 `startRestartWatcher` 的局部变量
+ * `timer` 里，只用来判 `timer < 0` 就丢掉了 —— 于是这条监视器在**任何路径**下都停不掉
+ * （连 Ability 销毁后还在跑）。句柄放模块级，由 `stopRestartWatcher` 与
+ * `restartWatcherStarted` 一起复位，主窗重建时可重新挂上。
+ */
+let restartWatcherTimer: number = -1;
+/** 上一拍还在等异步 `fs.readText` 回来：跳过这一拍，避免重叠读取与重复触发冷启动。 */
+let restartWatcherBusy: boolean = false;
+
+/** 冷启动通道停表（只在主窗 `onDestroy` 调用：本 Ability 就是通道的宿主）。 */
+function stopRestartWatcher(): void {
+  if (restartWatcherTimer >= 0) {
+    clearInterval(restartWatcherTimer);
+    restartWatcherTimer = -1;
+  }
+  restartWatcherBusy = false;
+  // 复位"已挂"标志，让随后重建的主窗还能重新挂上（而不是永远挂不上）
+  restartWatcherStarted = false;
+}
 
 /**
  * ArkWeb 引擎是否已预热（2026-11-15 冷启动优化）。
@@ -210,6 +296,8 @@ const KEY_MAIN_WINDOW_ID: string = 'dshMainWindowId';
  */
 const KEY_LAUNCH_HOST: string = 'dshHost';
 const KEY_LAUNCH_TOKEN: string = 'dshToken';
+/** 显式启用 DEBUG 帧节奏采样器（`--ps dshFrameSampler 1`）；缺省不武装。 */
+const KEY_LAUNCH_FRAME_SAMPLER: string = 'dshFrameSampler';
 /** 本机偏好「主题模式」经 AppStorage 交给页面的键（页面据此渲染当前值并写回） */
 const KEY_THEME_APPLIED: string = 'dshThemeApplied';
 /**
@@ -242,6 +330,8 @@ const KEY_HOST_AUTOCONNECT: string = 'dshHostAutoConnect';
  * 不需要 401 重试循环去猜时机。
  */
 const KEY_HOST_LAUNCH_URL: string = 'dshHostLaunchUrl';
+// 只允许本进程自起的 Host 提供系统目录选择。外部启动参数即使是环回地址也不授予此标记。
+const KEY_DIRECTORY_HOST_ORIGIN: string = 'dshSystemDirectoryHostOrigin';
 const KEY_HOST_BOOT_ERROR: string = 'dshHostBootError';
 /**
  * 无 token 启动 URL 的**补票窗口**（2026-10-14 冷启动 401 的兜底）。
@@ -620,6 +710,13 @@ export default class EntryAbility extends UIAbility {
    * （标签、是否恢复几何），给一个安全默认值可以省掉每一个使用点的判空。
    */
   private launchParams: WindowParams = parseWindowParams(undefined);
+  /**
+   * 帧节奏采样器显式开关：`aa start ... --ps dshFrameSampler 1` 才在 DEBUG 包里武装。
+   * 默认关闭——采样器每帧回调会显著抬高稳态 CPU，不能把诊断仪器默认挂在所有 QA 构建上。
+   */
+  private desktopFrameSamplerRequested: boolean = false;
+  /** 每个 Want 递增一次，仅用于区分相同目标的启动信封，不进入日志与业务语义。 */
+  private desktopLaunchSerial: number = 0;
   /** 本实例窗口的系统 id（字符串化）。空串 = 尚未取到（此时不登记台账）。 */
   private windowId: string = '';
   /** 碰一碰接收绑定的窗口 id（-1 = 本实例未登记；onWindowStageDestroy 用它释放）。 */
@@ -636,6 +733,9 @@ export default class EntryAbility extends UIAbility {
   private memory: WindowMemory = new WindowMemory();
   /** Host 连接记忆（地址走 preferences、token 走加密存储），onWindowStageCreate 时 attach */
   private hostStore: HostStore = new HostStore();
+  private hostStoreReady: Promise<void> | undefined = undefined;
+  private desktopStartupRouted: boolean = false;
+  private desktopStartupStorage: LocalStorage | undefined = undefined;
   /**
    * 长时任务（后台保活）。
    *
@@ -711,7 +811,12 @@ export default class EntryAbility extends UIAbility {
   private screenOffed: boolean = false;
   /** 宿主启动链是否已经排过（多窗口 / 多 stage 只会走到一次，见 `scheduleHostStartAfterFirstFrame()`）。 */
   private hostStartScheduled: boolean = false;
+  private hostStartupClaimed: boolean = false;
+  private releaseStartupHostPublication?: () => void;
+  private startupOwnerDestroyed: boolean = false;
   private bundledCoreVerification: Promise<BundledCoreVerification | undefined> | undefined = undefined;
+  private bundledStorageAuthority: Promise<BundledStorageAuthority | undefined> | undefined = undefined;
+  private bundledStorageBindingPolicy: Promise<DesktopStorageBindingPolicy | undefined> | undefined = undefined;
   /**
    * 目录授权恢复的完成信号。
    *
@@ -745,6 +850,8 @@ export default class EntryAbility extends UIAbility {
    * 送进来的地址/令牌——症状是「用启动参数连上了，几秒后又跳回上一个 Host」。
    */
   private launchHostProvided: boolean = false;
+  // No persisted address can confer an external directory visit on another window.
+  private externalDirectoryHost: string = '';
   /**
    * 补票轮询是否在跑（见 `refillLocalHostToken`）。
    * `adoptLocalHost` 可能被多路径调用（重复 start 等），没有这个闩会排多条定时器，
@@ -813,6 +920,10 @@ export default class EntryAbility extends UIAbility {
   private continueDataObject: distributedDataObject.DataObject | undefined = undefined;
   /** 应用接续·会话数据落位（宿主启动前等待，超时降级不阻塞） */
   private continueImport: Promise<void> | null = null;
+  private pendingContinueNotice?: ContinueOpenNotice;
+  private continueLaunchSerial: number = -1;
+  private continueInitialSession: string = '';
+  private continuePageStorage?: LocalStorage;
   private freeWindowMode: boolean | undefined = undefined;
   private freeWindowStatus: window.WindowStatusType | undefined = undefined;
   private freeDecorShown: boolean = false;
@@ -929,6 +1040,25 @@ export default class EntryAbility extends UIAbility {
   }
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    /*
+     * 【仅 DEBUG】撕裂尾故障注入：标记文件存在时截掉最新会话的尾部 80 字节，
+     * 用于验证重启后的恢复行为。release 不执行（BuildProfile.DEBUG 为假）。
+     */
+    if (BuildProfile.DEBUG) {
+      try {
+        runTornTailProbeOnce(this.context.filesDir);
+      } catch (error) {
+      }
+      /*
+       * 【仅 DEBUG】长会话夹具导入：本机回环上有 QA 夹具服务时，把 2 万 / 6 万步的
+       * `session.v4.jsonl.zstd` 落进应用会话根（shell 是 uid 2000，写不进 0700 沙箱）。
+       * 没有服务时探一次就返回；release 构建该分支不执行。
+       */
+      try {
+        runSessionFixtureImporterOnce(this.context.filesDir);
+      } catch (error) {
+      }
+    }
     /* 网络自愈要尽早：见 bindDefaultNetwork 头注。 */
     this.bindDefaultNetwork();
     try {
@@ -939,6 +1069,33 @@ export default class EntryAbility extends UIAbility {
      * 【为什么是第一行】这里是"能力入口"，之后的每一段都要相对它计时；
      * 埋点自身只做一次 mkdir + 一次拼路径，失败静默，不会影响启动。
      */
+    /*
+     * 界面语言必须早于任何页面构建：资源解析只看应用配置，而语言偏好存在端侧
+     * preferences（用户在设置里切过语言才会有值）。放在 S0 之前，避免首帧按系统
+     * 语言渲染后再被 setLanguage 改出「半中文半英文」。
+     */
+    const savedAppLanguage: string = readDesktopAppLanguage(this.context);
+    if (savedAppLanguage.length > 0) {
+      applyDesktopAppLanguage(this.context, savedAppLanguage);
+    }
+    /*
+     * 模型文案的本地化入口（appstate/model/UiText.ets）：资源只在壳里，模型层拿不到 $r，
+     * 所以在这里注入一个「按键取串 + 填 %1$s 占位」的解析器。语言已在上一步落定，
+     * 取到的就是当前语言；键缺失或读资源异常返回空串，由 uiText 回落中文原文。
+     */
+    const uiResources = this.context.resourceManager;
+    setUiTextResolver((key: string, args: string[]): string => {
+      let text: string = '';
+      try {
+        text = uiResources.getStringByNameSync(key);
+      } catch (error) {
+        return '';
+      }
+      for (let i = 0; i < args.length; i++) {
+        text = text.split(`%${i + 1}$s`).join(args[i]);
+      }
+      return text;
+    });
     startupMarks.init(this.context.filesDir);
     /*
      * 【2026-12-01】把本 Ability 的 UIAbilityContext 交给平台层：网页侧的同步桥
@@ -949,6 +1106,8 @@ export default class EntryAbility extends UIAbility {
     startupMarks.mark('S0', StartupPhase.PROCESS, 'onCreate_enter',
       `kind=${launchParam.launchReason}`);
     this.context.eventHub.on(DESKTOP_WORKBENCH_PAINTED_EVENT, this.onDesktopWorkbenchPainted);
+    // 窗口标题：页面（原生工作台）在会话切换 / 面板开合时发来，见 onDesktopWindowTitle
+    this.context.eventHub.on(EVENT_DESKTOP_WINDOW_TITLE, this.onDesktopWindowTitle);
     if (typeof want.uri === 'string' && want.uri.trim().toLowerCase() === AUTH_RETURN_URI) {
       this.pendingAuthReturnWant = want;
     }
@@ -1023,7 +1182,7 @@ export default class EntryAbility extends UIAbility {
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG,
         'DSHM-GRANT 目录授权启动恢复异常（降级：用户自选目录可能读不到）：%{public}s', err.message);
-      return `恢复异常：${err.message}`;
+      return this.noticeText($r('app.string.desktop_restore_error'), `Restore error: ${err.message}`, err.message);
     });
     /*
      * 【2026-10-16：宿主启动链**不再在 onCreate 里跑**】
@@ -1035,8 +1194,8 @@ export default class EntryAbility extends UIAbility {
      *
      * 官方《应用冷启动时延优化》把冷启动定义成"点击图标 → **首页首帧渲染完成**"，并明确
      * "ArkTS 单线程 EventLoop：异步调用会被同步逻辑挤到 UI 绘制之后" ⇒ 正确做法是
-     * **先让首帧出来，再启动重活**。新的触发点在 `onWindowStageCreate()` 的 `loadContent`
-     * 回调之后（见 `HOST_START_DELAY_AFTER_FIRST_FRAME_MS` 的注释）。
+     * **先让首帧出来，再启动重活**。常规安装仍在 `loadContent` 回调之后。
+     * 原生主窗只给已核验且已安装的本机核心提前检查，仍按原时机发布就绪。
      */
     // 【报告 4 ②】整机冷启动通道：轮询 host-exit-mode（与 Host 的 host-stop-request 对称）
     this.startRestartWatcher();
@@ -1054,6 +1213,8 @@ export default class EntryAbility extends UIAbility {
      * 所以桥必须常驻，不能等到点按钮才起。
      */
     startHmsSpeechBridge(this.context.filesDir, this.context);
+    /* 显式采样开关：只有传 --ps dshFrameSampler 1 才武装帧采样器（默认关闭）。 */
+    this.desktopFrameSamplerRequested = String(want.parameters?.[KEY_LAUNCH_FRAME_SAMPLER] ?? '') === '1';
     /* Task 1 探针：`aa start ... --ps dshProbe long --ps dshProbeSec 30`（人工诊断用） */
     this.handleSpeechProbeWant(want);
     /*
@@ -1065,27 +1226,29 @@ export default class EntryAbility extends UIAbility {
     /*
      * 电脑控制 :cua 启动器（2026-12-16）：Host 写 `<filesDir>/computer-control/start.request`
      * 时按需拉起 CuaHelperAbility（process=":cua"）。冷启动不写请求，因此不会自动拉起、
-     * 不弹授权框；仅 entry（2in1）有此能力，tablet/phone 壳不含这段。
+     * 不弹授权框。只有 2in1 产品声明了该组件。
      */
-    this.stopCuaLauncher = startCuaLauncher(this.context.filesDir, this.context);
-    // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
-    try {
-      const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
-      if (typeof cuaSelftest === 'string' && cuaSelftest.length > 0) {
-        this.context.startAbility({
-          bundleName: this.context.applicationInfo.name,
-          abilityName: 'CuaHelperAbility',
-          parameters: { 'dshm.cua.selftest': cuaSelftest },
-        }).catch((err: BusinessError): void => {
-          hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数失败：%{public}s', err.message);
-        });
+    if (readDeviceFacts().desktopForced && this.context.abilityInfo.deviceTypes.includes('2in1')) {
+      this.stopCuaLauncher = startCuaLauncher(this.context.filesDir, this.context);
+      // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
+      try {
+        const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
+        if (typeof cuaSelftest === 'string' && cuaSelftest.length > 0) {
+          this.context.startAbility({
+            bundleName: this.context.applicationInfo.name,
+            abilityName: 'CuaHelperAbility',
+            parameters: { 'dshm.cua.selftest': cuaSelftest },
+          }).catch((err: BusinessError): void => {
+            hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数失败：%{public}s', err.message);
+          });
+        }
+      } catch (e) {
+        hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数异常：%{public}s', (e as Error).message);
       }
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, '转发电脑控制自检参数异常：%{public}s', (e as Error).message);
     }
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
-      startCardStateWatcher(this.context.filesDir);
+      startCardStateWatcher(this.context.filesDir, this.context.resourceManager);
     }
     /*
      * 应用接续（跨端迁移）·目的端标记（2026-12-08）。
@@ -1105,7 +1268,6 @@ export default class EntryAbility extends UIAbility {
         hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE setMissionContinueState 调用失败（降级）');
       }
     }
-    this.setupContinueImport(want);
     /*
      * 启动期自愈（幂等，宿主启动前执行）：
      * ① 隔离上一版遗留的非法落点 sessions/workspace；
@@ -1115,10 +1277,20 @@ export default class EntryAbility extends UIAbility {
     this.quarantineStaleContinueDir(startupHome);
     this.healWorkspaceRegistry(startupHome);
     // 先于 onWindowStageCreate 发布：窗口标签与「是否主窗」的判断都依赖它
-    this.applyLaunchParams(want);
+    this.applyLaunchParams(want, false);
+    this.setupContinueImport(want);
     if (this.launchParams.kind === WindowKind.MAIN) {
       if (DESKTOP_PROGRESSIVE_STARTUP && readDeviceFacts().desktopForced && !this.launchHostProvided) {
-        this.bundledCoreVerification = resolveHostModulePaths(this.context)
+        const hostPaths: Promise<HostModulePaths> = resolveHostModulePaths(this.context);
+        this.bundledStorageAuthority = hostPaths
+          .then((paths: HostModulePaths): Promise<BundledStorageAuthority | undefined> =>
+            readBundledStorageAuthority(paths.resourceDir))
+          .catch((): undefined => undefined);
+        this.bundledStorageBindingPolicy = hostPaths
+          .then((paths: HostModulePaths): Promise<DesktopStorageBindingPolicy | undefined> =>
+            readBundledStorageBindingPolicy(paths.resourceDir))
+          .catch((): undefined => undefined);
+        this.bundledCoreVerification = hostPaths
           .then((paths: HostModulePaths) => {
             let installation: string = '';
             try {
@@ -1144,9 +1316,19 @@ export default class EntryAbility extends UIAbility {
     startupMarks.mark('S1', StartupPhase.ABILITY, 'launch_params_published');
     this.prefs.attach(this.context).then(async () => {
       const mode: ThemeMode = await this.prefs.loadThemeMode();
+      /*
+       * 桌面强制档的外观权威在 Host `ui-theme`（原生设置“外观”写的就是它），
+       * 本机偏好里的 `themeMode` 在桌面设置里是被过滤掉的旧入口。
+       * 启动时若还按本机偏好（默认 system）应用 setColorMode，而落盘外观是
+       * light/dark，就会出现“先按系统色画一帧、Host 连上再纠正”的闪变；
+       * 这里直接用落盘外观，启动首帧就与工作台一致。
+       * 平板/手机壳仍以本机偏好为准。
+       */
+      const effectiveMode: ThemeMode = readDeviceFacts().desktopForced && desktopWorkspaceEnabled(this.context)
+        ? themeModeOf(desktopWorkspaceAppearance(this.context)) : mode;
       // 应用**并如实记录是否成功**：失败时页面会把这个事实说出来（见 Index 的主题写回路径），
       // 而不是让用户以为"设置生效了、只是看起来没变"。
-      AppStorage.setOrCreate<boolean>(KEY_THEME_APPLIED, applyThemeMode(this.context, mode));
+      AppStorage.setOrCreate<boolean>(KEY_THEME_APPLIED, applyThemeMode(this.context, effectiveMode));
       // 界面据此渲染「本机偏好」分组里的当前值
       AppStorage.setOrCreate<string>(KEY_THEME_MODE, mode as string);
     }).catch((_error: Object) => {
@@ -1188,35 +1370,52 @@ export default class EntryAbility extends UIAbility {
     restartWatcherStarted = true;
     const exitModePath: string = `${this.context.filesDir}/dsh/home/host-exit-mode`;
     hilog.info(DOMAIN, TAG, '冷启动通道已就绪，监视 %{public}s', exitModePath);
-    const timer: number = setInterval(() => {
-      let mode: string = '';
-      try {
-        if (!fs.accessSync(exitModePath)) {
-          return; // 文件不在：一切正常
-        }
-        mode = fs.readTextSync(exitModePath).trim();
-      } catch (e) {
-        return; // 读失败下轮再试
-      }
+    /*
+     * 【qP2-2：同步 fs + 1.5s 常驻 → 4s + 异步 fs + 可停句柄】
+     * 原实现每 1500ms 做一次 `fs.accessSync + readTextSync`（0.67 次/秒，全在 ArkTS 线程），
+     * 而这条通道只服务"Host 已停"这一种低频事件。现在：周期 4000ms、文件读改异步
+     * `fs.readText`（不占 UI 线程），句柄进模块字段 `restartWatcherTimer`（原先的局部
+     * `timer` 谁都没保存 ⇒ 任何路径都停不掉，`onDestroy` 也不清）。
+     */
+    restartWatcherTimer = setInterval((): void => {
+      this.restartTick(exitModePath);
+    }, RESTART_WATCH_INTERVAL_MS);
+    // 与 Host 侧 poller 同为 unref 语义（ArkTS 无 unref：作为模块级计时器存活，随进程结束而止）
+    if (restartWatcherTimer < 0) {
+      hilog.warn(DOMAIN, TAG, '冷启动监视器未能启动');
+    }
+  }
+
+  /**
+   * 冷启动通道的一拍（qP2-2：异步版，不再在 UI 线程上做同步读盘）。
+   *
+   * 读不到文件 = 一切正常（这也是常态），不记日志；读失败与文件不在按同一处置
+   * （下一拍再试）。`restartWatcherBusy` 保证上一拍没回来时不会重叠、也不会对同一个
+   * host-exit-mode 并发触发两次冷启动。
+   */
+  private restartTick(exitModePath: string): void {
+    if (restartWatcherBusy) {
+      return;
+    }
+    restartWatcherBusy = true;
+    fs.readText(exitModePath, { length: 128 }).then((raw: string): void => {
+      restartWatcherBusy = false;
+      const mode: string = raw.trim();
       if (mode !== 'app-restart') {
         // 其它取值（未来的模式）暂不处理，但清掉标记避免反复命中
-        try { fs.unlinkSync(exitModePath); } catch (e) { /* 下轮再试 */ }
+        fs.unlink(exitModePath).catch((): void => { /* 下轮再试 */ });
         hilog.info(DOMAIN, TAG, 'host-exit-mode=%{public}s：非 app-restart，忽略', mode);
         return;
       }
       // 先清标记再冷启动：否则新实例起来立刻又命中，变成重启风暴。
-      try {
-        fs.unlinkSync(exitModePath);
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, '清 host-exit-mode 失败（可能反复重启）：%{public}s', String(e));
-      }
+      fs.unlink(exitModePath).catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '清 host-exit-mode 失败（可能反复重启）：%{public}s', err.message);
+      });
       hilog.info(DOMAIN, TAG, 'DSHM-RESTART 收到整机冷启动请求，转入整机冷启动');
       this.restartWholeApp();
-    }, 1500);
-    // 与 Host 侧 poller 同为 unref 语义（ArkTS 无 unref：作为模块级计时器存活，随进程结束而止）
-    if (timer < 0) {
-      hilog.warn(DOMAIN, TAG, '冷启动监视器未能启动');
-    }
+    }).catch((): void => {
+      restartWatcherBusy = false; // 文件不在：一切正常；读失败下轮再试
+    });
   }
 
   /**
@@ -1286,15 +1485,12 @@ export default class EntryAbility extends UIAbility {
   /**
    * 诊断用：不问 UI，直接把「安装内置核心 → 启动 Host」跑一遍并记录每一步结果。
    *
-   * 【为什么把它放在 onCreate 而不是等用户点按钮】设备上的点击我无法自动化，
-   * 而这一步要回答的是目标里"dsh web 最小可用"这半道门——必须有真机读数。
-   * 它与核心页上的动作走的是**同一套实现**（`DshHost.installBundled` / `start` 与
-   * `NodeRuntime`），所以这里跑通的路径就是用户在界面上按按钮的路径，不是另一条捷径。
+   * 复用核心页的安装和启动实现。可信已安装桌面核心可先检查，Node 启动仍等目录授权恢复。
    *
    * 【为什么每一步都打日志且不吞异常】`start()` 失败的原因（端口没应答 / 环境变量条数
    * 不对 / Node 线程已退出）只有这几种，全部来自真实状态；写清楚才能判断卡在哪一环。
    */
-  private autoStartHostForDiagnosis(): void {
+  private autoStartHostForDiagnosis(earlyPublication?: Promise<void>): void {
     const ctx = this.context;
     /*
      * 【首启阶段必须让界面看得见（E99）】内置核心的解包是**几十秒级**的操作（66 MB zip /
@@ -1340,7 +1536,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 探测：available=%{public}s node=%{public}s note=%{public}s',
         p.available ? 'true' : 'false', p.nodeVersion, p.note);
       if (!p.available) {
-        throw new Error(`核心运行时不可用：${p.note}`);
+        throw new Error(this.noticeText($r('app.string.desktop_core_runtime_unavailable'),
+          `Core runtime unavailable: ${p.note}`, p.note));
       }
       return resolveHostModulePaths(this.context)
         .then((paths: HostModulePaths) => {
@@ -1348,29 +1545,54 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
           this.bundledCoreVerification = undefined;
           return host.installBundled(paths.resourceDir, ctx.cacheDir, verification, this.deferBundledEviction);
         });
-    }).then((r) => {
+    }).then(async (r): Promise<HostStartResult | undefined> => {
       AppStorage.setOrCreate<boolean>(KEY_CORE_INSTALLING, false);
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 安装内置核心：installed=%{public}s failed=%{public}d note=%{public}s',
         JSON.stringify(r.installed), r.failed.length, r.note);
+      if (earlyPublication !== undefined) {
+        await this.waitForStartupFolderGrants();
+        if (this.exiting || this.startupOwnerDestroyed) { return undefined; }
+        hilog.warn(DOMAIN, TAG, 'DSHM_HOST_STARTUP_OVERLAP early_start_call');
+      }
       if (reportDesktopStartup && r.failed.length === 0) {
         AppStorage.setOrCreate<number>(KEY_DESKTOP_HOST_STARTUP, DesktopHostStartupStage.StartingHost);
       }
       return this.startHostWithRecovery(host, runtime);
-    }).then((s: HostStartResult) => {
+    }).then(async (s: HostStartResult | undefined): Promise<void> => {
+      if (s === undefined) { return; }
+      if (earlyPublication !== undefined) {
+        await earlyPublication;
+        if (this.exiting || this.startupOwnerDestroyed || desktopStartupExternalHostRequested) { return; }
+      }
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 启动 Host：ok=%{public}s url=%{public}s note=%{public}s',
-        s.ok ? 'true' : 'false', s.handle === null ? '' : s.handle.url.split('?')[0].split('#')[0], s.note);
+        s.ok ? 'true' : 'false',
+        s.handle === null ? '' : s.handle.url.split('?')[0].split('#')[0], this.hostNoteText(s.note));
       if (s.ok && s.handle !== null) {
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, '');
-        this.adoptLocalHost(s.handle.url);
+        this.adoptLocalHost(s.handle.url, dataDir);
       } else {
-        const message: string = s.note.length > 0 ? s.note : '核心启动失败：未返回可用 Host';
+        AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
+        const note: string = this.hostNoteText(s.note);
+        const message: string = note.length > 0 ? note
+          : this.noticeText($r('app.string.desktop_core_boot_failed_no_host'),
+            'Core failed to start: no usable Host returned');
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
         hilog.error(DOMAIN, TAG, 'DSHM-AUTO 失败已发布到页面：%{public}s', message);
       }
-    }).catch((e: Object) => {
+    }).catch(async (e: Object): Promise<void> => {
       AppStorage.setOrCreate<boolean>(KEY_CORE_INSTALLING, false);
+      if (earlyPublication !== undefined) {
+        await earlyPublication;
+        if (this.exiting || this.startupOwnerDestroyed || desktopStartupExternalHostRequested) { return; }
+      }
       const detail: string = e instanceof Error ? e.message : String(e);
-      const message: string = detail.startsWith('核心') ? detail : `核心启动失败：${detail}`;
+      const unavailablePrefix: string = this.noticeText(
+        $r('app.string.desktop_core_runtime_unavailable_prefix'), 'Core runtime unavailable: ');
+      const failedPrefix: string = this.noticeText(
+        $r('app.string.desktop_core_boot_failed_prefix'), 'Core failed to start: ');
+      const message: string = detail.startsWith(unavailablePrefix) || detail.startsWith(failedPrefix)
+        ? detail : `${failedPrefix}${detail}`;
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
       hilog.error(DOMAIN, TAG, 'DSHM-AUTO 异常：%{public}s', message);
     });
@@ -1397,25 +1619,25 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         if (s.ok && s.handle !== null) {
           if (round > 1) {
             hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 第 %{public}d 轮重试后拿到可用 Host（%{public}s）',
-              round, s.note);
+              round, this.hostNoteText(s.note));
           }
           return Promise.resolve(s);
         }
         const alive: boolean = runtime.isRunning();
         if (!alive) {
           hilog.error(DOMAIN, TAG, 'DSHM-AUTO 第 %{public}d 轮失败且宿主线程已退出，不再重试：%{public}s',
-            round, s.note);
+            round, this.hostNoteText(s.note));
           return Promise.resolve(s);
         }
         if (Date.now() >= deadline) {
           hilog.error(DOMAIN, TAG,
             'DSHM-AUTO 第 %{public}d 轮仍未就绪，恢复窗口 %{public}d ms 已用尽：%{public}s',
-            round, HOST_BOOT_RECOVERY_MS, s.note);
+            round, HOST_BOOT_RECOVERY_MS, this.hostNoteText(s.note));
           return Promise.resolve(s);
         }
         hilog.warn(DOMAIN, TAG,
           'DSHM-AUTO 第 %{public}d 轮未就绪，但宿主仍在运行 ⇒ 等 %{public}d ms 后重试：%{public}s',
-          round, HOST_BOOT_RETRY_INTERVAL_MS, s.note);
+          round, HOST_BOOT_RETRY_INTERVAL_MS, this.hostNoteText(s.note));
         return new Promise<void>((resolve: () => void) => {
           setTimeout(() => {
             resolve();
@@ -1424,6 +1646,24 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       });
     };
     return attempt(1);
+  }
+
+  /**
+   * 把 hostruntime 的 `ResourceStr` 取成当前语言文本。
+   *
+   * 【为什么需要它】`HostStartResult.note` 已放宽为 `ResourceStr`（跟随系统语言），
+   * 而 `AppStorage<string>` 与 hilog 只收 string —— 这里经资源管理器取值（带 `%s` 的
+   * Resource 也一并携带参数），取不到返回空串，**不抛**（文案取不到不该影响启动流程）。
+   */
+  private hostNoteText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    try {
+      return this.context.resourceManager.getStringSync(value.id);
+    } catch (e) {
+      return '';
+    }
   }
 
   /**
@@ -1438,7 +1678,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    *
    * 启动参数给的 Host 优先级更高：那种情况下**不覆盖**用户明确指定的目标。
    */
-  private adoptLocalHost(handleUrl: string): void {
+  private adoptLocalHost(handleUrl: string, dataDir: string): void {
     if (this.launchHostProvided) {
       hilog.info(DOMAIN, TAG, '本端 Host 已起，但启动参数指定了别的 Host：不覆盖');
       return;
@@ -1446,6 +1686,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (handleUrl.length === 0) {
       return;
     }
+    this.externalDirectoryHost = '';
+    this.desktopStartupStorage?.setOrCreate<string>('dshExternalDirectoryOrigin', '');
     let baseUrl: string = this.stripTokenQuery(handleUrl);
     // 去掉结尾斜杠：`stripTokenQuery` 只切 `?`/`#`，会把 `…:3120/` 原样留下；
     // 而客户端 `parseTarget` 期望的是 `scheme://authority`（无路径）。
@@ -1470,26 +1712,52 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 补票成功后经 @Watch 自动进入加载 —— 用户全程只看一次冷启动。
      */
     if (token.length === 0) {
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       hilog.warn(DOMAIN, TAG,
         '本端 Host 地址里没有 token（host-ready.json 尚未落盘）：不发布启动 URL，改走补票轮询');
       AppStorage.setOrCreate<string>(KEY_HOST_URL, baseUrl);
       AppStorage.setOrCreate<string>(KEY_HOST_TOKEN_STATE, 'pending');
       if (!this.tokenRefillActive) {
         this.tokenRefillActive = true;
-        this.refillLocalHostToken(baseUrl, TOKEN_REFILL_RETRY);
+        this.refillLocalHostToken(baseUrl, dataDir, TOKEN_REFILL_RETRY);
       }
       return;
     }
-    AppStorage.setOrCreate<string>(KEY_HOST_URL, baseUrl);
-    AppStorage.setOrCreate<string>(KEY_HOST_TOKEN, token);
-    AppStorage.setOrCreate<string>(KEY_HOST_TOKEN_STATE, 'found');
-    AppStorage.setOrCreate<boolean>(KEY_HOST_AUTOCONNECT, true);
-    // Web 壳页只认这个键：handleUrl 是本次进程拿到的完整启动 URL，token 必然有效
-    AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, handleUrl);
+    const lease = getDesktopDirectWorkspaceLease(
+      this.desktopStartupStorage?.get<number>(DESKTOP_DIRECT_WORKSPACE_LEASE) ?? 0);
+    const preserveDirectLease: boolean = lease !== undefined && lease.current() &&
+      this.desktopStartupStorage === desktopStartupMainStorage && !this.desktopStartupRouted &&
+      !desktopStartupExternalHostRequested && lease.origin === baseUrl.toLowerCase() && lease.scope === dataDir;
+    const localOrigin = baseUrl.toLowerCase();
+    const storage = this.desktopStartupStorage;
+    const sameWorkspace = storage !== undefined && storage === desktopStartupMainStorage &&
+      !this.desktopStartupRouted && !desktopStartupExternalHostRequested && HostStore.isLocalOrigin(baseUrl) &&
+      storage.get<string>(KEY_DESKTOP_STARTUP_LOCAL_ORIGIN) === localOrigin &&
+      storage.get<string>(KEY_DESKTOP_STARTUP_LOCAL_SCOPE) === dataDir;
+    if (sameWorkspace) {
+      storage?.setOrCreate<string>(DESKTOP_WORKSPACE_LOCAL_PUBLICATION,
+        desktopWorkspaceLocalPublicationKey(localOrigin, dataDir));
+    }
+    try {
+      clearDesktopStartupLocalOrigin(desktopStartupMainStorage, preserveDirectLease);
+      AppStorage.setOrCreate<string>(KEY_HOST_URL, baseUrl);
+      AppStorage.setOrCreate<string>(KEY_HOST_TOKEN, token);
+      AppStorage.setOrCreate<string>(KEY_HOST_TOKEN_STATE, 'found');
+      AppStorage.setOrCreate<boolean>(KEY_HOST_AUTOCONNECT, true);
+      // Web 壳页只认这个键：handleUrl 是本次进程拿到的完整启动 URL，token 必然有效
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN,
+        !desktopStartupExternalHostRequested && dataDir.length > 0 && HostStore.isLocalOrigin(baseUrl) ? baseUrl : '');
+      AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, handleUrl);
+      if (!this.desktopStartupRouted && !desktopStartupExternalHostRequested && HostStore.isLocalOrigin(baseUrl)) {
+        this.setDesktopStartupLocalOrigin(baseUrl, dataDir);
+      }
+    } finally {
+      if (sameWorkspace) { storage?.set<string>(DESKTOP_WORKSPACE_LOCAL_PUBLICATION, ''); }
+    }
     // S5：宿主就绪且启动 URL 已发布 —— 从这里开始才是 Web 的加载成本
     startupMarks.mark('S5', StartupPhase.HOST, 'host_ready_url_published',
       `tokenLen=${token.length}`);
-    this.persistConnectedHost(baseUrl, token);
+    this.persistConnectedHost(baseUrl, token, desktopStartupExternalHostRequested ? '' : dataDir);
     hilog.info(DOMAIN, TAG, 'DSHM-AUTO 已接入本端 Host：base=%{public}s tokenLen=%{public}d',
       baseUrl, token.length);
   }
@@ -1500,17 +1768,17 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    * 用尽预算时**退回旧的降级行为**（发布无 token 基址）：那时 Host 多半真的坏了，
    * 让页面如实报 401 比永远停在启动页更能说明问题（且保留手动重试入口）。
    */
-  private refillLocalHostToken(baseUrl: string, remain: number): void {
+  private refillLocalHostToken(baseUrl: string, dataDir: string, remain: number): void {
     if (this.launchHostProvided) {
       this.tokenRefillActive = false;
       return;
     }
-    const url: string = this.readLocalHostReadyUrl();
+    const url: string = this.readLocalHostReadyUrl(dataDir);
     if (url.length > 0 && url.includes('token=')) {
       this.tokenRefillActive = false;
       hilog.info(DOMAIN, TAG, '补票成功：host-ready.json 已补上本次进程的 token（第 %{public}d 拍）',
         TOKEN_REFILL_RETRY - remain + 1);
-      this.adoptLocalHost(url);
+      this.adoptLocalHost(url, dataDir);
       return;
     }
     if (remain <= 0) {
@@ -1518,12 +1786,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       hilog.warn(DOMAIN, TAG,
         '补票窗口用尽（%{public}d ms）：退回无 token 基址，页面将如实报 401',
         TOKEN_REFILL_RETRY * TOKEN_REFILL_INTERVAL_MS);
+      clearDesktopStartupLocalOrigin();
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
       AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, baseUrl);
       this.persistConnectedHost(baseUrl, '');
       return;
     }
     setTimeout((): void => {
-      this.refillLocalHostToken(baseUrl, remain - 1);
+      this.refillLocalHostToken(baseUrl, dataDir, remain - 1);
     }, TOKEN_REFILL_INTERVAL_MS);
   }
 
@@ -1537,7 +1807,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     if (launchUrl.length > 0) {
       return true;
     }
-    return this.readLocalHostReadyUrl().length > 0;
+    return this.readLocalHostReadyUrl(this.context.filesDir).length > 0;
   }
 
   /**
@@ -1546,9 +1816,9 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    * pid 守卫与 `NodeRuntime.readAuthUrl` 同源：dsh 每次启动换 token，文件里若是上一次
    * 进程留下的（pid 不符），拿去只会换来 401。读不到一律返回空串，不猜。
    */
-  private readLocalHostReadyUrl(): string {
+  private readLocalHostReadyUrl(dataDir: string): string {
     try {
-      const path: string = `${this.context.filesDir}/dsh/home/host-ready.json`;
+      const path: string = `${dataDir}/dsh/home/host-ready.json`;
       if (!fs.accessSync(path)) {
         return '';
       }
@@ -1566,8 +1836,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   onDestroy(): void {
+    this.startupOwnerDestroyed = true;
+    this.releaseStartupHostPublication?.();
+    this.releaseStartupHostPublication = undefined;
     this.context.eventHub.off(DESKTOP_WORKBENCH_PAINTED_EVENT, this.onDesktopWorkbenchPainted);
+    this.context.eventHub.off(EVENT_DESKTOP_WINDOW_TITLE, this.onDesktopWindowTitle);
     this.stopTaskWatch();
+    // qP2-6：Host 连接事件按同一具名回调摘除（原先只 on 不 off ⇒ 主窗每重建一次叠一个）
+    emitter.off(EVENT_HOST_CONNECTED, this.onHostConnected);
     if (this.stopCuaLauncher !== undefined) {
       try {
         this.stopCuaLauncher();
@@ -1591,6 +1867,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       this.keepAlive.forceRelease().catch((err: BusinessError) => {
         hilog.warn(DOMAIN, TAG, '释放后台保活失败（任务可能残留）：%{public}s', err.message);
       });
+      // qP2-2：冷启动通道也是主窗独有的（申请与释放对称），句柄在模块级，销毁即停表并复位标志
+      stopRestartWatcher();
     }
   }
 
@@ -1679,6 +1957,91 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
 
 
   /**
+   * 桌面强制 + 原生工作台已挂载时的 MAIN 启动交付（热路径）。
+   *
+   * 旧实现无条件 replaceUrl 到 Web 页，导致一个已 mounted 的原生工作台被弹走。
+   * 现在改为把**校验通过**的启动目标写进本窗口自己的 LocalStorage，由已挂载的
+   * DesktopWorkspace 消费；校验不通过则保持原界面（fail-closed，不做无谓 eject）。
+   *
+   * 会话窗（SESSION）不受影响：通知链路的 SESSION 指定子窗行为完全不变。
+   */
+  private deliverNativeDesktopMainLaunch(): void {
+    if (this.launchParams.action.length === 0 && this.launchParams.routeJson.length === 0) {
+      return;
+    }
+    const ui = this.mainWindow?.getUIContext();
+    if (ui === undefined) {
+      return;
+    }
+    const storage: LocalStorage | undefined = ui.getSharedLocalStorage();
+    if (storage === undefined || storage.get<boolean>('dshDesktopWorkspaceActive') !== true) {
+      return;
+    }
+    // 只在桌面强制且原生偏好仍然打开时接管；其余情况维持既有 Web 兼容路径。
+    if (!readDeviceFacts().desktopForced || !desktopWorkspaceEnabled(this.context)) {
+      return;
+    }
+    const request = validateDesktopLaunch(this.launchParams.kind, this.launchParams.action,
+      this.launchParams.routeJson, this.launchParams.sessionId, this.desktopLaunchSerial);
+    if (request === undefined) {
+      hilog.warn(DOMAIN, TAG, 'DSHM-LAUNCH 桌面启动动作未通过校验，保持已挂载界面');
+      return;
+    }
+    storage.setOrCreate<string>(DESKTOP_LAUNCH_REQUEST_KEY, encodeDesktopLaunchRequest(request));
+  }
+
+  /**
+   * 页面（`DesktopWorkspace`）发来的「会话切换 / 面板开合」：把系统窗口标题跟着改。
+   *
+   * 与 `onDesktopWorkbenchPainted` 同一套纪律：`on` 与 `off` 用**同一个具名引用**，
+   * 否则窗口重建会一次次往上叠监听。
+   */
+  private readonly onDesktopWindowTitle: (sessionTitle: Object, panelOpen: Object) => void =
+    (sessionTitle: Object, panelOpen: Object): void => {
+      const title: string = typeof sessionTitle === 'string' ? sessionTitle as string : '';
+      const open: boolean = (typeof panelOpen === 'string' ? panelOpen as string : '') === '1';
+      this.applyWindowTitle(title, open);
+    };
+
+  /**
+   * 系统窗口标题：`会话名 — 产品名`；**面板打开（或没有会话）时只显示产品名**。
+   *
+   * 依据 WebUI `dsh-client-ui-layout/src/client/DocumentTitle.tsx:18-26`：
+   * `activePanelId !== null` 或没有主视图会话时只显示产品名。原生此前从未设置过
+   * 系统标题（`PARAM_TITLE` 只进台账），任务栏里永远显示 app label——这里补上。
+   *
+   * 空标题不在这里造文案，交给 `setWindowTitle` 忽略（取不到产品名时不至于把标题擦空）。
+   */
+  private applyWindowTitle(sessionTitle: string, panelOpen: boolean): void {
+    const win: window.Window | undefined = this.mainWindow;
+    if (win === undefined) {
+      // 还没拿到"自己这个"窗口：宁可不设，也不让 platform 退回 getLastWindow ——
+      // 多窗进程里那可能正好是别的窗口的标题。
+      return;
+    }
+    try {
+      const product: string = this.productTitle();
+      const title: string = sessionTitle.trim();
+      setWindowTitle(panelOpen || title.length === 0 ? product : `${title} — ${product}`, win);
+    } catch (err) {
+      // 标题只是观感：任何一步失败都不该冒到生命周期里（门禁的桩环境同样走这条兜底）
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, '设置窗口标题失败（不影响任何功能）：%{public}s', e.message);
+    }
+  }
+
+  /** 产品名（`AppScope` 的 `app_name`，与任务栏 app label 同源）；取不到返回空串。 */
+  private productTitle(): string {
+    try {
+      return this.context.resourceManager.getStringSync(this.context.applicationInfo.labelId);
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, '读产品名失败，本次不设窗口标题：%{public}s', e.message);
+      return '';
+    }
+  }
+
+  /**
    * specified 模式**复用**已有实例时的入口——「第二次打开同一会话只聚焦、不新开」的落点。
    *
    * 复用实例时页面不会重建，只有 AppStorage 这条通道能把新路由/新标题送进已有窗口，
@@ -1686,10 +2049,11 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
    */
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onNewWant（复用已有实例）');
-    this.applyLaunchParams(want);
+    this.applyLaunchParams(want, true);
     this.setupContinueImport(want);
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
+    this.deliverNativeDesktopMainLaunch();
     if (this.launchParams.kind === WindowKind.MAIN) {
       // 托盘后台进程 / 任务栏等经 startAbility 唤回已有主实例：窗口可能仍是最小化状态
       this.ensureWindowShown();
@@ -1698,6 +2062,9 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       // 会话被改名后再从通知点进来，任务栏/诊断页里的标签要跟上
       relabelWindow(this.windowId, this.ledgerLabel());
     }
+    // 复用实例 = 同一个窗口换到别的会话（通知/快捷方式点进来）：系统标题跟着换。
+    // 面板态在这里必为"无"——新目标就是主视图，覆盖掉上一次遗留的面板态。
+    this.applyWindowTitle(this.launchParams.title, false);
   }
 
   /**
@@ -1744,6 +2111,23 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     hilog.info(DOMAIN, TAG, '语音探针请求：mode=%{public}s seconds=%{public}d', mode, seconds);
   }
 
+  /**
+   * 应用外观变化（setColorMode / 系统深浅色）后重放窗口外观：窗口底色、状态栏与
+   * 右上角三键配色。缺这一跳时，实时切浅色后三键仍是深色外观的白色图标，
+   * 落在浅色标题栏上就是“三个按钮看不见”（2026-12-08 用户复报）。
+   */
+  onConfigurationUpdate(newConfig: Configuration): void {
+    // setColorMode is asynchronous. Publish the applied palette, not the old
+    // resource-manager value from the preference change event.
+    const color = newConfig.colorMode ?? this.context.config.colorMode;
+    if (color === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ||
+      color === ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT) {
+      AppStorage.setOrCreate<string>('dshAppliedPalette',
+        color === ConfigurationConstant.ColorMode.COLOR_MODE_DARK ? 'dark' : 'light');
+    }
+    this.reassertWindowChrome('configuration');
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage): void {
     this.setupWindowStage(windowStage);
   }
@@ -1783,8 +2167,15 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * API 18+ 的 onContinue 支持返回 Promise，本工程 targetSdk 26。
      */
     wantParam[wantConstant.Params.SUPPORT_CONTINUE_SOURCE_EXIT_KEY] = false;
-    const sid: string = AppStorage.get<string>('dshActiveSessionId') ?? '';
-    const title: string = AppStorage.get<string>('dshActiveSessionTitle') ?? '';
+    // 当前窗口的原生选中项优先。空白原生窗不得借用其他 Web 窗口上报的会话。
+    const storage: LocalStorage | undefined = this.mainWindow?.getUIContext().getSharedLocalStorage();
+    const native: boolean = storage?.get<boolean>('dshDesktopWorkspaceActive') === true;
+    const host: string = AppStorage.get<string>(KEY_HOST_LAUNCH_URL) ?? '';
+    const sid: string = native ? (HostStore.isLocalOrigin(desktopWorkspaceSelectionHost(host)) &&
+      !desktopStartupExternalHostRequested ? storage?.get<string>('dshDesktopSessionId') ?? '' : '') :
+      AppStorage.get<string>('dshActiveSessionId') ?? '';
+    const title: string = native ? storage?.get<string>('dshDesktopContinueTitle') ?? '' :
+      AppStorage.get<string>('dshActiveSessionTitle') ?? '';
     if (sid.length === 0) {
       hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE onContinue：本端未上报当前会话，仅迁移应用');
       return AbilityConstant.OnContinueResult.AGREE;
@@ -1880,7 +2271,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
 
   /** 在 sessions/<projectKey>/<sid>/ 下定位会话日志（格式名有版本，用正则匹配）。 */
   private locateSessionFile(sessionsRoot: string, sid: string): ContinueSessionFile | undefined {
-    if (sid.length === 0 || sid.indexOf('/') >= 0) {
+    if (sid.length === 0 || sid === '.' || sid === '..' || sid.indexOf('/') >= 0 || sid.indexOf('\\') >= 0) {
       return undefined;
     }
     let keys: string[] = [];
@@ -1948,7 +2339,11 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     const sid: string = typeof sidRaw === 'string' ? sidRaw as string : '';
     const title: string = typeof titleRaw === 'string' ? titleRaw as string : '';
     hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 目的端开始接收会话数据 sid=%{public}s', sid.length > 0 ? sid : '(无)');
-    this.continueImport = this.receiveSessionForContinue(distId, sid, title);
+    this.continueLaunchSerial = this.desktopLaunchSerial;
+    this.continueInitialSession = this.continuePageStorage?.get<string>('dshDesktopSessionId') ?? '';
+    this.continueImport = this.receiveSessionForContinue(distId, sid, title).catch((): void => {
+      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话接收失败，保留当前窗口');
+    });
   }
 
   private async receiveSessionForContinue(distId: string, sid: string, title: string): Promise<void> {
@@ -1974,7 +2369,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       }, CONTINUE_RESTORE_TIMEOUT_MS);
       object.on('status', (_sessionId: string, _networkId: string,
         status: 'online' | 'offline' | 'restored'): void => {
-        if (status !== 'restored') {
+        if (status !== 'restored' || object !== this.continueDataObject || this.startupOwnerDestroyed ||
+          this.continueLaunchSerial !== this.desktopLaunchSerial) {
           return;
         }
         clearTimeout(timer);
@@ -2019,7 +2415,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     const metaSid: string = meta.sid ?? '';
     const realSid: string = metaSid.length > 0 ? metaSid : sid;
     const fileName: string = meta.fileName ?? '';
-    if (realSid.length === 0 || realSid.indexOf('/') >= 0 ||
+    if (realSid.length === 0 || realSid === '.' || realSid === '..' || realSid.indexOf('/') >= 0 ||
+      realSid.indexOf('\\') >= 0 || (sid.length > 0 && realSid !== sid) ||
       fileName.length === 0 || !CONTINUE_SESSION_FILE_RE.test(fileName)) {
       hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 接续数据字段不合法，放弃落位');
       return;
@@ -2046,7 +2443,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 源端目录名就是 encodeProjectKey(cwd)，原样沿用即可；**绝不回退到别的工作区目录**。
      */
     const sourceKey: string = meta.projectKey ?? '';
-    if (sourceKey.length === 0 || !CONTINUE_SANE_KEY_RE.test(sourceKey)) {
+    if (sourceKey.length === 0 || sourceKey === '.' || sourceKey === '..' || !CONTINUE_SANE_KEY_RE.test(sourceKey)) {
       hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 源会话 projectKey 不合法（%{public}s），放弃落位', sourceKey);
       return;
     }
@@ -2099,8 +2496,28 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     }
     const metaTitle: string = meta.title ?? '';
     const openTitle: string = metaTitle.length > 0 ? metaTitle : title;
-    AppStorage.setOrCreate<string>('dshContinueOpenJson',
-      JSON.stringify(new ContinueOpenNotice(realSid, openTitle)));
+    this.pendingContinueNotice = new ContinueOpenNotice(realSid, openTitle);
+    this.deliverContinueNotice();
+  }
+
+  /** 分布式数据可能早于窗口。原生主窗仅走本窗槽位，Web 回退保持上游通知协议。 */
+  private deliverContinueNotice(): void {
+    const notice = this.pendingContinueNotice;
+    if (notice === undefined || !this.windowStageReady) { return; }
+    this.pendingContinueNotice = undefined;
+    if (this.startupOwnerDestroyed || this.continueLaunchSerial !== this.desktopLaunchSerial) { return; }
+    const storage = this.continuePageStorage;
+    if (storage !== undefined && storage.get<boolean>('dshDesktopWorkspaceActive') !== false) {
+      if (desktopStartupExternalHostRequested || this.launchHostProvided ||
+        (storage.get<string>('dshDesktopSessionId') ?? '') !== this.continueInitialSession) { return; }
+      const request = validateDesktopLaunch(this.launchParams.kind, 'open-session', '', notice.sid,
+        this.continueLaunchSerial);
+      if (request !== undefined) {
+        storage.setOrCreate<string>('dshDesktopContinueRequest', encodeDesktopLaunchRequest(request));
+      }
+      return;
+    }
+    AppStorage.setOrCreate<string>('dshContinueOpenJson', JSON.stringify(notice));
   }
 
   /**
@@ -2239,6 +2656,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       this.launchParams.kind === WindowKind.MAIN;
     let logTaskWatchStart: boolean = false;
     if (this.launchParams.kind === WindowKind.MAIN) {
+      if (desktopForced) { ReadAloud.attachWindow(windowStage); }
       // 主窗 stage 已就绪：`dsh/home` 此时必已可写，再写一次作为 onForeground 的兜底。
       writeAppLifecycle(this.context.filesDir, true, 'onWindowStageCreate');
       this.publishRememberedHost();
@@ -2330,7 +2748,58 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     // 每个 WindowStage 各有一份，后开的会话窗不会覆盖主窗的启动角色。
     const pageStorage: LocalStorage = new LocalStorage();
     pageStorage.setOrCreate<boolean>('dshStartupMainWindow', this.launchParams.kind === WindowKind.MAIN);
-    windowStage.loadContent('pages/WebApp', pageStorage, (err) => {
+    if (this.launchParams.kind === WindowKind.MAIN) {
+      pageStorage.setOrCreate<common.UIAbilityContext>('dshDesktopPreviewContext', this.context);
+    }
+    // 冷路径同样把校验通过的 MAIN 启动目标交给原生工作台：过去这里把任何带
+    // action / routeJson 的 Want 都排除在原生工作台之外，导致 routed MAIN 冷启动
+    // 落到 Web 页。校验不通过的动作/路由仍走 Web，保持未知行为的既有兼容性。
+    const launchRequest = validateDesktopLaunch(this.launchParams.kind, this.launchParams.action,
+      this.launchParams.routeJson, this.launchParams.sessionId, this.desktopLaunchSerial);
+    // default / tablet / phone 三端共用这个入口：默认 ArkUI，偏好持久化到设置开关；
+    // 不再用 desktopForced 把平板/手机挡回 WebUI。
+    const mainNativeWorkspace: boolean = this.launchParams.kind === WindowKind.MAIN &&
+      desktopWorkspaceEnabled(this.context) &&
+      (launchRequest !== undefined ||
+        (this.launchParams.action.length === 0 && this.launchParams.routeJson.length === 0));
+    // 会话子窗（通知/多窗口打开）一律走原生工作台：宿主已在本进程起来时直接用已发布的
+    // host URL；冷启单独打开一个会话窗时同样落原生，由首次内容加载后的宿主链（见
+    // scheduleHostStartAfterFirstFrame）把宿主拉起来，页面通过 @StorageProp 监听
+    // KEY_HOST_LAUNCH_URL 等它发布。过去这里以「host URL 是否已发布」为条件，导致通知/
+    // 桌面快捷方式冷启会话窗时整窗落到 Web 壳（同一会话在原生里打开却看不到原生 UI）。
+    // 重复宿主由 hostruntime 既有单实例判定兜底（宿主已在跑时启动链只等端口应答）。
+    const sessionNativeWorkspace: boolean = this.launchParams.kind === WindowKind.SESSION &&
+      this.launchParams.sessionId.length > 0 && desktopWorkspaceEnabled(this.context);
+    const nativeWorkspace: boolean = mainNativeWorkspace || sessionNativeWorkspace;
+    if (sessionNativeWorkspace) {
+      pageStorage.setOrCreate<boolean>('dshStartupMainWindow', false);
+      pageStorage.setOrCreate<string>('dshDesktopSessionId', this.launchParams.sessionId);
+      pageStorage.setOrCreate<boolean>('dshDesktopWorkspaceActive', true);
+    }
+    if (launchRequest !== undefined && mainNativeWorkspace) {
+      pageStorage.setOrCreate<string>(DESKTOP_LAUNCH_REQUEST_KEY, encodeDesktopLaunchRequest(launchRequest));
+    }
+    let localStartupDataDir: string = '';
+    if (mainNativeWorkspace) {
+      pageStorage.setOrCreate<number>(DESKTOP_DIRECT_WORKSPACE_LEASE, 0);
+      pageStorage.setOrCreate<string>('dshExternalDirectoryOrigin', this.externalDirectoryHost);
+      this.desktopStartupStorage = pageStorage;
+      desktopStartupMainStorage = pageStorage;
+      if (!this.desktopStartupRouted && !desktopStartupExternalHostRequested) {
+        const dataDir: string = resolveHostDataDir(this.context.filesDir, !isHandheldForm());
+        const origin: string = HostStore.readLocalStartupOrigin(this.context, dataDir);
+        this.setDesktopStartupLocalOrigin(origin, dataDir);
+        if (origin.length > 0) {
+          localStartupDataDir = dataDir;
+          if (DESKTOP_PROGRESSIVE_STARTUP && !this.launchHostProvided) {
+            this.prepareDesktopDirectStorageRead(windowStage, pageStorage, origin, dataDir);
+          }
+        }
+      }
+    }
+    this.continuePageStorage = nativeWorkspace ? pageStorage : undefined;
+    this.deliverContinueNotice();
+    windowStage.loadContent(nativeWorkspace ? DESKTOP_WORKSPACE_PAGE : WEB_WORKSPACE_PAGE, pageStorage, (err) => {
       if (this.decorStage !== windowStage) {
         return;
       }
@@ -2343,6 +2812,12 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       // 内容加载完成后再登记台账：台账是「窗口已可用」的证据面，登记过早会给出假阳性。
       // 加载失败也照常登记——台账要反映的是**窗口**，不是页面加载成功与否。
       this.afterWindowStageReady(windowStage);
+      /*
+       * 首个系统标题：会话窗取启动参数里的会话名，主窗（此刻还没有会话）只显产品名。
+       * 放在 loadContent 回调里是硬要求——`setWindowTitle` 明写「必须等 loadContent 生效」；
+       * 失败由 `applyWindowTitle` 自己吞掉（标题只是观感）。
+       */
+      this.applyWindowTitle(this.launchParams.title, false);
       /* 【启动链埋点 2026-11-01】W 级：info 在端侧导出的日志里看不到（实证：本应用 0 条 I 级）。
        * 这一行是「页面树建好、准备调度宿主链」的证据点；没有它 ⇒ 连 loadContent 回调都没到。 */
       hilog.warn(DOMAIN, TAG, 'DSHM-TRACE loadContent 回调到达，准备调度宿主链');
@@ -2355,19 +2830,67 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         this.scheduleDesktopNotifyPreflight(windowStage, !err.code, logTaskWatchStart);
       }
     });
+    if (DESKTOP_PROGRESSIVE_STARTUP && localStartupDataDir.length > 0) {
+      this.prepareEarlyDesktopHost(windowStage, pageStorage, localStartupDataDir);
+    }
   }
 
-  /**
-   * 把"取核心 + 起 Host"排到首帧之后（一次性）。
-   *
-   * 【为什么不在 onCreate 直接跑】见 `onCreate` 里那段注释：同步段会和首帧抢 ArkTS 线程，
-   * 直接把 AGC 的启动时延指标顶穿。
-   * 【为什么是一次性】同一个 Ability 实例可能多次走到 `onWindowStageCreate`（重建）；重复调度
-   * 会让 `installBundled` 与 `host.start()` 排队跑第二遍（前者幂等但贵，后者会撞端口）。
-   * 会话窗是**独立实例**，各自调度一次 —— 与改动前的 onCreate 口径逐字一致（`DshHost.start()`
-   * 自己有 `isRunning()` 早退，第二份只会认领已存在的宿主，不会起第二个进程）。
-   * 【失败兜底】`loadContent` 报错时按 0 延迟立刻跑 —— 页面已经不可用，此时优先把宿主拉起来。
-   */
+  private prepareDesktopDirectStorageRead(stage: window.WindowStage, storage: LocalStorage,
+    origin: string, dataDir: string): void {
+    const current = (): boolean => !this.exiting && !this.startupOwnerDestroyed && this.decorStage === stage &&
+      this.desktopStartupStorage === storage && desktopStartupMainStorage === storage &&
+      !this.desktopStartupRouted && !desktopStartupExternalHostRequested && !this.launchHostProvided &&
+      storage.get<string>(KEY_DESKTOP_STARTUP_LOCAL_ORIGIN) === origin &&
+      storage.get<string>(KEY_DESKTOP_STARTUP_LOCAL_SCOPE) === dataDir && desktopWorkspaceEnabled(this.context) &&
+      resolveHostDataDir(this.context.filesDir, !isHandheldForm()) === dataDir;
+    this.bundledStorageAuthority?.then(async (capability: BundledStorageAuthority | undefined): Promise<void> => {
+      const policy: DesktopStorageBindingPolicy | undefined = await this.bundledStorageBindingPolicy;
+      if (capability === undefined || policy === undefined || !current()) { return; }
+      const binding: DesktopStartupStorageBinding | undefined =
+        await readDesktopStartupStorageBinding(dataDir, origin, capability, policy);
+      if (binding === undefined || !current() || !await verifiesBundledStorageWriters(dataDir, capability) ||
+        !current()) { return; }
+      installDesktopDirectWorkspaceAdapter(new DesktopDirectWorkspaceTrial(this.context, dataDir, capability, binding));
+      const ticket = createDesktopDirectWorkspaceLease(origin, dataDir, this.context, this.folderGrantsReady);
+      const selected = readDesktopWorkspaceSelection(this.context, origin);
+      getDesktopDirectWorkspaceLease(ticket)?.prime(selected, current);
+      storage.set<number>(DESKTOP_DIRECT_WORKSPACE_LEASE, ticket);
+    }).catch((): void => {});
+  }
+
+  private prepareEarlyDesktopHost(stage: window.WindowStage, storage: LocalStorage, dataDir: string): void {
+    const verification = this.bundledCoreVerification;
+    if (verification === undefined) { return; }
+    verification.then(async (verified: BundledCoreVerification | undefined): Promise<void> => {
+      if (verified === undefined || this.continueImport !== null || this.hostStartupClaimed) { return; }
+      const version: string = parseArchiveName(verified.path.substring(verified.path.lastIndexOf('/') + 1));
+      if (version.length === 0) { return; }
+      const stampPath: string = new CoreStore(dataDir).coreDir(version) + '/.dshm-bundled-stamp';
+      const stamp: string = await fs.readText(stampPath, { length: 72 });
+      if (!matchesBundledIdentity(stamp, verified.identity) || this.continueImport !== null ||
+        this.hostStartupClaimed || this.exiting ||
+        this.startupOwnerDestroyed || this.decorStage !== stage ||
+        this.desktopStartupStorage !== storage || desktopStartupMainStorage !== storage ||
+        this.desktopStartupRouted || desktopStartupExternalHostRequested || this.launchHostProvided) { return; }
+      this.hostStartupClaimed = true;
+      hilog.warn(DOMAIN, TAG, 'DSHM_HOST_STARTUP_OVERLAP early_prepare');
+      startupMarks.mark('S4', StartupPhase.HOST, 'host_chain_scheduled', 'mode=trusted-desktop-early');
+      const publication: Promise<void> = new Promise<void>((resolve: () => void): void => {
+        this.releaseStartupHostPublication = resolve;
+      });
+      try {
+        this.autoStartHostForDiagnosis(publication);
+      } catch (e) {
+        this.releaseStartupHostPublication = undefined;
+        this.hostStartupClaimed = false;
+        AppStorage.setOrCreate<boolean>(KEY_CORE_INSTALLING, false);
+        hilog.warn(DOMAIN, TAG, 'DSHM_HOST_STARTUP_OVERLAP early_setup_fallback');
+      }
+    }).catch((): void => {
+      // 缺失或不可读的 stamp 保留首帧后的常规安装路径。
+    });
+  }
+
   /**
    * 按需启动 superagent（第二进程）。
    *
@@ -2472,36 +2995,28 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     }
     this.hostStartScheduled = true;
     setTimeout(async (): Promise<void> => {
-      hilog.warn(DOMAIN, TAG, '首帧后启动宿主链（延迟 %{public}d ms）', delayMs);
-      // S4：宿主链开始（S4→S5 就是"起核心 + 起 Node"的真实成本）
-      startupMarks.mark('S4', StartupPhase.HOST, 'host_chain_scheduled', `delay=${delayMs}ms`);
-      /*
-       * 【启动链埋点 2026-11-01】3 秒心跳：区分"卡住"与"只是慢"。
-       * 下面这个 await（目录授权）在启动页盖着的时候跑；不 resolve 就到不了 startHost。
-       * 等待期间每 3 秒一行 W，抓一次日志即可看出停在哪一段、等了多久。进入 Host 链前 clear。
-       */
-      const waitedFrom: number = Date.now();
-      const ticker: number = setInterval(() => {
-        hilog.warn(DOMAIN, TAG, 'DSHM-TRACE 宿主链仍在前置等待（已等 %{public}d ms）',
-          Date.now() - waitedFrom);
-      }, 3000);
-      let grants: string;
-      try {
-        grants = await this.folderGrantsReady;
-        hilog.warn(DOMAIN, TAG, '宿主启动前确认目录授权：%{public}s', grants);
-      } finally {
-        clearInterval(ticker);
-      }
-      /* 应用接续：会话文件落位完成后再起宿主，保证首载会话列表已包含接续会话。 */
-      if (this.continueImport !== null) {
-        try {
-          await this.continueImport;
-          hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据落位完成，继续启动宿主');
-        } catch (e) {
-          hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据落位异常（继续启动宿主）');
+      if (this.startupOwnerDestroyed) { return; }
+      this.releaseStartupHostPublication?.();
+      this.releaseStartupHostPublication = undefined;
+      if (!this.hostStartupClaimed) {
+        this.hostStartupClaimed = true;
+        hilog.warn(DOMAIN, TAG, 'DSHM_HOST_STARTUP_OVERLAP after_frame_fallback');
+        hilog.warn(DOMAIN, TAG, '首帧后启动宿主链（延迟 %{public}d ms）', delayMs);
+        startupMarks.mark('S4', StartupPhase.HOST, 'host_chain_scheduled', `delay=${delayMs}ms`);
+        await this.waitForStartupFolderGrants();
+        if (this.startupOwnerDestroyed) { return; }
+        /* 应用接续：会话文件落位完成后再起宿主，保证首载会话列表已包含接续会话。 */
+        if (this.continueImport !== null) {
+          try {
+            await this.continueImport;
+            hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据落位完成，继续启动宿主');
+          } catch (e) {
+            hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 会话数据落位异常（继续启动宿主）');
+          }
         }
+        if (this.startupOwnerDestroyed) { return; }
+        this.autoStartHostForDiagnosis();
       }
-      this.autoStartHostForDiagnosis();
       // 桌面主窗由预挂 Web 初始化引擎。其他窗口先让宿主启动链继续，再同步预热。
       if (!DESKTOP_PROGRESSIVE_STARTUP || !readDeviceFacts().desktopForced ||
         this.launchParams.kind !== WindowKind.MAIN) {
@@ -2519,6 +3034,19 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
        */
       this.startSuperagentIfRequested();
     }, delayMs);
+  }
+
+  private async waitForStartupFolderGrants(): Promise<void> {
+    const waitedFrom: number = Date.now();
+    const ticker: number = setInterval((): void => {
+      hilog.warn(DOMAIN, TAG, 'DSHM-TRACE 宿主链仍在前置等待（已等 %{public}d ms）', Date.now() - waitedFrom);
+    }, 3000);
+    try {
+      const grants: string = await this.folderGrantsReady;
+      hilog.warn(DOMAIN, TAG, '宿主启动前确认目录授权：%{public}s', grants);
+    } finally {
+      clearInterval(ticker);
+    }
   }
 
   /**
@@ -2548,7 +3076,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   onWindowStageDestroy(): void {
+    revokeDesktopDirectWorkspaceLease(this.desktopStartupStorage);
     this.revokeDecorStyle();
+    if (desktopStartupMainStorage === this.desktopStartupStorage) {
+      desktopStartupMainStorage = undefined;
+    }
+    this.desktopStartupStorage = undefined;
+    this.continuePageStorage = undefined;
+    this.pendingContinueNotice = undefined;
     // Main window is destroyed, release UI related resources
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onWindowStageDestroy');
 
@@ -2712,7 +3247,12 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     this.decorForeground = true;
     this.refreshDecorCaps(this.mainWindow);
     if (this.launchParams.kind === WindowKind.MAIN) {
+      AppStorage.setOrCreate<boolean>('dshDesktopVoiceForeground', true);
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
+      /* 【DEBUG】回前台恢复帧采样（仅显式 dshFrameSampler=1 时武装；默认关闭）。 */
+      if (BuildProfile.DEBUG && this.desktopFrameSamplerRequested) {
+        resumeDesktopFrameSampler(this.context.filesDir);
+      }
       FloatingBallService.noteMainForeground();
     }
 
@@ -2843,7 +3383,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 但这里从没读过它 ⇒ 完成/进度通知挂不上路由，点击只能把应用拉到前台。
      */
     const taskSessionId: string = String(rec.sessionId ?? '');
-    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title)
+      : this.noticeText($r('app.string.desktop_task_notify_title'), 'DSHM task');
     const state: string = String(rec.state ?? '');
     const seq: number = Number(rec.seq);
     if (!Number.isFinite(seq)) {
@@ -2854,7 +3395,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     const turn: number = Number(rec.turn);
     const durationMs: number = Number(rec.durationMs);
     /* "第 N 轮" + 耗时：让同一会话里反复跑的任务在通知栏可区分（用户反馈"内容都一样"）。 */
-    const turnLabel: string = Number.isFinite(turn) && turn > 0 ? `第 ${turn} 轮` : '';
+    const turnLabel: string = Number.isFinite(turn) && turn > 0
+      ? this.noticeText($r('app.string.desktop_task_notify_turn'), `Turn ${turn}`, String(turn)) : '';
     const secs: number = Number.isFinite(durationMs) && durationMs > 0
       ? Math.max(1, Math.round(durationMs / 1000)) : 0;
     /* 首轮只对齐基线：装包后的第一次轮询不该把"上一个已完成任务"再弹一遍。 */
@@ -2884,9 +3426,12 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
        * `enabled=false` 时写 `progress SKIP …`、失败时写 `completion FAIL code=…`。
        */
       this.ensureNotifyReady().then((_ok: boolean) => {
+        const runningLabel: string = this.noticeText($r('app.string.desktop_task_notify_running'), 'Running');
         const progressText: string = turnLabel.length > 0
-          ? `${title} · ${turnLabel} · 正在执行` : `${title} · 正在执行`;
-        this.notifier.publishProgress(taskId, 'DSHM 任务进行中', progressText, taskSessionId).then((pid: number) => {
+          ? `${title} · ${turnLabel} · ${runningLabel}` : `${title} · ${runningLabel}`;
+        this.notifier.publishProgress(taskId,
+          this.noticeText($r('app.string.desktop_task_notify_progress_channel'), 'DSHM task in progress'),
+          progressText, taskSessionId).then((pid: number) => {
           this.diagTaskWatch(`publishProgress → id=${pid}`);
         }).catch((_e: Object) => {
         });
@@ -2900,9 +3445,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       this.progressTaskId = '';
       const failed: boolean = state === 'error';
       this.ensureNotifyReady().then((_ok: boolean) => {
-        const head: string = failed ? '任务失败' : '任务完成';
+        const head: string = failed
+          ? this.noticeText($r('app.string.desktop_task_notify_failed'), 'Task failed')
+          : this.noticeText($r('app.string.desktop_task_notify_done'), 'Task complete');
         const titleLine: string = turnLabel.length > 0 ? `${head} · ${turnLabel}` : head;
-        const tail: string = secs > 0 ? `已完成 · 耗时 ${secs} 秒` : (failed ? '执行失败' : '已完成');
+        const tail: string = secs > 0
+          ? this.noticeText($r('app.string.desktop_task_notify_done_secs'), `Done · ${secs} s`, String(secs))
+          : (failed ? this.noticeText($r('app.string.desktop_task_notify_exec_failed'), 'Failed')
+            : this.noticeText($r('app.string.desktop_task_notify_exec_done'), 'Done'));
         const body: string = `${title} · ${tail}`;
         this.notifier.publishCompletion(taskId.length > 0 ? taskId : 'task', titleLine,
           body, failed, taskSessionId).then((id: number) => {
@@ -3073,15 +3623,8 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
      * 绝不把"前台残留长时任务/通知"留给下一轮后台回收。
      */
     const generation: number = this.keepAliveGeneration;
-    /*
-     * 【平板 / PC 走 TASK_KEEPING（2026-11-03，测试用户反馈"平板端无法后台任务"）】
-     * DATA_TRANSFER 有官方硬约束：首次进度超过 10 分钟未更新会被系统**取消**长时任务，
-     * 随后进程进入冻结 —— 长 agent turn / 长安装正是这么被打断的（MatePad Edge 真机日志
-     * 已抓到该取消）。计算型 TASK_KEEPING 没有这条约束（`backgroundModes` 里已声明
-     * `taskKeeping`，权限面不变）。设备不支持时 `acquireTaskKeeping()` 自己会降级回
-     * DATA_TRANSFER（见 KeepAlive.acquireTaskKeeping 的实现注释）。
-     */
-    this.keepAlive.acquireTaskKeeping().then((active: boolean) => {
+    // The tablet manifest declares only dataTransfer. Do not request a PC-only mode first.
+    this.keepAlive.acquire().then((active: boolean) => {
       if (!active) {
         this.handheldKeepAliveHeld = false;
         hilog.warn(DOMAIN, TAG, '手持档后台保活未授予（降级：任务可能被冻结，回前台补拉）');
@@ -3207,7 +3750,11 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
     this.appBackgrounded = true;
     if (this.launchParams.kind === WindowKind.MAIN) {
+      AppStorage.setOrCreate<boolean>('dshDesktopVoiceForeground', false);
       writeAppLifecycle(this.context.filesDir, false, 'onBackground');
+      /* 进后台先停帧采样：不停的话 `frameMetricsMeasured` 订阅跨前后台泄漏，
+       * 回前台再订阅一次会变成双份样本（读数直接翻倍）。残窗会补落一行。 */
+      stopDesktopFrameSampler();
       FloatingBallService.noteMainBackground();
       if (!isHandheldForm()) {
         // 启动期只挂托盘图标；真正切后台/收后台时才拉起独立托盘进程，避免启动后多出第二个进程。
@@ -3577,9 +4124,11 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     }
 return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res: OpResult) => {
       if (res.ok) {
-        hilog.info(DOMAIN, TAG, '核心已停止：%{public}s', res.message);
+        hilog.info(DOMAIN, TAG, '核心已停止：%{public}s',
+          typeof res.message === 'string' ? res.message : '资源化文案（见界面）');
       } else {
-        hilog.warn(DOMAIN, TAG, '停止核心失败（仍继续退出）：%{public}s', res.message);
+        hilog.warn(DOMAIN, TAG, '停止核心失败（仍继续退出）：%{public}s',
+          typeof res.message === 'string' ? res.message : '资源化文案（见界面）');
       }
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG, '停止核心异常（仍继续退出）：%{public}s', err.message);
@@ -3635,6 +4184,15 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     this.startPetWatcher();
     /* 【2026-11-07】主窗已就绪：平板沉浸式状态栏在这之后才真正能设（见 onWindowStageCreate 的时序注）。 */
     this.enterTabletImmersive();
+    /*
+     * 【DEBUG】帧节奏采样（口径见 `common/DesktopFrameSampler` 头注）：
+     * `displaySync` 给帧间隔、`frameMetricsMeasured` 给输入/布局分段，5 s 一行落
+     * `<filesDir>/perf-frame-sampler.jsonl`。只在主窗武装：会话窗重复武装会把两套样本
+     * 写进同一份产物；release 不执行（正式包不背常驻回调）。
+     */
+    if (BuildProfile.DEBUG && this.desktopFrameSamplerRequested) {
+      startDesktopFrameSampler(this.context.filesDir, win);
+    }
     // ── 自由窗口标题栏沉浸（2026-09-21 品牌对齐）──────────────────────────
     // 官方文档（窗口沉浸式·自由窗口标题栏沉浸案例）：setWindowDecorVisible(false)
     // 隐藏系统标题栏的应用图标+应用名（也就消除了与新应用图标不同步的旧图），
@@ -3874,19 +4432,72 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
    * 本层按约定只落这五个全局键（页面侧据此读取），故先把风险记在这里：一旦出现
    * 「新窗口显示的是上一个窗口的会话」这类反馈，就按上面的方向改成每窗一份，而不是加锁。
    */
-  private applyLaunchParams(want: Want): void {
+  private applyLaunchParams(want: Want, warm: boolean): void {
     const parsed: WindowParams = parseWindowParams(want.parameters);
     this.launchParams = parsed;
+    // 每个 Want 一个 serial：让相同目标的不同 Want 在窗口槽位里是不同信封。
+    this.desktopLaunchSerial += 1;
+    this.applyDesktopStartupIntent(want, parsed);
     // 真机判据（docs/172）：搜 DSHM-LAUNCH 可见参数是否解析出来（含 action 取值）
     hilog.info(DOMAIN, TAG, 'DSHM-LAUNCH 参数解析 kind=%{public}s sessionId=%{public}s action=%{public}s',
       kindText(parsed.kind), parsed.sessionId.length > 0 ? '(有)' : '(无)',
       parsed.action.length > 0 ? parsed.action : '(无)');
-    AppStorage.setOrCreate<string>(KEY_LAUNCH_KIND, kindText(parsed.kind));
-    AppStorage.setOrCreate<string>(KEY_LAUNCH_SESSION_ID, parsed.sessionId);
-    AppStorage.setOrCreate<string>(KEY_LAUNCH_TITLE, parsed.title);
-    AppStorage.setOrCreate<string>(KEY_LAUNCH_ROUTE_JSON, parsed.routeJson);
-    AppStorage.setOrCreate<string>(KEY_LAUNCH_ACTION, parsed.action);
+    // 原生主窗接管的 Want 不再进全局 AppStorage：并发的 Web 会话窗读同一份启动键，
+    // 一旦发布就会把属于原生工作台的目标消费掉。临时落回 Web 的主窗（偏好开着
+    // 但未挂载原生工作台）仍走下面的兼容发布，Web 页面照常读取。
+    let skipGlobalLaunch: boolean = false;
+    if (readDeviceFacts().desktopForced && parsed.kind === WindowKind.MAIN &&
+      desktopWorkspaceEnabled(this.context)) {
+      const hasLaunchPayload: boolean = parsed.action.length > 0 || parsed.routeJson.length > 0;
+      if (warm) {
+        // 已挂载原生 MAIN 的 warm 请求：即使校验失败留在原界面，也不能全局发布。
+        const ui = this.mainWindow?.getUIContext();
+        const storage: LocalStorage | undefined = ui?.getSharedLocalStorage();
+        skipGlobalLaunch = storage !== undefined &&
+          storage.get<boolean>('dshDesktopWorkspaceActive') === true;
+      } else if (hasLaunchPayload) {
+        // 冷路径：只有确实进入原生工作台的已识别目标才跳过；校验失败仍回 Web，需发布。
+        const request = validateDesktopLaunch(parsed.kind, parsed.action, parsed.routeJson,
+          parsed.sessionId, this.desktopLaunchSerial);
+        skipGlobalLaunch = request !== undefined;
+      }
+    }
+    if (!skipGlobalLaunch) {
+      AppStorage.setOrCreate<string>(KEY_LAUNCH_KIND, kindText(parsed.kind));
+      AppStorage.setOrCreate<string>(KEY_LAUNCH_SESSION_ID, parsed.sessionId);
+      AppStorage.setOrCreate<string>(KEY_LAUNCH_TITLE, parsed.title);
+      AppStorage.setOrCreate<string>(KEY_LAUNCH_ROUTE_JSON, parsed.routeJson);
+      AppStorage.setOrCreate<string>(KEY_LAUNCH_ACTION, parsed.action);
+    }
     this.applyHostLaunchParams(want.parameters);
+  }
+
+  private setDesktopStartupLocalOrigin(origin: string, dataDir: string): void {
+    if (origin.length === 0 || dataDir.length === 0) {
+      return;
+    }
+    this.desktopStartupStorage?.setOrCreate<string>(KEY_DESKTOP_STARTUP_LOCAL_SCOPE, dataDir);
+    this.desktopStartupStorage?.setOrCreate<string>(KEY_DESKTOP_STARTUP_LOCAL_ORIGIN, origin);
+  }
+
+  private applyDesktopStartupIntent(want: Want, parsed: WindowParams): void {
+    const keys: string[] = want.parameters === undefined ? [] : Object.keys(want.parameters);
+    const explicitHost: boolean = keys.includes(KEY_LAUNCH_HOST) || keys.includes(KEY_LAUNCH_TOKEN);
+    if (explicitHost) {
+      this.externalDirectoryHost = '';
+      this.desktopStartupStorage?.setOrCreate<string>('dshExternalDirectoryOrigin', '');
+      desktopStartupExternalHostRequested = true;
+      AppStorage.setOrCreate<string>(KEY_DIRECTORY_HOST_ORIGIN, '');
+      clearDesktopStartupLocalOrigin();
+    }
+    if (explicitHost || parsed.kind !== WindowKind.MAIN || (want.uri ?? '').length > 0 ||
+      (keys.includes(PARAM_WINDOW_KIND) && want.parameters?.[PARAM_WINDOW_KIND] !== WindowKind.MAIN) ||
+      keys.includes(PARAM_SESSION_ID) || keys.includes(PARAM_ROUTE) || keys.includes(PARAM_ACTION)) {
+      this.desktopStartupRouted = true;
+      if (this.desktopStartupStorage !== undefined) {
+        clearDesktopStartupLocalOrigin(this.desktopStartupStorage);
+      }
+    }
   }
 
   /**
@@ -3932,6 +4543,10 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
       externalBase = externalBase.substring(0, externalBase.length - 1);
     }
     AppStorage.setOrCreate<string>(KEY_HOST_LAUNCH_URL, `${externalBase}/?token=${token}`);
+    if (this.launchParams.kind === WindowKind.MAIN && (rawUrl === externalBase || rawUrl === externalBase + '/')) {
+      this.externalDirectoryHost = externalDirectoryOrigin(externalBase);
+      this.desktopStartupStorage?.setOrCreate<string>('dshExternalDirectoryOrigin', this.externalDirectoryHost);
+    }
     // 落盘：地址进 preferences、token 进加密存储（与界面粘贴那条路径共用同一实现）
     this.persistConnectedHost(url, token);
     hilog.info(DOMAIN, TAG, '启动参数提供了 Host=%{public}s（已发布并落盘）', url);
@@ -4141,6 +4756,23 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
   }
 
   /**
+   * 「刚连上的 Host」事件（qP2-6：具名成员回调）。
+   *
+   * 【为什么必须具名】原实现把匿名箭头直接写进 `publishRememberedHost` 的 `emitter.on`，
+   * `onDestroy` 里没有对应的 `off`（`off` 又必须拿到**同一个函数引用**，匿名箭头做不到）
+   * ⇒ 主窗每重建一次就多一个常驻监听，且每个监听都用闭包抓住一个已销毁的 Ability。
+   * 提为成员回调后，`onDestroy` 能精确摘除；注册前先 `off` 一次，重复进入也不会叠。
+   */
+  private readonly onHostConnected: (data: emitter.EventData) => void = (data: emitter.EventData): void => {
+    const payload: Record<string, Object> = (data.data ?? {}) as Record<string, Object>;
+    const url: string = typeof payload[EVENT_KEY_HOST_URL] === 'string'
+      ? payload[EVENT_KEY_HOST_URL] as string : '';
+    const token: string = typeof payload[EVENT_KEY_HOST_TOKEN] === 'string'
+      ? payload[EVENT_KEY_HOST_TOKEN] as string : '';
+    this.persistConnectedHost(url, token);
+  };
+
+  /**
    * 读取「上次连上的 Host」并发布给页面，供自动重连使用。
    *
    * 【为什么必须先发布 `autoConnect = false`】页面可能比这次异步读取更早就绪。
@@ -4171,16 +4803,11 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
 
     // 页面连上之后会发事件报告「刚连上的 Host」，这里订阅并落盘
     // （地址走 preferences，token 走加密存储）。
-    emitter.on({ eventId: EVENT_HOST_CONNECTED }, (data: emitter.EventData) => {
-      const payload: Record<string, Object> = (data.data ?? {}) as Record<string, Object>;
-      const url: string = typeof payload[EVENT_KEY_HOST_URL] === 'string'
-        ? payload[EVENT_KEY_HOST_URL] as string : '';
-      const token: string = typeof payload[EVENT_KEY_HOST_TOKEN] === 'string'
-        ? payload[EVENT_KEY_HOST_TOKEN] as string : '';
-      this.persistConnectedHost(url, token);
-    });
+    // 先摘再挂（qP2-6）：同一实例重复走到这里时不会叠出第二个监听。
+    emitter.off(EVENT_HOST_CONNECTED, this.onHostConnected);
+    emitter.on({ eventId: EVENT_HOST_CONNECTED }, this.onHostConnected);
 
-    const ready: Promise<void> = this.hostStore.attach(this.context);
+    const ready: Promise<void> = this.prepareHostStore();
     ready.then(async () => {
       if (this.launchHostProvided) {
         // 启动参数已经给出本次要连的 Host，且已落盘；这里**不能**再用旧记录覆盖它
@@ -4223,12 +4850,22 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     });
   }
 
+  private prepareHostStore(): Promise<void> {
+    if (this.hostStoreReady === undefined) {
+      this.hostStoreReady = this.hostStore.attach(this.context);
+    }
+    return this.hostStoreReady;
+  }
+
   /** 把页面报告的「刚连上的 Host」落盘（地址明文、token 加密） */
-  private persistConnectedHost(url: string, token: string): void {
+  private persistConnectedHost(url: string, token: string, localDataRoot: string = ''): void {
     if (url.length === 0) {
       return;
     }
-    this.hostStore.saveHost(url, '').then(() => {
+    if (localDataRoot.length === 0) {
+      clearDesktopStartupLocalOrigin();
+    }
+    this.prepareHostStore().then(() => this.hostStore.saveHost(url, '', localDataRoot)).then(() => {
       if (token.length > 0) {
         return this.hostStore.saveToken(url, token);
       }
@@ -4243,14 +4880,29 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     });
   }
 
+  /** 取本地化通知/窗口标签；资源不可用时回落英文常量（占位符取原串后自行替换）。 */
+  private noticeText(id: Resource, fallback: string, arg?: string): string {
+    try {
+      let text: string = this.context.resourceManager.getStringSync(id.id);
+      if (arg !== undefined) {
+        text = text.split('%1$d').join(arg).split('%1$s').join(arg);
+      }
+      return text.length > 0 ? text : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
   /** 台账标签：主窗固定；会话窗带标题，方便在诊断页与任务栏之间对号入座。 */
   private ledgerLabel(): string {
     const p: WindowParams = this.launchParams;
     if (p.kind === WindowKind.SESSION) {
       const shown: string = p.title.length > 0 ? p.title : p.sessionId;
-      return shown.length > 0 ? `会话窗：${shown}` : '会话窗';
+      return shown.length > 0
+        ? this.noticeText($r('app.string.desktop_task_notify_window_session'), `Session window: ${shown}`, shown)
+        : this.noticeText($r('app.string.desktop_task_notify_window_session_plain'), 'Session window');
     }
-    return '主窗';
+    return this.noticeText($r('app.string.desktop_task_notify_window_main'), 'Main window');
   }
 
   /** 注册几何监听（仅主窗调用）。监听失败只降级为「不记忆几何」，不阻断窗口创建。 */

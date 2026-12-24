@@ -31,6 +31,7 @@ import type { SecretLoadResult } from './SecretStore';
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/hoststore';
 const STORE: string = 'dsh_host_state';
+const LAST_HOST: string = 'last-host';
 
 /** 上次连接过的 Host（非敏感部分） */
 export interface RememberedHost {
@@ -40,6 +41,8 @@ export interface RememberedHost {
   lastSessionId: string;
   /** 记录时间（毫秒），用于界面显示「上次连接」 */
   savedAt: number;
+  /** Only set for a Host started by this app from this local data directory. */
+  localDataRoot?: string;
 }
 
 /** token 的读取结果——沿用 `SecretStore` 的三态，理由见那边 */
@@ -63,6 +66,32 @@ function tokenAlias(baseUrl: string): string {
 export class HostStore {
   private store?: preferences.Preferences;
 
+  static isLocalOrigin(baseUrl: string): boolean {
+    return baseUrl === baseUrl.trim() && /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(baseUrl) &&
+      Number(baseUrl.substring('http://127.0.0.1:'.length)) <= 65535;
+  }
+
+  /** Read only the local origin needed before the workspace's first frame. */
+  static readLocalStartupOrigin(context: common.UIAbilityContext, dataRoot: string): string {
+    if (dataRoot.length === 0) {
+      return '';
+    }
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(context, { name: STORE });
+      const raw = store.getSync(LAST_HOST, '');
+      if (typeof raw !== 'string' || raw.length === 0) {
+        return '';
+      }
+      const record: RememberedHost | null = JSON.parse(raw);
+      if (record === null || record.localDataRoot !== dataRoot || typeof record.baseUrl !== 'string') {
+        return '';
+      }
+      return HostStore.isLocalOrigin(record.baseUrl) ? record.baseUrl : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /** 绑定宿主上下文并打开偏好库；失败只记日志（不阻塞连接流程） */
   async attach(context: common.UIAbilityContext): Promise<void> {
     try {
@@ -75,7 +104,7 @@ export class HostStore {
   }
 
   /** 记住一个 Host 的地址（token 由 `saveToken` 单独写入加密存储） */
-  async saveHost(baseUrl: string, lastSessionId: string): Promise<void> {
+  async saveHost(baseUrl: string, lastSessionId: string, localDataRoot: string = ''): Promise<void> {
     if (this.store === undefined) {
       return;
     }
@@ -83,9 +112,10 @@ export class HostStore {
       const record: RememberedHost = {
         baseUrl: baseUrl,
         lastSessionId: lastSessionId,
-        savedAt: Date.now()
+        savedAt: Date.now(),
+        localDataRoot: localDataRoot.length > 0 && HostStore.isLocalOrigin(baseUrl) ? localDataRoot : undefined
       };
-      await this.store.put('last-host', JSON.stringify(record));
+      await this.store.put(LAST_HOST, JSON.stringify(record));
       await this.store.flush();
     } catch (err) {
       const e = err as BusinessError;
@@ -105,7 +135,7 @@ export class HostStore {
       return undefined;
     }
     try {
-      const raw: string = await this.store.get('last-host', '') as string;
+      const raw: string = await this.store.get(LAST_HOST, '') as string;
       if (raw.length === 0) {
         return undefined;
       }
@@ -143,7 +173,7 @@ export class HostStore {
       return;
     }
     try {
-      await this.store.delete('last-host');
+      await this.store.delete(LAST_HOST);
       await this.store.flush();
     } catch (err) {
       const e = err as BusinessError;

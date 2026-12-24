@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_cua_approval_always", "value": "Always allow" },
+    { "name": "desktop_cua_approval_risks", "value": "Risks" },
+    { "name": "desktop_cua_approval_risk_title", "value": "Computer use risks" },
+    { "name": "desktop_cua_approval_risk_notice", "value": "The agent can access only apps you approve, and can read and control them in the background.\n\nOnline games, messaging apps, and other apps may restrict automation. Violating their rules could result in your account with that app being suspended or banned.\n\nProceed at your own risk. To stop automated control at any time, press Stop in DeepSeek Harness." }
+  ]
+}

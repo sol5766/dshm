@@ -1,0 +1,144 @@
+{
+  "string": [
+    {
+      "name": "host_core_phase_in_progress",
+      "value": "In progress"
+    },
+    {
+      "name": "host_core_runtime_unwired",
+      "value": "Runtime carrier (%s) is not wired yet"
+    },
+    {
+      "name": "host_core_runtime_empty",
+      "value": "Runtime is ready, but no Core version is installed yet"
+    },
+    {
+      "name": "host_core_core_running",
+      "value": "Core is running"
+    },
+    {
+      "name": "host_core_core_installed_not_started",
+      "value": "Core is installed but not running"
+    },
+    {
+      "name": "host_core_running_without_link",
+      "value": "Core is running (the launch link has not been written yet; it can be read from host-ready.json shortly)"
+    },
+    {
+      "name": "host_core_start_unwired",
+      "value": "The runtime carrier is not wired yet, so the Core cannot be started"
+    },
+    {
+      "name": "host_core_start_no_core",
+      "value": "No Core version is installed yet, so it cannot be started"
+    },
+    {
+      "name": "host_core_started",
+      "value": "Core %s started"
+    },
+    {
+      "name": "host_core_start_failed",
+      "value": "Failed to start: %s"
+    },
+    {
+      "name": "host_core_stopped",
+      "value": "Core stopped"
+    },
+    {
+      "name": "host_core_stop_failed",
+      "value": "Failed to stop: %s"
+    },
+    {
+      "name": "host_core_version_not_installed",
+      "value": "Version %s is not in the installed list (installed: %s)"
+    },
+    {
+      "name": "host_core_version_not_installed_empty",
+      "value": "Version %s is not in the installed list (no versions are installed)"
+    },
+    {
+      "name": "host_core_already_current",
+      "value": "%s is already the current version; no switch is needed."
+    },
+    {
+      "name": "host_core_switch_scheduled",
+      "value": "Switch to %s scheduled (current: %s): fully quit the app and reopen it for the new version to take effect."
+    },
+    {
+      "name": "host_core_switch_wait_exit",
+      "value": "The previous Core instance is still exiting (the native layer allows only one Node instance per process); please wait a few seconds and retry the switch."
+    },
+    {
+      "name": "host_core_switch_done",
+      "value": "Switched to %s and it is running"
+    },
+    {
+      "name": "host_core_candidate_start_failed",
+      "value": "Candidate %s failed to start: %s"
+    },
+    {
+      "name": "host_core_switch_failed_restored",
+      "value": "Switch failed (%s); %s was restarted and is still current"
+    },
+    {
+      "name": "host_core_switch_failed_unrecoverable",
+      "value": "Switch failed (%s), and the previous version %s cannot be started either: %s"
+    },
+    {
+      "name": "host_core_switch_failed",
+      "value": "Switch failed: %s (the new version was not activated and no running version could be recovered automatically)"
+    },
+    {
+      "name": "host_core_rollback_scheduled",
+      "value": "Rollback to %s scheduled (version being restored: %s): fully quit the app and reopen it for the change to take effect."
+    },
+    {
+      "name": "host_core_rollback_wait_exit",
+      "value": "The previous Core instance is still exiting; please wait a few seconds and retry the rollback."
+    },
+    {
+      "name": "host_core_rollback_done",
+      "value": "Rolled back to %s and it is running (version being restored: %s)"
+    },
+    {
+      "name": "host_core_rollback_start_failed",
+      "value": "Failed to start %s after rollback: %s"
+    },
+    {
+      "name": "host_core_candidate_empty",
+      "value": "The candidate version is empty"
+    },
+    {
+      "name": "host_core_health_failed",
+      "value": "Health check failed (%s): %s"
+    },
+    {
+      "name": "host_core_candidate_current",
+      "value": "The candidate is already the current version (idempotent)"
+    },
+    {
+      "name": "host_core_health_pass_activate",
+      "value": "Health check passed; switched to the current version"
+    },
+    {
+      "name": "host_core_no_previous",
+      "value": "There is no previous version to roll back to"
+    },
+    {
+      "name": "host_core_previous_same",
+      "value": "The previous version is the same as the current version"
+    },
+    {
+      "name": "host_core_previous_missing",
+      "value": "The previous version directory no longer exists: %s"
+    },
+    {
+      "name": "host_core_rollback_reason",
+      "value": "The current version failed to start; rolling back to %s"
+    },
+    {
+      "name": "host_core_state_write_failed",
+      "value": "Failed to write state; keeping the original version: %s"
+    }
+  ]
+}

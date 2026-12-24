@@ -53,13 +53,16 @@ import {
   resolveDevecoRoot,
 } from './lib/deveco-home.mjs'
 import { listTargets, probeHdc, resolveHdc, runHdc } from './lib/hdc-client.mjs'
+import { configuredBundle } from './lib/product-config.mjs'
+import { preflightHap } from './lib/device-install-profile.mjs'
+import { installationVerdict, verifyInstalledApp } from './lib/device-install-result.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)) // tools/.. = 仓库根
 const SELF = fileURLToPath(import.meta.url)
 
 // ── CLI ───────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const opt = { target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90, module: '' }
+  const opt = { checkOnly: false, target: '', skipBuild: false, hap: '', hsp: '', buildMode: 'debug', bootWaitSec: 90, module: '' }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--help' || a === '-h') {
@@ -67,6 +70,8 @@ function parseArgs(argv) {
       process.exit(0)
     } else if (a === '--target') {
       opt.target = argv[++i] ?? ''
+    } else if (a === '--check-only') {
+      opt.checkOnly = true
     } else if (a === '--skip-build') {
       opt.skipBuild = true
     } else if (a === '--hap') {
@@ -101,6 +106,7 @@ function parseArgs(argv) {
 }
 
 function printUsage() {
+  console.log('离线验签与权限预检：node tools/update-device.mjs --check-only --hap <签名 HAP>')
   console.log('用法：node tools/update-device.mjs [--target <connectKey>] [--skip-build]')
   console.log('                       [--hap <路径>] [--hsp <路径>] [--module entry|tablet|phone] [--build-mode debug|release] [--boot-wait-sec <秒>]')
 }
@@ -144,44 +150,33 @@ if (hvigorw === null) {
 const cltDir = resolve(hvigorw, '..', '..', '..')
 const devEcoRoot = resolveDevecoRoot()
 
+function checkProfile(manifest) {
+  try {
+    if (preflightHap(devEcoRoot, OPT.hap, manifest)) {
+      Ok('HAP 签名、调试 Profile 与 SDK 受控权限核对通过')
+    } else if (OPT.checkOnly) {
+      fail('缺少 SDK 验签工具或权限表，未执行预检')
+    } else {
+      Note('当前工具链缺少验签工具或权限表，未执行本地 ACL 预检')
+    }
+  } catch (error) {
+    fail('安装前检查未通过：' + error.message)
+  }
+}
+
+if (OPT.checkOnly) {
+  if (!OPT.hap.toLowerCase().endsWith('.hap') || !existsSync(OPT.hap)) fail('请指定 --hap <签名 HAP>')
+  const text = readZipEntryText(OPT.hap, 'module.json')
+  if (!text) fail('无法读取 HAP module.json')
+  checkProfile(JSON.parse(text))
+  process.exit(0)
+}
+
 const hdcPath = resolveHdc()
 if (hdcPath === null) {
   fail('找不到 hdc：DSHM_HDC 环境变量、DevEco 根 sdk/default/openharmony/toolchains/、PATH 三处都没有')
 }
 
-// bundle 名不写死：先 build-profile.json5，再 AppScope/app.json5（2026-10-18 教训：
-// beta 工作区里写死正式包名会让整套验收读错应用）。
-let bundle = ''
-const profileText = (() => {
-  try { return readFileSync(join(ROOT, 'build-profile.json5'), 'utf8') } catch { return '' }
-})()
-const mBundle = profileText.match(/"bundleName"\s*:\s*"([^"]+)"/)
-if (mBundle) {
-  bundle = mBundle[1]
-} else {
-  const appText = readFileSync(join(ROOT, 'AppScope', 'app.json5'), 'utf8')
-  const mApp = appText.match(/"bundleName"\s*:\s*"([^"]+)"/)
-  if (mApp) bundle = mApp[1]
-}
-if (bundle === '') fail('无法从 build-profile.json5 / AppScope/app.json5 解析 bundleName')
-/*
- * `--hap` 可以来自另一个 product（尤其是 beta：bundle=com.dshm.dshmbeta），
- * 而仓库源码在本轮构建结束后已经恢复成正式 bundle。若仍拿源码 bundle 去查
- * 数据基线和 pid，会看错应用、误判数据丢失。显式传入 HAP 时以包内身份为准。
- */
-if (OPT.hap !== '' && OPT.hap.toLowerCase().endsWith('.hap') && existsSync(OPT.hap)) {
-  try {
-    const mjText = readZipEntryText(OPT.hap, 'module.json')
-    const packagedBundle = mjText === null ? '' : (mjText.match(/"bundleName"\s*:\s*"([^"]+)"/)?.[1] ?? '')
-    if (packagedBundle !== '' && packagedBundle !== bundle) {
-      const sourceBundle = bundle
-      bundle = packagedBundle
-      Info(`bundle 以 --hap 包内身份为准：${sourceBundle} → ${bundle}`)
-    }
-  } catch {
-    // 包不可读时保留源码 bundle；后面的 HAP 校验会给出明确失败。
-  }
-}
 let moduleName = ''
 let filesDir = ''
 
@@ -279,6 +274,14 @@ if (OPT.target !== '') {
 }
 const rawType = shell('param get const.product.devicetype').trim()
 moduleName = selectModuleName(rawType)
+// Tablet shares entry's data path, but uses its own product outputs and permissions.
+const productName = moduleName === 'phone' ? 'phone' : rawType === 'tablet' ? 'tablet' : 'default'
+// Read the actual package before collecting any data baseline. An explicit
+// HAP can belong to another product than the restored source configuration.
+const bundle = OPT.hap && existsSync(OPT.hap) && OPT.hap.toLowerCase().endsWith('.hap')
+  ? JSON.parse(readZipEntryText(OPT.hap, 'module.json') ?? '{}').app?.bundleName
+  : configuredBundle(ROOT, productName)
+if (!bundle || !/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/.test(bundle)) fail('无效的应用包名')
 filesDir = `/data/app/el2/100/base/${bundle}/haps/${moduleName}/files`
 Ok(`设备形态=${rawType || 'unknown'}，本地 entry 模块=${moduleName}`)
 
@@ -354,7 +357,7 @@ async function runBuild() {
   Step(3, `构建 ${OPT.buildMode} 版（端侧调试用；侧载交付件是 release 构建，走 --hap + --skip-build）`)
   const buildLog = join(ROOT, 'dist', '_update_build.log')
   const logFd = openSync(buildLog, 'a')
-  const args = [hvigorw, 'assembleHap', '--mode', 'module', '-p', `module=${moduleName}@default`, '-p', 'product=default', '-p', `buildMode=${OPT.buildMode}`, '--no-daemon']
+  const args = [hvigorw, 'assembleApp', '--mode', 'project', '-p', `product=${productName}`, '-p', `buildMode=${OPT.buildMode}`, '--no-daemon']
   const t0 = Date.now()
   // 构建调用 = 系统 node 跑 hvigorw.js（.ps1 是 DevEco 自带 node.exe；鸿蒙 PC 契约见头注）。
   // stdout/stderr 全量落 dist/_update_build.log（= .ps1 的 *> 重定向），退出码判定成败。
@@ -404,7 +407,7 @@ if (!OPT.skipBuild) {
 
 // ── 4) 定位 HAP ──────────────────────────────────────────────────────────
 Step(4, '定位 HAP')
-const outputsDir = join(ROOT, moduleName, 'build', OPT.buildMode, 'outputs', 'default')
+const outputsDir = join(ROOT, moduleName, 'build', productName, 'outputs', 'default')
 if (OPT.hap === '') {
   const signed = join(outputsDir, `${moduleName}-default-signed.hap`)
   const unsigned = join(outputsDir, `${moduleName}-default-unsigned.hap`)
@@ -438,7 +441,7 @@ if (!existsSync(OPT.hap)) fail(`找不到 HAP：${OPT.hap}`)
   }
 }
 if (OPT.hsp === '') {
-  OPT.hsp = join(ROOT, 'hostruntime', 'build', OPT.buildMode, 'outputs', 'default',
+  OPT.hsp = join(ROOT, 'hostruntime', 'build', productName, 'outputs', 'default',
     'hostruntime-default-signed.hsp')
 }
 if (OPT.hsp.toLowerCase().endsWith('.app')) {
@@ -513,15 +516,17 @@ function readZipEntryText(zipPath, entryName) {
   }
 }
 
+let manifest
 let hapDebug = null
 try {
   const mjText = readZipEntryText(OPT.hap, 'module.json')
   if (mjText !== null) {
+    manifest = JSON.parse(mjText)
     const mDebug = mjText.match(/"debug"\s*:\s*(true|false)/)
     if (mDebug) hapDebug = mDebug[1] === 'true'
   }
 } catch (e) {
-  Info(`读包内 module.json 失败（${e && e.message ? e.message : e}）—— 第 8 步判据按从严处理`)
+  Info(`读包内 module.json 失败（${e && e.message ? e.message : e}）—— 无法核验身份，停止安装`)
 }
 if (hapDebug === null) {
   Info('包形态：未知（第 8 步 exec 判据按「逐项全 ok」从严）')
@@ -531,41 +536,31 @@ if (hapDebug === null) {
 
 // ── 5) 覆盖安装（唯一的装机动作）─────────────────────────────────────────
 Step(5, '覆盖安装（hdc install -r —— 保留用户数据）')
-// 【为什么不能只看 `successfully`（2026-10-10 真机踩到）】`hdc install -r` 会**偶发回空输出**：
-// 现场得到空串 ⇒ 旧判据「不含 successfully」当场判「安装失败」，可手动重跑同一条命令却
-// `rc=0` + `install bundle successfully`（`docs/143` §7）。
-// ⇒ 判据改三态：含 successfully ⇒ ok；含 fail ⇒ fail；**回空**（既非成功也非失败）⇒ 重跑一次，
-//    仍空就改用 `bm dump` 的 `updateTime` 正面判定（那是安装/更新时刻的毫秒数，变了=这次真装上去了）。
-function BundleUpdateTime() {
-  const dump = shell(`bm dump -n ${bundle}`)
-  const m = dump.match(/"updateTime"\s*:\s*(\d+)/)
-  return m ? m[1] : ''
+const expectedApp = manifest?.app
+if (!expectedApp || expectedApp.bundleName !== bundle || !expectedApp.versionName ||
+    !Number.isInteger(expectedApp.versionCode)) fail('HAP 身份或版本不完整，停止安装')
+if (manifest.module?.deviceTypes?.length !== 1 ||
+    manifest.module.deviceTypes[0] !== (productName === 'default' ? '2in1' : productName)) {
+  fail('HAP deviceTypes 与设备产品不符：' + productName)
 }
-const before = BundleUpdateTime()
+const shared = JSON.parse(readZipEntryText(OPT.hsp, 'module.json') ?? '{}')
+if (shared.module?.name !== 'hostruntime' || shared.app?.bundleName !== bundle ||
+    shared.app.versionCode !== expectedApp.versionCode || shared.app.versionName !== expectedApp.versionName) {
+  fail('hostruntime HSP 与 HAP 的包名或版本不一致')
+}
+checkProfile(manifest)
+// HSP 单独成功也会改变 updateTime。不能用时间戳或单条成功消息掩盖 HAP 失败。
 const installArgs = ['install', '-r', '-p', OPT.hap, OPT.hsp]
 let installOut = runHdc(hdcPath, OPT.target, installArgs)
-let out = (installOut.stdout + installOut.stderr).trim()
-let verdict = 'unknown'
-if (/successfully/.test(out)) { verdict = 'ok' }
-else if (/fail/i.test(out)) { verdict = 'fail' }
-else {
-  Info(`hdc install -r 回空/无法判读（原文：'${out}'）⇒ 重跑一次`)
+if (installationVerdict(installOut) === 'unknown') {
+  Info('hdc install -r 未返回明确结果，重试一次')
   installOut = runHdc(hdcPath, OPT.target, installArgs)
-  out = (installOut.stdout + installOut.stderr).trim()
-  if (/successfully/.test(out)) { verdict = 'ok' }
-  else if (/fail/i.test(out)) { verdict = 'fail' }
-  else {
-    const after = BundleUpdateTime()
-    if (before !== '' && after !== '' && after !== before) {
-      verdict = 'ok'
-      Info(`两次输出都判不出来，但 bm dump 的 updateTime 已变（${before} → ${after}）⇒ 认定安装成功`)
-    }
-  }
 }
+const verdict = installationVerdict(installOut)
 if (verdict !== 'ok') {
-  Bad(`安装失败（判读=${verdict}），原始输出：`)
-  console.log(out)
-  console.log('')
+  const out = (installOut.stdout + installOut.stderr).trim()
+  Bad('覆盖安装未成功，HSP 和 HAP 可能处于不同版本')
+  console.log(installOut.stdout, installOut.stderr, installOut.error ?? '')
   if (out.includes('9568287')) {
     Bad('9568287 = install invalid number of entry hap：一次安装里出现了不恰好一个 entry 型 HAP')
     Note('常见原因①：把 combined .app 或整个 beta 目录交给了本地安装器（里面同时有 entry/tablet/phone 三个 entry HAP）')
@@ -582,7 +577,12 @@ if (verdict !== 'ok') {
   Note('若报签名冲突（signature verification failed）：')
   Note('    · 先问用户，不要自行卸载')
   Note('    · 确需卸载时用 hdc uni' + 'nstall -k，且卸载后立即验证数据仍在')
-  fail('安装失败')
+  fail('安装失败，请核对签名、Profile 和权限，保留应用数据')
+}
+try {
+  verifyInstalledApp(shell(`bm dump -n ${bundle}`), expectedApp)
+} catch (error) {
+  fail(`覆盖安装后应用身份或版本核验失败：${error.message}`)
 }
 Ok('覆盖安装成功')
 
@@ -638,14 +638,17 @@ while (waited < OPT.bootWaitSec) {
 if (booted) {
   Ok(`端侧已起来（第 ${waited} 秒出现本轮 exec 探测）`)
 } else {
-  Info(`第 ${waited} 秒仍未见本轮 boot —— 再停一次再拉（实测 install 后首次 aa start 有概率不生效；旧进程没停掉的活 aa start 只会走 onNewWant）`)
+  // exec is an idle diagnostic. The Host can already be serving the UI when it is delayed.
+  const boots = LogCount('--- boot pid=')
+  const mux = LogCount('IN-UPGRADE GET /api/remote.mux')
+  Info(`第 ${waited} 秒仍未见本轮 exec 探测，boot ${beforeBootCount} → ${boots}，mux ${beforeMuxCount} → ${mux}，重新启动以复核`)
   await StopApp()
   shell(`aa start -a EntryAbility -b ${bundle}`)
   await sleep(25000)
   if (LogCount('exec 探测：') > beforeExecCount) {
     Ok('重拉之后端侧已起来')
   } else {
-    Bad('端侧没有起来：本轮没有任何新的 exec 探测行')
+    Bad('重新启动后仍未见本轮 exec 探测，无法核验命令通道')
     // 【超时诊断（2026-10-09 加）】把现场就地打出来。原先只有一句 Bad，排障还得再连一次
     // hdc 挨个查（pid 在不在 / 有没有新 boot / 日志停在哪）—— 而这几条正是决定下一步的关键读数。
     const aliveEnd = AppAlive()

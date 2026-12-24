@@ -1,0 +1,92 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_list_tab",
+      "value": "已安装"
+    },
+    {
+      "name": "desktop_plugin_list_built_in",
+      "value": "内置插件配置"
+    },
+    {
+      "name": "desktop_plugin_list_experimental",
+      "value": "实验性插件"
+    },
+    {
+      "name": "desktop_plugin_list_installed",
+      "value": "已安装插件"
+    },
+    {
+      "name": "desktop_plugin_list_empty",
+      "value": "还没有安装任何插件。"
+    },
+    {
+      "name": "desktop_plugin_list_more",
+      "value": "更多"
+    },
+    {
+      "name": "desktop_plugin_list_back",
+      "value": "返回插件列表"
+    },
+    {
+      "name": "desktop_plugin_list_back_more",
+      "value": "返回实验性插件"
+    },
+    {
+      "name": "desktop_plugin_list_toggle",
+      "value": "启用 %1$s"
+    },
+    {
+      "name": "desktop_plugin_list_management_required",
+      "value": "插件管理所需，不能停用或卸载"
+    },
+    {
+      "name": "desktop_plugin_list_unaddressable",
+      "value": "当前 profile 的 patch 无法唯一定位这一项"
+    },
+    {
+      "name": "desktop_plugin_list_read_only",
+      "value": "此插件的启停状态由宿主管理"
+    },
+    {
+      "name": "desktop_plugin_list_experimental_tag",
+      "value": "实验性"
+    },
+    {
+      "name": "desktop_plugin_list_not_running",
+      "value": "未运行"
+    },
+    {
+      "name": "desktop_plugin_list_problem",
+      "value": "异常"
+    },
+    {
+      "name": "desktop_plugin_list_missing_files",
+      "value": "包不可用"
+    },
+    {
+      "name": "desktop_plugin_list_not_installed",
+      "value": "未安装"
+    },
+    {
+      "name": "desktop_plugin_list_running",
+      "value": "运行中的插件"
+    },
+    {
+      "name": "desktop_plugin_list_market",
+      "value": "插件市场"
+    },
+    {
+      "name": "desktop_plugin_list_no_plugins",
+      "value": "暂无插件"
+    },
+    {
+      "name": "desktop_plugin_list_enable_action",
+      "value": "启用"
+    },
+    {
+      "name": "desktop_plugin_list_disable_action",
+      "value": "停用"
+    }
+  ]
+}

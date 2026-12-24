@@ -19,7 +19,8 @@
 
 import { HubBanner } from './HubBanner';
 import { PendingPane } from './PendingPane';
-import { CoreViewState, Fs, HarmonyIconSize, HubPhase, PendingItem, Radius, SessionListItem, Sp, Sz, WorkspaceItem, formatClock, relativeTime, sessionEmptyCopy } from 'appstate';
+import { DesktopSidebarSlotMount } from '../desktop/DesktopSidebarSlotMount';
+import { CoreViewState, Fs, HarmonyIconSize, HubPhase, PendingItem, Radius, SessionListItem, Sp, Sz, WorkspaceItem, formatClock, relativeTimeText, sessionEmptyCopy } from 'appstate';
 
 export interface WorkspaceBrowserFacade {
   answerPending: (item: PendingItem, selected: string[], custom: string) => void;
@@ -62,6 +63,23 @@ export struct WorkspaceBrowser {
   /** 是否紧凑（由挂载方按轨道宽度给） */
 
   @Prop compact: boolean = false;
+  /** 宿主页地址（空串 = 不挂载任何原版槽位，行为与现在一致）。 */
+  @Prop nativePluginLaunchUrl: string = '';
+  /** 侧栏槽位预检命中（已按白名单裁剪；空数组 = 侧栏一个插件面都不起）。 */
+  @Prop sidebarSlots: string[] = [];
+
+  /** 会话行的「相对时间 · 钟点」：一分钟以内换成资源里的「刚刚」/ "now"，其余是数字模板。 */
+  private sessionTimeText(item: SessionListItem): string {
+    const relative: string = this.plainText(relativeTimeText(item.updatedAt, Date.now()));
+    return `${relative} · ${formatClock(item.updatedAt)}`;
+  }
+
+  /** 资源或字符串 → 当前语言下的纯字符串（要拼进复合文案时用）。 */
+  private plainText(value: ResourceStr): string {
+    if (typeof value === 'string') { return value; }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? '' : context.resourceManager.getStringSync(value.id);
+  }
 
   @Builder
   workspaceHub(compact: boolean) {
@@ -94,7 +112,7 @@ export struct WorkspaceBrowser {
          * 现在入口在每个工作区组头（见 `workspaceGroup`），建会话时会把该工作区注册成目标 ⇒
          * "给哪个工作区加会话"从"猜"变成"看得见"。
          */
-        Text('选择工作区后，在其组头点「+ 会话」')
+        Text($r('app.string.workspace_select_hint'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
       }
@@ -112,9 +130,9 @@ export struct WorkspaceBrowser {
 
       if (this.f.pending.length > 0) {
         Column({ space: Sp.XS }) {
-          Text(`待你决定 · ${this.f.pending.length}`)
+          Text($r('app.string.workspace_pending_decide', this.f.pending.length))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
             .width('100%')
           PendingPane({
             items: this.f.pending,
@@ -147,7 +165,8 @@ export struct WorkspaceBrowser {
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .layoutWeight(1)
-          Text(this.f.archiveOpen ? '收起' : '展开')
+          Text(this.f.archiveOpen
+            ? $r('app.string.workspace_collapse') : $r('app.string.workspace_expand'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
         }
@@ -167,8 +186,8 @@ export struct WorkspaceBrowser {
             .width('100%')
           ForEach(this.f.archivedSessions(), (s: SessionListItem) => {
             Row({ space: Sp.S }) {
-              SymbolGlyph($r('sys.symbol.archivebox')).fontSize(HarmonyIconSize.STATUS)
-                .fontColor([$r('sys.color.font_secondary')])
+              Image($r('app.media.dsh_session_archive_outline')).width(HarmonyIconSize.STATUS).height(HarmonyIconSize.STATUS)
+
               Text(s.title.length > 0 ? s.title : $r('app.string.label_unnamed_session'))
                 .fontSize(Fs.SECONDARY)
                 .maxLines(1)
@@ -197,9 +216,9 @@ export struct WorkspaceBrowser {
       if (this.f.workspaces.length === 0) {
         // 空态按核心阶段分档（D7 §3 第 7 项）：把"看不到会话"引向正确的排查方向
         Column({ space: Sp.S }) {
-          SymbolGlyph($r('sys.symbol.folder'))
-            .fontSize(36)   // token-exempt: 空态大图标，仅此一处，不属于排版层级
-            .fontColor([$r('sys.color.font_tertiary')])
+          Image($r('app.media.dsh_file_folder')).width(16).height(16)
+            .width(36).height(36)   // token-exempt: 空态大图标，仅此一处，不属于排版层级
+
           Text(sessionEmptyCopy(this.f.coreView.phase).title)
             .fontSize(Fs.BODY)
             .fontColor($r('sys.color.font_secondary'))
@@ -224,6 +243,7 @@ export struct WorkspaceBrowser {
             }
           }, (w: WorkspaceItem) => w.path)
         }
+        .fadingEdge(true)
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
@@ -238,8 +258,8 @@ export struct WorkspaceBrowser {
   workspaceGroup(w: WorkspaceItem) {
     Column({ space: Sp.XS }) {
       Row({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.folder')).fontSize(HarmonyIconSize.STATUS)
-          .fontColor([w.primary ? $r('sys.color.brand') : $r('sys.color.font_secondary')])
+        Image($r('app.media.dsh_file_folder')).width(HarmonyIconSize.STATUS).height(HarmonyIconSize.STATUS)
+
         Column({ space: 2 }) {
           Text(w.name.length > 0 ? w.name : w.path)
             .fontSize(Fs.BODY)
@@ -247,7 +267,7 @@ export struct WorkspaceBrowser {
             .width('100%')
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(`${w.path} · ${w.sessionCount} 会话`)
+          Text($r('app.string.workspace_meta_count', w.path, w.sessionCount))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -256,7 +276,7 @@ export struct WorkspaceBrowser {
         }
         .layoutWeight(1)
         // E163：**在该工作区里建会话**（反馈①：入口挂在工作区上，用户看得见"给谁加"）
-        Text('+ 会话')
+        Text($r('app.string.workspace_new_session'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
           .onClick(() => {
@@ -291,7 +311,7 @@ export struct WorkspaceBrowser {
       .width('100%')
 
       ForEach(this.f.sessionsOf(w), (s: SessionListItem) => {
-        this.sessionRow(s)
+        this.sessionRow(s, w.path)
       }, (s: SessionListItem) => s.id)
     }
     .width('100%')
@@ -321,8 +341,16 @@ export struct WorkspaceBrowser {
    * 会话行（宽版与窄版**共用同一份**：240vp 下这一行本来就放得下——
    * 名字 + 运行中 + 归档，不需要为窄版再写一遍）。
    */
+  /** 本行是否承载原版逐会话行动作槽（真实 sessionId + 所属工作区双向绑定）。 */
+  private rowActionSlotReady(s: SessionListItem, workspacePath: string): boolean {
+    return this.nativePluginLaunchUrl.length > 0
+      && s.id === this.f.selectedSessionId
+      && s.cwd === workspacePath
+      && this.sidebarSlots.some((row: string): boolean => row === 'sidebar.workspaces.session.row.action');
+  }
+
   @Builder
-  sessionRow(s: SessionListItem) {
+  sessionRow(s: SessionListItem, workspacePath: string) {
         Column({ space: 2 }) {
           Row({ space: Sp.S }) {
             Text(s.title.length > 0 ? s.title : $r('app.string.label_unnamed_session'))
@@ -340,6 +368,23 @@ export struct WorkspaceBrowser {
              * 【为什么没有"取消归档"】线协议里只有 `workspace/archiveSession`，
              * **没有反向端点**——所以这里只提供归档，不造一个点不动的"恢复"。
              */
+            /*
+             * 逐会话行动作槽（`sidebar.workspaces.session.row.action`）。
+             *
+             * 【只挂选中行】原版这一槽每行一份锚点，带 sessionId 才能定位；本仓只给
+             * **当前选中会话**那一行挂一块（其余行保持原生），避免 N 个会话就 N 块 ArkWeb。
+             * 行所属工作区（`s.cwd === workspacePath`）同时校验：同一 sessionId 出现在别的
+             * 工作区分组里时宁可不挂，也不把动作画到错误的树上。
+             */
+            if (this.rowActionSlotReady(s, workspacePath)) {
+              DesktopSidebarSlotMount({
+                launchUrl: this.nativePluginLaunchUrl,
+                slotId: 'sidebar.workspaces.session.row.action',
+                slotSessionId: s.id,
+                compact: true,
+                widthVp: 56
+              })
+            }
             Text($r('app.string.action_archive'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
@@ -348,8 +393,7 @@ export struct WorkspaceBrowser {
               })
           }
           .width('100%')
-          Text(s.blank ? $r('app.string.status_not_started')
-            : `${relativeTime(s.updatedAt, Date.now())} · ${formatClock(s.updatedAt)}`)
+          Text(s.blank ? $r('app.string.status_not_started') : this.sessionTimeText(s))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -370,22 +414,22 @@ export struct WorkspaceBrowser {
   narrowGroup(w: WorkspaceItem) {
     Column({ space: Sp.XS }) {
       Row({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.folder')).fontSize(HarmonyIconSize.STATUS)
-          .fontColor([w.primary ? $r('sys.color.brand') : $r('sys.color.font_secondary')])
+        Image($r('app.media.dsh_file_folder')).width(HarmonyIconSize.STATUS).height(HarmonyIconSize.STATUS)
+
         Text(w.name.length > 0 ? w.name : w.path)
           .fontSize(Fs.BODY)
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
-        Text(`${w.sessionCount} 会话`)
+        Text($r('app.string.workspace_session_total', w.sessionCount))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
       }
       .width('100%')
 
       Row({ space: Sp.M }) {
-        Text('+ 会话')
+        Text($r('app.string.workspace_new_session'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
           .height(Sz.TOUCH_MIN)
@@ -418,7 +462,7 @@ export struct WorkspaceBrowser {
       .width('100%')
 
       ForEach(this.f.sessionsOf(w), (s: SessionListItem) => {
-        this.sessionRow(s)
+        this.sessionRow(s, w.path)
       }, (s: SessionListItem) => s.id)
     }
     .width('100%')

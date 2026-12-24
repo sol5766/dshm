@@ -1,0 +1,40 @@
+{
+  "string": [
+    {
+      "name": "desktop_files_r16_log_save_failed",
+      "value": "无法保存会话日志"
+    },
+    {
+      "name": "desktop_files_r16_log_zip_incomplete",
+      "value": "宿主未返回完整的 ZIP 日志"
+    },
+    {
+      "name": "desktop_files_r16_terminal_tab_closed",
+      "value": "终端标签已关闭"
+    },
+    {
+      "name": "desktop_files_r16_terminal_retain_failed",
+      "value": "无法保留终端"
+    },
+    {
+      "name": "desktop_files_r16_terminal_closed",
+      "value": "终端已关闭或不可用"
+    },
+    {
+      "name": "desktop_files_r16_reading_unavailable",
+      "value": "阅读状态暂不可用"
+    },
+    {
+      "name": "desktop_files_r16_reading_confirm_failed",
+      "value": "未能确认阅读状态，请重试"
+    },
+    {
+      "name": "desktop_files_r16_attachment_image",
+      "value": "图片"
+    },
+    {
+      "name": "desktop_files_r16_attachment_file",
+      "value": "附件"
+    }
+  ]
+}

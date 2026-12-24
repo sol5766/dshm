@@ -21,7 +21,11 @@ const running = () => read.readCardStateRunning();
 for (const first of ['A', 'B']) {
   const h = harness(host);
   function emit(id, type) {
-    task = JSON.stringify(h.emit(id, type, 1));
+    const aggregate = h.emit(id, type, 1);
+    assert.equal(typeof aggregate?.anyActive, 'boolean', 'host must write an aggregate task state');
+    assert.ok(aggregate.updatedAt >= 1699999999000 && aggregate.updatedAt <= 1700000010000,
+      'host write must be inside the reader clock window');
+    task = JSON.stringify(aggregate);
     card = JSON.stringify({ session: h.current() });
     return running();
   }

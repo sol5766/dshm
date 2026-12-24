@@ -1,19 +1,7 @@
 #!/usr/bin/env node
 /**
- * 门禁：文件预览里的「文件管理」入口必须走 HarmonyOS 公开 API。
- *
- * 事实边界（SDK `@ohos.file.picker.d.ts`）：
- *   - `DocumentSelectOptions.defaultFilePathUri` 自 API 10 起表示
- *     “从指定文件或目录位置打开”，空值才回到“最近打开”；
- *   - `DocumentSelectMode.FILE` 自 API 11 起可用；
- *   - HarmonyOS 没有公开的“文件管理器定位到任意绝对路径”Want 契约。
- *
- * 因此本门禁同时守住三件事：
- *   ① 两个交付 entry 的 WebView 桥都注册了 `openFileLocation`，且平台导出了实现；
- *   ② 实现确实设置 `defaultFilePathUri`，不得退回 `viewData`/私有深链伪装定位；
- *   ③ 插件只对 `/storage/Users/currentUser/` 下、且不含 `..` 的用户可见路径显示入口。
- *
- * 用法：node tools/check-file-location.mjs
+ * 文件管理直达只向两个已知系统应用发送 fileUri，先选本形态，再尝试另一形态。
+ * 守住三壳桥、插件用户可见路径边界和 Office A4 的禁用选择器回退约定。
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -25,10 +13,6 @@ function read(relative) {
   return readFileSync(join(ROOT, relative), 'utf8')
 }
 
-function count(text, needle) {
-  return text.split(needle).length - 1
-}
-
 /** 纯判据：返回错误清单（空数组 = 通过）。变异体也走同一份判据。 */
 export function analyze(sources) {
   const errors = []
@@ -36,11 +20,26 @@ export function analyze(sources) {
   const platformIndex = sources.platformIndex || ''
   const client = sources.client || ''
 
-  if (!picker.includes('options.defaultFilePathUri = uri')) {
-    errors.push('FilePreview 未设置 defaultFilePathUri')
+  const code = picker.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const routing = code.slice(code.indexOf('function openWithFileManager')).replace(/\s+/g, ' ')
+  for (const [role, destination] of Object.entries({
+    FILE_MANAGER_BUNDLE: 'com.huawei.hmos.files', FILE_MANAGER_ABILITY: 'EntryAbility',
+    PC_FILE_MANAGER_BUNDLE: 'com.huawei.hmos.filemanager', PC_FILE_MANAGER_ABILITY: 'MainAbility',
+  })) {
+    if (!code.includes("const " + role + ": string = '" + destination + "';")) errors.push('文件管理目标不符 ' + role)
   }
-  if (!picker.includes('options.selectMode = picker.DocumentSelectMode.FILE')) {
-    errors.push('FilePreview 未使用公开的 DocumentSelectMode.FILE')
+  if (!routing.includes('bundleName: bundleName, abilityName: abilityName, parameters: { fileUri: uri }') ||
+      !routing.includes('context.startAbility(want)') || !routing.includes('const uri: string = uriFromPath(target);') ||
+      !routing.includes('revealInFileManager(abilityCtx, uri)') || !code.includes('fileUri.getUriFromPath(target)')) {
+    errors.push('FilePreview 必须传递系统生成的文件 URI')
+  }
+  const first = 'const first: boolean = await openWithFileManager(context, uri, handheld ? FILE_MANAGER_BUNDLE : PC_FILE_MANAGER_BUNDLE, handheld ? FILE_MANAGER_ABILITY : PC_FILE_MANAGER_ABILITY);'
+  const second = 'const second: boolean = await openWithFileManager(context, uri, handheld ? PC_FILE_MANAGER_BUNDLE : FILE_MANAGER_BUNDLE, handheld ? PC_FILE_MANAGER_ABILITY : FILE_MANAGER_ABILITY);'
+  if (!routing.includes('const handheld: boolean = isHandheldForm(); ' + first + ' if (first) { return; } ' + second)) {
+    errors.push('文件管理应先尝试本形态，仅在未受理时尝试另一形态')
+  }
+  if (/DocumentViewPicker|DocumentSelectMode|openWithPicker|viewData|DesktopPathPickerAbility/.test(routing)) {
+    errors.push('禁用选择器回退、非定位动作和私有选择器入口')
   }
   const locationStart = picker.indexOf('export function openFileLocation')
   const locationBody = locationStart < 0 ? '' : picker.slice(locationStart)
@@ -54,8 +53,8 @@ export function analyze(sources) {
     errors.push('platform Index 未导出 openFileLocation')
   }
 
-  if (!client.includes('bridges.openFileLocation')) {
-    errors.push('预览插件未调用 openFileLocation 桥')
+  if (!client.includes('compat.call("openFileLocation"')) {
+    errors.push('预览插件未通过适配层调用 openFileLocation 能力')
   }
   if (!client.includes('const root = "/storage/Users/currentUser/"')
     || !client.includes('target.startsWith(root)')) {
@@ -66,8 +65,8 @@ export function analyze(sources) {
   }
 
   const webApps = sources.webApps || []
-  if (webApps.length !== 2) {
-    errors.push(`应检查桌面/平板 entry 与 phone 两个 WebApp，实得 ${webApps.length}`)
+  if (webApps.length !== 3 || !['entry', 'tablet', 'phone'].every(name => webApps.some(app => app.name === name))) {
+    errors.push(`应检查entry、tablet 和 phone 三个 WebApp，实得 ${webApps.length}`)
   }
   for (const app of webApps) {
     const name = app.name || '(unknown)'
@@ -77,7 +76,9 @@ export function analyze(sources) {
     if (!app.source.includes("'openFileLocation': (path: string): string => this.openFileLocation(path)")) {
       errors.push(`${name}: bridges 未注册 openFileLocation`)
     }
-    if (count(app.source, "'openFileLocation'") < 2) {
+    // 只看 methodList 数组本身：垫片的能力表里也有同名字面量，数全文出现次数会被它干扰。
+    const list = app.source.match(/methodList:\s*\[([\s\S]*?)\]/)
+    if (list === null || !list[1].includes("'openFileLocation'")) {
       errors.push(`${name}: bridges 与 methodList 未同时接线`)
     }
     if (!app.source.includes("diag-file-location")) {
@@ -94,6 +95,7 @@ function loadSources() {
     client: read('hostcore/plugins/dshm-office-system-preview/lib/client.js'),
     webApps: [
       { name: 'entry', source: read('entry/src/main/ets/pages/WebApp.ets') },
+      { name: 'tablet', source: read('tablet/src/main/ets/pages/WebApp.ets') },
       { name: 'phone', source: read('phone/src/main/ets/pages/WebApp.ets') },
     ],
   }
@@ -102,11 +104,18 @@ function loadSources() {
 function runMutationTests(base) {
   const cases = [
     {
-      name: '去掉 defaultFilePathUri（必须判红）',
+      name: '去掉 fileUri（必须判红）',
       mutate: (s) => {
-        s.picker = s.picker.replace('options.defaultFilePathUri = uri;', '')
+        s.picker = s.picker.replace('parameters: { fileUri: uri }', '')
       },
     },
+    ...[
+      ['篡改系统目标', 'com.huawei.hmos.files\'', 'other.app\''],
+      ['无条件跨形态重开', 'if (first)', 'if (false)'],
+      ['错误的 PC 回退目标', 'handheld ? PC_FILE_MANAGER_BUNDLE', 'handheld ? FILE_MANAGER_BUNDLE'],
+      ['重新引入选择器', 'if (second)', 'openWithPicker(context, uri); if (second)'],
+      ['绕过路径转换', 'uriFromPath(target);', 'target;'],
+    ].map(([name, before, after]) => ({ name, mutate: s => { s.picker = s.picker.replace(before, after) } })),
     {
       name: '用户可见路径改宽（必须判红）',
       mutate: (s) => {
@@ -117,9 +126,11 @@ function runMutationTests(base) {
       name: 'methodList 漏掉新桥（必须判红）',
       mutate: (s) => {
         const app = s.webApps[0]
+        // 源码里 methodList 跨多行：'openFilePreview' 与 'openFileLocation' 不在同一行，
+        // 锚点按实际邻接项 'openFileLocation', 'writeGlassDiag' 定位（夹具锚点滞后）。
         app.source = app.source.replace(
-          "'openFilePreview', 'openFileLocation',",
-          "'openFilePreview',",
+          "'openFileLocation', 'writeGlassDiag'",
+          "'writeGlassDiag'",
         )
       },
     },
@@ -128,7 +139,7 @@ function runMutationTests(base) {
   for (const item of cases) {
     const copy = structuredClone(base)
     item.mutate(copy)
-    const ok = analyze(copy).length > 0
+    const ok = JSON.stringify(copy) !== JSON.stringify(base) && analyze(copy).length > 0
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${item.name}`)
     if (!ok) failed += 1
   }
@@ -141,7 +152,7 @@ const mutationFailures = runMutationTests(sources)
 console.log('\n# 主体检查')
 const errors = analyze(sources)
 if (errors.length === 0) {
-  console.log('PASS  defaultFilePathUri / 两个交付 entry 桥接 / 用户可见路径限制均一致')
+  console.log('PASS  系统文件管理双形态路由 / 三壳桥接 / 用户可见路径限制均一致')
 } else {
   for (const error of errors) console.error(`FAIL  ${error}`)
 }

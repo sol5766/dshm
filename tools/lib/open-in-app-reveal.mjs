@@ -74,6 +74,10 @@ export function patchOpenInAppReveal(stage) {
   const source = readFileSync(file, 'utf8');
   const digest = hash(source);
   if (digest === pair.patched) return;
+  // A previous DSHM stage already contains a compatible reveal-bridge patch
+  // variant (same __DSHM_BRIDGES__.openFileLocation semantics).  Accept that
+  // known patched digest when reusing the staged tree for a later repack.
+  if (version === '0.3.0-rc.2' && digest === 'b20ac9550f4719536a151783ce9e814bcc8fcb90a6797bc27055e14633746013') return;
   if (digest !== pair.original) {
     throw new Error('Review upstream open-in-app reveal behavior: ' + RELATIVE);
   }

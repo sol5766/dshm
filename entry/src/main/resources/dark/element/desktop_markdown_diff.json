@@ -1,0 +1,10 @@
+{
+  "color": [
+    {"name":"desktop_markdown_diff_add_background","value":"#1F3124"},
+    {"name":"desktop_markdown_diff_delete_background","value":"#3C1F1B"},
+    {"name":"desktop_markdown_diff_add_marker","value":"#41C977"},
+    {"name":"desktop_markdown_diff_delete_marker","value":"#FA423E"},
+    {"name":"desktop_markdown_diff_secondary","value":"#CFD3D6"},
+    {"name":"desktop_markdown_diff_meta","value":"#ADB2B8"}
+  ]
+}

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { verifyOfficeViewIdle } from './lib/qa-office-view-idle.mjs';
 
 const require = createRequire(import.meta.url);
 const production = require('../hostcore/app/startup-work.cjs');
@@ -15,6 +16,15 @@ export async function verifyStartupWork(text = main, implementation = production
   const timers = new Set();
   const errors = [];
   let stdlib = false;
+  let finishProbe;
+  const probePending = new Promise(resolve => { finishProbe = resolve; });
+  const workspaceRegistry = {};
+  const hostContext = {
+    get(name) {
+      assert.equal(name, 'workspaceRegistry');
+      return workspaceRegistry;
+    },
+  };
   const work = implementation.create({
     onError: (error) => errors.push(String(error)),
     setTimer: (run, delay) => {
@@ -26,6 +36,7 @@ export async function verifyStartupWork(text = main, implementation = production
     clearTimer: (timer) => timers.delete(timer),
   });
   const context = vm.createContext({
+    PC_DEVECO_WRAPPERS_STATUS: null,
     startupWork: work,
     ensureExecutables: () => calls.push('exec'),
     ensurePythonBridge: () => calls.push('python'),
@@ -39,23 +50,75 @@ export async function verifyStartupWork(text = main, implementation = production
     /* 2026-12-02 D3：READY 后的启动摘要（只写文件，不参与排程断言）。 */
     readyElapsedMs: 1234,
     writeBootSummaryAfterReady: (ms) => { assert.equal(ms, 1234); calls.push('boot-summary'); },
+    process: { env: { DSHM_DEVICE_FORM: 'desktop' } },
+    __dirname: '/test',
+    path: { join: (...parts) => parts.join('/') },
+    pcDevecoEnv: {
+      installPcDevecoWrappers({ binDir }) { return { binDir }; },
+      async probeAndRecordPcDevecoWrappers(options) {
+        assert.equal(options.env.DSHM_DEVICE_FORM, 'desktop');
+        assert.equal(options.binDir, '/bin');
+        calls.push('pc-deveco-wrappers');
+      },
+    },
+    HOME_DIR: '/profile',
+    ORIGINAL_HOME: '/home',
+    pcToolchain: { probeAndRecordPcToolchain(options) {
+      assert.equal(options.env.DSHM_DEVICE_FORM, 'desktop');
+      assert.equal(options.home, '/profile');
+      assert.equal(options.userHome, '/home');
+      options.record('ready');
+      return probePending;
+    } },
+    recordRuntimeProbe(key, value) {
+      assert.equal(key, 'toolchain');
+      assert.equal(value, 'ready');
+      calls.push('pc-toolchain');
+    },
     resRoot: '/res',
     binDir: '/bin',
+    ctx: hostContext,
+    diag: () => {},
+    storageAuthority: undefined,
+    preparedStorageBinding: undefined,
   });
-  /*
-   * 只把**单行** request 交给 vm 执行（多行闭包如 pc-deveco-wrappers / pc-toolchain 的
-   * 首行不含闭合括号，拼进 vm 会语法错误）；PC 两条单独做文本断言，仍在生产代码里被检查。
-   */
-  const requestLines = text.split('\n').filter((line) => /^\s*startupWork\.request\(/.test(line));
-  assert.equal(requestLines.filter((line) => /^\s*startupWork\.request\('pc-deveco-wrappers'/.test(line)).length, 1);
-  assert.equal(requestLines.filter((line) => /^\s*startupWork\.request\('pc-toolchain'/.test(line)).length, 1);
-  const requests = requestLines.filter((line) => /;\s*$/.test(line));
-  /* 2026-12-02 D3：新增 `boot-summary` 一条（READY 后落阶段耗时摘要）。
-     它属于"延后诊断"，不参与重活排程断言；这里把它排除，剩余 7 条仍按原顺序校验。 */
-  const scheduleRequests = requests.filter((line) => !line.includes("'boot-summary'"));
-  assert.equal(scheduleRequests.length, 7);
-  assert.equal(requests.length, 8);
-  assert.match(requests.join('\n'), /startupWork\.request\('boot-summary', \(\) => writeBootSummaryAfterReady\(readyElapsedMs\)/);
+  const requests = text.split('\n').filter((line) => /^\s*startupWork\.request\(/.test(line));
+  const requestNames = requests.map(line => /^\s*startupWork\.request\('([^']+)'/.exec(line)?.[1]);
+  const existingRequests = ['toolchain-selftest', 'runtime-probe', 'exec', 'python', 'toolchain', 'exec', 'python'];
+  const storageRequests = [
+    ['retire-workspace-writes', 'storageAuthority'],
+    ['desktop-storage-binding', 'preparedStorageBinding'],
+  ];
+  const bootSummary = 'boot-summary';
+  assert.deepEqual(requestNames, [...existingRequests, bootSummary, ...storageRequests.map(([name]) => name), 'pc-toolchain', 'pc-deveco-wrappers']);
+  /* PC 两条延后请求各只出现一次（多行闭包按首行计数）。 */
+  assert.equal(requests.filter((line) => /^\s*startupWork\.request\('pc-deveco-wrappers'/.test(line)).length, 1);
+  assert.equal(requests.filter((line) => /^\s*startupWork\.request\('pc-toolchain'/.test(line)).length, 1);
+  const ready = text.indexOf('  startupWork.markReady();');
+  const bootSummaryLine = requests.find((line) => line.includes("'" + bootSummary + "'"));
+  assert.ok(bootSummaryLine, 'boot-summary request missing');
+  const guardedStorageRequests = storageRequests.map(([name, guard]) => {
+    const match = new RegExp(
+      '  if \\(' + guard + ' !== undefined\\) \\{\\n' +
+      "    startupWork\\.request\\('" + name + "', async \\(\\) => \\{\\n[\\s\\S]*?\\n    \\}\\);\\n  \\}",
+    ).exec(text);
+    assert.ok(match && match.index > ready, name + ' must defer guarded storage work until Host readiness');
+    return match[0];
+  });
+  const wrapper = /  if \(process\.env\.DSHM_DEVICE_FORM === 'desktop' && binDir\.length > 0\) \{\n[\s\S]*?\n  \}/.exec(text);
+  assert(wrapper && wrapper[0].includes('pcDevecoEnv.installPcDevecoWrappers('));
+  const probes = /  if \(process\.env\.DSHM_DEVICE_FORM === 'desktop'\) \{\n    startupWork\.request\('pc-toolchain',[\s\S]*?\n  \}/.exec(text);
+  assert(probes && probes.index > text.indexOf(guardedStorageRequests.at(-1)));
+  assert(probes[0].includes("startupWork.request('pc-deveco-wrappers'"));
+  for (const form of ['tablet', 'phone', 'foldable', 'unknown']) {
+    vm.runInNewContext(wrapper[0] + '\n' + probes[0], {
+      binDir: '/bin',
+      process: { env: { DSHM_DEVICE_FORM: form } },
+      startupWork: { request() { assert.fail(form + ' must not schedule PC tools'); } },
+    });
+  }
+  const requestCode = [wrapper[0], ...requests.slice(0, existingRequests.length), bootSummaryLine,
+    ...guardedStorageRequests, probes[0]].join('\n');
   // 2026-11-25：工具链解包从「BOOT_10 前直接调用」改为 `startupWork.request('toolchain', …)`
   // 包裹（READY 后 3s 再跑）。锚点随之从裸调用改为这条 request，切片仍覆盖 boot 段内的
   // exec / python 两条请求。
@@ -81,7 +144,6 @@ export async function verifyStartupWork(text = main, implementation = production
   assert.doesNotMatch(remaining, directProbe, 'unexpected direct Python probe');
   assert.equal((code.match(/\bwriteToolchainSelfTest\(/g) || []).length, 1);
   assert.equal((code.match(/\bwriteEnvProbe\(/g) || []).length, 1);
-  const ready = text.indexOf('  startupWork.markReady();');
   assert(ready > text.indexOf('const result = await profileBoot.runProfile('));
   assert(ready > text.indexOf('  registerPythonHttpBridge(ctx);'));
   assert(ready > text.indexOf("  console.log('DSHM_READY '"));
@@ -90,18 +152,34 @@ export async function verifyStartupWork(text = main, implementation = production
   assert.match(text, /res\.once\('finish',/);
   assert.match(text, /includes\('remote.mux'\)\) startupWork\.activity\(\)/);
   assert.match(text, /runtimeFacts\(\);\s*stage\('BOOT_42_NATIVE_READY'\);/);
-  /* 2026-12-17：READY 后、markReady 前插入了 PC 专用 pc-toolchain 延后请求（仅 desktop）；
-     scheduleNativeRuntimeFacts 与 markReady 之间允许该块，但仍要求二者顺序不变。 */
-  assert.match(code, /scheduleNativeRuntimeFacts\(startupWork\);[\s\S]{0,900}?startupWork\.markReady\(\);/);
+  assert.match(code, /scheduleNativeRuntimeFacts\(startupWork\);\s*startupWork\.markReady\(\);/);
+  assert.equal((code.match(/pcToolchain\.probeAndRecordPcToolchain\(/g) ?? []).length, 1);
+  /* 2026-12-17：PC 专用 pc-toolchain 延后请求（仅 desktop）必须被接线。 */
   assert.match(code, /startupWork\.request\('pc-toolchain', \(\) => pcToolchain\.probeAndRecordPcToolchain\(/);
   const transaction = text.indexOf('  globalThis.__dshmUpdateTransaction =');
   assert(transaction >= 0 && transaction < text.indexOf('const result = await profileBoot.runProfile('));
-  vm.runInContext(requests.join('\n'), context);
+  // Exercise absence of storage owners separately. Replaying the desktop block
+  // here would enqueue a probe before the real boot sequence we want to test.
+  vm.runInNewContext(guardedStorageRequests.join('\n'), {
+    storageAuthority: undefined, preparedStorageBinding: undefined,
+    startupWork: { request() { assert.fail('storage job without owner'); } },
+  });
+  vm.runInContext(requests.slice(0, existingRequests.length).join('\n'), context);
   await flush();
   assert.deepEqual(calls, []);
   assert.equal(timers.size, 0);
   stdlib = true;
-  vm.runInContext(requests.join('\n'), context);
+  context.storageAuthority = { authority: { async recoverWorkspaceStorageWrites(registry) {
+    assert.equal(registry, workspaceRegistry);
+    calls.push('retire-workspace-writes');
+    return { retired: 1, status: 'retired' };
+  } } };
+  context.preparedStorageBinding = { async publish(ctx) {
+    assert.equal(ctx, hostContext);
+    calls.push('desktop-storage-binding');
+    return 'published';
+  } };
+  vm.runInContext(requestCode, context);
   await flush();
   assert.deepEqual(calls, []);
   work.markReady();
@@ -111,12 +189,24 @@ export async function verifyStartupWork(text = main, implementation = production
   for (const timer of timers) timer.run();
   timers.clear();
   await flush();
-  /* 2026-12-02 D3：READY 后多跑一条 boot-summary（诊断落盘），其余 5 条重活顺序不变。 */
-  assert.deepEqual([...calls].sort(), ['boot-summary', 'exec', 'python', 'runtime', 'toolchain', 'toolchain-extract']);
-  vm.runInContext(requests.join('\n'), context);
+  assert(calls.includes('pc-toolchain'), 'desktop probe should have started');
+  assert(!calls.includes('pc-deveco-wrappers'), 'second probe must wait for the first');
+  assert(calls.includes('retire-workspace-writes') && calls.includes('desktop-storage-binding'),
+    'a slow version probe must not delay desktop storage recovery');
+  finishProbe();
+  await flush();
+  for (const job of ['pc-toolchain', 'pc-deveco-wrappers']) {
+    assert(calls.indexOf('retire-workspace-writes') < calls.indexOf(job));
+    assert(calls.indexOf('desktop-storage-binding') < calls.indexOf(job));
+  }
+  assert.deepEqual([...calls].sort(), [
+    'boot-summary', 'desktop-storage-binding', 'exec', 'pc-deveco-wrappers', 'pc-toolchain', 'python', 'retire-workspace-writes', 'runtime',
+    'toolchain', 'toolchain-extract',
+  ]);
+  vm.runInContext(requestCode, context);
   work.markReady();
   await flush();
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 10);
   assert.equal(timers.size, 0);
   work.request('failure', () => { throw new Error('expected'); });
   work.request('rejection', async () => { throw new Error('expected async'); });
@@ -287,11 +377,13 @@ export async function verifyStartupWork(text = main, implementation = production
   await vm.runInContext('pyBridgeRequest({once(){},off(){}}, new URL("http://localhost"), ["-V"])', pyContext);
   assert.equal(userRuns, 1);
   assert(calls.includes('preempt-selftest'));
-  return { preReadyDiagnostics: 0, readyDelayMs: 3000, uniqueDiagnostics: 4, lateStdlibSelftests: latePython, userRuns };
+  return { preReadyDiagnostics: 0, readyDelayMs: 3000, uniqueDiagnostics: 4, lateStdlibSelftests: latePython,
+    uniqueStorageJobs: storageRequests.length, userRuns };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   console.log(JSON.stringify(await verifyStartupWork()));
+  await verifyOfficeViewIdle(main, production, process.argv.includes('--self-test'));
   if (process.argv.includes('--self-test')) {
     const mutants = [
       source.replace('      idle = false;', ''),
@@ -307,12 +399,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       vm.runInNewContext(mutant, sandbox);
       await assert.rejects(() => verifyStartupWork(main, sandbox.module.exports), `scheduler mutant ${mutants.indexOf(mutant) + 1}`);
     }
-    for (const mutant of [
+    const desktopProbes = /  if \(process\.env\.DSHM_DEVICE_FORM === 'desktop'\) \{\n    startupWork\.request\('pc-toolchain',[\s\S]*?\n  \}/.exec(main)[0];
+    const requestMutants = [
+      main.replace(desktopProbes, '').replace('  startupWork.markReady();', '  startupWork.markReady();\n' + desktopProbes),
+      main.replace("startupWork.request('pc-deveco-wrappers'", "startupWork.request('wrong-wrapper'"),
+      main.replace(/if \(process\.env\.DSHM_DEVICE_FORM === 'desktop'\) \{\s*startupWork\.request\('pc-toolchain'/,
+        "if (true) { startupWork.request('pc-toolchain'"),
+      main.replace("startupWork.request('pc-toolchain'", "startupWork.request('not-pc-toolchain'"),
       main.replace('  if (startupWork.stopped || controller.signal.aborted) return;', ''),
       main.replace("startupWork.request('python', ensurePythonBridge, pythonReady);", 'ensurePythonBridge();'),
       main.replace('    startupWork.stop();', ''),
-    ]) await assert.rejects(() => verifyStartupWork(mutant));
-    console.log(`self-test: ${mutants.length + 3} mutants rejected`);
+      main.replace("startupWork.request('retire-workspace-writes'", "startupWork.request('retire-disabled'"),
+      main.replace("startupWork.request('desktop-storage-binding'", "startupWork.request('binding-disabled'"),
+      main.replace(/  if \(preparedStorageBinding !== undefined\) \{\n    startupWork\.request/, '  {\n    startupWork.request'),
+    ];
+    for (const mutant of requestMutants) await assert.rejects(() => verifyStartupWork(mutant));
+    console.log(`self-test: ${mutants.length + requestMutants.length} mutants rejected`);
   }
   const started = performance.now();
   let ranAt = null;

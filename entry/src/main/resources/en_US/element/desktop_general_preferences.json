@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "desktop_general_max_uploads",
+      "value": "Maximum concurrent file uploads"
+    },
+    {
+      "name": "desktop_general_preview_title",
+      "value": "Enable new file preview"
+    },
+    {
+      "name": "desktop_general_preview_error",
+      "value": "Couldn't save this setting. Try again."
+    }
+  ]
+}

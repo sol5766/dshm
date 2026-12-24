@@ -1,0 +1,376 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "Tarefa DSHM"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "Turno %d"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "Em execução"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "Tarefa DSHM em andamento"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "Falha na tarefa"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "Tarefa concluída"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "Concluído · %d s"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "Falha na execução"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "Concluído"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "Erro de restauração: %s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "Janela de sessão: %s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "Janela de sessão"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "Janela principal"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "Não é possível conectar ao núcleo local"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "Tentar novamente"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "O processo de renderização da página saiu de forma anormal (%s)"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "Não foi possível abrir a página do núcleo local"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "Continuar as tarefas em segundo plano?"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "Desativar a continuação em segundo plano?"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "Na próxima vez que for para segundo plano, as sessões em execução poderão solicitar uma tarefa de transferência de dados ao sistema. O sistema pode exibir uma notificação."
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "Na próxima vez que for para segundo plano, deixará de solicitar tarefas de transferência de dados ao sistema. As respostas podem pausar ou ser interrompidas."
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "Ativar"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "Desativar"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "Receba texto, imagens ou arquivos compartilhados de outros aplicativos"
+    },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "Mostrar a bolha flutuante do estado das tarefas do DSHM por cima de outras aplicações"
+    },
+    {
+      "name": "module_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "DSHM"
+    },
+    {
+      "name": "agent_ext_desc",
+      "value": "Serviço de agente A2A do DSHM no dispositivo"
+    },
+    {
+      "name": "perm_internet_reason",
+      "value": "Ligar ao anfitrião DSHM que indicar (neste dispositivo ou num endereço de LAN/túnel) para trocar sessões e eventos"
+    },
+    {
+      "name": "perm_keep_background_reason",
+      "value": "Manter a ligação permanente ao anfitrião em segundo plano e receber eventos de aprovação e perguntas, para não perder assuntos pendentes"
+    },
+    {
+      "name": "perm_file_access_persist_reason",
+      "value": "Manter o acesso à pasta da área de trabalho que autorizou, para que os ficheiros do projeto continuem legíveis e editáveis entre sessões"
+    },
+    {
+      "name": "perm_store_persist_reason",
+      "value": "Guardar os dados de execução do núcleo no armazenamento persistente da sandbox da aplicação, para não os descompactar de novo em cada arranque"
+    },
+    {
+      "name": "perm_microphone_reason",
+      "value": "A entrada por voz requer o microfone: a gravação só começa após a sua confirmação; o áudio serve apenas para transcrição neste dispositivo ou no serviço que configurou e nunca é gravado no registo da sessão"
+    },
+    {
+      "name": "action_paste",
+      "value": "Colar"
+    },
+    {
+      "name": "UsageFormAbility_label",
+      "value": "Cartão de sessão DSHM"
+    },
+    {
+      "name": "UsageFormAbility_desc",
+      "value": "Mostrar o progresso da sessão atual, o saldo da conta ou o uso de tokens"
+    },
+    {
+      "name": "perm_read_pasteboard_reason",
+      "value": "Ler texto simples da área de transferência do sistema apenas quando o utilizador escolhe «Editar > Colar» e inseri-lo no campo ativo; nunca lê em segundo plano, não lê imagens nem envia o conteúdo da área de transferência"
+    },
+    {
+      "name": "perm_vibrate_reason",
+      "value": "Dar um ligeiro retorno háptico ao copiar, colar e ao iniciar ou terminar a gravação de uma reunião; desativa-se automaticamente se o dispositivo não puder vibrar"
+    },
+    {
+      "name": "perm_get_network_info_reason",
+      "value": "Ler o tipo de rede atual e o estado da ligação para que o anfitrião local possa passar para modo offline de imediato em vez de esperar por tempos limite"
+    },
+    {
+      "name": "perm_running_lock_reason",
+      "value": "Manter a CPU ativa durante tarefas demoradas (descompactar o núcleo, iniciar o anfitrião, instalar plugins) para que não seja limitada nem suspensa a meio"
+    },
+    {
+      "name": "desktop_webapp_no_subfolders",
+      "value": "(Não há subpastas neste nível)"
+    },
+    {
+      "name": "desktop_webapp_up_one_level",
+      "value": "Um nível acima"
+    },
+    {
+      "name": "desktop_webapp_new_folder",
+      "value": "Nova pasta"
+    },
+    {
+      "name": "desktop_webapp_use_this_folder",
+      "value": "Usar esta pasta"
+    },
+    {
+      "name": "desktop_ai_disclosure",
+      "value": "(Conteúdo gerado por IA)"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "Bloquear capturas e gravações de ecrã das sessões para que o conteúdo não possa ser capturado"
+    },
+    {
+      "name": "desktop_webapp_root_downloads",
+      "value": "Pasta de transferências da aplicação"
+    },
+    {
+      "name": "desktop_webapp_root_downloads_unavailable",
+      "value": "Pasta de transferências da aplicação indisponível: %s"
+    },
+    {
+      "name": "desktop_webapp_root_sandbox",
+      "value": "Sandbox da aplicação"
+    },
+    {
+      "name": "desktop_webapp_list_dir_failed",
+      "value": "Não foi possível ler a pasta: %s"
+    },
+    {
+      "name": "desktop_webapp_at_root",
+      "value": "Já está na raiz do intervalo acessível."
+    },
+    {
+      "name": "desktop_webapp_create_dir_failed",
+      "value": "Não foi possível criar a pasta: %s"
+    },
+    {
+      "name": "desktop_webapp_pick_workspace",
+      "value": "Escolher área de trabalho"
+    },
+    {
+      "name": "desktop_webapp_api_no_folder_picker",
+      "value": "A API do sistema atual %s não oferece um seletor livre de pastas. Abaixo está o intervalo de pastas que esta aplicação pode realmente ler e escrever; abra ou crie uma subpasta e selecione-a."
+    },
+    {
+      "name": "desktop_common_cancel",
+      "value": "Cancelar"
+    },
+    {
+      "name": "desktop_webapp_share_title",
+      "value": "Resposta do DSHM"
+    },
+    {
+      "name": "desktop_webapp_open_browser_title",
+      "value": "Abrir num navegador externo?"
+    },
+    {
+      "name": "desktop_webapp_open_action",
+      "value": "Abrir"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_title",
+      "value": "Não foi possível abrir o navegador externo"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_message",
+      "value": "O sistema não aceitou esta ligação. Confirme se existe um navegador instalado.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_title",
+      "value": "A pré-visualização não foi aceite"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_message",
+      "value": "O sistema não conseguiu abrir uma janela de pré-visualização para este ficheiro.\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_error_main_resource",
+      "value": "Falha ao carregar o recurso principal: %s"
+    },
+    {
+      "name": "desktop_webapp_error_token_rejected",
+      "value": "O anfitrião rejeitou este token (401). O núcleo pode ter sido reiniciado; tente novamente."
+    },
+    {
+      "name": "desktop_webapp_error_http_status",
+      "value": "O anfitrião devolveu HTTP %d"
+    },
+    {
+      "name": "desktop_cloud_login",
+      "value": "Iniciar sessão com HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_confirm",
+      "value": "Depois de iniciar sessão, pode sincronizar conversas, anexos e a lista de plugins com a sua conta HUAWEI ID. Se continuar, será usado o início de sessão com HUAWEI ID para determinar a conta de sincronização; se ainda não tiver sessão iniciada, o sistema abre a página de início de sessão ou autorização da HUAWEI ID e regressa a esta aplicação depois de concluir. A aplicação também pede autorização do perfil para mostrar a alcunha, o número de telefone ou o e-mail mascarados; pode cancelar."
+    },
+    {
+      "name": "desktop_cloud_login_submit",
+      "value": "Iniciar sessão"
+    },
+    {
+      "name": "desktop_cloud_login_done",
+      "value": "Sessão iniciada com HUAWEI ID"
+    },
+    {
+      "name": "desktop_cloud_login_failed",
+      "value": "Falha ao iniciar sessão com HUAWEI ID"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "Área de trabalho-"
+    },
+    {
+      "name": "desktop_webapp_cloud_disabled",
+      "value": "A sincronização na nuvem está em desenvolvimento e ficará disponível em breve"
+    },
+    {
+      "name": "desktop_webapp_sync_failed",
+      "value": "Falha na sincronização: %s"
+    },
+    {
+      "name": "desktop_webapp_sync_unknown_error",
+      "value": "Erro desconhecido"
+    },
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "O seletor nativo de pastas não está disponível (a ponte __DSHM_BRIDGES__.startPick não está registada)"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "Tempo limite excedido na seleção de pasta (sem resultado do seletor do sistema)"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "Não foi possível iniciar o seletor de pastas (estado: %s)"
+    },
+    {
+      "name": "phone_host_boot_failed",
+      "value": "Falha ao iniciar o núcleo: %s"
+    },
+    {
+      "name": "phone_host_runtime_unavailable",
+      "value": "Ambiente de execução do núcleo indisponível: %s"
+    },
+    {
+      "name": "phone_host_no_handle",
+      "value": "não foi devolvido um anfitrião disponível"
+    },
+    {
+      "name": "phone_speech_err_json",
+      "value": "Falha ao analisar o JSON do pedido: %s"
+    },
+    {
+      "name": "phone_speech_err_no_audio",
+      "value": "O pedido não tem o campo audio"
+    },
+    {
+      "name": "phone_speech_err_too_short",
+      "value": "Áudio demasiado curto (%s bytes; nem cabe um cabeçalho WAV completo)"
+    },
+    {
+      "name": "phone_speech_err_no_source",
+      "value": "Não há fonte de áudio disponível (rawfile em falta; a síntese TTS foi removida)"
+    },
+    {
+      "name": "phone_speech_err_busy",
+      "value": "O reconhecimento de voz está ocupado (modo reunião ou outro ditado em curso)"
+    },
+    {
+      "name": "phone_speech_err_start_timeout",
+      "value": "O motor de voz do sistema não entrou em onStart em 3 segundos"
+    },
+    {
+      "name": "form_display_name",
+      "value": "Sessão DSHM"
+    },
+    {
+      "name": "form_description",
+      "value": "Progresso da sessão atual + saldo da conta; uso de tokens quando o saldo não estiver disponível"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "Nova sessão"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "Sessão recente"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "Estado da tarefa"
+    }
+  ]
+}

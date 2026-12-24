@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_transcript_quote_text", "value": "引用文本" },
+    { "name": "desktop_transcript_quote_remove", "value": "移除引用" }
+  ]
+}

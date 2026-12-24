@@ -1,0 +1,228 @@
+{
+  "string": [
+    {
+      "name": "desktop_cua_perm_preview_notice",
+      "value": "Computer Use 是实验性预览功能。agent 可能点错按钮，或把内容输入错误的窗口，请谨慎在生产环境中使用。推荐使用原生 PTC 模式，agent 可以在同一段代码中操作应用并调用其他工具。"
+    },
+    {
+      "name": "desktop_cua_perm_windows_helper_build",
+      "value": "通过 npm 安装 DSH 后，请使用对应版本的 DSH 源码构建 Windows 辅助程序。在 packages/experimental/cua-windows 中使用 .NET 10 SDK，按电脑架构运行 pnpm run build:native:x64 或 pnpm run build:native:arm64。"
+    },
+    {
+      "name": "desktop_cua_perm_windows_helper_path",
+      "value": "在当前 profile 的 cordis.patch.yml 中，找到或添加 ID 为 cua-windows 的条目，将其 config 下的 helperPath 设为 dsh-cua-windows.exe 的绝对路径。"
+    },
+    {
+      "name": "desktop_cua_perm_provider_lookup_failed",
+      "value": "无法识别 Computer Use 提供方：%s"
+    },
+    {
+      "name": "desktop_cua_perm_title",
+      "value": "给 Computer Use 授权"
+    },
+    {
+      "name": "desktop_cua_perm_applications_title",
+      "value": "管理 Computer Use 可访问的应用"
+    },
+    {
+      "name": "desktop_cua_perm_windows_desktop",
+      "value": "交互桌面"
+    },
+    {
+      "name": "desktop_cua_perm_windows_desktop_use",
+      "value": "观察和输入需要已解锁的桌面。"
+    },
+    {
+      "name": "desktop_cua_perm_windows_capture",
+      "value": "窗口截图"
+    },
+    {
+      "name": "desktop_cua_perm_screen_recording_use",
+      "value": "截取所选应用的窗口"
+    },
+    {
+      "name": "desktop_cua_perm_windows_instructions",
+      "value": "请保持 Windows 桌面解锁。部分输入需要将目标应用切到前台，运行权限更高的应用可能拒绝访问。"
+    },
+    {
+      "name": "desktop_cua_perm_elevated",
+      "value": "本机组件正以管理员权限运行。"
+    },
+    {
+      "name": "desktop_cua_perm_standard_privileges",
+      "value": "本机组件正以普通用户权限运行。"
+    },
+    {
+      "name": "desktop_cua_perm_locked",
+      "value": "已锁定或断开连接"
+    },
+    {
+      "name": "desktop_cua_perm_unknown",
+      "value": "未确认"
+    },
+    {
+      "name": "desktop_cua_perm_available",
+      "value": "可用"
+    },
+    {
+      "name": "desktop_cua_perm_unavailable",
+      "value": "不可用"
+    },
+    {
+      "name": "desktop_cua_perm_default_title",
+      "value": "新会话默认模式"
+    },
+    {
+      "name": "desktop_cua_perm_default_body",
+      "value": "标准、创造和 PTC 模式均可使用 Computer Use。在此选择 PTC，可将其设为新会话的默认模式"
+    },
+    {
+      "name": "desktop_cua_perm_default_confirm",
+      "value": "设为 PTC"
+    },
+    {
+      "name": "desktop_cua_perm_default_set",
+      "value": "已设为 PTC"
+    },
+    {
+      "name": "desktop_cua_perm_default_unavailable",
+      "value": "无法读取默认模式，请在设置中检查"
+    },
+    {
+      "name": "desktop_cua_perm_default_read_only",
+      "value": "默认模式设置为只读"
+    },
+    {
+      "name": "desktop_cua_perm_default_not_saved",
+      "value": "默认模式未保存，请重试"
+    },
+    {
+      "name": "desktop_cua_perm_default_failed",
+      "value": "无法切换默认模式：%s"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_title",
+      "value": "PTC 执行方式"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_body",
+      "value": "跨 PTC 工具调用保留变量和应用对象。切换会重启 PTC 运行时。其他模式始终单独保留 Computer Use 状态。"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_confirm",
+      "value": "设为持久化"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_set",
+      "value": "已设为持久化"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_unavailable",
+      "value": "无法读取 PTC 执行方式，请在设置中检查"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_read_only",
+      "value": "PTC 执行方式设置为只读"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_not_saved",
+      "value": "PTC 执行方式未保存，请重试"
+    },
+    {
+      "name": "desktop_cua_perm_persistent_failed",
+      "value": "无法切换 PTC 执行方式：%s"
+    },
+    {
+      "name": "desktop_cua_perm_accessibility",
+      "value": "辅助功能"
+    },
+    {
+      "name": "desktop_cua_perm_screen_recording",
+      "value": "屏幕录制"
+    },
+    {
+      "name": "desktop_cua_perm_accessibility_use",
+      "value": "读取界面控件、点击和输入文字"
+    },
+    {
+      "name": "desktop_cua_perm_accessibility_permission",
+      "value": "在系统设置中允许 %s 读取界面、点击和输入。"
+    },
+    {
+      "name": "desktop_cua_perm_screen_recording_permission",
+      "value": "在系统设置中允许 %s 截取应用窗口。"
+    },
+    {
+      "name": "desktop_cua_perm_permission_hint",
+      "value": "在系统设置中管理辅助功能和屏幕录制权限"
+    },
+    {
+      "name": "desktop_cua_perm_granted",
+      "value": "已允许"
+    },
+    {
+      "name": "desktop_cua_perm_request",
+      "value": "申请权限"
+    },
+    {
+      "name": "desktop_cua_perm_settings",
+      "value": "打开系统设置"
+    },
+    {
+      "name": "desktop_cua_perm_retry",
+      "value": "重试"
+    },
+    {
+      "name": "desktop_cua_perm_allowed_apps",
+      "value": "始终允许的应用"
+    },
+    {
+      "name": "desktop_cua_perm_blocked_apps",
+      "value": "不允许访问的应用"
+    },
+    {
+      "name": "desktop_cua_perm_retry_approval",
+      "value": "允许再次询问"
+    },
+    {
+      "name": "desktop_cua_perm_retry_allowed",
+      "value": "下次选择此应用时将重新询问，当前尚未授权"
+    },
+    {
+      "name": "desktop_cua_perm_no_apps",
+      "value": "暂无始终允许或不允许访问的应用。"
+    },
+    {
+      "name": "desktop_cua_perm_revoke",
+      "value": "撤销"
+    },
+    {
+      "name": "desktop_cua_perm_revoked",
+      "value": "已撤销应用访问权限"
+    },
+    {
+      "name": "desktop_cua_perm_requested",
+      "value": "请按系统设置底部的引导完成授权"
+    },
+    {
+      "name": "desktop_cua_perm_opened",
+      "value": "已打开系统设置"
+    },
+    {
+      "name": "desktop_cua_perm_applications_failed",
+      "value": "无法读取应用授权：%s"
+    },
+    {
+      "name": "desktop_cua_perm_icons_failed",
+      "value": "无法读取应用图标：%s"
+    },
+    {
+      "name": "desktop_cua_perm_failed",
+      "value": "无法更新权限：%s"
+    },
+    {
+      "name": "desktop_cua_perm_query_failed",
+      "value": "无法检测权限：%s"
+    }
+  ]
+}

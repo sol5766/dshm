@@ -28,67 +28,67 @@ export enum CorePhase {
   FAILED = 'failed',
 }
 
-export function corePhaseLabel(phase: CorePhase): string {
+export function corePhaseLabel(phase: CorePhase): ResourceStr {
   if (phase === CorePhase.UNWIRED) {
-    return '运行时未接线';
+    return $r('app.string.core_phase_unwired');
   }
   if (phase === CorePhase.EMPTY) {
-    return '尚未安装核心';
+    return $r('app.string.core_phase_empty');
   }
   if (phase === CorePhase.IDLE) {
-    return '待启动';
+    return $r('app.string.core_phase_idle');
   }
   if (phase === CorePhase.EXTRACTING) {
-    return '正在解包';
+    return $r('app.string.core_phase_extracting');
   }
   if (phase === CorePhase.STARTING) {
-    return '正在启动';
+    return $r('app.string.core_phase_starting');
   }
   if (phase === CorePhase.READY) {
-    return '就绪';
+    return $r('app.string.core_phase_ready');
   }
   if (phase === CorePhase.DEGRADED) {
-    return '降级可用';
+    return $r('app.string.core_phase_degraded');
   }
-  return '启动失败';
+  return $r('app.string.core_phase_failed');
 }
 
 /** 版本行。 */
 export interface CoreVersionRow {
   version: string;
-  /** 徽标文案：当前 / 上一版 / 已安装 */
-  badge: string;
+  /** 徽标文案：当前 / 上一版 / 已安装（资源化：跟随系统语言） */
+  badge: ResourceStr;
   /** 该行是否可被选为切换目标 */
   selectable: boolean;
   /** 不可选时的原因（禁止静默禁用） */
-  reason: string;
+  reason: ResourceStr;
 }
 
 /** 运行时事实一行。 */
 export interface CoreFact {
-  label: string;
-  value: string;
+  label: ResourceStr;
+  value: ResourceStr;
   /** 'ok' | 'warn' | 'unknown' */
   verdict: string;
-  hint: string;
+  hint: ResourceStr;
 }
 
-export function fact(label: string, value: string, verdict: string, hint: string): CoreFact {
+export function fact(label: ResourceStr, value: ResourceStr, verdict: string, hint: ResourceStr): CoreFact {
   return { label: label, value: value, verdict: verdict, hint: hint };
 }
 
 /** 未探测事实的标准写法：值说明"没测"，并给出下一步——不要写"未知"就算完。 */
-export function unknownFact(label: string, howToProbe: string): CoreFact {
-  return { label: label, value: '未探测', verdict: 'unknown', hint: howToProbe };
+export function unknownFact(label: ResourceStr, howToProbe: ResourceStr): CoreFact {
+  return { label: label, value: $r('app.string.core_fact_unprobed'), verdict: 'unknown', hint: howToProbe };
 }
 
 /** 可执行动作。 */
 export interface CoreActionSpec {
   id: string;
-  label: string;
+  label: ResourceStr;
   enabled: boolean;
   /** 不可用时的原因，会直接显示给用户 */
-  reason: string;
+  reason: ResourceStr;
 }
 
 /**
@@ -140,10 +140,10 @@ export interface PluginRow {
   nativeKind: string;
   /** 是否允许运行时安装 */
   installable: boolean;
-  /** 徽标文案（可安装 / 需发版 / 待确认） */
-  badge: string;
+  /** 徽标文案（可安装 / 需发版 / 待确认；资源化） */
+  badge: ResourceStr;
   /** 不可安装时的原因，会直接显示给用户 */
-  reason: string;
+  reason: ResourceStr;
   /** 该行在 profile 里是否被禁用 */
   disabled: boolean;
 }
@@ -164,7 +164,7 @@ export function classifyPlugin(name: string, version: string, nativeKind: string
       version: version,
       nativeKind: PluginNative.PURE_JS,
       installable: true,
-      badge: '可安装',
+      badge: $r('app.string.core_plugin_badge_installable'),
       reason: '',
       disabled: disabled,
     };
@@ -176,8 +176,8 @@ export function classifyPlugin(name: string, version: string, nativeKind: string
       version: version,
       nativeKind: PluginNative.NATIVE,
       installable: false,
-      badge: '需发版',
-      reason: '含原生模块（.node）。鸿蒙只允许加载随 HAP 打包且已签名的原生库，无法在运行时安装——需随应用发版提供。',
+      badge: $r('app.string.core_plugin_badge_native'),
+      reason: $r('app.string.core_plugin_reason_native'),
       disabled: disabled,
     };
   }
@@ -187,9 +187,8 @@ export function classifyPlugin(name: string, version: string, nativeKind: string
     version: version,
     nativeKind: PluginNative.UNKNOWN,
     installable: false,
-    badge: '待确认',
-    reason: '无法判断该插件是否依赖原生模块。端侧清单由打包时沿依赖闭包判定并写进核心树，'
-      + '因此这里出现「待确认」说明该版本的核心包没有带清单（旧包），或该插件的包在树里解析不到。',
+    badge: $r('app.string.core_plugin_badge_unknown'),
+    reason: $r('app.string.core_plugin_reason_unknown'),
     disabled: disabled,
   };
 }
@@ -197,13 +196,15 @@ export function classifyPlugin(name: string, version: string, nativeKind: string
 export interface CoreViewState {
   phase: CorePhase;
   /** 阶段徽标文案 */
-  badge: string;
+  badge: ResourceStr;
   /** 一句话结论 */
-  title: string;
+  title: ResourceStr;
   /** 补充说明（建议/下一步） */
-  detail: string;
+  detail: ResourceStr;
   busy: boolean;
   currentVersion: string;
+  /** The installed version resolved by the Host, including its first-launch fallback. */
+  resolvedVersion?: string;
   previousVersion: string;
   profileName: string;
   versions: CoreVersionRow[];
@@ -214,11 +215,12 @@ export interface CoreViewState {
 
 export interface CoreViewInput {
   phase: CorePhase;
-  title: string;
-  detail: string;
+  title: ResourceStr;
+  detail: ResourceStr;
   busy: boolean;
   installed: string[];
   currentVersion: string;
+  resolvedVersion?: string;
   previousVersion: string;
   profileName: string;
   facts: CoreFact[];
@@ -244,36 +246,36 @@ export function buildCoreView(input: CoreViewInput): CoreViewState {
   const actions: CoreActionSpec[] = [];
 
   if (phase === CorePhase.UNWIRED) {
-    actions.push({ id: 'start', label: '启动核心', enabled: false, reason: '运行时载体尚未接线，无法启动（见核心页的运行时事实）' });
+    actions.push({ id: 'start', label: $r('app.string.core_action_start'), enabled: false, reason: $r('app.string.core_reason_unwired') });
   } else if (running) {
-    actions.push({ id: 'restart', label: '重启核心', enabled: true, reason: '' });
-    actions.push({ id: 'stop', label: '停止核心', enabled: true, reason: '' });
+    actions.push({ id: 'restart', label: $r('app.string.core_action_restart'), enabled: true, reason: '' });
+    actions.push({ id: 'stop', label: $r('app.string.core_action_stop'), enabled: true, reason: '' });
   } else if (input.busy) {
-    actions.push({ id: 'start', label: '启动核心', enabled: false, reason: '正在进行中' });
+    actions.push({ id: 'start', label: $r('app.string.core_action_start'), enabled: false, reason: $r('app.string.core_reason_busy') });
   } else if (input.installed.length === 0) {
-    actions.push({ id: 'start', label: '启动核心', enabled: false, reason: '还没有安装任何核心版本' });
+    actions.push({ id: 'start', label: $r('app.string.core_action_start'), enabled: false, reason: $r('app.string.core_reason_no_core') });
   } else {
-    actions.push({ id: 'start', label: '启动核心', enabled: true, reason: '' });
+    actions.push({ id: 'start', label: $r('app.string.core_action_start'), enabled: true, reason: '' });
   }
 
   actions.push({
     id: 'rollback',
-    label: '回滚到上一版',
+    label: $r('app.string.core_action_rollback'),
     enabled: hasPrevious && !input.busy,
-    reason: hasPrevious ? '' : '没有可回滚的上一版本',
+    reason: hasPrevious ? '' : $r('app.string.core_reason_no_previous'),
   });
   // 「安装内置核心」**不依赖运行时载体**（只是解包落位），因此未接线时也允许——
   // 这样用户可以先把它装好，等载体接上就能直接起。
   if (input.installed.length === 0) {
     actions.push({
       id: 'install',
-      label: '安装内置核心',
+      label: $r('app.string.core_action_install_bundled'),
       enabled: !input.busy,
-      reason: input.busy ? '正在进行中' : '',
+      reason: input.busy ? $r('app.string.core_reason_busy') : '',
     });
   }
-  actions.push({ id: 'import', label: '导入核心包', enabled: !input.busy, reason: input.busy ? '正在进行中' : '' });
-  actions.push({ id: 'diagnose', label: '导出诊断', enabled: true, reason: '' });
+  actions.push({ id: 'import', label: $r('app.string.core_action_import'), enabled: !input.busy, reason: input.busy ? $r('app.string.core_reason_busy') : '' });
+  actions.push({ id: 'diagnose', label: $r('app.string.core_action_diagnose'), enabled: true, reason: '' });
 
   const versions: CoreVersionRow[] = [];
   for (const v of input.installed) {
@@ -281,13 +283,13 @@ export function buildCoreView(input: CoreViewInput): CoreViewState {
     const isPrevious: boolean = v === input.previousVersion;
     versions.push({
       version: v,
-      badge: isCurrent ? '当前' : (isPrevious ? '上一版' : '已安装'),
+      badge: isCurrent ? $r('app.string.core_badge_current') : (isPrevious ? $r('app.string.core_badge_previous') : $r('app.string.core_badge_installed')),
       selectable: !isCurrent && !input.busy,
-      reason: isCurrent ? '已经是当前版本' : (input.busy ? '正在进行中' : ''),
+      reason: isCurrent ? $r('app.string.core_version_already_current') : (input.busy ? $r('app.string.core_reason_busy') : ''),
     });
   }
 
-  return {
+  const view: CoreViewState = {
     phase: phase,
     badge: corePhaseLabel(phase),
     title: input.title,
@@ -301,13 +303,18 @@ export function buildCoreView(input: CoreViewInput): CoreViewState {
     actions: actions,
     plugins: input.plugins,
   };
+  if (input.resolvedVersion && input.installed.includes(input.resolvedVersion)) {
+    view.resolvedVersion = input.resolvedVersion;
+  }
+  return view;
 }
 
 /** 插件分类见上方三态版本（PluginNative + classifyPlugin）。 */
 
 /** 空态文案（标题 + 说明）。 */
-export interface EmptyCopy {  title: string;
-  hint: string;
+export interface EmptyCopy {
+  title: ResourceStr;
+  hint: ResourceStr;
 }
 
 /**
@@ -322,37 +329,37 @@ export interface EmptyCopy {  title: string;
 export function sessionEmptyCopy(phase: CorePhase): EmptyCopy {
   if (phase === CorePhase.UNWIRED) {
     return {
-      title: '本机核心尚未接线',
-      hint: '运行时载体还没接上，会话暂时不可用。到「核心」页可以看到运行时与版本的真实状态。',
+      title: $r('app.string.core_sessions_empty_unwired_title'),
+      hint: $r('app.string.core_sessions_empty_unwired_hint'),
     };
   }
   if (phase === CorePhase.EMPTY) {
     return {
-      title: '还没有安装核心',
-      hint: '核心随应用内置，首次启动会自动解包；也可以在「核心」页导入核心包。',
+      title: $r('app.string.core_sessions_empty_empty_title'),
+      hint: $r('app.string.core_sessions_empty_empty_hint'),
     };
   }
   if (phase === CorePhase.EXTRACTING) {
     return {
-      title: '正在解包核心',
-      hint: '首次启动需要解包一次（约 63 MB 压缩包 / 2.5 万个文件），完成后这里会出现会话。',
+      title: $r('app.string.core_sessions_empty_extracting_title'),
+      hint: $r('app.string.core_sessions_empty_extracting_hint'),
     };
   }
   if (phase === CorePhase.STARTING) {
     return {
-      title: '正在启动本机核心',
-      hint: '核心起来后会自动连上本机回环地址，无需手填任何地址。',
+      title: $r('app.string.core_sessions_empty_starting_title'),
+      hint: $r('app.string.core_sessions_empty_starting_hint'),
     };
   }
   if (phase === CorePhase.FAILED) {
     return {
-      title: '本机核心启动失败',
-      hint: '到「核心」页看运行时事实与失败原因，那里给出的是可执行建议而不是一句"失败了"。',
+      title: $r('app.string.core_sessions_empty_failed_title'),
+      hint: $r('app.string.core_sessions_empty_failed_hint'),
     };
   }
   return {
-    title: '还没有会话',
-    hint: '在本机核心上新建会话后会自动出现在这里。',
+    title: $r('app.string.core_sessions_empty_idle_title'),
+    hint: $r('app.string.core_sessions_empty_idle_hint'),
   };
 }
 
@@ -389,22 +396,23 @@ export function corePhaseOfHostState(state: string): CorePhase {
   return CorePhase.UNWIRED;
 }
 
-/** 初始（未接线）视图：用于运行时还没接上时的如实呈现。 */export function emptyCoreView(): CoreViewState {
+/** 初始（未接线）视图：用于运行时还没接上时的如实呈现。 */
+export function emptyCoreView(): CoreViewState {
   return buildCoreView({
     phase: CorePhase.UNWIRED,
-    title: '端侧核心尚未接线',
-    detail: '应用已具备核心管理的骨架（版本仓库、激活事务、端侧 profile），但运行时载体还没接上，因此现在还不能在设备上起 Host。',
+    title: $r('app.string.core_empty_title'),
+    detail: $r('app.string.core_empty_detail'),
     busy: false,
     installed: [],
     currentVersion: '',
     previousVersion: '',
     profileName: 'ondevice',
     facts: [
-      unknownFact('Node 运行时', '接上运行时载体后，这里会显示实际版本（要求 ≥ 22.17.0）'),
-      unknownFact('zlib zstd 能力', '会话持久化依赖 node:zlib 的 zstd，接线后自动探测'),
-      unknownFact('JIT 状态', '本项目统一按 jitless 运行，不申请任何特殊权限'),
-      unknownFact('原生件加载', 'koffi / node-pty / sharp 三个鸿蒙移植件的加载结果'),
-      unknownFact('监听地址', '核心起来后应只监听 127.0.0.1'),
+      unknownFact($r('app.string.core_fact_node_runtime'), $r('app.string.core_fact_node_runtime_hint')),
+      unknownFact($r('app.string.core_fact_zstd'), $r('app.string.core_fact_zstd_hint')),
+      unknownFact($r('app.string.core_fact_jit'), $r('app.string.core_fact_jit_hint')),
+      unknownFact($r('app.string.core_fact_native'), $r('app.string.core_fact_native_hint')),
+      unknownFact($r('app.string.core_fact_listen'), $r('app.string.core_fact_listen_hint')),
     ],
     plugins: [],
   });

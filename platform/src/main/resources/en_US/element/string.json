@@ -1,0 +1,1664 @@
+{
+  "string": [
+    {
+      "name": "platform_browser_back_to_chat",
+      "value": "Back to chat"
+    },
+    {
+      "name": "platform_cloud_sync_a11y_enable",
+      "value": "Enable cloud sync"
+    },
+    {
+      "name": "platform_cloud_sync_a11y_plugins",
+      "value": "Sync installed plugins"
+    },
+    {
+      "name": "platform_card_no_session",
+      "value": "No session"
+    },
+    {
+      "name": "platform_card_state_running",
+      "value": "Running"
+    },
+    {
+      "name": "platform_card_state_done",
+      "value": "Done"
+    },
+    {
+      "name": "platform_card_state_idle",
+      "value": "Idle"
+    },
+    {
+      "name": "platform_card_step",
+      "value": "Step %1$d"
+    },
+    {
+      "name": "platform_card_turn",
+      "value": "Round %1$d"
+    },
+    {
+      "name": "platform_card_balance",
+      "value": "Balance %1$s"
+    },
+    {
+      "name": "platform_card_waiting",
+      "value": "Waiting for data"
+    },
+    {
+      "name": "platform_card_updated",
+      "value": "Updated %1$s"
+    },
+    {
+      "name": "platform_card_today",
+      "value": "Today"
+    },
+    {
+      "name": "platform_card_5h",
+      "value": "5h"
+    },
+    {
+      "name": "platform_card_7d",
+      "value": "7d"
+    },
+    {
+      "name": "platform_card_30d",
+      "value": "30d"
+    },
+    {
+      "name": "platform_agent_opening",
+      "value": "Hi, I am the DSHM agent. I can start a new AI session for you."
+    },
+    {
+      "name": "platform_agent_processing",
+      "value": "DSHM received the command, processing…"
+    },
+    {
+      "name": "platform_agent_unsupported",
+      "value": "Unsupported command. Only \"New session\" is supported."
+    },
+    {
+      "name": "platform_agent_session_started",
+      "value": "A new session has been started in DSHM."
+    },
+    {
+      "name": "platform_agent_chip_text",
+      "value": "New DSHM session"
+    },
+    {
+      "name": "platform_agent_chip_reply",
+      "value": "Open DSHM and start a new session"
+    },
+    {
+      "name": "platform_agent_chips_done",
+      "value": "Suggestions ready"
+    },
+    {
+      "name": "platform_agent_opening_done",
+      "value": "Opening returned"
+    },
+    {
+      "name": "platform_notify_open_result",
+      "value": "Open DSHM to view the result"
+    },
+    {
+      "name": "platform_notify_open_failure",
+      "value": "Open DSHM to see why it failed"
+    },
+    {
+      "name": "platform_floating_idle",
+      "value": "Idle"
+    },
+    {
+      "name": "platform_readaloud_title",
+      "value": "DSHM answer"
+    },
+    {
+      "name": "platform_sync_local_progress",
+      "value": "Local processing progress (waiting for cloud confirmation)"
+    },
+    {
+      "name": "platform_sync_prepared",
+      "value": "Prepared"
+    },
+    {
+      "name": "platform_sync_success",
+      "value": "Succeeded"
+    },
+    {
+      "name": "platform_sync_failed",
+      "value": "Failed"
+    },
+    {
+      "name": "platform_sync_skipped",
+      "value": "Skipped"
+    },
+    {
+      "name": "platform_sync_stage_scan",
+      "value": "Scanning"
+    },
+    {
+      "name": "platform_sync_stage_stage_file",
+      "value": "Preparing files"
+    },
+    {
+      "name": "platform_sync_stage_write_db",
+      "value": "Writing sync table"
+    },
+    {
+      "name": "platform_sync_stage_cloud_sync",
+      "value": "Cloud sync"
+    },
+    {
+      "name": "platform_sync_stage_verify",
+      "value": "Verifying"
+    },
+    {
+      "name": "platform_sync_stage_discover",
+      "value": "Discovering changes"
+    },
+    {
+      "name": "platform_sync_stage_fetch_meta",
+      "value": "Fetching metadata"
+    },
+    {
+      "name": "platform_sync_stage_fetch_asset",
+      "value": "Downloading content"
+    },
+    {
+      "name": "platform_sync_stage_ready",
+      "value": "Ready to import"
+    },
+    {
+      "name": "platform_sync_stage_map_workspace",
+      "value": "Mapping workspaces"
+    },
+    {
+      "name": "platform_sync_stage_stage",
+      "value": "Staging"
+    },
+    {
+      "name": "platform_sync_stage_commit",
+      "value": "Committing"
+    },
+    {
+      "name": "platform_sync_stage_verify_usable",
+      "value": "Checking usability"
+    },
+    {
+      "name": "platform_sync_stage_done",
+      "value": "Done"
+    },
+    {
+      "name": "platform_sync_stage_failed",
+      "value": "Failed"
+    },
+    {
+      "name": "platform_sync_account_title",
+      "value": "Huawei Account & Cloud Sync"
+    },
+    {
+      "name": "platform_sync_account_subtitle",
+      "value": "Keep sessions, attachments, and the plugin list with your account"
+    },
+    {
+      "name": "platform_sync_account_desc",
+      "value": "After signing in, use the same Huawei Account on another device to pull and import your data and continue your work."
+    },
+    {
+      "name": "platform_sync_scope_title",
+      "value": "Sync scope"
+    },
+    {
+      "name": "platform_sync_scope_sessions",
+      "value": "Sessions and attachments"
+    },
+    {
+      "name": "platform_sync_scope_skills",
+      "value": "Skills"
+    },
+    {
+      "name": "platform_sync_scope_plugins",
+      "value": "Plugin list (install sources only)"
+    },
+    {
+      "name": "platform_sync_scope_runtime",
+      "value": "Core runtime and caches"
+    },
+    {
+      "name": "platform_sync_scope_credentials",
+      "value": "Account credentials and authorization codes"
+    },
+    {
+      "name": "platform_sync_scope_paths",
+      "value": "Local absolute paths"
+    },
+    {
+      "name": "platform_sync_signing_in",
+      "value": "Signing in…"
+    },
+    {
+      "name": "platform_sync_sign_in",
+      "value": "Sign in with Huawei Account"
+    },
+    {
+      "name": "platform_sync_sign_in_note",
+      "value": "Signing in only reads the account identifier for sync ownership; it does not access your avatar or nickname"
+    },
+    {
+      "name": "platform_sync_login_confirm",
+      "value": "Continuing uses your Huawei Account to determine sync ownership. If you are not signed in, the system will open the Huawei Account sign-in/authorization page and return to this app when finished. The app will also request profile authorization to show your nickname or masked phone/email; you can cancel, and canceling will not sign you in."
+    },
+    {
+      "name": "platform_sync_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "platform_sync_login",
+      "value": "Sign in"
+    },
+    {
+      "name": "platform_sync_signed_in",
+      "value": "Signed in to Huawei Account"
+    },
+    {
+      "name": "platform_sync_login_failed",
+      "value": "Sign-in failed. Please try again later."
+    },
+    {
+      "name": "platform_sync_enabled",
+      "value": "Cloud sync enabled"
+    },
+    {
+      "name": "platform_sync_disabled",
+      "value": "Cloud sync disabled"
+    },
+    {
+      "name": "platform_sync_pulling",
+      "value": "Pulling from the cloud…"
+    },
+    {
+      "name": "platform_sync_pull_done",
+      "value": "Pull and import complete"
+    },
+    {
+      "name": "platform_sync_no_manifest",
+      "value": "No plugin list in the cloud (upload from another device first)"
+    },
+    {
+      "name": "platform_sync_all_installed_diff",
+      "value": "All plugins installed (%1$d with different versions; local versions kept by default)"
+    },
+    {
+      "name": "platform_sync_all_installed",
+      "value": "All plugins are already installed; nothing to restore"
+    },
+    {
+      "name": "platform_sync_differing_suffix",
+      "value": ", %1$d more differ in version (local kept)"
+    },
+    {
+      "name": "platform_sync_cloud_plugins",
+      "value": "%1$d plugin(s) in the cloud are not installed on this device%2$s"
+    },
+    {
+      "name": "platform_sync_installing",
+      "value": "Installing %1$d plugin(s)…"
+    },
+    {
+      "name": "platform_sync_restart_suffix",
+      "value": "%1$s · Restart the app to take effect"
+    },
+    {
+      "name": "platform_sync_task_upload",
+      "value": "Upload progress"
+    },
+    {
+      "name": "platform_sync_task_pull",
+      "value": "Pull progress"
+    },
+    {
+      "name": "platform_sync_task_import",
+      "value": "Import progress"
+    },
+    {
+      "name": "platform_sync_task_sync",
+      "value": "Sync progress"
+    },
+    {
+      "name": "platform_sync_kind_stat",
+      "value": "Sync table: %1$d item(s) · %2$s"
+    },
+    {
+      "name": "platform_sync_never_synced",
+      "value": "Not synced yet"
+    },
+    {
+      "name": "platform_sync_syncing",
+      "value": "Syncing…"
+    },
+    {
+      "name": "platform_sync_sync_done",
+      "value": "Sync complete"
+    },
+    {
+      "name": "platform_sync_back",
+      "value": "‹ Back"
+    },
+    {
+      "name": "platform_sync_title",
+      "value": "Cloud Sync"
+    },
+    {
+      "name": "platform_sync_account_group",
+      "value": "Huawei Account & Cloud Service"
+    },
+    {
+      "name": "platform_sync_account_line",
+      "value": "Huawei Account %1$s"
+    },
+    {
+      "name": "platform_sync_sign_out",
+      "value": "Sign out"
+    },
+    {
+      "name": "platform_sync_signed_out",
+      "value": "Signed out of Huawei Account"
+    },
+    {
+      "name": "platform_sync_cloud_service",
+      "value": "Cloud service"
+    },
+    {
+      "name": "platform_sync_scope_summary",
+      "value": "Sessions and attachments, skills, plugin list"
+    },
+    {
+      "name": "platform_sync_enable",
+      "value": "Enable cloud sync"
+    },
+    {
+      "name": "platform_sync_enable_on",
+      "value": "Automatically sync changes to the cloud"
+    },
+    {
+      "name": "platform_sync_enable_off",
+      "value": "When off, data stays on this device and is not uploaded"
+    },
+    {
+      "name": "platform_sync_upload_title",
+      "value": "Upload local data"
+    },
+    {
+      "name": "platform_sync_not_synced_yet",
+      "value": "Never synced"
+    },
+    {
+      "name": "platform_sync_upload",
+      "value": "Upload"
+    },
+    {
+      "name": "platform_sync_pull_import",
+      "value": "Pull & import"
+    },
+    {
+      "name": "platform_sync_pull_desc",
+      "value": "Fetch content from the cloud, verify it, and restore it locally (success only if it opens)"
+    },
+    {
+      "name": "platform_sync_pull",
+      "value": "Pull"
+    },
+    {
+      "name": "platform_sync_content_group",
+      "value": "Synced content"
+    },
+    {
+      "name": "platform_sync_pending_prefix",
+      "value": " · local"
+    },
+    {
+      "name": "platform_sync_no_user_plugins",
+      "value": "No user plugins installed"
+    },
+    {
+      "name": "platform_sync_plugin_count_note",
+      "value": "%1$d plugin(s) (install sources only)"
+    },
+    {
+      "name": "platform_sync_plugins_group",
+      "value": "Plugins"
+    },
+    {
+      "name": "platform_sync_plugins_title",
+      "value": "Sync installed plugins"
+    },
+    {
+      "name": "platform_sync_installed_auto",
+      "value": "%1$d user plugin(s) installed; they will be reinstalled from the list on another device"
+    },
+    {
+      "name": "platform_sync_no_plugins_installed",
+      "value": "No user plugins installed"
+    },
+    {
+      "name": "platform_sync_nothing_to_sync",
+      "value": "No plugins available to sync"
+    },
+    {
+      "name": "platform_sync_data_note_1",
+      "value": "Only sessions and workspace file indexes are synced; app caches and core runtime are not uploaded."
+    },
+    {
+      "name": "platform_sync_data_note_2",
+      "value": "Cloud data belongs to your Huawei Account; signing out does not affect local data."
+    },
+    {
+      "name": "platform_sync_installed_title",
+      "value": "Installed locally"
+    },
+    {
+      "name": "platform_sync_user_plugin_count",
+      "value": "%1$d user plugin(s)"
+    },
+    {
+      "name": "platform_sync_none_installed",
+      "value": "No user plugins installed"
+    },
+    {
+      "name": "platform_sync_restore_title",
+      "value": "Restore plugins from the cloud"
+    },
+    {
+      "name": "platform_sync_checking",
+      "value": "Checking…"
+    },
+    {
+      "name": "platform_sync_check",
+      "value": "Check"
+    },
+    {
+      "name": "platform_sync_restore_desc",
+      "value": "Check the cloud plugin list and list plugins missing on this device"
+    },
+    {
+      "name": "platform_sync_install_selected",
+      "value": "Install selected plugins"
+    },
+    {
+      "name": "platform_sync_install",
+      "value": "Install"
+    },
+    {
+      "name": "platform_sync_stats_pending",
+      "value": "Not counted yet"
+    },
+    {
+      "name": "platform_sync_no_sessions",
+      "value": "No sessions"
+    },
+    {
+      "name": "platform_sync_sessions_summary",
+      "value": "%1$d session(s) · %2$s total"
+    },
+    {
+      "name": "platform_cloud_err_unsupported_component",
+      "value": "Huawei Account sign-in component is not supported on this device (missing HuaweiID.UIComponent)"
+    },
+    {
+      "name": "platform_cloud_err_probe_failed",
+      "value": "Capability probe failed: %1$s"
+    },
+    {
+      "name": "platform_cloud_err_no_display_name_support",
+      "value": "Reading the Huawei Account display name is not supported on this device"
+    },
+    {
+      "name": "platform_cloud_err_profile_state_mismatch",
+      "value": "Account profile response validation failed"
+    },
+    {
+      "name": "platform_cloud_err_profile_not_granted",
+      "value": "Profile authorization was not granted"
+    },
+    {
+      "name": "platform_cloud_err_profile_empty",
+      "value": "The account did not return a usable display name"
+    },
+    {
+      "name": "platform_cloud_err_profile_failed",
+      "value": "Could not read the account display name (code=%1$d)"
+    },
+    {
+      "name": "platform_cloud_err_signin_unsupported",
+      "value": "Huawei Account sign-in is not supported on this device"
+    },
+    {
+      "name": "platform_cloud_err_login_state_mismatch",
+      "value": "Sign-in response validation failed"
+    },
+    {
+      "name": "platform_cloud_err_login_no_id",
+      "value": "Sign-in did not return an account identifier"
+    },
+    {
+      "name": "platform_cloud_err_login_empty_id",
+      "value": "The account identifier returned by sign-in is empty"
+    },
+    {
+      "name": "platform_cloud_err_login_timeout",
+      "value": "Sign-in timed out (%1$d s with no response). Common cause: the app signing certificate fingerprint is not registered in AGC or the app has not been created, so system authorization cannot complete."
+    },
+    {
+      "name": "platform_cloud_err_canceled",
+      "value": "Huawei Account sign-in canceled"
+    },
+    {
+      "name": "platform_cloud_err_not_signed_in",
+      "value": "Not signed in to a Huawei Account. Try again or sign in from System Settings."
+    },
+    {
+      "name": "platform_cloud_err_unknown",
+      "value": "Unknown error"
+    },
+    {
+      "name": "platform_cloud_err_login_failed",
+      "value": "Huawei Account sign-in failed: %1$s"
+    },
+    {
+      "name": "platform_fp_no_folder_picker",
+      "value": "This system has no folder picker and the app download directory could not be created: %1$s"
+    },
+    {
+      "name": "platform_fp_default_failed",
+      "value": "Could not create the default workspace: %1$s"
+    },
+    {
+      "name": "platform_fp_picker_unavailable",
+      "value": "Folder picker unavailable: %1$s (code=%2$s)"
+    },
+    {
+      "name": "platform_fp_no_real_path",
+      "value": "A folder was selected, but its real path could not be resolved (the host needs a path, not a URI), so it cannot be used as a workspace."
+    },
+    {
+      "name": "platform_fp_sandbox_fallback_handheld",
+      "value": "The selected folder (%1$s) could not keep persistent access across launches (%2$s): on phones/tablets the picker grant is valid only for this run, so the host would lose access after restart. Switched to this app's own folder under Downloads, which is visible in Files and readable/writable/deletable by the agent."
+    },
+    {
+      "name": "platform_fp_sandbox_fallback",
+      "value": "The selected folder (%1$s) could not keep persistent access across launches (%2$s) and the host cannot write to it now. Switched to this app's own folder under Downloads, which is visible in Files and readable/writable/deletable by the agent."
+    },
+    {
+      "name": "platform_fp_no_bundle",
+      "value": "Could not read the app bundle name, so the app folder under Downloads cannot be located."
+    },
+    {
+      "name": "platform_fp_claim_timeout",
+      "value": "Claiming the public Downloads folder timed out (DOWNLOAD mode did not return within %1$d ms)."
+    },
+    {
+      "name": "platform_fp_download_failed",
+      "value": "Public Downloads folder unavailable (DOWNLOAD mode failed: %1$s %2$s)."
+    },
+    {
+      "name": "platform_fp_download_no_path",
+      "value": "DOWNLOAD mode did not return a usable path."
+    },
+    {
+      "name": "platform_fp_not_writable",
+      "value": "Created %1$s, but the host still cannot write to it (see failure diagnosis in §7.2 of doc 30)."
+    },
+    {
+      "name": "platform_fp_launch_failed",
+      "value": "Could not launch the file picker: %1$s (code=%2$s)"
+    },
+    {
+      "name": "platform_fp_encode_failed",
+      "value": "Could not encode the selected file"
+    },
+    {
+      "name": "platform_fp_too_large",
+      "value": "File %1$s exceeds the attachment limit of %2$s"
+    },
+    {
+      "name": "platform_fp_read_failed",
+      "value": "Failed to read the file: %1$s (code=%2$s)"
+    },
+    {
+      "name": "platform_sync_default_workspace",
+      "value": "Workspace"
+    },
+    {
+      "name": "platform_sync_account_default_name",
+      "value": "Huawei Account user"
+    },
+    {
+      "name": "platform_sync_cloud_unchecked",
+      "value": "Not checked"
+    },
+    {
+      "name": "platform_sync_cloud_badge_unchecked",
+      "value": "Unchecked"
+    },
+    {
+      "name": "platform_sync_account_label_fallback",
+      "value": "Signed in"
+    },
+    {
+      "name": "platform_sync_cancelled",
+      "value": "Sync task cancelled"
+    },
+    {
+      "name": "platform_sync_unknown_error",
+      "value": "Unknown error"
+    },
+    {
+      "name": "platform_sync_badge_error",
+      "value": "Error"
+    },
+    {
+      "name": "platform_sync_connected",
+      "value": "Connected"
+    },
+    {
+      "name": "platform_sync_connected_desc",
+      "value": "Connected; data can be synced to the cloud"
+    },
+    {
+      "name": "platform_sync_dir_not_ready",
+      "value": "Sync directory is not ready"
+    },
+    {
+      "name": "platform_sync_busy",
+      "value": "A sync task is already running"
+    },
+    {
+      "name": "platform_sync_need_sign_in",
+      "value": "Sign in to Huawei Account first"
+    },
+    {
+      "name": "platform_sync_need_enable",
+      "value": "Enable cloud sync first"
+    },
+    {
+      "name": "platform_sync_action_cancelling",
+      "value": "Canceling the current sync task"
+    },
+    {
+      "name": "platform_sync_action_nothing_to_cancel",
+      "value": "No sync task is running"
+    },
+    {
+      "name": "platform_sync_action_signing_in",
+      "value": "Signing in to Huawei Account…"
+    },
+    {
+      "name": "platform_sync_action_upload_started",
+      "value": "Upload started"
+    },
+    {
+      "name": "platform_sync_action_pull_started",
+      "value": "Pull started"
+    },
+    {
+      "name": "platform_sync_action_restore_pick",
+      "value": "Select the plugins to restore in the settings panel"
+    },
+    {
+      "name": "platform_sync_action_unknown",
+      "value": "Unknown action: %1$s"
+    },
+    {
+      "name": "platform_sync_task_cancelled_error",
+      "value": "Sync task cancelled; submitted system operations cannot be rolled back"
+    },
+    {
+      "name": "platform_sync_label_upload",
+      "value": "Pending upload"
+    },
+    {
+      "name": "platform_sync_label_pull",
+      "value": "Available to pull"
+    },
+    {
+      "name": "platform_sync_label_skip",
+      "value": "Synced"
+    },
+    {
+      "name": "platform_sync_label_conflict",
+      "value": "Content conflict"
+    },
+    {
+      "name": "platform_sync_label_defer",
+      "value": "Pending import (session in use)"
+    },
+    {
+      "name": "platform_sync_label_unknown",
+      "value": "Unknown"
+    },
+    {
+      "name": "platform_sync_plan_skip_session_root_empty",
+      "value": "Session root directory is empty"
+    },
+    {
+      "name": "platform_sync_plan_skip_session_root_excluded",
+      "value": "Session root directory is excluded"
+    },
+    {
+      "name": "platform_sync_plan_skip_session_scan_failed",
+      "value": "Failed to scan the session tree"
+    },
+    {
+      "name": "platform_sync_plan_skip_excluded_prefix",
+      "value": "Skipped %1$s (excluded)"
+    },
+    {
+      "name": "platform_sync_plan_skip_excluded_session",
+      "value": "Skipped %1$s/%2$s (excluded)"
+    },
+    {
+      "name": "platform_sync_plan_skip_attachment_root_empty",
+      "value": "Attachment directory is empty"
+    },
+    {
+      "name": "platform_sync_plan_skip_attachment_root_missing",
+      "value": "Attachment directory does not exist"
+    },
+    {
+      "name": "platform_sync_plan_skip_attachment_root_unreadable",
+      "value": "Attachment directory is inaccessible"
+    },
+    {
+      "name": "platform_sync_plan_skip_too_deep",
+      "value": "Directory too deep, skipped: %1$s"
+    },
+    {
+      "name": "platform_sync_plan_skip_list_dir_failed",
+      "value": "Cannot list directory: %1$s"
+    },
+    {
+      "name": "platform_sync_plan_skip_stat_failed",
+      "value": "Cannot stat: %1$s"
+    },
+    {
+      "name": "platform_sync_plan_skip_skill_root_empty",
+      "value": "Skill directory is empty"
+    },
+    {
+      "name": "platform_sync_plan_skip_skill_root_missing",
+      "value": "Skill directory does not exist"
+    },
+    {
+      "name": "platform_sync_plan_skip_skill_root_unreadable",
+      "value": "Skill directory is inaccessible"
+    },
+    {
+      "name": "platform_sync_task_cancelled_waiting",
+      "value": "Task cancelled; waiting for in-flight system calls to finish"
+    },
+    {
+      "name": "platform_sync_login_timeout",
+      "value": "Sign-in timed out: the system did not return an authorization result (commonly because this app signing certificate fingerprint is not registered in AGC)"
+    },
+    {
+      "name": "platform_sync_account_save_failed",
+      "value": "Failed to save account settings; will retry automatically later"
+    },
+    {
+      "name": "platform_sync_account_unavailable",
+      "value": "Account settings are temporarily unavailable; will retry automatically later"
+    },
+    {
+      "name": "platform_sync_auth_restoring",
+      "value": "Restoring Huawei Account authorization…"
+    },
+    {
+      "name": "platform_sync_auth_expired",
+      "value": "The previous account authorization expired or changed; please sign in again"
+    },
+    {
+      "name": "platform_sync_account_restore_failed",
+      "value": "Unable to restore the account; will retry automatically later"
+    },
+    {
+      "name": "platform_sync_account_read_failed",
+      "value": "Unable to read account settings; will retry automatically later"
+    },
+    {
+      "name": "platform_sync_enabled_pending_confirm",
+      "value": "Enabled; waiting for cloud confirmation"
+    },
+    {
+      "name": "platform_sync_cloud_badge_pending",
+      "value": "Pending"
+    },
+    {
+      "name": "platform_sync_last_unconfirmed",
+      "value": "The last sync was not confirmed complete; you can retry"
+    },
+    {
+      "name": "platform_sync_login_ok_not_enabled",
+      "value": "Signed in; cloud sync is not enabled yet"
+    },
+    {
+      "name": "platform_sync_cloud_badge_not_enabled",
+      "value": "Not enabled"
+    },
+    {
+      "name": "platform_sync_cloud_disabled_text",
+      "value": "Cloud sync is off"
+    },
+    {
+      "name": "platform_sync_cloud_badge_disabled",
+      "value": "Off"
+    },
+    {
+      "name": "platform_sync_waiting_first_sync",
+      "value": "Waiting for the first sync"
+    },
+    {
+      "name": "platform_sync_scanning_local",
+      "value": "Scanning local data…"
+    },
+    {
+      "name": "platform_sync_partial_failed",
+      "value": "Some items failed to sync"
+    },
+    {
+      "name": "platform_sync_badge_partial_failed",
+      "value": "Partially failed"
+    },
+    {
+      "name": "platform_sync_sync_failed_detail",
+      "value": "Sync failed: %1$s"
+    },
+    {
+      "name": "platform_sync_import_failed_prefix",
+      "value": "Local import failed"
+    },
+    {
+      "name": "platform_sync_pull_failed_prefix",
+      "value": "Cloud pull failed"
+    },
+    {
+      "name": "platform_sync_failed_prefix_detail",
+      "value": "%1$s: %2$s"
+    },
+    {
+      "name": "platform_sync_pulling_progress",
+      "value": "Pulling from cloud (schedule=%1$s code=%2$s)"
+    },
+    {
+      "name": "platform_sync_importing",
+      "value": "Importing…"
+    },
+    {
+      "name": "platform_sync_badge_missing_failed",
+      "value": "Missing/failed items"
+    },
+    {
+      "name": "platform_sync_manifest_store_unavailable",
+      "value": "Plugin list not uploaded (sync database unavailable)"
+    },
+    {
+      "name": "platform_sync_manifest_not_uploaded",
+      "value": "Plugin list not uploaded"
+    },
+    {
+      "name": "platform_sync_manifest_display_name",
+      "value": "Plugin list"
+    },
+    {
+      "name": "platform_sync_manifest_not_uploaded_detail",
+      "value": "Plugin list not uploaded: %1$s"
+    },
+    {
+      "name": "platform_sync_manifest_not_confirmed_detail",
+      "value": "Plugin list not confirmed: %1$s"
+    },
+    {
+      "name": "platform_sync_manifest_confirming",
+      "value": "Confirming plugin list (%1$s/%2$s)"
+    },
+    {
+      "name": "platform_sync_restore_not_signed_in_or_busy",
+      "value": "Not signed in or a sync task is already running"
+    },
+    {
+      "name": "platform_sync_restore_none_selected",
+      "value": "No plugins selected to install"
+    },
+    {
+      "name": "platform_sync_installing_plugins",
+      "value": "Installing plugins…"
+    },
+    {
+      "name": "platform_sync_installing_progress",
+      "value": "Installing %1$s/%2$s: %3$s"
+    },
+    {
+      "name": "platform_sync_install_done",
+      "value": "Installation complete"
+    },
+    {
+      "name": "platform_sync_restore_failed",
+      "value": "Plugin restore failed"
+    },
+    {
+      "name": "platform_sync_cancel_requested",
+      "value": "Cancellation requested; operations already submitted to the system cannot be rolled back"
+    },
+    {
+      "name": "platform_sync_upload_total",
+      "value": "%1$s item(s) to sync"
+    },
+    {
+      "name": "platform_sync_upload_preparing",
+      "value": "Preparing %1$s/%2$s: %3$s"
+    },
+    {
+      "name": "platform_sync_upload_reused_asset",
+      "value": "Content unchanged; reusing the registered immutable asset"
+    },
+    {
+      "name": "platform_sync_upload_checksum_failed",
+      "value": "Failed to compute checksum: %1$s"
+    },
+    {
+      "name": "platform_sync_syncing_to_cloud",
+      "value": "Syncing to the cloud…"
+    },
+    {
+      "name": "platform_sync_upload_cloud_syncing",
+      "value": "Cloud syncing (schedule=%1$s code=%2$s)"
+    },
+    {
+      "name": "platform_sync_verifying_written",
+      "value": "Verifying stored results…"
+    },
+    {
+      "name": "platform_sync_table_total_items",
+      "value": "Sync table has %1$s item(s)"
+    },
+    {
+      "name": "platform_sync_stat_failed_short",
+      "value": "Failed to count"
+    },
+    {
+      "name": "platform_sync_upload_done",
+      "value": "Done: %1$s item(s), %2$s"
+    },
+    {
+      "name": "platform_sync_upload_done_mixed",
+      "value": "Done: %1$s succeeded, %2$s failed%3$s"
+    },
+    {
+      "name": "platform_sync_upload_cloud_error_suffix",
+      "value": "; cloud: %1$s"
+    },
+    {
+      "name": "platform_sync_upload_synced_summary",
+      "value": "Synced %1$s item(s) (%2$s)%3$s"
+    },
+    {
+      "name": "platform_sync_upload_notice_suffix",
+      "value": "; %1$s"
+    },
+    {
+      "name": "platform_sync_upload_result_counts",
+      "value": "%1$s succeeded, %2$s failed"
+    },
+    {
+      "name": "platform_sync_upload_local_written_cloud_failed",
+      "value": "Wrote %1$s item(s) locally, but cloud sync failed: %2$s"
+    },
+    {
+      "name": "platform_sync_import_nothing",
+      "value": "Nothing to import"
+    },
+    {
+      "name": "platform_sync_import_pending_count",
+      "value": "%1$s item(s) to import"
+    },
+    {
+      "name": "platform_sync_import_verifying",
+      "value": "Verifying %1$s/%2$s: %3$s v%4$s"
+    },
+    {
+      "name": "platform_sync_import_unmapped",
+      "value": "Workspace not mapped (must be confirmed first)"
+    },
+    {
+      "name": "platform_sync_import_unsafe_path",
+      "value": "Unsafe path (contains an invalid segment)"
+    },
+    {
+      "name": "platform_sync_import_missing_checksum",
+      "value": "Record is missing a valid checksum"
+    },
+    {
+      "name": "platform_sync_import_asset_not_ready",
+      "value": "Asset is not ready (not downloaded from the cloud)"
+    },
+    {
+      "name": "platform_sync_import_asset_unreadable",
+      "value": "Asset unreadable: %1$s"
+    },
+    {
+      "name": "platform_sync_import_asset_size_mismatch",
+      "value": "Asset size mismatch (expected %1$s, got %2$s)"
+    },
+    {
+      "name": "platform_sync_import_target_symlink",
+      "value": "Target path contains a symlink or cannot be checked"
+    },
+    {
+      "name": "platform_sync_import_skipped_same",
+      "value": "A file with the same digest already exists locally"
+    },
+    {
+      "name": "platform_sync_import_conflict_no_overwrite",
+      "value": "A different session file already exists locally (not overwritten)"
+    },
+    {
+      "name": "platform_sync_import_committing",
+      "value": "Committing %1$s/%2$s: %3$s"
+    },
+    {
+      "name": "platform_sync_import_staging_size_mismatch",
+      "value": "Staged copy size mismatch"
+    },
+    {
+      "name": "platform_sync_import_staging_sha_mismatch",
+      "value": "Staged copy SHA-256 mismatch"
+    },
+    {
+      "name": "platform_sync_import_target_changed",
+      "value": "Target path changed during verification (not overwritten)"
+    },
+    {
+      "name": "platform_sync_import_commit_failed",
+      "value": "Commit failed: %1$s"
+    },
+    {
+      "name": "platform_sync_import_missing_after_commit",
+      "value": "File does not exist after commit"
+    },
+    {
+      "name": "platform_sync_import_verify_size_mismatch",
+      "value": "Verification size mismatch (%1$s vs %2$s)"
+    },
+    {
+      "name": "platform_sync_import_empty_after_open",
+      "value": "File opens but no content can be read"
+    },
+    {
+      "name": "platform_sync_import_verify_error",
+      "value": "Verification error: %1$s"
+    },
+    {
+      "name": "platform_sync_import_rollback_failed",
+      "value": " (rollback failed; please check manually)"
+    },
+    {
+      "name": "platform_sync_import_cloud_empty",
+      "value": "No sessions, attachments, or skill files available to pull from the cloud"
+    },
+    {
+      "name": "platform_sync_import_done",
+      "value": "Import complete: %1$s new, %2$s skipped (already exist), %3$s failed"
+    },
+    {
+      "name": "platform_sync_import_first_failure",
+      "value": "; first failure reason: %1$s"
+    },
+    {
+      "name": "platform_sync_import_unmapped_suffix",
+      "value": "; %1$s item(s) unmapped; select or create the matching workspace before pulling"
+    },
+    {
+      "name": "platform_sync_manifest_pkg_empty",
+      "value": "package.json is empty"
+    },
+    {
+      "name": "platform_sync_manifest_pkg_invalid_json",
+      "value": "package.json is not valid JSON"
+    },
+    {
+      "name": "platform_sync_manifest_pkg_null",
+      "value": "package.json parsed to null"
+    },
+    {
+      "name": "platform_sync_manifest_missing_dep",
+      "value": "%1$s is in bundles but not in dependencies (skipped)"
+    },
+    {
+      "name": "platform_sync_manifest_profile_dir_empty",
+      "value": "profileDir is empty"
+    },
+    {
+      "name": "platform_sync_manifest_not_found",
+      "value": "Cannot find %1$s"
+    },
+    {
+      "name": "platform_sync_manifest_read_failed",
+      "value": "Failed to read %1$s"
+    },
+    {
+      "name": "platform_sync_restore_mkdir_failed",
+      "value": "Failed to create install queue directory"
+    },
+    {
+      "name": "platform_sync_restore_write_req_failed",
+      "value": "Failed to write install request"
+    },
+    {
+      "name": "platform_sync_restore_timeout",
+      "value": "Timed out waiting for install result"
+    },
+    {
+      "name": "platform_sync_restore_none_to_install",
+      "value": "No plugins to install"
+    },
+    {
+      "name": "platform_sync_restore_installed_count",
+      "value": "Installed %1$s plugin(s)"
+    },
+    {
+      "name": "platform_sync_restore_done",
+      "value": "Installation complete: %1$s succeeded, %2$s failed"
+    },
+    {
+      "name": "platform_sync_restore_installed",
+      "value": "Installed"
+    },
+    {
+      "name": "platform_sync_contract_check_failed_detail",
+      "value": "Cloud contract self-check failed: %1$s (configure on the cloud side: container %2$s, data type %3$s, local table name %4$s, %5$s fields with no NOT NULL)"
+    },
+    {
+      "name": "platform_sync_store_open_failed",
+      "value": "Failed to open sync database: %1$s"
+    },
+    {
+      "name": "platform_sync_store_open_empty",
+      "value": "Failed to open sync database: instance is null"
+    },
+    {
+      "name": "platform_sync_create_table_failed",
+      "value": "Failed to create table: %1$s"
+    },
+    {
+      "name": "platform_sync_asset_budget_insufficient",
+      "value": "Sync asset reserve budget is insufficient (512 MiB); registered assets may still be referenced by the system and are not deleted automatically. Reduce the sync scope first."
+    },
+    {
+      "name": "platform_sync_asset_grew_over_budget",
+      "value": "The source file grew during copy and the asset exceeded the 512 MiB budget; the unregistered copy was rejected"
+    },
+    {
+      "name": "platform_sync_asset_uri_failed",
+      "value": "Failed to convert asset path to file URI (code=%1$s): %2$s"
+    },
+    {
+      "name": "platform_sync_asset_uri_empty",
+      "value": "Converting asset path to file URI returned empty; registration rejected"
+    },
+    {
+      "name": "platform_sync_stage_asset_failed",
+      "value": "Failed to stage asset: %1$s"
+    },
+    {
+      "name": "platform_sync_write_unit_failed",
+      "value": "Failed to write unit: %1$s"
+    },
+    {
+      "name": "platform_sync_load_index_failed",
+      "value": "Failed to read unit index: %1$s"
+    },
+    {
+      "name": "platform_sync_hint_device_unsupported",
+      "value": " (device does not support device-cloud sync)"
+    },
+    {
+      "name": "platform_sync_hint_agc_misconfigured",
+      "value": " (usually AGC cloud side is not configured or fields do not match)"
+    },
+    {
+      "name": "platform_sync_declare_table_failed",
+      "value": "Failed to declare cloud distributed table: %1$s%2$s"
+    },
+    {
+      "name": "platform_sync_cloud_call_failed",
+      "value": "cloudSync call failed: %1$s"
+    },
+    {
+      "name": "platform_sync_confirm_timeout",
+      "value": "Timed out waiting for cloud confirmation; data is not confirmed synced"
+    },
+    {
+      "name": "platform_sync_synced_notice_1108",
+      "value": "The cloud has received this data; the local asset identifier was not written back (CloudKit -1108), which does not affect cloud data"
+    },
+    {
+      "name": "platform_sync_diag_raw",
+      "value": "[diagnostic raw=%1$s]"
+    },
+    {
+      "name": "platform_sync_diag_raw_empty",
+      "value": "[diagnostic raw=empty]"
+    },
+    {
+      "name": "platform_sync_cloud_sync_failed",
+      "value": "Cloud sync failed: code=%1$s schedule=%2$s%3$s%4$s"
+    },
+    {
+      "name": "platform_sync_bundle_name_placeholder",
+      "value": "this app's bundle name"
+    },
+    {
+      "name": "platform_sync_hint_cloud_disabled",
+      "value": "(Device-cloud sync unavailable: (1) confirm you are signed in to Huawei Account, Cloud Space is enabled in system settings, and this app sync switch is on; (2) enable Cloud Space and device-cloud sync for %1$s in AGC and configure this app signing certificate fingerprint; (3) AGC Cloud Space: container %2$s; data type name %3$s (alphanumeric only), and the local table name must be %4$s; (4) fields must match the %5$s local columns verbatim and NONE may be marked NOT NULL: %6$s; (5) after changing the configuration, deploy changes to production, sign out of Huawei Account, sign in again, and retest (cloud schema is cached for 24 hours))"
+    },
+    {
+      "name": "platform_sync_hint_internal_error",
+      "value": "(usually an internal engine error: on the upload side this is commonly a CloudKit asset write-back failure -1108, and the data has usually reached the cloud; tap retry again or use Pull and import to check the cloud item count; repeated retries leave ghost assets in the cloud)"
+    },
+    {
+      "name": "platform_sync_code_1027",
+      "value": "Cloud file creation failed (1027); check the network and file accessibility and try again"
+    },
+    {
+      "name": "platform_sync_stat_failed",
+      "value": "Failed to count: %1$s"
+    },
+    {
+      "name": "platform_sync_list_units_failed",
+      "value": "Failed to read the list: %1$s"
+    },
+    {
+      "name": "platform_sync_list_separator",
+      "value": ", "
+    },
+    {
+      "name": "platform_sync_col_unit_id_note",
+      "value": "Client dedup primary key; shaped kind/workspaceId/key, globally unique text, must not auto-increment"
+    },
+    {
+      "name": "platform_sync_col_workspace_id_note",
+      "value": "Stable workspace ID (not a local absolute path)"
+    },
+    {
+      "name": "platform_sync_col_session_id_note",
+      "value": "Session ID for session records; empty for other types"
+    },
+    {
+      "name": "platform_sync_col_version_note",
+      "value": "Session generation number; 0 for other types"
+    },
+    {
+      "name": "platform_sync_col_sha256_note",
+      "value": "Content byte checksum (64 lowercase hex characters)"
+    },
+    {
+      "name": "platform_sync_col_bytes_note",
+      "value": "File size in bytes"
+    },
+    {
+      "name": "platform_sync_col_updated_at_note",
+      "value": "Content modification time (ms); not the upload time"
+    },
+    {
+      "name": "platform_sync_col_metadata_note",
+      "value": "Small JSON with schema (display name/original filename/format generation); no secrets, no local paths"
+    },
+    {
+      "name": "platform_sync_col_payload_note",
+      "value": "**Must be Asset on the cloud side**; Asset.size is bytes as a non-negative integer string across the whole pipeline"
+    },
+    {
+      "name": "platform_sync_col_device_id_note",
+      "value": "Stable local device ID (model + short hash; no serial number/IMEI)"
+    },
+    {
+      "name": "platform_sync_col_uploaded_at_note",
+      "value": "Upload time for this sync (ms); separate from updated_at, used for restore by device + date"
+    },
+    {
+      "name": "platform_sync_contract_problem_count",
+      "value": "Column count should be %1$s, got %2$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_duplicate",
+      "value": "Duplicate column name: %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_pk_name",
+      "value": "Primary key must be unit_id, got %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_pk_type",
+      "value": "Primary key must be TEXT (globally unique text), got %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_asset_name",
+      "value": "Only payload may be an Asset column, got %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_not_cloud",
+      "value": "Column %1$s is not declared as a cloud field (missing cloud columns break schema consistency)"
+    },
+    {
+      "name": "platform_sync_contract_problem_pk_count",
+      "value": "There must be exactly 1 primary key, got %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_asset_count",
+      "value": "There must be exactly 1 Asset column (payload), got %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_not_null",
+      "value": "DDL contains NOT NULL (official docs: device-cloud sync does not accept NOT NULL)"
+    },
+    {
+      "name": "platform_sync_contract_problem_object_type",
+      "value": "Cloud data type name must be alphanumeric: %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_db_name",
+      "value": "Local database name must be container name + .db: %1$s vs %2$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_empty_table",
+      "value": "Local table name is empty"
+    },
+    {
+      "name": "platform_sync_contract_text_title",
+      "value": "AGC Cloud Space (device-cloud sync) configuration — must match the local schema verbatim"
+    },
+    {
+      "name": "platform_sync_contract_text_container",
+      "value": "Container            : %1$s"
+    },
+    {
+      "name": "platform_sync_contract_text_object_type",
+      "value": "Data type            : %1$s   (alphanumeric only)"
+    },
+    {
+      "name": "platform_sync_contract_text_table_name",
+      "value": "Local table name     : %1$s"
+    },
+    {
+      "name": "platform_sync_contract_text_primary_key",
+      "value": "Dedup primary key    : unit_id"
+    },
+    {
+      "name": "platform_sync_contract_text_field_count",
+      "value": "Field count          : %1$s (all optional; do NOT check NOT NULL on any field)"
+    },
+    {
+      "name": "platform_sync_contract_text_header_row",
+      "value": "Field              Type       Description"
+    },
+    {
+      "name": "platform_sync_contract_text_ddl_title",
+      "value": "Local DDL (generated by this contract; do not edit by hand):"
+    },
+    {
+      "name": "platform_sync_import_host_invalid_json",
+      "value": "Host response is not valid JSON"
+    },
+    {
+      "name": "platform_sync_import_host_bad_shape",
+      "value": "Host response has an invalid shape"
+    },
+    {
+      "name": "platform_sync_import_host_http",
+      "value": "Host import interface returned HTTP %1$s"
+    },
+    {
+      "name": "platform_sync_import_host_call_failed",
+      "value": "Failed to call the host import interface: %1$s"
+    },
+    {
+      "name": "platform_sync_import_asset_digest_mismatch",
+      "value": "Asset digest does not match the record"
+    },
+    {
+      "name": "platform_sync_import_asset_digest_failed",
+      "value": "Failed to compute asset digest: %1$s"
+    },
+    {
+      "name": "platform_sync_import_host_not_ready",
+      "value": "Host import interface is not ready (cannot rewrite session header or merge workspace)"
+    },
+    {
+      "name": "platform_sync_import_writing_count",
+      "value": "Writing %1$s item(s) to disk…"
+    },
+    {
+      "name": "platform_sync_import_host_failed",
+      "value": "Host import failed"
+    },
+    {
+      "name": "platform_sync_import_host_missing_item",
+      "value": "The host did not return the result for this item"
+    },
+    {
+      "name": "platform_sync_import_workspace_restart_suffix",
+      "value": "; written to the workspace registry; restart the app to take effect"
+    },
+    {
+      "name": "platform_sync_plan_skip_no_generation",
+      "value": "Skipped %1$s (no canonical generation)"
+    },
+    {
+      "name": "platform_sync_plan_skip_id_unencodable",
+      "value": "Skipped %1$s (session ID cannot be encoded)"
+    },
+    {
+      "name": "platform_sync_plan_registry_unreadable",
+      "value": "Workspace registry is unreadable"
+    },
+    {
+      "name": "platform_sync_plan_registry_bad_json",
+      "value": "Workspace registry is not valid JSON"
+    },
+    {
+      "name": "platform_sync_plan_registry_bad_shape",
+      "value": "Workspace registry has an invalid shape"
+    },
+    {
+      "name": "platform_sync_plan_skip_workspace_bad_path",
+      "value": "Skipped workspace %1$s (invalid path)"
+    },
+    {
+      "name": "platform_sync_update_unit_no_row",
+      "value": "Failed to update unit: no matching row in the sync table"
+    },
+    {
+      "name": "platform_sync_delete_units_failed",
+      "value": "Failed to delete unit(s) (deleted %1$s): %2$s"
+    },
+    {
+      "name": "platform_sync_load_snapshot_failed",
+      "value": "Failed to read the sync table snapshot: %1$s"
+    },
+    {
+      "name": "platform_sync_upload_tmp_file_failed",
+      "value": "Failed to write temporary file: %1$s"
+    },
+    {
+      "name": "platform_sync_upload_missing_source",
+      "value": "Missing source file path"
+    },
+    {
+      "name": "platform_sync_upload_verifying_local",
+      "value": "Verifying local file %1$s/%2$s: %3$s"
+    },
+    {
+      "name": "platform_sync_upload_fetching_records",
+      "value": "Fetching cloud sync records…"
+    },
+    {
+      "name": "platform_sync_upload_declare_failed",
+      "value": "Failed to declare cloud distributed table: %1$s"
+    },
+    {
+      "name": "platform_sync_upload_pulling_progress",
+      "value": "Pulling cloud records (schedule=%1$s code=%2$s)"
+    },
+    {
+      "name": "platform_sync_upload_pull_records_failed",
+      "value": "Failed to pull cloud sync records: %1$s"
+    },
+    {
+      "name": "platform_sync_upload_read_table_failed",
+      "value": "Failed to read the sync table: %1$s"
+    },
+    {
+      "name": "platform_sync_upload_content_unchanged",
+      "value": "Content unchanged"
+    },
+    {
+      "name": "platform_sync_upload_pull_newer",
+      "value": "A newer version exists in the cloud (local unchanged; can pull)"
+    },
+    {
+      "name": "platform_sync_upload_conflict_both",
+      "value": "Both local and cloud were modified (not overwritten)"
+    },
+    {
+      "name": "platform_sync_upload_staged_sha_mismatch",
+      "value": "Staged copy digest does not match the local one"
+    },
+    {
+      "name": "platform_sync_upload_cleanup_stale",
+      "value": "Cleaning up %1$s deleted local item(s)…"
+    },
+    {
+      "name": "platform_sync_upload_stale_display_name",
+      "value": "Remove expired items"
+    },
+    {
+      "name": "platform_sync_upload_counts",
+      "value": "Added %1$s / Updated %2$s / Deleted %3$s / Skipped %4$s"
+    },
+    {
+      "name": "platform_sync_upload_counts_conflict",
+      "value": "Conflict %1$s"
+    },
+    {
+      "name": "platform_sync_upload_counts_pulled_newer",
+      "value": "Cloud newer %1$s"
+    },
+    {
+      "name": "platform_sync_upload_summary_pushed",
+      "value": "Done: %1$s (%2$s)%3$s"
+    },
+    {
+      "name": "platform_sync_upload_not_pushed_suffix",
+      "value": "; not pushed"
+    },
+    {
+      "name": "platform_sync_upload_summary_failed",
+      "value": "Done: %1$s; failed %2$s"
+    },
+    {
+      "name": "platform_sync_upload_local_written_failed",
+      "value": "Written locally: %1$s, but cloud sync did not succeed: %2$s"
+    },
+    {
+      "name": "platform_sync_cloud_backup_title",
+      "value": "Back up your data to HUAWEI Cloud"
+    },
+    {
+      "name": "platform_sync_account_scope_subtitle",
+      "value": "Sessions, attachments, workspaces, and custom skills move with your HUAWEI account"
+    },
+    {
+      "name": "platform_sync_backup_desc",
+      "value": "Sign in with your HUAWEI account to back up local data to the cloud; sign in with the same account on another device to restore and continue."
+    },
+    {
+      "name": "platform_sync_scope_workspace_meta",
+      "value": "Workspace metadata"
+    },
+    {
+      "name": "platform_sync_scope_custom_skill",
+      "value": "Custom skills"
+    },
+    {
+      "name": "platform_sync_sign_in_scope_note",
+      "value": "Sign-in only confirms sync ownership; profile permission to read nickname or masked phone/email is requested separately and can be declined."
+    },
+    {
+      "name": "platform_sync_cloud_backup",
+      "value": "Cloud backup"
+    },
+    {
+      "name": "platform_sync_sign_out_login",
+      "value": "Sign out"
+    },
+    {
+      "name": "platform_sync_backup_restore_group",
+      "value": "Backup & restore"
+    },
+    {
+      "name": "platform_sync_cloud_backup_enable",
+      "value": "Enable cloud backup"
+    },
+    {
+      "name": "platform_sync_backup_on",
+      "value": "On · changes sync to the cloud"
+    },
+    {
+      "name": "platform_sync_backup_off",
+      "value": "Off · kept locally only, not uploaded"
+    },
+    {
+      "name": "platform_sync_backup_local",
+      "value": "Back up local data"
+    },
+    {
+      "name": "platform_sync_last_sync",
+      "value": "Last synced: %1$s"
+    },
+    {
+      "name": "platform_sync_never_synced_backup",
+      "value": "Never synced · only updates this device’s cloud backup"
+    },
+    {
+      "name": "platform_sync_backup_now",
+      "value": "Back up now"
+    },
+    {
+      "name": "platform_sync_restore_from_cloud",
+      "value": "Restore from cloud"
+    },
+    {
+      "name": "platform_sync_restore_missing_desc",
+      "value": "Pull and import items missing locally; files with different existing content are not overwritten."
+    },
+    {
+      "name": "platform_sync_restore_now",
+      "value": "Restore"
+    },
+    {
+      "name": "platform_sync_installed_count_note",
+      "value": "%1$s user plugins installed locally; install addresses recorded only"
+    },
+    {
+      "name": "platform_sync_session_subtitle",
+      "value": "%1$s · Local %2$s"
+    },
+    {
+      "name": "platform_sync_plugin_restore_group",
+      "value": "Plugin restore"
+    },
+    {
+      "name": "platform_sync_data_note_account",
+      "value": "Data belongs to your HUAWEI account; signing out does not affect local data."
+    }
+  ]
+}

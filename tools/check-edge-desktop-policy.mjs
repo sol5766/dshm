@@ -106,6 +106,10 @@ function judgeRuntimeRouting(text) {
   if (!text.includes('abilityInfo.moduleName')) {
     out.push('B3 NodeRuntime 不再读取 HAP 模块名');
   }
+  if (!text.includes("devices[0] === 'tablet' : facts.form === FormFactor.TABLET") ||
+      !text.includes("const entryModule: string = tabletEntry ? 'tablet' : moduleName;")) {
+    out.push('B3 原生 entry 平板须按安装清单选择手持宿主策略');
+  }
   if (!text.includes("entryModule === 'entry'")) {
     out.push('B3 entry HAP（PC / 2in1）的原生终端判据丢了');
   }
@@ -208,6 +212,7 @@ if (process.argv.includes('--self-test')) {
   }
   /* B3 对照臂：终端分流的两半都必须被钉住，去掉任一半都要判红。 */
   const routeArms = [
+    ['原生平板误用 PC 策略', NODE_RUNTIME.replace("tabletEntry ? 'tablet' : moduleName", 'moduleName')],
     ['去掉桌面形态原生兜底（PC 模块名缺失时会回落 UML，必须判红）',
       NODE_RUNTIME.replace(' || facts.form === FormFactor.DESKTOP', '')],
     ['去掉手机/平板 UML 判据（平板/手机会误走原生，必须判红）',
@@ -223,7 +228,7 @@ if (process.argv.includes('--self-test')) {
     console.error(`\nFAIL  主检 ${fails.length} 条 / 对照臂 ${bad} 条未判红`);
     process.exit(1);
   }
-  console.log('\nPASS  自检通过：主检 0 问题，6 个变异体全部判红。');
+  console.log('\nPASS  自检通过：主检 0 问题，全部变异体判红。');
   process.exit(0);
 }
 

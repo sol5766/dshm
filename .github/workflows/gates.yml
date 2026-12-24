@@ -90,9 +90,24 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/assert-cli-shim.mjs
 
+      - name: 门禁 · check-spreadsheet-preview
+        if: ${{ !cancelled() }}
+        run: node tools/check-spreadsheet-preview.mjs --self-test
+
       - name: 门禁 · assert-resfile-sync（依赖上面的准备步骤）
         if: ${{ !cancelled() }}
         run: node tools/assert-resfile-sync.mjs
+
+      # 2026-12-14（docs/HANDOFF.md 续五十七）：两条构建线同时 --place-in-app 时，
+      # 直接写最终名会让读者读到半截容器（172,844 B / sha 不符）。判据两层：
+      # 静态（临时名 + rename + 持锁）+ 运行时自检（--self-test-place 四条用例）。
+      - name: 门禁 · check-core-place-atomic
+        if: ${{ !cancelled() }}
+        run: node tools/check-core-place-atomic.mjs
+
+      - name: 门禁 · check-core-place-atomic（变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-core-place-atomic.mjs --self-test
 
       # 2026-11-12（docs/410）：内置救援插件 entry id 与外部同名插件解耦 + 让位逻辑。
       - name: 门禁 · check-boot-rescue-id
@@ -121,7 +136,7 @@ jobs:
 
       - name: 门禁 · check-ai-disclosure-scope
         if: ${{ !cancelled() }}
-        run: |
+        run: |-
           node tools/check-ai-disclosure-scope.mjs --self-test || { result=$?; if [ "$result" -eq 2 ]; then printf '%s\n' 'SKIP / UNVERIFIED: AI production core contract unavailable'; else exit "$result"; fi; }
 
       # 2026-11-12：验证市场脚本求值后的真实查询行为，不将其等同于整页缩窄已修复。
@@ -177,6 +192,22 @@ jobs:
       - name: 门禁 · check-desktop-startup-progress
         if: ${{ !cancelled() }}
         run: node tools/check-desktop-startup-progress.mjs --self-test
+
+      - name: 门禁 · check-web-action-menu
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-action-menu.mjs --self-test
+
+      - name: 门禁 · check-desktop-terminal
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-terminal.mjs --self-test
+
+      - name: 门禁 · check-web-pickers
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-pickers.mjs --self-test
+
+      - name: 自检 · check-directory-profile（工作区目录选择器唯一注册与版本适配）
+        if: ${{ !cancelled() }}
+        run: node tools/check-directory-profile.mjs --self-test
 
       # 2026-11-12（docs/410）：bin/dsh 按 cores/.current 选核心（含真跑两个核心目录）。
       - name: 门禁 · check-dsh-cli-current-core
@@ -362,6 +393,22 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-dual-shell-parity.mjs && node tools/check-dual-shell-parity.mjs --self-test
 
+      - name: 门禁 · check-entry-tablet-drawer（普通平板 <1024 官方抽屉：受控开合 / BACK·ESC 先收 / opener 解耦·toggle·文案切换 / 遮罩命中层 / 选中收起 · 18 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-tablet-drawer.mjs && node tools/check-entry-tablet-drawer.mjs --self-test
+
+      - name: 门禁 · check-triple-shell-parity（三端：设备面覆盖 + 入图模块逐字节 + 历史目录只告警 · 5 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-triple-shell-parity.mjs && node tools/check-triple-shell-parity.mjs --self-test
+
+      - name: 门禁 · check-pc-tablet-parity（入口壳结构：三端产品 HAP 口径 · pc 模块不在构建图 · 纯源码门禁无自检臂）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-tablet-parity.mjs
+
+      - name: 门禁 · check-device-form-distribution（分发结构：每种设备类型恰好一个 HAP · 全盘权限仅 entry/2in1 声明 · 纯源码门禁无自检臂）
+        if: ${{ !cancelled() }}
+        run: node tools/check-device-form-distribution.mjs
+
       - name: 门禁 · check-mobile-shell-parity（三端各改各的：tablet↔phone 移动端壳一致 · 纯共享钉死/新分叉必须登记）
         if: ${{ !cancelled() }}
         run: node tools/check-mobile-shell-parity.mjs && node tools/check-mobile-shell-parity.mjs --self-test
@@ -382,6 +429,113 @@ jobs:
       - name: 门禁 · check-tools-syntax（tools/ 脚本 shebang 位置 + node --check 全量 · 含真跑对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-tools-syntax.mjs && node tools/check-tools-syntax.mjs --self-test
+
+      # 2026-12-14（真机「鼠标悬停会闪」）：hover 策略显式化。判据三条——
+      # ① 自带 wash 的承载面必须 HoverEffect.None（系统高亮不得与自绘 wash 叠层）；
+      # ② 每个 Button 必须显式声明 hoverEffect（不接受隐形默认）；
+      # ③ Highlight/Scale 只在白名单文件且不超配额。
+      # 自检覆盖合成样例与仓内真实文件变异体：删 None / None→Auto / 删 Button 声明都判红。
+      - name: 门禁 · check-hover-policy（wash 承载面 None / Button 显式声明 / Highlight 白名单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-hover-policy.mjs
+
+      - name: 自检 · check-hover-policy（合成样例 + 真实文件变异体，逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-hover-policy.mjs --self-test
+
+      - name: 门禁 · check-composer-attachments（输入区附件布局与文件信息）
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-attachments.mjs
+
+      - name: 自检 · check-composer-attachments
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-attachments.mjs --self-test
+
+      - name: 门禁 · check-markdown-inline-code（行内代码字号与样式）
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-inline-code.mjs
+
+      - name: 自检 · check-markdown-inline-code
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-inline-code.mjs --self-test
+
+      - name: 门禁 · check-user-message-pixels（用户气泡、时钟与操作按钮）
+        if: ${{ !cancelled() }}
+        run: node tools/check-user-message-pixels.mjs
+
+      - name: 自检 · check-user-message-pixels
+        if: ${{ !cancelled() }}
+        run: node tools/check-user-message-pixels.mjs --self-test
+
+      # 2026-12-14：槽位契约里全部槽位与工厂的**静态接线 + 合成场景**验收（独立工具 qa-slot-runtime）。
+      # 【口径】它不装载真实前端、不跑 ArkWeb、不代表真机像素，只做两件事——
+      #   ① 静态接线：文本扫描 ArkUI 的 DesktopNativePluginSurface 挂载点与宿主 apply() 分派 /
+      #      处理函数（含 mode 透传与空壳检测）；
+      #   ② 合成场景：用 tools/lib/qa-slot-runtime/ 的合成槽位服务验证作用域 / 空注册遮挡 /
+      #      生命周期 / Host 写回四类语义。
+      # 真实 client.js 装载与真实槽位台账读数由 qa-slot-dom-integration 另测；两条都不能替代真机验收。
+      # 已复核缺口逐条登记在 tools/lib/qa-slot-runtime/baseline.json，缺口集合必须与基线精确相等
+      # （新增判红、修复后未删也判红）；--strict 连基线缺口一起判红。
+      - name: 门禁 · qa-slot-runtime（槽位 + 工厂：静态接线 / 作用域 / 空注册 / 生命周期 / 写回 · 合成场景非真机）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-runtime.mjs
+
+      - name: 自检 · qa-slot-runtime（合成源码 + 合成变异体，逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-runtime.mjs --self-test
+
+      # 2026-12-21（R202）：两条明确原版回退槽的前置条件、拒绝分支与生命周期离线验收。
+      # 不装载前端、不跑 ArkWeb、不连宿主；真机前置（browse 授权上下文 / 三入口 owner 回填 /
+      # 投屏真实帧源与视频层）在门禁验收清单里单列阻塞项，不由合成模型判绿。
+      - name: 门禁 · check-fallback-slots（directory.browser.web / app-cast.overlay：契约身份 / 分发守卫 / 投屏禁桩 / 合成生命周期）
+        if: ${{ !cancelled() }}
+        run: node tools/check-fallback-slots.mjs
+
+      - name: 自检 · check-fallback-slots（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-fallback-slots.mjs --self-test
+
+      # 2026-12-21（R202）：原生时间线额外 WebUI 逃生入口的唯一登记与路由锁定；UX 去留待产品拍板。
+      - name: 门禁 · check-timeline-web-entry（时间线 WebUI 逃生入口唯一登记 / onWeb 路由 / 无独立桥动作）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-web-entry.mjs
+
+      - name: 自检 · check-timeline-web-entry（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-web-entry.mjs --self-test
+
+      # 2026-12-14：槽位接线的**真实源码装载验收**（qa-slot-dom-integration）。上面那条是静态文本扫描 +
+      # 合成槽位服务，证明不了"宿主真的会按 mode 去读真实槽位台账"；这条把仓内真实
+      # hostcore/plugins/dshm-native-plugin-surface/lib/client.js 原样丢进 node:vm 执行（不复制、
+      # 不改写），用记录型 ctx.slots 冒充宿主注入的槽位服务，再读宿主自己产出的 snapshot()。
+      # 判据四类：实际注册（槽名逐字报出）/ 未注册不遮挡（台账为空即空清单）/ 目标隔离（跨族不串）/
+      # 契约一致（报出的槽名必须在契约里登记为 native 且 mode 相同），另含内置模块不算第三方、
+      # 非模式零副作用。真实 client.js + 模拟 DOM ⇒ 不跑 ArkWeb，**不是真机验证**。
+      # 自检合成变异体：掐掉 entriesOfSlot 读数 / 追加错误期望槽名 / 放宽几何命中，逐条必须判红。
+      # 只读仓内源码与契约：不需要核心树、不需要设备，也不写 dist。
+      - name: 门禁 · qa-slot-dom-integration（真实 client.js + 模拟 DOM 装载：真注册 / 不遮挡 / 目标隔离 / 契约一致 · 非真机）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-dom-integration.mjs
+
+      - name: 自检 · qa-slot-dom-integration（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/qa-slot-dom-integration.mjs --self-test
+
+      # 2026-12-14：明暗 + 交互态的**像素台账**量化回归（check-pixel-state-parity）。此前这类对齐
+      # 只能靠人重新 grep 文字对照；这条把仍在对齐线上、且会被明暗切换放大的面（会话面板底 /
+      # 面板阴影 / 发送钮 hover / 行内 code 底 / 右坞页签字色 / 交互 hover wash）与对应真实挂载点
+      # 变成可复跑断言：资源逐通道等于 tools/lib/pixel-state-truth.json 里从随包 WebUI CSS 抽出的
+      # target（0–1 容差），且旧写法不得回流（菜单玻璃 / Highlight / font_primary 页签 / 16-24 标题 /
+      # 卡片令牌冒充行内 code 底）。
+      # 自检：变异体逐条必须判红 + 1 级通道容差必须判绿 + 基线必须判绿。
+      # 默认只读仓内资源与 .ets，不需要核心树；--report 才写 dist，本 job 不传 ⇒ 不产生产物。
+      - name: 门禁 · check-pixel-state-parity（明暗逐通道 + 挂载点 + 旧写法不得回流）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pixel-state-parity.mjs
+
+      - name: 自检 · check-pixel-state-parity（变异体判红 + 容差判绿 + 基线判绿）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pixel-state-parity.mjs --self-test
 
       - name: 门禁 · check-edge-desktop-policy（MatePad Edge / QXS-* 永久 desktop · 终端只走原生 · bash 仍可用 guest）
         if: ${{ !cancelled() }}
@@ -415,6 +569,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-brand-surface.mjs
 
+      - name: 门禁 · gen-oss-notices --check（随包原生库 / guest 包 / npm 组件的许可证登记必须完整）
+        if: ${{ !cancelled() }}
+        run: node tools/gen-oss-notices.mjs --check
+
+      - name: 门禁 · check-desktop-launch-route（深链接 route 白名单与冷启动参数解析）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-launch-route.mjs
+
       - name: 门禁 · check-deveco-paths（tools/+hostcore 不许写死 DevEco 安装根 · Windows 与 hnp 各 2 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-deveco-paths.mjs
@@ -430,6 +592,70 @@ jobs:
       - name: 门禁 · check-plugin-render-arity（插件 output.render 必须两参 (args, value) —— 框架真实调用形状 · 带 2 组合成对照臂）
         if: ${{ !cancelled() }}
         run: node tools/check-plugin-render-arity.mjs
+
+      - name: 门禁 · check-plugin-document-text（插件详情 README 的 HTML→Markdown 归一化：行为样本 + 详情页接线 · 带 4 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-document-text.mjs --self-test
+
+      - name: 门禁 · check-webui-slot-contract（WebUI 官方槽位契约：分类自洽 + 模式必须存在于宿主与 ArkUI + 有核心树时对账 · 带 8 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-webui-slot-contract.mjs --self-test
+
+      - name: 门禁 · check-plugin-manager-slot（plugins.* 真实挂载：契约 / ArkUI 位置 / 精确锚点 / 不可隔离错误）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-manager-slot.mjs --self-test
+
+      - name: 门禁 · check-plugin-add-menu-r196（plugins.add.actions 关闭请求回焦 + 限高内部滚动：静态契约 / 真实 client.js 回放）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-add-menu-r196.mjs
+
+      - name: 自检 · check-plugin-add-menu-r196（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-add-menu-r196.mjs --self-test
+
+      - name: 门禁 · check-plus-menu-command-merge-r202（加号一级菜单与客户端插件命令合并规则：分组/顺序/名称/别名/图标/选中态/动作/回退入口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plus-menu-command-merge-r202.mjs
+
+      - name: 自检 · check-plus-menu-command-merge-r202（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plus-menu-command-merge-r202.mjs --self-test
+
+      - name: 门禁 · check-palette-keyboard-focus-r211（命令面板物理键盘焦点：容器 onKeyEvent / 行可聚焦 / 弹层可聚焦 / 窄窗宽度）
+        if: ${{ !cancelled() }}
+        run: node tools/check-palette-keyboard-focus-r211.mjs
+
+      - name: 自检 · check-palette-keyboard-focus-r211（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-palette-keyboard-focus-r211.mjs --self-test
+
+      - name: 门禁 · native-plugin-assistant-actions --self-test（原版 TurnTailNodeView 分支：轮次尾部与消息动作同卡 + V1/V2→V3 迁移 + fail-loud）
+        if: ${{ !cancelled() }}
+        run: node tools/lib/native-plugin-assistant-actions.mjs --self-test
+
+      - name: 门禁 · check-radius-scale（原生圆角必须落在随包 WebUI 用过的集合里：token ∪ 模块 CSS；覆盖单值/对象/border 三种写法 · 13 类自检）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-scale.mjs --self-test
+
+      # 2026-12-14：原生壳表面令牌收敛到随包 WebUI 的 `--dsw-*`（圆角六档 + 0.5 发丝 + 玻璃模糊 +
+      # 表面/描边/阴影资源），插件槽承载面不再各写裸色。判据见 scripts 头注与 docs/native-workbench.md。
+      - name: 门禁 · check-native-surface-tokens（表面令牌与 WebUI 同档 + 承载面不残留裸色 · 带 6 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-surface-tokens.mjs
+
+      - name: 自检 · check-native-surface-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-surface-tokens.mjs --self-test
+
+      # 2026-12-14：长会话夹具导入是 DEBUG 专用探针（shell 写不进 0700 会话根）。
+      # 钉住「只在 BuildProfile.DEBUG 分支调用 / 不注册产品面 / 落点只在沙箱内 / 源只认回环」。
+      - name: 门禁 · check-session-fixture-importer（DEBUG 门控 + 不注册产品面 + 沙箱内落点 · 带 7 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-fixture-importer.mjs
+
+      - name: 自检 · check-session-fixture-importer
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-fixture-importer.mjs --self-test
 
       - name: 门禁 · check-open-link-bridge（外开桥三侧接线：Host 端点 / ArkTS 队列 / 插件拉起调用逐字一致 · 带 4 个变异体）
         if: ${{ !cancelled() }}
@@ -471,6 +697,83 @@ jobs:
       - name: 门禁 · check-bridge-methodlist（methodList ↔ 定义 ↔ 生成清单）
         if: ${{ !cancelled() }}
         run: node tools/check-bridge-methodlist.mjs
+
+      # 2026-12-09：entry / phone 两套壳对 WebUI 暴露的桥能力必须对齐（单端差异要显式声明）。
+      - name: 门禁 · check-bridge-parity（entry ↔ phone 桥能力矩阵）
+        if: ${{ !cancelled() }}
+        run: node tools/check-bridge-parity.mjs
+
+      # 2026-12-09：插件能力兼容层真源 ↔ 两壳注入垫片必须逐项一致（含行为断言与自检）。
+      - name: 门禁 · check-plugin-compat（插件能力表 / 注入垫片 / 两壳桥面三方对账）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-compat.mjs
+
+      - name: 门禁 · check-plugin-ui-acceptance（插件自定义界面和桥接动作）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-ui-acceptance.mjs --self-test
+
+      - name: 门禁 · 原生插件页的 WebUI 路由
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-page-parity.mjs --self-test-web-route
+
+      - name: 门禁 · 原生第三方插件设置插槽
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface.mjs --self-test
+
+      - name: 门禁 · R197 右坞独立插件提交隔离与附件/引用边界
+        if: ${{ !cancelled() }}
+        run: node tools/check-dock-plugin-submit.mjs
+
+      - name: 自检 · R197 右坞独立插件提交
+        if: ${{ !cancelled() }}
+        run: node tools/check-dock-plugin-submit.mjs --self-test
+
+      - name: 门禁 · 侧栏常驻会话行插件贡献契约（白名单 / 原生基线 / 原版归属）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sidebar-session-row-contract.mjs
+
+      - name: 自检 · 侧栏常驻会话行插件贡献契约（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sidebar-session-row-contract.mjs --self-test
+
+      - name: 门禁 · 本机主窗口皮肤预览与插件生命周期
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-skin-lifecycle.mjs --self-test
+
+      - name: 门禁 · 皮肤缓存隔离、静态图片校验与并发失效
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-skin-cache.mjs --self-test
+
+      - name: 门禁 · 账号引导启动顺序与草稿隔离
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-draft-account.mjs --self-test
+
+      # 2026-12-14：settings / connectors 域台账（四类真实宿主 + 原版锚点）+ 契约对账。
+      - name: 门禁 · check-settings-domain-slots（台账自洽 / 契约分类一致 / 原版锚点恰好命中）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-slots.mjs
+
+      - name: 门禁 · check-settings-domain-slots 自检（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-slots.mjs --self-test
+
+      # 2026-12-09：新会话准入间隔（三态 + 中英文案）与文件预览滚底续读（含到底保护）接线。
+      - name: 门禁 · check-desktop-continuation（准入间隔三态 / 预览续读与到底保护）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-continuation.mjs
+
+      - name: 门禁 · check-conversation-layout-performance（会话大纲定位与节点几何发布）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-layout-performance.mjs
+
+      - name: 门禁 · check-conversation-layout-performance 自检（滚动与布局变异验证）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-layout-performance.mjs --self-test
+
+      # 2026-12-09：build() 内的集合运算按（文件×算子）量化并冻结基线，只许减不许增。
+      - name: 门禁 · check-build-recompute（build 内重算量化基线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-build-recompute.mjs
 
       - name: 手机后台继续任务（偏好、回调、首读复查与设置面板）
         if: ${{ !cancelled() }}
@@ -586,15 +889,6 @@ jobs:
       - name: 门禁 · check-cloud-import（宿主导入：zstd 首帧改写 · 工作区合并 · 不覆盖本机）
         if: ${{ !cancelled() }}
         run: node tools/check-cloud-import.mjs
-      - name: 门禁 · check-sync-engine（上传/拉取/导入/登录状态机收敛）
-        if: ${{ !cancelled() }}
-        run: node tools/check-sync-engine.mjs
-      - name: 门禁 · check-sync-contract（12 列云侧契约自洽）
-        if: ${{ !cancelled() }}
-        run: node tools/check-sync-contract.mjs
-      - name: 门禁 · check-cloud-sync-plugin（云同步分区与三端壳桥启用态 · 带变异体）
-        if: ${{ !cancelled() }}
-        run: node tools/check-cloud-sync-plugin.mjs --self-test
 
       - name: 自检 · check-bundled-core-rollback
         if: ${{ !cancelled() }}
@@ -692,6 +986,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-doc-refs.mjs --self-test
 
+      - name: 自检 · check-dead-code
+        if: ${{ !cancelled() }}
+        run: node tools/check-dead-code.mjs --self-test
       - name: 自检 · check-ptc-ts-strip（变异自检）
         if: ${{ !cancelled() }}
         run: node tools/check-ptc-ts-strip.mjs --self-test
@@ -715,6 +1012,10 @@ jobs:
       - name: 自检 · check-web-paste（焦点记忆 / 文字与 HTML / PNG 图片 / 普通输入框回退 / 三端接入，变异体必须判红）
         if: ${{ !cancelled() }}
         run: node tools/check-web-paste.mjs --self-test
+
+      - name: 自检 · check-web-touch-scrollbar（全局 CSS / 滚动活动 / 按住加粗松手缩回 / 嵌套与横向 / 三端登记，变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-web-touch-scrollbar.mjs --self-test
 
       - name: 自检 · check-sidebar-shim-bridges（局部 bridges 声明 / 未就绪桥降级 / 三端检查，变异体必须判红）
         if: ${{ !cancelled() }}
@@ -806,3 +1107,2289 @@ jobs:
       - name: 自检 · check-live-view（11 个变异体覆盖纪律、隐私、layoutData、接线、双壳一致与宿主行为）
         if: ${{ !cancelled() }}
         run: node tools/check-live-view.mjs --self-test
+
+      # ── 2026-12-16 门禁清单补齐（任务 K）──────────────────────────────────
+      # 以下都是只读仓内源码 / 资源（不依赖核心树、设备、HarmonyOS SDK、外网）的既有门禁，
+      # 之前漏登记在工作流里。支持 --self-test 的按「门禁 + 自检」成对列出；没有该开关的
+      # 只跑主兑现（已在任务报告里逐条记录）。
+
+      - name: 门禁 · check-changes-pane（变更/评审页头部、选择器、工具钮与状态区 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-changes-pane.mjs
+
+      - name: 自检 · check-changes-pane
+        if: ${{ !cancelled() }}
+        run: node tools/check-changes-pane.mjs --self-test
+
+      - name: 门禁 · check-files-pane（文件面板表面令牌与文件树交互态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane.mjs
+
+      - name: 自检 · check-files-pane
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane.mjs --self-test
+
+      - name: 门禁 · check-conversation-tokens（输入卡回退底色 / business 交互蓝令牌值与使用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-tokens.mjs
+
+      - name: 自检 · check-conversation-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-tokens.mjs --self-test
+
+      - name: 门禁 · check-browser-pane（工作区内置浏览器面板结构与语义色 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-pane.mjs
+
+      - name: 自检 · check-browser-pane
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-pane.mjs --self-test
+
+      - name: 门禁 · check-deliverables-pixels（交付物网格 / ChangedFiles 卡 / 描边像素契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-deliverables-pixels.mjs
+
+      - name: 自检 · check-deliverables-pixels
+        if: ${{ !cancelled() }}
+        run: node tools/check-deliverables-pixels.mjs --self-test
+
+      - name: 门禁 · check-menu-list（共享菜单分隔线 / 分组标题 / 危险行语义色与行度量）
+        if: ${{ !cancelled() }}
+        run: node tools/check-menu-list.mjs
+
+      - name: 自检 · check-menu-list
+        if: ${{ !cancelled() }}
+        run: node tools/check-menu-list.mjs --self-test
+
+      - name: 门禁 · check-queue-toast（队列坞 / 反馈 Toast 1:1 残差）
+        if: ${{ !cancelled() }}
+        run: node tools/check-queue-toast.mjs
+
+      - name: 自检 · check-queue-toast
+        if: ${{ !cancelled() }}
+        run: node tools/check-queue-toast.mjs --self-test
+
+      - name: 门禁 · check-ui-semantic-tokens（state-business-primary / label-primary-dimmed / label-primary-foreground）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-semantic-tokens.mjs
+
+      - name: 自检 · check-ui-semantic-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-semantic-tokens.mjs --self-test
+
+      - name: 门禁 · check-workspace-tokens（工作区侧栏 hover / 文件夹激活 / 对话框窄屏宽度令牌）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-tokens.mjs
+
+      - name: 自检 · check-workspace-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-tokens.mjs --self-test
+
+      - name: 门禁 · check-color-refs（$r('app.color.*') 必须在 base/dark 两档资源里登记）
+        if: ${{ !cancelled() }}
+        run: node tools/check-color-refs.mjs
+
+      - name: 自检 · check-color-refs（5 个变异体：未登记 / 深色缺失 / 大小写 / 两档缺失 / sys 负样本）
+        if: ${{ !cancelled() }}
+        run: node tools/check-color-refs.mjs --self-test
+
+      - name: 门禁 · check-dialog-buttons（无主通用对话框按钮对齐 Button md）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-buttons.mjs
+
+      - name: 自检 · check-dialog-buttons（38 个变异体覆盖几何 / 变体 / 危险态 / 语义色）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-buttons.mjs --self-test
+
+      - name: 门禁 · check-danger-icons（危险图标预着色与旧错误色残留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-danger-icons.mjs
+
+      - name: 自检 · check-danger-icons（25 个变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-danger-icons.mjs --self-test
+
+      - name: 门禁 · check-settings-titles（设置通用页组标题 13/22/500 primary）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-titles.mjs
+
+      - name: 自检 · check-settings-titles（7 个变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-titles.mjs --self-test
+
+      - name: 门禁 · check-ai-disclosure-scope（AI 生成内容标识用词 / 原生资源 / 插件文案范围）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-disclosure-scope.mjs
+
+      - name: 自检 · check-ai-disclosure-scope
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-disclosure-scope.mjs --self-test
+
+      - name: 门禁 · check-action-card-structure（动作卡折叠算法 + Page / 插件卡内部结构契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-action-card-structure.mjs
+
+      - name: 自检 · check-action-card-structure
+        if: ${{ !cancelled() }}
+        run: node tools/check-action-card-structure.mjs --self-test
+
+      - name: 门禁 · check-auth-return（dsh://open 复用实例时恢复主窗）
+        if: ${{ !cancelled() }}
+        run: node tools/check-auth-return.mjs
+
+      - name: 自检 · check-auth-return
+        if: ${{ !cancelled() }}
+        run: node tools/check-auth-return.mjs --self-test
+
+      - name: 门禁 · check-beta-build-entry（Beta 入口静态契约：deveco-exec / runTool）
+        if: ${{ !cancelled() }}
+        run: node tools/check-beta-build-entry.mjs
+
+      - name: 自检 · check-beta-build-entry
+        if: ${{ !cancelled() }}
+        run: node tools/check-beta-build-entry.mjs --self-test
+
+      - name: 门禁 · check-browser-screenshot（无 screenshot 工具 / 兼容分支 fail-fast）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-screenshot.mjs
+
+      - name: 自检 · check-browser-screenshot
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-screenshot.mjs --self-test
+
+      - name: 门禁 · check-builder-recursion（@Builder 不得直接或间接递归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-builder-recursion.mjs
+
+      - name: 自检 · check-builder-recursion
+        if: ${{ !cancelled() }}
+        run: node tools/check-builder-recursion.mjs --self-test
+
+      - name: 门禁 · check-cloud-sync-plugin（云同步仅展示开发文案、三端桥与启动恢复禁用）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cloud-sync-plugin.mjs
+
+      - name: 自检 · check-cloud-sync-plugin
+        if: ${{ !cancelled() }}
+        run: node tools/check-cloud-sync-plugin.mjs --self-test
+
+      - name: 门禁 · check-composer-hover（输入区三钮 hover 铺底口径一致）
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-hover.mjs
+
+      - name: 自检 · check-composer-hover
+        if: ${{ !cancelled() }}
+        run: node tools/check-composer-hover.mjs --self-test
+
+      - name: 门禁 · check-control-semantic-colors（控制面语义色 state-error-primary / label-caption / warning）
+        if: ${{ !cancelled() }}
+        run: node tools/check-control-semantic-colors.mjs
+
+      - name: 自检 · check-control-semantic-colors
+        if: ${{ !cancelled() }}
+        run: node tools/check-control-semantic-colors.mjs --self-test
+
+      - name: 门禁 · check-design-tokens（设计令牌棘轮基线，只许降不许增）
+        if: ${{ !cancelled() }}
+        run: node tools/check-design-tokens.mjs
+
+      - name: 自检 · check-design-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-design-tokens.mjs --self-test
+
+      - name: 门禁 · check-desktop-frame-sampler（采样器三通道 / 数值档 / DEBUG 闸）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-frame-sampler.mjs
+
+      - name: 自检 · check-desktop-frame-sampler
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-frame-sampler.mjs --self-test
+
+      - name: 门禁 · check-foldable-adaptation（折叠判据宽度优先 + 事件订阅 + 锁竖屏跟随）
+        if: ${{ !cancelled() }}
+        run: node tools/check-foldable-adaptation.mjs
+
+      - name: 自检 · check-foldable-adaptation
+        if: ${{ !cancelled() }}
+        run: node tools/check-foldable-adaptation.mjs --self-test
+
+      - name: 门禁 · check-idempotent-configure（同目标重复 configure 幂等）
+        if: ${{ !cancelled() }}
+        run: node tools/check-idempotent-configure.mjs
+
+      - name: 自检 · check-idempotent-configure
+        if: ${{ !cancelled() }}
+        run: node tools/check-idempotent-configure.mjs --self-test
+
+      - name: 门禁 · check-link-opening-locale（链接打开方式行八语 / 可控 native popup / 旧回调零写）
+        if: ${{ !cancelled() }}
+        run: node tools/check-link-opening-locale.mjs
+
+      - name: 自检 · check-link-opening-locale（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-link-opening-locale.mjs --self-test
+
+      - name: 门禁 · check-message-card-frames（动作卡 Radius.L / 回合触发 Radius.XL 外框契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-message-card-frames.mjs
+
+      - name: 自检 · check-message-card-frames
+        if: ${{ !cancelled() }}
+        run: node tools/check-message-card-frames.mjs --self-test
+
+      - name: 门禁 · check-pc-about-menu（关于菜单 API / 能力回落与材质选项）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-about-menu.mjs
+
+      - name: 自检 · check-pc-about-menu
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-about-menu.mjs --self-test
+
+      - name: 门禁 · check-pc-theme-sampling（主题 / 玻璃采样：亮弹窗、暗切换、关闭稳定）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-theme-sampling.mjs
+
+      - name: 自检 · check-pc-theme-sampling
+        if: ${{ !cancelled() }}
+        run: node tools/check-pc-theme-sampling.mjs --self-test
+
+      - name: 门禁 · check-pending-hairline（Pending 选项行 0.5 发丝线契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-pending-hairline.mjs
+
+      - name: 自检 · check-pending-hairline
+        if: ${{ !cancelled() }}
+        run: node tools/check-pending-hairline.mjs --self-test
+
+      - name: 门禁 · check-plugin-surface-visuals（插件面可见残差 + plugins.* 槽位可达性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-surface-visuals.mjs
+
+      - name: 自检 · check-plugin-surface-visuals
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-surface-visuals.mjs --self-test
+
+      - name: 门禁 · check-plugin-wizard（插件向导 / 事实行 / 详情结构）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-wizard.mjs
+
+      - name: 自检 · check-plugin-wizard
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-wizard.mjs --self-test
+
+      - name: 门禁 · check-process-group（工具组头 / ProcessPane 结构 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-group.mjs
+
+      - name: 自检 · check-process-group
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-group.mjs --self-test
+
+      - name: 门禁 · check-settings-snapshot-order（settings/describe 并发快照顺序与每命名空间 revision）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-snapshot-order.mjs
+
+      - name: 自检 · check-settings-snapshot-order
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-snapshot-order.mjs --self-test
+
+      - name: 门禁 · check-settings-subpages（模型 / 预设 / 提供方 / 移除确认子页 1:1 残差）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-subpages.mjs
+
+      - name: 自检 · check-settings-subpages
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-subpages.mjs --self-test
+
+      - name: 门禁 · check-state-error-tokens（state-error / file-upload-track / label-caption 令牌值与使用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-state-error-tokens.mjs
+
+      - name: 自检 · check-state-error-tokens
+        if: ${{ !cancelled() }}
+        run: node tools/check-state-error-tokens.mjs --self-test
+
+      - name: 门禁 · check-sync-contract（云同步云侧契约 + 登录终态 + AGC 配置输出）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-contract.mjs
+
+      - name: 自检 · check-sync-contract
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-contract.mjs --self-test
+
+      - name: 门禁 · check-transcript-pixels（工具行 / 动作卡 / Markdown 像素残差契约）
+        if: ${{ !cancelled() }}
+        run: node tools/check-transcript-pixels.mjs
+
+      - name: 自检 · check-transcript-pixels
+        if: ${{ !cancelled() }}
+        run: node tools/check-transcript-pixels.mjs --self-test
+
+      - name: 门禁 · check-uml-workspace-root（UML hostfs 授权根来自用户所选目录）
+        if: ${{ !cancelled() }}
+        run: node tools/check-uml-workspace-root.mjs
+
+      - name: 自检 · check-uml-workspace-root
+        if: ${{ !cancelled() }}
+        run: node tools/check-uml-workspace-root.mjs --self-test
+
+      - name: 门禁 · check-window-mode（平板保持平板：配置层 / 形态判定层收敛）
+        if: ${{ !cancelled() }}
+        run: node tools/check-window-mode.mjs
+
+      - name: 自检 · check-window-mode
+        if: ${{ !cancelled() }}
+        run: node tools/check-window-mode.mjs --self-test
+
+      - name: 门禁 · check-workspace-browser-fallback（工作区内置浏览器三壳交付接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-browser-fallback.mjs
+
+      - name: 自检 · check-workspace-browser-fallback
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-browser-fallback.mjs --self-test
+
+      - name: 门禁 · check-workspace-dock（右坞 chip / 页签条 / 分栏 / 浮板 / plugin-config 壳）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-dock.mjs
+
+      - name: 自检 · check-workspace-dock
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-dock.mjs --self-test
+
+      - name: 门禁 · check-directory-open-button（共享目录打开按钮 compact 态 / 骨架 / hover+focus 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-directory-open-button.mjs
+
+      - name: 自检 · check-directory-open-button（变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-directory-open-button.mjs --self-test
+
+      - name: 门禁 · check-gate-inventory（工作流引用存在 / 无重复步骤 / check-* 已登记或排除）
+        if: ${{ !cancelled() }}
+        run: node tools/check-gate-inventory.mjs
+
+      - name: 自检 · check-gate-inventory（合成变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-gate-inventory.mjs --self-test
+
+      # 2026-12-16（第 3 轮）：两条设置页门禁的主跑 + 自检已恢复全绿（前一轮因并发改动在
+      # check-gate-inventory 中暂列排除），均为纯源码静态断言，移入工作流并移除排除项。
+      - name: 门禁 · check-settings-pixel-scale（设置导航格 / 分区卡 / 字段卡几何与色阶对齐 WebUI CSS · 31 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-pixel-scale.mjs
+
+      - name: 自检 · check-settings-pixel-scale（31 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-pixel-scale.mjs --self-test
+
+      - name: 门禁 · check-settings-chat-group（ui-chat 五键渲染路径 / 显示与交互分组标题 / 同卡归组 · 30 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-chat-group.mjs
+
+      - name: 自检 · check-settings-chat-group（30 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-chat-group.mjs --self-test
+
+      # 2026-12-16（第 3 轮收尾）：此前漏登记的五条纯源码门禁，主跑 + 自检均为 rc=0，登记进工作流。
+      - name: 门禁 · check-file-other-rows（文件树 other 行模型与墨色 · 33 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-file-other-rows.mjs
+
+      - name: 自检 · check-file-other-rows（33 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-file-other-rows.mjs --self-test
+
+      - name: 门禁 · check-filetree-openable（旧 FileTreePane openable 消费 · 17 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-filetree-openable.mjs
+
+      - name: 自检 · check-filetree-openable（17 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-filetree-openable.mjs --self-test
+
+      - name: 门禁 · check-plugin-headers（插件头部结构 14 条断言）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-headers.mjs
+
+      - name: 自检 · check-plugin-headers（14 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-headers.mjs --self-test
+
+      - name: 门禁 · check-process-strings（进程面板字符串资源 parity · 39 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-strings.mjs
+
+      - name: 自检 · check-process-strings（39 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-strings.mjs --self-test
+
+      - name: 门禁 · check-semantic-colors-remaining（剩余错误/说明语义色迁移点、改引点与保持点 · 67 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-semantic-colors-remaining.mjs
+
+      - name: 自检 · check-semantic-colors-remaining（67 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-semantic-colors-remaining.mjs --self-test
+
+      # 2026-12-16（第 4 轮收尾）：第 4 轮新增的 11 条纯源码门禁，主跑 + 自检均为 rc=0，登记进工作流。
+      - name: 门禁 · check-agent-preset-picker（Composer 预设选择器对齐 AgentPresetSeat · 35 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-agent-preset-picker.mjs
+
+      - name: 自检 · check-agent-preset-picker（35 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-agent-preset-picker.mjs --self-test
+
+      - name: 门禁 · check-browser-tool-states（浏览器工具栏工具钮 hover / disabled 交互态 · 19 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-tool-states.mjs
+
+      - name: 自检 · check-browser-tool-states（19 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-tool-states.mjs --self-test
+
+      - name: 门禁 · check-dialog-chrome（通用对话框关闭钮几何/交互与 Modal 角色标题 · 20 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-chrome.mjs
+
+      - name: 自检 · check-dialog-chrome（20 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-chrome.mjs --self-test
+
+      - name: 门禁 · check-files-preview-typography（文件预览字号三档 / 搜索栏工具钮 / 快捷键面板宽度与成功态令牌 · 23 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-preview-typography.mjs
+
+      - name: 自检 · check-files-preview-typography（23 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-preview-typography.mjs --self-test
+
+      - name: 门禁 · check-focus-ring（共享键盘焦点环方案与首批控件接入 · 21 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring.mjs
+
+      - name: 自检 · check-focus-ring（21 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring.mjs --self-test
+
+      - name: 门禁 · check-language-presets-a11y（语言选择器外观与裸 Text 动作键盘可达 · 17 条变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-language-presets-a11y.mjs
+
+      - name: 自检 · check-language-presets-a11y（17 条变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-language-presets-a11y.mjs --self-test
+
+      - name: 门禁 · check-live-regions（动态反馈播报语义与 QueueDock 动作钮 hover/禁用态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-regions.mjs
+
+      - name: 自检 · check-live-regions（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-regions.mjs --self-test
+
+      - name: 门禁 · check-modal-viewport-widths（弹层/面板宽度视口收敛 · 22 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-modal-viewport-widths.mjs
+
+      - name: 自检 · check-modal-viewport-widths（22 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-modal-viewport-widths.mjs --self-test
+
+      - name: 门禁 · check-piapi-artifacts-a11y（PiAi 错误色 / 行头 border-l3 / 交付物展开钮无障碍契约 · 19 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-piapi-artifacts-a11y.mjs
+
+      - name: 自检 · check-piapi-artifacts-a11y（19 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-piapi-artifacts-a11y.mjs --self-test
+
+      - name: 门禁 · check-plugin-header-copy（插件安装向导/更新/卸载弹层精确文案与 Modal 语义 · 10 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-header-copy.mjs
+
+      - name: 自检 · check-plugin-header-copy（10 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-header-copy.mjs --self-test
+
+      - name: 门禁 · check-workspace-picker（Hero 工作区选择器度量/状态/键盘/回调 · 25 个变异体 + 阴性对照）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-picker.mjs
+
+      - name: 自检 · check-workspace-picker（25 个变异体 + 阴性对照逐条符合期望）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-picker.mjs --self-test
+
+      # 2026-12-16（第 5 轮收尾）：第 5 轮新增的 12 条纯源码门禁，主跑 + 自检均为 rc=0，
+      # 登记进工作流；另将已修复自检锚点的 check-theme-locale-copy 一并登记并移出排除清单。
+      # 注：check-markdown-stream-performance / check-theme-locale-copy 需要 Node ≥ 22.13
+      # （stripTypeScriptTypes），本工作流 setup-node 为 24。
+      - name: 门禁 · check-dialog-escape（自定义对话框物理键盘 Escape 关闭 · 各弹层接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape.mjs
+
+      - name: 自检 · check-dialog-escape（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape.mjs --self-test
+
+      - name: 门禁 · check-dialog-visuals-2（对话框 / 引导 / 关闭钮 / 额度提示条 / 终端 / 交付物视觉 1:1）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-visuals-2.mjs
+
+      - name: 自检 · check-dialog-visuals-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-visuals-2.mjs --self-test
+
+      - name: 门禁 · check-files-pane-performance（文件面板大目录与预览切换性能不退化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane-performance.mjs
+
+      - name: 自检 · check-files-pane-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-pane-performance.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-2（键盘焦点环第二批接入 · 5 个目标文件）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-2.mjs
+
+      - name: 自检 · check-focus-ring-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-2.mjs --self-test
+
+      - name: 门禁 · check-markdown-stream-performance（流式 Markdown：无选区清理 / 块级缓存 / 派生键缓存）
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-stream-performance.mjs
+
+      - name: 自检 · check-markdown-stream-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-markdown-stream-performance.mjs --self-test
+
+      - name: 门禁 · check-plugins-pane-performance（PluginsPane 列表缩放与 hover 性能约束）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-performance.mjs
+
+      - name: 自检 · check-plugins-pane-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-performance.mjs --self-test
+
+      - name: 门禁 · check-preset-visuals-2（预设卡 Tag / 预设引导 SegmentedTabs 与排版 / 关闭钮与 hover）
+        if: ${{ !cancelled() }}
+        run: node tools/check-preset-visuals-2.mjs
+
+      - name: 自检 · check-preset-visuals-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-preset-visuals-2.mjs --self-test
+
+      - name: 门禁 · check-process-conversation-performance（ProcessPane / ConversationPane hover 隔离与行计算缓存）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-conversation-performance.mjs
+
+      - name: 自检 · check-process-conversation-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-process-conversation-performance.mjs --self-test
+
+      - name: 门禁 · check-settings-row-metrics（设置通用行度量与 PreferenceRow 装饰收口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-row-metrics.mjs
+
+      - name: 自检 · check-settings-row-metrics（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-row-metrics.mjs --self-test
+
+      - name: 门禁 · check-theme-permission-visuals（主题 / 字号 / 权限设置视觉 1:1 与令牌）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-permission-visuals.mjs
+
+      - name: 自检 · check-theme-permission-visuals（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-permission-visuals.mjs --self-test
+
+      - name: 门禁 · check-toast-visuals（Toast 图标色 / 入场动画 / 视口宽度约束 / 额度提示按钮）
+        if: ${{ !cancelled() }}
+        run: node tools/check-toast-visuals.mjs
+
+      - name: 自检 · check-toast-visuals（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-toast-visuals.mjs --self-test
+
+      - name: 门禁 · check-warn-tokens（state-warn-primary / state-warn-label 令牌值与使用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-warn-tokens.mjs
+
+      - name: 自检 · check-warn-tokens（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-warn-tokens.mjs --self-test
+
+      - name: 门禁 · check-theme-locale-copy（外观 / 字体段跟随应用内语言 · 八语字典与 builder 文案通路）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-locale-copy.mjs
+
+      - name: 自检 · check-theme-locale-copy（14 个变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-theme-locale-copy.mjs --self-test
+
+      # 2026-12-17（第 6 轮收尾）：第 6 轮新增的 16 条纯源码门禁，主跑 + 自检均为 rc=0，
+      # 登记进工作流；注：check-radius-xs / check-streaming-performance-2 等不需要核心树、
+      # 设备或 SDK，与 setup-node 24（Node ≥ 22.13 的 stripTypeScriptTypes）兼容。
+      - name: 门禁 · check-conversation-a11y（会话 / 输入区无障碍收口 · 占位禁用 / 焦点环 / 提示播报 / TeamDisableDialog）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-a11y.mjs
+
+      - name: 自检 · check-conversation-a11y（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-a11y.mjs --self-test
+
+      - name: 门禁 · check-dark-leftovers（深色 / 图标剩余项：拖放指示线 / warn 档 / 幽灵按钮文字档 / shimmer 基色）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-leftovers.mjs
+
+      - name: 自检 · check-dark-leftovers（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-leftovers.mjs --self-test
+
+      - name: 门禁 · check-dark-media-colors（深色媒体与图标染色 · SVG 取色 / 鲸鱼 WebP 指纹 / 令牌调用点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-media-colors.mjs
+
+      - name: 自检 · check-dark-media-colors（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dark-media-colors.mjs --self-test
+
+      - name: 门禁 · check-dialog-escape-2（剩余设置 / 预设 / 日程 / 额度 / 引导弹层物理键盘 Escape 关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-2.mjs
+
+      - name: 自检 · check-dialog-escape-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-2.mjs --self-test
+
+      - name: 门禁 · check-dialog-escape-3（非插件弹层 DIALOG / ALERT_DIALOG 语义与物理键盘 Escape 关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-3.mjs
+
+      - name: 自检 · check-dialog-escape-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-3.mjs --self-test
+
+      - name: 门禁 · check-dialog-escape-4（TerminalLinkDialog DIALOG 语义 / 无障碍名与 Escape 关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-4.mjs
+
+      - name: 自检 · check-dialog-escape-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-dialog-escape-4.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-3（键盘焦点环第三批接入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-3.mjs
+
+      - name: 自检 · check-focus-ring-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-3.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-4（键盘焦点环第四批接入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-4.mjs
+
+      - name: 自检 · check-focus-ring-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-4.mjs --self-test
+
+      - name: 门禁 · check-plugin-install-market-deep（插件安装弹层 / 市场详情深度对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-install-market-deep.mjs
+
+      - name: 自检 · check-plugin-install-market-deep（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-install-market-deep.mjs --self-test
+
+      - name: 门禁 · check-plugin-page-deep（插件管理页 / 维护弹层深水区对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-page-deep.mjs
+
+      - name: 自检 · check-plugin-page-deep（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-page-deep.mjs --self-test
+
+      - name: 门禁 · check-provider-a11y（设置→模型页可点击行 / 文本动作与 PiAiProviderSheet 无障碍键盘）
+        if: ${{ !cancelled() }}
+        run: node tools/check-provider-a11y.mjs
+
+      - name: 自检 · check-provider-a11y（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-provider-a11y.mjs --self-test
+
+      - name: 门禁 · check-radius-xs（Radius.XS 与 WebUI radius-xs 4px 一致及审过的显式例外清单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-xs.mjs
+
+      - name: 自检 · check-radius-xs（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-xs.mjs --self-test
+
+      - name: 门禁 · check-remaining-performance（第六轮剩余热路径性能等价优化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remaining-performance.mjs
+
+      - name: 自检 · check-remaining-performance（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remaining-performance.mjs --self-test
+
+      - name: 门禁 · check-p3-performance-redundancy（P3 冷启 / 长历史 / 切会话 / 槽位挂载冗余收口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-p3-performance-redundancy.mjs
+
+      - name: 自检 · check-p3-performance-redundancy（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-p3-performance-redundancy.mjs --self-test
+
+      - name: 门禁 · check-streaming-performance-2（第六轮流式 / 会话性能 follow-up）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-2.mjs
+
+      - name: 自检 · check-streaming-performance-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-2.mjs --self-test
+
+      - name: 门禁 · check-visual-followup-a（视觉 follow-up A：交互 / 审批 / 目标栏 / 回复动作 / Plan chip）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-a.mjs
+
+      - name: 自检 · check-visual-followup-a（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-a.mjs --self-test
+
+      - name: 门禁 · check-visual-followup-b（视觉 follow-up B：diff / 反馈 / 浏览器 / 模型设置 / Modal）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-b.mjs
+
+      - name: 自检 · check-visual-followup-b（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-followup-b.mjs --self-test
+
+      # 2026-12-17（第 7 轮收尾）：第 7 轮新增的 9 条纯源码门禁，主跑 + 自检均为 rc=0，
+      # 登记进工作流；均不需要核心树、设备或 SDK，与 setup-node 24（Node ≥ 22.13 的
+      # stripTypeScriptTypes）兼容。
+      - name: 门禁 · check-a11y-followup（第 7 轮无障碍 follow-up：焦点归还 / 播报 / 读屏语义）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup.mjs
+
+      - name: 自检 · check-a11y-followup（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup.mjs --self-test
+
+      - name: 门禁 · check-a11y-labels（设置 / Provider / Cloud / 语音无障碍标签与动态播报）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-labels.mjs
+
+      - name: 自检 · check-a11y-labels（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-labels.mjs --self-test
+
+      - name: 门禁 · check-a11y-misc（第 7 轮无障碍杂项落地）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-misc.mjs
+
+      - name: 自检 · check-a11y-misc（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-misc.mjs --self-test
+
+      - name: 门禁 · check-focus-ring-5（键盘焦点环第五批接入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-5.mjs
+
+      - name: 自检 · check-focus-ring-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-ring-5.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-impl（第 7 轮插件深水区 P1 follow-up 实现）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-impl.mjs
+
+      - name: 自检 · check-plugin-followup-impl（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-impl.mjs --self-test
+
+      - name: 门禁 · check-plugin-version-meta（插件版本扫描字段 / 发布与不可安装原因 / info·success tint）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-version-meta.mjs
+
+      - name: 自检 · check-plugin-version-meta（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-version-meta.mjs --self-test
+
+      - name: 门禁 · check-streaming-performance-3（第七轮流式 / 会话性能残余行为等价）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-3.mjs
+
+      - name: 自检 · check-streaming-performance-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-3.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl（第 7 轮视觉 / 深色 follow-up 落地）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl.mjs
+
+      - name: 自检 · check-visual-dark-impl（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl.mjs --self-test
+
+      - name: 门禁 · check-workspace-a11y（Workspace / TrajectoryInspector 无障碍与零使用清理）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-a11y.mjs
+
+      - name: 自检 · check-workspace-a11y（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-a11y.mjs --self-test
+
+      # 2026-12-17（第 8 轮收尾）：第 8 轮新增的 4 条纯源码门禁，主跑 + 自检均为 rc=0，
+      # 登记进工作流；均不需要核心树、设备或 SDK，与 setup-node 24（Node ≥ 22.13 的
+      # stripTypeScriptTypes）兼容。
+      - name: 门禁 · check-a11y-followup-2（第 8 轮非插件无障碍 follow-up：焦点环 / 角色 / 播报 / 键盘 / 表单关联）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-2.mjs
+
+      - name: 自检 · check-a11y-followup-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-2.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-4（第 8 轮插件 follow-up 4：detail-file 桥接 / PF-12·16·19 / 警示面与文案对称）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-4.mjs
+
+      - name: 自检 · check-plugin-followup-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-4.mjs --self-test
+
+      - name: 门禁 · check-streaming-performance-4（第 8 轮流式 / 会话性能行为等价）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-4.mjs
+
+      - name: 自检 · check-streaming-performance-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-4.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-2（第 8 轮视觉 / 深色与无障碍残留落地）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-2.mjs
+
+      - name: 自检 · check-visual-dark-impl-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-2.mjs --self-test
+
+      # 2026-12-17（第 9 轮收尾）：第 9 轮新增的 6 条纯源码门禁，主跑 + 自检均随源码提交；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-phone-shell-parity（第 9 轮手机原生壳返回键 / 主题 / 选择器与本地化资源一致性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity.mjs
+
+      - name: 自检 · check-phone-shell-parity（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-5（第 9 轮插件 follow-up 5）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-5.mjs
+
+      - name: 自检 · check-plugin-followup-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-5.mjs --self-test
+
+      - name: 门禁 · check-streaming-performance-5（第 9 轮流式 / 会话增量重投行为等价）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-5.mjs
+
+      - name: 自检 · check-streaming-performance-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-streaming-performance-5.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-3（第 9 轮视觉 / 深色 follow-up 落地 3）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-3.mjs
+
+      - name: 自检 · check-visual-dark-impl-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-3.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-4（第 9 轮视觉 / 深色 follow-up 落地 4）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-4.mjs
+
+      - name: 自检 · check-visual-dark-impl-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-4.mjs --self-test
+
+      # 2026-12-17（第 10 轮收尾）：R10-1 主按钮 primary token 收口 + 文件预览/状态错误色残留；纯源码门禁，主跑 + 自检随源码提交。
+      - name: 门禁 · check-visual-dark-impl-5（第 10 轮主按钮 primary token 收口 / 文件预览与状态错误色残留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-5.mjs
+
+      - name: 自检 · check-visual-dark-impl-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-5.mjs --self-test
+
+      - name: 门禁 · check-workspace-a11y-2（第 9 轮 Workspace 剩余无障碍 / 菜单图标 / 深色资源）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-a11y-2.mjs
+
+      - name: 自检 · check-workspace-a11y-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-a11y-2.mjs --self-test
+
+      # 2026-12-18（第 11 轮收尾）：第 11 轮新增的 4 条纯源码门禁，主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-plugin-followup-6（第 11 轮插件 follow-up 6：维护/安装/设置卡与深色）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-6.mjs
+
+      - name: 自检 · check-plugin-followup-6（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-6.mjs --self-test
+
+      - name: 门禁 · check-phone-shell-parity-2（第 11 轮手机原生壳主题采样 / 扫描垫片 / 浮层 a11y）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-2.mjs
+
+      - name: 自检 · check-phone-shell-parity-2（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-2.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-6（第 11 轮视觉 / 深色 follow-up 落地 6）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-6.mjs
+
+      - name: 自检 · check-visual-dark-impl-6（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-6.mjs --self-test
+
+      - name: 门禁 · check-a11y-followup-3（第 11 轮桌面无障碍 follow-up 3：焦点环 / 播报 / 表单关联）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-3.mjs
+
+      - name: 自检 · check-a11y-followup-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-3.mjs --self-test
+
+      # 2026-12-18（第 12 轮收尾）：第 12 轮新增的 9 条纯源码门禁，主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-minor-followup-1（第 12 轮 minor follow-up 1：工作簿提示底色 / 语言重置 / 菜单语义）
+        if: ${{ !cancelled() }}
+        run: node tools/check-minor-followup-1.mjs
+
+      - name: 自检 · check-minor-followup-1（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-minor-followup-1.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-7（第 12 轮视觉 / 深色 follow-up 落地 7：Timeline / Schedule / 插件 / 表单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-7.mjs
+
+      - name: 自检 · check-visual-dark-impl-7（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-7.mjs --self-test
+
+      - name: 门禁 · check-phone-shell-parity-3（第 12 轮手机原生壳语言 / 主题 / 页面背景）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-3.mjs
+
+      - name: 自检 · check-phone-shell-parity-3（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-3.mjs --self-test
+
+      - name: 门禁 · check-a11y-followup-4（第 12 轮桌面无障碍 follow-up 4：焦点环 / 角色 / 错误关联 / 播报）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-4.mjs
+
+      - name: 自检 · check-a11y-followup-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-4.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-8（第 12 轮视觉 / 深色 follow-up 落地 8：轨迹 / HoverCard / tooltip / spinner）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-8.mjs
+
+      - name: 自检 · check-visual-dark-impl-8（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-8.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-7（第 12 轮插件 follow-up 7：状态文案 / 错误码 / 草稿生命周期 / 组件开关）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-7.mjs
+
+      - name: 自检 · check-plugin-followup-7（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-7.mjs --self-test
+
+      - name: 门禁 · check-a11y-followup-5（第 12 轮无障碍 / 深色残差 follow-up 5：隐藏轨迹表 / 弹窗角色 / 折叠状态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-5.mjs
+
+      - name: 自检 · check-a11y-followup-5（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-a11y-followup-5.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-9（第 12 轮深色残差 9：Onboarding / Files / Pdf / Timeline / Voice 加载指示器）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-9.mjs
+
+      - name: 自检 · check-visual-dark-impl-9（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-9.mjs --self-test
+
+      - name: 门禁 · check-visual-dark-impl-10（第 12 轮深色残差 10：插件市场 / 插件页 / Cot 加载指示器与既有视觉锚点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-10.mjs
+
+      - name: 自检 · check-visual-dark-impl-10（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-dark-impl-10.mjs --self-test
+
+      # 2026-12-18（第 14 轮收尾）：第 14 轮新增的 6 条纯源码门禁，主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-account-r14（第 14 轮交互 / 账户 / 引导 / 反馈 / 预设 / 浏览器 / 命令面板视觉与无障碍）
+        if: ${{ !cancelled() }}
+        run: node tools/check-account-r14.mjs
+
+      - name: 自检 · check-account-r14（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-account-r14.mjs --self-test
+
+      - name: 门禁 · check-files-r14（第 14 轮文件 / 预览 / 附件 / 变更修复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-r14.mjs
+
+      - name: 自检 · check-files-r14（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-r14.mjs --self-test
+
+      - name: 门禁 · check-phone-shell-parity-4（第 14 轮手机壳侧栏切换意图 / 本地化 / 性能 / 回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-4.mjs
+
+      - name: 自检 · check-phone-shell-parity-4（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-shell-parity-4.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-r14（第 14 轮插件全面收口：R13 插件 / 视觉 / 无障碍 / 深色 / 本地化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-r14.mjs
+
+      - name: 自检 · check-plugin-followup-r14（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-r14.mjs --self-test
+
+      - name: 门禁 · check-r14-timeline（第 14 轮 Timeline / Workspace / Schedule 修复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-r14-timeline.mjs
+
+      - name: 自检 · check-r14-timeline（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-r14-timeline.mjs --self-test
+
+      - name: 门禁 · check-sync-localization（第 14 轮 platform sync 本地化收口：LOC-09）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-localization.mjs
+
+      - name: 自检 · check-sync-localization（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-localization.mjs --self-test
+
+      # 2026-12-18（第 16 轮收尾）：第 16 轮新增的 6 条纯源码门禁，主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-account-r16（第 16 轮交互 / 账户 / 引导 / 反馈 / 预设 / 命令面板 / 死色键清理）
+        if: ${{ !cancelled() }}
+        run: node tools/check-account-r16.mjs
+
+      - name: 自检 · check-account-r16（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-account-r16.mjs --self-test
+
+      - name: 门禁 · check-chat-r16（第 16 轮聊天 / 转录 / 过程 / 控件修复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-chat-r16.mjs
+
+      - name: 自检 · check-chat-r16（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-chat-r16.mjs --self-test
+
+      - name: 门禁 · check-files-r16（第 16 轮文件 / 预览 / 附件 / FileNavigator 修复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-r16.mjs
+
+      - name: 自检 · check-files-r16（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-files-r16.mjs --self-test
+
+      - name: 门禁 · check-plugin-followup-r16（第 16 轮插件 follow-up：F-01..F-10 / a11y / 深色 / 本地化 / 性能）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-r16.mjs
+
+      - name: 自检 · check-plugin-followup-r16（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-followup-r16.mjs --self-test
+
+      - name: 门禁 · check-resource-parity（四模块 base↔en 资源键集 / 占位符 / 额外语言子集 parity）
+        if: ${{ !cancelled() }}
+        run: node tools/check-resource-parity.mjs
+
+      - name: 自检 · check-resource-parity（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-resource-parity.mjs --self-test
+
+      - name: 门禁 · check-settings-r16（第 16 轮设置令牌 / 诊断行高 / 主题提示本地化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-r16.mjs
+
+      - name: 自检 · check-settings-r16（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-r16.mjs --self-test
+
+      - name: 门禁 · check-icon-tint-r17（第 17 轮图标着色：Image 用 colorFilter 保留 SVG 描边 + Schedule 新建 split）
+        if: ${{ !cancelled() }}
+        run: node tools/check-icon-tint-r17.mjs
+
+      - name: 自检 · check-icon-tint-r17（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-icon-tint-r17.mjs --self-test
+
+      - name: 门禁 · check-plugin-controls-r17（第 17 轮插件 UI：刷新 addButton h32/r12/outline + 添加插件 split + 图标 colorFilter）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-controls-r17.mjs
+
+      - name: 自检 · check-plugin-controls-r17（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-controls-r17.mjs --self-test
+
+      - name: 门禁 · check-radius-controls-r17（第 17 轮圆角/控件几何：设置导航 / 搜索框 / 分段 / Cordis / 终端 / 快捷键 / 复制钮 / 模态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-controls-r17.mjs
+
+      - name: 自检 · check-radius-controls-r17（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-radius-controls-r17.mjs --self-test
+
+      - name: 门禁 · check-resource-lookup-r18（第 18 轮资源解析：getStringSync 只接数值 id / .id，禁 ResourceStr 直传）
+        if: ${{ !cancelled() }}
+        run: node tools/check-resource-lookup-r18.mjs
+
+      - name: 自检 · check-resource-lookup-r18（旧模型选择器与变量直传/直接 $r 变异体必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-resource-lookup-r18.mjs --self-test
+
+      - name: 门禁 · check-settings-typography-r19（第 19 轮设置/插件设置排版 + Workspace 搜索 header）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-typography-r19.mjs
+
+      - name: 自检 · check-settings-typography-r19（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-typography-r19.mjs --self-test
+
+      - name: 门禁 · check-cordis-schedule-r19（第 19 轮 Cordis 文字型动作胶囊 + Schedule 新建 split 右箭头菜单）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cordis-schedule-r19.mjs
+
+      - name: 自检 · check-cordis-schedule-r19（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cordis-schedule-r19.mjs --self-test
+
+      - name: 门禁 · check-plugin-probe-r20（插件槽位探针无障碍 / 探测 WebView 卸载去重 / 刷新钮播报）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-probe-r20.mjs
+
+      - name: 自检 · check-plugin-probe-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-probe-r20.mjs --self-test
+
+      - name: 门禁 · check-settings-announce-r20（设置写入播报 + 隐藏预检 WebView 轮询）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-announce-r20.mjs
+
+      - name: 自检 · check-settings-announce-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-announce-r20.mjs --self-test
+
+      - name: 门禁 · check-focus-roles-r20（插件 split / 菜单语义 + 焦点环残留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-roles-r20.mjs
+
+      - name: 自检 · check-focus-roles-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-focus-roles-r20.mjs --self-test
+
+      - name: 门禁 · check-schedule-virtual-r20（Schedule 行列表虚拟化 + 新建 split 分组/弹出菜单语义）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-virtual-r20.mjs
+
+      - name: 自检 · check-schedule-virtual-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-virtual-r20.mjs --self-test
+
+      - name: 门禁 · check-timeline-virtual-r20（Timeline 主列表虚拟化 List + LazyForEach + IDataSource）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-virtual-r20.mjs
+
+      - name: 自检 · check-timeline-virtual-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-virtual-r20.mjs --self-test
+
+      - name: 门禁 · check-visual-r20（第 20 轮 R19 视觉审计 4 文件残差修复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-r20.mjs
+
+      - name: 自检 · check-visual-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-visual-r20.mjs --self-test
+
+      - name: 门禁 · check-phone-profile-strings-r20（手机 6 语言 profile 引用键）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-profile-strings-r20.mjs
+
+      - name: 自检 · check-phone-profile-strings-r20（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-profile-strings-r20.mjs --self-test
+
+      - name: 门禁 · check-entry-webapp-r21（entry WebApp 返回胶囊箭头着色 + 选择器/渲染退出中文本地化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-webapp-r21.mjs
+
+      - name: 自检 · check-entry-webapp-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-webapp-r21.mjs --self-test
+
+      - name: 门禁 · check-plugin-dark-r21（NavCell 去描边/hover、重试蓝、AddMenu hover、Cordis 入口、Schedule chip hover）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-dark-r21.mjs
+
+      - name: 自检 · check-plugin-dark-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-dark-r21.mjs --self-test
+
+      - name: 门禁 · check-settings-dark-r21（设置 tab hover、Workspace 搜索 token、CloudSync 登录、Timeline 开关）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-dark-r21.mjs
+
+      - name: 自检 · check-settings-dark-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-dark-r21.mjs --self-test
+
+      - name: 门禁 · check-desktop-l10n-r21（Desktop 6 文件兜底中文本地化）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-l10n-r21.mjs
+
+      - name: 自检 · check-desktop-l10n-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-desktop-l10n-r21.mjs --self-test
+
+      - name: 门禁 · check-phone-visual-r21（手机系统背景/主按钮反色/门禁覆盖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-visual-r21.mjs
+
+      - name: 自检 · check-phone-visual-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-visual-r21.mjs --self-test
+
+      - name: 门禁 · check-shared-string-parity-r21（entry↔phone/tablet 共享字符串对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-shared-string-parity-r21.mjs
+
+      - name: 自检 · check-shared-string-parity-r21（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-shared-string-parity-r21.mjs --self-test
+
+      - name: 门禁 · check-settings-precheck-r22（设置预检信号驱动刷新 + 隐藏卸载 + 播报不回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-precheck-r22.mjs
+
+      - name: 自检 · check-settings-precheck-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-precheck-r22.mjs --self-test
+
+      - name: 门禁 · check-timeline-focus-r22（Timeline 报告正文随视图刷新 + 返回焦点逐帧归还）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r22.mjs
+
+      - name: 自检 · check-timeline-focus-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r22.mjs --self-test
+
+      - name: 门禁 · check-plugin-slots-r22（插件槽位 pluginEpoch / 空探针软等待 / 刷新播报节流）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slots-r22.mjs
+
+      - name: 自检 · check-plugin-slots-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slots-r22.mjs --self-test
+
+      - name: 门禁 · check-phone-tools-r22（QA identity 8 profile + 玻璃诊断桥实际暴露面 + 六语/hostruntime 校验）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-r22.mjs
+
+      - name: 自检 · check-phone-tools-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-r22.mjs --self-test
+
+      - name: 门禁 · check-schedule-cordis-r22（Schedule List 选项 / 差量刷新 + Cordis 折叠钮焦点环）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-cordis-r22.mjs
+
+      - name: 自检 · check-schedule-cordis-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-cordis-r22.mjs --self-test
+
+      - name: 门禁 · check-ai-observer-r22（entry/phone AI 声明垫片观察器过滤 / 同拍缓存 / 150ms 合并）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-observer-r22.mjs
+
+      - name: 自检 · check-ai-observer-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ai-observer-r22.mjs --self-test
+
+      - name: 门禁 · check-tablet-ai-observer-r22（tablet AI 声明垫片观察器过滤 / 同拍缓存 / 150ms 合并同步）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-ai-observer-r22.mjs
+
+      - name: 自检 · check-tablet-ai-observer-r22（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tablet-ai-observer-r22.mjs --self-test
+
+      - name: 门禁 · check-plugin-slot-gating-r23（插件槽位门控 / hasThirdPartyBundles 收紧 / AddMenu catalogEpoch）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slot-gating-r23.mjs
+
+      - name: 自检 · check-plugin-slot-gating-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-slot-gating-r23.mjs --self-test
+
+      - name: 门禁 · check-native-focus-poll-r23（插件原生面焦点环 / 菜单兜底 hover / 900ms 降频轮询 / hover 复位）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-focus-poll-r23.mjs
+
+      - name: 自检 · check-native-focus-poll-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-focus-poll-r23.mjs --self-test
+
+      - name: 门禁 · check-phone-fallback-r23（phone 回退弹层表面层级 / 模态焦点隔离 / 按钮单行）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-fallback-r23.mjs
+
+      - name: 自检 · check-phone-fallback-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-fallback-r23.mjs --self-test
+
+      - name: 门禁 · check-settings-poll-r23（设置域槽 800ms 轮询可见 / active / 前台闸门）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-poll-r23.mjs
+
+      - name: 自检 · check-settings-poll-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-poll-r23.mjs --self-test
+
+      - name: 门禁 · check-conversation-perf-r23（流式发布快照等值短路 + 右坞 live 通道）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-perf-r23.mjs
+
+      - name: 自检 · check-conversation-perf-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-perf-r23.mjs --self-test
+
+      - name: 门禁 · check-timeline-focus-r23（Timeline 报告详情返回标尺焦点 + 内容指纹）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r23.mjs
+
+      - name: 自检 · check-timeline-focus-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-focus-r23.mjs --self-test
+
+      - name: 门禁 · check-phone-tools-gate-r23（check-phone-tools-r22 干净检出可用性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-gate-r23.mjs
+
+      - name: 自检 · check-phone-tools-gate-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-tools-gate-r23.mjs --self-test
+
+      - name: 门禁 · check-empty-probe-r23（空贡献探针有界宽限静默卸载）
+        if: ${{ !cancelled() }}
+        run: node tools/check-empty-probe-r23.mjs
+
+      - name: 自检 · check-empty-probe-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-empty-probe-r23.mjs --self-test
+
+      - name: 门禁 · check-precheck-reload-r23（设置预检按需最小刷新）
+        if: ${{ !cancelled() }}
+        run: node tools/check-precheck-reload-r23.mjs
+
+      - name: 自检 · check-precheck-reload-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-precheck-reload-r23.mjs --self-test
+
+      - name: 门禁 · check-schedule-columns-r23（Schedule 两栏条件 + 详情开/关焦点管理）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-columns-r23.mjs
+
+      - name: 自检 · check-schedule-columns-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-schedule-columns-r23.mjs --self-test
+
+      - name: 门禁 · check-conversation-region-focus-r23（隐藏 conversation-region 探针退出 Tab / 焦点 / 读屏）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-region-focus-r23.mjs
+
+      - name: 自检 · check-conversation-region-focus-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-region-focus-r23.mjs --self-test
+
+      - name: 门禁 · check-external-directory-modal-r23（外部目录模态焦点 / 读屏隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-external-directory-modal-r23.mjs
+
+      - name: 自检 · check-external-directory-modal-r23（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-external-directory-modal-r23.mjs --self-test
+
+      - name: 门禁 · check-plugin-focus-batch-r24（插件/市场/终端/大纲与插件设置补 focusBox 焦点环）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-focus-batch-r24.mjs
+
+      - name: 自检 · check-plugin-focus-batch-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-focus-batch-r24.mjs --self-test
+
+      - name: 门禁 · check-plugin-hidden-web-r24（1vp 自举与被动整壳槽退出 Tab / 读屏 / 命中）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-hidden-web-r24.mjs
+
+      - name: 自检 · check-plugin-hidden-web-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-hidden-web-r24.mjs --self-test
+
+      - name: 门禁 · check-settings-web-focus-r24（设置域槽逐槽 Web 焦点 / Tab 序 / 读屏门控）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-web-focus-r24.mjs
+
+      - name: 自检 · check-settings-web-focus-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-web-focus-r24.mjs --self-test
+
+      - name: 门禁 · check-entry-tablet-modals-r24（entry/tablet 目录弹层与 CloudSync 模态焦点隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-tablet-modals-r24.mjs
+
+      - name: 自检 · check-entry-tablet-modals-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-entry-tablet-modals-r24.mjs --self-test
+
+      - name: 门禁 · check-phone-cloudsync-modal-r24（phone 云同步浮层模态焦点 / 读屏隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-cloudsync-modal-r24.mjs
+
+      - name: 自检 · check-phone-cloudsync-modal-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-cloudsync-modal-r24.mjs --self-test
+
+      - name: 门禁 · check-conversation-probe-focus-r24（conversation-region 探针禁 enabled 隐藏与 1vp/0×0 探针不进 Tab）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-probe-focus-r24.mjs
+
+      - name: 自检 · check-conversation-probe-focus-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-conversation-probe-focus-r24.mjs --self-test
+
+      - name: 门禁 · check-llm-models-event-r24（llm/models-updated 白名单与模型目录刷新）
+        if: ${{ !cancelled() }}
+        run: node tools/check-llm-models-event-r24.mjs
+
+      - name: 自检 · check-llm-models-event-r24（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-llm-models-event-r24.mjs --self-test
+
+      # 2026-12-18（第 25 轮收尾）：第 25 轮新增的 6 条纯源码门禁（兼容插件 / 插件设置页性能），
+      # 主跑 + 自检均为 rc=0；均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-runtime-r25（设置页第三方插件分区常驻复用：零重载 / 隐藏隔离 / 导航行稳定 key）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-runtime-r25.mjs
+
+      - name: 自检 · check-settings-runtime-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-runtime-r25.mjs --self-test
+
+      - name: 门禁 · check-native-plugin-surface-perf-r25（插件表面切换下一帧刷新 / 稳态退避 / 隐藏停止轮询）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-perf-r25.mjs
+
+      - name: 自检 · check-native-plugin-surface-perf-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-perf-r25.mjs --self-test
+
+      - name: 门禁 · check-settings-domain-adaptive-r25（设置域槽自适应刷新与隐藏停止轮询）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-adaptive-r25.mjs
+
+      - name: 自检 · check-settings-domain-adaptive-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-domain-adaptive-r25.mjs --self-test
+
+      - name: 门禁 · check-native-plugin-surface-dom-r25（plugin-manager-slot 缓存 / 缩圈 / 去重与快照去抖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-dom-r25.mjs
+
+      - name: 自检 · check-native-plugin-surface-dom-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-native-plugin-surface-dom-r25.mjs --self-test
+
+      - name: 门禁 · check-plugins-pane-fanout-r25（PluginsPane 原版 WebView 扇出按需挂载收敛）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-fanout-r25.mjs
+
+      - name: 自检 · check-plugins-pane-fanout-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugins-pane-fanout-r25.mjs --self-test
+
+      - name: 门禁 · check-zero-thirdparty-surfaces-r25（零第三方不挂整页宿主 / 零贡献零轮询 / 可恢复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-zero-thirdparty-surfaces-r25.mjs
+
+      - name: 自检 · check-zero-thirdparty-surfaces-r25（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-zero-thirdparty-surfaces-r25.mjs --self-test
+
+      # 2026-12-18（第 26 轮收尾）：第 26 轮新增的 3 条纯源码门禁（设置页空闲预热 / 插件详情扇出 /
+      # 主区 live 通道局部刷新），主跑 + 自检均为 rc=0；均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-prewarm-r26（设置页插件原版分区空闲预热：真实目录 / 隐藏隔离 / 取消撤销）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-prewarm-r26.mjs
+
+      - name: 自检 · check-settings-prewarm-r26（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-prewarm-r26.mjs --self-test
+
+      - name: 门禁 · check-plugin-detail-fanout-r26（插件详情按出口掩码收敛：探针确认后卸载 / 启停恢复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-detail-fanout-r26.mjs
+
+      - name: 自检 · check-plugin-detail-fanout-r26（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-detail-fanout-r26.mjs --self-test
+
+      - name: 门禁 · check-main-live-rebuild-r26（主区 live 只局部刷新 / 等值不重建 / 无每拍闭包）
+        if: ${{ !cancelled() }}
+        run: node tools/check-main-live-rebuild-r26.mjs
+
+      - name: 自检 · check-main-live-rebuild-r26（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-main-live-rebuild-r26.mjs --self-test
+
+      # 2026-12-18（第 27 轮收尾）：第 27 轮新增的 3 条纯源码门禁（设置首开整页并发 3→1 /
+      # Timeline 进度 tick 不换 key / 主会话 transcript 稳定 key），主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-shared-probe-r27（设置首开整页并发 3→1：C 兼任目录 / 域预检，A/B 缺席兜底）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-shared-probe-r27.mjs
+
+      - name: 自检 · check-settings-shared-probe-r27（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-shared-probe-r27.mjs --self-test
+
+      - name: 门禁 · check-timeline-progress-key-r27（Timeline 进度 tick 不换 key：结构签名 gating + 实时行/详情/标尺视图）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-progress-key-r27.mjs
+
+      - name: 自检 · check-timeline-progress-key-r27（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-progress-key-r27.mjs --self-test
+
+      - name: 门禁 · check-transcript-stable-key-r27（主会话 transcript 行/推理头稳定 key，保留流式焦点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-transcript-stable-key-r27.mjs
+
+      - name: 自检 · check-transcript-stable-key-r27（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-transcript-stable-key-r27.mjs --self-test
+
+      # 2026-12-18（第 28 轮收尾）：第 28 轮新增的 2 条门禁（设置暖池关闭重开复用 /
+      # 宿主 client 清单只读 RPC），主跑 + 自检均为 rc=0；均不需要设备或 SDK。
+      # check-settings-warmpool-r28 为纯源码；check-surface-manifest-rpc-r28 的可执行项需要
+      # 核心树 node_modules（dist/core/work/dsh-core-*/node_modules），干净克隆缺失时该项判红。
+      - name: 门禁 · check-settings-warmpool-r28（设置暖池关闭重开复用：停放停表 / 条件释放 / 零第三方不保活 / 不冻结）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-warmpool-r28.mjs
+
+      - name: 自检 · check-settings-warmpool-r28（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-warmpool-r28.mjs --self-test
+
+      - name: 门禁 · check-surface-manifest-rpc-r28（宿主 client 清单只读 RPC：SRC 描述符 / 第三方过滤 / 核心配方登记）
+        if: ${{ !cancelled() }}
+        run: node tools/check-surface-manifest-rpc-r28.mjs
+
+      - name: 自检 · check-surface-manifest-rpc-r28（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-surface-manifest-rpc-r28.mjs --self-test
+
+      # 2026-12-18（第 29 轮收尾）：第 29 轮新增的 2 条纯源码门禁（M2 native 接线 /
+      # 暖池复核修复），主跑 + 自检均为 rc=0；均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-surface-cache-r29（M2 manifest RPC 接线 / 端点登记 / 缓存白名单 / rev+release 命中不挂 A·P）
+        if: ${{ !cancelled() }}
+        run: node tools/check-surface-cache-r29.mjs
+
+      - name: 自检 · check-surface-cache-r29（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-surface-cache-r29.mjs --self-test
+
+      - name: 门禁 · check-warmpool-review-fixes-r29（暖池未访问 C 停放保活 / 非原实例 live 清理 / Timeline reset 预填 key / 复用失败回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-warmpool-review-fixes-r29.mjs
+
+      - name: 自检 · check-warmpool-review-fixes-r29（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-warmpool-review-fixes-r29.mjs --self-test
+
+      # 2026-12-18（第 31 轮收尾）：第 31 轮新增的 3 条纯源码门禁（Workspace 安全项 /
+      # 插件接口零第三方门禁与单宿主互斥 / Timeline 派生缓存清理），主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-workspace-safe-fixes-r31（Workspace 超时有限补轮 / K24-02 侧栏焦点隔离 / K24-04 顶层模态隔离 / 晚到 presence / 关闭拒绝窗口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-safe-fixes-r31.mjs
+
+      - name: 自检 · check-workspace-safe-fixes-r31（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-safe-fixes-r31.mjs --self-test
+
+      - name: 门禁 · check-plugin-interface-r31（插件接口 WebUI 零第三方门禁与常驻 C 单宿主互斥）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-interface-r31.mjs
+
+      - name: 自检 · check-plugin-interface-r31（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-interface-r31.mjs --self-test
+
+      - name: 门禁 · check-timeline-map-cleanup-r31（Timeline 派生缓存按当前视图清理 / 进度 tick 保留 live 代理与 key）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-map-cleanup-r31.mjs
+
+      - name: 自检 · check-timeline-map-cleanup-r31（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-timeline-map-cleanup-r31.mjs --self-test
+
+      # 2026-12-18（第 32 轮收尾）：第 32 轮新增的 3 条纯源码门禁（Skin 隐藏探针 / Schedule 原行拉回焦点 /
+      # 设置导航行 key 宿主作用域 / UI 1:1 安全视觉修复），主跑 + 自检均为 rc=0；均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-skin-schedule-focus-r32（DesktopOriginalSkin 隐藏探针 focusable/tabIndex + Schedule 关闭详情原行 scrollToIndex 拉回）
+        if: ${{ !cancelled() }}
+        run: node tools/check-skin-schedule-focus-r32.mjs
+
+      - name: 自检 · check-skin-schedule-focus-r32（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-skin-schedule-focus-r32.mjs --self-test
+
+      - name: 门禁 · check-settings-nav-key-r32（设置导航行稳定 key 的 host 作用域 / 行类别 / 悬停清理）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-nav-key-r32.mjs
+
+      - name: 自检 · check-settings-nav-key-r32（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-nav-key-r32.mjs --self-test
+
+      - name: 门禁 · check-ui-parity-safe-fixes-r32（UI 1:1 安全修复：分段控件等宽/elevation-soft/禁用 0.4、header focusBox+hover、导航行下标、padding、零第三方空态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-parity-safe-fixes-r32.mjs
+
+      - name: 自检 · check-ui-parity-safe-fixes-r32（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-parity-safe-fixes-r32.mjs --self-test
+
+      # 2026-12-18（第 33 轮收尾）：第 33 轮新增的 3 条纯源码门禁（设置/弹层/云同步/模型/插件字段按钮显式
+      # ButtonType.Normal / 插件原生壳按钮显式 Normal / 嵌入式设置宿主隐藏 C 原生 selectorRow），
+      # 主跑 + 自检均为 rc=0；均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-buttons-normal-r33（设置/弹层/云同步/模型/插件字段按钮显式 ButtonType.Normal：15 文件 84 Button，80 Normal + 4 豁免，状态与度量锁）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-buttons-normal-r33.mjs
+
+      - name: 自检 · check-settings-buttons-normal-r33（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-buttons-normal-r33.mjs --self-test
+
+      - name: 门禁 · check-plugin-surface-buttons-r33（DesktopNativePluginSurface 9 个 Button 显式 ButtonType.Normal，样式/事件/焦点/受检清单保留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-surface-buttons-r33.mjs
+
+      - name: 自检 · check-plugin-surface-buttons-r33（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-plugin-surface-buttons-r33.mjs --self-test
+
+      - name: 门禁 · check-embedded-settings-chrome-r33（嵌入式设置宿主隐藏 C 原生 selectorRow：两处嵌入传参 + prop 位置 + R31-2 互斥/连续锚点 + 其它宿主不变 + client.js 零改动）
+        if: ${{ !cancelled() }}
+        run: node tools/check-embedded-settings-chrome-r33.mjs
+
+      - name: 自检 · check-embedded-settings-chrome-r33（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-embedded-settings-chrome-r33.mjs --self-test
+
+      # 2026-12-18（第 34 轮收尾）：第 34 轮新增的 2 条纯源码门禁（全仓剩余缺省胶囊普通按钮
+      # 清理为 ButtonType.Normal / Normal 按钮显式 borderRadius 半径回归），主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-all-buttons-normal-r34（全仓 Button 显式 Normal：168 文件 738 Button，653 Normal + 14 既有 Circle + 71 设计豁免，状态与 .enabled 基线锁）
+        if: ${{ !cancelled() }}
+        run: node tools/check-all-buttons-normal-r34.mjs
+
+      - name: 自检 · check-all-buttons-normal-r34（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-all-buttons-normal-r34.mjs --self-test
+
+      - name: 门禁 · check-normal-button-radius-r34（R33/R34 新增 Normal 按钮显式 borderRadius：80 受检文件 488 Normal，设计豁免 71 处未改，原半径锁 + R33-2 8 钮保持）
+        if: ${{ !cancelled() }}
+        run: node tools/check-normal-button-radius-r34.mjs
+
+      - name: 自检 · check-normal-button-radius-r34（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-normal-button-radius-r34.mjs --self-test
+
+      # 2026-12-18（第 35 轮收尾）：第 35 轮新增的 2 条纯源码门禁（嵌入式设置 C 恢复
+      # reload / notice / UNAVAILABLE 重试 + 插件接口 WebUI 分区 chips / 明确首分区；
+      # R34 报告剩余旧 Normal 按钮显式圆角补全/保留/豁免逐项锚点），主跑 + 自检均为 rc=0；
+      # 均不需要核心树、设备或 SDK。
+      - name: 门禁 · check-embedded-c-recovery-r35（嵌入 C 恢复 reload/notice/UNAVAILABLE 重试 + 插件接口 WebUI 分区 chips/明确首分区/无重复标题）
+        if: ${{ !cancelled() }}
+        run: node tools/check-embedded-c-recovery-r35.mjs
+
+      - name: 自检 · check-embedded-c-recovery-r35（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-embedded-c-recovery-r35.mjs --self-test
+
+      - name: 门禁 · check-old-normal-button-radius-r35（旧 Normal 按钮圆角：19 文件 37 处，补半径 13 + 既有显式保留 8 + 设计豁免未动 16）
+        if: ${{ !cancelled() }}
+        run: node tools/check-old-normal-button-radius-r35.mjs
+
+      - name: 自检 · check-old-normal-button-radius-r35（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-old-normal-button-radius-r35.mjs --self-test
+
+      # 2026-12-18（第 36 轮收尾）：第 36 轮新增的 1 条纯源码门禁（方案 B 共享同一常驻 C：
+      # 插件接口 WebUI ↔ 插件分区 0 冷启 / 0 reload、单宿主、@first 哨兵、serial / 暖池 /
+      # chips-reload / 零第三方），主跑 + 自检均为 rc=0；不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-shared-host-r36（方案 B 共享同一常驻 C：单宿主 / 同列共享 / @first 哨兵 / serial 不递增 / 暖池 / chips-reload / 零第三方）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-shared-host-r36.mjs
+
+      - name: 自检 · check-settings-shared-host-r36（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-shared-host-r36.mjs --self-test
+
+      # 2026-12-18（第 37 轮收尾）：第 37 轮新增的 1 条纯源码门禁（页面树「仅可见态」
+      # settings overlay 诊断：无隐藏/预热、不透明实底、焦点+Escape+DIALOG、默认 bindSheet
+      # 回退、45s 暖池保留、方案 B 单 C），主跑 + 自检均为 rc=0；不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-visible-overlay-r37（页面树仅可见态 settings overlay 诊断：无隐藏预热 / 不透明实底 / 焦点+Escape+DIALOG / 默认 bindSheet 回退 / 暖池 45s 保留 / 方案 B 单 C）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-visible-overlay-r37.mjs
+
+      - name: 自检 · check-settings-visible-overlay-r37（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-visible-overlay-r37.mjs --self-test
+
+      # 2026-12-18（第 38 轮收尾）：第 38 轮新增的 1 条纯源码门禁（opacity(0) 页面树 overlay
+      # 空闲预热 + 关闭后原位透明停放 45s：首开复用同一 C / 早点击不重复 / 零第三方 0 预热 /
+      # 焦点·命中·读屏隔离 / R28 暖池与 R37 不透明实底保留 / 方案 B 单 C），主跑 + 自检均为
+      # rc=0；不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-overlay-prewarm-r38（opacity(0) 页面树 overlay 空闲预热 + 关闭后原位透明停放 45s：首开复用同一 C / 早点击不重复 / 零第三方 0 预热 / 焦点·命中·读屏隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-overlay-prewarm-r38.mjs
+
+      - name: 自检 · check-settings-overlay-prewarm-r38（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-overlay-prewarm-r38.mjs --self-test
+
+      # 2026-12-18（第 39 轮收尾）：第 39 轮新增的 3 条纯源码门禁（overlay 透明预热/停放
+      # 触摸+键盘焦点隔离与释放兜底；嵌入 C 正文 24/16vp 内边距与非嵌入零改动；9 个新
+      # Normal 按钮 focusBox + 1 处图标豁免），主跑 + 自检均为 rc=0；不需要核心树、设备或 SDK。
+      - name: 门禁 · check-overlay-isolation-r39（透明预热/停放 overlay 触摸 BLOCK_DESCENDANTS + 根/子焦点隔离 + 回退先释放 / 域槽停表 / 层叠 / 超时重预热 / fail-open 不预热隐藏 C）
+        if: ${{ !cancelled() }}
+        run: node tools/check-overlay-isolation-r39.mjs
+
+      - name: 自检 · check-overlay-isolation-r39（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-overlay-isolation-r39.mjs --self-test
+
+      - name: 门禁 · check-embedded-c-padding-r39（嵌入 C 正文 24/16vp 内边距：非嵌入 0 / 顶部 0 / notice 不重复 / R35·R36·selector 保留 / hostcore 零改动）
+        if: ${{ !cancelled() }}
+        run: node tools/check-embedded-c-padding-r39.mjs
+
+      - name: 自检 · check-embedded-c-padding-r39（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-embedded-c-padding-r39.mjs --self-test
+
+      - name: 门禁 · check-settings-button-focusbox-r39（设置弹层/目录/连接/关于 9 个 Normal 按钮 focusBox + focusOnTouch(false)，半径/事件/禁用锁与 1 处图标豁免保持）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-button-focusbox-r39.mjs
+
+      - name: 自检 · check-settings-button-focusbox-r39（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-button-focusbox-r39.mjs --self-test
+
+      # 2026-12-18（第 40 轮收尾）：第 40 轮新增的 2 条纯源码门禁（预热时序可观测 + confirmed 后
+      # 尽早预热（80ms 短延迟 / manifest.defer+reuse / link-ready 补查 / 漏排程补点 / 隔离不回退）；
+      # 12 个设置弹层/设置页文件 41 个 R33-1 Normal 按钮显式 height/fontSize（md 36/14、平台 34
+      # 保留、既有显式值锁定）+ 既有 5 Normal 锁定 + 1 图标豁免），主跑 + 自检均为 rc=0；
+      # 不需要核心树、设备或 SDK。
+      - name: 门禁 · check-prewarm-timing-r40（预热时序可观测 + confirmed 后尽早预热：80ms 短延迟 / manifest.defer·reuse / link-ready 补查 / 漏排程补点 / confirmed 硬门禁与隔离不回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-prewarm-timing-r40.mjs
+
+      - name: 自检 · check-prewarm-timing-r40（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-prewarm-timing-r40.mjs --self-test
+
+      - name: 门禁 · check-button-metrics-r40（12 文件 41 个 R33-1 Normal 按钮显式 height/fontSize：md 36/14、平台 34 保留字号补齐、既有值/既有 Normal/图标豁免锁定）
+        if: ${{ !cancelled() }}
+        run: node tools/check-button-metrics-r40.mjs
+
+      - name: 自检 · check-button-metrics-r40（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-button-metrics-r40.mjs --self-test
+
+      # 2026-12-18（第 41 轮收尾）：第 41 轮新增的 3 条纯源码门禁（停放/预热 P2 收口：休眠态
+      # 贯穿域槽/隐藏 C 停表 + C 预热保留 + 三模态关闭补排 + stale 快照回退 + confirmed/隔离不回退；
+      # 插件市场 discover 槽在 PluginsPane 生命周期内保活 + 隐藏停表摘焦点 + 零第三方 0 挂载；
+      # 253 钮 / 79 文件剩余 Normal 按钮显式 height/fontSize + 167 残留豁免锁定），
+      # 主跑 + 自检均为 rc=0；不需要核心树、设备或 SDK。
+      - name: 门禁 · check-prewarm-p2-fixes-r41（停放/预热 P2 收口：休眠态贯穿域槽/隐藏 C 停表、C 预热保留、三模态关闭补排、stale 快照回退、confirmed/隔离不回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-prewarm-p2-fixes-r41.mjs
+
+      - name: 自检 · check-prewarm-p2-fixes-r41（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-prewarm-p2-fixes-r41.mjs --self-test
+
+      - name: 门禁 · check-market-slot-keepalive-r41（插件市场 discover 槽在 PluginsPane 生命周期内保活：宿主持久挂载 + 隐藏停表摘焦点 + 零第三方 0 挂载）
+        if: ${{ !cancelled() }}
+        run: node tools/check-market-slot-keepalive-r41.mjs
+
+      - name: 自检 · check-market-slot-keepalive-r41（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-market-slot-keepalive-r41.mjs --self-test
+
+      - name: 门禁 · check-remaining-button-metrics-r41（253 钮 / 79 文件剩余 Normal 按钮显式 height/fontSize + 167 残留豁免锁定）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remaining-button-metrics-r41.mjs
+
+      - name: 自检 · check-remaining-button-metrics-r41（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remaining-button-metrics-r41.mjs --self-test
+
+      # 2026-12-18（第 42 轮收尾）：第 42 轮新增的纯源码门禁（设置 overlay 恢复沉浸光感：
+      # THICK tinted settingsGlassMaterial + backdropBlur/半透明 tint 回退 + 材质冲突纪律 +
+      # R37–R41 焦点/命中/预热隔离与方案 B 单 C 保留），主跑 + 自检均为 rc=0；
+      # 不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-immersive-r42（设置 overlay 沉浸玻璃：THICK tinted settingsGlassMaterial + backdropBlur 半透明 tint 回退 + 材质冲突纪律 + R37–R41 隔离/单 C 保留）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-immersive-r42.mjs
+
+      - name: 自检 · check-settings-immersive-r42（变异体逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-immersive-r42.mjs --self-test
+
+      # 2026-12-18（第 42 轮收尾 · R42-3）：设置 overlay 打开首击遮罩保护
+      # （shown 武装 + 300ms 冷却 / 复用刷新 / Escape 旁路 / 面板点击与关闭钮不受影响），
+      # 纯源码断言 + 10 条自检变异臂，不需要核心树、设备或 SDK。
+      - name: 门禁 · check-open-click-backdrop-r42（设置 overlay 打开首击遮罩保护：shown 武装 + 300ms 冷却 / 复用刷新 / Escape 旁路 / 面板点击与关闭钮不受影响）
+        if: ${{ !cancelled() }}
+        run: node tools/check-open-click-backdrop-r42.mjs
+
+      - name: 自检 · check-open-click-backdrop-r42（10 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-open-click-backdrop-r42.mjs --self-test
+
+      # 2026-12-18（第 43 轮 · R43-1）：设置页默认回退原生 bindSheet（沉浸感优先）——
+      # 两开关默认 false = bindSheet + R28 45s 暖池；overlay / R42 玻璃 / R39 隔离保留在开关后，
+      # 显式启用契约不变；纯源码断言 + 12 条自检变异臂，不需要核心树、设备或 SDK。
+      - name: 门禁 · check-settings-bindsheet-default-r43（设置页默认回退 bindSheet：两开关默认 false / settingsSheetOptions + dialogMaterial·systemMaterial / R28 45s 暖池 / overlay·R42 玻璃·R39 隔离保留在开关后）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-bindsheet-default-r43.mjs
+
+      - name: 自检 · check-settings-bindsheet-default-r43（12 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-bindsheet-default-r43.mjs --self-test
+
+      # 2026-12-19（第 51 轮 · R51）：通用插件兼容层 T1/T2/T3 + 轻量设置入口 + UI 圆角/颜色对齐 9 个新门禁。
+      - name: 门禁 · check-compat-schema-fields-r51（T1 Schema 通用字段投影 / 结构化编辑 / 未知键保留 / 校验写回）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-schema-fields-r51.mjs
+
+      - name: 自检 · check-compat-schema-fields-r51（18 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-schema-fields-r51.mjs --self-test
+
+      - name: 门禁 · check-compat-ui-protocol-r51（T2 CompatUI v1 协议 / 上限校验 / 回退 / 槽位 diff / a11y / Normal 按钮）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-ui-protocol-r51.mjs
+
+      - name: 自检 · check-compat-ui-protocol-r51（20 条变异臂逐条必须判红 + 参考模型）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-ui-protocol-r51.mjs --self-test
+
+      - name: 门禁 · check-compat-dom-adapter-r51（T3 hostcore DOM 语义适配器 / 单代理复用 / legacy 默认关闭）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-dom-adapter-r51.mjs
+
+      - name: 自检 · check-compat-dom-adapter-r51（13 条静态变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-dom-adapter-r51.mjs --self-test
+
+      - name: 门禁 · check-settings-lite-r51（轻量设置入口 dshm-settings-lite：子图裁剪 / 同源路由 / ArkTS 默认开（R52-5 真机通过）与回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-lite-r51.mjs
+
+      - name: 自检 · check-settings-lite-r51（39 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-lite-r51.mjs --self-test
+
+      - name: 门禁 · check-ui-general-r51（通用设置页壳：标题 / 卡片壳 / 主题 token / 深浅色 / 焦点 a11y）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-general-r51.mjs
+
+      - name: 自检 · check-ui-general-r51（15 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-general-r51.mjs --self-test
+
+      - name: 门禁 · check-ui-account-remote-r51（账号卡 / 远程连接：卡片填充描边 / gap28 / warn 40% 描边与图标）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-account-remote-r51.mjs
+
+      - name: 自检 · check-ui-account-remote-r51（32 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-account-remote-r51.mjs --self-test
+
+      - name: 门禁 · check-ui-market-r51（市场分类 Pill / 搜索框 / 工具条 sm 对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-market-r51.mjs
+
+      - name: 自检 · check-ui-market-r51（29 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-market-r51.mjs --self-test
+
+      - name: 门禁 · check-ui-small-controls-r51（安装弹窗取消钮 / 回到底部浮动钮 / 云同步恢复模态对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-small-controls-r51.mjs
+
+      - name: 自检 · check-ui-small-controls-r51（18 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-small-controls-r51.mjs --self-test
+
+      - name: 门禁 · check-ui-plugin-settings-r51（CUA / CoT / Voice / Timeline 插件设置页卡片圆角描边间距对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-plugin-settings-r51.mjs
+
+      - name: 自检 · check-ui-plugin-settings-r51（32 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-plugin-settings-r51.mjs --self-test
+
+      # 2026-12-19（第 52 轮 · R52）：T4 单 C 影子承载（默认关）+ lite 设置入口主机端修复 + UI F16 工作区行按钮 3 个新门禁。
+      - name: 门禁 · check-compat-shadow-r52（T4 P1 单 C 影子承载：compatPush 单一代理 / 默认 false / 订阅退订回退镜像）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-shadow-r52.mjs
+
+      - name: 自检 · check-compat-shadow-r52（24 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-shadow-r52.mjs --self-test
+
+      - name: 门禁 · check-settings-lite-fix-r52（lite 设置入口主机端修复：surface 服务提供链 / index-inject 合并 / 诊断日志 / 安全边界）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-lite-fix-r52.mjs
+
+      - name: 自检 · check-settings-lite-fix-r52（18 条变异臂全部被拦下）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-lite-fix-r52.mjs --self-test
+
+      - name: 门禁 · check-ui-workspace-row-r52（UI F16 工作区行操作钮 24×24/r4 对齐 WebUI + hover/focus/R31 隔离）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-workspace-row-r52.mjs
+
+      - name: 自检 · check-ui-workspace-row-r52（19 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-workspace-row-r52.mjs --self-test
+
+      # 2026-12-19（第 52 轮 · R52-5）：lite 真机通过后默认启用（ArkTS 默认 true）+ R52-2 真机路径主机端修复契约收口新门禁。
+      - name: 门禁 · check-settings-lite-default-r52（lite 默认真机通过：默认 true / lite 优先与失败回退原 URL / R52-2 support 闭包·collectIndexInjections·诊断日志）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-lite-default-r52.mjs
+
+      - name: 自检 · check-settings-lite-default-r52（36 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-settings-lite-default-r52.mjs --self-test
+
+      # 2026-12-19（第 53 轮 · R53）：T4 兼容影子镜像真实启用修复（双层回执解码 / 挂载期 no-op 守卫 / @State 订阅可见性）3 个新门禁。
+      - name: 门禁 · check-compat-shadow-debug-r53（T4 真实启用诊断 + 双层引号回执解码 + 真实第三方设置页夹具 hostcore→proxy→协调器接管）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-shadow-debug-r53.mjs
+
+      - name: 自检 · check-compat-shadow-debug-r53（12 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-shadow-debug-r53.mjs --self-test
+
+      - name: 门禁 · check-compat-shadow-load-r53-2（flag=true 挂载同步期零副作用 + 加载相位有界诊断 + 就绪订阅回执与整面回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-shadow-load-r53-2.mjs
+
+      - name: 自检 · check-compat-shadow-load-r53-2（12 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-shadow-load-r53-2.mjs --self-test
+
+      - name: 门禁 · check-compat-mirror-visible-r53（tracked @State 订阅修复 + ready 树行数>0 + 挂载 if 脏标重建 + 回退恢复 C）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-mirror-visible-r53.mjs
+
+      - name: 自检 · check-compat-mirror-visible-r53（15 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-mirror-visible-r53.mjs --self-test
+
+      # 2026-12-19（第 54 轮 · R54）：CompatUI 动作回执/受控输入/滚动修复 + 插件设置 UI D（F11/F12/F13）对齐，2 个新门禁。
+      - name: 门禁 · check-compat-actions-r54（动作映射/派发/双层回执/受控输入/滚动/回退/诊断隐私 + 真实按钮 click→loading→额度更新夹具）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-actions-r54.mjs
+
+      - name: 自检 · check-compat-actions-r54（20 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-actions-r54.mjs --self-test
+
+      - name: 门禁 · check-ui-plugin-legacy-r54（F11 Billing 选择器 h34/r12 + F12 Web 分区 chips + F13 旧插件页卡片/输入对齐）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-plugin-legacy-r54.mjs
+
+      - name: 自检 · check-ui-plugin-legacy-r54（11 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-plugin-legacy-r54.mjs --self-test
+
+      # 2026-12-19（第 55 轮 · R55）：语言行第二份 WebUI 收口 + UI 新 Top15 四包 + Compat 镜像覆盖降载，6 个新门禁。
+      - name: 门禁 · check-locale-no-second-webview-r55（lite 同源只读 locale 路由 + 原生 HTTP 轮询回退 + B-05 语言行）
+        if: ${{ !cancelled() }}
+        run: node tools/check-locale-no-second-webview-r55.mjs
+
+      - name: 自检 · check-locale-no-second-webview-r55（21 条对照臂逐条必须通过）
+        if: ${{ !cancelled() }}
+        run: node tools/check-locale-no-second-webview-r55.mjs --self-test
+
+      - name: 门禁 · check-ui-conversation-r55（B-01 通用命令 + B-02 压缩输出 + B-06 反馈 toast + B-10 用量胶囊）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-conversation-r55.mjs
+
+      - name: 自检 · check-ui-conversation-r55（23 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-conversation-r55.mjs --self-test
+
+      - name: 门禁 · check-ui-dialogs-r55（B-03/B-04/B-11/B-12 弹窗圆角 · 宽度 · 标题字级 · 间距）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-dialogs-r55.mjs
+
+      - name: 自检 · check-ui-dialogs-r55（20 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-dialogs-r55.mjs --self-test
+
+      - name: 门禁 · check-ui-pickers-r55（B-08/B-09/B-13/B-14 模型选择器 · 审批拒绝钮 · 工作区选择器 · 团队错误行）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-pickers-r55.mjs
+
+      - name: 自检 · check-ui-pickers-r55（15 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-pickers-r55.mjs --self-test
+
+      - name: 门禁 · check-ui-settings-onboarding-r55（B-07 文件搜索分隔线 + B-15 账号引导说明色）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-settings-onboarding-r55.mjs
+
+      - name: 自检 · check-ui-settings-onboarding-r55（15 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-settings-onboarding-r55.mjs --self-test
+
+      - name: 门禁 · check-compat-cover-lowoverhead-r55（compat 覆盖期停 C 快照轮询 + 单次 watchdog + 单次探针 + 可恢复）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-cover-lowoverhead-r55.mjs
+
+      - name: 自检 · check-compat-cover-lowoverhead-r55（26 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-cover-lowoverhead-r55.mjs --self-test
+
+      # 2026-12-19（第 56 轮 · R56）：UI 残余字段/语音/CUA/面板模型 + lite 首开时序观测，4 个新门禁。
+      - name: 门禁 · check-ui-fields-r56（R2-04 SettingRow 字段框 + R2-07 PluginStructEditor 枚举/文本/头钮）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-fields-r56.mjs
+
+      - name: 自检 · check-ui-fields-r56（21 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-fields-r56.mjs --self-test
+
+      - name: 门禁 · check-ui-voice-cua-r56（R2-06 Preparation 卡壳 + R2-09 字级 + R2-10 notice + R2-11 Voice 列宽 + R2-12 CUA outline）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-voice-cua-r56.mjs
+
+      - name: 自检 · check-ui-voice-cua-r56（25 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-voice-cua-r56.mjs --self-test
+
+      - name: 门禁 · check-ui-pane-models-r56（R2-14 PluginsPane 三处表面 + R2-08 SettingsModels 补充卡 + 保活/兼容）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-pane-models-r56.mjs
+
+      - name: 自检 · check-ui-pane-models-r56（21 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-pane-models-r56.mjs --self-test
+
+      - name: 门禁 · check-lite-timing-r56（lite 首开 DshLiteTiming 有界脱敏观测 + 8s 期限不变 + 回退/单 C 不变量）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-timing-r56.mjs
+
+      - name: 自检 · check-lite-timing-r56（15 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-timing-r56.mjs --self-test
+
+      # 2026-12-19（第 57 轮 · R57）：lite 隐藏预挂延后/可见恢复 + compat checkbox→switch 与 label 去污染 + UI 残余，3 个新门禁。
+      - name: 门禁 · check-lite-navigation-r57（lite Visibility.None 预挂延后加载 + 可见恢复 + host 路由/脱敏诊断）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-navigation-r57.mjs
+
+      - name: 自检 · check-lite-navigation-r57（12 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-navigation-r57.mjs --self-test
+
+      - name: 门禁 · check-compat-real-pages-r57（checkbox→switch + label 去污染/去重 + 装饰 svg + 安全降级）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-real-pages-r57.mjs
+
+      - name: 自检 · check-compat-real-pages-r57（15 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-compat-real-pages-r57.mjs --self-test
+
+      - name: 门禁 · check-ui-residual-r57（ScalarControl 输入框 + R2-15 令牌对齐 + 白名单/回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-residual-r57.mjs
+
+      - name: 自检 · check-ui-residual-r57（18 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-residual-r57.mjs --self-test
+
+      # 2026-12-19（第 58 轮 · R58）：lite 入口会话认证（原生同源根 token 换 cookie 预置 + 失败回退），1 个新门禁。
+      - name: 门禁 · check-lite-auth-r58（lite URL 无 token + 原生同源根换取 cookie 预置 + 失败回退 + auth=required 不绕过 + 日志脱敏）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-auth-r58.mjs
+
+      - name: 自检 · check-lite-auth-r58（token/同源/cookie 形状/脱敏/回退/auth 不绕过变异逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-auth-r58.mjs --self-test
+
+      # 2026-12-19（第 59 轮 · R59）：lite auth 硬超时/异步投递 + Timeline 根外卡移除，2 个新门禁。
+      - name: 门禁 · check-lite-auth-r59（lite auth 2500ms 硬超时 + 异步投递 + pending/请求清理 + 阶段日志脱敏 + auth-* 回退）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-auth-r59.mjs
+
+      - name: 自检 · check-lite-auth-r59（硬超时/超时不直接导航/pending 与世代清理/阶段日志/脱敏/回退/ready 路径/协议/单请求变异逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-lite-auth-r59.mjs --self-test
+
+      - name: 门禁 · check-ui-timeline-root-r59（Timeline 根无外卡/r12/workspace_panel、padding 0 0 24、h2 16/500、h3 14/500、4 段 l1 分隔 + 控件/功能回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-timeline-root-r59.mjs
+
+      - name: 自检 · check-ui-timeline-root-r59（21 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-timeline-root-r59.mjs --self-test
+
+      # 2026-12-19（第 60 轮 · R60）：设置域槽复用受控 lite profile（domain-models）+ 受控回退，1 个新门禁。
+      - name: 门禁 · check-slot-lite-boot-r60（受控 lite profile 白名单/贡献者闭包/未知与缺件 404 回退/零第三方单 Web 回退/旧锚点）
+        if: ${{ !cancelled() }}
+        run: node tools/check-slot-lite-boot-r60.mjs
+
+      - name: 自检 · check-slot-lite-boot-r60（17 条变异臂逐条必须判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-slot-lite-boot-r60.mjs --self-test
+
+      - name: 门禁 · check-qa-identity-guard-r63（QA 身份必须显式唯一 bundle，保护已有备份）
+        if: ${{ !cancelled() }}
+        run: node tools/check-qa-identity-guard-r63.mjs
+
+      - name: 自检 · check-qa-identity-guard-r63（隔离环境模拟缺陷）
+        if: ${{ !cancelled() }}
+        run: node tools/check-qa-identity-guard-r63.mjs --self-test
+
+      # 以下门禁没有 --self-test 开关（自身即纯断言）；只跑主跑，不自造自检步骤。
+      - name: 门禁 · check-device-control-panel（远程 PC 面板注册与连接入口）
+        if: ${{ !cancelled() }}
+        run: node tools/check-device-control-panel.mjs
+
+      - name: 门禁 · check-file-location（文件管理直达两形态选择与路径边界）
+        if: ${{ !cancelled() }}
+        run: node tools/check-file-location.mjs
+
+      - name: 门禁 · check-icon-assets（图标资产 7 项一致性）
+        if: ${{ !cancelled() }}
+        run: node tools/check-icon-assets.mjs
+
+      - name: 门禁 · check-install-spec-normalize（GitHub 项目地址归一化与 pack-core 注入接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-install-spec-normalize.mjs
+
+      - name: 门禁 · check-model-catalog-compat（模型目录端点表与上游核心版本一致）
+        if: ${{ !cancelled() }}
+        run: node tools/check-model-catalog-compat.mjs
+
+      - name: 门禁 · check-office-remote-route（远程 Office 路由鉴权、同意与多块传输）
+        if: ${{ !cancelled() }}
+        run: node tools/check-office-remote-route.mjs
+
+      - name: 门禁 · check-office-transfer（Office 传输分块 / 保留原件 / 冲突副本）
+        if: ${{ !cancelled() }}
+        run: node tools/check-office-transfer.mjs
+
+      - name: 门禁 · check-office-tunnel（Office 隧道 HTTP 门）
+        if: ${{ !cancelled() }}
+        run: node tools/check-office-tunnel.mjs
+
+      - name: 门禁 · check-phone-observe-receipt（手机观测回执离线判定）
+        if: ${{ !cancelled() }}
+        run: node tools/check-phone-observe-receipt.mjs
+
+      - name: 门禁 · check-remote-connect（远程控制 SSH 安全不变量 / 边界 / 零依赖）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-connect.mjs
+
+      - name: 门禁 · check-remote-office（远程 Office 客户端面板状态）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-office.mjs
+
+      - name: 门禁 · check-remote-panel-state（远程面板偏好与历史有界）
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-panel-state.mjs
+
+      - name: 门禁 · check-session-protocol（会话语义四契约：代码侧 + 模型侧故障注入）
+        if: ${{ !cancelled() }}
+        run: node tools/check-session-protocol.mjs
+
+      - name: 门禁 · check-sync-engine（云同步引擎 / 任务 / 设置面板行为）
+        if: ${{ !cancelled() }}
+        run: node tools/check-sync-engine.mjs
+
+      - name: 门禁 · check-runtime-fixes-anchors（启动期核心补丁锚点命中 · 带变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-runtime-fixes-anchors.mjs
+
+      - name: 自检 · check-runtime-fixes-anchors
+        if: ${{ !cancelled() }}
+        run: node tools/check-runtime-fixes-anchors.mjs --self-test
+
+      - name: 门禁 · check-feature-batch-20261221（F1/F3/F4/F6 批次 + 闪控球回归）
+        if: ${{ !cancelled() }}
+        run: node tools/check-feature-batch-20261221.mjs
+
+      - name: 门禁 · check-mobile-ui（手机鸿蒙原生移动 UI 垂直线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-mobile-ui.mjs
+
+      - name: 门禁 · check-tar-extract（tar 解压路径穿越 / 符号链接等安全用例）
+        if: ${{ !cancelled() }}
+        run: node tools/check-tar-extract.mjs
+
+      - name: 门禁 · check-ui-last-outline-r66（最后两处旧 workspace_border 描边清零）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-last-outline-r66.mjs
+
+      - name: 自检 · check-ui-last-outline-r66（17 条变异臂逐条判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-ui-last-outline-r66.mjs --self-test

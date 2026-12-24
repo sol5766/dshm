@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "desktop_terminal_cleanup_failed",
+      "value": "终端「%1$s」未能结束：%2$s"
+    },
+    {
+      "name": "desktop_terminal_cleanup_connection_error",
+      "value": "暂时无法连接宿主"
+    },
+    {
+      "name": "desktop_terminal_cleanup_save_error",
+      "value": "暂时无法更新本地关闭记录"
+    }
+  ]
+}

@@ -41,7 +41,12 @@ let ts;
 /* DevEco 根交给统一解析口（hnp 目录带版本号，写死会在升级后失效）。 */
 const devecoRoot = resolveDevecoRoot();
 const tsCandidates = ['typescript'];
-if (devecoRoot !== null) tsCandidates.push(join(devecoRoot, 'codelinter', 'node_modules', 'typescript'));
+if (devecoRoot !== null) {
+  tsCandidates.push(join(devecoRoot, 'codelinter', 'node_modules', 'typescript'));
+  /* 新版 DevEco 把 codelinter 放在 plugins/ 下。 */
+  tsCandidates.push(join(devecoRoot, 'plugins', 'codelinter', 'node_modules', 'typescript'));
+  tsCandidates.push(join(devecoRoot, 'tools', 'hvigor', 'hvigor', 'node_modules', 'typescript'));
+}
 for (const candidate of tsCandidates) {
   try { ts = require(candidate); break; } catch {}
 }
@@ -215,10 +220,12 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     const Harness = harness([classMethod(abilitySource, 'EntryAbility', 'onWindowStageDestroy')], {
       isHandheldForm: () => handheld,
       WindowKind: { MAIN: 'main' },
+      desktopStartupMainStorage: undefined,
       windowCount: () => count,
       unregisterWindow: id => unregistered.push(id),
       writeWindowCloseDiag: (_dir, line) => diag.push(line),
       StatusBarTray: { remove: ctx => removed.push(ctx) },
+      revokeDesktopDirectWorkspaceLease() {},
       releaseFoldableOrientation() {},
       KnockShareReceiver: { release() {} },
       clearTimeout() {},

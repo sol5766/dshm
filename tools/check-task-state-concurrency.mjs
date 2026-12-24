@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
+// Host writes to HarmonyOS sandbox paths even when the VM runs on Windows.
+import { posix as path } from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +20,10 @@ export function harness(text, previous = null) {
   const logs = [];
   const context = {
     path, HOME_DIR: '/files/dsh/home', SANDBOX_HOME: '/files', Date: Clock,
+    // 任务活动表与总开关声明在 `if (ctx.on)` 块之外（2026-11-04 修复），切片起点
+    // 在块内；VM 上下文补这份共享可变状态，否则 writeTaskState 引用 taskActive 抛 ReferenceError。
+    taskActive: false,
+    activeTasks: new Map(),
     titles: new Map(), current: {}, records: [], MAX_RECORDS: 20000,
     titleOf: (session, sid) => context.titles.get(sid) || session.header?.title || '',
     scheduleWrite: () => {}, refreshBalance: async () => {}, stage: () => {},

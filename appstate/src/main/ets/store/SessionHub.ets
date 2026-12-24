@@ -35,7 +35,7 @@ import { emptyAccountOverview, projectAccountOverview } from '../model/Account';
 import type { AccountOverview } from '../model/Account';
 import { ConnectionState } from 'connection';
 import { MAX_ATTACHMENT_BYTES } from 'platform';
-import type { DiagnosticReport, EventSink, HostFacts, RemoteFailure, RpcResult, StreamSink } from 'connection';
+import type { DiagnosticReport, EventSink, HostConfig, HostFacts, RemoteFailure, RpcResult, StreamSink } from 'connection';
 import { EVENTS_RESULT_ENDPOINT, getArray, getBoolean, getNumber, getRecord, getString, readPath } from 'connection';
 import {
   ACCOUNT_GET_STATE_ENDPOINT,
@@ -118,6 +118,7 @@ import {
 } from 'dshcompat';
 import type { SessionEventShape, SlotBinding } from 'dshcompat';
 import { projectSessionList } from '../model/SessionList';
+import { uiText } from '../model/UiText';
 import {
   notifyInputForPending,
   notifyInputForTurn,
@@ -150,11 +151,14 @@ import {
   settingsMutateArgs,
   settingsUnsetArgs,
   SettingsWriteOutcome,
-  splitSettingKey
+  splitSettingKey,
+  withSettingValue
 } from '../model/Settings';
 import {
   PIAI_SETTINGS_NS,
   piAiProtocolChoices,
+  piAiReasoningLevelChoices,
+  piAiSchemaDefaultModels,
   projectPiAiProviders
 } from '../model/PiAiProviders';
 import type { PiAiProviderView } from '../model/PiAiProviders';
@@ -175,11 +179,15 @@ import type {
   ModelSelection,
   PluginItem,
   SettingGroup,
+  SettingItem,
   SettingsGroupEntry,
   SettingsKeyParts,
   SettingsNamespaceState,
+  SettingsWriteRecovery,
   SettingsWriteResult
 } from '../model/Settings';
+import { SettingsDescribeOrder, SettingsWriteLanes } from './SettingsWriteQueue';
+import type { SettingsDescribeMerge, SettingsDescribeToken, SettingsWriteFence } from './SettingsWriteQueue';
 import {
   commandsListEndpoint,
   commandsListPayload,
@@ -421,6 +429,7 @@ export interface HubSnapshot {
   piAiProviders: PiAiProviderView[];
   /** pi-ai 可声明的 API 协议（来自该命名空间 schema 的 `api` union；空=没读到，界面禁用选择） */
   piAiProtocols: string[];
+  piAiReasoningLevels: string[];
   /**
    * 每个设置命名空间的**写状态**（`revision` 是并发令牌）。
    *
@@ -434,7 +443,7 @@ export interface HubSnapshot {
   commands: CommandCandidate[];
   /** 长期任务目标（E242：`goals/get`；空串=该会话没有目标） */
   goalText: string;
-  goalNote: string;
+  goalNote: ResourceStr;
   /** 计划模式（E201：`plan` 投影的 active/pending） */
   planActive: boolean;
   planPending: boolean;
@@ -505,6 +514,15 @@ const SETTINGS_REFRESH_THROTTLE_MS: number = 1200;
 const PAGE_FALLBACK_INTERVAL_MS: number = 3000;
 const PAGE_MAX_MESSAGES: number = 200;
 
+/**
+ * 「宿主没有可用预设」这条回执的**键**（不是文案）。
+ *
+ * 中枢没有 UI 上下文，解析不了 `Resource`，也不能凭空拼中文；所以这里只往
+ * `presetNote` 里放资源键，由 `SettingsPane.presetNoteText()` 换成当前语言的文本。
+ * 两边必须用同一个字面量——改这里时同步改 `SettingsPane` 里的比较值。
+ */
+const PRESET_NOTE_EMPTY_KEY: string = 'app.string.preset_note_empty';
+
 export class SessionHub {
   private static instance: SessionHub | undefined;
 
@@ -518,6 +536,35 @@ export class SessionHub {
 
   private conn: Connection;
   private listeners: HubSubscriber[] = [];
+  /**
+   * 宿主/账号世代。`configure()`、`disconnect()` 与**已确认的账号身份边界**各 +1。
+   *
+   * 排队中的设置写必须绑定入队时的世代：换 Host、换账号或主动重连后，
+   * 旧世代的意图不能再落到新宿主/新身份上（revision 语义与写入归属都可能变了）。
+   * 账号边界不是猜出来的：只有 `DesktopWorkspace.noteDraftAccountBoundary` /
+   * `noteDraftAccountSignedOut` 在权威身份确认之后才会调用本类的边界入口；
+   * late/unknown 身份不会递增。
+   */
+  private hostEpoch: number = 0;
+  /** 按命名空间分道的设置写队列（同一 ns 串行，不同 ns 互不误伤） */
+  private settingWrites: SettingsWriteLanes;
+  /**
+   * 并发 `settings/describe` 的合并器。
+   *
+   * Host 只有每个命名空间自己的 revision，没有整张快照的全局版本；回包顺序
+   * 不能当作新旧顺序。这里保存每个命名空间的 revision 下限与命名空间集合裁决，
+   * 避免旧快照回滚目录/权限/credential，也避免迟到旧快照复活已删除的命名空间。
+   */
+  private settingsDescribes: SettingsDescribeOrder = new SettingsDescribeOrder();
+  /** 凭据回读的顺序号：`credentials/describe` 没有 revision，只能按本地发起顺序裁决。 */
+  private credentialReadClock: number = 0;
+  private credentialAppliedClock: number = -1;
+  /**
+   * 页面关闭时没能显示出来的设置写失败。下一次打开设置时消费；旧世代丢弃。
+   * 只保留最近少量记录，避免长时间运行积压。容量见 MAX_SETTING_WRITE_RECOVERIES。
+   */
+  private settingWriteRecoveries: SettingsWriteRecovery[] = [];
+  private static readonly MAX_SETTING_WRITE_RECOVERIES: number = 12;
 
   // ── 状态 ──
   private phase: HubPhase = HubPhase.IDLE;
@@ -609,6 +656,7 @@ export class SessionHub {
   private piAiViews: PiAiProviderView[] = [];
   /** pi-ai 可声明协议（同上命名空间 schema 的 `api` union） */
   private piAiProtocolList: string[] = [];
+  private piAiReasoningLevelList: string[] = [];
   /** `settings/describe` 的顶层 `writable`（Host 是否整体接受写） */
   private describeWritable: boolean = false;
   /** 从 `settings/describe` 取到的凭据引用（`credentials/describe` 的入参） */
@@ -717,7 +765,7 @@ export class SessionHub {
    * （`agentId` + `ref`/`request`）。**回复形状未确证** ⇒ 解析容忍多种可能，都不中就把真实顶层键记账（不猜）。
    */
   private goalText: string = '';
-  private goalNote: string = '';
+  private goalNote: ResourceStr = '';
   /** 消息级反馈（E253：`messageFeedback/list`；按 messageId 查） */
   private feedbackRows: FeedbackRow[] = [];
   private feedbackFor: string = '';
@@ -798,6 +846,10 @@ export class SessionHub {
 
   private constructor() {
     this.conn = new Connection({ surface: SURFACE });
+    this.settingWrites = new SettingsWriteLanes(
+      (ns: string, path: string[], value: Object, fence: SettingsWriteFence): Promise<SettingsWriteResult> =>
+        this.executeSettingPathWrite(ns, path, value, fence),
+      (): SettingsWriteFence => this.settingWriteFence());
     // 【订阅必须只做一次，放在构造里】此前它写在 `connect()` 开头，
     // 而 `connect()` 会被**每次自动重连与手动重连**调用，于是每重连一次就多一个
     // 监听者：同一份降级事件被处理 N 次（N = 重连次数）。这类泄漏不会报错，
@@ -811,6 +863,19 @@ export class SessionHub {
 
   /** 配置目标 Host。返回规范化后的配置摘要（供 UI 显示 authority）。 */
   configure(address: string, name?: string): boolean {
+    // 【同目标幂等】已认证 LIVE 且解析目标与当前完全一致时，只更新显示名：
+    // 不失效鉴权读、不换代、不重置写队列/快照。token 只在 Connection 的既有
+    // pendingToken 里保留一份；这里不复制、不记录、不进入错误文案。
+    if (this.phase === HubPhase.LIVE && this.conn.isSameAuthenticatedTarget(address)) {
+      const sameConfig: HostConfig | undefined = this.conn.renameConfiguredTarget(name);
+      if (sameConfig !== undefined) {
+        this.hostName = sameConfig.name;
+        this.authority = sameConfig.authority;
+        this.lastError = '';
+        this.notify();
+        return true;
+      }
+    }
     const cfg = this.conn.configure(address, name);
     if (cfg === undefined) {
       this.lastError = '地址无法解析：请检查形如 http://主机:端口 的写法';
@@ -819,6 +884,13 @@ export class SessionHub {
     }
     this.hostName = cfg.name;
     this.authority = cfg.authority;
+    // 新地址/新 token 就是新世代：排队中的旧意图一律作废（见 hostEpoch 说明）。
+    this.hostEpoch += 1;
+    // 旧表在飞的请求会按旧 fence 结算失败；新表的写不再排在它后面等网络超时。
+    this.settingWrites.reset();
+    this.settingsDescribes.reset();
+    this.credentialReadClock = 0;
+    this.credentialAppliedClock = -1;
     this.accountCallbackOrigin = `${cfg.scheme}://${cfg.authority}`;
     this.lastError = '';
     this.notify();
@@ -1038,9 +1110,16 @@ export class SessionHub {
   }
 
   /** 断开并释放所有流（仅一个窗口会调用；其他窗口只订阅快照） */
-  async disconnect(): Promise<void> {    this.cancelFollow();
+  async disconnect(): Promise<void> {
+    this.cancelFollow();
     this.cancelControl();
     this.controlRetries = 0;
+    // 先递增世代再停连接：排队写在这一刻起就不能再落到旧 Host 上。
+    this.hostEpoch += 1;
+    this.settingWrites.reset();
+    this.settingsDescribes.reset();
+    this.credentialReadClock = 0;
+    this.credentialAppliedClock = -1;
     await this.conn.stop();
     this.connecting = false;
     this.phase = HubPhase.IDLE;
@@ -1172,6 +1251,7 @@ export class SessionHub {
       settingsStates: this.namespaceStates,
       piAiProviders: this.piAiViews,
       piAiProtocols: this.piAiProtocolList,
+      piAiReasoningLevels: this.piAiReasoningLevelList,
       commands: this.commands,
       goalText: this.goalText,
       goalNote: this.goalNote,
@@ -1529,31 +1609,42 @@ export class SessionHub {
     // 绝不因此把整个连接判为失败。
     const settingsArgs: Object | undefined = argsFor(SETTINGS_DESCRIBE_ENDPOINT, empty as Object);
     if (settingsArgs !== undefined) {
+      const snapshot: SettingsDescribeToken = this.settingsDescribes.begin(this.settingWriteFence());
       const described: RpcResult = await this.conn.call(SETTINGS_DESCRIBE_ENDPOINT, settingsArgs);
       if (described.ok) {
         // 同一次回复同时喂设置页与凭据页：两者都来自 settings/describe，
         // 再拉一次只为了「一个函数做一件事」是浪费一次 RPC。
-        this.applySettingsDescribe(described.value);
-        const refs: CredentialRefInfo[] = this.credentialRefs;
-        let itemCount: number = 0;
-        for (let i = 0; i < this.settingsGroups.length; i++) {
-          itemCount += this.settingsGroups[i].items.length;
-        }
-        this.record(`settings/describe ok, ${refs.length} 个凭据引用, ${itemCount} 个设置项`);
-        if (refs.length > 0) {
-          const credArgs: Record<string, Object> = {};
-          credArgs['refs'] = this.refNames(refs);
-          const creds: RpcResult = await this.conn.call(CREDENTIALS_DESCRIBE_ENDPOINT, credArgs as Object);
-          if (creds.ok) {
-            this.credentials = projectCredentials(creds.value, refs);
-            this.record(`credentials ok ${this.credentials.length} 条`);
-          } else {
-            const f = creds.error;
-            this.record(`credentials fail ${f === undefined ? '?' : f.code}`);
-          }
+        const applied: boolean = this.applySettingsDescribe(snapshot, described.value);
+        if (!applied) {
+          // 过期快照不能投影，也不能拿旧 refs 再发第二跳；但静态目录/插件清单已经更新，
+          // 仍应继续走到末尾 notify。若直接 return，会把同一轮已读到的部分更新
+          // 悄悄扣在界面上，表现为“连接成功但列表不刷新”。
+          this.record('settings/describe 回包已过期，未应用');
         } else {
-          // 该 Host 没有任何声明了 secret 的命名空间：这是**正常状态**，不是失败
-          this.credentials = [];
+          const refs: CredentialRefInfo[] = this.credentialRefs;
+          let itemCount: number = 0;
+          for (let i = 0; i < this.settingsGroups.length; i++) {
+            itemCount += this.settingsGroups[i].items.length;
+          }
+          this.record(`settings/describe ok, ${refs.length} 个凭据引用, ${itemCount} 个设置项`);
+          if (refs.length > 0) {
+            const credentialSeq: number = this.beginCredentialRead();
+            const credentialFence: SettingsWriteFence = this.settingWriteFence();
+            const credArgs: Record<string, Object> = {};
+            credArgs['refs'] = this.refNames(refs);
+            const creds: RpcResult = await this.conn.call(CREDENTIALS_DESCRIBE_ENDPOINT, credArgs as Object);
+            if (creds.ok && this.credentialReadApplies(credentialSeq, credentialFence)) {
+              this.credentialAppliedClock = credentialSeq;
+              this.credentials = projectCredentials(creds.value, this.credentialRefs);
+              this.record(`credentials ok ${this.credentials.length} 条`);
+            } else {
+              const f = creds.error;
+              this.record(`credentials fail ${f === undefined ? '?' : f.code}`);
+            }
+          } else {
+            // 该 Host 没有任何声明了 secret 的命名空间：这是**正常状态**，不是失败
+            this.credentials = [];
+          }
         }
       } else {
         const f = described.error;
@@ -1606,37 +1697,76 @@ export class SessionHub {
    * @param value - 新值（布尔 / 字符串 / 数字，按 schema 类型由调用方给对）
    * @returns 面向界面的结果（含可执行建议）
    */
+  /**
+   * 开关 / 输入类设置点下去要**立刻动**：写入在途时先把界面值换成目标值。
+   *
+   * 原来只在写成功后整页回读，肉眼就是「点一下要等一会」——一次 mutate + 一次 describe
+   * 才让开关翻过去。这里先乐观替换（换新对象，@Prop 引用变了才会重建那一行），
+   * 被拒 / 冲突 / 失败分支本来就会 `refreshSettings()`，界面会自动回到 Host 的真实值。
+   */
+  private applyPendingSettingValue(key: string, value: Object): void {
+    let changed = false;
+    const groups: SettingGroup[] = [];
+    for (let g = 0; g < this.settingsGroups.length; g++) {
+      const group: SettingGroup = this.settingsGroups[g];
+      let groupChanged = false;
+      const items: SettingItem[] = [];
+      for (let i = 0; i < group.items.length; i++) {
+        const item: SettingItem = group.items[i];
+        if (item.key === key) {
+          items.push(withSettingValue(item, value));
+          groupChanged = true;
+        } else {
+          items.push(item);
+        }
+      }
+      groups.push(groupChanged ? { title: group.title, items: items } : group);
+      changed = changed || groupChanged;
+    }
+    if (!changed) { return; }
+    this.settingsGroups = groups;
+    this.notify();
+  }
+
   async writeSetting(key: string, value: Object): Promise<SettingsWriteResult> {
     const parts: SettingsKeyParts | undefined = splitSettingKey(key);
     if (parts === undefined) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: `设置项标识「${key}」无法解析出命名空间，已拒绝写入（这属于本客户端的缺陷，请提交诊断报告）。`
+        message: uiText(`设置项标识「${key}」无法解析出命名空间，已拒绝写入（这属于本客户端的缺陷，请提交诊断报告）。`,
+          'desktop_settings_write_unknown_key', [key])
       };
     }
     const state: SettingsNamespaceState | undefined = this.namespaceState(parts.ns);
     if (state === undefined) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: `Host 上没有名为「${parts.ns}」的设置命名空间，已拒绝写入。请重新连接以刷新设置清单。`
+        message: uiText(`Host 上没有名为「${parts.ns}」的设置命名空间，已拒绝写入。请重新连接以刷新设置清单。`,
+          'desktop_settings_write_no_namespace', [parts.ns])
       };
     }
     if (!state.writable) {
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 不接受对这项设置的写入（可能是只读来源，例如环境变量或文件基线）。'
+        message: uiText('Host 不接受对这项设置的写入（可能是只读来源，例如环境变量或文件基线）。',
+          'desktop_settings_write_readonly', [])
       };
     }
     if (!this.unaryReady) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-        message: '尚未连接 Host，改动没有生效。请先完成连接后重试。'
+        message: uiText('尚未连接 Host，改动没有生效。请先完成连接后重试。',
+          'desktop_settings_write_offline', [])
       };
     }
 
+    this.applyPendingSettingValue(key, value);
     const args: Object = settingsMutateArgs(parts.ns, parts.fieldPath, value, state.revision);
+    this.settingsDescribes.markWriteIntent(parts.ns);
     const result: RpcResult = await this.conn.call(SETTINGS_MUTATE_ENDPOINT, args);
     if (result.ok) {
+      // 同 executeSettingPathWrite：先接受 Host 回的 revision，再整页回读。
+      this.noteSettingWriteRevision(parts.ns, getNumber(result.value, 'revision'));
       // 【为什么写成功后要整页重拉，而不是用回复里的视图局部替换】
       //   局部替换只在「界面当前持有的视图确实来自 Host」时才安全。
       //   而写操作前后可能已经被其它刷新（定时列表刷新、事件触发的重载）改过
@@ -1650,7 +1780,7 @@ export class SessionHub {
       return {
         outcome: SettingsWriteOutcome.OK, actualRevision: this.namespaceState(parts.ns) === undefined
           ? state.revision : (this.namespaceState(parts.ns) as SettingsNamespaceState).revision,
-        message: `已写入 ${key}。`
+        message: uiText(`已写入 ${key}。`, 'desktop_settings_write_ok', [key])
       };
     }
 
@@ -1663,7 +1793,8 @@ export class SessionHub {
       await this.refreshSettings();
       return {
         outcome: SettingsWriteOutcome.CONFLICT, actualRevision: actual,
-        message: '这项设置已被其他客户端改过，你的界面是旧的。已为你重新读取最新值，请确认后再改一次。'
+        message: uiText('这项设置已被其他客户端改过，你的界面是旧的。已为你重新读取最新值，请确认后再改一次。',
+          'desktop_settings_write_conflict', [])
       };
     }
     if (code === SETTINGS_REJECTED) {
@@ -1671,13 +1802,17 @@ export class SessionHub {
       await this.refreshSettings();
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 拒绝了这个值（可能不符合该设置的类型或取值范围）。已重新读取最新值，请检查后重试。'
+        message: uiText('Host 拒绝了这个值（可能不符合该设置的类型或取值范围）。已重新读取最新值，请检查后重试。',
+          'desktop_settings_write_rejected', [])
       };
     }
     this.record(`settings/mutate fail ${key} ${code}`);
+    // 乐观值已经换到界面上了，这里必须回读一次把它撤回去（否则失败的写入看起来像成功了）。
+    await this.refreshSettings();
     return {
       outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-      message: `写入未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`
+      message: uiText(`写入未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`,
+      'desktop_settings_write_failed', [friendlyFailure(code, failure === undefined ? '' : failure.message)])
     };
   }
 
@@ -1694,35 +1829,44 @@ export class SessionHub {
     if (parts === undefined) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: `设置项标识「${key}」无法解析出命名空间，已拒绝操作。`
+        message: uiText(`设置项标识「${key}」无法解析出命名空间，已拒绝操作。`,
+          'desktop_settings_unset_unknown_key', [key])
       };
     }
     const state: SettingsNamespaceState | undefined = this.namespaceState(parts.ns);
     if (state === undefined) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: `Host 上没有名为「${parts.ns}」的设置命名空间。请重新连接以刷新设置清单。`
+        message: uiText(`Host 上没有名为「${parts.ns}」的设置命名空间。请重新连接以刷新设置清单。`,
+          'desktop_settings_unset_no_namespace', [parts.ns])
       };
     }
     if (!state.writable) {
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 不接受对这项设置的写入（可能是只读来源）。'
+        message: uiText('Host 不接受对这项设置的写入（可能是只读来源）。',
+          'desktop_settings_unset_readonly', [])
       };
     }
     if (!this.unaryReady) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-        message: '尚未连接 Host，未做改动。请先完成连接后重试。'
+        message: uiText('尚未连接 Host，未做改动。请先完成连接后重试。',
+          'desktop_settings_unset_offline', [])
       };
     }
     const args: Object = settingsUnsetArgs(parts.ns, parts.fieldPath, state.revision);
+    this.settingsDescribes.markWriteIntent(parts.ns);
     const result: RpcResult = await this.conn.call(SETTINGS_MUTATE_ENDPOINT, args);
     if (result.ok) {
+      this.noteSettingWriteRevision(parts.ns, getNumber(result.value, 'revision'));
       await this.refreshSettings();
       this.record(`settings/unset ok ${key}`);
       this.notify();
-      return { outcome: SettingsWriteOutcome.OK, actualRevision: state.revision, message: `已恢复 ${key} 的默认值。` };
+      return {
+        outcome: SettingsWriteOutcome.OK, actualRevision: state.revision,
+        message: uiText(`已恢复 ${key} 的默认值。`, 'desktop_settings_unset_ok', [key])
+      };
     }
     const failure: RemoteFailure | undefined = result.error;
     const code: string = failure === undefined ? 'unknown' : failure.code;
@@ -1732,7 +1876,8 @@ export class SessionHub {
       await this.refreshSettings();
       return {
         outcome: SettingsWriteOutcome.CONFLICT, actualRevision: actual,
-        message: '这项设置已被其他客户端改过，你的界面是旧的。已重新读取最新值，请确认后再操作。'
+        message: uiText('这项设置已被其他客户端改过，你的界面是旧的。已重新读取最新值，请确认后再操作。',
+          'desktop_settings_unset_conflict', [])
       };
     }
     if (code === SETTINGS_REJECTED) {
@@ -1740,13 +1885,15 @@ export class SessionHub {
       await this.refreshSettings();
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 拒绝了这个操作（该键可能不允许删除，或是必填项）。已重新读取最新值。'
+        message: uiText('Host 拒绝了这个操作（该键可能不允许删除，或是必填项）。已重新读取最新值。',
+          'desktop_settings_unset_rejected', [])
       };
     }
     this.record(`settings/unset fail ${key} ${code}`);
     return {
       outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-      message: `未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`
+      message: uiText(`未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`,
+      'desktop_settings_unset_failed', [friendlyFailure(code, failure === undefined ? '' : failure.message)])
     };
   }
 
@@ -1792,18 +1939,34 @@ export class SessionHub {
     return `默认模型已设为 ${provider} / ${model}${effort.length > 0 ? ` · 推理强度 ${effort}` : ''}。新会话会用它。`;
   }
 
-  /** 重新拉一次 `settings/describe`（只刷新设置页与凭据，不做其它副作用） */
-  async refreshSettings(): Promise<void> {    const empty: Record<string, Object> = {};
-    const args: Object | undefined = argsFor(SETTINGS_DESCRIBE_ENDPOINT, empty as Object);
-    if (args === undefined) {
-      return;
-    }
-    const described: RpcResult = await this.conn.call(SETTINGS_DESCRIBE_ENDPOINT, args);
+  readSettingsDescription(): Promise<RpcResult> {
+    const args: Record<string, Object> = {};
+    return this.conn.call(SETTINGS_DESCRIBE_ENDPOINT, args);
+  }
+
+  /**
+   * 重新拉一次 `settings/describe`（只刷新设置页与凭据，不做其它副作用）。
+   *
+   * 返回是否真的把 Host 的最新快照应用到了本地。`writeSettingPath` 用它
+   * 区分「Host 已接受写入」与「界面也已经拿到最新值」，避免回读失败时
+   * 仍然向用户声称"已保存、界面已同步"。
+   */
+  async refreshSettings(): Promise<boolean> {
+    // `settings/describe` 也可能在换 Host 的那一刻回来：旧宿主的快照绝不能
+    // 覆盖新宿主的设置状态。令牌同时记录发起顺序与世代，回包后统一裁决。
+    const snapshot: SettingsDescribeToken = this.settingsDescribes.begin(this.settingWriteFence());
+    const described = await this.readSettingsDescription();
     if (!described.ok) {
-      return;
+      return false;
     }
-    this.applySettingsDescribe(described.value);
-    this.notify();
+    if (!this.settingFenceMatches(snapshot.fence)) {
+      return false;
+    }
+    const applied: boolean = this.applySettingsDescribe(snapshot, described.value);
+    if (applied) {
+      this.notify();
+    }
+    return applied;
   }
 
   /**
@@ -1822,22 +1985,23 @@ export class SessionHub {
    */
   async setCredential(ref: string, value: string): Promise<CredentialWriteResult> {
     if (ref.length === 0 || value.length === 0) {
-      return { ok: false, message: '凭据引用或值不能为空。' };
+      return { ok: false, message: uiText('凭据引用或值不能为空。', 'desktop_settings_credential_empty', []) };
     }
     if (!this.unaryReady) {
-      return { ok: false, message: '尚未连接 Host，值没有写入。请先完成连接后重试。' };
+      return { ok: false, message: uiText('尚未连接 Host，值没有写入。请先完成连接后重试。',
+          'desktop_settings_credential_offline', []) };
     }
     const args: Record<string, Object> = {};
     args['ref'] = ref;
     args['value'] = value;
-    const result: RpcResult = await this.conn.call(CREDENTIALS_SET_ENDPOINT, args as Object);
+    const result: RpcResult = await this.conn.call(CREDENTIALS_SET_ENDPOINT, args, { sensitiveBody: true });
     if (result.ok) {
       // 写完立刻回读状态：界面要显示的是**Host 的实际状态**，
       // 而不是「我们认为写成功了」。实测 `source` 会变成写入目标（如 `file`）。
       await this.refreshCredentials();
       this.record(`credentials/set ok ${ref} 快照已配置=${this.countConfiguredCredentials()}`);
       this.notify();
-      return { ok: true, message: `已写入 ${ref}。明文没有留在本机。` };
+      return { ok: true, message: uiText(`已写入 ${ref}。明文没有留在本机。`, 'desktop_settings_credential_ok', [ref]) };
     }
     const failure: RemoteFailure | undefined = result.error;
     const code: string = failure === undefined ? 'unknown' : failure.code;
@@ -1846,11 +2010,13 @@ export class SessionHub {
       // 上游只回传 `ref`，不回传任何值——这里也不能把它打印出来
       return {
         ok: false,
-        message: `${ref} 被 Host 拒绝：可能是只读来源（例如环境变量）遮蔽了这个引用。`
+        message: uiText(`${ref} 被 Host 拒绝：可能是只读来源（例如环境变量）遮蔽了这个引用。`,
+          'desktop_settings_credential_rejected', [ref])
           + '请在 Host 侧检查该引用的来源后重试。'
       };
     }
-    return { ok: false, message: `写入未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}` };
+    return { ok: false, message: uiText(`写入未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`,
+      'desktop_settings_write_failed', [friendlyFailure(code, failure === undefined ? '' : failure.message)]) };
   }
 
   /**
@@ -1873,26 +2039,190 @@ export class SessionHub {
     if (ns.length === 0 || path.length === 0) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: '写入路径为空，已拒绝（这属于本客户端的缺陷，请提交诊断报告）。'
+        message: uiText('写入路径为空，已拒绝（这属于本客户端的缺陷，请提交诊断报告）。',
+          'desktop_settings_credential_empty_path', [])
+      };
+    }
+    // 【为什么必须排队】同一命名空间的所有写共用同一个 revision。并发发出
+    // 两条 `settings/mutate`，后一条必然带着前一条还没刷新的旧 revision，
+    // 结果不是被 Host 判冲突，就是靠"刷新得刚好够快"碰运气。排队 + 每条
+    // 执行时重新读取 revision，才是对这个协议的正确用法。
+    // 记录“本次写意图是否晚于某个在飞 describe”：迟到的旧快照即使缺这个
+    // 命名空间，也不能把它从本地目录里删掉（否则轮到这条写时会找不到 ns）。
+    this.settingsDescribes.markWriteIntent(ns);
+    return await this.settingWrites.enqueue(ns, path.slice(), value);
+  }
+
+  /** 只核对当前可读连接的地址和会话，不重配连接或对外返回认证信息。 */
+  hasAuthenticatedTarget(address: string): boolean {
+    return this.unaryReady && this.conn.isSameAuthenticatedTarget(address);
+  }
+
+  /**
+   * 当前设置写入的宿主世代。面板在页面关闭前用它判断：将要提交的草稿
+   * 是否仍属于用户输入时的同一个 Host/账号；世代变了就不提交到新宿主。
+   */
+  settingWriteGeneration(): number {
+    return this.hostEpoch;
+  }
+
+  /**
+   * 已确认的账号身份边界（同一 Host 换登录 profile，或确认退出）。
+   *
+   * 调用方必须是**权威身份路径**：`DesktopWorkspace.noteDraftAccountBoundary`
+   * 在 `confirmedIdentity()` 与快照一致、且草稿 store 确认边界之后调用；
+   * `noteDraftAccountSignedOut` 只在原生账号对话框明确退出时调用。
+   * 平台载体结束/停止 watch 产生的“看似退出”是 unknown，不得调用这里。
+   *
+   * 与 `configure`/`disconnect` 共用同一个世代号：同一 Host 内换账号后，
+   * 旧账号排队中的写在下发前、回包后都会被围栏判为过期；旧草稿的
+   * `draftGeneration` 也不再匹配，页面关闭时不会重放到新身份。
+   * 这里不做任何账号推断，只接受已经确认的边界。
+   */
+  noteSettingAccountBoundary(): void {
+    this.hostEpoch += 1;
+    // 旧身份的排队写/在飞请求仍按旧 fence 失败；新身份不再排在它们后面。
+    this.settingWrites.reset();
+    this.settingsDescribes.reset();
+    this.credentialReadClock = 0;
+    this.credentialAppliedClock = -1;
+    this.notify();
+  }
+
+  /**
+   * 记录一个“界面已经关闭、没有地方显示”的设置写失败。
+   *
+   * 只接受**当前世代**的结果：账号/Host 已经切换时，旧身份的问题不能
+   * 冒充新身份的失败展示给用户。页面重新打开时通过
+   * `takeSettingWriteRecoveries` 一次性取走并提示。
+   */
+  noteSettingWriteRecovery(ns: string, path: string[], value: string, message: string,
+    generation: number): void {
+    if (generation !== this.hostEpoch || path.length === 0 || message.length === 0) { return; }
+    const recovery: SettingsWriteRecovery = {
+      ns: ns, path: path.slice(), value: value, message: message, generation: generation
+    };
+    // 同一次关闭里同一字段只留最后一条，避免字体/字号各报多遍。
+    const kept: SettingsWriteRecovery[] = [];
+    for (let i = 0; i < this.settingWriteRecoveries.length; i++) {
+      const existing: SettingsWriteRecovery = this.settingWriteRecoveries[i];
+      if (existing.ns === ns && existing.generation === generation && existing.path.length === path.length &&
+        existing.path[0] === path[0]) {
+        continue;
+      }
+      kept.push(existing);
+    }
+    kept.push(recovery);
+    while (kept.length > SessionHub.MAX_SETTING_WRITE_RECOVERIES) {
+      kept.shift();
+    }
+    this.settingWriteRecoveries = kept;
+  }
+
+  /** 取走当前世代、指定命名空间的关闭期失败；旧世代的记录直接丢弃。 */
+  takeSettingWriteRecoveries(ns: string): SettingsWriteRecovery[] {
+    const current: number = this.hostEpoch;
+    const kept: SettingsWriteRecovery[] = [];
+    const taken: SettingsWriteRecovery[] = [];
+    for (let i = 0; i < this.settingWriteRecoveries.length; i++) {
+      const recovery: SettingsWriteRecovery = this.settingWriteRecoveries[i];
+      if (recovery.generation !== current) { continue; }
+      if (recovery.ns === ns) {
+        taken.push(recovery);
+      } else {
+        kept.push(recovery);
+      }
+    }
+    this.settingWriteRecoveries = kept;
+    return taken;
+  }
+
+  private settingWriteFence(): SettingsWriteFence {
+    return { epoch: this.hostEpoch, authority: this.authority };
+  }
+
+  private beginCredentialRead(): number {
+    this.credentialReadClock += 1;
+    return this.credentialReadClock;
+  }
+
+  private credentialReadApplies(sequence: number, fence: SettingsWriteFence): boolean {
+    return this.settingFenceMatches(fence) && sequence >= this.credentialAppliedClock;
+  }
+
+  /**
+   * 记录写成功回包里的 revision 并立即抬高本命名空间的下限。
+   *
+   * 【为什么先于回读】`settings/mutate` 的 `revision` 是 Host 已接受的版本；
+   * 随后的 describe 可能失败、断线或被并发快照挡住。若此时仍拿写前的 revision
+   * 发下一条写，必然被 Host 判 conflict，用户会看到"明明刚保存成功却写不进去"。
+   */
+  private noteSettingWriteRevision(ns: string, revision: number | undefined): void {
+    this.settingsDescribes.noteWriteRevision(ns, revision);
+    const floor: number | undefined = this.settingsDescribes.revisionOf(ns);
+    if (floor === undefined) {
+      return;
+    }
+    for (let i = 0; i < this.namespaceStates.length; i++) {
+      if (this.namespaceStates[i].ns === ns && floor > this.namespaceStates[i].revision) {
+        this.namespaceStates[i].revision = floor;
+      }
+    }
+  }
+
+  private settingFenceMatches(fence: SettingsWriteFence): boolean {
+    return fence.epoch === this.hostEpoch && fence.authority === this.authority;
+  }
+
+  private settingWriteStaleHost(): SettingsWriteResult {
+    return {
+      outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
+      message: uiText('宿主或账号已切换，这次改动没有提交到当前宿主/账号。请在新宿主或新账号上重新确认这项设置。',
+          'desktop_settings_queue_host_switched', [])
+    };
+  }
+
+  /**
+   * 队列真正执行的一条写入。
+   *
+   * 这里保留了 `writeSettingPath` 原有的校验与错误文案，但多了两道围栏：
+   *   1. 下发前：世代已变 → 直接失败，不碰 `conn.call`；
+   *   2. 回包/回读后：世代已变 → 即使旧 Host 回了 ok 也不能声称成功。
+   * 写成功后 `refreshSettings()` 的结果会体现在 `confirmed` 上：回读失败时
+   * 返回 OK 但 confirmed=false，界面必须说明"Host 已接受、界面尚未确认"。
+   */
+  private async executeSettingPathWrite(ns: string, path: string[], value: Object,
+    fence: SettingsWriteFence): Promise<SettingsWriteResult> {
+    if (!this.settingFenceMatches(fence)) {
+      return this.settingWriteStaleHost();
+    }
+    if (this.settingsDescribes.needsRefresh(ns)) {
+      return {
+        outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
+        message: uiText('上一条写入的版本尚未成功回读确认。为避免在未知版本上继续写，本次改动没有提交；请重新打开设置或稍后重试。',
+          'desktop_settings_queue_unconfirmed', [])
       };
     }
     const state: SettingsNamespaceState | undefined = this.namespaceState(ns);
     if (state === undefined) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: `Host 上没有名为「${ns}」的设置命名空间，已拒绝写入。请重新连接以刷新设置清单。`
+        message: uiText(`Host 上没有名为「${ns}」的设置命名空间，已拒绝写入。请重新连接以刷新设置清单。`,
+          'desktop_settings_write_no_namespace', [ns])
       };
     }
     if (!state.writable) {
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 不接受对这项设置的写入（可能是只读来源，例如环境变量或文件基线）。'
+        message: uiText('Host 不接受对这项设置的写入（可能是只读来源，例如环境变量或文件基线）。',
+          'desktop_settings_write_readonly', [])
       };
     }
     if (!this.unaryReady) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-        message: '尚未连接 Host，改动没有生效。请先完成连接后重试。'
+        message: uiText('尚未连接 Host，改动没有生效。请先完成连接后重试。',
+          'desktop_settings_write_offline', [])
       };
     }
     const op: Record<string, Object> = {};
@@ -1902,18 +2232,36 @@ export class SessionHub {
     const args: Record<string, Object> = {};
     args['ns'] = ns;
     args['ops'] = [op as Object];
+    // 【关键】这一行在队列轮到它时才执行，读到的是上一条写成功后刷新出的
+    // 最新 revision；不要把它提到 `enqueue` 之前，否则连续写必然撞冲突。
     args['expectedRevision'] = state.revision;
     const result: RpcResult = await this.conn.call(SETTINGS_MUTATE_ENDPOINT, args as Object);
+    if (!this.settingFenceMatches(fence)) {
+      return this.settingWriteStaleHost();
+    }
     if (result.ok) {
+      // Host 已经在回包里给出了这次写后的 revision：先抬高本 namespace 的
+      // 下限，再回读。回读失败也不能让下一次同 namespace 写退回旧版本。
+      const writeRevision: number | undefined = getNumber(result.value, 'revision');
+      this.noteSettingWriteRevision(ns, writeRevision);
       // 与 writeSetting 同一条纪律：写成功后整页重拉，保证"界面 == Host 当前状态"
-      await this.refreshSettings();
-      this.record(`settings/mutate ok ${ns} ${path.join('.')}`);
+      const refreshed: boolean = await this.refreshSettings();
+      if (!this.settingFenceMatches(fence)) {
+        return this.settingWriteStaleHost();
+      }
+      this.record(`settings/mutate ok ${ns} ${path.join('.')} refreshed=${refreshed}`);
       this.notify();
+      const current: SettingsNamespaceState | undefined = this.namespaceState(ns);
+      const snapshotRevision: number | undefined = this.settingsDescribes.snapshotRevision(ns);
+      const confirmed: boolean = refreshed && (writeRevision === undefined ||
+        (snapshotRevision !== undefined && snapshotRevision >= writeRevision));
       return {
         outcome: SettingsWriteOutcome.OK,
-        actualRevision: this.namespaceState(ns) === undefined
-          ? state.revision : (this.namespaceState(ns) as SettingsNamespaceState).revision,
-        message: `已写入 ${ns} ${path.join('.')}。`
+        actualRevision: current === undefined ? state.revision : current.revision,
+        confirmed: confirmed,
+        message: confirmed
+          ? `已写入 ${ns} ${path.join('.')}。`
+          : `Host 已接受写入 ${ns} ${path.join('.')}，但重新读取设置失败或回读仍是旧版本；界面可能仍显示旧值，请稍后重试或重新打开设置确认。`
       };
     }
     const failure: RemoteFailure | undefined = result.error;
@@ -1921,24 +2269,39 @@ export class SessionHub {
     if (code === SETTINGS_CONFLICT) {
       const actual: number = this.conflictActualRevision(failure);
       this.record(`settings/mutate conflict ${ns} ${path.join('.')} expected=${state.revision} actual=${actual}`);
-      await this.refreshSettings();
+      const refreshed: boolean = await this.refreshSettings();
+      if (!this.settingFenceMatches(fence)) {
+        return this.settingWriteStaleHost();
+      }
       return {
         outcome: SettingsWriteOutcome.CONFLICT, actualRevision: actual,
-        message: '这项设置已被其他客户端改过，你的界面是旧的。已为你重新读取最新值，请确认后再改一次。'
+        confirmed: refreshed,
+        message: refreshed
+          ? '这项设置已被其他客户端改过，你的界面是旧的。已为你重新读取最新值，请确认后再改一次。'
+          : '这项设置已被其他客户端改过。重新读取最新值也失败了，界面可能仍是旧值；请先重新连接或重新打开设置确认后再改。'
       };
     }
     if (code === SETTINGS_REJECTED) {
       this.record(`settings/mutate rejected ${ns} ${path.join('.')}`);
-      await this.refreshSettings();
+      const refreshed: boolean = await this.refreshSettings();
+      if (!this.settingFenceMatches(fence)) {
+        return this.settingWriteStaleHost();
+      }
+      const current: SettingsNamespaceState | undefined = this.namespaceState(ns);
       return {
-        outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 拒绝了这个值（可能不符合该设置的类型或取值范围）。已重新读取最新值，请检查后重试。'
+        outcome: SettingsWriteOutcome.REJECTED,
+        actualRevision: current === undefined ? state.revision : current.revision,
+        confirmed: refreshed,
+        message: refreshed
+          ? 'Host 拒绝了这个值（可能不符合该设置的类型或取值范围）。已重新读取最新值，请检查后重试。'
+          : 'Host 拒绝了这个值（可能不符合该设置的类型或取值范围），随后重新读取设置也失败了；界面可能仍是旧值，请稍后重试。'
       };
     }
     this.record(`settings/mutate fail ${ns} ${path.join('.')} ${code}`);
     return {
       outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-      message: `写入未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`
+      message: uiText(`写入未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`,
+      'desktop_settings_write_failed', [friendlyFailure(code, failure === undefined ? '' : failure.message)])
     };
   }
 
@@ -1948,66 +2311,87 @@ export class SessionHub {
    * `unset` 的语义是**回落 schema 默认**，不是"设为 null"（`null` 在若干 schema 里
    * 是合法取值）。界面上必须说成"恢复默认"——把两者混为一谈会让用户以为自己清空了、
    * 实际只是回到默认（或反过来）。
+   * 同一个草稿里明确编辑的其他路径可随 `writes` 一起提交，所有操作共用一个版本围栏。
    */
-  async unsetSettingPath(ns: string, path: string[]): Promise<SettingsWriteResult> {
-    if (ns.length === 0 || path.length === 0) {
-      return { outcome: SettingsWriteOutcome.FAILED, actualRevision: -1, message: '删除路径为空，已拒绝。' };
+  async unsetSettingPath(ns: string, path: string[], expectedRevision?: number,
+    writes: SettingsPathWrite[] = []): Promise<SettingsWriteResult> {
+    const operations: Record<string, Object>[] = [{ 'op': 'unset', 'path': path }];
+    for (const write of writes) {
+      operations.push({ 'op': 'set', 'path': write.path, 'value': write.value });
+    }
+    return this.mutateSettingPaths(ns, operations, expectedRevision, `已恢复 ${ns} ${path.join('.')} 的默认值。`);
+  }
+
+  async mutateSettingPaths(ns: string, operations: Record<string, Object>[], expectedRevision?: number,
+    successMessage: string = '已保存设置。'): Promise<SettingsWriteResult> {
+    if (!ns || !operations.length || operations.some((operation: Record<string, Object>): boolean => {
+      const path = getArray(operation, 'path');
+      const action = getString(operation, 'op');
+      return path === undefined || path.length === 0 || path.some(part => typeof part !== 'string' || !part) ||
+        (action !== 'set' && action !== 'unset') || (action === 'set' && operation['value'] === undefined);
+    })) {
+      return { outcome: SettingsWriteOutcome.FAILED, actualRevision: -1, message: uiText('设置路径或操作无效，已拒绝。', 'desktop_settings_path_invalid', []) };
     }
     const state: SettingsNamespaceState | undefined = this.namespaceState(ns);
     if (state === undefined) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: -1,
-        message: `Host 上没有名为「${ns}」的设置命名空间，未做改动。`
+        message: uiText(`Host 上没有名为「${ns}」的设置命名空间，未做改动。`,
+          'desktop_settings_path_no_namespace', [ns])
       };
     }
     if (!state.writable) {
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 不接受对这项设置的写入（可能是只读来源）。'
+        message: uiText('Host 不接受对这项设置的写入（可能是只读来源）。',
+          'desktop_settings_unset_readonly', [])
       };
     }
     if (!this.unaryReady) {
       return {
         outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-        message: '尚未连接 Host，未做改动。请先完成连接后重试。'
+        message: uiText('尚未连接 Host，未做改动。请先完成连接后重试。',
+          'desktop_settings_unset_offline', [])
       };
     }
-    const op: Record<string, Object> = {};
-    op['op'] = 'unset';
-    op['path'] = path;
     const args: Record<string, Object> = {};
     args['ns'] = ns;
-    args['ops'] = [op as Object];
-    args['expectedRevision'] = state.revision;
-    const result: RpcResult = await this.conn.call(SETTINGS_MUTATE_ENDPOINT, args as Object);
+    args['ops'] = operations;
+    args['expectedRevision'] = expectedRevision ?? state.revision;
+    this.settingsDescribes.markWriteIntent(ns);
+    const result: RpcResult = await this.conn.call(SETTINGS_MUTATE_ENDPOINT, args);
     if (result.ok) {
+      const wroteRevision: number | undefined = getNumber(result.value, 'revision');
+      this.noteSettingWriteRevision(ns, wroteRevision);
       await this.refreshSettings();
-      this.record(`settings/unset ok ${ns} ${path.join('.')}`);
+      this.record(`settings/mutate ok ${ns} ops=${operations.length}`);
       this.notify();
-      return { outcome: SettingsWriteOutcome.OK, actualRevision: state.revision,
-        message: `已恢复 ${ns} ${path.join('.')} 的默认值。` };
+      return { outcome: SettingsWriteOutcome.OK, actualRevision: getNumber(result.value, 'revision') ??
+        this.namespaceState(ns)?.revision ?? state.revision, message: successMessage };
     }
     const failure: RemoteFailure | undefined = result.error;
     const code: string = failure === undefined ? 'unknown' : failure.code;
-    this.record(`settings/unset fail ${ns} ${path.join('.')} ${code}`);
+    this.record(`settings/mutate fail ${ns} ${code}`);
     if (code === SETTINGS_CONFLICT) {
       const actual: number = this.conflictActualRevision(failure);
       await this.refreshSettings();
       return {
         outcome: SettingsWriteOutcome.CONFLICT, actualRevision: actual,
-        message: '这项设置已被其他客户端改过，你的界面是旧的。已为你重新读取最新值，请确认后再操作。'
+        message: uiText('这项设置已被其他客户端改过，你的界面是旧的。已为你重新读取最新值，请确认后再操作。',
+          'desktop_settings_unset_conflict', [])
       };
     }
     if (code === SETTINGS_REJECTED) {
       await this.refreshSettings();
       return {
         outcome: SettingsWriteOutcome.REJECTED, actualRevision: state.revision,
-        message: 'Host 拒绝了这个操作（该键可能不允许删除，或是必填项）。已重新读取最新值。'
+        message: uiText('Host 拒绝了这批设置。已重新读取最新值。', 'desktop_settings_path_batch_rejected', [])
       };
     }
     return {
       outcome: SettingsWriteOutcome.FAILED, actualRevision: state.revision,
-      message: `未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`
+      message: uiText(`未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`,
+      'desktop_settings_unset_failed', [friendlyFailure(code, failure === undefined ? '' : failure.message)])
     };
   }
 
@@ -2019,10 +2403,11 @@ export class SessionHub {
    */
   async unsetCredential(ref: string): Promise<CredentialWriteResult> {
     if (ref.length === 0) {
-      return { ok: false, message: '凭据引用不能为空。' };
+      return { ok: false, message: uiText('凭据引用不能为空。', 'desktop_settings_credential_ref_empty', []) };
     }
     if (!this.unaryReady) {
-      return { ok: false, message: '尚未连接 Host，未做改动。请先完成连接后重试。' };
+      return { ok: false, message: uiText('尚未连接 Host，未做改动。请先完成连接后重试。',
+          'desktop_settings_unset_offline', []) };
     }
     const args: Record<string, Object> = {};
     args['ref'] = ref;
@@ -2031,15 +2416,23 @@ export class SessionHub {
       await this.refreshCredentials();
       this.record(`credentials/unset ok ${ref} 快照已配置=${this.countConfiguredCredentials()}`);
       this.notify();
-      return { ok: true, message: `已清除 ${ref}。` };
+      return { ok: true, message: uiText(`已清除 ${ref}。`, 'desktop_settings_credential_clear_ok', [ref]) };
     }
     const failure: RemoteFailure | undefined = result.error;
     const code: string = failure === undefined ? 'unknown' : failure.code;
     this.record(`credentials/unset fail ${ref} ${code}`);
     if (code === CREDENTIAL_REJECTED) {
-      return { ok: false, message: `${ref} 被 Host 拒绝删除：该引用由只读来源提供。` };
+      return {
+        ok: false,
+        message: uiText(`${ref} 被 Host 拒绝删除：该引用由只读来源提供。`,
+          'desktop_settings_credential_clear_rejected', [ref])
+      };
     }
-    return { ok: false, message: `清除未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}` };
+    return {
+      ok: false,
+      message: uiText(`清除未生效：${friendlyFailure(code, failure === undefined ? '' : failure.message)}`,
+        'desktop_settings_credential_clear_failed', [friendlyFailure(code, failure === undefined ? '' : failure.message)])
+    };
   }
 
   /** 已配置的凭据数（诊断用；凭据写入后界面没变时靠它区分「Host 说没配置」与「我们没刷新」） */
@@ -2055,13 +2448,23 @@ export class SessionHub {
 
   /** 重新拉一次凭据状态（`settings/describe` 取 refs → `credentials/describe` 取状态） */
   async refreshCredentials(): Promise<void> {
+    const fence: SettingsWriteFence = this.settingWriteFence();
+    const sequence: number = this.beginCredentialRead();
     if (this.credentialRefs.length === 0) {
-      this.credentials = [];
+      if (this.credentialReadApplies(sequence, fence)) {
+        this.credentialAppliedClock = sequence;
+        this.credentials = [];
+      }
       return;
     }
     const credArgs: Record<string, Object> = {};
     credArgs['refs'] = this.refNames(this.credentialRefs);
     const creds: RpcResult = await this.conn.call(CREDENTIALS_DESCRIBE_ENDPOINT, credArgs as Object);
+    if (!this.credentialReadApplies(sequence, fence)) {
+      this.record('credentials 回包已过期，未应用');
+      return;
+    }
+    this.credentialAppliedClock = sequence;
     if (creds.ok) {
       this.credentials = projectCredentials(creds.value, this.credentialRefs);
       // 记下**回读到的**状态：凭据写入成功但界面没变时，这行是唯一能区分
@@ -2077,6 +2480,11 @@ export class SessionHub {
       const f = creds.error;
       this.record(`credentials 回读失败 ${f === undefined ? '?' : f.code}`);
     }
+  }
+
+  readCredentialDescription(ref: string): Promise<RpcResult> {
+    const args: Record<string, Object> = { 'refs': [ref] };
+    return this.conn.call(CREDENTIALS_DESCRIBE_ENDPOINT, args);
   }
 
   /** 在命名空间台账里找写状态 */
@@ -2102,9 +2510,22 @@ export class SessionHub {
     return getNumber(details, 'actual') ?? -1;
   }
 
-  /** 把一次 `settings/describe` 回复应用到设置页与凭据页 */
-  private applySettingsDescribe(value: Object | undefined): void {
-    const entries: SettingsGroupEntry[] = projectSettingsEntries(value);
+  /**
+   * 把一次 `settings/describe` 回复合并进设置页与凭据页。
+   *
+   * 原始回包**不能直接整块覆盖**：同一 Host 的并发 describe 没有全局版本，
+   * 旧回包晚到会回滚新命名空间、全球 `writable` 和 credential refs。
+   * 交集由 `SettingsDescribeOrder` 按每命名空间 revision 裁决，这里只做投影。
+   */
+  private applySettingsDescribe(snapshot: SettingsDescribeToken, value: Object | undefined): boolean {
+    if (!this.settingFenceMatches(snapshot.fence)) {
+      return false;
+    }
+    const merged: SettingsDescribeMerge | undefined = this.settingsDescribes.apply(snapshot, value);
+    if (merged === undefined) {
+      return false;
+    }
+    const entries: SettingsGroupEntry[] = projectSettingsEntries(merged.value);
     const groups: SettingGroup[] = [];
     const states: SettingsNamespaceState[] = [];
     for (let i = 0; i < entries.length; i++) {
@@ -2113,12 +2534,20 @@ export class SessionHub {
     }
     this.settingsGroups = groups;
     this.namespaceStates = states;
-    // pi-ai 路由与协议候选单独投影（见 HubSnapshot.piAiProviders 的说明）
-    this.applyPiAiDescribe(value);
-    this.describeWritable = value === undefined ? false : getBoolean(value, 'writable') === true;
-    this.permissionSettings = projectPermissionSettings(value);
-    const refs: CredentialRefInfo[] = projectCredentialRefs(value);
+    // 写回包先抬高的 revision 不能被一份还没包含该写的 describe 回滚。
+    for (let i = 0; i < states.length; i++) {
+      const floor: number | undefined = this.settingsDescribes.revisionOf(states[i].ns);
+      if (floor !== undefined && floor > states[i].revision) {
+        states[i].revision = floor;
+      }
+    }
+    // pi-ai 路由与协议候选也从合并后的命名空间投影，不能取原始回包里的旧视图。
+    this.applyPiAiDescribe(merged.value);
+    this.describeWritable = getBoolean(merged.value, 'writable') === true;
+    this.permissionSettings = projectPermissionSettings(merged.value);
+    const refs: CredentialRefInfo[] = projectCredentialRefs(merged.value);
     this.credentialRefs = refs;
+    return true;
   }
 
   /**
@@ -2145,13 +2574,19 @@ export class SessionHub {
     if (ns === undefined) {
       this.piAiViews = [];
       this.piAiProtocolList = [];
+      this.piAiReasoningLevelList = [];
       return;
     }
     const providers: Object | undefined = fieldOf(fieldOf(ns, 'value'), 'providers');
-    this.piAiViews = projectPiAiProviders(providers);
     const schema: Object | undefined = fieldOf(ns, 'schema');
+    const refs = fieldOf(schema, 'refs');
+    const uid = getNumber(schema, 'uid') ?? 0;
+    this.piAiViews = projectPiAiProviders(providers, { baseProviders: fieldOf(fieldOf(ns, 'base'), 'providers'),
+      userProviders: fieldOf(fieldOf(ns, 'user'), 'providers'), schemaDefaultModels: piAiSchemaDefaultModels(refs, uid) });
     this.piAiProtocolList = schema === undefined
       ? [] : piAiProtocolChoices(fieldOf(schema, 'refs'), getNumber(schema, 'uid') ?? 0);
+    this.piAiReasoningLevelList = schema === undefined
+      ? [] : piAiReasoningLevelChoices(fieldOf(schema, 'refs'), getNumber(schema, 'uid') ?? 0);
   }
 
   /**
@@ -3936,14 +4371,14 @@ export class SessionHub {
    */
   async refreshGoal(): Promise<void> {
     if (!this.unaryReady) {
-      this.goalNote = '尚未连接 Host，目标未读取。';
+      this.goalNote = $r('app.string.model_goal_note_unconnected');
       this.notify();
       return;
     }
     const agent: string = this.commandsFor;
     if (agent.length === 0) {
       this.goalText = '';
-      this.goalNote = '目标取决于具体会话：请先选中一个会话。';
+      this.goalNote = $r('app.string.model_goal_note_no_session');
       this.notify();
       return;
     }
@@ -3951,7 +4386,7 @@ export class SessionHub {
     inner['agentId'] = agent;
     const args: Object | undefined = argsFor(GOALS_GET_ENDPOINT, inner as Object);
     if (args === undefined) {
-      this.goalNote = '兼容面缺少目标端点的参数契约。';
+      this.goalNote = $r('app.string.model_goal_note_no_contract');
       this.notify();
       return;
     }
@@ -3960,7 +4395,7 @@ export class SessionHub {
       const f = result.error;
       const code: string = f === undefined ? 'unknown' : f.code;
       this.goalText = '';
-      this.goalNote = '目标读取失败：' + friendlyFailure(code, f === undefined ? '' : f.message);
+      this.goalNote = $r('app.string.model_goal_note_read_failed', friendlyFailure(code, f === undefined ? '' : f.message));
       this.record('goals/get fail ' + code);
       this.notify();
       return;
@@ -3968,16 +4403,16 @@ export class SessionHub {
     const value: Object | undefined = result.value;
     const parsed: string | undefined = goalTextFromReply(value);
     if (parsed === undefined) {
-      const keys: string = value === undefined ? '(空回复)' : Object.keys(value as Record<string, Object>).join(', ');
+      const keys: string = value === undefined ? '—' : Object.keys(value as Record<string, Object>).join(', ');
       this.goalText = '';
-      this.goalNote = '宿主返回的目标形状未识别（顶层键：' + keys + '）；已记账，待按真实形状收紧解析。';
+      this.goalNote = $r('app.string.model_goal_note_shape_unknown', keys);
       this.record('goals/get shape unknown keys=' + keys);
       this.notify();
       return;
     }
     this.goalText = parsed;
     // 空串是**合法结果**（该会话没有设定目标），不是错误——如实说明，别让用户以为坏了
-    this.goalNote = parsed.length === 0 ? '该会话当前没有长期目标。' : '';
+    this.goalNote = parsed.length === 0 ? $r('app.string.model_goal_note_none') : '';
     this.record('goals/get ok len=' + parsed.length);
     this.notify();
   }
@@ -4189,10 +4624,18 @@ export class SessionHub {
     return notice('feedback.withdrawn');
   }
 
-  /** 从"提供方目录"类端点取名字数组；形状不识别时返回空数组并记账（不猜） */
-  private async providerNamesFrom(endpoint: string): Promise<string[]> {
+  async configurableModelProviders(): Promise<Object[]> {
+    return this.providerEntriesFrom(LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT);
+  }
+
+  async registeredModelProviders(): Promise<Object[]> {
+    return this.providerEntriesFrom(LLM_LIST_PROVIDERS_ENDPOINT);
+  }
+
+  /** 读取 Host 的提供方目录条目。 */
+  private async providerEntriesFrom(endpoint: string): Promise<Object[]> {
     const inner: Record<string, Object> = {};
-    const args: Object | undefined = argsFor(endpoint, inner as Object);
+    const args: Object | undefined = argsFor(endpoint, inner);
     if (args === undefined) {
       this.record(`${endpoint} 缺少参数契约`);
       return [];
@@ -4207,18 +4650,17 @@ export class SessionHub {
     if (value === undefined) {
       return [];
     }
-    let raw: Object[] | undefined = getArray(value, 'providers');
+    const envelope: Record<string, Object> = { 'items': value };
+    const raw = getArray(value, 'providers') ?? getArray(value, 'items') ?? getArray(envelope, 'items');
     if (raw === undefined) {
-      raw = getArray(value, 'items');
-    }
-    if (raw === undefined && Array.isArray(value)) {
-      raw = value as Object[];
-    }
-    if (raw === undefined) {
-      const keys: string = Object.keys(value as Record<string, Object>).join(', ');
-      this.record(`${endpoint} shape unknown keys=${keys}`);
+      this.record(`${endpoint} 返回的目录形状不受支持`);
       return [];
     }
+    return raw;
+  }
+
+  private async providerNamesFrom(endpoint: string): Promise<string[]> {
+    const raw = await this.providerEntriesFrom(endpoint);
     const out: string[] = [];
     for (let i = 0; i < raw.length; i++) {
       const one: Object = raw[i];
@@ -4244,7 +4686,7 @@ export class SessionHub {
    * 这与 `session/*` 那一族的 `request` 包裹**相反**——所以这里用 `argsFor` 的具名分支结果即可
    * （端点形态在兼容表里，`argsFor` 会按它处理）。
    */
-  async refreshAgentPresets(): Promise<void> {
+  async refreshAgentPresets(): Promise<AgentPresetRow[] | undefined> {
     if (!this.unaryReady) {
       this.presetNote = '尚未连接 Host，预设名单未读取。';
       this.notify();
@@ -4277,9 +4719,10 @@ export class SessionHub {
       return;
     }
     this.presetRows = rows;
-    this.presetNote = rows.length === 0 ? '宿主报告没有可用预设。' : '';
+    this.presetNote = rows.length === 0 ? PRESET_NOTE_EMPTY_KEY : '';
     this.record(`agentPresets/list ok ${rows.length} 项`);
     this.notify();
+    return rows;
   }
 
   /**
@@ -5290,6 +5733,12 @@ export interface AgentPresetRow {
   description: string;
   trust: string;
   isDefault: boolean;
+  broken?: string;
+}
+
+export interface SettingsPathWrite {
+  path: string[];
+  value: Object;
 }
 
 /** 是否随附（只读）预设 */
@@ -5321,7 +5770,8 @@ function presetsFromReply(value: Object): AgentPresetRow[] | undefined {
       name: getString(one, 'name') ?? '',
       description: getString(one, 'description') ?? '',
       trust: getString(one, 'trust') ?? '',
-      isDefault: getBoolean(one, 'isDefault') === true
+      isDefault: getBoolean(one, 'isDefault') === true,
+      broken: getString(one, 'broken')
     });
   }
   return out;
@@ -5418,11 +5868,11 @@ export interface FeedbackCategory {
 
 export const FEEDBACK_CATEGORIES: FeedbackCategory[] = [
   { id: 'task-result', label: '任务结果' },
-  { id: 'instruction-following', label: '指令遵循' },
-  { id: 'product-interaction', label: '产品交互' },
-  { id: 'service-stability', label: '服务稳定性' },
-  { id: 'resource-cost', label: '资源消耗' },
-  { id: 'security-privacy-permission', label: '安全隐私权限' },
+  { id: 'instruction-following', label: '指令理解与遵循' },
+  { id: 'product-interaction', label: '产品功能与交互' },
+  { id: 'service-stability', label: '稳定性和速度' },
+  { id: 'resource-cost', label: '资源使用与费用' },
+  { id: 'security-privacy-permission', label: '安全隐私与权限' },
   { id: 'other', label: '其他' }
 ];
 

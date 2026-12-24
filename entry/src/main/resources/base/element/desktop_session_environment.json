@@ -1,0 +1,44 @@
+{
+  "string": [
+    {
+      "name": "desktop_session_jobs_running_indicator",
+      "value": "%d 个后台任务运行中"
+    },
+    {
+      "name": "desktop_session_environment_panel",
+      "value": "会话面板"
+    },
+    {
+      "name": "desktop_session_environment_heading",
+      "value": "环境"
+    },
+    {
+      "name": "desktop_session_environment_show",
+      "value": "显示会话面板"
+    },
+    {
+      "name": "desktop_session_environment_hide",
+      "value": "隐藏会话面板"
+    },
+    {
+      "name": "desktop_session_environment_unavailable",
+      "value": "切换到「对话」视图后可显示会话面板"
+    },
+    {
+      "name": "desktop_session_working_directory_label",
+      "value": "工作目录"
+    },
+    {
+      "name": "desktop_session_working_directory_actions",
+      "value": "工作目录操作"
+    },
+    {
+      "name": "desktop_session_working_directory_reveal",
+      "value": "在文件夹显示"
+    },
+    {
+      "name": "desktop_session_working_directory_copy",
+      "value": "复制文件夹路径"
+    }
+  ]
+}

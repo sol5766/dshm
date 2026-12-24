@@ -27,6 +27,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
+import { ImmersiveSwitch } from 'platform';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -61,6 +62,11 @@ export struct CorePane {
   };
   /** 插件区的结果提示（空的就不显示） */
   @Prop pluginNotice: string = '';
+
+  /** `ResourceStr` 判空：纯字符串看长度，资源一律视为有内容。 */
+  private hasText(value: ResourceStr): boolean {
+    return typeof value === 'string' ? value.length > 0 : true;
+  }
 
   build() {
     Scroll() {
@@ -144,7 +150,7 @@ export struct CorePane {
           }
         })
       // 不可用时把原因写在按钮下面——"禁用但不说为什么"是这一页最不能犯的错
-      if (!a.enabled && a.reason.length > 0) {
+      if (!a.enabled && this.hasText(a.reason)) {
         Text(a.reason)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
@@ -173,7 +179,7 @@ export struct CorePane {
               .fontColor(this.factColor(f.verdict))
           }
           .width('100%')
-          if (f.verdict === 'unknown' && f.hint.length > 0) {
+          if (f.verdict === 'unknown' && this.hasText(f.hint)) {
             Text(f.hint)
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
@@ -181,7 +187,7 @@ export struct CorePane {
           }
         }
         .width('100%')
-      }, (f: CoreFact) => f.label)
+      }, (f: CoreFact, index: number): string => `${index}`)
     }
     .width('100%')
     .padding(Sp.M)
@@ -239,7 +245,7 @@ export struct CorePane {
             }
             .width('100%')
             .height(Sz.TOUCH_MIN)
-            if (!row.selectable && row.reason.length > 0) {
+            if (!row.selectable && this.hasText(row.reason)) {
               Text(row.reason)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
@@ -282,6 +288,7 @@ export struct CorePane {
           .onClick(() => {
             this.onResetPluginRows();
           })
+          .type(ButtonType.Normal).borderRadius(Radius.S)
         if (this.pluginNotice.length > 0) {
           Text(this.pluginNotice)
             .fontSize(Fs.CAPTION)
@@ -314,10 +321,12 @@ export struct CorePane {
               // 启停开关：只对**有行 id** 的行显示（没有 id 就无法写 patch 行，
               // 硬给一个开关会变成"点了没反应"的假入口）
               if (p.id.length > 0) {
-                Toggle({ type: ToggleType.Switch, isOn: !p.disabled })
-                  .onChange((isOn: boolean) => {
+                ImmersiveSwitch({
+                  isOn: !p.disabled,
+                  onChange: (isOn: boolean): void => {
                     this.onTogglePlugin(p.id, !isOn);
-                  })
+                  }
+                })
               }
             }
             .width('100%')
@@ -325,7 +334,7 @@ export struct CorePane {
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
-            if (!p.installable && p.reason.length > 0) {
+            if (!p.installable && this.hasText(p.reason)) {
               Text(p.reason)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))

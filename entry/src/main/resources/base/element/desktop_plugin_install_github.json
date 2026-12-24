@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_install_github_failed_title",
+      "value": "无法访问 GitHub"
+    },
+    {
+      "name": "desktop_plugin_install_github_timeout_title",
+      "value": "连接 GitHub 超时"
+    },
+    {
+      "name": "desktop_plugin_install_github_description",
+      "value": "请尝试其他安装来源。"
+    },
+    {
+      "name": "desktop_plugin_install_github_mirror",
+      "value": "改用国内镜像"
+    },
+    {
+      "name": "desktop_plugin_install_github_another_way",
+      "value": "试试其他方式"
+    },
+    {
+      "name": "desktop_plugin_install_github_package_label",
+      "value": "插件包名"
+    },
+    {
+      "name": "desktop_plugin_install_github_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "desktop_plugin_install_github_guide_title",
+      "value": "填入插件 npm 包名"
+    },
+    {
+      "name": "desktop_plugin_install_github_guide_hint",
+      "value": "插件包名即 npm 包名（如 dsh-xxx 或 @作者/插件名），社区插件的 README 安装命令中 dsh plugin add 或 pnpm add 之后的部分。"
+    },
+    {
+      "name": "desktop_plugin_install_github_example_label",
+      "value": "示例："
+    },
+    {
+      "name": "desktop_plugin_install_github_example",
+      "value": "dsh-plugin-whale-pet"
+    },
+    {
+      "name": "desktop_plugin_install_github_fill",
+      "value": "填入示例"
+    }
+  ]
+}

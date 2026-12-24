@@ -1,0 +1,196 @@
+{
+  "string": [
+    {
+      "name": "desktop_subagent_panel_title",
+      "value": "子智能体"
+    },
+    {
+      "name": "desktop_subagent_panel_running",
+      "value": "%1$s 个子智能体运行中"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_completed",
+      "value": "%1$s 已完成"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_active",
+      "value": "%1$s 进行中"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_inactive",
+      "value": "%1$s 未运行"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_external",
+      "value": "%1$s 外部任务"
+    },
+    {
+      "name": "desktop_subagent_panel_more",
+      "value": "显示其余 %1$s 个"
+    },
+    {
+      "name": "desktop_subagent_panel_less",
+      "value": "收起"
+    },
+    {
+      "name": "desktop_subagent_panel_fold_name",
+      "value": "%1$s（子智能体）"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_seconds",
+      "value": "%1$s秒"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_minutes",
+      "value": "%1$s分%2$s秒"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_hours",
+      "value": "%1$s小时%2$s分%3$s秒"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_days",
+      "value": "%1$s天"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_days_hours",
+      "value": "%1$s天%2$s小时"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_months",
+      "value": "约%1$s个月"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_months_days",
+      "value": "约%1$s个月%2$s天"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_years",
+      "value": "约%1$s年"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_years_months",
+      "value": "约%1$s年%2$s个月"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_exact_days",
+      "value": "%1$s天%2$s小时%3$s分%4$s秒"
+    },
+    {
+      "name": "desktop_subagent_panel_owner",
+      "value": "负责人：%1$s"
+    },
+    {
+      "name": "desktop_subagent_panel_loading",
+      "value": "正在加载子智能体…"
+    },
+    {
+      "name": "desktop_subagent_panel_load_error",
+      "value": "无法加载子智能体"
+    },
+    {
+      "name": "desktop_subagent_panel_retry",
+      "value": "重试"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_external",
+      "value": "外部任务"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_one_shot",
+      "value": "一次性"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_continuable",
+      "value": "可继续"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_unknown",
+      "value": "模式未知"
+    },
+    {
+      "name": "desktop_subagent_panel_activity_running",
+      "value": "正在运行"
+    },
+    {
+      "name": "desktop_subagent_panel_activity_completed",
+      "value": "已完成"
+    },
+    {
+      "name": "desktop_subagent_panel_activity_inactive",
+      "value": "当前未运行"
+    },
+    {
+      "name": "desktop_subagent_panel_collapse",
+      "value": "收起 %1$s 的下级子智能体"
+    },
+    {
+      "name": "desktop_subagent_panel_expand",
+      "value": "展开 %1$s 的下级子智能体"
+    },
+    {
+      "name": "desktop_subagent_panel_open_sidebar",
+      "value": "在侧边栏打开"
+    },
+    {
+      "name": "desktop_subagent_panel_open_sidebar_aria",
+      "value": "在侧边栏打开 %1$s"
+    },
+    {
+      "name": "desktop_team_panel_title",
+      "value": "共享任务"
+    },
+    {
+      "name": "desktop_team_panel_progress_completed",
+      "value": "%1$s 已完成"
+    },
+    {
+      "name": "desktop_team_panel_progress_active",
+      "value": "%1$s 进行中"
+    },
+    {
+      "name": "desktop_team_panel_progress_pending",
+      "value": "%1$s 待处理"
+    },
+    {
+      "name": "desktop_team_panel_more",
+      "value": "显示其余 %1$s 个"
+    },
+    {
+      "name": "desktop_team_panel_less",
+      "value": "收起"
+    },
+    {
+      "name": "desktop_team_panel_fold_name",
+      "value": "%1$s（共享任务）"
+    },
+    {
+      "name": "desktop_team_panel_unowned",
+      "value": "未分配"
+    },
+    {
+      "name": "desktop_team_panel_hover_owner",
+      "value": "负责人：%1$s"
+    },
+    {
+      "name": "desktop_team_panel_blocked",
+      "value": "被依赖阻塞"
+    },
+    {
+      "name": "desktop_team_panel_status_pending",
+      "value": "待处理"
+    },
+    {
+      "name": "desktop_team_panel_status_active",
+      "value": "进行中"
+    },
+    {
+      "name": "desktop_team_panel_status_completed",
+      "value": "已完成"
+    },
+    {
+      "name": "desktop_team_panel_failure",
+      "value": "任务记录无效：%1$s"
+    }
+  ]
+}

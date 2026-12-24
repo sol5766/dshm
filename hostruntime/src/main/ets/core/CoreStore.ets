@@ -36,6 +36,7 @@ const ON_DEVICE_PROFILE: string = 'ondevice';
 
 export interface OpResult {
   ok: boolean;
+  /** 结果说明（内部错误文本以 string 赋值；跨 HAP 边界只传字符串，界面按系统语言显示时由调用点决定）。 */
   message: string;
 }
 
@@ -229,20 +230,22 @@ export class CoreStore {
 
   // ── 已安装版本 ────────────────────────────────────────────────────────
   /** 列出已安装版本。`.staging` 与 `.tmp` 后缀的目录**不算**已安装。 */
-  listInstalled(): string[] {
+  listInstalled(inspectDirectories?: (directory: string, names: string[]) => string[] | undefined): string[] {
     const out: string[] = [];
     try {
-      if (!fs.accessSync(this.coresDir())) {
+      const directory: string = this.coresDir();
+      if (!fs.accessSync(directory)) {
         return out;
       }
-      const names: string[] = fs.listFileSync(this.coresDir());
+      const names: string[] = fs.listFileSync(directory).filter((name: string): boolean =>
+        !name.endsWith('.staging') && !name.endsWith('.tmp') && isSafeVersion(name));
+      if (inspectDirectories !== undefined && names.length > 0) {
+        try {
+          const installed: string[] | undefined = inspectDirectories(directory, names);
+          if (installed !== undefined) { return installed; }
+        } catch (_) {}
+      }
       for (const name of names) {
-        if (name.endsWith('.staging') || name.endsWith('.tmp')) {
-          continue;
-        }
-        if (!isSafeVersion(name)) {
-          continue;
-        }
         if (!fs.statSync(this.coreDir(name)).isDirectory()) {
           continue;
         }
@@ -496,7 +499,9 @@ export class CoreStore {
     const state: CoreState = this.readState();
     const decision: ActivationDecision = decideActivation(state, candidate, health, note);
     if (decision.action === ActivationAction.REFUSE) {
-      hilog.warn(DOMAIN, TAG, '拒绝激活 %{public}s：%{public}s', candidate, decision.reason);
+      // reason 已资源化：日志里能拿到字符串就打原文，拿不到就标注"资源化"（文案在界面上）
+      hilog.warn(DOMAIN, TAG, '拒绝激活 %{public}s：%{public}s', candidate,
+        typeof decision.reason === 'string' ? decision.reason : '资源化原因（见界面）');
       return decision;
     }
     if (decision.next.current === state.current && decision.next.previous === state.previous) {

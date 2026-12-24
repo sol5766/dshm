@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_registry_label", "value": "Registry" },
+    { "name": "desktop_plugin_registry_default", "value": "Default registry" },
+    { "name": "desktop_plugin_registry_official", "value": "Official npm registry" },
+    { "name": "desktop_plugin_registry_mirror", "value": "Mainland China mirror" },
+    { "name": "desktop_plugin_registry_custom", "value": "Custom address" },
+    { "name": "desktop_plugin_registry_placeholder", "value": "https://npm.example.com/" },
+    { "name": "desktop_plugin_registry_invalid", "value": "Enter an address starting with http:// or https://" },
+    { "name": "desktop_plugin_registry_change", "value": "Change registry" }
+  ]
+}

@@ -87,22 +87,15 @@ function ensureDownloadDir(context: common.Context): string {
  * 【为什么用 picker 而不是直接写 Download/<包名>】写公共目录需要额外授权；
  * picker 由系统授予本次 URI 的读写权，零权限、零路径猜测。
  */
-async function saveToPickedUri(context: common.Context, srcPath: string, name: string): Promise<void> {
+async function saveToPickedUri(context: common.Context, srcPath: string, name: string,
+  current?: () => boolean): Promise<void> {
   try {
-    const view: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
-    const uris: string[] = await view.save({ newFileNames: [name] });
-    if (uris.length === 0) {
+    const uri = await saveCachedDownload(context, srcPath, name, current);
+    if (uri.length === 0) {
       writeDiag(context, `save-cancel ${name}`);
       return;
     }
-    const dest = fileIo.openSync(uris[0],
-      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-    try {
-      await fileIo.copyFile(srcPath, dest.fd);
-    } finally {
-      fileIo.closeSync(dest);
-    }
-    writeDiag(context, `saved ${name} -> ${uris[0]}`);
+    writeDiag(context, `saved ${name} -> ${uri}`);
     hilog.info(DOMAIN, TAG, '网页下载已保存：%{public}s', name);
     try {
       fileIo.unlinkSync(srcPath);
@@ -116,19 +109,39 @@ async function saveToPickedUri(context: common.Context, srcPath: string, name: s
   }
 }
 
-/**
- * 安装 ArkWeb 下载委托（幂等）。
- *
- * @param context 宿主 UIAbility 上下文（取 cacheDir / filesDir，并交给保存框）
- */
-export function installWebDownloadDelegate(context: common.Context): void {
-  if (installed && activeDelegate !== undefined) {
-    return;
+/** Save a complete cached download to the destination explicitly chosen by the user. */
+export async function saveCachedDownload(context: common.Context, source: string, name: string,
+  current?: () => boolean): Promise<string> {
+  if (current?.() === false) { return ''; }
+  const view: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+  const uris = await view.save({ newFileNames: [safeDownloadName(name)] });
+  if (uris.length === 0 || current?.() === false) { return ''; }
+  const destination = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+  try {
+    await fileIo.copyFile(source, destination.fd);
+  } finally {
+    fileIo.closeSync(destination);
   }
+  return uris[0];
+}
+
+/**
+ * 构造一份下载委托：落缓存（onBeforeDownload）→ 系统保存框（onDownloadFinish）。
+ *
+ * 全局安装与按 Web 控制器安装共用同一条链路，差别只在「归属」和「失效判定」：
+ *   - 全局：WebDownloadManager 单例持有，进程内持续有效，current 缺省；
+ *   - 按控制器：由 WebviewController 持有，组件销毁后 current 返回 false，
+ *     回调（尤其是异步 picker 返回后）必须先判活，避免对已卸载页面写文件。
+ */
+function createDownloadDelegate(context: common.Context,
+  current?: () => boolean): webview.WebDownloadDelegate {
   const delegate: webview.WebDownloadDelegate = new webview.WebDownloadDelegate();
-  activeDelegate = delegate;
 
   delegate.onBeforeDownload((item: webview.WebDownloadItem): void => {
+    if (current?.() === false) {
+      item.cancel();
+      return;
+    }
     const dir: string = ensureDownloadDir(context);
     if (dir.length === 0) {
       item.cancel();
@@ -154,12 +167,29 @@ export function installWebDownloadDelegate(context: common.Context): void {
       return;
     }
     writeDiag(context, `finish ${name} ${path}`);
-    void saveToPickedUri(context, path, name);
+    void saveToPickedUri(context, path, name, current);
   });
 
   delegate.onDownloadFailed((item: webview.WebDownloadItem): void => {
     writeDiag(context, `failed ${safeDownloadName(item.getSuggestedFileName())}`);
   });
+
+  return delegate;
+}
+
+/**
+ * 安装 ArkWeb 下载委托（幂等）。
+ *
+ * 进程级单例：所有 Web 共用一个委托，行为与历史版本保持一致。
+ *
+ * @param context 宿主 UIAbility 上下文（取 cacheDir / filesDir，并交给保存框）
+ */
+export function installWebDownloadDelegate(context: common.Context): void {
+  if (installed && activeDelegate !== undefined) {
+    return;
+  }
+  const delegate: webview.WebDownloadDelegate = createDownloadDelegate(context);
+  activeDelegate = delegate;
 
   try {
     webview.WebDownloadManager.setDownloadDelegate(delegate);
@@ -172,5 +202,41 @@ export function installWebDownloadDelegate(context: common.Context): void {
     const e = err as BusinessError;
     writeDiag(context, `delegate-fail ${e.code} ${e.message}`);
     hilog.warn(DOMAIN, TAG, 'ArkWeb 下载委托安装失败：%{public}s', e.message);
+  }
+}
+
+/**
+ * 给单个 WebviewController 绑定独立的下载委托（多 Web 场景互不覆盖）。
+ *
+ * 【为什么按控制器】`WebDownloadManager.setDownloadDelegate` 是进程级单例，
+ * 一个页面换委托会连带影响其它页面；`controller.setDownloadDelegate` 归该
+ * Web 组件所有，各持一份，也就不需要任何全局回调。
+ *
+ * 【返回值】WebviewController 不保证强持有委托，调用方必须把返回值保活到
+ * 组件生命周期结束（例如存成组件成员），否则委托被回收后下载会退回 PENDING。
+ *
+ * 【失效判定】current 由调用方给出（通常是「该 Web 仍然挂载」）：落盘前先判，
+ * picker 异步返回后再判一次，组件已销毁就不启动、也不写目标文件。
+ *
+ * @param context 宿主 UIAbility 上下文（取 cacheDir / filesDir，并交给保存框）
+ * @param controller 该 Web 组件绑定的控制器
+ * @param current 组件是否仍然有效的判活函数
+ * @returns 成功时返回委托引用供调用方保活；控制器未关联 Web 组件（17100001）
+ *          等原生异常只记诊断与日志，返回 undefined。
+ */
+export function installScopedWebDownloadDelegate(context: common.Context,
+  controller: webview.WebviewController,
+  current: () => boolean): webview.WebDownloadDelegate | undefined {
+  const delegate: webview.WebDownloadDelegate = createDownloadDelegate(context, current);
+  try {
+    controller.setDownloadDelegate(delegate);
+    writeDiag(context, 'delegate-scoped');
+    hilog.info(DOMAIN, TAG, 'ArkWeb 下载委托已绑定到 Web 控制器');
+    return delegate;
+  } catch (err) {
+    const e = err as BusinessError;
+    writeDiag(context, `delegate-scoped-fail ${e.code} ${e.message}`);
+    hilog.warn(DOMAIN, TAG, 'ArkWeb 下载委托绑定失败：%{public}s', e.message);
+    return undefined;
   }
 }

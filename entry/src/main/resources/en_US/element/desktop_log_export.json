@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_log_session", "value": "Session: %s" },
+    { "name": "desktop_log_preparing_title", "value": "Exporting Session" },
+    { "name": "desktop_log_preparing_description", "value": "Preparing a ZIP containing the selected Session, its sub-Sessions, and attachments." },
+    { "name": "desktop_log_choosing_description", "value": "Choose where to save the ZIP file." },
+    { "name": "desktop_log_saved_title", "value": "Session log saved" },
+    { "name": "desktop_log_saved_description", "value": "The ZIP was written to the selected location." },
+    { "name": "desktop_log_failed_title", "value": "Session export failed" },
+    { "name": "desktop_log_close", "value": "Close" }
+  ]
+}

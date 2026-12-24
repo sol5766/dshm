@@ -116,6 +116,7 @@ import {
   adaptiveMaterial,
   actionButtonMaterial,
   dialogMaterial,
+  ImmersiveSwitch,
   immersiveMaterialSupported,
   isOpenableUrl,
   openExternalUrl,
@@ -6910,6 +6911,7 @@ export struct MobileShell {
       if (item.kind === PendingKind.APPROVAL) {
         Row({ space: 10 }) {
           Button('拒绝')
+            .type(ButtonType.Normal)
             .fontSize(13)
             .fontWeight(500)
             .constraintSize({ minHeight: 44 })
@@ -6921,6 +6923,7 @@ export struct MobileShell {
               this.decidePending(item, false);
             })
           Button('允许')
+            .type(ButtonType.Normal)
             .fontSize(13)
             .fontWeight(600)
             .constraintSize({ minHeight: 44 })
@@ -6937,6 +6940,7 @@ export struct MobileShell {
         Row({ space: 8 }) {
           ForEach(item.choices.slice(0, 3), (choice: PendingChoice) => {
             Button(choice.label)
+              .type(ButtonType.Normal)
               .fontSize(12)
               .fontWeight(500)
               .constraintSize({ minHeight: 44 })
@@ -8700,7 +8704,8 @@ this.ComposerChip('camera', '拍照', false)
   }
 
   @Builder
-  MeFeatureRow(iconKind: string, title: string, subtitle: string, action: string) {
+  // R238 合并：subtitle 兼容本地化 Resource（pluginSummary 返回 Resource）与上游纯 string 入参。
+  MeFeatureRow(iconKind: string, title: string, subtitle: ResourceStr, action: string) {
     PressSurface({
       radius: 22,
       baseColor: '#00000000',
@@ -11980,12 +11985,14 @@ this.ComposerChip('camera', '拍照', false)
         .layoutWeight(1)
 
         if (item.kind === SettingKind.TOGGLE) {
-          Toggle({ type: ToggleType.Switch, isOn: item.boolValue })
-            .selectedColor(Light.ACCENT)
-            .enabled(this.settingWritable(item))
-            .onChange((isOn: boolean) => {
+          ImmersiveSwitch({
+            isOn: item.boolValue,
+            isEnabled: this.settingWritable(item),
+            dark: this.nativeDark,
+            onChange: (isOn: boolean): void => {
               this.toggleSettingItem(item, isOn);
-            })
+            }
+          })
         } else if (item.kind === SettingKind.TEXT && this.settingEditKey !== item.key) {
           Row({ space: 6 }) {
             Text(item.textValue.length > 0 ? item.textValue : '未设置')
@@ -13062,9 +13069,11 @@ this.ComposerChip('camera', '拍照', false)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.pairIncludeToken })
-                .selectedColor(Light.ACCENT)
-                .onChange((isOn: boolean) => { this.pairIncludeToken = isOn; })
+              ImmersiveSwitch({
+                isOn: this.pairIncludeToken,
+                dark: this.nativeDark,
+                onChange: (isOn: boolean): void => { this.pairIncludeToken = isOn; }
+              })
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13441,11 +13450,13 @@ this.ComposerChip('camera', '拍照', false)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus) })
-                .selectedColor(Light.ACCENT)
-                .onChange((isOn: boolean) => {
+              ImmersiveSwitch({
+                isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus),
+                dark: this.nativeDark,
+                onChange: (isOn: boolean): void => {
                   this.toggleHeadsetVoice(isOn);
-                })
+                }
+              })
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13538,11 +13549,13 @@ this.ComposerChip('camera', '拍照', false)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.deviceAutoReconnect })
-                .selectedColor(Light.ACCENT)
-                .onChange((isOn: boolean) => {
+              ImmersiveSwitch({
+                isOn: this.deviceAutoReconnect,
+                dark: this.nativeDark,
+                onChange: (isOn: boolean): void => {
                   this.saveDeviceAutoReconnect(isOn).catch((_err: Object) => {});
-                })
+                }
+              })
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -13952,12 +13965,14 @@ this.ComposerChip('camera', '拍照', false)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.floatingEnabled })
-                .selectedColor(Light.ACCENT)
-                .enabled(!this.floatingBusy)
-                .onChange((isOn: boolean) => {
+              ImmersiveSwitch({
+                isOn: this.floatingEnabled,
+                isEnabled: !this.floatingBusy,
+                dark: this.nativeDark,
+                onChange: (isOn: boolean): void => {
                   this.saveFloating({ 'enabled': isOn }).catch((_err: Object) => {});
-                })
+                }
+              })
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -14053,12 +14068,14 @@ this.ComposerChip('camera', '拍照', false)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.backgroundTransferEnabled })
-                .selectedColor(Light.ACCENT)
-                .onChange((isOn: boolean) => {
+              ImmersiveSwitch({
+                isOn: this.backgroundTransferEnabled,
+                dark: this.nativeDark,
+                onChange: (isOn: boolean): void => {
                   this.backgroundTransferEnabled = isOn;
                   BackgroundTransfer.confirm(isOn);
-                })
+                }
+              })
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
@@ -14078,12 +14095,14 @@ this.ComposerChip('camera', '拍照', false)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.floatingPrivacy })
-                .selectedColor(Light.ACCENT)
-                .enabled(!this.floatingBusy)
-                .onChange((isOn: boolean) => {
+              ImmersiveSwitch({
+                isOn: this.floatingPrivacy,
+                isEnabled: !this.floatingBusy,
+                dark: this.nativeDark,
+                onChange: (isOn: boolean): void => {
                   this.saveFloating({ 'privacy': isOn }).catch((_err: Object) => {});
-                })
+                }
+              })
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })

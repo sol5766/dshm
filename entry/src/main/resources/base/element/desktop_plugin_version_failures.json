@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_versions_failed_network", "value": "无法连接安装源" },
+    { "name": "desktop_plugin_versions_failed_other", "value": "无法检查更新" },
+    { "name": "desktop_plugin_versions_details", "value": "详情" },
+    { "name": "desktop_plugin_versions_primary", "value": "首选源" },
+    { "name": "desktop_plugin_versions_fallback", "value": "备选源" },
+    { "name": "desktop_plugin_versions_unreachable", "value": "无法连接" },
+    { "name": "desktop_plugin_versions_not_found", "value": "未找到" },
+    { "name": "desktop_plugin_versions_failed", "value": "失败" }
+  ]
+}

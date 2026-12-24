@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_reasoning_show_translation", "value": "View translation" },
+    { "name": "desktop_reasoning_show_original", "value": "View original" },
+    { "name": "desktop_reasoning_translation_retry", "value": "Retry" },
+    { "name": "desktop_reasoning_translation_failed", "value": "Translation failed. Showing the original." },
+    { "name": "desktop_reasoning_translating", "value": "Translating reasoning" }
+  ]
+}

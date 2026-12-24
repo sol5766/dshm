@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_attachment_image_loading", "value": "图片加载中…" },
+    { "name": "desktop_attachment_image_retry", "value": "图片加载失败，点击重试" }
+  ]
+}

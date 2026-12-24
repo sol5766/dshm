@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_plugin_bundle_error_metadata", "value": "包元信息错误：%1$s" },
+    { "name": "desktop_plugin_bundle_reason_label", "value": "原因" },
+    { "name": "desktop_plugin_bundle_error_reason", "value": "原因: %1$s" },
+    { "name": "desktop_plugin_bundle_error_platform", "value": "此插件不支持运行 DSH 的主机操作系统" },
+    { "name": "desktop_plugin_bundle_error_not_bundle", "value": "这个包没有声明组合包，不能作为插件管理" },
+    { "name": "desktop_plugin_bundle_error_host", "value": "Host 报告了一个错误" }
+  ]
+}

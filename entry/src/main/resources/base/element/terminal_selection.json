@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_terminal_copy_selection", "value": "复制选中文本" },
+    { "name": "desktop_terminal_paste", "value": "粘贴" },
+    { "name": "desktop_terminal_select_all", "value": "全选" },
+    { "name": "desktop_terminal_context_copy_screen", "value": "复制当前屏幕" },
+    { "name": "desktop_terminal_context_actions", "value": "终端操作" },
+    { "name": "desktop_terminal_context_switch", "value": "切换终端" },
+    { "name": "desktop_terminal_context_interrupt", "value": "发送 Ctrl+C" },
+    { "name": "desktop_terminal_context_collapse", "value": "收起终端面板" }
+  ]
+}

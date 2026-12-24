@@ -55,7 +55,9 @@ const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
 const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
 // PC 开发全流程权限：状态只用于诊断/环境检测展示，不参与电脑控制门禁。
 const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
-const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS';
+// R238 合并兼容：本机 SDK 26.0.0.105 的 permissions.d.ts 尚未收录该权限字面量（运行时系统已定义），
+// 仅编译期按 Permissions 断言；SDK 更新后可直接去掉 as Permissions。
+const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS' as Permissions;
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
 

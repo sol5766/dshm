@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_worktree_retain_title_r14", "value": "Keep worktrees when archiving" },
+    { "name": "desktop_worktree_retain_description_r14", "value": "When on, archiving a Session keeps the worktree it created; when off, a clean, unreferenced worktree is removed while its branch and commits remain." },
+    { "name": "desktop_worktree_read_only_r14", "value": "This deployment stores settings read-only." },
+    { "name": "desktop_worktree_unavailable_r14", "value": "Worktree settings are unavailable." },
+    { "name": "desktop_plugin_settings_invalid_agent_loop", "value": "Enter a whole number of 1 or more." },
+    { "name": "desktop_cordis_running_version", "value": "Running: %1$s · %2$s" }
+  ]
+}

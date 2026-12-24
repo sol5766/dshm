@@ -1,0 +1,6 @@
+{
+  "color": [
+    { "name": "desktop_approval_reject_hover_ink", "value": "#EC1313" },
+    { "name": "desktop_approval_reject_hover_background", "value": "#0DEC1313" }
+  ]
+}

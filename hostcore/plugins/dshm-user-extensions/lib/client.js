@@ -80,10 +80,10 @@ window.__ModuleLoader__.load({
 
 		function readForm() {
 			try {
-				const bridge = globalThis.__DSHM_BRIDGES__;
-				const form = bridge !== null && typeof bridge === 'object'
-					&& typeof bridge.platformForm === 'function' ? bridge.platformForm() : '';
-				return typeof form === 'string' ? form : '';
+				const compat = globalThis.__DSHM_COMPAT__;
+				if (!compat || typeof compat.call !== 'function') return '';
+				const result = compat.call('platformForm');
+				return result.ok === true && typeof result.value === 'string' ? result.value : '';
 			} catch (_) { return ''; }
 		}
 

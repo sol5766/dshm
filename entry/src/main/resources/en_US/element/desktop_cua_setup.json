@@ -1,0 +1,13 @@
+{
+  "string": [
+    {"name":"desktop_cua_setup_mac_title","value":"Set up computer use before use"},
+    {"name":"desktop_cua_setup_mac_body","value":"Computer use is enabled. Before using it, grant Accessibility and Screen Recording permissions. Open the plugin details to complete setup."},
+    {"name":"desktop_cua_setup_query_failed","value":"Computer use is enabled, but system permissions could not be checked. Open the plugin details to see the error and retry."},
+    {"name":"desktop_cua_setup_windows_title","value":"Check Windows desktop access"},
+    {"name":"desktop_cua_setup_windows_locked","value":"Unlock the Windows desktop, then check again. DSH asks before accessing each application."},
+    {"name":"desktop_cua_setup_windows_unknown","value":"No interactive Windows desktop was verified. Run DSH in a signed-in desktop session, then check again."},
+    {"name":"desktop_cua_setup_windows_capture","value":"This Windows session does not support window capture. Check the Windows version and graphics driver, then check again."},
+    {"name":"desktop_cua_setup_open","value":"Open settings"},
+    {"name":"desktop_cua_setup_later","value":"Later"}
+  ]
+}

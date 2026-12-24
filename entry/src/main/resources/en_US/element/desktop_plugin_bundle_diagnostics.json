@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_plugin_bundle_error_metadata", "value": "Package metadata error: %1$s" },
+    { "name": "desktop_plugin_bundle_reason_label", "value": "Reason" },
+    { "name": "desktop_plugin_bundle_error_reason", "value": "Reason: %1$s" },
+    { "name": "desktop_plugin_bundle_error_platform", "value": "This plugin does not support the operating system running DSH." },
+    { "name": "desktop_plugin_bundle_error_not_bundle", "value": "This package declares no bundle, so it cannot be managed as a plugin." },
+    { "name": "desktop_plugin_bundle_error_host", "value": "The Host reported an error." }
+  ]
+}

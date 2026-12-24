@@ -171,6 +171,60 @@ export async function currentWindowId(): Promise<string> {
 }
 
 /**
+ * 设置窗口的系统标题（任务栏 / 最近任务里显示的那一行文本）。
+ *
+ * 【为什么需要它】WebUI 的标题规则是「会话名 — 产品名」，且面板打开时只显示产品名
+ * （`dsh-client-ui-layout/src/client/DocumentTitle.tsx:18-26`）。原生此前把 `PARAM_TITLE`
+ * 只写进进程内台账（`EntryAbility.ledgerLabel()`，只给诊断页看），从没调过
+ * `setWindowTitle` ⇒ 任务栏里永远是 app label。这个函数就是「真的去设」的那一步。
+ *
+ * 【为什么不抛】标题只是观感：取不到窗口、设备不支持（`801`，该 API 属
+ * `SystemCapability.Window.SessionManager`）、窗口状态异常（`1300002`）都不该让
+ * 启动或界面跟着失败。失败只记一行日志。
+ *
+ * 【时序】`Window.setWindowTitle`（`@since 15`）要求 `loadContent` 生效之后再调 ——
+ * 调用方（`EntryAbility.afterWindowStageReady`）正是 loadContent 回调里。
+ *
+ * @param text 目标标题；**空串（含全空白）视为"不设"**，避免把系统标题擦成空白
+ * @param win 调用方已持有的窗口实例（`EntryAbility` 有 `mainWindow`，比再查一次可靠）；
+ *            不传则退回 `window.getLastWindow(getContext())`，与 `currentWindowId()` 同一写法
+ */
+export function setWindowTitle(text: string, win?: window.Window): void {
+  const title: string = text.trim();
+  if (title.length === 0) {
+    return;
+  }
+  if (win !== undefined) {
+    applyWindowTitle(win, title);
+    return;
+  }
+  try {
+    window.getLastWindow(getContext())
+      .then((target: window.Window): void => {
+        applyWindowTitle(target, title);
+      })
+      .catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, 'setWindowTitle 取窗口失败：%{public}s', err.message);
+      });
+  } catch (err) {
+    const e = err as BusinessError;
+    hilog.warn(DOMAIN, TAG, 'setWindowTitle 调用异常：%{public}s', e.message);
+  }
+}
+
+/** 真正下发标题；同步抛错与 promise 拒绝都吞掉（见 `setWindowTitle` 的"为什么不抛"）。 */
+function applyWindowTitle(win: window.Window, title: string): void {
+  try {
+    win.setWindowTitle(title).catch((err: BusinessError): void => {
+      hilog.warn(DOMAIN, TAG, 'setWindowTitle 被拒绝：%{public}s', err.message);
+    });
+  } catch (err) {
+    const e = err as BusinessError;
+    hilog.warn(DOMAIN, TAG, 'setWindowTitle 抛错：%{public}s', e.message);
+  }
+}
+
+/**
  * 手持形态（手机 / 平板）：本窗口朝向**跟随屏幕旋转**（四向传感器跟随 + **受系统旋转锁定管辖**）。
  *
  * 【为什么需要横屏，但不钉死横屏】端侧界面是官方 Web 客户端（`pages/WebApp` 的 WebView），

@@ -146,6 +146,9 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { runInNewContext } from 'node:vm';
+import { settingsEmbedOnboardingSource, settingsHandoffFile, settingsHandoffSource } from './lib/settings-handoff.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -156,6 +159,8 @@ const ROOT = join(HERE, '..');
 const RECIPE = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'core-recipe.json'), 'utf8'));
 /** 0.3.0 线：fs-local 的 link/errno 补丁已由上游重构吸收（见 pack-core 同名分支）。 */
 const CORE_030 = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(RECIPE.coreVersion.split('+')[0]);
+/** 0.3.0-rc.4 专属：原版命令选择器向原生侧投影只读筛选入口。 */
+const CORE_030_RC4 = RECIPE.coreVersion.split('+')[0] === '0.3.0-rc.4';
 const CORE = join(ROOT, 'dist', 'core', 'work', `dsh-core-${RECIPE.coreVersion}`,
   'node_modules', '@deepseek-ai');
 
@@ -280,17 +285,7 @@ const PROFILE_PNPM_PATCHED = 'dshmPnpm.bridgeRunProfilePnpm(args, {';
  * `{"code":"incompatible-version","incompatible":[]}`。
  */
 const PROFILE_PNPM_INCOMPAT_OK = '...incompatible.length > 0 ? { incompatible } : {}';
-/**
- * +dshm.49 之前的坏形态（**桥接分支**无条件带）。它必须一个站点都不出现。
- *
- * 【为什么必须带上 `exitCode: bridged.exitCode` 这个前缀】`truncated, logPath,
- * incompatible };` 这个尾串**上游原文自己就有一处** —— `operations.js` 的
- * `rejected()` 辅助函数（预检拒绝分支）收尾就是 `return { exitCode: 1, …,
- * truncated, logPath, incompatible };`，**不归本补丁管**。只判裸尾串会把那处
- * 上游原文误认成"补丁被回退"（+dshm.49 首次跑就踩：211 绿 / 1 红假报）。
- * 判据锚到桥接分支自己的形态上，上游那处与它天然不冲突。
- */
-const PROFILE_PNPM_INCOMPAT_LEGACY = 'exitCode: bridged.exitCode, output: output.toString("utf8"), truncated, logPath, incompatible };';
+const PROFILE_PNPM_BRIDGE_RETURN = 'return { exitCode: bridged.exitCode,';
 
 /**
  * ㉕「项目地址安装」的 GitHub 地址归一化（+dshm.48，2026-10-14）—— 两个站点、四种判据。
@@ -380,6 +375,10 @@ const AGENT_INSTR_CATCH_FWD = '\t\tif (isMissingProviderPathError(error) || isSc
 // 反向（注入前的上游原文，逐字含 tab 缩进）
 const AGENT_INSTR_HELPER_UPSTREAM = 'function isMissingProviderPathError(error) {\n\treturn error instanceof Error && "code" in error && error.code === "FS_NOT_FOUND";\n}\nasync function nodeStatFile(path, signal) {';
 const AGENT_INSTR_CATCH_UPSTREAM = '\t\tif (isMissingProviderPathError(error)) return false;';
+
+/* ── 命令筛选投影（0.3.0-rc.4）：PopupSelectController 原型的只读筛选入口 ── */
+const COMMANDS_CLIENT_LIB = 'node_modules/@deepseek-ai/dsh-client-ui-commands/lib/client.js';
+const COMMANDS_FILTER_METHOD = 'dshmFilterOptions(options,search){return filterOptions(options,search)}';
 
 /* ── 撤除守卫（coreVersion +dshm.6，2026-10-05）：已**撤除**的无效补丁不得复活 ──
  *
@@ -903,6 +902,42 @@ function clientHmrPollStructural(text) {
   return fails;
 }
 
+// R194 opt-in slot wrapper metadata —— 目标：dsh-client-ui-renderer/lib/client.js（树根相对）
+const RENDERER_CLIENT = 'node_modules/@deepseek-ai/dsh-client-ui-renderer/lib/client.js';
+const SLOT_ENTRY_ATTR = 'data-slot-entry-id';
+const SLOT_LIST_ANCHOR = '"data-slot-item":``';
+const SLOT_ENTRY_GATE_RE = /"data-slot-entry-id"\s*:\s*slotKey\s*===\s*`plugins\.add\.actions`\s*&&\s*item\.id\s*===\s*`create-plugin`\s*\?\s*item\.id\s*:\s*void\s+0\s*,/;
+
+/**
+ * R194 slot wrapper metadata 的判据：只允许 list 的 data-slot-item 条目在
+ * slotKey === "plugins.add.actions" 且 item.id === "create-plugin" 时写出 data-slot-entry-id。
+ * 上游 list 渲染段/锚点漂移时显式报「锚点漂移」；属性外溢或缺少白名单门也红。
+ */
+function slotEntryIdStructural(text) {
+  const fails = [];
+  const listStart = text.indexOf('const rows=host.entriesOfSlot(slotKey).map');
+  const mapStart = listStart < 0 ? -1 : text.indexOf('list.map((item,i)=>item.entry!==void 0?', listStart);
+  const mapEnd = mapStart < 0 ? -1 : text.indexOf('"data-slot-error":slotKey', mapStart);
+  if (listStart < 0 || mapStart < 0 || mapEnd < 0) {
+    fails.push('锚点漂移：找不到 renderer/client.js 的 list data-slot-item 渲染段（上游 SlotOutlet 结构已变）—— 补丁锚点失去依据，需与 pack-core 同步复核');
+    return fails;
+  }
+  const segment = text.slice(mapStart, mapEnd);
+  if (!segment.includes(SLOT_LIST_ANCHOR)) {
+    fails.push(`锚点漂移：list 渲染段里找不到 ${SLOT_LIST_ANCHOR} —— 上游改了 data-slot-item 锚点，需与 pack-core 同步复核`);
+  }
+  const inSegment = countOf(segment, SLOT_ENTRY_ATTR);
+  const total = countOf(text, SLOT_ENTRY_ATTR);
+  if (inSegment !== 1 || total !== 1) {
+    fails.push(`${SLOT_ENTRY_ATTR} 在 list data-slot-item 段内出现 ${inSegment} 次、全文件 ${total} 次（规定均为 1 次）—— 该属性只能在 list 的 data-slot-item 条目上 opt-in 输出`);
+    return fails;
+  }
+  if (!SLOT_ENTRY_GATE_RE.test(segment)) {
+    fails.push(`${SLOT_ENTRY_ATTR} 缺少精确白名单门（slotKey === "plugins.add.actions" 且 item.id === "create-plugin"）—— 不得对所有 slot 条目输出`);
+  }
+  return fails;
+}
+
 const INJECTED_PATCHES = [
   /* ── ① 语音 · 原生采集（追加式） ── */
   {
@@ -1107,16 +1142,16 @@ const INJECTED_PATCHES = [
   {
     key: '会话日志 link',
     fn: 'patchLinkForSandbox()',
-    note: 'pack-core.mjs:1904-1983；标记名与上表一致。反向判据 4 条：import 行、两个调用点、'
-      + '以及"旧形 helper 头"（缺 access/rename 回退的那一版会被就地升级，此头必消失）。',
+    note: '独占发布迁移与首次落盘都使用同一 helper，在 rename 前登记持久写入代。',
     sites: [{
       rel: SESSION_LIB,
       markers: [['DSHM_LINK_SANDBOX', 1]],
       forward: [
-        ['async function dshmPublishExclusive(fsImpl, from, to) {', '注入的等价发布 helper'],
+        ['async function dshmPublishExclusive(fsImpl, from, to, beforeAuthorityWrite) {', '注入的等价发布 helper 与写入代参数'],
         ['const renameFn = typeof fsImpl?.rename === "function" ? fsImpl.rename : rename;', 'E104 加固：句柄无 rename 时回退到模块导入（否则 2056 行路径 TypeError）'],
-        ['await dshmPublishExclusive(internals.fs, staged, currentPath);', '调用点①（internals.fs 句柄）'],
-        ['await dshmPublishExclusive({ access, rename }, tmp, finalPath);', '调用点②（显式 access/rename 句柄）'],
+        ['\tbeforeAuthorityWrite?.();\n\tawait renameFn(from, to);', '写入代登记必须在 rename 之前'],
+        ['await dshmPublishExclusive(internals.fs, staged, currentPath, beforeAuthorityWrite);', '迁移发布传递写入代参数'],
+        ['await dshmPublishExclusive({ access, rename }, tmp, finalPath, beforeAuthorityWrite);', '首次落盘传递写入代参数'],
       ],
       reverse: [
         [SESSION_IMPORT_UPSTREAM, 'pack-core.mjs:1961 的 import 行（注入后多了 access/rename）'],
@@ -1612,6 +1647,25 @@ const INJECTED_PATCHES = [
     }],
   },
 
+  {
+    key: '桌面 ArkUI 会话交接',
+    fn: 'patchDesktopWorkspaceSessionNavigation()',
+    note: '旧 WebUI 用宿主会话 ID 或父子地址打开原生所选会话，并返回已知的父会话链。',
+    sites: [{
+      rel: 'node_modules/@deepseek-ai/dsh-client-ui-workspace/lib/client.js',
+      markers: [['globalThis.__DSHM_OPEN_WORKSPACE_SESSION__ = openById', 1],
+        ['globalThis.__DSHM_READ_WORKSPACE_SUBAGENT_ANCESTORS__ = readAncestors', 1]],
+      forward: [
+        ['!sessions.list.getSnapshot().ids.includes(target)', '普通会话按宿主列表 ID 校验'],
+        ['archived.includes(target.childSessionId)', '归档子会话不参与交接'],
+        ['openSession(target);', '使用 WebUI 工作区服务打开会话或父子地址'],
+        ['sessions.subagentAddress(id)', '从当前 WebUI 会话模型读取父会话链'],
+        ['delete globalThis.__DSHM_OPEN_WORKSPACE_SESSION__', '插件释放时移除交接入口'],
+      ],
+      reverse: [],
+    }],
+  },
+
   /* ── ⑰ 默认工作区提示收口（2026-10-13，+dshm.38） ── */
   {
     key: '默认工作区提示',
@@ -1750,6 +1804,36 @@ const INJECTED_PATCHES = [
     ],
   },
   {
+    key: '账号意见反馈配置',
+    fn: 'patchAccountContactDocument(STAGE)',
+    note: 'ArkTS 从已认证宿主读取账号插件的实时反馈问卷配置，与 WebUI 首屏注入共用。',
+    sites: [{
+      rel: 'node_modules/@deepseek-ai/dsh-client-ui-settings-account/lib/index.js',
+      markers: [['DSHM_ACCOUNT_CONTACT_DOCUMENT', 1]],
+      forward: [
+        ['path: "/api/dshm.account.contact",\n\t\t\tauth: "required"', '反馈配置读取需要宿主认证'],
+        ['value: readContactConfig()', 'WebUI 与 ArkTS 共用配置投影'],
+        ['JSON.stringify({ ...readContactConfig(), clientVersion:', '响应只含问卷公开配置和版本'],
+      ],
+      reverse: [],
+    }],
+  },
+  {
+    key: 'WebUI 设置分区交接',
+    fn: 'patchSettingsHandoff(STAGE)',
+    note: '使用随包设置真实渲染的分区 ID，跳转仅在宿主授权且分区仍注册时发生。',
+    sites: [{
+      rel: settingsHandoffFile,
+      markers: [['DSHM_SETTINGS_HANDOFF', 1]],
+      forward: [
+        ['"data-dsh-settings-section":row.id,', '真实激活按钮输出分区 ID'],
+        ['shellInstance.actions.openSection(sectionId);', '复用设置当前实例跳转'],
+      ],
+      reverse: [],
+      structural: auditSettingsHandoff,
+    }],
+  },
+  {
     key: '终端字体',
     fn: 'patchTerminalFont()',
     note: '手机 UML 终端中文文件名显示为 `?`（ArkWeb 的 `monospace` 缺中文字形，用户 2026-12-07 实拍）'
@@ -1769,6 +1853,22 @@ const INJECTED_PATCHES = [
     ],
   },
   {
+    key: '原版命令筛选投影',
+    fn: 'patchPopupSelectFilterProjection()',
+    note: '0.3.0-rc.4：pack-core 单独向 `dsh-client-ui-commands/lib/client.js` 的 PopupSelectController 原型植入只读 '
+      + '`dshmFilterOptions(options,search){return filterOptions(options,search)}`。'
+      + '正向要求该委托方法恰好 1 处，反向由精确片段是否缺失拦截"未 patch"或"改用其它筛选算法"；'
+      + '未植入时原生命令菜单拿不到与原版同序同结果的筛选投影。',
+    sites: CORE_030_RC4 ? [{
+      rel: COMMANDS_CLIENT_LIB,
+      markers: [[COMMANDS_FILTER_METHOD, 1]],
+      forward: [
+        [COMMANDS_FILTER_METHOD, '只读筛选投影直接委托原版 filterOptions（不得自行实现其它算法）'],
+      ],
+      reverse: [],
+    }] : [],
+  },
+  {
     key: '设置页',
     fn: 'patchSettingsNoDocumentAction()',
     note: '鸿蒙没有可用的外部打开通道 ⇒ 设置顶部「打开配置文件」按钮不再渲染（用户 2026-12-07 要求）。'
@@ -1786,7 +1886,120 @@ const INJECTED_PATCHES = [
       },
     ],
   },
+  {
+    key: 'slot 条目包装元数据',
+    fn: 'patchRendererSlotEntryId()',
+    note: '仅随包 renderer 的 list data-slot-item 条目在 slotKey==="plugins.add.actions" 且 '
+      + 'item.id==="create-plugin" 时写 data-slot-entry-id；属性必须恰好 1 处且落在 list 渲染段内，'
+      + '缺少白名单门或上游锚点漂移均显式报红（锚点漂移）。',
+    sites: CORE_030_RC4 ? [{
+      rel: RENDERER_CLIENT,
+      markers: [[SLOT_ENTRY_ATTR, 1]],
+      forward: [
+        [SLOT_ENTRY_ATTR, 'list data-slot-item 上的 opt-in 包装元数据属性（仅白名单条目）'],
+      ],
+      reverse: [],
+      structural: slotEntryIdStructural,
+    }] : [],
+  },
 ];
+
+function auditSettingsHandoff(text) {
+  try {
+    if (settingsHandoffSource(text) !== text) return ['随包设置缺少交接补丁'];
+    if (settingsEmbedOnboardingSource(text) !== text) return ['随包设置缺少原生嵌入引导守卫'];
+    const start = text.indexOf('function SettingsPanel(');
+    const end = text.indexOf('function SettingsRoot(', start);
+    assert(start >= 0 && end > start, '找不到随包 SettingsPanel');
+    const jsx = (type, props) => ({ type, props });
+    const renderPanel = runInNewContext('(' + text.slice(start, end) + ')', {
+      react_jsx_runtime: { jsx, jsxs: jsx },
+      react: { useId: () => 'title', useRef: () => ({ current: null }),
+        useState: (init) => [typeof init === 'function' ? init() : init, () => {}] },
+      react_dom: { createPortal: (value) => value },
+      _deepseek_ai_dsh_client_ui_primitives: { useModalLayer: () => {} },
+      _deepseek_ai_dsh_client_ui_primitives_client: { useModalLayer: () => {} },
+      SettingsRoot_module_css_default: {}, clsx: () => '', navIcon: () => null, document: { body: {} },
+    });
+    const activeSections = (node) => {
+      if (Array.isArray(node)) return node.flatMap(activeSections);
+      if (!node?.props) return [];
+      if (node.type === 'button' && node.props['aria-current'] === 'true') {
+        return [node.props['data-dsh-settings-section']];
+      }
+      return activeSections(node.props.children);
+    };
+    const render = (locale, id) => renderPanel({
+      rows: [{ id: 'general', label: locale[0] }, { id: 'models', label: locale[1] }],
+      activeId: id, renderSlot: () => null, renderFactorySlot: () => null,
+    });
+    assert.equal(activeSections(render(['通用', '模型'], 'models')).join(), 'models');
+    assert.equal(activeSections(render(['一般', 'モデル'], 'models')).join(), 'models');
+    assert.equal(activeSections(render(['Geral', 'Modelos'], 'removed')).join(), 'general');
+    const begin = text.indexOf('ctx.remoteAccess.whenAccess(`settings/describe`,()=>ctx.slots.inject(`sidebar.settings`');
+    const finish = text.indexOf('ctx.slots.inject(`settings.trigger`', begin);
+    assert(begin >= 0 && finish > begin, '找不到随包设置注册生命周期');
+    const window = {};
+    window.top = window;
+    const world = { window };
+    const install = runInNewContext('(function(ctx,createSettingsShellStore,NS,shellInjected,SettingsRoot){' +
+      text.slice(begin, finish) + '})', world);
+    const hook = '__DSHM_OPEN_WORKSPACE_SETTINGS__';
+    const selected = [];
+    const enabled = new Set(['general', 'models']);
+    let disposed = 0;
+    const settingsContext = (allowed) => ({
+      remoteAccess: { whenAccess: (endpoint, create) => {
+        assert.equal(endpoint, 'settings/describe');
+        return allowed ? create() : undefined;
+      } },
+      slots: {
+        inject: (_slot, create) => create(),
+        entries: (slot) => {
+          assert.equal(slot, 'settings.section');
+          return [...enabled].map(id => ({ options: { id } }));
+        },
+        register: () => () => { disposed++; },
+      },
+      shortcuts: { register: () => () => { disposed++; } },
+    });
+    const open = (allowed) => {
+      let cleanup;
+      const ctx = settingsContext(allowed);
+      const whenAccess = ctx.remoteAccess.whenAccess;
+      ctx.remoteAccess.whenAccess = (...args) => { cleanup = whenAccess(...args); };
+      install(ctx, () => ({ create: () => ({ actions: { openSection: (id) => selected.push(id) } }) }),
+        'settings', () => ({}), () => null);
+      return cleanup;
+    };
+    open(false);
+    assert.equal(world[hook], undefined);
+    const firstCleanup = open(true);
+    const first = world[hook];
+    assert.equal(first(''), false);
+    assert.equal(first('Models'), false);
+    assert.equal(first('models'), true);
+    enabled.delete('models');
+    assert.equal(first('models'), false);
+    const secondCleanup = open(true);
+    const second = world[hook];
+    assert.equal(first('general'), false);
+    firstCleanup();
+    assert.equal(world[hook], second);
+    assert.equal(second('general'), true);
+    secondCleanup();
+    assert.equal(world[hook], undefined);
+    assert.equal(second('general'), false);
+    assert.equal(disposed, 4);
+    assert.deepEqual(selected, ['models', 'general']);
+    window.top = {};
+    open(true)();
+    assert.equal(world[hook], undefined);
+    return [];
+  } catch (error) {
+    return [error.message];
+  }
+}
 
 /**
  * 递归列出目录下所有文件的**相对路径**（POSIX 分隔符、排序）。
@@ -2159,12 +2372,13 @@ function audit(scope) {
      * 是同族的"形态判据" —— 标记在、调用在，但收尾口径退回旧形态时，产物仍然"看着有
      * 分叉"，却会把任意失败改判成 incompatible-version。
      */
-    if (norm.includes(PROFILE_PNPM_INCOMPAT_LEGACY)) {
+    const returned = norm.split('\n').find((line) => line.includes(PROFILE_PNPM_BRIDGE_RETURN)) ?? '';
+    if (/,\s*incompatible\s*[,}]/.test(returned)) {
       bad(`profile 包通道补丁 · ${site.rel}：桥接分支**无条件**带 incompatible`
-        + `（${JSON.stringify(PROFILE_PNPM_INCOMPAT_LEGACY)}）—— 上游把它读成`
+        + ' —— 上游把它读成'
         + ' incompatible-version ⇒ 404/网络/权限失败全被改判成"版本不兼容"；'
         + `必须是 ${JSON.stringify(PROFILE_PNPM_INCOMPAT_OK)}`);
-    } else if (norm.includes(PROFILE_PNPM_INCOMPAT_OK)) {
+    } else if (returned.includes(PROFILE_PNPM_INCOMPAT_OK)) {
       ok(`profile 包通道补丁 · ${site.rel}：incompatible 非空才带（失败不会被改判成"版本不兼容"）`);
     } else {
       bad(`profile 包通道补丁 · ${site.rel}：找不到 ${JSON.stringify(PROFILE_PNPM_INCOMPAT_OK)}`
@@ -2510,6 +2724,14 @@ function selfTest() {
       .filter((n) => /^profile-boot-.*\.js$/.test(n))
       .find((n) => readFileSync(join(marketLibDir, n), 'utf8').includes(DSH_MARKET_MARKER));
     const handCases = [
+      ...(CORE_030_RC4 ? [{
+        name: 'Creator 条目 id 外溢到其它槽或条目 ⇒ 红',
+        run: () => mutateTree(RENDERER_CLIENT, (t) => t.replace(
+          SLOT_ENTRY_GATE_RE, '"data-slot-entry-id":item.id,',
+        )),
+        expect: /slot 条目包装元数据.*缺少精确白名单门/,
+        only: /slot 条目包装元数据/,
+      }] : []),
       {
         name: 'M1 资源装甲标记（client-resources）被改名 → ①红',
         run: () => mutate(ARMOR_SITES[0].rel,
@@ -2549,6 +2771,15 @@ function selfTest() {
         expect: /上游裸判定/,
         // 这一条是"反向断言不是摆设"的证据：正向标记全在，只有反例残留
         expectMarkerStillOk: true,
+      },
+      {
+        name: '会话日志发布缺少 rename 前的写入代登记即红',
+        run: () => mutateTree(SESSION_LIB, (t) => t.replace(
+          '\tbeforeAuthorityWrite?.();\n\tawait renameFn(from, to);',
+          '\tawait renameFn(from, to);',
+        )),
+        expect: /写入代登记必须在 rename 之前/,
+        only: /写入代登记必须在 rename 之前/,
       },
       /* ── M6-M8：④ 段「插入型」补丁的结构反向判据 —— 只把"上游未注入形态"塞回去，
        *          所有正向标记与片段判据一个都没动（`only` 断言失败项**全部**来自结构判据） ── */
@@ -2674,10 +2905,11 @@ function selfTest() {
       {
         name: 'M12c profile 包通道的收尾退回"无条件带 incompatible"（+dshm.49 前的坏形态）→ ⑬红',
         run: () => mutate(PROFILE_PNPM_SITES[1].rel, (t) => {
-          if (!t.includes(PROFILE_PNPM_INCOMPAT_OK)) {
+          const returned = t.split('\n').find((line) => line.includes(PROFILE_PNPM_BRIDGE_RETURN));
+          if (!returned?.includes(PROFILE_PNPM_INCOMPAT_OK)) {
             throw new Error(`变异锚点不存在：${JSON.stringify(PROFILE_PNPM_INCOMPAT_OK)}（判据与产物已脱钩）`);
           }
-          return t.replace(PROFILE_PNPM_INCOMPAT_OK, 'incompatible');
+          return t.replace(returned, returned.replace(PROFILE_PNPM_INCOMPAT_OK, 'incompatible'));
         }),
         expect: /桥接分支\*\*无条件\*\*带 incompatible/,
         only: /profile 包通道补丁/,
@@ -2718,6 +2950,23 @@ function selfTest() {
         expect: /入口归一化调用 0 处/,
         only: /安装地址归一化/,
       },
+      ...(CORE_030_RC4 ? [
+        {
+          name: 'M14a 命令筛选投影未 patch（dshmFilterOptions 方法缺失）→ 红',
+          run: () => mutateTree(COMMANDS_CLIENT_LIB,
+            (t) => t.replace(COMMANDS_FILTER_METHOD, '')),
+          expect: /找不到注入后的判据片段/,
+          only: /原版命令筛选投影/,
+        },
+        {
+          name: 'M14b 命令筛选投影误用其它筛选算法（方法名在但未委托 filterOptions）→ 红',
+          run: () => mutateTree(COMMANDS_CLIENT_LIB,
+            (t) => t.replace(COMMANDS_FILTER_METHOD,
+              'dshmFilterOptions(options,search){return options.filter((option)=>option.label.includes(search))}')),
+          expect: /dshmFilterOptions|找不到注入后的判据片段/,
+          only: /原版命令筛选投影/,
+        },
+      ] : []),
     ];
 
     for (const c of handCases) {

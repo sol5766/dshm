@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "desktop_workspace_rename_title", "value": "重命名工作区" },
+    { "name": "desktop_workspace_rename_confirm", "value": "重命名" },
+    { "name": "desktop_workspace_rename_name", "value": "工作区名称" },
+    { "name": "desktop_workspace_rename_duplicate", "value": "已存在名为“%s”的工作区。" },
+    { "name": "desktop_workspace_rename_cancel", "value": "取消" },
+    { "name": "desktop_workspace_rename_close", "value": "关闭" },
+    { "name": "desktop_workspace_rename_error", "value": "无法重命名工作区，请重试" }
+  ]
+}

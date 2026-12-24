@@ -1,0 +1,20 @@
+{
+  "string": [
+    { "name": "desktop_workspace_r16_timeline_details", "value": "详情" },
+    { "name": "desktop_workspace_r16_session_switched", "value": "会话已切换" },
+    { "name": "desktop_workspace_r16_session_running_unknown", "value": "无法确认会话是否正在运行" },
+    { "name": "desktop_workspace_r16_send_unconfirmed", "value": "宿主未确认发送" },
+    { "name": "desktop_workspace_r16_host_unavailable", "value": "无法连接工作区宿主" },
+    { "name": "desktop_workspace_r16_fork_migration_required", "value": "请先打开会话完成迁移，再分叉" },
+    { "name": "desktop_workspace_r16_fork_no_completed_turn", "value": "会话没有可分叉的已完成回合" },
+    { "name": "desktop_workspace_r16_fork_failed", "value": "分叉会话失败" },
+    { "name": "desktop_workspace_r16_fork_no_id", "value": "宿主未返回分叉会话" },
+    { "name": "desktop_workspace_r16_fork_rename_failed", "value": "会话已分叉，但重命名失败" },
+    { "name": "desktop_workspace_r16_host_save_failed", "value": "宿主未能保存修改" },
+    { "name": "desktop_workspace_r16_host_save_order_failed", "value": "宿主未能保存工作区顺序" },
+    { "name": "desktop_workspace_r16_session_list_failed", "value": "无法读取会话列表" },
+    { "name": "desktop_workspace_r16_session_list_protocol_unsupported", "value": "当前宿主协议无法读取会话列表" },
+    { "name": "desktop_workspace_r16_workspace_stream_ended", "value": "工作区列表连接已中断" },
+    { "name": "desktop_workspace_r16_schedule_read_failed", "value": "读取自动化任务失败" }
+  ]
+}

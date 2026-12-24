@@ -1,0 +1,13 @@
+{
+  "string": [
+    { "name": "desktop_plugin_detail_crumb", "value": "Plugins" },
+    { "name": "desktop_plugin_detail_back", "value": "Back to plugins" },
+    { "name": "desktop_plugin_detail_version", "value": "v%1$s" },
+    { "name": "desktop_plugin_detail_manage", "value": "Manage %1$s" },
+    { "name": "desktop_plugin_detail_stock_config", "value": "Stock settings" },
+    { "name": "desktop_plugin_stock_config_empty", "value": "This plugin has no stock settings" },
+    { "name": "desktop_plugin_manager_slot_unavailable", "value": "The stock contribution cannot be isolated here yet" },
+    { "name": "desktop_plugin_manager_slot_retry", "value": "Retry stock contribution" },
+    { "name": "desktop_plugin_page_intro", "value": "Install, enable, and configure plugins" }
+  ]
+}

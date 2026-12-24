@@ -270,7 +270,8 @@ async function runBundledInstall(resourceDir: string, workDir: string,
 
   const layout: OpResult = store.ensureLayout();
   if (!layout.ok) {
-    result.note = layout.message;
+    // OpResult.message 已放宽为 ResourceStr：安装结果是 string，这里按既有模式收窄
+    result.note = typeof layout.message === 'string' ? layout.message : '';
     return result;
   }
 
@@ -517,7 +518,7 @@ async function installOneVersion(store: CoreStore, workDir: string, src: string,
     // ── ② 先只解包 + 校验；这一步失败 ⇒ 旧树原封不动，无需任何回滚 ────
     const staged: OpResult = await store.stage(tmp, version);
     if (!staged.ok) {
-      outcome.failed = staged.message;
+      outcome.failed = typeof staged.message === 'string' ? staged.message : '';
       return outcome;
     }
 
@@ -538,7 +539,7 @@ async function installOneVersion(store: CoreStore, workDir: string, src: string,
     const hadOld: boolean = stale.length > 0;
     const committed: OpResult = await store.commitStaged(version, hadOld);
     if (!committed.ok) {
-      outcome.failed = committed.message;
+      outcome.failed = typeof committed.message === 'string' ? committed.message : '';
       return outcome;
     }
     outcome.installed = true;

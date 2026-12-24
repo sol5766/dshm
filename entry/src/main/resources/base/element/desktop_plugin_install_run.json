@@ -1,0 +1,18 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_run_show", "value": "查看安装详情" },
+    { "name": "desktop_plugin_install_run_hide", "value": "收起安装详情" },
+    { "name": "desktop_plugin_install_run_missing", "value": "本次安装详情没有收到终端输出" },
+    { "name": "desktop_plugin_install_run_directory", "value": "安装位置：%1$s" },
+    { "name": "desktop_plugin_install_run_full_log", "value": "完整日志：%1$s" },
+    { "name": "desktop_plugin_install_run_attempt", "value": "第 %1$s 次 · %2$s" },
+    { "name": "desktop_plugin_install_run_running", "value": "运行中" },
+    { "name": "desktop_plugin_install_run_done", "value": "已完成" },
+    { "name": "desktop_plugin_install_run_exit", "value": "退出码 %1$s" },
+    { "name": "desktop_plugin_install_run_no_exit", "value": "未正常退出" },
+    { "name": "desktop_plugin_install_run_copy", "value": "复制" },
+    { "name": "desktop_plugin_install_run_no_output", "value": "无输出" },
+    { "name": "desktop_plugin_install_run_more", "value": "… 其余 %1$s 行" },
+    { "name": "desktop_plugin_install_run_fold", "value": "收起" }
+  ]
+}

@@ -20,6 +20,7 @@ import { readFileSync } from 'node:fs';
 const HOST_FILE = 'hostcore/app/main.js';
 const CDP_FILE = 'hostcore/app/dshm-browser-cdp.cjs';
 const PLUGIN_FILE = 'hostcore/plugins/dshm-tool-browser/lib/index.js';
+const BROWSER_PANE_FILE = 'entry/src/main/ets/desktop/DesktopBrowserPane.ets';
 
 function inspect(files) {
   const notes = [];
@@ -82,17 +83,45 @@ function inspect(files) {
   return { pass, fail, notes };
 }
 
+// F-09：浏览器是通用不可信内容面，必须沿用 DesktopHtmlPreview.ets 已编译的 onPermissionRequest deny 写法，
+// 同时不丢掉既有的 DOM storage / 导航 / 无痕 / file·geolocation 拒绝。WebApp 与语音权限路由不在此列。
+function inspectBrowserPermission(files) {
+  const notes = [];
+  let pass = 0;
+  let fail = 0;
+  const ok = (cond, msg) => {
+    if (cond) { pass++; notes.push('  PASS  ' + msg); } else { fail++; notes.push('  FAIL  ' + msg); }
+  };
+  const pane = files.browserPane;
+  const deny = '.onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })';
+
+  ok(pane.includes(deny), '浏览器：Web 显式 onPermissionRequest -> deny（与 DesktopHtmlPreview 已编译写法逐字一致）');
+  ok(pane.includes('incognitoMode: true'), '浏览器：保留 incognitoMode: true');
+  ok(pane.includes('domStorageAccess(true)'), '浏览器：保留 domStorageAccess(true)');
+  ok(pane.includes('fileAccess(false)'), '浏览器：保留 fileAccess(false) 拒绝');
+  ok(pane.includes('geolocationAccess(false)'), '浏览器：保留 geolocationAccess(false) 拒绝');
+  ok(pane.includes('.onLoadIntercept(') && pane.includes('.onPageEnd('), '浏览器：保留导航拦截与页面结束接线');
+
+  return { pass, fail, notes };
+}
+
 const files = {
   host: readFileSync(HOST_FILE, 'utf8'),
   cdp: readFileSync(CDP_FILE, 'utf8'),
   plugin: readFileSync(PLUGIN_FILE, 'utf8'),
+  browserPane: readFileSync(BROWSER_PANE_FILE, 'utf8'),
 };
 
 console.log('== 主体：任务结束自动关闭浏览器 ==');
 const main = inspect(files);
 for (const line of main.notes) console.log(line);
 console.log(`  小计：${main.pass} passed / ${main.fail} failed`);
-let failed = main.fail > 0;
+console.log('\n== F-09：浏览器网页权限拒绝契约 ==');
+const perm = inspectBrowserPermission(files);
+for (const line of perm.notes) console.log(line);
+console.log(`  小计：${perm.pass} passed / ${perm.fail} failed`);
+
+let failed = main.fail > 0 || perm.fail > 0;
 
 const arms = [
   { name: 'A：摘掉 session/event 订阅（永远不会触发关闭）',
@@ -113,10 +142,19 @@ const arms = [
     files: { ...files, host: files.host.replace("if (mode === 'off') return false;", '/* off switch removed */') } },
   { name: 'I：旧扩展残留回归（加回 /browser-bridge 路径）',
     files: { ...files, host: files.host + "\n// path: '/browser-bridge'\n" } },
+  { name: 'K：摘掉浏览器 onPermissionRequest deny（不可信网页又能申请 Web 权限）',
+    inspector: inspectBrowserPermission,
+    files: {
+      ...files,
+      browserPane: files.browserPane.replace(
+        '.onPermissionRequest((event: OnPermissionRequestEvent): void => { event.request.deny(); })',
+        '/* removed */'),
+    },
+  },
 ];
 
 for (const arm of arms) {
-  const mutated = inspect(arm.files);
+  const mutated = (arm.inspector || inspect)(arm.files);
   const red = mutated.fail > 0;
   console.log(`\n== 对照臂 ${arm.name} ==`);
   console.log(`  变异体：${mutated.pass} passed / ${mutated.fail} failed（期望 failed > 0）`);

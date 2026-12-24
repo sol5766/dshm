@@ -19,6 +19,7 @@
  * @module sync/SyncEngine
  */
 import { common } from '@kit.AbilityKit';
+import { bindStringsContext, t, tf } from '../system/Strings';
 import { SyncTask } from './SyncTask';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
@@ -34,7 +35,6 @@ import {
   planWorkspaces,
   PlanResult,
   UnitPlan,
-  workspaceIdOf,
   projectKeyOf,
   workspaceIdOfProjectKey,
 } from './SyncPlanner';
@@ -227,7 +227,7 @@ export class SyncEngine {
       version: 0,
       sourcePath: '',
       assetName: 'plugin-manifest.json',
-      displayName: '插件清单',
+      displayName: t(undefined, $r('app.string.platform_sync_manifest_display_name'), "Plugin list"),
       bytes: json.length,
       updatedAt: Date.now(),
       deviceForm: '',
@@ -245,7 +245,7 @@ export class SyncEngine {
     SyncEngine.generation++;
     SyncEngine.task?.cancel();
     SyncEngine.progress = initialProgress('upload');
-    SyncEngine.progress.note = SyncEngine.running ? '任务已取消，正在等待在途系统调用结束' : '';
+    SyncEngine.progress.note = SyncEngine.running ? t(undefined, $r('app.string.platform_sync_task_cancelled_waiting'), "Task cancelled; waiting for in-flight system calls to finish") : '';
     SyncEngine.kindStat = [];
   }
   /** 当前任务进度（UI 轮询它）。 */
@@ -263,9 +263,9 @@ export class SyncEngine {
       enabled: false,
       lastSyncText: '',
       pluginCount: 0,
-      displayName: '华为账号用户',
-      cloudServiceText: '尚未检测',
-      cloudServiceBadge: '未检测',
+      displayName: t(undefined, $r('app.string.platform_sync_account_default_name'), "Huawei Account user"),
+      cloudServiceText: t(undefined, $r('app.string.platform_sync_cloud_unchecked'), "Not checked"),
+      cloudServiceBadge: t(undefined, $r('app.string.platform_sync_cloud_badge_unchecked'), "Unchecked"),
       cloudServiceOk: false
     };
   }
@@ -278,13 +278,13 @@ export class SyncEngine {
        * 已登录但没读到资料 ⇒ 说人话「已登录」，不拿 `****abcd` 冒充账号。
        * 这正是用户反馈「显示得很像内部代号」的根因（docs/378）。
        */
-      accountLabel: SyncEngine.accountLabel.length > 0 ? SyncEngine.accountLabel : '已登录',
+      accountLabel: SyncEngine.accountLabel.length > 0 ? SyncEngine.accountLabel : t(undefined, $r('app.string.platform_sync_account_label_fallback'), "Signed in"),
       enabled: SyncEngine.enabled,
       lastSyncText: SyncEngine.lastSync,
       pluginCount: SyncEngine.pluginCount(),
-      displayName: SyncEngine.nickName.length > 0 ? SyncEngine.nickName : '华为账号用户',
-      cloudServiceText: SyncEngine.cloudText.length > 0 ? SyncEngine.cloudText : '尚未检测',
-      cloudServiceBadge: SyncEngine.cloudBadge.length > 0 ? SyncEngine.cloudBadge : '未检测',
+      displayName: SyncEngine.nickName.length > 0 ? SyncEngine.nickName : t(undefined, $r('app.string.platform_sync_account_default_name'), "Huawei Account user"),
+      cloudServiceText: SyncEngine.cloudText.length > 0 ? SyncEngine.cloudText : t(undefined, $r('app.string.platform_sync_cloud_unchecked'), "Not checked"),
+      cloudServiceBadge: SyncEngine.cloudBadge.length > 0 ? SyncEngine.cloudBadge : t(undefined, $r('app.string.platform_sync_cloud_badge_unchecked'), "Unchecked"),
       cloudServiceOk: SyncEngine.cloudOk
     };
   }
@@ -399,7 +399,7 @@ export class SyncEngine {
       SyncEngine.loginRequest = -1;
       SyncEngine.loginStartedAt = 0;
       if (SyncEngine.loginNote.length === 0) {
-        SyncEngine.loginNote = '登录超时：系统未返回授权结果（常见于 AGC 未登记本应用签名证书指纹）';
+        SyncEngine.loginNote = t(undefined, $r('app.string.platform_sync_login_timeout'), "Sign-in timed out: the system did not return an authorization result (commonly because this app signing certificate fingerprint is not registered in AGC)");
       }
       return false;
     }
@@ -453,22 +453,23 @@ export class SyncEngine {
         }
       }).catch((): void => {
         SyncEngine.accountFlushing = false;
-        SyncEngine.setAccountSaveError('账号设置保存失败，稍后自动重试');
+        SyncEngine.setAccountSaveError(t(undefined, $r('app.string.platform_sync_account_save_failed'), "Failed to save account settings; will retry automatically later"));
         if (revision !== SyncEngine.accountRevision) { SyncEngine.flushAccount(); }
       });
     } catch (e) {
       SyncEngine.accountFlushing = false;
-      SyncEngine.setAccountSaveError('账号设置保存失败，稍后自动重试');
+      SyncEngine.setAccountSaveError(t(undefined, $r('app.string.platform_sync_account_save_failed'), "Failed to save account settings; will retry automatically later"));
     }
   }
 
   static attachAccount(ctx: common.UIAbilityContext): void {
+    bindStringsContext(ctx);
     try {
       if (SyncEngine.accountPrefs === undefined) {
         SyncEngine.accountPrefs = preferences.getPreferencesSync(ctx, { name: 'dshm_sync_account' });
       }
     } catch (e) {
-      SyncEngine.setAccountSaveError('账号设置暂时不可用，稍后自动重试');
+      SyncEngine.setAccountSaveError(t(undefined, $r('app.string.platform_sync_account_unavailable'), "Account settings are temporarily unavailable; will retry automatically later"));
       return;
     }
     if (SyncEngine.accountDirty) {
@@ -486,7 +487,7 @@ export class SyncEngine {
       const enabled: boolean = store.getSync('enabled', false) === true;
       const previous: string = String(store.getSync('pendingAction', ''));
       SyncEngine.restoring = true;
-      SyncEngine.restoreNote = '正在恢复华为账号授权…';
+      SyncEngine.restoreNote = t(undefined, $r('app.string.platform_sync_auth_restoring'), "Restoring Huawei Account authorization…");
       silentSignIn(ctx, false).then((r: SilentSignInResult): void => {
         if (generation !== SyncEngine.generation) { return; }
         if (r.kind === SilentSignInKind.OK && r.unionId === expected) {
@@ -495,14 +496,14 @@ export class SyncEngine {
           SyncEngine.saveAccount();
         } else {
           SyncEngine.authExpired = r.kind === SilentSignInKind.NOT_SIGNED_IN || r.kind === SilentSignInKind.OK;
-          SyncEngine.restoreNote = SyncEngine.authExpired ? '原账号授权失效或已切换，请重新登录' : r.reason;
+          SyncEngine.restoreNote = SyncEngine.authExpired ? t(undefined, $r('app.string.platform_sync_auth_expired'), "The previous account authorization expired or changed; please sign in again") : r.reason;
           SyncEngine.restoreAfter = Date.now() + 30000;
         }
       }).catch((): void => {
-        if (generation === SyncEngine.generation) { SyncEngine.restoreNote = '暂时无法恢复账号，稍后自动重试'; SyncEngine.restoreAfter = Date.now() + 30000; }
+        if (generation === SyncEngine.generation) { SyncEngine.restoreNote = t(undefined, $r('app.string.platform_sync_account_restore_failed'), "Unable to restore the account; will retry automatically later"); SyncEngine.restoreAfter = Date.now() + 30000; }
       }).finally((): void => { SyncEngine.restoring = false; });
     } catch (e) {
-      SyncEngine.restoreNote = '暂时无法读取账号设置，稍后自动重试';
+      SyncEngine.restoreNote = t(undefined, $r('app.string.platform_sync_account_read_failed'), "Unable to read account settings; will retry automatically later");
       SyncEngine.restoreAfter = Date.now() + 30000;
     }
   }
@@ -529,11 +530,11 @@ export class SyncEngine {
   private static restoreSettings(label: string, enabled: boolean, previous: string): void {
     SyncEngine.accountLabel = label;
     SyncEngine.enabled = enabled;
-    if (enabled) { SyncEngine.setCloudService(false, '已开启，等待云端确认', '待确认'); }
+    if (enabled) { SyncEngine.setCloudService(false, t(undefined, $r('app.string.platform_sync_enabled_pending_confirm'), "Enabled; waiting for cloud confirmation"), t(undefined, $r('app.string.platform_sync_cloud_badge_pending'), "Pending")); }
     if (previous === 'upload' || previous === 'pull') {
       SyncEngine.retryAction = previous;
       SyncEngine.progress = initialProgress(previous);
-      SyncEngine.finishProgress('上次同步未确认完成，可重试', true);
+      SyncEngine.finishProgress(t(undefined, $r('app.string.platform_sync_last_unconfirmed'), "The last sync was not confirmed complete; you can retry"), true);
     }
   }
 
@@ -565,8 +566,8 @@ export class SyncEngine {
      * 云服务状态初始化为"待开启"，等真实启用后再由 setCloudService 改写。
      */
     SyncEngine.cloudOk = false;
-    SyncEngine.cloudText = '登录成功，云同步尚未开启';
-    SyncEngine.cloudBadge = '待开启';
+    SyncEngine.cloudText = t(undefined, $r('app.string.platform_sync_login_ok_not_enabled'), "Signed in; cloud sync is not enabled yet");
+    SyncEngine.cloudBadge = t(undefined, $r('app.string.platform_sync_cloud_badge_not_enabled'), "Not enabled");
     SyncEngine.authExpired = false;
     SyncEngine.restoreNote = SyncEngine.accountSaveError;
     SyncEngine.enabled = false;
@@ -632,17 +633,21 @@ export class SyncEngine {
    */
   static async setEnabled(on: boolean): Promise<string> {
     if (on && SyncEngine.unionId.length === 0) {
-      return '请先登录华为账号';
+      return t(undefined, $r('app.string.platform_sync_need_sign_in'), "Sign in to Huawei Account first");
     }
     SyncEngine.enabled = on;
-    SyncEngine.setCloudService(false, on ? '已开启，等待云端确认' : '云同步已关闭', on ? '待确认' : '已关闭');
+    SyncEngine.setCloudService(false,
+      on ? t(undefined, $r('app.string.platform_sync_enabled_pending_confirm'), "Enabled; waiting for cloud confirmation")
+        : t(undefined, $r('app.string.platform_sync_cloud_disabled_text'), "Cloud sync is off"),
+      on ? t(undefined, $r('app.string.platform_sync_cloud_badge_pending'), "Pending")
+        : t(undefined, $r('app.string.platform_sync_cloud_badge_disabled'), "Off"));
     SyncEngine.saveAccount();
     if (!on) {
       SyncEngine.invalidateTask();
-      SyncEngine.lastSync = '已关闭';
+      SyncEngine.lastSync = t(undefined, $r('app.string.platform_sync_cloud_badge_disabled'), "Off");
       return '';
     }
-    SyncEngine.lastSync = '等待首次同步';
+    SyncEngine.lastSync = t(undefined, $r('app.string.platform_sync_waiting_first_sync'), "Waiting for the first sync");
     return '';
   }
 
@@ -670,25 +675,25 @@ export class SyncEngine {
    */
   static async syncNow(ctx: common.Context): Promise<string> {
     if (!SyncEngine.enabled) {
-      return '请先开启云同步';
+      return t(undefined, $r('app.string.platform_sync_need_enable'), "Enable cloud sync first");
     }
     if (SyncEngine.unionId.length === 0) {
-      return '请先登录华为账号';
+      return t(undefined, $r('app.string.platform_sync_need_sign_in'), "Sign in to Huawei Account first");
     }
     if (SyncEngine.sessionsRoot.length === 0) {
-      return '同步目录未就绪';
+      return t(undefined, $r('app.string.platform_sync_dir_not_ready'), "Sync directory is not ready");
     }
     if (SyncEngine.running) {
-      return '已有同步任务在进行';
+      return t(undefined, $r('app.string.platform_sync_busy'), "A sync task is already running");
     }
     SyncEngine.running = true;
     const task: SyncTask = new SyncTask();
     SyncEngine.task = task;
     SyncEngine.journal('upload');
     SyncEngine.progress = initialProgress('upload');
-    SyncEngine.progress.note = '正在扫描本机数据…';
+    SyncEngine.progress.note = t(undefined, $r('app.string.platform_sync_scanning_local'), "Scanning local data…");
     SyncEngine.progress.stage = 'scan';
-    SyncEngine.lastSync = '正在同步…';
+    SyncEngine.lastSync = t(undefined, $r('app.string.platform_sync_syncing'), "Syncing…");
     try {
       /*
        * 规划范围（v2）：会话 + 附件 + 用户自建技能 + 工作区元数据 + 插件清单。
@@ -713,11 +718,11 @@ export class SyncEngine {
       SyncEngine.lastSync = report.summary;
       /* 云服务状态按真实结果更新（不是"登录了就可用"） */
       if (report.cloudError.length > 0) {
-        SyncEngine.setCloudService(false, report.cloudError, '异常');
+        SyncEngine.setCloudService(false, report.cloudError, t(undefined, $r('app.string.platform_sync_badge_error'), "Error"));
       } else if (report.ok) {
-        SyncEngine.setCloudService(true, '已连接，数据可同步到云端', '已连接');
+        SyncEngine.setCloudService(true, t(undefined, $r('app.string.platform_sync_connected_desc'), "Connected; data can be synced to the cloud"), t(undefined, $r('app.string.platform_sync_connected'), "Connected"));
       } else {
-        SyncEngine.setCloudService(false, '部分项目未同步成功', '部分失败');
+        SyncEngine.setCloudService(false, t(undefined, $r('app.string.platform_sync_partial_failed'), "Some items failed to sync"), t(undefined, $r('app.string.platform_sync_badge_partial_failed'), "Partially failed"));
       }
       if (report.ok) {
         SyncEngine.finishProgress(SyncEngine.lastSync, false);
@@ -726,10 +731,11 @@ export class SyncEngine {
       }
       return SyncEngine.failSync('upload', SyncEngine.lastSync);
     } catch (e) {
-      if (!task.isCurrent()) { return '同步任务已取消'; }
-      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
-      SyncEngine.setCloudService(false, msg, '异常');
-      return SyncEngine.failSync('upload', `同步失败：${msg}`);
+      if (!task.isCurrent()) { return t(undefined, $r('app.string.platform_sync_cancelled'), "Sync task cancelled"); }
+      const msg: string = e === undefined || e === null
+        ? t(undefined, $r('app.string.platform_sync_unknown_error'), "Unknown error") : String((e as BusinessError).message);
+      SyncEngine.setCloudService(false, msg, t(undefined, $r('app.string.platform_sync_badge_error'), "Error"));
+      return SyncEngine.failSync('upload', tf(undefined, $r('app.string.platform_sync_sync_failed_detail'), [msg], "'Sync failed: ' + msg"));
     } finally {
       if (SyncEngine.task === task) {
         SyncEngine.running = false;
@@ -768,21 +774,25 @@ export class SyncEngine {
 
   private static failPullOrImport(detail: string): string {
     const progress: TaskProgress = SyncEngine.progress;
-    const prefix: string = progress.task === 'import' ? '本地导入失败' : '云端拉取失败';
-    const reason: string = `${prefix}：${detail}`;
-    if (progress.task === 'pull') { SyncEngine.setCloudService(false, detail, '异常'); }
+    const prefix: string = progress.task === 'import'
+      ? t(undefined, $r('app.string.platform_sync_import_failed_prefix'), "Local import failed")
+      : t(undefined, $r('app.string.platform_sync_pull_failed_prefix'), "Cloud pull failed");
+    const reason: string = tf(undefined, $r('app.string.platform_sync_failed_prefix_detail'), [prefix, detail], "prefix + ': ' + detail");
+    if (progress.task === 'pull') {
+      SyncEngine.setCloudService(false, detail, t(undefined, $r('app.string.platform_sync_badge_error'), "Error"));
+    }
     return SyncEngine.failSync('pull', reason);
   }
 
   static async pullAndImport(ctx: common.Context): Promise<string> {
     if (SyncEngine.unionId.length === 0) {
-      return '请先登录华为账号';
+      return t(undefined, $r('app.string.platform_sync_need_sign_in'), "Sign in to Huawei Account first");
     }
     if (SyncEngine.sessionsRoot.length === 0) {
-      return '同步目录未就绪';
+      return t(undefined, $r('app.string.platform_sync_dir_not_ready'), "Sync directory is not ready");
     }
     if (SyncEngine.running) {
-      return '已有同步任务在进行';
+      return t(undefined, $r('app.string.platform_sync_busy'), "A sync task is already running");
     }
     SyncEngine.running = true;
     const task: SyncTask = new SyncTask();
@@ -799,7 +809,7 @@ export class SyncEngine {
 
       /* ── ① 拉取记录与资产 ──────────────────────────────────────── */
       SyncEngine.progress.stage = 'discover';
-      SyncEngine.progress.note = '正在从云端拉取…';
+      SyncEngine.progress.note = t(undefined, $r('app.string.platform_sync_pulling'), "Pulling from the cloud…");
       const enable = await enableCloudSync(store);
       task.check();
       if (!enable.ok) {
@@ -813,7 +823,7 @@ export class SyncEngine {
 
       /* ── ② 导入 ─────────────────────────────────────────────────── */
       SyncEngine.progress = initialProgress('import');
-      SyncEngine.progress.note = '正在导入…';
+      SyncEngine.progress.note = t(undefined, $r('app.string.platform_sync_importing'), "Importing…");
       const home: string = SyncEngine.homeOf(SyncEngine.sessionsRoot);
       const mappings: WorkspaceMapping[] = await SyncEngine.resolveWorkspaceMappings(store, home);
       task.check();
@@ -841,14 +851,15 @@ export class SyncEngine {
         }
       }
       task.check();
-      SyncEngine.setCloudService(report.ok, report.summary, report.ok ? '已连接' : '存在遗漏/失败');
+      SyncEngine.setCloudService(report.ok, report.summary, report.ok ? t(undefined, $r('app.string.platform_sync_connected'), "Connected") : t(undefined, $r('app.string.platform_sync_badge_missing_failed'), "Missing/failed items"));
       if (!report.ok) { return SyncEngine.failSync('pull', report.summary); }
       SyncEngine.finishProgress(report.summary, false);
       SyncEngine.journal('');
       return '';
     } catch (e) {
-      if (!task.isCurrent()) { return '同步任务已取消'; }
-      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
+      if (!task.isCurrent()) { return t(undefined, $r('app.string.platform_sync_cancelled'), "Sync task cancelled"); }
+      const msg: string = e === undefined || e === null
+        ? t(undefined, $r('app.string.platform_sync_unknown_error'), "Unknown error") : String((e as BusinessError).message);
       return SyncEngine.failPullOrImport(msg);
     } finally {
       if (SyncEngine.task === task) {
@@ -863,7 +874,7 @@ export class SyncEngine {
     const res = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_CLOUD_FIRST,
       (schedule: number, code: number) => {
         if (!task.isCurrent()) { return; }
-        SyncEngine.progress.note = `云端拉取中（schedule=${schedule} code=${code}）`;
+        SyncEngine.progress.note = tf(undefined, $r('app.string.platform_sync_pulling_progress'), [String(schedule), String(code)], "'Pulling from cloud (schedule=' + schedule + ' code=' + code + ')'");
       }, 120000, () => task.isCurrent());
     return { ok: res.ok, error: res.error };
   }
@@ -1029,10 +1040,10 @@ export class SyncEngine {
    */
   static async restorePlugins(ctx: common.Context, specs: PluginSpec[]): Promise<PluginRestoreReport> {
     if (SyncEngine.running || SyncEngine.unionId.length === 0) {
-      return { ok: false, summary: '未登录或已有同步任务在进行', outcomes: [], needsRestart: false };
+      return { ok: false, summary: t(undefined, $r('app.string.platform_sync_restore_not_signed_in_or_busy'), "Not signed in or a sync task is already running"), outcomes: [], needsRestart: false };
     }
     if (specs.length === 0) {
-      return { ok: true, summary: '没有选择要安装的插件', outcomes: [], needsRestart: false };
+      return { ok: true, summary: t(undefined, $r('app.string.platform_sync_restore_none_selected'), "No plugins selected to install"), outcomes: [], needsRestart: false };
     }
     SyncEngine.running = true;
     const task: SyncTask = new SyncTask();
@@ -1040,21 +1051,22 @@ export class SyncEngine {
     try {
     SyncEngine.progress = initialProgress('plugins');
     SyncEngine.progress.total = specs.length;
-    SyncEngine.progress.note = '正在安装插件…';
+    SyncEngine.progress.note = t(undefined, $r('app.string.platform_sync_installing_plugins'), "Installing plugins…");
     const report: PluginRestoreReport = await runPluginRestore(ctx, specs,
       (done: number, total: number, current: string) => {
         if (!task.isCurrent()) { return; }
         SyncEngine.progress.succeeded = done;
         SyncEngine.progress.total = total;
         SyncEngine.progress.note = current.length > 0
-          ? `正在安装 ${done + 1}/${total}：${current}` : '安装完成';
+          ? tf(undefined, $r('app.string.platform_sync_installing_progress'), [String(done + 1), String(total), current], "'Installing ' + (done + 1) + '/' + total + ': ' + current")
+          : t(undefined, $r('app.string.platform_sync_install_done'), "Installation complete");
       }, task);
     task.check();
     SyncEngine.finishProgress(report.summary, !report.ok);
     return report;
     } catch (e) {
-      if (task.isCurrent()) { SyncEngine.finishProgress('插件恢复失败', true); }
-      return { ok: false, summary: task.isCurrent() ? '插件恢复失败' : '同步任务已取消', outcomes: [], needsRestart: false };
+      if (task.isCurrent()) { SyncEngine.finishProgress(t(undefined, $r('app.string.platform_sync_restore_failed'), "Plugin restore failed"), true); }
+      return { ok: false, summary: task.isCurrent() ? t(undefined, $r('app.string.platform_sync_restore_failed'), "Plugin restore failed") : t(undefined, $r('app.string.platform_sync_cancelled'), "Sync task cancelled"), outcomes: [], needsRestart: false };
     } finally {
       if (SyncEngine.task === task) {
         SyncEngine.running = false;
@@ -1094,7 +1106,7 @@ export class SyncEngine {
   static cancelCurrent(): void {
     if (!SyncEngine.running || SyncEngine.task === undefined) { return; }
     SyncEngine.task.cancel();
-    SyncEngine.finishProgress('已请求取消；已经提交给系统的操作无法撤回', true);
+    SyncEngine.finishProgress(t(undefined, $r('app.string.platform_sync_cancel_requested'), "Cancellation requested; operations already submitted to the system cannot be rolled back"), true);
   }
 
   /** 是否正在同步。 */

@@ -401,6 +401,7 @@ function checkWebPreparation(source) {
       phase = 'booting';
       launchUrl = '';
       pickerShimScripts = [];
+      localizedShimScripts(items) { return items; }
       usesDesktopStartup() { return true; }
       getUIContext() { return { postFrameCallback: cb => frames.push(cb) }; }
       ${body}
@@ -410,9 +411,17 @@ function checkWebPreparation(source) {
     frames,
     setTimeout: (run, ms) => { timers.push({ run, ms }); return timers.length; },
     StartupFrameCallback: class { constructor(run) { this.run = run; } },
-    WebPhase: { BOOTING: 'booting' }, DESKTOP_WORKBENCH_PAINT_OBSERVER: 'observer',
-    TABLET_STARTUP_WEB_HANDOFF: 'handoff',
+    WebPhase: { BOOTING: 'booting' },
+    DESKTOP_WORKBENCH_PAINT_OBSERVER: 'events.push("observer");',
+    TABLET_STARTUP_WEB_HANDOFF: 'events.push("handoff");',
   });
+  const scripts = (page, hostname) => {
+    const events = [];
+    for (const item of page.webDocumentStartScripts()) {
+      runInNewContext(item.script, { location: { hostname }, events });
+    }
+    return events;
+  };
   const tablet = makePage();
   tablet.rawDeviceType = 'tablet';
   tablet.prepareDesktopWebAfterFrame();
@@ -674,6 +683,7 @@ checkPetAbilityLaunch(entryAbility, "'entry'");
 checkPetAbilityLaunch(tabletAbility, 'this.context.abilityInfo.moduleName');
 if (process.argv.includes('--self-test')) {
   assert.throws(() => checkWebPreparation(web.replace("this.rawDeviceType === 'tablet'", 'false')));
+  assert.throws(() => checkWebPreparation(web.replace('script: this.appFrameGuard(item.script)', 'script: item.script')));
   assert.throws(() => checkProgressMotion(common.replace('limit: 63.8', 'limit: 64')));
   assert.throws(() => checkProgressView(progressView.replace('animation !== this.motionId ||', 'false ||')));
   assert.throws(() => checkProgressMotion(common.replace('speed * this.duration', '0 * this.duration')));

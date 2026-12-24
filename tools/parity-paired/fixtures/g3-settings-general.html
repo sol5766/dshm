@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  离线 fixture：通用设置分组（g3-settings-general）。
+  DOM 锚定随包核心树 dsh-client-ui-settings-general/src/client/GeneralSection.tsx、
+  SettingsRoot.tsx；行结构取自 AppearanceRow（外观立方体）与 DeveloperToolsRow（开关行）；
+  开关样式取自 dsh-client-ui-primitives/src/client/Switch.module.css。
+  样式由 capture-offline.mjs 从核心树注入。本文件只放静态结构与合成样本，不发起网络请求。
+  含：分组标题、外观三立方体（其一选中）、开关行（开/关）、版本行。
+  版本号/更新状态来自宿主，离线为占位；系统级开关取值留真机。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="settingsRoot panel" data-settings-root data-key="settings-general">
+        <div class="options">
+          <div class="section">
+            <h2 class="title">通用设置</h2>
+
+            <section class="group" aria-labelledby="group-appearance">
+              <h3 id="group-appearance" class="groupTitle">外观</h3>
+              <div class="card">
+                <div class="group">
+                  <div class="title">主题偏好</div>
+                  <div class="cubeRow">
+                    <button type="button" class="themeCube" aria-pressed="false" data-key="cube-light">浅色</button>
+                    <button type="button" class="themeCube selected" aria-pressed="true" data-key="cube-dark">深色</button>
+                    <button type="button" class="themeCube" aria-pressed="false" data-key="cube-system">跟随系统</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="group" aria-labelledby="group-general">
+              <h3 id="group-general" class="groupTitle">通用</h3>
+              <div class="card">
+                <div class="row">
+                  <div>
+                    <div class="title">开发者工具</div>
+                    <div class="description">在界面中显示开发者预览与调试入口</div>
+                  </div>
+                  <button type="button" class="switch" role="switch" aria-checked="true" data-key="switch-devtools">
+                    <span class="thumb"></span>
+                  </button>
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">启动时恢复会话</div>
+                    <div class="description">重新打开应用时回到上次的对话</div>
+                  </div>
+                  <button type="button" class="switch" role="switch" aria-checked="false" data-key="switch-restore">
+                    <span class="thumb"></span>
+                  </button>
+                </div>
+                <div class="row">
+                  <div>
+                    <div class="title">当前版本</div>
+                    <div class="description">0.3.0-rc.4+dshm.41（离线占位）</div>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

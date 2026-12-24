@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "desktop_todo_title", "value": "To-dos" },
+    { "name": "desktop_todo_progress_done", "value": "%1$d completed" },
+    { "name": "desktop_todo_progress_active", "value": "%1$d in progress" },
+    { "name": "desktop_todo_progress_pending", "value": "%1$d pending" },
+    { "name": "desktop_todo_status_done", "value": "Completed" },
+    { "name": "desktop_todo_status_active", "value": "In progress" },
+    { "name": "desktop_todo_status_pending", "value": "Pending" }
+  ]
+}

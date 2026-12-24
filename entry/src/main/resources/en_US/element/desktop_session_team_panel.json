@@ -1,0 +1,196 @@
+{
+  "string": [
+    {
+      "name": "desktop_subagent_panel_title",
+      "value": "Subagents"
+    },
+    {
+      "name": "desktop_subagent_panel_running",
+      "value": "Subagents running: %1$s"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_completed",
+      "value": "%1$s completed"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_active",
+      "value": "%1$s in progress"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_inactive",
+      "value": "%1$s not running"
+    },
+    {
+      "name": "desktop_subagent_panel_progress_external",
+      "value": "%1$s external"
+    },
+    {
+      "name": "desktop_subagent_panel_more",
+      "value": "Show %1$s more"
+    },
+    {
+      "name": "desktop_subagent_panel_less",
+      "value": "Show less"
+    },
+    {
+      "name": "desktop_subagent_panel_fold_name",
+      "value": "%1$s (subagents)"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_seconds",
+      "value": "%1$ss"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_minutes",
+      "value": "%1$sm %2$ss"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_hours",
+      "value": "%1$sh %2$sm %3$ss"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_days",
+      "value": "%1$sd"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_days_hours",
+      "value": "%1$sd %2$sh"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_months",
+      "value": "~%1$smo"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_months_days",
+      "value": "~%1$smo %2$sd"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_years",
+      "value": "~%1$sy"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_years_months",
+      "value": "~%1$sy %2$smo"
+    },
+    {
+      "name": "desktop_subagent_panel_duration_exact_days",
+      "value": "%1$sd %2$sh %3$sm %4$ss"
+    },
+    {
+      "name": "desktop_subagent_panel_owner",
+      "value": "Owner: %1$s"
+    },
+    {
+      "name": "desktop_subagent_panel_loading",
+      "value": "Loading subagents…"
+    },
+    {
+      "name": "desktop_subagent_panel_load_error",
+      "value": "Unable to load subagents"
+    },
+    {
+      "name": "desktop_subagent_panel_retry",
+      "value": "Retry"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_external",
+      "value": "External task"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_one_shot",
+      "value": "one-shot"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_continuable",
+      "value": "continuable"
+    },
+    {
+      "name": "desktop_subagent_panel_mode_unknown",
+      "value": "unknown mode"
+    },
+    {
+      "name": "desktop_subagent_panel_activity_running",
+      "value": "running"
+    },
+    {
+      "name": "desktop_subagent_panel_activity_completed",
+      "value": "completed"
+    },
+    {
+      "name": "desktop_subagent_panel_activity_inactive",
+      "value": "not running"
+    },
+    {
+      "name": "desktop_subagent_panel_collapse",
+      "value": "Collapse %1$s descendants"
+    },
+    {
+      "name": "desktop_subagent_panel_expand",
+      "value": "Expand %1$s descendants"
+    },
+    {
+      "name": "desktop_subagent_panel_open_sidebar",
+      "value": "Open in sidebar"
+    },
+    {
+      "name": "desktop_subagent_panel_open_sidebar_aria",
+      "value": "Open %1$s in sidebar"
+    },
+    {
+      "name": "desktop_team_panel_title",
+      "value": "Shared tasks"
+    },
+    {
+      "name": "desktop_team_panel_progress_completed",
+      "value": "%1$s completed"
+    },
+    {
+      "name": "desktop_team_panel_progress_active",
+      "value": "%1$s in progress"
+    },
+    {
+      "name": "desktop_team_panel_progress_pending",
+      "value": "%1$s pending"
+    },
+    {
+      "name": "desktop_team_panel_more",
+      "value": "Show %1$s more"
+    },
+    {
+      "name": "desktop_team_panel_less",
+      "value": "Show less"
+    },
+    {
+      "name": "desktop_team_panel_fold_name",
+      "value": "%1$s (shared tasks)"
+    },
+    {
+      "name": "desktop_team_panel_unowned",
+      "value": "Unowned"
+    },
+    {
+      "name": "desktop_team_panel_hover_owner",
+      "value": "Owner: %1$s"
+    },
+    {
+      "name": "desktop_team_panel_blocked",
+      "value": "Blocked by dependencies"
+    },
+    {
+      "name": "desktop_team_panel_status_pending",
+      "value": "Pending"
+    },
+    {
+      "name": "desktop_team_panel_status_active",
+      "value": "In progress"
+    },
+    {
+      "name": "desktop_team_panel_status_completed",
+      "value": "Completed"
+    },
+    {
+      "name": "desktop_team_panel_failure",
+      "value": "Invalid persisted task record: %1$s"
+    }
+  ]
+}

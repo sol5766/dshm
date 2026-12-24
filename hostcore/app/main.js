@@ -560,7 +560,7 @@ try {
 server.on('request', (req, res) => {
   if (req.headers && req.headers['user-agent']) {
     res.once('finish', () => {
-      if (res.statusCode >= 200 && res.statusCode < 400) startupWork.activity();
+      if (res.statusCode >= 200 && res.statusCode < 400 && !officeContent.isQuietViewPoll(res)) startupWork.activity();
     });
   }
 /* 入站逐请求日志只用于取证；正式运行默认关闭，避免每个 API/WebSocket 请求都分配并落盘。 */
@@ -1527,8 +1527,20 @@ const dshmSyncSlowLog = [];
  * 改为默认开启（`DSHM_BOOT_RING=0` 可关），并补两道保险：
  *   ① `dshmRingStop()` 在 runProfile 返回、端口绑定后调用（原有）；
  *   ② 30s 兜底定时器：万一上面的收尾走不到，也强制还原全部包装，避免稳态开销。
+ * 桌面本机工作台默认关闭同步环。DSHM_BOOT_RING=1 或 DSHM_RUNTIME_DIAG=1 可显式开启。
  */
-const DSHM_BOOT_RING_ON = process.env.DSHM_BOOT_RING !== '0';
+const DEVICE_SANDBOX_PREFIXES = ['/data/storage', '/storage/Users'];
+function isOnDeviceHost(sandboxHome, homeDir) {
+  return process.platform === 'openharmony'
+    || DEVICE_SANDBOX_PREFIXES.some((prefix) => sandboxHome.startsWith(prefix) || homeDir.startsWith(prefix));
+}
+const DSHM_DESKTOP_RING_DEFAULT_OFF = process.env.DSHM_DEVICE_FORM === 'desktop'
+  && (process.env.DSHM_PROFILE || 'ondevice') === 'ondevice'
+  && (process.env.DSHM_PLATFORM === 'ohos'
+    || isOnDeviceHost(process.env.DSHM_SANDBOX_HOME || '', process.env.DSHM_HOME || ''));
+const DSHM_BOOT_RING_ON = process.env.DSHM_BOOT_RING === undefined
+  ? !DSHM_DESKTOP_RING_DEFAULT_OFF
+  : process.env.DSHM_BOOT_RING !== '0';
 const dshmRingRestore = [];
 /** 兜底卸载定时器：只在启动期存活，停环时清掉（见 DSHM_BOOT_RING_ON 注释）。 */
 let dshmRingGuard = null;
@@ -1755,12 +1767,12 @@ try {
   } catch (e) {
     diag(`启动期 require 计时安装失败（不阻塞）：${e && e.message}`);
   }
-  diag("同步调用环已安装（启动期自动开启；DSHM_BOOT_RING=0 可关；>=200ms 记 SYNC-WARN、>=1s 记 SYNC-SLOW）");
+  diag("同步调用环已安装（>=200ms 记 SYNC-WARN、>=1s 记 SYNC-SLOW）");
 } catch (e) {
   diag(`同步调用环安装失败（不阻塞）：${e && e.message}`);
 }
 } else {
-  diag('同步调用环默认关闭（避免包装每个高频 fs / child_process 调用；DSHM_RUNTIME_DIAG=1 开启）');
+  diag('同步调用环未开启（DSHM_BOOT_RING=1 或 DSHM_RUNTIME_DIAG=1 开启）');
 }
 
 /*
@@ -3398,9 +3410,7 @@ function resolveWorkspaceDir() {
  * （`.dshm-boot-failed` 的 BOOT_40_PROFILE_BOOT）。而 hmfs 下 `chmod 600` 是空操作
  * （实测仍为 660），所以这条豁免是唯一可行路径，不能靠运维 chmod 绕过。
  */
-const DEVICE_SANDBOX_PREFIXES = ['/data/storage', '/storage/Users'];
-if (process.platform === 'openharmony'
-  || DEVICE_SANDBOX_PREFIXES.some((p) => SANDBOX_HOME.startsWith(p) || HOME_DIR.startsWith(p))) {
+if (isOnDeviceHost(SANDBOX_HOME, HOME_DIR)) {
   process.env.DSHM_PLATFORM = 'ohos';
   if (PROFILE === 'ondevice') {
     process.env.DSHM_CREDENTIALS_BOUNDED_READ = '1';
@@ -6531,9 +6541,9 @@ function registerCardState(ctx) {
     setTimeout(backfillUsage, 8000);
 
     /*
-     * 任务活跃态必须在 `if (typeof ctx.on === 'function')` 之外声明：
-     * 下方 30s `sessionCleanupTimer` 在块外读取它们；若只声明在 if 块内，用户一发起
-     * 任务（current.sessionId 非空）定时器就会抛 ReferenceError: activeTasks is not
+     * 任务活跃态（总开关 taskActive 与活动表 activeTasks）必须在 `if (typeof ctx.on === 'function')`
+     * 之外声明：下方 30s `sessionCleanupTimer` 在块外读取它们；原先只在 `if (ctx.on)` 块内声明，
+     * 用户一发起任务（current.sessionId 非空）定时器就会抛 ReferenceError: activeTasks is not
      * defined，未捕获异常拖垮 Host 进程，表现为左下角「重新连接中」且诊断/任务全断。
      */
     let taskActive = false;
@@ -7720,7 +7730,7 @@ function installElfFile(dst, bytes, label) {
   }
 }
 
-function installElfLaunchers(binDir, resRoot) {
+function installElfLaunchers(binDir, resRoot, prepareMarketProbe = false) {
   if (!binDir || binDir.length === 0) {
     return;
   }
@@ -7760,6 +7770,7 @@ function installElfLaunchers(binDir, resRoot) {
   const names = ['node', 'npm', 'npx', 'pnpm', 'dsh'];
   const done = [];
   const detail = [];
+  let pnpmInstalled = false;
   for (const name of names) {
     const dst = path.join(binDir, name);
     let r = 'fail';
@@ -7772,6 +7783,7 @@ function installElfLaunchers(binDir, resRoot) {
     if (r !== 'fail') {
       done.push(name);
     }
+    if (name === 'pnpm' && r === 'ok') pnpmInstalled = true;
   }
   diag(`ELF 启动器：${done.join('/') || '（无）'} 已就位（同一份 nodecli，按文件名分派）；明细 ${detail.join(' ')}`);
   /*
@@ -7786,6 +7798,11 @@ function installElfLaunchers(binDir, resRoot) {
     return `${name}=${elf ? (x ? 'ELF-ok' : 'ELF-noexec') : 'script-stale'}`;
   });
   diag(`CLI launcher: ${report.join(' ')}`);
+  if (prepareMarketProbe && pnpmInstalled && process.arch === 'arm64' && PROFILE === 'ondevice' &&
+      process.env.DSHM_PLATFORM === 'ohos' && process.env.DSHM_DEVICE_FORM === 'desktop' &&
+      binDir === path.join(SANDBOX_HOME, 'bin')) {
+    return nodeRuntimeProvision.createBundledPnpmProbe(resRoot, path.join(binDir, 'pnpm'), bytes);
+  }
 }
 
 function execProbeTargets() {
@@ -8762,16 +8779,6 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
         devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
         diag,
       });
-      startupWork.request('pc-deveco-wrappers', async () => {
-        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
-          env: process.env,
-          home: HOME_DIR,
-          userHome: ORIGINAL_HOME,
-          binDir,
-          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
-          diag,
-        });
-      });
     } catch (e) {
       diag(`PC DevEco wrappers：生成异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
     }
@@ -8806,7 +8813,12 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
    * 这里在包装器落盘后**再装一次**启动器，把 node 也换成 ELF；`DSH_NODE` 仍指向
    * `bin/node`（路径不变，只是内容从脚本变 ELF），子进程 Node 走随包 libnode（JIT 可用）。
    */
-  installElfLaunchers(binDir, resRoot);
+  const pnpmProbe = installElfLaunchers(binDir, resRoot, true);
+  if (pnpmProbe) {
+    try {
+      Object.defineProperty(globalThis, nodeRuntimeProvision.PNPM_RUNTIME_PROBE, { value: pnpmProbe });
+    } catch (_) { /* The market bridge can still use its spawn probe. */ }
+  }
   /*
    * 飞书 #136 / GH#19：插件用 child_process 直接 spawn PATH 上的 files/bin/node 时，
    * 不再是上面的 shell wrapper（它已按 P0-2 换成 ELF nodecli），因此 wrapper 里导出
@@ -9183,7 +9195,8 @@ function ensureProfile() {
   } else {
     try {
       const seed = JSON.parse(fs.readFileSync(srcPkg, 'utf8'));
-      const cur = JSON.parse(fs.readFileSync(destPkg, 'utf8'));
+      const previousPackage = fs.readFileSync(destPkg);
+      const cur = JSON.parse(previousPackage.toString('utf8'));
       cur.dsh = cur.dsh || {};
       cur.dsh.profile = cur.dsh.profile || {};
       /*
@@ -9229,7 +9242,8 @@ function ensureProfile() {
         log('profile bundles 已移除（按种子 removeBundles 清单）：' + uniq.join('、'));
       }
       cur.dsh.profile.patchReload = seed.dsh.profile.patchReload || cur.dsh.profile.patchReload;
-      fs.writeFileSync(destPkg, JSON.stringify(cur, null, 2) + '\n');
+      const nextPackage = Buffer.from(JSON.stringify(cur, null, 2) + '\n');
+      if (!nextPackage.equals(previousPackage)) fs.writeFileSync(destPkg, nextPackage);
     } catch (e) {
       log('合并 profile package.json 失败，沿用已有文件：' + e.message);
     }
@@ -9258,6 +9272,7 @@ function ensureProfile() {
     diag(`profile overlay：${source}无效（${error.code || 'YAML'} ${position?.line ?? '?'}:${position?.col ?? '?'}），未并入运行配置；${evidence}`);
     return false;
   };
+  let prevPatch;
   let prevPatchText = '';
   /*
    * 【抢救"上次运行配置"（2026-12-09）】validatePatch 用 uniqueKeys:true 判重，
@@ -9318,6 +9333,7 @@ function ensureProfile() {
     if (fs.existsSync(p)) {
       const original = fs.readFileSync(p, 'utf8');
       if (validatePatch(original, '上次运行配置')) {
+        prevPatch = fs.readFileSync(p);
         prevPatchText = deferredBundles.stripDeferredText(original);
       } else {
         const salvaged = salvagePrevPatch(original);
@@ -9345,7 +9361,9 @@ function ensureProfile() {
     if (name === 'package.json') {
       continue;
     }
-    fs.copyFileSync(path.join(src, name), path.join(dest, name));
+    const seedFile = path.join(src, name);
+    if (name === 'cordis.patch.yml' && prevPatch && fs.readFileSync(seedFile).equals(prevPatch)) continue;
+    fs.copyFileSync(seedFile, path.join(dest, name));
   }
   userRows.composeUserRows(dest, { log, diag, profile: PROFILE, prevPatchText, validatePatch });
   // 【依赖预检（D27 根因第二落点）】profile package.json 的 dependencies 是
@@ -9386,6 +9404,30 @@ function ensureProfile() {
   // seedBundles 供 start() 在 profile boot 前生成"用户 bundle 延迟清单"用
   // （判断哪些 bundle 是用户装的、哪些是核心自带的）。
   return { dir: dest, seedBundles };
+}
+
+function scheduleStartupCompileCacheFlush(defer, work) {
+  let pending = true;
+  let deadline;
+  const flush = () => {
+    if (!pending) return;
+    pending = false;
+    if (deadline !== undefined) clearTimeout(deadline);
+    try {
+      const nodeModule = require('node:module');
+      if (typeof nodeModule.flushCompileCache === 'function') nodeModule.flushCompileCache();
+    } catch (_) { /* AtExit can still save when Host exits cooperatively */ }
+  };
+  if (defer) {
+    deadline = setTimeout(() => {
+      if (!work.stopped) flush();
+    }, 3000);
+    if (deadline && typeof deadline.unref === 'function') deadline.unref();
+    work.request('compile-cache-persist', flush);
+  } else {
+    flush();
+  }
+  return flush;
 }
 
 /**
@@ -9461,6 +9503,7 @@ function maybeExportBootSeed(opts) {
     return; /* 无请求文件：常态，直接回 */
   }
   try {
+    if (typeof o.flushCompileCache === 'function') o.flushCompileCache();
     const outRoot = path.join(pub, 'boot-seed-export');
     fs.rmSync(outRoot, { recursive: true, force: true });
     fs.mkdirSync(path.join(outRoot, 'v8-compile-cache'), { recursive: true });
@@ -9575,6 +9618,29 @@ async function start() {
 
   stage('BOOT_20_CORE_FOUND', `entry=${path.basename(entry)}`);
   ensureDir(HOME_DIR);
+  let storageAuthority;
+  if (process.env.DSHM_PLATFORM === 'ohos') {
+    const authority = require('./dshm-storage-authority.cjs');
+    const capability = authority.readPackagedStorageAuthority(path.join(__dirname, 'dshm-storage-authority.json'));
+    let writerState = 'unavailable';
+    if (authority.verifiesInstalledStorageAuthority(CORE_DIR, capability)) {
+      try {
+        const systemBinding = authority.loadStorageSystemBinding(CORE_DIR);
+        if (authority.publishStorageWriter({ homeDir: HOME_DIR, binding: systemBinding, diagnostic: diag })) {
+          storageAuthority = { authority, capability, systemBinding };
+          writerState = 'enabled';
+        }
+      } catch (_) {
+        /* The installed writers must fail closed when their native ABI is unavailable. */
+      } finally {
+        authority.ensureStorageWriterFenced();
+      }
+    } else if (capability !== undefined) {
+      await authority.holdUnverifiedStorageHost({ homeDir: HOME_DIR, coreDir: CORE_DIR, nativeLibsDir: NATIVE_LIBS });
+      writerState = 'unverified-host-held';
+    }
+    stage('BOOT_21_STORAGE_AUTHORITY', writerState);
+  }
   const profileInfo = ensureProfile();
   stage('BOOT_30_PROFILE_READY', `home=${HOME_DIR} profile=${PROFILE}`);
 
@@ -9688,8 +9754,68 @@ async function start() {
   // 在认证 URL 落盘前准备事实缓存。端侧可以保留 koffi 预热，将仅用于
   // 诊断的图片和 PTY 探测交给工作区加载之后的空闲队列。
   globalThis.__dshmUpdateTransaction = require('./dshm-update-transaction.cjs').withUpdateTransaction;
-  globalThis.__dshmProfileWriter = require('./dshm-profile-writer.cjs').withProfileWriter;
-  globalThis.__dshmProfileWriterToken = require('./dshm-profile-writer.cjs').currentToken;
+  const profileWriter = require('./dshm-profile-writer.cjs');
+  globalThis.__dshmProfileWriter = profileWriter.withProfileWriter;
+  globalThis.__dshmProfileWriterToken = profileWriter.currentToken;
+  function trustedCatalogLinkRoot() {
+    for (const candidate of [path.join(CORE_DIR, 'package.json'),
+      path.join(CORE_DIR, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')]) {
+      try {
+        const anchor = fs.realpathSync(candidate);
+        const root = path.resolve(path.dirname(anchor), '../..');
+        if (anchor !== path.join(root, 'apps', 'cli', 'package.json')) continue;
+        const cli = JSON.parse(fs.readFileSync(anchor, 'utf8'));
+        const workspace = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+        if (cli.name === '@deepseek-ai/dsh' && workspace.name === '@deepseek-ai/dsh-root' &&
+          Object.values(cli.dependencies || {}).some(value => typeof value === 'string' && value.startsWith('workspace:'))) {
+          const packages = path.join(root, 'packages');
+          if (fs.realpathSync(packages) === packages && fs.statSync(packages).isDirectory()) return packages;
+        }
+      } catch (_) { /* a released installation has no source checkout */ }
+    }
+    return undefined;
+  }
+  globalThis.__dshmCanInstallCatalogLink = (profileDir, spec) => {
+    return require('./dshm-installer.js').canInstallCatalogLink(spec, {
+      profileDir, trustedLinkRoot: trustedCatalogLinkRoot(),
+    });
+  };
+  async function replayInstalledMarketPatches(profileDir) {
+    const replayed = await marketPatch.replayMarketContractPatch(profileDir, { coreDir: CORE_DIR });
+    if (replayed !== null) log(`市场就地改写（装完重放）：${replayed.reason}`);
+  }
+  globalThis.__dshmApplyProfilePackage = async (spec, request) => {
+    const installer = require('./dshm-installer.js');
+    const profileDir = request.profileDir;
+    const opts = {
+      homeDir: HOME_DIR, profile: PROFILE, profileDir, writerToken: profileWriter.currentToken(profileDir),
+      expected: request.expected, registry: request.registry, saveExact: request.saveExact, signal: request.signal,
+      // The plugin manager selects the bundle after it verifies the install.
+      enabled: false, log: (m) => log(`  [installer] ${m}`),
+    };
+    if (request.signal?.aborted) return { ok: false, error: '插件操作已取消' };
+    if (request.remove) return installer.removeSpec(spec, opts);
+    const linked = spec.startsWith('link:');
+    if (linked) opts.trustedLinkRoot = trustedCatalogLinkRoot();
+    const result = await installer.installSpec(spec, opts);
+    if (result.ok && !linked) await replayInstalledMarketPatches(profileDir);
+    return result;
+  };
+  // Capture the inputs before the profile loader reads them. The previous
+  // binding can only be reused when the cold reader sees the same inputs.
+  let preparedStorageBinding;
+  if (storageAuthority !== undefined && PROFILE === 'ondevice' &&
+      process.env.DSHM_WORKBENCH_STARTUP === '1' && process.env.DSHM_DEVICE_FORM === 'desktop') {
+    try {
+      const binder = await import('./dshm-storage-binding-publisher.mjs');
+      const policy = binder.readPackagedStorageBindingPolicy(path.join(__dirname, 'dshm-storage-binding-policy.json'));
+      preparedStorageBinding = binder.prepareStorageBinding({
+        home: HOME_DIR, core: CORE_DIR, cwd: process.cwd(), profile: PROFILE,
+        profileDirectory: profileInfo.dir, origin: `http://127.0.0.1:${PORT}`, policy,
+        capability: storageAuthority.capability, systemBinding: storageAuthority.systemBinding,
+      });
+    } catch (_) { /* Optional cold read proof. Continue to the normal Host. */ }
+  }
   const environment = appBootMod.loadLayeredEnv('dsh');
   const meta = JSON.parse(fs.readFileSync(path.join(CORE_DIR, 'dshm-core.json'), 'utf8'));
   /*
@@ -10041,6 +10167,20 @@ async function start() {
   const readyElapsedMs = Date.now() - BOOT_T0;
   startupWork.request('boot-summary', () => writeBootSummaryAfterReady(readyElapsedMs), () => true);
   scheduleNativeRuntimeFacts(startupWork);
+  startupWork.markReady();
+  if (storageAuthority !== undefined) {
+    startupWork.request('retire-workspace-writes', async () => {
+      const result = await storageAuthority.authority.recoverWorkspaceStorageWrites(ctx.get('workspaceRegistry'));
+      if (result.retired > 0) diag("storage authority recovery " + result.status + ", " + result.retired + " workspace writes");
+    });
+  }
+  if (preparedStorageBinding !== undefined) {
+    startupWork.request('desktop-storage-binding', async () => {
+      diag('desktop storage binding ' + await preparedStorageBinding.publish(ctx));
+    });
+  }
+  // The idle queue is serial. Finish storage recovery and publication before
+  // launching version probes, which can wait on multiple subprocess timeouts.
   if (process.env.DSHM_DEVICE_FORM === 'desktop') {
     startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({
       env: process.env,
@@ -10049,8 +10189,19 @@ async function start() {
       diag,
       record: (value) => recordRuntimeProbe('toolchain', value),
     }));
+    if (PC_DEVECO_WRAPPERS_STATUS?.binDir) {
+      startupWork.request('pc-deveco-wrappers', async () => {
+        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+          env: process.env,
+          home: HOME_DIR,
+          userHome: ORIGINAL_HOME,
+          binDir: PC_DEVECO_WRAPPERS_STATUS.binDir,
+          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+          diag,
+        });
+      });
+    }
   }
-  startupWork.markReady();
   /*
    * 持久解析缓存落盘检查点：到这里模块图已装载完毕（BOOT_50 之后、核心树全部
    * import 已发生），本轮采集的解析结果已完整 —— 现在落一次盘，之后即使进程被
@@ -10061,35 +10212,11 @@ async function start() {
       resolveCacheHandle.flush('ready');
     }
   } catch (e) { /* 落盘失败不影响启动；exit 兜底还会再试 */ }
-  /*
-   * 【模块编译缓存落盘检查点（2026-11-16）】编译缓存的原生落盘点只有
-   * AtExit 钩子（compile_cache.cc 的 Enable 注册 AtExit(FlushCompileCache)）与
-   * 本 API：fork（libnode.so.137 / node v24.9.0）在 node_modules.cc:648 暴露了
-   * 同步的 flushCompileCache（→ env->FlushCompileCache → Persist）。
-   *
-   * 【为什么必须在 ready 显式 flush】端侧宿主进程是被**杀掉**的（ArkTS 侧无法
-   * 请求 Node 干净退出）⇒ AtExit 从不执行 ⇒ 编译缓存从不落盘 —— 设备实测
-   * （2026-11-15 夜）：连续三次启动后 v8-compile-cache 的 ns 目录仍是 0 blob，
-   * 每次启动都是冷编译（温态 7.4s = 冷编译 + 温解析）。本地此前"温缓存有效"
-   * 是 run-boot.sh 走协作式干净退出的假象。
-   *
-   * 【代价】Persist 只写"本轮编译未命中"的表目（命中不入 pending 表）：
-   * 温启动这里是 no-op；首次冷启动会写 ~万级小文件（一次性；且已在 ready
-   * 临界路径之外 —— 上方 markReady/DSHM_READY 与端口监听均已完成）。
-   * AtExit 钩子保留作干净退出的兜底（双保险；Persist 写完清 pending 表，
-   * 两次 flush 不冲突）。老 Node（无该 API）typeof 跳过，行为退回旧状。
-   */
-  try {
-    const nodeModule = require('node:module');
-    if (typeof nodeModule.flushCompileCache === 'function') {
-      nodeModule.flushCompileCache();
-    }
-  } catch (e) { /* flush 失败不影响启动；AtExit 兜底 */ }
-  /*
-   * 种子导出（出包流程）：依赖上方 flush 已把 blob 落盘；setTimeout 延迟 =
-   * 不占 ready 临界路径（拷贝万级小文件可能秒级）。触发/边界见函数头注释。
-   */
-  setTimeout(maybeExportBootSeed, 250, { homeDir: HOME_DIR, log: diag });
+  // Forced stops on device bypass Node AtExit, so keep an explicit flush.
+  // Native Desktop persists after its first real HTTP replies quiet down, with a bounded fallback.
+  const flushCompileCache = scheduleStartupCompileCacheFlush(refreshSettingsRevisionsOnly, startupWork);
+  // The opt-in exporter flushes before copying its blobs.
+  setTimeout(maybeExportBootSeed, 250, { homeDir: HOME_DIR, log: diag, flushCompileCache });
   // 自探一次：确认端口**真的应答**（"dsh 说它绑了"与"端口真的通"是两件事）
   probeHttpReady(ctx.webServer.port).then((note) => {
     stage('BOOT_70_HTTP_READY', note);
@@ -10469,10 +10596,7 @@ requestStop(`${stopFileName} 文件${dshmStopWhy.length > 0 ? '：' + dshmStopWh
           const marketProfileDir = typeof instOpts.profileDir === 'string' && instOpts.profileDir.length > 0
             ? instOpts.profileDir
             : path.join(HOME_DIR, 'profiles', PROFILE);
-          const replayed = await marketPatch.replayMarketContractPatch(marketProfileDir, { coreDir: CORE_DIR });
-          if (replayed !== null) {
-            log(`市场就地改写（装完重放）：${replayed.reason}`);
-          }
+          await replayInstalledMarketPatches(marketProfileDir);
         }
         fs.writeFileSync(path.join(installQueueDir, base + (result.ok ? '.done' : '.fail')),
           JSON.stringify(result, null, 2));

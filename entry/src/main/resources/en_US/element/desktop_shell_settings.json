@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_shell_settings_title", "value": "Shell" },
+    { "name": "desktop_shell_settings_timeout", "value": "Command timeout (ms)" },
+    { "name": "desktop_shell_settings_timeout_hint", "value": "How long one command may run before it is terminated." },
+    { "name": "desktop_shell_settings_output", "value": "Output cap per stream (bytes)" },
+    { "name": "desktop_shell_settings_output_hint", "value": "Output beyond this spills to a temporary file rather than being lost." },
+    { "name": "desktop_shell_settings_overridden", "value": "Overridden" },
+    { "name": "desktop_shell_settings_reset", "value": "Reset to default" },
+    { "name": "desktop_shell_settings_invalid_integer", "value": "Enter a positive integer, or leave blank to use the default." }
+  ]
+}

@@ -20,16 +20,13 @@
  * 普通属性会让赋值落进门面副本、宿主收不到（静默行为错误）。
  */
 
-import { DetailPresentation, DetailSection, LayoutMode, MAIN_DIAGNOSTICS, StackPage, Sz, TrackPresentation, shellTracksOf, showsConversation, sidebarPresentationOf } from 'appstate';
-import { copyText } from 'platform';
+import { DetailPresentation, DetailSection, LayoutMode, MAIN_DIAGNOSTICS, StackPage, Sz, TrackPresentation, showsConversation, sidebarPresentationOf } from 'appstate';
 
-import type { FileNode, FilePreview, PanelDescriptor, SessionStatsInput, TrajectoryItem } from 'appstate';
 import { MainHeaderShell } from './MainHeaderShell';
 import { MainShell } from './MainShell';
 import type { MainShellFacade } from './MainShell';
 import type { RightbarFacade } from './RightbarShell';
 import type { WorkspaceBrowserFacade } from '../WorkspaceBrowser';
-import type { FileTreeFacade } from '../FileTreePane';
 import { RightbarShell } from './RightbarShell';
 import { SidebarShell } from './SidebarShell';
 import { TrackResizer } from './TrackResizer';
@@ -153,17 +150,24 @@ export struct AppShell {
 
   private headerTitle(): string {
     if (this.f.stackPage === StackPage.CONVERSATION) {
-      return this.f.selectedSessionTitle.length > 0 ? this.f.selectedSessionTitle : '会话';
+      return this.f.selectedSessionTitle.length > 0
+        ? this.f.selectedSessionTitle
+        : this.resText($r('app.string.shell_title_conversation'));
     }
     if (this.f.activePanel() === MAIN_DIAGNOSTICS) {
-      return '连接诊断';
+      return this.resText($r('app.string.shell_title_diagnostics'));
     }
     if (this.f.stackPage === StackPage.CONNECT) {
       // 新架构下"连接一台远程 Host"是**可选能力**（D7 §3 第 1 项），
       // 因此标题不再叫"添加 Host"——那会让用户以为这是必经步骤。
-      return '远程 Host（可选）';
+      return this.resText($r('app.string.desktop_settings_device_remote_host'));
     }
     return this.f.panelLabel.length > 0 ? this.f.panelLabel : this.f.appName;
+  }
+
+  /** 资源文案 → 当前语言字符串（页头标题是纯 string，收不了 Resource） */
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
   }
 
   @Builder

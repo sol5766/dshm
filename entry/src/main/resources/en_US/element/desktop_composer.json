@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_composer_steer_queue",
+      "value": "Cmd/Ctrl+Enter steers all queued messages"
+    },
+    {
+      "name": "desktop_composer_plan_placeholder",
+      "value": "describe your task to generate plan"
+    },
+    {
+      "name": "desktop_composer_goal_hint",
+      "value": "describe the objective for a long-running task"
+    },
+    {
+      "name": "desktop_composer_goal_active_hint",
+      "value": "goal active — edit / pause / resume / clear"
+    },
+    {
+      "name": "desktop_composer_sending",
+      "value": "Sending message"
+    },
+    {
+      "name": "desktop_composer_commands",
+      "value": "Add files or run commands"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_failure_network", "value": "The network connection failed" },
+    { "name": "desktop_plugin_install_failure_network_all", "value": "No registry could be reached (tried: %1$s). Check the network or proxy settings, or change the registry and retry." },
+    { "name": "desktop_plugin_install_failure_network_host", "value": "%1$s could not be reached. A GitHub address or a .tgz link is not fetched through the registry: this machine must reach it directly or through a proxy. If the plugin is also published to npm, enter its package name instead." },
+    { "name": "desktop_plugin_install_failure_not_found", "value": "No such plugin was found" },
+    { "name": "desktop_plugin_install_failure_no_matching_version", "value": "No version matches the request" },
+    { "name": "desktop_plugin_install_failure_disk_full", "value": "The disk is full; the install stopped" },
+    { "name": "desktop_plugin_install_failure_permission", "value": "No write permission; the plugin cannot be installed" },
+    { "name": "desktop_plugin_install_failure_build_blocked", "value": "A dependency's install scripts need your permission before the install can continue" },
+    { "name": "desktop_plugin_install_failure_build_blocked_manual", "value": "pnpm blocked install scripts; allow them under allowBuilds in pnpm-workspace.yaml and retry" },
+    { "name": "desktop_plugin_install_failure_integrity", "value": "The downloaded package failed its integrity check" },
+    { "name": "desktop_plugin_install_failure_timeout", "value": "The install timed out" },
+    { "name": "desktop_plugin_install_failure_pnpm_missing", "value": "pnpm was not found, so nothing can be installed" },
+    { "name": "desktop_plugin_install_failure_generic", "value": "The install command failed; the details say why" },
+    { "name": "desktop_plugin_install_failure_enabling", "value": "The install finished; enabling the plugin is what failed" },
+    { "name": "desktop_plugin_install_failure_platform", "value": "This plugin does not support this operating system." },
+    { "name": "desktop_plugin_install_failure_not_bundle", "value": "This package declares no bundle, so it cannot be managed as a plugin." },
+    { "name": "desktop_plugin_install_failure_already_installed", "value": "This package is already installed; uninstall it before installing another version." },
+    { "name": "desktop_plugin_install_failure_invalid_spec", "value": "Enter a valid package name or address." },
+    { "name": "desktop_plugin_install_failure_unknown_plugin", "value": "No such plugin." },
+    { "name": "desktop_plugin_install_failure_ambiguous_install", "value": "Which package was installed cannot be told from the dependency change." },
+    { "name": "desktop_plugin_install_failure_unexpected_package", "value": "The plugin source installed another package or version than requested; the installation was undone. Report it to the plugin's publisher or the index maintainer." },
+    { "name": "desktop_plugin_install_failure_operation_error", "value": "The Host reported an error." },
+    { "name": "desktop_plugin_install_failure_registry_separator", "value": ", " }
+  ]
+}

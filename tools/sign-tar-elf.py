@@ -17,8 +17,7 @@ Python 的 `tarfile` 能**逐条目读出来再原样写回去**：symlink 仍�
 
 【用法】python3 sign-tar-elf.py <binary-sign-tool.jar> <java> <归档路径> [<归档路径>…]
 【输出】每个归档一行 `resign: <name> signed <n>/<m> ELF`；无 ELF 可签时如实说明。
-【失败】任何单文件签名失败都打印并继续（不半途毁归档）；归档重写用临时文件 +
-os.replace，替换是原子的。
+【失败】任一 ELF 签名失败时保留原归档，继续检查其余归档，最终以非零状态退出。
 """
 import os
 import subprocess
@@ -53,6 +52,9 @@ def sign_one(java, jar, src, dst):
     argv = ([jar, "sign", "-inFile", src, "-outFile", dst, "-selfSign", "1"] if native else
             [java, "-jar", jar, "sign", "-mode", "localSign", "-selfSign", "1",
              "-inFile", src, "-outFile", dst, "-signAlg", "SHA256withECDSA"])
+    # 输出名会被同一轮的后续 ELF 复用，不能将上一个文件的残留当成本次输出。
+    if os.path.exists(dst):
+        os.unlink(dst)
     proc = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if proc.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
         tail = (proc.stderr or proc.stdout or b"").decode("utf-8", "replace").strip()
@@ -100,7 +102,10 @@ def resign_archive(java, jar, archive, workdir):
                 import io
                 member.size = len(data)
                 tout.addfile(member, io.BytesIO(data))
-    os.replace(tmp_out, archive)
+    if signed == total:
+        os.replace(tmp_out, archive)
+    else:
+        os.unlink(tmp_out)
     print("resign: %s signed %d/%d ELF" % (os.path.basename(archive), signed, total))
     return signed, total
 
@@ -114,15 +119,17 @@ def main():
     if not os.path.exists(jar):
         print("resign: 签名工具不存在：%s" % jar, file=sys.stderr)
         return 2
-    total_signed = 0
+    failed = False
     with tempfile.TemporaryDirectory(prefix="dshm-sign-") as workdir:
         for archive in archives:
             if not os.path.exists(archive):
-                print("resign: 归档不存在，跳过：%s" % archive, file=sys.stderr)
+                failed = True
+                print("resign: 归档不存在：%s" % archive, file=sys.stderr)
                 continue
-            s, _ = resign_archive(java, jar, archive, workdir)
-            total_signed += s
-    return 0 if total_signed >= 0 else 1
+            signed, total = resign_archive(java, jar, archive, workdir)
+            if signed != total:
+                failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

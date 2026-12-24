@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "desktop_busy_send_title",
+      "value": "Send behavior while busy"
+    },
+    {
+      "name": "desktop_busy_send_description",
+      "value": "What Enter and the Send button do while the agent is running; Cmd/Ctrl+Enter uses the other behavior"
+    },
+    {
+      "name": "desktop_busy_send_queue",
+      "value": "Queue"
+    },
+    {
+      "name": "desktop_busy_send_steer",
+      "value": "Steer"
+    }
+  ]
+}

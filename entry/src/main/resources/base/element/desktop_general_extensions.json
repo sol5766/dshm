@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_native_plugin_general_extensions", "value": "插件设置扩展" },
+    { "name": "desktop_native_plugin_general_extensions_empty", "value": "当前没有原版插件设置扩展" }
+  ]
+}

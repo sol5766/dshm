@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_add_method",
+      "value": "Choose how to add a plugin"
+    },
+    {
+      "name": "desktop_plugin_add_install",
+      "value": "Install a third-party plugin"
+    },
+    {
+      "name": "desktop_plugin_add_install_description",
+      "value": "Supports npm packages, Git repositories, and local directories"
+    },
+    {
+      "name": "desktop_plugin_add_creator",
+      "value": "Let the agent create a plugin"
+    },
+    {
+      "name": "desktop_plugin_add_creator_description",
+      "value": "Enter Creator mode and make your own DSH plugin"
+    },
+    {
+      "name": "desktop_plugin_add_creator_checking",
+      "value": "Checking whether Creator mode is available"
+    },
+    {
+      "name": "desktop_plugin_add_creator_unavailable",
+      "value": "Temporarily unavailable. Reopen this menu to retry"
+    },
+    {
+      "name": "desktop_plugin_add_creator_missing",
+      "value": "Creator mode is not included in this configuration"
+    }
+  ]
+}

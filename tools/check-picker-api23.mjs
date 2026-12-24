@@ -34,11 +34,23 @@ function read(relativePath) {
   }
 }
 
+/**
+ * build-profile.json5 是机器本地的签名配置文件，工具改写后键/值可能是无引号或单引号
+ * （`compatibleSdkVersion: '6.1.0(23)'`）。判据只关心版本号，统一归一成 JSON 形态再比，
+ * 门禁结果才不会取决于这台机器的文件写法。
+ */
+export function canonicalProfile(text) {
+  return String(text ?? '').replace(
+    /(["']?)compatibleSdkVersion\1\s*:\s*(['"])([^'"]+)\2/g,
+    '"compatibleSdkVersion": "$3"')
+}
+
 /** 收集兼容性契约；返回空数组才表示可发布。 */
-export function collectProblems(sources = Object.fromEntries(
+export function collectProblems(input = Object.fromEntries(
   Object.entries(FILES).map(([key, path]) => [key, read(path)])
 )) {
   const problems = []
+  const sources = { ...input, localProfile: canonicalProfile(input.localProfile) }
   const requireText = (key, label, text) => {
     if (!sources[key].includes(text)) {
       problems.push(`${label}：缺少 ${JSON.stringify(text)}`)
@@ -99,6 +111,8 @@ function mutate(sources, key, search, replace) {
 const sources = Object.fromEntries(
   Object.entries(FILES).map(([key, path]) => [key, read(path)])
 )
+// 对照臂也按归一后的形态改：否则在单引号写法的机器上「找不到判据」而被当成通过。
+sources.localProfile = canonicalProfile(sources.localProfile)
 
 if (process.argv.includes('--self-test')) {
   const arms = [

@@ -17,7 +17,7 @@ function fixture(text) {
   assert.match(text, /aboutToDisappear\(\): void \{\s*this.nativeCaptureDisposed = true;\s*this.cancelNativeCapture\(\);/);
   assert.match(text, pageBeginCancellation, 'a new document must cancel native capture before handling navigation');
   assert.match(text, /,'cancelNativeCapture':/);
-  assert.match(text, /methodList: \[[^\n]*'cancelNativeCapture'/);
+  assert.match(text, /methodList:\s*\[[^\]]*'cancelNativeCapture'[^\]]*\]/);
   const methods = text.slice(text.indexOf('  private nativeCaptureGeneration:'),
     text.indexOf('\n  /**\n   * javaScriptOnDocumentStart', text.indexOf('  private nativeCaptureGeneration:')));
   assert.ok(methods.length > 1000 && methods.length < 18000);
@@ -244,6 +244,7 @@ if (process.argv.includes('--self-test')) {
     text => text.replaceAll('generation !== natGeneration', 'false'),
     text => text.replace('if (generation !== natGeneration || natCap !== c)', 'if (false)'),
     text => text.replace('++natGeneration;\n    const cap:', 'natGeneration;\n    const cap:'),
+    text => text.replace(/(methodList:\s*\[[^\]]*)'cancelNativeCapture'/, "$1'otherMethod'"),
     text => text.replace('await cap.release();', 'await Promise.resolve();'),
     text => text.replace(pageBeginCancellation, '$1void 0;'),
     text => text.replace(pageBeginCancellation, '$1if (this.nativeCaptureDisposed) return;\n            this.cancelNativeCapture();'),

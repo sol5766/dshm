@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { withUpdateTransaction } = require('../hostcore/app/dshm-update-transaction.cjs');
 
 async function main() {
-  const root = fs.mkdtempSync('/data/storage/el2/base/files/tmp/deveco/update-test-');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deveco-update-test-'));
   let count = 0;
   try {
     for (const stage of ['download', 'integrity', 'placement', 'enable', 'success', 'official-restore']) {

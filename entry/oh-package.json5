@@ -15,6 +15,7 @@
   },
   "devDependencies": {
     "libdshhost.so": "file:./src/main/cpp/types/libdshhost",
-    "libentryprobe.so": "file:./src/main/cpp/types/libentryprobe"
+    "libentryprobe.so": "file:./src/main/cpp/types/libentryprobe",
+    "libdshdirect.so": "file:./src/main/cpp/types/libdshdirect"
   }
 }

@@ -1,8 +1,10 @@
 /*
- * 历史迁移模板（2026-11-06 标注）：不参与正式构建。
+ * 可移植构建配置模板（2026-12-08 更新）：不参与正式构建。
  * 正式配置是 build-profile.json5（含本机签名口令，不入库）；
- * 本文件曾由 tools/export-deveco-workspace.ps1 引用，且缺 phone product/模块、
- * caseSensitiveCheck 与正式配置相反。保留作模板，勿据此出包。
+ * 本文件供新机器对照三端产品/模块归属，签名材料由 DevEco 自动签名补齐。
+ * default 与 tablet 复用 entry 原生 ArkUI 工作台，tablet 通过 entry/hvigorfile.ts 采用平板清单。
+ * phone 由独立手机模块承载。
+ * 兼容模式分区的「把 WebUI 设为默认」写持久化偏好，下次启动直接进入 WebUI。
  * 唯一正式身份：com.dshm.dshclient；beta 身份仅出包期间由 build-beta.mjs 临时切换。
  */
 {
@@ -32,7 +34,35 @@
         "bundleName": "com.dshm.dshclient",
         "buildOption": {
           "strictMode": {
-            "caseSensitiveCheck": false,
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      },
+      {
+        "name": "phone",
+        "signingConfig": "default",
+        "targetSdkVersion": "26.0.0",
+        "compatibleSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "bundleName": "com.dshm.dshclient",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
+      },
+      {
+        "name": "tablet",
+        "signingConfig": "default",
+        "targetSdkVersion": "26.0.0",
+        "compatibleSdkVersion": "6.1.0(23)",
+        "runtimeOS": "HarmonyOS",
+        "bundleName": "com.dshm.dshclient",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
             "useNormalizedOHMUrl": true
           }
         }
@@ -55,8 +85,19 @@
         {
           "name": "default",
           "applyToProducts": [
-            "default"
+            "default",
+            "tablet"
           ]
+        }
+      ]
+    },
+    {
+      "name": "phone",
+      "srcPath": "./phone",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": ["phone"]
         }
       ]
     },
@@ -65,7 +106,12 @@
       "srcPath": "./connection",
       "targets": [
         {
-          "name": "default"
+          "name": "default",
+          "applyToProducts": [
+            "default",
+            "phone",
+            "tablet"
+          ]
         }
       ]
     },
@@ -74,7 +120,12 @@
       "srcPath": "./appstate",
       "targets": [
         {
-          "name": "default"
+          "name": "default",
+          "applyToProducts": [
+            "default",
+            "phone",
+            "tablet"
+          ]
         }
       ]
     },
@@ -83,7 +134,12 @@
       "srcPath": "./dshcompat",
       "targets": [
         {
-          "name": "default"
+          "name": "default",
+          "applyToProducts": [
+            "default",
+            "phone",
+            "tablet"
+          ]
         }
       ]
     },
@@ -92,7 +148,12 @@
       "srcPath": "./platform",
       "targets": [
         {
-          "name": "default"
+          "name": "default",
+          "applyToProducts": [
+            "default",
+            "phone",
+            "tablet"
+          ]
         }
       ]
     },
@@ -101,7 +162,12 @@
       "srcPath": "./hostruntime",
       "targets": [
         {
-          "name": "default"
+          "name": "default",
+          "applyToProducts": [
+            "default",
+            "phone",
+            "tablet"
+          ]
         }
       ]
     }

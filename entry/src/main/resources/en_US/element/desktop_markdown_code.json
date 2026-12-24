@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_markdown_code_label", "value": "Code block" },
+    { "name": "desktop_markdown_code_copy", "value": "Copy" },
+    { "name": "desktop_markdown_code_copied", "value": "Copied" },
+    { "name": "desktop_markdown_code_wrap", "value": "Wrap lines" },
+    { "name": "desktop_markdown_code_unwrap", "value": "Do not wrap lines" }
+  ]
+}

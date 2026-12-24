@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_reply_fork", "value": "在新对话中分支" },
+    { "name": "desktop_reply_fork_unavailable", "value": "仅可从已完成轮次的最后一条消息分支" },
+    { "name": "desktop_reply_original_render", "value": "原版回复" }
+  ]
+}

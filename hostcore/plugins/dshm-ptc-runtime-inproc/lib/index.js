@@ -109,25 +109,29 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import z from "@deepseek-ai/schemastery";
 /*
- * 【2026-11-27 适配 0.2.3-alpha.2 的导出变更（PTC 起不来的根因）】
- * 0.2.3 的 `@deepseek-ai/dsh-ptc-runtime`：
- *   · 删除了 `DUNDER_MEMBER`（0.2.2 里就是 `/^__.+__$/`）与 `PORTABLE_RESERVED_WORDS`；
- *   · 新增 `RESERVED_BINDING_WORDS`，并把三个集合**收窄成 JS-only**
- *     （71→48，去掉的全是 Python 关键字；`RESERVED_ERROR_MEMBERS` 去掉 args/add_note/with_traceback；
- *      `RESERVED_BINDING_GLOBALS` 去掉 __builtins__/__debug__/__dsh_main__/__name__）。
- * 我们的 runtime 是 `language = 'typescript'`，JS-only 集合是**更准确**的判据，
- * 因此直接别名复用，并在本地补回同名正则常量。
- * 不改这一行 ⇒ 入口 import 抛 `SyntaxError: does not provide an export named 'DUNDER_MEMBER'`
- * ⇒ 插件永远挂不上 ⇒ `ctx.ptcRuntime` 不存在 ⇒ run_code 起不来。
+ * 【0.2.3 alpha.2/alpha.3 的导出变更（PTC 起不来的根因）】
+ * 上游删除了 `DUNDER_MEMBER`（0.2.2 里就是 `/^__.+__$/`）与 `PORTABLE_RESERVED_WORDS`，
+ * 新增 `RESERVED_BINDING_WORDS`。这里用命名空间导入 + 下面按需回退，
+ * 避免 ESM 链接期直接抛 `does not provide an export named '...'`（那会让插件永远挂不上）。
  */
-import { PtcRuntime, RESERVED_BINDING_GLOBALS, RESERVED_BINDING_WORDS as PORTABLE_RESERVED_WORDS, RESERVED_ERROR_MEMBERS } from "@deepseek-ai/dsh-ptc-runtime";
-/* 与 0.2.2 的 `DUNDER_MEMBER` 逐字一致（0.2.3 不再导出，本地补回）。 */
-const DUNDER_MEMBER = /^__.+__$/;
+import * as ptcContract from "@deepseek-ai/dsh-ptc-runtime";
 import { MAX_TIMER_DELAY_MS, clampTimeout } from "@deepseek-ai/dsh-timeout";
 import { OutputLedger, jsonValueBytes, startProgram } from "./vm-run.js";
 
 /** 稳定标识（日志/错误前缀用）。 */
 const MODULE_NAME = "dshm-ptc-runtime-inproc";
+// Alpha.2 exports the keyword set under its original name and keeps the dunder
+// rule private. Resolve the optional exports without an ESM link-time error.
+const { PtcRuntime, RESERVED_BINDING_GLOBALS } = ptcContract;
+const PORTABLE_RESERVED_WORDS = ptcContract.PORTABLE_RESERVED_WORDS ?? new Set([
+	...ptcContract.RESERVED_BINDING_WORDS,
+	"False", "None", "True", "and", "as", "assert", "async", "def", "del", "elif", "except", "from",
+	"global", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "match", "type", "_"
+]);
+const DUNDER_MEMBER = ptcContract.DUNDER_MEMBER ?? /^__.+__$/;
+const RESERVED_ERROR_MEMBERS = ptcContract.DUNDER_MEMBER ? ptcContract.RESERVED_ERROR_MEMBERS : new Set([
+	...ptcContract.RESERVED_ERROR_MEMBERS, "args", "with_traceback", "add_note"
+]);
 /** 所有对外错误文本的前缀。官方用 `dsh-ptc-runtime-node: `，我们换成自己的包名。 */
 const MESSAGE_PREFIX = `${MODULE_NAME}: `;
 /**

@@ -96,6 +96,12 @@ export class KnockShareReceiver {
   private readonly ctx: common.UIAbilityContext;
   /** 「有新文件入队」通知（无参）：壳页接管后注入；建窗即注册阶段为 undefined。 */
   private onFiles: (() => void) | undefined = undefined;
+  /**
+   * 回调归属页：空串 = Web 壳（旧行为），'desktop' = 原生桌面工作区。
+   * 一窗只有一个接收器，Web↔原生切换时旧页 detach 必须只摘自己的钩子，
+   * 否则晚到的 Web aboutToDisappear 会把原生页刚挂上的回调清掉。
+   */
+  private onFilesOwner: string = '';
   /** 诊断落盘（壳页接管后替换；bootstrap 阶段用内置默认写入器）。 */
   private writeDiag: (detail: string) => void;
   /** dataReceive 回调的稳定引用（off 时按引用注销）。 */
@@ -106,6 +112,14 @@ export class KnockShareReceiver {
   private knockWindowId: number = -1;
   private registry: harmonyShare.RecvCapabilityRegistry | undefined = undefined;
   private pending: Array<KnockFile> = [];
+  /**
+   * 已认领批次：一次只留一批，绑定到明确的 origin|session。页面卸载/重挂不改变它，
+   * 绝不回到无作用域的 pending FIFO；只有逐文件 ack 才会移除。Web 面 takePending()
+   * 语义不变，仍只消费 pending。
+   */
+  private claimed: Array<KnockFile> = [];
+  private claimedToken: string = '';
+  private claimWorker: string = '';
   /** 本传输已落盘的文件路径（filesDir 根接收的记账：onResult 后逐个清理）。 */
   private receivedPaths: string[] = [];
   private started: boolean = false;
@@ -115,6 +129,7 @@ export class KnockShareReceiver {
   constructor(ctx: common.UIAbilityContext, onFiles: () => void, writeDiag: (detail: string) => void) {
     this.ctx = ctx;
     this.onFiles = onFiles;
+    this.onFilesOwner = '';
     this.writeDiag = writeDiag;
     this.targetCb = (target: harmonyShare.ReceivableTarget): void => {
       this.handleTarget(target);
@@ -167,6 +182,16 @@ export class KnockShareReceiver {
     return r;
   }
 
+  /**
+   * 只取本窗**已由 EntryAbility 在 PC 档 bootstrap 过**的接收器；不存在返回 undefined。
+   * 原生桌面页用它接管，而不是 acquire()——避免非 PC 档/未 bootstrap 时自建并注册，
+   * 守住「碰一碰只在 PC 档注册」的既有边界。
+   */
+  static existing(windowId: number): KnockShareReceiver | undefined {
+    const key: number = windowId >= 0 ? windowId : -1;
+    return KnockShareReceiver.byWindow.get(key);
+  }
+
   /** 窗口销毁：注销系统监听并丢弃挂起队列（EntryAbility.onWindowStageDestroy 调用）。 */
   static release(windowId: number): void {
     const key: number = windowId >= 0 ? windowId : -1;
@@ -178,14 +203,31 @@ export class KnockShareReceiver {
     KnockShareReceiver.byWindow.delete(key);
   }
 
-  /** 壳页接管：有新文件入队时通知。 */
-  setOnFiles(cb: () => void): void {
+  /**
+   * 壳页接管：有新文件入队时通知。owner 省略 = Web 壳（兼容既有调用）；
+   * 原生桌面页传 'desktop'。与 detachPage(owner) 配对，实现按归属精确摘钩。
+   */
+  setOnFiles(cb: () => void, owner: string = ''): void {
     this.onFiles = cb;
+    this.onFilesOwner = owner;
   }
 
   /** 壳页接管：诊断落盘替换为壳页版本（与既有 writeDiagMarkerPublic 同一文件）。 */
   setWriteDiag(cb: (detail: string) => void): void {
     this.writeDiag = cb;
+  }
+
+  /** 恢复内置诊断写入（壳页切换时调用，避免继续持有已销毁页面的闭包）。 */
+  resetWriteDiag(): void {
+    const filesDir: string = this.ctx.filesDir;
+    this.writeDiag = (detail: string): void => {
+      KnockShareReceiver.appendDiag(filesDir, detail);
+    };
+  }
+
+  /** 壳页用同一条诊断链记事件，不再各自同步写文件。 */
+  diag(detail: string): void {
+    this.writeDiag(detail);
   }
 
   /** 内置诊断写入（bootstrap 阶段用；格式与 writeDiagMarkerPublic 一致）。 */
@@ -350,15 +392,28 @@ export class KnockShareReceiver {
     }, delay);
   }
 
-  /** 页面销毁：只摘页面钩子，不注销系统监听、不丢挂起队列（docs/421 WP1）。 */
-  detachPage(): void {
+  /**
+   * 页面销毁：只摘**本归属页**的钩子，不注销系统监听、不丢挂起队列（docs/421 WP1）。
+   * owner 省略按 Web 壳（''）处理：Web 页晚到的 detach 不会摘掉原生页的回调，反之亦然。
+   */
+  detachPage(owner?: string): void {
+    const expected: string = owner ?? '';
+    if (this.onFilesOwner !== expected) {
+      return;
+    }
     this.onFiles = undefined;
+    this.onFilesOwner = '';
   }
 
   /** 窗口销毁：此刻才真正注销系统监听并清队列（由静态 release(windowId) 调用）。 */
   release(): void {
     this.stop();
+    this.onFiles = undefined;
+    this.onFilesOwner = '';
     this.pending = [];
+    this.claimed = [];
+    this.claimedToken = '';
+    this.claimWorker = '';
     this.receivedPaths = [];
   }
 
@@ -403,12 +458,16 @@ export class KnockShareReceiver {
     return out;
   }
 
+  hasPending(): boolean {
+    return this.pending.length > 0;
+  }
+
   /** 未投递文件回队（封顶防爆）；返回实际回队数。 */
   requeue(files: Array<KnockFile>): number {
     if (files.length === 0) {
       return 0;
     }
-    const room: number = KnockShareReceiver.MAX_PENDING_FILES - this.pending.length;
+    const room: number = KnockShareReceiver.MAX_PENDING_FILES - this.pending.length - this.claimed.length;
     if (room <= 0) {
       this.writeDiag(`requeue 丢弃=${files.length}（队列已满）`);
       return 0;
@@ -417,6 +476,41 @@ export class KnockShareReceiver {
     this.pending = this.pending.concat(back);
     this.writeDiag(`requeue n=${back.length} 丢弃=${files.length - back.length}`);
     return back.length;
+  }
+
+  /**
+   * 原生页把 pending 整体认领到 origin|session 批次；已有未完成的认领批次时不重复认领，
+   * 让同一批在页面重挂后由 takeClaimed 原样续跑，而不是被别的会话取走。
+   */
+  claimPending(token: string, owner: string): Array<KnockFile> {
+    if (!token || owner !== this.onFilesOwner || this.claimWorker) { return []; }
+    if (this.claimed.length === 0) {
+      if (this.pending.length === 0) { return []; }
+      this.claimed = this.takePending();
+      this.claimedToken = token;
+    }
+    if (this.claimedToken !== token) { return []; }
+    this.claimWorker = owner;
+    this.writeDiag(`claim n=${this.claimed.length}`);
+    return this.claimed.slice();
+  }
+
+  /** 成功暂存后立即按对象身份 ack 精确那一个文件（即使随后作用域变化也不回退）。 */
+  ackClaimed(owner: string, file: KnockFile): boolean {
+    if (this.claimWorker !== owner) { return false; }
+    const at: number = this.claimed.indexOf(file);
+    if (at < 0) { return false; }
+    this.claimed.splice(at, 1);
+    if (this.claimed.length === 0) { this.claimedToken = ''; }
+    this.writeDiag('ack claim 1');
+    return true;
+  }
+
+  /** 页面换代时，等待原处理器完成后才让新页面查看同一批文件。 */
+  finishClaim(owner: string): void {
+    if (this.claimWorker !== owner) { return; }
+    this.claimWorker = '';
+    if (this.onFilesOwner !== owner) { this.onFiles?.(); }
   }
 
   /**
@@ -476,8 +570,9 @@ export class KnockShareReceiver {
       this.writeDiag(`records=${records} 入队=0`);
       return;
     }
-    if (this.pending.length + files.length > KnockShareReceiver.MAX_PENDING_FILES) {
-      const room: number = KnockShareReceiver.MAX_PENDING_FILES - this.pending.length;
+    const occupied: number = this.pending.length + this.claimed.length;
+    if (occupied + files.length > KnockShareReceiver.MAX_PENDING_FILES) {
+      const room: number = KnockShareReceiver.MAX_PENDING_FILES - occupied;
       const drop: number = room <= 0 ? files.length : files.length - room;
       this.writeDiag(`队列已满（${this.pending.length}），丢弃=${drop}`);
       hilog.warn(DOMAIN, TAG, '挂起队列已满（%{public}d），本次丢弃 %{public}d 个',

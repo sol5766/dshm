@@ -136,6 +136,7 @@ export struct MainShell {
   @Prop f: MainShellFacade;
   /** 是否紧凑（单栏/双栏下少留白）——由宿主给，组件不自己判定形态 */
   @Prop compact: boolean = false;
+  @Prop desktopSettingsDiagnostics: boolean = false;
 
   @Builder
   mainContent(compact: boolean) {
@@ -143,13 +144,13 @@ export struct MainShell {
     if (this.f.paletteOpen) {
       Column({ space: Sp.XS }) {
         Row({ space: Sp.S }) {
-          Text('命令面板')
+          Text($r('app.string.shell_command_palette_title'))
             .fontSize(Fs.BODY)
             .fontWeight(FontWeight.Medium)
             .layoutWeight(1)
-          Text('关闭')
+          Text($r('app.string.shell_command_palette_close'))
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary')) // R13D-16：= WebUI link/business-primary
             .onClick(() => {
               this.f.setPaletteOpen(false);
             })
@@ -177,7 +178,8 @@ export struct MainShell {
               .then((n: ActionNotice) => {
                 this.f.setSettingWriteNote(this.f.noticeText(n));
               }).catch((e: Object) => {
-                this.f.setSettingWriteNote('切换会话模型失败：' + (e as Error).message);
+                this.f.setSettingWriteNote(this.resText1($r('app.string.conversation_model_switch_failed'),
+                  (e as Error).message));
               });
           }
         })
@@ -190,7 +192,8 @@ export struct MainShell {
             SessionHub.shared().executeCommand(c.name).then((n: ActionNotice) => {
               this.f.setSettingWriteNote(this.f.noticeText(n));
             }).catch((e: Object) => {
-              this.f.setSettingWriteNote('命令执行失败：' + (e as Error).message);
+              this.f.setSettingWriteNote(this.resText1($r('app.string.conversation_command_run_failed'),
+                (e as Error).message));
             });
           }
         })
@@ -198,10 +201,11 @@ export struct MainShell {
       .width('100%')
       .padding(Sp.M)
       .borderRadius(Radius.M)
-      .backgroundColor($r('sys.color.background_primary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     if (this.f.stackPage === StackPage.DIAGNOSTICS) {
       DiagnosticsPane({
+        desktopSettings: this.desktopSettingsDiagnostics,
         report: this.f.diag,
         running: this.f.diagRunning,
         // 判定项按模式裁剪（D7 §3 第 4 项）：本地核心模式下 TLS / 认证不适用
@@ -263,8 +267,8 @@ export struct MainShell {
           if (!hub.configure(url, undefined)) {
             this.f.setConnectOk(false);
             this.f.setConnectBusy(false);
-            this.f.setConnectResult('地址无法解析');
-            this.f.setConnectAdvice('请填形如 http://主机:端口 的地址；token 可单独填，也可直接粘贴完整启动链接（含 ?token=…）。');
+            this.f.setConnectResult(this.resText($r('app.string.connect_address_invalid')));
+            this.f.setConnectAdvice(this.resText($r('app.string.connect_address_hint')));
             return;
           }
           hub.connect().then((ok: boolean) => {
@@ -272,11 +276,12 @@ export struct MainShell {
             this.f.setConnectOk(ok);
             const snap: HubSnapshot = hub.snapshot();
             this.f.setConnectResult(ok
-              ? `已连接 ${snap.authority}，收到 ${snap.sessions.length} 个会话`
-              : (snap.lastError.length > 0 ? snap.lastError : '连接未建立'));
+              ? this.resTextCount($r('app.string.connect_connected_summary'), snap.authority, snap.sessions.length)
+              : (snap.lastError.length > 0 ? snap.lastError
+                : this.resText($r('app.string.connect_not_established'))));
             this.f.setConnectAdvice(ok
-              ? '真实数据已接管会话列表与待决；可在「连接诊断」页查看五项判定。'
-              : '请确认 Host 已启动且令牌有效；模拟器/真机访问宿主回环需先做端口转发（hdc fport）。');
+              ? this.resText($r('app.string.connect_takeover_advice'))
+              : this.resText($r('app.string.connect_failure_advice')));
             if (ok) {
               // 只报告**成功的**连接：失败的地址/token 不该被记住，
               // 否则下次启动会拿一个已知无效的 token 去自动重连，用户看到的是
@@ -397,11 +402,12 @@ export struct MainShell {
         // 消息操作条的「复制」：剪贴板是平台能力，回调由宿主提供（视图层不依赖 platform）
         onCopyMessage: (text: string) => {
           if (text.length === 0) {
-            this.f.setAttachNotice('这条消息没有可复制的正文。');
+            this.f.setAttachNotice(this.resText($r('app.string.message_copy_empty')));
             return;
           }
           copyText(text).then((ok: boolean) => {
-            this.f.setAttachNotice(ok ? '已复制到剪贴板。' : '复制失败：剪贴板不可用。');
+            this.f.setAttachNotice(ok ? this.resText($r('app.string.message_copy_ok'))
+              : this.resText($r('app.string.message_copy_failed')));
           });
         },
         onReferenceQuery: (query: string) => {
@@ -417,7 +423,7 @@ export struct MainShell {
           this.f.setDraft(text);
           SessionHub.shared().removeQueuedItem(itemId).then((ok: boolean) => {
             if (!ok) {
-              this.f.setAttachNotice('已把内容取回输入框，但队列项移除失败——它仍可能被 Host 发送，请检查诊断页。');
+              this.f.setAttachNotice(this.resText($r('app.string.message_queue_pull_failed')));
             }
           });
         },
@@ -453,6 +459,25 @@ export struct MainShell {
        */
       TabContentView({ f: this.f.tabFacade, compact: this.compact })
     }
+  }
+
+  /*
+   * 门面里有几处回执是**纯 string**（`setConnectResult` / `setConnectAdvice` 这类 setter），
+   * 收不了 `Resource` ⇒ 先按当前语言落成文本再交出去。与 `SettingsPlugins` 的
+   * `resText()/resText1()` 同一套写法：`$r` 只用来拿 key 的 id，取值走 resourceManager。
+   */
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  /** 资源文案 + 一个 %s */
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
+  /** 资源文案 + %s + %d（连接成功摘要：地址 + 会话数） */
+  private resTextCount(res: Resource, a: string, n: number): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a, n) ?? '';
   }
 
   build() {

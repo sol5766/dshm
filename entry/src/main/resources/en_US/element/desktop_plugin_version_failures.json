@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_versions_failed_network", "value": "Could not reach the registry" },
+    { "name": "desktop_plugin_versions_failed_other", "value": "Could not check for updates" },
+    { "name": "desktop_plugin_versions_details", "value": "Details" },
+    { "name": "desktop_plugin_versions_primary", "value": "First" },
+    { "name": "desktop_plugin_versions_fallback", "value": "Fallback" },
+    { "name": "desktop_plugin_versions_unreachable", "value": "Unreachable" },
+    { "name": "desktop_plugin_versions_not_found", "value": "Not found" },
+    { "name": "desktop_plugin_versions_failed", "value": "Failed" }
+  ]
+}

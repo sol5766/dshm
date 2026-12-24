@@ -36,6 +36,8 @@ export interface FileNode {
   children: FileNode[];
   /** 该文件是否为本次会话的交付物 */
   deliverable: boolean;
+  /** 是否可打开/展开；false 表示 `other`（既非普通文件也非目录，WebUI FileTree.tsx:261-273 的不可打开行）。缺省按可打开处理。 */
+  openable?: boolean;
 }
 
 /** 文件预览类型（决定用哪种渲染） */
@@ -127,10 +129,10 @@ export function languageOf(name: string): string {
 }
 
 /** 文件大小与类型的可读摘要 */
-export function fileSummary(node: FileNode, formatBytes: (n: number) => string): string {
+export function fileSummary(node: FileNode, formatBytes: (n: number) => string): ResourceStr {
   if (node.kind === NodeKind.DIRECTORY) {
-    return node.loaded ? `${node.children.length} 项` : '目录';
+    return node.loaded ? $r('app.string.model_workspace_items', node.children.length) : $r('app.string.model_workspace_directory');
   }
   const size: string = formatBytes(node.size);
-  return size.length > 0 ? size : '文件';
+  return size.length > 0 ? size : $r('app.string.model_workspace_file');
 }

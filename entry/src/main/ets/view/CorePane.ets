@@ -14,6 +14,8 @@
  * 因此"某个阶段该显示什么"可以在没有设备的情况下被单测覆盖。
  */
 
+import { accessibility } from '@kit.AccessibilityKit';
+import { KeyCode } from '@kit.InputKit';
 import {
   CoreActionSpec,
   CoreFact,
@@ -27,6 +29,8 @@ import {
   Sp,
   Sz
 } from 'appstate';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { ImmersiveSwitch } from 'platform';
 
 /**
  * 核心版本切换是否可用（E149）。
@@ -60,7 +64,69 @@ export struct CorePane {
   onResetPluginRows: () => void = () => {
   };
   /** 插件区的结果提示（空的就不显示） */
-  @Prop pluginNotice: string = '';
+  @Prop @Watch('pluginNoticeChanged') pluginNotice: string = '';
+  /** 最近一次已播报的提示，避免同一文案重复播报。 */
+  private announcedNotice: string = '';
+
+  private pluginNoticeChanged(): void {
+    if (this.pluginNotice === '') {
+      this.announcedNotice = '';
+      return;
+    }
+    if (this.pluginNotice === this.announcedNotice) {
+      return;
+    }
+    this.announcedNotice = this.pluginNotice;
+    this.announce(this.pluginNotice);
+  }
+
+  private announce(message: ResourceStr): void {
+    if (message === '') {
+      return;
+    }
+    const context = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const event = new accessibility.EventInfo('announceForAccessibilityNotInterrupt',
+        context.applicationInfo.name, 'common');
+      if (typeof message === 'string') {
+        event.textAnnouncedForAccessibility = message;
+      } else {
+        event.textResourceAnnouncedForAccessibility = message;
+      }
+      accessibility.sendAccessibilityEvent(event).catch((): void => {});
+    } catch (_) {}
+  }
+
+  private textOf(res: ResourceStr): string {
+    if (typeof res === 'string') {
+      return res;
+    }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  /** 禁用原因的无障碍描述（不可用时读给读屏，避免"禁用了却不说为什么"）。 */
+  private reasonText(a: CoreActionSpec): string {
+    if (a.enabled || !this.hasText(a.reason)) {
+      return '';
+    }
+    const reason = a.reason;
+    if (typeof reason === 'string') {
+      return reason;
+    }
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(reason.id) ?? '';
+  }
+
+  /** 进入 / 空格激活（伪按钮 Text 的可键盘等价）。 */
+  private activateKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) {
+      return false;
+    }
+    const code = event.keyCode;
+    return code === KeyCode.KEYCODE_SPACE || code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_NUMPAD_ENTER;
+  }
 
   build() {
     Scroll() {
@@ -74,6 +140,7 @@ export struct CorePane {
       .padding(Sp.M)
       .alignItems(HorizontalAlign.Start)
     }
+    .fadingEdge(true)
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Auto)
@@ -138,13 +205,24 @@ export struct CorePane {
         .borderRadius(Radius.S)
         .backgroundColor($r('sys.color.background_secondary'))
         .margin({ right: Sp.S, bottom: Sp.XS })
-        .onClick(() => {
+        .accessibilityRole(AccessibilityRoleType.BUTTON)
+        .accessibilityText(this.textOf(a.label))
+        .accessibilityDescription(this.reasonText(a))
+        .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .onKeyEvent((event: KeyEvent): boolean => {
+          if (!this.activateKey(event)) { return false; }
+          event.stopPropagation();
+          if (a.enabled) { this.onAction(a.id); }
+          return true;
+        })
+        .onClick((event: ClickEvent): void => {
+          if (event.source === SourceType.KEY) { return; }
           if (a.enabled) {
             this.onAction(a.id);
           }
         })
       // 不可用时把原因写在按钮下面——"禁用但不说为什么"是这一页最不能犯的错
-      if (!a.enabled && a.reason.length > 0) {
+      if (!a.enabled && this.hasText(a.reason)) {
         Text(a.reason)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
@@ -157,7 +235,7 @@ export struct CorePane {
   @Builder
   factsCard() {
     Column({ space: Sp.S }) {
-      Text('运行时')
+      Text($r('app.string.core_runtime'))
         .fontSize(Fs.SECONDARY)
         .fontWeight(FontWeight.Medium)
         .width('100%')
@@ -173,7 +251,7 @@ export struct CorePane {
               .fontColor(this.factColor(f.verdict))
           }
           .width('100%')
-          if (f.verdict === 'unknown' && f.hint.length > 0) {
+          if (f.verdict === 'unknown' && this.hasText(f.hint)) {
             Text(f.hint)
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
@@ -181,7 +259,7 @@ export struct CorePane {
           }
         }
         .width('100%')
-      }, (f: CoreFact) => f.label)
+      }, (f: CoreFact, index: number): string => `${index}`)
     }
     .width('100%')
     .padding(Sp.M)
@@ -193,12 +271,12 @@ export struct CorePane {
   @Builder
   versionsCard() {
     Column({ space: Sp.S }) {
-      Text('核心版本')
+      Text($r('app.string.core_versions'))
         .fontSize(Fs.SECONDARY)
         .fontWeight(FontWeight.Medium)
         .width('100%')
       if (this.view.versions.length === 0) {
-        Text('还没有安装任何核心版本。核心随应用内置，首次启动会自动解包；也可以在这里导入核心包。')
+        Text($r('app.string.core_no_versions'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -211,7 +289,7 @@ export struct CorePane {
                 .layoutWeight(1)
               Text(row.badge)
                 .fontSize(Fs.CAPTION)
-                .fontColor(row.badge === '当前' ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
+                .fontColor(row.version === this.view.currentVersion ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
                 .padding({ left: 6, right: 6, top: 1, bottom: 1 })
                 .borderRadius(Radius.XS)
                 .backgroundColor($r('sys.color.background_secondary'))
@@ -227,10 +305,22 @@ export struct CorePane {
                  * 在找到正确实现（热切换不重启 Node，或把切换做成"退出 + 重拉应用进程"）之前，
                  * 这里**不给可点的入口**，改为一行说明——点了就崩的按钮比没有按钮更糟。
                  */
-                Text(CORE_SWITCH_AVAILABLE ? '切换' : '切换暂不可用')
+                Text(CORE_SWITCH_AVAILABLE
+                  ? $r('app.string.core_switch') : $r('app.string.core_switch_unavailable'))
                   .fontSize(Fs.CAPTION)
                   .fontColor(CORE_SWITCH_AVAILABLE ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))
-                  .onClick(() => {
+                  .accessibilityRole(AccessibilityRoleType.BUTTON)
+                  .accessibilityText(CORE_SWITCH_AVAILABLE
+                    ? $r('app.string.core_switch') : $r('app.string.core_switch_unavailable'))
+                  .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .onKeyEvent((event: KeyEvent): boolean => {
+                    if (!this.activateKey(event)) { return false; }
+                    event.stopPropagation();
+                    if (CORE_SWITCH_AVAILABLE) { this.onSelectVersion(row.version); }
+                    return true;
+                  })
+                  .onClick((event: ClickEvent): void => {
+                    if (event.source === SourceType.KEY) { return; }
                     if (CORE_SWITCH_AVAILABLE) {
                       this.onSelectVersion(row.version);
                     }
@@ -239,7 +329,7 @@ export struct CorePane {
             }
             .width('100%')
             .height(Sz.TOUCH_MIN)
-            if (!row.selectable && row.reason.length > 0) {
+            if (!row.selectable && this.hasText(row.reason)) {
               Text(row.reason)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
@@ -260,7 +350,7 @@ export struct CorePane {
   @Builder
   pluginsCard() {
     Column({ space: Sp.S }) {
-      Text('插件')
+      Text($r('app.string.core_plugins'))
         .fontSize(Fs.SECONDARY)
         .fontWeight(FontWeight.Medium)
         .width('100%')
@@ -268,20 +358,22 @@ export struct CorePane {
       // 而它的实现就是创建进程：`dsh/lib/plugin-Ddi42qoW.js:109` → `spawnSync("pnpm", …)`。
       // 鸿蒙不允许应用创建进程（D6 E15），所以"运行时安装/卸载插件"在端侧**永远不成立**——
       // 无论插件是纯 JS 还是含 .node。这里如实说清，并指出真正能改插件的地方在打包侧。
-      Text('插件不能在端侧运行时安装或卸载：上游安装通道 `dsh plugin add` 的实现是创建子进程执行 pnpm，而鸿蒙不允许应用创建进程（D6 E15）。下面列出的是随核心包发版提供的插件；**可以开/关**，改动在重启核心后生效。')
+      Text($r('app.string.core_plugins_explainer'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
       // 恢复默认 + 结果提示：把"改了哪一行、要不要重启"讲清楚，不留需要用户猜的状态
       Row({ space: Sp.S }) {
-        Button('恢复默认启停')
+        Button($r('app.string.core_reset_plugins'), { type: ButtonType.Normal })
           .fontSize(Fs.CAPTION)
           .height(28)
           .backgroundColor($r('sys.color.background_secondary'))
           .fontColor($r('sys.color.font_secondary'))
+          .accessibilityText($r('app.string.core_reset_plugins'))
+          .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick(() => {
             this.onResetPluginRows();
-          })
+          }).borderRadius(Radius.S)
         if (this.pluginNotice.length > 0) {
           Text(this.pluginNotice)
             .fontSize(Fs.CAPTION)
@@ -291,7 +383,7 @@ export struct CorePane {
       }
       .width('100%')
       if (this.view.plugins.length === 0) {
-        Text('未读取到插件清单。清单由核心包携带（打包时算好，端侧只读一份清单，不遍历目录）；装上带清单的核心版本后，这里会列出实际的行。')
+        Text($r('app.string.core_no_plugins'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -304,7 +396,7 @@ export struct CorePane {
                 .fontSize(Fs.CAPTION)
                 .layoutWeight(1)
               if (p.disabled) {
-                Text('已禁用')
+                Text($r('app.string.core_plugin_disabled'))
                   .fontSize(Fs.CAPTION)
                   .fontColor($r('sys.color.font_tertiary'))
               }
@@ -314,10 +406,12 @@ export struct CorePane {
               // 启停开关：只对**有行 id** 的行显示（没有 id 就无法写 patch 行，
               // 硬给一个开关会变成"点了没反应"的假入口）
               if (p.id.length > 0) {
-                Toggle({ type: ToggleType.Switch, isOn: !p.disabled })
-                  .onChange((isOn: boolean) => {
+                ImmersiveSwitch({
+                  isOn: !p.disabled,
+                  onChange: (isOn: boolean): void => {
                     this.onTogglePlugin(p.id, !isOn);
-                  })
+                  }
+                })
               }
             }
             .width('100%')
@@ -325,7 +419,7 @@ export struct CorePane {
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
-            if (!p.installable && p.reason.length > 0) {
+            if (!p.installable && this.hasText(p.reason)) {
               Text(p.reason)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
@@ -343,12 +437,21 @@ export struct CorePane {
   }
 
   // ── 颜色 ──────────────────────────────────────────────────────────────
+  /**
+   * 文案非空判定。`Resource` 没有 `length`：只有字符串才需要判空。
+   * （appstate 的 `badge` / `reason` / `hint` 从 string 变宽成 ResourceStr 之后，
+   * 原先的 `xxx.length > 0` 会编译不过，故统一走这里收窄。）
+   */
+  private hasText(value: ResourceStr): boolean {
+    return typeof value === 'string' ? value.length > 0 : true;
+  }
+
   private phaseColor(): ResourceColor {
     if (this.view.phase === CorePhase.READY) {
       return $r('sys.color.brand');
     }
     if (this.view.phase === CorePhase.FAILED) {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_error_primary');
     }
     return $r('sys.color.font_secondary');
   }
@@ -358,7 +461,7 @@ export struct CorePane {
       return $r('sys.color.brand');
     }
     if (verdict === 'warn') {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_warn_label');
     }
     return $r('sys.color.font_tertiary');
   }

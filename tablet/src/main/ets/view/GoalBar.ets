@@ -20,16 +20,27 @@ import { Fs, SessionHub, Sp } from 'appstate';
 
 @Component
 export struct GoalBar {
+  private goalLine(): ResourceStr {
+    const snap = SessionHub.shared().snapshot();
+    if (snap.goalText.length > 0) {
+      return snap.goalText;
+    }
+    if (this.hasText(snap.goalNote)) {
+      return snap.goalNote;
+    }
+    return '未读取';
+  }
+
+  private hasText(value: ResourceStr): boolean {
+    return typeof value === 'string' ? value.length > 0 : true;
+  }
+
   build() {
     Row({ space: Sp.S }) {
       Text('长期目标')
         .fontSize(Fs.CAPTION)
         .layoutWeight(1)
-      Text(SessionHub.shared().snapshot().goalText.length > 0
-        ? SessionHub.shared().snapshot().goalText
-        : (SessionHub.shared().snapshot().goalNote.length > 0
-          ? SessionHub.shared().snapshot().goalNote
-          : '未读取'))
+      Text(this.goalLine())
         .fontSize(Fs.CAPTION)
         .fontColor(SessionHub.shared().snapshot().goalText.length > 0
           ? $r('sys.color.font_secondary')

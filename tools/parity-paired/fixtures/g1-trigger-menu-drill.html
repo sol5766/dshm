@@ -1,0 +1,72 @@
+<!doctype html>
+<!--
+  离线 fixture：斜杠菜单钻取子菜单（g1-trigger-menu-drill）。
+  DOM 锚定随包核心树 dsh-client-ui-input-trigger/src/client/MenuView.tsx 与
+  dsh-client-ui-primitives/src/client/Menu.module.css；样式由 capture-offline.mjs
+  从核心树注入（theme base + design-platform + MenuSurface + Menu + MenuView.module.css）。
+  本文件只放静态结构与合成样本，不发起任何网络请求。
+  含：两级面包屑（上级可返回 / 当前级 crumbCurrent）、下级列表（普通行、高亮行、带钻提示行、禁用行）。
+  side/page 两种子菜单布局的锚点定位与翻转由真机复核，离线只复现卡片内部度量。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      /* 离线 fixture 复位锚点定位：真实弹层锚定由真机与宽度门禁覆盖，
+         本基线只测卡片内部度量（行高/内距/圆角/色值/状态）。 */
+      .stage { padding: 24px; }
+      .stage .menu, .stage .list, .stage .submenu { position: static; }
+      .stage .menu { max-height: none; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="surface menu list" data-trigger-menu data-key="trigger-menu-drill">
+        <nav class="crumbs" aria-label="菜单层级">
+          <button type="button" class="crumb" data-key="crumb-parent">上一级来源</button>
+          <span class="crumbSeparator" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.5 3.5l5 4.5-5 4.5" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <button type="button" class="crumb crumbCurrent" aria-current="location" disabled data-key="crumb-current">当前来源</button>
+        </nav>
+
+        <div class="submenu" data-submenu-layout="side" role="listbox" aria-label="下级建议项">
+          <div class="sectionTitle" role="presentation">当前分组</div>
+
+          <button type="button" role="option" class="item" data-key="drill-row-normal">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8h10M8 3v10" stroke-linecap="round"/></svg>
+            </span>
+            <span class="itemName">下级选项一</span>
+            <span class="itemDescription">普通行，可继续钻取</span>
+            <span class="trailing">
+              <span class="drill" aria-label="展开" data-key="drill-normal">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5.5 3.5l5 4.5-5 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </span>
+          </button>
+
+          <button type="button" role="option" class="item active" aria-selected="true" data-key="drill-row-active">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="itemName">高亮下级行</span>
+            <span class="itemDescription">共享高亮落在此行</span>
+            <span class="trailing">
+              <span class="drill" aria-label="展开" data-key="drill-active">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5.5 3.5l5 4.5-5 4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </span>
+          </button>
+
+          <button type="button" role="option" class="item" disabled aria-disabled="true" data-key="drill-row-disabled">
+            <span class="itemIcon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 7V5a3 3 0 016 0v2M3.5 7h9v5a2 2 0 01-2 2h-5a2 2 0 01-2-2z" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="itemName">禁用下级行</span>
+            <span class="itemDescription">不可选，悬停不亮底色</span>
+          </button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

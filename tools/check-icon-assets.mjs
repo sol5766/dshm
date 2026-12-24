@@ -2,11 +2,8 @@
 /*
  * 图标资源门禁。
  *
- * ─────────────── 为什么需要它（2026-09-27 独立审查提出）───────────────
- * 图标有 4 处必须保持一致，但**此前没有任何门禁**：
- *   · `AppScope/.../foreground.png` 与 `entry/.../foreground.png` 必须**逐字节相同**
- *     （品牌文档要求；不同则不同入口显示不同图标）
- *   · background 同理
+ *   · AppScope、entry、phone 的前景和背景逐字节相同
+ *   · entry、phone 保留同尺寸、逐字节相同的 RGB 单层兼容图
  *   · `startIcon.png` / `logo_dark.png` 必须**已是品牌标**（不得回退成历史鲸鱼），
  *     且两者逐字节相同（同一品牌标的两处落地）
  *
@@ -16,12 +13,13 @@
  *
  * 退出码：0 通过 / 1 有问题。
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 
 const ROOT = process.cwd();
 const MEDIA = join(ROOT, 'entry', 'src', 'main', 'resources', 'base', 'media');
+const PHONE_MEDIA = join(ROOT, 'phone', 'src', 'main', 'resources', 'base', 'media');
 const APP_MEDIA = join(ROOT, 'AppScope', 'resources', 'base', 'media');
 const ORIG = join(ROOT, 'third_party', 'brand-original');
 
@@ -38,16 +36,17 @@ function requireFile(p, why) {
   return true;
 }
 
-/* ── ① AppScope 与 entry 的两份必须逐字节相同 ── */
-for (const name of ['foreground.png', 'background.png']) {
-  const a = join(APP_MEDIA, name);
-  const b = join(MEDIA, name);
-  if (!requireFile(a, '分层图标（AppScope）') || !requireFile(b, '分层图标（entry）')) continue;
-  if (readFileSync(a).equals(readFileSync(b))) {
-    notes.push(`${name}：AppScope 与 entry 一致`);
+/* ── ① 各模块中同名的图标资源必须逐字节相同 ── */
+for (const name of ['foreground.png', 'background.png', 'app_icon.png']) {
+  const layered = name !== 'app_icon.png';
+  const copies = (layered ? [APP_MEDIA, MEDIA, PHONE_MEDIA] : [MEDIA, PHONE_MEDIA]).map(dir => join(dir, name));
+  if (!copies.map(path => requireFile(path, '应用图标')).every(Boolean)) continue;
+  const [first, ...others] = copies.map(path => readFileSync(path));
+  const modules = layered ? 'AppScope、entry、phone' : 'entry、phone';
+  if (others.every(other => first.equals(other))) {
+    notes.push(`${name}：${modules} 逐字节一致`);
   } else {
-    problems.push(`${name}：AppScope 与 entry **不一致** `
-      + '（品牌文档要求逐字节相同，否则不同入口显示不同图标）');
+    problems.push(`${name}：${modules} 的资源不一致`);
   }
 }
 
@@ -84,23 +83,61 @@ if (splashOk && splashPaths.every((p) => existsSync(p))) {
   }
 }
 
-/* ── ③ APP 图标必须存在且是"品牌标"（分域量化的彩色前景，体积明显大于旧纯色版）── */
-const fg = join(MEDIA, 'foreground.png');
-if (requireFile(fg, 'APP 图标前景层')) {
-  const st = statSync(fg);
-  /*
-   * 用**文件大小**做一个粗但有效的"是不是新版"判据：
-   *   当代品牌标（2026-10-28 版，线条更简）实测 **20.6KB**（1024×1024 RGBA）
-   *   （历史版本体积 59.3KB / 53KB / 15–18KB，用于判断当前图标是否被误换）
-   * 带宽取 15–120KB：下界收到 15KB（低于它就是"忘了重新出图 / 出成低色彩版"），
-   * 上界 120KB 容细节调整。10-28 换标时带没跟着重标（docs/278 P2-1）⇒ 本次按新标实测重标。
-   */
-  const kb = st.size / 1024;
-  if (kb < 15 || kb > 120) {
-    problems.push(`foreground.png 体积 ${kb.toFixed(1)}KB 不在预期带（15–120KB，2026-10-28 版实测 20.6KB）`
-      + ' —— 可能不是分域量化后的品牌标那版');
+/* ── ③ 分层图标和单层兼容图的 PNG 形态 ── */
+function pngShape(bytes) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (bytes.length < 45 || !bytes.subarray(0, 8).equals(signature) ||
+      bytes.readUInt32BE(8) !== 13 || bytes.toString('ascii', 12, 16) !== 'IHDR') return undefined;
+  const width = bytes.readUInt32BE(16);
+  const height = bytes.readUInt32BE(20);
+  const color = bytes[25];
+  if (!width || !height || bytes[24] !== 8 || bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] > 1) return undefined;
+
+  let hasData = false;
+  let hasTransparencyChunk = false;
+  for (let cursor = 33; cursor + 12 <= bytes.length;) {
+    const size = bytes.readUInt32BE(cursor);
+    const type = bytes.toString('ascii', cursor + 4, cursor + 8);
+    cursor += size + 12;
+    if (cursor > bytes.length || type === 'IHDR') return undefined;
+    if (type === 'IDAT' && size > 0) hasData = true;
+    if (type === 'tRNS') hasTransparencyChunk = true;
+    if (type === 'IEND') {
+      return size === 0 && hasData && cursor === bytes.length ? { width, height, color, hasTransparencyChunk } : undefined;
+    }
+  }
+  return undefined;
+}
+
+const shapes = new Map();
+for (const name of ['foreground.png', 'background.png', 'app_icon.png']) {
+  const file = join(MEDIA, name);
+  if (!existsSync(file)) continue;
+  const shape = pngShape(readFileSync(file));
+  if (!shape) {
+    problems.push(`${name}：缺少有效的 8 位 PNG 文件结构`);
+    continue;
+  }
+  shapes.set(name, shape);
+}
+const foreground = shapes.get('foreground.png');
+const background = shapes.get('background.png');
+const flat = shapes.get('app_icon.png');
+if (foreground && (foreground.color !== 6 || foreground.hasTransparencyChunk)) {
+  problems.push('foreground.png：前景必须使用 RGBA');
+}
+if (background && (![2, 6].includes(background.color) || background.hasTransparencyChunk)) {
+  problems.push('background.png：背景必须使用 RGB 或 RGBA');
+}
+if (flat && (flat.color !== 2 || flat.hasTransparencyChunk)) {
+  problems.push('app_icon.png：单层兼容图必须使用不透明 RGB');
+}
+if (foreground && background && flat) {
+  if (foreground.width !== foreground.height || [background, flat].some(shape =>
+    shape.width !== foreground.width || shape.height !== foreground.height)) {
+    problems.push('foreground.png、background.png、app_icon.png：必须为同尺寸方形图标');
   } else {
-    notes.push(`foreground.png 体积 ${kb.toFixed(1)}KB（在预期带内）`);
+    notes.push(`分层图与单层兼容图尺寸一致（${foreground.width}×${foreground.height}）`);
   }
 }
 

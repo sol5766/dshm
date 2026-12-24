@@ -21,6 +21,26 @@ const FILE = 'entry/src/main/ets/pages/WebApp.ets';
 /* 三个面。topbar / composer 属"已撤"，见 FORBIDDEN。 */
 const SURFACES = ['sidebar', 'dialog', 'menu'];
 const FORBIDDEN = ['topbar', 'composer'];
+const MISSING_DIAG = "methodList 里没有 'writeGlassDiag'（桥对象有、原生不注册）";
+
+// WebApp 的降级说明表也有 'writeGlassDiag'。只查实际暴露 this.bridges 的代理，
+// 变异只改该代理的数组，不依赖逗号后是空格还是换行。
+const BRIDGE_PROXY = /^[ \t]*\.javaScriptProxy\(\s*\{[^{}]*\}\s*\)/gm;
+const METHOD_LIST = /methodList:\s*\[([^\]]*)\]/;
+const stripComments = text => text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
+
+function bridgeProxy(text) {
+  return text.match(BRIDGE_PROXY)?.find(proxy => {
+    const code = stripComments(proxy);
+    return /\bobject:\s*this\.bridges\s*,/.test(code) && /\bname:\s*'__DSHM_BRIDGES__'\s*,/.test(code);
+  }) ?? '';
+}
+
+function mutateDiagRegistration(text, replacement) {
+  const proxy = bridgeProxy(text);
+  const changed = proxy.replace(METHOD_LIST, list => list.replace(/'writeGlassDiag'\s*,?/, replacement));
+  return text.replace(proxy, () => changed);
+}
 
 function extractBlock(text) {
   const start = text.indexOf('const GLASS_SKIN_JS');
@@ -103,10 +123,8 @@ export function judge(text) {
   if (!text.includes("'writeGlassDiag': (detail: string): void => this.dirPickerBridge.writeDiagMarkerPublic('diag-glass', detail)")) {
     problems.push('bridges 里没有 writeGlassDiag 实现');
   }
-  const methodList = /methodList:\s*\[([^\]]*)\]/.exec(text);
-  if (methodList === null || !methodList[1].includes("'writeGlassDiag'")) {
-    problems.push("methodList 里没有 'writeGlassDiag'（桥对象有、原生不注册）");
-  }
+  const methods = METHOD_LIST.exec(stripComments(bridgeProxy(text)))?.[1] ?? '';
+  if (!methods.split(',').some(name => name.trim() === "'writeGlassDiag'")) problems.push(MISSING_DIAG);
   const bal = cssBalance(block);
   if (!bal.ok) problems.push(bal.why);
 
@@ -138,12 +156,13 @@ const arms = [
   ['CSS 少一个右括号', (t) => t.replace("    '}',\n    '@media (prefers-reduced-motion: reduce) {',", "    '@media (prefers-reduced-motion: reduce) {',")],
   ['去掉 supports 探针', (t) => t.replace("CSS.supports('backdrop-filter', 'blur(1px)')", 'false')],
   ['去掉注入登记', (t) => t.replace("    { script: GLASS_SKIN_JS, scriptRules: ['*'] },\n", '')],
-  ['methodList 删掉诊断方法', (t) => t.replace("'writeGlassDiag', ", '')],
+  ['methodList 删掉诊断方法', (t) => mutateDiagRegistration(t, ''), MISSING_DIAG],
+  ['methodList 只在注释保留诊断方法', (t) => mutateDiagRegistration(t, "/* 'writeGlassDiag' */"), MISSING_DIAG],
   ['给顶栏重新打标', (t) => t.replace("var sb = findSidebar(); if (sb) { mark(sb, 'sidebar'); counts.sidebar = 1; }", "var sb = findSidebar(); if (sb) { mark(sb, 'sidebar'); mark(sb, 'topbar'); counts.sidebar = 1; }")],
   ['深浅退回系统媒体查询', (t) => t.replace("'html[data-dshm-glass-dark=\"1\"] {',", "'@media (prefers-color-scheme: dark) {',")],
   ['去掉深色采样写回', (t) => t.replace("document.documentElement.setAttribute('data-dshm-glass-dark', pageIsDark() ? '1' : '0');", '')]
 ];
-for (const [name, mutate] of arms) {
+for (const [name, mutate, expected] of arms) {
   const mutated = mutate(raw);
   if (mutated === raw) {
     failures += 1;
@@ -151,7 +170,10 @@ for (const [name, mutate] of arms) {
     continue;
   }
   const problems = judge(mutated);
-  if (problems.length === 0) {
+  if (expected && (problems.length !== 1 || problems[0] !== expected)) {
+    failures += 1;
+    console.error('  ✗ ' + name + '：应仅检出 ' + expected);
+  } else if (problems.length === 0) {
     failures += 1;
     console.error(`  ✗ ${name}：判据没判红`);
   } else {

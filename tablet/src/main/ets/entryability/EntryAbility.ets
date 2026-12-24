@@ -1061,7 +1061,7 @@ export default class EntryAbility extends UIAbility {
     }).catch((err: BusinessError) => {
       hilog.warn(DOMAIN, TAG,
         'DSHM-GRANT 目录授权启动恢复异常（降级：用户自选目录可能读不到）：%{public}s', err.message);
-      return `恢复异常：${err.message}`;
+      return this.noticeText($r('app.string.desktop_restore_error'), `Restore error: ${err.message}`, err.message);
     });
     /*
      * 【2026-10-16：宿主启动链**不再在 onCreate 里跑**】
@@ -1102,7 +1102,7 @@ export default class EntryAbility extends UIAbility {
     startOpenLinkBridge(this.context.filesDir, this.context);
     // 桌面卡片推送器：只主窗挂一个（模块级守卫），没添加卡片时不做任何读取。
     if (this.launchParams.kind === WindowKind.MAIN) {
-      startCardStateWatcher(this.context.filesDir);
+      startCardStateWatcher(this.context.filesDir, this.context.resourceManager);
     }
     /*
      * 应用接续（跨端迁移）·目的端标记（2026-12-08）。
@@ -1353,7 +1353,8 @@ export default class EntryAbility extends UIAbility {
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 探测：available=%{public}s node=%{public}s note=%{public}s',
         p.available ? 'true' : 'false', p.nodeVersion, p.note);
       if (!p.available) {
-        throw new Error(`核心运行时不可用：${p.note}`);
+        throw new Error(this.noticeText($r('app.string.desktop_core_runtime_unavailable'),
+          `Core runtime unavailable: ${p.note}`, p.note));
       }
       return resolveHostModulePaths(this.context)
         .then((paths: HostModulePaths) => {
@@ -1371,19 +1372,27 @@ export default class EntryAbility extends UIAbility {
       return this.startHostWithRecovery(host, runtime);
     }).then((s: HostStartResult) => {
       hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 启动 Host：ok=%{public}s url=%{public}s note=%{public}s',
-        s.ok ? 'true' : 'false', s.handle === null ? '' : s.handle.url.split('?')[0].split('#')[0], s.note);
+        s.ok ? 'true' : 'false', s.handle === null ? '' : s.handle.url.split('?')[0].split('#')[0], this.hostNoteText(s.note));
       if (s.ok && s.handle !== null) {
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, '');
         this.adoptLocalHost(s.handle.url);
       } else {
-        const message: string = s.note.length > 0 ? s.note : '核心启动失败：未返回可用 Host';
+        const note: string = this.hostNoteText(s.note);
+        const message: string = note.length > 0 ? note
+          : this.noticeText($r('app.string.desktop_core_boot_failed_no_host'),
+            'Core failed to start: no usable Host returned');
         AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
         hilog.error(DOMAIN, TAG, 'DSHM-AUTO 失败已发布到页面：%{public}s', message);
       }
     }).catch((e: Object) => {
       AppStorage.setOrCreate<boolean>(KEY_CORE_INSTALLING, false);
       const detail: string = e instanceof Error ? e.message : String(e);
-      const message: string = detail.startsWith('核心') ? detail : `核心启动失败：${detail}`;
+      const unavailablePrefix: string = this.noticeText(
+        $r('app.string.desktop_core_runtime_unavailable_prefix'), 'Core runtime unavailable: ');
+      const failedPrefix: string = this.noticeText(
+        $r('app.string.desktop_core_boot_failed_prefix'), 'Core failed to start: ');
+      const message: string = detail.startsWith(unavailablePrefix) || detail.startsWith(failedPrefix)
+        ? detail : `${failedPrefix}${detail}`;
       AppStorage.setOrCreate<string>(KEY_HOST_BOOT_ERROR, message);
       hilog.error(DOMAIN, TAG, 'DSHM-AUTO 异常：%{public}s', message);
     });
@@ -1410,25 +1419,25 @@ export default class EntryAbility extends UIAbility {
         if (s.ok && s.handle !== null) {
           if (round > 1) {
             hilog.warn(DOMAIN, TAG, 'DSHM-AUTO 第 %{public}d 轮重试后拿到可用 Host（%{public}s）',
-              round, s.note);
+              round, this.hostNoteText(s.note));
           }
           return Promise.resolve(s);
         }
         const alive: boolean = runtime.isRunning();
         if (!alive) {
           hilog.error(DOMAIN, TAG, 'DSHM-AUTO 第 %{public}d 轮失败且宿主线程已退出，不再重试：%{public}s',
-            round, s.note);
+            round, this.hostNoteText(s.note));
           return Promise.resolve(s);
         }
         if (Date.now() >= deadline) {
           hilog.error(DOMAIN, TAG,
             'DSHM-AUTO 第 %{public}d 轮仍未就绪，恢复窗口 %{public}d ms 已用尽：%{public}s',
-            round, HOST_BOOT_RECOVERY_MS, s.note);
+            round, HOST_BOOT_RECOVERY_MS, this.hostNoteText(s.note));
           return Promise.resolve(s);
         }
         hilog.warn(DOMAIN, TAG,
           'DSHM-AUTO 第 %{public}d 轮未就绪，但宿主仍在运行 ⇒ 等 %{public}d ms 后重试：%{public}s',
-          round, HOST_BOOT_RETRY_INTERVAL_MS, s.note);
+          round, HOST_BOOT_RETRY_INTERVAL_MS, this.hostNoteText(s.note));
         return new Promise<void>((resolve: () => void) => {
           setTimeout(() => {
             resolve();
@@ -1451,6 +1460,17 @@ export default class EntryAbility extends UIAbility {
    *
    * 启动参数给的 Host 优先级更高：那种情况下**不覆盖**用户明确指定的目标。
    */
+  private hostNoteText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    try {
+      return this.context.resourceManager.getStringSync(value.id);
+    } catch (e) {
+      return '';
+    }
+  }
+
   private adoptLocalHost(handleUrl: string): void {
     if (this.launchHostProvided) {
       hilog.info(DOMAIN, TAG, '本端 Host 已起，但启动参数指定了别的 Host：不覆盖');
@@ -2851,7 +2871,8 @@ export default class EntryAbility extends UIAbility {
      * 但这里从没读过它 ⇒ 完成/进度通知挂不上路由，点击只能把应用拉到前台。
      */
     const taskSessionId: string = String(rec.sessionId ?? '');
-    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
+    const title: string = String(rec.title ?? '').length > 0 ? String(rec.title)
+      : this.noticeText($r('app.string.desktop_task_notify_title'), 'DSHM task');
     const state: string = String(rec.state ?? '');
     const seq: number = Number(rec.seq);
     if (!Number.isFinite(seq)) {
@@ -2862,7 +2883,8 @@ export default class EntryAbility extends UIAbility {
     const turn: number = Number(rec.turn);
     const durationMs: number = Number(rec.durationMs);
     /* "第 N 轮" + 耗时：让同一会话里反复跑的任务在通知栏可区分（用户反馈"内容都一样"）。 */
-    const turnLabel: string = Number.isFinite(turn) && turn > 0 ? `第 ${turn} 轮` : '';
+    const turnLabel: string = Number.isFinite(turn) && turn > 0
+      ? this.noticeText($r('app.string.desktop_task_notify_turn'), `Turn ${turn}`, String(turn)) : '';
     const secs: number = Number.isFinite(durationMs) && durationMs > 0
       ? Math.max(1, Math.round(durationMs / 1000)) : 0;
     /* 首轮只对齐基线：装包后的第一次轮询不该把"上一个已完成任务"再弹一遍。 */
@@ -2892,9 +2914,12 @@ export default class EntryAbility extends UIAbility {
        * `enabled=false` 时写 `progress SKIP …`、失败时写 `completion FAIL code=…`。
        */
       this.ensureNotifyReady().then((_ok: boolean) => {
+        const runningLabel: string = this.noticeText($r('app.string.desktop_task_notify_running'), 'Running');
         const progressText: string = turnLabel.length > 0
-          ? `${title} · ${turnLabel} · 正在执行` : `${title} · 正在执行`;
-        this.notifier.publishProgress(taskId, 'DSHM 任务进行中', progressText, taskSessionId).then((pid: number) => {
+          ? `${title} · ${turnLabel} · ${runningLabel}` : `${title} · ${runningLabel}`;
+        this.notifier.publishProgress(taskId,
+          this.noticeText($r('app.string.desktop_task_notify_progress_channel'), 'DSHM task in progress'),
+          progressText, taskSessionId).then((pid: number) => {
           this.diagTaskWatch(`publishProgress → id=${pid}`);
         }).catch((_e: Object) => {
         });
@@ -2908,9 +2933,14 @@ export default class EntryAbility extends UIAbility {
       this.progressTaskId = '';
       const failed: boolean = state === 'error';
       this.ensureNotifyReady().then((_ok: boolean) => {
-        const head: string = failed ? '任务失败' : '任务完成';
+        const head: string = failed
+          ? this.noticeText($r('app.string.desktop_task_notify_failed'), 'Task failed')
+          : this.noticeText($r('app.string.desktop_task_notify_done'), 'Task complete');
         const titleLine: string = turnLabel.length > 0 ? `${head} · ${turnLabel}` : head;
-        const tail: string = secs > 0 ? `已完成 · 耗时 ${secs} 秒` : (failed ? '执行失败' : '已完成');
+        const tail: string = secs > 0
+          ? this.noticeText($r('app.string.desktop_task_notify_done_secs'), `Done · ${secs} s`, String(secs))
+          : (failed ? this.noticeText($r('app.string.desktop_task_notify_exec_failed'), 'Failed')
+            : this.noticeText($r('app.string.desktop_task_notify_exec_done'), 'Done'));
         const body: string = `${title} · ${tail}`;
         this.notifier.publishCompletion(taskId.length > 0 ? taskId : 'task', titleLine,
           body, failed, taskSessionId).then((id: number) => {
@@ -4262,14 +4292,29 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     });
   }
 
+  /** 取本地化通知/窗口标签；资源不可用时回落英文常量（占位符取原串后自行替换）。 */
+  private noticeText(id: Resource, fallback: string, arg?: string): string {
+    try {
+      let text: string = this.context.resourceManager.getStringSync(id.id);
+      if (arg !== undefined) {
+        text = text.split('%1$d').join(arg).split('%1$s').join(arg);
+      }
+      return text.length > 0 ? text : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
   /** 台账标签：主窗固定；会话窗带标题，方便在诊断页与任务栏之间对号入座。 */
   private ledgerLabel(): string {
     const p: WindowParams = this.launchParams;
     if (p.kind === WindowKind.SESSION) {
       const shown: string = p.title.length > 0 ? p.title : p.sessionId;
-      return shown.length > 0 ? `会话窗：${shown}` : '会话窗';
+      return shown.length > 0
+        ? this.noticeText($r('app.string.desktop_task_notify_window_session'), `Session window: ${shown}`, shown)
+        : this.noticeText($r('app.string.desktop_task_notify_window_session_plain'), 'Session window');
     }
-    return '主窗';
+    return this.noticeText($r('app.string.desktop_task_notify_window_main'), 'Main window');
   }
 
   /** 注册几何监听（仅主窗调用）。监听失败只降级为「不记忆几何」，不阻断窗口创建。 */

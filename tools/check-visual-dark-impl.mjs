@@ -1,0 +1,294 @@
+// 第 7 轮「视觉/深色 follow-up 落地」门禁：核对任务 10 授权的视觉/深色修正。
+// 覆盖：语义 tint / outline 描边 / Tag 药丸 / 版本摘要 checking+latest 面板 / 维护弹层 /
+// 终端徽标 / 缩放控件 / 快捷设置弹层 / 时间线页签 / 设置模型色 / 深色令牌与 SVG。
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const FILES = {
+  pane: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets',
+  maintenance: 'entry/src/main/ets/desktop/DesktopPluginMaintenanceDialog.ets',
+  detail: 'entry/src/main/ets/desktop/DesktopPluginMarketDetail.ets',
+  install: 'entry/src/main/ets/desktop/DesktopPluginInstallDialog.ets',
+  fact: 'entry/src/main/ets/desktop/DesktopMarketFactRow.ets',
+  settings: 'entry/src/main/ets/view/SettingsModels.ets',
+  rowHead: 'entry/src/main/ets/view/DesktopModelProviderRowHead.ets',
+  timeline: 'entry/src/main/ets/desktop/DesktopTimelinePane.ets',
+  terminal: 'entry/src/main/ets/desktop/DesktopTerminalChrome.ets',
+  zoom: 'entry/src/main/ets/desktop/DesktopDocumentZoomControls.ets',
+  shortcuts: 'entry/src/main/ets/desktop/DesktopShortcutDialog.ets',
+  baseColor: 'entry/src/main/resources/base/element/color.json',
+  darkColor: 'entry/src/main/resources/dark/element/color.json'
+};
+
+const SVG_FILES = {
+  composer_add: ['entry/src/main/resources/base/media/dsh_composer_add.svg', 'entry/src/main/resources/dark/media/dsh_composer_add.svg'],
+  sign_out: ['entry/src/main/resources/base/media/dsh_account_menu_sign_out.svg', 'entry/src/main/resources/dark/media/dsh_account_menu_sign_out.svg'],
+  trace_duration: ['entry/src/main/resources/base/media/dsh_trace_duration_outline.svg', 'entry/src/main/resources/dark/media/dsh_trace_duration_outline.svg'],
+  zoom_minus: ['entry/src/main/resources/base/media/dsh_document_zoom_minus.svg', 'entry/src/main/resources/dark/media/dsh_document_zoom_minus.svg'],
+  message_quote: ['entry/src/main/resources/base/media/dsh_message_quote.svg', 'entry/src/main/resources/dark/media/dsh_message_quote.svg'],
+  footnote_backref: ['entry/src/main/resources/base/media/dsh_markdown_footnote_backref.svg', 'entry/src/main/resources/dark/media/dsh_markdown_footnote_backref.svg'],
+  workspace: ['entry/src/main/resources/base/media/dsh_sidebar_workspace.svg', 'entry/src/main/resources/dark/media/dsh_sidebar_workspace.svg']
+};
+
+function block(text, anchor) {
+  const start = text.indexOf(anchor);
+  if (start < 0) { return ''; }
+  let depth = 0;
+  let seen = false;
+  for (let i = start; i < text.length; i += 1) {
+    if (text[i] === '{') { depth += 1; seen = true; }
+    else if (text[i] === '}') {
+      depth -= 1;
+      if (seen && depth === 0) { return text.slice(start, i + 1); }
+    }
+  }
+  return text.slice(start);
+}
+
+const hasAll = (text, items) => items.every((item) => text.includes(item));
+const countOf = (text, needle) => text.split(needle).length - 1;
+
+function judge(s) {
+  const problems = [];
+  const check = (ok, message) => { if (!ok) { problems.push('✗ ' + message); } };
+
+  // ── 1) D7-11 10% error tint 新令牌（老 8% 令牌保留给浏览器等既有调用点） ─────────────
+  check(s.baseColor.includes('"name": "desktop_state_error_background_strong"') &&
+    s.baseColor.includes('"value": "#1AEC1313"'), 'base：缺少 10% error tint 令牌 #1AEC1313');
+  check(s.darkColor.includes('"name": "desktop_state_error_background_strong"') &&
+    s.darkColor.includes('"value": "#1AF25A5A"'), 'dark：缺少 10% error tint 令牌 #1AF25A5A');
+  check(s.baseColor.includes('"name": "desktop_state_error_background"') &&
+    s.baseColor.includes('"value": "#14EC1313"'), 'base：8% 老错误底令牌不得被改写');
+  check(/desktop_sidebar_new_session_border"\s*,\s*"value":\s*"#29FFFFFF"/.test(s.darkColor),
+    'dark：desktop_sidebar_new_session_border 必须为 #29FFFFFF');
+
+  // ── 2) 插件告警底 / outline 描边 / Tag / 版本摘要面板 ─────────────────────────────
+  check(!s.pane.includes('desktop_approval_warning_background'), 'DesktopPluginsPane：不得再引用旧 approval warn 底');
+  check(s.pane.includes("desktop_surface_warn_tertiary'),") || s.pane.includes("desktop_surface_warn_tertiary'))"),
+    'DesktopPluginsPane：信任提示底应为 desktop_surface_warn_tertiary');
+  const trust = block(s.pane, 'private MarketSourceTrustNotice(');
+  check(trust.includes("$r('app.color.desktop_surface_warn_tertiary')") &&
+    trust.includes("$r('app.color.desktop_state_warn_primary')"),
+    'DesktopPluginsPane：信任提示条底/图标应为 warn-tertiary / warn-primary');
+  check(!s.pane.includes("$r('app.color.workspace_border')"), 'DesktopPluginsPane：不得再引用 workspace_border（应 desktop_hairline_l3）');
+  check(s.pane.includes("color: $r('app.color.desktop_hairline_l3')"), 'DesktopPluginsPane：缺少 l3 描边');
+  const pill = block(s.pane, 'private VersionPill(label: ResourceStr, outlined: boolean, warn: boolean) {');
+  check(pill.includes("(outlined ? Color.Transparent : $r('app.color.composer_selector_fill'))"),
+    'DesktopPluginsPane：VersionPill outline 底必须透明、neutral 取 composer_selector_fill');
+  const cardTag = block(s.pane, 'private CardTag(label: Resource, color: Resource, info: boolean) {');
+  check(cardTag.includes("info ? $r('app.color.desktop_state_business_background') : Color.Transparent") &&
+    cardTag.includes("$r('app.color.desktop_hairline_l4')") && cardTag.includes("$r('sys.color.font_tertiary')"),
+    'DesktopPluginsPane：CardTag neutral 档应为 outline（透明 + l4 + tertiary）');
+  const status = block(s.pane, 'private BundleStatus(row: DesktopPluginRow, detail: boolean) {');
+  check(status.includes('desktop_state_error_background_strong'), 'DesktopPluginsPane：BundleStatus 应为 10% error tint');
+  const summary = block(s.pane, 'private VersionSummary() {');
+  check(summary.includes('desktop_state_business_primary') && summary.includes('desktop_state_warn_primary'),
+    'DesktopPluginsPane：版本摘要图标应走语义 primary 色');
+  check(!summary.includes('sys.color.brand') && !summary.includes('sys.color.warning'),
+    'DesktopPluginsPane：版本摘要图标不得再用系统 brand/warning');
+  check(summary.includes('this.versionSummaryChecking()'), 'DesktopPluginsPane：版本摘要需覆盖检查中态');
+  check(summary.includes('.fontSize(12.5).lineHeight(18)'), 'DesktopPluginsPane：副文案/尾组应为 12.5/18');
+  check(s.pane.includes('private versionSummaryChecking(): boolean {') &&
+    s.pane.includes('this.versionChecking || this.versionOwner !== this.detailName'),
+    'DesktopPluginsPane：缺少 checking 摘要判定');
+  const section = block(s.pane, 'private BundleVersionSection(row: DesktopPluginRow) {');
+  check(section.includes('this.versionSummaryChecking() || this.versionOwner === row.id') &&
+    section.includes('this.versionExpanded ? $r(\'app.color.composer_selector_fill\') : Color.Transparent'),
+    'DesktopPluginsPane：checking/latest 也必须包在 versionPanel，展开底取 composer_selector_fill');
+  check(!section.includes('desktopPluginVersionsChecking'), 'DesktopPluginsPane：旧行内 checking 行应已移除');
+  const rows = block(s.pane, 'private VersionRows(row: DesktopPluginRow) {');
+  check(!rows.includes('this.versionStatus') || !rows.includes('.fontSize(Fs.COMPACT).fontColor($r(\'sys.color.font_secondary\'))\n        }\n      ForEach'),
+    'DesktopPluginsPane：created versionStatus 裸行不得再单独输出');
+  check(rows.includes('fontFamily(this.codeFamily)'), 'DesktopPluginsPane：版本号应为等宽字体');
+  check(rows.includes("padding({ left: 16, right: 16 })") && rows.includes("width: { top: 0.5 }, color: $r('app.color.desktop_hairline_l2')"),
+    'DesktopPluginsPane：VersionRows 需 16 水平内缩与 l2 上发丝');
+  check(rows.includes("border({ width: { bottom: index < this.visibleVersions().length - 1 ? 0.5 : 0 },\n            color: $r('app.color.desktop_hairline_l2') })"),
+    'DesktopPluginsPane：版本行分隔线应为 l2');
+  check(rows.includes("Text(this.versionInstalled).key('desktopPluginInstalledVersion').fontSize(Fs.COMPACT)") &&
+    rows.includes("backgroundColor($r('app.color.composer_selector_fill'))"),
+    'DesktopPluginsPane：已安装行 13/20 + 标签 composer_selector_fill');
+  check(rows.includes("Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,\n          space: { main: LengthMetrics.vp(24), cross: LengthMetrics.vp(8) } })") &&
+    rows.includes("padding({ top: 12, bottom: 12 })"),
+    'DesktopPluginsPane：meta 行需 wrap 24/8 间距 + 上下 12 内距');
+  check(countOf(s.pane, 'desktop_state_error_background_strong') >= 3,
+    'DesktopPluginsPane：BundleStatus / 失败图标 / 尝试问题需用 10% error tint');
+  const detailMissing = s.pane.slice(s.pane.indexOf("key('desktopPluginDetailMissing')"));
+  check(detailMissing.includes("backgroundColor(Color.Transparent)") && detailMissing.includes('desktop_hairline_l4'),
+    'DesktopPluginsPane：详情缺失标签应为 outline（透明 + l4）');
+  const marketLabel = s.pane.slice(s.pane.indexOf('ForEach(this.marketEntryLabels(entry)'));
+  check(marketLabel.includes("backgroundColor(Color.Transparent)") && marketLabel.includes('desktop_hairline_l4'),
+    'DesktopPluginsPane：市场卡片声明标签应为 outline');
+
+  // 维护弹层：步骤 gap 12 / 10% failed / l3 unknown / composer 卡底 / 14 箭头 / warn 叠层
+  check(s.maintenance.includes('desktop_state_error_background_strong'), '维护弹层：失败底应为 10% error tint');
+  check(block(s.maintenance, 'private toneBackground(').includes('desktop_state_error_background_strong'),
+    '维护弹层：错误结果底应为 10% error tint');
+  const steps = block(s.maintenance, 'private UpdateSteps() {');
+  check(steps.includes('Column({ space: 12 })') && steps.includes("color: $r('app.color.desktop_hairline_l3')") &&
+    steps.includes("backgroundColor($r('app.color.composer_selector_fill'))"),
+    '维护弹层：步骤应 gap 12 / unknown l3 / composer 卡底');
+  check(!s.maintenance.includes("Text('→')") && s.maintenance.includes("Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14)"),
+    '维护弹层：版本箭头应为 14×14 图标');
+  check(countOf(s.maintenance, "backgroundColor($r('app.color.composer_selector_fill'))") >= 3,
+    '维护弹层：步骤/版本/输出三张卡底应为 composer_selector_fill');
+  check(s.maintenance.includes("$r('app.color.desktop_surface_label_tertiary')"), '维护弹层：箭头取 label-tertiary');
+
+  // 市场详情：l3 / warn_tertiary / 28 高 10 内距 / neutral Tag / outline 标签 / 无旧底
+  check(!s.detail.includes('desktop_approval_warning_background') && !s.detail.includes('workspace_'),
+    'DesktopPluginMarketDetail：不得再引用旧 approval / workspace 色');
+  check(block(s.detail, 'private Notice(').includes('desktop_surface_warn_tertiary'), '市场详情：提示条底应为 warn_tertiary');
+  const primary = block(s.detail, 'private PrimaryAction(');
+  check(!primary.includes('height(30)') && countOf(primary, 'height(28)') >= 3 && countOf(primary, "padding({ left: 10, right: 10 })") >= 2,
+    '市场详情：入口按钮应 sm 28 高 + 左右 10 内距');
+  check(countOf(primary, 'desktop_hairline_l3') >= 3, '市场详情：入口按钮 outline 描边应为 l3');
+  check(s.detail.includes("tone === 'warning' ? $r('app.color.desktop_surface_warn_tint') : $r('app.color.composer_selector_fill'))"),
+    '市场详情：VersionTag neutral 底应为 composer_selector_fill');
+  const facts = s.detail.slice(s.detail.indexOf('ForEach(this.labelTitles'));
+  check(facts.includes("backgroundColor(Color.Transparent)") && facts.includes('desktop_hairline_l4') && facts.includes('font_tertiary'),
+    '市场详情：事实标签应为 outline（透明 + l4 + tertiary）');
+  check(s.detail.includes("key('desktopPluginMarketDetailVersionTag')") &&
+    s.detail.includes(".backgroundColor($r('app.color.composer_selector_fill')).fontColor($r('sys.color.font_secondary'))"),
+    '市场详情：版本号 neutral Tag 底应为 composer_selector_fill');
+  check(countOf(s.fact, "backgroundColor($r('app.color.composer_selector_fill'))") >= 2,
+    'DesktopMarketFactRow：内联代码底应为 composer_selector_fill');
+
+  // 安装弹层：outline l3 + warn_tertiary
+  check(!s.install.includes('desktop_approval_warning_background'), '安装弹层：不得再引用旧 approval warn 底');
+  check(!s.install.includes("$r('app.color.workspace_border')"), '安装弹层：不得再引用 workspace_border');
+  check(countOf(s.install, 'desktop_surface_warn_tertiary') >= 2, '安装弹层：安全披露/构建批准提示底应为 warn_tertiary');
+  check(countOf(s.install, 'desktop_hairline_l3') >= 7, '安装弹层：按钮/输入框 outline 描边应为 l3');
+
+  // ── 3) 设置-模型语义色 / 行头 ────────────────────────────────────────────────────
+  check(!s.settings.includes('sys.color.brand') && !s.settings.includes('sys.color.confirm'),
+    'SettingsModels：不得再用 sys.color.brand / confirm');
+  check(!s.settings.includes("$r('sys.color.brand')") && countOf(s.settings, "desktop_state_business_primary") >= 11,
+    'SettingsModels：链接/当前标识应改 desktop_state_business_primary');
+  check(s.settings.includes("return c.configured ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_error_primary');"),
+    'SettingsModels：configured 行操作应为 success-primary');
+  check(!s.rowHead.includes('sys.color.confirm') && countOf(s.rowHead, 'desktop_state_success_primary') >= 3,
+    'DesktopModelProviderRowHead：登录/凭据应取 success-primary');
+  check(s.rowHead.includes(".constraintSize({ minHeight: 28 })"), 'DesktopModelProviderRowHead：行 minHeight 应为 28');
+
+  // ── 4) 终端徽标 / 缩放控件 / 快捷弹层 ───────────────────────────────────────────
+  check(s.terminal.includes("this.agentControlled ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary')") &&
+    s.terminal.includes("this.agentControlled ? $r('app.color.desktop_state_business_background') : $r('app.color.composer_selector_fill')"),
+    'DesktopTerminalChrome：Agent 徽标应取 business primary/background，sandbox 取 composer_selector_fill');
+  check(!s.terminal.includes('desktop_chat_running_label') && !s.terminal.includes('desktop_terminal_agent_fill'),
+    'DesktopTerminalChrome：不得再用旧 running_label / terminal_agent_fill');
+  const zoom = block(s.zoom, 'build() {');
+  check(zoom.includes("radius: 16") && zoom.includes("$r('app.color.desktop_surface_layer1')") &&
+    zoom.includes("desktop_hairline_l3"), 'DesktopDocumentZoomControls：r16 / layer1 / l3');
+  const sc = s.shortcuts;
+  check(sc.includes('private dialogHeight(): number {') && sc.includes('Math.min(600, available)') &&
+    sc.includes('px2vp(rect.height) - 108') && sc.includes('height: this.dialogHeight()'),
+    'DesktopShortcutDialog：高度需受视口 calc(100dvh - 108px) 上限 600 约束');
+  check(sc.includes("color: $r('app.color.desktop_hairline_l4') })") &&
+    countOf(sc, 'desktop_hairline_l2') >= 3 && !sc.includes("$r('app.color.workspace_border')"),
+    'DesktopShortcutDialog：recorder l4、搜索/底栏 l2、无旧 workspace_border');
+  const editBtn = sc.slice(sc.indexOf('dsh_shortcut_edit'));
+  check(editBtn.includes("colorFilter($r('sys.color.font_tertiary'))"), 'DesktopShortcutDialog：编辑图标应为 tertiary');
+
+  // ── 5) 时间线页签 ────────────────────────────────────────────────────────────────
+  const tab = block(s.timeline, 'private Tab(label: Resource, id: string, key: string, count?: number) {');
+  check(tab.includes('Row({ space: 6 })') && tab.includes("fontColor(this.tab === id ? $r('app.color.desktop_state_business_primary')") &&
+    tab.includes("Row().width('100%').height(2)") && tab.includes("borderRadius(5)") &&
+    tab.includes('desktop_surface_layer1') && tab.includes("fontSize(Fs.COMPACT)"),
+    'DesktopTimelinePane：页签应为文字 + 2px 选中底 + 计数药丸（6 间距 / layer1 / r5）');
+  check(s.timeline.includes('Row({ space: 20 })') && s.timeline.includes("width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l1')") &&
+    s.timeline.includes('margin({ bottom: 20 })'),
+    'DesktopTimelinePane：页签栏应为 gap 20 + 0.5 l1 底线 + 底距 20');
+
+  // ── 6) 亮暗 SVG ──────────────────────────────────────────────────────────────────
+  const svg = (key, index) => s['svg_' + key + '_' + index];
+  check(svg('composer_add', 0).includes('#61666B') && svg('composer_add', 1).includes('#CFD3D6'), 'composer_add：应为 #61666B/#CFD3D6');
+  check(svg('sign_out', 0).includes('#61666B') && svg('sign_out', 1).includes('#CFD3D6'), 'sign_out：应为 #61666B/#CFD3D6');
+  check(svg('trace_duration', 0).includes('#61666B') && svg('trace_duration', 1).includes('#CFD3D6'), 'trace_duration：应为 #61666B/#CFD3D6');
+  check(svg('zoom_minus', 0).includes('#61666B') && svg('zoom_minus', 1).includes('#CFD3D6'), 'zoom_minus：应为 #61666B/#CFD3D6');
+  check(svg('message_quote', 0).includes('#81858C') && svg('message_quote', 1).includes('#ADB2B8'), 'message_quote：应为 #81858C/#ADB2B8');
+  check(svg('footnote_backref', 0).includes('#81858C') && svg('footnote_backref', 1).includes('#ADB2B8'), 'footnote_backref：应为 #81858C/#ADB2B8');
+  check(svg('workspace', 0).includes('#81858C') && svg('workspace', 1).includes('#ADB2B8'), 'sidebar_workspace：应为 #81858C/#ADB2B8');
+
+  return problems;
+}
+
+function loadAll() {
+  const out = {};
+  for (const [key, rel] of Object.entries(FILES)) { out[key] = readFileSync(join(ROOT, rel), 'utf8'); }
+  for (const [key, pair] of Object.entries(SVG_FILES)) {
+    out['svg_' + key + '_0'] = readFileSync(join(ROOT, pair[0]), 'utf8');
+    out['svg_' + key + '_1'] = readFileSync(join(ROOT, pair[1]), 'utf8');
+  }
+  return out;
+}
+
+const sources = loadAll();
+const problems = judge(sources);
+
+if (process.argv.includes('--self-test')) {
+  if (problems.length > 0) {
+    for (const p of problems) { console.error('  ' + p); }
+    console.error('自检中止：干净工作树先判红。');
+    process.exit(1);
+  }
+  const mutations = [
+    ['10% error tint 回 8%', 'pane', (t) => t.replace('desktop_state_error_background_strong', 'desktop_state_error_background')],
+    ['dark 新会话描边回旧值', 'darkColor', (t) => t.replace('"desktop_sidebar_new_session_border", "value": "#29FFFFFF"', '"desktop_sidebar_new_session_border", "value": "#2AFFF9F0"')],
+    ['信任提示底回 approval', 'pane', (t) => t.replace("$r('app.color.desktop_surface_warn_tertiary')", "$r('app.color.desktop_approval_warning_background')")],
+    ['信任提示图标回系统 warning', 'pane', (t) => t.replace("colorFilter($r('app.color.desktop_state_warn_primary')).draggable(false).accessibilityLevel('no').margin({ top: 2 })", "colorFilter($r('sys.color.warning')).draggable(false).accessibilityLevel('no').margin({ top: 2 })")],
+    ['VersionPill outline 回底色', 'pane', (t) => t.replace("(outlined ? Color.Transparent : $r('app.color.composer_selector_fill'))", "$r('app.color.workspace_canvas')")],
+    ['CardTag 回实底', 'pane', (t) => t.replace("info ? $r('app.color.desktop_state_business_background') : Color.Transparent", "info ? $r('app.color.desktop_state_business_background') : $r('app.color.workspace_selection')")],
+    ['版本摘要图标回系统色', 'pane', (t) => t.replace(".colorFilter($r('app.color.desktop_state_business_primary')).draggable(false)", ".colorFilter($r('sys.color.brand')).draggable(false)")],
+    ['版本摘要丢 checking', 'pane', (t) => t.replace('return this.versionChecking || this.versionOwner !== this.detailName;', 'return false;')],
+    ['展开底回 layer3', 'pane', (t) => t.replace("backgroundColor(this.versionExpanded ? $r('app.color.composer_selector_fill') : Color.Transparent)", "backgroundColor(this.versionExpanded ? $r('app.color.desktop_surface_layer3') : Color.Transparent)")],
+    ['版本行分隔回 l3', 'pane', (t) => t.replace("border({ width: { bottom: index < this.visibleVersions().length - 1 ? 0.5 : 0 },\n            color: $r('app.color.desktop_hairline_l2') })", "border({ width: { bottom: index < this.visibleVersions().length - 1 ? 0.5 : 0 },\n            color: $r('app.color.desktop_hairline_l3') })")],
+    ['版本号丢等宽', 'pane', (t) => t.replaceAll('.fontFamily(this.codeFamily)', '')],
+    ['meta 间距回 16', 'pane', (t) => t.replace("space: { main: LengthMetrics.vp(24), cross: LengthMetrics.vp(8) } }) {\n          Row({ space: 4 })", "space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(8) } }) {\n          Row({ space: 4 })")],
+    ['维护步骤丢行距', 'maintenance', (t) => t.replace('Column({ space: 12 }) {', 'Column() {')],
+    ['维护箭头回文本', 'maintenance', (t) => t.replace("Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true).draggable(false)", "Text('→')")],
+    ['维护卡底回 workspace_panel', 'maintenance', (t) => t.replace("borderRadius(Radius.M).backgroundColor($r('app.color.composer_selector_fill'))\n            .fadingEdge(true)", "borderRadius(Radius.M).backgroundColor($r('app.color.workspace_panel'))\n            .fadingEdge(true)")],
+    ['详情提示底回 approval', 'detail', (t) => t.replace("backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", "backgroundColor($r('app.color.desktop_approval_warning_background'))")],
+    ['详情按钮高回 30', 'detail', (t) => t.replace(".key(this.installKey).height(28)", ".key(this.installKey).height(30)")],
+    ['VersionTag neutral 回 workspace_panel', 'detail', (t) => t.replace("tone === 'warning' ? $r('app.color.desktop_surface_warn_tint') : $r('app.color.composer_selector_fill'))", "tone === 'warning' ? $r('app.color.desktop_surface_warn_tint') : $r('app.color.workspace_panel'))")],
+    ['事实标签回实底', 'detail', (t) => t.replace(".borderRadius(Radius.PILL).backgroundColor(Color.Transparent)\n                    .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })\n                    .fontColor($r('sys.color.font_tertiary'))", ".borderRadius(Radius.PILL).backgroundColor($r('app.color.workspace_panel'))\n                    .fontColor($r('sys.color.font_secondary'))")],
+    ['FactRow 回 workspace_panel', 'fact', (t) => t.replace("backgroundColor($r('app.color.composer_selector_fill'))", "backgroundColor($r('app.color.workspace_panel'))")],
+    ['安装安全卡底回 approval', 'install', (t) => t.replace("backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", "backgroundColor($r('app.color.desktop_approval_warning_background'))")],
+    ['SettingsModels 回系统 brand', 'settings', (t) => t.replace("$r('app.color.desktop_state_business_primary')", "$r('sys.color.brand')")],
+    ['SettingsModels 回系统 confirm', 'settings', (t) => t.replace("return c.configured ? $r('app.color.desktop_state_success_primary')", "return c.configured ? $r('sys.color.confirm')")],
+    ['RowHead 回系统 confirm', 'rowHead', (t) => t.replace("fill($r('app.color.desktop_state_success_primary'))", "fill($r('sys.color.confirm'))")],
+    ['RowHead 丢 minHeight', 'rowHead', (t) => t.replace('.constraintSize({ minHeight: 28 })', '')],
+    ['终端徽标回旧 running_label', 'terminal', (t) => t.replace("this.agentControlled ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary')", "this.agentControlled ? $r('app.color.desktop_chat_running_label') : $r('sys.color.font_secondary')")],
+    ['缩放控件回 r12/layer3', 'zoom', (t) => t.replace("radius: 16", "radius: 12")],
+    ['快捷弹层丢高度钳制', 'shortcuts', (t) => t.replace('height: this.dialogHeight()', 'height: 600')],
+    ['快捷弹层 recorder 回 l2', 'shortcuts', (t) => t.replace("border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })\n              .defaultFocus(true)", "border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })\n              .defaultFocus(true)")],
+    ['时间线页签丢底线', 'timeline', (t) => t.replace("border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l1') })", '')],
+    ['workspace SVG 亮档回二级', 'svg_workspace_0', (t) => t.replace(/#81858C/g, '#61666B')],
+    ['sign_out 暗档回旧值', 'svg_sign_out_1', (t) => t.replace('#CFD3D6', '#B8BCC5')],
+    ['quote 亮档回旧值', 'svg_message_quote_0', (t) => t.replace(/#81858C/g, '#727277')]
+  ];
+  let missed = 0;
+  for (const [name, key, mutate] of mutations) {
+    const changed = mutate(sources[key]);
+    if (changed === sources[key]) {
+      console.error(`✗ 自检：变异锚点未命中（${name}）`);
+      missed += 1;
+      continue;
+    }
+    const mutated = { ...sources, [key]: changed };
+    if (judge(mutated).length === 0) {
+      console.error(`✗ 自检：变异体未判红（${name}）`);
+      missed += 1;
+    }
+  }
+  if (missed > 0) { process.exit(1); }
+  console.log(`视觉/深色 follow-up 落地门禁 self-test 通过（${mutations.length} 个变异体均判红）。`);
+  process.exit(0);
+}
+
+if (problems.length > 0) {
+  for (const p of problems) { console.error('  ' + p); }
+  console.error(`视觉/深色 follow-up 落地门禁失败（${problems.length} 项）。`);
+  process.exit(1);
+}
+console.log('视觉/深色 follow-up 落地门禁通过：语义 tint / l3 outline / Tag / 版本面板 / 维护弹层 / 终端 / 缩放 / 快捷 / 时间线页签 / 设置模型 / 深色 SVG。');

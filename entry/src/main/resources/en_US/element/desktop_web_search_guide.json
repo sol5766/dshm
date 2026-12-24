@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_web_search_automatic_hint", "value": "Follows the conversation's model: DeepSeek models use DeepSeek server-side search, which has no per-search charge; other models use DeepSeek Search API." },
+    { "name": "desktop_web_search_guide", "value": "Search & Fetch guide" },
+    { "name": "desktop_web_search_guide_url", "value": "https://api-docs.deepseek.com/guides/search" }
+  ]
+}

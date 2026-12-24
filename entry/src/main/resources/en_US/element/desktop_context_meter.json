@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_context_meter_aria",
+      "value": "%1$s of context used"
+    },
+    {
+      "name": "desktop_context_meter_used",
+      "value": "of context used"
+    },
+    {
+      "name": "desktop_context_meter_system",
+      "value": "System prompt"
+    },
+    {
+      "name": "desktop_context_meter_tools",
+      "value": "Tool definitions"
+    },
+    {
+      "name": "desktop_context_meter_messages",
+      "value": "Messages"
+    }
+  ]
+}

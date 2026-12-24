@@ -3068,7 +3068,7 @@ struct Index {
         writeOk = true;
       } else {
         this.piAiBusy = false;
-        this.credentialNote = res.message;
+        this.credentialNote = this.hostText(res.message);
         return;
       }
     } else {
@@ -3085,7 +3085,7 @@ struct Index {
           piAiFieldPath(route, changed[i]), scalarFieldValue(this.piAiDraft, changed[i]));
         if (res.outcome !== SettingsWriteOutcome.OK) {
           this.piAiBusy = false;
-          this.credentialNote = res.message;
+          this.credentialNote = this.hostText(res.message);
           return;
         }
       }
@@ -3095,7 +3095,7 @@ struct Index {
           piAiModelsPath(route), modelsPayload(this.piAiDraft.models) as Object);
         if (res.outcome !== SettingsWriteOutcome.OK) {
           this.piAiBusy = false;
-          this.credentialNote = res.message;
+          this.credentialNote = this.hostText(res.message);
           return;
         }
       }
@@ -3145,7 +3145,7 @@ struct Index {
     const res: SettingsWriteResult = await hub.unsetSettingPath(PIAI_SETTINGS_NS, piAiRoutePath(route));
     this.piAiBusy = false;
     if (res.outcome !== SettingsWriteOutcome.OK) {
-      this.credentialNote = res.message;
+      this.credentialNote = this.hostText(res.message);
       return;
     }
     const keyRef: string = this.piAiKeyRef;
@@ -3709,18 +3709,31 @@ struct Index {
     });
   }
 
+  /** `OpResult.message` / `HostStartResult.note` 已资源化；字符串上下文统一在这里取值。 */
+  private hostText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      return ctx.resourceManager.getStringSync(value.id);
+    } catch (e) {
+      return '';
+    }
+  }
+
   private async coreLifecycleActionAsync(id: string): Promise<void> {
     const ctx = getContext(this) as common.UIAbilityContext;
     const host: DshHost = this.coreHost(ctx.filesDir, ctx.resourceDir, ctx.cacheDir);
     const notes: string[] = [];
 if (id === 'stop' || id === 'restart') {
 const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
-      notes.push(stopped.ok ? '核心已停止' : stopped.message);
+      notes.push(stopped.ok ? '核心已停止' : this.hostText(stopped.message));
     }
     if (id !== 'stop') {
       const started: HostStartResult = await host.start();
       // start() 失败时给的是真实原因（例如运行时未接线的探测结论），不要改写成"请稍后"
-      notes.push(started.ok ? started.note : `未启动：${started.note}`);
+      notes.push(started.ok ? this.hostText(started.note) : `未启动：${this.hostText(started.note)}`);
     }
     this.coreNotice = notes.join('；');
     await this.refreshCoreViewAsync();
@@ -3753,9 +3766,9 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     this.coreNotice = '正在回滚：先停当前核心，再把上一版本起回来…';
     this.refreshCoreView();
     const res: OpResult = await host.rollbackTo();
-    this.coreNotice = res.message;
+    this.coreNotice = this.hostText(res.message);
     hilog.info(DOMAIN, TAG, 'DSHM-CORE 回滚结果：ok=%{public}s note=%{public}s',
-      res.ok ? 'true' : 'false', res.message);
+      res.ok ? 'true' : 'false', this.hostText(res.message));
     if (res.ok) {
       this.adoptLocalHostAfterRestart(host);
     }
@@ -3865,9 +3878,9 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
       return;
     }
     const res: OpResult = host.setPluginDisabled(id, disabled);
-    this.pluginNotice = res.message;
+    this.pluginNotice = this.hostText(res.message);
     hilog.info(DOMAIN, TAG, 'DSHM-PLUGIN 设置启停：id=%{public}s disabled=%{public}s ok=%{public}s note=%{public}s',
-      id, disabled ? 'true' : 'false', res.ok ? 'true' : 'false', res.message);
+      id, disabled ? 'true' : 'false', res.ok ? 'true' : 'false', this.hostText(res.message));
     // 清单里的 disabled 会叠加用户行，刷新一次让界面显示"重启后会生效的状态"
     this.refreshCoreView();
   }
@@ -3880,9 +3893,9 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
       return;
     }
     const res: OpResult = host.resetPluginRows();
-    this.pluginNotice = res.ok ? `${res.message}；重启核心后生效` : res.message;
+    this.pluginNotice = res.ok ? `${this.hostText(res.message)}；重启核心后生效` : this.hostText(res.message);
     hilog.info(DOMAIN, TAG, 'DSHM-PLUGIN 恢复默认：ok=%{public}s note=%{public}s',
-      res.ok ? 'true' : 'false', res.message);
+      res.ok ? 'true' : 'false', this.hostText(res.message));
     this.refreshCoreView();
   }
 
@@ -3905,9 +3918,9 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     this.coreNotice = `正在切换到 ${version}：先停当前核心，再起候选做健康检查…`;
     this.refreshCoreView();
     const res: OpResult = await host.switchTo(version);
-    this.coreNotice = res.message;
+    this.coreNotice = this.hostText(res.message);
     hilog.info(DOMAIN, TAG, 'DSHM-CORE 切换结果：ok=%{public}s note=%{public}s',
-      res.ok ? 'true' : 'false', res.message);
+      res.ok ? 'true' : 'false', this.hostText(res.message));
     if (res.ok) {
       this.adoptLocalHostAfterRestart(host);
     }

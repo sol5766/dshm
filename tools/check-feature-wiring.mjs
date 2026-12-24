@@ -282,8 +282,28 @@ function stripComments(text) {
  * 【为什么收成函数】`--self-test` 的对照臂要在**同一条代码路径**上跑变异体：
  * 把变异体喂给另一份"简化版判据"，等于用另一份判据做实验 —— 那种对照臂是假的。
  */
+function startupMethod(source, name) {
+  const lines = source.split('\n');
+  const start = lines.findIndex(line => new RegExp('^  private (?:async )?' + name + '\\(').test(line));
+  if (start < 0) return '';
+  const end = lines.findIndex((line, index) => index > start && /^  }\s*$/.test(line));
+  return end > start ? lines.slice(start, end).join('\n') : '';
+}
+
 function collectProblems() {
   const problems = [];
+  const entry = stripComments(sources.find(file => file.path === 'entry/src/main/ets/entryability/EntryAbility.ets')?.text ?? '');
+  if (!/await\s+this\.folderGrantsReady\b/.test(startupMethod(entry, 'waitForStartupFolderGrants'))) {
+    problems.push('  ✗ 授权等待助手没有等待真实的目录授权恢复');
+  }
+  const early = startupMethod(entry, 'autoStartHostForDiagnosis');
+  if (!/if\s*\(earlyPublication !== undefined\)\s*\{\s*await this\.waitForStartupFolderGrants\(\);[\s\S]*?return this\.startHostWithRecovery\(/.test(early)) {
+    problems.push('  ✗ 桌面提前启动未在启动 Host 前等待目录授权');
+  }
+  const fallback = startupMethod(entry, 'scheduleHostStartAfterFirstFrame');
+  if (!/if\s*\(!this\.hostStartupClaimed\)\s*\{[\s\S]*?await this\.waitForStartupFolderGrants\(\);[\s\S]*?this\.autoStartHostForDiagnosis\(\);/.test(fallback)) {
+    problems.push('  ✗ 首帧后常规启动未在启动 Host 前等待目录授权');
+  }
   for (const f of FEATURES) {
     for (const [pattern, min] of f.patterns) {
       const { n } = count(pattern);
@@ -327,8 +347,8 @@ function collectProblems() {
 /** 造一份"只改一个文件"的变异体（找不到锚点 = 对照臂自身失效，必须报红而不是静默跳过）。 */
 function mutate(rel, search, replace) {
   const target = sources.find((s) => s.path === rel);
-  if (target === undefined || target.text.indexOf(search) < 0) {
-    throw new Error(`对照臂失效：${rel} 里找不到锚点 ${JSON.stringify(search.slice(0, 60))}`);
+  if (target === undefined || !(search instanceof RegExp ? search.test(target.text) : target.text.includes(search))) {
+    throw new Error(`对照臂失效：${rel} 里找不到锚点 ${JSON.stringify(String(search).slice(0, 60))}`);
   }
   const copy = sources.map((s) => (s.path === rel
     ? { path: s.path, text: s.text.replace(search, replace) }
@@ -340,7 +360,7 @@ function mutate(rel, search, replace) {
  * `--self-test`：把**已修好的形态**退回成旧的"按形态分档"形态，判据必须翻红。
  *
  * 【为什么必须有对照臂】只测"现在是绿的"证明不了判据有牙 —— 一个永远返回空的
- * 判据也是绿的。四条对照臂各自退回一处旧实现（启动闸门 / 未等待授权 / pick 分叉 / 采纳判据），
+ * 判据也是绿的。对照臂分别破坏启动闸门、实际授权等待、两条启动路径、pick 分叉和采纳判据，
  * 少任何一条都得判红。
  */
 if (process.argv.includes('--self-test')) {
@@ -354,11 +374,19 @@ if (process.argv.includes('--self-test')) {
         '    if (isHandheldForm()) {\n      this.folderGrantsReady = restoreFolderGrants(this.context).then(')
     },
     {
-      name: '宿主启动前不再等待目录授权恢复',
-      // 【2026-11-05 锚点更新】启动等待改成了「let grants: string; … try { grants = await … } finally」，
-      // 旧锚点 `const grants: string = await` 早已不在 ⇒ 对照臂注入失败把自检打成 rc=1。
-      sources: mutate(ENTRY, '        grants = await this.folderGrantsReady;',
-        "        grants = '不等待授权恢复';")
+      name: '授权助手不再等待目录恢复',
+      expected: '授权等待助手没有等待真实的目录授权恢复',
+      sources: mutate(ENTRY, /await this\.folderGrantsReady\b/, "'未等待'")
+    },
+    {
+      name: '提前启动不再等待授权',
+      expected: '桌面提前启动未在启动 Host 前等待目录授权',
+      sources: mutate(ENTRY, /(if \(earlyPublication !== undefined\)\s*\{\s*)await this\.waitForStartupFolderGrants\(\);/, '$1')
+    },
+    {
+      name: '常规启动不再等待授权',
+      expected: '首帧后常规启动未在启动 Host 前等待目录授权',
+      sources: mutate(ENTRY, /(if \(!this\.hostStartupClaimed\)\s*\{(?:(?!await this\.waitForStartupFolderGrants)[\s\S])*?)await this\.waitForStartupFolderGrants\(\);/, '$1')
     },
     {
       name: '把 pick 处的授权登记退回"非手持档不记授权"',
@@ -378,7 +406,7 @@ if (process.argv.includes('--self-test')) {
     sources = arm.sources;
     const problems = collectProblems();
     sources = saved;
-    if (problems.length === 0) {
+    if (problems.length === 0 || (arm.expected && !problems.some(message => message.includes(arm.expected)))) {
       failures += 1;
       console.log(`  ✗ 对照臂没判红：${arm.name}（判据无牙）`);
     } else {

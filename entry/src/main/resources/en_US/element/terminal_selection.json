@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_terminal_copy_selection", "value": "Copy selection" },
+    { "name": "desktop_terminal_paste", "value": "Paste" },
+    { "name": "desktop_terminal_select_all", "value": "Select all" },
+    { "name": "desktop_terminal_context_copy_screen", "value": "Copy screen" },
+    { "name": "desktop_terminal_context_actions", "value": "Terminal actions" },
+    { "name": "desktop_terminal_context_switch", "value": "Switch terminal" },
+    { "name": "desktop_terminal_context_interrupt", "value": "Send Ctrl+C" },
+    { "name": "desktop_terminal_context_collapse", "value": "Collapse terminal panel" }
+  ]
+}

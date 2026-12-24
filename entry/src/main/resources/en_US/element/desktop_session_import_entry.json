@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_settings_data_group_title", "value": "Data management" },
+    { "name": "desktop_session_import_title", "value": "Import DeepSeek chats" },
+    { "name": "desktop_session_import_description", "value": "Import your chats from your DeepSeek account or from a ZIP export of the DeepSeek website, and continue them in DeepSeek Harness." },
+    { "name": "desktop_session_import_action", "value": "Import" }
+  ]
+}

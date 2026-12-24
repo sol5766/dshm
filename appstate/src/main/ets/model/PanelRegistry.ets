@@ -206,11 +206,13 @@ export const PANEL_RIGHT_DETAIL: string = 'right.detail';
  *
  * 【官方四段 + 本仓特有四项】官方 `ui-settings` 的分区是
  * **General / Models / Plugins / Plugin Inventory**（矩阵 §4 的四个 id 各一行）。
- * 本仓另有四项在官方没有对应分区、但确实是"设置"（前端已有内容、且已登记在矩阵里）：
+ * 本仓另有七项在官方没有对应分区、但确实是"设置"（前端已有内容、且已登记在矩阵里）：
  *   · **核心**（E110：核心内容作为设置的第一段；官方没有独立核心页）
  *   · **预设**（E129：官方把 Agent 预设放在设置里管理）
  *   · **技能**（E135：`skills/list` 的呈现面）
  *   · **设备**（本机事实：权限/模态/外观等）
+ *   · **关于 / 开源声明 / 兼容模式**（2026-12-07：原先在侧栏底部账号菜单里的三个入口，
+ *     改为设置里的原生分区——版本信息、开源组件声明不再是浮层，WebUI 兼容模式也不再直接跳页）
  * 它们排在官方四段**之后**，并在 `owner` 上标成 `'dshm'`：谁是官方对齐项、谁是端侧补充，
  * 一眼可分（不给它们编一个"官方分区名"）。
  *
@@ -236,6 +238,18 @@ export function settingsSections(): PanelDescriptor[] {
       label: '技能', order: 70, available: () => true },
     { id: 'settings.device', location: PanelLocation.SETTINGS, owner: 'dshm',
       label: '设备', order: 80, available: () => true },
+    /*
+     * 【2026-12-07】「版本信息 / 开源组件声明 / WebUI 兼容模式」从侧栏底部账号菜单**迁入设置**。
+     * 前两项此前是浮层（`AboutPanel` 盖在工作台上），第三项直接跳到 WebUI 页面——用户要求
+     * 全部变成设置里的原生分区：入口只有一处（设置），不再散在账号菜单里。
+     * 顺序放在「设备」之后：它们是"这台应用/这次运行"的说明与开关，不是日常配置。
+     */
+    { id: 'settings.about', location: PanelLocation.SETTINGS, owner: 'dshm',
+      label: '关于', order: 90, available: () => true },
+    { id: 'settings.licenses', location: PanelLocation.SETTINGS, owner: 'dshm',
+      label: '开源声明', order: 91, available: () => true },
+    { id: 'settings.compatibility', location: PanelLocation.SETTINGS, owner: 'dshm',
+      label: '兼容模式', order: 92, available: () => true },
   ];
 }
 

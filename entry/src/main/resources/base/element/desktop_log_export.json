@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_log_session", "value": "Session：%s" },
+    { "name": "desktop_log_preparing_title", "value": "正在导出 Session" },
+    { "name": "desktop_log_preparing_description", "value": "正在准备包含指定 Session、子 Session 和附件的 ZIP 文件" },
+    { "name": "desktop_log_choosing_description", "value": "请选择保存 ZIP 文件的位置。" },
+    { "name": "desktop_log_saved_title", "value": "Session 日志已保存" },
+    { "name": "desktop_log_saved_description", "value": "ZIP 文件已写入所选位置。" },
+    { "name": "desktop_log_failed_title", "value": "Session 导出失败" },
+    { "name": "desktop_log_close", "value": "关闭" }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_receipt_no_dependency", "value": "安装完成，没有新增依赖。" },
+    { "name": "desktop_plugin_install_receipt_restart", "value": "已安装，请重启 DSH 加载它。%1$s" },
+    { "name": "desktop_plugin_install_receipt_no_hmr", "value": "这个 profile 只在启动时应用更改。" },
+    { "name": "desktop_plugin_install_receipt_package_moved", "value": "已安装的插件包解析到了另一个目录，或者更改替换了 DSH 安装自带的包。从其他位置安装前请先卸载。" },
+    { "name": "desktop_plugin_install_receipt_host_module", "value": "更改涉及 DSH 自身已加载的模块。" },
+    { "name": "desktop_plugin_install_receipt_unmanaged", "value": "更改涉及一个不受插件列表管理的插件。" },
+    { "name": "desktop_plugin_install_receipt_comparison", "value": "DSH 无法将已加载的插件与磁盘上的文件进行比较。" },
+    { "name": "desktop_plugin_install_receipt_other_version", "value": "根据 pnpm 供应链安全策略（minimumReleaseAge），发布时间未满规定时长的版本不会被自动安装，因此本次安装的是 %1$s，而非最新版本 %2$s。新发布的版本尚未经过该观察期，可能存在未被发现的恶意代码或缺陷。如确需使用 %2$s，请先卸载当前版本，再安装 %3$s 以指定该版本。" }
+  ]
+}

@@ -1,0 +1,116 @@
+{
+  "string": [
+    {
+      "name": "desktop_jobs_section",
+      "value": "后台任务"
+    },
+    {
+      "name": "desktop_jobs_settled_count",
+      "value": "已结束 %1$s"
+    },
+    {
+      "name": "desktop_jobs_settled_clear",
+      "value": "清空"
+    },
+    {
+      "name": "desktop_jobs_live_more",
+      "value": "显示其余 %1$s 个运行中"
+    },
+    {
+      "name": "desktop_jobs_live_fold_name",
+      "value": "%1$s（运行中的后台任务）"
+    },
+    {
+      "name": "desktop_jobs_settled_more",
+      "value": "显示其余 %1$s 个已结束"
+    },
+    {
+      "name": "desktop_jobs_settled_fold_name",
+      "value": "%1$s（已结束的后台任务）"
+    },
+    {
+      "name": "desktop_jobs_fold_less",
+      "value": "收起"
+    },
+    {
+      "name": "desktop_jobs_row_expand",
+      "value": "展开 %1$s 的实时输出"
+    },
+    {
+      "name": "desktop_jobs_row_collapse",
+      "value": "收起 %1$s 的实时输出"
+    },
+    {
+      "name": "desktop_jobs_kill_stop",
+      "value": "停止任务"
+    },
+    {
+      "name": "desktop_jobs_kill_stop_aria",
+      "value": "停止任务 %1$s"
+    },
+    {
+      "name": "desktop_jobs_kill_confirm",
+      "value": "再次点击确认停止"
+    },
+    {
+      "name": "desktop_jobs_kill_confirm_action",
+      "value": "确认停止"
+    },
+    {
+      "name": "desktop_jobs_kill_failed",
+      "value": "停止失败"
+    },
+    {
+      "name": "desktop_jobs_status_running",
+      "value": "运行中"
+    },
+    {
+      "name": "desktop_jobs_status_stopping",
+      "value": "正在停止"
+    },
+    {
+      "name": "desktop_jobs_status_completed",
+      "value": "已完成"
+    },
+    {
+      "name": "desktop_jobs_status_killed",
+      "value": "已取消"
+    },
+    {
+      "name": "desktop_jobs_status_failed",
+      "value": "已失败"
+    },
+    {
+      "name": "desktop_jobs_seconds",
+      "value": "%1$s秒"
+    },
+    {
+      "name": "desktop_jobs_minutes",
+      "value": "%1$s分%2$s秒"
+    },
+    {
+      "name": "desktop_jobs_hours",
+      "value": "%1$s小时%2$s分"
+    },
+    {
+      "name": "desktop_jobs_output_gap",
+      "value": "……较早的输出已丢弃……"
+    },
+    {
+      "name": "desktop_jobs_output_error",
+      "value": "实时输出流中断：%1$s"
+    },
+    {
+      "name": "desktop_jobs_output_empty",
+      "value": "（无输出）"
+    },
+    {
+      "name": "desktop_jobs_copy",
+      "value": "复制"
+    },
+    {
+      "name": "desktop_jobs_copied",
+      "value": "已复制"
+    }
+  ]
+}

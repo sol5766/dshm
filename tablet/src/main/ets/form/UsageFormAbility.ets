@@ -46,14 +46,16 @@ export default class UsageFormAbility extends FormExtensionAbility {
     } catch (e) { dimension = '2'; }
     if (formId.length > 0) saveFormDimension(filesDir, formId, dimension);
     hilog.info(DOMAIN, TAG, 'onAddForm formId=%{public}s dim=%{public}s', formId, dimension);
-    return formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), dimension));
+    return formBindingData.createFormBindingData(
+      buildCardBinding(readCardState(filesDir), this.context.resourceManager, dimension));
   }
 
   onUpdateForm(formId: string): void {
     const filesDir: string = this.context.filesDir;
     const dimension: string = loadFormDimension(filesDir, formId);
     const data: formBindingData.FormBindingData =
-      formBindingData.createFormBindingData(buildCardBinding(readCardState(filesDir), dimension));
+      formBindingData.createFormBindingData(
+        buildCardBinding(readCardState(filesDir), this.context.resourceManager, dimension));
     formProvider.updateForm(formId, data).catch((error: BusinessError) => {
       hilog.warn(DOMAIN, TAG, 'onUpdateForm 更新失败 code=%{public}d msg=%{public}s', error.code, error.message);
     });

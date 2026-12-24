@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_plugin_versions_show_prereleases", "value": "Show prereleases" },
+    { "name": "desktop_plugin_versions_installed_tag", "value": "Installed" }
+  ]
+}

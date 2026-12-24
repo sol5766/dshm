@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_host_request_failed", "value": "宿主请求失败" },
+    { "name": "desktop_plugin_host_application_failed", "value": "宿主未能应用修改" },
+    { "name": "desktop_plugin_host_overridden", "value": "当前配置覆盖了本次操作" },
+    { "name": "desktop_plugin_host_cancelled", "value": "操作已取消" }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_workspace_removal_title", "value": "删除工作区" },
+    { "name": "desktop_workspace_removal_description", "value": "将把“%s”从工作区列表中移除。文件夹与会话记录会保留，其会话将显示在“未分组”下。" },
+    { "name": "desktop_workspace_removal_pending", "value": "正在删除工作区…" },
+    { "name": "desktop_workspace_removal_cancel", "value": "取消" },
+    { "name": "desktop_workspace_removal_close", "value": "关闭" },
+    { "name": "desktop_workspace_removal_error", "value": "无法删除工作区，请重试" }
+  ]
+}

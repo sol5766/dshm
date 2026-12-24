@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const paths = [
   'appstate/src/main/ets/model/PiAiProviders.ets',
   'appstate/src/main/ets/Index.ets',
-  'entry/src/main/ets/pages/Index.ets',
+  'entry/src/main/ets/pages/IndexContent.ets',
   'entry/src/main/ets/view/TabContentView.ets',
   'entry/src/main/ets/view/SettingsPane.ets',
   'entry/src/main/ets/view/SettingsModels.ets'
@@ -22,12 +22,15 @@ const required = [
   [2, /this\.piAiDraft = emptyProviderView\(protocols\.length > 0 \? protocols\[0\] : ''\);/],
   [2, /private openPiAiSheet\(mode: string, route: string\): void/],
   [2, /private async submitPiAiSheet\(\): Promise<void>/],
-  [2, /this\.piAiDraft = found;/],
+  [2, /this\.piAiDraft\s*=\s*\{\s*route:\s*found\.route,[^}]*\bmodels:\s*found\.models\.slice\(\)\s*\};/],
+  [2, /this\.piAiOriginal\s*=\s*found;/],
   [3, /this\.f\.openPiAiSheet\(PiAiSheetMode\.CREATE, ''\)/],
   [3, /this\.f\.openPiAiSheet\(PiAiSheetMode\.EDIT, route\)/],
   [4, /this\.onAddProvider\(\)/],
   [4, /this\.onEditProvider\(route\)/],
-  [5, /Button\('添加自定义模型 API'\)/],
+  // 入口已本地化为资源（base/element/string.json: desktop_settings_models_piai_add = "添加自定义模型 API"）；
+  // 锚定「资源化 Button + onAddProvider() 调用」两段，保留“添加 Provider 入口存在”的原意。
+  [5, /Button\(\$r\('app\.string\.desktop_settings_models_piai_add'\)\)/],
   [5, /this\.onAddProvider\(\)/],
   [5, /ForEach\(this\.piAiProviders,/],
   [5, /this\.onEditProvider\(p\.route\)/]
@@ -71,7 +74,7 @@ if (process.argv.includes('--self-test')) {
   }
   for (const [index, pattern] of required) {
     const mutated = [...sources];
-    mutated[index] = mutated[index].replace(pattern, 'REMOVED');
+    mutated[index] = mutated[index].replace(new RegExp(pattern.source, 'g'), 'REMOVED');
     assert.notEqual(mutated[index], sources[index], `ineffective mutation: ${pattern}`);
     assert.ok(check(mutated).length > 0, `missed generic API removal: ${pattern}`);
     controls++;

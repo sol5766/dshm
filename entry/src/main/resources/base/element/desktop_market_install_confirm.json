@@ -1,0 +1,17 @@
+{
+  "string": [
+    { "name": "desktop_market_confirm_title", "value": "安装「%1$s」？" },
+    { "name": "desktop_market_confirm_close", "value": "关闭" },
+    { "name": "desktop_market_confirm_cancel", "value": "取消" },
+    { "name": "desktop_market_confirm_install", "value": "安装" },
+    { "name": "desktop_market_confirm_author", "value": "作者" },
+    { "name": "desktop_market_confirm_package", "value": "软件包" },
+    { "name": "desktop_market_confirm_registry", "value": "注册表" },
+    { "name": "desktop_market_confirm_repository", "value": "仓库" },
+    { "name": "desktop_market_confirm_commit", "value": "提交" },
+    { "name": "desktop_market_confirm_directory", "value": "目录" },
+    { "name": "desktop_market_confirm_exempted", "value": "此版本与当前 DSH 不兼容，但你已为它设置了兼容性豁免" },
+    { "name": "desktop_market_confirm_trust", "value": "插件在本机以你的权限运行。请确认你信任它的来源" },
+    { "name": "desktop_market_confirm_stale", "value": "插件版本或来源已变化。请重新选择并确认。" }
+  ]
+}

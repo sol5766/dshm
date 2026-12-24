@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_terminal_scrollback", "value": "Terminal scrollback" },
+    { "name": "desktop_terminal_scrollback_position", "value": "Scrollback position %d%%" }
+  ]
+}

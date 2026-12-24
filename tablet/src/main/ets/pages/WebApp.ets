@@ -34,7 +34,7 @@ import pickerProbe from 'libdshmpicker.so';
 import type { PickerResult } from '../../cpp/types/libdshmpicker/index';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { webview } from '@kit.ArkWeb';
-import { inputDevice } from '@kit.InputKit';
+import { inputDevice, KeyCode } from '@kit.InputKit';
 import { connection } from '@kit.NetworkKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { emitter } from '@kit.BasicServicesKit';
@@ -56,8 +56,7 @@ import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LO
   StartupFrameCallback,
   buildDesktopWorkbenchPaintScript, desktopWorkbenchPaintPage } from '../common/DesktopStartup';
 import { DesktopStartupProgress } from '../common/DesktopStartupProgress';
-import { BRAND_SHIM_JS } from 'dshcompat';
-import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
+import { ACCOUNT_MENU_SHIM_JS, BRAND_SHIM_JS } from 'dshcompat';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
@@ -74,7 +73,8 @@ import {
   readWebClipboardPayload,
   requestClipboardReadPermission,
   WEB_CLIPBOARD_PASTE_SHIM_JS,
-  WEB_MOUSE_SELECTION_SHIM_JS
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
@@ -573,6 +573,147 @@ const BRIDGE_CONTRACT_JS: string = `(function () {
   globalThis.dshmBridge = api;
   globalThis.__DSHM_BRIDGE_CONTRACT__ = api;
 })();`;
+
+/*
+ * 插件能力兼容垫片（2026-12-09）：给**插件**用的统一适配入口，是宿主侧
+ * `hostcore/app/dshm-plugin-compat.js` 的浏览器半边。
+ *
+ * 【为什么需要】插件是浏览器半边代码（`lib/client.js`），能力全在 `__DSHM_BRIDGES__`
+ * 上，而两个壳的 methodList 本来就不同（entry 31 / phone 27，差集 8 项）。插件今天各自
+ * 写 `typeof bridges.readAloud === 'function' ? bridges.readAloud() : 静默`，于是「哪台设备能做到什么」没有单源、
+ * 失败被吞、版本差异只能写死。
+ *
+ * 【口径】`__DSHM_COMPAT__.call(name, ...args)` **永不抛**：缺能力返回
+ * `{ ok:false, reason, fallback }`，reason ∈ missing（该设备没这个能力）/ api-level（系统版本不够）/
+ * threw（桥在但调用抛了）/ unknown（名字未登记）；
+ * `has(name)` 只探测；`report()` 给出本设备的可用与降级清单；`expect(name)` 返回静态声明
+ * （桥名 / 最低 API / 降级说明）。可用性一律按**运行时真实桥**判断，不猜壳。
+ *
+ * 【单一真源】下面的 TABLE 由 `hostcore/app/dshm-plugin-compat.js` 的
+ * `PLUGIN_BRIDGE_CAPABILITIES` 生成；`tools/check-plugin-compat.mjs` 逐项对账（键集 /
+ * 桥名 / minApi / fallback），并校验三个壳里的本常量逐字节一致。
+ */
+const PLUGIN_COMPAT_JS: string = `(function () {
+  if (globalThis.__DSHM_COMPAT__) { return; }
+  var COMPAT_VERSION = 2;
+  /* 能力名 → [桥方法名, 最低 API, 缺能力时的降级说明] */
+  var TABLE = {
+    readAloud: ['readAloud', 0, '不提供朗读入口（插件侧隐藏按钮）'],
+    stopReadAloud: ['stopReadAloud', 0, '朗读无法中止（不展示停止入口）'],
+    shareText: ['shareText', 0, '退化为复制文本'],
+    openFilePreview: ['openFilePreview', 0, '退化为在浏览器内打开链接'],
+    openFileLocation: ['openFileLocation', 0, '不提供「在文件夹显示」'],
+    openExternal: ['openExternal', 0, '退化为 window.open'],
+    cloudSyncState: ['cloudSyncState', 0, '不展示云同步状态'],
+    cloudSyncAction: ['cloudSyncAction', 0, '不提供云同步操作'],
+    platformForm: ['platformForm', 0, '按 desktop 布局兜底'],
+    platformViewWidth: ['platformViewWidth', 0, '回退到 window.innerWidth'],
+    platformPcMode: ['platformPcMode', 0, '按 false 兜底（不当成 PC 形态）'],
+    platformHandheld: ['platformHandheld', 0, '按 false 兜底'],
+    platformPhysicalKeyboard: ['platformPhysicalKeyboard', 0, '按 false 兜底（不假设有实体键盘）'],
+    platformBackgroundTransfer: ['platformBackgroundTransfer', 0, '不显示后台传输状态'],
+    probeOfficePreview: ['probeOfficePreview', 0, '不显示手持端系统预览按钮'],
+    reportActiveSession: ['reportActiveSession', 0, '不更新当前会话'],
+    titleButtonInset: ['titleButtonInset', 0, '标题栏不额外预留系统按钮空间'],
+    allowTitleDrag: ['allowTitleDrag', 0, '不请求原生标题栏拖动'],
+    tabletSafeArea: ['tabletSafeArea', 0, '使用网页安全区'],
+    openProjectAbout: ['openProjectAbout', 0, '不显示原生关于入口'],
+    openWebAccountMenu: ['openWebAccountMenu', 0, '退化为 WebUI 自身菜单'],
+    platformNetworkType: ['platformNetworkType', 0, '返回空串（未知网络）'],
+    requestSystemBack: ['requestSystemBack', 0, '不接管返回键'],
+    deviceControlDiscover: ['deviceControlDiscover', 0, '不展示设备控制入口'],
+    deviceControlProbe: ['deviceControlProbe', 0, '不展示设备控制入口'],
+    deviceControlScanQr: ['deviceControlScanQr', 0, '退化为手输配对码'],
+    platformOcrStart: ['platformOcrStart', 0, '不提供图片取字'],
+    startNativeCapture: ['startNativeCapture', 0, '不提供原生截图'],
+    cancelNativeCapture: ['cancelNativeCapture', 0, '不提供原生截图'],
+    nativeCaptureState: ['nativeCaptureState', 0, '视为未在截图'],
+    takeNativeCapture: ['takeNativeCapture', 0, '不提供原生截图'],
+    openThemeMode: ['onThemeMode', 0, '跟随系统深浅色'],
+    startScan: ['startScan', 0, '退化为手输或粘贴'],
+    platformSingleScreen: ['platformSingleScreen', 0, '按非单屏兜底'],
+    openWebPicker: ['openWebPicker', 0, '退化为 <input type=file webkitdirectory> 或手输路径'],
+    updateWebPicker: ['updateWebPicker', 0, '无（只在原生面板打开期间有意义）'],
+    closeWebPicker: ['closeWebPicker', 0, '无（只在原生面板打开期间有意义）'],
+    openWebActionMenu: ['openWebActionMenu', 0, '退化为 WebUI 自身菜单'],
+    openCloudSync: ['openCloudSync', 0, '退化为 cloudSyncState/Action 两桥的状态展示'],
+    writeGlassDiag: ['writeGlassDiag', 0, '不写诊断（只影响沉浸材质排查）'],
+    startPick: ['startPick', 0, '退化为手输路径'],
+    startCamera: ['startCamera', 0, '不提供原生相机（退化为网页 input 拍照）'],
+    openCloudBackupSettings: ['openCloudBackupSettings', 0, '不提供直达系统云空间/云同步列表'],
+    openUiStyleSwitch: ['openUiStyleSwitch', 0, '不提供界面风格切换入口'],
+    platformActiveHost: ['platformActiveHost', 0, '按本机处理'],
+    platformActiveHostName: ['platformActiveHostName', 0, '活动主机名留空'],
+    platformSetActiveHost: ['platformSetActiveHost', 0, '不切换活动主机'],
+    setHorizontalGesture: ['setHorizontalGesture', 0, '不接管横向内容手势']
+  };
+  function entryOf(name) {
+    return Object.prototype.hasOwnProperty.call(TABLE, name) ? TABLE[name] : null;
+  }
+  /* API 级别由壳侧可选提供；拿不到就按 0 处理（只做存在性判定，不误杀）。 */
+  function apiLevel() {
+    var level = globalThis.__DSHM_API_LEVEL__;
+    return typeof level === 'number' && isFinite(level) ? level : 0;
+  }
+  function ownerOf(bridge) {
+    var bridges = globalThis.__DSHM_BRIDGES__;
+    if (!bridges) { return null; }
+    return typeof bridges[bridge] === 'function' ? bridges : null;
+  }
+  function reasonOf(name) {
+    var entry = entryOf(name);
+    if (!entry) { return 'unknown'; }
+    if (entry[1] > 0 && apiLevel() > 0 && apiLevel() < entry[1]) { return 'api-level'; }
+    return ownerOf(entry[0]) ? 'ok' : 'missing';
+  }
+  function expect(name) {
+    var entry = entryOf(name);
+    if (!entry) { return null; }
+    return { bridge: entry[0], minApi: entry[1], fallback: entry[2] };
+  }
+  function has(name) {
+    return reasonOf(name) === 'ok';
+  }
+  function call(name) {
+    var entry = entryOf(name);
+    var reason = reasonOf(name);
+    if (!entry) { return { ok: false, reason: 'unknown' }; }
+    if (reason !== 'ok') { return { ok: false, reason: reason, fallback: entry[2] }; }
+    var owner = ownerOf(entry[0]);
+    var args = Array.prototype.slice.call(arguments, 1);
+    try {
+      return { ok: true, value: owner[entry[0]].apply(owner, args) };
+    } catch (e) {
+      var message = e && e.message ? String(e.message) : String(e);
+      return { ok: false, reason: 'threw', fallback: entry[2], error: message };
+    }
+  }
+  function report() {
+    var available = [];
+    var degraded = [];
+    for (var name in TABLE) {
+      if (!Object.prototype.hasOwnProperty.call(TABLE, name)) { continue; }
+      var reason = reasonOf(name);
+      if (reason === 'ok') { available.push(name); }
+      else { degraded.push({ name: name, reason: reason, fallback: TABLE[name][2] }); }
+    }
+    return { compatVersion: COMPAT_VERSION, apiLevel: apiLevel(), available: available, degraded: degraded };
+  }
+  globalThis.__DSHM_COMPAT__ = {
+    version: COMPAT_VERSION, has: has, call: call, report: report, expect: expect
+  };
+})();`;
+
+
+/**
+ * 注入用的兼容层脚本：前面补一行本机 API 级别。
+ *
+ * 【为什么在注入时拼】`deviceInfo.sdkApiVersion` 是运行时值，静态垫片文本里写不了；
+ * 少了这一行，`__DSHM_COMPAT__` 只能判桥在不在，`minApi` 那条降级分支在真机上永远不触发。
+ */
+function pluginCompatScript(): string {
+  return 'globalThis.__DSHM_API_LEVEL__ = ' + String(deviceInfo.sdkApiVersion) + ';\n' + PLUGIN_COMPAT_JS;
+}
 
 /*
  * 远端主机传输垫片（2026-12-19）：在 DSH 前端 bundle 启动前读取当前主机。
@@ -3408,6 +3549,13 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   var pending = 0;
   var observer = null;
   var stopped = false;
+  /* 第 14 轮 P-02：mutation 突发节流（最小间隔合并），避免流式输出每次变更都全量重排。 */
+  var lastPlaceAt = 0;
+  var MIN_GAP_MS = 150;
+  /* 第 16 轮 F-07 / 第 22 轮 R22-7：同一拍内缓存 getComputedStyle / 几何 / 可见性，避免每个 tail 重复强制布局。 */
+  var styleCache = null;
+  var rectCache = null;
+  var visibleCache = null;
   function log(msg) {
     try { console.info('[dshm-ai] ' + msg); } catch (e) { /* 无 console：忽略 */ }
   }
@@ -3470,14 +3618,40 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     return true;
   }
   function visible(el) {
-    if (!el.isConnected) { return false; }
-    for (var p = el; p !== null; p = p.parentElement) {
-      if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { return false; }
-      var cs = getComputedStyle(p);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { return false; }
+    if (visibleCache !== null) {
+      var cached = visibleCache.get(el);
+      if (cached !== undefined) { return cached; }
     }
-    var r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    var ok = true;
+    if (!el.isConnected) {
+      ok = false;
+    } else {
+      for (var p = el; p !== null; p = p.parentElement) {
+        if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { ok = false; break; }
+      }
+    }
+    /* 第 16 轮 F-07：先用 getClientRects().length 快速否决 display:none 子树，再走样式缓存。 */
+    if (ok && typeof el.getClientRects === 'function' && el.getClientRects().length === 0) { ok = false; }
+    if (ok) {
+      var r = rectCache !== null ? rectCache.get(el) : undefined;
+      if (r === undefined) {
+        r = el.getBoundingClientRect();
+        if (rectCache !== null) { rectCache.set(el, r); }
+      }
+      if (!(r.width > 0 && r.height > 0)) { ok = false; }
+    }
+    if (ok) {
+      for (var q = el; q !== null; q = q.parentElement) {
+        var cs = styleCache !== null ? styleCache.get(q) : undefined;
+        if (cs === undefined) {
+          cs = getComputedStyle(q);
+          if (styleCache !== null) { styleCache.set(q, cs); }
+        }
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { ok = false; break; }
+      }
+    }
+    if (visibleCache !== null) { visibleCache.set(el, ok); }
+    return ok;
   }
   function mainHost() {
     var list = document.querySelectorAll('[data-conversation-content]');
@@ -3544,8 +3718,15 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function tick() {
     if (stopped || document.visibilityState === 'hidden') { return; }
+    lastPlaceAt = Date.now();
     if (observer !== null) { observer.disconnect(); }
+    styleCache = new Map();
+    rectCache = new Map();
+    visibleCache = new Map();
     try { place(); } catch (e) { nodes.forEach(detach); nodes.clear(); }
+    styleCache = null;
+    rectCache = null;
+    visibleCache = null;
     if (observer !== null && document.documentElement !== null) {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
@@ -3555,9 +3736,29 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
   }
-  function schedule() {
+  /* 第 16 轮 F-07 / 第 22 轮 R22-7：会话正文子树内的 class/style 抖动（流式打字、动画、hover）不触发重排；
+     弹窗/浮层/壳层的 class/style 与所有 data-* / role / hidden 等属性变动仍照常 schedule。 */
+  function ignoreRecord(rec) {
+    if (rec === null || rec === undefined || rec.type !== 'attributes') { return false; }
+    var name = rec.attributeName;
+    if (name !== 'class' && name !== 'style') { return false; }
+    var target = rec.target;
+    if (target === null || target === undefined || typeof target.closest !== 'function') { return false; }
+    return target.closest('[data-conversation-content]') !== null
+      && target.closest('[data-shortcut-modal],[role="dialog"],[aria-modal="true"],[data-global-panel]') === null;
+  }
+  function schedule(records) {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
-    pending = setTimeout(function () { pending = 0; tick(); }, 250);
+    if (records !== null && records !== undefined && typeof records.length === 'number') {
+      var relevant = false;
+      for (var ri = 0; ri < records.length; ri += 1) {
+        if (!ignoreRecord(records[ri])) { relevant = true; break; }
+      }
+      if (!relevant) { return; }
+    }
+    var wait = MIN_GAP_MS - (Date.now() - lastPlaceAt);
+    if (wait < 0) { wait = 0; }
+    pending = setTimeout(function () { pending = 0; tick(); }, wait);
   }
   function pause() {
     if (observer !== null) { observer.disconnect(); }
@@ -5380,7 +5581,7 @@ struct WebApp {
    */
   @State aboutOpen: boolean = false;
   /** 云同步设置页（生产界面，2026-10-30） */
-  @State cloudSyncOpen: boolean = false;
+  @State @Watch('onCloudSyncOpenChanged') cloudSyncOpen: boolean = false;
   /*
    * 「从顶栏菜单直接登录」的一次性信号：置真后传给 CloudSyncSettings，
    * 后者 aboutToAppear 时自动 showLoginPanel=true，并在拉起后**自行清零**。
@@ -5428,6 +5629,96 @@ struct WebApp {
   @State workspaceBrowserDirs: string[] = [];
   @State workspaceBrowserNote: string = '';
   private workspaceBrowserResolver: ((result: WorkspaceBrowserPickResult) => void) | undefined = undefined;
+  /** 回退目录弹层内当前焦点控件 id（Tab 循环用；非渲染态，不触发重建）。 */
+  private workspaceBrowserFocusKey: string = 'workspaceBrowserTitle';
+
+  /** 原生模态（目录 / 云同步 / 关于）是否打开：底层 Web/按钮需禁焦并移出读屏树。 */
+  private nativeModalOpen(): boolean {
+    return this.workspaceBrowserOpen || this.cloudSyncOpen || this.aboutOpen;
+  }
+
+  /** 云同步浮层打开后把焦点移入面板返回钮（面板未就绪时保持 defaultFocus）。 */
+  private onCloudSyncOpenChanged(): void {
+    if (!this.cloudSyncOpen) {
+      return;
+    }
+    setTimeout((): void => {
+      if (!this.cloudSyncOpen) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('cloudSyncBack');
+      } catch (e) {
+        // 面板尚未就绪时保持系统默认焦点
+      }
+    }, 60);
+  }
+
+  /** 原生模态关闭后把焦点还给 Web 壳（模态期间底层已禁焦并移出读屏树）。 */
+  private restoreShellFocus(): void {
+    setTimeout((): void => {
+      if (this.nativeModalOpen()) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('dshm-web-view');
+      } catch (e) {
+        // Web 尚未可聚焦时保持系统默认焦点
+      }
+    }, 60);
+  }
+
+  /** 回退目录弹层内可聚焦控件的 id 顺序（标题 → 根切换 → 目录行 → 操作按钮）。 */
+  private workspaceBrowserFocusIds(): string[] {
+    const ids: string[] = ['workspaceBrowserTitle'];
+    for (let i = 0; i < this.workspaceBrowserRoots.length; i++) {
+      ids.push(`workspaceBrowserRoot-${i}`);
+    }
+    for (let i = 0; i < this.workspaceBrowserDirs.length; i++) {
+      ids.push(`workspaceBrowserDir-${i}`);
+    }
+    ids.push('workspaceBrowserUp', 'workspaceBrowserNewFolder', 'workspaceBrowserCancel', 'workspaceBrowserConfirm');
+    return ids;
+  }
+
+  /**
+   * 回退目录弹层键盘处理：Escape 取消关闭（与返回键/取消同语义）；
+   * Tab / Shift+Tab 只在弹层控件之间循环，焦点不泄漏到被遮罩的底层页面。
+   */
+  private handleWorkspaceBrowserKey(event: KeyEvent): boolean {
+    if (!this.workspaceBrowserOpen || event.type !== KeyType.Down) {
+      return false;
+    }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.closeWorkspaceBrowser({ path: null, error: '' });
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_TAB) {
+      return false;
+    }
+    const ids: string[] = this.workspaceBrowserFocusIds();
+    if (ids.length === 0) {
+      return false;
+    }
+    const shift: boolean = event.getModifierKeyState?.(['Shift']) === true;
+    const current: number = ids.indexOf(this.workspaceBrowserFocusKey);
+    let next: number = 0;
+    if (current < 0) {
+      next = shift ? ids.length - 1 : 0;
+    } else {
+      next = (current + (shift ? ids.length - 1 : 1)) % ids.length;
+    }
+    try {
+      this.getUIContext().getFocusController().requestFocus(ids[next]);
+    } catch (e) {
+      return false;
+    }
+    this.workspaceBrowserFocusKey = ids[next];
+    event.stopPropagation();
+    return true;
+  }
 
   private async requestWorkspaceBrowser(ctx: common.Context): Promise<WorkspaceBrowserPickResult> {
     const roots: WorkspaceBrowserRoot[] = [];
@@ -5447,8 +5738,20 @@ struct WebApp {
     this.workspaceBrowserRootIndex = 0;
     this.workspaceBrowserPath = roots[0].path;
     this.workspaceBrowserNote = note;
+    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
     this.workspaceBrowserOpen = true;
     this.workspaceBrowserList();
+    /* 打开后把焦点移入面板标题（id 见 WorkspaceBrowserOverlay），读屏从对话框起点浏览。 */
+    setTimeout((): void => {
+      if (!this.workspaceBrowserOpen) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('workspaceBrowserTitle');
+      } catch (e) {
+        // 焦点请求失败不影响浮层（仍可按返回/按钮浏览）
+      }
+    }, 60);
     this.dirPickerBridge.writeDiagMarkerPublic('diag-workspace-browser-open',
       `api=${deviceInfo.sdkApiVersion} roots=${roots.length}`);
     return await new Promise<WorkspaceBrowserPickResult>(
@@ -5534,6 +5837,7 @@ struct WebApp {
     this.workspaceBrowserOpen = false;
     this.workspaceBrowserDirs = [];
     this.workspaceBrowserNote = '';
+    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
     this.dirPickerBridge.writeDiagMarkerPublic(
       result.path === null ? 'diag-workspace-browser-cancel' : 'diag-workspace-browser-choice',
       result.path === null ? result.error : result.path);
@@ -5542,6 +5846,7 @@ struct WebApp {
     if (resolve !== undefined) {
       resolve(result);
     }
+    this.restoreShellFocus();
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
   private readAloud: ReadAloud = ReadAloud.sharedInstance();
@@ -5588,7 +5893,7 @@ struct WebApp {
      */
     ,'writeGlassDiag': (detail: string): void => this.dirPickerBridge.writeDiagMarkerPublic('diag-glass', detail)
     ,'openProjectAbout': (): void => {
-      if (this.webReady && this.startupMainWindow) { this.aboutOpen = true; }
+      if (this.webReady && this.startupMainWindow && !this.nativeModalOpen()) { this.aboutOpen = true; }
     }
     ,'openWebAccountMenu': (id: number, x: number, y: number, settings: string, feedback: string,
       account: string): boolean => this.openWebAccountMenu(id, x, y, [settings, feedback, account])
@@ -6207,17 +6512,41 @@ struct WebApp {
     if (u.length === 0) {
       return false;
     }
-    const httpPrefix: boolean = u.startsWith('https://') || u.startsWith('http://');
-    if (!httpPrefix) {
+    let rest: string = '';
+    if (u.startsWith('https://')) {
+      rest = u.substring(8);
+    } else if (u.startsWith('http://')) {
+      rest = u.substring(7);
+    } else {
       return false;
     }
-    /* 只有与 launcher 的 origin（含端口）完全相同才算应用内；不能信任任意回环端口。 */
+    /*
+     * 必须同时满足两层校验才算应用内：
+     * ① 剥掉 userinfo 与端口后，主机名与回环白名单全等（防 127.0.0.1.evil.com / 127.0.0.1@evil.com）；
+     * ② origin（含端口）与 launcher 完全相同（main 1.2.0：不能信任任意回环端口）。
+     */
     const own: string = this.launchUrl.trim().toLowerCase();
     const ownCut: number = own.indexOf('/', own.indexOf('//') + 2);
     const ownOrigin: string = ownCut > 0 ? own.substring(0, ownCut) : own;
     const cut: number = u.indexOf('/', u.indexOf('//') + 2);
     const targetOrigin: string = cut > 0 ? u.substring(0, cut) : u;
-    return targetOrigin !== ownOrigin;
+    const authority: string = rest.split('/')[0];
+    const hostPort: string = authority.split('@').pop() ?? authority;
+    let host: string = hostPort;
+    if (host.startsWith('[')) {
+      /* IPv6 字面量：[::1]:3120 → [::1] */
+      const close: number = host.indexOf(']');
+      host = close > 0 ? host.substring(0, close + 1) : host;
+    } else {
+      const colon: number = host.indexOf(':');
+      if (colon >= 0) {
+        host = host.substring(0, colon);
+      }
+    }
+    if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
+      return targetOrigin !== ownOrigin;
+    }
+    return true;
   }
 
   /** 仅允许应用自身主页面（与 launchUrl 同 origin）调用敏感桥方法。 */
@@ -6815,6 +7144,8 @@ struct WebApp {
   private pickerShimScripts: Array<ScriptItem> = [
     /* 桥接契约层（2026-11-16）：必须最先注入，供后续垫片/页面统一调用。 */
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
+    /* 插件能力兼容层（2026-12-09）：紧随契约层，插件侧读 __DSHM_COMPAT__ 判能力与降级。 */
+    { script: pluginCompatScript(), scriptRules: ['*'] },
     /* 主机切换传输垫片：必须早于 DSH connection 插件读取 __DSH_TRANSPORT__。 */
     { script: HOST_TRANSPORT_SHIM_JS, scriptRules: ['*'] },
     /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
@@ -6836,6 +7167,8 @@ struct WebApp {
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
     /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
     { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
     /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
     { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
@@ -8641,6 +8974,7 @@ struct WebApp {
    * 【PC / 2in1 逐字不动】只有 handheld 走新链；桌面档仍是"有历史才后退，否则交系统"。
    */
   onBackPress(): boolean {
+    if (this.consumeNativeOverlayBack()) { return true; }
     if (this.handheld) {
       this.onBackTickRequest();
       return true;
@@ -8665,16 +8999,43 @@ struct WebApp {
   private backSettled: boolean = false;
   private backRequestId: number = 0;
 
+  // Ability 回调与页面返回可能在同一轮到达。只消费顶层弹窗，避免同时退回网页。
+  private nativeBackConsumed: boolean = false;
+
+  private consumeNativeOverlayBack(): boolean {
+    if (this.nativeBackConsumed || (!this.workspaceBrowserOpen && !this.cloudSyncOpen && !this.aboutOpen)) {
+      return this.nativeBackConsumed;
+    }
+    this.nativeBackConsumed = true;
+    setTimeout((): void => { this.nativeBackConsumed = false; }, 0);
+    if (this.cloudSyncOpen) {
+      this.cloudSyncOpen = false;
+      this.cloudSyncAutoLogin = false;
+      this.restoreShellFocus();
+    } else if (this.aboutOpen) {
+      this.closeProjectAbout();
+    } else {
+      this.closeWorkspaceBrowser({ path: null, error: '' });
+    }
+    return true;
+  }
+
   private requestWebRootBack(): void {
+    if (this.handheld && this.consumeNativeOverlayBack()) { return; }
     if (!this.handheld || this.backInFlight) { return; }
     this.consumeWebBack(true);
   }
 
   private onBackTickRequest(): void {
+    if (this.handheld && this.consumeNativeOverlayBack()) { return; }
     if (!this.handheld || this.backInFlight) {
       return;
     }
     this.consumeWebBack();
+  }
+
+  private closeProjectAbout(): void {
+    this.aboutOpen = false;
   }
 
   private consumeWebBack(rootOnly: boolean = false): void {
@@ -9753,6 +10114,24 @@ struct WebApp {
     }
   }
 
+  /**
+   * 自绘顶栏：**只有一颗三点菜单**（版本信息 / 开源组件声明），配色跟随「设置→外观」。
+   *
+   * 【2026-11-11 用户裁决】「应用」菜单（主页 / 刷新）整条删除，顶栏不再有第二个入口；
+   * 原来左上角的自绘侧栏按钮也已删除（更早一轮），官方那颗恢复可见、点击走官方逻辑。
+   * 收起态（56px 图标轨）由 SIDEBAR_SHIM_JS 把官方 opener 抬成常显，不再有自绘第二颗。
+   *
+   * 【渲染范围】PC / 2in1 恒显；Edge / ProMax / MateBook 随桌面档横竖屏显隐；
+   * 手机与普通平板不渲染（与 2026-11-06 用户口径一致）。
+   *
+    * 【三键对比度】三键 colorMode 随明暗切换（浅底深键 / 深底浅键），见 applySystemBarTheme。
+   * 【为什么必须不透明实色】半透明底会让文字与图标对比度崩溃
+   * （DSHM 2026-09-12 实测教训），深浅同理都必须实色。
+   * 本顶栏顶到窗口第一行（setWindowDecorVisible 隐藏系统标题栏），
+   * right 动态避让三键区。
+   */
+
+
   /** Web 容器扩展进哪些非安全区：只有真的接管底部时才扩展（空数组 = 不扩展，API 明文无效果） */
   private bottomSafeAreaTypes(): Array<SafeAreaType> {
     return this.bottomInsetVp > 0 ? [SafeAreaType.SYSTEM] : [];
@@ -9767,6 +10146,13 @@ struct WebApp {
     Column() {
       Column({ space: Sp.S }) {
         Text('选择工作区')
+          .id('workspaceBrowserTitle')
+          .focusable(true)
+          .onFocus(() => {
+            this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
+          })
+          .accessibilityRole(AccessibilityRoleType.TEXT)
+          .accessibilityText('选择工作区')
           .fontSize(Fs.TITLE_M)
           .fontWeight(FontWeight.Bold)
           .width('100%')
@@ -9780,13 +10166,27 @@ struct WebApp {
           ForEach(this.workspaceBrowserRoots, (root: WorkspaceBrowserRoot, index: number) => {
             Button(root.label)
               .fontSize(Fs.CAPTION)
+              .labelStyle({
+                maxLines: 1,
+                overflow: TextOverflow.Ellipsis,
+                minFontSize: Fs.CAPTION_XS,
+                maxFontSize: Fs.CAPTION,
+                heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+              })
               .backgroundColor(index === this.workspaceBrowserRootIndex
                 ? $r('sys.color.background_primary') : $r('sys.color.background_secondary'))
               .fontColor(index === this.workspaceBrowserRootIndex
                 ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+              .accessibilitySelected(index === this.workspaceBrowserRootIndex)
+              .id('workspaceBrowserRoot-' + index)
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserRoot-' + index;
+              })
               .onClick(() => {
                 this.workspaceBrowserSwitchRoot(index);
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M).height(28)
           }, (root: WorkspaceBrowserRoot) => root.path)
         }
         .width('100%')
@@ -9806,27 +10206,43 @@ struct WebApp {
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
             }
-            ForEach(this.workspaceBrowserDirs, (name: string) => {
-              Row({ space: Sp.S }) {
-                SymbolGlyph($r('sys.symbol.folder'))
-                  .fontSize(16) // token-exempt: 目录行图标尺寸
-                  .fontColor([$r('sys.color.brand')])
-                Text(name)
-                  .fontSize(Fs.SECONDARY)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(14) // token-exempt: 目录行箭头尺寸
-                  .fontColor([$r('sys.color.font_tertiary')])
+            ForEach(this.workspaceBrowserDirs, (name: string, index: number) => {
+              /* 目录行改 Button：键盘可聚焦激活，读屏按「按钮 + 目录名」播报。 */
+              Button() {
+                Row({ space: Sp.S }) {
+                  SymbolGlyph($r('sys.symbol.folder'))
+                    .fontSize(16) // token-exempt: 目录行图标尺寸
+                    .fontColor([$r('sys.color.brand')])
+                    .accessibilityLevel('no')
+                  Text(name)
+                    .fontSize(Fs.SECONDARY)
+                    .fontColor($r('sys.color.font_primary'))
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(14) // token-exempt: 目录行箭头尺寸
+                    .fontColor([$r('sys.color.font_tertiary')])
+                    .accessibilityLevel('no')
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Start)
               }
               .width('100%')
               .padding(Sp.S)
               .borderRadius(Radius.S)
               .backgroundColor($r('sys.color.background_primary'))
+              .accessibilityRole(AccessibilityRoleType.BUTTON)
+              .accessibilityText(name)
+              .id('workspaceBrowserDir-' + index)
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserDir-' + index;
+              })
               .onClick(() => {
                 this.workspaceBrowserEnter(name);
               })
+              .type(ButtonType.Normal)
             }, (name: string) => name)
           }
           .width('100%')
@@ -9844,34 +10260,86 @@ struct WebApp {
         Row({ space: Sp.S }) {
           Button('上一级')
             .layoutWeight(1)
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
             .backgroundColor($r('sys.color.background_primary'))
             .fontColor($r('sys.color.font_primary'))
+            .id('workspaceBrowserUp')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserUp';
+            })
             .onClick(() => {
               this.workspaceBrowserUp();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button('新建目录')
             .layoutWeight(1)
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
             .backgroundColor($r('sys.color.background_primary'))
             .fontColor($r('sys.color.font_primary'))
+            .id('workspaceBrowserNewFolder')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserNewFolder';
+            })
             .onClick(() => {
               this.workspaceBrowserCreate();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
 
         Row({ space: Sp.S }) {
           Button('取消')
             .layoutWeight(1)
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
             .backgroundColor($r('sys.color.background_secondary'))
             .fontColor($r('sys.color.font_primary'))
+            .id('workspaceBrowserCancel')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserCancel';
+            })
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: null, error: '' });
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button('就选这个目录')
             .layoutWeight(1)
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
+            .id('workspaceBrowserConfirm')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserConfirm';
+            })
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
       }
@@ -9885,6 +10353,14 @@ struct WebApp {
     .justifyContent(FlexAlign.Center)
     .padding(HarmonySpacing.CONTAINER)
     .backgroundColor('#66000000') // token-exempt: 原生模态遮罩
+    /* 模态焦点隔离：拦截触控穿透，聚焦入口/键盘事件留在弹层（Tab 循环、Escape 取消）。 */
+    .hitTestBehavior(HitTestMode.Default)
+    .focusable(true)
+    .defaultFocus(true)
+    .onKeyEvent((event: KeyEvent): boolean => this.handleWorkspaceBrowserKey(event))
+    /* 对话框语义 + 可读名称（标题同文）；子按钮保持独立可聚焦，不合并成单节点。 */
+    .accessibilityRole(AccessibilityRoleType.DIALOG)
+    .accessibilityText('选择工作区')
   }
 
   private async runScanQr(): Promise<void> {
@@ -9999,6 +10475,11 @@ struct WebApp {
           src: this.startupWebPrepared ? STARTUP_BLANK_URL : this.launchUrl,
           controller: this.controller
         })
+          .id('dshm-web-view')
+          /* 原生模态（目录回退弹层 / 云同步浮层）打开时，底层 Web 禁交互、禁焦并移出读屏树（关闭后恢复）。 */
+          .enabled(!this.nativeModalOpen())
+          .focusable(!this.nativeModalOpen())
+          .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
           .attributeModifier(WEB_CONTEXT_MENU_COMPAT)
           .onTouch((event: TouchEvent): void => { this.trackTitleDrag(event); })
           // 沉浸光感·混合承载（2026-11-17）：网页右键/长按菜单由应用侧接管，
@@ -10378,7 +10859,7 @@ struct WebApp {
         .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
           preferType: SheetType.CENTER, width: 460, height: 448, showClose: false, dragBar: false,
           systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.aboutOpen = false; }
+          onDisappear: (): void => { this.aboutOpen = false; this.restoreShellFocus(); }
         })
 
 
@@ -10463,6 +10944,8 @@ struct WebApp {
         })
         .hitTestBehavior(this.desktopStartupComplete ? HitTestMode.None : HitTestMode.Default)
         .id('dshm-startup-progress')
+        .enabled(!this.nativeModalOpen())
+        .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
         .onAppear(() => {
           this.startBrandAnimation();
         })
@@ -10489,15 +10972,20 @@ struct WebApp {
             .fontColor($r('sys.color.font_tertiary'))
             .textAlign(TextAlign.Center)
           Button('重试')
+            .enabled(!this.nativeModalOpen())
+            .focusable(!this.nativeModalOpen())
             .onClick(() => {
               this.retry();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .padding(24)
         .backgroundColor($r('sys.color.background_primary'))
+        .enabled(!this.nativeModalOpen())
+        .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
         .expandSafeArea(this.bottomSafeAreaTypes(), this.bottomSafeAreaEdges())
       }
       if (this.workspaceBrowserOpen) {
@@ -10514,6 +11002,7 @@ struct WebApp {
           onClose: (): void => {
             this.cloudSyncOpen = false;
             this.cloudSyncAutoLogin = false;
+            this.restoreShellFocus();
           }
         })
       }
@@ -10563,3 +11052,4 @@ struct WebApp {
     .expandSafeArea(this.bottomSafeAreaTypes(), this.bottomSafeAreaEdges())
 }
 }
+

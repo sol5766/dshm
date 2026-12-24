@@ -63,6 +63,8 @@ export const FIELD_ALIASES: FieldAliasTable = {
 
 /** 会话列表（可取消；参数为 `_request`） */
 export const SESSION_LIST_ENDPOINT: string = 'session/list';
+/** 会话已不存在（dsh-api-session-controller 的 Agent 查询错误） */
+export const SESSION_NOT_FOUND: string = 'session/not-found';
 /** 会话创建 */
 export const SESSION_CREATE_ENDPOINT: string = 'session/create';
 /** 发送提示词 */
@@ -75,6 +77,8 @@ export const SESSION_RENAME_ENDPOINT: string = 'session/rename';
 export const SESSION_FORK_ENDPOINT: string = 'session/fork';
 /** 修改待发队列中的某一项（编辑 / 移除 / 转为插话） */
 export const SESSION_UPDATE_QUEUE_ENDPOINT: string = 'session/updateQueue';
+/** 已授权会话附件的原始数据。 */
+export const SESSION_ATTACHMENT_ENDPOINT: string = 'session/attachment';
 /**
  * 按游标读取会话记录（**一元**）。
  *
@@ -83,12 +87,18 @@ export const SESSION_UPDATE_QUEUE_ENDPOINT: string = 'session/updateQueue';
  * （D2 §8.7.23），因此它给"读会话内容"提供了一条不依赖长连接的兜底通路。
  */
 export const SESSION_PAGE_ENDPOINT: string = 'session/page';
+/** 近期会话事件及其一致性游标。需要更早记录时，从该游标继续调用 session/page。 */
+export const SESSION_EVENTS_ENDPOINT: string = 'session/events';
 /** 会话轨迹流（**流式**，必须走 mux 载体） */
 export const SESSION_FOLLOW_ENDPOINT: string = 'session/follow';
+/** Observe live projections for one session after its history baseline. */
+export const SESSION_OBSERVE_PROJECTIONS_ENDPOINT: string = 'session/observeProjections';
 /** 审批/提问控制流（**流式**） */
 export const SESSION_CONTROL_ENDPOINT: string = 'session/control';
 /** 设置描述（无参数） */
 export const SETTINGS_DESCRIBE_ENDPOINT: string = 'settings/describe';
+/** 合并顶层字段。Agent 预设默认值占用独立的顶层标量。 */
+export const SETTINGS_UPDATE_ENDPOINT: string = 'settings/update';
 
 /**
  * 设置写入（有序路径操作）。
@@ -172,15 +182,20 @@ export const WORKSPACE_CREATE_ENDPOINT: string = 'workspace/create';
 export const WORKSPACE_FOLLOW_ENDPOINT: string = 'workspace/follow';
 /** 删除一个工作区注册（请求 `{workspaceId}`，回复 `{deleted:true}`） */
 export const WORKSPACE_DELETE_ENDPOINT: string = 'workspace/delete';
+/** Rename a registered workspace by its id and its new title. */
+export const WORKSPACE_RENAME_ENDPOINT: string = 'workspace/rename';
 /**
  * 归档一个会话（请求 `{sessionId}`，回复 `{archivedSessionIds}`——**完整**归档集合）。
  * 官方语义是"注册表全局归档集"：客户端按它把会话从常规列表里过滤掉。
  */
 export const WORKSPACE_ARCHIVE_SESSION_ENDPOINT: string = 'workspace/archiveSession';
+export const WORKSPACE_PIN_SESSION_ENDPOINT: string = 'workspace/pinSession';
+export const WORKSPACE_UNPIN_SESSION_ENDPOINT: string = 'workspace/unpinSession';
 /**
  * 取消归档一个会话（请求 {sessionId}，回复 {archivedSessionIds}——完整归档集合）。
  */
 export const WORKSPACE_UNARCHIVE_SESSION_ENDPOINT: string = 'workspace/unarchiveSession';
+export const SESSION_STATUS_MARK_ENDPOINT: string = 'sessionStatus/mark';
 
 /**
  * 技能清单（E135）。请求 `{request:{scope?}}`（REQUEST 形态），回复为技能摘要列表。
@@ -209,6 +224,7 @@ export const AGENT_PRESETS_COPY_ENDPOINT: string = 'agentPresets/copy';
 export const AGENT_PRESETS_DELETE_ENDPOINT: string = 'agentPresets/deletePreset';
 /** 读取一个预设的内容（只读查看器用） */
 export const AGENT_PRESETS_READ_ENDPOINT: string = 'agentPresets/read';
+export const AGENT_PRESETS_SELECT_ENDPOINT: string = 'agentPresets/select';
 
 /*
  * ── 模型提供方（E178：官方 Models 页的数据源）─────────────────────────────
@@ -221,6 +237,7 @@ export const AGENT_PRESETS_READ_ENDPOINT: string = 'agentPresets/read';
  */
 /** 已注册的路由（当前可用的提供方） */
 export const LLM_LIST_PROVIDERS_ENDPOINT: string = 'llm/listProviders';
+export const LLM_DISCOVER_MODELS_ENDPOINT: string = 'llm/discoverModels';
 /** 声明出来的**可配置**提供方（"添加提供方"的目录；NONE 形态，无参数） */
 export const LLM_LIST_CONFIGURABLE_PROVIDERS_ENDPOINT: string = 'llm/listConfigurableProviders';
 
@@ -287,6 +304,11 @@ export const COMMANDS_LIST_ENDPOINT: string = 'commands/list';
 export const FILE_REFERENCES_LIST_ENDPOINT: string = 'fileReferences/list';
 /** 可 `@` 提及的会话候选（与文件候选是两个不同端点，不能互相替代） */
 export const SESSION_REFERENCE_CANDIDATES_ENDPOINT: string = 'sessionReferenceResolver/candidates';
+
+export const JOB_LIST_ENDPOINT: string = 'job/list';
+export const JOB_FOLLOW_ENDPOINT: string = 'job/follow';
+export const JOB_KILL_ENDPOINT: string = 'job/kill';
+export const REMOTE_ACCESS_FOLLOW_ENDPOINT: string = 'remoteAccess/follow';
 
 /** 只读探测端点（用于连通性与能力探测；均为无副作用调用） */
 export const READONLY_PROBE_ENDPOINTS: string[] = [
@@ -439,6 +461,15 @@ export const GATEWAY_SIGNATURE_INVALID: string = 'gateway/signature-invalid';
 export const GATEWAY_ARGUMENTS_INVALID: string = 'gateway/arguments-invalid';
 /** 参数值未通过边界校验（调用方错误，绝不重试） */
 export const GATEWAY_INPUT_INVALID: string = 'gateway/input-invalid';
+
+/** rc.4 wraps SESSION_QUERY_SEARCH_DISABLED in a generic gateway error with no structured cause.
+ * Only the exact provider failure denotes an intentionally disabled, optional full-text index.
+ */
+export function sessionSearchIndexDisabled(code: string, message: string): boolean {
+  return code === 'gateway/internal' &&
+    message === 'session search failed: SessionQueryError: session search is disabled: ' +
+      'this deployment configures the session-query index with openAt "never"';
+}
 
 /**
  * 诊断页「协议旁路日志」的演示行。

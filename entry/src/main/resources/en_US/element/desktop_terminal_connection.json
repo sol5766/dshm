@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_terminal_connecting",
+      "value": "Connecting…"
+    },
+    {
+      "name": "desktop_terminal_disconnected",
+      "value": "Disconnected."
+    },
+    {
+      "name": "desktop_terminal_reconnect",
+      "value": "Reconnect"
+    },
+    {
+      "name": "desktop_terminal_unavailable",
+      "value": "Unavailable"
+    },
+    {
+      "name": "desktop_terminal_process_error",
+      "value": "Terminal error: %s"
+    }
+  ]
+}

@@ -18,6 +18,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
+import { Fs, Radius } from '../ui/Tokens';
 
 const TAG: string = 'BrowserSurface';
 const DOMAIN: number = 0x0000;
@@ -243,8 +244,9 @@ export struct BrowserSurfaceHost {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
-            Button('返回聊天')
-              .fontSize(12)
+            Button($r('app.string.platform_browser_back_to_chat'), { type: ButtonType.Normal })
+              .borderRadius(Radius.M)
+              .fontSize(Fs.CAPTION)
               .height(32)
               .backgroundColor($r('sys.color.background_secondary'))
               .fontColor($r('sys.color.font_primary'))

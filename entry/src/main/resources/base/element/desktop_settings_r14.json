@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_settings_r14_model_picker_switch_failed",
+      "value": "无法切换模型"
+    },
+    {
+      "name": "desktop_settings_r14_model_picker_team_entry",
+      "value": "智能体团队协作"
+    },
+    {
+      "name": "desktop_settings_r14_model_picker_team_on",
+      "value": "开启"
+    },
+    {
+      "name": "desktop_settings_r14_model_picker_team_off",
+      "value": "关闭"
+    },
+    {
+      "name": "desktop_settings_r14_diagnostics_note",
+      "value": "bm、aa、hilog、hidumper 或 hdc 不可用时，不模拟系统命令结果。本页与导出的本应用报告是 DSHM 的诊断出口；报告不是整机系统日志。"
+    }
+  ]
+}

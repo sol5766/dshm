@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_install_build_approval_title",
+      "value": "Install scripts need permission"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_description",
+      "value": "These packages have install scripts that pnpm did not run."
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_consequence",
+      "value": "Once allowed, the scripts run here with your permissions, and the permission is saved in this profile."
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_caution",
+      "value": "Allow only packages you trust."
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_retry",
+      "value": "Allow these scripts and retry"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_receipt",
+      "value": "Install scripts allowed for %1$s"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_stale",
+      "value": "The pending install scripts have changed. Retry to review the current list."
+    }
+  ]
+}

@@ -1,0 +1,630 @@
+// 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
+import { KeyCode } from '@kit.InputKit';
+import { accessibility } from '@kit.AccessibilityKit';
+import type { DesktopReferenceCrumb } from './DesktopReferences';
+import type { DesktopModelFailure } from './DesktopModelCatalog';
+import { Fs, Radius } from 'appstate';
+import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
+import { desktopFocusBox } from './DesktopFocus';
+
+/** 本文件局部排版常量：platform/appstate 无等值绝对行高与 8 号徽标 token，锁定原像素值。 */
+const PALETTE_FONT_BADGE: number = 8;
+const PALETTE_LINE_BADGE: number = 10;
+const PALETTE_LINE_SKILL_GROUP: number = 15;
+const PALETTE_LINE_MICRO: number = 16;
+const PALETTE_LINE_COMPACT: number = 20;
+const PALETTE_LINE_CAPTION: number = 18;
+
+export interface DesktopPaletteRow {
+  id: string;
+  title: ResourceStr;
+  detail: ResourceStr;
+  section: string;
+  alias?: string;
+  checked?: boolean;
+  icon?: Resource;
+  drill?: boolean;
+  userOnly?: boolean;
+  groupLabel?: string;
+  groupId?: string;
+  badge?: ResourceStr;
+  /** R205 P1.1：贡献行禁用态；禁用行不可点选、不承接高亮。 */
+  disabled?: boolean;
+}
+
+@Component
+export struct DesktopCommandPalette {
+  @Prop rows: DesktopPaletteRow[] = [];
+  @Prop modelFailures: DesktopModelFailure[] = [];
+  @Prop highlight: number = 0;
+  /** 加号 launcher 模式标记；加号与斜杠输入已共用同一命令行，保留属性兼容外部调用。 */
+  @Prop launcher: boolean = false;
+  @Prop viewMode: string = '';
+  @Prop crumbs: DesktopReferenceCrumb[] = [];
+  @Prop filter: string = '';
+  @Prop loading: boolean = false;
+  @Prop @Watch('syncErrorAnnouncement') error: string = '';
+  @Prop @Watch('syncErrorAnnouncement') skillError: boolean = false;
+  @Prop riskPreset: string = '';
+  @Prop agreed: boolean = false;
+  @State private riskCancelHovered: boolean = false;
+  @State private riskConfirmHovered: boolean = false;
+  @State private drillHovered: number = -1;
+  /**
+   * 宿主实测的输入卡正文宽度。ArkUI 弹层里的百分比按窗口约束解析，`width('100%')`
+   * 会撑满窗口而不是贴合输入卡，所以宽度由宿主按 RichEditor 的 onAreaChange 结果传入。
+   */
+  @Prop hostWidth: number = 0;
+  scroller: Scroller = new Scroller();
+  onPick: (id: string) => void = (_id: string): void => {};
+  onDrill: (id: string) => void = (_id: string): void => {};
+  onCrumb: (text: string) => void = (_text: string): void => {};
+  onFilter: (value: string) => void = (_value: string): void => {};
+  onHighlight: (index: number) => void = (_index: number): void => {};
+  onRetry: () => void = (): void => {};
+  onModelsSettings: () => void = (): void => {};
+  onBack: () => void = (): void => {};
+  onAgree: (value: boolean) => void = (_value: boolean): void => {};
+  onKey: (event: KeyEvent) => boolean = (_event: KeyEvent): boolean => false;
+  private announcedError: string = '';
+  private searchPreview: string = '';
+  /** 面板挂载后首轮焦点调度定时器与轮次守卫：过期轮次的延时回调不得覆盖新一轮焦点。 */
+  private focusTimer: number = -1;
+  private focusRevision: number = 0;
+
+  /** TextInput 的 previewText 表示 IME 正在组字；非空时保护候选键不被弹层消费。 */
+  private onSearchChange(value: string, preview?: PreviewText): void {
+    const pending: string = preview !== undefined ? preview.value : '';
+    this.searchPreview = pending;
+    // 组字期间 value 含未定稿候选，此时回写外部 filter 会让受控 TextInput 重置文本。
+    if (pending.length > 0) { return; }
+    if (value !== this.filter) { this.onFilter(value); }
+  }
+
+  private searchGuard(keyCode: number): boolean {
+    return keyCode === KeyCode.KEYCODE_ENTER || keyCode === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      keyCode === KeyCode.KEYCODE_TAB || keyCode === KeyCode.KEYCODE_ESCAPE ||
+      keyCode === KeyCode.KEYCODE_DPAD_UP || keyCode === KeyCode.KEYCODE_DPAD_DOWN ||
+      keyCode === KeyCode.KEYCODE_DPAD_LEFT || keyCode === KeyCode.KEYCODE_DPAD_RIGHT;
+  }
+
+  private onSearchKey(event: KeyEvent): boolean {
+    if (this.searchPreview.length > 0 && this.searchGuard(event.keyCode)) { return false; }
+    return this.onKey(event);
+  }
+
+  /** 行内按钮的焦点 key：与 OptionRow / ReferenceRow 上的 .key 一一对应。 */
+  private rowFocusKey(index: number): string {
+    if (this.viewMode === 'reference') { return 'desktopPaletteChoice-' + index; }
+    const row: DesktopPaletteRow | undefined = this.rows[index];
+    return row === undefined ? '' : 'desktopSlashOption-' + row.id;
+  }
+
+  /** 面板挂载后首个可聚焦控件：model/permission 自带搜索框，其余模式落首行。 */
+  private firstFocusKey(): string {
+    if (this.viewMode === 'model' || this.viewMode === 'permission') { return 'desktopSlashSearch'; }
+    return this.rowFocusKey(0);
+  }
+
+  private clearFocusTimer(): void {
+    if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); }
+    this.focusTimer = -1;
+  }
+
+  aboutToDisappear(): void { this.clearFocusTimer(); }
+
+  /**
+   * 面板挂载后把焦点落到首个可聚焦控件。commands/reference 的筛选仍由输入卡承担，
+   * 打开后保留输入卡焦点、不把焦点拉进面板；model/permission 面板自带搜索框，落进搜索框。
+   * 过期轮次 / 已卸载时不覆盖新一轮焦点。
+   */
+  private schedulePanelFocus(): void {
+    this.clearFocusTimer();
+    if (this.viewMode !== 'model' && this.viewMode !== 'permission') { return; }
+    const revision: number = ++this.focusRevision;
+    let timerId: number = -1;
+    timerId = setTimeout((): void => {
+      this.focusTimer = -1;
+      if (this.focusRevision !== revision) { return; }
+      const target: string = this.firstFocusKey();
+      if (target.length === 0) { return; }
+      try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
+    }, 0);
+    this.focusTimer = timerId;
+  }
+
+  /** 键盘导航后把焦点环跟随高亮行；弹层已关闭 / 行不可用时静默落空。 */
+  private focusHighlightedRow(): void {
+    const target: string = this.rowFocusKey(this.highlight);
+    if (target.length === 0) { return; }
+    try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
+  }
+
+  /**
+   * 容器级键盘兜底：行按钮持有焦点（或 Tab 进入面板）后，按键不再回落输入卡；
+   * Tab / 方向键 / Enter / Escape 统一转交父级 paletteKey 动作，高亮与滚动仍由父级维护。
+   * 组字保护沿用搜索框口径：IME 预编辑期间不消费受保护键。
+   */
+  private containerKey(event: KeyEvent): boolean {
+    if (this.searchPreview.length > 0 && this.searchGuard(event.keyCode)) { return false; }
+    const confirm = event.type === KeyType.Down &&
+      (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER);
+    if (confirm && (this.viewMode === 'commands' || this.viewMode === 'reference') && !this.loading) {
+      const row: DesktopPaletteRow | undefined = this.rows[this.highlight];
+      if (row !== undefined && row.disabled !== true) {
+        if (this.viewMode === 'reference' && row.drill === true) { this.onDrill(row.id); }
+        else { this.onPick(row.id); }
+        return true;
+      }
+    }
+    const consumed: boolean = this.onKey(event);
+    if (!consumed || event.type !== KeyType.Down) { return consumed; }
+    const navigated: boolean = event.keyCode === KeyCode.KEYCODE_DPAD_UP ||
+      event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_LEFT ||
+      event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT || event.keyCode === KeyCode.KEYCODE_ENTER ||
+      event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER || event.keyCode === KeyCode.KEYCODE_TAB;
+    if (!navigated) { return consumed; }
+    this.focusHighlightedRow();
+    return consumed;
+  }
+
+  private modelFailureName(failure: DesktopModelFailure): ResourceStr {
+    return failure.id === 'deepseek-account' ? $r('app.string.desktop_chat_model_account_provider') : failure.name;
+  }
+
+  private failureCache: DesktopModelFailure[] = [];
+  private failureCacheInput: DesktopModelFailure[] | undefined = undefined;
+  private failureCacheKey: string = '';
+
+  private visibleModelFailures(): DesktopModelFailure[] {
+    const key = this.viewMode + '|' + String(this.loading) + '|' + this.error + '|' + String(this.skillError) + '|' + this.filter;
+    if (this.failureCacheInput === this.modelFailures && this.failureCacheKey === key) { return this.failureCache; }
+    this.failureCacheInput = this.modelFailures;
+    this.failureCacheKey = key;
+    if (this.viewMode !== 'model' || this.loading || this.error || this.skillError) {
+      this.failureCache = [];
+      return this.failureCache;
+    }
+    const query = this.filter.trim().toLowerCase();
+    if (query.length === 0) {
+      this.failureCache = this.modelFailures;
+      return this.failureCache;
+    }
+    this.failureCache = this.modelFailures.filter((failure: DesktopModelFailure): boolean => {
+      return failure.id.toLowerCase().includes(query) || failure.name.toLowerCase().includes(query) ||
+        failure.message.toLowerCase().includes(query);
+    });
+    return this.failureCache;
+  }
+
+  /** PopupSelectView.tsx:179 错误 `role="alert"`：面板内加载失败出现时播报一次。 */
+  private syncErrorAnnouncement(): void {
+    const message: ResourceStr = this.error ? this.error : this.skillError ? $r('app.string.desktop_skills_failed') : '';
+    if (message === '') { this.announcedError = ''; return; }
+    const key = typeof message === 'string' ? 'text:' + message : 'res:' + message.id;
+    if (key === this.announcedError) { return; }
+    this.announcedError = key;
+    const bundle: string | undefined = this.getUIContext().getHostContext()?.applicationInfo.name;
+    if (bundle === undefined) { return; }
+    const event: accessibility.EventInfo =
+      new accessibility.EventInfo('announceForAccessibilityNotInterrupt', bundle, 'common');
+    if (typeof message === 'string') { event.textAnnouncedForAccessibility = message; }
+    else { event.textResourceAnnouncedForAccessibility = message; }
+    accessibility.sendAccessibilityEvent(event).catch((): void => {});
+  }
+
+  /** ResourceStr 不能拼接，也不能直接判真；拼 key / 传 $r 参数前先收窄成 string。 */
+  private textValue(value: ResourceStr): string {
+    return typeof value === 'string' ? value : '';
+  }
+
+  /** detail 可能是 Resource（本地化说明）或 string（模型、权限、引用行）。 */
+  private detailVisible(row: DesktopPaletteRow): boolean {
+    const detail = row.detail;
+    return typeof detail === 'string' ? detail.length > 0 : true;
+  }
+
+  /** section 只作为分组键，展示时按应用语言出词。 */
+  private sectionText(section: string): ResourceStr {
+    switch (section) {
+      case 'session': return $r('app.string.desktop_palette_section_session');
+      case 'file': return $r('app.string.desktop_palette_section_file');
+      case 'add': return $r('app.string.desktop_palette_section_add');
+      case 'command': return $r('app.string.desktop_palette_section_command');
+      case 'provider': return $r('app.string.desktop_native_plugin_surface_title');
+      default: return $r('app.string.desktop_skills_label');
+    }
+  }
+
+  /** MenuView.module.css `.item`：命令行 34 高 / 6 8 内距；PopupSelectView.module.css `.row`：子菜单行 28 高 / 5 7 内距。 */
+  private optionHeight(): number {
+    return this.viewMode === 'commands' ? 34 : 28;
+  }
+
+  private optionPadding(): Padding {
+    if (this.viewMode === 'commands') {
+      const commandsPadding: Padding = { left: 8, right: 8, top: 6, bottom: 6 };
+      return commandsPadding;
+    }
+    const menuPadding: Padding = { left: 7, right: 7, top: 5, bottom: 5 };
+    return menuPadding;
+  }
+
+  /** 菜单别名紧邻标题且不带斜杠，兼容宿主旧值里的前导斜杠。 */
+  private optionAlias(row: DesktopPaletteRow): string {
+    const raw = row.alias;
+    if (raw === undefined || raw.length === 0) { return ''; }
+    return raw.startsWith('/') ? raw.substring(1) : raw;
+  }
+
+  private resourceKey(value: ResourceStr): string {
+    return typeof value === 'string' ? 'text:' + value : 'res:' + value.id;
+  }
+
+  private badgeKey(badge: ResourceStr | undefined): string {
+    if (badge === undefined) { return ''; }
+    return this.resourceKey(badge);
+  }
+
+  @Builder
+  private SectionHeading(section: string, index: number) {
+    if (section === 'skill') {
+      // MenuView.module.css `.groupTitle`：padding 6px 8px、11/15、label-tertiary。
+      Text(this.sectionText(section)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_SKILL_GROUP).width('100%')
+        .fontColor($r('app.color.desktop_surface_label_tertiary'))
+        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+    } else {
+      // MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
+      // 11/16/500 label-tertiary；非首组 margin-top 3。
+      Text(this.sectionText(section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
+        .fontWeight(500).width('100%').fontColor($r('app.color.desktop_surface_label_tertiary'))
+        .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
+    }
+  }
+
+  @Builder
+  private ReferenceRow(row: DesktopPaletteRow, index: number) {
+    Column() {
+      if (index === 0 || this.rows[index - 1].section !== row.section) {
+        this.SectionHeading(row.section, index)
+      }
+      Row() {
+        // WebUI MenuView.module.css `.item`：min-height 34、padding 6px 8px、gap 6、13/20。
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          Row({ space: 6 }) {
+            if (row.icon !== undefined) {
+              Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+                .colorFilter($r('app.color.desktop_menu_icon'))
+            }
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(PALETTE_LINE_COMPACT)
+              .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
+            if (this.detailVisible(row)) {
+              // WebUI `.itemDescription`：12/18 label-tertiary、右对齐、占余下宽度。
+              Text(row.detail).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
+            }
+            if (row.drill === true && this.highlight === index) {
+              // MenuView.module.css `.trailing/.drillHintText/.drillHint`：激活行才显示 Tab 提示。
+              if (!this.detailVisible(row)) { Blank() }
+              Row({ space: 3 }) {
+                Text($r('app.string.desktop_palette_drill_hint')).fontSize(Fs.CAPTION_XS).lineHeight(PALETTE_LINE_MICRO)
+                  .fontColor($r('app.color.desktop_surface_label_caption')).maxLines(1)
+                Text($r('app.string.desktop_palette_drill_key')).fontSize(Fs.CAPTION_XS).lineHeight(PALETTE_LINE_MICRO)
+                  .fontColor($r('app.color.desktop_surface_label_caption'))
+                  .padding({ left: 4, right: 4 }).borderRadius(DESKTOP_RADIUS_XS)
+                  .backgroundColor($r('app.color.desktop_surface_hover'))
+              }.flexShrink(0)
+            }
+          }.width('100%')
+        }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
+          .padding({ left: 8, right: row.drill === true ? 0 : 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+          .focusOnTouch(false).focusable(true).focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => {
+            if (hovered && this.highlight !== index) { this.onHighlight(index); }
+          })
+          .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
+        if (row.drill === true) {
+          // MenuView.module.css `.drill`：18×18、radius-xs、menu-icon，悬停 interactive-bg-hover + label-primary。
+          Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
+              .colorFilter(this.drillHovered === index ? $r('app.color.desktop_surface_label_primary') :
+                $r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+          }.key('desktopReferenceDrill-' + index).width(18).height(18).padding(0).margin({ left: 6, right: 8 })
+            .borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false).focusBox(desktopFocusBox())
+            .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title)))
+            .backgroundColor(this.drillHovered === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => {
+              if (hovered) {
+                this.drillHovered = index;
+                if (this.highlight !== index) { this.onHighlight(index); }
+              } else if (this.drillHovered === index) {
+                this.drillHovered = -1;
+              }
+            })
+            .onClick((): void => { this.onDrill(row.id); })
+        }
+      }.width('100%').height(34).borderRadius(Radius.M)
+        .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+    }.width('100%')
+  }
+
+  @Builder
+  private ModelFailureRow(failure: DesktopModelFailure, index: number) {
+    Column() {
+      Text(this.modelFailureName(failure)).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+        .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text($r('app.string.desktop_palette_load_error', failure.message)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
+        .fontColor($r('app.color.desktop_state_error_primary')).maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }.key('desktopPaletteModelFailure-' + index).width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ left: 7, right: 7, top: 5, bottom: 5 })
+  }
+
+  @Builder
+  private ModelFailureList() {
+    Scroll() {
+      Column() {
+        ForEach(this.visibleModelFailures(), (failure: DesktopModelFailure, index: number): void => {
+          this.ModelFailureRow(failure, index)
+        }, (failure: DesktopModelFailure, index: number): string => index + ':' + failure.id + ':' +
+          this.resourceKey(this.modelFailureName(failure)) + ':' + failure.message)
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').constraintSize({ maxHeight: 320 }).scrollBar(BarState.Auto)
+    .fadingEdge(true)
+    .align(Alignment.TopStart)
+  }
+
+  @Builder
+  private OptionRow(row: DesktopPaletteRow, index: number) {
+    Column() {
+      if (row.section && (index === 0 || this.rows[index - 1].section !== row.section)) {
+        this.SectionHeading(row.section, index)
+      }
+      // PopupSelectView 的 MenuGroup：分组标题与现有行同列，不额外增加可点击行。
+      if (this.viewMode !== 'commands' && row.groupLabel !== undefined && row.groupLabel.length > 0 &&
+        (index === 0 || this.rows[index - 1].groupLabel !== row.groupLabel ||
+          this.rows[index - 1].groupId !== row.groupId)) {
+        Text(row.groupLabel).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO).fontWeight(500).width('100%')
+          .fontColor($r('app.color.desktop_surface_label_tertiary'))
+          .padding({ left: 7, right: 7, top: 4, bottom: 2 })
+          .margin({ top: index > 0 && this.rows[index - 1].groupLabel !== undefined ? 3 : 0 })
+      }
+      // 加号与斜杠输入共用同一命令行（MenuView.module.css `.item`）：左侧只用宿主已有的
+      // row.icon（无图标的自定义行不补图标），标题后紧邻无斜杠别名，说明占余宽右对齐。
+      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+        Row({ space: 6 }) {
+          if (this.viewMode === 'commands') {
+            if (row.icon !== undefined) {
+              Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false)
+                .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+            }
+            Text(row.title).fontSize(Fs.COMPACT).lineHeight(PALETTE_LINE_COMPACT)
+              .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '40%' })
+            if (this.optionAlias(row) !== '') {
+              Text(this.optionAlias(row)).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: '20%' })
+            }
+            if (this.detailVisible(row) || row.userOnly === true) {
+              Text() {
+                if (row.userOnly === true) {
+                  Span($r('app.string.desktop_skills_user_only'))
+                }
+                if (row.userOnly === true && this.detailVisible(row)) { Span(' · ') }
+                if (this.detailVisible(row)) { Span(row.detail) }
+              }.fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.End)
+            }
+          } else {
+            // PopupSelectView.module.css `.row`：12 标签 + 11 说明（紧随标签、左对齐）+ 尾随 check。
+            Text(row.title).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+              .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+            if (row.badge !== undefined) {
+              // PopupSelectView.module.css `.badge`：8/10/600、label-tertiary、上标贴近标题。
+              Text(row.badge).fontSize(PALETTE_FONT_BADGE).lineHeight(PALETTE_LINE_BADGE).fontWeight(600).letterSpacing(0.2)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .alignSelf(ItemAlign.Start).margin({ top: -1 }).flexShrink(0)
+            }
+            if (this.detailVisible(row)) {
+              Text(row.detail).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.Start)
+            }
+            if (row.checked === true) {
+              if (!this.detailVisible(row)) { Blank() }
+              Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+            }
+          }
+        }.width('100%')
+      }.key('desktopSlashOption-' + row.id).width('100%').height(this.optionHeight())
+        .padding(this.optionPadding()).borderRadius(Radius.M)
+        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .enabled(row.disabled !== true).focusable(row.disabled !== true)
+        .opacity(row.disabled === true ? 0.4 : 1)
+        .accessibilitySelected(this.highlight === index)
+        .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .hoverEffect(HoverEffect.None)
+        .onHover((hovered: boolean): void => {
+          if (hovered && this.highlight !== index && row.disabled !== true) { this.onHighlight(index); }
+        })
+        .onClick((): void => {
+          if (row.disabled === true) { return; }
+          this.onPick(row.id);
+        }).fontSize(Fs.SECONDARY)
+    }.width('100%')
+  }
+
+  build() {
+    // WebUI 卡内没有纵向 gap（MenuView.module.css `.menu` 只有 padding 4px），间距由
+    // 搜索框 margin 2/3、分区标题 margin-top 3、面包屑 margin-bottom 2 各自承担。
+    Column() {
+      if (this.riskPreset) {
+        // 危险确认段仍保持自己的 4 节奏，放进独立 gap 容器，不随根 gap 归零。
+        Column({ space: 4 }) {
+          Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_title') :
+            $r('app.string.desktop_permission_full_title')).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+          Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_risk') :
+            $r('app.string.desktop_permission_full_risk')).fontSize(Fs.COMPACT)
+            .fontColor($r('sys.color.font_secondary')).width('100%')
+          Row({ space: 4 }) {
+            Checkbox().key('desktopPermissionRiskAck').select(this.agreed).onChange(this.onAgree)
+              .accessibilityText($r('app.string.desktop_permission_risk_ack'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+            Text($r('app.string.desktop_permission_risk_ack')).fontSize(Fs.COMPACT)
+          }.width('100%')
+          Row({ space: 6 }) {
+            Blank()
+            // RiskConfirmation.tsx:54-59 + Button.module.css：cancel=outline md（h36/r12/pad 0 14/minW 72/0.5 border-l3/hover），
+            // confirm=primary md（minW 136/label-primary 底/foreground 字/hover primary-hover/disabled .4）。
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Text($r('app.string.desktop_permission_risk_cancel')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+                .fontColor($r('app.color.desktop_surface_label_primary'))
+            }
+              .key('desktopPermissionRiskCancel').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+              .borderRadius(Radius.M).constraintSize({ minWidth: 72 })
+              .backgroundColor(this.riskCancelHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              .onHover((hovered: boolean): void => { this.riskCancelHovered = hovered; })
+              .onClick(this.onBack).hoverEffect(HoverEffect.None)
+              .focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Text(this.riskPreset === 'auto' ? $r('app.string.desktop_permission_auto_enable') :
+                $r('app.string.desktop_permission_full_enable')).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Button.module.css `.button` 14/22
+                .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+            }.key('desktopPermissionRiskConfirm').height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 })
+              .borderRadius(Radius.M).constraintSize({ minWidth: 136 })
+              .backgroundColor(this.riskConfirmHovered && this.agreed ?
+                $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
+              .enabled(this.agreed).opacity(this.agreed ? 1 : 0.4)
+              .onHover((hovered: boolean): void => { this.riskConfirmHovered = hovered; })
+              .onClick((): void => { this.onPick('confirm'); }).hoverEffect(HoverEffect.None)
+              .focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
+          }.width('100%')
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      } else {
+        if (this.viewMode === 'reference' && this.crumbs.length > 0) {
+          Scroll() {
+            Row({ space: 2 }) {
+              ForEach(this.crumbs, (crumb: DesktopReferenceCrumb, index: number): void => {
+                if (index > 0) {
+                  Image($r('app.media.dsh_browser_chevron_right_outline')).width(10).height(10).supportSvg2(true)
+                    .accessibilityLevel('no')
+                }
+                Button(crumb.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
+                  .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S)
+                  .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(index < this.crumbs.length - 1)
+                  .onClick((): void => { this.onCrumb(crumb.text); }).hoverEffect(HoverEffect.Auto)
+              }, (crumb: DesktopReferenceCrumb): string => crumb.text)
+            }
+          }.width('100%').padding({ left: 3, right: 3, top: 3, bottom: 5 }).margin({ bottom: 2 })
+          .fadingEdge(true)
+          .border({ width: { bottom: 0.5 }, color: $r('app.color.workspace_border') })
+          .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+        }
+        if (this.viewMode === 'model' || this.viewMode === 'permission') {
+          // WebUI PopupSelectView.module.css `.search`：无底色、无描边、12 号；
+          // 5/7 padding 与 17 字身合出 27 的输入框高度，前置 14 搜索图标。
+          Row({ space: 6 }) {
+            Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).draggable(false)
+              .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
+            TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
+              .layoutWeight(1).height(17).fontSize(Fs.CAPTION).key('desktopSlashSearch')
+              .backgroundColor(Color.Transparent).borderWidth(0).padding(0)
+              .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
+                $r('app.string.desktop_palette_search_permission'))
+              .onChange((value: string, preview?: PreviewText): void => {
+                this.onSearchChange(value, preview);
+              }).onKeyPreIme((event: KeyEvent): boolean => this.onSearchKey(event))
+          }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
+            .alignItems(VerticalAlign.Center)
+        }
+        if (this.loading) {
+          LoadingProgress().key(this.viewMode === 'permission' ? 'desktopPermissionCatalogLoading' : 'desktopSlashLoading')
+            .width(20).height(20).margin(4).color($r('sys.color.font_tertiary'))
+        }
+        if (this.error || this.skillError) {
+          // WebUI ModelSelect.module.css `.error/.warning`：padding 6px 7px、radius 12、
+          // 危险底、state-error-primary、11/16；`.retry` 无描边、600。
+          Row({ space: 6 }) {
+            Text(this.error || $r('app.string.desktop_skills_failed'))
+              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogError' : 'desktopSlashLoadError')
+              .fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+            Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
+              .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.desktop_state_error_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+          }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
+          .backgroundColor($r('app.color.desktop_surface_hover_danger'))
+        } else if (!this.loading && this.rows.length === 0) {
+          if (this.viewMode === 'model' && this.visibleModelFailures().length > 0) {
+            this.ModelFailureList()
+          }
+          if (this.viewMode === 'model' && !this.filter.trim()) {
+            Button($r('app.string.desktop_chat_model_settings'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          } else if (!(this.viewMode === 'model' && this.visibleModelFailures().length > 0)) {
+            // PopupSelectView.module.css `.status`：7/8 内距、12/18 tertiary；模型搜索无结果用上游 search.empty 文案。
+            Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') :
+              this.viewMode === 'model' && this.filter.trim().length > 0 ? $r('app.string.desktop_chat_model_search_empty') :
+                $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+              .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8, top: 7, bottom: 7 })
+          }
+        }
+        if (this.rows.length > 0 && this.viewMode === 'reference') {
+          Scroll(this.scroller) {
+            Column() {
+              ForEach(this.rows, (row: DesktopPaletteRow, index: number): void => {
+                this.ReferenceRow(row, index)
+              }, (row: DesktopPaletteRow, index: number): string => index + ':' + row.id + ':' + this.resourceKey(row.title) +
+                ':' + row.section + ':' + this.textValue(row.detail) + ':' + (row.groupId ?? ''))
+            }.width('100%')
+          }.width('100%').constraintSize({ maxHeight: 400 }).scrollBar(BarState.Auto)
+          .fadingEdge(true)
+          .align(Alignment.TopStart)
+        } else if (this.rows.length > 0) {
+          List({ scroller: this.scroller }) {
+            ForEach(this.rows, (row: DesktopPaletteRow, index: number): void => {
+              ListItem() {
+                this.OptionRow(row, index)
+              }
+            }, (row: DesktopPaletteRow, index: number): string => index + ':' + row.id + ':' + this.resourceKey(row.title) + ':' +
+              row.section + ':' + this.textValue(row.detail) + ':' + row.userOnly + ':' + (row.alias ?? '') + ':' +
+              (row.checked === true ? '1' : '0') + ':' + (row.groupLabel ?? '') + ':' + (row.groupId ?? '') + ':' +
+              this.badgeKey(row.badge) + ':' +
+              (index > 0 ? (this.rows[index - 1].section + '|' + (this.rows[index - 1].groupLabel ?? '') + '|' +
+                (this.rows[index - 1].groupId ?? '')) : '') + ':' +
+              (this.launcher ? 'launcher' : 'slash'))
+            if (this.viewMode === 'model') {
+              ForEach(this.visibleModelFailures(), (failure: DesktopModelFailure, index: number): void => {
+                ListItem() {
+                  this.ModelFailureRow(failure, index)
+                }
+              }, (failure: DesktopModelFailure, index: number): string => 'failure:' + index + ':' + failure.id + ':' +
+                this.resourceKey(this.modelFailureName(failure)) + ':' + failure.message)
+            }
+          }.width('100%').constraintSize({ maxHeight: this.viewMode === 'commands' ? 400 : 320 }).scrollBar(BarState.Auto)
+          .fadingEdge(true)
+        }
+      }
+    }.alignItems(HorizontalAlign.Start).width(this.hostWidth > 0 ? this.hostWidth : '100%')
+    // WebUI 卡宽 = 输入卡宽（MenuView.module.css `.menu` 的 left:0/right:0），下限 220、
+    // 上限不越过父容器。宽度优先取宿主实测的输入卡正文宽度，未测到前退回百分比。
+    .constraintSize({ minWidth: 220, maxWidth: '100%' }).padding(4)
+    // 容器级键盘兜底：行按钮持有焦点或 Tab 进入面板后，Tab/方向/Enter/Escape 在面板内闭环。
+    .focusable(true)
+    .onAppear((): void => { this.schedulePanelFocus(); })
+    .onKeyPreIme((event: KeyEvent): boolean => this.containerKey(event))
+    .onKeyEvent((event: KeyEvent): boolean => this.containerKey(event))
+  }
+}

@@ -86,12 +86,14 @@ export struct CredentialSheet {
             .onClick(() => {
               this.onClose();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           Button(this.busy ? '写入中…' : '保存到 Host')
             .layoutWeight(1)
             .enabled(this.draft.length > 0 && !this.busy)
             .onClick(() => {
               this.onSubmit();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
 
@@ -104,6 +106,7 @@ export struct CredentialSheet {
             .onClick(() => {
               this.onClear();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
 
         if (this.noteOwned && this.note.length > 0) {

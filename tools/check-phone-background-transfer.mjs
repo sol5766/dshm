@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
+import { createPluginCompat } from '../hostcore/app/dshm-plugin-compat.js';
 
 const read = p => readFileSync(p, 'utf8');
 const phone = p => read('phone/src/main/ets/' + p + '.ets');
@@ -27,13 +28,15 @@ const BackgroundTransfer = create();
 BackgroundTransfer.init();
 assert.equal(BackgroundTransfer.enabled(), true);
 let dialog;
-const page = vm.runInNewContext(ts('new class {\n' + method(web, 'private backgroundTransfer') + '\n}'), { BackgroundTransfer });
+const page = vm.runInNewContext(ts('new class {\n' + method(web, 'private backgroundTransfer') + '\n}'),
+  { BackgroundTransfer, dialogMaterial: () => ({}), $r: name => name });
 page.getUIContext = () => ({ showAlertDialog(d) { dialog = d; } });
 /*
  * transferRow 现在用面板的鸿蒙控件（HRow + HSwitch）拼装：这里给它们最小替身，
  * 断言从"button 上的 aria-checked"改成"开关节点的 on 布尔值"（2026-12-13 UI 重写）。
  */
 const ui = {
+  compatLayer: () => ui.compat ?? null,
   jsx: (tag, props, ...children) => ({ tag, props, children }),
   HRow: (props) => ({ tag: 'HRow', props: { ...props } }),
   HSwitch: (props) => ({ tag: 'HSwitch', props: { ...props } }),
@@ -41,7 +44,7 @@ const ui = {
 vm.runInNewContext(panel.slice(panel.indexOf('function transferSnapshot('), panel.indexOf('function FloatingPanel(')), ui);
 const row = () => ui.transferRow(ui.transferSnapshot('read'), {});
 assert.equal(row(), null, 'no phone bridge: hide switch');
-ui.__DSHM_BRIDGES__ = { platformBackgroundTransfer: action => page.backgroundTransfer(action) };
+ui.compat = createPluginCompat({ platformBackgroundTransfer: action => page.backgroundTransfer(action) }, { shell: 'phone' });
 assert.equal(row().props.trailing.props.on, true);
 row().props.onClick();
 assert.equal(BackgroundTransfer.enabled(), true, 'JS cannot silently change the setting');

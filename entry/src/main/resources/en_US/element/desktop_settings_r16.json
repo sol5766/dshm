@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_settings_r16_theme_recovery_unconfirmed",
+      "value": "This change was not confirmed when settings closed"
+    },
+    {
+      "name": "desktop_settings_r16_theme_recovery_unknown_field",
+      "value": "Setting %s"
+    },
+    {
+      "name": "desktop_settings_r16_theme_flush_unwritable",
+      "value": "This field was no longer writable when settings closed, so the draft was not submitted."
+    },
+    {
+      "name": "desktop_settings_r16_theme_flush_missing_field",
+      "value": "The Host snapshot had no such field when settings closed, so the draft was not submitted."
+    },
+    {
+      "name": "desktop_settings_r16_theme_write_failed",
+      "value": "The write did not complete: the connection layer returned an error."
+    },
+    {
+      "name": "desktop_settings_r16_theme_write_failed_retry",
+      "value": "The write did not complete: the connection layer returned an error. Please try again."
+    }
+  ]
+}

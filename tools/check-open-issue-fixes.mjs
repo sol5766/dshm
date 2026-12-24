@@ -154,11 +154,17 @@ ok(accountMenu.includes('addAbout') && accountMenu.includes('openProjectAbout'),
   'PR #47 账号菜单未接入关于本项目');
 for (const form of ['entry', 'tablet']) {
   const web = read(`${form}/src/main/ets/pages/WebApp.ets`);
-  ok(web.includes('WEB_TITLE_SURFACE_JS') && web.includes('bindSheet($$this.aboutOpen')
-    && web.includes('openProjectAbout') && !web.includes('this.TopBar()'),
-    `PR #47 ${form} WebApp 标题面/关于 Sheet/旧 TopBar 清理不完整`);
-  ok(read(`${form}/src/main/ets/view/AboutPanel.ets`).includes('showLicenses'),
-    `PR #47 ${form} AboutPanel 未切换到本页内关于结构`);
+  const panel = read(`${form}/src/main/ets/view/AboutPanel.ets`);
+  ok(web.includes('script: WEB_TITLE_SURFACE_JS') && web.includes('openProjectAbout') && !web.includes('this.TopBar()'),
+    `PR #47 ${form} WebApp 标题面/关于入口/旧 TopBar 清理不完整`);
+  if (form === 'entry') {
+    ok(/if \(this\.aboutOpen\) \{\s*AboutPanel\(\{/.test(web) && web.includes('initialTab: this.aboutTab')
+      && panel.includes("this.activeTab === 'version' ? 'oss' : 'version'"),
+    'PR #47 entry 关于浮层未接入版本与开源声明页');
+  } else {
+    ok(web.includes('bindSheet($$this.aboutOpen') && panel.includes('showLicenses'),
+      'PR #47 tablet 关于 Sheet 未接入版本与开源声明页');
+  }
 }
 /* 三端统一：手机左下角账号菜单也要有「关于本项目」入口与原生 Sheet。 */
 {

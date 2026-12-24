@@ -35,12 +35,12 @@ export struct SessionModelPicker {
 
   build() {
     Column({ space: Sp.XS }) {
-      Text('本会话的模型')
+      Text($r('app.string.desktop_session_model_title'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
       if (this.sessionId.length === 0) {
-        Text('请先在工作区里选中一个会话，再切换模型。')
+        Text($r('app.string.desktop_session_model_select_first'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')

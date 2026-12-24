@@ -36,6 +36,20 @@
       {
         "name": "ohos.arkui.UIMaterial.state",
         "value": "enable"
+      },
+      /**
+       * ArkUI 高性能深浅色切换（API 20+，见官方《应用深浅色适配》）。
+       *
+       * 不开时 `setColorMode` 会让整棵前端树重新执行 build、重新设置属性；
+       * 工作台体量大，真机表现为切主题时整窗卡住一拍。开启后只更新必要的
+       * 颜色属性（`$r('app.color.*')` / `$r('sys.color.*')`），不再全量重建。
+       *
+       * 约束：属性里不能靠“函数实时读系统色”返回不同值；本仓的颜色都由
+       * `appearance` 状态或资源限定词决定，满足条件。
+       */
+      {
+        "name": "configColorModeChangePerformanceInArkUI",
+        "value": "true"
       }
     ],
     "requestPermissions": [
@@ -338,6 +352,21 @@
         }
       }
     ],
+    /*
+     * R238 合并兼容：本机 DevEco SDK 26.0.0.105（2026-10-27）的 PermissionDefinitions 尚无
+     * `ohos.permission.LOCAL_DEBUG_OTHER_APPS`（上游 2026-12-22 新增的系统受限权限，DSHM1222 Profile 已含 ACL）。
+     * hvigor 预构建校验要求 requestPermissions 中的权限必须在 SDK 表或此处 definePermissions 声明，
+     * 否则 ArkTS 编译门禁直接报 THE_..._MUST_BE_A_VALUE。此处按 SDK 表同格式补声明，待 SDK 更新后可移除。
+     */
+    "definePermissions": [
+      {
+        "name": "ohos.permission.LOCAL_DEBUG_OTHER_APPS",
+        "grantMode": "system_grant",
+        "availableLevel": "system_basic",
+        "provisionEnable": true,
+        "distributedSceneEnable": false
+      }
+    ],
     "abilities": [
       {
         "name": "EntryAbility",
@@ -571,7 +600,7 @@
         "name": "ShareReceiverAbility",
         "srcEntry": "./ets/share/ShareReceiverAbility.ets",
         "type": "share",
-        "description": "接收其他应用分享的文本、图片或文件",
+        "description": "$string:share_receiver_desc",
         "exported": true,
         "label": "$string:EntryAbility_label",
         "icon": "$media:layered_image",

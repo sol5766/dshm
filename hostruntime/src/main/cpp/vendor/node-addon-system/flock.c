@@ -156,6 +156,10 @@ static napi_value try_lock(napi_env env, napi_callback_info info) {
   return NULL;
 }
 
+#ifdef DSHM_STORAGE_AUTHORITY
+napi_status dshm_define_storage_authority(napi_env env, napi_value exports);
+#endif
+
 NAPI_MODULE_INIT() {
   napi_value function;
   if (napi_create_function(env, "tryLock", NAPI_AUTO_LENGTH, try_lock,
@@ -163,5 +167,8 @@ NAPI_MODULE_INIT() {
       napi_set_named_property(env, exports, "tryLock", function) != napi_ok) {
     return NULL;
   }
+#ifdef DSHM_STORAGE_AUTHORITY
+  if (dshm_define_storage_authority(env, exports) != napi_ok) return NULL;
+#endif
   return exports;
 }

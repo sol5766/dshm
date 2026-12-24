@@ -36,6 +36,7 @@ export struct HubBanner {
   @Prop streams: number = 0;
   /** 协议旁路日志尾部（可为空数组） */
   @Prop traceTail: string[] = [];
+  @Prop codeFamily: string = 'monospace';
 
   onOpenDiagnostics: () => void = () => {
   };
@@ -43,15 +44,15 @@ export struct HubBanner {
   build() {
     Column({ space: Sp.XS }) {
       Row({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-          .fontSize(HarmonyIconSize.STATUS)
-          .fontColor([$r('sys.color.warning')])
+        Image($r('app.media.dsh_action_card_warning')).width(16).height(16)
+          .width(HarmonyIconSize.STATUS).height(HarmonyIconSize.STATUS)
+
         Column({ space: 2 }) {
           Text(this.errorText)
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_primary'))
             .width('100%')
-          Text(`Host ${this.authority.length > 0 ? this.authority : '未配置'} · 连接 ${this.phase} · 逻辑流 ${this.streams}`)
+          Text(this.factLine())
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -60,7 +61,7 @@ export struct HubBanner {
 
         // 只在确实可以重试时显示（见文件头第 1 条）
         if (this.phase === HubPhase.DEGRADED) {
-          Text('重连')
+          Text($r('app.string.desktop_hub_reconnect'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
             .onClick(() => {
@@ -68,7 +69,7 @@ export struct HubBanner {
               SessionHub.shared().reconnect();
             })
         }
-        Text('诊断')
+        Text($r('app.string.desktop_hub_diagnostics'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
           .onClick(() => {
@@ -80,7 +81,7 @@ export struct HubBanner {
       ForEach(this.traceTail, (line: string) => {
         Text(line)
           .fontSize(Fs.CAPTION_XS)
-          .fontFamily('monospace')
+          .fontFamily(this.codeFamily)
           .fontColor($r('sys.color.font_tertiary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -90,5 +91,18 @@ export struct HubBanner {
     .width('100%')
     .padding(Sp.S)
     .backgroundColor($r('sys.color.background_secondary'))
+  }
+
+  /** 事实行：Host 名（未配置时用本地化文案）· 连接阶段 · 逻辑流数 */
+  private factLine(): Resource {
+    const host: string = this.authority.length > 0
+      ? this.authority
+      : this.res($r('app.string.desktop_hub_unconfigured'));
+    return $r('app.string.desktop_hub_fact_line', host, this.phase, this.streams);
+  }
+
+  /** 资源文案 → 字符串（事实行的参数只收 string） */
+  private res(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
   }
 }

@@ -1,0 +1,5 @@
+{
+  "types": "./index.d.ts",
+  "name": "libdshdirect.so",
+  "version": ""
+}

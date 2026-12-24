@@ -76,12 +76,27 @@ let ok = run('docs 索引覆盖', readmeText, docs)
 
 if (selfTest) {
   console.log('\n--self-test：变异体必须判红 --')
+  let armsOk = true
+
+  // 「藏一篇」用内存夹具，不再依赖分支里是否真的存在 docs/267：
+  // 合成一个保证不在真实 docs 清单里的编号文档名，先让 judge 接受干净夹具（绿），
+  // 再去掉该条目确认 judge 判红。全程不往 docs/ 目录写任何东西。
+  {
+    let synthetic = '7777777-自检合成文档.md'
+    while (docs.includes(synthetic)) synthetic = `7${synthetic}`
+    const cleanIndex = `${SECTION_TITLE}\n- ${synthetic}\n`
+    const cleanGreen = judge(cleanIndex, [synthetic]).length === 0
+    const hiddenIndex = cleanIndex.replace(synthetic, 'MUTATED')
+    const hiddenRed = judge(hiddenIndex, [synthetic]).length > 0
+    const pass = cleanGreen && hiddenRed
+    console.log(`  ${pass ? '✅' : '❌'} 藏一篇（合成夹具：先绿后红）⇒ 干净夹具${cleanGreen ? '绿' : '红'} / 去掉条目后${hiddenRed ? '红' : '绿'}`)
+    if (!pass) armsOk = false
+  }
+
   const arms = [
-    { name: '藏一篇（去掉 docs/267 的链接）', text: readmeText.replace(/267-迁移鸿蒙PC自托管开发缺口与修复方案\.md/g, 'MUTATED'), docs },
     { name: '删索引节标题', text: readmeText.replace(SECTION_TITLE, 'MUTATED'), docs },
     { name: '少一篇（清单里多加一个不存在的编号文档）', text: readmeText, docs: [...docs, '999-不存在的文档.md'] },
   ]
-  let armsOk = true
   for (const arm of arms) {
     const judged = judge(arm.text, arm.docs)
     const red = judged.length > 0

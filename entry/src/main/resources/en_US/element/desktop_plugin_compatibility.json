@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "desktop_plugin_compatibility_unnamed", "value": "This plugin is incompatible with the running DSH version." },
+    { "name": "desktop_plugin_compatibility_issue", "value": "%s is incompatible with DSH %s." },
+    { "name": "desktop_plugin_compatibility_requirements", "value": "Requires %s" },
+    { "name": "desktop_plugin_compatibility_risk", "value": "Running incompatible plugins may cause crashes or data loss." },
+    { "name": "desktop_plugin_compatibility_install", "value": "Install a plugin version compatible with this DSH." },
+    { "name": "desktop_plugin_compatibility_installed", "value": "Uninstall it and install a version compatible with this DSH." },
+    { "name": "desktop_plugin_compatibility_update_refused", "value": "The update was refused during the compatibility check." },
+    { "name": "desktop_plugin_compatibility_update_removal_failed", "value": "The previous version could not be removed. The update stopped." },
+    { "name": "desktop_plugin_compatibility_update_previous_kept", "value": "The update failed. The previous version %s is still installed." },
+    { "name": "desktop_plugin_compatibility_update_previous_restored", "value": "Restored the previous version %s." },
+    { "name": "desktop_plugin_compatibility_update_previous_restart", "value": "Restored the previous version %s. Restart to apply it." }
+  ]
+}

@@ -8,14 +8,12 @@
  * 所有动作通过回调上报宿主，便于接入真实连接时只改宿主。
  */
 
-import { Border, CommandCandidate, FeedbackRow, FollowSignal, Fs, HarmonyColor, HarmonyType, ModelOption, ModelSelection, PendingAttachment, PendingItem, QueuedItem, Radius, ReferenceCandidate, SessionHub, Sp, Speaker, TrajectoryItem, TrajectoryKind, cellIdForListIndex, chatRowOfItemIndex, chatVisibleItems, contextMenuGestures, defaultExpanded, followTimerShouldRun, formatDuration, groupTurns, hasProcessGroup, jobTickerNeeded, listIndexForCell, matchConversationIndices, matchTrajectoryIndices, modelSelectionLabel, nextFollowing, parseMarkdown, plainTextOf, presentTool, processSummary, shouldJumpOnNewItems, stepMatch, toolStateLabel } from 'appstate';
+import { CommandCandidate, FeedbackRow, FollowSignal, Fs, ModelOption, ModelSelection, PendingAttachment, PendingItem, QueuedItem, Radius, ReferenceCandidate, SessionHub, Sp, Speaker, TrajectoryItem, TrajectoryKind, cellIdForListIndex, chatRowOfItemIndex, chatVisibleItems, defaultExpanded, followTimerShouldRun, groupTurns, jobTickerNeeded, listIndexForCell, matchConversationIndices, matchTrajectoryIndices, modelSelectionLabel, nextFollowing, parseMarkdown, plainTextOf, presentTool, shouldJumpOnNewItems, stepMatch, toolStateLabel } from 'appstate';
 /** 类型单独 import type（本仓约定：值与类型分开写） */
 import type { ActionNotice, PermissionOption, SessionJob, SessionStatsInput, Turn } from 'appstate';
 import type { NativeAction } from './NativePrimitives';
-import { NativeCard, NativeChip } from './NativePrimitives';
+import { NativeCard } from './NativePrimitives';
 import { Composer } from './Composer';
-import { MarkdownRenderer } from './MarkdownRenderer';
-import { MessageFeedback } from './MessageFeedback';
 import { MessageRow } from './MessageRow';
 import { DeliverableCard } from './DeliverableCard';
 import { SubagentCard } from './SubagentCard';
@@ -466,14 +464,16 @@ export struct ConversationPane {
   flatGoal(item: TrajectoryItem) {
     NativeCard({
       iconSymbol: item.kind === TrajectoryKind.GOAL
-        ? $r('sys.symbol.checkmark_circle')
-        : $r('sys.symbol.list_bullet'),
+        ? $r('app.media.dsh_remote_feedback_check')
+        : $r('app.media.dsh_plan_mode_icon'),
       title: item.title,
-      badge: item.kind === TrajectoryKind.GOAL ? '目标' : '任务',
+      badge: item.kind === TrajectoryKind.GOAL
+        ? this.resText($r('app.string.message_goal')) : this.resText($r('app.string.message_job_task')),
       tone: 'brand',
       summary: item.progress,
       progress: item.percent,
-      a11y: `${item.kind === TrajectoryKind.GOAL ? '目标' : '任务'} ${item.title}`
+      a11y: `${item.kind === TrajectoryKind.GOAL
+        ? this.resText($r('app.string.message_goal')) : this.resText($r('app.string.message_job_task'))} ${item.title}`
     })
   }
 
@@ -482,7 +482,7 @@ export struct ConversationPane {
   flatError(item: TrajectoryItem) {
     Row({ space: Sp.S }) {
       Divider().vertical(true).color($r('sys.color.alert')).height('100%')
-      Text(`出错了：${item.body}`)
+      Text($r('app.string.message_error_prefix', item.body))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.alert'))
         .layoutWeight(1)
@@ -491,7 +491,7 @@ export struct ConversationPane {
     .padding(Sp.S)
     .borderRadius(Radius.S)
     .backgroundColor($r('sys.color.background_secondary'))
-    .accessibilityText(`错误：${item.body}`)
+    .accessibilityText($r('app.string.message_error_a11y', item.body))
   }
 
   /** 某条目是否已展开（轨迹视图的展开集合也在这里：轨迹是条目级台账，没有回合外壳） */
@@ -517,10 +517,11 @@ export struct ConversationPane {
 
   /** 轨迹视图的无障碍读数（与 `TurnView` 里那句同形） */
   private flatA11y(item: TrajectoryItem): string {
-    const who: string = item.speaker === Speaker.USER ? '我说' : '助手回复';
     const plain: string = plainTextOf(parseMarkdown(item.body));
     const head: string = plain.length > 60 ? `${plain.substring(0, 60)}…` : plain;
-    return `${who}：${head}（共 ${plain.length} 字）`;
+    return item.speaker === Speaker.USER
+      ? this.resText2($r('app.string.message_speaker_user_a11y'), head, String(plain.length))
+      : this.resText2($r('app.string.message_speaker_assistant_a11y'), head, String(plain.length));
   }
 
   /** 该条消息宿主记录的评价（决定菜单里要不要给"撤回评价"） */
@@ -542,22 +543,22 @@ export struct ConversationPane {
   /** 条目动作清单（与 `TurnView` 同一份规则：复制 / 评价 / 引用 / 重发 / 撤回） */
   private flatActionsOf(item: TrajectoryItem): NativeAction[] {
     const out: NativeAction[] = [];
-    out.push({ id: 'copy', label: '复制', a11y: '复制这条消息的正文' });
+    out.push({ id: 'copy', label: this.resText($r('app.string.message_action_copy')), a11y: $r('app.string.a11y_msg_copy') });
     out.push({
-      id: 'like', label: '有帮助',
-      active: this.storedRatingOf(item.id) === 'positive', a11y: '评价为有帮助'
+      id: 'like', label: this.resText($r('app.string.message_action_like')),
+      active: this.storedRatingOf(item.id) === 'positive', a11y: $r('app.string.a11y_msg_like')
     });
     out.push({
-      id: 'dislike', label: '没帮助',
-      active: this.storedRatingOf(item.id) === 'negative', a11y: '评价为没帮助'
+      id: 'dislike', label: this.resText($r('app.string.message_action_dislike')),
+      active: this.storedRatingOf(item.id) === 'negative', a11y: $r('app.string.a11y_msg_dislike')
     });
-    out.push({ id: 'quote', label: '引用', a11y: '把这条消息引用到输入框' });
+    out.push({ id: 'quote', label: this.resText($r('app.string.message_action_quote')), a11y: $r('app.string.a11y_msg_quote') });
     if (item.speaker === Speaker.USER) {
       // 只有用户消息能"重发"（助手消息重发需要"重跑那一轮"的端点，本仓没有 ⇒ 不给假入口）
-      out.push({ id: 'resend', label: '重发', a11y: '重新发送这条消息' });
+      out.push({ id: 'resend', label: this.resText($r('app.string.message_action_resend')), a11y: $r('app.string.a11y_msg_resend') });
     }
     if (this.storedRatingOf(item.id).length > 0) {
-      out.push({ id: 'withdraw', label: '撤回评价', a11y: '撤回这条消息的反馈' });
+      out.push({ id: 'withdraw', label: this.resText($r('app.string.message_action_withdraw')), a11y: $r('app.string.a11y_msg_withdraw') });
     }
     return out;
   }
@@ -599,15 +600,27 @@ export struct ConversationPane {
       return '';
     }
     if (n.code === 'feedback.failed') {
-      return '评价未保存：' + n.params.reason;
+      return this.resText1($r('app.string.message_feedback_save_failed'), n.params.reason);
     }
     if (n.code === 'feedback.no-version') {
-      return '无法撤回：没读到该评价的版本（不猜版本号去删）。';
+      return this.resText($r('app.string.message_feedback_withdraw_no_version'));
     }
     if (n.code === 'offline') {
-      return '未连接：评价需要连上 Host 才能保存。';
+      return this.resText($r('app.string.message_feedback_offline'));
     }
     return '';
+  }
+
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
+  private resText2(res: Resource, a: string, b: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a, b) ?? '';
   }
 
   private hits(): number[] {
@@ -865,6 +878,7 @@ export struct ConversationPane {
           }, (turn: Turn) => turn.id)
         }
       }
+      .fadingEdge(true)
       .layoutWeight(1)
       .width('100%')
       // 列表 → 条：滚动时让条上的聚焦跟着走（拖动条期间由 `timelineDragging` 关掉这一路）
@@ -890,12 +904,12 @@ export struct ConversationPane {
       if (this.pending.length > 0) {
         Column({ space: Sp.XS }) {
           Row({ space: Sp.S }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
-              .fontSize(14)
-              .fontColor([$r('sys.color.warning')])
-            Text(`待你决定 · ${this.pending.length}`)
+            Image($r('app.media.dsh_action_card_warning')).width(16).height(16)
+              .width(14).height(14)
+
+            Text($r('app.string.message_pending_decide', this.pending.length))
               .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.warning'))
+              .fontColor($r('app.color.desktop_state_warn_label'))
               .layoutWeight(1)
           }
           .width('100%')

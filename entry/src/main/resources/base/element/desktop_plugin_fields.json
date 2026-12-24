@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_plugin_fields_native", "value": "原生字段" },
+    { "name": "desktop_plugin_fields_web", "value": "原版 Web UI" },
+    { "name": "desktop_plugin_fields_empty", "value": "已启用的插件没有可在此显示的配置字段。" },
+    { "name": "desktop_plugin_fields_scope", "value": "模块" },
+    { "name": "desktop_plugin_fields_all", "value": "全部插件" }
+  ]
+}

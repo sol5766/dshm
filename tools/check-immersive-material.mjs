@@ -33,6 +33,11 @@ const FILES = {
   platformIndex: 'platform/src/main/ets/Index.ets',
 };
 
+/*
+ * 历史：这是 2026-10-29 口径反转（docs/286 / 287）之前「原生接线 A–D」的判据。
+ * 现行主跑为 judgeRevert()（垫片零残留）+ judgeDialogMaterial()（2026-12-16 恢复的 B 组弹窗材质）；
+ * A–D 依赖的顶栏/深色垫片锚点已随撤销消失，不再是门禁要求，保留 judge() 仅作历史参照。
+ */
 function judge(src) {
   const problems = [];
   const kit = src.kit;
@@ -163,6 +168,59 @@ function judgeRevert(src) {
   return problems;
 }
 
+/*
+ * B 组（弹窗材质）主跑约束（2026-12-16 第 5 轮任务 12 恢复）：
+ * 2026-11 的 phone backgroundTransfer() 弹窗漏挂 systemMaterial: dialogMaterial()，
+ * 当时已并入本脚本的 judge() 但 judge() 已退出主跑；该弹窗补齐后恢复独立判据进主跑。
+ * 只看代码（去注释）。按 showAlertDialog({ … }) 块逐个配对：bindSheet 上挂的
+ * systemMaterial 不计入弹窗计数，避免多余的 sheet 材质掩盖某一个弹窗漏挂。
+ */
+function dialogBlockCounts(text) {
+  const code = codeOnlyText(text);
+  const lines = code.split('\n');
+  let inDialog = false;
+  let depth = 0;
+  let dialogs = 0;
+  let dialogMaterials = 0;
+  for (const line of lines) {
+    if (!inDialog && /showAlertDialog\(\{/.test(line)) {
+      inDialog = true;
+      depth = 1;
+      dialogs += 1;
+    }
+    if (inDialog) {
+      if (/systemMaterial: dialogMaterial\(\)/.test(line)) dialogMaterials += 1;
+      depth += (line.match(/{/g) || []).length - (line.match(/}/g) || []).length;
+      if (depth <= 0) inDialog = false;
+    }
+  }
+  return { dialogs, dialogMaterials };
+}
+
+function judgeDialogMaterial(src) {
+  const problems = [];
+  for (const [mod, text] of [['entry', src.entryWeb], ['phone', src.phoneWeb]]) {
+    const { dialogs: dialogCount, dialogMaterials: materialCount } = dialogBlockCounts(text);
+    if (dialogCount === 0) {
+      problems.push(`B[${mod}]: 找不到 showAlertDialog（锚点漂移？）`);
+    } else if (materialCount < dialogCount) {
+      problems.push(`B[${mod}]: ${dialogCount} 处弹窗只有 ${materialCount} 处挂了 systemMaterial: dialogMaterial()`);
+    }
+    if (!/import \{[^}]*dialogMaterial[^}]*\} from 'platform'/.test(codeOnlyText(text))) {
+      problems.push(`B[${mod}]: 未从 platform 导入 dialogMaterial`);
+    }
+  }
+  return problems;
+}
+
+function codeOnlyText(text) {
+  return text.split('\n')
+    .filter((l) => {
+      const s = l.trim();
+      return !(s.startsWith('*') || s.startsWith('//') || s.startsWith('/*'));
+    }).join('\n');
+}
+
 const src = {};
 for (const [k, rel] of Object.entries(FILES)) {
   src[k] = existsSync(join(ROOT, rel)) ? readFileSync(join(ROOT, rel), 'utf8') : '';
@@ -170,56 +228,111 @@ for (const [k, rel] of Object.entries(FILES)) {
 
 const selfTest = process.argv.includes('--self-test');
 if (!selfTest) {
-  const problems = judgeRevert(src);
+  const problems = [...judgeRevert(src), ...judgeDialogMaterial(src)];
   if (problems.length > 0) {
     console.error(`❌ 沉浸光感接线有 ${problems.length} 处缺陷：`);
     for (const p of problems) console.error(`   · ${p}`);
     process.exit(1);
   }
   console.log('✅ 通过：沉浸光感的玻璃实现已撤销（垫片零残留），改由皮肤插件承担；'
+    + 'entry+phone 全部 showAlertDialog 均挂 systemMaterial: dialogMaterial()；'
     + '原生菜单材质（2026-10-11 既有功能）保留。');
   process.exit(0);
 }
 
 /* ── 对照臂 ─────────────────────────────────────────────────── */
+/*
+ * 主跑判据是 judgeRevert()（垫片零残留），自检必须打在同一条判据上。
+ * 每条禁用标记各注入一次 entry；phone 另抽一条验证双模块都扫；
+ * 再加一条注释里的历史说明作反例：codeOnly 必须不误报。
+ */
+const MARKER_ARMS = [
+  'GLASS_TOP_CLASS',
+  'GLASS_COL_CLASS',
+  'GLASS_SIDEBAR_CLASS',
+  'dshm-glass-top',
+  'dshm-glasscol',
+  'dshm-glassside',
+  'glass diag',
+];
 const arms = [
+  ...MARKER_ARMS.map((marker) => ({
+    name: `entry 垫片残留 ${marker}（玻璃实现回归）`,
+    expectRed: true,
+    mutate: (s) => ({
+      ...s,
+      entryWeb: `${s.entryWeb}\nconst dshmRevertProbe: string = '${marker}';\n`,
+    }),
+  })),
   {
-    name: '删掉 kit 的 try/catch 兜底（闪退回归）',
-    mutate: (s) => ({ ...s, kit: s.kit.replace(/} catch \(e\) \{\s*\n\s*return undefined;\s*\n\s*\}/, '\n  // removed') }),
+    name: 'phone 垫片残留 dshm-glass-top（双模块同步守）',
+    expectRed: true,
+    mutate: (s) => ({
+      ...s,
+      phoneWeb: `${s.phoneWeb}\nconst dshmRevertProbe: string = 'dshm-glass-top';\n`,
+    }),
   },
   {
-    name: '删掉一个弹窗的 systemMaterial（该有的材质没挂）',
-    mutate: (s) => ({ ...s, entryWeb: s.entryWeb.replace('systemMaterial: dialogMaterial(),\n      primaryButton', 'primaryButton') }),
+    name: '注释里的历史说明（codeOnly 不应误报）',
+    expectRed: false,
+    mutate: (s) => ({
+      ...s,
+      entryWeb: `${s.entryWeb}\n// 历史：dshm-glass-top 已撤销\n`,
+      phoneWeb: `${s.phoneWeb}\n* 历史：dshm-glassside 已撤销\n`,
+    }),
   },
   {
-    name: '顶栏挂材质时不让位 backgroundColor（SDK 冲突纪律回归）',
-    mutate: (s) => ({ ...s, entryWeb: s.entryWeb.replace(
-      'this.topBarShellMaterial === undefined ? this.topBarBgNow() : Color.Transparent',
-      'this.topBarBgNow()') }),
+    name: 'B：phone 弹窗漏挂 systemMaterial（backgroundTransfer 回归）',
+    expectRed: true,
+    mutate: (s) => ({
+      ...s,
+      phoneWeb: s.phoneWeb.replace(
+        'systemMaterial: dialogMaterial(),\n        cancel: (): void => { this.transferDialogOpen = false; },',
+        'cancel: (): void => { this.transferDialogOpen = false; },'),
+    }),
   },
   {
-    name: 'C4：深色规则锚回 html（永不匹配，深色材质失效）',
-    mutate: (s) => ({ ...s, entryWeb: s.entryWeb.replace(
-      'html.dshm-glass-top body[data-ds-dark-theme] .',
-      'html[data-ds-dark-theme].dshm-glass-top .') }),
+    name: 'B：entry 弹窗漏挂 systemMaterial',
+    expectRed: true,
+    mutate: (s) => ({
+      ...s,
+      entryWeb: s.entryWeb.replace('systemMaterial: dialogMaterial(),', ''),
+    }),
   },
   {
-    name: '就地 new ImmersiveMaterial（绕开共享工具的兜底）',
-    mutate: (s) => ({ ...s, entryWeb: s.entryWeb + '\n// new uiMaterial.ImmersiveMaterial({})\n' }),
+    name: 'B：phone 未从 platform 导入 dialogMaterial',
+    expectRed: true,
+    mutate: (s) => ({
+      ...s,
+      phoneWeb: s.phoneWeb.replace('dialogMaterial,', ''),
+    }),
+  },
+  {
+    name: 'B：phone showAlertDialog 锚点消失',
+    expectRed: true,
+    mutate: (s) => ({
+      ...s,
+      phoneWeb: s.phoneWeb.replace(/showAlertDialog\(\{/g, 'showAlertDialog('),
+    }),
   },
 ];
 
 let ok = true;
-console.log('--self-test：变异体必须判红 --');
-const baseline = judge(src);
+console.log('--self-test：主跑判据（judgeRevert + judgeDialogMaterial）的变异体必须判红 --');
+const baseline = [...judgeRevert(src), ...judgeDialogMaterial(src)];
 console.log(`  基线：${baseline.length} 处问题（应为 0）`);
-if (baseline.length !== 0) { ok = false; }
+if (baseline.length !== 0) {
+  ok = false;
+  for (const p of baseline) console.log(`    · ${p}`);
+}
 for (const arm of arms) {
   const mutated = arm.mutate(src);
-  const judged = judge(mutated);
+  const judged = [...judgeRevert(mutated), ...judgeDialogMaterial(mutated)];
   const red = judged.length > 0;
-  console.log(`  ${red ? '✅' : '❌'} ${arm.name} ⇒ ${red ? `判红（${judged.length} 处）` : '未判红（门禁没牙）'}`);
-  if (!red) { ok = false; }
+  const passed = red === arm.expectRed;
+  const outcome = red ? `判红（${judged.length} 处）` : '未判红';
+  console.log(`  ${passed ? '✅' : '❌'} ${arm.name} ⇒ ${outcome}${arm.expectRed ? '' : '（期望不判红）'}`);
+  if (!passed) { ok = false; }
 }
 console.log(ok ? '\n✅ 自检通过。' : '\n❌ 自检失败。');
 process.exit(ok ? 0 : 3);

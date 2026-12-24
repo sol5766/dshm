@@ -44,7 +44,7 @@ export interface ForwardedEvent {
 }
 
 /**
- * 上游转发白名单（19 条）。
+ * 原生客户端消费的上游转发事件。
  *
  * 纪律：**不在本表的事件不会到达客户端**。想用某个上游事件前先在这里查；
  * 查不到说明要么上游没转发它，要么我们还没同步白名单——两种情况都必须先核实，
@@ -61,14 +61,18 @@ export const FORWARDED_EVENTS: ForwardedEvent[] = [
   { event: 'commands/change', mode: ForwardedEventMode.EMIT, purpose: '斜杠命令集变化 → 输入区弹层刷新' },
   { event: 'credentials/reference-updated', mode: ForwardedEventMode.EMIT, purpose: '凭据引用变化 → 设置页刷新' },
   { event: 'goal/activation-changed', mode: ForwardedEventMode.EMIT, purpose: '目标激活状态变化 → 目标区块' },
-  { event: 'cordis/request-run', mode: ForwardedEventMode.EMIT, purpose: '插件请求运行 → 插件页（当前未接入）' },
-  { event: 'cordis/request-run-resolved', mode: ForwardedEventMode.EMIT, purpose: '插件请求已决 → 插件页（当前未接入）' },
-  { event: 'cordis/dynamic-package', mode: ForwardedEventMode.EMIT, purpose: '动态插件包 → 插件页（当前未接入）' },
-  { event: 'cordis/dynamic-retract', mode: ForwardedEventMode.EMIT, purpose: '动态插件撤回 → 插件页（当前未接入）' },
+  { event: 'cordis/request-run', mode: ForwardedEventMode.EMIT, purpose: '插件请求运行 → 桌面 Cordis 面板' },
+  { event: 'cordis/request-run-resolved', mode: ForwardedEventMode.EMIT, purpose: '插件请求已决 → 桌面 Cordis 面板' },
+  { event: 'cordis/dynamic-package', mode: ForwardedEventMode.EMIT, purpose: '动态插件包 → 桌面 Cordis 面板' },
+  { event: 'cordis/dynamic-retract', mode: ForwardedEventMode.EMIT, purpose: '动态插件撤回 → 桌面 Cordis 面板' },
   { event: 'cordis/inspect-query', mode: ForwardedEventMode.EMIT, purpose: '插件检视查询 → 插件页（当前未接入）' },
   { event: 'cordis/inspect-query-resolved', mode: ForwardedEventMode.EMIT, purpose: '插件检视已决 → 插件页（当前未接入）' },
   { event: 'llm/adapters-updated', mode: ForwardedEventMode.EMIT, purpose: '模型适配器变化 → 模型页刷新' },
-  { event: 'permission-presets/catalog-changed', mode: ForwardedEventMode.EMIT, purpose: '权限预设目录变化 → 权限选项刷新' },
+  { event: 'llm/models-updated', mode: ForwardedEventMode.EMIT, purpose: '模型提供者的模型列表变化（provider-specific models changed）→ 模型选择器/模型页刷新' },
+  { event: 'permission-presets/catalog-changed', mode: ForwardedEventMode.EMIT, purpose: '访问模式变化 → 会话权限选择刷新' },
+  { event: 'plugin-manager/changed', mode: ForwardedEventMode.EMIT, purpose: '插件清单变化 → 管理页刷新' },
+  { event: 'plugin-manager/install-state', mode: ForwardedEventMode.EMIT, purpose: '插件安装进度 → 安装任务' },
+  { event: 'plugin-manager/install-log', mode: ForwardedEventMode.EMIT, purpose: '插件安装输出 → 安装任务' },
   { event: 'settings/document-updated', mode: ForwardedEventMode.EMIT, purpose: '设置文档变化 → 设置页刷新' },
   { event: 'user-questions/request', mode: ForwardedEventMode.WATERFALL, purpose: '**用户提问 → 提问卡**（需应答）' }
 ];
@@ -99,14 +103,22 @@ export const EVENT_SESSION_ERROR: string = 'api-session/error';
 export const EVENT_SETTINGS_DOCUMENT_UPDATED: string = 'settings/document-updated';
 /** 凭据引用变化 */
 export const EVENT_CREDENTIALS_REFERENCE_UPDATED: string = 'credentials/reference-updated';
+/** 凭据存储状态变化 */
+export const EVENT_CREDENTIALS_RECORD_UPDATED: string = 'credentials/record-updated';
 /** 模型适配器变化 */
 export const EVENT_LLM_ADAPTERS_UPDATED: string = 'llm/adapters-updated';
+/** 模型提供者的模型列表变化（provider-specific models changed，例如插件登录后模型可用） */
+export const EVENT_LLM_MODELS_UPDATED: string = 'llm/models-updated';
 /** 斜杠命令集变化 */
 export const EVENT_COMMANDS_CHANGE: string = 'commands/change';
 /** 权限预设目录变化（官方 permission-presets 插件转发事件） */
 export const EVENT_PERMISSION_CATALOG_CHANGED: string = 'permission-presets/catalog-changed';
 /** 目标激活状态变化 */
 export const EVENT_GOAL_ACTIVATION_CHANGED: string = 'goal/activation-changed';
+export const EVENT_PLUGIN_MANAGER_CHANGED: string = 'plugin-manager/changed';
+export const EVENT_PLUGIN_INSTALL_STATE: string = 'plugin-manager/install-state';
+export const EVENT_PLUGIN_INSTALL_LOG: string = 'plugin-manager/install-log';
+export const EVENT_PLUGIN_UPDATE_STATE: string = 'plugin-manager/update-state';
 
 // ── 会话轨迹事件的**命名空间前缀** ──
 //
@@ -124,6 +136,12 @@ export const EVENT_PREFIX_TURN: string = 'turn/';
  * `turn/end {turn, reason:{kind:'error', error:{message}}}`。
  */
 export const EVENT_TURN_END: string = 'turn/end';
+export const EVENT_STEP_END: string = 'step/end';
+export const EVENT_ASSISTANT_MESSAGE: string = 'assistant/message';
+export const EVENT_ASSISTANT_ATTEMPT: string = 'assistant/attempt';
+export const EVENT_TOOL_CALL: string = 'tool/call';
+export const EVENT_TOOL_RESULT: string = 'tool/result';
+export const EVENT_DELIVERABLES_PRESENTED: string = 'deliverables/presented';
 /** 会话标题事件前缀（标题变化需要刷新列表） */
 export const EVENT_PREFIX_SESSION_TITLE: string = 'session/title';
 

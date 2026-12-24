@@ -91,7 +91,7 @@ async function main() {
   const roundCount = Number(scenario.rounds ?? rounds);
   const warmCount = Number(scenario.warmup ?? warmup);
   const sampleCount = Number(scenario.samples ?? samples);
-  const { baseline, candidate } = scenario.setup();
+  const { baseline, candidate } = await scenario.setup();
 
   /* 预热：两边各自预热，避免第一次 JIT/缓存命中差异落在第一轮。 */
   for (let i = 0; i < warmCount; i += 1) { baseline(i); candidate(i); }
@@ -124,7 +124,8 @@ async function main() {
   if (!keepSamples) {
     for (const row of perRound) delete row.samples;
   }
-  const worstRound = Math.max(...perRound.map((x) => Math.abs(x.growthPct)));
+  const worstRound = Math.max(...perRound.map((x) => x.growthPct));
+  const worstRoundAbs = Math.max(...perRound.map((x) => Math.abs(x.growthPct)));
   const report = {
     scenario: scenario.name ?? scenarioPath,
     measuredAt: new Date().toISOString(),
@@ -139,7 +140,8 @@ async function main() {
     config: { rounds: roundCount, warmup: warmCount, samplesPerRound: sampleCount, alternating: true, maxGrowthPct: maxGrowth },
     merged,
     growthPct,
-    worstRoundAbsGrowthPct: worstRound,
+    worstRoundGrowthPct: worstRound,
+    worstRoundAbsGrowthPct: worstRoundAbs,
     verdict: growthPct <= maxGrowth && worstRound <= maxGrowth ? 'PASS' : 'FAIL',
     perRound,
   };

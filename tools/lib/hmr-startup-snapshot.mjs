@@ -44,6 +44,32 @@ const appEdits = [
     + '\tif (snapshot) context.dshmStartupSnapshot = { ...snapshot, homePatch };\n\treturn patches;'],
 ];
 
+const overlayCacheMarker = 'const dshmBundledOverlays = new Map();';
+const loadOverlay = 'function loadOverlayPatches(binName, file, capture) {';
+const parseOverlay = '\tconst patches = parsePatchList(binName, file, content, "overlay");';
+const overlayCacheEdits = [
+  [parseOverlay, '\tconst patches = dshmParseBundledOverlay(binName, file, content);'],
+  [loadOverlay, `${overlayCacheMarker}
+function dshmParseBundledOverlay(binName, file, content) {
+	const core = process.env.DSHM_CORE_DIR;
+	if (process.env.DSHM_PLATFORM !== "ohos" || process.env.DSHM_DEVICE_FORM !== "desktop" ||
+		process.env.DSHM_WORKBENCH_STARTUP !== "1" || !core ||
+		!file.startsWith(core + "/node_modules/") || content.length > 65536) {
+		return parsePatchList(binName, file, content, "overlay");
+	}
+	// The caller still reads the current file. Keep a detached parse for the same path and contents.
+	const cached = dshmBundledOverlays.get(file);
+	if (cached?.content === content) return structuredClone(cached.patches);
+	const patches = parsePatchList(binName, file, content, "overlay");
+	if (cached === void 0 && dshmBundledOverlays.size >= 24) {
+		dshmBundledOverlays.delete(dshmBundledOverlays.keys().next().value);
+	}
+	dshmBundledOverlays.set(file, { content, patches: structuredClone(patches) });
+	return patches;
+}
+${loadOverlay}`],
+];
+
 function canReuseStartupConfig(snapshot, manifest, patchTexts, bundles, startedBundles, profileDir, resolution) {
   const core = process.env.DSHM_CORE_DIR;
   return snapshot !== undefined && typeof snapshot.manifest === 'string' &&
@@ -106,10 +132,14 @@ export function startupSnapshotSource(source, kind, enabled = true) {
   const edits = kind === 'app' ? appEdits : hmrEdits;
   const marker = kind === 'app' ? 'DSHM_HMR_STARTUP_SNAPSHOT' : 'function canReuseStartupConfig(';
   let upstream = source;
-  if (source.includes(marker)) {
+  if (kind === 'app' && upstream.includes(overlayCacheMarker)) {
+    for (const [from, to] of overlayCacheEdits.slice().reverse()) upstream = replaceOnce(upstream, to, from);
+  }
+  if (upstream.includes(marker)) {
     for (const [from, to] of edits.slice().reverse()) upstream = replaceOnce(upstream, to, from);
   }
-  const patched = edits.reduce((text, [from, to]) => replaceOnce(text, from, to), upstream);
+  const orderedEdits = kind === 'app' ? [...edits, ...overlayCacheEdits] : edits;
+  const patched = orderedEdits.reduce((text, [from, to]) => replaceOnce(text, from, to), upstream);
   return enabled ? patched : upstream;
 }
 

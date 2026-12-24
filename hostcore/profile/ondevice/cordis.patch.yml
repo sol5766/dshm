@@ -408,40 +408,15 @@
 - id: api-speech-to-text
 - id: ui-voice-input
 
-# ⑤ 目录选择：native 面 + browse 后端（2026-09-21）#    官方 bundle（dsh-web-app/cordis.patch.yml）默认只挂 `directory-picker`
-#    （= dsh-host-directory-picker-auto），auto 启动时解析环境并**动态挂载**
-#    native/browse 两个交互面之一（SURFACE_PACKAGES）。端侧（openharmony 沙箱）
-#    非 win32 且 PATH 无 zenity/kdialog → auto 挂的是 browse 面——列式浏览器
-#    列的是 Host 进程可见的沙箱目录，用户"选不到真实项目"，这就是
-#    "选了目录无法建会话"的根因。bundle 注释明示出路："Mount -native or -browse
-#    directly in an overlay to pin the interaction."
-#    端侧组合：
-#      · 禁 auto（阻止它挂 browse 面）；
-#      · 挂 native 面（dsh-client-ui-directory-picker-native）：它的 apply() 读
-#        globalThis.__DSH_DIRECTORY_PICKER__（WebApp.ets 的 javaScriptProxy 注入，
-#        DocumentViewPicker 系统目录选择器）——真实用户目录可选；
-#      · 挂 browse **后端**（dsh-host-directory-picker-browse）：它 provide
-#        `directoryPicker` 服务（pick/list/createDirectory），uiWorkspace 的
-#        侧栏目录浏览等功能仍依赖该服务——只缺 UI 面不影响服务。
-#    恢复条件：若官方 auto 今后支持 openharmony 平台检测，可撤销本节回归 auto。
+# ⑤ 0.3.0 的 dsh-web-app 同时注册 native、web 和 dialog 三个目录工厂。
+# 端侧保留原版工厂，禁用 auto，防止默认用 Host 沙箱列表代替系统目录选择。
+# dshm-directory-flow 把三个工作区 directoryFlow 槽接到系统选择器。
+# 不重复 insert ui-directory-picker-native。Cordis 对 insert 只追加，同名 id 会出现两次。
 - id: directory-picker
   disabled: true
-#    插入新条目必须用 insert: 语法——applyEntryPatches 的普通 patch 行是
-#    “按 id 更新已有条目”，id 不存在时仅告警跳过（本节第一版就踩了这个坑：
-#    两条“新增”写成了 id+name 形式，Loader 树里没有 → 静默 skip → wire
-#    里始终没有 native 面，用户点击“选择文件夹”无任何反应）。
 - insert:
     - id: directory-picker-browse
       name: '@deepseek-ai/dsh-host-directory-picker-browse'
-- insert:
-    - id: ui-directory-picker-native
-      name: '@deepseek-ai/dsh-client-ui-directory-picker-native'
-#    【2026-12-14：核心 0.3.0 的槽位回归】0.3.0 起 native 包只注册
-#    `directory.browser.native` 工厂，三个 `directoryFlow` 槽位改由
-#    `dsh-host-directory-picker-auto` 的 **client** 注册。端侧禁用了 auto
-#    ⇒ 槽位无人注册 ⇒ 官方 UI 的 `directoryFlowAvailable` 恒 false，
-#    “添加工作区”按钮与整个目录流程消失。本插件按 0.2.x 的同一形状把
-#    三个槽位补回来（pick 仍走 WebApp 注入的系统目录选择器），不改上游源码。
 - insert:
     - id: dshm-directory-flow
       name: '@deepseek-ai/dshm-directory-flow'
@@ -634,7 +609,7 @@
 #    `xdg-user-dir DOCUMENTS`（dsh-api-workspace-controller/lib/index.js:609-641）
 #    ⇒ 沙箱里必失败 ⇒ 客户端只弹一条 warning（"无法创建默认工作区，请通过'选择工作区'
 #    选择文件夹"），**不阻断、不建会话** —— 这正是官方语义：工作区由用户自己选。
-#    而"选择工作区"的入口在本端是好的（本文件 ⑤ 把官方 auto 目录面禁掉、改挂
+#    而"选择工作区"的入口在本端是好的（本文件 ⑤ 禁用 auto、复用官方
 #    `ui-directory-picker-native` + `directory-picker-browse`，走系统目录选择器）。
 #
 #    【边界】① 不改上游 dsh；② 不新增权限；③ 只可能命中"路径末两段 =
@@ -877,6 +852,46 @@
 - insert:
     - id: dshm-cloud-sync
       name: '@deepseek-ai/dshm-cloud-sync'
+
+# 原生设置面板的插件槽。客户端只在原生嵌入容器指定模式时挂载界面。
+- insert:
+    - id: dshm-native-plugin-surface
+      name: '@deepseek-ai/dshm-native-plugin-surface'
+
+# ⑯ 宿主 client 清单只读 RPC（2026-12-18，R28-2 / M2）
+#
+# 【做什么】`@deepseek-ai/dshm-surface-manifest` 是纯宿主插件（无客户端半边）：
+# 以 TypertRemoteService 注册 `dshmSurface` 服务并暴露只读方法 `manifest`，
+# 即 ArkTS `host.call('dshmSurface/manifest', {})`。它现读上游 `clientModules`
+# 服务的 `graph()`/`graphFor(undefined)`，只返回元数据：rev、release、是否含第三方
+# client、clientEntries（id/inject/immediately/external/isolation）、batches；不返回
+# url、bundle 路径、用户数据或任何凭据。
+#
+# 【为什么要这行】dsh 的 Loader 只装载 profile patch 里声明（或 bundle 自带 patch
+# 声明）的行；只把包落进核心树 node_modules 不会激活服务。行 id 用独立名
+# `dshm-surface-manifest`（与包名同尾，不占用上游 id 空间）。
+#
+# 【恢复/回退】删掉本 insert 行 + pack-core 的 DSHM_PLUGIN_PACKAGES 对应项即可；
+# 原生侧对 RPC 失败按“未知”保守回退旧启发式，因此摘掉该行不会影响启动或已有功能。
+- insert:
+    - id: dshm-surface-manifest
+      name: '@deepseek-ai/dshm-surface-manifest'
+
+# ⑯b 轻量设置专用入口（2026-12-19，R51-4）
+#
+# 【做什么】`@deepseek-ai/dshm-settings-lite` 是纯宿主插件（外加一个约 40 行的极小
+# client 工厂）：在 `dsh-host-webserver` 注册同源路由 `/__dshm/settings-lite`
+# （auth=required），现读 `clientModules.graphFor(peer.principal)` 并裁剪设置子图
+# （18 包种子闭包 + 第三方 client + DSHM 设置相关 client），输出带 `<base href="/">`
+# 与 `__DSH_BOOT__=裁剪图` 的最小 index.html。ArkTS 设置常驻 C 的特征开关默认关
+# （DESKTOP_SETTINGS_LITE_ENABLED=false），开启后优先走该路由；超时/401/404/FAILED/
+# 协议不兼容时回退原 `desktopPluginSurfaceUrl`，同一 C 重新 load。
+#
+# 【回退】删掉本 insert 行 + pack-core 的 DSHM_PLUGIN_PACKAGES 对应项即可；原生侧 lite
+# 收到 404 会自动回退完整页，因此摘掉该行不影响启动与现有设置功能。
+- insert:
+    - id: dshm-settings-lite
+      name: '@deepseek-ai/dshm-settings-lite'
 
 # ⑬c2 设备与连接面板（2026-12-07）
 #

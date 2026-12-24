@@ -1,0 +1,16 @@
+{
+  "string": [
+    { "name": "desktop_markdown_image_open", "value": "查看大图" },
+    { "name": "desktop_markdown_image_loading", "value": "加载图片…" },
+    { "name": "desktop_markdown_image_failed", "value": "图片无法预览" },
+    { "name": "desktop_markdown_image_dialog", "value": "图片预览" },
+    { "name": "desktop_markdown_image_too_large", "value": "图片过大，无法预览" },
+    { "name": "desktop_markdown_image_download_original", "value": "下载原图" },
+    { "name": "desktop_markdown_image_oversized_inline", "value": "大图未预览 · 下载原图" },
+    { "name": "desktop_markdown_image_prepare_drag", "value": "准备拖放原图" },
+    { "name": "desktop_markdown_image_drag_preparing", "value": "正在准备原图，完成后可再次拖动" },
+    { "name": "desktop_markdown_image_drag_ready", "value": "原图已准备好，请再次拖动" },
+    { "name": "desktop_markdown_image_drag_prepare_failed", "value": "原图准备失败，请重试或下载原图" },
+    { "name": "desktop_markdown_image_close", "value": "关闭图片预览" }
+  ]
+}

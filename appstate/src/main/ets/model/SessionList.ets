@@ -172,6 +172,18 @@ function pickString(source: Object, keys: string[]): string {
  *     4. 中性文案「新会话」
  */
 function pickTitle(source: Object): string {
+  const stored: string = pickStoredTitle(source);
+  if (stored.length > 0) { return stored; }
+  const base: string = lastPathSegment(pickString(source, FIELD_ALIASES.cwd));
+  return base.length > 0 ? base : UNTITLED_SESSION;
+}
+
+/** The name retained by the Host, suitable for an editable draft. */
+export function sessionListStoredTitle(item: SessionListItem): string {
+  return pickStoredTitle(item.raw).trim();
+}
+
+function pickStoredTitle(source: Object): string {
   const projections: Object | undefined = getRecord(source, 'projections');
   if (projections !== undefined) {
     const values: Object | undefined = getRecord(projections, 'values');
@@ -183,12 +195,7 @@ function pickTitle(source: Object): string {
       }
     }
   }
-  const fromTopLevel: string = pickString(source, FIELD_ALIASES.title);
-  if (fromTopLevel.length > 0) {
-    return fromTopLevel;
-  }
-  const base: string = lastPathSegment(pickString(source, FIELD_ALIASES.cwd));
-  return base.length > 0 ? base : UNTITLED_SESSION;
+  return pickString(source, FIELD_ALIASES.title);
 }
 
 /**

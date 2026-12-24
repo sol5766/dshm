@@ -1,0 +1,70 @@
+<!doctype html>
+<!--
+  离线 fixture：右坞引导页签（g2-guide-tab）。
+  DOM 锚定随包核心树 dsh-client-ui-sidebar-right/src/client/tabs/guide/GuideBody.tsx；
+  样式由 capture-offline.mjs 注入 GuideBody.module.css（theme base + design-platform 在前）。
+  本文件只放静态结构与合成样本，不发起任何网络请求。
+  含：引导罗盘 Hero、三个合成入口胶囊（标题 + 摘要）、More 锚点卡片。
+  引导条目内容来自后端/包清单，离线为合成样本。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 16px; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="guide" data-sidebar-right-guide data-key="guide-body">
+        <span class="hero" aria-hidden="true">
+          <svg width="56" height="56" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M10.3 5.7L9 9l-3.3 1.3L7 7l3.3-1.3z" stroke-linejoin="round"/></svg>
+        </span>
+
+        <div class="entryCell">
+          <button type="button" class="entry" data-sidebar-right-guide-entry="files" data-key="guide-files">
+            <span class="entryIcon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5h5l3 3V13H4V2.5z" stroke-linejoin="round"/><path d="M9 2.5V6h3" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="entryText">
+              <span class="entryTitle">文件</span>
+              <span class="entryDescription">浏览当前工作区目录与文档</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="entryCell">
+          <button type="button" class="entry" data-sidebar-right-guide-entry="guide" data-key="guide-guide">
+            <span class="entryIcon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 3.5h4a2 2 0 012 2V13a2 2 0 00-2-2H3V3.5z" stroke-linejoin="round"/><path d="M13 3.5H9a2 2 0 00-2 2V13a2 2 0 012-2h4V3.5z" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="entryText">
+              <span class="entryTitle">使用指南</span>
+              <span class="entryDescription">快速上手与常用操作说明</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="entryCell">
+          <button type="button" class="entry" data-sidebar-right-guide-entry="tool" data-key="guide-tool">
+            <span class="entryIcon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3L10.5 2.5z" stroke-linejoin="round"/></svg>
+            </span>
+            <span class="entryText">
+              <span class="entryTitle">工具调用</span>
+              <span class="entryDescription">查看会话中已执行的工具记录</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="moreAnchor">
+          <button type="button" class="entry" aria-label="更多" aria-haspopup="menu" aria-expanded="false" data-key="guide-more">
+            <span class="entryIcon" aria-hidden="true">
+              <svg width="26" height="26" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="13" cy="8" r="1.1"/></svg>
+            </span>
+            <span class="entryText"><span class="entryTitle">更多</span></span>
+          </button>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

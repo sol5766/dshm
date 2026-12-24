@@ -13,6 +13,7 @@
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const CLOUD_SRC = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'src', 'client.src.js');
@@ -26,6 +27,20 @@ const SHELLS = [
 ];
 const TEXT_DISABLED = '云同步功能开发中，后续开放';
 const selfTest = process.argv.includes('--self-test');
+
+/* 渲染期间也挂载兼容层，防止入口重新读取账号状态。 */
+const requireHost = createRequire(import.meta.url);
+const { createPluginCompat } = requireHost('../hostcore/app/dshm-plugin-compat.js');
+function installCompat() {
+  const build = () => createPluginCompat(globalThis.__DSHM_BRIDGES__, { shell: 'entry', onWarn: () => {} });
+  globalThis.__DSHM_COMPAT__ = {
+    version: 2,
+    has: (name) => build().has(name),
+    call: (name, ...args) => build().call(name, ...args),
+    report: () => build().report(),
+    expect: (name) => null,
+  };
+}
 
 let passed = 0;
 const failures = [];

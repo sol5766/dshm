@@ -18,6 +18,7 @@
  *
  * @module sync/SyncActions
  */
+import { t, tf } from '../system/Strings';
 
 /** 桥接面的动作名（与网页侧插件发来的字符串**逐字一致**；改名 = 两侧同时改）。 */
 export const CLOUD_ACTION_LOGIN: string = 'login';
@@ -73,8 +74,8 @@ export function decideCloudAction(action: string, facts: CloudActionFacts): Clou
   const running: boolean = facts.running === true;
 
   if (a === 'cancel') {
-    return running ? { ok: true, code: CloudActionCode.ACCEPTED, message: '正在取消当前同步任务' }
-      : { ok: false, code: CloudActionCode.UNKNOWN, message: '当前没有正在执行的同步任务' };
+    return running ? { ok: true, code: CloudActionCode.ACCEPTED, message: t(undefined, $r('app.string.platform_sync_action_cancelling'), "Canceling the current sync task") }
+      : { ok: false, code: CloudActionCode.UNKNOWN, message: t(undefined, $r('app.string.platform_sync_action_nothing_to_cancel'), "No sync task is running") };
   }
   if (a === CLOUD_ACTION_LOGIN) {
     /*
@@ -90,35 +91,35 @@ export function decideCloudAction(action: string, facts: CloudActionFacts): Clou
      * ⇒ 现在 login 的语义是"**就地静默登录**"：壳只调 `silentSignIn()`，
      * 成功后状态经 `cloudSyncState()` 回流，分区自然变成已登录态；失败就地显示原因。
      */
-    return { ok: true, code: CloudActionCode.ACCEPTED, message: '正在登录华为账号…' };
+    return { ok: true, code: CloudActionCode.ACCEPTED, message: t(undefined, $r('app.string.platform_sync_action_signing_in'), "Signing in to Huawei Account…") };
   }
   if (a === CLOUD_ACTION_SIGNOUT) {
     /* 退出是纯内存动作，任何时候都允许（即便正在同步：任务会随状态下一次读取落到"请先登录"） */
-    return { ok: true, code: CloudActionCode.ACCEPTED, message: '已退出华为账号' };
+    return { ok: true, code: CloudActionCode.ACCEPTED, message: t(undefined, $r('app.string.platform_sync_signed_out'), "Signed out of Huawei Account") };
   }
   if (a === CLOUD_ACTION_ENABLE) {
     if (!signedIn) {
-      return { ok: false, code: CloudActionCode.NOT_SIGNED_IN, message: '请先登录华为账号' };
+      return { ok: false, code: CloudActionCode.NOT_SIGNED_IN, message: t(undefined, $r('app.string.platform_sync_need_sign_in'), "Sign in to Huawei Account first") };
     }
-    return { ok: true, code: CloudActionCode.ACCEPTED, message: '已开启云同步' };
+    return { ok: true, code: CloudActionCode.ACCEPTED, message: t(undefined, $r('app.string.platform_sync_enabled'), "Cloud sync enabled") };
   }
   if (a === CLOUD_ACTION_DISABLE) {
-    return { ok: true, code: CloudActionCode.ACCEPTED, message: '已关闭云同步' };
+    return { ok: true, code: CloudActionCode.ACCEPTED, message: t(undefined, $r('app.string.platform_sync_disabled'), "Cloud sync disabled") };
   }
   if (a === CLOUD_ACTION_UPLOAD || a === CLOUD_ACTION_PULL) {
     if (!signedIn) {
-      return { ok: false, code: CloudActionCode.NOT_SIGNED_IN, message: '请先登录华为账号' };
+      return { ok: false, code: CloudActionCode.NOT_SIGNED_IN, message: t(undefined, $r('app.string.platform_sync_need_sign_in'), "Sign in to Huawei Account first") };
     }
     if (running) {
-      return { ok: false, code: CloudActionCode.BUSY, message: '已有同步任务在进行' };
+      return { ok: false, code: CloudActionCode.BUSY, message: t(undefined, $r('app.string.platform_sync_busy'), "A sync task is already running") };
     }
     if (a === CLOUD_ACTION_UPLOAD && !enabled) {
-      return { ok: false, code: CloudActionCode.DISABLED, message: '请先开启云同步' };
+      return { ok: false, code: CloudActionCode.DISABLED, message: t(undefined, $r('app.string.platform_sync_need_enable'), "Enable cloud sync first") };
     }
     return {
       ok: true,
       code: CloudActionCode.ACCEPTED,
-      message: a === CLOUD_ACTION_UPLOAD ? '已开始上传' : '已开始拉取'
+      message: a === CLOUD_ACTION_UPLOAD ? t(undefined, $r('app.string.platform_sync_action_upload_started'), "Upload started") : t(undefined, $r('app.string.platform_sync_action_pull_started'), "Pull started")
     };
   }
   if (a === CLOUD_ACTION_RESTORE) {
@@ -127,11 +128,11 @@ export function decideCloudAction(action: string, facts: CloudActionFacts): Clou
      * 受理 = 请壳打开原生面板的插件分组（那里有完整闭环）。
      */
     if (!signedIn) {
-      return { ok: false, code: CloudActionCode.NOT_SIGNED_IN, message: '请先登录华为账号' };
+      return { ok: false, code: CloudActionCode.NOT_SIGNED_IN, message: t(undefined, $r('app.string.platform_sync_need_sign_in'), "Sign in to Huawei Account first") };
     }
-    return { ok: true, code: CloudActionCode.ACCEPTED, message: '请在设置面板里勾选要恢复的插件' };
+    return { ok: true, code: CloudActionCode.ACCEPTED, message: t(undefined, $r('app.string.platform_sync_action_restore_pick'), "Select the plugins to restore in the settings panel") };
   }
-  return { ok: false, code: CloudActionCode.UNKNOWN, message: '未知动作：' + a };
+  return { ok: false, code: CloudActionCode.UNKNOWN, message: tf(undefined, $r('app.string.platform_sync_action_unknown'), [a], "'Unknown action: ' + a") };
 }
 
 /** 判定结果序列化成桥的返回值（`{"ok":…,"message":"…"}`）。 */

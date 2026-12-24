@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_install_build_approval_title",
+      "value": "需要允许安装脚本"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_description",
+      "value": "以下包声明了安装脚本，pnpm 默认不运行。"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_consequence",
+      "value": "允许后，脚本会以你的权限在本机运行，授权保存在当前 profile，之后不再询问。"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_caution",
+      "value": "只在信任这些包时允许。"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_retry",
+      "value": "允许这些脚本并重试"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_receipt",
+      "value": "已允许运行安装脚本：%1$s"
+    },
+    {
+      "name": "desktop_plugin_install_build_approval_stale",
+      "value": "待授权的安装脚本名单已变化，请重试后重新确认。"
+    }
+  ]
+}

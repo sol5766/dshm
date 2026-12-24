@@ -1,23 +1,18 @@
 #!/usr/bin/env node
 /**
- * 多 HAP 工程 API 门禁：最低兼容 API 23，target 与 compile 面保持 API 26。
- *
- * `compatibleSdkVersion` 是 product 级字段。当前 `.app` 把 desktop/tablet 双形态
- * entry、phone entry 与一个共享 HSP 放在同一 product，因此只能共享同一个最低值。
- * 2026-10-24 用户校正：移动端要兼容 API 23，故最低面统一为 6.1.0(23)，
- * target 继续锁 26.0.0。文件名保留 check-pc-api26 只为兼容既有 CI 命令。
- *
- * 【2026-11-06 复核】`build-profile.portable.json5` 实际仍存在，但已标注为**历史迁移模板、不参与正式构建**；
- * API 口径由「本机配置 build-profile.json5 + 三份 module.json5」钉住，本门禁的 FILES 不含该模板。
+ * 对照本机产品（无本地配置时用可移植模板）、安装模板及设备面。
+ * default/tablet 复用原生 entry，phone 独立。三个产品最低 API 23、目标 26。
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readConfig } from './lib/product-config.mjs'
 
 const ROOT = process.cwd()
 const FILES = {
   localProfile: 'build-profile.json5',
   templateProfile: 'tools/build-profile.template.json5',
   moduleEntry: 'entry/src/main/module.json5',
+  moduleTablet: 'tablet/src/main/module.json5',
   modulePhone: 'phone/src/main/module.json5',
   moduleShared: 'hostruntime/src/main/module.json5',
   webAppEntry: 'entry/src/main/ets/pages/WebApp.ets',
@@ -32,7 +27,12 @@ const LEGACY_VERSIONS = [
 
 function read(relativePath) {
   const absolutePath = join(ROOT, relativePath)
-  if (!existsSync(absolutePath) && relativePath === FILES.localProfile) return ''
+  if (relativePath === FILES.localProfile) {
+    const file = existsSync(absolutePath) ? absolutePath : join(ROOT, 'build-profile.portable.json5')
+    const products = readConfig(file).app.products.map(({ targetSdkVersion, compatibleSdkVersion }) =>
+      ({ targetSdkVersion, compatibleSdkVersion }))
+    return JSON.stringify(products, null, 2)
+  }
   return readFileSync(absolutePath, 'utf8')
 }
 
@@ -69,6 +69,7 @@ export function collectProblems(sources = Object.fromEntries(
        一个设备类型只能有一个 HAP，不允许"双形态统一按 2in1"。
        hostruntime 三面齐全。原独立 pc 壳已并入 entry。 */
     ['moduleEntry', ['2in1']],
+    ['moduleTablet', ['tablet']],
     ['modulePhone', ['phone']],
     ['moduleShared', ['phone', 'tablet', '2in1']],
   ])

@@ -1,0 +1,20 @@
+{
+  "string": [
+    { "name": "desktop_workspace_r16_timeline_details", "value": "Details" },
+    { "name": "desktop_workspace_r16_session_switched", "value": "The session has changed" },
+    { "name": "desktop_workspace_r16_session_running_unknown", "value": "Could not confirm whether the session is running" },
+    { "name": "desktop_workspace_r16_send_unconfirmed", "value": "The host did not confirm the send" },
+    { "name": "desktop_workspace_r16_host_unavailable", "value": "Could not connect to the workspace host" },
+    { "name": "desktop_workspace_r16_fork_migration_required", "value": "Open the session to finish migration before forking" },
+    { "name": "desktop_workspace_r16_fork_no_completed_turn", "value": "This session has no completed turn to fork" },
+    { "name": "desktop_workspace_r16_fork_failed", "value": "Could not fork the session" },
+    { "name": "desktop_workspace_r16_fork_no_id", "value": "The host did not return a forked session" },
+    { "name": "desktop_workspace_r16_fork_rename_failed", "value": "The session was forked, but renaming failed" },
+    { "name": "desktop_workspace_r16_host_save_failed", "value": "The host could not save the change" },
+    { "name": "desktop_workspace_r16_host_save_order_failed", "value": "The host could not save the workspace order" },
+    { "name": "desktop_workspace_r16_session_list_failed", "value": "Could not read the session list" },
+    { "name": "desktop_workspace_r16_session_list_protocol_unsupported", "value": "The current host protocol cannot read the session list" },
+    { "name": "desktop_workspace_r16_workspace_stream_ended", "value": "The workspace list connection was interrupted" },
+    { "name": "desktop_workspace_r16_schedule_read_failed", "value": "Could not read scheduled tasks" }
+  ]
+}

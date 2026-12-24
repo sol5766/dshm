@@ -116,6 +116,66 @@ export function judge(src) {
   return problems;
 }
 
+// The tablet product uses entry's ArkTS callbacks. Replay them independently of the DOM shim.
+function tabletGeometry(src, strip) {
+  const methods = ['onWebAreaChanged', 'updateOrientationFromWindow', 'scheduleViewportReconcile', 'runViewportReconcile']
+    .map(name => {
+      const start = src.indexOf('  private ' + name + '(');
+      assert.ok(start >= 0, name);
+      return src.slice(start, src.indexOf('\n  }', start) + 4);
+    }).join('\n');
+  const timers = new Map(), calls = [];
+  let now = 0, serial = 0;
+  const Page = runInNewContext(strip('(class Page { ' + methods + ' })'), {
+    VIEWPORT_RECONCILE_SCRIPT: 'resize',
+    setTimeout(fn, delay) { timers.set(++serial, () => { now += delay; fn(); }); return serial; },
+    clearTimeout(id) { timers.delete(id); }
+  });
+  const page = Object.assign(new Page(), {
+    handheld: true, keyboardVisible: false, webReady: false, landscape: false,
+    viewportReconcileTimer: -1, writeDecorTopDiag() {}, syncTitleInset() {},
+    controller: { runJavaScript(code) { assert.equal(code, 'resize'); calls.push(now); } }
+  });
+  const windowSize = (width, height) => page.updateOrientationFromWindow({
+    getWindowProperties: () => ({ windowRect: { width, height } })
+  });
+  const area = (width, height) => page.onWebAreaChanged({ width, height });
+  const fire = () => {
+    assert.equal(timers.size, 1);
+    const [id, callback] = timers.entries().next().value;
+    timers.delete(id);
+    callback();
+  };
+  windowSize(2400, 1600);
+  assert.equal(page.landscape, true);
+  windowSize(0, 100);
+  assert.equal(page.landscape, true);
+  area(1200, 800);
+  assert.equal(calls.length, 0);
+  page.webReady = true;
+  windowSize(900, 1600);
+  assert.equal(page.landscape, false);
+  area(450, 800);
+  area(450, 800);
+  fire();
+  fire();
+  assert.deepEqual(calls, [0, 120, 240]);
+  assert.equal(timers.size, 0);
+  area(900, 600);
+  area(920, 600);
+  assert.equal(page.landscape, true);
+  assert.equal(timers.size, 1);
+  page.keyboardVisible = true;
+  fire();
+  area(415, 480);
+  assert.equal(page.landscape, true);
+  assert.equal(timers.size, 0);
+  page.keyboardVisible = false;
+  page.handheld = false;
+  area(950, 620);
+  assert.deepEqual(calls, [0, 120, 240, 240, 240]);
+}
+
 function selfTest(src, label) {
   const anchor = "frame.style.minWidth = '0';";
   const mutations = [
@@ -138,6 +198,20 @@ function selfTest(src, label) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const entry = sources.get('entry').replaceAll('\r\n', '\n');
+  tabletGeometry(entry, stripTypeScriptTypes);
+  if (process.argv.includes('--self-test')) {
+    for (const [before, after] of [
+      ['this.viewportReconcileAttempts < 3', 'this.viewportReconcileAttempts < 2'],
+      ['clearTimeout(this.viewportReconcileTimer);', ''],
+      ['width <= 0 || height <= 0', 'false']
+    ]) {
+      assert.throws(() => tabletGeometry(entry.replaceAll(before, after), stripTypeScriptTypes),
+        { code: 'ERR_ASSERTION' }, before);
+    }
+  }
+  console.log('PASS tablet entry window geometry and resize scheduling (mock window and clock)');
   let failed = false;
   for (const m of MODULES) {
     const problems = judge(sources.get(m));

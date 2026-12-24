@@ -21,6 +21,7 @@
  * 产出：`<out>/<pkgname>/...`（每个包解到自己的目录，避免不同包的 usr/ 互相覆盖），
  * 以及 `<out>/manifest.json`（包名→版本→大小→依赖），供后续打包与门禁核对。
  */
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, statSync, unlinkSync, copyFileSync } from 'node:fs';
@@ -123,7 +124,6 @@ async function fetchIndex(branch, repo) {
   return { pkgs, url };
 }
 
-/** 依赖串里的 `so:` 条目不是包名，跳过；其余递归。 */
 /**
  * 依赖项的原始 token（保留 `so:` 前缀）。
  *
@@ -206,7 +206,31 @@ function extractApk(buf, destDirs) {
   return made;
 }
 
+// Alpine bash lists /bin/sh, while the package supplying it advertises cmd:sh.
+function dependencyPackage(base, provides) {
+  const key = base === '/bin/sh' ? 'cmd:sh' : base;
+  if (/^(so|cmd|pc):/.test(key)) return provides.get(key) ?? base;
+  return base;
+}
+
+function selfTest() {
+  const provides = buildProvides([{ pkgs: new Map([
+    ['busybox-binsh', { p: 'cmd:sh=1.37.0-r21' }],
+    ['dash-binsh', { p: 'cmd:sh=0.5.12-r3' }],
+    ['readline', { p: 'so:libreadline.so.8=8.2' }]
+  ]) }]);
+  assert.equal(dependencyPackage('/bin/sh', provides), 'busybox-binsh');
+  assert.equal(dependencyPackage('cmd:sh', provides), 'busybox-binsh');
+  assert.equal(dependencyPackage('so:libreadline.so.8', provides), 'readline');
+  assert.equal(dependencyPackage('bash', provides), 'bash');
+  assert.equal(dependencyPackage('/bin/sh', new Map()), '/bin/sh');
+  assert.equal(dependencyPackage('/other/sh', provides), '/other/sh');
+  assert.equal(dependencyPackage('so:missing', provides), 'so:missing');
+  console.log('PASS Alpine dependencies: shell provider, priority, SONAME, unresolved dependencies');
+}
+
 async function main() {
+  if (process.argv.includes('--self-test')) return selfTest();
   const opt = parseArgs(process.argv);
   console.log(`[fetch] branch=${opt.branch} packages=${opt.packages.join(',')} out=${opt.out}`);
   console.log(`[fetch] CA: ${CA ? '已加载（端侧 gitroot 同源）' : '未加载（将用系统信任库）'}`);
@@ -233,9 +257,7 @@ async function main() {
     for (const tok of depTokens(entry)) {
       const base = tok.split(/[<>=~]/)[0];
       if (EXCLUDE.has(base)) continue;            // 设备已提供（musl / git），不重复打包
-      queue.push(base.startsWith('so:') || base.startsWith('cmd:') || base.startsWith('pc:')
-        ? (provides.get(base) ?? base)              // so: → 提供它的包
-        : base);
+      queue.push(dependencyPackage(base, provides));
     }
   }
   if (missing.length > 0) {

@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_host_unrecognized", "value": "宿主无法识别插件" },
+    { "name": "desktop_plugin_install_result_unretained", "value": "宿主未保留这次安装的结果，请查看插件列表确认" },
+    { "name": "desktop_plugin_install_cancel_unconfirmed", "value": "宿主未确认取消" },
+    { "name": "desktop_plugin_install_result_unconfirmed", "value": "宿主未确认安装结果" }
+  ]
+}

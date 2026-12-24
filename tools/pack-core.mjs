@@ -23,9 +23,11 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { patchManagerLifecycle } from './lib/manager-lifecycle.mjs';
+import { patchManagerCatalogContract } from './lib/manager-catalog-contract.mjs';
 import { wireBundledNodeBindings } from './lib/bundled-node-bindings.mjs';
 import { prepareZodLocales } from './lib/zod-locales.mjs';
 import { isBundledZodBenchmarks, prepareZodFactories } from './lib/zod-factories-startup.mjs';
+import { planZodClassicArchive } from './lib/zod-classic-archive.mjs';
 import { bundledDevelopmentFiles, bundledEmptyDevelopmentDirectories } from './lib/bundled-development-files.mjs';
 import { deferPluginSubprocessImports } from './lib/plugin-startup.mjs';
 import { patchRuntimeScopeStartup } from './lib/runtime-scope-startup.mjs';
@@ -38,9 +40,34 @@ import { patchWorkbenchStartupMode } from './lib/workbench-startup-mode.mjs';
 import { patchWorkbenchStartup } from './lib/workbench-startup.mjs';
 import { patchSettingsStartup } from './lib/settings-startup.mjs';
 import { patchSettingsController } from './lib/settings-controller.mjs';
+import { patchSettingsHandoff, patchSessionHeaderUtilities, patchSessionHeaderCollapsedPanel,
+  patchSidebarFooter } from './lib/settings-handoff.mjs';
+import { patchNativeMenuOwnership } from './lib/native-menu-ownership.mjs';
+import { patchAccountContactDocument } from './lib/account-contact-document.mjs';
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
+import { prepareBundledOverlayStartup } from './lib/core-overlay-startup.mjs';
 import { patchPostStartupImports } from './lib/post-startup-imports.mjs';
+import { directoryProfile, needsDirectoryFlow } from './lib/directory-profile.mjs';
+import { patchAuthorityWriters } from './lib/authority-writers.mjs';
+import { writeStorageAuthorityCapability } from './lib/authority-capability.mjs';
+import { patchNativeWebPickers } from './lib/native-web-pickers.mjs';
+import { patchNativePluginFilePick } from './lib/native-plugin-file-pick.mjs';
+import { patchNativePluginSidebarMore } from './lib/native-plugin-sidebar-more.mjs';
+import { patchNativePluginRightGuideServices } from './lib/native-plugin-right-guide-services.mjs';
+import { patchNativePluginRowIdentity } from './lib/native-plugin-row-identity.mjs';
+import { patchNativePluginConversationViews } from './lib/native-plugin-conversation-views.mjs';
+import { patchNativePluginHeroOptions } from './lib/native-plugin-hero-options.mjs';
+import { patchNativePluginComposerDock } from './lib/native-plugin-composer-dock.mjs';
+import { patchNativePluginInputOverlay } from './lib/native-plugin-input-overlay.mjs';
+import { patchNativeInputOverlayWelcome } from './lib/native-input-overlay-welcome.mjs';
+import { patchNativePluginSidebarSessionDetails } from './lib/native-plugin-sidebar-session-details.mjs';
+import { patchNativeInspector } from './lib/native-plugin-inspector.mjs';
+import { patchNativePluginAssistantActions } from './lib/native-plugin-assistant-actions.mjs';
+import { patchNativePluginAssistantHistory } from './lib/native-plugin-assistant-history.mjs';
+import { patchNativePluginSessionPanel } from './lib/native-plugin-session-panel.mjs';
+import { patchNativePluginGeneralExtensions } from './lib/native-plugin-general-extensions.mjs';
 import { patchOpenInAppReveal } from './lib/open-in-app-reveal.mjs';
+import { prepareSpreadsheetPreview } from './lib/spreadsheet-preview.mjs';
 import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
@@ -56,7 +83,8 @@ import { patchWebCancellation } from './lib/web-cancellation.mjs';
 const SYNTAX_CHECK_FLAGS = ['--jitless'];
 import { createHash } from 'node:crypto';
 import {
-  closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync,
+  closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync,
+  renameSync, rmSync, statSync,
   readlinkSync, unlinkSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
@@ -81,7 +109,7 @@ function reproducibleStamp() {
   }
 }
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inventoryOf } from './lib/core-inventory.mjs';
 import { patchBashDisplay, patchBashTerminalDisplay, patchPersistentBashDisplay } from './lib/bash-display.mjs';
@@ -126,13 +154,69 @@ const PLACE_IN_APP = process.argv.includes('--place-in-app');
  */
 const RESFILE_DIR = resolve(ROOT, 'hostruntime/src/main/resources/resfile');
 const FORCE_INSTALL = process.argv.includes("--force-install");
+/*
+ * 放置锁的等待上限（默认 180 s）：同一工作树上常有两条构建线，另一条正在放置时排队，
+ * 而不是两个进程同时截断对方的容器（事故见 docs/HANDOFF.md 续五十七）。
+ */
+const PLACE_LOCK_WAIT_MS = (() => {
+  const raw = Number.parseInt(arg('--place-lock-wait', '180000'), 10);
+  /* 参数写错时退回默认：NaN 会让等待期限变 NaN，锁永远等不到超时 */
+  return Number.isFinite(raw) && raw >= 0 ? raw : 180000;
+})();
+/** 放置锁的文件名（与核心容器同目录，`wx` 独占创建）。 */
+const PLACE_LOCK_NAME = '.dsh-core-place.lock';
+/** 锁的僵尸判定窗口：持有者 pid 已不在、或锁龄超过这个值，就接管。 */
+const PLACE_LOCK_STALE_MS = 10 * 60 * 1000;
+
+const log = (...a) => console.log(...a);
+const die = (msg) => { console.error(`\n[pack-core] ✗ ${msg}`); process.exit(1); };
+
+/*
+ * `--self-test-place`：不进打包流程，只验证放置器（原子发布 / 校验先于发布 / 单写者 /
+ * 僵尸锁接管）。放在这里（`log`/`die` 之后）是因为自检本身要用它们。
+ */
+if (process.argv.includes('--self-test-place')) runPlaceSelfTest();
+
+/*
+ * `--place-only <zip>`：把**已经打好**的容器重新放进 resfile，不重跑打包。
+ *
+ * 两个用途：①放置失败（锁超时 / 目标被占用）后不必再等 5–10 分钟的 npm install 与打包；
+ * ②给放置路径一个真实 118 MB 的验证入口（`--self-test-place` 用的是几百 KB 的假容器）。
+ * 只做放置，不写 storage authority（那份要本次打包的 writers 清单，这里没有）。
+ */
+const PLACE_ONLY = arg('--place-only', null);
+if (PLACE_ONLY) {
+  const src = resolve(ROOT, PLACE_ONLY);
+  /*
+   * 【版本闸（2026-12-14，本轮自己踩了一次）】`dist/core/` 里按交付件红线保留着历史容器
+   * （`0.2.3-alpha.2+dshm.1` 那份 188 MB），而放置器会"清掉其它 `dsh-core-*.zip`"——
+   * 传错一个文件名就会把配方当前版本的好容器删掉、换成历史版本（`check-resfile-core-zip`
+   * 立刻判红）。所以这里先按配方核对文件名，不合就当错参数退出，一个字节都不动。
+   */
+  const recipeForName = JSON.parse(readFileSync(RECIPE_PATH, 'utf8'));
+  const expectedBase = `dsh-core-${recipeForName.coreVersion}-${recipeForName.platform.os}-${recipeForName.platform.cpu}.zip`;
+  if (basename(src) !== expectedBase) {
+    die(`--place-only 只接受配方当前版本的容器：期望 ${expectedBase}，传入 ${basename(src)}`
+      + '（dist/core 里的历史版本按红线保留，不要拿它覆盖 resfile）');
+  }
+  const expected = sha256File(src);
+  const entryResDir = resolve(ROOT, 'entry/src/main/resources/resfile');
+  const placed = placeCoreArchive({
+    dir: RESFILE_DIR,
+    src,
+    expectedSha: expected,
+    staleDirs: [entryResDir],
+    waitMs: PLACE_LOCK_WAIT_MS,
+  });
+  log(`  放置       → hostruntime/src/main/resources/resfile/${placed.base}`
+    + `（${(placed.bytes / 1048576).toFixed(1)} MB，sha256 ${placed.sha256.slice(0, 16)}… 复核一致）`);
+  log('  放置       注意：该文件已在 .gitignore 中（体积大，不进版本库）');
+  process.exit(0);
+}
 
 const recipe = JSON.parse(readFileSync(RECIPE_PATH, 'utf8'));
 const STAGE_NAME = `dsh-core-${recipe.coreVersion}`;
 const STAGE = join(WORK_ROOT, STAGE_NAME);
-
-const log = (...a) => console.log(...a);
-const die = (msg) => { console.error(`\n[pack-core] ✗ ${msg}`); process.exit(1); };
 
 /** 在 PATH 或给定目录里找一个可执行文件（Windows 上带 .exe 也认）。 */
 function which(cmd) {
@@ -145,6 +229,12 @@ function which(cmd) {
     }
   }
   return null;
+}
+
+/** Windows 上 PATH 里的 tar 可能是 bsdtar（不认 --force-local）也可能是 GNU tar（必须带）。 */
+function isGnuTar(tar) {
+  const r = spawnSync(tar, ['--version'], { encoding: 'utf8' });
+  return r.status === 0 && /GNU tar/i.test(`${r.stdout ?? ''}${r.stderr ?? ''}`);
 }
 
 /** 找 OHOS NDK 的 llvm-readelf（用于读 ELF 段表判签名）。找不到只影响签名校验。 */
@@ -329,6 +419,128 @@ function materialize() {
     const why = r.error ? ` error=${r.error.code || r.error.message}` : '';
     die(`npm install 失败（exit=${r.status}${why}）`);
   }
+}
+
+// ── ①.5 插件详情文档预检：materialize 之后、prune 之前 ───────────────────
+/**
+ * 官方插件包在 `locale/*.json` 的 `meta.detail` 里点名自己的 `docs/DETAIL*.md`，
+ * 配方的 keepGlob 声明保留它们（运行期会读）。但 `--skip-install` 复用的是**上一轮
+ * 已经裁剪过**的暂存树：那些 DETAIL*.md 早已不在，keepGlob 无从保住 ——
+ * "声明保留 36 篇、实际一篇没有"，而且全程绿灯。
+ *
+ * 这里在裁剪前按"包自己的声明"逐一点验：只扫直接 staged 的 @deepseek-ai/dsh-*
+ * （有 dsh.bundle、有 locale/*.json），只认命中官方 DETAIL*.md keepGlob 的引用，
+ * 只对缺失的**具名 Markdown**做修复 —— 用 npm 缓存里的 pinned tarball
+ * （`npm pack --offline`）按 package-lock 的 name/version + sha512 校验后逐文件补回，
+ * 不覆盖已有文件、不动其他类别、不清空暂存树、不联网。任何一步证明不了完整性就
+ * 明确报错，让用户换新的 --work 并 --force-install。
+ */
+function ensurePluginDetailDocs() {
+  const keepGlob = '@deepseek-ai/dsh-*/docs/DETAIL*.md';
+  if (!(recipe.prune ?? []).some((rule) => rule.keepGlobs?.includes(keepGlob))) return;
+
+  const dshDir = join(STAGE, 'node_modules', '@deepseek-ai');
+  if (!existsSync(dshDir)) return;
+
+  const missing = [];
+  for (const e of readdirSync(dshDir, { withFileTypes: true })) {
+    if (!e.isDirectory() || !/^dsh-[a-z0-9-]+$/.test(e.name)) continue;
+    const name = `@deepseek-ai/${e.name}`;
+    const dir = join(dshDir, e.name);
+    let pkg;
+    try { pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')); } catch { continue; }
+    if (pkg?.name !== name || !pkg.dsh?.bundle) continue;
+    const localeDir = join(dir, 'locale');
+    if (!existsSync(localeDir)) continue;
+    const locales = readdirSync(localeDir).filter((f) => f.endsWith('.json'));
+    if (locales.length === 0) continue;
+
+    const refs = new Set();
+    for (const lf of locales) {
+      try {
+        const detail = JSON.parse(readFileSync(join(localeDir, lf), 'utf8'))?.meta?.detail;
+        if (typeof detail === 'string') refs.add(detail.replace(/^\.\//, ''));
+      } catch { /* 无法解析的语言文件未提供有效声明。 */ }
+    }
+    for (const ref of refs) {
+      if (!/^docs\/DETAIL(?:\.[A-Za-z0-9-]+)?\.md$/.test(ref) || !matchGlob(`${name}/${ref}`, keepGlob)) continue;
+      const target = join(dir, ref);
+      if (existsSync(target) && statSync(target).isFile()) continue;
+      missing.push({ name, version: pkg.version, dir, ref });
+    }
+  }
+  if (missing.length === 0) return;
+  log(`[pack-core]   插件详情文档：${missing.length} 个 keepGlob 声明的文件缺失，尝试离线修复`);
+
+  const guidance = '请用全新的 --work 目录并加 --force-install 重新物化核心树'
+    + '（不要用 --skip-install 复用已被裁剪的旧暂存树）；'
+    + '不会为此联网抓取，也不会清空整个暂存树。';
+  const repairBase = realpathSync(WORK_ROOT);
+  const repairRoot = mkdtempSync(join(repairBase, '.detail-docs-'));
+  let failure = null;
+  try {
+    let lock = null;
+    try { lock = JSON.parse(readFileSync(join(STAGE, 'package-lock.json'), 'utf8')); } catch { /* 下面判死 */ }
+    const byName = new Map(); // name -> { dir, version, integrity, refs }
+    for (const m of missing) {
+      let info = byName.get(m.name);
+      if (!info) {
+        const ent = lock?.packages?.[`node_modules/${m.name}`];
+        const integrity = String(ent?.integrity || '').split(/\s+/).find((x) => x.startsWith('sha512-')) || '';
+        if (!integrity || ent?.version !== m.version || !/^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.+-]+)?$/.test(m.version)) {
+          throw new Error(`package-lock 里没有 ${m.name} 当前版本的固定完整性记录`);
+        }
+        info = { dir: m.dir, version: ent.version, integrity, refs: new Set() };
+        byName.set(m.name, info);
+      }
+      info.refs.add(m.ref);
+    }
+    const npm = which('npm');
+    const tar = which('tar');
+    if (!npm || !tar) throw new Error('离线修复需要 npm 与 tar 可执行文件');
+    const npmCmd = process.platform === 'win32' ? `"${npm.replace(/"/g, '\\"')}"` : npm;
+    for (const [name, info] of byName) {
+      const r = spawnSync(npmCmd,
+        ['pack', `${name}@${info.version}`, '--offline', '--ignore-scripts'],
+        { cwd: repairRoot, stdio: 'inherit', shell: process.platform === 'win32' });
+      if (r.status !== 0) {
+        throw new Error(`npm pack --offline ${name}@${info.version} 失败（本地缓存没有这版 pinned tarball）`);
+      }
+      const tgzName = readdirSync(repairRoot).find((f) => f.endsWith('.tgz'));
+      if (!tgzName) throw new Error(`npm pack ${name} 未产出 tgz`);
+      const tgz = join(repairRoot, tgzName);
+      const digest = 'sha512-' + createHash('sha512').update(readFileSync(tgz)).digest('base64');
+      if (digest !== info.integrity) throw new Error(`${name} 离线 tarball 的 sha512 与 package-lock 不一致`);
+
+      const readMember = (member) => {
+        const result = spawnSync(tar, ['-xOzf', tgz, `package/${member}`], { maxBuffer: 1024 * 1024 });
+        if (result.status !== 0 || !result.stdout?.length) {
+          throw new Error(`${name} 离线 tarball 里无法读取 ${member}`);
+        }
+        return result.stdout;
+      };
+      const manifest = JSON.parse(readMember('package.json').toString('utf8'));
+      if (manifest.name !== name || manifest.version !== info.version) {
+        throw new Error(`${name} 离线 tarball 的 name/version 与 package-lock 不一致`);
+      }
+      const documents = [...info.refs].map((ref) => ({ ref, data: readMember(ref) }));
+      const docsDir = join(info.dir, 'docs');
+      mkdirSync(docsDir, { recursive: true });
+      if (relative(realpathSync(info.dir), realpathSync(docsDir)) !== 'docs') {
+        throw new Error(`${name} 的 docs 不是包内目录`);
+      }
+      for (const { ref, data } of documents) {
+        const dest = join(info.dir, ref);
+        writeFileSync(dest, data, { flag: 'wx' });
+        log(`[pack-core]   + ${relative(STAGE, dest).split(sep).join('/')}（缓存 pinned 包，sha512 已核对）`);
+      }
+      rmSync(tgz, { force: true });
+    }
+  } catch (e) { failure = e; }
+  finally {
+    if (dirname(realpathSync(repairRoot)) === repairBase) rmSync(repairRoot, { recursive: true, force: true });
+  }
+  if (failure) die(`${failure.message}。${guidance}`);
 }
 
 // ── ② 裁剪 ──────────────────────────────────────────────────────────────
@@ -1113,6 +1325,15 @@ function embedProfile() {
   const dest = join(STAGE, 'profiles', recipe.profile);
   mkdirSync(dirname(dest), { recursive: true });
   cpSync(src, dest, { recursive: true, force: true });
+  if (recipe.profile === 'ondevice') {
+    const file = join(dest, 'cordis.patch.yml');
+    const scope = join(STAGE, 'node_modules', '@deepseek-ai');
+    const seed = readFileSync(file, 'utf8');
+    const result = directoryProfile(recipe.coreVersion, seed,
+      readFileSync(join(scope, 'dsh-web-app', 'cordis.patch.yml'), 'utf8'),
+      readFileSync(join(scope, 'dsh-client-ui-directory-picker-native', 'lib', 'client.js'), 'utf8'));
+    if (result !== seed) writeFileSync(file, result);
+  }
   log(`\n[pack-core] ④ 端侧 profile 已放入 ${STAGE_NAME}/profiles/${recipe.profile}/`);
 }
 
@@ -1218,13 +1439,31 @@ const DSHM_PLUGIN_PACKAGES = [
    * `dsh.profile.bundles` 的每个条目都会被 `resolveBundleDir` 解析，任一失败启动即抛。
    */
   { name: '@deepseek-ai/dshm-cloud-sync', dir: 'dshm-cloud-sync' },
+  { name: '@deepseek-ai/dshm-native-plugin-surface', dir: 'dshm-native-plugin-surface' },
+  // 宿主 client 清单只读 RPC（2026-12-18，R28-2 / M2；见 hostcore/plugins/dshm-surface-manifest/lib/index.js 头注）：
+  // 上游 `@deepseek-ai/dsh-client-modules` 的 graph()/graphFor() 只有宿主内部可读、没有 RPC 端点；
+  // 本插件用 TypertRemoteService + SRC 描述符暴露 `dshmSurface/manifest`（只返回 rev/release/
+  // hasThirdPartyClient/clientEntries/batches 元数据，不含 url/路径/用户数据/凭据）。原生侧下一轮按
+  // 它的 rev 缓存探针结果、按 hasThirdPartyClient 精确门禁。`lib/index.js` 需在核心树里才能解析
+  // `@deepseek-ai/dsh-typert-protocol`；profile ⑯ 的 insert 行负责让 Loader 装载它。
+  { name: '@deepseek-ai/dshm-surface-manifest', dir: 'dshm-surface-manifest' },
+  // 轻量设置专用入口（2026-12-19，R51-4；见 hostcore/plugins/dshm-settings-lite/lib/index.js 头注）：
+  // 纯宿主插件 + 极小 client 工厂。宿主半边在 dsh-host-webserver 注册同源 `/__dshm/settings-lite`
+  // （auth=required），现读 `clientModules.graphFor(peer.principal)` 裁剪设置子图（种子闭包 +
+  // 第三方 client + DSHM 设置相关 client）并输出最小 index.html；client 半边只在 lite 页
+  // （`__DSHM_SETTINGS_LITE__=true`）注册同名同契约 `settings.section.view` 转发 Factory，
+  // 完整页自动空转。ArkTS 侧特征开关默认关；lite 失败回退原设置 C 地址。profile ⑯b 的 insert 行
+  // 负责让 Loader 装载并纳入模块图。
+  { name: '@deepseek-ai/dshm-settings-lite', dir: 'dshm-settings-lite' },
   /*
    * 工作区目录选择流程（2026-12-14）：核心 0.3.0 把三个 `directoryFlow` 槽位
    * 的注册职责从 native 包挪到了 `directory-picker-auto` 的 client；端侧必须禁用
    * auto（否则挂 Host 侧 browse 面），于是槽位无人注册、“添加工作区”按钮消失。
    * 本插件按 0.2.x 的同一形状补回槽位，pick 走 WebApp 注入的系统目录选择器。
    */
-  { name: '@deepseek-ai/dshm-directory-flow', dir: 'dshm-directory-flow' },
+  ...(needsDirectoryFlow(recipe.coreVersion) ? [
+    { name: '@deepseek-ai/dshm-directory-flow', dir: 'dshm-directory-flow' },
+  ] : []),
   /*
    * 手机远程PC 侧栏入口（2026-11-30）——【2026-12-01 暂时隐藏：功能未做完】
    * 隐藏手段在 profile：保留 insert + 紧随 `disabled: true` 关掉该条目（见 cordis.patch.yml
@@ -1574,6 +1813,16 @@ function embedDshmToolPackages() {
   const declarerText = readFileSync(declarerPath, 'utf8');
   const declarer = JSON.parse(declarerText);
   declarer.dependencies = declarer.dependencies ?? {};
+  const firstPartyDependencies = Object.keys(declarer.dependencies).filter((name) => name.startsWith('@deepseek-ai/dsh-'));
+  const surfaceClient = join(nm, 'dshm-native-plugin-surface', 'lib', 'client.js');
+  const surfaceSource = readFileSync(surfaceClient, 'utf8');
+  const modulesAnchor = '/* DSHM_BUNDLED_WEB_MODULES */ []';
+  if (!firstPartyDependencies.length || surfaceSource.split(modulesAnchor).length !== 2) {
+    die('Native plugin surface: expected first-party WebUI dependencies and exactly one bundled-module anchor');
+  }
+  const bundledWebModules = [...new Set([...firstPartyDependencies, ...added.map((pkg) => pkg.name)])].sort();
+  writeFileSync(surfaceClient, surfaceSource.replace(modulesAnchor, () => JSON.stringify(bundledWebModules)), 'utf8');
+  log(`[pack-core]   原生插件兼容层已登记 ${bundledWebModules.length} 个随包模块`);
   for (const key of Object.keys(declarer.dependencies)) {
     if (key.startsWith(DSHM_PLUGIN_NAME_PREFIX)) delete declarer.dependencies[key];
   }
@@ -1675,7 +1924,12 @@ function ensureRipgrepPlatformPackage() {
   mkdirSync(tmp, { recursive: true });
   const tar = which('tar');
   if (!tar) die('ripgrep 平台包注入：找不到 tar');
-  const r2 = spawnSync(tar, ['-xzf', tgz, '-C', tmp], { stdio: 'inherit' });
+  // Windows 上 GNU tar 会把 `D:\...` 当远端主机名（`Cannot connect to D:`），必须显式 --force-local；
+  // 系统自带 bsdtar 不认这个参数，需按实现区分。
+  const tarArgs = process.platform === 'win32' && isGnuTar(tar)
+    ? ['--force-local', '-xzf', tgz, '-C', tmp]
+    : ['-xzf', tgz, '-C', tmp];
+  const r2 = spawnSync(tar, tarArgs, { stdio: 'inherit' });
   if (r2.status !== 0) die('ripgrep tgz 解包失败');
   const srcPkg = join(tmp, 'package');
   const rgBin = join(srcPkg, 'bin', 'rg');
@@ -1691,6 +1945,16 @@ function ensureRipgrepPlatformPackage() {
   rmSync(dst, { recursive: true, force: true });
   cpSync(srcPkg, dst, { recursive: true, force: true });
   rmSync(tmp, { recursive: true, force: true });
+  const resolver = join(STAGE, 'node_modules', '@vscode', 'ripgrep', 'lib', 'index.js');
+  const upstream = 'const platformPkg = `@vscode/ripgrep-${process.platform}-${arch}`;';
+  const mapped = upstream.replace('process.platform', "(process.platform === 'openharmony' ? 'linux' : process.platform)");
+  const source = readFileSync(resolver, 'utf8');
+  if (!source.includes(mapped)) {
+    if (source.split(upstream).length !== 2) {
+      die('ripgrep 平台解析补丁：未找到唯一的上游平台包名');
+    }
+    writeFileSync(resolver, source.replace(upstream, mapped), 'utf8');
+  }
   log('[pack-core]   ripgrep 平台包已注入：@vscode/ripgrep-linux-arm64/bin/rg'
     + `（${rgSizeMb} MB 静态 ELF，fs-search 的 spawn 目标）`);
 }
@@ -3775,6 +4039,23 @@ function patchProfilePnpmBridge() {
     }
     const text = readFileSync(target, 'utf8');
     if (text.includes(MARK)) {
+      const start = text.indexOf(MARK);
+      const end = text.indexOf('logPath, ...', start);
+      if (end < 0) die(`profile 包通道补丁：${site.rel} 里找不到收尾锚点`);
+      const beforeResult = text.slice(start, end);
+      const next = beforeResult.includes('expected: options.expected') ? beforeResult :
+        beforeResult.replace('dir, signal: options.signal,', 'dir, signal: options.signal, expected: options.expected,');
+      if (!next.includes('expected: options.expected')) die(`profile 包通道补丁：${site.rel} 里找不到精确选项锚点`);
+      if (!text.slice(end, end + 140).includes('bridged.unmet')) {
+        writeFileSync(target, text.slice(0, start) + next +
+          text.slice(end).replace('logPath, ...', 'logPath, ...(bridged.unmet ? { unmet: bridged.unmet } : {}), ...'), 'utf8');
+        log(`[pack-core]   profile 包通道：${site.rel} 已保留精确安装选项`);
+        continue;
+      }
+      if (next !== beforeResult) {
+        writeFileSync(target, text.slice(0, start) + next + text.slice(end), 'utf8');
+        continue;
+      }
       log(`[pack-core]   profile 包通道补丁已存在（跳过）：${site.rel}`);
       continue;
     }
@@ -3818,7 +4099,7 @@ function profilePnpmBridgeInjection(unit) {
     `${i1}{`,
     `${i2}const dshmPnpm = await import("@deepseek-ai/dshm-profile-pnpm");`,
     `${i2}const bridged = await dshmPnpm.bridgeRunProfilePnpm(args, {`,
-    `${i3}dir, signal: options.signal,`,
+    `${i3}dir, signal: options.signal, expected: options.expected,`,
     `${i2}});`,
     `${i2}if (bridged !== undefined) {`,
     `${i3}if (bridged.text.length > 0) {`,
@@ -3831,7 +4112,7 @@ function profilePnpmBridgeInjection(unit) {
     `${i3}/* incompatible 必须**非空才带**：上游 execa 路径的收尾也是"非空才带上它"，`,
     `${i4}而 installBundle 那侧只看"这个字段在不在"（在就抛 incompatible-version）。`,
     `${i4}无条件带上空数组 ⇒ 任意失败（404/网络/权限）都被改判成"版本不兼容"（+dshm.49 真机 P0）。 */`,
-    `${i3}return { exitCode: bridged.exitCode, output: output.toString("utf8"), truncated, logPath, ...incompatible.length > 0 ? { incompatible } : {} };`,
+    `${i3}return { exitCode: bridged.exitCode, output: output.toString("utf8"), truncated, logPath, ...(bridged.unmet ? { unmet: bridged.unmet } : {}), ...incompatible.length > 0 ? { incompatible } : {} };`,
     `${i2}}`,
     `${i1}}`,
     '',
@@ -5041,6 +5322,72 @@ function patchSidebarTabIdLeak() {
   log('[pack-core]   侧栏页签守卫补丁：sidebarRight.tabs.register() 取号失败回滚');
 }
 
+// Use the workspace service for listed sessions and directly addressed subagents.
+function patchDesktopWorkspaceSessionNavigation() {
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-client-ui-workspace', 'lib', 'client.js');
+  if (!existsSync(target)) die(`ArkUI 会话交接：找不到 ${target}`);
+  let text = readFileSync(target, 'utf8');
+  const name = '__DSHM_OPEN_WORKSPACE_SESSION__';
+  const ancestorReader = '__DSHM_READ_WORKSPACE_SUBAGENT_ANCESTORS__';
+  if (text.includes(name) && text.includes(ancestorReader)) return;
+  if (text.includes(name)) {
+    const begin = '\n    ctx.effect(() => {\n      const openById = (id) => {';
+    const end = `        if (globalThis.${name} === openById) delete globalThis.${name};\n      };\n    });\n`;
+    const start = text.indexOf(begin);
+    const finish = text.indexOf(end, start);
+    if (start < 0 || finish < 0) die('ArkUI 会话交接：无法更新既有的会话 ID 补丁');
+    text = text.slice(0, start) + text.slice(finish + end.length);
+    if (text.includes(name)) die('ArkUI 会话交接：残留未知的会话 ID 补丁');
+  }
+  const anchor = /const openSession\s*=\s*(?:\(sessionId\)|sessionId)\s*=>\s*\{\s*uiWorkspace\.openSession\(sessionId\);?\s*\};/g;
+  if ([...text.matchAll(anchor)].length !== 1) {
+    die('ArkUI 会话交接：WebUI 的会话导航接口已变化');
+  }
+  const bridge = `
+    ctx.effect(() => {
+      const validSubagent = (address) => address && typeof address === 'object'
+        && typeof address.parentSessionId === 'string' && address.parentSessionId.length > 0
+        && typeof address.childSessionId === 'string' && address.childSessionId.length > 0
+        && address.parentSessionId !== address.childSessionId
+        && ['one-shot', 'continuable', 'unknown'].includes(address.mode);
+      const openById = (target) => {
+        const archived = workspaces.list.getSnapshot().archivedSessionIds;
+        if (typeof target === 'string') {
+          if (!sessions.list.getSnapshot().ids.includes(target) || archived.includes(target)) return false;
+        } else if (!validSubagent(target) || archived.includes(target.parentSessionId)
+            || archived.includes(target.childSessionId)) return false;
+        try {
+          openSession(target);
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
+      const readAncestors = (address) => {
+        if (!validSubagent(address)) return [];
+        const ancestors = [];
+        const seen = new Set([address.childSessionId, address.parentSessionId]);
+        let id = address.parentSessionId;
+        while (true) {
+          const parent = sessions.subagentAddress(id);
+          if (!validSubagent(parent) || parent.childSessionId !== id || seen.has(parent.parentSessionId)) break;
+          ancestors.push(parent);
+          id = parent.parentSessionId;
+          seen.add(id);
+        }
+        return ancestors;
+      };
+      globalThis.${name} = openById;
+      globalThis.${ancestorReader} = readAncestors;
+      return () => {
+        if (globalThis.${name} === openById) delete globalThis.${name};
+        if (globalThis.${ancestorReader} === readAncestors) delete globalThis.${ancestorReader};
+      };
+    });
+`;
+  writeFileSync(target, text.replace(anchor, (source) => source + bridge), 'utf8');
+}
+
 /**
  * 首次启动「无法创建默认工作区」提示的收口（用户三条原话合起来）：
  *   「两边首次安装都提示，**无法创建默认工作区**，这个不需要提示，默认就是让用户自己去创建，
@@ -5736,7 +6083,8 @@ function crc32(buf) {
 const DOS_TIME = (12 << 11);
 const DOS_DATE = (((2026 - 1980) << 9) | (1 << 5) | 1);
 
-function writeZip(zipPath, baseDir, topName) {
+function writeZip(zipPath, baseDir, topName, { replacements, additions }) {
+  const remaining = new Map(replacements);
   const omissions = bundledDevelopmentFiles(baseDir, log);
   const emptyDevelopmentDirectories = bundledEmptyDevelopmentDirectories(baseDir, log);
   const fd = openSync(zipPath, 'w');
@@ -5807,14 +6155,23 @@ function writeZip(zipPath, baseDir, topName) {
           + JSON.stringify(target) + ');\nrequire("node:module").runMain();\n';
         addEntry(`${topName}/${r}`, Buffer.from(shim), false, true);
       } else if (!omissions.has(r)) {
-        addEntry(`${topName}/${r}`, readFileSync(full), false);
+        const replacement = remaining.get(r);
+        addEntry(topName + '/' + r, replacement ?? readFileSync(full), false);
+        if (replacement) remaining.delete(r);
       }
     }
   };
 
   // 顶层目录自身的条目
   addEntry(`${topName}/`, Buffer.alloc(0), true);
-  walk(baseDir, '');
+  try {
+    walk(baseDir, '');
+    if (remaining.size > 0) throw new Error('Zod archive inputs changed before ZIP traversal');
+    for (const [file, source] of additions) addEntry(topName + '/' + file, source, false);
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
 
   const cdStart = offset;
   for (const c of central) {
@@ -5856,12 +6213,46 @@ function writeZip(zipPath, baseDir, topName) {
   return { count, rawBytes, compBytes, bytes: offset };
 }
 
+function packTar(tar, name, { replacements, additions }) {
+  const parent = realpathSync(WORK_ROOT);
+  const temp = mkdtempSync(join(parent, '.pack-tar-'));
+  try {
+    const staged = join(temp, STAGE_NAME);
+    cpSync(STAGE, staged, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });
+    for (const [file, source] of replacements) {
+      const target = join(staged, file);
+      if (realpathSync(target) !== target) throw new Error('TAR replacement is not a physical file: ' + file);
+      writeFileSync(target, source);
+    }
+    for (const [file, source] of additions) {
+      const target = join(staged, file);
+      const directory = dirname(target);
+      const owner = dirname(directory);
+      if (realpathSync(owner) !== owner || (existsSync(directory) && realpathSync(directory) !== directory)) {
+        throw new Error('TAR addition escapes its physical package: ' + file);
+      }
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(target, source, { flag: 'wx' });
+    }
+    const args = ['-czf', name, ...(process.platform === 'win32' && isGnuTar(tar) ? ['--force-local'] : []),
+      '--format=ustar', '-C', temp, STAGE_NAME];
+    return spawnSync(tar, args, { stdio: 'inherit', cwd: OUT_DIR }).status === 0;
+  } finally {
+    const target = realpathSync(temp);
+    if (dirname(target) !== parent || !basename(target).startsWith('.pack-tar-')) {
+      throw new Error('Unexpected temporary TAR directory');
+    }
+    rmSync(target, { recursive: true, force: true });
+  }
+}
+
 function pack() {
+  const zod = planZodClassicArchive(STAGE);
   log('\n[pack-core] ⑤ 打包（zip：鸿蒙侧只有 @ohos.zlib.decompressFile 可用）');
   mkdirSync(OUT_DIR, { recursive: true });
   const base = `${STAGE_NAME}-${recipe.platform.os}-${recipe.platform.cpu}`;
   const zipPath = join(OUT_DIR, `${base}.zip`);
-  const z = writeZip(zipPath, STAGE, STAGE_NAME);
+  const z = writeZip(zipPath, STAGE, STAGE_NAME, zod);
   log(`[pack-core]   ${zipPath}`);
   log(`[pack-core]   ${z.count} 条目 / 原始 ${(z.rawBytes / 1048576).toFixed(1)} MB → `
     + `压缩后 ${(z.compBytes / 1048576).toFixed(1)} MB / 整包 ${(z.bytes / 1048576).toFixed(1)} MB`);
@@ -5872,49 +6263,28 @@ function pack() {
     if (tar) {
       // 相对文件名 + --force-local：Git 的 tar 会把 "D:\..." 当成远程主机（实测踩过）
       const name = `${base}.tar.gz`;
-      const r = spawnSync(tar, ['-czf', name, '--force-local', '--format=ustar', '-C', WORK_ROOT, STAGE_NAME],
-        { stdio: 'inherit', cwd: OUT_DIR });
-      if (r.status === 0) { tarPath = join(OUT_DIR, name); log(`[pack-core]   另存 ${name}`); }
+      let packed = false;
+      try {
+        packed = packTar(tar, name, zod);
+      } catch (error) {
+        log('[pack-core]   ⚠ tar 暂存失败：' + error.message);
+      }
+      if (packed) { tarPath = join(OUT_DIR, name); log(`[pack-core]   另存 ${name}`); }
       else log('[pack-core]   ⚠ tar 失败（非致命，zip 已产出）');
     }
   }
 
-  // 随应用分发：放进 HAP/HSP common 的 resfile（见 hostruntime/core/BundledCore.ets：
-  // resfile 安装后解压到沙箱，可按真实路径只读访问）。
-  // 2026-10-28 双端分离后，core 只放在共享 HSP；entry/phone HAP 各自放一份会让
-  // 合并 APP 体积翻倍。以下沿用旧的单份清理判据，补上 HSP 目录。
-  if (process.argv.includes('--place-in-app')) {
-    const resDir = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile');
-    mkdirSync(resDir, { recursive: true });
-    const entryResDir = join(ROOT, 'entry', 'src', 'main', 'resources', 'resfile');
-    for (const stale of existsSync(entryResDir) ? readdirSync(entryResDir) : []) {
-      if (stale.startsWith('dsh-core-') && stale.endsWith('.zip')) {
-        rmSync(join(entryResDir, stale), { force: true });
-        log(`[pack-core]   清掉 entry 重复容器：${stale}`);
-      }
-    }
-    /*
-     * 【2026-10-05 加：放新的之前，把**其它**核心容器删掉】
-     * 真机复测实测：三份 core 共存把 HAP 从 406 MB 顶到 491 MB（每份 ~85 MB）。
-     * 判据 `tools/check-resfile-core-zip.mjs` 已能报错，但**报错不等于不会带上**——
-     * 出包这一步自己清干净，才不会依赖"人记得删"。
-     */
-    for (const stale of readdirSync(resDir)) {
-      if (stale.startsWith('dsh-core-') && stale.endsWith('.zip') && stale !== `${base}.zip`) {
-        try {
-          rmSync(join(resDir, stale), { force: true });
-          log(`[pack-core]   清掉旧容器：${stale}（避免多份 core 撑大 HAP）`);
-        } catch (e) {
-          log(`[pack-core]   ⚠ 旧容器删除失败（不阻断）：${stale}`);
-        }
-      }
-    }
-    const dest = join(resDir, `${base}.zip`);
-    cpSync(zipPath, dest, { force: true });
-    log(`[pack-core]   已放入共享 HSP 资源：hostruntime/src/main/resources/resfile/${base}.zip`);
-    log('[pack-core]   注意：该文件已在 .gitignore 中（体积大，不进版本库）');
-  }
-
+  /*
+   * 【2026-12-14 改：放置只在 `placeIntoApp()` 里做一次，且是原子发布】
+   *
+   * 这里原本还有一段 `cpSync(zipPath, dest)` —— 于是同一个容器被拷两遍（118 MB ×2），
+   * 而这一遍是**直接写到可见的最终名**：拷贝期间任何读者（包括下一条构建线、以及
+   * 紧随其后的 `placeIntoApp` 回读）都会读到半截文件。续五十七记的 01:41:33 判红
+   * （期望 `1186d33b…`、回读 `185a3dc5…`，placed 当时只有 172,844 B）就是这一形态。
+   *
+   * 现在统一由 `placeIntoApp()`（写临时名 → 校验 → rename 发布 → 回读，且持有放置锁）
+   * 负责 HSP/entry 两处 resfile 的清理与落位，见该函数注释。
+   */
   return { zipPath, bytes: z.bytes, entries: z.count, tarPath };
 }
 
@@ -5942,7 +6312,7 @@ function writeManifest(extra) {
   }
   const manifest = {
     generatedAt: new Date().toISOString(),
-    recipe: RECIPE_PATH.slice(ROOT.length + 1).split(sep).join('/'),
+    recipe: relative(ROOT, RECIPE_PATH).split(sep).join('/'),
     coreVersion: recipe.coreVersion,
     coreVersionInstalled: corePkg.version,
     platform: recipe.platform,
@@ -5954,7 +6324,7 @@ function writeManifest(extra) {
     },
     package: extra.zipPath ? {
       format: 'zip',
-      file: extra.zipPath.slice(ROOT.length + 1).split(sep).join('/'),
+      file: relative(ROOT, extra.zipPath).split(sep).join('/'),
       bytes: extra.bytes,
       entries: extra.entries,
       sha256: sha256(extra.zipPath),
@@ -5962,7 +6332,7 @@ function writeManifest(extra) {
       extractWith: '@ohos.zlib.decompressFile',
     } : null,
     tarGz: extra.tarPath ? {
-      file: extra.tarPath.slice(ROOT.length + 1).split(sep).join('/'),
+      file: relative(ROOT, extra.tarPath).split(sep).join('/'),
       sha256: sha256(extra.tarPath),
     } : null,
     native: {
@@ -5978,6 +6348,52 @@ function writeManifest(extra) {
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   log(`[pack-core] 清单 ${manifestPath}`);
   return manifest;
+}
+
+/**
+ * 命令弹层过滤只读能力（R157）：在最终物化的 stock `@deepseek-ai/dsh-client-ui-commands`
+ * 上给本来已绑定的 `PopupSelectController` 增加 `dshmFilterOptions(options,search)`，
+ * 直接调用同 bundle 的原版 `filterOptions(options,search)`（对象 identity、组序、rank、
+ * active、确认与输入行为均由原版保留）。不新增模块依赖、不改 full 文档的 manifest
+ * inject 载入次序。锚点必须唯一且成对命中；缺一即 die，重复 pack 按标记跳过。
+ */
+function patchPopupSelectFilterProjection() {
+  if (String(recipe.coreVersion || '').split('+')[0] !== '0.3.0-rc.4') {
+    log('[pack-core]   命令弹层过滤补丁：非 0.3.0-rc.4 核心（跳过）');
+    return;
+  }
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-client-ui-commands', 'lib', 'client.js');
+  if (!existsSync(target)) die(`命令弹层过滤补丁：找不到 ${target}`);
+  let text = readFileSync(target, 'utf8');
+  const MARK = 'DSHM_COMMANDS_POPUP_FILTER';
+  const classAnchor = 'var PopupSelectController=class{';
+  const classSignature = 'var PopupSelectController=class{deps;state=';
+  const filterAnchor = 'function filterOptions(options,search)';
+  const injection = `/* ${MARK} */dshmFilterOptions(options,search){return filterOptions(options,search)}`;
+  const markerHits = text.split(MARK).length - 1;
+  if (markerHits > 0) {
+    const injectedHits = text.split(classAnchor + injection).length - 1;
+    if (markerHits === 1 && injectedHits === 1) {
+      log('[pack-core]   命令弹层过滤补丁已存在（跳过）');
+      return;
+    }
+    die('命令弹层过滤补丁：检测到标记但注入方法缺失/重复/位置错误'
+      + `（marker=${markerHits} / injected=${injectedHits}），拒绝跳过`);
+  }
+  if (text.includes('dshmFilterOptions')) {
+    die('命令弹层过滤补丁：dshmFilterOptions 在场但缺少标记（疑似半成品/冲突），拒绝重复注入');
+  }
+  const classHits = text.split(classAnchor).length - 1;
+  const signatureHits = text.split(classSignature).length - 1;
+  const filterHits = text.split(filterAnchor).length - 1;
+  if (classHits !== 1 || signatureHits !== 1 || filterHits !== 1) {
+    die('命令弹层过滤补丁：锚点缺失或不唯一'
+      + `（class=${classHits} / signature=${signatureHits} / filterOptions=${filterHits}）`
+      + ' —— 上游命令模块结构变化，拒绝静默跳过');
+  }
+  text = text.replace(classAnchor, () => classAnchor + injection);
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   命令弹层过滤补丁：PopupSelectController.dshmFilterOptions 已绑定原版 filterOptions');
 }
 
 /**
@@ -6012,12 +6428,52 @@ function patchRemoteFrameSrc() {
   log('[pack-core]   remote frame patch：已允许回环 iframe 工作区');
 }
 
+/**
+ * 原生「添加插件」菜单 Creator 贡献项（R194）：官方 compiled `dsh-client-ui-renderer/lib/client.js`
+ * 的列表项锚点读取 `item.entry.module` / `item.id`（来自 `entry.options.id`），但 DOM 上只发布
+ * `data-plugin` + `data-slot-item`。这里只新增只读 `data-slot-entry-id`：仅当 `slotKey` 精确为
+ * `plugins.add.actions` 且 `item.id` 精确为 `create-plugin` 时输出 `item.id`，其它槽位/条目一律
+ * `void 0`（不暴露其它 metadata）。不改原 JSX 的 `data-plugin`、key、children 与生命周期；
+ * 锚点必须唯一命中，缺失/重复/冲突即 die，重复 pack 按标记与精确注入片段跳过。
+ */
+function patchRendererSlotEntryId() {
+  const target = join(STAGE, 'node_modules', '@deepseek-ai', 'dsh-client-ui-renderer', 'lib', 'client.js');
+  if (!existsSync(target)) die(`renderer slot-entry-id 补丁：找不到 ${target}`);
+  let text = readFileSync(target, 'utf8');
+  const MARK = 'DSHM_RENDERER_SLOT_ENTRY_ID';
+  const anchor = '"data-plugin":item.entry.module??``,"data-slot-item":``,style:ANCHOR_STYLE,children:guarded(item.entry)}';
+  const insertion = '/* ' + MARK + ' */"data-slot-entry-id":slotKey===`plugins.add.actions`&&item.id===`create-plugin`?item.id:void 0,';
+  const patched = '"data-plugin":item.entry.module??``,"data-slot-item":``,' + insertion
+    + 'style:ANCHOR_STYLE,children:guarded(item.entry)}';
+  const count = (needle) => text.split(needle).length - 1;
+  const anchorHits = count(anchor);
+  const patchedHits = count(patched);
+  const markerHits = count(MARK);
+  const keyHits = count('"data-slot-entry-id"');
+  if (anchorHits === 0 && patchedHits === 1 && markerHits === 1 && keyHits === 1) {
+    log('[pack-core]   renderer slot-entry-id 补丁已存在（跳过）');
+    return;
+  }
+  if (anchorHits !== 1) {
+    die('renderer slot-entry-id 补丁：锚点缺失或不唯一'
+      + `（hits=${anchorHits}，期望 1）—— 上游 dsh-client-ui-renderer/lib/client.js 列表项结构变化，拒绝静默跳过`);
+  }
+  if (patchedHits !== 0 || markerHits !== 0 || keyHits !== 0) {
+    die('renderer slot-entry-id 补丁：检测到冲突标记/属性'
+      + `（patched=${patchedHits} / marker=${markerHits} / key=${keyHits}），拒绝重复注入`);
+  }
+  text = text.replace(anchor, () => patched);
+  writeFileSync(target, text, 'utf8');
+  log('[pack-core]   renderer slot-entry-id 补丁：plugins.add.actions 的 create-plugin 已暴露只读 data-slot-entry-id');
+}
+
 // ── 主流程 ──────────────────────────────────────────────────────────────
 log(`[pack-core] 配方 ${RECIPE_PATH}`);
 log(`[pack-core] 核心 ${recipe.coreVersion} @ ${recipe.platform.os}/${recipe.platform.cpu}`);
 log(`[pack-core] 宿主 Node ${process.version} / ${process.platform}`);
 
 materialize();
+ensurePluginDetailDocs();
 prune();
 prepareZodLocales(STAGE, join(WORK_ROOT, '.pack-core-pristine'), log);
 prepareZodFactories(STAGE, log);
@@ -6034,6 +6490,7 @@ patchAppBootReadonlyStack();
 patchMarketDesktopRuntime();
 patchProfilePnpmBridge();
 patchPluginManagerInspectBridge();
+patchManagerCatalogContract(STAGE);
 patchInstallSpecNormalize();
 patchAgentPresetWorkflow();
 {
@@ -6070,7 +6527,66 @@ patchRemoteFrameSrc();
 patchWebToolDeepHtmlFallback();
 patchWebFetchHeaders();
 patchSidebarTabIdLeak();
+patchDesktopWorkspaceSessionNavigation();
+patchSettingsHandoff(STAGE);
+patchNativeMenuOwnership(STAGE);
+/* 会话头弹窗（mode `session-header`）的稳定锚点：只给上游真实 `.headerUtilities`
+   owner 加 `data-dshm-session-header-utilities=<sessionId>`，找不到锚点即 die。 */
+patchSessionHeaderUtilities(STAGE);
+/* 原生会话视图面（mode `conversation-views`）：会话头里挂无条件 `(0,react.useEffect)`（模式门
+   只在回调内，其它 mode 空操作），并在 `viewArea` 上按 viewId 输出 `data-dshm-conversation-view`；
+   锚点不唯一或不在 `ConversationSessionHeader` 里即 die。 */
+patchNativePluginConversationViews(STAGE, log);
+/* 原生 hero 选项面（mode `hero-options`）：在 `ConversationContent` 的 hero 容器 props 上，
+   于 className 与 stock children 之间唯一插入 `data-dshm-native-hero-options`；取值只读全局，
+   正常模式 / 非 hero / 错会话均为 `void 0`。函数与锚点都必须唯一且锚点归属
+   ConversationContent，否则 die。 */
+patchNativePluginHeroOptions(STAGE, log);
+/* 原生输入区扩展面（mode `composer-dock`）：在 `ConversationContent` 前插入轻量组件，
+   无条件跑 useSession/useInput；仅模式精确、会话逐字相等且 session/input 已就绪时，
+   把 stock `conversation.input.dock` slot 包进 `data-dshm-native-composer-dock` 的
+   `<section>`；注册实参只在 `composer-dock` 时换组件，其它情况回落原版。
+   两处锚点都唯一，否则 die。 */
+patchNativePluginComposerDock(STAGE, log);
+/* 原版会话输入浮层（mode `input-overlay`）：只包住 stock conversation.input.overlay，
+   将该 InputBar 已绑定的 session/useInput/inputActions 作为 owner props 最后合并；不另建
+   uiSession provider。React 控件与 portal 保持原样，JS 只提供快照与一次性 CAS 插入桥。 */
+patchNativePluginInputOverlay(STAGE, log);
+/* The passive preview notice mounts an inert app root. Skip only that notice in the
+   isolated input-overlay WebView; the official DeepSeek onboarding remains registered. */
+patchNativeInputOverlayWelcome(STAGE, log);
+patchNativePluginSidebarSessionDetails(STAGE, log);
+/* 原生助手消息操作面（mode `assistant-actions`）：ChatView 里挂无条件 useChat / useEffect
+   （模式门只在 selector 与回调内部），目标 turn 只保留唯一 turn-tail 一条 flow entry 并清空
+   nav；TurnTailNodeView 在该模式只输出原版已绑定的 assistant-actions 容器。锚点不唯一或不
+   在 ChatView / TurnTailNodeView 里即 die；dist 缺失时由调用方按既有规则失败。 */
+patchNativePluginAssistantActions(STAGE, log);
+// 仅暴露同页官方启动器的原始连接资格，绝不启用 Inspector。
+patchNativeInspector(STAGE, log);
+// 专用消息操作模式按真实地址加载目标所在 Turn，保留 stock 正常加载
+patchNativePluginAssistantHistory(STAGE, log);
+/* 原生会话面板面（mode `session-panel`）：注册 `conversation.view` 的 chat 项在模式精确为
+   `session-panel` 时改用 `DshmNativeSessionPanelView`，它只把 stock `renderSlot` 交给正版
+   `ChatAside`，由后者保留原 SessionPanel 结构/权限/Probe 与所有 section slots；普通情况
+   直接回落 `ChatView`，不创建 Chat 消息行。两处锚点都唯一，否则 die。 */
+patchNativePluginSessionPanel(STAGE, log);
+/* 会话头弹窗里右侧栏收起时，把 stock 的 `data-sidebar-right-panel="fullscreen"` 降为 `push`
+   （原版 Better Sidebar 的 CSS 见 fullscreen 就隐藏底部工作台）；展开态与普通 WebUI 不变。 */
+patchSessionHeaderCollapsedPanel(STAGE);
+/* 侧栏页脚动作块（`sidebar.footer.action`）的稳定属性；只在该 companion 模式里把 `wide` 强制为真。 */
+patchSidebarFooter(STAGE);
 patchDefaultWorkspaceToast();
+patchNativeWebPickers(STAGE, log);
+patchNativePluginFilePick(STAGE, log);
+/* 原生插件面（mode `sidebar-more`）：侧栏「更多」菜单的稳定锚点（列表类名 + 原始按钮属性），
+   以及 entry-customization 里「浏览/创建插件」两个入口的前置接管。锚点不唯一即 die。 */
+patchNativePluginSidebarMore(STAGE, log);
+/* 真实 Better Sidebar 右栏 guide「更多」：插件管理 openList 与工作区 startSession 两个共享服务的
+   作用域内前置交接；只在 mode `right-guide-more` 且伴随插件已见过真实菜单时提前返回。 */
+patchNativePluginRightGuideServices(STAGE, log);
+/* 本机独立管理槽的原版 plugin-manager 行：仅在 mode `plugin-manager-slot` 时标注准确 rowId。 */
+patchNativePluginRowIdentity(STAGE, log);
+patchAccountContactDocument(STAGE);
 ensureRipgrepPlatformPackage();
 patchFsSearchFallback();
 patchAgentInstructionsScopeWalk();
@@ -6307,6 +6823,9 @@ patchPostStartupImports(STAGE);
 // 「在文件夹显示」移动端可用性（2026-11-26）：客户端菜单在 desktop=false 时
 // 改走壳层 __DSHM_BRIDGES__.openFileLocation；纯客户端补丁，不进启动路径。
 patchOpenInAppReveal(STAGE);
+prepareSpreadsheetPreview(STAGE, ROOT);
+await prepareBundledOverlayStartup(STAGE, log);
+const authorityWriters = patchAuthorityWriters(STAGE, log);
 /* 主界面侧栏映射槽位（2026-12-19）：在 WorkspaceBrowser 列表底部加 remoteHosts 子槽位。 */
 if (patchWorkspaceRemoteSlot(STAGE)) log('[pack-core]   侧栏映射槽位补丁：sidebar.workspaces.remoteHosts');
 else log('[pack-core]   侧栏映射槽位补丁已存在（跳过）');
@@ -6314,7 +6833,17 @@ else log('[pack-core]   侧栏映射槽位补丁已存在（跳过）');
 patchTerminalFont(STAGE);
 /* 设置页隐藏「打开配置文件」（2026-12-07）：鸿蒙没有可用的外部打开通道。 */
 patchSettingsNoDocumentAction(STAGE);
+/* 原生通用设置扩展面（mode `general-extensions`）：GeneralSection 保留 stock groups/标题/卡片，
+   只按 bridge.groupIds() 过滤；六个 group 只按 bridge.itemIds(slot) 逐 id 调用原始 renderSlot。
+   必须排在 settings-handoff 的整文件哈希复核与 no-doc 之后，否则会打乱上游哈希。 */
+patchNativePluginGeneralExtensions(STAGE, log);
 patchWebCancellation(STAGE);
+/* 命令弹层过滤只读能力（R157）：必须在 zip/自签名之前落到最终物化的 commands client.js；
+   不碰 manifest inject 顺序与依赖图。 */
+patchPopupSelectFilterProjection();
+/* 原生添加插件菜单 Creator 项精确 id（R194）：只给 renderer 列表锚点新增只读 data-slot-entry-id，
+   slotKey/item.id 精确命中 plugins.add.actions + create-plugin 才输出，必须在 selfSign/pack 之前落盘。 */
+patchRendererSlotEntryId();
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的
@@ -6343,33 +6872,268 @@ log(`  签名       ${manifest.native.signatureCheckSkipped ? '未校验' : `${m
 
 if (PLACE_IN_APP) {
   placeIntoApp();
+  writeStorageAuthorityCapability(RESFILE_DIR, manifest.coreVersion, manifest.package.sha256, authorityWriters);
 }
 
 /**
- * 把本次产出的核心容器放进 hostruntime 的 resfile（`--place-in-app`）。
+ * 把本次产出的核心容器放进 resfile（`--place-in-app`，唯一的放置入口）；hostruntime 侧 resfile 同样由此放置。
  *
- * 三条纪律（都来自实测事故，见 AGENTS.md）：
+ * 四条纪律（都来自实测事故）：
  *   1. 目标文件名**必须**与配方 `coreVersion` 一致 —— 端侧按目录名/文件名认版本；
  *   2. 先清掉 resfile 里**其它**核心容器 —— 只增不删会让 HAP 从 306 MiB 顶到 491 MiB；
- *   3. 拷完立刻回读 sha256 并与本次产出一致，不一致就判错退出（不写"看起来成功了"）。
+ *   3. **不许直接写最终名**：写同目录临时名 → 校验临时文件 → `rename` 原子发布 →
+ *      再回读。直接 `copyFileSync` 到最终名时，拷贝窗口里的任何读者都会读到半截容器
+ *      （续五十七 记的 172,844 B / sha 不符就是这么来的）；
+ *   4. **单写者**：整段放置（清理 + 拷贝 + 发布 + 回读）在一把目录锁里完成，另一条构建
+ *      线同时放置时排队等待，而不是两个进程互相截断对方的文件。
  */
 function placeIntoApp() {
   const src = resolve(ROOT, manifest.package.file);
-  const base = basename(src);
-  if (!existsSync(RESFILE_DIR)) {
-    mkdirSync(RESFILE_DIR, { recursive: true });
-  }
-  const stale = readdirSync(RESFILE_DIR)
-    .filter((n) => /^dsh-core-.+\.zip$/.test(n) && n !== base);
-  for (const n of stale) {
-    rmSync(join(RESFILE_DIR, n), { force: true });
-    log(`  放置       清掉旧容器 ${n}`);
-  }
-  const dst = join(RESFILE_DIR, base);
-  copyFileSync(src, dst);
-  const back = createHash('sha256').update(readFileSync(dst)).digest('hex');
-  if (back !== manifest.package.sha256) {
-    die(`放置后回读 sha256 不一致：期望 ${manifest.package.sha256}，实际 ${back}`);
-  }
-  log(`  放置       → hostruntime/src/main/resources/resfile/${base}（sha256 复核一致）`);
+  const entryResDir = resolve(ROOT, 'entry/src/main/resources/resfile');
+  const placed = placeCoreArchive({
+    dir: RESFILE_DIR,
+    src,
+    expectedSha: manifest.package.sha256,
+    staleDirs: [entryResDir],
+    waitMs: PLACE_LOCK_WAIT_MS,
+  });
+  log(`  放置       → hostruntime/src/main/resources/resfile/${placed.base}`
+    + `（${(placed.bytes / 1048576).toFixed(1)} MB，sha256 复核一致）`);
+  log('  放置       注意：该文件已在 .gitignore 中（体积大，不进版本库）');
 }
+
+/* ── 放置的原子性与单写者（2026-12-14，见 docs/HANDOFF.md 续五十七/续五十八） ───── */
+
+/** 同步睡眠。放置是构建末尾的一次性动作，用 Atomics.wait 比 setTimeout 省事且不占事件循环。 */
+function sleepSync(ms) {
+  const view = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(view, 0, 0, Math.max(1, ms));
+}
+
+function pidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    /* EPERM = 进程在、只是没权限发信号（Windows 上常见）⇒ 仍算活着 */
+    return err && err.code === 'EPERM';
+  }
+}
+
+/**
+ * 取得放置锁（目录锁文件，`wx` 独占创建）。
+ *
+ * 为什么不用 flock：本机是 Windows，Node 没有跨平台 flock；`open(path,'wx')` 在同一
+ * 台机器的同一工作树上足够（放置本来就是"同一棵树里的单写者"，不是分布式锁）。
+ *
+ * 返回 release()。**只在锁仍是自己写的那份时删除**，避免把别人的锁误删。
+ */
+function acquirePlaceLock(dir, waitMs) {
+  const path = join(dir, PLACE_LOCK_NAME);
+  const mine = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
+  const deadline = Date.now() + Math.max(0, waitMs);
+  let announced = false;
+  for (;;) {
+    try {
+      const fd = openSync(path, 'wx');
+      writeSync(fd, mine);
+      closeSync(fd);
+      return () => {
+        try {
+          const cur = JSON.parse(readFileSync(path, 'utf8'));
+          if (cur && cur.pid === process.pid) rmSync(path, { force: true });
+        } catch { /* 锁已不在或被接管：不动它 */ }
+      };
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+      let holder = null;
+      try { holder = JSON.parse(readFileSync(path, 'utf8')); } catch { holder = null; }
+      const holderPid = holder ? Number(holder.pid) : NaN;
+      const age = holder && holder.startedAt ? Date.now() - Date.parse(holder.startedAt) : Infinity;
+      /*
+       * 判僵尸：payload 读不出（写 payload 时崩了）且文件很新 ⇒ 先等一会儿，别抢；
+       * 读不出且已经旧了 / pid 不在 / 锁龄超窗 ⇒ 接管。
+       */
+      let stale = holder ? (!pidAlive(holderPid) || !(age < PLACE_LOCK_STALE_MS)) : false;
+      if (!holder) {
+        let mtime = Infinity;
+        try { mtime = Date.now() - statSync(path).mtimeMs; } catch { mtime = 0; }
+        stale = !(mtime < 5000);
+      }
+      if (stale) {
+        log(`  放置       接管僵尸锁（pid ${Number.isFinite(holderPid) ? holderPid : '?'}`
+          + `${Number.isFinite(age) ? `，${Math.round(age / 1000)} s 前` : ''}）`);
+        rmSync(path, { force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(`resfile 正被另一个进程放置（持有者 pid ${holderPid}），已等 ${Math.round(waitMs / 1000)} s。`
+          + '同一工作树上有多条构建线在跑时先等它收尾，或用 --place-lock-wait <ms> 调大等待');
+      }
+      if (!announced) {
+        log(`  放置       等另一条线放完（持有者 pid ${Number.isFinite(holderPid) ? holderPid : '?'}）`);
+        announced = true;
+      }
+      sleepSync(250);
+    }
+  }
+}
+
+/** `rename` 在 Windows 上可能因目标正被别的进程打开而 EPERM/EBUSY ⇒ 短暂重试后给可操作的判据。 */
+function publishAtomically(tmp, dst) {
+  let last = null;
+  for (let i = 0; i < 8; i += 1) {
+    try {
+      renameSync(tmp, dst);
+      return;
+    } catch (err) {
+      last = err;
+      if (!err || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err;
+      sleepSync(250);
+    }
+  }
+  throw new Error(`原子发布失败（${last && last.code}）：${dst} 可能正被另一进程（构建/杀软扫描）打开。`
+    + '停掉那条构建再重跑放置；本次没有把半成品发布到最终名');
+}
+
+/**
+ * 放置一个核心容器：锁内「清旧 → 拷临时名 → 校验 → rename → 回读」。
+ *
+ * 校验在 **rename 之前**：坏字节永远到不了最终名，失败时目标目录保留上一份好容器，
+ * 而不是把 resfile 变成半截文件（那会让后续构建静默带上错容器）。
+ *
+ * @param {{dir: string, src: string, expectedSha?: string, staleDirs?: string[], waitMs?: number}} opts
+ * @returns {{base: string, bytes: number, sha256: string}}
+ */
+function placeCoreArchive(opts) {
+  const dir = opts.dir;
+  const src = opts.src;
+  const expectedSha = opts.expectedSha ?? null;
+  const waitMs = opts.waitMs ?? 0;
+  if (!existsSync(src)) throw new Error(`没有本次产出：${src}`);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  const base = basename(src);
+  const dst = join(dir, base);
+  const release = acquirePlaceLock(dir, waitMs);
+  const tmp = join(dir, `${base}.placing-${process.pid}`);
+  try {
+    const srcSha = sha256File(src);
+    if (expectedSha && srcSha !== expectedSha) {
+      throw new Error(`源容器与清单不一致：清单 ${expectedSha}，实读 ${srcSha}`
+        + '（dist/core 里的 zip 在写清单之后被另一条线重打过？本次不发布）');
+    }
+    for (const staleDir of [dir].concat(opts.staleDirs ?? [])) {
+      if (!existsSync(staleDir)) continue;
+      for (const n of readdirSync(staleDir)) {
+        const isOtherCore = /^dsh-core-.+\.zip$/.test(n) && n !== base;
+        const isLeftover = /^dsh-core-.+\.zip\.placing-\d+$/.test(n);
+        if (!isOtherCore && !isLeftover) continue;
+        try {
+          rmSync(join(staleDir, n), { force: true });
+          log(`  放置       清掉${isOtherCore ? '旧容器' : '残留临时文件'} ${n}`);
+        } catch (e) {
+          /* 旧版本对删除失败是"不阻断"；保留这条口径，但只在非最终发布失败时日志 */
+          log(`  放置       ⚠ 清理失败（不阻断）：${n}`);
+        }
+      }
+    }
+    copyFileSync(src, tmp);
+    const tmpSha = sha256File(tmp);
+    if (tmpSha !== srcSha) {
+      throw new Error(`临时文件校验失败：拷贝得到 ${tmpSha}，源是 ${srcSha}（未发布，最终名仍是上一份）`);
+    }
+    publishAtomically(tmp, dst);
+    const back = sha256File(dst);
+    if (back !== srcSha) {
+      throw new Error(`发布后回读 sha256 不一致：期望 ${srcSha}，实际 ${back}（最终名被外部改写）`);
+    }
+    return { base, bytes: statSync(dst).size, sha256: back };
+  } finally {
+    try { if (existsSync(tmp)) rmSync(tmp, { force: true }); } catch { /* 残留由下次放置清理 */ }
+    release();
+  }
+}
+
+function sha256File(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+/**
+ * `--self-test-place`：不起打包流程，直接在一份临时目录里验证放置器。
+ *
+ * 为什么单独开一个开关：`pack-core` 一次要 5–10 分钟（npm install + 118 MB 打包），
+ * 门禁跑不动。放置器的四条纪律（原子发布 / 校验先于发布 / 单写者 / 僵尸锁接管）都是
+ * 纯文件语义，用几百 KB 的假容器就能逐条判死。
+ */
+function runPlaceSelfTest() {
+  const cases = [];
+  const run = (name, fn) => {
+    try { fn(); cases.push({ name, ok: true, why: '' }); }
+    catch (e) { cases.push({ name, ok: false, why: (e && e.message) || String(e) }); }
+  };
+  const root = mkdtempSync(join(tmpdir(), 'dshm-place-selftest-'));
+  const resDir = join(root, 'resfile');
+  const entryDir = join(root, 'entry-resfile');
+  mkdirSync(resDir, { recursive: true });
+  mkdirSync(entryDir, { recursive: true });
+  const fake = join(root, 'dsh-core-9.9.9-test-os-cpu.zip');
+  const body = 'PK\u0003\u0004 selftest payload '.repeat(4096);
+  writeFileSync(fake, body);
+  const sha = sha256File(fake);
+  const placedName = 'dsh-core-9.9.9-test-os-cpu.zip';
+
+  run('正常放置：发布后 sha 一致、无临时残留', () => {
+    writeFileSync(join(resDir, 'dsh-core-1.0.0-old-os-cpu.zip'), 'old');
+    writeFileSync(join(entryDir, 'dsh-core-1.0.0-old-os-cpu.zip'), 'old');
+    const out = placeCoreArchive({ dir: resDir, src: fake, expectedSha: sha, staleDirs: [entryDir] });
+    assert(out.base === placedName, `文件名应保持 ${placedName}，实得 ${out.base}`);
+    assert(sha256File(join(resDir, placedName)) === sha, '发布后的 sha 应等于源 sha');
+    assert(!readdirSync(resDir).some((n) => n.includes('.placing-')), '不应残留临时文件');
+    assert(!existsSync(join(resDir, 'dsh-core-1.0.0-old-os-cpu.zip')), '旧容器应被清掉');
+    assert(!existsSync(join(entryDir, 'dsh-core-1.0.0-old-os-cpu.zip')), 'entry 的重复容器也应被清掉');
+  });
+
+  run('校验先于发布：清单 sha 不符时不发布、上一份仍在', () => {
+    const before = sha256File(join(resDir, placedName));
+    let threw = false;
+    try { placeCoreArchive({ dir: resDir, src: fake, expectedSha: 'f'.repeat(64) }); }
+    catch { threw = true; }
+    assert(threw, '清单 sha 不符应当报错');
+    assert(sha256File(join(resDir, placedName)) === before, '失败时最终名应保持上一份内容');
+    assert(!readdirSync(resDir).some((n) => n.includes('.placing-')), '失败后不应残留临时文件');
+  });
+
+  run('单写者：锁被活着的外来进程持有时不抢写', () => {
+    const lockPath = join(resDir, PLACE_LOCK_NAME);
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+    let threw = false;
+    try { placeCoreArchive({ dir: resDir, src: fake, expectedSha: sha, waitMs: 0 }); }
+    catch (e) { threw = String(e && e.message).includes('正被另一个进程放置'); }
+    rmSync(lockPath, { force: true });
+    assert(threw, '锁被占且等到期应报"正被另一个进程放置"');
+  });
+
+  run('僵尸锁接管：持有者 pid 已不在时继续', () => {
+    const lockPath = join(resDir, PLACE_LOCK_NAME);
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, startedAt: new Date(Date.now() - 3600_000).toISOString() }));
+    const out = placeCoreArchive({ dir: resDir, src: fake, expectedSha: sha, waitMs: 1000 });
+    assert(out.sha256 === sha, '接管僵尸锁后应正常发布');
+    assert(!existsSync(lockPath), '放完应释放锁');
+  });
+
+  try { rmSync(root, { recursive: true, force: true }); } catch { /* 临时目录残留无碍 */ }
+  const failed = cases.filter((c) => !c.ok);
+  for (const c of cases) log(`  ${c.ok ? '✓' : '✗'} ${c.name}${c.ok ? '' : ` —— ${c.why}`}`);
+  if (failed.length > 0) {
+    console.error(`\n[pack-core] ✗ 放置器自检 ${cases.length - failed.length}/${cases.length} 通过`);
+    process.exit(1);
+  }
+  log(`\n[pack-core] ✓ 放置器自检 ${cases.length}/${cases.length} 通过`);
+  process.exit(0);
+}
+
+function assert(cond, why) {
+  if (!cond) throw new Error(why);
+}
+

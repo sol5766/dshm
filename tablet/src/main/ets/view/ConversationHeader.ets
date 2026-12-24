@@ -269,6 +269,17 @@ export struct ConversationHeader {
    * `jobDurationText` / `jobDurationTitle`）、无障碍整段（`jobListA11y`）——全在 `Jobs` 模型里
    * （40 条断言）；视图只做"点 + 字 + 颜色"。
    */
+  /** 资源或字符串 → 当前语言下的纯字符串（`accessibilityText` 只收 string）。 */
+  private plainText(value: ResourceStr): string {
+    if (typeof value === 'string') { return value; }
+    const context = this.getUIContext().getHostContext();
+    return context === undefined ? '' : context.resourceManager.getStringSync(value.id);
+  }
+
+  private a11yText(value: ResourceStr): string {
+    return this.plainText(value);
+  }
+
   @Builder
   jobsStrip() {
     Column({ space: Sp.XS }) {
@@ -305,7 +316,7 @@ export struct ConversationHeader {
           .margin({ right: Sp.XS, bottom: Sp.XS })
           .borderRadius(Radius.S)
           .backgroundColor($r('sys.color.background_secondary'))
-          .accessibilityText(jobDurationTitle(job, Date.now()))
+          .accessibilityText(this.a11yText(jobDurationTitle(job, Date.now())))
           // key 带上"每秒刻度"：live 任务的耗时才会走字（读 `jobsTick` 也让刻度成为本组件的真实依赖）
         }, (job: SessionJob) => `${job.id}:${this.jobsTick}`)
       }
@@ -313,6 +324,6 @@ export struct ConversationHeader {
     }
     .width('100%')
     .padding({ left: Sp.M, right: Sp.M, top: Sp.XS })
-    .accessibilityText(jobListA11y(this.jobs))
+    .accessibilityText(this.a11yText(jobListA11y(this.jobs)))
   }
 }

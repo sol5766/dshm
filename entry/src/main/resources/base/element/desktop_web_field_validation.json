@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_web_invalid_count", "value": "请填 1–50 的整数；留空表示使用默认值。" },
+    { "name": "desktop_web_invalid_max_uses", "value": "请填正整数；留空表示使用默认值" }
+  ]
+}

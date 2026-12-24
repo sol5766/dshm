@@ -1,0 +1,84 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_market_detail_back",
+      "value": "Discover"
+    },
+    {
+      "name": "desktop_plugin_market_detail_host_unavailable",
+      "value": "Workspace not connected"
+    },
+    {
+      "name": "desktop_plugin_market_detail_versions",
+      "value": "Versions"
+    },
+    {
+      "name": "desktop_plugin_market_detail_versions_label",
+      "value": "Versions of %1$s"
+    },
+    {
+      "name": "desktop_plugin_market_detail_default_version",
+      "value": "Default version"
+    },
+    {
+      "name": "desktop_plugin_market_detail_exempted",
+      "value": "This version is not compatible with the running DSH, but you set a compatibility exemption for it."
+    },
+    {
+      "name": "desktop_plugin_market_detail_incompatible",
+      "value": "Incompatible with the current runtime"
+    },
+    {
+      "name": "desktop_plugin_market_detail_compatibility",
+      "value": "Requires DSH %1$s, current %2$s"
+    },
+    {
+      "name": "desktop_plugin_market_detail_package",
+      "value": "Package"
+    },
+    {
+      "name": "desktop_plugin_market_detail_registry",
+      "value": "Registry"
+    },
+    {
+      "name": "desktop_plugin_market_detail_repository",
+      "value": "Repository"
+    },
+    {
+      "name": "desktop_plugin_market_detail_commit",
+      "value": "Commit"
+    },
+    {
+      "name": "desktop_plugin_market_detail_directory",
+      "value": "Directory"
+    },
+    {
+      "name": "desktop_plugin_market_detail_author",
+      "value": "Author"
+    },
+    {
+      "name": "desktop_plugin_market_detail_homepage",
+      "value": "Homepage"
+    },
+    {
+      "name": "desktop_plugin_market_detail_source_code",
+      "value": "Source code"
+    },
+    {
+      "name": "desktop_plugin_market_detail_plugin_index",
+      "value": "Plugin index"
+    },
+    {
+      "name": "desktop_plugin_market_detail_denied",
+      "value": "Could not access the repository of the details. Check your Git credentials."
+    },
+    {
+      "name": "desktop_plugin_market_detail_git_unavailable",
+      "value": "The details are in a repository that must be read with Git, and Git could not run. Install Git, then retry."
+    },
+    {
+      "name": "desktop_plugin_market_detail_incompatible_detail",
+      "value": "This version is not compatible with the running DSH %1$s; it requires DSH %2$s."
+    }
+  ]
+}

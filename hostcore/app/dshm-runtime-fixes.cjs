@@ -174,7 +174,30 @@ function patchCuaToolsGate(coreDir, diag) {
 }
 
 /**
- * ⑤ 手机端 Office 技能文案对齐：手机 jitless 无 WebAssembly，document_render/convert/recalculate
+ * ⑤ 右坞 openTabIn：主栏合成会话在混合壳里没有挂 rightbar.session 槽位，
+ *    控制器的 adopted 表缺少其 store，openTabIn 静默 no-op。这里给控制器挂上
+ *    store 工厂；openTabIn 发现目标会话无 actions 时惰性 create（其 create 钩子
+ *    会同步 adopt），随后正常 placeTab。
+ */
+function patchSidebarRightLazyAdopt(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-client-ui-sidebar-right', 'lib', 'client.js');
+  applyOnce(file, 'DSHM 右坞合成会话惰性采纳补丁', (source) => {
+    const a = 'openTabIn(sessionId,kind,options={}){const actions=this.actionsFor(sessionId);if(actions!==void 0)this.placeTab(sessionId,actions,kind,options)}';
+    const b = 'openTabIn(sessionId,kind,options={}){let actions=this.actionsFor(sessionId);if(actions===void 0&&this.fallbackStore!==void 0){try{this.fallbackStore.create(sessionId)}catch(error){console.error(`DSHM sidebarRight lazy adopt failed`,error)}actions=this.actionsFor(sessionId)}if(actions!==void 0){this.placeTab(sessionId,actions,kind,options);return true}return false}';
+    const c = 'const store={...handle,create:scopeKey=>{';
+    const d = 'const store={...handle,create:scopeKey=>{';
+    if (source.split(a).length - 1 !== 1 || source.split(c).length - 1 !== 1) return source;
+    let out = source.replace(a, () => b);
+    out = out.replace(c, () => 'controller.fallbackStore=undefined;' + d + '');
+    const marker = 'const injected={syncPresentation(';
+    if (out.split(marker).length - 1 !== 1) return out;
+    out = out.replace(marker, () => 'controller.fallbackStore=store;' + marker);
+    return out;
+  }, diag);
+}
+
+/**
+ * ⑥ 手机端 Office 技能文案对齐：手机 jitless 无 WebAssembly，document_render/convert/recalculate
  *    不可用；上游 office 技能却声明可用，模型会误调后失败。按设备形态裁剪说明，PC/平板不动。
  */
 function patchOfficeSkillForPhone(coreDir, diag) {
@@ -197,6 +220,42 @@ function patchOfficeSkillForPhone(coreDir, diag) {
 }
 
 /**
+ * ⑦ 同名 bundle 解析回退：上游 `resolveBundleDir` 锚点核心包优先于 profile。核心内置的
+ *    `@deepseek-ai/dsh-client-ui-action-cards` 只声明 `dsh.client`（web-app 内置 client 行），
+ *    没有 `dsh.bundle`；本地同名 alpha 组合包在 profile 声明了 `dsh.bundle.patch`。上游仍先
+ *    读到核心纯客户端行 ⇒ `bundleManifest` 为空 ⇒ 安装报 `not-bundle`，启动加载也会跳过该层。
+ *    这里放宽解析：锚点/profile 副本任一声明 `dsh.bundle` 即返回该副本；都没声明时退回首个
+ *    存在目录（与上游行为一致）。核心自带 bundle 仍优先于 profile（安装优先契约不变）。
+ */
+function patchBundleProfileFallback(coreDir, diag) {
+  const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-app-boot', 'lib', 'index.js');
+  applyOnce(file, 'DSHM 同名 bundle profile 回退补丁', (source) => swapAll(source, [[
+    'function resolveBundleDir(binName, packageName, installAnchor, profileDir) {\n' +
+      '\tfor (const anchor of [installAnchor, join(profileDir, "package.json")]) {\n' +
+      '\t\tconst dir = packageDirFromAnchor(anchor, packageName);\n' +
+      '\t\tif (dir !== void 0) return dir;\n' +
+      '\t}\n' +
+      '\tthrow new Error(`${binName}: cannot resolve profile bundle ${JSON.stringify(packageName)} from the dsh installation or ${profileDir}; run \'dsh plugin --profile ${basename(profileDir)} install\' if its dependency is not installed`);\n' +
+      '}',
+    'function resolveBundleDir(binName, packageName, installAnchor, profileDir) {\n' +
+      '\tlet dshmFallback;\n' +
+      '\tfor (const anchor of [installAnchor, join(profileDir, "package.json")]) {\n' +
+      '\t\tconst dir = packageDirFromAnchor(anchor, packageName);\n' +
+      '\t\tif (dir === void 0) continue;\n' +
+      '\t\tif (dshmFallback === void 0) dshmFallback = dir;\n' +
+      '\t\t/* DSHM 同名 bundle profile 回退补丁 2026-12-22：锚点核心包未声明 dsh.bundle（内置 web\n' +
+      '\t\t * client 行）而 profile 同名副本声明了 bundle 时回退到 profile 副本；核心自带 bundle\n' +
+      '\t\t * 仍优先于 profile（安装优先契约不变）。 */\n' +
+      '\t\tconst dshmManifest = readProfileManifest(binName, dir);\n' +
+      '\t\tif (dshmManifest?.dsh?.bundle !== void 0) return dir;\n' +
+      '\t}\n' +
+      '\tif (dshmFallback !== void 0) return dshmFallback;\n' +
+      '\tthrow new Error(`${binName}: cannot resolve profile bundle ${JSON.stringify(packageName)} from the dsh installation or ${profileDir}; run \'dsh plugin --profile ${basename(profileDir)} install\' if its dependency is not installed`);\n' +
+      '}',
+  ]]), diag);
+}
+
+/**
  * @param {{ coreDir: string, diag: (line: string) => void }} options
  */
 function patchCoreRuntimeFixes(options) {
@@ -206,7 +265,10 @@ function patchCoreRuntimeFixes(options) {
   patchFsLocal(coreDir, diag);
   patchSandboxLocal(coreDir, diag);
   patchCuaToolsGate(coreDir, diag);
+  patchSidebarRightLazyAdopt(coreDir, diag);
+  patchBundleProfileFallback(coreDir, diag);
   patchOfficeSkillForPhone(coreDir, diag);
 }
 
 module.exports = { patchCoreRuntimeFixes };
+

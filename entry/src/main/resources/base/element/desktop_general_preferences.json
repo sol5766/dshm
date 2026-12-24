@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "desktop_general_max_uploads",
+      "value": "同时上传的文件数上限"
+    },
+    {
+      "name": "desktop_general_preview_title",
+      "value": "启用新版文件预览"
+    },
+    {
+      "name": "desktop_general_preview_error",
+      "value": "无法保存此设置，请重试。"
+    }
+  ]
+}

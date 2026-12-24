@@ -29,8 +29,8 @@
  */
 
 import { Fs, HarmonySpacing, Radius, Sp } from 'appstate';
-import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 /**
  * 打开沙箱文件夹选择器（宿主持句柄、组件注册实现）。
@@ -113,7 +113,7 @@ export struct FolderPicker {
     const root: string = this.root();
     if (root.length === 0) {
       // 拿不到沙箱根就不打开：进去只会看到一个空列表（"点了没反应"更糟）
-      this.note = '拿不到应用沙箱目录，无法选择文件夹。';
+      this.note = this.resText($r('app.string.workspace_sandbox_missing'));
       this.onClose();
       return;
     }
@@ -146,7 +146,7 @@ export struct FolderPicker {
     } catch (e) {
       const err = e as Error;
       this.dirs = [];
-      this.note = `读目录失败：${err.message}`;
+      this.note = this.resText1($r('app.string.workspace_read_dir_failed'), err.message);
     }
   }
 
@@ -162,7 +162,7 @@ export struct FolderPicker {
       return;
     }
     if (this.path === root || this.path.length <= root.length) {
-      this.note = '已经在沙箱根目录（不能走到沙箱外：没有公共存储权限）。';
+      this.note = this.resText($r('app.string.workspace_at_sandbox_root'));
       return;
     }
     const cut: number = this.path.lastIndexOf('/');
@@ -173,13 +173,14 @@ export struct FolderPicker {
   /** 新建子目录并进入（不弹输入框：端侧输入成本高，名字只是为了区分） */
   private create(): void {
     const now: Date = new Date();
-    const name: string = `文件夹-${now.getHours()}${now.getMinutes()}${now.getSeconds()}`;
+    const name: string = this.resText1($r('app.string.workspace_new_folder_name'),
+      `${now.getHours()}${now.getMinutes()}${now.getSeconds()}`);
     try {
       fs.mkdirSync(`${this.path}/${name}`);
       this.goInto(name);
     } catch (e) {
       const err = e as Error;
-      this.note = `新建文件夹失败：${err.message}`;
+      this.note = this.resText1($r('app.string.workspace_new_folder_failed'), err.message);
     }
   }
 
@@ -190,14 +191,22 @@ export struct FolderPicker {
     this.onClose();
   }
 
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
   build() {
     if (this.open) {
       Column() {
         Column({ space: Sp.S }) {
-          Text('选择工作区文件夹')
+          Text($r('app.string.workspace_folder_pick_title'))
             .fontSize(Fs.BODY)
             .width('100%')
-          Text('范围是应用的沙箱目录（未申请公共存储权限）：可以进入子目录、新建文件夹、挑一个作为工作区；选定后会在这里开一个新会话。')
+          Text($r('app.string.workspace_folder_pick_hint'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -211,22 +220,22 @@ export struct FolderPicker {
           Scroll() {
             Column({ space: Sp.XS }) {
               if (this.dirs.length === 0) {
-                Text('（这一层没有子目录）')
+                Text($r('app.string.workspace_folder_empty'))
                   .fontSize(Fs.CAPTION)
                   .fontColor($r('sys.color.font_tertiary'))
                   .width('100%')
               }
               ForEach(this.dirs, (name: string) => {
                 Row({ space: Sp.S }) {
-                  SymbolGlyph($r('sys.symbol.folder')).fontSize(16)   // token-exempt: 列表行内图标尺寸（搬迁不改视觉）
-                    .fontColor([$r('sys.color.brand')])
+                  Image($r('app.media.dsh_file_folder')).width(16).height(16)   // token-exempt: 列表行内图标尺寸（搬迁不改视觉）
+
                   Text(name)
                     .fontSize(Fs.SECONDARY)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14)   // token-exempt: 行内箭头尺寸（搬迁不改视觉）
-                    .fontColor([$r('sys.color.font_tertiary')])
+                  Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14)   // token-exempt: 行内箭头尺寸（搬迁不改视觉）
+
                 }
                 .width('100%')
                 .padding(Sp.S)
@@ -239,49 +248,54 @@ export struct FolderPicker {
             }
             .width('100%')
           }
+          .fadingEdge(true)
           .height(220)
           .width('100%')
 
           if (this.note.length > 0) {
             Text(this.note)
               .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.warning'))
+              .fontColor($r('app.color.desktop_state_warn_label'))
               .width('100%')
           }
 
           Row({ space: Sp.S }) {
-            Button('上一级')
+            Button($r('app.string.workspace_folder_up'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.goUp();
-              })
-            Button('新建文件夹')
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+            Button($r('app.string.workspace_folder_new'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_primary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.create();
-              })
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           .width('100%')
 
           Row({ space: Sp.S }) {
-            Button('取消')
+            Button($r('app.string.desktop_common_cancel'), { type: ButtonType.Normal })
               .layoutWeight(1)
               .backgroundColor($r('sys.color.background_secondary'))
               .fontColor($r('sys.color.font_primary'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.close();
-              })
-            Button('就选这个文件夹')
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+            Button($r('app.string.workspace_folder_choose'), { type: ButtonType.Normal })
               .layoutWeight(1)
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 const chosen: string = this.path;
                 this.close();
                 this.onChoose(chosen);
-              })
+              }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           .width('100%')
         }

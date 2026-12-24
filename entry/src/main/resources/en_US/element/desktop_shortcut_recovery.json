@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_shortcut_review_latest", "value": "I have reviewed the latest configuration" },
+    { "name": "desktop_shortcut_retry_save", "value": "Retry save" },
+    { "name": "desktop_shortcut_stale", "value": "Shortcut configuration or available commands changed. Review the latest bindings before saving." }
+  ]
+}

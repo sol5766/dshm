@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_host_request_failed", "value": "The host request failed" },
+    { "name": "desktop_plugin_host_application_failed", "value": "The host could not apply the change" },
+    { "name": "desktop_plugin_host_overridden", "value": "A higher-priority configuration overrode this change" },
+    { "name": "desktop_plugin_host_cancelled", "value": "The operation was cancelled" }
+  ]
+}

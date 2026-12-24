@@ -52,11 +52,53 @@ function makePkg(profileDir, name, pkgJson, files) {
   return dir;
 }
 
+function makeUserRowYamlFixtureParser() {
+  return {
+    parseDocument(text) {
+      if (/selectedPrompts:\s*\[/.test(text) && !/selectedPrompts:\s*\[[^\]]*\]/.test(text)) {
+        return { errors: [{ code: 'fixture-yaml-error' }], toJSON() { return null; } };
+      }
+      const idMatch = /^-\s+id:\s*(['"]?)([^\s'"]+)\1/m.exec(text);
+      const row = { id: idMatch ? idMatch[2] : '' };
+      const nameMatch = /^\s+name:\s*(['"]?)([^\s'"]+)\1/m.exec(text);
+      if (nameMatch) row.name = nameMatch[2];
+      const selected = /^\s+selectedPrompts:\s*\[([^\]]*)\]/m.exec(text);
+      const replacement = /^\s+replacementText:\s*("(?:[^"\\]|\\.)*")\s*$/m.exec(text);
+      const blob = /^\s+longBlob:\s*("(?:[^"\\]|\\.)*")\s*$/m.exec(text);
+      if (selected || replacement || blob) {
+        row.config = {};
+        if (selected) row.config.selectedPrompts = selected[1].split(',').map(value => value.trim()).filter(Boolean);
+        if (replacement) row.config.replacementText = JSON.parse(replacement[1]);
+        if (blob) row.config.longBlob = JSON.parse(blob[1]);
+      }
+      const disabled = /^\s+disabled:\s*(true|false)\s*$/m.exec(text);
+      if (disabled) row.disabled = disabled[1] === 'true';
+      return { errors: [], toJSON() { return [row]; } };
+    },
+    stringify(value) {
+      const row = Array.isArray(value) ? value[0] : value;
+      const config = row.config || {};
+      const hasRow = typeof row.id === 'string';
+      const lines = [];
+      if (hasRow) lines.push(`- id: ${JSON.stringify(row.id)}`);
+      if (typeof row.name === 'string') lines.push(`${hasRow ? '  ' : ''}name: ${JSON.stringify(row.name)}`);
+      if (Object.prototype.hasOwnProperty.call(row, 'config')) lines.push(`${hasRow ? '  ' : ''}config:`);
+      const indent = Object.prototype.hasOwnProperty.call(row, 'config') ? (hasRow ? '    ' : '  ') : '';
+      if (Array.isArray(config.selectedPrompts)) lines.push(`${indent}selectedPrompts: [${config.selectedPrompts.join(', ')}]`);
+      if (typeof config.replacementText === 'string') lines.push(`${indent}replacementText: ${JSON.stringify(config.replacementText)}`);
+      if (typeof config.longBlob === 'string') lines.push(`${indent}longBlob: ${JSON.stringify(config.longBlob)}`);
+      if (typeof row.disabled === 'boolean') lines.push(`${hasRow ? '  ' : ''}disabled: ${row.disabled}`);
+      return lines.join('\n') + '\n';
+    }
+  };
+}
+
 (() => {
   // ── 1. 常量与导出面 ──
   check('导出 composeUserRows', typeof mod.composeUserRows === 'function');
   check('导出 prefilterUserRows', typeof mod.prefilterUserRows === 'function');
   check('导出 userRowLoadable', typeof mod.userRowLoadable === 'function');
+  check('导出 userRowDependencyLoadable', typeof mod.userRowDependencyLoadable === 'function');
   check('导出 entryCandidates', typeof mod.entryCandidates === 'function');
   check('导出 writeBootFailMarker', typeof mod.writeBootFailMarker === 'function');
   check('导出 quarantineAfterBootFailure', typeof mod.quarantineAfterBootFailure === 'function');
@@ -104,7 +146,78 @@ function makePkg(profileDir, name, pkgJson, files) {
     check('坏 JSON → 报解析失败', r3.includes('解析失败'), r3);
   }
 
-  // ── 3b. 行 id ≠ 包名：bundle patch 别名解析（飞书 #135 / codex-subscription） ──
+  // ── 3b. 依赖可由精确 exports 子路径加载，但顶层插件根入口仍严格 ──
+  {
+    const { profileDir } = makeProfileDir();
+    const sdkManifest = {
+      name: '@modelcontextprotocol/sdk', version: '1.32.2', type: 'module',
+      exports: {
+        '.': { types: './dist/esm/index.d.ts', import: './dist/esm/index.js', require: './dist/cjs/index.js' },
+        './client': { types: './dist/esm/client/index.d.ts', import: './dist/esm/client/index.js', require: './dist/cjs/client/index.js' },
+        './*': { types: './dist/esm/*.d.ts', import: './dist/esm/*', require: './dist/cjs/*' },
+      },
+    };
+    makePkg(profileDir, '@modelcontextprotocol/sdk', sdkManifest,
+      ['dist/esm/client/index.js', 'dist/cjs/client/index.js']);
+    const strict = mod.userRowLoadable(profileDir, '@modelcontextprotocol/sdk');
+    check('SDK 根 exports 缺 ESM/CJS index 时，顶层根入口仍判缺失',
+      strict.includes('入口文件缺失') && strict.includes('dist/esm/index.js') && strict.includes('dist/cjs/index.js'), strict);
+    check('SDK 根缺失但精确 ./client runtime targets 存在时，依赖检查通过',
+      mod.userRowDependencyLoadable(profileDir, '@modelcontextprotocol/sdk') === '');
+    const wildcardOnly = { ...sdkManifest, exports: { '.': sdkManifest.exports['.'], './*': sdkManifest.exports['./*'] } };
+    makePkg(profileDir, 'sdk-wildcard-only', wildcardOnly, ['dist/esm/client/index.js']);
+    check('exports 通配 target 不展开；只凭 wildcard 不替代精确文件验证',
+      mod.userRowDependencyLoadable(profileDir, 'sdk-wildcard-only').includes('入口文件缺失'));
+
+    const metadataOnly = {
+      name: 'metadata-only', exports: {
+        '.': sdkManifest.exports['.'], './package.json': './package.json',
+        './types': { types: './types.d.ts' },
+      },
+    };
+    makePkg(profileDir, 'metadata-only', metadataOnly, ['types.d.ts']);
+    check('./package.json 与 .d.ts 不能替代运行时子路径',
+      mod.userRowDependencyLoadable(profileDir, 'metadata-only').includes('入口文件缺失'));
+
+    const encodedSeparator = {
+      name: 'encoded-separator', exports: {
+        '.': sdkManifest.exports['.'], './client%2findex': { import: './dist/esm/client/index.js' },
+      },
+    };
+    makePkg(profileDir, 'encoded-separator', encodedSeparator, ['dist/esm/client/index.js']);
+    check('exports key 的编码路径分隔符 fail-closed',
+      mod.userRowDependencyLoadable(profileDir, 'encoded-separator').includes('入口文件缺失'));
+
+    const missing = {
+      ...sdkManifest,
+      exports: { '.': sdkManifest.exports['.'], './client': {
+        types: './dist/esm/client/index.d.ts', import: './dist/esm/client/missing.js', require: './dist/cjs/client/missing.js',
+      }, './*': sdkManifest.exports['./*'] },
+    };
+    makePkg(profileDir, 'sdk-exact-missing', missing, []);
+    check('根入口与精确公开子路径都缺失时仍判坏',
+      mod.userRowDependencyLoadable(profileDir, 'sdk-exact-missing').includes('入口文件缺失'));
+
+    const escaped = {
+      ...sdkManifest,
+      exports: { '.': sdkManifest.exports['.'], './client': { import: '../../../outside.js' } },
+    };
+    makePkg(profileDir, 'sdk-export-escape', escaped, []);
+    fs.writeFileSync(path.join(path.dirname(profileDir), 'outside.js'), '// must not count\n');
+    check('exports target 越界不被视为可加载子路径',
+      mod.userRowDependencyLoadable(profileDir, 'sdk-export-escape').includes('入口文件缺失'));
+
+    const encodedTarget = {
+      name: 'encoded-target', exports: {
+        '.': sdkManifest.exports['.'], './client': { import: './dist/%2e%2e/client.js' },
+      },
+    };
+    makePkg(profileDir, 'encoded-target', encodedTarget, ['dist/client.js']);
+    check('exports target 的编码路径控制符 fail-closed',
+      mod.userRowDependencyLoadable(profileDir, 'encoded-target').includes('入口文件缺失'));
+  }
+
+  // ── 3c. 行 id ≠ 包名：bundle patch 别名解析（飞书 #135 / codex-subscription） ──
   {
     const { profileDir } = makeProfileDir();
     makePkg(profileDir, 'dsh-codex-subscription', {
@@ -218,6 +331,141 @@ function makePkg(profileDir, name, pkgJson, files) {
     check('log 提示跳过数量', logs.some((l) => l.includes('1 行')), JSON.stringify(logs));
   }
 
+  // ── 5b. 同 id 插件配置与启停账本合成：config 留存，disabled 以账本为准 ──
+  {
+    const packageId = '@homily/dsh-quick-launcher';
+    const special = '$& $1 $` $\' literal';
+    const blob = 'x'.repeat(24000);
+    const yaml = makeUserRowYamlFixtureParser();
+    const cases = [
+      {
+        name: '生成托管块',
+        previous: (rows) => `# seed\n${rows.USER_ROWS_BEGIN}\n- id: '${packageId}'\n  config:\n    selectedPrompts: [alpha.md, beta.md]\n    replacementText: ${JSON.stringify(special)}\n    longBlob: ${JSON.stringify(blob)}\n  disabled: true\n${rows.USER_ROWS_END}\n`,
+        disabled: false
+      },
+      {
+        name: '设置页 YAML 重写丢注释且存在旧重复行',
+        previous: () => `# seed\n- id: '${packageId}'\n  config:\n    selectedPrompts: [alpha.md, beta.md]\n    replacementText: ${JSON.stringify(special)}\n    longBlob: ${JSON.stringify(blob)}\n- id: '${packageId}'\n  disabled: true\n- id: unrelated-config\n  config:\n    enabled: true\n`,
+        disabled: false
+      },
+      {
+        name: 'disabled 账本覆盖旧启用状态',
+        previous: () => `# seed\n- id: '${packageId}'\n  config:\n    selectedPrompts: [alpha.md, beta.md]\n    replacementText: ${JSON.stringify(special)}\n    longBlob: ${JSON.stringify(blob)}\n  disabled: false\n`,
+        disabled: true
+      },
+      {
+        name: '坏 YAML 配置不阻断启动',
+        previous: () => `# seed\n- id: '${packageId}'\n  config:\n    selectedPrompts: [unterminated\n`,
+        disabled: false,
+        malformed: true
+      }
+    ];
+    for (const scenario of cases) {
+      const { profileDir } = makeProfileDir();
+      makePkg(profileDir, packageId, { main: 'client.js' }, ['client.js']);
+      const seed = '# seed\n- id: dsh-web-app\n';
+      const ledger = `- id: '${packageId}'\n  disabled: ${scenario.disabled}\n`;
+      fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), seed);
+      fs.writeFileSync(path.join(profileDir, '.dshm-plugin-rows.yml'), ledger);
+      const logs = [];
+      mod.composeUserRows(profileDir, {
+        yaml,
+        prevPatchText: scenario.previous(mod),
+        log: message => logs.push(message),
+        diag: () => {}
+      });
+      const patch = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8');
+      const occurrences = patch.split(`- id: '${packageId}'`).length - 1;
+      const row = patch.slice(patch.indexOf(`- id: '${packageId}'`));
+      check(`${scenario.name}：同 id 只输出一条`, occurrences === 1, patch);
+      check(`${scenario.name}：账本 disabled 意图保留`, row.includes(`disabled: ${scenario.disabled}`), row);
+      if (scenario.malformed) {
+        check(`${scenario.name}：畸形 config 被跳过并留出诊断`, !row.includes('selectedPrompts:') && logs.some(message => message.includes('跳过无法解析')),
+          JSON.stringify({ row: row.slice(0, 180), logs }));
+      } else {
+        check(`${scenario.name}：Prompt 选择、特殊替换符与长配置保留`,
+          row.includes('selectedPrompts: [alpha.md, beta.md]')
+            && row.includes(JSON.stringify(special)) && row.includes(JSON.stringify(blob)),
+          row.slice(0, 350));
+      }
+      if (scenario.name.includes('注释')) {
+        check(`${scenario.name}：非托管外来配置仍被携带`, patch.includes('- id: unrelated-config'), patch);
+      }
+    }
+  }
+
+  // ── 5c. 托管块里的 bundle config（无 ledger 行）仅在包仍声明且可加载时保留 ──
+  {
+    const entryId = 'dsh-quick-launcher';
+    const moduleName = '@homily/dsh-quick-launcher';
+    const yaml = makeUserRowYamlFixtureParser();
+    const configRows = [
+      {
+        name: '真实非账本 bundle config', packageDeclared: true, packagePresent: true,
+        seed: '# seed\n- id: dsh-web-app\n', row: `- id: ${entryId}\n  name: "${moduleName}"\n  config:\n    selectedPrompts: [README-ALPHA.md]\n`
+      },
+      {
+        name: '显式禁用 bundle config 不被意外启用', packageDeclared: true, packagePresent: true,
+        seed: '# seed\n- id: dsh-web-app\n', row: `- id: ${entryId}\n  name: "${moduleName}"\n  config:\n    selectedPrompts: [README-ALPHA.md]\n  disabled: true\n`, expectedDisabled: true
+      },
+      {
+        name: '卸载后不恢复失效 bundle config', packageDeclared: false, packagePresent: false,
+        seed: '# seed\n- id: dsh-web-app\n', row: `- id: ${entryId}\n  name: "${moduleName}"\n  config:\n    selectedPrompts: [README-ALPHA.md]\n`
+      },
+      {
+        name: 'seed insert 的 id 不被 managed carry 覆盖', packageDeclared: true, packagePresent: true,
+        seed: `# seed\n- insert:\n    - id: ${entryId}\n`, row: `- id: ${entryId}\n  name: "${moduleName}"\n  config:\n    selectedPrompts: [README-ALPHA.md]\n`
+      }
+    ];
+    for (const scenario of configRows) {
+      const { profileDir } = makeProfileDir();
+      if (scenario.packagePresent) makePkg(profileDir, moduleName, { name: moduleName, main: 'client.js' }, ['client.js']);
+      const profilePackage = scenario.packageDeclared
+        ? { dependencies: {}, dsh: { profile: { bundles: [moduleName] } } }
+        : { dependencies: {}, dsh: { profile: { bundles: [] } } };
+      fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify(profilePackage));
+      fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), scenario.seed);
+      fs.writeFileSync(path.join(profileDir, '.dshm-plugin-rows.yml'), '- id: dsh-pet\n  disabled: true\n');
+      const previous = `${scenario.seed}\n${mod.USER_ROWS_BEGIN}\n${scenario.row}${mod.USER_ROWS_END}\n`;
+      mod.composeUserRows(profileDir, { yaml, prevPatchText: previous, log: () => {}, diag: () => {} });
+      const patch = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8');
+      const carried = new RegExp(`^-\\s+id:\\s*["']?${entryId}["']?\\s*$`, 'm').test(patch);
+      if (scenario.expectedDisabled === true) {
+        check(`${scenario.name}：config 与 disabled 都保留`, carried && patch.includes('selectedPrompts: [README-ALPHA.md]') && patch.includes('disabled: true'), patch);
+      } else if (scenario.packageDeclared && scenario.packagePresent && !scenario.seed.includes(entryId)) {
+        check(`${scenario.name}：Prompt config 和 package name 作为一行 carry`, carried
+          && patch.includes(`name: "${moduleName}"`) && patch.includes('selectedPrompts: [README-ALPHA.md]'), patch);
+        check(`${scenario.name}：默认启用状态不被合成禁用`, !/^- id: dsh-quick-launcher\n(?:[^\n]*\n)*?  disabled: true/m.test(patch), patch);
+      } else {
+        check(`${scenario.name}：失效/seed config 未被额外 carry`, !carried, patch);
+      }
+    }
+  }
+
+  // Duplicate managed rows follow the loader's last-valid-config semantics, with the last explicit disabled flag.
+  {
+    const entryId = 'dsh-quick-launcher';
+    const moduleName = '@homily/dsh-quick-launcher';
+    const { profileDir } = makeProfileDir();
+    makePkg(profileDir, moduleName, { name: moduleName, main: 'client.js' }, ['client.js']);
+    fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+      dsh: { profile: { bundles: [moduleName] } }
+    }));
+    fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), '# seed\n- id: dsh-web-app\n');
+    fs.writeFileSync(path.join(profileDir, '.dshm-plugin-rows.yml'), '- id: dsh-pet\n  disabled: true\n');
+    const previous = `# seed\n${mod.USER_ROWS_BEGIN}\n`
+      + `- id: ${entryId}\n  name: "${moduleName}"\n  config:\n    selectedPrompts: [old.md]\n`
+      + `- id: ${entryId}\n  name: "${moduleName}"\n  config:\n    selectedPrompts: [new.md]\n  disabled: true\n${mod.USER_ROWS_END}\n`;
+    mod.composeUserRows(profileDir, { yaml: makeUserRowYamlFixtureParser(), prevPatchText: previous, log: () => {}, diag: () => {} });
+    const patch = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8');
+    const occurrenceCount = patch.split('\n').filter(line => /^-\s+id:\s*["']?dsh-quick-launcher["']?\s*$/.test(line)).length;
+    const rowStart = patch.search(/^-\s+id:\s*["']?dsh-quick-launcher["']?\s*$/m);
+    const qlRow = rowStart < 0 ? '' : patch.slice(rowStart).split(/\n(?=-\s)/)[0];
+    check('重复托管配置只保留最后一条有效 config', occurrenceCount === 1
+      && patch.includes('selectedPrompts: [new.md]') && !patch.includes('selectedPrompts: [old.md]'), patch);
+    check('重复托管配置保留最后显式 disabled', qlRow.includes('disabled: true'), qlRow);
+  }
+
   {
     const { profileDir } = makeProfileDir();
     makePkg(profileDir, '@example/good', { main: 'index.js' }, ['index.js']);
@@ -325,10 +573,16 @@ function makePkg(profileDir, name, pkgJson, files) {
     makePkg(profileDir, 'good-dep', { main: 'lib/a.js' }, ['lib/a.js']);
     makePkg(profileDir, 'half-dep', { main: 'lib/missing.js' }, []);
     makePkg(profileDir, 'peer-half', { main: 'lib/missing.js' }, []);
+    makePkg(profileDir, 'root-missing-with-subpath', {
+      name: 'root-missing-with-subpath', exports: {
+        '.': { import: './dist/esm/index.js', require: './dist/cjs/index.js' },
+        './client': { import: './dist/esm/client/index.js', require: './dist/cjs/client/index.js' },
+      },
+    }, ['dist/esm/client/index.js', 'dist/cjs/client/index.js']);
     const pkgPath = path.join(profileDir, 'package.json');
     fs.writeFileSync(pkgPath, JSON.stringify({
       name: 'ondevice',
-      dependencies: { 'good-dep': '^1.0.0', 'half-dep': '^2.0.0' },
+      dependencies: { 'good-dep': '^1.0.0', 'half-dep': '^2.0.0', 'root-missing-with-subpath': '^1.0.0' },
       peerDependencies: { 'peer-half': '^3.0.0' },
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base'] } },
     }, null, 2));
@@ -340,11 +594,14 @@ function makePkg(profileDir, name, pkgJson, files) {
     });
     const after = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
     check('坏 dependencies 行移除', after.dependencies['half-dep'] === undefined, JSON.stringify(after.dependencies));
+    check('direct loader dependency 根入口缺失仍移除（即使 exact 子路径可用）',
+      after.dependencies['root-missing-with-subpath'] === undefined, JSON.stringify(after.dependencies));
     check('好 dependencies 行保留', after.dependencies['good-dep'] === '^1.0.0', JSON.stringify(after.dependencies));
     check('坏 peerDependencies 行移除', after.peerDependencies['peer-half'] === undefined, JSON.stringify(after.peerDependencies));
     check('其他字段不动（bundles 保留）', after.dsh.profile.bundles[0] === '@deepseek-ai/dsh-base', JSON.stringify(after.dsh));
-    check('移除清单可读', out.removed.length === 2
-      && out.removed.some((r) => r.id === 'half-dep') && out.removed.some((r) => r.id === 'peer-half'),
+    check('移除清单可读', out.removed.length === 3
+      && out.removed.some((r) => r.id === 'half-dep') && out.removed.some((r) => r.id === 'peer-half')
+      && out.removed.some((r) => r.id === 'root-missing-with-subpath'),
       JSON.stringify(out.removed));
     check('diag 留取证', diags.some((d) => d.includes('half-dep') && d.includes('入口文件缺失')), JSON.stringify(diags));
   }
@@ -457,11 +714,37 @@ function makePkg(profileDir, name, pkgJson, files) {
     const { profileDir } = makeProfileDir();
     makePkg(profileDir, 'halfmarket', { main: 'lib/missing.js' }, []);
     makePkg(profileDir, 'goodmarket', { main: 'lib/a.js' }, ['lib/a.js']);
+    const sdk = {
+      name: '@modelcontextprotocol/sdk', version: '1.32.2', type: 'module',
+      exports: {
+        '.': { types: './dist/esm/index.d.ts', import: './dist/esm/index.js', require: './dist/cjs/index.js' },
+        './client': { types: './dist/esm/client/index.d.ts', import: './dist/esm/client/index.js', require: './dist/cjs/client/index.js' },
+        './*': { types: './dist/esm/*.d.ts', import: './dist/esm/*', require: './dist/cjs/*' },
+      },
+    };
+    makePkg(profileDir, '@modelcontextprotocol/sdk', sdk, ['dist/esm/client/index.js', 'dist/cjs/client/index.js']);
+    makePkg(profileDir, 'sdk-consumer', { main: 'index.js', dependencies: { '@modelcontextprotocol/sdk': '^1.32.2' } }, ['index.js']);
+    makePkg(profileDir, 'sdk-exact-missing', {
+      name: 'sdk-exact-missing', exports: {
+        '.': { import: './dist/esm/index.js', require: './dist/cjs/index.js' },
+        './client': { import: './dist/esm/client/missing.js', require: './dist/cjs/client/missing.js' },
+      },
+    }, []);
+    fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+      name: 'ondevice', dependencies: { 'sdk-consumer': '1.0.0' }, dsh: { profile: { bundles: ['sdk-consumer'] } },
+    }, null, 2));
+    const directPreflight = mod.sanitizeDependencies(profileDir, { log: () => {}, diag: () => {} });
+    check('启动依赖预检只判 direct consumer 根，不删其传递 SDK',
+      directPreflight.removed.length === 0 && JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8')).dependencies['sdk-consumer'] === '1.0.0');
     const diags = [];
     const out = mod.quarantineBrokenPackages(profileDir, { log: () => {}, diag: (m) => diags.push(m) });
     const names = fs.readdirSync(path.join(profileDir, 'node_modules'));
     check('半残目录已改名', names.some((n) => n.startsWith('halfmarket.dshm-broken-')), JSON.stringify(names));
     check('好包目录不动', names.includes('goodmarket'), JSON.stringify(names));
+    check('精确 exports 子路径有效的传递 SDK 不被启动隔离',
+      fs.existsSync(path.join(profileDir, 'node_modules', '@modelcontextprotocol', 'sdk', 'package.json')), JSON.stringify(names));
+    check('根与精确 exports 都缺失的依赖仍被启动隔离',
+      names.some((n) => n.startsWith('sdk-exact-missing.dshm-broken-')), JSON.stringify(names));
     check('返回坏包名单', Array.isArray(out.quarantined) && out.quarantined.some((n) => n === 'halfmarket'), JSON.stringify(out));
     check('diag 留取证', diags.some((d) => d.includes('halfmarket')), JSON.stringify(diags));
     // 幂等：再跑一遍不叠加
@@ -479,6 +762,22 @@ function makePkg(profileDir, name, pkgJson, files) {
       }
       check('无 node_modules 不抛错', !threw);
     }
+  }
+
+  // 顶层安装事务仍按 Cordis 根入口严格校验，只有 job.depth>0 才走依赖子路径判据。
+  // 2026-12-22 重构：内联三元收敛为 placementLoadabilityReason(profileDir, packageName, job, dest)
+  // 辅助判据；锚点从内联表达式改为辅助函数名 + 两处调用点，契约不变（depth 0 严格根入口，
+  // 非零深度只校验依赖子路径存在性）。
+  {
+    const installer = fs.readFileSync(path.join(__dirname, '..', 'hostcore', 'app', 'dshm-installer.js'), 'utf8');
+    const helperDefined = /function\s+placementLoadabilityReason\(profileDir, packageName, job, dest\)/.test(installer);
+    const depthZeroStrict = /!\s*job\s*\|\|\s*job\.depth === 0\)/.test(installer);
+    const rootEntryLoadable = /return\s+userRowLoadable\(profileDir, packageName\)/.test(installer);
+    const depExists = /fs\.existsSync\(path\.join\(dest, 'package\.json'\)\)/.test(installer);
+    const callResolved = /placementLoadabilityReason\(profileDir, resolved\.name, job, dest\)/.test(installer);
+    const callFinal = /placementLoadabilityReason\(profileDir, finalName, job, finalDest\)/.test(installer);
+    check('installer 以 depth 区分根插件与传递依赖入口校验',
+      helperDefined && depthZeroStrict && rootEntryLoadable && depExists && callResolved && callFinal);
   }
 
   // ── 13. quarantine 不应因普通启动失败而隔离 home patch ──

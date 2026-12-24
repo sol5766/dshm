@@ -891,6 +891,8 @@ export interface SessionFollowRequest {
   maxMessages?: number;
   /** 是否附带进程内的助手流帧（仅 `true` 是合法值；不传即关闭） */
   assistantStream?: boolean;
+  /** 是否把只在存储里的会话提升为 live（仅 `true` 是合法值；不传即不提） */
+  activate?: boolean;
 }
 
 /**
@@ -910,6 +912,9 @@ export function sessionFollowPayload(address: Object, maxMessages: number,
   if (assistantStream) {
     body.assistantStream = true;
   }
+  // WebUI 打开的每个会话都带 activate：只读历史不会让 Host 持有 live session，
+  // 之后切权限（permissionPresets/set）就会被 Host 拒成 no live session。
+  body.activate = true;
   return argsFor(SESSION_FOLLOW_ENDPOINT, body);
 }
 
@@ -1780,9 +1785,14 @@ export interface WorkspaceListingWire {
   truncated: boolean;
 }
 
-/** 把 `entry.type` 收窄成枚举；未知取值 ⇒ `other`（**不能默认成 file**）。 */
+/** 把 `entry.type` 收窄成枚举；未知取值不是目录（`other` 由 `openable=false` 区分，不猜成文件）。 */
 function entryKindOf(type: string): NodeKind {
   return type === 'directory' ? NodeKind.DIRECTORY : NodeKind.FILE;
+}
+
+/** `entry.type` 是否可打开/展开：仅 `file` / `directory` 可交互；`other` 与未知取值都不可打开。 */
+function entryOpenableOf(type: string): boolean {
+  return type === 'file' || type === 'directory';
 }
 
 /**
@@ -1819,10 +1829,12 @@ export function projectWorkspaceListing(value: Object | undefined, parentPath: s
       continue;
     }
     const childPath: string = parentPath.length === 0 ? name : `${parentPath}/${name}`;
+    const type: string = readString(entry, 'type');
     nodes.push({
       name: name,
       path: childPath,
-      kind: entryKindOf(readString(entry, 'type')),
+      kind: entryKindOf(type),
+      openable: entryOpenableOf(type),
       size: readNumber(entry, 'size'),
       // 上游不提供 mtime（D2b §2.1 明列），因此**只能**是 0（未知），
       // 不能拿列表拉取时刻冒充文件修改时刻。

@@ -53,8 +53,8 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     item.setAttribute('role', 'menuitem');
     item.setAttribute('data-dshm-about', '');
     var label = document.createElement('span');
-    var lastLabel = last.querySelector('span[class*="itemLabel"]') || last.querySelector('span');
-    if (lastLabel) { label.className = lastLabel.className; }
+    var sourceLabel = last.querySelector('span[class*="itemLabel"]') || last.querySelector('span');
+    if (sourceLabel) { label.className = sourceLabel.className; }
     label.textContent = '关于DSHM';
     // 克隆原菜单图标容器，换成信息圆环图标，保持与设置/反馈/登录同一视觉体系。
     var sourceIcon = menu.items[0].querySelector('svg');
@@ -167,6 +167,12 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       if (found) { visit(found); }
       else if (frames > 1) { whenOpen(trigger, before, visit, frames - 1); }
     });
+  }
+
+  // Desktop already owns capture and replay. Share the fallback button without a second click listener.
+  if (window.__DSHM_ACTION_MENU__) {
+    window.__DSHM_ACTION_MENU__.addAccountAbout = addAbout;
+    return;
   }
 
   document.addEventListener('click', function (event) {

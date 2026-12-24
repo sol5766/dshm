@@ -1,0 +1,116 @@
+{
+  "string": [
+    {
+      "name": "desktop_jobs_section",
+      "value": "Background jobs"
+    },
+    {
+      "name": "desktop_jobs_settled_count",
+      "value": "Finished %1$s"
+    },
+    {
+      "name": "desktop_jobs_settled_clear",
+      "value": "Clear"
+    },
+    {
+      "name": "desktop_jobs_live_more",
+      "value": "Show %1$s more running"
+    },
+    {
+      "name": "desktop_jobs_live_fold_name",
+      "value": "%1$s (running background jobs)"
+    },
+    {
+      "name": "desktop_jobs_settled_more",
+      "value": "Show %1$s more finished"
+    },
+    {
+      "name": "desktop_jobs_settled_fold_name",
+      "value": "%1$s (finished background jobs)"
+    },
+    {
+      "name": "desktop_jobs_fold_less",
+      "value": "Show less"
+    },
+    {
+      "name": "desktop_jobs_row_expand",
+      "value": "Show live output of %1$s"
+    },
+    {
+      "name": "desktop_jobs_row_collapse",
+      "value": "Hide live output of %1$s"
+    },
+    {
+      "name": "desktop_jobs_kill_stop",
+      "value": "Stop task"
+    },
+    {
+      "name": "desktop_jobs_kill_stop_aria",
+      "value": "Stop task %1$s"
+    },
+    {
+      "name": "desktop_jobs_kill_confirm",
+      "value": "Click again to confirm"
+    },
+    {
+      "name": "desktop_jobs_kill_confirm_action",
+      "value": "Confirm stop"
+    },
+    {
+      "name": "desktop_jobs_kill_failed",
+      "value": "Stop failed"
+    },
+    {
+      "name": "desktop_jobs_status_running",
+      "value": "running"
+    },
+    {
+      "name": "desktop_jobs_status_stopping",
+      "value": "stopping"
+    },
+    {
+      "name": "desktop_jobs_status_completed",
+      "value": "completed"
+    },
+    {
+      "name": "desktop_jobs_status_killed",
+      "value": "cancelled"
+    },
+    {
+      "name": "desktop_jobs_status_failed",
+      "value": "failed"
+    },
+    {
+      "name": "desktop_jobs_seconds",
+      "value": "%1$ss"
+    },
+    {
+      "name": "desktop_jobs_minutes",
+      "value": "%1$sm %2$ss"
+    },
+    {
+      "name": "desktop_jobs_hours",
+      "value": "%1$sh %2$sm"
+    },
+    {
+      "name": "desktop_jobs_output_gap",
+      "value": "… earlier output dropped …"
+    },
+    {
+      "name": "desktop_jobs_output_error",
+      "value": "live output stream interrupted: %1$s"
+    },
+    {
+      "name": "desktop_jobs_output_empty",
+      "value": "(no output)"
+    },
+    {
+      "name": "desktop_jobs_copy",
+      "value": "Copy"
+    },
+    {
+      "name": "desktop_jobs_copied",
+      "value": "Copied"
+    }
+  ]
+}

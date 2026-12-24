@@ -1,0 +1,29 @@
+{
+  "string": [
+    { "name": "desktop_settings_skills_title", "value": "Skills and commands" },
+    { "name": "desktop_settings_general_title", "value": "General" },
+    { "name": "desktop_settings_general_group_title", "value": "Preferences" },
+    { "name": "desktop_default_permission_limit_show", "value": "Local commands unavailable · Details" },
+    { "name": "desktop_default_permission_limit_hide", "value": "Local commands unavailable · Hide details" },
+    { "name": "desktop_default_permission_title", "value": "Default session permission" },
+    { "name": "desktop_default_permission_description", "value": "Choose the default permission mode for new sessions" },
+    { "name": "desktop_default_permission_loading", "value": "Loading" },
+    { "name": "desktop_default_permission_unavailable", "value": "Unavailable" },
+    { "name": "desktop_default_permission_read_only", "value": "Read Only" },
+    { "name": "desktop_default_permission_workspace", "value": "Workspace Write" },
+    { "name": "desktop_default_permission_full", "value": "Full access" },
+    { "name": "desktop_default_permission_confirm_title", "value": "Enable Full access?" },
+    { "name": "desktop_default_permission_confirm_description", "value": "Full access lets new sessions reduce confirmation steps and perform more actions directly, including sensitive operations, file changes, or external commands. Only use it when you trust subsequent tasks." },
+    { "name": "desktop_default_permission_confirm_ack", "value": "I understand the risks and want to continue" },
+    { "name": "desktop_default_permission_cancel", "value": "Cancel" },
+    { "name": "desktop_default_permission_confirm_enable", "value": "Enable Full access" },
+    { "name": "desktop_session_log_upload_title", "value": "Upload Session Log when using the official model API" },
+    { "name": "desktop_session_log_upload_description", "value": "Help improve DeepSeek models and products." },
+    { "name": "desktop_general_preference_saved", "value": "Preference saved" },
+    { "name": "desktop_general_preference_failed", "value": "Could not save preference" },
+    { "name": "desktop_general_diagnostics_title", "value": "Local diagnostics" },
+    { "name": "desktop_general_diagnostics_description", "value": "Check connection status and view diagnostics" },
+    { "name": "desktop_general_diagnostics_action", "value": "Open" },
+    { "name": "desktop_general_diagnostics_back", "value": "Back" }
+  ]
+}

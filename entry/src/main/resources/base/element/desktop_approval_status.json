@@ -1,0 +1,8 @@
+{
+  "color": [
+    { "name": "desktop_approval_status_ink", "value": "#F59E0B" },
+    { "name": "desktop_approval_status_background", "value": "#FEF5E7" },
+    { "name": "desktop_approval_status_border", "value": "#F7AD31" },
+    { "name": "desktop_approval_status_activity", "value": "#81858C" }
+  ]
+}

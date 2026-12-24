@@ -26,9 +26,9 @@ export struct DeliverableCard {
     // 【ArkUI 约束】组件的 `build()` 只能有一个根节点（`@Builder` 可以多个）⇒ 两行包进 Column
     Column({ space: Sp.XS }) {
       Row({ space: Sp.M }) {
-      SymbolGlyph($r('sys.symbol.doc_text'))
-        .fontSize(20)   // token-exempt: 卡片图标尺寸（搬迁不改视觉；与 Fs.TITLE_L 同值但语义不同）
-        .fontColor([$r('sys.color.brand')])
+      Image($r('app.media.dsh_file_type_markdown')).width(16).height(16)
+        .width(20).height(20)   // token-exempt: 卡片图标尺寸（搬迁不改视觉；与 Fs.TITLE_L 同值但语义不同）
+
       Column({ space: 2 }) {
         Text(this.item.fileName)
           .fontSize(Fs.SECONDARY)
@@ -47,7 +47,7 @@ export struct DeliverableCard {
     .padding(Sp.M)
     .borderRadius(Radius.M)
     .backgroundColor($r('sys.color.background_secondary'))
-    .accessibilityText(`交付物 ${this.item.fileName}`)
+    .accessibilityText($r('app.string.a11y_deliverable_named', this.item.fileName))
       // 动作行统一交给原语：间距/换行/语气只实现一次（此前是两个手写 Text）
       Row() {
         NativeActionBar({
@@ -75,16 +75,21 @@ export struct DeliverableCard {
      */
     out.push({
       id: 'save',
-      label: '保存',
+      label: this.res($r('app.string.desktop_deliverable_save')),
       disabled: true,
-      a11y: '保存到本地：尚未接线（当前平台未提供文件保存能力）'
+      a11y: this.res($r('app.string.desktop_deliverable_save_a11y'))
     });
     out.push({
       id: 'share',
-      label: '分享',
+      label: this.res($r('app.string.desktop_deliverable_share')),
       disabled: true,
-      a11y: '分享文件：尚未接线（当前平台只支持分享文本，不支持文件本体）'
+      a11y: this.res($r('app.string.desktop_deliverable_share_a11y'))
     });
     return out;
+  }
+
+  /** 资源文案 → 字符串（`NativeAction` 的 label / a11y 只收 string） */
+  private res(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
   }
 }

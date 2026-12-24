@@ -9,10 +9,14 @@
  */
 
 export { Connection, randomUuid, serializeCookies, deserializeCookies } from './protocol/Connection';
-export type { ConnectionOptions, CookiePersistence } from './protocol/Connection';
+export type { ConnectionOptions, CookiePersistence, PluginDetailFile } from './protocol/Connection';
+
+export { openChatImportFile } from './protocol/DeepSeekChatImportFile';
+export type { ChatImportFile, ChatImportReader } from './protocol/DeepSeekChatImportFile';
+export type { ChatImportClient } from './protocol/DeepSeekChatImport';
 
 export { FALLBACK_SURFACE } from './protocol/Surface';
-export type { ProtocolSurface } from './protocol/Surface';
+export type { CordisActionRoute, ProtocolSurface } from './protocol/Surface';
 
 export {
   API_CHANNEL,
@@ -68,12 +72,13 @@ export {
   toStringArray
 } from './protocol/JsonValue';
 
-export { ConnectionState } from './protocol/Types';
+export { ConnectionState, RpcCancellation } from './protocol/Types';
 export type {
   CallOptions,
   CookieRecord,
   DiagnosticItem,
   DiagnosticReport,
+  DuplexStream,
   EventSink,
   HostConfig,
   HostFacts,

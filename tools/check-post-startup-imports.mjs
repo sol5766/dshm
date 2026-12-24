@@ -1,3 +1,4 @@
+import { arrayBuffer } from 'node:stream/consumers';
 import assert from 'node:assert/strict';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
@@ -143,9 +144,10 @@ try {
   const abort = new AbortController();
   const interrupted = zip.streamSessionLogZip({}, payload, 'startup-fixture', false, 6, abort.signal);
   abort.abort(new Error('export aborted'));
-  await assert.rejects(new Response(interrupted).arrayBuffer(), /export aborted/);
+  // Response initializes Undici's WASM HTTP parser even for a local stream under --jitless.
+  await assert.rejects(arrayBuffer(interrupted), /export aborted/);
   const stream = zip.streamSessionLogZip({}, payload, 'startup-fixture', false, 6, new AbortController().signal);
-  const archive = new Uint8Array(await new Response(stream).arrayBuffer());
+  const archive = new Uint8Array(await arrayBuffer(stream));
   assert(modules.has('zip'));
   const entries = createRequire(urls[1])('fflate').unzipSync(archive);
   assert.deepEqual(Object.keys(entries), [zip.SESSION_LOG_FILENAME]);

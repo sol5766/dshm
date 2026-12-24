@@ -83,10 +83,13 @@ let storage: LocalStorage = new LocalStorage();
 @Entry(storage)
 @Component
 struct UsageCard {
-  @LocalStorageProp('sessionTitle') sessionTitle: string = '暂无会话';
+  /* 首帧默认空串；真实文案由 CardState.buildCardBinding 按系统语言本地化后注入。 */
+  @LocalStorageProp('sessionTitle') sessionTitle: string = '';
   @LocalStorageProp('sessionId') sessionId: string = '';
   @LocalStorageProp('sessionState') sessionState: string = 'idle';
-  @LocalStorageProp('sessionStateText') sessionStateText: string = '空闲';
+  @LocalStorageProp('sessionStateText') sessionStateText: string = '';
+  /** 稳定运行态（布尔）：配色只看它，不比较展示文案（文案随语言变化）。 */
+  @LocalStorageProp('sessionRunning') sessionRunning: boolean = false;
   @LocalStorageProp('sessionProgress') sessionProgress: string = '';
   @LocalStorageProp('sessionTurnText') sessionTurnText: string = '';
   @LocalStorageProp('useBalance') useBalance: boolean = false;
@@ -97,7 +100,7 @@ struct UsageCard {
   @LocalStorageProp('usage5h') usage5h: string = '0';
   @LocalStorageProp('usage7d') usage7d: string = '0';
   @LocalStorageProp('usage30d') usage30d: string = '0';
-  @LocalStorageProp('updatedText') updatedText: string = '等待数据';
+  @LocalStorageProp('updatedText') updatedText: string = '';
   /** 尺寸档：2=2×2 / 3=2×4 / 4=4×4（FormExtension 在 onAddForm/onUpdateForm 注入）。 */
   @LocalStorageProp('formDimension') formDimension: string = '2';
   /** 材质只构造一次（参数稳定；API<26 为 undefined）。 */
@@ -112,11 +115,11 @@ struct UsageCard {
   }
 
   private isRunning(): boolean {
-    return this.sessionState === 'running' || this.sessionStateText === '执行中';
+    return this.sessionRunning || this.sessionState === 'running';
   }
 
   private isDone(): boolean {
-    return this.sessionState === 'done' || this.sessionStateText === '已完成';
+    return this.sessionState === 'done';
   }
 
   private cardPadding(): number {
@@ -276,7 +279,7 @@ struct UsageCard {
           .height(DOT_SIZE)
           .borderRadius(DOT_SIZE / 2)
           .backgroundColor(this.stateAccentColor())
-        Text(this.sessionStateText)
+        Text(this.sessionStateText.length > 0 ? this.sessionStateText : $r('app.string.platform_card_state_idle'))
           .fontSize(HarmonyType.CARD_CAPTION.size)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.stateTextColor())
@@ -458,7 +461,7 @@ struct UsageCard {
     Column({ space: 4 }) {
       this.headerRow()
       Row({ space: 6 }) {
-        Text(this.sessionTitle)
+        Text(this.sessionTitle.length > 0 ? this.sessionTitle : $r('app.string.platform_card_no_session'))
           .fontSize(HarmonyType.CARD_TITLE.size)
           .fontWeight(FontWeight.Medium)
           .fontColor(HarmonyColor.TEXT_PRIMARY)
@@ -475,7 +478,7 @@ struct UsageCard {
       .width('100%')
       this.compactMetaRow()
       this.usageChart(22, false)
-      Text(this.updatedText)
+      Text(this.updatedText.length > 0 ? this.updatedText : $r('app.string.platform_card_waiting'))
         .fontSize(HarmonyType.CARD_MICRO.size)
         .fontColor(HarmonyColor.TEXT_TERTIARY)
         .width('100%')
@@ -566,7 +569,7 @@ struct UsageCard {
         params: {
           dshAction: 'open-session',
           dshSessionId: this.sessionId,
-          dshTitle: this.sessionTitle
+          dshTitle: this.sessionTitle.length > 0 ? this.sessionTitle : 'DSHM'
         }
       });
     })

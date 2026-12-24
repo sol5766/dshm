@@ -131,6 +131,41 @@ const BOOT_FAIL_MARKER = '.dshm-boot-failed';
  */
 const PLATFORM_GUARD_ROWS = new Set(['optional-terminal-pwsh', 'optional-terminal-bash']);
 
+function splitTopLevelPatchEntries(text) {
+  const result = [];
+  let current = null;
+  for (const line of text.split('\n')) {
+    if (/^-\s/.test(line)) {
+      if (current !== null) result.push(current.join('\n').replace(/\s+$/, ''));
+      current = [line];
+    } else if (current !== null) current.push(line);
+  }
+  if (current !== null) result.push(current.join('\n').replace(/\s+$/, ''));
+  return result;
+}
+
+function patchEntryId(entry) {
+  const match = /^-\s+id:\s*(.+)$/m.exec(entry);
+  return match === null ? '' : match[1].trim().replace(/^['"]|['"]$/g, '');
+}
+
+function patchEntryKey(entry) {
+  const match = /^-\s*id:\s*(.+)$/m.exec(entry) || /^-\s*name:\s*(.+)$/m.exec(entry);
+  return match === null ? '' : match[1].trim().replace(/^['"]|['"]$/g, '');
+}
+
+function resolveUserRowsYaml(io, log) {
+  const supplied = (io || {}).yaml;
+  if (supplied) return supplied;
+  try {
+    const coreDir = process.env.DSHM_CORE_DIR || __dirname;
+    return require(require.resolve('yaml', { paths: [coreDir] }));
+  } catch (error) {
+    if (typeof log === 'function') log('用户插件配置恢复：YAML 解析器不可用');
+    return null;
+  }
+}
+
 /**
  * 解析包的入口候选（相对包根的路径，不带 ./ 前缀，已去重）。
  * exports 优先（Node 语义），无 exports 回退 main（默认 index.js）。
@@ -246,6 +281,64 @@ function entryCandidates(pkg) {
 }
 
 /**
+ * 检查一个包是否至少有一条可加载的、显式公开的运行时子路径。
+ * 只看 exports 中不含通配符的 `./subpath` 键；`types` 不算运行时入口，
+ * `./*` 不展开、不扫描包目录。exports target 必须是包内真实文件，且 realpath
+ * 也必须留在包内，防止用越界 target 或 symlink 伪造可加载状态。
+ */
+function hasLoadableExactExportSubpath(pkgDir, pkg) {
+  const exportsMap = pkg !== null && typeof pkg === 'object' && !Array.isArray(pkg) ? pkg.exports : undefined;
+  if (exportsMap === null || typeof exportsMap !== 'object' || Array.isArray(exportsMap)) return false;
+  const hasEncodedPathControl = (value) => /%(?:2e|2f|5c)/i.test(value);
+  const collectRuntimeTargets = (value, out) => {
+    if (typeof value === 'string') {
+      out.push(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) collectRuntimeTargets(item, out);
+      return;
+    }
+    if (value === null || typeof value !== 'object') return;
+    // Node 的常用运行时条件；不把 types 或任意自定义条件当作当前可加载入口。
+    for (const condition of ['node', 'node-addons', 'import', 'require', 'default']) {
+      if (Object.prototype.hasOwnProperty.call(value, condition)) {
+        collectRuntimeTargets(value[condition], out);
+      }
+    }
+  };
+  for (const key of Object.keys(exportsMap)) {
+    if (key === '.' || key === './package.json' || !key.startsWith('./') || key.includes('*')
+      || key.includes('\\') || key.includes('\0') || hasEncodedPathControl(key)) continue;
+    const keyParts = key.slice(2).split('/');
+    if (keyParts.some((part) => part === '' || part === '.' || part === '..' || part.toLowerCase() === 'node_modules')) continue;
+    const targets = [];
+    collectRuntimeTargets(exportsMap[key], targets);
+    for (const target of targets) {
+      // Node package exports target 必须以 ./ 开始，且不能穿越包边界。
+      if (!target.startsWith('./') || target.includes('*') || target.includes('\\') || target.includes('\0')
+        || hasEncodedPathControl(target) || /\.d\.(?:ts|mts|cts)$/i.test(target)) continue;
+      const rel = target.slice(2);
+      const parts = rel.split('/');
+      if (parts.some((part) => part === '' || part === '.' || part === '..' || part.toLowerCase() === 'node_modules')) continue;
+      const abs = path.resolve(pkgDir, rel);
+      const fromRoot = path.relative(path.resolve(pkgDir), abs);
+      if (path.isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith('..' + path.sep)) continue;
+      try {
+        if (!fs.statSync(abs).isFile()) continue;
+        const rootReal = fs.realpathSync(pkgDir);
+        const targetReal = fs.realpathSync(abs);
+        const realRel = path.relative(rootReal, targetReal);
+        if (!path.isAbsolute(realRel) && realRel !== '..' && !realRel.startsWith('..' + path.sep)) return true;
+      } catch (e) {
+        // 缺失入口 / 非常规文件系统项都不是可加载的公开子路径。
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * 判定一个用户行指向的包当前是否可加载。
  * 返回 '' 表示可加载；否则返回人话原因（进 diag 取证日志）。
  *
@@ -258,8 +351,9 @@ function entryCandidates(pkg) {
  *      回退的包（ms、dshmarket 这类 main 不写扩展名的）也处于脆弱状态——任一候选
  *      缺失即被误判。真机证据：dsh-better-sidebar 整单被一个依赖的候选链拖垮回滚。
  */
-function userRowLoadable(profileDir, id) {
-  return packageDirLoadable(profileDir, id, path.join(profileDir, 'node_modules', id), `node_modules/${id}`);
+function userRowLoadable(profileDir, id, allowDependencySubpath) {
+  return packageDirLoadable(profileDir, id, path.join(profileDir, 'node_modules', id), `node_modules/${id}`,
+    allowDependencySubpath === true);
 }
 
 /**
@@ -483,7 +577,7 @@ function userRowLoadableById(profileDir, id, cache) {
   return packageDirLoadable(profileDir, target.name, target.dir, label);
 }
 
-function packageDirLoadable(profileDir, id, pkgDir, label) {
+function packageDirLoadable(profileDir, id, pkgDir, label, allowDependencySubpath) {
   const pkgPath = path.join(pkgDir, 'package.json');
   if (!fs.existsSync(pkgPath)) {
     return `${label}/package.json 不存在`;
@@ -517,7 +611,15 @@ function packageDirLoadable(profileDir, id, pkgDir, label) {
       return ''; // 任一候选可解析即通过（Node require 的回退语义）
     }
   }
+  if (allowDependencySubpath === true && hasLoadableExactExportSubpath(pkgDir, pkg)) {
+    return '';
+  }
   return `入口文件缺失：${label}/${candidates[0]}（候选 ${candidates.join('、')}）`;
+}
+
+/** 传递依赖可由其公开子路径加载；顶层 Cordis 插件仍必须有可加载根入口。 */
+function userRowDependencyLoadable(profileDir, id) {
+  return userRowLoadable(profileDir, id, true);
 }
 
 function entryFileResolves(pkgDir, rel) {
@@ -863,6 +965,7 @@ function carrySeedConfigOverrides(key, seedEntry, prevEntry, iLog) {
 
 function carryForeignTopLevelEntries(seedText, prevText, io) {
   const iLog = typeof (io || {}).log === 'function' ? io.log : () => {};
+  const managedUserIds = new Set(Array.isArray((io || {}).managedUserIds) ? io.managedUserIds : []);
   if (typeof prevText !== 'string' || prevText.length === 0) {
     return '';
   }
@@ -875,36 +978,8 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
     const e = t.indexOf(USER_ROWS_END, b);
     return t.slice(0, b) + (e === -1 ? '' : t.slice(e + USER_ROWS_END.length));
   };
-  const keyOf = (entry) => {
-    const m = /^-\s*id:\s*(.+)$/m.exec(entry) || /^-\s*name:\s*(.+)$/m.exec(entry);
-    if (m === null) {
-      return '';
-    }
-    return m[1].trim().replace(/^['"]|['"]$/g, '');
-  };
-  const splitEntries = (t) => {
-    const lines = t.split('\n');
-    const out = [];
-    let cur = null;
-    for (const line of lines) {
-      if (/^-\s/.test(line)) {           // 行首（无缩进）的 "- " ⇒ 新条目
-        if (cur !== null) {
-          out.push(cur);
-        }
-        cur = [line];
-      } else if (cur !== null) {
-        cur.push(line);
-      }
-      // cur === null：文件头的注释块，丢弃
-    }
-    if (cur !== null) {
-      out.push(cur);
-    }
-    return out.map((ls) => ls.join('\n').replace(/\s+$/, ''));
-  };
-
-  const seedEntries = splitEntries(withoutManaged(seedText));
-  const seedKeys = new Set(seedEntries.map(keyOf).filter((k) => k.length > 0));
+  const seedEntries = splitTopLevelPatchEntries(withoutManaged(seedText));
+  const seedKeys = new Set(seedEntries.map(patchEntryKey).filter((k) => k.length > 0));
   for (const entry of seedEntries) {
     if (!/^-\s+insert:\s*$/.test(entry.split('\n')[0])) {
       continue;
@@ -917,8 +992,8 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
     }
   }
   const kept = [];
-  for (const entry of splitEntries(withoutManaged(prevText))) {
-    const key = keyOf(entry);
+  for (const entry of splitTopLevelPatchEntries(withoutManaged(prevText))) {
+    const key = patchEntryKey(entry);
     // 无主键的条目（纯注释块等）不主动保留——避免把垃圾带进来
     if (key.length === 0) {
       continue;
@@ -942,7 +1017,7 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
           if (!known || Object.keys(row).some(field => field !== 'id' && field !== 'config')) kept.push(entry);
         } catch (error) { iLog(`Could not classify previous ${key} configuration: ${error.message}`); }
       }
-      const seedEntry = seedEntries.find((candidate) => keyOf(candidate) === key);
+      const seedEntry = seedEntries.find((candidate) => patchEntryKey(candidate) === key);
       if (seedEntry !== undefined) {
         const override = carrySeedConfigOverrides(key, seedEntry, entry, iLog);
         if (override.length > 0) {
@@ -951,6 +1026,11 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
         }
       }
       continue;                            // 种子已定义：其余配置以种子为准（升级要能流入）
+    }
+    if (managedUserIds.has(key)) {
+      // 用户行只由 .dshm-plugin-rows.yml 供给；它的 config 另由
+      // preserveManagedUserConfigs 提取并合回，避免同 id 的后写 disabled 行整行覆盖 config。
+      continue;
     }
     /*
      * 【D1（2026-10-03）市场行不由 carry 供给】
@@ -1006,7 +1086,7 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
   const seenLater = new Set();
   const deduped = [];
   for (let i = kept.length - 1; i >= 0; i -= 1) {
-    const key = keyOf(kept[i]);
+    const key = patchEntryKey(kept[i]);
     if (seenLater.has(key)) {
       continue;                            // 后面还有同 key ⇒ 本行已被覆盖，丢掉
     }
@@ -1019,6 +1099,129 @@ function carryForeignTopLevelEntries(seedText, prevText, io) {
     iLog(`用户插件行：carry 阶段按主键去重，丢弃 ${droppedDup} 行被覆盖的重复条目`);
   }
   return deduped.join('\n');
+}
+
+/** 从上次运行 patch 里读取托管 npm 用户行的 config，合并进启停账本行。 */
+function preserveManagedUserConfigs(rowsText, prevText, io) {
+  if (typeof rowsText !== 'string' || rowsText.length === 0
+    || typeof prevText !== 'string' || prevText.length === 0) return { text: rowsText, count: 0 };
+  const iLog = typeof (io || {}).log === 'function' ? io.log : () => {};
+  const managedIds = new Set(splitTopLevelPatchEntries(rowsText).map(patchEntryId).filter((id) => id.length > 0));
+  if (managedIds.size === 0) return { text: rowsText, count: 0 };
+  const yaml = resolveUserRowsYaml(io, iLog);
+  if (!yaml) return { text: rowsText, count: 0 };
+  const configs = new Map();
+  for (const entry of splitTopLevelPatchEntries(prevText)) {
+    const id = patchEntryId(entry);
+    if (!managedIds.has(id)) continue;
+    try {
+      const document = yaml.parseDocument(entry, { uniqueKeys: true });
+      if (document.errors.length > 0) {
+        iLog('用户插件配置恢复：跳过无法解析的托管配置行');
+        continue;
+      }
+      const parsed = document.toJSON();
+      const row = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (row !== null && typeof row === 'object'
+        && Object.prototype.hasOwnProperty.call(row, 'config')) configs.set(id, row.config);
+    } catch (error) {
+      iLog('用户插件配置恢复：跳过无法解析的托管配置行');
+    }
+  }
+  if (configs.size === 0) return { text: rowsText, count: 0 };
+
+  let restored = 0;
+  const merged = splitTopLevelPatchEntries(rowsText).map((entry) => {
+    const id = patchEntryId(entry);
+    if (!configs.has(id) || /^\s+config\s*:/m.test(entry)) return entry;
+    let serialized;
+    try {
+      serialized = yaml.stringify({ config: configs.get(id) }).trimEnd()
+        .split('\n').map((line) => `  ${line}`).join('\n');
+    } catch (error) {
+      iLog('用户插件配置恢复：无法序列化托管 config，保留账本启停行');
+      return entry;
+    }
+    restored += 1;
+    return entry.replace(/^(\s*-\s+id:[^\n]*)/, (idLine) => `${idLine}\n${serialized}`);
+  });
+  if (restored > 0) iLog(`用户插件配置恢复：从上一版 patch 合回 ${restored} 个托管行的 config；启停仍以账本为准`);
+  return { text: merged.join('\n'), count: restored };
+}
+
+/** Carry third-party config rows found inside the generated marker block when they have no ledger row. */
+function carryManagedBlockPluginConfigs(seedText, prevText, profileDir, managedUserIds, existingCarriedText, io) {
+  if (typeof prevText !== 'string' || prevText.length === 0) return '';
+  const begin = prevText.indexOf(USER_ROWS_BEGIN);
+  if (begin < 0) return '';
+  const contentStart = begin + USER_ROWS_BEGIN.length;
+  const end = prevText.indexOf(USER_ROWS_END, contentStart);
+  const blockText = prevText.slice(contentStart, end < 0 ? prevText.length : end);
+  const log = typeof (io || {}).log === 'function' ? io.log : () => {};
+  const carriedIds = new Set(splitTopLevelPatchEntries(existingCarriedText || '').map(patchEntryId).filter(Boolean));
+  const seedIds = new Set();
+  for (const entry of splitTopLevelPatchEntries(seedText)) {
+    const id = patchEntryId(entry);
+    if (id.length > 0) seedIds.add(id);
+    if (/^-\s+insert:\s*$/.test(entry.split('\n')[0])) {
+      for (const line of entry.split('\n').slice(1)) {
+        const match = /^\s+-\s+id:\s*(.+)$/.exec(line);
+        if (match !== null) seedIds.add(match[1].trim().replace(/^['"]|['"]$/g, ''));
+      }
+    }
+  }
+  const yaml = resolveUserRowsYaml(io, log);
+  if (!yaml) return '';
+  let profilePackage;
+  try {
+    profilePackage = JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8'));
+  } catch (error) {
+    return '';
+  }
+  const dependencies = profilePackage && profilePackage.dependencies && typeof profilePackage.dependencies === 'object'
+    ? profilePackage.dependencies : {};
+  const peerDependencies = profilePackage && profilePackage.peerDependencies && typeof profilePackage.peerDependencies === 'object'
+    ? profilePackage.peerDependencies : {};
+  const bundleNames = profilePackage && profilePackage.dsh && profilePackage.dsh.profile
+    && Array.isArray(profilePackage.dsh.profile.bundles) ? profilePackage.dsh.profile.bundles : [];
+  const safeNpmName = (value) => typeof value === 'string'
+    && /^(?:@[A-Za-z0-9._~-]+\/)?[A-Za-z0-9._~-]+$/.test(value)
+    && value !== '__proto__'
+    && value.split('/').every((part) => part !== '.' && part !== '..' && part !== '@.' && part !== '@..');
+  const excludedIds = new Set([...managedUserIds, ...seedIds, ...carriedIds, SKIN_MARKET_PACKAGE,
+    RESCUE_ID_BUILTIN, RESCUE_ID_EXTERNAL, ...PLATFORM_GUARD_ROWS]);
+  const configs = new Map();
+  for (const entry of splitTopLevelPatchEntries(blockText)) {
+    const id = patchEntryId(entry);
+    if (id.length === 0 || excludedIds.has(id)) continue;
+    try {
+      const document = yaml.parseDocument(entry, { uniqueKeys: true });
+      if (document.errors.length > 0) continue;
+      const parsed = document.toJSON();
+      const row = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (row === null || typeof row !== 'object' || row.id !== id) continue;
+      const previous = configs.get(id);
+      const packageName = typeof row.name === 'string' && row.name.length > 0
+        ? row.name : previous !== undefined && previous.name ? previous.name : id;
+      const declared = Object.prototype.hasOwnProperty.call(dependencies, packageName)
+        || Object.prototype.hasOwnProperty.call(peerDependencies, packageName) || bundleNames.includes(packageName);
+      if (!safeNpmName(packageName) || !declared) continue;
+      const manifestPath = path.join(profileDir, 'node_modules', ...packageName.split('/'), 'package.json');
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (manifest.name !== packageName || userRowLoadable(profileDir, packageName) !== '') continue;
+      const hasConfig = row.config !== null && typeof row.config === 'object' && !Array.isArray(row.config);
+      if (!hasConfig && previous === undefined) continue;
+      const carried = { id, name: packageName, config: hasConfig ? row.config : previous.config };
+      if (typeof row.disabled === 'boolean') carried.disabled = row.disabled;
+      else if (previous !== undefined && typeof previous.disabled === 'boolean') carried.disabled = previous.disabled;
+      configs.set(id, carried);
+    } catch (error) {
+      // Invalid or incomplete package/config rows remain out of the startup patch.
+    }
+  }
+  const output = Array.from(configs.values()).map((row) => yaml.stringify([row]).trimEnd());
+  if (output.length > 0) log(`用户插件配置恢复：从托管块保留 ${output.length} 个已安装第三方配置行`);
+  return output.join('\n');
 }
 
 /** 内置救援插件的 entry id（与 `hostcore/profile/ondevice/cordis.patch.yml` ⑮ 逐字一致）。 */
@@ -1428,7 +1631,15 @@ function composeUserRows(profileDir, io) {
       seed = selected;
     }
   }
-  const pendingCarried = carryForeignTopLevelEntries(seed, prevPatchText, opts);
+  const managedUserIds = rows.split('\n').map((line) => {
+    const match = /^-\s+id:\s*(.+)$/.exec(line);
+    return match === null ? '' : match[1].trim().replace(/^['"]|['"]$/g, '');
+  }).filter((id) => id.length > 0);
+  const pendingCarriedBase = carryForeignTopLevelEntries(seed, prevPatchText,
+    Object.assign({}, opts, { managedUserIds }));
+  const pendingManagedConfigs = carryManagedBlockPluginConfigs(
+    seed, prevPatchText, profileDir, managedUserIds, pendingCarriedBase, opts);
+  const pendingCarried = [pendingCarriedBase, pendingManagedConfigs].filter((text) => text.length > 0).join('\n');
   if (rows.length === 0 && !hasMarket && pendingCarried.length === 0 && rescue.text.length === 0) {
     return;
   }
@@ -1475,7 +1686,8 @@ function composeUserRows(profileDir, io) {
       return rm[1] + yamlQuote(rm[2]);
     })
     .join('\n');
-  const sanitized = sanitize(keptText);
+  const restoredConfigs = preserveManagedUserConfigs(keptText, prevPatchText, opts);
+  const sanitized = sanitize(restoredConfigs.text);
   // 市场行排在用户行**之前**：它是本机托管的配置，用户行（含同名包的自定义行）在后、
   // 按"后写覆盖先写"的既有约定取得更高优先级——保持用户意图最后生效。
   // 救援让位行同理排在用户行之前：用户若在插件页显式重开内置，那条用户行照样最后生效。
@@ -1731,7 +1943,7 @@ function sanitizeDependencies(profileDir, io) {
  * 名单是 rows/dependencies/home patch 三处预检共用的磁盘事实来源。
  * 已隔离的目录（名字含 .dshm-broken-）跳过——幂等，不叠加改名。
  */
-function brokenPackageNames(profileDir, referencedText) {
+function brokenPackageNames(profileDir, referencedText, allowDependencySubpath) {
   const nmDir = path.join(profileDir, 'node_modules');
   const names = [];
   const visit = (dir, scope) => {
@@ -1753,7 +1965,9 @@ function brokenPackageNames(profileDir, referencedText) {
         visit(full, `${entry}/`);
         continue;
       }
-      if (fs.existsSync(path.join(full, 'package.json')) && userRowLoadable(profileDir, scope + entry).length > 0) {
+      const id = scope + entry;
+      const loadable = allowDependencySubpath === true ? userRowDependencyLoadable : userRowLoadable;
+      if (fs.existsSync(path.join(full, 'package.json')) && loadable(profileDir, id).length > 0) {
         names.push(scope + entry);
       }
     }
@@ -1837,7 +2051,9 @@ function quarantineBrokenPackages(profileDir, io) {
   const opts = io || {};
   const iLog = typeof opts.log === 'function' ? opts.log : () => {};
   const iDiag = typeof opts.diag === 'function' ? opts.diag : () => {};
-  const broken = brokenPackageNames(profileDir);
+  // node_modules 同时含顶层 Cordis 插件与传递依赖。依赖包可能只通过精确 exports 子路径
+  // 提供运行入口（SDK 等）；根入口缺失不应隔离该依赖。顶层插件的根入口仍由启动预检严格检查。
+  const broken = brokenPackageNames(profileDir, undefined, true);
   const done = [];
   for (const name of broken) {
     const dir = path.join(profileDir, 'node_modules', name);
@@ -2081,6 +2297,7 @@ module.exports = {
   entryCandidates,
   entryFileResolves,
   userRowLoadable,
+  userRowDependencyLoadable,
   userRowLoadableById,
   resolveRowPackage,
   bundlePatchAliases,

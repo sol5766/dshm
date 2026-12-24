@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_terminal_link_title", "value": "打开终端链接？" },
+    { "name": "desktop_terminal_link_warning", "value": "此链接由终端输出提供。请核对目标地址后再打开。" },
+    { "name": "desktop_terminal_link_cancel", "value": "取消" },
+    { "name": "desktop_terminal_link_open", "value": "打开链接" },
+    { "name": "desktop_terminal_link_failed", "value": "无法打开终端链接。" }
+  ]
+}

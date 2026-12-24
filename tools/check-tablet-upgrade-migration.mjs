@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
-import { resolve, dirname, join } from 'node:path';
+import { resolve, dirname, join, posix, relative, sep } from 'node:path';
 
 const ROOT = resolve(process.cwd());
 const MIGRATION = `${ROOT}/tablet/src/main/ets/system/LegacyStorageMigration.ets`;
@@ -99,39 +99,67 @@ function evaluate(mig, abi, verbose) {
 }
 
 async function exerciseMigration() {
-  const root = fs.mkdtempSync(join(tmpdir(), 'tablet-migration-'));
-  const old = join(root, 'haps/entry/files');
-  const target = join(root, 'haps/tablet/files');
-  const marker = join(target, 'dshm-legacy-entry-migration-tablet.v2.json');
+  /*
+   * HarmonyOS 设备路径固定用正斜杠（`.../haps/tablet/files`）。Windows 上 join 会产出反斜杠，
+   * 源码的 `endsWith(CURRENT_SUFFIX)` 判据会判定 not-applicable。这里用虚拟 POSIX 根，
+   * io 适配器把虚拟路径映射到本机临时目录，被测源码保持设备语义不变。
+   */
+  const realRoot = fs.mkdtempSync(join(tmpdir(), 'tablet-migration-'));
+  const root = '/tablet-migration-root';
+  const toReal = (p) => {
+    const s = String(p).replace(/\\/g, '/');
+    assert.ok(s === root || s.startsWith(root + '/'), 'unexpected virtual path: ' + p);
+    return s === root ? realRoot : join(realRoot, ...s.slice(root.length + 1).split('/'));
+  };
+  const old = posix.join(root, 'haps/entry/files');
+  const target = posix.join(root, 'haps/tablet/files');
+  const marker = posix.join(target, 'dshm-legacy-entry-migration-tablet.v2.json');
   const credential = 'dsh/home/.credentials.yaml';
   const race = 'workspace/racing';
   const put = (p, text) => {
-    fs.mkdirSync(dirname(p), { recursive: true });
-    fs.writeFileSync(p, text);
+    const real = toReal(p);
+    fs.mkdirSync(dirname(real), { recursive: true });
+    fs.writeFileSync(real, text);
   };
   let interrupt = true;
   const io = {
-    ...fs, accessSync: fs.existsSync, listFileSync: fs.readdirSync, readTextSync: p => readFileSync(p, 'utf8'),
+    accessSync: p => fs.existsSync(toReal(p)),
+    listFileSync: p => fs.readdirSync(toReal(p)),
+    readTextSync: p => readFileSync(toReal(p), 'utf8'),
     lstatSync(p) {
-      try { return fs.lstatSync(p); }
+      try { return fs.lstatSync(toReal(p)); }
       catch (e) { if (e.code === 'ENOENT') e.code = 13900002; throw e; }
     },
-    mkdirSync: p => fs.mkdirSync(p, { recursive: true }),
-    rmdirSync: p => fs.rmSync(p, { recursive: true }),
+    mkdirSync: p => fs.mkdirSync(toReal(p), { recursive: true }),
+    rmdirSync: p => fs.rmSync(toReal(p), { recursive: true }),
+    mkdtempSync(p) {
+      const real = fs.mkdtempSync(toReal(p));
+      return root + '/' + relative(realRoot, real).split(sep).join('/');
+    },
     OpenMode: { READ_WRITE: 2, CREATE: 64, TRUNC: 512 },
-    openSync: (p, flags) => ({ fd: fs.openSync(p, flags) }), closeSync: f => fs.closeSync(f.fd),
+    openSync: (p, flags) => {
+      /* HarmonyOS OpenMode 数值固定 2/64/512；Windows 的 fs.constants 数值不同，需按位翻译。 */
+      let realFlags = 0;
+      if (flags & 2) realFlags |= fs.constants.O_RDWR;
+      if (flags & 64) realFlags |= fs.constants.O_CREAT;
+      if (flags & 512) realFlags |= fs.constants.O_TRUNC;
+      return { fd: fs.openSync(toReal(p), realFlags) };
+    },
+    closeSync: f => fs.closeSync(f.fd),
+    writeSync: (fd, text) => fs.writeSync(fd, text), fsyncSync: fd => fs.fsyncSync(fd),
     async copyFile(from, staged) {
-      if (interrupt && from === join(old, credential)) {
-        fs.writeFileSync(staged, 'partial');
+      if (interrupt && from === posix.join(old, credential)) {
+        fs.writeFileSync(toReal(staged), 'partial');
         throw Error('interrupted');
       }
-      await fs.promises.copyFile(from, staged);
-      if (from === join(old, race)) put(join(target, race), 'concurrent');
+      await fs.promises.copyFile(toReal(from), toReal(staged));
+      if (from === posix.join(old, race)) put(posix.join(target, race), 'concurrent');
     },
     moveFileSync(from, to, mode) {
       assert.equal(mode, 1);
-      if (fs.existsSync(to)) throw Object.assign(Error('exists'), { code: 13900015 });
-      fs.renameSync(from, to);
+      const realTo = toReal(to);
+      if (fs.existsSync(realTo)) throw Object.assign(Error('exists'), { code: 13900015 });
+      fs.renameSync(toReal(from), realTo);
     },
   };
   try {
@@ -139,51 +167,51 @@ async function exerciseMigration() {
     let updateTime = 1;
     const bm = { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => ({ installTime: 1, updateTime }) };
     const ensure = new Function('fs', 'bundleManager', `${code}\nreturn ensureLegacyEntryStorageMigration`)(io, bm);
-    fs.mkdirSync(target, { recursive: true });
+    fs.mkdirSync(toReal(target), { recursive: true });
     assert.equal((await ensure(target)).status, 'not-applicable');
     updateTime = 2;
-    put(join(root, 'preferences/system-created'), 'fresh');
+    put(posix.join(root, 'preferences/system-created'), 'fresh');
     for (const sameModule of ['entry', 'phone']) {
-      assert.equal((await ensure(join(root, 'haps', sameModule, 'files'))).status, 'not-applicable');
+      assert.equal((await ensure(posix.join(root, 'haps', sameModule, 'files'))).status, 'not-applicable');
     }
     for (const emptyEntry of [false, true]) {
-      if (emptyEntry) fs.mkdirSync(old, { recursive: true });
+      if (emptyEntry) fs.mkdirSync(toReal(old), { recursive: true });
       const clean = await ensure(target);
       assert.equal(clean.status, 'legacy-empty');
       assert.equal(clean.ok, true);
-      assert.deepEqual(fs.readdirSync(target), []);
-      assert(!fs.existsSync(join(target, '../preferences/system-created')));
+      assert.deepEqual(fs.readdirSync(toReal(target)), []);
+      assert(!fs.existsSync(toReal(posix.join(target, '../preferences/system-created'))));
     }
     passes.push('平板新装与空 entry 均放行，公共偏好不触发复制，其他模块路径跳过');
-    put(join(target, 'dshm-legacy-entry-migration-tablet.v1.json'), '{}');
+    put(posix.join(target, 'dshm-legacy-entry-migration-tablet.v1.json'), '{}');
     const preserved = [credential, 'dsh/home/sessions/a/log', 'dsh/home/profiles/ondevice/.dshm-plugin-rows.yml',
       'dsh/home/profiles/node_modules/plugin/index.js', 'dsh/home/storages/workspaces.json',
       '.codex/auth.json', '.codex/config.toml', '../preferences/dsh_host_state', '.agents/skills/example',
       '.dsh/settings', 'dsh/home/sessions/a/host-ready.json', 'workspace/project/file'];
-    for (const path of [...preserved, race, 'workspace/existing', 'dsh/home/host-ready.json']) put(join(old, path), path);
-    put(join(root, 'files', credential), 'older');
-    put(join(root, 'files/dsh/home/settings.yaml'), 'base settings');
-    put(join(target, 'workspace/existing'), 'new');
+    for (const path of [...preserved, race, 'workspace/existing', 'dsh/home/host-ready.json']) put(posix.join(old, path), path);
+    put(posix.join(root, 'files', credential), 'older');
+    put(posix.join(root, 'files/dsh/home/settings.yaml'), 'base settings');
+    put(posix.join(target, 'workspace/existing'), 'new');
     const first = ensure(target);
     assert.equal(first, ensure(target));
     assert.equal((await first).status, 'partial');
-    assert(!fs.existsSync(marker));
-    assert(!fs.existsSync(join(target, credential)));
+    assert(!fs.existsSync(toReal(marker)));
+    assert(!fs.existsSync(toReal(posix.join(target, credential))));
     interrupt = false;
     assert.equal((await ensure(target)).status, 'migrated');
     assert.equal((await ensure(target)).status, 'already-done');
     for (const path of preserved) {
-      assert.equal(readFileSync(join(target, path), 'utf8'), path);
-      assert.equal(readFileSync(join(old, path), 'utf8'), path);
+      assert.equal(readFileSync(toReal(posix.join(target, path)), 'utf8'), path);
+      assert.equal(readFileSync(toReal(posix.join(old, path)), 'utf8'), path);
     }
-    assert.equal(readFileSync(join(target, race), 'utf8'), 'concurrent');
-    assert.equal(readFileSync(join(target, 'dsh/home/settings.yaml'), 'utf8'), 'base settings');
-    assert.equal(readFileSync(join(target, 'workspace/existing'), 'utf8'), 'new');
-    assert(!fs.existsSync(join(target, 'dsh/home/host-ready.json')));
-    assert.equal(JSON.parse(readFileSync(marker)).version, 2);
+    assert.equal(readFileSync(toReal(posix.join(target, race)), 'utf8'), 'concurrent');
+    assert.equal(readFileSync(toReal(posix.join(target, 'dsh/home/settings.yaml')), 'utf8'), 'base settings');
+    assert.equal(readFileSync(toReal(posix.join(target, 'workspace/existing')), 'utf8'), 'new');
+    assert(!fs.existsSync(toReal(posix.join(target, 'dsh/home/host-ready.json'))));
+    assert.equal(JSON.parse(readFileSync(toReal(marker))).version, 2);
     passes.push('临时沙箱实际执行迁移、同进程重试、发布竞争与 v1 补迁');
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(realRoot, { recursive: true, force: true });
   }
 }
 

@@ -1,0 +1,33 @@
+{
+  "string": [
+    {"name":"desktop_agent_preset_standard","value":"标准模式"},
+    {"name":"desktop_agent_preset_standard_description","value":"处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。"},
+    {"name":"desktop_agent_preset_chat","value":"聊天模式"},
+    {"name":"desktop_agent_preset_chat_description","value":"接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。"},
+    {"name":"desktop_agent_preset_ptc","value":"PTC 模式"},
+    {"name":"desktop_agent_preset_ptc_description","value":"包含标准模式的所有能力，更适合批量调用工具，并对结果进行筛选、整理、去重、统计或汇总的任务。"},
+    {"name":"desktop_agent_preset_minimal","value":"极简模式"},
+    {"name":"desktop_agent_preset_minimal_description","value":"Agent 使用终端和图片读取工具，并支持上下文压缩，适合测试和对比其基础表现。"},
+    {"name":"desktop_agent_preset_cordis","value":"创造模式"},
+    {"name":"desktop_agent_preset_cordis_description","value":"用对话定制 DSH：让 Agent 编写插件，添加新功能或界面；也能组合工具和提示词，创建自己的模式。"},
+    {"name":"desktop_agent_preset_no_description","value":"暂无描述。"},
+    {"name":"desktop_agent_preset_selection_failed","value":"未能切换 Agent 预设，请重试。"},
+    {"name":"desktop_preset_view_action","value":"查看配置: %1$s"},
+    {"name":"desktop_preset_view_title","value":"查看配置 · %1$s"},
+    {"name":"desktop_preset_view_close","value":"关闭"},
+    {"name":"desktop_preset_view_failed","value":"无法读取预设配置。"},
+    {"name":"desktop_preset_section_title","value":"Agent 预设"},
+    {"name":"desktop_preset_section_intro","value":"选择 Agent 的工具和工作方式。日常任务用「标准模式」，扩展 DSH 的能力用「创造模式」。"},
+    {"name":"desktop_preset_group_built_in","value":"内置"},
+    {"name":"desktop_preset_group_custom","value":"自定义"},
+    {"name":"desktop_preset_create","value":"让 Agent 帮我创建预设模式"},
+    {"name":"desktop_preset_default_action","value":"设为新任务默认: %1$s"},
+    {"name":"desktop_preset_default_in_use","value":"新任务默认"},
+    {"name":"desktop_preset_default_in_use_action","value":"新任务默认: %1$s"},
+    {"name":"desktop_preset_default_broken","value":"加载失败"},
+    {"name":"desktop_preset_default_broken_action","value":"加载失败: %1$s"},
+    {"name":"desktop_preset_default_save_failed","value":"无法保存新任务的默认预设。"},
+    {"name":"desktop_preset_standard_unavailable","value":"标准模式不可用，请恢复该模式或选择其他可用模式。"},
+    {"name":"desktop_preset_default_sync_failed","value":"默认预设已保存，但无法应用到当前空白会话。"}
+  ]
+}

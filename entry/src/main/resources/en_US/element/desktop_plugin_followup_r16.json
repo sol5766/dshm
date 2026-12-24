@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_host_overridden_named", "value": "%1$s was saved, but a higher-priority configuration overrides it, so it is not in effect" },
+    { "name": "desktop_plugin_host_cancelled_notice", "value": "Installation cancelled; the plugin is not enabled, and downloaded files may remain" },
+    { "name": "desktop_plugin_settings_save_failed", "value": "The deployment did not accept these values; they were left for you to correct." },
+    { "name": "desktop_cordis_operation_failed", "value": "The operation did not complete. Refresh and try again." }
+  ]
+}

@@ -14,6 +14,7 @@
  */
 import { Fs, HostRecord, Radius, Sp } from 'appstate';
 import type { AboutInfo } from 'appstate';
+import { desktopFocusBox } from '../desktop/DesktopFocus';
 
 @Component
 export struct SettingsDevice {
@@ -34,15 +35,22 @@ export struct SettingsDevice {
   build() {
     Column({ space: Sp.L }) {
           Row({ space: Sp.S }) {
-            Text('已配置 Host')
+            Text($r('app.string.desktop_settings_device_configured_hosts'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .layoutWeight(1)
             // 措辞刻意写全「远程」：端侧自足运行后，本机核心是默认路径，
             // 连别人的 Host 是**可选能力**，不是"添加 Host 才能用"（D7 §3）
-            Text('远程 Host（可选）')
-              .fontSize(Fs.CAPTION)
-              .fontColor($r('sys.color.brand'))
+            // R12-2：裸 Text.onClick 不在 Tab 序列、无按钮角色/Enter/Space/焦点环；改 Button 保留原视觉。
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              Text($r('app.string.desktop_settings_device_remote_host'))
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('app.color.desktop_state_business_primary'))
+            }
+              .padding(0)
+              .accessibilityRole(AccessibilityRoleType.BUTTON)
+              .accessibilityText($r('app.string.desktop_settings_device_remote_host'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(() => {
                 this.onPairHost();
               })
@@ -55,16 +63,17 @@ export struct SettingsDevice {
                 Row()
                   .width(Sp.S)
                   .height(Sp.S)
-                  .backgroundColor(h.authorized ? $r('sys.color.confirm') : $r('sys.color.warning'))
+                  .backgroundColor(h.authorized ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_primary'))
                   .borderRadius(Radius.S)
                 Text(h.name)
                   .fontSize(Fs.BODY)
                   .layoutWeight(1)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text(h.authorized ? '已授权' : '未授权')
+                Text(h.authorized ? $r('app.string.desktop_settings_device_authorized') :
+                  $r('app.string.desktop_settings_device_unauthorized'))
                   .fontSize(Fs.CAPTION)
-                  .fontColor(h.authorized ? $r('sys.color.confirm') : $r('sys.color.warning'))
+                  .fontColor(h.authorized ? $r('app.color.desktop_state_success_primary') : $r('app.color.desktop_state_warn_label'))
               }
               .width('100%')
 
@@ -72,16 +81,23 @@ export struct SettingsDevice {
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_secondary'))
                 .width('100%')
-              Text(`核心包版本 ${h.version.length > 0 ? h.version : '未知'}`)
+              Text(h.version.length > 0 ? $r('app.string.desktop_settings_device_core_version', h.version) :
+                $r('app.string.desktop_settings_device_core_version_unknown'))
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
 
               if (!h.isLoopback) {
                 Row({ space: Sp.L }) {
-                  Text('忘记此 Host')
-                    .fontSize(Fs.CAPTION)
-                    .fontColor($r('sys.color.alert'))
+                  Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                    Text($r('app.string.desktop_settings_device_forget_host'))
+                      .fontSize(Fs.CAPTION)
+                      .fontColor($r('app.color.desktop_state_error_primary'))
+                  }
+                    .padding(0)
+                    .accessibilityRole(AccessibilityRoleType.BUTTON)
+                    .accessibilityText($r('app.string.desktop_settings_device_forget_host'))
+                    .focusBox(desktopFocusBox()).focusOnTouch(false)
                     .onClick(() => {
                       this.onRevokeHost(h.id);
                     })
@@ -92,30 +108,30 @@ export struct SettingsDevice {
             .width('100%')
             .padding(Sp.M)
             .borderRadius(Radius.M)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .backgroundColor($r('app.color.desktop_surface_layer2'))
           }, (h: HostRecord) => h.id)
 
           // 版本与兼容面信息（关于）
           Column({ space: Sp.XS }) {
-            Text('关于')
+            Text($r('app.string.desktop_settings_device_about'))
               .fontSize(Fs.CAPTION)
               .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
-            this.aboutRow('客户端版本', this.about.appVersion)
-            this.aboutRow('受支持的上游版本', this.about.supportedUpstream)
-            this.aboutRow('兼容面上表', this.about.endpointStats)
-            this.aboutRow('兼容面采集时间', this.about.compatCapturedAt)
+            this.aboutRow($r('app.string.desktop_settings_device_client_version'), this.about.appVersion)
+            this.aboutRow($r('app.string.desktop_settings_device_supported_upstream'), this.about.supportedUpstream)
+            this.aboutRow($r('app.string.desktop_settings_device_endpoint_stats'), this.about.endpointStats)
+            this.aboutRow($r('app.string.desktop_settings_device_compat_captured_at'), this.about.compatCapturedAt)
           }
           .width('100%')
           .padding(Sp.M)
           .borderRadius(Radius.M)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     .width('100%')
   }
 
   @Builder
-  aboutRow(label: string, value: string) {
+  aboutRow(label: ResourceStr, value: string) {
     Row({ space: Sp.S }) {
       Text(label)
         .fontSize(Fs.CAPTION)

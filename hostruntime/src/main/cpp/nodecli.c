@@ -25,6 +25,12 @@
 
 typedef int (*node_start_fn)(int, char*[]);
 
+/* The trailing marker describes this native pnpm entry and its missing-file
+ * behavior. Remove or version it when that behavior changes. */
+static const char pnpm_entry[] __attribute__((used)) =
+  "../toolchain/pnpmroot/bin/pnpm.cjs\0DSHM_NODECLI_PNPM_NO_QUEUE_V1";
+enum { MISSING_ENTRY_EXIT = 127 };
+
 static int dir_name(const char* argv0, char* out, size_t out_size) {
   char resolved[4096];
   ssize_t n = readlink("/proc/self/exe", resolved, sizeof(resolved) - 1);
@@ -87,7 +93,7 @@ static int try_dlopen(const char* configured, const char* dir, const char* suffi
  *
  * 做法：把它们做成**本程序的副本**（同一份已签名 ELF），由这里按"自己叫什么名字"决定跑什么：
  *   node  → 原样交给 node::Start
- *   pnpm/npm/npx → 前面插入 <sandbox>/toolchain/{pnpmroot,npmroot}/bin/*.js
+ *   pnpm/npm/npx → 前面插入 <sandbox>/toolchain/{pnpmroot,npmroot}/bin 下的 JS 入口
  *   dsh   → 扫描 <sandbox>/dsh/cores/<ver>/node_modules/@deepseek-ai/dsh/lib/bin.js，
  *           取版本最大的那个（与 shell 壳的自推导口径一致）
  * 这样**不需要任何解释器、不需要环境变量**，手机与 PC 同一套入口。
@@ -215,7 +221,7 @@ int main(int argc, char* argv[]) {
   char script[4096] = "";
   int inject = 0;
   if (strcmp(self, "pnpm") == 0) {
-    (void)snprintf(script, sizeof(script), "%s/../toolchain/pnpmroot/bin/pnpm.cjs", dir);
+    (void)snprintf(script, sizeof(script), "%s/%s", dir, pnpm_entry);
     inject = 1;
   } else if (strcmp(self, "npm") == 0) {
     (void)snprintf(script, sizeof(script), "%s/../toolchain/npmroot/bin/npm-cli.js", dir);
@@ -236,7 +242,7 @@ int main(int argc, char* argv[]) {
   }
   if (!file_exists(script)) {
     (void)fprintf(stderr, "%s：尚未就位（缺 %s）\n", self, script);
-    return 127;
+    return MISSING_ENTRY_EXIT;
   }
   /* argv = [self, script, 原参数…] */
   char** argv2 = (char**)calloc((size_t)argc + 2, sizeof(char*));

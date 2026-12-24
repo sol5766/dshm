@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "desktop_composer_steer_queue",
+      "value": "Cmd/Ctrl+Enter 插话发送全部排队消息"
+    },
+    {
+      "name": "desktop_composer_plan_placeholder",
+      "value": "描述你的任务以生成计划"
+    },
+    {
+      "name": "desktop_composer_goal_hint",
+      "value": "输入目标，智能体将持续执行"
+    },
+    {
+      "name": "desktop_composer_goal_active_hint",
+      "value": "当前目标进行中。可输入 edit 修改 / pause 暂停 / resume 继续 / clear 清除"
+    },
+    {
+      "name": "desktop_composer_sending",
+      "value": "正在发送消息"
+    },
+    {
+      "name": "desktop_composer_commands",
+      "value": "添加文件或调用指令"
+    }
+  ]
+}

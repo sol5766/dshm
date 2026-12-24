@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "desktop_panel_device_control",
+      "value": "Devices and connections"
+    },
+    {
+      "name": "desktop_panel_floating_ball",
+      "value": "HarmonyOS features"
+    }
+  ]
+}

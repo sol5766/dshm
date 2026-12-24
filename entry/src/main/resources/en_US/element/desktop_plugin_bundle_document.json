@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "desktop_plugin_document_title", "value": "Details" },
+    { "name": "desktop_plugin_document_loading", "value": "Reading details" },
+    { "name": "desktop_plugin_document_too_large", "value": "The details exceed the size limit and were not loaded." },
+    { "name": "desktop_plugin_document_network", "value": "Could not reach the source of the details." },
+    { "name": "desktop_plugin_document_invalid", "value": "The plugin declares an invalid details file." },
+    { "name": "desktop_plugin_document_failed", "value": "Could not read the details." },
+    { "name": "desktop_plugin_document_retry", "value": "Retry" }
+  ]
+}

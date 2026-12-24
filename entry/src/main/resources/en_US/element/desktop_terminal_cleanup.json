@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "desktop_terminal_cleanup_failed",
+      "value": "Terminal “%1$s” could not be ended: %2$s"
+    },
+    {
+      "name": "desktop_terminal_cleanup_connection_error",
+      "value": "The Host could not be reached"
+    },
+    {
+      "name": "desktop_terminal_cleanup_save_error",
+      "value": "The local close record could not be updated"
+    }
+  ]
+}

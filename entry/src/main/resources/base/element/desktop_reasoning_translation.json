@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_reasoning_show_translation", "value": "查看译文" },
+    { "name": "desktop_reasoning_show_original", "value": "查看原文" },
+    { "name": "desktop_reasoning_translation_retry", "value": "重试" },
+    { "name": "desktop_reasoning_translation_failed", "value": "翻译暂不可用，已显示原文" },
+    { "name": "desktop_reasoning_translating", "value": "正在翻译思考内容" }
+  ]
+}

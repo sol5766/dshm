@@ -1,0 +1,12 @@
+{
+  "string": [
+    { "name": "desktop_session_menu_pin", "value": "Pin session" },
+    { "name": "desktop_session_menu_unpin", "value": "Unpin session" },
+    { "name": "desktop_session_menu_mark_read", "value": "Mark as read" },
+    { "name": "desktop_session_menu_mark_unread", "value": "Mark as unread" },
+    { "name": "desktop_session_menu_fork", "value": "Fork session" },
+    { "name": "desktop_session_menu_copy_id", "value": "Copy Session ID" },
+    { "name": "desktop_session_menu_archive", "value": "Archive session" },
+    { "name": "desktop_session_menu_unarchive", "value": "Unarchive session" }
+  ]
+}

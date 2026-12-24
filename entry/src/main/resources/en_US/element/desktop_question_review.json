@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_question_review_skipped", "value": "This question was skipped." },
+    { "name": "desktop_question_review_read_only", "value": "Recorded, read-only" }
+  ]
+}

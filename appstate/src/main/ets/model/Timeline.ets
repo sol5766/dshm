@@ -60,26 +60,26 @@ export enum TimelineKind {
 }
 
 /** 种类标签（**逐字取官方中文文案**，不自创） */
-export function timelineKindLabel(kind: TimelineKind): string {
+export function timelineKindLabel(kind: TimelineKind): ResourceStr {
   if (kind === TimelineKind.SYSTEM) {
-    return '系统';
+    return $r('app.string.model_timeline_kind_system');
   }
   if (kind === TimelineKind.USER) {
-    return '用户';
+    return $r('app.string.model_timeline_kind_user');
   }
   if (kind === TimelineKind.CONTEXT) {
-    return '上下文';
+    return $r('app.string.model_timeline_kind_context');
   }
   if (kind === TimelineKind.COMPACTED) {
-    return '已压缩';
+    return $r('app.string.model_timeline_kind_compacted');
   }
   if (kind === TimelineKind.MESSAGE) {
-    return '助手';
+    return $r('app.string.model_timeline_kind_assistant');
   }
   if (kind === TimelineKind.TOOL) {
-    return '工具';
+    return $r('app.string.model_timeline_kind_tool');
   }
-  return '子工具';
+  return $r('app.string.model_timeline_kind_subtool');
 }
 
 /**
@@ -265,21 +265,21 @@ export function cellIdForListIndex(items: TrajectoryItem[], index: number): stri
 /* ───────────────────────── 文案（逐字取官方文案） ───────────────────────── */
 
 /** 官方 `timeline.total`：「总计 {duration}」 */
-export function timelineTotalLabel(scale: TimelineScale): string {
+export function timelineTotalLabel(scale: TimelineScale): ResourceStr {
   if (!scale.hasData) {
     // 官方 `timeline.noTimingData`
-    return '无计时数据';
+    return $r('app.string.model_timeline_no_timing');
   }
-  return `总计 ${formatDuration(scale.totalMs)}`;
+  return $r('app.string.model_timeline_total', formatDuration(scale.totalMs));
 }
 
 /** 官方 `timeline.started`：「开始于 {time}」；未知时返回空串（视图不显示这一行） */
-export function timelineStartedLabel(cell: TimelineCell, clockOf: (at: number) => string): string {
+export function timelineStartedLabel(cell: TimelineCell, clockOf: (at: number) => string): ResourceStr {
   if (cell.startedAtMs <= 0) {
     return '';
   }
   const clock: string = clockOf(cell.startedAtMs);
-  return clock.length === 0 ? '' : `开始于 ${clock}`;
+  return clock.length === 0 ? '' : $r('app.string.model_timeline_started', clock);
 }
 
 /* ───────────────────────── 会话统计（官方 web 的五项） ───────────────────────── */
@@ -310,7 +310,7 @@ export enum StatsUnit {
 
 export interface StatsLine {
   key: string;
-  label: string;
+  label: ResourceStr;
   value: number;
   unit: StatsUnit;
 }
@@ -332,15 +332,15 @@ export interface StatsLine {
 export function statsLinesOf(stats: SessionStatsInput): StatsLine[] {
   const out: StatsLine[] = [];
   if (stats.llmMs > 0) {
-    out.push({ key: 'llm', label: '模型用时', value: stats.llmMs, unit: StatsUnit.MS });
+    out.push({ key: 'llm', label: $r('app.string.model_stats_llm_time'), value: stats.llmMs, unit: StatsUnit.MS });
   }
   if (stats.toolMs > 0) {
-    out.push({ key: 'tool', label: '工具调用用时', value: stats.toolMs, unit: StatsUnit.MS });
+    out.push({ key: 'tool', label: $r('app.string.model_stats_tool_time'), value: stats.toolMs, unit: StatsUnit.MS });
   }
   if (stats.ttftMs > 0 && stats.ttftSteps > 0) {
     out.push({
       key: 'ttft',
-      label: '首 token 平均（TTFT）',
+      label: $r('app.string.model_stats_ttft'),
       value: stats.ttftMs / stats.ttftSteps,
       unit: StatsUnit.MS,
     });
@@ -348,7 +348,7 @@ export function statsLinesOf(stats: SessionStatsInput): StatsLine[] {
   if (stats.decodeMs > 0 && stats.decodeTokens > 0) {
     out.push({
       key: 'tps',
-      label: '输出速度（TPS）',
+      label: $r('app.string.model_stats_tps'),
       value: stats.decodeTokens / (stats.decodeMs / 1000),
       unit: StatsUnit.TPS,
     });

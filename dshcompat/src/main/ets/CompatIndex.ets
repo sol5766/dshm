@@ -17,6 +17,8 @@ import {
   ProbeTable
 } from './CompatTypes';
 import { DSH_CAPABILITIES, DSH_ENDPOINTS, UPSTREAM_IDENTITY } from './Endpoints';
+import { DSHM_SPREADSHEET_DESCRIPTOR, WORKSPACE_FILES_SPREADSHEET_ENDPOINT } from './SpreadsheetEndpoint';
+import { DSHM_SURFACE_MANIFEST_DESCRIPTOR, SURFACE_MANIFEST_ENDPOINT } from './SurfaceManifestEndpoint';
 
 /** 版本判定结论 */
 export enum VersionVerdict {
@@ -120,8 +122,7 @@ export interface VersionCheck {
  *                 · 新增 `cotTranslation/{limits,translate}`（均一元、均 cancellable；
  *                   命名空间整体为新包 `dsh-experimental-client-ui-cot-translation`）。
  *                 · 既有 140 个端点**逐条一致**（形状、参数名、流式标记、可取消性、声明包均无变化）。
- *                 ⇒ `cotTranslation/*` **我方当前未调用**（无对应能力项、无 UI 入口），
- *                 故本次升级只需重生成上表 + 更新矩阵，**不必改调用代码**。
+ *                 · 当轮尚未接入调用。桌面 ArkUI 后续接入原生设置及展开后的翻译，沿用这两条契约。
  *                 证据：`.research/protocol/contracts-0.2.1-alpha.2.json`（本地取证，
  *                 `.research/` 已被 `.gitignore` 排除；`endpointCount: 142`）+
  *                 `DSH_CONTRACTS=<新契约> DSH_VERSION=0.2.1-alpha.2 node tools/compat-drift.mjs`
@@ -226,6 +227,8 @@ function idx(): Index {
 
 /** 取 endpoint 定义（不存在返回 undefined） */
 export function endpointOf(key: string): DshEndpoint | undefined {
+  if (key === WORKSPACE_FILES_SPREADSHEET_ENDPOINT) { return DSHM_SPREADSHEET_DESCRIPTOR; }
+  if (key === SURFACE_MANIFEST_ENDPOINT) { return DSHM_SURFACE_MANIFEST_DESCRIPTOR; }
   return idx().byKey.get(key);
 }
 

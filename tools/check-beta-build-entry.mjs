@@ -31,8 +31,15 @@ function check(s) {
 }
 check(source);
 if (process.argv.includes('--self-test')) {
-  for (const anchor of ['restoreAll();', 'readFileSync(path).equals(bytes)', 'runTool(entry.tool, entry.args, {', 'verifyBetaProfileAcls();']) {
-    assert.throws(() => check(source.replace(anchor, 'BROKEN')));
+  const arms = [
+    ['  restoreAll();\n  restoreCoreArchiveOverride();', '  BROKEN;\n  restoreCoreArchiveOverride();'],
+    ['readFileSync(path).equals(bytes)', 'BROKEN'],
+    ['runTool(entry.tool, entry.args, {', 'BROKEN'],
+    ['verifyBetaProfileAcls();', 'BROKEN'],
+  ];
+  for (const [anchor, broken] of arms) {
+    assert.ok(source.includes(anchor), `自检锚点未命中：${anchor}`);
+    assert.throws(() => check(source.replace(anchor, broken)));
   }
 }
 console.log('Beta入口静态契约 PASS（统一解析 + runTool · 4个负控制 · 未执行构建）');

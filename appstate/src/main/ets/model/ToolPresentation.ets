@@ -52,6 +52,15 @@ export function toolKindOf(toolName: string): ToolKind {
   if (n.indexOf('str_replace') >= 0 || n.indexOf('edit') >= 0 || n.indexOf('replace') >= 0) {
     return ToolKind.EDIT;
   }
+  /*
+   * `apply_patch`（2026-12-13）：原版 WebUI 把它归到"编辑文件"一组，行首是
+   * 「编辑 <文件名>」并带可点的文件入口；此前这里落进 generic，于是原生把**整段补丁文本**
+   * 当摘要显示（真机读数：`apply_patch · "*** Begin Patch\n*** Add File: qa-patch-1.txt…"`）。
+   * 判据用 `patch` 而不是完整名，是因为上游另有 `apply_patch` 的别名写法。
+   */
+  if (n.indexOf('patch') >= 0) {
+    return ToolKind.EDIT;
+  }
   if (n.indexOf('write') >= 0 || n.indexOf('create') >= 0) {
     return ToolKind.WRITE;
   }
@@ -75,32 +84,32 @@ export function toolKindOf(toolName: string): ToolKind {
 }
 
 /** 类别的中文名（用于卡片徽标与无障碍文案） */
-export function toolKindLabel(kind: ToolKind): string {
+export function toolKindLabel(kind: ToolKind): ResourceStr {
   if (kind === ToolKind.TERMINAL) {
-    return '终端';
+    return $r('app.string.model_tool_kind_terminal');
   }
   if (kind === ToolKind.READ) {
-    return '读取';
+    return $r('app.string.model_tool_kind_read');
   }
   if (kind === ToolKind.WRITE) {
-    return '写入';
+    return $r('app.string.model_tool_kind_write');
   }
   if (kind === ToolKind.EDIT) {
-    return '编辑';
+    return $r('app.string.model_tool_kind_edit');
   }
   if (kind === ToolKind.SEARCH) {
-    return '搜索';
+    return $r('app.string.model_tool_kind_search');
   }
   if (kind === ToolKind.WEB) {
-    return '网络';
+    return $r('app.string.model_tool_kind_web');
   }
   if (kind === ToolKind.IMAGE) {
-    return '图像';
+    return $r('app.string.model_tool_kind_image');
   }
   if (kind === ToolKind.ASK) {
-    return '提问';
+    return $r('app.string.model_tool_kind_ask');
   }
-  return '工具';
+  return $r('app.string.model_tool_kind_generic');
 }
 
 /**
@@ -141,20 +150,28 @@ export function toolDefaultExpanded(state: ToolState): boolean {
  * 读屏用户看不到图标与颜色，所以**类别与状态都必须写进文字**——
  * 否则"一个扳手图标 + 绿色小字"对他们等于什么都没说。
  */
-export function toolA11y(kind: ToolKind, toolName: string, state: ToolState, stateLabel: string): string {
-  return `${toolKindLabel(kind)}工具 ${toolName}，状态 ${stateLabel}`;
+export function toolA11y(kind: ToolKind, toolName: string, state: ToolState, stateLabel: ResourceStr): ResourceStr[] {
+  const parts: ResourceStr[] = [];
+  parts.push(toolKindLabel(kind));
+  parts.push($r('app.string.model_tool_a11y_kind_suffix'));
+  parts.push(' ');
+  parts.push(toolName);
+  parts.push($r('app.string.model_tool_a11y_state_prefix'));
+  parts.push(stateLabel);
+  return parts;
 }
 
 /** 一次算好给视图用的呈现信息（避免视图里重复调用同一组纯函数） */
 export interface ToolPresentation {
   kind: ToolKind;
-  kindLabel: string;
+  kindLabel: ResourceStr;
   tone: string;
   defaultExpanded: boolean;
-  a11y: string;
+  /** 无障碍文案片段：视图按顺序解析并拼接（片段之间自带空格/标点） */
+  a11y: ResourceStr[];
 }
 
-export function presentTool(item: TrajectoryItem, stateLabel: string): ToolPresentation {
+export function presentTool(item: TrajectoryItem, stateLabel: ResourceStr): ToolPresentation {
   const kind: ToolKind = toolKindOf(item.toolName);
   return {
     kind: kind,
@@ -280,6 +297,14 @@ export function toolSummaryOf(kind: ToolKind, rawArgs: string, maxLen: number = 
   if (rawArgs.length === 0) {
     return '';
   }
+  /*
+   * apply_patch 的参数只有一段补丁文本（键名 `input`），没有 `file_path`：
+   * 先按补丁头取出目标文件，别再退回"整段补丁压成一行"那种摘要。
+   */
+  const patched: string = patchTargetPath(rawArgs);
+  if (patched.length > 0) {
+    return patched.length > maxLen ? patched.substring(0, maxLen) + '…' : patched;
+  }
   const keys: string[] = keysFor(kind);
   for (let i = 0; i < keys.length; i++) {
     const v: string = collapse(valueOfKey(rawArgs, keys[i]));
@@ -291,6 +316,82 @@ export function toolSummaryOf(kind: ToolKind, rawArgs: string, maxLen: number = 
   }
   const plain: string = collapse(rawArgs);
   return plain.length > maxLen ? plain.substring(0, maxLen) + '…' : plain;
+}
+
+/**
+ * 从 `apply_patch` 的参数里取出**第一个目标文件**（没有就返回空串）。
+ *
+ * 补丁是自由文本，头行固定为 `<marker><path>`：`*** Add File:` / `*** Update File:` /
+ * `*** Delete File:`，移动另有 `*** Move to:`（旧路径在前，所以取第一条即可）。
+ * 原版 WebUI 的编辑行显示的就是这个文件名（真机对照：`编辑 qa-patch-webui.txt`）。
+ */
+export function patchTargetPath(rawArgs: string): string {
+  /*
+   * 键名两种都认：工具声明的参数名是 `input`，但真机投影里存的是 `{"patch": …}`
+   * （2026-12-13 读数：`{"patch":"*** Begin Patch\n*** Add File: qa-patch-1.txt…"}`）。
+   * 再兜一层"参数值就是裸字符串"的形态。
+   */
+  let input: string = valueOfKey(rawArgs, 'input');
+  if (input.length === 0) {
+    input = valueOfKey(rawArgs, 'patch');
+  }
+  if (input.length === 0) {
+    input = decodeStringLiteral(rawArgs);
+  }
+  if (input.length === 0 || input.indexOf('*** ') < 0) {
+    return '';
+  }
+  const markers: string[] = ['*** Add File:', '*** Update File:', '*** Delete File:', '*** Move to:'];
+  let best: number = -1;
+  let target: string = '';
+  for (let m = 0; m < markers.length; m++) {
+    const at: number = input.indexOf(markers[m]);
+    if (at >= 0 && (best < 0 || at < best)) {
+      best = at;
+      const lineEnd: number = input.indexOf('\n', at);
+      const line: string = (lineEnd < 0 ? input.substring(at) : input.substring(at, lineEnd)).substring(markers[m].length);
+      target = line.trim();
+    }
+  }
+  return target;
+}
+
+/**
+ * 把 JSON 字符串字面量（`"…"`，含 `\n` / `\"` / `\\` 转义）还原成原文；不是字面量就返回空串。
+ *
+ * 只服务"参数值直接以字符串形态出现"的那一种投影形态（见 `patchTargetPath`），
+ * 不做完整的 JSON 解析，避免在这个纯函数里引入异常路径。
+ */
+function decodeStringLiteral(raw: string): string {
+  const text: string = raw.trim();
+  if (text.length < 2 || text.charAt(0) !== '"') {
+    return '';
+  }
+  let out: string = '';
+  let i: number = 1;
+  while (i < text.length) {
+    const c: string = text.charAt(i);
+    if (c === '\\') {
+      const nxt: string = i + 1 < text.length ? text.charAt(i + 1) : '';
+      if (nxt === 'n') {
+        out += '\n';
+      } else if (nxt === 't') {
+        out += '\t';
+      } else if (nxt === 'r') {
+        out += '\r';
+      } else {
+        out += nxt;
+      }
+      i += 2;
+      continue;
+    }
+    if (c === '"') {
+      break;
+    }
+    out += c;
+    i += 1;
+  }
+  return out;
 }
 
 /**

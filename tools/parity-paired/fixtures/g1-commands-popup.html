@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  离线 fixture：命令弹出层（g1-commands-popup，PopupSelectView）。
+  DOM 锚定随包核心树 dsh-client-ui-commands/src/client/PopupSelectView.tsx；
+  卡片 / 搜索框 / 选项行 / 分组标题样式取自同包 PopupSelectView.module.css
+  （.card/.search/.viewport/.row/.rowActive/.label/.labelText/.badge/.detail/.check/.status），
+  表面材质与分组标题取自 primitives MenuSurface.module.css / MenuGroup.module.css。
+  样式由 capture-offline.mjs 从核心树注入 base.css + design-platform.css +
+  MenuSurface.module.css + MenuGroup.module.css + PopupSelectView.module.css；
+  本文件只放静态结构与合成样本，不发起任何网络请求。
+  并列呈现：普通行、键盘高亮行（rowActive / aria-selected=true）、已选中行（带对勾）、
+  禁用行；分组标题一枚。命令清单与排序来自宿主命令/插件注册，离线为合成样本。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 24px; }
+      /* 离线复位锚点定位：真实弹层锚定由真机与宽度门禁覆盖，本基线只测卡片内部度量。 */
+      .stage .card { position: static; bottom: auto; left: auto; right: auto; width: min(320px, 100%); max-height: none; }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="surface card" data-commands-popup data-key="commands-popup" aria-label="命令选择">
+        <div aria-hidden="true" class="material"></div>
+        <input class="search" type="text" placeholder="搜索命令" aria-label="搜索命令" readOnly />
+        <div class="viewport" role="listbox" aria-label="命令候选">
+          <section role="group" data-menu-group="" class="group">
+            <div data-menu-group-heading="" class="heading">内置命令</div>
+            <div class="row" role="option" aria-selected="false" aria-label="新建会话" data-key="row-normal">
+              <span class="label"><span class="labelText">新建会话</span><sup class="badge">1</sup></span>
+              <span class="detail">开始一个干净的对话</span>
+            </div>
+            <div class="row rowActive" role="option" aria-selected="true" aria-label="切到目标" data-key="row-active">
+              <span class="label"><span class="labelText">切到目标</span><sup class="badge">2</sup></span>
+              <span class="detail">在已有目标之间跳转</span>
+            </div>
+            <div class="row" role="option" aria-selected="false" aria-label="选中标记行" data-key="row-selected">
+              <span class="label"><span class="labelText">选中标记行</span></span>
+              <span class="detail">aria-selected=false 的对照行</span>
+              <span class="check" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8l3.5 3.5L13 5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+            </div>
+            <div class="row" role="option" aria-selected="false" aria-disabled="true" disabled data-key="row-disabled">
+              <span class="label"><span class="labelText">禁用行</span></span>
+              <span class="detail">不可选，悬停不亮底色</span>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

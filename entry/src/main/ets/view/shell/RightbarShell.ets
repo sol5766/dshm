@@ -160,10 +160,10 @@ export struct RightbarShell {
   deliverablesBody() {
     if (this.f.deliverables.length === 0) {
       Column({ space: Sp.S }) {
-        Text('本次会话还没有交付物')
+        Text($r('app.string.conversation_deliverables_empty'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
-        Text('助手产出文件时，会在这里列出')
+        Text($r('app.string.conversation_deliverables_empty_hint'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .textAlign(TextAlign.Center)
@@ -180,6 +180,7 @@ export struct RightbarShell {
           }
         }, (item: TrajectoryItem) => item.id)
       }
+      .fadingEdge(true)
       .width('100%')
       .layoutWeight(1)
       .padding(Sp.S)
@@ -192,10 +193,10 @@ export struct RightbarShell {
   subagentsBody() {
     if (this.f.subagents.length === 0) {
       Column({ space: Sp.S }) {
-        Text('本次会话还没有子代理')
+        Text($r('app.string.conversation_subagents_empty'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
-        Text('助手派生子代理时，会在这里列出')
+        Text($r('app.string.conversation_subagents_empty_hint'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .textAlign(TextAlign.Center)
@@ -212,6 +213,7 @@ export struct RightbarShell {
           }
         }, (item: TrajectoryItem) => item.id)
       }
+      .fadingEdge(true)
       .width('100%')
       .layoutWeight(1)
       .padding(Sp.S)
@@ -224,10 +226,10 @@ export struct RightbarShell {
   toolsBody() {
     if (this.f.tools.length === 0) {
       Column({ space: Sp.S }) {
-        Text('本次会话还没有工具调用')
+        Text($r('app.string.conversation_tools_empty'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
-        Text('助手调用工具时，会在这里列出参数与改动')
+        Text($r('app.string.conversation_tools_empty_hint'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .textAlign(TextAlign.Center)
@@ -252,6 +254,7 @@ export struct RightbarShell {
           }
         }, (item: TrajectoryItem) => item.id)
       }
+      .fadingEdge(true)
       .width('100%')
       .layoutWeight(1)
       .padding(Sp.S)
@@ -289,10 +292,10 @@ export struct RightbarShell {
   trajectoryBody() {
     if (this.f.trajectoryItems.length === 0) {
       Column({ space: Sp.S }) {
-        Text('本次会话还没有过程数据')
+        Text($r('app.string.conversation_trajectory_empty'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.font_secondary'))
-        Text('助手开始工作后，这里会给出时间分布')
+        Text($r('app.string.conversation_trajectory_empty_hint'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .textAlign(TextAlign.Center)
@@ -354,7 +357,7 @@ export struct RightbarShell {
           NativeChip({
             label: d.label,
             active: d.id === this.f.panelId,
-            a11y: `右栏面板：${d.label}`,
+            a11y: $r('app.string.a11y_right_panel', d.label),
             onTap: () => {
               this.f.onSelectPanel(d.id);
             }
@@ -375,10 +378,11 @@ export struct RightbarShell {
           .layoutWeight(1)
         this.panelSwitcher()
         Button() {
-          SymbolGlyph($r('sys.symbol.xmark')).fontSize(HarmonyIconSize.INLINE)
+          Image($r('app.media.dsh_dock_close_fill')).width(HarmonyIconSize.INLINE).height(HarmonyIconSize.INLINE)
+            .accessibilityLevel('no')
         }
         .buttonStyle(ButtonStyleMode.TEXTUAL)
-        .accessibilityText(`关闭${this.f.panelLabel}面板`)
+        .accessibilityText($r('app.string.a11y_close_panel', this.f.panelLabel))
         .onClick(() => {
           this.onClose();
         })

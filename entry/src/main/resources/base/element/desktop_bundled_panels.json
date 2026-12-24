@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "desktop_panel_device_control",
+      "value": "设备与连接"
+    },
+    {
+      "name": "desktop_panel_floating_ball",
+      "value": "鸿蒙特性设置"
+    }
+  ]
+}

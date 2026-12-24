@@ -1,0 +1,52 @@
+{
+  "string": [
+    {
+      "name": "desktop_plugin_install_github_failed_title",
+      "value": "Cannot access GitHub"
+    },
+    {
+      "name": "desktop_plugin_install_github_timeout_title",
+      "value": "GitHub connection timed out"
+    },
+    {
+      "name": "desktop_plugin_install_github_description",
+      "value": "Try another installation source."
+    },
+    {
+      "name": "desktop_plugin_install_github_mirror",
+      "value": "Use mainland China mirror"
+    },
+    {
+      "name": "desktop_plugin_install_github_another_way",
+      "value": "Try another way"
+    },
+    {
+      "name": "desktop_plugin_install_github_package_label",
+      "value": "Plugin package name"
+    },
+    {
+      "name": "desktop_plugin_install_github_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "desktop_plugin_install_github_guide_title",
+      "value": "Enter the plugin's npm package name"
+    },
+    {
+      "name": "desktop_plugin_install_github_guide_hint",
+      "value": "The plugin package name is the npm package name (like dsh-xxx or @author/plugin): the part after dsh plugin add or pnpm add in a community plugin's README install command."
+    },
+    {
+      "name": "desktop_plugin_install_github_example_label",
+      "value": "Example: "
+    },
+    {
+      "name": "desktop_plugin_install_github_example",
+      "value": "dsh-plugin-whale-pet"
+    },
+    {
+      "name": "desktop_plugin_install_github_fill",
+      "value": "Use example"
+    }
+  ]
+}

@@ -30,6 +30,15 @@
  * 与关于对话框同改为 DSHM，关于版本直接显示当前运行的 dsh 核心版本。
  */
 
+import { DESKTOP_WORKSPACE_PAGE, desktopWorkspaceAppearance, desktopWorkspaceEnabled,
+  setDesktopWorkspaceEnabled } from '../desktop/DesktopWorkspacePreference';
+import { buildDesktopCordisPanelScript, buildDesktopPluginDetailScript, buildDesktopPluginViewScript, buildDesktopScheduleViewScript,
+  buildDesktopConversationDraftScript,
+  buildDesktopTranscriptScrollScript, buildDesktopSettingsViewScript, buildDesktopTerminalShellScript,
+  buildDesktopWebContextScript,
+  buildDesktopWorkspaceDiagScript, buildDesktopWorkspaceRowScript,
+  buildDesktopWorkspaceSessionScript, readDesktopWebContext, readDesktopWebDestination } from '../desktop/DesktopWorkspaceHandoff';
+import type { DesktopWebContext, DesktopWebDestination } from '../desktop/DesktopWorkspaceHandoff';
 import pickerProbe from 'libdshmpicker.so';
 import type { PickerResult } from '../../cpp/types/libdshmpicker/index';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -46,7 +55,8 @@ import { common, ConfigurationConstant, bundleManager, Want } from '@kit.Ability
 import { abilityAccessCtrl } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
-import { curves, router, window, uiMaterial, ComponentContent, KeyboardAvoidMode } from '@kit.ArkUI';
+import { curves, window, uiMaterial, ComponentContent, FrameCallback, KeyboardAvoidMode } from '@kit.ArkUI';
+import { KeyCode } from '@kit.InputKit';
 import { Fs, HarmonyColor, HarmonySpacing, Radius, Sp, parseNotifyRoute } from 'appstate';
 import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LOADED, DESKTOP_WEB_START, DesktopHostStartupStage,
   DESKTOP_WORKBENCH_PAINTED_EVENT, DESKTOP_WORKBENCH_PAINT_OBSERVER, DESKTOP_WORKBENCH_PAINT_PREFIX,
@@ -54,15 +64,18 @@ import { DESKTOP_PROGRESSIVE_STARTUP, DESKTOP_WEB_LOADED, DESKTOP_WEB_NETWORK_LO
   TABLET_STARTUP_WEB_HANDOFF,
   StartupFrameCallback,
   buildDesktopWorkbenchPaintScript, desktopWorkbenchPaintPage } from '../common/DesktopStartup';
+import { desktopWorkspaceSkinOrigin, desktopWorkspaceSkinStorageSignalScript,
+  DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from '../desktop/DesktopWorkspaceSkinScript';
 import { DesktopStartupProgress } from '../common/DesktopStartupProgress';
 import { BRAND_SHIM_JS } from 'dshcompat';
-import { ACCOUNT_MENU_SHIM_JS } from 'dshcompat';
+import { ACCOUNT_MENU_SHIM_JS, finishWebTouchFeedback, TOUCH_FEEDBACK_SHIM_JS, WEB_ACTION_MENU_SHIM_JS, WEB_PICKER_SHIM_JS } from 'dshcompat';
+import { DesktopWebPicker, disposeOverlayContent, WebPickerViewport } from '../common/DesktopWebPicker';
+import { buildWebPickerPanel, WebPickerPanelParams, WebPickerPanelState } from '../common/WebPickerPanel';
 // Web 权限裁决的纯逻辑（真机 bug 修复：getOrigin() 带结尾斜杠）
 import { isLoopbackOrigin, shouldGrantWebPermission } from 'appstate';
 // 语音音频换算（路线 A）：HMS 只收 16k/单声道/16位，且 writeAudio 只收 640/1280 字节
-import { HMS_SAMPLE_RATE, HMS_CHUNK_BYTES, makeTonePcm16, slicePcmChunks, resamplePcm16, pcmDurationMs, mergeTranscript, isNearSilence } from 'appstate';
-// HMS 系统语音识别（路线 A）。@kit.CoreSpeechKit 同时导出 speechRecognizer 与 textToSpeech
-import { speechRecognizer, textToSpeech } from '@kit.CoreSpeechKit';
+import { HMS_SAMPLE_RATE } from 'appstate';
+import { VOICE_WAV_HEADER_BYTES, voiceWavHeader } from '../speech/VoiceWave';
 // 音频采集（路线 A 端到端自检：以 16000 Hz 直接采麦克风喂给 HMS）
 import { audio } from '@kit.AudioKit';
 import { util } from '@kit.ArkTS';
@@ -73,7 +86,8 @@ import {
   readWebClipboardPayload,
   requestClipboardReadPermission,
   WEB_CLIPBOARD_PASTE_SHIM_JS,
-  WEB_MOUSE_SELECTION_SHIM_JS
+  WEB_MOUSE_SELECTION_SHIM_JS,
+  WEB_TOUCH_SCROLLBAR_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
 import { FloatingBallService, OcrService } from 'platform';
@@ -148,27 +162,9 @@ let natStartedAt: number = 0;
 
 /** 把裸 PCM 包成 canonical 16k 单声道 PCM16 WAV（官方 Recording.stop 直接用）。 */
 function natPcmToWav(pcm: Uint8Array): Uint8Array {
-  const out: Uint8Array = new Uint8Array(44 + pcm.length);
-  const v: DataView = new DataView(out.buffer);
-  const put = (at: number, s: string): void => {
-    for (let k = 0; k < s.length; k++) {
-      out[at + k] = s.charCodeAt(k);
-    }
-  };
-  put(0, 'RIFF');
-  v.setUint32(4, out.length - 8, true);
-  put(8, 'WAVE');
-  put(12, 'fmt ');
-  v.setUint32(16, 16, true);
-  v.setUint16(20, 1, true);
-  v.setUint16(22, 1, true);
-  v.setUint32(24, HMS_SAMPLE_RATE, true);
-  v.setUint32(28, HMS_SAMPLE_RATE * 2, true);
-  v.setUint16(32, 2, true);
-  v.setUint16(34, 16, true);
-  put(36, 'data');
-  v.setUint32(40, pcm.length, true);
-  out.set(pcm, 44);
+  const out = new Uint8Array(VOICE_WAV_HEADER_BYTES + pcm.length);
+  out.set(voiceWavHeader(pcm.length));
+  out.set(pcm, VOICE_WAV_HEADER_BYTES);
   return out;
 }
 
@@ -207,6 +203,7 @@ class WebContextMenuCompat implements AttributeModifier<WebAttribute> {
   }
 }
 
+const WEB_MENU_LINE_HEIGHT: number = 22;
 const WEB_CONTEXT_MENU_COMPAT: WebContextMenuCompat = new WebContextMenuCompat();
 
 /**
@@ -215,9 +212,13 @@ const WEB_CONTEXT_MENU_COMPAT: WebContextMenuCompat = new WebContextMenuCompat()
  * label 进 MenuItem.content，run 由 runWebMenuItem 统一收尾。
  */
 interface WebContextMenuItem {
-  label: string;
+  label: ResourceStr;
   startIcon?: Resource;
   run: () => void;
+  enabled?: boolean;
+  selected?: boolean;
+  /** 原生菜单项回传给网页垫片的动作编号（缺省 = 在本菜单里的下标）。 */
+  action?: number;
 }
 
 /**
@@ -229,11 +230,33 @@ interface WebContextMenuPanelParams {
   themeDark: boolean;
 }
 
-interface WebAccountMenu {
-  content: ComponentContent<WebContextMenuPanelParams>;
+interface WebActionMenu {
+  serial: number;
   requestId: number;
+  document: number;
+  host: string;
+  category: string;
+  items: WebContextMenuItem[];
+  placement: Placement;
+  material: uiMaterial.ImmersiveMaterial | undefined;
+  themeDark: boolean;
   action: number;
-  disposed: boolean;
+  visible: boolean;
+}
+
+class WebActionMenuFrame extends FrameCallback {
+  private open: () => void;
+
+  constructor(open: () => void) {
+    super();
+    this.open = open;
+  }
+
+  onFrame(_frameTime: number): void {}
+
+  onIdle(_timeLeft: number): void {
+    this.open();
+  }
 }
 
 /**
@@ -261,8 +284,8 @@ struct WebContextMenuPanelView {
           .objectFit(ImageFit.Contain)
       }
       Text(item.label)
-        .fontSize(14) // token-exempt: 原生上下文菜单固定字号/行高，沿用平台菜单尺寸
-        .lineHeight(22) // token-exempt: 原生上下文菜单固定字号/行高，沿用平台菜单尺寸
+        .fontSize(Fs.SECONDARY)
+        .lineHeight(WEB_MENU_LINE_HEIGHT)
     }
     .height(40)
     .constraintSize({ minWidth: 124, maxWidth: 280 })
@@ -273,15 +296,18 @@ struct WebContextMenuPanelView {
   build() {
     WithTheme({ colorMode: this.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
       Menu() {
-        ForEach(this.items, (item: WebContextMenuItem): void => {
+        ForEach(this.items, (item: WebContextMenuItem, index: number): void => {
           MenuItem(() => { this.itemContent(item) })
+            .enabled(item.enabled !== false)
+            .selectIcon(item.selected === true)
+            .selected(item.selected === true)
             .onClick((): void => {
               item.run();
             })
-        }, (item: WebContextMenuItem): string => item.label)
-      }
+        }, (_item: WebContextMenuItem, index: number): string => `${index}`)
     }
   }
+}
 }
 
 @Builder
@@ -573,6 +599,148 @@ const BRIDGE_CONTRACT_JS: string = `(function () {
   globalThis.__DSHM_BRIDGE_CONTRACT__ = api;
 })();`;
 
+
+/*
+ * 插件能力兼容垫片（2026-12-09）：给**插件**用的统一适配入口，是宿主侧
+ * `hostcore/app/dshm-plugin-compat.js` 的浏览器半边。
+ *
+ * 【为什么需要】插件是浏览器半边代码（`lib/client.js`），能力全在 `__DSHM_BRIDGES__`
+ * 上，而两个壳的 methodList 本来就不同（entry 31 / phone 27，差集 8 项）。插件今天各自
+ * 写 `typeof bridges.readAloud === 'function' ? bridges.readAloud() : 静默`，于是「哪台设备能做到什么」没有单源、
+ * 失败被吞、版本差异只能写死。
+ *
+ * 【口径】`__DSHM_COMPAT__.call(name, ...args)` **永不抛**：缺能力返回
+ * `{ ok:false, reason, fallback }`，reason ∈ missing（该设备没这个能力）/ api-level（系统版本不够）/
+ * threw（桥在但调用抛了）/ unknown（名字未登记）；
+ * `has(name)` 只探测；`report()` 给出本设备的可用与降级清单；`expect(name)` 返回静态声明
+ * （桥名 / 最低 API / 降级说明）。可用性一律按**运行时真实桥**判断，不猜壳。
+ *
+ * 【单一真源】下面的 TABLE 由 `hostcore/app/dshm-plugin-compat.js` 的
+ * `PLUGIN_BRIDGE_CAPABILITIES` 生成；`tools/check-plugin-compat.mjs` 逐项对账（键集 /
+ * 桥名 / minApi / fallback），并校验三个壳里的本常量逐字节一致。
+ */
+const PLUGIN_COMPAT_JS: string = `(function () {
+  if (globalThis.__DSHM_COMPAT__) { return; }
+  var COMPAT_VERSION = 2;
+  /* 能力名 → [桥方法名, 最低 API, 缺能力时的降级说明] */
+  var TABLE = {
+    readAloud: ['readAloud', 0, '不提供朗读入口（插件侧隐藏按钮）'],
+    stopReadAloud: ['stopReadAloud', 0, '朗读无法中止（不展示停止入口）'],
+    shareText: ['shareText', 0, '退化为复制文本'],
+    openFilePreview: ['openFilePreview', 0, '退化为在浏览器内打开链接'],
+    openFileLocation: ['openFileLocation', 0, '不提供「在文件夹显示」'],
+    openExternal: ['openExternal', 0, '退化为 window.open'],
+    cloudSyncState: ['cloudSyncState', 0, '不展示云同步状态'],
+    cloudSyncAction: ['cloudSyncAction', 0, '不提供云同步操作'],
+    platformForm: ['platformForm', 0, '按 desktop 布局兜底'],
+    platformViewWidth: ['platformViewWidth', 0, '回退到 window.innerWidth'],
+    platformPcMode: ['platformPcMode', 0, '按 false 兜底（不当成 PC 形态）'],
+    platformHandheld: ['platformHandheld', 0, '按 false 兜底'],
+    platformPhysicalKeyboard: ['platformPhysicalKeyboard', 0, '按 false 兜底（不假设有实体键盘）'],
+    platformBackgroundTransfer: ['platformBackgroundTransfer', 0, '不显示后台传输状态'],
+    probeOfficePreview: ['probeOfficePreview', 0, '不显示手持端系统预览按钮'],
+    reportActiveSession: ['reportActiveSession', 0, '不更新当前会话'],
+    titleButtonInset: ['titleButtonInset', 0, '标题栏不额外预留系统按钮空间'],
+    allowTitleDrag: ['allowTitleDrag', 0, '不请求原生标题栏拖动'],
+    tabletSafeArea: ['tabletSafeArea', 0, '使用网页安全区'],
+    openProjectAbout: ['openProjectAbout', 0, '不显示原生关于入口'],
+    openWebAccountMenu: ['openWebAccountMenu', 0, '退化为 WebUI 自身菜单'],
+    platformNetworkType: ['platformNetworkType', 0, '返回空串（未知网络）'],
+    requestSystemBack: ['requestSystemBack', 0, '不接管返回键'],
+    deviceControlDiscover: ['deviceControlDiscover', 0, '不展示设备控制入口'],
+    deviceControlProbe: ['deviceControlProbe', 0, '不展示设备控制入口'],
+    deviceControlScanQr: ['deviceControlScanQr', 0, '退化为手输配对码'],
+    platformOcrStart: ['platformOcrStart', 0, '不提供图片取字'],
+    startNativeCapture: ['startNativeCapture', 0, '不提供原生截图'],
+    cancelNativeCapture: ['cancelNativeCapture', 0, '不提供原生截图'],
+    nativeCaptureState: ['nativeCaptureState', 0, '视为未在截图'],
+    takeNativeCapture: ['takeNativeCapture', 0, '不提供原生截图'],
+    openThemeMode: ['onThemeMode', 0, '跟随系统深浅色'],
+    startScan: ['startScan', 0, '退化为手输或粘贴'],
+    platformSingleScreen: ['platformSingleScreen', 0, '按非单屏兜底'],
+    openWebPicker: ['openWebPicker', 0, '退化为 <input type=file webkitdirectory> 或手输路径'],
+    updateWebPicker: ['updateWebPicker', 0, '无（只在原生面板打开期间有意义）'],
+    closeWebPicker: ['closeWebPicker', 0, '无（只在原生面板打开期间有意义）'],
+    openWebActionMenu: ['openWebActionMenu', 0, '退化为 WebUI 自身菜单'],
+    openCloudSync: ['openCloudSync', 0, '退化为 cloudSyncState/Action 两桥的状态展示'],
+    writeGlassDiag: ['writeGlassDiag', 0, '不写诊断（只影响沉浸材质排查）'],
+    startPick: ['startPick', 0, '退化为手输路径'],
+    startCamera: ['startCamera', 0, '不提供原生相机（退化为网页 input 拍照）'],
+    openCloudBackupSettings: ['openCloudBackupSettings', 0, '不提供直达系统云空间/云同步列表'],
+    openUiStyleSwitch: ['openUiStyleSwitch', 0, '不提供界面风格切换入口'],
+    platformActiveHost: ['platformActiveHost', 0, '按本机处理'],
+    platformActiveHostName: ['platformActiveHostName', 0, '活动主机名留空'],
+    platformSetActiveHost: ['platformSetActiveHost', 0, '不切换活动主机'],
+    setHorizontalGesture: ['setHorizontalGesture', 0, '不接管横向内容手势']
+  };
+  function entryOf(name) {
+    return Object.prototype.hasOwnProperty.call(TABLE, name) ? TABLE[name] : null;
+  }
+  /* API 级别由壳侧可选提供；拿不到就按 0 处理（只做存在性判定，不误杀）。 */
+  function apiLevel() {
+    var level = globalThis.__DSHM_API_LEVEL__;
+    return typeof level === 'number' && isFinite(level) ? level : 0;
+  }
+  function ownerOf(bridge) {
+    var bridges = globalThis.__DSHM_BRIDGES__;
+    if (!bridges) { return null; }
+    return typeof bridges[bridge] === 'function' ? bridges : null;
+  }
+  function reasonOf(name) {
+    var entry = entryOf(name);
+    if (!entry) { return 'unknown'; }
+    if (entry[1] > 0 && apiLevel() > 0 && apiLevel() < entry[1]) { return 'api-level'; }
+    return ownerOf(entry[0]) ? 'ok' : 'missing';
+  }
+  function expect(name) {
+    var entry = entryOf(name);
+    if (!entry) { return null; }
+    return { bridge: entry[0], minApi: entry[1], fallback: entry[2] };
+  }
+  function has(name) {
+    return reasonOf(name) === 'ok';
+  }
+  function call(name) {
+    var entry = entryOf(name);
+    var reason = reasonOf(name);
+    if (!entry) { return { ok: false, reason: 'unknown' }; }
+    if (reason !== 'ok') { return { ok: false, reason: reason, fallback: entry[2] }; }
+    var owner = ownerOf(entry[0]);
+    var args = Array.prototype.slice.call(arguments, 1);
+    try {
+      return { ok: true, value: owner[entry[0]].apply(owner, args) };
+    } catch (e) {
+      var message = e && e.message ? String(e.message) : String(e);
+      return { ok: false, reason: 'threw', fallback: entry[2], error: message };
+    }
+  }
+  function report() {
+    var available = [];
+    var degraded = [];
+    for (var name in TABLE) {
+      if (!Object.prototype.hasOwnProperty.call(TABLE, name)) { continue; }
+      var reason = reasonOf(name);
+      if (reason === 'ok') { available.push(name); }
+      else { degraded.push({ name: name, reason: reason, fallback: TABLE[name][2] }); }
+    }
+    return { compatVersion: COMPAT_VERSION, apiLevel: apiLevel(), available: available, degraded: degraded };
+  }
+  globalThis.__DSHM_COMPAT__ = {
+    version: COMPAT_VERSION, has: has, call: call, report: report, expect: expect
+  };
+})();`;
+
+
+/**
+ * 注入用的兼容层脚本：前面补一行本机 API 级别。
+ *
+ * 【为什么在注入时拼】`deviceInfo.sdkApiVersion` 是运行时值，静态垫片文本里写不了；
+ * 少了这一行，`__DSHM_COMPAT__` 只能判桥在不在，`minApi` 那条降级分支在真机上永远不触发。
+ */
+function pluginCompatScript(): string {
+  return 'globalThis.__DSHM_API_LEVEL__ = ' + String(deviceInfo.sdkApiVersion) + ';\n' + PLUGIN_COMPAT_JS;
+}
+
 /*
  * 远端主机传输垫片（2026-12-19）：在 DSH 前端 bundle 启动前读取当前主机。
  *   · 本机：不安装覆盖，沿用默认相对 /api 请求与 /api/remote.mux；
@@ -639,6 +807,15 @@ const HOST_TRANSPORT_SHIM_JS: string = `(function () {
 
 const PICKER_SHIM_JS: string = `(function () {
   var pending = {};
+  /*
+   * 【第 21 轮 R21-1：错误文案随系统语言】三条 reject 原因优先读注入的
+   * globalThis.__DSHM_PICK_TEXT__（由 localizedShimScripts 在注入期拼装，值来自
+   * desktop_webapp_pick_* 资源）；取不到时用 ASCII 英文兜底，模板内不再写死中文。
+   */
+  function pickText(key, fallback) {
+    var t = globalThis.__DSHM_PICK_TEXT__;
+    return t && typeof t[key] === 'string' && t[key].length > 0 ? t[key] : fallback;
+  }
   globalThis.__DSH_DIR_PICKER_RESOLVE__ = function (id, result) {
     var entry = pending[id];
     if (!entry) { return; }
@@ -660,7 +837,7 @@ const PICKER_SHIM_JS: string = `(function () {
         if (!native) {
           /* 【不许静默】桥不可用时旧实现 resolve(null) ⇒ 界面"点了没反应"。
              改为 reject，让官方 UI 走 onError 分支显示可读原因。 */
-          reject(new Error('原生目录选择器不可用（桥 __DSHM_BRIDGES__.startPick 未注册）'));
+          reject(new Error(pickText('unavailable', 'Native folder picker is unavailable (bridge __DSHM_BRIDGES__.startPick is not registered)')));
           return;
         }
         var id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -668,7 +845,7 @@ const PICKER_SHIM_JS: string = `(function () {
         entry.timer = setTimeout(function () {
           delete pending[id];
           /* 【不许静默】超时也要让 UI 看到原因，而不是当作用户取消。 */
-          reject(new Error('目录选择超时（未收到系统选择器结果）'));
+          reject(new Error(pickText('timeout', 'Folder selection timed out (no result from the system picker)')));
         }, 20000);
         pending[id] = entry;
         var started = '';
@@ -683,7 +860,8 @@ const PICKER_SHIM_JS: string = `(function () {
         if (started !== 'ok') {
           delete pending[id];
           clearTimeout(entry.timer);
-          reject(new Error('目录选择器未能启动（状态：' + started + '）'));
+          var notStarted = pickText('notStarted', 'Folder picker could not start (state: %s)');
+          reject(new Error(notStarted.indexOf('%s') >= 0 ? notStarted.replace('%s', started) : notStarted + started));
         }
       });
     }
@@ -3249,6 +3427,13 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   var pending = 0;
   var observer = null;
   var stopped = false;
+  /* 第 14 轮 P-02：mutation 突发节流（最小间隔合并），避免流式输出每次变更都全量重排。 */
+  var lastPlaceAt = 0;
+  var MIN_GAP_MS = 150;
+  /* 第 16 轮 F-07 / 第 22 轮 R22-6：同一拍内缓存 getComputedStyle / 几何 / 可见性，避免每个 tail 重复强制布局。 */
+  var styleCache = null;
+  var rectCache = null;
+  var visibleCache = null;
   function log(msg) {
     try { console.info('[dshm-ai] ' + msg); } catch (e) { /* 无 console：忽略 */ }
   }
@@ -3260,7 +3445,8 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     found.setAttribute('data-dshm-ai-disclosure', key);
     found.setAttribute('role', 'note');
     found.setAttribute('aria-label', TEXT);
-    found.style.cssText = 'display:block;flex:none;font-size:11px;line-height:16px;opacity:0.62;margin-top:-12px;pointer-events:none;user-select:none';
+    /* 与原生会话区的 AI 标识同值：12/16 + label-tertiary（DesktopConversationPane 的 12/16/tertiary）。 */
+    found.style.cssText = 'display:block;flex:none;font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary);margin-top:-12px;pointer-events:none;user-select:none';
     nodes.set(key, found);
     return found;
   }
@@ -3311,14 +3497,40 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
     return true;
   }
   function visible(el) {
-    if (!el.isConnected) { return false; }
-    for (var p = el; p !== null; p = p.parentElement) {
-      if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { return false; }
-      var cs = getComputedStyle(p);
-      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { return false; }
+    if (visibleCache !== null) {
+      var cached = visibleCache.get(el);
+      if (cached !== undefined) { return cached; }
     }
-    var r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    var ok = true;
+    if (!el.isConnected) {
+      ok = false;
+    } else {
+      for (var p = el; p !== null; p = p.parentElement) {
+        if (p.hasAttribute('hidden') || p.hasAttribute('inert') || p.getAttribute('aria-hidden') === 'true') { ok = false; break; }
+      }
+    }
+    /* 第 16 轮 F-07：先用 getClientRects().length 快速否决 display:none 子树，再走样式缓存。 */
+    if (ok && typeof el.getClientRects === 'function' && el.getClientRects().length === 0) { ok = false; }
+    if (ok) {
+      var r = rectCache !== null ? rectCache.get(el) : undefined;
+      if (r === undefined) {
+        r = el.getBoundingClientRect();
+        if (rectCache !== null) { rectCache.set(el, r); }
+      }
+      if (!(r.width > 0 && r.height > 0)) { ok = false; }
+    }
+    if (ok) {
+      for (var q = el; q !== null; q = q.parentElement) {
+        var cs = styleCache !== null ? styleCache.get(q) : undefined;
+        if (cs === undefined) {
+          cs = getComputedStyle(q);
+          if (styleCache !== null) { styleCache.set(q, cs); }
+        }
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse' || cs.opacity === '0') { ok = false; break; }
+      }
+    }
+    if (visibleCache !== null) { visibleCache.set(el, ok); }
+    return ok;
   }
   function mainHost() {
     var list = document.querySelectorAll('[data-conversation-content]');
@@ -3355,14 +3567,15 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
       var session = host.getAttribute('data-conversation-session');
       for (var i = 0; i < tails.length; i++) {
         var tail = tails[i];
-        var row = tail.closest('[data-chat-node-key]');
-        var flow = tail.closest('[data-chat-flow]');
-        var scroll = tail.closest('[data-conversation-scroll]');
         var turn = tail.getAttribute('data-turn-tail');
-        if (!row || !flow || !scroll || !turn || !row.getAttribute('data-chat-node-key')) { continue; }
-        if (tail.getAttribute('data-actions-reveal') === null || row.getAttribute('data-chat-flow-kind') !== 'turn-tail') { continue; }
-        if (row.getAttribute('data-chat-turn') !== turn || row.closest('[data-chat-flow]') !== flow) { continue; }
-        if (tail.closest('[data-conversation-content]') !== host || scroll.closest('[data-conversation-content]') !== host) { continue; }
+        if (!turn || tail.getAttribute('data-actions-reveal') === null) { continue; }
+        var row = tail.closest('[data-chat-node-key]');
+        if (!row || !row.getAttribute('data-chat-node-key') || row.getAttribute('data-chat-flow-kind') !== 'turn-tail') { continue; }
+        if (row.getAttribute('data-chat-turn') !== turn) { continue; }
+        var flow = tail.closest('[data-chat-flow]');
+        if (!flow || row.closest('[data-chat-flow]') !== flow) { continue; }
+        var scroll = tail.closest('[data-conversation-scroll]');
+        if (!scroll || tail.closest('[data-conversation-content]') !== host || scroll.closest('[data-conversation-content]') !== host) { continue; }
         if (inSidePanel(tail) || !visible(tail)) { continue; }
         var key = JSON.stringify([session, turn]);
         if (wanted.has(key)) { wanted.set(key, null); } else { wanted.set(key, tail); }
@@ -3385,8 +3598,15 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
   }
   function tick() {
     if (stopped || document.visibilityState === 'hidden') { return; }
+    lastPlaceAt = Date.now();
     if (observer !== null) { observer.disconnect(); }
+    styleCache = new Map();
+    rectCache = new Map();
+    visibleCache = new Map();
     try { place(); } catch (e) { nodes.forEach(detach); nodes.clear(); }
+    styleCache = null;
+    rectCache = null;
+    visibleCache = null;
     if (observer !== null && document.documentElement !== null) {
       observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true,
         attributeFilter: ['data-conversation-session', 'data-content-phase', 'data-phase', 'data-conversation-content',
@@ -3396,9 +3616,29 @@ const AI_DISCLOSURE_SHIM_JS: string = `(function () {
           'aria-modal', 'data-shortcut-modal', 'hidden', 'inert', 'aria-hidden', 'class', 'style'] });
     }
   }
-  function schedule() {
+  /* 第 16 轮 F-07 / 第 22 轮 R22-6：会话正文子树内的 class/style 抖动（流式打字、动画、hover）不触发重排；
+     弹窗/浮层/壳层的 class/style 与所有 data-* / role / hidden 等属性变动仍照常 schedule。 */
+  function ignoreRecord(rec) {
+    if (rec === null || rec === undefined || rec.type !== 'attributes') { return false; }
+    var name = rec.attributeName;
+    if (name !== 'class' && name !== 'style') { return false; }
+    var target = rec.target;
+    if (target === null || target === undefined || typeof target.closest !== 'function') { return false; }
+    return target.closest('[data-conversation-content]') !== null
+      && target.closest('[data-shortcut-modal],[role="dialog"],[aria-modal="true"],[data-global-panel]') === null;
+  }
+  function schedule(records) {
     if (stopped || document.visibilityState === 'hidden' || pending !== 0) { return; }
-    pending = setTimeout(function () { pending = 0; tick(); }, 250);
+    if (records !== null && records !== undefined && typeof records.length === 'number') {
+      var relevant = false;
+      for (var ri = 0; ri < records.length; ri += 1) {
+        if (!ignoreRecord(records[ri])) { relevant = true; break; }
+      }
+      if (!relevant) { return; }
+    }
+    var wait = MIN_GAP_MS - (Date.now() - lastPlaceAt);
+    if (wait < 0) { wait = 0; }
+    pending = setTimeout(function () { pending = 0; tick(); }, wait);
   }
   function pause() {
     if (observer !== null) { observer.disconnect(); }
@@ -3681,6 +3921,43 @@ const NEW_SESSION_SCRIPT: string = `(function () {
     return 'error:' + (e && e.message ? e.message : String(e));
   }
 })()`;
+function buildDesktopWorkspaceActionScript(action: string): string {
+  if (action === 'new-session') {
+    return '(' + NEW_SESSION_SCRIPT + ').startsWith("clicked:")';
+  }
+  return `(function () {
+    var action = ${JSON.stringify(action)};
+    var labels = action === 'plugins' ? ['插件', 'Plugins'] :
+      action === 'schedule' ? ['自动化任务', 'Automation tasks', '自動化タスク', 'Tareas de automatización',
+        "Tâches d'automatisation", 'Automatisierungsaufgaben', 'Задачи автоматизации', 'Tarefas de automação',
+        'Scheduled tasks', 'Automations'] : ['添加工作区', 'Add workspace'];
+    var selector = action === 'add-workspace' ? '[data-sidebar-workspace-header] button[aria-label]' :
+      'nav button[aria-label]';
+    var buttons = document.querySelectorAll(selector);
+    for (var i = 0; i < buttons.length; i++) {
+      if (labels.includes(buttons[i].getAttribute('aria-label')) && buttons[i].getClientRects().length > 0) {
+        buttons[i].click();
+        return true;
+      }
+    }
+    var sidebar = globalThis.__DSHM_SIDEBAR__;
+    if (sidebar && sidebar.state() === 'collapsed') { sidebar.toggle(); return false; }
+    if (action === 'schedule') {
+      var menuItems = Array.from(document.querySelectorAll('[role="menuitem"]')).filter(function (item) {
+        return item.getClientRects().length > 0 && !item.disabled &&
+          labels.some(label => label === item.getAttribute('aria-label') || label === item.textContent?.trim());
+      });
+      if (menuItems.length === 1) { menuItems[0].click(); return true; }
+      var moreLabels = ['更多', 'More', 'その他', 'Más', 'Plus', 'Mehr', 'Ещё', 'Mais'];
+      var more = Array.from(document.querySelectorAll('nav button[aria-haspopup="menu"][aria-expanded="false"]')).filter(function (button) {
+        return button.getClientRects().length > 0 && !button.disabled && moreLabels.includes(button.getAttribute('aria-label'));
+      });
+      if (more.length === 1) more[0].click();
+    }
+    return false;
+  })()`;
+}
+
 /**
  * 卡片点击 →「直达当前会话」注入脚本（docs/178 第三轮增强）。
  *
@@ -4340,7 +4617,7 @@ interface WorkspaceBrowserPickResult {
 
 /** 内置工作区浏览器的根节点（只列应用当前确实可读写的范围）。 */
 interface WorkspaceBrowserRoot {
-  label: string;
+  label: ResourceStr;
   path: string;
 }
 
@@ -4421,6 +4698,29 @@ class DshDirectoryPickerBridge {
     this.hostContext = hostContext;
     this.controller = controller;
     this.openWorkspaceBrowser = openWorkspaceBrowser;
+  }
+
+  /**
+   * 同 WebApp.textResOr：取本地化文案（按系统语言），取不到资源时退回 ASCII 兜底。
+   * 第 21 轮 R21-1：选择器错误必须非空（空串在官方契约里等于"用户取消"），兜底不放中文。
+   */
+  private textResOr(res: Resource, fallback: string, arg?: string | number, arg2?: string | number): string {
+    let value: string = '';
+    try {
+      const manager = this.hostContext()?.resourceManager;
+      if (manager !== undefined) {
+        if (arg !== undefined && arg2 !== undefined) {
+          value = manager.getStringSync(res.id, arg, arg2);
+        } else if (arg !== undefined) {
+          value = manager.getStringSync(res.id, arg);
+        } else {
+          value = manager.getStringSync(res.id);
+        }
+      }
+    } catch (e) {
+      value = '';
+    }
+    return value.length > 0 ? value : fallback;
   }
 
   /**
@@ -4531,7 +4831,8 @@ class DshDirectoryPickerBridge {
     const watchdog: number = setTimeout((): void => {
       this.writeDiagMarker('diag-pick-watchdog', 'timeout');
       this.picking = false;
-      this.dispatchResolve(id, null, '目录选择超时：系统选择器未在 25 秒内返回结果');
+      this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_pick_watchdog_timeout'),
+        'Folder selection timed out: the system picker did not return a result within 25 seconds'));
     }, 25000);
     // 异步主体 fire-and-forget：无论成败都要复位单飞行守卫
     this.doPick(id).then((): void => {
@@ -4542,7 +4843,9 @@ class DshDirectoryPickerBridge {
       this.picking = false;
       /* 【一次性修好·关键】异常必须回传，否则 H5 永远等下去（= 无反应）。 */
       this.writeDiagMarker('diag-pick-rejected', `${err && err.message ? err.message : err}`);
-      this.dispatchResolve(id, null, `目录选择失败：${err && err.message ? err.message : err}`);
+      const pickDetail: string = err && err.message ? err.message : String(err);
+      this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_pick_failed'),
+        `Folder selection failed: ${pickDetail}`, pickDetail));
     });
     return 'ok';
   }
@@ -4563,7 +4866,9 @@ class DshDirectoryPickerBridge {
         const picked: WorkspaceBrowserPickResult = await this.openWorkspaceBrowser(ctx);
         this.dispatchResolve(id, picked.path, picked.error);
       } catch (err) {
-        this.dispatchResolve(id, null, `内置工作区浏览器失败：${(err as Error).message}`);
+        const browserDetail: string = (err as Error).message;
+        this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_browser_failed'),
+          `Built-in workspace browser failed: ${browserDetail}`, browserDetail));
       }
       return;
     }
@@ -4670,10 +4975,14 @@ class DshDirectoryPickerBridge {
         // 壳层收到后打开自己的目录浮层、把原因写在其顶部（壳里没有 toast 通道，
         // 见 `platform/notify` 的分层说明）。此前这里只落 diag 标记 ⇒ 用户完全看不到。
         const pickerPayload: Record<string, Object> = {};
-        pickerPayload[EVENT_KEY_PICKER_REASON] =
-          handheld
-            ? `所选目录（${path}）没能建立跨启动的目录授权（${granted.note}）：手机/平板上选择器给的授权只对本次运行有效，重启后宿主会读不到它；已改用本应用在系统下载目录下的专属目录`
-            : `所选目录（${path}）没能建立跨启动的目录授权（${granted.note}），且宿主现在也写不进它；已改用本应用在系统下载目录下的专属目录`;
+        const substitutedReason: string = handheld
+          ? this.textResOr($r('app.string.desktop_webapp_picker_substituted_handheld'),
+            `The selected folder (${path}) could not be granted access across restarts (${granted.note}): on phones and tablets the picker's grant is valid only for this run, so the host cannot read it after a restart. Switched to this app's own folder under the system Downloads folder.`,
+            path, granted.note)
+          : this.textResOr($r('app.string.desktop_webapp_picker_substituted_desktop'),
+            `The selected folder (${path}) could not be granted access across restarts (${granted.note}), and the host cannot write to it right now either. Switched to this app's own folder under the system Downloads folder.`,
+            path, granted.note);
+        pickerPayload[EVENT_KEY_PICKER_REASON] = substitutedReason;
         pickerPayload[EVENT_KEY_PICKER_PATH] = pub.path;
         emitter.emit({ eventId: EVENT_PICKER_SUBSTITUTED }, { data: pickerPayload });
         this.dispatchResolve(id, pub.path, '');
@@ -4701,7 +5010,8 @@ class DshDirectoryPickerBridge {
       return;
     }
     this.writeDiagMarker('diag-picker-auto-fallback-failed', `reason=${pub.reason}`);
-    this.dispatchResolve(id, null, `默认工作区无法建立：${pub.reason}`);
+    this.dispatchResolve(id, null, this.textResOr($r('app.string.desktop_webapp_default_workspace_failed'),
+      `Could not set up the default workspace: ${pub.reason}`, pub.reason));
   }
 
   /**
@@ -4870,6 +5180,15 @@ const TABLET_STARTUP_REVEALED_BG: string = '#59' + SPLASH_BG.substring(1);
 @Component
 struct WebApp {
   @LocalStorageProp('dshStartupMainWindow') private startupMainWindow: boolean = false;
+  @LocalStorageLink('dshDesktopWebHandoff') private desktopWebHandoff: string = '';
+  /**
+   * 本次 WebUI 是不是由原生工作台带交接切进来的（交接会被 openDesktopWorkspaceSession 消费后清空，
+   * 所以单独留一个页面态给返回入口用；冷启直接进 Web 时为 false）。
+   */
+  @State private webCameFromNative: boolean = false;
+  @LocalStorageLink('dshDesktopNativeHandoff') private desktopNativeHandoff: string = '';
+  private desktopWebDocument: number = 0;
+  private desktopWorkspaceSwitching: boolean = false;
   @StorageProp(KEY_DESKTOP_HOST_STARTUP) private startupHostStage: number = DesktopHostStartupStage.WaitingForFolders;
   private startupProgressVisible: boolean = false;
   @State private desktopStartupComplete: boolean = false;
@@ -5196,16 +5515,17 @@ struct WebApp {
 
   /** 网页当前生效的明暗模式，供原生弹窗和菜单跟随。 */
   @State themeMode: string = '';
-  @State private accountAnchorX: number = 0;
-  @State private accountAnchorY: number = 0;
 
   /**
    * 会议模式面板是否打开（Task 6）。
    * 【为什么是 @State】它直接决定 Stack 里是否渲染原生动浮层；菜单/快捷方式都只置它。
    */
   @State aboutOpen: boolean = false;
+  /** 关于面板本次打开要显示的那一页：`version`（版本信息）/ `oss`（开源组件声明）。 */
+  @State aboutTab: string = 'version';
+  @State webActionAnchor: Position = { x: 0, y: 0 };
   /** 云同步设置页（生产界面，2026-10-30） */
-  @State cloudSyncOpen: boolean = false;
+  @State @Watch('onCloudSyncOpenChanged') cloudSyncOpen: boolean = false;
   /*
    * 「从顶栏菜单直接登录」的一次性信号：置真后传给 CloudSyncSettings，
    * 后者 aboutToAppear 时自动 showLoginPanel=true，并在拉起后**自行清零**。
@@ -5232,6 +5552,9 @@ struct WebApp {
   private systemBarApplied: string = '';
 
   private controller: webview.WebviewController = new webview.WebviewController();
+  /** Per-document marker for value-free native-skin invalidations from this trusted WebApp page. */
+  private skinStorageSignalNonce: string = '';
+  private skinStorageSignalOrigin: string = '';
   /** `.onConsole` 实际被触发的次数（与落盘行数分开记，用于区分"回调没来"和"落盘失败"） */
   private consoleCbCount: number = 0;
   /** 目录选择桥：见类头注释。构造即建（无副作用），getter 惰性取宿主上下文 */
@@ -5249,6 +5572,96 @@ struct WebApp {
   @State workspaceBrowserDirs: string[] = [];
   @State workspaceBrowserNote: string = '';
   private workspaceBrowserResolver: ((result: WorkspaceBrowserPickResult) => void) | undefined = undefined;
+  /** 回退目录弹层内当前焦点控件 id（Tab 循环用；非渲染态，不触发重建）。 */
+  private workspaceBrowserFocusKey: string = 'workspaceBrowserTitle';
+
+  /** 原生模态（目录 / 云同步 / 关于）是否打开：底层 Web/按钮需禁焦并移出读屏树。 */
+  private nativeModalOpen(): boolean {
+    return this.workspaceBrowserOpen || this.cloudSyncOpen || this.aboutOpen;
+  }
+
+  /** 云同步浮层打开后把焦点移入面板返回钮（面板未就绪时保持 defaultFocus）。 */
+  private onCloudSyncOpenChanged(): void {
+    if (!this.cloudSyncOpen) {
+      return;
+    }
+    setTimeout((): void => {
+      if (!this.cloudSyncOpen) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('cloudSyncBack');
+      } catch (e) {
+        // 面板尚未就绪时保持系统默认焦点
+      }
+    }, 60);
+  }
+
+  /** 原生模态关闭后把焦点还给 Web 壳（模态期间底层已禁焦并移出读屏树）。 */
+  private restoreShellFocus(): void {
+    setTimeout((): void => {
+      if (this.nativeModalOpen()) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('dshm-web-view');
+      } catch (e) {
+        // Web 尚未可聚焦时保持系统默认焦点
+      }
+    }, 60);
+  }
+
+  /** 回退目录弹层内可聚焦控件的 id 顺序（标题 → 根切换 → 目录行 → 操作按钮）。 */
+  private workspaceBrowserFocusIds(): string[] {
+    const ids: string[] = ['workspaceBrowserTitle'];
+    for (let i = 0; i < this.workspaceBrowserRoots.length; i++) {
+      ids.push(`workspaceBrowserRoot-${i}`);
+    }
+    for (let i = 0; i < this.workspaceBrowserDirs.length; i++) {
+      ids.push(`workspaceBrowserDir-${i}`);
+    }
+    ids.push('workspaceBrowserUp', 'workspaceBrowserNewFolder', 'workspaceBrowserCancel', 'workspaceBrowserConfirm');
+    return ids;
+  }
+
+  /**
+   * 回退目录弹层键盘处理：Escape 取消关闭（与返回键/取消同语义）；
+   * Tab / Shift+Tab 只在弹层控件之间循环，焦点不泄漏到被遮罩的底层页面。
+   */
+  private handleWorkspaceBrowserKey(event: KeyEvent): boolean {
+    if (!this.workspaceBrowserOpen || event.type !== KeyType.Down) {
+      return false;
+    }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      event.stopPropagation();
+      this.closeWorkspaceBrowser({ path: null, error: '' });
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_TAB) {
+      return false;
+    }
+    const ids: string[] = this.workspaceBrowserFocusIds();
+    if (ids.length === 0) {
+      return false;
+    }
+    const shift: boolean = event.getModifierKeyState?.(['Shift']) === true;
+    const current: number = ids.indexOf(this.workspaceBrowserFocusKey);
+    let next: number = 0;
+    if (current < 0) {
+      next = shift ? ids.length - 1 : 0;
+    } else {
+      next = (current + (shift ? ids.length - 1 : 1)) % ids.length;
+    }
+    try {
+      this.getUIContext().getFocusController().requestFocus(ids[next]);
+    } catch (e) {
+      return false;
+    }
+    this.workspaceBrowserFocusKey = ids[next];
+    event.stopPropagation();
+    return true;
+  }
 
   private async requestWorkspaceBrowser(ctx: common.Context): Promise<WorkspaceBrowserPickResult> {
     const roots: WorkspaceBrowserRoot[] = [];
@@ -5256,20 +5669,33 @@ struct WebApp {
     try {
       const pub: PickedFolder = await publicDownloadFolder(ctx);
       if (pub.outcome === PickOutcome.PICKED && pub.path.length > 0) {
-        roots.push({ label: '应用下载目录', path: pub.path });
+        roots.push({ label: $r('app.string.desktop_webapp_root_downloads'), path: pub.path });
       } else {
-        note = `应用下载目录不可用：${pub.reason}`;
+        note = this.textRes($r('app.string.desktop_webapp_root_downloads_unavailable'), pub.reason);
       }
     } catch (err) {
-      note = `应用下载目录不可用：${(err as Error).message}`;
+      note = this.textRes($r('app.string.desktop_webapp_root_downloads_unavailable'),
+        (err as Error).message);
     }
-    roots.push({ label: '应用沙箱', path: `${ctx.filesDir}/workspace` });
+    roots.push({ label: $r('app.string.desktop_webapp_root_sandbox'), path: `${ctx.filesDir}/workspace` });
     this.workspaceBrowserRoots = roots;
     this.workspaceBrowserRootIndex = 0;
     this.workspaceBrowserPath = roots[0].path;
     this.workspaceBrowserNote = note;
+    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
     this.workspaceBrowserOpen = true;
     this.workspaceBrowserList();
+    /* 打开后把焦点移入面板标题（id 见 WorkspaceBrowserOverlay），读屏从对话框起点浏览。 */
+    setTimeout((): void => {
+      if (!this.workspaceBrowserOpen) {
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('workspaceBrowserTitle');
+      } catch (e) {
+        // 焦点请求失败不影响浮层（仍可按返回/按钮浏览）
+      }
+    }, 60);
     this.dirPickerBridge.writeDiagMarkerPublic('diag-workspace-browser-open',
       `api=${deviceInfo.sdkApiVersion} roots=${roots.length}`);
     return await new Promise<WorkspaceBrowserPickResult>(
@@ -5299,7 +5725,8 @@ struct WebApp {
       this.workspaceBrowserDirs = dirs;
     } catch (err) {
       this.workspaceBrowserDirs = [];
-      this.workspaceBrowserNote = `读取目录失败：${(err as Error).message}`;
+      this.workspaceBrowserNote = this.textRes($r('app.string.desktop_webapp_list_dir_failed'),
+        (err as Error).message);
     }
   }
 
@@ -5326,7 +5753,7 @@ struct WebApp {
     }
     const root: string = this.workspaceBrowserRoots[this.workspaceBrowserRootIndex].path;
     if (this.workspaceBrowserPath === root) {
-      this.workspaceBrowserNote = '已经在当前可访问范围的根目录。';
+      this.workspaceBrowserNote = this.textRes($r('app.string.desktop_webapp_at_root'));
       return;
     }
     const cut: number = this.workspaceBrowserPath.lastIndexOf('/');
@@ -5340,14 +5767,17 @@ struct WebApp {
     const stamp: string = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
       + `${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}`
       + `${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-    const path: string = `${this.workspaceBrowserPath}/工作区-${stamp}`;
+    /* 第 21 轮 R21-1：目录名前缀随系统语言（base 工作区- / en Workspace-）；取不到用 ASCII 兜底 */
+    const prefix: string = this.textRes($r('app.string.desktop_webapp_new_folder_prefix'));
+    const path: string = `${this.workspaceBrowserPath}/${prefix.length > 0 ? prefix : 'workspace-'}${stamp}`;
     try {
       fileIo.mkdirSync(path);
       this.workspaceBrowserPath = path;
       this.workspaceBrowserNote = '';
       this.workspaceBrowserList();
     } catch (err) {
-      this.workspaceBrowserNote = `新建目录失败：${(err as Error).message}`;
+      this.workspaceBrowserNote = this.textRes($r('app.string.desktop_webapp_create_dir_failed'),
+        (err as Error).message);
     }
   }
 
@@ -5355,6 +5785,7 @@ struct WebApp {
     this.workspaceBrowserOpen = false;
     this.workspaceBrowserDirs = [];
     this.workspaceBrowserNote = '';
+    this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
     this.dirPickerBridge.writeDiagMarkerPublic(
       result.path === null ? 'diag-workspace-browser-cancel' : 'diag-workspace-browser-choice',
       result.path === null ? result.error : result.path);
@@ -5363,6 +5794,7 @@ struct WebApp {
     if (resolve !== undefined) {
       resolve(result);
     }
+    this.restoreShellFocus();
   }
   /** 原生朗读（TextReader 优先 / textToSpeech 兜底；两壳共用平台层实现） */
   private readAloud: ReadAloud = ReadAloud.sharedInstance();
@@ -5406,11 +5838,18 @@ struct WebApp {
      * 写进 `files/diag-glass`，真机一条 `cat` 就能判"没生效"是内核不支持、还是选择器没命中。
      */
     ,'writeGlassDiag': (detail: string): void => this.dirPickerBridge.writeDiagMarkerPublic('diag-glass', detail)
-    ,'openProjectAbout': (): void => {
-      if (this.webReady && this.startupMainWindow) { this.aboutOpen = true; }
+    ,'openWebActionMenu': (id: number, x: number, y: number, category: string, rows: string, above: boolean): boolean =>
+      this.openWebActionMenu(id, x, y, category, rows, above)
+    ,'openWebPicker': (id: number, x: number, top: number, bottom: number, payload: string): boolean =>
+      this.openWebPicker(id, x, top, bottom, payload)
+    ,'updateWebPicker': (id: number, payload: string): boolean =>
+      this.isWorkbenchMenuCaller() && this.desktopWebPicker.update(id, payload)
+    ,'closeWebPicker': (id: number): void => {
+      if (this.isWorkbenchMenuCaller()) this.desktopWebPicker.close(id);
     }
-    ,'openWebAccountMenu': (id: number, x: number, y: number, settings: string, feedback: string,
-      account: string): boolean => this.openWebAccountMenu(id, x, y, [settings, feedback, account])
+    ,'openProjectAbout': (): void => {
+      if (this.webReady && this.startupMainWindow && !this.nativeModalOpen()) { this.aboutOpen = true; }
+    }
     /* 语音/屏幕伴随悬浮条（2026-12-22，PC/2in1）：网页菜单兜底入口调用，交给原生 CompanionAbility。 */
     ,'openCompanion': (): string => this.openCompanionFromBridge()
     /*
@@ -5584,6 +6023,59 @@ struct WebApp {
     }
   }
 
+  /** 保留资源化的云同步分派，开发中占位桥不调用此方法。dead-exempt: 云同步占位桥保留的分派链入口（confirmCloudLogin/runSilentLogin/applyCloudEnabled/runCloudTask/cloudToast 仅此调用）。 */
+  private dispatchCloudSyncAction(action: string): string {
+    try {
+      this.attachSyncRoot();
+      const st: SyncEngineState = SyncEngine.state();
+      const decision: CloudActionDecision = decideCloudAction(action,
+        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
+      if (!decision.ok) {
+        return encodeCloudActionReply(decision);
+      }
+      switch (action) {
+        case CLOUD_ACTION_LOGIN:
+          /*
+           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
+           * 与手机壳同一口径：静默授权不需要界面，旧写法（置 cloudSyncOpen）会整屏盖面板，
+           * 与用户「直接在设置 UI 里面完成」的要求相悖。
+           */
+          this.confirmCloudLogin();
+          break;
+        case 'cancel':
+          SyncEngine.cancelCurrent();
+          break;
+        case CLOUD_ACTION_SIGNOUT:
+          SyncEngine.signOut();
+          this.cloudSyncAutoLogin = false;
+          break;
+        case CLOUD_ACTION_ENABLE:
+        case CLOUD_ACTION_DISABLE:
+          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
+          break;
+        case CLOUD_ACTION_UPLOAD:
+        case CLOUD_ACTION_PULL:
+          this.runCloudTask(action);
+          break;
+        case CLOUD_ACTION_RESTORE:
+          /*
+           * 插件恢复要逐项勾选，官方 React 分区里没有现成的多选控件 ⇒
+           * 落到原生面板的「插件」分组（那里有完整闭环）；登录已在手，不必再点登录。
+           */
+          this.cloudSyncAutoLogin = false;
+          this.cloudSyncOpen = true;
+          break;
+        default:
+          break;
+      }
+      return encodeCloudActionReply(decision);
+    } catch (e) {
+      const msg: string = e === undefined || e === null ?
+        this.textRes($r('app.string.desktop_settings_unknown_error')) : String(e.message);
+      return JSON.stringify({ ok: false, message: this.textRes($r('app.string.desktop_cloud_action_failed')) + ': ' + msg });
+    }
+  }
+
   /**
    * 原生朗读入口（2026-11-15）。
    *
@@ -5609,7 +6101,7 @@ struct WebApp {
     if (ctx === undefined || text.trim().length === 0) {
       return 'unavailable';
     }
-    shareText(ctx, { content: text, title: 'DSHM 回答' }).then((ok: boolean): void => {
+    shareText(ctx, { content: text, title: this.textRes($r('app.string.desktop_webapp_share_title')) }).then((ok: boolean): void => {
       hilog.info(DOMAIN, TAG, '系统分享面板：%{public}s', ok ? '已拉起' : '未拉起');
     }).catch((err: BusinessError): void => {
       hilog.warn(DOMAIN, TAG, '系统分享失败：%{public}s', err.message);
@@ -5640,20 +6132,18 @@ struct WebApp {
   private confirmCloudLogin(): void {
     try {
       this.getUIContext().showAlertDialog({
-        title: '登录华为账号',
-        message: '登录后可把会话、附件与插件清单同步到华为账号。'
-          + '继续后将使用华为账号登录以确定同步归属；若尚未登录，系统会打开华为账号登录/授权页面，'
-          + '完成后返回本应用。应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。',
+        title: $r('app.string.desktop_cloud_login'),
+        message: $r('app.string.desktop_cloud_login_confirm'),
         autoCancel: true,
         systemMaterial: dialogMaterial(),
         primaryButton: {
-          value: '取消',
+          value: $r('app.string.desktop_common_cancel'),
           action: (): void => {
             /* 取消：什么都不做（弹窗自动关闭） */
           }
         },
         secondaryButton: {
-          value: '登录',
+          value: $r('app.string.desktop_cloud_login_submit'),
           action: (): void => {
             this.runSilentLogin();
           }
@@ -5677,8 +6167,8 @@ struct WebApp {
       }
       if (result.kind === SilentSignInKind.OK) {
         SyncEngine.adoptLogin(result.unionId);
+        this.cloudToast($r('app.string.desktop_cloud_login_done'));
         const generation: number = SyncEngine.currentGeneration();
-        this.cloudToast('已登录华为账号');
         /*
          * docs/378：登录成功后**尽力**读取账号展示名（昵称 / 匿名手机号 / 匿名邮箱）。
          * 这是独立的一步：拒绝授权、设备不支持、Client ID 未生效都不影响已登录态，
@@ -5701,14 +6191,14 @@ struct WebApp {
       }
     }).catch((): void => {
       if (request === SyncEngine.currentGeneration()) {
-        SyncEngine.noteLoginResult('登录失败');
-        this.cloudToast('登录失败');
+        SyncEngine.noteLoginResult(this.textRes($r('app.string.desktop_cloud_login_failed')));
+        this.cloudToast($r('app.string.desktop_cloud_login_failed'));
       }
     }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
   /** 云同步用的轻量提示（本壳没有通用 toast，单独一个，避免与其它提示语义混用）。 */
-  private cloudToast(message: string): void {
+  private cloudToast(message: ResourceStr): void {
     try {
       this.getUIContext().getPromptAction().showToast({ message: message, duration: 2500 });
     } catch (e) {
@@ -5744,6 +6234,7 @@ struct WebApp {
    * 每次被读状态时就发起一次刷新（并发去重由本类的 `cloudStatsInFlight` 兜住），
    * **上一次算完的结果**在本次一并返回 —— 面板每秒轮询，最多一秒后就显示出来。
    */
+  // dead-exempt: 云同步占位桥保留的统计刷新（配套 cloudStatsInFlight/cloudStatsAt/CLOUD_STATS_MIN_GAP_MS）。
   private refreshCloudStats(): void {
     if (this.cloudStatsInFlight) {
       return;
@@ -5795,7 +6286,9 @@ struct WebApp {
     }).catch((e: BusinessError): void => {
       if (generation !== SyncEngine.currentGeneration()) { return; }
       try {
-        this.getUIContext().getPromptAction().showToast({ message: `同步失败：${e.message}`, duration: 3000 });
+        this.getUIContext().getPromptAction().showToast({
+          message: this.textRes($r('app.string.desktop_webapp_sync_failed'), e.message), duration: 3000
+        });
       } catch (e2) {
         /* 同上 */
       }
@@ -5835,6 +6328,7 @@ struct WebApp {
       this.getUIContext().showAlertDialog({
         title: '开启云备份',
         message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
+        systemMaterial: dialogMaterial(),
         confirm: {
           value: '知道了',
           action: (): void => {
@@ -5992,17 +6486,41 @@ struct WebApp {
     if (u.length === 0) {
       return false;
     }
-    const httpPrefix: boolean = u.startsWith('https://') || u.startsWith('http://');
-    if (!httpPrefix) {
+    let rest: string = '';
+    if (u.startsWith('https://')) {
+      rest = u.substring(8);
+    } else if (u.startsWith('http://')) {
+      rest = u.substring(7);
+    } else {
       return false;
     }
-    /* 只有与 launcher 的 origin（含端口）完全相同才算应用内；不能信任任意回环端口。 */
+    /*
+     * 必须同时满足两层校验才算应用内：
+     * ① 剥掉 userinfo 与端口后，主机名与回环白名单全等（防 127.0.0.1.evil.com / 127.0.0.1@evil.com）；
+     * ② origin（含端口）与 launcher 完全相同（main 1.2.0：不能信任任意回环端口）。
+     */
     const own: string = this.launchUrl.trim().toLowerCase();
     const ownCut: number = own.indexOf('/', own.indexOf('//') + 2);
     const ownOrigin: string = ownCut > 0 ? own.substring(0, ownCut) : own;
     const cut: number = u.indexOf('/', u.indexOf('//') + 2);
     const targetOrigin: string = cut > 0 ? u.substring(0, cut) : u;
-    return targetOrigin !== ownOrigin;
+    const authority: string = rest.split('/')[0];
+    const hostPort: string = authority.split('@').pop() ?? authority;
+    let host: string = hostPort;
+    if (host.charAt(0) === '[') {
+      /* IPv6 字面量：[::1]:3120 → [::1] */
+      const close: number = host.indexOf(']');
+      host = close > 0 ? host.substring(0, close + 1) : host;
+    } else {
+      const colon: number = host.indexOf(':');
+      if (colon >= 0) {
+        host = host.substring(0, colon);
+      }
+    }
+    if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]') {
+      return targetOrigin !== ownOrigin;
+    }
+    return true;
   }
 
   /** 仅允许应用自身主页面（与 launchUrl 同 origin）调用敏感桥方法。 */
@@ -6044,18 +6562,18 @@ struct WebApp {
   /** 弹二次确认框；确认后才 openLink。取消则什么都不做。 */
   private confirmOpenExternal(url: string): void {
     this.getUIContext().showAlertDialog({
-      title: '打开外部浏览器？',
+      title: $r('app.string.desktop_webapp_open_browser_title'),
       message: url,
       autoCancel: true,
       systemMaterial: dialogMaterial(),
       primaryButton: {
-        value: '取消',
+        value: $r('app.string.desktop_common_cancel'),
         action: (): void => {
           // 空实现即全部行为：取消按钮点击后自动关闭弹窗
         }
       },
       secondaryButton: {
-        value: '打开',
+        value: $r('app.string.desktop_webapp_open_action'),
         action: (): void => {
           this.launchExternal(url);
         }
@@ -6075,11 +6593,11 @@ struct WebApp {
       if (!ok) {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-openlink', `failed ${url}`);
         this.getUIContext().showAlertDialog({
-          title: '无法打开外部浏览器',
-          message: `系统未受理该链接，请确认已安装浏览器。\n\n${url}`,
+          title: $r('app.string.desktop_webapp_open_browser_failed_title'),
+          message: this.textRes($r('app.string.desktop_webapp_open_browser_failed_message'), url),
           systemMaterial: dialogMaterial(),
           confirm: {
-            value: '知道了',
+            value: $r('app.string.desktop_common_close'),
             action: (): void => {
               // 空实现即全部行为：确认后自动关闭弹窗
             }
@@ -6160,11 +6678,11 @@ struct WebApp {
       }
       this.dirPickerBridge.writeDiagMarkerPublic('diag-file-preview', `failed ${uri}`);
       this.getUIContext().showAlertDialog({
-        title: '系统预览未受理',
-        message: `系统未能打开这个文件的预览窗。\n\n${leaf}`,
+        title: $r('app.string.desktop_webapp_preview_failed_title'),
+        message: this.textRes($r('app.string.desktop_webapp_preview_failed_message'), leaf),
         systemMaterial: dialogMaterial(),
         confirm: {
-          value: '知道了',
+          value: $r('app.string.desktop_common_close'),
           action: (): void => {
             // 空实现即全部行为：确认后自动关闭弹窗
           }
@@ -6383,6 +6901,14 @@ struct WebApp {
           const v: Uint8Array = new Uint8Array(buf);
           const cp: Uint8Array = new Uint8Array(v.length);
           cp.set(v);
+          /*
+           * 缓冲封顶 1.92 MB ≈ 60s @ 16k/16bit（WebUI 只留快照状态，不无限攒 PCM）。
+           * 超限后**只停止入库**、不中断采集：用户仍按原入口停止，拿到的是一段被截断的音频；
+           * 若在这里 cancel/取走，会把正在进行的识别流程打断成空结果。
+           */
+          if (natBytes >= 1920000) {
+            return;
+          }
           natChunks.push(cp);
           natBytes += cp.length;
           /*
@@ -6573,6 +7099,8 @@ struct WebApp {
   private pickerShimScripts: Array<ScriptItem> = [
     /* 桥接契约层（2026-11-16）：必须最先注入，供后续垫片/页面统一调用。 */
     { script: BRIDGE_CONTRACT_JS, scriptRules: ['*'] },
+    /* 插件能力兼容层（2026-12-09）：紧随契约层，插件侧读 __DSHM_COMPAT__ 判能力与降级。 */
+    { script: pluginCompatScript(), scriptRules: ['*'] },
     /* 主机切换传输垫片：必须早于 DSH connection 插件读取 __DSH_TRANSPORT__。 */
     { script: HOST_TRANSPORT_SHIM_JS, scriptRules: ['*'] },
     /* 应用接续：当前会话上报（见 ACTIVE_SESSION_REPORTER_JS 头注）。 */
@@ -6586,7 +7114,10 @@ struct WebApp {
     { script: SIDEBAR_SHIM_JS, scriptRules: ['*'] },
     /* 外壳玻璃（docs/359 一期）：排在侧栏垫片之后——它要认 .dshm-sbcol 这个钩子。 */
     { script: GLASS_SKIN_JS, scriptRules: ['*'] },
+    { script: WEB_ACTION_MENU_SHIM_JS, scriptRules: ['*'] },
     { script: ACCOUNT_MENU_SHIM_JS, scriptRules: ['*'] },
+    { script: WEB_PICKER_SHIM_JS, scriptRules: ['*'] },
+    { script: TOUCH_FEEDBACK_SHIM_JS, scriptRules: ['*'] },
     /* AI 生成标识：同样认 .dshm-frame 的主列；排在侧栏/玻璃之后即可。 */
     { script: AI_DISCLOSURE_SHIM_JS, scriptRules: ['*'] },
   { script: COMPOSER_PIN_SHIM_JS, scriptRules: ['*'] },
@@ -6594,6 +7125,8 @@ struct WebApp {
     { script: TAP_HIGHLIGHT_SHIM_JS, scriptRules: ['*'] },
     /* 原生剪贴板 → 官方输入框：记住可编辑焦点，按原生菜单的「粘贴」注入文字/HTML/图片。 */
     { script: WEB_CLIPBOARD_PASTE_SHIM_JS, scriptRules: ['*'] },
+    /* 全页触控滚动条：静止为官方细条，按住或滚动时加粗，停止后缩回；动态滚动条自动生效。 */
+    { script: WEB_TOUCH_SCROLLBAR_SHIM_JS, scriptRules: ['*'] },
     /* 触控形态接鼠标：左键按下拖动直接选中文字（不依赖长按触发），仍走官方选区交互。 */
     { script: WEB_MOUSE_SELECTION_SHIM_JS, scriptRules: ['*'] },
     /* 移动端裸 Enter = 换行（2026-11-11）：见 MOBILE_ENTER_SHIM_JS 头注。 */
@@ -7022,6 +7555,147 @@ struct WebApp {
     this.runNewSessionAction();
   }
 
+  private openDesktopWorkspaceSession(): void {
+    const target = readDesktopWebDestination(this.desktopWebHandoff);
+    if (target === undefined) { return; }
+    if (target.host !== this.launchUrl) {
+      this.desktopWebHandoff = '';
+      return;
+    }
+    const document = this.desktopWebDocument;
+    if (!this.currentDesktopWebDocument(target.host, document)) { return; }
+    // 交接说明本次是从原生工作台进来的：记在页面态上，供左下角「返回原生工作台」入口使用。
+    this.webCameFromNative = true;
+    this.desktopWebHandoff = '';
+    const open = (): void => { this.openDesktopWorkspaceDestination(target, document); };
+    const afterDraft = (): void => {
+      if (target.draft !== undefined && target.sessionId) {
+        this.runDesktopWorkspaceScript(buildDesktopConversationDraftScript(target.sessionId, target.draft),
+          target.host, document, (_saved: boolean): void => { open(); }, 4);
+      } else { open(); }
+    };
+    if (target.terminalShell !== undefined) {
+      this.runDesktopWorkspaceScript(buildDesktopTerminalShellScript(target.terminalShell), target.host, document,
+        (_saved: boolean): void => { afterDraft(); }, 0);
+    } else { afterDraft(); }
+  }
+
+  /**
+   * 交接只按比例还原列表位置：两端消息条目不同，算不出逐条对应的偏移。
+   * 脚本自己会在 0 / 600 / 1500ms 各试一次，外层只需给足首绘时间。
+   */
+  private applyDesktopHandoffScroll(target: DesktopWebDestination, document: number): void {
+    if (target.scrollRatio === undefined) { return; }
+    this.runDesktopWorkspaceScript(buildDesktopTranscriptScrollScript(target.scrollRatio), target.host, document,
+      (applied: boolean): void => {
+        hilog.warn(DOMAIN, TAG, 'DSHM-TRACE 交接滚动位置 applied=' + applied);
+      }, 30);
+  }
+
+  private openDesktopWorkspaceDestination(target: DesktopWebDestination, document: number): void {
+    if (!this.currentDesktopWebDocument(target.host, document)) { return; }
+    const openAction = (): void => {
+      if (target.action !== 'new-session' && target.action !== 'plugins' &&
+        target.action !== 'schedule' && target.action !== 'add-workspace' && target.action !== 'cordis' &&
+        target.action !== 'settings') { return; }
+      const script = target.action === 'plugins' && target.plugin !== undefined ? buildDesktopPluginViewScript(target.plugin) :
+        target.action === 'plugins' && target.bundle ? buildDesktopPluginDetailScript(target.bundle) :
+        target.action === 'cordis' && target.cordis !== undefined ?
+          buildDesktopCordisPanelScript(target.cordis, target.sessionId) :
+        target.action === 'settings' && target.settings !== undefined ? buildDesktopSettingsViewScript(target.settings) :
+        target.action === 'schedule' && target.schedule !== undefined ?
+          buildDesktopScheduleViewScript(target.schedule, buildDesktopWorkspaceActionScript('schedule')) :
+          buildDesktopWorkspaceActionScript(target.action);
+      this.runDesktopWorkspaceScript(script, target.host, document, (opened: boolean): void => {
+        if (!opened) {
+          this.getUIContext().getPromptAction().showToast({ message: $r('app.string.desktop_experiment_action_failed') });
+        }
+      });
+    };
+    if (!target.sessionId) {
+      openAction();
+      return;
+    }
+    this.runDesktopWorkspaceScript(buildDesktopWorkspaceSessionScript(target),
+      target.host, document, (opened: boolean): void => {
+        if (opened) {
+          hilog.warn(DOMAIN, TAG, 'DSHM-TRACE WebUI 已打开 ArkUI 所选会话');
+          this.settleDesktopWorkspaceSession(target, document, 3);
+          this.applyDesktopHandoffScroll(target, document);
+        }
+        if (opened || (target.action && target.action !== 'cordis')) {
+          openAction();
+        } else {
+          this.getUIContext().getPromptAction().showToast({ message: $r('app.string.desktop_experiment_open_failed') });
+        }
+      }, target.action && target.action !== 'cordis' ? 24 : 60);
+  }
+
+  /**
+   * WebUI 首启会自己建/切会话，可能把交接选中的会话冲掉。首绘后复核一次选择，
+   * 漂移就重选；只重试有限次数，避免和用户手动切换打架。
+   */
+  private settleDesktopWorkspaceSession(target: DesktopWebDestination, document: number, attempts: number): void {
+    if (attempts <= 0 || !target.sessionId) { return; }
+    setTimeout((): void => {
+      const alive: boolean = this.currentDesktopWebDocument(target.host, document);
+      hilog.warn(DOMAIN, TAG, 'DSHM-TRACE settle attempts=' + attempts + ' alive=' + alive);
+      if (!alive) { return; }
+      this.runDesktopWorkspaceScript(buildDesktopWorkspaceDiagScript(target), target.host, document,
+        (rowSelected: boolean): void => {
+          hilog.warn(DOMAIN, TAG, 'DSHM-TRACE settle rowBefore=' + rowSelected);
+          this.runDesktopWorkspaceScript(buildDesktopWorkspaceRowScript(target), target.host, document,
+            (selected: boolean): void => {
+              hilog.warn(DOMAIN, TAG, 'DSHM-TRACE settle row=' + selected);
+              if (!selected) { this.settleDesktopWorkspaceSession(target, document, attempts - 1); }
+            }, 1);
+        }, 1);
+    }, 700);
+  }
+
+  private currentDesktopWebDocument(host: string, document: number): boolean {
+    if (!this.startupPageActive || !this.webReady || document !== this.desktopWebDocument || host !== this.launchUrl) {
+      return false;
+    }
+    const expected = desktopWorkbenchPaintPage(host);
+    if (!expected) { return false; }
+    try {
+      return expected === desktopWorkbenchPaintPage(this.controller.getUrl());
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private async runDesktopWorkspaceScript(script: string, host: string, document: number,
+    done: (opened: boolean) => void, retries: number = 60): Promise<void> {
+    if (!this.currentDesktopWebDocument(host, document)) { return; }
+    let originTime = 0;
+    try {
+      originTime = Number(await this.controller.runJavaScript('performance.timeOrigin'));
+    } catch (_) {
+      // The document may have gone away before the controller was reached.
+    }
+    if (!this.currentDesktopWebDocument(host, document)) { return; }
+    if (!Number.isFinite(originTime) || originTime <= 0) { done(false); return; }
+    const expected = JSON.stringify(desktopWorkbenchPaintPage(host));
+    const guarded = '(function () { return window === window.top && location.origin + location.pathname === ' +
+      expected + ' && performance.timeOrigin === ' + originTime + ' && (' + script + '); })()';
+    const retry = (attempts: number): void => {
+      if (!this.currentDesktopWebDocument(host, document)) { return; }
+      this.controller.runJavaScript(guarded, (error: BusinessError, result: string): void => {
+        if (!this.currentDesktopWebDocument(host, document)) { return; }
+        if (!error && result === 'true') {
+          done(true);
+        } else if (attempts > 0) {
+          setTimeout((): void => retry(attempts - 1), 100);
+        } else {
+          done(false);
+        }
+      });
+    };
+    retry(retries);
+  }
+
   /** 注入「直达会话」脚本（卡片点击用；失败 fail-closed 只留痕）。 */
   private runOpenSessionAction(sessionId: string, title: string): void {
     hilog.info(DOMAIN, TAG, 'DSHM-ACTION 注入直达会话脚本 sid=%{public}s title=%{public}s',
@@ -7223,8 +7897,10 @@ struct WebApp {
       }
     } catch (e) { /* 注销失败不影响页面 */ }
     this.netConnection = undefined;
-    this.closeWebAccountMenu();
+    this.closeWebActionMenu();
+    this.desktopWebPicker.close();
     this.startupPageActive = false;
+    this.desktopWebDocument++;
     this.clearTabletStartupBrandTimer();
     if (this.startupWebPrepareTimer !== -1) {
       clearTimeout(this.startupWebPrepareTimer);
@@ -7736,13 +8412,58 @@ struct WebApp {
       rounded, this.bottomInsetVp > 0 ? '沉浸扩展' : '不接管');
   }
 
+  /**
+   * AI 标识：Web 垫片里的文案按当前语言注入。模板里的中文字面量是
+   * tools/check-ai-disclosure-scope.mjs 的判据（模板上不能插值），所以只在注入时改写。
+   *
+   * 【第 21 轮 R21-1：目录选择垫片错误文案】PICKER_SHIM_JS 的三条 reject 原因改为读
+   * 注入的 globalThis.__DSHM_PICK_TEXT__（desktop_webapp_pick_* 资源，与 phone 同机制）；
+   * 在 PICKER_SHIM_JS 之前插一条独立注入项，模板内不再写死中文。
+   */
+  private localizedShimScripts(items: Array<ScriptItem>): Array<ScriptItem> {
+    const text: string = this.textRes($r('app.string.desktop_ai_disclosure')).split("'").join("\\'");
+    const sync: string = this.textRes($r('app.string.index_panel_cloud_sync')).split("'").join("\\'");
+    const esc = (v: string): string => v.split('\\').join('\\\\').split("'").join("\\'")
+      .split('\n').join(' ');
+    const pickUnavailable: string = esc(this.textRes($r('app.string.desktop_webapp_pick_unavailable')));
+    const pickTimeout: string = esc(this.textRes($r('app.string.desktop_webapp_pick_timeout')));
+    const pickNotStarted: string = esc(this.textRes($r('app.string.desktop_webapp_pick_not_started')));
+    const pickScript: string = pickUnavailable.length > 0 && pickTimeout.length > 0 && pickNotStarted.length > 0
+      ? 'globalThis.__DSHM_PICK_TEXT__ = {unavailable:\'' + pickUnavailable + '\',timeout:\''
+        + pickTimeout + '\',notStarted:\'' + pickNotStarted + '\'};'
+      : '';
+    const mark: string = "var TEXT = '";
+    const out: Array<ScriptItem> = [];
+    for (let i: number = 0; i < items.length; i++) {
+      const item: ScriptItem = items[i];
+      // 右键菜单里的「云同步」同样只保留模板中文字面量，注入时按界面语言替换。
+      const script: string = sync.length === 0 ? item.script :
+        item.script.split("</svg><span>云同步</span>").join("</svg><span>" + sync + "</span>");
+      const start: number = script.indexOf(mark);
+      let resolved: ScriptItem;
+      if (start < 0 || text.length === 0) {
+        resolved = start < 0 && script === item.script ? item : { script: script, scriptRules: item.scriptRules };
+      } else {
+        const from: number = start + mark.length;
+        const end: number = script.indexOf("';", from);
+        resolved = end < 0 ? { script: script, scriptRules: item.scriptRules }
+          : { script: script.slice(0, from) + text + script.slice(end), scriptRules: item.scriptRules };
+      }
+      if (pickScript.length > 0 && item.script === PICKER_SHIM_JS) {
+        out.push({ script: pickScript, scriptRules: item.scriptRules });
+      }
+      out.push(resolved);
+    }
+    return out;
+  }
+
   private prepareDesktopWebAfterFrame(): void {
     const prepare = (): void => {
       this.startupWebPrepareTimer = -1;
       if (!this.startupPageActive || this.phase !== WebPhase.BOOTING || this.launchUrl.length > 0) {
         return;
       }
-      this.startupDocumentScripts = this.pickerShimScripts.map((item: ScriptItem): ScriptItem => {
+      this.startupDocumentScripts = this.localizedShimScripts(this.pickerShimScripts).map((item: ScriptItem): ScriptItem => {
         return {
           script: "if (location.href.indexOf('about:blank') !== 0) {\n" + item.script + "\n}",
           scriptRules: item.scriptRules
@@ -7814,9 +8535,54 @@ struct WebApp {
       });
     };
     if (this.startupWebPrepared) return wrap(this.startupDocumentScripts);
-    if (!this.usesDesktopStartup() || this.rawDeviceType !== 'tablet') return wrap(this.pickerShimScripts);
+    if (!this.usesDesktopStartup() || this.rawDeviceType !== 'tablet') return wrap(this.localizedShimScripts(this.pickerShimScripts));
     const handoff: ScriptItem = { script: TABLET_STARTUP_WEB_HANDOFF, scriptRules: ['*'] };
-    return wrap(this.pickerShimScripts.concat(handoff));
+    return wrap(this.localizedShimScripts(this.pickerShimScripts).concat(handoff));
+  }
+
+  /** Install a same-origin, value-free storage mutation signal on the active desktop WebUI document. */
+  private installDesktopSkinStorageSignal(pageUrl: string): void {
+    if (!this.desktopForced) { return; }
+    const origin: string = desktopWorkspaceSkinOrigin(this.launchUrl);
+    if (origin.length === 0 || desktopWorkspaceSkinOrigin(pageUrl) !== origin) { return; }
+    const nonce: string = String(this.desktopWebDocument);
+    const script: string = desktopWorkspaceSkinStorageSignalScript(origin, nonce);
+    if (script.length === 0) { return; }
+    this.skinStorageSignalNonce = nonce;
+    this.skinStorageSignalOrigin = origin;
+    this.controller.runJavaScript(script).then((): void => {
+      if (this.skinStorageSignalNonce !== nonce || this.skinStorageSignalOrigin !== origin) { return; }
+      try {
+        if (desktopWorkspaceSkinOrigin(this.controller.getUrl()) === origin) {
+          hilog.debug(DOMAIN, TAG, 'desktop skin page-end invalidation doc=%{public}d', this.desktopWebDocument);
+          emitter.emit(DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, { data: origin });
+        }
+      } catch (_) {}
+    }).catch((): void => {
+      if (this.skinStorageSignalNonce === nonce) {
+        this.skinStorageSignalNonce = '';
+        this.skinStorageSignalOrigin = '';
+      }
+    });
+  }
+
+  /** Console carries only the generated marker; native receives the authenticated page origin, never storage data. */
+  private relayDesktopSkinStorageSignal(message: string): boolean {
+    const nonce: string = this.skinStorageSignalNonce;
+    const origin: string = this.skinStorageSignalOrigin;
+    if (!this.desktopForced || nonce.length === 0 || origin.length === 0 ||
+      message !== DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX + nonce ||
+      desktopWorkspaceSkinOrigin(this.launchUrl) !== origin) {
+      return false;
+    }
+    try {
+      if (desktopWorkspaceSkinOrigin(this.controller.getUrl()) !== origin) { return false; }
+    } catch (_) {
+      return false;
+    }
+    hilog.debug(DOMAIN, TAG, 'desktop skin storage write signal accepted doc=%{public}d', this.desktopWebDocument);
+    emitter.emit(DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT, { data: origin });
+    return true;
   }
 
   private isStartupBlankNavigation(url: string): boolean {
@@ -7833,7 +8599,7 @@ struct WebApp {
       this.controller.loadUrl(url);
       this.preparedLaunchUrl = url;
     } catch (e) {
-      this.fail('未能打开本地核心页面');
+      this.fail(this.textRes($r('app.string.desktop_webapp_error_open_core')));
     }
     return true;
   }
@@ -7847,6 +8613,8 @@ struct WebApp {
       if (this.startupPageActive && this.phase === WebPhase.READY && !this.webVisibleFrameReported) {
         this.webVisibleFrameReported = true;
         hilog.warn(DOMAIN, TAG, 'DSHM-TRACE ArkWeb 内容可见帧');
+        // S3F：ArkWeb 内容可见帧打点，写入启动标记 JSONL（id 幂等，重复回调不重复记录）。
+        startupMarks.mark('S3F', StartupPhase.FIRST_FRAME, 'first_painted_frame', 'web-visible-frame');
       }
     }));
   }
@@ -8026,6 +8794,10 @@ struct WebApp {
   }
 
   private onLaunchUrlChanged(): void {
+    this.skinStorageSignalNonce = '';
+    this.skinStorageSignalOrigin = '';
+    this.closeWebActionMenu();
+    this.desktopWebDocument++;
     this.startFloatingBallService();
     if (this.launchUrl.length > 0) {
       this.enterLoading();
@@ -8391,6 +9163,7 @@ struct WebApp {
    * 【PC / 2in1 逐字不动】只有 handheld 走新链；桌面档仍是"有历史才后退，否则交系统"。
    */
   onBackPress(): boolean {
+    if (this.consumeNativeOverlayBack()) { return true; }
     if (this.handheld) {
       this.onBackTickRequest();
       return true;
@@ -8415,16 +9188,44 @@ struct WebApp {
   private backSettled: boolean = false;
   private backRequestId: number = 0;
 
+  // Ability 回调与页面返回可能在同一轮到达。只消费顶层弹窗，避免同时退回网页。
+  private nativeBackConsumed: boolean = false;
+
+  private consumeNativeOverlayBack(): boolean {
+    if (this.nativeBackConsumed || (!this.workspaceBrowserOpen && !this.cloudSyncOpen && !this.aboutOpen)) {
+      return this.nativeBackConsumed;
+    }
+    this.nativeBackConsumed = true;
+    setTimeout((): void => { this.nativeBackConsumed = false; }, 0);
+    if (this.cloudSyncOpen) {
+      this.cloudSyncOpen = false;
+      this.cloudSyncAutoLogin = false;
+      this.restoreShellFocus();
+    } else if (this.aboutOpen) {
+      this.closeProjectAbout();
+    } else {
+      this.closeWorkspaceBrowser({ path: null, error: '' });
+    }
+    return true;
+  }
+
   private requestWebRootBack(): void {
+    if (this.handheld && this.consumeNativeOverlayBack()) { return; }
     if (!this.handheld || this.backInFlight) { return; }
     this.consumeWebBack(true);
   }
 
   private onBackTickRequest(): void {
+    if (this.handheld && this.consumeNativeOverlayBack()) { return; }
     if (!this.handheld || this.backInFlight) {
       return;
     }
     this.consumeWebBack();
+  }
+
+  private closeProjectAbout(): void {
+    this.aboutOpen = false;
+    this.restoreShellFocus();
   }
 
   private consumeWebBack(rootOnly: boolean = false): void {
@@ -8907,17 +9708,80 @@ struct WebApp {
         }
       }
       if (versions.length === 0) {
-        return '（核心树为空）';
+        return this.textRes($r('app.string.desktop_webapp_core_tree_empty'));
       }
       versions.sort();
       return versions[versions.length - 1];
     } catch (e) {
-      return '（未知）';
+      return this.textRes($r('app.string.desktop_webapp_core_unknown'));
+    }
+  }
+
+  // 平板 ArkWeb 的物理鼠标可能只经 onTouch 连续报告坐标，DOM 收不到完整拖选序列。
+  private nativeMouseDragging: boolean = false;
+  private nativeMouseLastX: number = -1;
+  private nativeMouseLastY: number = -1;
+
+  private forwardMouseSelection(event: TouchEvent): void {
+    if (!this.handheld || !this.webReady || event.sourceTool === SourceTool.Finger ||
+      event.sourceTool === SourceTool.Pen || event.sourceTool === SourceTool.Unknown ||
+      event.sourceTool === SourceTool.JOYSTICK) {
+      return;
+    }
+    const point: TouchObject | undefined = event.touches.length > 0 ? event.touches[0]
+      : (event.changedTouches.length > 0 ? event.changedTouches[0] : undefined);
+    if (point === undefined) {
+      return;
+    }
+    let phase: string = '';
+    if (event.type === TouchType.Down) {
+      this.nativeMouseDragging = true;
+      this.nativeMouseLastX = point.x;
+      this.nativeMouseLastY = point.y;
+      phase = 'down';
+    } else if (event.type === TouchType.Move && this.nativeMouseDragging) {
+      if (Math.abs(point.x - this.nativeMouseLastX) + Math.abs(point.y - this.nativeMouseLastY) < 0.05) {
+        return;
+      }
+      this.nativeMouseLastX = point.x;
+      this.nativeMouseLastY = point.y;
+      phase = 'move';
+    } else if (event.type === TouchType.Up && this.nativeMouseDragging) {
+      this.nativeMouseDragging = false;
+      phase = 'up';
+    } else if (event.type === TouchType.Cancel && this.nativeMouseDragging) {
+      this.nativeMouseDragging = false;
+      phase = 'cancel';
+    } else {
+      return;
+    }
+    try {
+      const script: string = `globalThis.__DSHM_MOUSE_SELECT__ && globalThis.__DSHM_MOUSE_SELECT__.external('${phase}',${point.x.toFixed(2)},${point.y.toFixed(2)})`;
+      this.controller.runJavaScript(script).catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, '鼠标选区桥执行失败：%{public}s', err.message);
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, '鼠标选区桥异常：%{public}s', (e as Error).message);
+    }
+  }
+
+  private setWebMenuSelectionMark(open: boolean): void {
+    if (!this.handheld) { return; }
+    try {
+      const script: string = open
+        ? "document.documentElement && document.documentElement.setAttribute('data-dshm-web-menu-open','');"
+        : "document.documentElement && document.documentElement.removeAttribute('data-dshm-web-menu-open');";
+      this.controller.runJavaScript(script).catch((): void => {
+        // 菜单可能已随导航销毁；标记只影响选区配色，失败不阻塞菜单。
+      });
+    } catch (e) {
+      // Web 尚未就绪或已销毁：没有选区可着色。
     }
   }
 
   // Web 命中测试决定空白范围。实际起拖留在 ArkUI Move 回调，单击不抢焦点。
   private trackTitleDrag(event: TouchEvent): void {
+    this.forwardMouseSelection(event);
     if (event.type === TouchType.Up || event.type === TouchType.Cancel || event.touches.length !== 1) {
       this.titleDown = undefined;
       this.titleDragAllowed = false;
@@ -8956,84 +9820,375 @@ struct WebApp {
     }
   }
 
+  private async desktopWorkspaceContext(host: string, document: number): Promise<DesktopWebContext> {
+    if (this.currentDesktopWebDocument(host, document)) {
+      try {
+        const value = await this.controller.runJavaScript(buildDesktopWebContextScript(desktopWorkbenchPaintPage(host)));
+        if (this.currentDesktopWebDocument(host, document)) { return readDesktopWebContext(value, host); }
+      } catch (_) {
+        // The document may have reloaded while the request was in flight.
+      }
+    }
+    return { appearance: 'system' };
+  }
+
+  private async openDesktopWorkspace(): Promise<void> {
+    if (this.desktopWorkspaceSwitching || !this.startupPageActive) { return; }
+    this.desktopWorkspaceSwitching = true;
+    const ui = this.getUIContext();
+    const context = ui.getHostContext();
+    const host = this.launchUrl;
+    const document = this.desktopWebDocument;
+    const ready = this.currentDesktopWebDocument(host, document);
+    const stillCurrent = (): boolean => this.startupPageActive && host === this.launchUrl &&
+      document === this.desktopWebDocument && (!ready || this.currentDesktopWebDocument(host, document));
+    let restorePreference = false;
+    let oldEnabled = false;
+    let oldAppearance = 'system';
+    try {
+      if (context === undefined) {
+        throw new Error('工作台设置不可用');
+      }
+      const snapshot = await this.desktopWorkspaceContext(host, document);
+      if (!stillCurrent()) { return; }
+      if (ready && snapshot.hasDraft === undefined) {
+        throw new Error('WebUI 状态已变更');
+      }
+      // 文字草稿会带回原生工作台；引用/附件无法还原时才提示。
+      const draftBlocked = (snapshot.draftReferences ?? 0) > 0 ||
+        (snapshot.hasDraft === true && (snapshot.draft === undefined || snapshot.draft.trim().length === 0));
+      if (draftBlocked) {
+        try {
+          const result = await ui.getPromptAction().showDialog({
+            title: $r('app.string.desktop_web_draft_title'),
+            message: $r('app.string.desktop_web_draft_message'),
+            buttons: [
+              { text: $r('app.string.desktop_web_draft_cancel'), color: $r('sys.color.font_primary'), primary: true },
+              { text: $r('app.string.desktop_web_draft_continue'), color: $r('app.color.desktop_state_business_primary') }
+            ]
+          });
+          if (result.index !== 1 || !stillCurrent()) { return; }
+        } catch (_) {
+          return;
+        }
+      }
+      oldEnabled = desktopWorkspaceEnabled(context);
+      oldAppearance = desktopWorkspaceAppearance(context);
+      restorePreference = true;
+      await setDesktopWorkspaceEnabled(context, true, snapshot.appearance);
+      if (!stillCurrent()) { throw new Error('WebUI 状态已变更'); }
+      this.desktopNativeHandoff = snapshot.destination !== undefined && ready ?
+        JSON.stringify(snapshot.destination) : '';
+      await ui.getRouter().replaceUrl({ url: DESKTOP_WORKSPACE_PAGE });
+    } catch (_) {
+      this.desktopNativeHandoff = '';
+      if (restorePreference && context !== undefined) {
+        await setDesktopWorkspaceEnabled(context, oldEnabled, oldAppearance).catch((): void => {});
+      }
+      if (this.startupPageActive) {
+        ui.getPromptAction().showToast({ message: $r('app.string.desktop_experiment_switch_failed') });
+      }
+    } finally {
+      this.desktopWorkspaceSwitching = false;
+    }
+  }
+
   /** 网页上下文菜单挂起态：openMenu 之后、菜单消散之前。非 @State——不驱动 UI。 */
   private webMenuContent: ComponentContent<WebContextMenuPanelParams> | undefined = undefined;
   private webMenuResult: WebContextMenuResult | undefined = undefined;
   private webMenuClosed: boolean = true;
-  private webAccountMenu: WebAccountMenu | undefined = undefined;
+  private webMenuItemSelected: boolean = false;
+  private webMenuPost: (() => void) | undefined = undefined;
+  @State private webActionMenuVisible: boolean = false;
+  private webActionMenu: WebActionMenu | undefined = undefined;
+  private webActionMenuSerial: number = 0;
+  private webActionFocus: WebActionMenu | undefined = undefined;
+  private webActionKeyboard: WebActionMenu | undefined = undefined;
+  private desktopWebPicker: DesktopWebPicker = new DesktopWebPicker();
 
-  private openWebAccountMenu(id: number, x: number, y: number, labels: string[]): boolean {
-    if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webAccountMenu !== undefined ||
-      this.webMenuContent !== undefined || deviceInfo.sdkApiVersion < 26 || this.lastWebAreaWidth <= 0 ||
-      this.lastWebAreaHeight <= 0 || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(x) ||
-      !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1 ||
-      labels.some((label: string): boolean => label.length === 0 || label.length > 80)) {
-      return false;
-    }
+  private isWorkbenchMenuCaller(): boolean {
     try {
       const local = /^http:\/\/127\.0\.0\.1:[0-9]+(?=\/|$)/.exec(this.launchUrl);
       const caller: string = this.controller.getLastJavascriptProxyCallingFrameUrl();
-      if (local === null || !caller.startsWith(local[0] + '/') ||
-        caller.split('#')[0] !== this.controller.getUrl().split('#')[0] || !uiMaterial.isImmersiveMaterialSupported()) {
+      return local !== null && caller.startsWith(local[0] + '/') &&
+        caller.split('#')[0] === this.controller.getUrl().split('#')[0];
+    } catch (e) {
+      return false;
+    }
+  }
+
+  @Builder
+  private webPickerPanel(params: WebPickerPanelParams, model: WebPickerPanelState) {
+    buildWebPickerPanel(params, model)
+  }
+
+  private openWebPicker(id: number, x: number, top: number, bottom: number, payload: string): boolean {
+    if (!this.desktopForced || !this.startupMainWindow || !this.webReady || this.webActionMenu !== undefined ||
+      this.webMenuContent !== undefined || !this.isWorkbenchMenuCaller()) return false;
+    const viewport: WebPickerViewport = {
+      width: this.lastWebAreaWidth, height: this.lastWebAreaHeight, dark: this.themeMode === 'dark'
+    };
+    return this.desktopWebPicker.open(this.getUIContext(), id, x, top, bottom, viewport, payload,
+      (request: number, event: string, value: string): void => {
+        try {
+          this.controller.runJavaScript(`window.__DSHM_NATIVE_PICKERS__?.event(${request}, ${JSON.stringify(event)}, ${JSON.stringify(value)});`)
+            .catch((): void => {});
+        } catch (e) {
+          // Navigation can dispose the old document before the native dialog finishes.
+        }
+      }, (params: WebPickerPanelParams, model: WebPickerPanelState): void => this.webPickerPanel(params, model));
+  }
+
+  private openWebActionMenu(id: number, x: number, y: number, category: string, rows: string, above: boolean): boolean {
+    // tablet 也由 entry 编译，仅账号菜单沿用平板的轻薄材质，其余类别仍由网页处理。
+    const tabletAccount: boolean = category === 'account' && readDeviceFacts().form === FormFactor.TABLET;
+    if ((!this.desktopForced && !tabletAccount) || !this.startupMainWindow || !this.webReady || this.webActionMenu !== undefined ||
+      this.webMenuContent !== undefined || this.desktopWebPicker.isActive() || deviceInfo.sdkApiVersion < 26 || this.lastWebAreaWidth <= 0 ||
+      this.lastWebAreaHeight <= 0 || !Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(x) ||
+      !Number.isFinite(y) || x < 0 || x > 1 || y < 0 || y > 1 || rows.length > 2623 ||
+      (category !== 'account' && category !== 'sidebar' && category !== 'navigation' && category !== 'context' &&
+        category !== 'action')) {
+      return false;
+    }
+    try {
+      if (!this.isWorkbenchMenuCaller() || !uiMaterial.isImmersiveMaterialSupported()) {
         return false;
       }
-      const material = immersiveMaterialOf(uiMaterial.ImmersiveStyle.THIN, false);
+      const material = tabletAccount ? immersiveMaterialOf(uiMaterial.ImmersiveStyle.THIN, false) :
+        immersiveMaterialOf(uiMaterial.ImmersiveStyle.THICK, false);
       if (material === undefined) {
         return false;
       }
-      const ui: UIContext = this.getUIContext();
-      const items: WebContextMenuItem[] = labels.map((label: string, index: number): WebContextMenuItem => {
-        return {
-          label: label,
-          startIcon: this.accountMenuItemIcon(label, index),
-          run: (): void => this.selectWebAccountMenuItem(id, index)
-        };
+      const lines: string[] = rows.split('\n');
+      if (lines.length > 32 || lines.some((line: string): boolean => !/^[0-3][^\r\n]{1,80}$/.test(line))) {
+        return false;
+      }
+      const serial = ++this.webActionMenuSerial;
+      const items: WebContextMenuItem[] = [];
+      lines.forEach((line: string, index: number): void => {
+        const flags: number = Number(line.charAt(0));
+        const label: string = line.slice(1);
+        // Web 兜底可能已经插入关于项。只保留原生入口，其余动作仍按网页原始下标回放。
+        if (category === 'account' && label === '关于DSHM') { return; }
+        const nativeIndex: number = items.length;
+        items.push({
+          label: label, action: index,
+          startIcon: category === 'account' ? this.accountMenuItemIcon(label, nativeIndex) : undefined,
+          enabled: (flags & 1) === 0, selected: (flags & 2) !== 0,
+          run: (): void => this.selectWebActionMenuItem(serial, nativeIndex)
+        });
       });
-      // 原菜单的三个索引始终由网页处理。关于只关闭原菜单，不触发登录或退出。
-      items.push({
-        label: '语音伴随',
-        startIcon: this.accountMenuCompanionIcon(),
-        run: (): void => {
-          this.selectWebAccountMenuItem(id, -1);
-          this.launchCompanion();
-        }
-      });
-      items.push({
-        label: '关于DSHM',
-        startIcon: this.accountMenuAboutIcon(),
-        run: (): void => {
-          this.selectWebAccountMenuItem(id, -1);
-          this.aboutOpen = true;
-        }
-      });
-      const params: WebContextMenuPanelParams = { items: items, themeDark: this.themeMode === 'dark' };
-      const content = new ComponentContent<WebContextMenuPanelParams>(ui, wrapBuilder(WebContextMenuPanel), params);
-      const menu: WebAccountMenu = { content: content, requestId: id, action: -1, disposed: false };
-      this.webAccountMenu = menu;
-      const options: MenuOptions = {
-        placement: Placement.TopLeft,
-        systemMaterial: material,
-        onAppear: (): void => this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'account native appear'),
-        onDisappear: (): void => this.finishWebAccountMenu(menu, menu.action)
+      if (category === 'account') {
+        // 语音/屏幕伴随：拉起原生 CompanionAbility（上游 2026-12-22，PC/2in1）。
+        const companionIndex: number = items.length;
+        items.push({
+          label: '语音伴随',
+          startIcon: this.accountMenuCompanionIcon(),
+          action: -1,
+          run: (): void => {
+            this.launchCompanion();
+            this.selectWebActionMenuItem(serial, companionIndex);
+          }
+        });
+        // main 1.2.0：账号菜单末尾原生追加「关于DSHM」（等价于旧 WebAccountMenu 垫片的 addAbout）。
+        // 选中只关闭源网页菜单（action -1），不触发登录/退出，再开关于面板。
+        const aboutIndex: number = items.length;
+        items.push({
+          label: '关于DSHM',
+          startIcon: this.accountMenuAboutIcon(),
+          action: -1,
+          run: (): void => {
+            this.aboutTab = 'version';
+            this.aboutOpen = true;
+            this.selectWebActionMenuItem(serial, aboutIndex);
+          }
+        });
+      }
+      const menu: WebActionMenu = {
+        serial: serial, requestId: id, document: this.desktopWebDocument,
+        host: this.launchUrl, category: category, items: items,
+        placement: above ? Placement.TopLeft : Placement.BottomLeft,
+        material: material, themeDark: this.themeMode === 'dark',
+        action: -1, visible: false
+
       };
-      this.accountAnchorX = x * this.lastWebAreaWidth;
-      this.accountAnchorY = Math.max(0, y * this.lastWebAreaHeight - 4);
-      // 等头像锚点布局落定，否则首开仍然使用上次窗口尺寸下的坐标。
-      ui.postFrameCallback(new StartupFrameCallback((): void => {
-        if (this.webAccountMenu !== menu || menu.disposed) { return; }
-        try {
-          ui.getPromptAction().openMenu(content, { id: 'dshm-account-anchor' }, options)
-            .catch((): void => this.finishWebAccountMenu(menu, -2));
-        } catch (_) {
-          this.finishWebAccountMenu(menu, -2);
-        }
-      }));
+      this.webActionFocus = undefined;
+      this.webActionMenu = menu;
+      this.webActionAnchor = { x: x * this.lastWebAreaWidth, y: y * this.lastWebAreaHeight };
+      this.webActionMenuVisible = true;
+      this.webActionMenuOpening(menu);
       return true;
     } catch (e) {
-      if (this.webAccountMenu !== undefined) {
-        this.finishWebAccountMenu(this.webAccountMenu, -2);
+      if (this.webActionMenu !== undefined) {
+        this.finishWebActionMenu(this.webActionMenu, -2);
       }
       return false;
+    }
+  }
+
+  private webActionMenuOwned(menu: WebActionMenu): boolean {
+    return this.webActionMenu === menu && menu.serial === this.webActionMenuSerial &&
+      menu.document === this.desktopWebDocument && menu.host === this.launchUrl;
+  }
+
+  private webActionMenuOptions(): CustomPopupOptions {
+    const menu: WebActionMenu | undefined = this.webActionMenu;
+    const options: CustomPopupOptions = {
+      builder: (): void => { if (menu !== undefined) { this.WebActionMenuBody(menu); } },
+      placement: menu === undefined ? Placement.BottomLeft : menu.placement,
+      enableArrow: false,
+      mask: false,
+      autoCancel: true,
+      focusable: true,
+      onWillDismiss: (action: DismissPopupAction): void => {
+        const current = menu;
+        if (current === undefined || !this.webActionMenuOwned(current)) {
+          action.dismiss();
+          return;
+        }
+        this.webActionMenuWillDismiss(current, action);
+      },
+      onStateChange: (event: PopupStateChangeParam): void => {
+        const current = menu;
+        if (current === undefined || !this.webActionMenuOwned(current)) { return; }
+        this.webActionMenuState(current, event);
+      }
+    };
+    if (menu !== undefined && menu.material !== undefined) { options.systemMaterial = menu.material; }
+    return options;
+  }
+
+  @Builder
+  private webActionItemContent(item: WebContextMenuItem) {
+    // 对齐 DSH 原生菜单：min-height 40、8×10 内边距、8 间距、14px/22px 字体，菜单宽度 124–280。
+    Row({ space: 8 }) {
+      if (item.startIcon !== undefined) {
+        Image(item.startIcon)
+          .width(14)
+          .height(14)
+          .objectFit(ImageFit.Contain)
+      }
+      Text(item.label)
+        .fontSize(Fs.SECONDARY)
+        .lineHeight(WEB_MENU_LINE_HEIGHT)
+    }
+    .height(40)
+    .constraintSize({ minWidth: 124, maxWidth: 280 })
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private WebActionMenuBody(menu: WebActionMenu) {
+    WithTheme({ colorMode: menu.themeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Menu() {
+        ForEach(menu.items, (item: WebContextMenuItem, index: number): void => {
+          MenuItem(() => { this.webActionItemContent(item) })
+            .enabled(item.enabled !== false)
+            .selectIcon(item.selected === true)
+            .selected(item.selected === true)
+            .id(this.webActionItemId(menu, index))
+            .onKeyPreIme((event: KeyEvent): boolean => this.webActionBoundaryKey(event, menu, index))
+            .onChange((): void => { item.run(); })
+        }, (item: WebContextMenuItem, index: number): string => `${menu.serial}:${index}:${item.label}`)
+      }
+    }
+  }
+
+  private webActionItemId(menu: WebActionMenu, index: number): string {
+    return 'dshm-web-action-item-' + menu.serial + '-' + index;
+  }
+
+  private webActionBoundaryKey(event: KeyEvent, menu: WebActionMenu, index: number): boolean {
+    if (event.type !== KeyType.Down || event.metaKey === 1 ||
+      event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true ||
+      !this.webActionMenuOwned(menu) || !this.webActionMenuVisible || menu.action !== -1) { return false; }
+    const key = event.keyCode;
+    const item = menu.items[index];
+    if (item === undefined || item.enabled === false) { return false; }
+    if (key === KeyCode.KEYCODE_TAB) {
+      if (event.getModifierKeyState?.(['Shift']) === true) {
+        this.queueWebActionMenuClose(menu, -5);
+      } else {
+        this.selectWebActionMenuItem(menu.serial, index);
+      }
+      event.stopPropagation();
+      return true;
+    }
+    if (key !== KeyCode.KEYCODE_DPAD_UP && key !== KeyCode.KEYCODE_DPAD_DOWN &&
+      key !== KeyCode.KEYCODE_MOVE_HOME && key !== KeyCode.KEYCODE_MOVE_END) { return false; }
+    const first = menu.items.findIndex((entry: WebContextMenuItem): boolean => entry.enabled !== false);
+    let last = menu.items.length - 1;
+    while (menu.items[last].enabled === false) { last--; }
+    let target = index;
+    if (key === KeyCode.KEYCODE_MOVE_HOME || (key === KeyCode.KEYCODE_DPAD_DOWN && index === last)) {
+      target = first;
+    } else if (key === KeyCode.KEYCODE_MOVE_END || (key === KeyCode.KEYCODE_DPAD_UP && index === first)) {
+      target = last;
+    } else {
+      return false;
+    }
+    if (target !== index) {
+      try {
+        this.getUIContext().getFocusController().requestFocus(this.webActionItemId(menu, target));
+      } catch (_) {
+        return false;
+      }
+    }
+    event.stopPropagation();
+    return true;
+  }
+
+  private focusWebActionFirstItem(menu: WebActionMenu, attempt: number): void {
+    this.getUIContext().postFrameCallback(new WebActionMenuFrame((): void => {
+      if (!this.webActionMenuOwned(menu) || !this.webActionMenuVisible || !menu.visible ||
+        menu.action !== -1 || this.webActionKeyboard === menu) { return; }
+      const index = menu.items.findIndex((item: WebContextMenuItem): boolean => item.enabled !== false);
+      if (index < 0) { return; }
+      try {
+        const focus = this.getUIContext().getFocusController();
+        focus.requestFocus(this.webActionItemId(menu, index));
+        focus.activate(true, false);
+        this.webActionKeyboard = menu;
+      } catch (_) {
+        if (attempt < 2) { this.focusWebActionFirstItem(menu, attempt + 1); }
+      }
+    }));
+  }
+
+  private releaseWebActionKeyboard(menu: WebActionMenu | undefined, active: boolean): void {
+    if (menu === undefined || this.webActionKeyboard !== menu) { return; }
+    this.webActionKeyboard = undefined;
+    try {
+      this.getUIContext().getFocusController().activate(active, true);
+    } catch (_) {}
+  }
+
+  private webActionMenuOpening(menu: WebActionMenu): void {
+    this.getUIContext().postDelayedFrameCallback(new WebActionMenuFrame((): void => {
+      if (!this.webActionMenuOwned(menu) || menu.visible) { return; }
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', menu.category + ' native fallback');
+      this.finishWebActionMenu(menu, -2);
+    }), 450);
+  }
+
+  private webActionMenuWillDismiss(menu: WebActionMenu, action: DismissPopupAction): void {
+    if (menu.action === -1) {
+      menu.action = action.reason === DismissReason.PRESS_BACK ? -3 :
+        action.reason === DismissReason.TOUCH_OUTSIDE ? -4 : -1;
+    }
+    action.dismiss();
+  }
+
+  private webActionMenuState(menu: WebActionMenu, event: PopupStateChangeParam): void {
+    if (event.isVisible) {
+      menu.visible = true;
+      this.focusWebActionFirstItem(menu, 0);
+      this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', menu.category + ' native appear');
+      return;
+    }
+    if (menu.visible || menu.action !== -1) {
+      this.finishWebActionMenu(menu, menu.action);
     }
   }
 
@@ -9095,59 +10250,84 @@ struct WebApp {
     }
   }
 
-  private selectWebAccountMenuItem(id: number, action: number): void {
-    const menu = this.webAccountMenu;
-    if (menu === undefined || menu.requestId !== id || menu.action !== -1) {
-      return;
-    }
+  private selectWebActionMenuItem(serial: number, action: number): void {
+    const menu = this.webActionMenu;
+    if (menu === undefined || menu.serial !== serial || !this.webActionMenuOwned(menu) || menu.action !== -1) { return; }
+    const item = menu.items[action];
+    if (item === undefined || item.enabled === false) { return; }
+    const result: number = item.action !== undefined ? item.action : action;
+    this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'native action menu select ' + action);
+    this.queueWebActionMenuClose(menu, result);
+  }
+
+  private queueWebActionMenuClose(menu: WebActionMenu, action: number): void {
     menu.action = action;
-    this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `account native select ${action}`);
-    this.dismissWebAccountMenu(menu);
+    this.webActionMenuVisible = false;
+    this.getUIContext().postDelayedFrameCallback(new WebActionMenuFrame((): void => {
+      if (this.webActionMenuOwned(menu)) { this.finishWebActionMenu(menu, action); }
+    }), 450);
   }
 
-  private closeWebAccountMenu(): void {
-    const menu = this.webAccountMenu;
-    this.webAccountMenu = undefined;
-    if (menu !== undefined) {
-      this.dismissWebAccountMenu(menu);
-    }
+  private closeWebActionMenu(): void {
+    // The caller changes or destroys the bound document.
+    this.releaseWebActionKeyboard(this.webActionKeyboard, false);
+    this.webActionMenu = undefined;
+    this.webActionMenuVisible = false;
+    this.webActionFocus = undefined;
   }
 
-  private dismissWebAccountMenu(menu: WebAccountMenu): void {
-    try {
-      this.getUIContext().getPromptAction().closeMenu(menu.content).catch((): void => {
-        this.finishWebAccountMenu(menu, menu.action);
-      });
-    } catch (e) {
-      this.finishWebAccountMenu(menu, menu.action);
-    }
+  private abandonWebActionFocus(): void {
+    const menu = this.webActionFocus;
+    if (menu === undefined) { return; }
+    this.webActionFocus = undefined;
+    this.notifyWebActionMenu(menu, -1);
   }
 
-  private finishWebAccountMenu(menu: WebAccountMenu, action: number): void {
-    if (menu.disposed) {
+  private restoreWebFocus(menu: WebActionMenu, attempt: number): void {
+    this.getUIContext().postFrameCallback(new WebActionMenuFrame((): void => {
+      if (this.webActionFocus !== menu) { return; }
+      if (menu.serial !== this.webActionMenuSerial || !this.currentDesktopWebDocument(menu.host, menu.document)) {
+        this.webActionFocus = undefined;
+        return;
+      }
+      try {
+        this.getUIContext().getFocusController().requestFocus('dshm-web-view');
+      } catch (e) {
+        if (attempt < 2) { this.restoreWebFocus(menu, attempt + 1); return; }
+      }
+      if (this.webActionFocus !== menu) { return; }
+      this.webActionFocus = undefined;
+      this.notifyWebActionMenu(menu, menu.action);
+    }));
+  }
+
+  private finishWebActionMenu(menu: WebActionMenu, action: number): void {
+    if (!this.webActionMenuOwned(menu)) { return; }
+    const keyboardReturn = action === -3 || action === -5;
+    this.releaseWebActionKeyboard(menu, keyboardReturn);
+    this.webActionMenu = undefined;
+    this.webActionMenuVisible = false;
+    if (keyboardReturn) {
+      this.webActionFocus = menu;
+      this.restoreWebFocus(menu, 0);
       return;
     }
-    menu.disposed = true;
+    this.notifyWebActionMenu(menu, action);
+  }
+
+  private notifyWebActionMenu(menu: WebActionMenu, action: number): void {
+    if (menu.serial !== this.webActionMenuSerial || !this.currentDesktopWebDocument(menu.host, menu.document)) { return; }
     try {
-      menu.content.dispose();
-    } catch (e) {
-      // 窗口销毁时系统可能已释放内容。
-    }
-    if (this.webAccountMenu !== menu) {
-      return;
-    }
-    this.webAccountMenu = undefined;
-    try {
-      this.controller.runJavaScript(`window.__DSHM_ACCOUNT_MENU__?.finish(${menu.requestId}, ${action});`)
+      this.controller.runJavaScript(`window.__DSHM_ACTION_MENU__?.finish(${menu.requestId}, ${action});`)
         .catch((): void => {});
     } catch (e) {
-      // 导航后旧文档可能已经销毁。
+      // The native window may have lost its Web controller during teardown.
     }
   }
 
   /**
    * 收菜单（幂等）：告诉 ArkWeb「菜单已关」（closeContextMenu），网页恢复交互。
-   * webMenuClosed 防「菜单项点击」与「onDisappear」双路径重入。
+   * webMenuClosed 让正常退场和打开失败的清理共享同一条路径。
    */
   private dismissWebContextMenu(): void {
     if (this.webMenuClosed) {
@@ -9169,21 +10349,21 @@ struct WebApp {
   private disposeWebMenuContent(): void {
     const c: ComponentContent<WebContextMenuPanelParams> | undefined = this.webMenuContent;
     this.webMenuContent = undefined;
+    this.webMenuItemSelected = false;
+    this.webMenuPost = undefined;
     if (c !== undefined) {
-      try {
-        c.dispose();
-      } catch (e) {
-        // 已释放
-      }
+      disposeOverlayContent(c);
     }
   }
 
   /**
-   * 菜单项点击的统一收尾：ArkWeb 动作 → closeContextMenu → closeMenu → 后置动作。
-   * 顺序依据 web.d.ts：result 里没有别的调用时须主动 closeContextMenu 收菜单；
-   * 我们自己的 openMenu 菜单由 closeMenu 收，onDisappear 再做幂等清场。
+   * 保留 ArkWeb 选区供当前操作使用。MenuItem 自己收起系统菜单，退场后释放
+   * ArkWeb 的菜单结果并执行打开链接、剪贴板等后置操作。
    */
   private runWebMenuItem(label: string, action?: () => void, post?: () => void): void {
+    if (this.webMenuItemSelected) return;
+    this.webMenuItemSelected = true;
+    this.webMenuPost = post;
     this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `item ${label}`);
     if (action !== undefined) {
       try {
@@ -9191,18 +10371,6 @@ struct WebApp {
       } catch (e) {
         // 动作失败也照常收菜单
       }
-    }
-    this.dismissWebContextMenu();
-    const c: ComponentContent<WebContextMenuPanelParams> | undefined = this.webMenuContent;
-    if (c !== undefined) {
-      try {
-        this.getUIContext().getPromptAction().closeMenu(c);
-      } catch (e) {
-        // 菜单已在关闭中
-      }
-    }
-    if (post !== undefined) {
-      post();
     }
   }
 
@@ -9249,7 +10417,7 @@ struct WebApp {
       if (link.length > 0) {
         // 打开链接不二次确认：菜单点击即明确意图，与 onLoadIntercept 直开口径一致
         items.push({
-          label: '打开链接',
+          label: $r('app.string.desktop_webapp_menu_open_link'),
           run: (): void => {
             this.runWebMenuItem('打开链接', undefined, (): void => {
               this.launchExternal(link);
@@ -9257,7 +10425,7 @@ struct WebApp {
           }
         });
         items.push({
-          label: '复制链接',
+          label: $r('app.string.desktop_webapp_menu_copy_link'),
           run: (): void => {
             this.runWebMenuItem('复制链接', undefined, (): void => {
               copyText(link).then((): void => {
@@ -9271,7 +10439,7 @@ struct WebApp {
       }
       if (isImage) {
         items.push({
-          label: '复制图片',
+          label: $r('app.string.desktop_webapp_menu_copy_image'),
           run: (): void => {
             this.runWebMenuItem('复制图片', (): void => {
               result.copyImage();
@@ -9281,7 +10449,7 @@ struct WebApp {
         // saveImage 是 API 24 起：API 23 设备上字段不存在，typeof 守卫
         if (typeof result.saveImage === 'function') {
           items.push({
-            label: '保存图片',
+            label: $r('app.string.desktop_webapp_menu_save_image'),
             run: (): void => {
               this.runWebMenuItem('保存图片', (): void => {
                 result.saveImage();
@@ -9293,7 +10461,7 @@ struct WebApp {
       if (editable) {
         if ((flags & ContextMenuEditStateFlags.CAN_CUT) !== 0) {
           items.push({
-            label: '剪切',
+            label: $r('app.string.desktop_webapp_menu_cut'),
             run: (): void => {
               this.runWebMenuItem('剪切', (): void => {
                 result.cut();
@@ -9303,7 +10471,7 @@ struct WebApp {
         }
         if ((flags & ContextMenuEditStateFlags.CAN_COPY) !== 0) {
           items.push({
-            label: '复制',
+            label: $r('app.string.desktop_webapp_menu_copy'),
             run: (): void => {
               this.runWebMenuItem('复制', (): void => {
                 result.copy();
@@ -9318,7 +10486,7 @@ struct WebApp {
          * 由 __DSHM_WEB_PASTE__ 垫片交给官方输入框，文字 / HTML / 图片都可。
          */
         items.push({
-          label: '粘贴',
+          label: $r('app.string.desktop_webapp_menu_paste'),
           run: (): void => {
             this.runWebMenuItem('粘贴', undefined, (): void => {
               this.pasteFromClipboard();
@@ -9327,7 +10495,7 @@ struct WebApp {
         });
         if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
           items.push({
-            label: '全选',
+            label: $r('app.string.desktop_webapp_menu_select_all'),
             run: (): void => {
               this.runWebMenuItem('全选', (): void => {
                 result.selectAll();
@@ -9338,7 +10506,7 @@ struct WebApp {
       } else {
         if ((flags & ContextMenuEditStateFlags.CAN_COPY) !== 0 && selText.length > 0) {
           items.push({
-            label: '复制',
+            label: $r('app.string.desktop_webapp_menu_copy'),
             run: (): void => {
               this.runWebMenuItem('复制', (): void => {
                 result.copy();
@@ -9350,6 +10518,16 @@ struct WebApp {
         if (items.length === 0 && (flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
           result.closeContextMenu();
           return true;
+        }
+        if ((flags & ContextMenuEditStateFlags.CAN_SELECT_ALL) !== 0) {
+          items.push({
+            label: $r('app.string.desktop_webapp_menu_select_all'),
+            run: (): void => {
+              this.runWebMenuItem('全选', (): void => {
+                result.selectAll();
+              });
+            }
+          });
         }
       }
       if (items.length === 0) {
@@ -9383,8 +10561,11 @@ struct WebApp {
         },
         onDisappear: (): void => {
           this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'dismiss');
+          const post: (() => void) | undefined = this.webMenuPost;
           this.dismissWebContextMenu();
+          this.setWebMenuSelectionMark(false);
           this.disposeWebMenuContent();
+          if (post !== undefined) post();
         }
       };
       if (mat !== undefined) {
@@ -9394,17 +10575,20 @@ struct WebApp {
         `show x=${px} y=${py} src=${param.getSourceType()} media=${param.getMediaType()} `
         + `link=${link.length > 0 ? 1 : 0} sel=${selText.length} editable=${editable ? 1 : 0} `
         + `flags=${flags} items=${items.length} mat=${mat !== undefined ? 1 : 0}`);
+      this.setWebMenuSelectionMark(true);
       ui.getPromptAction().openMenu(content, { id: 'dshm-web-menu-anchor' }, opts).then((): void => {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', 'open ok');
       }, (e: Error): void => {
         this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `open fail ${e.message}`);
         this.dismissWebContextMenu();
+        this.setWebMenuSelectionMark(false);
         this.disposeWebMenuContent();
       });
       return true;
     } catch (e) {
       // return false 路径不能调 closeContextMenu（系统默认菜单还要用 result）
       this.webMenuResult = undefined;
+      this.setWebMenuSelectionMark(false);
       this.disposeWebMenuContent();
       this.dirPickerBridge.writeDiagMarkerPublic('diag-webmenu', `fallback exception ${(e as Error).message}`);
       return false;
@@ -9430,18 +10614,6 @@ struct WebApp {
     return Math.max(152, this.decorPadRight + 16);
   }
 
-  @Builder
-  ProjectAboutSheet() {
-    WithTheme({ colorMode: this.themeMode === 'dark' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      AboutPanel({
-        coreVersion: this.dshCoreVersion(),
-        themeDark: this.themeMode === 'dark',
-        onLink: (url: string): void => this.openExternal(url, 'confirm'),
-        onClose: (): void => { this.aboutOpen = false; }
-      })
-    }
-  }
-
   /** Web 容器扩展进哪些非安全区：只有真的接管底部时才扩展（空数组 = 不扩展，API 明文无效果） */
   private bottomSafeAreaTypes(): Array<SafeAreaType> {
     return this.bottomInsetVp > 0 ? [SafeAreaType.SYSTEM] : [];
@@ -9451,16 +10623,65 @@ struct WebApp {
     return this.bottomInsetVp > 0 ? [SafeAreaEdge.BOTTOM] : [];
   }
 
+  /**
+   * 把资源键取成本地化**字符串**。
+   *
+   * 只给「必须是 string」的落点用（@State 文案、ShareOptions.title、版本读数）：
+   * Text / Button / AlertDialog 这类接受 ResourceStr 的属性仍直接传 `$r`，
+   * 本地化与格式化交给系统。
+   */
+  private textRes(res: Resource, arg?: string | number): string {
+    try {
+      const manager = this.getUIContext().getHostContext()?.resourceManager;
+      if (manager === undefined) {
+        return '';
+      }
+      return arg === undefined ? manager.getStringSync(res.id) : manager.getStringSync(res.id, arg);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /**
+   * 同 textRes，但取不到资源（无宿主上下文/异常/空串）时退回 ASCII 兜底。
+   * 第 21 轮 R21-1：目录选择/渲染退出的用户可见错误必须非空（空串在官方选择器契约里
+   * 等于"用户取消"），兜底不放中文，避免非中文环境再次显示中文。
+   */
+  private textResOr(res: Resource, fallback: string, arg?: string | number, arg2?: string | number): string {
+    let value: string = '';
+    try {
+      const manager = this.getUIContext().getHostContext()?.resourceManager;
+      if (manager !== undefined) {
+        if (arg !== undefined && arg2 !== undefined) {
+          value = manager.getStringSync(res.id, arg, arg2);
+        } else if (arg !== undefined) {
+          value = manager.getStringSync(res.id, arg);
+        } else {
+          value = manager.getStringSync(res.id);
+        }
+      }
+    } catch (e) {
+      value = '';
+    }
+    return value.length > 0 ? value : fallback;
+  }
+
   @Builder
   WorkspaceBrowserOverlay() {
     Column() {
       Column({ space: Sp.S }) {
-        Text('选择工作区')
+        Text($r('app.string.desktop_webapp_pick_workspace'))
+          .id('workspaceBrowserTitle')
+          .focusable(true)
+          .onFocus(() => {
+            this.workspaceBrowserFocusKey = 'workspaceBrowserTitle';
+          })
+          .accessibilityRole(AccessibilityRoleType.TEXT)
+          .accessibilityText($r('app.string.desktop_webapp_pick_workspace'))
           .fontSize(Fs.TITLE_M)
           .fontWeight(FontWeight.Bold)
           .width('100%')
-        Text(`当前系统 API ${deviceInfo.sdkApiVersion} 不提供任意文件夹选择能力。`
-          + '下面是本应用实际可读写的目录范围，可进入子目录或新建目录后选定。')
+        Text($r('app.string.desktop_webapp_api_no_folder_picker', String(deviceInfo.sdkApiVersion)))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           .width('100%')
@@ -9469,13 +10690,27 @@ struct WebApp {
           ForEach(this.workspaceBrowserRoots, (root: WorkspaceBrowserRoot, index: number) => {
             Button(root.label)
               .fontSize(Fs.CAPTION)
+              .labelStyle({
+                maxLines: 1,
+                overflow: TextOverflow.Ellipsis,
+                minFontSize: Fs.CAPTION_XS,
+                maxFontSize: Fs.CAPTION,
+                heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+              })
               .backgroundColor(index === this.workspaceBrowserRootIndex
-                ? $r('sys.color.background_primary') : $r('sys.color.background_secondary'))
+                ? $r('app.color.desktop_surface_layer1') : $r('app.color.desktop_surface_hover'))
               .fontColor(index === this.workspaceBrowserRootIndex
-                ? $r('sys.color.brand') : $r('sys.color.font_secondary'))
+                ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary'))
+              .accessibilitySelected(index === this.workspaceBrowserRootIndex)
+              .id('workspaceBrowserRoot-' + index)
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserRoot-' + index;
+              })
               .onClick(() => {
                 this.workspaceBrowserSwitchRoot(index);
               })
+              .type(ButtonType.Normal).borderRadius(Radius.M).height(28)
           }, (root: WorkspaceBrowserRoot) => root.path)
         }
         .width('100%')
@@ -9490,90 +10725,166 @@ struct WebApp {
         Scroll() {
           Column({ space: Sp.XS }) {
             if (this.workspaceBrowserDirs.length === 0) {
-              Text('（这一层没有子目录）')
+              Text($r('app.string.desktop_webapp_no_subfolders'))
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
             }
-            ForEach(this.workspaceBrowserDirs, (name: string) => {
-              Row({ space: Sp.S }) {
-                SymbolGlyph($r('sys.symbol.folder'))
-                  .fontSize(16) // token-exempt: 目录行图标尺寸
-                  .fontColor([$r('sys.color.brand')])
-                Text(name)
-                  .fontSize(Fs.SECONDARY)
-                  .layoutWeight(1)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(14) // token-exempt: 目录行箭头尺寸
-                  .fontColor([$r('sys.color.font_tertiary')])
+            ForEach(this.workspaceBrowserDirs, (name: string, index: number) => {
+              /* 目录行改 Button：键盘可聚焦激活，读屏按「按钮 + 目录名」播报。 */
+              Button() {
+                Row({ space: Sp.S }) {
+                  Image($r('app.media.dsh_file_folder'))
+                    .width(16).height(16).supportSvg2(true) // token-exempt: 目录行图标尺寸
+                    .accessibilityLevel('no')
+
+                  Text(name)
+                    .fontSize(Fs.SECONDARY)
+                    .fontColor($r('sys.color.font_primary'))
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Image($r('app.media.dsh_browser_chevron_right_outline'))
+                    .width(14).height(14).supportSvg2(true) // token-exempt: 目录行箭头尺寸
+                    .accessibilityLevel('no')
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.Start)
               }
               .width('100%')
               .padding(Sp.S)
               .borderRadius(Radius.S)
-              .backgroundColor($r('sys.color.background_primary'))
+              .backgroundColor($r('app.color.desktop_surface_layer1'))
+              .accessibilityRole(AccessibilityRoleType.BUTTON)
+              .accessibilityText(name)
+              .id('workspaceBrowserDir-' + index)
+              .focusable(true)
+              .onFocus(() => {
+                this.workspaceBrowserFocusKey = 'workspaceBrowserDir-' + index;
+              })
               .onClick(() => {
                 this.workspaceBrowserEnter(name);
               })
+              .type(ButtonType.Normal)
             }, (name: string) => name)
           }
           .width('100%')
         }
+        .fadingEdge(true)
         .height(240) // token-exempt: 工作区浏览器目录列表固定高度
         .width('100%')
 
         if (this.workspaceBrowserNote.length > 0) {
           Text(this.workspaceBrowserNote)
             .fontSize(Fs.CAPTION)
-            .fontColor($r('sys.color.warning'))
+            .fontColor($r('app.color.desktop_state_warn_label'))
             .width('100%')
         }
 
         Row({ space: Sp.S }) {
-          Button('上一级')
+          Button($r('app.string.desktop_webapp_up_one_level'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_primary'))
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
+            .backgroundColor($r('app.color.desktop_surface_hover'))
             .fontColor($r('sys.color.font_primary'))
+            .id('workspaceBrowserUp')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserUp';
+            })
             .onClick(() => {
               this.workspaceBrowserUp();
             })
-          Button('新建目录')
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          Button($r('app.string.desktop_webapp_new_folder'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_primary'))
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
+            .backgroundColor($r('app.color.desktop_surface_hover'))
             .fontColor($r('sys.color.font_primary'))
+            .id('workspaceBrowserNewFolder')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserNewFolder';
+            })
             .onClick(() => {
               this.workspaceBrowserCreate();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
 
         Row({ space: Sp.S }) {
-          Button('取消')
+          Button($r('app.string.desktop_common_cancel'))
             .layoutWeight(1)
-            .backgroundColor($r('sys.color.background_secondary'))
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
+            .backgroundColor($r('app.color.desktop_surface_hover'))
             .fontColor($r('sys.color.font_primary'))
+            .id('workspaceBrowserCancel')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserCancel';
+            })
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: null, error: '' });
             })
-          Button('就选这个目录')
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          Button($r('app.string.desktop_webapp_use_this_folder'))
             .layoutWeight(1)
+            .labelStyle({
+              maxLines: 1,
+              overflow: TextOverflow.Ellipsis,
+              minFontSize: Fs.CAPTION_XS,
+              maxFontSize: Fs.BODY,
+              heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST
+            })
+            .id('workspaceBrowserConfirm')
+            .focusable(true)
+            .onFocus(() => {
+              this.workspaceBrowserFocusKey = 'workspaceBrowserConfirm';
+            })
             .onClick(() => {
               this.closeWorkspaceBrowser({ path: this.workspaceBrowserPath, error: '' });
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
       }
       .width('100%')
       .padding(Sp.L)
       .borderRadius(Radius.L)
-      .backgroundColor($r('sys.color.background_secondary'))
+      .backgroundColor($r('app.color.desktop_surface_layer2'))
     }
     .width('100%')
     .height('100%')
     .justifyContent(FlexAlign.Center)
     .padding(HarmonySpacing.CONTAINER)
     .backgroundColor('#66000000') // token-exempt: 原生模态遮罩
+    /* 模态焦点隔离：拦截触控穿透，聚焦入口/键盘事件留在弹层（Tab 循环、Escape 取消）。 */
+    .hitTestBehavior(HitTestMode.Default)
+    .focusable(true)
+    .defaultFocus(true)
+    .onKeyEvent((event: KeyEvent): boolean => this.handleWorkspaceBrowserKey(event))
+    /* 对话框语义 + 可读名称（标题同文）；子按钮保持独立可聚焦，不合并成单节点。 */
+    .accessibilityRole(AccessibilityRoleType.DIALOG)
+    .accessibilityText($r('app.string.desktop_webapp_pick_workspace'))
   }
 
   private async runScanQr(): Promise<void> {
@@ -9688,6 +10999,15 @@ struct WebApp {
           src: this.startupWebPrepared ? STARTUP_BLANK_URL : this.launchUrl,
           controller: this.controller
         })
+          .id('dshm-web-view')
+          /* 原生模态（目录回退弹层 / 云同步浮层）打开时，底层 Web 禁交互、禁焦并移出读屏树（关闭后恢复）。 */
+          .enabled(!this.nativeModalOpen())
+          .focusable(!this.nativeModalOpen())
+          .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) { this.abandonWebActionFocus(); }
+            finishWebTouchFeedback(event, this.controller);
+          })
           .attributeModifier(WEB_CONTEXT_MENU_COMPAT)
           .onTouch((event: TouchEvent): void => { this.trackTitleDrag(event); })
           // 沉浸光感·混合承载（2026-11-17）：网页右键/长按菜单由应用侧接管，
@@ -9746,7 +11066,13 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'openCompanion', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture',
+              'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview',
+              'openFileLocation', 'writeGlassDiag', 'openWebActionMenu', 'openWebPicker', 'updateWebPicker', 'closeWebPicker',
+              'openProjectAbout', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack',
+              'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText',
+              'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard',
+              'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'openCompanion', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)
@@ -9780,7 +11106,11 @@ struct WebApp {
             this.cancelNativeCapture();
             // 【顺序不可换】上一行必须是本回调的第一个动作（`check-native-capture-lifecycle`
             // 的主检和变异体依赖此顺序）。
-            this.closeWebAccountMenu();
+            this.closeWebActionMenu();
+            this.desktopWebPicker.close();
+            this.desktopWebDocument++;
+            this.skinStorageSignalNonce = '';
+            this.skinStorageSignalOrigin = '';
             if (this.isStartupBlankNavigation(event.url)) {
               return;
             }
@@ -9865,6 +11195,7 @@ struct WebApp {
                 this.errorText);
               return;
             }
+            this.installDesktopSkinStorageSignal(event.url);
             if (this.startupWebPrepared && !this.everReady) {
               try {
                 this.controller.clearHistory();
@@ -9882,6 +11213,7 @@ struct WebApp {
              * 「新建会话」按钮属于侧栏常驻 DOM，页面加载完成即可点；SPA 内部路由不影响它。
              */
             this.webReady = true;
+            this.openDesktopWorkspaceSession();
             this.scheduleViewportReconcile('page-end');
             this.schedulePostLoadSettle();
             if (this.pendingLaunchAction.length > 0) {
@@ -9960,6 +11292,9 @@ struct WebApp {
               return false;
             }
             const msg: ConsoleMessage = event.message;
+            if (this.relayDesktopSkinStorageSignal(msg.getMessage())) {
+              return true;
+            }
             if (this.acceptDesktopWorkbenchPaint(msg.getMessage())) {
               return true;
             }
@@ -9990,7 +11325,8 @@ struct WebApp {
               this.isStartupBlankNavigation(event.request.getRequestUrl())) {
               return;
             }
-            this.fail(`主资源加载失败：${event.error.getErrorInfo()}`);
+            this.fail(this.textRes($r('app.string.desktop_webapp_error_main_resource'),
+              event.error.getErrorInfo()));
           })
           /*
            * 【2026-11-27 崩溃自愈】ArkWeb 渲染进程可能因引擎缺陷异常退出：
@@ -10013,7 +11349,9 @@ struct WebApp {
             this.preparedLaunchUrl = '';
             this.dirPickerBridge.writeDiagMarkerPublic('diag-web-render-exit',
               `reason=${event.renderExitReason}（清 preparedLaunchUrl，强制完整重载）`);
-            this.fail(`页面渲染进程异常退出（${event.renderExitReason}）`);
+            this.fail(this.textResOr($r('app.string.desktop_webapp_render_exit'),
+              `The page renderer exited unexpectedly (${event.renderExitReason})`,
+              String(event.renderExitReason)));
           })
           .onHttpErrorReceive((event?: OnHttpErrorReceiveEvent) => {
             if (event === undefined || !event.request.isMainFrame() ||
@@ -10022,9 +11360,9 @@ struct WebApp {
             }
             const code: number = event.response.getResponseCode();
             if (code === 401) {
-              this.fail('Host 拒绝了本次令牌（401）：核心可能已重启，请重试。');
+              this.fail(this.textRes($r('app.string.desktop_webapp_error_token_rejected')));
             } else {
-              this.fail(`Host 返回 HTTP ${code}`);
+              this.fail(this.textRes($r('app.string.desktop_webapp_error_http_status'), code));
             }
           })
           .onAreaChange((_oldValue: Area, newValue: Area) => {
@@ -10053,19 +11391,13 @@ struct WebApp {
         .hitTestBehavior(HitTestMode.None)
         .id('dshm-web-menu-anchor')
 
-      // 账号菜单使用头像按钮左上角作锚。独立于右键菜单，系统按实际菜单高度向上排。
       Column()
         .width(1)
         .height(1)
-        .position({ x: this.accountAnchorX, y: this.accountAnchorY })
+        .position(this.webActionAnchor)
         .hitTestBehavior(HitTestMode.None)
-        .id('dshm-account-anchor')
-        .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), {
-          preferType: SheetType.CENTER, width: 460, height: 448, showClose: false, dragBar: false,
-          systemMaterial: dialogMaterial(),
-          onDisappear: (): void => { this.aboutOpen = false; }
-        })
-
+        .id('dshm-web-action-anchor')
+        .bindPopup(this.webActionMenuVisible, this.webActionMenuOptions())
 
       // 启动等待画面（BOOTING **与 LOADING**）：品牌标（透明底 logo_dark）淡入后进入
       // 常驻呼吸循环，线性进度条推进，直到就绪/失败。
@@ -10148,6 +11480,8 @@ struct WebApp {
         })
         .hitTestBehavior(this.desktopStartupComplete ? HitTestMode.None : HitTestMode.Default)
         .id('dshm-startup-progress')
+        .enabled(!this.nativeModalOpen())
+        .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
         .onAppear(() => {
           this.startBrandAnimation();
         })
@@ -10162,10 +11496,61 @@ struct WebApp {
         })
       }
 
+      /*
+       * 从原生工作台切到 WebUI 的返回入口（2026-12-06）。
+       *
+       * 背景：官方 WebUI 全窗形态没有原生顶栏，WebApp 自己的三点菜单里那条
+       * 「返回原生工作台」入口在桌面壳下根本不可达 —— 用户切进 WebUI 后**只能**
+       * force-stop 重启才能回原生，交接因此变成单程票。这里给一条常驻的玻璃胶囊：
+       * 只在「本次是从原生带交接进来」时出现（webCameFromNative —— 交接串消费后立刻
+       * 被清空，不能用它当判据），点击走 openDesktopWorkspace()，把 DOM 草稿读回去
+       * 再切页，交接闭环。用 Button 而不是给 Row 挂 onClick：只有前者带按钮语义，
+       * 读屏才会把它念成可点区域。
+       * 背景色刻意用半透明黑 + 白字，不跟随明暗，避免在任意网页底色上失去对比度。
+       */
+      if (this.webCameFromNative) {
+        Column() {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 6 }) {
+              Image($r('app.media.dsh_browser_chevron_left_outline'))
+                .width(13).height(13).supportSvg2(true)
+                // 第 21 轮 R21-1（暗色审计 #1）：胶囊固定半透明黑底 + 白字（Text 用 font_on_primary），
+                // 箭头必须同色；烘焙描边 #61666B 在浅色 #666666 合成底上仅 1.01:1，几乎不可见。
+                .colorFilter($r('sys.color.font_on_primary'))
+                .accessibilityLevel('no')
+              Text($r('app.string.desktop_back_to_native'))
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_on_primary'))
+            }
+          }
+          .padding({ left: 12, right: 14, top: 7, bottom: 7 })
+          .borderRadius(Radius.PILL)
+          .backgroundColor($r('app.color.desktop_back_native_scrim'))
+          // 只有 Button 带按钮语义，读屏才会把整颗胶囊念成可点区域。
+          .accessibilityText($r('app.string.desktop_back_to_native'))
+          .onClick(() => {
+            this.openDesktopWorkspace();
+          })
+          .key('desktopBackToNative')
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.End)
+        .alignItems(HorizontalAlign.Start)
+        /*
+         * 抬到侧栏账号行上方（底部留 44vp）：贴底会正好压住「蒋怡鑫」那一行。
+         * 这一带是侧栏的空白区，浮在上面既不遮内容，也离导航习惯区域不远。
+         */
+        .padding({ left: 12, bottom: 44 })
+        .hitTestBehavior(HitTestMode.Transparent)
+        .enabled(!this.nativeModalOpen())
+        .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
+      }
+
       // 错误覆盖层（ERROR）：盖在 Web 之上，保留重试入口
       if (this.phase === WebPhase.ERROR) {
         Column({ space: 14 }) {
-          Text('无法连接本地核心')
+          Text($r('app.string.desktop_web_error_connect_title'))
             .fontSize(Fs.TITLE_M)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('sys.color.font_primary'))
@@ -10173,20 +11558,38 @@ struct WebApp {
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .textAlign(TextAlign.Center)
-          Button('重试')
+          Button($r('app.string.desktop_web_error_retry'))
+            .enabled(!this.nativeModalOpen())
+            .focusable(!this.nativeModalOpen())
             .onClick(() => {
               this.retry();
             })
+            .type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
         .padding(24)
-        .backgroundColor($r('sys.color.background_primary'))
+        .backgroundColor($r('app.color.desktop_surface_layer1'))
+        .enabled(!this.nativeModalOpen())
+        .accessibilityLevel(this.nativeModalOpen() ? 'no-hide-descendants' : 'auto')
         .expandSafeArea(this.bottomSafeAreaTypes(), this.bottomSafeAreaEdges())
       }
       if (this.workspaceBrowserOpen) {
         this.WorkspaceBrowserOverlay()
+      }
+      /*
+       * 「关于」浮层：两个独立入口（版本信息 / 开源组件声明），由顶栏「关于」菜单直接定位，
+       * 清单来自 rawfile/licenses/OSS-NOTICES.json（构建期由 tools/gen-oss-notices.mjs
+       * 从**实际随包内容**生成），本面板只读不写。
+       */
+      if (this.aboutOpen) {
+        AboutPanel({
+          coreVersion: this.dshCoreVersion(),
+          initialTab: this.aboutTab,
+          themeDark: this.themeMode === 'dark',
+          onClose: (): void => { this.closeProjectAbout(); }
+        })
       }
       /*
        * 华为账号与云同步（2026-10-29，docs/299/300）。
@@ -10199,6 +11602,7 @@ struct WebApp {
           onClose: (): void => {
             this.cloudSyncOpen = false;
             this.cloudSyncAutoLogin = false;
+            this.restoreShellFocus();
           }
         })
       }

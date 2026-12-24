@@ -68,20 +68,51 @@ export struct ToolCard {
           : ''),
       bodyTruncatedHint: this.diffTextLines().length > 0
         ? (this.diffOf() !== null && this.diffOf()!.truncated
-          ? '▸ 对照较长，已按上限截断' : '')
+          ? this.res($r('app.string.desktop_tool_diff_truncated')) : '')
         : (previewOutput(this.item.toolOutput).truncated
-          ? `▸ 查看完整输出（共 ${previewOutput(this.item.toolOutput).totalLength} 字符）`
+          ? this.resNum($r('app.string.desktop_tool_output_full'), previewOutput(this.item.toolOutput).totalLength)
           : ''),
       collapsedHint: this.diffOf() !== null
-        ? `▸ 查看改动 +${this.diffOf()!.added} −${this.diffOf()!.removed}`
-        : (this.item.toolOutput.length > 0 ? '▸ 查看结果' : ''),
+        ? this.resPair($r('app.string.desktop_tool_view_diff'), this.diffOf()!.added, this.diffOf()!.removed)
+        : (this.item.toolOutput.length > 0 ? this.res($r('app.string.desktop_tool_view_result')) : ''),
       expanded: this.expanded
         || presentTool(this.item, toolStateLabel(this.item.toolState)).defaultExpanded,
-      a11y: presentTool(this.item, toolStateLabel(this.item.toolState)).a11y,
+      a11y: this.joinParts(presentTool(this.item, toolStateLabel(this.item.toolState)).a11y),
       onToggle: () => {
         this.onToggle();
       }
     })
+  }
+
+  // ── 资源文案 → 字符串（`NativeCard` 的各段只收 string）────────────────────
+
+  private res(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resNum(res: Resource, n: number): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, n) ?? '';
+  }
+
+  private resPair(res: Resource, a: number, b: number): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a, b) ?? '';
+  }
+
+  /** 纯文本 / 资源统一解析（标签与状态已本地化为 `ResourceStr`） */
+  private resText(value: ResourceStr): string {
+    if (typeof value === 'string') {
+      return value;
+    }
+    return this.res(value);
+  }
+
+  /** 无障碍文案是片段数组：按顺序解析并拼接 */
+  private joinParts(parts: ResourceStr[]): string {
+    let out: string = '';
+    for (let i = 0; i < parts.length; i++) {
+      out += this.resText(parts[i]);
+    }
+    return out;
   }
 
   private diffOf(): DiffPresentation | null {
@@ -107,7 +138,7 @@ export struct ToolCard {
       } else if (kind === 'removed') {
         out.push('- ' + p.lines[i].text);
       } else if (kind === 'skipped') {
-        out.push(`  ⋯ 省略 ${p.lines[i].skipped} 行未改动`);
+        out.push('  ' + this.resNum($r('app.string.desktop_tool_diff_skipped'), p.lines[i].skipped));
       } else {
         out.push('  ' + p.lines[i].text);
       }
@@ -129,35 +160,35 @@ export struct ToolCard {
 
   private toolBadge(): string {
     const p: ToolPresentation = presentTool(this.item, toolStateLabel(this.item.toolState));
-    const state: string = toolStateLabel(this.item.toolState);
-    return p.kind === ToolKind.GENERIC ? state : `${p.kindLabel} · ${state}`;
+    const state: string = this.resText(toolStateLabel(this.item.toolState));
+    return p.kind === ToolKind.GENERIC ? state : `${this.resText(p.kindLabel)} · ${state}`;
   }
 
   private toolIcon(kind: ToolKind): Resource {
     if (kind === ToolKind.TERMINAL) {
-      return $r('sys.symbol.code');
+      return $r('app.media.dsh_file_type_code');
     }
     if (kind === ToolKind.READ) {
-      return $r('sys.symbol.doc_text');
+      return $r('app.media.dsh_file_type_markdown');
     }
     if (kind === ToolKind.WRITE) {
-      return $r('sys.symbol.square_and_pencil');
+      return $r('app.media.dsh_dock_edit');
     }
     if (kind === ToolKind.EDIT) {
-      return $r('sys.symbol.pencil_line');
+      return $r('app.media.dsh_dock_edit');
     }
     if (kind === ToolKind.SEARCH) {
-      return $r('sys.symbol.magnifyingglass');
+      return $r('app.media.dsh_workspace_search_outline');
     }
     if (kind === ToolKind.WEB) {
-      return $r('sys.symbol.link');
+      return $r('app.media.dsh_browser_link_outline');
     }
     if (kind === ToolKind.IMAGE) {
-      return $r('sys.symbol.picture');
+      return $r('app.media.dsh_file_type_image');
     }
     if (kind === ToolKind.ASK) {
-      return $r('sys.symbol.questionmark_circle');
+      return $r('app.media.dsh_question_outline');
     }
-    return $r('sys.symbol.wrench_and_screwdriver');
+    return $r('app.media.dsh_settings_plugins');
   }
 }

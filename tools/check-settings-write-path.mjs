@@ -8,11 +8,12 @@ import { settingsControllerSource, controllerFile } from './lib/settings-control
 
 const { values } = parseArgs({ options: { stage: { type: 'string' }, 'self-test': { type: 'boolean' } } });
 assert(values.stage, 'Use --stage with the packed core working tree');
-const patched = readFileSync(join(values.stage, settingsFile), 'utf8');
+const toLf = value => value.replace(/\r\n/g, '\n');
+const patched = toLf(readFileSync(join(values.stage, settingsFile), 'utf8'));
 const upstream = settingsStartupSource(patched, false);
 assert.equal(settingsStartupSource(upstream), patched);
 assert.equal(settingsStartupSource(patched), patched);
-const controllerPatched = readFileSync(join(values.stage, controllerFile), 'utf8');
+const controllerPatched = toLf(readFileSync(join(values.stage, controllerFile), 'utf8'));
 const controllerUpstream = settingsControllerSource(controllerPatched, false);
 assert.equal(settingsControllerSource(controllerUpstream), controllerPatched);
 assert.equal(settingsControllerSource(controllerPatched), controllerPatched);

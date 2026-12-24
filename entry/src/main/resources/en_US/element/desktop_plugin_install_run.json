@@ -1,0 +1,18 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_run_show", "value": "Show install details" },
+    { "name": "desktop_plugin_install_run_hide", "value": "Hide install details" },
+    { "name": "desktop_plugin_install_run_missing", "value": "No terminal output from this install reached the details" },
+    { "name": "desktop_plugin_install_run_directory", "value": "Installs into %1$s" },
+    { "name": "desktop_plugin_install_run_full_log", "value": "Full log: %1$s" },
+    { "name": "desktop_plugin_install_run_attempt", "value": "Attempt %1$s · %2$s" },
+    { "name": "desktop_plugin_install_run_running", "value": "Running" },
+    { "name": "desktop_plugin_install_run_done", "value": "Done" },
+    { "name": "desktop_plugin_install_run_exit", "value": "exit code %1$s" },
+    { "name": "desktop_plugin_install_run_no_exit", "value": "no exit code" },
+    { "name": "desktop_plugin_install_run_copy", "value": "Copy" },
+    { "name": "desktop_plugin_install_run_no_output", "value": "No output" },
+    { "name": "desktop_plugin_install_run_more", "value": "… %1$s more lines" },
+    { "name": "desktop_plugin_install_run_fold", "value": "Collapse" }
+  ]
+}

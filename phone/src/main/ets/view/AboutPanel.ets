@@ -458,7 +458,8 @@ export struct AboutPanel {
 
           Row() {
             ForEach(this.links, (link: SupportLink) => {
-              Button(link.label, { type: ButtonType.Capsule })
+              Button(link.label, { type: ButtonType.Normal })
+                .borderRadius(Radius.M)
                 .backgroundColor(Color.Transparent)
                 .fontColor(this.txtPrimary())
                 .fontSize(Fs.CAPTION)

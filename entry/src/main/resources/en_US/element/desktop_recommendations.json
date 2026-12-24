@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_recommendations_title", "value": "Personalized recommendations" },
+    { "name": "desktop_recommendations_description", "value": "Shows recommendation cards below the answer for what you want from DSH" },
+    { "name": "desktop_recommendations_details", "value": "When you want a page or small tool you can keep, it proposes a new personalized page, built in the background after you click Create; when you ask how to do something in this app or say a capability is missing, it recommends the built-in plugin that provides it, turned on when you click Enable." },
+    { "name": "desktop_recommendations_details_label", "value": "About personalized recommendations" },
+    { "name": "desktop_recommendations_failed", "value": "Could not save. Please try again." }
+  ]
+}

@@ -1,0 +1,376 @@
+{
+  "string": [
+    {
+      "name": "phone_task_notify_default_title",
+      "value": "DSHM タスク"
+    },
+    {
+      "name": "phone_task_notify_turn",
+      "value": "第 %d ターン"
+    },
+    {
+      "name": "phone_task_notify_running",
+      "value": "実行中"
+    },
+    {
+      "name": "phone_task_notify_progress_title",
+      "value": "DSHM タスク進行中"
+    },
+    {
+      "name": "phone_task_notify_failed",
+      "value": "タスク失敗"
+    },
+    {
+      "name": "phone_task_notify_done",
+      "value": "タスク完了"
+    },
+    {
+      "name": "phone_task_notify_done_with_time",
+      "value": "完了 · 所要時間 %d 秒"
+    },
+    {
+      "name": "phone_task_notify_exec_failed",
+      "value": "実行失敗"
+    },
+    {
+      "name": "phone_task_notify_completed",
+      "value": "完了"
+    },
+    {
+      "name": "phone_restore_error",
+      "value": "復元エラー：%s"
+    },
+    {
+      "name": "phone_window_session_prefix",
+      "value": "セッションウィンドウ：%s"
+    },
+    {
+      "name": "phone_window_session",
+      "value": "セッションウィンドウ"
+    },
+    {
+      "name": "phone_window_main",
+      "value": "メインウィンドウ"
+    },
+    {
+      "name": "desktop_web_error_connect_title",
+      "value": "ローカルコアに接続できません"
+    },
+    {
+      "name": "desktop_web_error_retry",
+      "value": "再試行"
+    },
+    {
+      "name": "phone_common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "phone_webapp_render_exit",
+      "value": "ページレンダラープロセスが異常終了しました（%s）"
+    },
+    {
+      "name": "phone_webapp_open_local_core_failed",
+      "value": "ローカルコアのページを開けませんでした"
+    },
+    {
+      "name": "phone_bg_transfer_title_on",
+      "value": "バックグラウンドでタスクを続行しますか？"
+    },
+    {
+      "name": "phone_bg_transfer_title_off",
+      "value": "バックグラウンドでのタスク続行をオフにしますか？"
+    },
+    {
+      "name": "phone_bg_transfer_message_on",
+      "value": "次回バックグラウンドに移行すると、実行中のセッションがシステムのデータ転送タスクを要求できます。システムから通知が表示される場合があります。"
+    },
+    {
+      "name": "phone_bg_transfer_message_off",
+      "value": "次回バックグラウンドに移行すると、システムのデータ転送タスクを要求しなくなります。応答が一時停止または中断される場合があります。"
+    },
+    {
+      "name": "phone_bg_transfer_action_on",
+      "value": "オン"
+    },
+    {
+      "name": "phone_bg_transfer_action_off",
+      "value": "オフ"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "他のアプリから共有されたテキスト、画像、ファイルを受信します"
+    },
+    {
+      "name": "perm_float_ball_reason",
+      "value": "他のアプリの上に DSHM のタスク状態フローティングボールを表示するために使用します"
+    },
+    {
+      "name": "module_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "DSHM"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "DSHM"
+    },
+    {
+      "name": "agent_ext_desc",
+      "value": "DSHM 端末側 A2A エージェントサービス"
+    },
+    {
+      "name": "perm_internet_reason",
+      "value": "指定した DSHM Host（このデバイス、または LAN／トンネルアドレス）に接続してセッションとイベントを送受信します"
+    },
+    {
+      "name": "perm_keep_background_reason",
+      "value": "バックグラウンドで Host との常時接続を維持し、承認・質問イベントを受信して未対応事項を見逃さないようにします"
+    },
+    {
+      "name": "perm_file_access_persist_reason",
+      "value": "ユーザーが許可したワークスペースフォルダへのアクセスを保持し、セッションをまたいでプロジェクトファイルを読み書きできるようにします"
+    },
+    {
+      "name": "perm_store_persist_reason",
+      "value": "コアのランタイムデータをアプリのサンドボックスの永続ストレージに保存し、起動のたびに再展開しなくて済むようにします"
+    },
+    {
+      "name": "perm_microphone_reason",
+      "value": "音声入力にはマイクが必要です。録音は確認後に開始され、音声はこのデバイスまたは設定したサービスでの文字起こしにのみ使用され、会話履歴には書き込まれません"
+    },
+    {
+      "name": "action_paste",
+      "value": "貼り付け"
+    },
+    {
+      "name": "UsageFormAbility_label",
+      "value": "DSHM セッションカード"
+    },
+    {
+      "name": "UsageFormAbility_desc",
+      "value": "現在のセッションの進捗、アカウント残高、またはトークン使用量を表示します"
+    },
+    {
+      "name": "perm_read_pasteboard_reason",
+      "value": "ユーザーが「編集-貼り付け」を実行したときだけシステムクリップボードのテキストを読み取り、現在の入力欄へ挿入します。バックグラウンドでの読み取り、画像の読み取り、クリップボード内容のアップロードは行いません"
+    },
+    {
+      "name": "perm_vibrate_reason",
+      "value": "コピー、貼り付け、会議録音の開始・終了時に軽い触覚フィードバックを返し、操作完了を確認しやすくします。振動できない端末では自動的に無効になります"
+    },
+    {
+      "name": "perm_get_network_info_reason",
+      "value": "現在のネットワーク種別と接続状態を読み取り、ローカルホストがオフライン時にタイムアウトを待たず即座に切り替えられるようにします"
+    },
+    {
+      "name": "perm_running_lock_reason",
+      "value": "コアの展開、ホストの起動、プラグインのインストールなどの長時間処理中に CPU をスリープさせず、途中で性能制限や停止が起きないようにします"
+    },
+    {
+      "name": "desktop_webapp_no_subfolders",
+      "value": "（この階層にサブディレクトリはありません）"
+    },
+    {
+      "name": "desktop_webapp_up_one_level",
+      "value": "上の階層へ"
+    },
+    {
+      "name": "desktop_webapp_new_folder",
+      "value": "新しいフォルダ"
+    },
+    {
+      "name": "desktop_webapp_use_this_folder",
+      "value": "このフォルダを選択"
+    },
+    {
+      "name": "desktop_ai_disclosure",
+      "value": "（AI により生成された内容）"
+    },
+    {
+      "name": "perm_privacy_window_reason",
+      "value": "セッションのスクリーンショット・画面録画を防ぎ、会話内容が保存されるのを防止します"
+    },
+    {
+      "name": "desktop_webapp_root_downloads",
+      "value": "アプリのダウンロードフォルダ"
+    },
+    {
+      "name": "desktop_webapp_root_downloads_unavailable",
+      "value": "アプリのダウンロードフォルダを使用できません：%s"
+    },
+    {
+      "name": "desktop_webapp_root_sandbox",
+      "value": "アプリのサンドボックス"
+    },
+    {
+      "name": "desktop_webapp_list_dir_failed",
+      "value": "フォルダを読み取れませんでした：%s"
+    },
+    {
+      "name": "desktop_webapp_at_root",
+      "value": "現在アクセスできる範囲のルートディレクトリです。"
+    },
+    {
+      "name": "desktop_webapp_create_dir_failed",
+      "value": "フォルダを作成できませんでした：%s"
+    },
+    {
+      "name": "desktop_webapp_pick_workspace",
+      "value": "ワークスペースを選択"
+    },
+    {
+      "name": "desktop_webapp_api_no_folder_picker",
+      "value": "現在のシステム API %s は任意のフォルダ選択を提供しません。以下はこのアプリが実際に読み書きできるディレクトリ範囲です。サブディレクトリに移動するか、新しいフォルダを作成して選択できます。"
+    },
+    {
+      "name": "desktop_common_cancel",
+      "value": "キャンセル"
+    },
+    {
+      "name": "desktop_webapp_share_title",
+      "value": "DSHM の回答"
+    },
+    {
+      "name": "desktop_webapp_open_browser_title",
+      "value": "外部ブラウザで開きますか？"
+    },
+    {
+      "name": "desktop_webapp_open_action",
+      "value": "開く"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_title",
+      "value": "外部ブラウザを開けませんでした"
+    },
+    {
+      "name": "desktop_webapp_open_browser_failed_message",
+      "value": "システムがこのリンクを受け付けませんでした。ブラウザがインストールされているか確認してください。\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_title",
+      "value": "システムのプレビューが受け付けられませんでした"
+    },
+    {
+      "name": "desktop_webapp_preview_failed_message",
+      "value": "このファイルのプレビューウィンドウをシステムが開けませんでした。\n\n%s"
+    },
+    {
+      "name": "desktop_webapp_error_main_resource",
+      "value": "メインリソースの読み込みに失敗しました：%s"
+    },
+    {
+      "name": "desktop_webapp_error_token_rejected",
+      "value": "Host がこのトークンを拒否しました（401）。コアが再起動された可能性があります。もう一度お試しください。"
+    },
+    {
+      "name": "desktop_webapp_error_http_status",
+      "value": "Host が HTTP %d を返しました"
+    },
+    {
+      "name": "desktop_cloud_login",
+      "value": "HUAWEI ID でサインイン"
+    },
+    {
+      "name": "desktop_cloud_login_confirm",
+      "value": "サインインすると、会話・添付ファイル・プラグイン一覧を HUAWEI ID に同期できます。続行すると、同期の帰属を確認するために HUAWEI ID でサインインします。未サインインの場合、システムが HUAWEI ID のサインインまたは認可ページを開き、完了後にこのアプリへ戻ります。アプリは表示名や、マスクされた電話番号またはメールアドレスの表示のため、プロフィールの認可も要求します。キャンセルできます。"
+    },
+    {
+      "name": "desktop_cloud_login_submit",
+      "value": "サインイン"
+    },
+    {
+      "name": "desktop_cloud_login_done",
+      "value": "HUAWEI ID でサインイン済み"
+    },
+    {
+      "name": "desktop_cloud_login_failed",
+      "value": "HUAWEI ID のサインインに失敗しました"
+    },
+    {
+      "name": "desktop_webapp_new_folder_prefix",
+      "value": "ワークスペース-"
+    },
+    {
+      "name": "desktop_webapp_cloud_disabled",
+      "value": "クラウド同期は開発中です。今後利用可能になります"
+    },
+    {
+      "name": "desktop_webapp_sync_failed",
+      "value": "同期に失敗しました：%s"
+    },
+    {
+      "name": "desktop_webapp_sync_unknown_error",
+      "value": "不明なエラー"
+    },
+    {
+      "name": "desktop_webapp_pick_unavailable",
+      "value": "ネイティブのフォルダ選択を利用できません（ブリッジ __DSHM_BRIDGES__.startPick が登録されていません）"
+    },
+    {
+      "name": "desktop_webapp_pick_timeout",
+      "value": "フォルダ選択がタイムアウトしました（システムの選択結果を受信していません）"
+    },
+    {
+      "name": "desktop_webapp_pick_not_started",
+      "value": "フォルダ選択を起動できませんでした（状態：%s）"
+    },
+    {
+      "name": "phone_host_boot_failed",
+      "value": "コアの起動に失敗しました：%s"
+    },
+    {
+      "name": "phone_host_runtime_unavailable",
+      "value": "コアのランタイムを使用できません：%s"
+    },
+    {
+      "name": "phone_host_no_handle",
+      "value": "利用可能な Host が返されませんでした"
+    },
+    {
+      "name": "phone_speech_err_json",
+      "value": "リクエスト JSON の解析に失敗しました：%s"
+    },
+    {
+      "name": "phone_speech_err_no_audio",
+      "value": "リクエストに audio フィールドがありません"
+    },
+    {
+      "name": "phone_speech_err_too_short",
+      "value": "音声が短すぎます（%s バイト、WAV ヘッダーにも満たない）"
+    },
+    {
+      "name": "phone_speech_err_no_source",
+      "value": "利用可能な音源がありません（rawfile が不足、TTS 合成経路は廃止済み）"
+    },
+    {
+      "name": "phone_speech_err_busy",
+      "value": "音声認識は使用中です（会議モードまたは別の音声入力が実行中）"
+    },
+    {
+      "name": "phone_speech_err_start_timeout",
+      "value": "システム音声エンジンが 3 秒以内に onStart へ移行しませんでした"
+    },
+    {
+      "name": "form_display_name",
+      "value": "DSHM セッション"
+    },
+    {
+      "name": "form_description",
+      "value": "現在のセッション進捗 + アカウント残高。残高が利用できない場合はトークン使用量を表示"
+    },
+    {
+      "name": "shortcut_new_session",
+      "value": "新しいセッション"
+    },
+    {
+      "name": "shortcut_recent_session",
+      "value": "最近のセッション"
+    },
+    {
+      "name": "shortcut_task_status",
+      "value": "タスクの状態"
+    }
+  ]
+}

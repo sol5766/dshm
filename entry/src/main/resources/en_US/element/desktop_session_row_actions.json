@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_session_row_archive", "value": "Archive session" },
+    { "name": "desktop_session_row_pin", "value": "Pin session" },
+    { "name": "desktop_session_row_unpin", "value": "Unpin session" }
+  ]
+}

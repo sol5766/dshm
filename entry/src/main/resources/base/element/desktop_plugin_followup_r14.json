@@ -1,0 +1,10 @@
+{
+  "string": [
+    { "name": "desktop_worktree_retain_title_r14", "value": "归档时不删除工作树" },
+    { "name": "desktop_worktree_retain_description_r14", "value": "开启后，归档会话时保留它创建的工作树；关闭时，干净且无人引用的工作树会被删除，分支和提交仍然保留。" },
+    { "name": "desktop_worktree_read_only_r14", "value": "此部署以只读方式保存设置。" },
+    { "name": "desktop_worktree_unavailable_r14", "value": "工作树设置不可用。" },
+    { "name": "desktop_plugin_settings_invalid_agent_loop", "value": "请输入不小于 1 的整数。" },
+    { "name": "desktop_cordis_running_version", "value": "运行中: %1$s · %2$s" }
+  ]
+}

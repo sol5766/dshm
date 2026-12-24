@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_install_host_unrecognized", "value": "The host could not recognize this plugin" },
+    { "name": "desktop_plugin_install_result_unretained", "value": "The host did not retain this installation result. Check the plugin list to confirm." },
+    { "name": "desktop_plugin_install_cancel_unconfirmed", "value": "The host did not confirm the cancellation" },
+    { "name": "desktop_plugin_install_result_unconfirmed", "value": "The host did not confirm the installation result" }
+  ]
+}

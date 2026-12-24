@@ -19,7 +19,7 @@
  *
  * 【对照臂】13 个变异体（摘余额查询 / 摘用量聚合 / 改 form src / 摘推送 / 把"余额可用"判据写反 /
  * 重开系统定时刷新 / 轮询恢复 2s / 去掉条形图 / 背景改回纯黑 / 摘掉 data-row-key 直达 / 更新失败也记成功 /
- * 四档 token 恢复 number 绑定 / 卡片页面重新 import appstate）都必须判红。
+ * 四档 token 恢复 number 绑定 / 拆掉 !useBalance 条件让四档条始终显示 / 卡片页面重新 import appstate）都必须判红。
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -290,6 +290,16 @@ const arms = [
     files: {
       ...files,
       state: files.state.replace("'usageToday': String(state.usage.today)", "'usageToday': state.usage.today"),
+    },
+  },
+  {
+    name: 'M：拆掉余额显示条件（无余额也显示余额标签）',
+    files: {
+      ...files,
+      ui: files.ui.replace(
+        'if (this.useBalance) {',
+        'if (true) {',
+      ),
     },
   },
   {

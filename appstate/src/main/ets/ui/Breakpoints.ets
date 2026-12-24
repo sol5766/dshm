@@ -107,6 +107,15 @@ export function settingsSectionLabelRes(sectionId: string): Resource {
   if (sectionId === 'settings.skills') {
     return $r('app.string.settings_skills');
   }
+  if (sectionId === 'settings.about') {
+    return $r('app.string.settings_about');
+  }
+  if (sectionId === 'settings.licenses') {
+    return $r('app.string.settings_licenses');
+  }
+  if (sectionId === 'settings.compatibility') {
+    return $r('app.string.settings_compatibility');
+  }
   return $r('app.string.settings_device');
 }
 

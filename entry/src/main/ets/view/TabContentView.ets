@@ -24,12 +24,19 @@
 import { ActionNotice, AgentPresetRow, CoreViewState, CredentialItem, FileNode, FilePreview, Fs, HostRecord, HubPhase, LayoutMode, ModelOption, ModelSelection, NavTab, PendingItem, PluginItem, SessionHub, SessionListItem, SettingGroup, SkillRow, Sp, StackPage, WorkspaceItem, aboutInfo, projectGeneralGroups } from 'appstate';
 import type { PanelDescriptor, PermissionOption, PiAiProviderView, SettingChoice, SettingItem } from 'appstate';
 import { PiAiSheetMode } from './PiAiProviderSheet';
-import { LocalPrefs } from 'platform';
-import { HubBanner } from './HubBanner';
 import { SettingsPane } from './SettingsPane';
+import type { DesktopAccountSettingsIdentity } from '../desktop/DesktopAccountSettingsModel';
+import type { DesktopAccountDetailsAccess } from '../desktop/DesktopAccountDetails';
+import type { DesktopGeneralHostAccess } from '../desktop/DesktopGeneralHostPreferences';
+import type { DesktopModelProviderAccess } from '../desktop/DesktopModelProviderReadiness';
+import type { DesktopHostActions } from '../desktop/DesktopHostActions';
+import type { DesktopRemoteFeedbackAccess } from '../desktop/DesktopRemoteFeedback';
+import type { DesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
+import type { DesktopPresetDefaultSync } from '../desktop/DesktopPresetDefaults';
 import { WorkspacePane } from './WorkspacePane';
 import { WorkspaceBrowser } from './WorkspaceBrowser';
 import type { WorkspaceBrowserFacade } from './WorkspaceBrowser';
+import { DESKTOP_LANGUAGE_PREFERENCE_KEY } from '../desktop/DesktopLanguagePreferenceModel';
 
 export interface TabContentFacade {
   answerPending: (item: PendingItem, selected: string[], custom: string) => void;
@@ -45,10 +52,30 @@ export interface TabContentFacade {
   browserInSidebar: boolean;
   /** 设置域当前分区（`NavigationState.settingsSection`） */
   settingsSection: string;
+  desktopShortcuts: boolean;
+  /** 语言行实时目录来源；空串 = 手机 / 设置其他分区 / 隐藏（沿用随包八语） */
+  localeSourceUrl: string;
+  /** R55-1：语言行优先使用的同源只读目录路由（lite 可用时非空；空 = 回退 Provider） */
+  localeRouteUrl: string;
+  desktopPluginSurfaceUrl: string;
+  desktopSettingsCompact: boolean;
+  desktopAccountHost?: DesktopHostActions;
+  desktopRemoteFeedback?: DesktopRemoteFeedbackAccess;
+  desktopGeneralHost?: DesktopGeneralHostAccess;
+  desktopModelProviders?: DesktopModelProviderAccess;
+  desktopAccountDetails?: DesktopAccountDetailsAccess;
+  desktopAccountIdentity?: DesktopAccountSettingsIdentity;
+  desktopCodingTools: DesktopCodingToolsSnapshot;
+  onDesktopCodingToolsChange: (enabled: boolean) => void;
+  onOpenDesktopShortcuts: () => void;
+  onStartPresetCreator?: () => void;
+  capturePresetDefaultSync?: () => DesktopPresetDefaultSync | undefined;
   /** 设置域的可用分区清单（注册表给；顺序即呈现顺序） */
   settingsSections: PanelDescriptor[];
   /** 切设置分区（宿主经注册表校验后写进 `settingsSection`） */
   onSelectSettingsSection: (sectionId: string) => void;
+  /** 「兼容模式」分区的动作：`asDefault` 为真时把 WebUI 设为默认入口（2026-12-07 从账号菜单迁入）。 */
+  onOpenWebCompatibility?: (asDefault: boolean) => void;
   choosing: SettingChoice[] | undefined;
   setChoosing: (value: SettingChoice[] | undefined) => void;
   choosingCurrent: string;
@@ -147,6 +174,14 @@ export struct TabContentView {
   /** 是否紧凑（单栏/双栏下少留白）——由宿主给，组件不自己判定形态 */
   @Prop compact: boolean = false;
 
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
   @Builder
   tabContent(compact: boolean) {
     /*
@@ -162,10 +197,10 @@ export struct TabContentView {
          * 文件浏览仍留在主区（工作区行点「浏览文件」即进入下钻分支），所以这句话不是安慰。
          */
         Column({ space: Sp.S }) {
-          Text('会话列表在左侧「工作区」浏览器里')
+          Text($r('app.string.workspace_sessions_in_sidebar'))
             .fontSize(Fs.BODY)
             .fontColor($r('sys.color.font_secondary'))
-          Text('在左侧点某个工作区的「浏览文件」可进入文件浏览；这个页面不再重复一份列表。')
+          Text($r('app.string.workspace_sessions_in_sidebar_hint'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .textAlign(TextAlign.Center)
@@ -195,11 +230,11 @@ export struct TabContentView {
           // 空态文案按「为什么空」分档（D3 §4：空态要说明可以做什么）
           this.f.setPendingWorkspacePick(true);
           if (scope.length === 0) {
-            this.f.setTreeEmptyTitle('该工作区下还没有会话');
-            this.f.setTreeEmptyHint('文件浏览的作用域是会话级（workspaceFileScopeId = 会话 id），请先在这个目录里新建一个会话。');
+            this.f.setTreeEmptyTitle(this.resText($r('app.string.workspace_tree_empty_no_session')));
+            this.f.setTreeEmptyHint(this.resText($r('app.string.workspace_tree_empty_no_session_hint')));
           } else {
-            this.f.setTreeEmptyTitle('该目录暂无文件');
-            this.f.setTreeEmptyHint('目录确实为空，或 Host 拒绝列出它的内容（详见连接诊断）。');
+            this.f.setTreeEmptyTitle(this.resText($r('app.string.workspace_tree_empty_no_files')));
+            this.f.setTreeEmptyHint(this.resText($r('app.string.workspace_tree_empty_no_files_hint')));
             if (this.f.hubConnected) {
               SessionHub.shared().openWorkspace(scope);
             }
@@ -225,10 +260,25 @@ export struct TabContentView {
       SettingsPane({
         // P4-1：分区与清单由注册表给（唯一真值在 NavigationState.settingsSection）
         section: this.f.settingsSection,
+        desktopShortcuts: this.f.desktopShortcuts,
+        localeSourceUrl: this.f.localeSourceUrl,
+        localeRouteUrl: this.f.localeRouteUrl,
+        desktopPluginSurfaceUrl: this.f.desktopPluginSurfaceUrl,
+        settingsCompact: this.f.desktopSettingsCompact,
+        desktopAccountHost: this.f.desktopAccountHost, desktopAccountIdentity: this.f.desktopAccountIdentity,
+        desktopRemoteFeedback: this.f.desktopRemoteFeedback,
+        desktopModelProviders: this.f.desktopModelProviders,
+        desktopGeneralHost: this.f.desktopGeneralHost,
+        desktopAccountDetails: this.f.desktopAccountDetails,
+        codingTools: this.f.desktopCodingTools, onCodingToolsChange: this.f.onDesktopCodingToolsChange,
+        onOpenShortcuts: this.f.onOpenDesktopShortcuts,
+        onStartPresetCreator: this.f.onStartPresetCreator,
+        capturePresetDefaultSync: this.f.capturePresetDefaultSync,
         sections: this.f.settingsSections,
         onSelectSection: (sectionId: string) => {
           this.f.onSelectSettingsSection(sectionId);
         },
+        onOpenWebCompatibility: this.f.onOpenWebCompatibility,
         // E118：核心分区的内容直接由属性传入（不再用 @BuilderParam 注入父 Builder——
         // 真机上点开该分区会 JS 崩溃）
         coreView: this.f.coreView,
@@ -289,11 +339,12 @@ export struct TabContentView {
          */
         onPresetCopy: (from: string, name: string) => {
           const id: string = `${from}-copy`;
-          SessionHub.shared().copyAgentPreset(from, id, `${name.length > 0 ? name : from} 副本`)
+          SessionHub.shared().copyAgentPreset(from, id,
+            this.resText1($r('app.string.settings_preset_copy_suffix'), name.length > 0 ? name : from))
             .then((n: ActionNotice) => {
               this.f.setSettingWriteNote(this.f.noticeText(n));
             }).catch((e: Object) => {
-              this.f.setSettingWriteNote(`复制预设失败：${(e as Error).message}`);
+              this.f.setSettingWriteNote(this.resText1($r('app.string.settings_preset_copy_failed'), (e as Error).message));
             });
         },
         onPresetDelete: (id: string) => {
@@ -301,7 +352,7 @@ export struct TabContentView {
             .then((n: ActionNotice) => {
               this.f.setSettingWriteNote(this.f.noticeText(n));
             }).catch((e: Object) => {
-              this.f.setSettingWriteNote(`删除预设失败：${(e as Error).message}`);
+              this.f.setSettingWriteNote(this.resText1($r('app.string.settings_preset_delete_failed'), (e as Error).message));
             });
         },
         credentials: this.f.credentials,
@@ -316,19 +367,30 @@ export struct TabContentView {
           if (this.f.settingItemOf(key) === undefined) {
             // 本地偏好：本客户端自己的开关，没有上游写路径。
             // 如实说明它只在本机生效，而不是假装写成功了。
-            this.f.setSettingWriteNote(`「${key}」是本机偏好，只在本次运行内生效（尚未做持久化）。`);
+            this.f.setSettingWriteNote(this.resText1($r('app.string.settings_local_only_note'), key));
             return;
           }
           this.f.writeSetting(key, value as Object, key);
         },
-        onPickChoice: (key: string, current: string) => {
+        onPickChoice: (key: string, current: string, selection?: string) => {
           const item: SettingItem | undefined = this.f.settingItemOf(key);
+          if (selection !== undefined && item !== undefined) {
+            /*
+             * 语言是唯一例外：当前值可能是系统语言推出的（preference 仍是
+             * `system`/空）。用户点中同一语言时，WebUI 的 `setLocale` 也会落盘，
+             * 把推断值固化成显式 id —— 所以 locale 不走"同值抑制"。
+             */
+            if (selection !== current || (this.f.desktopShortcuts && key === DESKTOP_LANGUAGE_PREFERENCE_KEY)) {
+              this.f.writeSetting(key, selection, item.label);
+            }
+            return;
+          }
           if (item === undefined) {
             // 本机偏好：没有上游写路径，但**有端侧持久化路径**（`platform/LocalPrefs`）。
             // 仍然复用同一个选中浮层（选项来源换成端侧那一组），提交时由 `applyChoice` 分流。
             const local: SettingItem | undefined = this.f.localItemOf(key);
             if (local === undefined) {
-              this.f.setSettingWriteNote(`「${key}」既不属于 Host 设置、也不在本机偏好表里。`);
+              this.f.setSettingWriteNote(this.resText1($r('app.string.settings_unknown_key_note'), key));
               return;
             }
             this.f.setChoosingKey(key);

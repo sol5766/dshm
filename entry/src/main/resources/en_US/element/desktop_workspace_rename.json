@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "desktop_workspace_rename_title", "value": "Rename workspace" },
+    { "name": "desktop_workspace_rename_confirm", "value": "Rename" },
+    { "name": "desktop_workspace_rename_name", "value": "Workspace name" },
+    { "name": "desktop_workspace_rename_duplicate", "value": "A workspace named “%s” already exists." },
+    { "name": "desktop_workspace_rename_cancel", "value": "Cancel" },
+    { "name": "desktop_workspace_rename_close", "value": "Close" },
+    { "name": "desktop_workspace_rename_error", "value": "Could not rename the workspace. Try again." }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "desktop_settings_r14_model_picker_switch_failed",
+      "value": "Could not switch model"
+    },
+    {
+      "name": "desktop_settings_r14_model_picker_team_entry",
+      "value": "Agent team collaboration"
+    },
+    {
+      "name": "desktop_settings_r14_model_picker_team_on",
+      "value": "On"
+    },
+    {
+      "name": "desktop_settings_r14_model_picker_team_off",
+      "value": "Off"
+    },
+    {
+      "name": "desktop_settings_r14_diagnostics_note",
+      "value": "When bm, aa, hilog, hidumper, or hdc is unavailable, system command results are not simulated. This page and the exported app report are DSHM's diagnostics outlet; the report is not a full system log."
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { createPluginCompat } from '../hostcore/app/dshm-plugin-compat.js';
 
 const source = readFileSync(new URL('../hostcore/plugins/dshm-remote-pc-entry/lib/client.js', import.meta.url), 'utf8');
 const window = new EventTarget();
@@ -53,7 +54,7 @@ function fireTimer(delay) {
 }
 let officeRequestCount = 0;
 vm.runInNewContext(source, {
-	window, __DSHM_BRIDGES__: bridge, setTimeout: setTimer, clearTimeout: clearTimer,
+	window, __DSHM_COMPAT__: createPluginCompat(bridge, { shell: 'phone' }), setTimeout: setTimer, clearTimeout: clearTimer,
 	async fetch(url, options) {
 		const body = options?.body ? JSON.parse(options.body) : null;
 		requests.push([url, body]);

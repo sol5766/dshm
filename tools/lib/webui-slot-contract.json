@@ -1,0 +1,1624 @@
+{
+  "schema": 1,
+  "core": "0.3.0-rc.4+dshm.41",
+  "generatedBy": "tools/lib/webui-slot-surface.mjs",
+  "surfaces": {
+    "native": "由既有插件面模式在 ArkUI 原生区域里承载；mode 必须同时存在于宿主插件面与 ArkUI 侧",
+    "webui-fallback": "原生没有对应区域，插件 UI 在切出的原版 WebUI 壳里原样渲染",
+    "host-only": "没有可见 UI，只有 Host 行为；note 写清由谁承接",
+    "unclassified": "尚未分类；门禁判红，必须人工定性后才能通过",
+    "via": "可选：声明该槽由哪个已转正的父槽一起渲染；父槽必须也是 native 且 mode 相同"
+  },
+  "slots": [
+    {
+      "id": "app-cast.overlay",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-app-cast",
+      "surface": "webui-fallback",
+      "note": "投屏预览由原版 WebUI 的 dsh-app-cast 在视频上方、控制栏下方按 entryKey 渲染。原生工作台没有对应视频层，使用同一 Host 的原版 WebUI。"
+    },
+    {
+      "id": "connectors.actions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-connectors",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 的 Connectors 页签路由：原生插件页顶部按原版槽隔离出动作条"
+    },
+    {
+      "id": "connectors.custom",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-connectors",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 的 Connectors 页签路由：自定义服务器正文按原版槽隔离在原生插件页"
+    },
+    {
+      "id": "contextMenu.content",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-context-menu",
+      "surface": "native",
+      "mode": "native-menu",
+      "note": "上下文菜单按原版 resolve/select 压平成原生菜单项"
+    },
+    {
+      "id": "contextMenu.icon",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-context-menu",
+      "surface": "native",
+      "mode": "shell-overlay",
+      "via": "shell.overlay",
+      "note": "菜单兜底回退 shell-overlay 时整段挂载原版菜单 portal，图标槽随原版菜单项渲染；native-menu 投影只保留 iconKey，不挂原版图标渲染器"
+    },
+    {
+      "id": "conversation.approval.detail",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-approval",
+      "surface": "native",
+      "mode": "approval-card",
+      "via": "conversation.approval.card",
+      "note": "审批详情随原版审批卡一起承载：approval-card 载体只在该 detail 子槽有第三方真实注册时，把同一请求的原版卡按实测高度嵌进原生审批位；待处理请求 key / callId / 会话三重绑定，过期整卡不可点击，未注册保留原生自绘卡"
+    },
+    {
+      "id": "conversation.chat.aside",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "旁栏与会话面板是同一个原版 SessionPanel 的两个挂载点：原生按会话面板呈现，浮层位置不复刻"
+    },
+    {
+      "id": "conversation.chat.assistant-actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-actions",
+      "note": "消息操作条按原版注册项投影为原生按钮"
+    },
+    {
+      "id": "conversation.chat.commandview",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "node-lane",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS command-view 选座 + scanConversationNodeSeat；与 tool-node / node-lane 同走 applyAssistantActionsMode（node-lane 原位几何 applySeatGeometry）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE / nodeGeometry / parseDesktopNativeNodeGeometry；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "命令节点族在会话正文原位承载（wave6 校正）：ArkUI 侧真实挂载模式是 node-lane——command-view 只是宿主 CHAT_NODE_SEAT_KINDS 的座位 kind；宿主按 data-chat-flow-kind=command 精确选座并按真实节点 key 回传矩形，页面只把命中矩形的 seat 固定到原位，未注册 / 无矩形时不显示也不遮挡"
+    },
+    {
+      "id": "conversation.chat.flow",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（flow 项，scope: column）与 syncChatBodySlotAnchors（从已验证消息根的 [data-chat-flow] 列祖先找唯一 [data-slot=\"conversation.chat.flow\"]）+ scanAssistantRender / applyAssistantActionsMode；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount（assistant-render）",
+      "note": "整列容器槽（ChatView 的 renderSlot('conversation.chat.flow') 位于 data-chat-flow 列容器内）是 conversation.chat.node 的父容器而非子槽（dsh-client-ui-chat/src/client/apply.ts 的 apply 中 conversation.view#chat 的 children 注册）：宿主按第三方 flow 真实注册，在已验证消息根的 [data-chat-flow] 列祖先上以 column scope 由 syncChatBodySlotAnchors 找唯一 [data-slot=\"conversation.chat.flow\"] 并打标，由 assistant-render 原样渲染同一份原版消息列；空注册不打标、不遮挡原生正文，会话隔离由 scanAssistantRender 的精确 message root 闸门保证"
+    },
+    {
+      "id": "conversation.chat.markdown.fence",
+      "kind": "hoc",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（markdown.fence 项，scope: message）与 syncChatBodySlotAnchors（在已验证消息根内找唯一 [data-slot=\"conversation.chat.markdown.fence\"]）+ scanAssistantRender / applyAssistantActionsMode；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount（assistant-render）",
+      "note": "代码围栏声明为 conversation.view 的 hoc 子槽（dsh-client-ui-chat/src/client/apply.ts 的 apply 中 conversation.view#chat 的 children 注册），ChatView 的 renderCode 经 MarkdownDelegateProvider 在 assistant-step 的 AssistantMarkdown / MarkdownText / MarkdownFenceSeat 内执行，运行时渲染点位于 conversation.chat.node 子树内（不在 conversation.view 直接层）；宿主按第三方 markdown.fence 真实注册以 message scope 由 syncChatBodySlotAnchors 在已验证消息根内锚定唯一原版围栏打标，assistant-render 原样渲染；官方 math/diff 不计入第三方信号"
+    },
+    {
+      "id": "conversation.chat.message.images",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "note": "assistant-step 节点注册树声明的图片正文子槽（dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers），渲染点在 dsh-client-ui-chat/src/client/chat/AssistantMarkdown.tsx 的 AssistantMarkdown 内 renderSlot('conversation.chat.message.images')，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版图片渲染器"
+    },
+    {
+      "id": "conversation.chat.node",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "note": "正文节点渲染扩展按节点投影；逐槽未单独核验"
+    },
+    {
+      "id": "conversation.chat.reasoning.body",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "note": "assistant-step 节点注册树声明的推理正文子槽（dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers），渲染点在 dsh-client-ui-chat/src/client/chat/ReasoningRow.tsx 的 ReasoningRow 内 renderSlot('conversation.chat.reasoning.body')，随 conversation.chat.node 在 assistant-render 整段渲染；原生正文自绘面不单独挂原版推理渲染器"
+    },
+    {
+      "id": "conversation.chat.selection-actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-message-quotes",
+      "surface": "native",
+      "mode": "conversation-body",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 chatFlowGapTarget / SELECTION_ACTIONS_SLOT → entry/src/main/ets/desktop/DesktopConversationRegionSurface.ets 的 regionBody → DesktopConversationPane.ets 的 regionBodyMounted",
+      "note": "原版 quote 持有文本交互且有第三方选区动作时，原生正文区域承载当前会话的原版消息列。QuoteSelectionAction 在真实选区提供 readText、clearSelection、dismiss，标题和输入区继续由原生承载。"
+    },
+    {
+      "id": "conversation.chat.text-interaction",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（text-interaction 项，scope: column）与 syncChatBodySlotAnchors（从已验证消息根的 [data-chat-flow] 列祖先找唯一 [data-text-interaction-surface]）+ scanAssistantRender / applyAssistantActionsMode；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount（assistant-render）",
+      "note": "列级文本交互浮层声明为 conversation.view 的 keyed 子槽（dsh-client-ui-chat/src/client/apply.ts 的 apply 中 conversation.view#chat 的 children 注册），在 ChatView 中与 flow 同列同级、位于 flow 出口之后（[data-text-interaction-surface] 容器内由 textInteraction.active 触发 renderSlot('conversation.chat.text-interaction')），不在 conversation.chat.node 子树内；宿主只认第三方 text-interaction 注册，以 column scope 由 syncChatBodySlotAnchors 在精确消息根所在列的 [data-text-interaction-surface] 唯一锚点上打标，assistant-render 原样渲染；空注册不打标"
+    },
+    {
+      "id": "conversation.chat.turnTail",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-actions",
+      "note": "轮次尾部扩展与消息动作同卡：原版 TurnTailNodeView 的根本来就装这两段，只投影动作会丢 turnTail"
+    },
+    {
+      "id": "conversation.chat.user-actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "user-actions",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js USER_SLOT_SURFACES + tools/lib/native-plugin-assistant-actions.mjs USER_BEFORE_HOOK + DesktopNativePluginSurface.ets / DesktopConversationPane.ets / DesktopUserMessageActions.ets",
+      "note": "仅在持久用户操作行的复制按钮后承载原版动作。按会话、消息、turn 和 seq 绑定，未注册或隐藏的动作不显示。"
+    },
+    {
+      "id": "conversation.chat.user.before",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "node-lane",
+      "anchor": "node-lane: tools/lib/native-plugin-assistant-actions.mjs LaneRow + hostcore/plugins/dshm-native-plugin-surface/lib/client.js createLaneBefore + DesktopNativePluginSurface.ets / DesktopConversationPane.ets",
+      "note": "真实用户消息上方的前置链由共享 node-lane 原位渲染，按会话、权威消息标识、轮次、序号和可见布局核对。无获选内容时不占位。"
+    },
+    {
+      "id": "conversation.chat.user.images",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "user-images",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
+      "note": "UserMessageNodeView 在 user-images 模式只把每个图片附件交给原版 renderSlot('conversation.chat.user.images')；宿主按槽名做第三方注册检测，未注册不点亮、原生气泡照常显示"
+    },
+    {
+      "id": "conversation.composer",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "composer 链按精确注入会话在 stock [data-slot=conversation.composer] 锚点定位；仅当 data-plugin 是非官方外部模块（真实接管）才钉到原生输入卡几何，否则保持原生 composer"
+    },
+    {
+      "id": "conversation.composer.bar",
+      "kind": "single",
+      "scope": "session-maybe",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "输入 bar 槽按同一锚点定位；外部接管且整卡 composer 未接管时钉到原生输入卡几何，composer 已接管时由整卡承载（bar 槽让位）"
+    },
+    {
+      "id": "conversation.composer.dock",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 COMPOSER_DOCK_SEAT / composerDockHasContribution / composerDockHeightProbe / composerSeatContributionProbe 与 inputOverlaySnapshot 的 composerDockHeight；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 composer-seats 模式（DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS）/ onComposerDockHeight(session, height) 解析回调；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 receiveComposerDockHeight / composerDockExtent 原生输入卡让位与 takeComposerSeatRect('conversation.composer.dock')",
+      "note": "dock 槽实际直接父级是 stock InputBar（conversation.composer.bar 的 list 子槽，InputBar 的 css.dock 行 renderSlot('conversation.composer.dock')；composer 链被接管时 fallback display:none），不是 conversation.composer 随整卡渲染，因此不写 via，改为独立 composer-seats 项：inputOverlaySnapshot 经 composerDockHeightProbe 上报 composerDockHeight（0..240vp，仅精确会话且存在可见第三方贡献时 >0，内容超高在上限内滚动），触发既有 composerSeatContributionProbe / composerDockHasContribution 探测；宿主解析并经 onComposerDockHeight(session,height) 回调，DesktopConversationPane 的 receiveComposerDockHeight / composerDockExtent 在原生输入卡适当位置让出该高度并 takeComposerSeatRect 精确命中，只在真实可见且 ready 时接收矩形内点击；其余官方 ArkUI 按钮、原版扩展与旧 composer-dock 菜单保持，整卡或 bar 接管时不可双绘"
+    },
+    {
+      "id": "conversation.header",
+      "kind": "single",
+      "scope": "session-maybe",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "note": "整域回退面（第五轮）：有第三方注册时原生在会话头同一位置挂原版整条头（标题行 / 工具 / 角标），只让命中槽子树可见；无第三方注册页面报 region-native-fallback，原生标题行照常可见（无插件原生兜底）"
+    },
+    {
+      "id": "conversation.header.leading",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.header",
+      "note": "会话头前导段：整条原版头（`headerLeading` 子树）随 conversation.header 的整域回退面一起渲染，不单独开面"
+    },
+    {
+      "id": "conversation.hero.agentPreset",
+      "kind": "single",
+      "scope": "session-maybe",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "hero 预设槽只有真实原版内容时钉到原生预设选择器几何；未就绪即隐藏原生让位取消、回退原生选择器"
+    },
+    {
+      "id": "conversation.hero.brand.mark",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "hero 品牌标由原版 brand.mark 槽在原生品牌位钉住，原生 logo 仅在槽就绪时让位；空槽回退原生 logo"
+    },
+    {
+      "id": "conversation.hero.frame",
+      "kind": "hoc",
+      "scope": "root",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "hero-frame",
+      "note": "HOC 包裹层由 hero-frame 模式独立隔离：只按精确会话（或唯一 hero 锚点）定位正文根，隐藏官方滚动正文、露出第三方包裹层自身装饰；官方正文与输入区保持原生，未注册 / 无真实包裹层时整层透明不接命中"
+    },
+    {
+      "id": "conversation.hero.options",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "hero-options",
+      "note": "空态选项由原生空态面板渲染原版 hero.options"
+    },
+    {
+      "id": "conversation.hero.workspace",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "hero 工作区槽按精确会话锚点钉到原生 hero 行几何；只有真实原版内容时露出，空槽回退原生 hero"
+    },
+    {
+      "id": "conversation.hero.workspace.directoryFlow",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.hero.workspace",
+      "note": "目录流是工作区选择器内部 hole，随原版 hero.workspace 面在 portal 里原样渲染；不单独定位"
+    },
+    {
+      "id": "conversation.input.activity",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "输入活动槽按精确会话锚点钉到原生语音活动位；就绪时隐藏原生语音控件，空槽回退原生"
+    },
+    {
+      "id": "conversation.input.attachments",
+      "kind": "single",
+      "scope": "session-maybe",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "附件条槽按精确会话锚点钉到原生附件条几何；就绪时隐藏原生附件条，空槽回退原生"
+    },
+    {
+      "id": "conversation.input.dock",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-dock",
+      "note": "输入卡 dock 槽由原生输入区按原版控件投影"
+    },
+    {
+      "id": "conversation.input.left",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "input-overlay",
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽；左槽内容宽度回传原生，在权限 / 计划药丸之后预留位"
+    },
+    {
+      "id": "conversation.input.model",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "模型座槽按精确会话锚点钉到原生模型药丸几何；就绪时隐藏原生模型选择器（原版含其两级菜单），未就绪回退原生"
+    },
+    {
+      "id": "conversation.input.model.label",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-model-selection",
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.input.model",
+      "note": "模型标签子槽在原版模型座的两级菜单 / 触发器内渲染，随模型座面露出；不单独定位"
+    },
+    {
+      "id": "conversation.input.model.options",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-model-selection",
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.input.model",
+      "note": "模型菜单选项与原版菜单 portal 一起渲染（body 级 portal 保持可见），随模型座面露出"
+    },
+    {
+      "id": "conversation.input.model.pane",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-model-selection",
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.input.model",
+      "note": "模型详情 pane 由原版菜单的 detail 视图承载，随模型座面露出；不单独定位"
+    },
+    {
+      "id": "conversation.input.overlay",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "input-overlay",
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（左右侧槽各把实测宽度回传原生）"
+    },
+    {
+      "id": "conversation.input.permission",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "权限药丸槽按精确会话锚点钉到原生权限药丸几何；就绪时隐藏原生药丸，未就绪回退原生"
+    },
+    {
+      "id": "conversation.input.placeholder",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "占位链在原版编辑器内联渲染；有真实内容时钉到原生编辑器正文几何，未就绪（或原版草稿非空）回退原生占位"
+    },
+    {
+      "id": "conversation.input.plan",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "composer-seats",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_COMPOSER_SEATS / COMPOSER_SEAT_DEFS / composerSeatContributionProbe / inputOverlaySnapshot（composerSeatContribution）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_COMPOSER_SEATS；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 takeComposerSeatRect / composerSeatReady",
+      "note": "计划药丸槽按精确会话锚点钉到原生计划药丸几何；就绪时隐藏原生药丸，未就绪回退原生"
+    },
+    {
+      "id": "conversation.input.right",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "input-overlay",
+      "note": "输入浮层在同一份 input-overlay 页面里挂原版槽（左右侧槽各把实测宽度回传原生）"
+    },
+    {
+      "id": "conversation.plan-review.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-user-questions",
+      "surface": "native",
+      "mode": "plan-review-actions",
+      "note": "计划评审动作条由 plan-review-actions 载体承接：只在该槽有第三方真实注册时露出原版 renderSlot 输出，按待处理计划评审的 requestKey / callId 与会话绑定；未注册保留原生「讨论 / 批准」动作"
+    },
+    {
+      "id": "conversation.session",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-body",
+      "via": "conversation.content",
+      "note": "会话正文整域回退面：第三方注册时原版正文按原位挂进标题区与输入区之间，只让命中槽子树可见；无第三方注册页面报 region-native-fallback，原生正文照常可见"
+    },
+    {
+      "id": "conversation.session.header",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "note": "会话标题行整段：与 conversation.header 共用同一条原版标题行回退面（选座按第三方注册的槽位）"
+    },
+    {
+      "id": "conversation.session.header.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "标题行右侧动作段随整条原版标题行一起渲染，不单独开面"
+    },
+    {
+      "id": "conversation.session.header.corner",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "标题行角标段随整条原版标题行一起渲染，不单独开面"
+    },
+    {
+      "id": "conversation.session.header.lineage",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "面包屑血缘段随整条原版标题行一起渲染，不单独开面"
+    },
+    {
+      "id": "conversation.session.header.utilities",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "session-header",
+      "note": "会话标题栏工具条按需打开原版 utilities 槽"
+    },
+    {
+      "id": "conversation.session.header.views.actions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-header",
+      "via": "conversation.session.header",
+      "note": "视图页签「更多」菜单项随整条原版标题行（含 tab 行）一起渲染，不单独开面"
+    },
+    {
+      "id": "conversation.session.panel.activity.icon",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-header",
+      "via": "conversation.session.header.utilities",
+      "note": "收起面板时由 SessionPanelToggle 的会话活动岛按活动 id 渲染原版图标，保留 showOnIsland 与运行状态过滤"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.actions",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.content",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.details",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.activity.item.status",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.chat.aside",
+      "note": "ChatAside 挂载 SessionPanel，按当前会话订阅 sessionPanelActivities，由 ActivityItemRow 按 activityId 分发原版行、展开内容及悬停卡片"
+    },
+    {
+      "id": "conversation.session.panel.environment.row",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.session.panel.section",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.session.panel.section.actions",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "note": "会话面板分区、指示器与环境行由会话面板模式承载"
+    },
+    {
+      "id": "conversation.trajectory.images",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-trajectory",
+      "surface": "native",
+      "mode": "trajectory-node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 MODE_TRAJECTORY_NODE / TRAJECTORY_ROW_SELECTOR / seatFamilyRegistered；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_TRAJECTORY_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 DesktopTrajectoryPane / trajectory-node 透明宿主挂载",
+      "note": "trajectory 独立视图族：原生轨迹视图打开时，会话面板挂透明宿主（插件优先）并把原生 DesktopTrajectoryPane 留在下层兜底；宿主把页面切到原版轨迹视图（view id trajectory，pack 的会话头钩子对 trajectory-node 放行），再把每行 tr[data-trajectory-row-key] 做可重入标记（data-chat-flow-kind=trajectory + data-chat-node-key），且只给首个已核验 seat 挂可见属性，卸载时只摘自己写过的属性。核心锚点 TrajectoryTable.tsx:1339/:1693"
+    },
+    {
+      "id": "conversation.user.text.node",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "user-text-node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
+      "note": "user-text-node 模式用原版 conversation.user.text 工厂渲染目标消息文本，节点分派仍由原版 renderSlot('conversation.user.text.node') 完成；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
+    },
+    {
+      "id": "conversation.view",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-views",
+      "note": "会话视图切换器渲染原版 conversation.view 注册项"
+    },
+    {
+      "id": "deliverables.file.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-deliverables",
+      "surface": "native",
+      "mode": "assistant-actions",
+      "via": "conversation.chat.turnTail",
+      "note": "交付面尾部（DeliverablesTail）注册在 turnTail 槽里，经轮次尾部同卡进入原生"
+    },
+    {
+      "id": "deliverables.review.file.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-deliverables",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "变更评审页签（ReviewTab）注册在 sidebar.right.pane.tab 里，随该页签在右坞里渲染"
+    },
+    {
+      "id": "devtools.bottom.tab",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-experimental-inspector",
+      "surface": "native",
+      "mode": "shell-slots",
+      "anchor": "client.js inspectorShell → DesktopNativePluginSurface.ets consumeInspector",
+      "note": "仅限原版 Inspector 已连接且同窗拥有 shell.bottom、启动器和第三方页签。用户手动打开原版菜单与面板后，由原版页签分发。"
+    },
+    {
+      "id": "forge.change-request.card.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.session.panel.section",
+      "note": "Forge 变更请求卡片是会话面板 change-requests 分区的 children，随该分区渲染"
+    },
+    {
+      "id": "forge.changes.file.menu",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
+    },
+    {
+      "id": "forge.changes.toolbar",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
+    },
+    {
+      "id": "forge.diff.comment.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
+    },
+    {
+      "id": "forge.diff.line.annotation",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 变更页签挂在自己注册的 sidebar.right.pane.tab 下，随右坞页签渲染"
+    },
+    {
+      "id": "forge.review.conversation",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "forge-review",
+      "note": "评审页是 main 面板 key `forge-review`；forge-review 载体只在 `forge.review.conversation` 有真实注册且 `main` 里有该 key 时用原版 selectPanel 选中它，并只露出 `[data-forge-review-page]` 原版评审页根，不换整页 WebUI、不重画评审内容"
+    },
+    {
+      "id": "main",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "main-panel",
+      "note": "主区面板按 ctx.slots.entries(main) 与 sidebar.panellist 的同名 id/key 选中"
+    },
+    {
+      "id": "main.conversation",
+      "kind": "single",
+      "scope": "session-maybe",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-body",
+      "note": "会话主面板整页：第三方注册时原版整页在原位正文区承载，只让命中槽子树可见；不盖原生会话头与输入区，无第三方注册页面报 region-native-fallback，原生会话页照常可见"
+    },
+    {
+      "id": "plugins.add.actions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生「添加插件」弹层在自带两项之后按 `plugin-manager-slot` 内嵌：页面打开 stock 添加菜单（`role=menu`），只露出首个 stock `role=menuitem` 之后的贡献项；没有贡献则 0 高不占位"
+    },
+    {
+      "id": "plugins.bundle.activation",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生插件列表页顶部内嵌 stock 页面根的启用引导：核心 `scoped-slots.tsx` 的 SlotOutlet 给每次 renderSlot 输出 `[data-slot=\"plugins.bundle.activation\"]`、list 逐项 `[data-slot-item]`，页面据此只放行出口内的贡献项；目标钉到 `bundle:<包名>`，未注册或用户已关闭引导时 0 高不占位。原生 voice / cua / connector 引导仍是 ArkUI 弹层，官方能力不降级"
+    },
+    {
+      "id": "plugins.bundle.config",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-config",
+      "note": "原版插件详情页用 `<section data-plugin-config>` 调 `renderSlot('plugins.bundle.config',{view:'page'},{entryKey:pkg})`；`plugin-config` 面选中 stock `plugins` 面板、点开目标包详情，只露出该 section（连同到详情根的祖先链），原生插件详情的「原版配置」入口进入"
+    },
+    {
+      "id": "plugins.detail.actions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生官方插件 / 行详情 / 包详情页头按 `plugin-manager-slot` 内嵌：核心出口 `[data-slot=\"plugins.detail.actions\"]` 精确切出贡献项，bundle 详情动作行里的 stock 更新 / 卸载 / 开关不再混入；出口缺失时报 `plugin-manager-slot-unisolated` 由原生退兜底"
+    },
+    {
+      "id": "plugins.detail.badge",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生详情标题区按 `plugin-manager-slot` 内嵌：stock 标题行混有版本 / beta / 状态标签，页面按 `[data-slot=\"plugins.detail.badge\"]` 出口只放行贡献项；出口缺失时报不可隔离并退兜底"
+    },
+    {
+      "id": "plugins.detail.section",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生详情正文之后按 `plugin-manager-slot` 内嵌：stock 版本 / 来源段之后接 `[data-slot=\"plugins.detail.section\"]` 出口，只放行第三方分区；bundle 详情同样精确，不再整块混排"
+    },
+    {
+      "id": "plugins.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生官方插件详情正文按 `plugin-manager-slot` 内嵌 stock page 区块（`[data-plugin-item-detail]` 的 `[data-plugin-config]`，无 page 时退回概要 p）；目标必须精确到 `item:<官方插件 id>`。列表卡片的概要仍是原生文案（逐卡挂一份 ArkWeb 代价过高），该视图只在原版 WebUI 里渲染"
+    },
+    {
+      "id": "plugins.item.control",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "复用插件管理器原版 ItemCard 与 ItemDetail，由实际注册键和可见控件共同决定投影，原生配置页仍保留。"
+    },
+    {
+      "id": "plugins.row.config",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生组件（行）配置页原位内嵌：stock `[data-plugin-row-detail=\"<包名>#<行 id>\"]` 的 `[data-plugin-config]` 首个直接子节点就是该行配置 page 视图，页面精确放行；目标缺失报 `plugin-manager-slot-detail-missing` 并由原生保留自己的表单"
+    },
+    {
+      "id": "plugins.tab",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-plugin-manager",
+      "surface": "native",
+      "mode": "plugin-manager-slot",
+      "note": "原生市场页按 `plugin-manager-slot` 内嵌 stock `discover` 页签正文：页面按 `role=tab` 的 id / aria-controls 后缀精确定位并点选该页签，只放行对应 `role=tabpanel`；页签未注册或面板缺失时退回原生市场页"
+    },
+    {
+      "id": "rightbar",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "rightbar.session",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "root",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-renderer",
+      "surface": "native",
+      "mode": "root-slot",
+      "note": "渲染树根槽按原版 `#root` 落点投影：只有在 `root` 台账读到第三方真实注册（原版 AppFrame 被遮蔽）且根节点上屏时露出，未注册时原生工作台照常"
+    },
+    {
+      "id": "settings.action",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.close",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.general.group",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.data.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.display.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.interaction.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.notifications.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.group.updates.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.general.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "general-extensions",
+      "note": "通用设置里由插件追加的子项，原生设置面板按原版条目投影"
+    },
+    {
+      "id": "settings.header",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.launcher",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.launcher.notifications",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings-account",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.models.footer",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings-models",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.models.provider-card",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings-models",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.models.sign-in",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings-models",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.notice",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.onboarding",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.remoteConnection.content",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-remote-connection",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.remoteConnection.extensions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-remote-connection",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.section",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings",
+      "note": "插件面设置模式把原版分区块列成目录；原生设置侧栏仍是固定 15 项"
+    },
+    {
+      "id": "settings.section.icon",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "settings.trigger",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets",
+      "note": "settings-domain 承接：原版槽子树精确隔离后挂在原生设置面板对应位置；空槽高度 0"
+    },
+    {
+      "id": "shell.bottom",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "shell-bottom",
+      "note": "整壳底栏按原版 `[data-shell-bottom]` 落点投影：页面只在 `shell.bottom` 台账读到第三方真实注册且原版容器上屏、量到尺寸时才露出，未注册时原生宿主保持透明不遮挡"
+    },
+    {
+      "id": "shell.leading",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "shell-leading",
+      "note": "整壳 leading 座按原版 `[data-shell-leading]` 落点投影：只在 `shell.leading` 台账有第三方真实注册且原版容器上屏、量到尺寸时露出，未注册不遮挡"
+    },
+    {
+      "id": "shell.overlay",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "shell-overlay",
+      "note": "整壳浮层用原版 contextMenus.open 上屏，正文 CSS 收起"
+    },
+    {
+      "id": "shell.quota-notice",
+      "kind": "chain",
+      "scope": "root",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "shell-quota-notice",
+      "note": "原版额度提示链按 `[data-shell-overlay]` 里的真实 toast/status 锚点投影：只在 `shell.quota-notice` 链上有第三方条目且原版提示上屏时露出，未注册不遮挡"
+    },
+    {
+      "id": "sidebar",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-layout",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "整条侧栏容器槽：原生侧栏按 sidebar 槽的真实第三方注册渲染原版扩展，0 注册不占位"
+    },
+    {
+      "id": "sidebar.brand.mark",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "品牌行内的原版标记槽：原生侧栏品牌行按真实注册渲染，未注册不遮挡品牌"
+    },
+    {
+      "id": "sidebar.brand.name",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "品牌行内的原版名称槽：原生侧栏品牌行按真实注册渲染，未注册时仅保留原生品牌名"
+    },
+    {
+      "id": "sidebar.chat.conversation",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-subagent",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "子智能体的侧栏会话页签挂在 sidebar.right.pane.tab 下，随该页签在右坞里渲染"
+    },
+    {
+      "id": "sidebar.footer.action",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-footer",
+      "note": "侧栏页脚动作卡由宿主插件面 footer 模式投影：账号行上方一条与侧栏同宽的原生卡，宽度与高度由原生回传，页面只露出该槽（#root 收起、body 级弹层保留）；样本 @kt11/dsh-deepseek-balance@0.2.1，读数见 dist/acceptance/20261213-sidebar-footer-*"
+    },
+    {
+      "id": "sidebar.panellist",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "main-panel",
+      "note": "主区面板按 ctx.slots.entries(main) 与 sidebar.panellist 的同名 id/key 选中"
+    },
+    {
+      "id": "sidebar.panellist.actions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-more",
+      "note": "侧栏「更多」打开原版入口菜单，使用真实 sidebar.panellist.actions 槽"
+    },
+    {
+      "id": "sidebar.panellist.trailing",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "面板清单尾部扩展：原生在面板清单尾部挂原版槽，未注册时 0 高度不占位"
+    },
+    {
+      "id": "sidebar.right.pane.tab",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.pane.tab.title",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.document",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.action",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.native",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.native.action",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.pdf",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.office.spreadsheet",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.document.unpreviewable",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-documentpreview",
+      "surface": "native",
+      "mode": "file-viewer",
+      "note": "文件查看器模式渲染原版文档页签及其动作"
+    },
+    {
+      "id": "sidebar.right.tab.files.actions",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "native",
+      "mode": "file-actions",
+      "note": "文件动作菜单由原生动作面按原版注册项投影"
+    },
+    {
+      "id": "sidebar.right.tab.guide",
+      "kind": "chain",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.guide.actions",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.guide.entry",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.right.tab.menu.item",
+      "kind": "list",
+      "scope": "session",
+      "owner": "dsh-client-ui-sidebar-right",
+      "surface": "native",
+      "mode": "right-dock",
+      "note": "右坞按 kind 选中原版页签；窄窗/宽窗读数与第三方页签样本见覆盖矩阵"
+    },
+    {
+      "id": "sidebar.session.action",
+      "kind": "hoc",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "会话动作 HOC：原生侧栏在会话动作语义位置渲染原版注册内容"
+    },
+    {
+      "id": "sidebar.session.row.hover",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-session-row",
+      "note": "会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）"
+    },
+    {
+      "id": "sidebar.session.row.leading",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-session-row",
+      "note": "会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）"
+    },
+    {
+      "id": "sidebar.session.row.trailing",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-session-row",
+      "note": "会话行内三槽按行内投影卡承接（悬停/焦点/行菜单）"
+    },
+    {
+      "id": "sidebar.settings",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "设置入口区的原版扩展槽：原生在侧栏沉底设置组渲染真实注册内容"
+    },
+    {
+      "id": "sidebar.toggle.badge",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "侧栏开关徽标槽：原生在品牌行开关旁渲染真实注册内容，未注册不显示"
+    },
+    {
+      "id": "sidebar.workspaces",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "工作区容器槽：原生在侧栏工作区段渲染原版注册内容，0 注册不占位"
+    },
+    {
+      "id": "sidebar.workspaces.directoryFlow",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "工作区目录流槽：原生在工作区段渲染原版目录流注册内容"
+    },
+    {
+      "id": "sidebar.workspaces.session.menu.item",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-more",
+      "note": "会话行菜单项由原生菜单按原版注册项压平"
+    },
+    {
+      "id": "sidebar.workspaces.session.row.action",
+      "kind": "list",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "note": "会话行动作槽：原生在工作区会话行语义位置渲染原版注册动作"
+    },
+    {
+      "id": "tool.call.images",
+      "kind": "single",
+      "scope": "session",
+      "owner": "dsh-client-ui-tool",
+      "surface": "native",
+      "mode": "node-lane",
+      "via": "tool.call.toolview",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS tool-node 选座内的 tool.call.images 注册槽（随工具卡 seat 一起统计）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "工具调用图片子槽随同模式父槽 tool.call.toolview 一起在 node-lane 原位承载：宿主按 data-chat-flow-kind=tool-call 选座并统计 tool.call.images 注册，命中矩形才固定到原位"
+    },
+    {
+      "id": "tool.call.toolview",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-tool",
+      "surface": "native",
+      "mode": "node-lane",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS tool-node 选座 + scanConversationNodeSeat；与 command-view / node-lane 同走 applyAssistantActionsMode（node-lane 原位几何 applySeatGeometry）；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE / nodeGeometry / parseDesktopNativeNodeGeometry；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "工具调用节点族在会话正文原位承载（wave6 校正）：与命令族共用同一条 node-lane 挂载（tool-node 只是座位 kind），按 data-chat-flow-kind=tool-call 选座并回传矩形；只把命中矩形的 seat 固定到原位，命中范围外的指针继续落到正文，未注册 / 无矩形时不显示也不遮挡"
+    },
+    {
+      "id": "tool.view.cordis",
+      "kind": "keyed",
+      "scope": "session",
+      "owner": "dsh-client-ui-cordis",
+      "surface": "native",
+      "mode": "node-lane",
+      "via": "tool.call.toolview",
+      "anchor": "dsh-client-ui-cordis/src/client/CordisRunRow.tsx 的 renderSlot('tool.view.cordis')（工具卡 = tool-node 座位子树）；hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_NODE_SEAT_KINDS tool-node 选座统计该槽注册 + node-lane 原位几何 applySeatGeometry；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE；挂载点在 entry/src/main/ets/desktop/DesktopConversationPane.ets 的 node-lane 透明正文宿主（nodeLaneAvailable + recordNodeLaneRect）",
+      "note": "cordis 工具结果视图由 CordisRunRow.tsx:121 在工具卡行内 renderSlot('tool.view.cordis') 渲染，属 tool-node 座位子树，随工具卡在 node-lane 原位承载；此前按 main-panel 定向登记与源码不符（工具卡内不是主区面板），本轮纠正"
+    },
+    {
+      "id": "workspace.picker.directoryFlow",
+      "kind": "single",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "workspace-picker-directory-flow",
+      "note": "工作区选择器的目录流洞按原版浮层锚点投影：只在 `workspace.picker.directoryFlow` 有第三方真实注册且原版 dialog/listbox 上屏时露出，未注册不遮挡"
+    },
+    {
+      "id": "workspace.toast",
+      "kind": "keyed",
+      "scope": "root",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "workspace-toast",
+      "note": "工作区 keyed toast 按原版 `role=alert` toast 锚点投影：只在 `workspace.toast` 台账有第三方真实注册且原版 toast 上屏时露出，未注册不遮挡"
+    }
+  ],
+  "factories": [
+    {
+      "id": "connector.account",
+      "owner": "dsh-client-ui-connector-account",
+      "surface": "native",
+      "mode": "settings-domain",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js / entry/src/main/ets/desktop/DesktopSettingsDomainSlot.ets / entry/src/main/ets/desktop/DesktopConnectorAccountView.ets",
+      "note": "原生插件详情的 DesktopConnectorAccountView 已是该工厂的原生投影；不再另开 ArkWeb"
+    },
+    {
+      "id": "contextMenu.button",
+      "owner": "dsh-client-ui-context-menu",
+      "surface": "native",
+      "mode": "context-menu-button",
+      "note": "工厂按钮按原版 `[data-context-menu-trigger]` 落点投影：只在 `contextMenu.content` / `contextMenu.icon` 台账有第三方 target 贡献且原版按钮上屏时露出，未注册不遮挡"
+    },
+    {
+      "id": "conversation.approval.card",
+      "owner": "dsh-client-ui-approval",
+      "surface": "native",
+      "mode": "approval-card",
+      "note": "审批卡工厂由 approval-card 载体承载：仅当第三方真实注册了 `conversation.approval.detail` 子槽时，按同一请求把原版 ApprovalCard 嵌进原生审批位（实测高度、过期不可点击）；未注册 / 目标不符时卸载原版面，原生 ArkUI 自绘卡继续承接"
+    },
+    {
+      "id": "conversation.chat.reasoning.content",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（conversation.chat.reasoning.content 项，scope: message） / ASSISTANT_RENDER_CHAT_FACTORY_SLOTS / hasThirdPartyFactoryRegistration / syncChatBodySlotAnchors；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER / CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount",
+      "note": "Factory 槽（dsh-client-ui-chat/src/client/chat/ReasoningContent.tsx 的 ReasoningContent / DefaultReasoningBody，由 dsh-client-ui-chat/src/client/chat/register-node-renderers.ts 的 registerChatNodeRenderers 注册）：宿主按 ctx.slots.factory 的定义来源判定第三方（核心默认 Body 被剔除），命中后在 assistant-render 已渲染的原版推理正文里给唯一 content 锚点打标；会话隔离沿用精确 message root 闸门"
+    },
+    {
+      "id": "conversation.chat.user.content",
+      "owner": "dsh-client-ui-chat",
+      "surface": "native",
+      "mode": "user-content",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
+      "note": "user-content 模式只对目标用户消息调原版 renderFactorySlot('conversation.chat.user.content')；原版工厂内部的图片 / 文本 / 引用子槽照旧分派，宿主按本槽的第三方注册决定是否点亮"
+    },
+    {
+      "id": "conversation.content",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "conversation-body",
+      "via": "main.conversation",
+      "note": "会话正文工厂：第三方注册时由正文回退面在原位正文区渲染原版 content，随 main.conversation 同一份原版页一起露出（不盖头与输入区）"
+    },
+    {
+      "id": "conversation.images.content",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "assistant-render",
+      "via": "conversation.chat.node",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 CHAT_BODY_SLOT_ANCHORS（conversation.images.content 项，scope: message） / ASSISTANT_RENDER_CHAT_FACTORY_SLOTS / hasThirdPartyFactoryRegistration（剔除官方 ui-attachment 定义） / syncChatBodySlotAnchors；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_RENDER / CHAT_BODY_SLOT_WHITELIST / CHAT_BODY_SLOT_MOUNTS / desktopNativePluginChatBodySlotMount",
+      "note": "Factory 槽由 dsh-client-ui-attachment/src/client/index.ts 的 apply 注册声明在 conversation 域（owner 仍记 SlotMap 声明包 dsh-client-ui-conversation），组件 MessageImagesContent / MessageImages 位于 dsh-client-ui-attachment/src/client/MessageImages.tsx；该槽被消息 / 用户 / 轨迹三种表面共用：assistant-render 原版整段渲染本身覆盖这些表面，宿主只按第三方 factory 定义点亮并在唯一图片 content 锚点打标；官方 ui-attachment 默认图库不计入第三方信号，未注册不遮挡"
+    },
+    {
+      "id": "conversation.session.panel.details",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.session.panel.section",
+      "note": "会话面板模式确认第三方分区真实注册后，放行 PanelDetails 的 HoverCard body portal（data-session-panel-details）；原版卡片随同 id 真面板原样渲染"
+    },
+    {
+      "id": "conversation.session.panel.fold",
+      "owner": "dsh-client-ui-session-panel",
+      "surface": "native",
+      "mode": "session-panel",
+      "via": "conversation.session.panel.section",
+      "note": "会话面板模式在第三方分区真实注册后，放行 PanelFold 的真实折叠行（data-session-panel-row=fold）；原版行随同 id 真面板原样渲染"
+    },
+    {
+      "id": "conversation.user.text",
+      "owner": "dsh-client-ui-conversation",
+      "surface": "native",
+      "mode": "user-text",
+      "anchor": "hostcore/plugins/dshm-native-plugin-surface/lib/client.js 的 USER_SLOT_SURFACES / userSlotRegistered / scanUserSlot / syncUserSlotVisible；entry/src/main/ets/desktop/DesktopNativePluginSurface.ets 的 DESKTOP_NATIVE_PLUGIN_MODE_USER_IMAGES / DESKTOP_NATIVE_PLUGIN_MODE_USER_CONTENT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT / DESKTOP_NATIVE_PLUGIN_MODE_USER_TEXT_NODE；entry/src/main/ets/desktop/DesktopConversationPane.ets 的 showsOriginalUserSlot",
+      "note": "user-text 模式对目标用户消息调原版 renderFactorySlot('conversation.user.text')，文本解析保持原版；宿主按该槽的第三方注册决定是否点亮，未注册保留原生气泡"
+    },
+    {
+      "id": "directory.browser",
+      "owner": "dsh-host-directory-picker-auto",
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "conversation.hero.workspace.directoryFlow",
+      "note": "dshm-directory-flow 在三个原版工作区入口按宿主能力转交目录工厂，原生空态由 composer-seats 承载。"
+    },
+    {
+      "id": "directory.browser.dialog",
+      "owner": "dsh-client-ui-directory-picker-browse",
+      "surface": "native",
+      "mode": "hero-options",
+      "via": "conversation.hero.options",
+      "note": "启用执行主机且已选择目标时，ExecHostOption 在空态选项内按目标注入 listDirectory，关闭只取消该主机的请求。"
+    },
+    {
+      "id": "directory.browser.native",
+      "owner": "dsh-client-ui-directory-picker-native",
+      "surface": "native",
+      "mode": "composer-seats",
+      "via": "directory.browser",
+      "note": "原版 NativeDirectoryFlow 获准使用 directoryPicker/pick 后调用同源系统选择器。原生侧核对用户操作、文档和工作区授权，创建工作区仍由原调用方完成。"
+    },
+    {
+      "id": "directory.browser.web",
+      "owner": "dsh-client-ui-directory-picker-browse",
+      "surface": "webui-fallback",
+      "note": "原生工作台优先使用系统选择器，端侧未启用 browse 广告。仅由明确声明 browse 的原版 WebUI 调用此工厂。"
+    },
+    {
+      "id": "forge.review.detail",
+      "owner": "dsh-experimental-client-ui-forge",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "Forge 评审功能启用且获准读取时，ReviewTabBody 按地址和页签传入详情，forge-review 主面板的 ReviewPage 也使用同一工厂。"
+    },
+    {
+      "id": "settings.section.view",
+      "owner": "dsh-client-ui-settings",
+      "surface": "native",
+      "mode": "settings",
+      "note": "插件面设置模式用 renderFactorySlot 渲染原版分区正文"
+    },
+    {
+      "id": "sidebar.files.navigator",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "文件导航工厂：FilesBody.tsx:72 与 PreviewFrame.tsx:29 在 sidebar.right.pane.tab 页签正文里 renderFactorySlot，父槽就是右坞页签（files 页签由 index.ts:174 注册在同名槽下），工厂随右坞在 right-dock 原位承载"
+    },
+    {
+      "id": "sidebar.files.navigator.toggle",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.right.pane.tab",
+      "note": "文件导航开关工厂：PreviewFrame.tsx:34 的 NavigatorToggleSeat 在页签头尾 renderFactorySlot，同一父槽 sidebar.right.pane.tab；FilesBody 整页态不画开关，故只认右坞页签链"
+    },
+    {
+      "id": "sidebar.files.tree",
+      "owner": "dsh-client-ui-sidebar-files",
+      "surface": "native",
+      "mode": "right-dock",
+      "via": "sidebar.files.navigator",
+      "note": "文件树工厂：FileNavigator.tsx:414/421 在导航工厂内部 renderFactorySlot，真实父是工厂 sidebar.files.navigator，再经它落到右坞页签；未注册时 0 高度"
+    },
+    {
+      "id": "sidebar.panel.icon",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "via": "sidebar",
+      "note": "面板行图标工厂：SidebarRoot.tsx:87 的 PanelRow 在面板清单 nav 内 renderFactorySlot，父槽是整条侧栏 sidebar；sidebar.panellist 是面板图标 list（main-panel 选中机制），不是本工厂的父槽"
+    },
+    {
+      "id": "sidebar.panel.trailing",
+      "owner": "dsh-client-ui-sidebar",
+      "surface": "native",
+      "mode": "sidebar-slot",
+      "via": "sidebar",
+      "note": "面板行尾部工厂：SidebarRoot.tsx:94 的 PanelRow 行尾 renderFactorySlot，父槽同为 sidebar；sidebar.panellist.trailing 是按面板 id only 过滤的注册表内联 list，属兄弟机制，不能当父槽"
+    },
+    {
+      "id": "workspace.picker",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "workspace-picker",
+      "note": "工作区选择器工厂按原版 listbox/menu 锚点投影：只在它的 `workspace.picker.directoryFlow` 子槽有第三方真实注册且原版列表上屏时露出，未注册不遮挡"
+    },
+    {
+      "id": "workspace.toast.content",
+      "owner": "dsh-client-ui-workspace",
+      "surface": "native",
+      "mode": "workspace-toast-content",
+      "note": "工作区 toast 内容工厂按原版 toast 锚点投影：只在 `workspace.toast` keyed 台账有第三方条目且原版 toast 上屏时露出，未注册不遮挡"
+    }
+  ]
+}

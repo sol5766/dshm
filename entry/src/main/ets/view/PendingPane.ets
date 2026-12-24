@@ -16,14 +16,16 @@ import {
   RiskLevel,
   riskLabel,
   Sp,
-  sortPending,
-  Border
+  sortPending
 } from 'appstate';
+import { DESKTOP_HAIRLINE_BORDER } from '../desktop/DesktopSurfaceTokens';
 import { NativeButton } from './NativePrimitives';
+import { ImmersiveCheckbox } from 'platform';
 
 @Component
 export struct PendingPane {
   @Prop items: PendingItem[] = [];
+  @Prop codeFamily: string = 'monospace';
 
   /**
    * 答复审批。`choiceId` 取值来自 `appstate` 的审批选项目契约
@@ -57,10 +59,10 @@ export struct PendingPane {
     Column() {
       if (this.items.length === 0) {
         Column({ space: Sp.M }) {
-          SymbolGlyph($r('sys.symbol.checkmark_circle'))
-            .fontSize(40)
-            .fontColor([$r('sys.color.confirm')])
-          Text('没有待处理事项')
+          Image($r('app.media.dsh_remote_feedback_check')).width(16).height(16)
+            .width(40).height(40)
+
+          Text($r('app.string.pending_empty'))
             .fontSize(Fs.BODY)
             .fontColor($r('sys.color.font_secondary'))
         }
@@ -75,6 +77,7 @@ export struct PendingPane {
             }
           }, (item: PendingItem) => item.id)
         }
+        .fadingEdge(true)
         .layoutWeight(1)
         .width('100%')
         .padding(Sp.M)
@@ -89,14 +92,13 @@ export struct PendingPane {
     Column({ space: Sp.S }) {
       // 头部：类型 + 风险徽标
       Row({ space: Sp.S }) {
-        SymbolGlyph(item.kind === PendingKind.APPROVAL
-          ? $r('sys.symbol.exclamationmark_triangle')
-          : $r('sys.symbol.questionmark_circle'))
-          .fontSize(18)
-          .fontColor([item.kind === PendingKind.APPROVAL
-            ? $r('sys.color.warning')
-            : $r('sys.color.brand')])
-        Text(item.kind === PendingKind.APPROVAL ? '需要你的批准' : '有问题需要你回答')
+        Image(item.kind === PendingKind.APPROVAL
+          ? $r('app.media.dsh_action_card_warning')
+          : $r('app.media.dsh_question_outline')).width(16).height(16)
+          .width(18).height(18)
+
+        Text(item.kind === PendingKind.APPROVAL
+          ? $r('app.string.pending_approval_title') : $r('app.string.pending_question_title'))
           .fontSize(Fs.SECONDARY)
           .fontWeight(FontWeight.Medium)
           .layoutWeight(1)
@@ -145,11 +147,13 @@ export struct PendingPane {
         // 主操作按钮走原语（P1.5）：实底 + 品牌语气，禁用态也由原语统一表达
         Row() {
           NativeButton({
-            label: '提交选择',
+            label: this.resText($r('app.string.pending_submit_choice')),
             emphasis: 'solid',
             tone: 'brand',
             disabled: this.chosen.length === 0,
-            a11y: this.chosen.length === 0 ? '提交选择（先选至少一项）' : '提交选择',
+            a11y: this.chosen.length === 0
+              ? $r('app.string.a11y_submit_choice_hint')
+              : $r('app.string.a11y_submit_choice'),
             onTap: () => {
               const labels: string[] = this.labelsOf(item, this.chosen);
               this.chosen = [];
@@ -180,6 +184,10 @@ export struct PendingPane {
     return this.freeTextFor === item.id ? this.freeText : '';
   }
 
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
   /** 把选中的 choice id 映射成选项 label 原文（上游要 label，不要 id） */
   private labelsOf(item: PendingItem, ids: string[]): string[] {
     const out: string[] = [];
@@ -195,7 +203,7 @@ export struct PendingPane {
   @Builder
   rawBlock(item: PendingItem) {
     Column({ space: Sp.XS }) {
-      Text('▸ 查看原始请求')
+      Text($r('app.string.pending_view_raw'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.brand'))
         .onClick(() => {
@@ -204,7 +212,7 @@ export struct PendingPane {
       if (this.rawExpanded === item.id) {
         Text(item.raw)
           .fontSize(Fs.CAPTION)
-          .fontFamily('monospace')
+          .fontFamily(this.codeFamily)
           .width('100%')
           .padding(Sp.S)
           .borderRadius(Radius.S)
@@ -233,10 +241,10 @@ export struct PendingPane {
     .width('100%')
     .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
     .borderRadius(Radius.S)
-    .borderWidth(Border.HAIRLINE)
+    .borderWidth(DESKTOP_HAIRLINE_BORDER)
     .borderColor(this.isPrimaryChoice(item, choice, index)
       ? $r('sys.color.brand')
-      : $r('sys.color.comp_divider'))
+      : $r('app.color.desktop_hairline_l2'))
     .margin({ top: Sp.XS })
     .onClick(() => {
       // 审批 → 交给上层的审批应答；提问 → 单选即提交（选中的是 label 原文）
@@ -251,11 +259,12 @@ export struct PendingPane {
   @Builder
   multiChoiceRow(item: PendingItem, choice: PendingChoice) {
     Row({ space: Sp.S }) {
-      Checkbox({ name: `${item.id}-${choice.id}`, group: item.id })
-        .select(this.chosen.indexOf(choice.id) >= 0)
-        .onChange((checked: boolean) => {
+      ImmersiveCheckbox({
+        checked: this.chosen.indexOf(choice.id) >= 0,
+        onChange: (checked: boolean): void => {
           this.chosen = this.toggle(this.chosen, choice.id, checked);
-        })
+        }
+      })
       Column({ space: 2 }) {
         Text(choice.label)
           .fontSize(Fs.SECONDARY)
@@ -276,13 +285,15 @@ export struct PendingPane {
   @Builder
   freeTextBlock(item: PendingItem) {
     Column({ space: Sp.XS }) {
-      Text(item.kind === PendingKind.APPROVAL ? '拒绝理由（可选）' : '其他（自定义回答）')
+      Text(item.kind === PendingKind.APPROVAL
+        ? $r('app.string.pending_deny_reason') : $r('app.string.pending_other_answer'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')
       TextInput({
         text: this.freeTextFor === item.id ? this.freeText : '',
-        placeholder: item.kind === PendingKind.APPROVAL ? '说明为什么拒绝…' : '输入你的回答…'
+        placeholder: item.kind === PendingKind.APPROVAL
+          ? $r('app.string.pending_deny_placeholder') : $r('app.string.pending_answer_placeholder')
       })
         .onChange((value: string) => {
           this.freeTextFor = item.id;
@@ -347,7 +358,7 @@ export struct PendingPane {
       return $r('sys.color.alert');
     }
     if (risk === RiskLevel.ELEVATED) {
-      return $r('sys.color.warning');
+      return $r('app.color.desktop_state_warn_label');
     }
     return $r('sys.color.font_tertiary');
   }

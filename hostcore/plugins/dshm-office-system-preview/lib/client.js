@@ -37,8 +37,8 @@ window.__ModuleLoader__.load({
  * 的面板（不再是空转的转圈）；读失败 ⇒ `actions.failed` 落到 `:996-1017` 的空态失败块，
  * `emptyFailureRecourse("workspace-file/too-large") === "open"`（`:173-181`）
  * ⇒ 仍会渲染 `.unpreviewable` 槽里的按钮。两条路径都给得出「用系统预览打开」。
- * 正文与两个工具栏槽各给一个入口，都走 ArkTS 桥
- * `globalThis.__DSHM_BRIDGES__.openFilePreview(absolutePath)`（`WebApp.ets:1251`），
+ * 正文与两个工具栏槽各给一个入口，都走适配层能力 `openFilePreview`（`__DSHM_COMPAT__.call`，
+ * 落点是 ArkTS 桥 `WebApp.ets:1251`），
  * 由 `platform/src/main/ets/system/FilePreview.ets` 调 `PreviewKit` 弹系统预览窗。
  *
  * ── 纪律 ──────────────────────────────────────────────────
@@ -94,7 +94,10 @@ const EXTENSIONS = [
 ];
 
 function handheld() {
-	try { return globalThis.__DSHM_BRIDGES__?.platformHandheld?.() === true; }
+	try {
+		const result = compatLayer()?.call('platformHandheld');
+		return result?.ok === true && result.value === true;
+	}
 	catch { return false; }
 }
 
@@ -106,8 +109,8 @@ function usePreviewAvailable(path) {
 	const [supported, setSupported] = react.useState(false);
 	react.useEffect(() => {
 		setSupported(false);
-		const bridge = globalThis.__DSHM_BRIDGES__;
-		if (!path || !bridge?.probeOfficePreview) return;
+		const compat = compatLayer();
+		if (!path || !compat?.has('probeOfficePreview')) return;
 		const id = `office${++probeSequence}`;
 		const done = event => {
 			if (event.detail?.id !== id) return;
@@ -120,7 +123,10 @@ function usePreviewAvailable(path) {
 		};
 		const timer = setTimeout(cleanup, 4000);
 		window.addEventListener('dshm-office-probe', done);
-		try { if (bridge.probeOfficePreview(path, id) !== 'ok') cleanup(); }
+		try {
+			const result = compat.call('probeOfficePreview', path, id);
+			if (!result.ok || result.value !== 'ok') cleanup();
+		}
 		catch { cleanup(); }
 		return cleanup;
 	}, [path]);
@@ -352,27 +358,39 @@ function basenameOf(path) {
 /**
  * 调 ArkTS 桥弹系统预览窗。
  *
- * 【为什么桥要在点击时现取】`__DSHM_BRIDGES__` 由 `javaScriptOnDocumentStart`
- * 注入（`WebApp.ets:2463`），模块求值期拿到的引用可能在页面重载后失效；
+ * 【为什么适配层要在点击时现取】`__DSHM_COMPAT__` 由 `javaScriptOnDocumentStart`
+ * 注入（`WebApp.ets` 的 `PLUGIN_COMPAT_JS`），模块求值期拿到的引用可能在页面重载后失效；
  * 且非 DSHM 环境（桌面浏览器）根本没有这个全局对象——现取才能区分这两种情况。
  *
  * @param absolutePath - 宿主给的绝对路径。
  * @returns 失败时的 locale key（含插值的已解析文本），成功返回 `null`。
  */
+/** 现取适配层：缺了就返回 null（浏览器里开、或页面重载期间的旧引用）。 */
+function compatLayer() {
+	try {
+		const layer = globalThis.__DSHM_COMPAT__;
+		return layer !== null && typeof layer === 'object' && typeof layer.call === 'function' ? layer : null;
+	} catch (error) {
+		return null;
+	}
+}
+
 function invokeSystemPreview(absolutePath) {
 	const target = typeof absolutePath === "string" ? absolutePath.trim() : "";
 	if (target.length === 0) return { key: "error.noPath" };
-	const bridges = globalThis.__DSHM_BRIDGES__;
-	const call = bridges !== null && typeof bridges === "object" ? bridges.openFilePreview : void 0;
-	if (typeof call !== "function") return { key: "error.noBridge" };
-	try {
-		const status = call.call(bridges, target);
-		// 桥的返回契约见 WebApp.ets:1251-1266：'ok' 成功，其余为拒绝原因。
-		if (status === "ok") return null;
-		return { key: status === "empty" ? "error.empty" : "error.nouri" };
-	} catch (error) {
-		return { key: "error.threw", params: { message: error instanceof Error ? error.message : String(error) } };
+	const compat = compatLayer();
+	if (compat === null) return { key: "error.noBridge" };
+	const result = compat.call("openFilePreview", target);
+	if (result.ok !== true) {
+		// threw = 桥在但调用失败；missing = 这台设备/这套壳没有该能力。两者用户可见文案不同。
+		return result.reason === "threw"
+			? { key: "error.threw", params: { message: String(result.error) } }
+			: { key: "error.noBridge" };
 	}
+	// 桥的返回契约见 WebApp.ets:1251-1266：'ok' 成功，其余为拒绝原因。
+	const status = result.value;
+	if (status === "ok") return null;
+	return { key: status === "empty" ? "error.empty" : "error.nouri" };
 }
 
 /** 是否属于用户可见目录；应用沙箱路径不伪装成文件管理可浏览位置。 */
@@ -388,18 +406,19 @@ function isUserVisiblePath(path) {
 function invokeFileLocation(absolutePath) {
 	const target = typeof absolutePath === "string" ? absolutePath.trim() : "";
 	if (target.length === 0) return { key: "location.noPath" };
-	const bridges = globalThis.__DSHM_BRIDGES__;
-	const call = bridges !== null && typeof bridges === "object" ? bridges.openFileLocation : void 0;
-	if (typeof call !== "function") return { key: "location.noBridge" };
-	try {
-		const status = call.call(bridges, target);
-		if (status === "ok") return null;
-		if (status === "empty") return { key: "location.empty" };
-		if (status === "context") return { key: "location.context" };
-		return { key: status === "nouri" ? "location.nouri" : "location.threw", params: { message: String(status) } };
-	} catch (error) {
-		return { key: "location.threw", params: { message: error instanceof Error ? error.message : String(error) } };
+	const compat = compatLayer();
+	if (compat === null) return { key: "location.noBridge" };
+	const result = compat.call("openFileLocation", target);
+	if (result.ok !== true) {
+		return result.reason === "threw"
+			? { key: "location.threw", params: { message: String(result.error) } }
+			: { key: "location.noBridge" };
 	}
+	const status = result.value;
+	if (status === "ok") return null;
+	if (status === "empty") return { key: "location.empty" };
+	if (status === "context") return { key: "location.context" };
+	return { key: status === "nouri" ? "location.nouri" : "location.threw", params: { message: String(status) } };
 }
 
 function FileLocationButton(props) {

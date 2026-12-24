@@ -1,0 +1,33 @@
+{
+  "name": "@deepseek-ai/dshm-settings-lite",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 轻量设置专用入口（R51-4）：纯宿主插件在当前 dsh-client-modules 真实模块图上做设置子图裁剪（种子闭包 + 第三方 client + 极小 settings.section.view 转发工厂），在 dsh-host-webserver 注册同源 /__dshm/settings-lite，输出可运行的最小 index.html（__DSH_BOOT__ 只含裁剪图）。不改上游包、不改第三方插件、不原生化任何具体插件；认证由 webserver auth=required 承担，失败只回 401/404 通用文本。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.1.0"
+  }
+}

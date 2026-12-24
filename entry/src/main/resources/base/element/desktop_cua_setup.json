@@ -1,0 +1,13 @@
+{
+  "string": [
+    {"name":"desktop_cua_setup_mac_title","value":"使用 Computer Use 前需要设置"},
+    {"name":"desktop_cua_setup_mac_body","value":"Computer Use 插件已开启。使用前请授予辅助功能和屏幕录制权限。请前往插件详情页完成设置。"},
+    {"name":"desktop_cua_setup_query_failed","value":"Computer Use 插件已开启，但暂时无法检测系统权限。请前往插件详情页查看原因并重试。"},
+    {"name":"desktop_cua_setup_windows_title","value":"检查 Windows 桌面访问状态"},
+    {"name":"desktop_cua_setup_windows_locked","value":"请解锁 Windows 桌面，然后重新检测。DSH 会在访问每个应用前询问授权。"},
+    {"name":"desktop_cua_setup_windows_unknown","value":"尚未确认可交互的 Windows 桌面。请在已登录的桌面会话中运行 DSH，然后重新检测。"},
+    {"name":"desktop_cua_setup_windows_capture","value":"当前 Windows 会话不支持窗口截图。请检查 Windows 版本和显卡驱动，然后重新检测。"},
+    {"name":"desktop_cua_setup_open","value":"前往设置"},
+    {"name":"desktop_cua_setup_later","value":"稍后"}
+  ]
+}

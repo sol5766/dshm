@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "tag": "dshm.storage-config.v1",
+  "kind": "embedded-local",
+  "defaultProfile": "ondevice",
+  "homeRelative": "dsh/home",
+  "profileRelative": "profiles/ondevice",
+  "maximumDocumentBytes": 1048576,
+  "contextKeys": [
+    "profile", "origin", "home", "appFiles", "core", "cwd", "coreArchiveSha256", "launcherSha256"
+  ],
+  "coreDocuments": [
+    ["profiles/ondevice/package.json", "afe59ebf164bf1f7801ea6155e3b413fd89adcc45bbd9e7ee26f24f7895d09db"],
+    ["profiles/ondevice/cordis.patch.yml", "60aedbf56854098824961fc29d48089bf95572e64db745cfd526fb54a6f09545"],
+    ["node_modules/@deepseek-ai/dsh/package.json", "99dcfb07e68c85dd8a6c6696dec3cc48b1eb3dd07f49fa9fb69e808fe9686e3d"],
+    ["node_modules/@deepseek-ai/dsh-base/package.json", "8d14118c96de4b54848da44634056a5b06742ad05c36dd0cf6454fdad3ce14a7"],
+    ["node_modules/@deepseek-ai/dsh-base/cordis.patch.yml", "cae6aef58a73612e27761348d1a2d4e2e32250951790c521ff7333469e7eaabf"],
+    ["node_modules/@deepseek-ai/dsh-web-app/package.json", "9bdbc6ed61082bfc82697005199732db0ff3fc01286b81c8841a6332702855a9"],
+    ["node_modules/@deepseek-ai/dsh-web-app/cordis.patch.yml", "7835b643a3baf505fa3ed05b8f1baf3a5bc8d30829b439c58dd1c3a8f0097eb5"],
+    ["node_modules/@deepseek-ai/dsh-web-app/presets/standard.patch.yml", "fa56786f17b12efc76e8a6b7c92aa24507cddec129c2cb21508eee6682940dc0"],
+    ["node_modules/@deepseek-ai/dsh-web-app/presets/ptc.patch.yml", "77915ff56a3cf06ceda864e4a430d8f17181a7d7311cd91d6c077a1dc3f936a5"],
+    ["node_modules/@deepseek-ai/dsh-web-app/presets/minimal.patch.yml", "a2a9ba1c9c392a45466708f18bc0aefbf300577f9b544dc06049f73a8a5b3267"],
+    ["node_modules/@deepseek-ai/dsh-web-app/presets/cordis.patch.yml", "0697b30f4c003e1d35104d6bef2deb44ee9c5a3d12fc4ed8fc3b435f4941e83f"]
+  ],
+  "localInputs": [
+    { "label": "profile-manifest", "root": "profile", "path": "package.json", "read": "document", "requireCoreDocument": "profiles/ondevice/package.json" },
+    { "label": "profile-patch", "root": "profile", "path": "cordis.patch.yml", "read": "document", "requireCoreDocument": "profiles/ondevice/cordis.patch.yml" },
+    { "label": "home-patch", "root": "home", "path": "cordis.patch.yml", "read": "document", "allowEmptyArray": true },
+    { "label": "user-plugin-rows", "root": "profile", "path": ".dshm-plugin-rows.yml", "read": "document" },
+    { "label": "legacy-plugin-rows", "root": "profile", "path": ".hdsh-plugin-rows.yml", "read": "document" },
+    { "label": "market-plugin-rows", "root": "profile", "path": ".dshm-market-rows.yml", "read": "document" },
+    { "label": "deferred-bundles", "root": "profile", "path": ".dshm-deferred-bundles.json", "read": "document" },
+    { "label": "compatibility", "root": "profile", "path": "compatibility.json", "read": "document" },
+    { "label": "boot-failure", "root": "home", "path": ".dshm-boot-failed", "read": "presence" },
+    { "label": "profile-local-packages", "root": "profile", "path": "node_modules", "read": "presence" },
+    { "label": "profiles-parent-packages", "root": "home", "path": "profiles/node_modules", "read": "presence" },
+    { "label": "home-ancestor-packages", "root": "home", "path": "node_modules", "read": "presence" },
+    { "label": "home-env", "root": "home", "path": ".env", "read": "presence" },
+    { "label": "invocation-env", "root": "cwd", "path": ".env", "read": "presence", "whenCwdDiffersFromHome": true },
+    { "label": "core-bundle-shadow/node_modules/@deepseek-ai/dsh/node_modules/dsh-base", "root": "core", "path": "node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-base", "read": "presence" },
+    { "label": "core-bundle-shadow/node_modules/@deepseek-ai/dsh/node_modules/dsh-web-app", "root": "core", "path": "node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-web-app", "read": "presence" },
+    { "label": "core-bundle-shadow/node_modules/@deepseek-ai/node_modules/dsh-base", "root": "core", "path": "node_modules/@deepseek-ai/node_modules/@deepseek-ai/dsh-base", "read": "presence" },
+    { "label": "core-bundle-shadow/node_modules/@deepseek-ai/node_modules/dsh-web-app", "root": "core", "path": "node_modules/@deepseek-ai/node_modules/@deepseek-ai/dsh-web-app", "read": "presence" }
+  ],
+  "loadedStorage": {
+    "workspace": { "provider": "@deepseek-ai/dsh-storage-json", "backend": "json", "layout": "single", "version": 2, "homeRelative": "storages/workspace.json" },
+    "sessions": { "provider": "@deepseek-ai/dsh-session-persistence-jsonl", "compression": "zstd", "headerVersion": 4, "homeRelative": "sessions" }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "string": [
+    { "name": "desktop_transcript_quote_text", "value": "Quote text" },
+    { "name": "desktop_transcript_quote_remove", "value": "Remove quote" }
+  ]
+}

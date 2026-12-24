@@ -18,6 +18,7 @@ import { common, Want } from '@kit.AbilityKit';
 import { http } from '@kit.NetworkKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { t } from './Strings';
 
 const DOMAIN: number = 0xD5A2;
 const TAG: string = 'platform/floating';
@@ -252,10 +253,20 @@ export class FloatingBallService {
         return;
       }
     }
-    const title: string = status.title !== undefined && status.title.length > 0 ? status.title : '空闲';
+    const title: string = status.title !== undefined && status.title.length > 0
+      ? status.title : t(ctx, $r('app.string.platform_floating_idle'), 'Idle');
     const content: string = status.content !== undefined ? status.content : '';
     const isHex = (value: string): boolean => /^#[0-9a-fA-F]{6}$/.test(value);
-    const bg: string = status.bgColor !== undefined && isHex(status.bgColor) ? status.bgColor : '#1769df';
+    /* R16（D15-09）：兜底品牌蓝改用 platform_brand 亮暗成对资源（不再亮暗同值 #1769df）。 */
+    const brandHex = (): string => {
+      try {
+        const value: number = ctx.resourceManager.getColorSync($r('app.color.platform_brand').id);
+        return '#' + (value & 0xFFFFFF).toString(16).toUpperCase().padStart(6, '0');
+      } catch (e) {
+        return '#4176E6'; // token-exempt: getColorSync 失败兜底（platform_brand 亮档值）
+      }
+    };
+    const bg: string = status.bgColor !== undefined && isHex(status.bgColor) ? status.bgColor : brandHex();
     const fg: string = status.fgColor !== undefined && isHex(status.fgColor) ? status.fgColor : '#ffffff';
     /*
      * 透明度（2026-12-07）：floatingBall 没有独立的 opacity 参数，只能用 #AARRGGBB 的 alpha

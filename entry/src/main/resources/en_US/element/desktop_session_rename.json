@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "desktop_session_rename_title", "value": "Rename session" },
+    { "name": "desktop_session_rename_name", "value": "Session name" },
+    { "name": "desktop_session_rename_error", "value": "Could not rename the session. Try again." }
+  ]
+}

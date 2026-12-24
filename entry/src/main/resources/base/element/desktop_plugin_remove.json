@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "desktop_plugin_remove_title", "value": "卸载「%s」？" },
+    { "name": "desktop_plugin_remove_description", "value": "卸载后它提供的功能会消失。" },
+    { "name": "desktop_plugin_remove_label", "value": "卸载 %s" },
+    { "name": "desktop_plugin_remove_stale", "value": "插件已发生变化，请检查后再卸载。" }
+  ]
+}

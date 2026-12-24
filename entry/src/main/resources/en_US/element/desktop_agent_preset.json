@@ -1,0 +1,33 @@
+{
+  "string": [
+    {"name":"desktop_agent_preset_standard","value":"Standard mode"},
+    {"name":"desktop_agent_preset_standard_description","value":"Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed."},
+    {"name":"desktop_agent_preset_chat","value":"Chat mode"},
+    {"name":"desktop_agent_preset_chat_description","value":"A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands."},
+    {"name":"desktop_agent_preset_ptc","value":"PTC mode"},
+    {"name":"desktop_agent_preset_ptc_description","value":"Includes all Standard mode capabilities. Better suited to tasks that call tools in batches and then filter, organize, deduplicate, count, or summarize the results."},
+    {"name":"desktop_agent_preset_minimal","value":"Minimal mode"},
+    {"name":"desktop_agent_preset_minimal_description","value":"The agent uses a terminal and image reading, with context compaction. Useful for testing and comparing its basic performance."},
+    {"name":"desktop_agent_preset_cordis","value":"Creator mode"},
+    {"name":"desktop_agent_preset_cordis_description","value":"Customize DSH through conversation. Let the agent write plugins that add features or UI, or combine tools and prompts to create your own mode."},
+    {"name":"desktop_agent_preset_no_description","value":"No description."},
+    {"name":"desktop_agent_preset_selection_failed","value":"Could not switch the agent preset. Try again."},
+    {"name":"desktop_preset_view_action","value":"View configuration: %1$s"},
+    {"name":"desktop_preset_view_title","value":"View configuration · %1$s"},
+    {"name":"desktop_preset_view_close","value":"Close"},
+    {"name":"desktop_preset_view_failed","value":"Could not read the preset configuration."},
+    {"name":"desktop_preset_section_title","value":"Agent presets"},
+    {"name":"desktop_preset_section_intro","value":"Choose the agent’s tools and how it works. Use Standard mode for everyday tasks, or Creator mode to add capabilities to DSH."},
+    {"name":"desktop_preset_group_built_in","value":"Built-in"},
+    {"name":"desktop_preset_group_custom","value":"Custom"},
+    {"name":"desktop_preset_create","value":"Let the agent help me create a preset"},
+    {"name":"desktop_preset_default_action","value":"Set as new task default: %1$s"},
+    {"name":"desktop_preset_default_in_use","value":"New task default"},
+    {"name":"desktop_preset_default_in_use_action","value":"New task default: %1$s"},
+    {"name":"desktop_preset_default_broken","value":"Failed to load"},
+    {"name":"desktop_preset_default_broken_action","value":"Failed to load: %1$s"},
+    {"name":"desktop_preset_default_save_failed","value":"Could not save the default preset for new tasks."},
+    {"name":"desktop_preset_standard_unavailable","value":"Standard mode is unavailable. Restore it or choose another available mode."},
+    {"name":"desktop_preset_default_sync_failed","value":"The default was saved, but could not be applied to the current blank session."}
+  ]
+}

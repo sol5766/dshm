@@ -1,0 +1,449 @@
+#!/usr/bin/env node
+/**
+ * 门禁：键盘焦点环第二批接入（2026-12-16 第 5 轮任务 3）。
+ *
+ * 真源（随包 WebUI `dsh-core-0.3.0-rc.2+dshm.40`）：
+ *  - `dsh-client-ui-theme/src/styles/focus.css:2-13`：2px 环、`state-business-primary`；
+ *  - 各控件/工具栏 `outline-offset: -2px`（queue/dock/file tree/plugin 控件），
+ *    指针输入模态不画环（`focus.css:18-21`）→ 原生共享 `desktopFocusBox()` + `focusOnTouch(false)`；
+ *  - `dsh-client-ui-sidebar-browser/src/client/view/Browser.module.css:72-83,115-118`：
+ *    Go 按钮 `visibility:hidden` 且禁用时不进入键盘序列；地址框聚焦 1px business 描边；
+ *  - `dsh-client-ui-conversation/src/client/queue/QueueDock.module.css:79-81,240-242`：
+ *    header / action 2px 内缩环。
+ *
+ * 钉什么：
+ *  A. 5 个目标文件均从共享 `DesktopFocus` 导入 `desktopFocusBox`（禁止本地复制几何/取色）；
+ *  B. Dock：页签 chip / 关闭靶 / 更多菜单 / 加页签 / 分栏 / 全屏 / 收起 / 浮板返回与关闭均接环，
+ *     且保留激活底、hover、键盘切页、无障碍与原 focusable 语义；
+ *  C. Files：搜索设置/隐藏/清除、重试/提示、头部返回/搜索/刷新/关闭、预览工具、文件树行与标题行接环，
+ *     树行仍按 `row.openable` 控制 focusable/tabIndex；hover/当前行 wash 不回退；
+ *  D. Browser：工具钮接环且 `focusable(this.shown && this.usable)` 排除 Hidden/禁用 Go；
+ *     保留 Visibility.Hidden、无障碍文本、地址框聚焦描边；
+ *  E. Queue：Action 与页签/头部 toggle 接环并保留 hover/禁用/点击命令；
+ *  F. Plugins：页签下拉、工具栏可键控按钮、分类/详情/市场/页头等 Button 均接环，
+ *     保留 focusable/tabIndex 与 onClick/命令。
+ *
+ * 用法：
+ *   node tools/check-focus-ring-2.mjs              # 主跑
+ *   node tools/check-focus-ring-2.mjs --self-test  # 变异体自检（必须全部判红）
+ *
+ * 退出码：0 通过；1 判红；3 自检变异体未判红。
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+export const FILES = {
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  files: 'entry/src/main/ets/desktop/DesktopFilesPane.ets',
+  browser: 'entry/src/main/ets/desktop/DesktopBrowserPane.ets',
+  queue: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
+  plugins: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets'
+};
+
+function slice(text, start, ends) {
+  const at = text.indexOf(start);
+  if (at < 0) { return ''; }
+  let to = text.length;
+  for (const end of ends) {
+    const next = text.indexOf(end, at + start.length);
+    if (next >= 0 && next < to) { to = next; }
+  }
+  return text.slice(at, to);
+}
+
+function requireBoth(problems, label, seg) {
+  if (!/\.focusBox\(desktopFocusBox\(\)\)/.test(seg)) {
+    problems.push(`${label} 未接共享 focusBox(desktopFocusBox())`);
+  }
+  if (!/\.focusOnTouch\(false\)/.test(seg)) {
+    problems.push(`${label} 缺少 focusOnTouch(false)`);
+  }
+}
+
+export function judge(src) {
+  const problems = [];
+
+  // A. 每个目标文件都从共享 helper 导入（Workspace 路径 ../desktop，其余 ./）。
+  if (!/import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/.test(src.workspace || '')) {
+    problems.push('A: DesktopWorkspace 未导入共享 desktopFocusBox');
+  }
+  for (const [key, name] of [['files', 'DesktopFilesPane'], ['browser', 'DesktopBrowserPane'],
+    ['queue', 'DesktopQueueDock'], ['plugins', 'DesktopPluginsPane']]) {
+    if (!/import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(src[key] || '')) {
+      problems.push(`A: ${name} 未导入共享 desktopFocusBox`);
+    }
+  }
+
+  // B. DesktopWorkspace 右坞页签与页签控制按钮。
+  const ws = src.workspace || '';
+  const dockTab = slice(ws, 'private DockTab(index: number, tab: DesktopDockTab) {', ['\n  @Builder']);
+  if (!dockTab) {
+    problems.push('B: 找不到 DockTab（锚点漂移？）');
+  } else {
+    const chip = slice(dockTab, "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {",
+      ['\n      }\n      if (this.dockTabMayClose']);
+    if (!chip) {
+      problems.push('B: 找不到 DockTab chip Button');
+    } else {
+      requireBoth(problems, 'B: Dock 页签 chip', chip);
+      if (!/\.accessibilitySelected\(/.test(chip) || !/this\.selectDockTab\(index, tab\.id\)/.test(chip) ||
+        !/this\.dockTabKey\(event, index, tab\.id\)/.test(chip)) {
+        problems.push('B: Dock 页签 chip 丢失激活态/切页/键盘语义');
+      }
+      if (!/\.fontColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\)\s*:\s*\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(chip)) {
+        problems.push('B: Dock 页签 chip 激活/安静标签字色回退');
+      }
+      if (!/\.onFocus\(\(\): void => \{ this\.dockTabFocus\('dockTab-' \+ index \+ '-' \+ tab\.id, true\); \}\)/.test(chip) ||
+        !/\.onBlur\(\(\): void => \{ this\.dockTabFocus\('dockTab-' \+ index \+ '-' \+ tab\.id, false\); \}\)/.test(chip)) {
+        problems.push('B: Dock 页签 chip 焦点路由回退');
+      }
+    }
+    const outerRow = slice(dockTab, '}.height(28).borderRadius(8).hoverEffect(HoverEffect.None)', ['\n  }']);
+    if (!outerRow) {
+      problems.push('B: 找不到 DockTab 外层 Row');
+    } else {
+      if (!/\.backgroundColor\(this\.dockTabQuiet\(index, tab\.id\) \? Color\.Transparent :\s*this\.dockTabHovered\(index, tab\.id\) \? \$r\('app\.color\.desktop_surface_hover'\) :\s*this\.rightDock\.panes\[index\]\?\.active === tab\.id \? \$r\('app\.color\.desktop_dock_tab_active'\) : Color\.Transparent\)/.test(outerRow) ||
+        !/\.onHover\(\(hovered: boolean\): void => \{ this\.dockTabRowHover\(index, tab\.id, hovered\); \}\)/.test(outerRow)) {
+        problems.push('B: Dock 页签外层 Row 受控 wash 回退');
+      }
+    }
+    if (!/dockTabFocused\(index: number, tabId: string\): boolean \{[\s\S]*?focused === 'dockTab-' \+ index \+ '-' \+ tabId/.test(ws)) {
+      problems.push('B: DockTab 焦点路由 helper 回退');
+    }
+    const close = slice(dockTab, "}.key('desktopDockClose-' + index + '-' + tab.id)", ['\n      }\n      if (this.rightDock']);
+    if (!close) {
+      problems.push('B: 找不到 Dock 关闭按钮');
+    } else {
+      requireBoth(problems, 'B: Dock 关闭按钮', close);
+      if (!/\.width\(DOCK_TAB_CLOSE_WIDTH\)\.height\(DOCK_TAB_CLOSE_WIDTH\)/.test(close) ||
+        !/this\.closeDockTab\(index, tab\.id\)/.test(close)) {
+        problems.push('B: Dock 关闭按钮命中靶或关闭命令回退');
+      }
+    }
+    const more = slice(dockTab, "}.width(DOCK_TAB_MORE_WIDTH).height(24).padding(0)", ['\n      }\n    }']);
+    if (!more) {
+      problems.push('B: 找不到 Dock 页签更多菜单按钮');
+    } else {
+      requireBoth(problems, 'B: Dock 页签更多菜单按钮', more);
+      if (!/bindMenu\(this\.dockTabMenu\(index, tab\)/.test(more)) {
+        problems.push('B: Dock 页签更多菜单 bindMenu 回退');
+      }
+    }
+  }
+  const dockPane = slice(ws, 'private DockPane(index: number) {', ['\n  @Builder']);
+  if (!dockPane) {
+    problems.push('B: 找不到 DockPane');
+  } else {
+    const controls = [
+      ["desktopDockAdd-' + index", 'Dock 加页签按钮', /setDock\(this\.dockWithGuide/],
+      ["(this.rightDock.panes.length === 2 ? 'desktopDockMerge-' : 'desktopDockSplit-') + index", 'Dock 分栏按钮', /splitDock\(\)|desktopDockMerge/],
+      ['desktopDockFullscreen', 'Dock 全屏按钮', /toggleDockFullscreen\(\)/],
+      ['desktopDockCollapse', 'Dock 收起按钮', /toggleRightDock\(\)/]
+    ];
+    for (const [anchor, label, keep] of controls) {
+      const start = dockPane.indexOf(anchor);
+      const seg = start < 0 ? '' : dockPane.slice(Math.max(0, start - 120), start + 700);
+      if (!seg) {
+        problems.push(`B: 找不到 ${label}`);
+        continue;
+      }
+      requireBoth(problems, `B: ${label}`, seg);
+      if (!keep.test(seg)) {
+        problems.push(`B: ${label} 点击命令回退`);
+      }
+    }
+  }
+  const floatPane = slice(ws, 'private FloatingDockPane(panel: DesktopDockFloat) {', ['\n  @Builder']);
+  if (!floatPane) {
+    problems.push('B: 找不到 FloatingDockPane');
+  } else {
+    const seat = slice(floatPane, "}.width(31).height(30).padding(0).key('desktopDockFloatSeat-' + panel.tab.id)",
+      ['\n          Button']);
+    requireBoth(problems, 'B: 浮板返回按钮', seat);
+    if (!/desktopDockSeatFloat/.test(seat)) { problems.push('B: 浮板返回命令回退'); }
+    const close = slice(floatPane, "}.width(29).height(30).padding(0).key('desktopDockFloatClose-' + panel.tab.id)",
+      ['\n        }.height(36)']);
+    requireBoth(problems, 'B: 浮板关闭按钮', close);
+    if (!/closeDockTab\(-1, panel\.tab\.id\)/.test(close)) { problems.push('B: 浮板关闭命令回退'); }
+  }
+
+  // C. Files 工具/搜索/树行。
+  const files = src.files || '';
+  const searchBar = slice(files, 'private SearchBar() {', ['private EmptyHintPopup()']);
+  if (!searchBar) {
+    problems.push('C: 找不到 Files SearchBar');
+  } else {
+    const tools = [
+      ["key('desktopFileSearchSettingsToggle')", '搜索设置按钮'],
+      ["key('desktopFileSearchHidden')", '隐藏文件按钮'],
+      ["key('desktopFileSearchClear')", '清除搜索按钮']
+    ];
+    for (const [anchor, label] of tools) {
+      const at = searchBar.indexOf(anchor);
+      const seg = at < 0 ? '' : searchBar.slice(Math.max(0, at - 200), at + 800);
+      if (!seg) { problems.push(`C: 找不到 Files ${label}`); continue; }
+      requireBoth(problems, `C: Files ${label}`, seg);
+    }
+    if (!/desktopFileSearchSettingsToggle/.test(searchBar) || !/desktopFileSearchHidden/.test(searchBar)) {
+      problems.push('C: Files 搜索工具键回退');
+    }
+  }
+  const fileLine = slice(files, 'private FileLine(row: DesktopFileNavigatorRow) {', ['private FileNote(']);
+  if (!fileLine) {
+    problems.push('C: 找不到 Files FileLine');
+  } else {
+    requireBoth(problems, 'C: Files 文件树行', fileLine);
+    if (!/\.focusable\(row\.openable\)\.tabIndex\(row\.openable \? 0 : -1\)/.test(fileLine)) {
+      problems.push('C: Files 文件树行丢失按 row.openable 控制 focusable/tabIndex');
+    }
+    if (!/this\.fileRowBackground\(row\)/.test(fileLine) || !/this\.hoveredFileRow = row\.path/.test(fileLine)) {
+      problems.push('C: Files 文件树行 hover/选中 wash 回退');
+    }
+  }
+  const heading = slice(files, 'private FileContextHeading() {', ['private fileRowInk(']);
+  if (!heading) {
+    problems.push('C: 找不到 Files FileContextHeading');
+  } else {
+    requireBoth(problems, 'C: Files 标题行', heading);
+    if (!/\.focusable\(true\)\.tabIndex\(0\)/.test(heading)) {
+      problems.push('C: Files 标题行 focusable/tabIndex 语义回退');
+    }
+  }
+  const previewTools = [
+    ["key('desktopFilePreviewWrap')", '预览换行按钮'],
+    ["key('desktopFilePreviewReload')", '预览刷新按钮'],
+    ["key('desktopFilePreviewNavigatorToggle')", '预览导航开关'],
+    ["key('desktopSearchToggle')", '搜索开关'],
+    ["key('desktopFileSearchToggle')", '搜索开关'],
+    ["key('desktopFileSearchRetry')", '搜索重试'],
+    ["key('desktopFileSearchEmptyHint')", '搜索空态提示']
+  ];
+  for (const [anchor, label] of previewTools) {
+    const at = files.indexOf(anchor);
+    if (at < 0) { continue; }
+    const seg = files.slice(Math.max(0, at - 350), at + 900);
+    requireBoth(problems, `C: Files ${label}`, seg);
+  }
+  const closeAt = files.indexOf("desktop_files_close_panel");
+  const headerClose = closeAt < 0 ? '' : files.slice(Math.max(0, closeAt - 350), closeAt + 250);
+  requireBoth(problems, 'C: Files 关闭面板按钮', headerClose);
+  if (!/onClick\(this\.onHide\)/.test(headerClose)) { problems.push('C: Files 关闭面板命令回退'); }
+  const headerRefresh = slice(files, "Button($r('app.string.desktop_common_refresh')", ['\n        } else {']);
+  requireBoth(problems, 'C: Files 刷新按钮', headerRefresh);
+  if (!/this\.refresh\(\)/.test(headerRefresh)) { problems.push('C: Files 刷新命令回退'); }
+
+  // D. Browser 工具栏与 Go 焦点排除。
+  const browser = src.browser || '';
+  const tool = slice(browser, 'struct DesktopBrowserTool {', ['\n@Component']);
+  if (!tool) {
+    problems.push('D: 找不到 DesktopBrowserTool');
+  } else {
+    const build = slice(tool, 'build() {', ['\n}\n\n@Component']);
+    requireBoth(problems, 'D: Browser 工具钮', build);
+    if (!/\.focusable\(this\.shown && this\.usable\)/.test(build)) {
+      problems.push('D: Browser 工具钮未按 shown && usable 排除 Hidden/禁用按钮（Go 可能进 Tab 序列）');
+    }
+    if (!/\.visibility\(this\.shown \? Visibility\.Visible : Visibility\.Hidden\)/.test(build)) {
+      problems.push('D: Browser 工具钮 Visibility.Hidden 业务显隐回退');
+    }
+    if (!/\.accessibilityText\(this\.label\)\.enabled\(this\.usable\)\.onClick\(this\.activate\)/.test(build)) {
+      problems.push('D: Browser 工具钮无障碍/禁用/点击命令回退');
+    }
+  }
+  if (!/this\.addressFocused \? \$r\('app\.color\.desktop_state_business_primary'\)\s*:\s*\n?\s*\$r\('app\.color\.desktop_hairline_l2'\)/.test(browser)) {
+    problems.push('D: Browser 地址框聚焦描边回退');
+  }
+  const restore = slice(browser, "Button($r('app.string.desktop_browser_restore')", ['\n          } else {']);
+  requireBoth(problems, 'D: Browser 恢复按钮', restore);
+
+  // E. QueueDock Action / header toggle。
+  const queue = src.queue || '';
+  const action = slice(queue, 'private Action(icon: Resource, label: Resource, key: string, enabled: boolean, action: () => void) {',
+    ['\n  @Builder']);
+  if (!action) {
+    problems.push('E: 找不到 QueueDock Action');
+  } else {
+    requireBoth(problems, 'E: QueueDock Action', action);
+    if (!/\.width\(28\)\.height\(28\)/.test(action) || !/this\.hoveredAction === key/.test(action) ||
+      !/this\.working/.test(action) || !/\.onClick\(action\)/.test(action)) {
+      problems.push('E: QueueDock Action 度量/hover/禁用/点击回退');
+    }
+  }
+  const toggle = slice(queue, "}.key('desktopQueueToggle')", ['\n      }', '\n      if (this.listVisible()']);
+  if (!toggle) {
+    problems.push('E: 找不到 QueueDock header toggle');
+  } else {
+    requireBoth(problems, 'E: QueueDock header toggle', toggle);
+    if (!/\.height\(36\)/.test(toggle) || !/this\.expanded = !this\.expanded/.test(toggle)) {
+      problems.push('E: QueueDock header 高度或展开命令回退');
+    }
+  }
+
+  // F. PluginsPane 页签下拉/按钮/可键控行。
+  const plugins = src.plugins || '';
+  const buttonCount = (plugins.match(/(?<![A-Za-z])Button\(/g) || []).length;
+  const focusCount = (plugins.match(/\.focusBox\(desktopFocusBox\(\)\)/g) || []).length;
+  if (buttonCount === 0) {
+    problems.push('F: 找不到 PluginsPane Button');
+  } else if (focusCount < buttonCount) {
+    problems.push(`F: PluginsPane 仍有按钮未接 focusBox（Button ${buttonCount} / focusBox ${focusCount}）`);
+  }
+  const focusTouchCount = (plugins.match(/\.focusOnTouch\(false\)/g) || []).length;
+  if (focusTouchCount < focusCount) {
+    problems.push(`F: PluginsPane 有 focusBox 缺少配套 focusOnTouch(false)（${focusCount} vs ${focusTouchCount}）`);
+  }
+  const pluginAnchors = [
+    [".key(MARKET_VIEW_ID)", '插件页签下拉'],
+    [".key(MARKET_LABELS_ID)", '市场标签筛选'],
+    [".key(MARKET_SORT_ID)", '市场排序'],
+    [".key(MARKET_REFRESH_ID)", '市场刷新'],
+    [".key(MARKET_MANAGE_ID)", '管理索引源'],
+    ["'desktopPluginDiscoverCategory-' + id", '市场分类'],
+    ["'desktopPluginBundle-' + row.id", '插件卡片'],
+    [".key(this.settingsBasicCardId(scope))", '内置插件配置行'],
+    [".key('desktopPluginRefresh')", '页头刷新'],
+    [".key(INSTALL_TRIGGER_ID)", '添加插件']
+  ];
+  for (const [anchor, label] of pluginAnchors) {
+    const at = plugins.indexOf(anchor);
+    if (at < 0) { problems.push(`F: 找不到 PluginsPane ${label}`); continue; }
+    const seg = plugins.slice(Math.max(0, at - 250), at + 800);
+    if (!/\.focusBox\(desktopFocusBox\(\)\)/.test(seg) || !/\.focusOnTouch\(false\)/.test(seg)) {
+      problems.push(`F: PluginsPane ${label} 未接 focusBox/focusOnTouch(false)`);
+    }
+  }
+  if (!/\.bindMenu\(\[\s*\n\s*\{ value: \$r\('app\.string\.desktop_plugin_list_tab'\)/.test(plugins)) {
+    problems.push('F: PluginsPane 页签下拉菜单回退');
+  }
+
+  return problems;
+}
+
+function load() {
+  const out = {};
+  for (const [key, rel] of Object.entries(FILES)) {
+    out[key] = readFileSync(join(ROOT, rel), 'utf8');
+  }
+  return out;
+}
+
+function mutate(sources, key, from, to) {
+  if (!sources[key] || !sources[key].includes(from)) {
+    throw new Error(`变异锚点未命中（${key}）：${from}`);
+  }
+  return { ...sources, [key]: sources[key].replace(from, to) };
+}
+
+const texts = load();
+const problems = judge(texts);
+if (problems.length) {
+  for (const p of problems) console.error(`❌ ${p}`);
+  process.exit(1);
+}
+console.log('PASS focus-ring-2：Dock 页签/控制、Files 工具与树行、Browser 工具/Go、Queue Action/header、Plugins 页签/按钮均接共享 2px 内缩焦点环。');
+
+if (process.argv.includes('--self-test')) {
+  const arms = [
+    ['Workspace 去掉 import', () => mutate(texts, 'workspace',
+      "import { desktopFocusBox } from '../desktop/DesktopFocus';", ''), /DesktopWorkspace 未导入/],
+    ['Dock chip 去掉 focusBox', () => mutate(texts, 'workspace',
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })"), /Dock 页签 chip.*focusBox/],
+    ['Dock chip 去掉 focusOnTouch(false)', () => mutate(texts, 'workspace',
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox())"), /Dock 页签 chip.*focusOnTouch/],
+    ['Dock 关闭按钮去掉 focusBox', () => mutate(texts, 'workspace',
+      ".hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusOnTouch(false)"), /Dock 关闭按钮.*focusBox/],
+    ['Dock chip 激活/安静标签字色回退', () => mutate(texts, 'workspace',
+      "                .fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?\n                  $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
+      "                .fontColor($r('app.color.desktop_surface_label_secondary'))"), /激活\/安静标签字色/],
+    ['Dock 外层 Row 受控 wash 回退', () => mutate(texts, 'workspace',
+      "      .backgroundColor(this.dockTabQuiet(index, tab.id) ? Color.Transparent :\n        this.dockTabHovered(index, tab.id) ? $r('app.color.desktop_surface_hover') :\n        this.rightDock.panes[index]?.active === tab.id ? $r('app.color.desktop_dock_tab_active') : Color.Transparent)",
+      "      .backgroundColor(Color.Transparent)"), /外层 Row 受控 wash/],
+    ['Dock 外层 Row 悬停路由回退', () => mutate(texts, 'workspace',
+      ".onHover((hovered: boolean): void => { this.dockTabRowHover(index, tab.id, hovered); })",
+      ".onHover((): void => {})"), /外层 Row 受控 wash/],
+    ['Dock chip 焦点路由回退', () => mutate(texts, 'workspace',
+      "          .onFocus((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, true); })\n          .onBlur((): void => { this.dockTabFocus('dockTab-' + index + '-' + tab.id, false); })",
+      "          .onFocus((): void => {}).onBlur((): void => {})"), /chip 焦点路由/],
+    ['DockTab 焦点路由 helper 回退', () => mutate(texts, 'workspace',
+      "return focused === 'dockTab-' + index + '-' + tabId || focused === 'dockClose-' + index + '-' + tabId ||",
+      "return focused === '' ||"), /helper 回退/],
+    ['Dock 分栏按钮去掉 focusBox', () => mutate(texts, 'workspace',
+      ".height(28).width(28).padding(0).borderRadius(8)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)\n            // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。\n            .backgroundColor(this.chromeHoverFill('dockSplit-' + index))",
+      ".height(28).width(28).padding(0).borderRadius(8)\n            // WebUI SidebarRight.module.css:174-178：图标钮 hover 用 interactive-bg-hover 填充。\n            .backgroundColor(this.chromeHoverFill('dockSplit-' + index))"), /Dock 分栏按钮.*focusBox/],
+    ['Dock 浮板关闭按钮去掉 focusBox', () => mutate(texts, 'workspace',
+      ".width(29).height(30).padding(0).key('desktopDockFloatClose-' + panel.tab.id)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".width(29).height(30).padding(0).key('desktopDockFloatClose-' + panel.tab.id)"), /浮板关闭按钮.*focusBox/],
+    ['Files 去掉 import', () => mutate(texts, 'files',
+      "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopFilesPane 未导入/],
+    ['Files 搜索设置去掉 focusBox', () => mutate(texts, 'files',
+      ".onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'settings' : ''; })\n        .focusBox(desktopFocusBox()).focusOnTouch(false).onClick",
+      ".onHover((hovered: boolean): void => { this.hoveredSearchTool = hovered ? 'settings' : ''; })\n        .focusOnTouch(false).onClick"), /搜索设置按钮.*focusBox/],
+    ['Files 树行去掉 focusBox', () => mutate(texts, 'files',
+      ".focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusOnTouch(false)"), /文件树行.*focusBox/],
+    ['Files 树行放开不可打开行', () => mutate(texts, 'files',
+      ".focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)"), /focusable\/tabIndex/],
+    ['Files 标题行去掉 focusBox', () => mutate(texts, 'files',
+      ".focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)\n        .key('desktopFileContextHeading-' + this.headerFileTarget().key)",
+      ".focusable(true).tabIndex(0).focusOnTouch(false)\n        .key('desktopFileContextHeading-' + this.headerFileTarget().key)"), /标题行.*focusBox/],
+    ['Files 关闭按钮去掉 focusBox', () => mutate(texts, 'files',
+      "}.width(32).padding(0)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))",
+      "}.width(32).padding(0)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))"), /关闭面板按钮.*focusBox/],
+    ['Browser 去掉 import', () => mutate(texts, 'browser',
+      "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopBrowserPane 未导入/],
+    ['Browser 工具钮去掉 focusBox', () => mutate(texts, 'browser',
+      ".hoverEffect(HoverEffect.None)\n      .focusBox(desktopFocusBox()).focusOnTouch(false)\n      // Visibility.Hidden",
+      ".hoverEffect(HoverEffect.None)\n      // Visibility.Hidden"), /Browser 工具钮.*focusBox/],
+    ['Browser Go 丢掉 focusable 排除', () => mutate(texts, 'browser',
+      "      .focusable(this.shown && this.usable)\n", ''), /排除 Hidden/],
+    ['Browser 工具钮丢掉 Visible/Hidden 显隐', () => mutate(texts, 'browser',
+      ".visibility(this.shown ? Visibility.Visible : Visibility.Hidden)", ".visibility(Visibility.Visible)"), /Visibility\.Hidden/],
+    ['Browser 恢复按钮去掉 focusBox', () => mutate(texts, 'browser',
+      ".key('desktopBrowserRestore').focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".key('desktopBrowserRestore')"), /恢复按钮.*focusBox/],
+    ['Queue 去掉 import', () => mutate(texts, 'queue',
+      "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopQueueDock 未导入/],
+    ['Queue Action 去掉 focusBox', () => mutate(texts, 'queue',
+      ".key(key).width(28).height(28).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".key(key).width(28).height(28).padding(0).focusOnTouch(false)"), /QueueDock Action.*focusBox/],
+    ['Queue toggle 去掉 focusBox', () => mutate(texts, 'queue',
+      ".borderRadius(Radius.M).focusBox(desktopFocusBox()).focusOnTouch(false).enabled(!this.interactionActive())",
+      ".borderRadius(Radius.M).focusOnTouch(false).enabled(!this.interactionActive())"), /header toggle.*focusBox/],
+    ['Plugins 去掉 import', () => mutate(texts, 'plugins',
+      "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopPluginsPane 未导入/],
+    ['Plugins 页签下拉去掉 focusBox', () => mutate(texts, 'plugins',
+      ".key(MARKET_VIEW_ID).id(MARKET_VIEW_ID).nextFocus(this.marketToolbarFocus(MARKET_VIEW_ID)).enabled(!this.busy)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".key(MARKET_VIEW_ID).id(MARKET_VIEW_ID).nextFocus(this.marketToolbarFocus(MARKET_VIEW_ID)).enabled(!this.busy)"), /页签下拉.*focusBox|Button.*focusBox/],
+    ['Plugins 可键控排序去掉 focusBox', () => mutate(texts, 'plugins',
+      ".focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)\n          .constraintSize({ maxWidth: Math.max(1, Math.min(220, this.paneWidth - 40)) })",
+      ".focusable(true).tabIndex(0)\n          .constraintSize({ maxWidth: Math.max(1, Math.min(220, this.paneWidth - 40)) })"), /市场排序.*focusBox|Button.*focusBox/],
+    ['Plugins 插件卡片去掉 focusBox', () => mutate(texts, 'plugins',
+      ".id(this.bundleCardId(row.id)).focusBox(desktopFocusBox()).focusOnTouch(false)",
+      ".id(this.bundleCardId(row.id))"), /插件卡片.*focusBox|Button.*focusBox/]
+  ];
+
+  let bad = 0;
+  for (const [name, run, expect] of arms) {
+    let mutated;
+    try {
+      mutated = run();
+    } catch (error) {
+      console.error(`❌ 自检：变异锚点未命中（${name}）：${error instanceof Error ? error.message : String(error)}`);
+      bad++;
+      continue;
+    }
+    const found = judge(mutated);
+    const red = found.length > 0 && found.some((p) => expect.test(p));
+    console.log(`  ${red ? '✅' : '❌'} ${name} → ${red ? `判红（${found.length} 项）` : '未判红（门禁没牙）'}`);
+    if (!red) bad++;
+  }
+  if (bad > 0) process.exit(3);
+  console.log(`自检通过：${arms.length} 个变异体全部判红。`);
+}

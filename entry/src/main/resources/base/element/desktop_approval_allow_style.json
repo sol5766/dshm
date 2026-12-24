@@ -1,0 +1,9 @@
+{
+  "color": [
+    { "name": "desktop_approval_primary_fill", "value": "#0F1115" },
+    { "name": "desktop_approval_primary_ink", "value": "#FFFFFF" },
+    { "name": "desktop_approval_primary_hover", "value": "#43454A" },
+    { "name": "desktop_approval_outline_border", "value": "#1F000000" },
+    { "name": "desktop_approval_outline_hover", "value": "#0F263148" }
+  ]
+}

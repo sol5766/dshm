@@ -1,0 +1,13 @@
+{
+  "string": [
+    { "name": "desktop_plugin_detail_crumb", "value": "插件" },
+    { "name": "desktop_plugin_detail_back", "value": "返回插件" },
+    { "name": "desktop_plugin_detail_version", "value": "v%1$s" },
+    { "name": "desktop_plugin_detail_manage", "value": "管理 %1$s" },
+    { "name": "desktop_plugin_detail_stock_config", "value": "原版配置" },
+    { "name": "desktop_plugin_stock_config_empty", "value": "当前插件没有原版配置项" },
+    { "name": "desktop_plugin_manager_slot_unavailable", "value": "原版贡献暂时无法在此处隔离显示" },
+    { "name": "desktop_plugin_manager_slot_retry", "value": "重试原版贡献" },
+    { "name": "desktop_plugin_page_intro", "value": "安装、启用和配置插件" }
+  ]
+}

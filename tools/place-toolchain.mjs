@@ -176,15 +176,19 @@ if (!existsSync(src)) {
   取法：curl -LO https://github.com/astral-sh/python-build-standalone/releases/download/20260901/${PY_SRC_FILE.replace('+', '%2B')}`);
   process.exit(1);
 }
-copyFileSync(src, join(DEST, 'python', PY_NAME));
-console.log(`placed   : python/${PY_NAME}  (${(statSync(join(DEST, 'python', PY_NAME)).size / 1048576).toFixed(1)}MB)`);
-
 const pkgs = readdirSync(GIT_SRC).filter((n) => n.endsWith('.tar.gz')).sort();
 if (pkgs.length === 0) {
   console.error(`place-toolchain: ${GIT_SRC} 下没有 tar.gz 归档
   取法：见 docs/device-validation.md 工具链批次（Alpine v3.21 main aarch64，git-2.47.3-r0 闭包）`);
   process.exit(1);
 }
+// Python 和 Git 目录会原地更新。覆盖归档前撤销旧标记，避免失败时沿用等长旧包的签名结论。
+for (const sub of ['python', 'git']) {
+  rmSync(join(DEST, sub, SIGN_MARKER_FILE), { force: true });
+}
+copyFileSync(src, join(DEST, 'python', PY_NAME));
+console.log(`placed   : python/${PY_NAME}  (${(statSync(join(DEST, 'python', PY_NAME)).size / 1048576).toFixed(1)}MB)`);
+
 for (const name of pkgs) {
   copyFileSync(join(GIT_SRC, name), join(DEST, 'git', name));
 }
@@ -412,6 +416,8 @@ if (tool === null) {
   } catch (e) {
     console.error(`sign     : ⚠ 工具链签名器失败（归档可继续使用，只是真身仍被拒）：${String(e && e.message ? e.message : e).slice(0, 200)}`);
   }
+}
+if (signOk) {
   /*
    * 版本标记：端侧据此判"归档换代，需重解"（否则"存在即跳过"会永远用旧文件）。
    *

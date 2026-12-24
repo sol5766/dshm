@@ -32,15 +32,12 @@
 
 import {
   ActionNotice, FeedbackRow, Fs, HarmonyColor, HarmonyType, Radius, SessionHub, Sp,
-  Speaker, TrajectoryItem, TrajectoryKind, Turn, defaultExpanded, formatDuration, hasProcessGroup,
+  Speaker, TrajectoryItem, TrajectoryKind, Turn, defaultExpanded, hasProcessGroup,
   parseMarkdown, plainTextOf, processSummary
 } from 'appstate';
-import type { InputModality } from 'appstate';
-import { Border } from 'appstate';
 import { presentTool, toolStateLabel } from 'appstate';
 import { NativeCard, NativeChip } from './NativePrimitives';
 import type { NativeAction } from './NativePrimitives';
-import { MarkdownRenderer } from './MarkdownRenderer';
 import { MessageRow } from './MessageRow';
 import { ReasoningRow } from './ReasoningRow';
 import { DeliverableCard } from './DeliverableCard';
@@ -178,11 +175,12 @@ export struct TurnView {
   }
 
   private speakableText(item: TrajectoryItem): string {
-    const who: string = item.speaker === Speaker.USER ? '我说' : '助手回复';
     // 读数用**去标记**的纯文本：否则屏幕阅读器会把 `**`、反引号、链接目标一起念出来
     const plain: string = plainTextOf(parseMarkdown(item.body));
     const head: string = plain.length > 60 ? `${plain.substring(0, 60)}…` : plain;
-    return `${who}：${head}（共 ${plain.length} 字）`;
+    return item.speaker === Speaker.USER
+      ? this.resText2($r('app.string.message_speaker_user_a11y'), head, String(plain.length))
+      : this.resText2($r('app.string.message_speaker_assistant_a11y'), head, String(plain.length));
   }
 
   build() {
@@ -230,13 +228,13 @@ export struct TurnView {
         NativeChip({
           label: `${this.processExpanded() ? '▾' : '▸'} ${processSummary(turn)}`,
           active: this.processExpanded(),
-          a11y: `${processSummary(turn)}，${this.processExpanded() ? '点击收起' : '点击展开'}`,
+          a11y: $r('app.string.a11y_process_group', processSummary(turn)),
           onTap: () => {
             this.toggle(this.turn.id);
           }
         })
         if (turn.running) {
-          Text('进行中')
+          Text($r('app.string.desktop_trace_running'))
             .fontSize(HarmonyType.LABEL.size)
             .fontColor(HarmonyColor.BRAND)
         }
@@ -373,32 +371,46 @@ export struct TurnView {
       return '';
     }
     if (n.code === 'feedback.failed') {
-      return '评价未保存：' + n.params.reason;
+      return this.resText1($r('app.string.message_feedback_save_failed'), n.params.reason);
     }
     if (n.code === 'feedback.no-version') {
-      return '无法撤回：没读到该评价的版本（不猜版本号去删）。';
+      return this.resText($r('app.string.message_feedback_withdraw_no_version'));
     }
     if (n.code === 'offline') {
-      return '未连接：评价需要连上 Host 才能保存。';
+      return this.resText($r('app.string.message_feedback_offline'));
     }
     if (n.code === 'feedback.needs-session') {
-      return '这条消息还不属于任何会话，暂时存不了评价。';
+      return this.resText($r('app.string.message_feedback_needs_session'));
     }
     return '';
+  }
+
+  private resText(res: Resource): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id) ?? '';
+  }
+
+  private resText1(res: Resource, a: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a) ?? '';
+  }
+
+  private resText2(res: Resource, a: string, b: string): string {
+    return this.getUIContext().getHostContext()?.resourceManager.getStringSync(res.id, a, b) ?? '';
   }
 
   @Builder
   goalItem(item: TrajectoryItem) {
     NativeCard({
       iconSymbol: item.kind === TrajectoryKind.GOAL
-        ? $r('sys.symbol.checkmark_circle')
-        : $r('sys.symbol.list_bullet'),
+        ? $r('app.media.dsh_remote_feedback_check')
+        : $r('app.media.dsh_plan_mode_icon'),
       title: item.title,
-      badge: item.kind === TrajectoryKind.GOAL ? '目标' : '任务',
+      badge: item.kind === TrajectoryKind.GOAL
+        ? this.resText($r('app.string.message_goal')) : this.resText($r('app.string.message_job_task')),
       tone: 'brand',
       summary: item.progress,
       progress: item.percent,
-      a11y: `${item.kind === TrajectoryKind.GOAL ? '目标' : '任务'} ${item.title}`
+      a11y: `${item.kind === TrajectoryKind.GOAL
+        ? this.resText($r('app.string.message_goal')) : this.resText($r('app.string.message_job_task'))} ${item.title}`
     })
   }
 
@@ -407,7 +419,7 @@ export struct TurnView {
     Row({ space: Sp.S }) {
       Divider().vertical(true).color($r('sys.color.alert')).height('100%')
       Column({ space: 2 }) {
-        Text('出错了')
+        Text($r('app.string.message_error_title'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.alert'))
           .width('100%')
@@ -416,8 +428,8 @@ export struct TurnView {
           .width('100%')
           .textAlign(TextAlign.Start)
         Row({ space: Sp.L }) {
-          Text('重试').fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
-          Text('查看诊断')
+          Text($r('app.string.desktop_common_retry')).fontSize(Fs.CAPTION).fontColor($r('sys.color.brand'))
+          Text($r('app.string.message_action_view_diagnostics'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.brand'))
             .onClick(() => {
@@ -432,7 +444,7 @@ export struct TurnView {
     .padding(Sp.M)
     .borderRadius(Radius.M)
     .backgroundColor($r('sys.color.background_secondary'))
-    .accessibilityText(`错误：${item.body}`)
+    .accessibilityText($r('app.string.message_error_a11y', item.body))
   }
 
   /** 打开上下文菜单（长按/右键都走这里；手势集合来自输入策略） */
@@ -445,28 +457,28 @@ export struct TurnView {
    */
   private messageActionsOf(item: TrajectoryItem): NativeAction[] {
     const out: NativeAction[] = [];
-    out.push({ id: 'copy', label: '复制', a11y: '复制这条消息的正文' });
+    out.push({ id: 'copy', label: this.resText($r('app.string.message_action_copy')), a11y: $r('app.string.a11y_msg_copy') });
     out.push({
       id: 'like',
-      label: '有帮助',
+      label: this.resText($r('app.string.message_action_like')),
       active: this.myRating(item.id) === 'positive',
-      a11y: '评价为有帮助，可选择原因'
+      a11y: $r('app.string.a11y_msg_like')
     });
     out.push({
       id: 'dislike',
-      label: '没帮助',
+      label: this.resText($r('app.string.message_action_dislike')),
       active: this.myRating(item.id) === 'negative',
-      a11y: '评价为没帮助，可选择原因'
+      a11y: $r('app.string.a11y_msg_dislike')
     });
-    out.push({ id: 'quote', label: '引用', a11y: '把这条消息引用到输入框' });
+    out.push({ id: 'quote', label: this.resText($r('app.string.message_action_quote')), a11y: $r('app.string.a11y_msg_quote') });
     if (item.speaker === Speaker.USER) {
       // 【为什么只给用户消息】"重发"对用户消息是**把同一句再发一次**（有真实协议面：
       // `session/prompt`）；对助手消息则是"重跑那一轮"，本仓没有对应端点 ⇒ 不给，避免假入口。
-      out.push({ id: 'resend', label: '重发', a11y: '重新发送这条消息' });
+      out.push({ id: 'resend', label: this.resText($r('app.string.message_action_resend')), a11y: $r('app.string.a11y_msg_resend') });
     }
     // 已评才给"撤回"：没评就没有可撤的（按钮不该假装有事可做）
     if (this.myRating(item.id).length > 0) {
-      out.push({ id: 'withdraw', label: '撤回评价', a11y: '撤回这条消息的反馈' });
+      out.push({ id: 'withdraw', label: this.resText($r('app.string.message_action_withdraw')), a11y: $r('app.string.a11y_msg_withdraw') });
     }
     return out;
   }

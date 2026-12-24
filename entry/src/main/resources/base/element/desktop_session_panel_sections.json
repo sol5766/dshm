@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "value": "调整「%s」的位置",
+      "name": "desktop_session_panel_reorder_section"
+    },
+    {
+      "value": "拖动或按上、下方向键移动",
+      "name": "desktop_session_panel_reorder_hint"
+    }
+  ]
+}

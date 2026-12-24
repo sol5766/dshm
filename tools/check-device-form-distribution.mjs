@@ -1,20 +1,9 @@
 #!/usr/bin/env node
 /**
- * 门禁：分发结构以"三端分离、一个设备类型恰好一个 HAP"为准（2026-12-01 起生效）。
- *
- * 【结构（AGC 三 HAP 结构 successStatus=0）】
- *   · `entry`  deviceTypes: ["2in1"]   —— PC/2in1 形态
- *   · `tablet` deviceTypes: ["tablet"] —— 平板形态
- *   · `phone`  deviceTypes: ["phone"]  —— 手机形态
- *   · `hostruntime` 共享 HSP，三设备面
- *
- * 【硬约束】
- *   · 每种设备类型只能被一个 entry 型模块声明（三端各自独立 HAP）；
- *   · `pc` 模块不得进入构建图；`tablet` 是独立交付模块，必须进入构建图；
- *   · 全盘权限评审通过，仅 entry（2in1）声明；tablet/phone 不得声明。
- *
- * 用法：`node tools/check-device-form-distribution.mjs`（退出码 0 = 合规）
+ * default 与 tablet 复用原生 entry 代码，分别采用 2in1 与 tablet 的平台清单。
+ * phone 保留独立模块。--artifacts 额外校验三个签名 HAP 的真实权限、设备类型与入口。
  */
+import { checkNativeProducts } from './lib/native-product-map.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,35 +58,7 @@ for (const [rel, expected] of EXPECTED) {
 }
 
 /* ── B. 构建图：pc 不得注册；每个设备类型恰好一个 entry 型模块 ── */
-const profile = readJson5('build-profile.json5');
-if (!profile) {
-  problems.push('缺少 build-profile.json5');
-} else {
-  const modules = profile.modules ?? [];
-  const names = new Set(modules.map((m) => m?.name));
-  if (names.has('pc')) {
-    problems.push('build-profile 仍注册 pc 模块；PC 侧载专用壳不得进 AGC/beta 构建图');
-  }
-  for (const name of ['entry', 'tablet', 'phone']) {
-    const mod = modules.find((m) => m?.name === name);
-    const applied = (mod?.targets ?? []).some((t) => (t?.applyToProducts ?? []).length > 0);
-    if (!applied) problems.push(`模块 ${name} 没有挂到任何 product 上（不会出包）`);
-  }
-  const coverage = new Map();
-  for (const mod of modules) {
-    const rel = `${String(mod?.srcPath ?? '').replace(/^\.\//, '')}/src/main/module.json5`;
-    const decl = readJson5(rel);
-    if (decl?.module?.type !== 'entry') continue;
-    for (const type of decl?.module?.deviceTypes ?? []) {
-      coverage.set(type, (coverage.get(type) ?? 0) + 1);
-    }
-  }
-  for (const type of ['phone', 'tablet', '2in1']) {
-    const hits = coverage.get(type) ?? 0;
-    if (hits === 0) problems.push(`设备类型 ${type} 没有 entry 型模块承载 ⇒ 该形态装不上`);
-    else if (hits > 1) problems.push(`设备类型 ${type} 被 ${hits} 个 entry 型模块声明 ⇒ 同一设备会命中多份 HAP`);
-  }
-}
+checkNativeProducts(ROOT, { artifacts: process.argv.includes('--artifacts') });
 
 /* ── C. 全盘权限固定由 entry 源码声明，禁止旧 beta 注入开关 ─────── */
 checkBetaPermissionOptions([], {});

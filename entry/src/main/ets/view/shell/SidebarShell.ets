@@ -53,13 +53,29 @@ import {
   Sz,
   TrackPresentation,
 } from 'appstate';
+import { activateOnKey } from '../KeyboardActivation';
 import { WorkspaceBrowser } from '../WorkspaceBrowser';
 import type { WorkspaceBrowserFacade } from '../WorkspaceBrowser';
+import { DesktopSidebarSlotMount } from '../../desktop/DesktopSidebarSlotMount';
 
 @Component
 export struct SidebarShell {
   /** 品牌文案（宿主给；侧栏不该自己知道应用叫什么） */
   @Prop brand: string = '';
+  /**
+   * 宿主页地址：非空时在侧栏的语义位置挂原生插件槽位投影（`sidebar.*`）。
+   * 空串 = 不挂载任何插件面（手机壳 / 未起 Host 时不额外创建 ArkWeb）。
+   */
+  @Prop nativePluginLaunchUrl: string = '';
+  /**
+   * 侧栏槽位预检命中（`snapshot().sidebarSlots`，已由宿主按白名单裁剪）。
+   *
+   * 【本壳为什么要它】此前这里只闸 `nativePluginLaunchUrl` 非空就挂槽位 ⇒ 15 个位置各起一块
+   * 同源 ArkWeb，而其中多数槽位并没有第三方注册（`sidebar-slot-empty`），等于用空壳占位。
+   * 现在与真实桌面 SidebarContent 同一判据：**只有命中清单里的槽位**才创建挂载件；
+   * 清单为空（宿主没给 / 没起 Host / 无第三方注册）时本壳一个侧栏 ArkWeb 都不起。
+   */
+  @Prop sidebarSlots: string[] = [];
   /**
    * 当前高亮的**侧栏席位 id**（空串 = 什么都不高亮）。
    *
@@ -116,6 +132,29 @@ export struct SidebarShell {
     return panelId === 'sidebar.workspaces' ? this.pendingBadge : '';
   }
 
+  /** 该槽位当前是否确有第三方注册（与 `DesktopWorkspace.sidebarSlotHit` 同一判据）。 */
+  private slotHit(slotId: string): boolean {
+    return this.sidebarSlots.some((row: string): boolean => row === slotId);
+  }
+
+  /**
+   * 侧栏槽位的原生落点：按语义位置挂一个同源透明插件面。
+   *
+   * 只在**预检命中**（`sidebarSlots` 里有这一条）时挂：没有第三方注册的槽位连挂载件都不
+   * 实例化，侧栏布局与现在逐字节一致；有注册时才按内容实测高度撑开，交互 / 主题 / Host
+   * 语义仍留在原版插件里。`compact` 只影响呈现（rail / 单栏），不改变槽位身份。
+   */
+  @Builder
+  nativeSlot(slotId: string) {
+    if (this.nativePluginLaunchUrl.length > 0 && this.slotHit(slotId)) {
+      DesktopSidebarSlotMount({
+        launchUrl: this.nativePluginLaunchUrl,
+        slotId: slotId,
+        compact: this.presentation !== TrackPresentation.PANEL
+      })
+    }
+  }
+
   /** 收窄图标条上的角标 */
   @Builder
   cornerBadge(text: string) {
@@ -138,6 +177,8 @@ export struct SidebarShell {
       .height(Sz.TOUCH_MIN - 8)
       .padding({ left: Sp.M })
       .textAlign(TextAlign.Start)
+      .focusable(true)
+      .onKeyEvent((event: KeyEvent): boolean => activateOnKey(event, (): void => { this.onOpenDiagnostics(); }))
       .onClick(() => {
         this.onOpenDiagnostics();
       })
@@ -153,18 +194,25 @@ export struct SidebarShell {
   @Builder
   panelBody() {
     Column({ space: Sp.XS }) {
+      /*
+       * `sidebar` 根槽不在这里挂：它在原版被 ui-sidebar 自己占用（整条侧栏的正文），
+       * 再投影一份等于把整个侧栏塞进侧栏，也会把本壳的原生信息架构盖掉。
+       * 真正可注册的侧栏槽位见 `DESKTOP_SIDEBAR_SLOT_IDS` 那 15 个。
+       */
       Row({ space: Sp.S }) {
         Text(this.brand)
-          .fontSize(Fs.TITLE_S)
-          .fontWeight(FontWeight.Bold)
+          .fontSize(Fs.TITLE_M)
+          .fontWeight(600)
+          .lineHeight(24)
+          .letterSpacing(0.72)
           .layoutWeight(1)
         // 「收起侧栏」：官方 AppFrame 的这个动作在本仓此前**做不到**（侧栏呈现完全由形态决定）。
         // 单栏不给（那个档位是抽屉，没有"展开的侧栏"这个状态）。
         if (this.showExpandToggle) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(HarmonyIconSize.NAV)
-            .fontColor([$r('sys.color.font_secondary')])
-            .accessibilityText('收起侧栏')
+          Image($r('app.media.dsh_browser_chevron_left_outline')).width(16).height(16)
+            .width(HarmonyIconSize.NAV).height(HarmonyIconSize.NAV)
+
+            .accessibilityText($r('app.string.a11y_sidebar_collapse'))
             .onClick(() => {
               this.onToggleExpanded();
             })
@@ -173,11 +221,16 @@ export struct SidebarShell {
       .width('100%')
       .padding({ left: Sp.M, right: Sp.M, top: Sp.M, bottom: Sp.S })
 
+      // 品牌区扩展槽：放在品牌行下方整宽一条，未注册时收成 1vp，不挤压品牌行几何。
+      this.nativeSlot('sidebar.brand.mark')
+      this.nativeSlot('sidebar.brand.name')
+      this.nativeSlot('sidebar.toggle.badge')
+
       // New Session：官方侧栏的一级入口（放在品牌行下面，不藏在某个工作区里）
       Row({ space: Sp.S }) {
-        SymbolGlyph($r('sys.symbol.plus_circle'))
-          .fontSize(HarmonyIconSize.NAV)
-          .fontColor([$r('sys.color.brand')])
+        Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16)
+          .width(HarmonyIconSize.NAV).height(HarmonyIconSize.NAV)
+
         Text($r('app.string.action_new_session'))
           .fontSize(Fs.SECONDARY)
           .fontColor($r('sys.color.brand'))
@@ -191,20 +244,57 @@ export struct SidebarShell {
         this.onNewSession();
       })
 
+      // 「新建会话」行尾的原版动作槽与工作区级槽位。
+      this.nativeSlot('sidebar.session.action')
+      this.nativeSlot('sidebar.workspaces')
+      this.nativeSlot('sidebar.workspaces.directoryFlow')
+      /*
+       * `sidebar.workspaces.session.row.action` 是**逐会话行**的槽位（scope=session，
+       * ui-workspace 每行注册一条）：本壳没有"会话行"这个座位（行在 WorkspaceBrowser 里），
+       * 挂一条就等于把某一行/某些行的行尾动作画到工作区树外面 ⇒ 命中也不挂，
+       * 由承载会话行的视图在该行原位挂（与真实桌面 SidebarContent 同一处理）。
+       */
+
       /*
        * P1：工作区→会话树摆在**品牌行下面、面板入口上面**（官方 Sidebar 的顺序）。
        * P0 时它长在主区的「工作区」页签里，现由侧栏承载（三栏档位），
        * 主区那份改成一句说明（见 `TabContentView`）。
        */
       Column() {
-        WorkspaceBrowser({ f: this.browser, compact: true })
+        WorkspaceBrowser({
+          f: this.browser,
+          compact: true,
+          nativePluginLaunchUrl: this.nativePluginLaunchUrl,
+          sidebarSlots: this.sidebarSlots
+        })
       }
       .width('100%')
       .layoutWeight(1)
 
+      /*
+       * 这五个 id 是原版核心的**工厂槽**（`SlotFactoryMap` 里 `ctx.slots.registerFactory` 声明的
+       * 定义），不是 `SlotMap` 的可注册槽位：`ctx.slots.entriesOfSlot(name)` 对它们永远为空。
+       * 真实消费点各有归属，**本壳与 AppShell 都不挂**，重复挂只会多出一份脱离行/页签的空投影：
+       *
+       *   · `sidebar.files.navigator` / `.navigator.toggle` / `.tree` —— 由**右侧坞（right-dock）内
+       *     的原版组件**自己消费：`FilesBody.tsx:72` 与 `PreviewFrame.tsx:29/34` 在"文件"页签里
+       *     `renderFactorySlot('sidebar.files.navigator' | 'sidebar.files.navigator.toggle')`，
+       *     `FileNavigator.tsx:414/421` 再在其内部渲染 `sidebar.files.tree`。文件树就是右坞页签
+       *     的原版渲染点，因此随右坞一起露出，本壳不重画。
+       *   · `sidebar.panel.icon` / `sidebar.panel.trailing` —— 已由桌面 `DesktopWorkspace` 的
+       *     **逐面板行**实际投影：`SidebarPanelSlotRows` 每行按 `panel.panelId` 过
+       *     `sidebarPanelSlotHit(...)`，命中才挂 `DesktopSidebarSlotMount`（20vp 一格），
+       *     对应 `SidebarRoot.tsx:87/94` 里每个面板行一份 `renderFactorySlot`。
+       *     这两个 id 留在宿主白名单里只为"按行锁锚点"，不带真实面板 id 时
+       *     `DesktopSidebarSlotMount` 永不 ready（0 高度）；整列或整壳挂一次会串到错行。
+       */
+
       ForEach(sidebarEntries(this.panelRegistry), (d: PanelDescriptor) => {
         this.panelEntry(d)
       }, (d: PanelDescriptor) => d.id)
+
+      // 面板清单的尾部扩展（`sidebar.panellist.trailing`）。
+      this.nativeSlot('sidebar.panellist.trailing')
 
       Blank()
 
@@ -212,6 +302,9 @@ export struct SidebarShell {
       ForEach(sidebarPinnedEntries(this.panelRegistry), (d: PanelDescriptor) => {
         this.panelEntry(d)
       }, (d: PanelDescriptor) => d.id)
+
+      // 设置入口区的原版扩展槽（`sidebar.settings`）：沉底，与设置同组。
+      this.nativeSlot('sidebar.settings')
 
       // 二级入口放在最底部：它是排障用的，不该和产品入口抢位置
       this.secondaryEntry()
@@ -225,9 +318,9 @@ export struct SidebarShell {
   @Builder
   panelEntry(d: PanelDescriptor) {
     Row({ space: Sp.M }) {
-      SymbolGlyph(sidebarPanelSymbol(d.id))
-        .fontSize(HarmonyIconSize.NAV)
-        .fontColor([this.selectedPanelId === d.id ? $r('sys.color.brand') : $r('sys.color.font_secondary')])
+      Image(sidebarPanelSymbol(d.id)).width(16).height(16)
+        .width(HarmonyIconSize.NAV).height(HarmonyIconSize.NAV)
+
       Text(sidebarPanelLabelRes(d.id))
         .fontSize(Fs.SECONDARY)
         .fontColor(this.selectedPanelId === d.id ? $r('sys.color.brand') : $r('sys.color.font_primary'))
@@ -264,15 +357,16 @@ export struct SidebarShell {
       // 一对（页头返回键与文件树都用它），"左=收起、右=展开"也自洽。
       if (this.showExpandToggle) {
         Column() {
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(HarmonyIconSize.NAV_RAIL)
-            .fontColor([$r('sys.color.font_secondary')])
+          Image($r('app.media.dsh_browser_chevron_right_outline')).width(16).height(16)
+            .width(HarmonyIconSize.NAV_RAIL).height(HarmonyIconSize.NAV_RAIL)
+
+            .accessibilityLevel('no')
         }
         .width(Sz.NAV_RAIL)
         .height(Sz.TOUCH_MIN)
         .justifyContent(FlexAlign.Center)
         .borderRadius(Radius.S)
-        .accessibilityText('展开侧栏')
+        .accessibilityText($r('app.string.a11y_sidebar_expand'))
         .onClick(() => {
           this.onToggleExpanded();
         })
@@ -287,9 +381,10 @@ export struct SidebarShell {
        * 排在一起读起来是一组；顺序上"展开侧栏"是恢复轨道形状，"新建会话"是常用动作。
        */
       Column() {
-        SymbolGlyph($r('sys.symbol.plus_circle'))
-          .fontSize(HarmonyIconSize.NAV_RAIL)
-          .fontColor([$r('sys.color.brand')])
+        Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16)
+          .width(HarmonyIconSize.NAV_RAIL).height(HarmonyIconSize.NAV_RAIL)
+
+          .accessibilityLevel('no')
       }
       .width(Sz.NAV_RAIL)
       .height(Sz.TOUCH_MIN)
@@ -303,9 +398,10 @@ export struct SidebarShell {
       ForEach(this.panelRegistry.descriptors(PanelLocation.SIDEBAR), (d: PanelDescriptor) => {
         Column() {
           Stack({ alignContent: Alignment.TopEnd }) {
-            SymbolGlyph(sidebarPanelSymbol(d.id))
-              .fontSize(HarmonyIconSize.NAV_RAIL)
-              .fontColor([this.selectedPanelId === d.id ? $r('sys.color.brand') : $r('sys.color.font_secondary')])
+            Image(sidebarPanelSymbol(d.id)).width(16).height(16)
+              .width(HarmonyIconSize.NAV_RAIL).height(HarmonyIconSize.NAV_RAIL)
+
+              .accessibilityLevel('no')
             if (this.badgeFor(d.id).length > 0) {
               this.cornerBadge(this.badgeFor(d.id))
             }
@@ -315,7 +411,7 @@ export struct SidebarShell {
         .height(Sz.TOUCH_MIN)
         .justifyContent(FlexAlign.Center)
         .borderRadius(Radius.S)
-        .accessibilityText(`${d.label}标签`)
+        .accessibilityText($r('app.string.a11y_sidebar_tab', d.label))
         .onClick(() => {
           this.onSelectPanel(d.id);
         })
@@ -340,9 +436,10 @@ export struct SidebarShell {
        // 而单栏走的是这一份 ⇒ 手机用户只能靠空态里那个按钮开新会话）。
       // 官方在手机上把这个动作放在导航面的首项，与"侧栏一级入口"是同一个语义。
       Column({ space: 2 }) {
-        SymbolGlyph($r('sys.symbol.plus_circle'))
-          .fontSize(HarmonyIconSize.NAV_RAIL)
-          .fontColor([$r('sys.color.brand')])
+        Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16)
+          .width(HarmonyIconSize.NAV_RAIL).height(HarmonyIconSize.NAV_RAIL)
+
+          .accessibilityLevel('no')
         Text($r('app.string.action_new_session'))
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.brand'))
@@ -358,9 +455,10 @@ export struct SidebarShell {
       ForEach(this.panelRegistry.descriptors(PanelLocation.SIDEBAR), (d: PanelDescriptor) => {
         Column({ space: 2 }) {
           Stack({ alignContent: Alignment.TopEnd }) {
-            SymbolGlyph(sidebarPanelSymbol(d.id))
-              .fontSize(HarmonyIconSize.NAV_RAIL)
-              .fontColor([this.selectedPanelId === d.id ? $r('sys.color.brand') : $r('sys.color.font_secondary')])
+            Image(sidebarPanelSymbol(d.id)).width(16).height(16)
+              .width(HarmonyIconSize.NAV_RAIL).height(HarmonyIconSize.NAV_RAIL)
+
+              .accessibilityLevel('no')
             if (this.badgeFor(d.id).length > 0) {
               this.cornerBadge(this.badgeFor(d.id))
             }
@@ -372,7 +470,7 @@ export struct SidebarShell {
         .layoutWeight(1)
         .height('100%')
         .justifyContent(FlexAlign.Center)
-        .accessibilityText(`${d.label}标签`)
+        .accessibilityText($r('app.string.a11y_sidebar_tab', d.label))
         .onClick(() => {
           this.onSelectPanel(d.id);
         })

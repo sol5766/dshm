@@ -1,0 +1,32 @@
+const dshmAuthorityWriterKey = Symbol.for('dshm.authority.writers.v1');
+const dshmNoAuthorityChange = () => {};
+
+function dshmWithAuthorityWriter(kind, path, operation, write, inheritedMark) {
+  if (inheritedMark !== undefined) return write(inheritedMark);
+  const provider = globalThis[dshmAuthorityWriterKey];
+  if (provider === undefined) return write(dshmNoAuthorityChange);
+  return dshmCommitAuthorityWriter(provider, { kind, path, operation }, write);
+}
+
+async function dshmCommitAuthorityWriter(provider, request, write) {
+  const lease = await provider.acquire(request);
+  if (lease === undefined || lease === null || typeof lease.release !== 'function') {
+    throw new Error('persistent writer authority did not grant a lease');
+  }
+  let completed = false;
+  let authorityAttempted = false;
+  const beforeAuthorityWrite = () => { authorityAttempted = true; };
+  try {
+    const result = await write(beforeAuthorityWrite);
+    completed = true;
+    return result;
+  } finally {
+    try {
+      await lease.release(completed || !authorityAttempted);
+    } catch (_) {
+      // The provider keeps its fence conservative on release failure. The
+      // write's success or original rejection still owns the return value.
+      try { console.warn('[dshm] persistent writer release failed', request.kind, request.operation); } catch (_) {}
+    }
+  }
+}

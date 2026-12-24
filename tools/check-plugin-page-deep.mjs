@@ -1,0 +1,355 @@
+#!/usr/bin/env node
+/**
+ * 门禁：插件管理页 / 维护弹层深水区对齐（2026-12-17 第 6 轮，任务 19）。
+ *
+ * 钉住第 6 轮审计剩余重点与 R6-11 未改项，防止回退：
+ *   1. 维护弹层：4 步进度列表（checking/removing/installing/restoring）、结果文案/详情、安装来源行、done 主钮；
+ *   2. 详情版本区：版本标题 + 重新检查、检查时间/安装源/备选源 meta、版本行 outline 更新钮与已安装不重复更新；
+ *   3. 市场卡片：版本·作者·日期 meta、统一入口动作、卡片原因/元数据行、无兼容版本禁用安装 + 提示；
+ *   4. 市场详情/来源：分类/标签事实行、插件索引取 listing.title（退回 source）、来源弹层顺序与 DIALOG 语义；
+ *   5. 页头 info/刷新计数/安装任务钮、Provider 失败行 error + outline 重试；
+ *   6. 新字符串键 base / en_US 同名同存、占位符一致、英文无中文；旧键保留。
+ *
+ * WebUI 真源（随包 0.3.0-rc.2+dshm.40）：
+ *   · dsh-client-ui-plugin-manager/src/client/versions.tsx:270-351,413-430
+ *   · dsh-client-ui-plugin-manager/src/client/PluginManagerPage.tsx:529-531,1479-1486
+ *   · dsh-client-ui-plugin-market/src/client/DiscoverSection.tsx:64-66,385-430
+ *
+ * 每条断言都带 `--self-test` 变异体，证明回退会判红。
+ * 退出码：0 通过；1 判定失败；3 前置文件缺失。
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const FILES = {
+  pane: join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginsPane.ets'),
+  maintenance: join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginMaintenanceDialog.ets'),
+  detail: join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginMarketDetail.ets'),
+  settings: join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginSettings.ets'),
+  base: join(ROOT, 'entry/src/main/resources/base/element/string.json'),
+  en: join(ROOT, 'entry/src/main/resources/en_US/element/string.json')
+};
+
+const REQUIRED_KEYS = [
+  'desktop_plugin_versions_title', 'desktop_plugin_versions_recheck', 'desktop_plugin_versions_latest',
+  'desktop_plugin_versions_checked_at', 'desktop_plugin_versions_checked_at_label',
+  'desktop_plugin_versions_registry', 'desktop_plugin_versions_fallback_tag',
+  'desktop_plugin_versions_none_installable_detail', 'desktop_plugin_versions_prerelease_tag',
+  'desktop_plugin_versions_deprecated_tag', 'desktop_plugin_versions_update_label',
+  'desktop_plugin_versions_update',
+  'desktop_plugin_maintenance_update_source', 'desktop_plugin_maintenance_update_description',
+  'desktop_plugin_maintenance_step_checking', 'desktop_plugin_maintenance_step_removing',
+  'desktop_plugin_maintenance_step_installing', 'desktop_plugin_maintenance_step_restoring',
+  'desktop_plugin_maintenance_update_done', 'desktop_plugin_maintenance_update_done_detail',
+  'desktop_plugin_maintenance_update_restart', 'desktop_plugin_maintenance_update_refused',
+  'desktop_plugin_maintenance_update_remove_failed', 'desktop_plugin_maintenance_update_restored',
+  'desktop_plugin_maintenance_update_restored_detail', 'desktop_plugin_maintenance_update_kept',
+  'desktop_plugin_maintenance_update_kept_detail', 'desktop_plugin_maintenance_update_broken',
+  'desktop_plugin_maintenance_update_broken_detail', 'desktop_plugin_maintenance_update_lost',
+  'desktop_plugin_maintenance_update_lost_detail', 'desktop_plugin_maintenance_update_output',
+  'desktop_plugin_maintenance_update_finish',
+  'desktop_plugin_market_entry_meta', 'desktop_plugin_market_entry_meta_author',
+  'desktop_plugin_market_fact_category', 'desktop_plugin_market_fact_labels',
+  'desktop_plugin_info_label', 'desktop_plugin_info_description', 'desktop_plugin_refresh_count'
+];
+
+/** 旧键不得因本轮改名/删除（保留既有键名与已有译文）。 */
+const KEPT_KEYS = {
+  desktop_plugin_market_fact_market: true,
+  desktop_plugin_install_task: true
+};
+
+function hasAll(source, needles) {
+  return needles.every((needle) => source.includes(needle));
+}
+
+function block(source, start, end) {
+  const i = source.indexOf(start);
+  if (i < 0) { return ''; }
+  const j = end ? source.indexOf(end, i) : -1;
+  return j > i ? source.slice(i, j) : source.slice(i);
+}
+
+function stringsOf(source) {
+  const list = JSON.parse(source).string.filter((row) => !row.name.startsWith('sys_') && !row.name.startsWith('app_'));
+  return list;
+}
+
+function mapOf(source) {
+  return new Map(stringsOf(source).map((row) => [row.name, String(row.value)]));
+}
+
+function placeholders(value) {
+  return [...value.matchAll(/%\d+\$s/g)].map((m) => m[0]).sort().join(',');
+}
+
+const CJK = /[\u4e00-\u9fff]/;
+
+const CHECKS = [
+  {
+    id: 'strings-required',
+    message: '新增插件深水区文案键在 base 与 en_US 同名同存、占位符顺序一致、英文无中文；旧键保留',
+    file: 'base',
+    verify: (s) => {
+      const base = mapOf(s.base);
+      const en = mapOf(s.en);
+      for (const key of Object.keys(KEPT_KEYS)) {
+        if (!base.has(key) || !en.has(key)) { return false; }
+      }
+      for (const key of REQUIRED_KEYS) {
+        if (!base.has(key) || !en.has(key)) { return false; }
+        if (!base.get(key).trim() || !en.get(key).trim()) { return false; }
+        if (placeholders(base.get(key)) !== placeholders(en.get(key))) { return false; }
+        if (CJK.test(en.get(key))) { return false; }
+      }
+      return true;
+    },
+    from: '"name": "desktop_plugin_versions_title",\n      "value": "版本"',
+    to: '"name": "desktop_plugin_versions_title",\n      "value": "版本 %1$s"'
+  },
+  {
+    id: 'maintenance-steps-outcomes',
+    message: '维护弹层：4 步进度列表文案/图标、结果 tone 与详情、重新检查/恢复/失败分支文案均使用新键',
+    file: 'maintenance',
+    verify: (s) => hasAll(s.maintenance, [
+      'desktop_plugin_maintenance_step_checking',
+      'desktop_plugin_maintenance_step_removing',
+      'desktop_plugin_maintenance_step_installing',
+      'desktop_plugin_maintenance_step_restoring',
+      'desktopPluginMaintenanceOutcome',
+      'desktop_plugin_maintenance_update_done',
+      'desktop_plugin_maintenance_update_done_detail',
+      'desktop_plugin_maintenance_update_restart',
+      'desktop_plugin_maintenance_update_restored',
+      'desktop_plugin_maintenance_update_broken',
+      'desktop_plugin_maintenance_update_lost',
+      "'success'", "'warn'", "'error'"
+    ]),
+    from: 'desktopPluginMaintenanceOutcome',
+    to: 'desktopPluginMaintenanceOldOutcome'
+  },
+  {
+    id: 'maintenance-source-and-footer',
+    message: '维护弹层：确认阶段安装来源行（sourceName）、正文不重复标题、done 主钮/取消 outline/输出开关、DIALOG + Escape',
+    file: 'maintenance',
+    verify: (s) => hasAll(s.maintenance, [
+      '@Prop sourceName: string = \'\'',
+      'desktop_plugin_maintenance_update_source',
+      'desktopPluginMaintenanceUpdateSource',
+      'desktop_plugin_maintenance_update_description',
+      'desktop_plugin_maintenance_update_output',
+      'desktop_plugin_maintenance_update_finish',
+      "phase === 'confirm' ? $r('app.string.desktop_plugin_maintenance_cancel')",
+      'ButtonStyleMode.NORMAL',
+      '$r(\'app.color.desktop_state_error_primary\')',
+      '$r(\'app.color.desktop_surface_label_primary_foreground\')',
+      'AccessibilityRoleType.DIALOG',
+      'desktopDialogEscapeClose',
+      'Row({ space: 10 })'
+    ]) && !s.maintenance.includes("Text(this.model.title)"),
+    from: 'Text($r(\'app.string.desktop_plugin_maintenance_update_source\'))',
+    to: 'Text($r(\'app.string.desktop_plugin_catalog_source\'))'
+  },
+  {
+    id: 'detail-version-head-summary',
+    message: '详情版本区：版本标题 + 重新检查、药丸标签、摘要已最新/无可安装详情、检查时间',
+    file: 'pane',
+    verify: (s) => hasAll(s.pane, [
+      'private VersionSectionHead(',
+      'desktop_plugin_versions_title',
+      'desktop_plugin_versions_recheck',
+      'private VersionPill(',
+      'desktop_plugin_versions_latest',
+      'desktop_plugin_versions_none_installable_detail',
+      'desktop_plugin_versions_checked_at_label',
+      'desktop_plugin_versions_fallback_tag',
+      'desktop_plugin_versions_checked_at'
+    ]),
+    from: 'private VersionSectionHead(',
+    to: 'private VersionSectionHeadOld('
+  },
+  {
+    id: 'detail-version-rows',
+    message: '详情版本行：预发布/已弃用药丸、更新按钮 outline 小号与 aria、已安装不显示更新、安装源/检查时间 meta',
+    file: 'pane',
+    verify: (s) => hasAll(s.pane, [
+      'desktop_plugin_versions_prerelease_tag',
+      'desktop_plugin_versions_deprecated_tag',
+      'desktop_plugin_versions_update_label',
+      'desktop_plugin_versions_update',
+      'desktop_plugin_versions_registry',
+      'desktop_plugin_versions_checked_at_label',
+      'desktop_plugin_versions_fallback_tag',
+      'private VersionRows('
+    ]),
+    from: 'desktop_plugin_versions_prerelease_tag',
+    to: 'desktop_plugin_versions_prerelease_old'
+  },
+  {
+    id: 'market-card-meta-and-action',
+    message: '市场卡片：版本·作者·日期 meta、统一入口动作、卡片诊断/原因行、无兼容版本禁用安装',
+    file: 'pane',
+    verify: (s) => hasAll(s.pane, [
+      'private marketEntryMeta(',
+      'desktop_plugin_market_entry_meta_author',
+      'desktop_plugin_market_entry_meta',
+      'DesktopMarketInstalledAction',
+      'desktopPluginCardMetadataError-',
+      'desktopPluginCardReason-',
+      '} else if (this.marketEntryOffersInstall(entry)) {'
+    ]),
+    from: 'desktopPluginCardMetadataError-',
+    to: 'desktopPluginCardMetadataErrorOld-'
+  },
+  {
+    id: 'market-detail-facts',
+    message: '市场详情事实区：分类/标签药丸行、插件索引取 listing.title（缺失退回 source）、发布时间',
+    file: 'detail',
+    verify: (s) => hasAll(s.detail, [
+      'desktop_plugin_market_fact_category',
+      'desktop_plugin_market_fact_labels',
+      'desktopMarketDetailFactLabels',
+      'desktop_plugin_market_fact_published',
+      'desktop_plugin_market_fact_market',
+      "factValue: this.listingTitle || this.source, factKey: 'desktopMarketDetailFactPluginIndex'",
+      'desktop_plugin_market_detail_directory'
+    ]),
+    from: "factValue: this.listingTitle || this.source, factKey: 'desktopMarketDetailFactPluginIndex'",
+    to: "factValue: this.source, factKey: 'desktopMarketDetailFactPluginIndex'"
+  },
+  {
+    id: 'market-detail-version-actions',
+    message: '市场详情版本行：动作定位使用 sm 高 28、aria 带版本、禁用态仅 busy；不兼容版本提供提示',
+    file: 'detail',
+    verify: (s) => hasAll(s.detail, [
+      'private MarketVersionButton(label: Resource, key: string, aria: Resource, onTap: () => void)',
+      '.height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)',
+      'desktop_plugin_market_entry_install_version_title',
+      'desktop_plugin_discover_update_title',
+      '.enabled(!this.busy)',
+      'BlockedHint',
+      'hintOpen',
+      'desktop_plugin_market_no_compatible'
+    ]),
+    from: '.enabled(!this.busy)',
+    to: '.enabled(true)'
+  },
+  {
+    id: 'market-sources-dialog',
+    message: '索引源弹层：Modal 标题/关闭钮/描述、列表→编辑器→信任提示顺序、DIALOG 语义与 Escape；工具栏入口在菜单内',
+    file: 'pane',
+    verify: (s) => {
+      const dlg = block(s.pane, 'private MarketSourcesDialog(', 'private MarketSourcePopup(');
+      return dlg.length > 0 && hasAll(dlg, [
+        'AccessibilityRoleType.DIALOG',
+        'desktop_plugin_discover_sources_title',
+        'desktop_plugin_discover_sources_description',
+        'desktop_plugin_discover_sources_label'
+      ]) && hasAll(s.pane, [
+        '.focusBox(desktopFocusBox()).focusOnTouch(false)',
+        'MARKET_MANAGE_ID'
+      ]);
+    },
+    from: 'AccessibilityRoleType.DIALOG',
+    to: 'AccessibilityRoleType.NONE'
+  },
+  {
+    id: 'page-header-controls',
+    message: '页头：插件说明 info 弹层、刷新 outline 小号 + 计数、安装任务主按钮',
+    file: 'pane',
+    verify: (s) => hasAll(s.pane, [
+      'desktopPluginPageInfo',
+      'desktop_plugin_info_label',
+      'desktop_plugin_info_description',
+      'pageInfoOpen',
+      'desktop_plugin_refresh_count',
+      'desktop_plugin_install_task',
+      'dsh_reference_menu_plus',
+      'desktop_surface_label_primary_foreground'
+    ]),
+    from: 'desktopPluginPageInfo',
+    to: 'desktopPluginOldPageInfo'
+  },
+  {
+    id: 'settings-provider-failure',
+    message: '插件设置：Provider 失败行 error 主色 + outline 小号重试（enabled !saving）',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      'desktop_state_error_primary',
+      'desktop_web_provider_read_failed',
+      'desktop_web_provider_retry',
+      'ButtonStyleMode.NORMAL',
+      ".key('pluginSettingProviderRetry-' + field).height(28)"
+    ]),
+    from: ".key('pluginSettingProviderRetry-' + field).height(28)",
+    to: ".key('pluginSettingProviderRetry-' + field).height(32)"
+  }
+];
+
+function readAll() {
+  const sources = {};
+  for (const [key, file] of Object.entries(FILES)) {
+    sources[key] = readFileSync(file, 'utf8');
+  }
+  return sources;
+}
+
+function failuresFor(sources) {
+  const failures = [];
+  for (const check of CHECKS) {
+    let ok = false;
+    try { ok = check.verify(sources) === true; } catch (_) { ok = false; }
+    if (!ok) { failures.push(`[${check.id}] ${check.message}`); }
+  }
+  return failures;
+}
+
+for (const [label, file] of Object.entries(FILES)) {
+  if (!existsSync(file)) {
+    console.error(`缺少前置文件：${label} -> ${file}`);
+    process.exit(3);
+  }
+}
+
+const baseline = readAll();
+const problems = failuresFor(baseline);
+
+if (process.argv.includes('--self-test')) {
+  if (problems.length > 0) {
+    console.error('基线本身不绿，先修源码再跑对照臂：');
+    for (const message of problems) { console.error('  ✗ ' + message); }
+    process.exit(1);
+  }
+  let failures = 0;
+  for (const check of CHECKS) {
+    const mutant = { ...baseline };
+    const source = mutant[check.file];
+    const changed = source.replace(check.from, check.to);
+    if (changed === source) {
+      failures += 1;
+      console.log(`  ✗ 对照臂变异锚点不存在：${check.id}（${check.file} / ${check.from.split('\n')[0]}）`);
+      continue;
+    }
+    mutant[check.file] = changed;
+    const hit = failuresFor(mutant).some((message) => message.startsWith(`[${check.id}]`));
+    if (!hit) {
+      failures += 1;
+      console.log(`  ✗ 对照臂没判红：${check.id}`);
+    }
+  }
+  if (failures > 0) {
+    console.log(`# 对照臂 ${CHECKS.length - failures}/${CHECKS.length} 通过`);
+    process.exit(1);
+  }
+  console.log(`插件管理页/维护弹层深水区门禁 self-test 通过（${CHECKS.length} 条断言，${CHECKS.length} 个变异体均判红）。`);
+  process.exit(0);
+}
+
+if (problems.length > 0) {
+  for (const message of problems) { console.error('  ✗ ' + message); }
+  console.error(`插件管理页/维护弹层深水区门禁失败（${problems.length} 项）。`);
+  process.exit(1);
+}
+console.log(`插件管理页/维护弹层深水区门禁通过：${CHECKS.length} 条断言（维护弹层/详情版本/市场卡片/事实区/来源弹层/页头/设置/字符串）。`);

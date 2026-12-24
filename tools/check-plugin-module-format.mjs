@@ -22,7 +22,7 @@
  */
 import { readFileSync, existsSync, readdirSync, statSync, mkdtempSync, mkdirSync, writeFileSync, cpSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -204,7 +204,7 @@ async function realImportCheck(dir, pkgName) {
       continue;
     }
     try {
-      const mod = await import(entry);
+      const mod = await import(pathToFileURL(entry).href);
       /* 三种形态任一成立即可（见 runSuite 里 B 段的口径） */
       const ok = typeof mod.apply === 'function'
         || typeof mod.default === 'function'

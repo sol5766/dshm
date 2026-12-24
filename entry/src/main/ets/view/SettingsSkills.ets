@@ -40,11 +40,11 @@ export struct SettingsSkills {
           .width('100%')
           .padding(Sp.M)
           .borderRadius(Radius.M)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
       }
       if (this.skills.length === 0) {
         if (this.note.length === 0) {
-          Text('宿主报告没有可用技能。')
+          Text($r('app.string.desktop_settings_skills_empty'))
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
             .width('100%')
@@ -73,7 +73,7 @@ export struct SettingsSkills {
                 .width('100%')
             }
             if (s.whenToUse.length > 0) {
-              Text(`适用：${s.whenToUse}`)
+              Text($r('app.string.desktop_settings_skills_when_to_use', s.whenToUse))
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
@@ -82,10 +82,10 @@ export struct SettingsSkills {
           .width('100%')
           .padding(Sp.M)
           .borderRadius(Radius.M)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor($r('app.color.desktop_surface_layer2'))
         }, (s: SkillRow) => `${s.provider}/${s.name}`)
       }
-      Text('技能由宿主的技能提供方给出（`dsh-skill` / `dsh-skill-filesystem`）；端侧只读展示，不在这里编辑技能正文。')
+      Text($r('app.string.desktop_settings_skills_host_read_only'))
         .fontSize(Fs.CAPTION)
         .fontColor($r('sys.color.font_tertiary'))
         .width('100%')

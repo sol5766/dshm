@@ -1,0 +1,144 @@
+{
+  "string": [
+    {
+      "name": "host_core_phase_in_progress",
+      "value": "正在进行中"
+    },
+    {
+      "name": "host_core_runtime_unwired",
+      "value": "运行时载体（%s）尚未接线"
+    },
+    {
+      "name": "host_core_runtime_empty",
+      "value": "运行时已就绪，但还没有安装任何核心版本"
+    },
+    {
+      "name": "host_core_core_running",
+      "value": "核心已在运行"
+    },
+    {
+      "name": "host_core_core_installed_not_started",
+      "value": "核心已安装但未启动"
+    },
+    {
+      "name": "host_core_running_without_link",
+      "value": "核心已在运行（启动链接尚未落盘，稍后可从 host-ready.json 取回）"
+    },
+    {
+      "name": "host_core_start_unwired",
+      "value": "运行时载体尚未接线，无法启动核心"
+    },
+    {
+      "name": "host_core_start_no_core",
+      "value": "还没有安装任何核心版本，无法启动"
+    },
+    {
+      "name": "host_core_started",
+      "value": "核心 %s 已启动"
+    },
+    {
+      "name": "host_core_start_failed",
+      "value": "启动失败：%s"
+    },
+    {
+      "name": "host_core_stopped",
+      "value": "核心已停止"
+    },
+    {
+      "name": "host_core_stop_failed",
+      "value": "停止失败：%s"
+    },
+    {
+      "name": "host_core_version_not_installed",
+      "value": "版本 %s 不在已安装列表里（已安装：%s）"
+    },
+    {
+      "name": "host_core_version_not_installed_empty",
+      "value": "版本 %s 不在已安装列表里（当前没有任何已安装版本）"
+    },
+    {
+      "name": "host_core_already_current",
+      "value": "当前已是 %s，无需切换。"
+    },
+    {
+      "name": "host_core_switch_scheduled",
+      "value": "已安排切换到 %s（当前 %s）：请完全退出应用后重新打开，新版本即生效。"
+    },
+    {
+      "name": "host_core_switch_wait_exit",
+      "value": "上一个核心实例还在退出（原生层同一进程只允许一个 Node 实例），请稍等几秒后重试切换。"
+    },
+    {
+      "name": "host_core_switch_done",
+      "value": "已切换到 %s 并已在运行"
+    },
+    {
+      "name": "host_core_candidate_start_failed",
+      "value": "候选 %s 启动失败：%s"
+    },
+    {
+      "name": "host_core_switch_failed_restored",
+      "value": "切换失败（%s）；已把 %s 起回来，当前仍是 %s"
+    },
+    {
+      "name": "host_core_switch_failed_unrecoverable",
+      "value": "切换失败（%s），且旧版本 %s 也起不来：%s"
+    },
+    {
+      "name": "host_core_switch_failed",
+      "value": "切换失败：%s（未激活新版本，也没有可自动恢复的运行中版本）"
+    },
+    {
+      "name": "host_core_rollback_scheduled",
+      "value": "已安排回滚到 %s（退回的版本：%s）：请完全退出应用后重新打开，新版本即生效。"
+    },
+    {
+      "name": "host_core_rollback_wait_exit",
+      "value": "上一个核心实例还在退出，请稍等几秒后重试回滚。"
+    },
+    {
+      "name": "host_core_rollback_done",
+      "value": "已回滚到 %s 并已在运行（退回的版本：%s）"
+    },
+    {
+      "name": "host_core_rollback_start_failed",
+      "value": "回滚后启动 %s 失败：%s"
+    },
+    {
+      "name": "host_core_candidate_empty",
+      "value": "候选版本号为空"
+    },
+    {
+      "name": "host_core_health_failed",
+      "value": "健康检查未通过（%s）：%s"
+    },
+    {
+      "name": "host_core_candidate_current",
+      "value": "候选已是当前版本（幂等）"
+    },
+    {
+      "name": "host_core_health_pass_activate",
+      "value": "健康检查通过，切为当前版本"
+    },
+    {
+      "name": "host_core_no_previous",
+      "value": "没有可回滚的上一版本"
+    },
+    {
+      "name": "host_core_previous_same",
+      "value": "上一版本与当前版本相同"
+    },
+    {
+      "name": "host_core_previous_missing",
+      "value": "上一版本目录已不存在：%s"
+    },
+    {
+      "name": "host_core_rollback_reason",
+      "value": "当前版本启动失败，回滚到 %s"
+    },
+    {
+      "name": "host_core_state_write_failed",
+      "value": "状态写入失败，保持原版本：%s"
+    }
+  ]
+}

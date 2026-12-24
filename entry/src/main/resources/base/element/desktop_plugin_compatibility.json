@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "desktop_plugin_compatibility_unnamed", "value": "此插件与当前 DSH 版本不兼容。" },
+    { "name": "desktop_plugin_compatibility_issue", "value": "%s 与 DSH %s 不兼容。" },
+    { "name": "desktop_plugin_compatibility_requirements", "value": "要求 %s" },
+    { "name": "desktop_plugin_compatibility_risk", "value": "运行不兼容的插件可能导致崩溃或数据丢失。" },
+    { "name": "desktop_plugin_compatibility_install", "value": "请安装与当前 DSH 兼容的插件版本。" },
+    { "name": "desktop_plugin_compatibility_installed", "value": "请卸载后重新安装与当前 DSH 兼容的版本。" },
+    { "name": "desktop_plugin_compatibility_update_refused", "value": "更新在检查阶段被拒绝。" },
+    { "name": "desktop_plugin_compatibility_update_removal_failed", "value": "无法移除原版本，更新未继续。" },
+    { "name": "desktop_plugin_compatibility_update_previous_kept", "value": "更新失败，已保留原版本 %s。" },
+    { "name": "desktop_plugin_compatibility_update_previous_restored", "value": "已恢复原版本 %s。" },
+    { "name": "desktop_plugin_compatibility_update_previous_restart", "value": "已恢复原版本 %s，重启后生效。" }
+  ]
+}

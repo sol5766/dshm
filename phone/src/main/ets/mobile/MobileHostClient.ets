@@ -143,10 +143,10 @@ export class MobileHostClient {
       return undefined;
     }
     const url: string = `${address.origin}${path}`;
-    let outcome: HttpOutcome = await this.http.send(url, address.authority, post, body, timeoutMs, true, address.origin);
+    let outcome: HttpOutcome = await this.http.send(url, address.authority, post, body, timeoutMs, true, undefined, undefined, false, undefined, undefined, undefined, address.origin);
     if (outcome.responded && outcome.status === 401) {
       if (await this.ensureAuth(true)) {
-        outcome = await this.http.send(url, address.authority, post, body, timeoutMs, true, address.origin);
+        outcome = await this.http.send(url, address.authority, post, body, timeoutMs, true, undefined, undefined, false, undefined, undefined, undefined, address.origin);
       }
     }
     return outcome;

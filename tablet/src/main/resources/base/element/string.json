@@ -254,7 +254,7 @@
     },
     {
       "name": "perm_read_pasteboard_reason",
-      "value": "用户主动执行粘贴时读取剪贴板纯文本并插入当前输入框；不会后台读取、读取图片或上传剪贴板内容"
+      "value": "用户主动使用“编辑-粘贴”时，读取系统剪贴板中的纯文本并插入当前输入框；不会后台读取、读取图片或上传剪贴板内容"
     },
     {
       "name": "perm_documents_directory_reason",
@@ -277,20 +277,704 @@
       "value": "解包核心、启动宿主、安装插件等长任务执行期间保持 CPU 不休眠，避免中途被系统降频或挂起"
     },
     {
-      "name": "pet_topmost_reason",
-      "value": "用于让 dsh-pet 桌面宠物窗口保持在其他应用窗口之上"
+      "name": "core_action_diagnose",
+      "value": "导出诊断"
+    },
+    {
+      "name": "core_action_import",
+      "value": "导入核心包"
+    },
+    {
+      "name": "core_action_install_bundled",
+      "value": "安装内置核心"
+    },
+    {
+      "name": "core_action_restart",
+      "value": "重启核心"
+    },
+    {
+      "name": "core_action_rollback",
+      "value": "回滚到上一版"
+    },
+    {
+      "name": "core_action_start",
+      "value": "启动核心"
+    },
+    {
+      "name": "core_action_stop",
+      "value": "停止核心"
+    },
+    {
+      "name": "core_badge_current",
+      "value": "当前"
+    },
+    {
+      "name": "core_badge_installed",
+      "value": "已安装"
+    },
+    {
+      "name": "core_badge_previous",
+      "value": "上一版"
+    },
+    {
+      "name": "core_empty_detail",
+      "value": "应用已具备核心管理的骨架（版本仓库、激活事务、端侧 profile），但运行时载体还没接上，因此现在还不能在设备上起 Host。"
+    },
+    {
+      "name": "core_empty_title",
+      "value": "端侧核心尚未接线"
+    },
+    {
+      "name": "core_fact_jit",
+      "value": "JIT 状态"
+    },
+    {
+      "name": "core_fact_jit_hint",
+      "value": "本项目统一按 jitless 运行，不申请任何特殊权限"
+    },
+    {
+      "name": "core_fact_listen",
+      "value": "监听地址"
+    },
+    {
+      "name": "core_fact_listen_hint",
+      "value": "核心起来后应只监听 127.0.0.1"
+    },
+    {
+      "name": "core_fact_native",
+      "value": "原生件加载"
+    },
+    {
+      "name": "core_fact_native_hint",
+      "value": "koffi / node-pty / sharp 三个鸿蒙移植件的加载结果"
+    },
+    {
+      "name": "core_fact_node_runtime",
+      "value": "Node 运行时"
+    },
+    {
+      "name": "core_fact_node_runtime_hint",
+      "value": "接上运行时载体后，这里会显示实际版本（要求 ≥ 22.17.0）"
+    },
+    {
+      "name": "core_fact_plugin_inventory",
+      "value": "插件清单"
+    },
+    {
+      "name": "core_fact_unprobed",
+      "value": "未探测"
+    },
+    {
+      "name": "core_fact_zstd",
+      "value": "zlib zstd 能力"
+    },
+    {
+      "name": "core_fact_zstd_hint",
+      "value": "会话持久化依赖 node:zlib 的 zstd，接线后自动探测"
+    },
+    {
+      "name": "core_phase_degraded",
+      "value": "降级可用"
+    },
+    {
+      "name": "core_phase_empty",
+      "value": "尚未安装核心"
+    },
+    {
+      "name": "core_phase_extracting",
+      "value": "正在解包"
+    },
+    {
+      "name": "core_phase_failed",
+      "value": "启动失败"
+    },
+    {
+      "name": "core_phase_idle",
+      "value": "待启动"
+    },
+    {
+      "name": "core_phase_ready",
+      "value": "就绪"
+    },
+    {
+      "name": "core_phase_starting",
+      "value": "正在启动"
+    },
+    {
+      "name": "core_phase_unwired",
+      "value": "运行时未接线"
+    },
+    {
+      "name": "core_plugin_badge_installable",
+      "value": "可安装"
+    },
+    {
+      "name": "core_plugin_badge_native",
+      "value": "需发版"
+    },
+    {
+      "name": "core_plugin_badge_unknown",
+      "value": "待确认"
+    },
+    {
+      "name": "core_plugin_inventory_hint",
+      "value": "来自核心 %s；含原生模块的包 %s 个。「依赖原生」的插件受签名策略约束，只能随应用发版。"
+    },
+    {
+      "name": "core_plugin_inventory_value",
+      "value": "%s 行 · 纯 JS %s · 依赖原生 %s"
+    },
+    {
+      "name": "core_plugin_inventory_value_disabled",
+      "value": "%s 行 · 纯 JS %s · 依赖原生 %s · 默认禁用 %s"
+    },
+    {
+      "name": "core_plugin_reason_native",
+      "value": "含原生模块（.node）。鸿蒙只允许加载随 HAP 打包且已签名的原生库，无法在运行时安装——需随应用发版提供。"
+    },
+    {
+      "name": "core_plugin_reason_unknown",
+      "value": "无法判断该插件是否依赖原生模块。端侧清单由打包时沿依赖闭包判定并写进核心树，因此这里出现「待确认」说明该版本的核心包没有带清单（旧包），或该插件的包在树里解析不到。"
+    },
+    {
+      "name": "core_reason_busy",
+      "value": "正在进行中"
+    },
+    {
+      "name": "core_reason_no_core",
+      "value": "还没有安装任何核心版本"
+    },
+    {
+      "name": "core_reason_no_previous",
+      "value": "没有可回滚的上一版本"
+    },
+    {
+      "name": "core_reason_unwired",
+      "value": "运行时载体尚未接线，无法启动（见核心页的运行时事实）"
+    },
+    {
+      "name": "core_sessions_empty_empty_hint",
+      "value": "核心随应用内置，首次启动会自动解包；也可以在「核心」页导入核心包。"
+    },
+    {
+      "name": "core_sessions_empty_empty_title",
+      "value": "还没有安装核心"
+    },
+    {
+      "name": "core_sessions_empty_extracting_hint",
+      "value": "首次启动需要解包一次（约 63 MB 压缩包 / 2.5 万个文件），完成后这里会出现会话。"
+    },
+    {
+      "name": "core_sessions_empty_extracting_title",
+      "value": "正在解包核心"
+    },
+    {
+      "name": "core_sessions_empty_failed_hint",
+      "value": "到「核心」页看运行时事实与失败原因，那里给出的是可执行建议而不是一句\"失败了\"。"
+    },
+    {
+      "name": "core_sessions_empty_failed_title",
+      "value": "本机核心启动失败"
+    },
+    {
+      "name": "core_sessions_empty_idle_hint",
+      "value": "在本机核心上新建会话后会自动出现在这里。"
+    },
+    {
+      "name": "core_sessions_empty_idle_title",
+      "value": "还没有会话"
+    },
+    {
+      "name": "core_sessions_empty_starting_hint",
+      "value": "核心起来后会自动连上本机回环地址，无需手填任何地址。"
+    },
+    {
+      "name": "core_sessions_empty_starting_title",
+      "value": "正在启动本机核心"
+    },
+    {
+      "name": "core_sessions_empty_unwired_hint",
+      "value": "运行时载体还没接上，会话暂时不可用。到「核心」页可以看到运行时与版本的真实状态。"
+    },
+    {
+      "name": "core_sessions_empty_unwired_title",
+      "value": "本机核心尚未接线"
+    },
+    {
+      "name": "core_version_already_current",
+      "value": "已经是当前版本"
+    },
+    {
+      "name": "desktop_sidebar_time_now",
+      "value": "刚刚"
+    },
+    {
+      "name": "model_detail_deliverable",
+      "value": "交付物"
+    },
+    {
+      "name": "model_detail_deliverable_empty",
+      "value": "本次会话还没有产出文件"
+    },
+    {
+      "name": "model_detail_goal",
+      "value": "目标"
+    },
+    {
+      "name": "model_detail_goal_empty",
+      "value": "本次会话还没有设定目标"
+    },
+    {
+      "name": "model_detail_job",
+      "value": "任务"
+    },
+    {
+      "name": "model_detail_job_empty",
+      "value": "本次会话还没有后台任务"
+    },
+    {
+      "name": "model_detail_subagent",
+      "value": "子代理"
+    },
+    {
+      "name": "model_detail_subagent_empty",
+      "value": "本次会话还没有子代理"
+    },
+    {
+      "name": "model_detail_tool_call",
+      "value": "工具调用"
+    },
+    {
+      "name": "model_detail_tool_empty",
+      "value": "本次会话还没有工具调用"
+    },
+    {
+      "name": "model_detail_unnamed_subagent",
+      "value": "（未命名子代理）"
+    },
+    {
+      "name": "model_detail_unnamed_tool",
+      "value": "（未命名工具）"
+    },
+    {
+      "name": "model_detail_untitled",
+      "value": "（无标题）"
+    },
+    {
+      "name": "model_goal_note_no_contract",
+      "value": "兼容面缺少目标端点的参数契约。"
+    },
+    {
+      "name": "model_goal_note_no_session",
+      "value": "目标取决于具体会话：请先选中一个会话。"
+    },
+    {
+      "name": "model_goal_note_none",
+      "value": "该会话当前没有长期目标。"
+    },
+    {
+      "name": "model_goal_note_read_failed",
+      "value": "目标读取失败：%s"
+    },
+    {
+      "name": "model_goal_note_shape_unknown",
+      "value": "宿主返回的目标形状未识别（顶层键：%s）；已记账，待按真实形状收紧解析。"
+    },
+    {
+      "name": "model_goal_note_unconnected",
+      "value": "尚未连接 Host，目标未读取。"
+    },
+    {
+      "name": "model_input_hint_long_press",
+      "value": "长按"
+    },
+    {
+      "name": "model_input_hint_long_press_or_right_click",
+      "value": "长按或右键"
+    },
+    {
+      "name": "model_job_count_live",
+      "value": "%d 个后台任务运行中"
+    },
+    {
+      "name": "model_job_count_total",
+      "value": "%d 个后台任务"
+    },
+    {
+      "name": "model_job_duration_running",
+      "value": "已运行 %s"
+    },
+    {
+      "name": "model_job_duration_total",
+      "value": "共 %s"
+    },
+    {
+      "name": "model_job_list_a11y_live",
+      "value": "后台任务：%d 个运行中"
+    },
+    {
+      "name": "model_job_list_a11y_total",
+      "value": "后台任务：%d 个"
+    },
+    {
+      "name": "model_job_status_completed",
+      "value": "已完成"
+    },
+    {
+      "name": "model_job_status_failed",
+      "value": "已失败"
+    },
+    {
+      "name": "model_job_status_killed",
+      "value": "已取消"
+    },
+    {
+      "name": "model_job_status_running",
+      "value": "运行中"
+    },
+    {
+      "name": "model_job_status_stopping",
+      "value": "正在停止"
+    },
+    {
+      "name": "model_risk_elevated",
+      "value": "需留意"
+    },
+    {
+      "name": "model_risk_high",
+      "value": "高风险"
+    },
+    {
+      "name": "model_risk_regular",
+      "value": "常规"
+    },
+    {
+      "name": "model_session_subtitle",
+      "value": "%s · %s"
+    },
+    {
+      "name": "model_speak_deliverable",
+      "value": "交付物 %s"
+    },
+    {
+      "name": "model_speak_error",
+      "value": "错误：%s"
+    },
+    {
+      "name": "model_speak_item",
+      "value": "条目"
+    },
+    {
+      "name": "model_speak_message_assistant",
+      "value": "助手回复：%s（共 %d 字）"
+    },
+    {
+      "name": "model_speak_message_user",
+      "value": "我说：%s（共 %d 字）"
+    },
+    {
+      "name": "model_speak_reasoning",
+      "value": "思考过程"
+    },
+    {
+      "name": "model_speak_state_prefix",
+      "value": "，状态 "
+    },
+    {
+      "name": "model_speak_subagent",
+      "value": "子代理 %s"
+    },
+    {
+      "name": "model_speak_tool_word",
+      "value": "工具"
+    },
+    {
+      "name": "model_stats_llm_time",
+      "value": "模型用时"
+    },
+    {
+      "name": "model_stats_tool_time",
+      "value": "工具调用用时"
+    },
+    {
+      "name": "model_stats_tps",
+      "value": "输出速度（TPS）"
+    },
+    {
+      "name": "model_stats_ttft",
+      "value": "首 token 平均（TTFT）"
+    },
+    {
+      "name": "model_timeline_kind_assistant",
+      "value": "助手"
+    },
+    {
+      "name": "model_timeline_kind_compacted",
+      "value": "已压缩"
+    },
+    {
+      "name": "model_timeline_kind_context",
+      "value": "上下文"
+    },
+    {
+      "name": "model_timeline_kind_subtool",
+      "value": "子工具"
+    },
+    {
+      "name": "model_timeline_kind_system",
+      "value": "系统"
+    },
+    {
+      "name": "model_timeline_kind_tool",
+      "value": "工具"
+    },
+    {
+      "name": "model_timeline_kind_user",
+      "value": "用户"
+    },
+    {
+      "name": "model_timeline_no_timing",
+      "value": "无计时数据"
+    },
+    {
+      "name": "model_timeline_started",
+      "value": "开始于 %s"
+    },
+    {
+      "name": "model_timeline_total",
+      "value": "总计 %s"
+    },
+    {
+      "name": "model_tool_a11y_kind_suffix",
+      "value": "工具"
+    },
+    {
+      "name": "model_tool_a11y_state_prefix",
+      "value": "，状态 "
+    },
+    {
+      "name": "model_tool_kind_ask",
+      "value": "提问"
+    },
+    {
+      "name": "model_tool_kind_edit",
+      "value": "编辑"
+    },
+    {
+      "name": "model_tool_kind_generic",
+      "value": "工具"
+    },
+    {
+      "name": "model_tool_kind_image",
+      "value": "图像"
+    },
+    {
+      "name": "model_tool_kind_read",
+      "value": "读取"
+    },
+    {
+      "name": "model_tool_kind_search",
+      "value": "搜索"
+    },
+    {
+      "name": "model_tool_kind_terminal",
+      "value": "终端"
+    },
+    {
+      "name": "model_tool_kind_web",
+      "value": "网络"
+    },
+    {
+      "name": "model_tool_kind_write",
+      "value": "写入"
+    },
+    {
+      "name": "model_tool_state_failed",
+      "value": "失败"
+    },
+    {
+      "name": "model_tool_state_pending",
+      "value": "等待"
+    },
+    {
+      "name": "model_tool_state_rejected",
+      "value": "被拒"
+    },
+    {
+      "name": "model_tool_state_running",
+      "value": "运行中"
+    },
+    {
+      "name": "model_tool_state_success",
+      "value": "成功"
+    },
+    {
+      "name": "model_workspace_directory",
+      "value": "目录"
+    },
+    {
+      "name": "model_workspace_file",
+      "value": "文件"
+    },
+    {
+      "name": "model_workspace_items",
+      "value": "%d 项"
+    },
+    {
+      "name": "settings_about",
+      "value": "关于"
+    },
+    {
+      "name": "settings_compatibility",
+      "value": "兼容模式"
+    },
+    {
+      "name": "settings_editor_hint_number",
+      "value": "请输入数字"
+    },
+    {
+      "name": "settings_editor_hint_range",
+      "value": "范围"
+    },
+    {
+      "name": "settings_editor_hint_step",
+      "value": "必须为步长"
+    },
+    {
+      "name": "settings_editor_hint_text",
+      "value": "请输入文本"
+    },
+    {
+      "name": "settings_editor_placeholder_current",
+      "value": "当前：%s"
+    },
+    {
+      "name": "settings_editor_placeholder_empty",
+      "value": "当前未设置"
+    },
+    {
+      "name": "settings_hint_credential_ref",
+      "value": "凭据引用（不是明文；值由「凭据」页管理）"
+    },
+    {
+      "name": "settings_hint_host_key",
+      "value": "Host 设置项"
+    },
+    {
+      "name": "settings_hint_pattern",
+      "value": "须匹配"
+    },
+    {
+      "name": "settings_hint_range",
+      "value": "取值范围"
+    },
+    {
+      "name": "settings_hint_required",
+      "value": "必填"
+    },
+    {
+      "name": "settings_hint_step",
+      "value": "步长"
+    },
+    {
+      "name": "settings_hint_unlimited",
+      "value": "不限"
+    },
+    {
+      "name": "settings_hint_write_merge",
+      "value": "写回为逐键合并（未提到的键保留）"
+    },
+    {
+      "name": "settings_hint_write_replace",
+      "value": "写回为整体替换（未列出的元素会被删除）"
+    },
+    {
+      "name": "settings_licenses",
+      "value": "开源声明"
+    },
+    {
+      "name": "settings_plugin_summary",
+      "value": "%d 个条目 · %d 已启用 · %d 运行中"
+    },
+    {
+      "name": "settings_recommendation_hint",
+      "value": "针对你对 DSH 的个性化需求，在回答下方展示推荐卡片"
     },
     {
       "name": "perm_privacy_window_reason",
       "value": "开启会话防截屏，防止会话内容被截屏或录屏"
     },
     {
-      "name": "perm_detect_gesture_reason",
-      "value": "用于悬浮球感知左右手握持姿态并自动贴边"
-    },
-    {
       "name": "action_paste",
       "value": "粘贴"
+    },
+    {
+      "name": "share_receiver_desc",
+      "value": "接收其他应用分享的文本、图片或文件"
+    },
+    {
+      "name": "desktop_task_notify_title",
+      "value": "DSHM 任务"
+    },
+    {
+      "name": "desktop_task_notify_turn",
+      "value": "第 %1$d 轮"
+    },
+    {
+      "name": "desktop_task_notify_running",
+      "value": "正在执行"
+    },
+    {
+      "name": "desktop_task_notify_progress_channel",
+      "value": "DSHM 任务进行中"
+    },
+    {
+      "name": "desktop_task_notify_failed",
+      "value": "任务失败"
+    },
+    {
+      "name": "desktop_task_notify_done",
+      "value": "任务完成"
+    },
+    {
+      "name": "desktop_task_notify_done_secs",
+      "value": "已完成 · 耗时 %1$d 秒"
+    },
+    {
+      "name": "desktop_task_notify_exec_failed",
+      "value": "执行失败"
+    },
+    {
+      "name": "desktop_task_notify_exec_done",
+      "value": "已完成"
+    },
+    {
+      "name": "desktop_task_notify_screen_off",
+      "value": "熄灭"
+    },
+    {
+      "name": "desktop_task_notify_screen_on",
+      "value": "点亮"
+    },
+    {
+      "name": "desktop_task_notify_window_session",
+      "value": "会话窗：%1$s"
+    },
+    {
+      "name": "desktop_task_notify_window_session_plain",
+      "value": "会话窗"
+    },
+    {
+      "name": "desktop_task_notify_window_main",
+      "value": "主窗"
+    },
+    {
+      "name": "pet_topmost_reason",
+      "value": "用于让 dsh-pet 桌面宠物窗口保持在其他应用窗口之上"
+    },
+    {
+      "name": "perm_detect_gesture_reason",
+      "value": "用于悬浮球感知左右手握持姿态并自动贴边"
     },
     {
       "name": "perm_window_transparent_reason",

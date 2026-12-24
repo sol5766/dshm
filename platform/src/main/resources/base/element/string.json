@@ -1,0 +1,1664 @@
+{
+  "string": [
+    {
+      "name": "platform_browser_back_to_chat",
+      "value": "返回聊天"
+    },
+    {
+      "name": "platform_cloud_sync_a11y_enable",
+      "value": "开启云同步"
+    },
+    {
+      "name": "platform_cloud_sync_a11y_plugins",
+      "value": "同步已装插件"
+    },
+    {
+      "name": "platform_card_no_session",
+      "value": "暂无会话"
+    },
+    {
+      "name": "platform_card_state_running",
+      "value": "执行中"
+    },
+    {
+      "name": "platform_card_state_done",
+      "value": "已完成"
+    },
+    {
+      "name": "platform_card_state_idle",
+      "value": "空闲"
+    },
+    {
+      "name": "platform_card_step",
+      "value": "第 %1$d 步"
+    },
+    {
+      "name": "platform_card_turn",
+      "value": "第 %1$d 轮"
+    },
+    {
+      "name": "platform_card_balance",
+      "value": "余额 %1$s"
+    },
+    {
+      "name": "platform_card_waiting",
+      "value": "等待数据"
+    },
+    {
+      "name": "platform_card_updated",
+      "value": "%1$s 更新"
+    },
+    {
+      "name": "platform_card_today",
+      "value": "今日"
+    },
+    {
+      "name": "platform_card_5h",
+      "value": "5h"
+    },
+    {
+      "name": "platform_card_7d",
+      "value": "7天"
+    },
+    {
+      "name": "platform_card_30d",
+      "value": "30天"
+    },
+    {
+      "name": "platform_agent_opening",
+      "value": "你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。"
+    },
+    {
+      "name": "platform_agent_processing",
+      "value": "DSHM 收到指令，正在处理…"
+    },
+    {
+      "name": "platform_agent_unsupported",
+      "value": "暂不支持该指令，当前仅支持「新建会话」。"
+    },
+    {
+      "name": "platform_agent_session_started",
+      "value": "已在 DSHM 中新建会话。"
+    },
+    {
+      "name": "platform_agent_chip_text",
+      "value": "新建 DSHM 会话"
+    },
+    {
+      "name": "platform_agent_chip_reply",
+      "value": "打开 DSHM 新建会话"
+    },
+    {
+      "name": "platform_agent_chips_done",
+      "value": "推荐已生成"
+    },
+    {
+      "name": "platform_agent_opening_done",
+      "value": "开场白已返回"
+    },
+    {
+      "name": "platform_notify_open_result",
+      "value": "打开 DSHM 查看结果"
+    },
+    {
+      "name": "platform_notify_open_failure",
+      "value": "打开 DSHM 查看失败原因"
+    },
+    {
+      "name": "platform_floating_idle",
+      "value": "空闲"
+    },
+    {
+      "name": "platform_readaloud_title",
+      "value": "DSHM 回答"
+    },
+    {
+      "name": "platform_sync_local_progress",
+      "value": "本地处理进度（等待云端确认）"
+    },
+    {
+      "name": "platform_sync_prepared",
+      "value": "本地已准备"
+    },
+    {
+      "name": "platform_sync_success",
+      "value": "成功"
+    },
+    {
+      "name": "platform_sync_failed",
+      "value": "失败"
+    },
+    {
+      "name": "platform_sync_skipped",
+      "value": "跳过"
+    },
+    {
+      "name": "platform_sync_stage_scan",
+      "value": "扫描"
+    },
+    {
+      "name": "platform_sync_stage_stage_file",
+      "value": "准备文件"
+    },
+    {
+      "name": "platform_sync_stage_write_db",
+      "value": "写入同步表"
+    },
+    {
+      "name": "platform_sync_stage_cloud_sync",
+      "value": "云端同步"
+    },
+    {
+      "name": "platform_sync_stage_verify",
+      "value": "核对"
+    },
+    {
+      "name": "platform_sync_stage_discover",
+      "value": "发现变更"
+    },
+    {
+      "name": "platform_sync_stage_fetch_meta",
+      "value": "取元数据"
+    },
+    {
+      "name": "platform_sync_stage_fetch_asset",
+      "value": "下载内容"
+    },
+    {
+      "name": "platform_sync_stage_ready",
+      "value": "待导入"
+    },
+    {
+      "name": "platform_sync_stage_map_workspace",
+      "value": "映射工作区"
+    },
+    {
+      "name": "platform_sync_stage_stage",
+      "value": "暂存"
+    },
+    {
+      "name": "platform_sync_stage_commit",
+      "value": "落位"
+    },
+    {
+      "name": "platform_sync_stage_verify_usable",
+      "value": "可用性验收"
+    },
+    {
+      "name": "platform_sync_stage_done",
+      "value": "完成"
+    },
+    {
+      "name": "platform_sync_stage_failed",
+      "value": "失败"
+    },
+    {
+      "name": "platform_sync_account_title",
+      "value": "华为账号与云同步"
+    },
+    {
+      "name": "platform_sync_account_subtitle",
+      "value": "让会话、附件和插件清单随账号流转"
+    },
+    {
+      "name": "platform_sync_account_desc",
+      "value": "登录后，换到另一台设备用同一个华为账号，即可拉取并导入，继续之前的工作。"
+    },
+    {
+      "name": "platform_sync_scope_title",
+      "value": "同步范围"
+    },
+    {
+      "name": "platform_sync_scope_sessions",
+      "value": "会话记录与附件"
+    },
+    {
+      "name": "platform_sync_scope_skills",
+      "value": "技能"
+    },
+    {
+      "name": "platform_sync_scope_plugins",
+      "value": "插件清单（只记安装地址）"
+    },
+    {
+      "name": "platform_sync_scope_runtime",
+      "value": "核心运行库与缓存"
+    },
+    {
+      "name": "platform_sync_scope_credentials",
+      "value": "账号凭据与授权码"
+    },
+    {
+      "name": "platform_sync_scope_paths",
+      "value": "本机绝对路径"
+    },
+    {
+      "name": "platform_sync_signing_in",
+      "value": "登录中…"
+    },
+    {
+      "name": "platform_sync_sign_in",
+      "value": "登录华为账号"
+    },
+    {
+      "name": "platform_sync_sign_in_note",
+      "value": "登录只读取账号标识用于同步归属，不获取头像昵称等资料"
+    },
+    {
+      "name": "platform_sync_login_confirm",
+      "value": "继续后将使用华为账号确定同步归属。若尚未登录，系统会打开华为账号登录/授权页面，完成后返回本应用。应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。"
+    },
+    {
+      "name": "platform_sync_cancel",
+      "value": "取消"
+    },
+    {
+      "name": "platform_sync_login",
+      "value": "登录"
+    },
+    {
+      "name": "platform_sync_signed_in",
+      "value": "已登录华为账号"
+    },
+    {
+      "name": "platform_sync_login_failed",
+      "value": "登录失败，请稍后重试"
+    },
+    {
+      "name": "platform_sync_enabled",
+      "value": "已开启云同步"
+    },
+    {
+      "name": "platform_sync_disabled",
+      "value": "已关闭云同步"
+    },
+    {
+      "name": "platform_sync_pulling",
+      "value": "正在从云端拉取…"
+    },
+    {
+      "name": "platform_sync_pull_done",
+      "value": "拉取并导入完成"
+    },
+    {
+      "name": "platform_sync_no_manifest",
+      "value": "云端没有插件清单（先在另一台设备上传）"
+    },
+    {
+      "name": "platform_sync_all_installed_diff",
+      "value": "本机已装齐（%1$d 个版本不同，默认保留本机）"
+    },
+    {
+      "name": "platform_sync_all_installed",
+      "value": "本机已装齐，无需恢复"
+    },
+    {
+      "name": "platform_sync_differing_suffix",
+      "value": "，另 %1$d 个版本不同（保留本机）"
+    },
+    {
+      "name": "platform_sync_cloud_plugins",
+      "value": "云端有 %1$d 个本机没有的插件%2$s"
+    },
+    {
+      "name": "platform_sync_installing",
+      "value": "正在安装 %1$d 个插件…"
+    },
+    {
+      "name": "platform_sync_restart_suffix",
+      "value": "%1$s · 重启应用后生效"
+    },
+    {
+      "name": "platform_sync_task_upload",
+      "value": "上传进度"
+    },
+    {
+      "name": "platform_sync_task_pull",
+      "value": "拉取进度"
+    },
+    {
+      "name": "platform_sync_task_import",
+      "value": "导入进度"
+    },
+    {
+      "name": "platform_sync_task_sync",
+      "value": "同步进度"
+    },
+    {
+      "name": "platform_sync_kind_stat",
+      "value": "同步表 %1$d 项 · %2$s"
+    },
+    {
+      "name": "platform_sync_never_synced",
+      "value": "尚未同步"
+    },
+    {
+      "name": "platform_sync_syncing",
+      "value": "正在同步…"
+    },
+    {
+      "name": "platform_sync_sync_done",
+      "value": "同步完成"
+    },
+    {
+      "name": "platform_sync_back",
+      "value": "‹ 返回"
+    },
+    {
+      "name": "platform_sync_title",
+      "value": "云同步"
+    },
+    {
+      "name": "platform_sync_account_group",
+      "value": "华为账号与云服务"
+    },
+    {
+      "name": "platform_sync_account_line",
+      "value": "华为账号 %1$s"
+    },
+    {
+      "name": "platform_sync_sign_out",
+      "value": "退出"
+    },
+    {
+      "name": "platform_sync_signed_out",
+      "value": "已退出华为账号"
+    },
+    {
+      "name": "platform_sync_cloud_service",
+      "value": "云服务"
+    },
+    {
+      "name": "platform_sync_scope_summary",
+      "value": "会话记录与附件、技能、插件清单"
+    },
+    {
+      "name": "platform_sync_enable",
+      "value": "开启云同步"
+    },
+    {
+      "name": "platform_sync_enable_on",
+      "value": "数据变更后自动同步到云端"
+    },
+    {
+      "name": "platform_sync_enable_off",
+      "value": "关闭后仅在本机保存，不会上传"
+    },
+    {
+      "name": "platform_sync_upload_title",
+      "value": "上传本机数据"
+    },
+    {
+      "name": "platform_sync_not_synced_yet",
+      "value": "尚未同步过"
+    },
+    {
+      "name": "platform_sync_upload",
+      "value": "上传"
+    },
+    {
+      "name": "platform_sync_pull_import",
+      "value": "拉取并导入"
+    },
+    {
+      "name": "platform_sync_pull_desc",
+      "value": "从云端取回内容，校验后放回本机（可打开才算成功）"
+    },
+    {
+      "name": "platform_sync_pull",
+      "value": "拉取"
+    },
+    {
+      "name": "platform_sync_content_group",
+      "value": "同步内容"
+    },
+    {
+      "name": "platform_sync_pending_prefix",
+      "value": " · 本机"
+    },
+    {
+      "name": "platform_sync_no_user_plugins",
+      "value": "本机未安装用户插件"
+    },
+    {
+      "name": "platform_sync_plugin_count_note",
+      "value": "%1$d 个插件（只记安装地址）"
+    },
+    {
+      "name": "platform_sync_plugins_group",
+      "value": "插件"
+    },
+    {
+      "name": "platform_sync_plugins_title",
+      "value": "同步已装插件"
+    },
+    {
+      "name": "platform_sync_installed_auto",
+      "value": "本机已装 %1$d 个用户插件，换设备后按清单自动重装"
+    },
+    {
+      "name": "platform_sync_no_plugins_installed",
+      "value": "本机没有安装用户插件"
+    },
+    {
+      "name": "platform_sync_nothing_to_sync",
+      "value": "本机没有可同步的插件"
+    },
+    {
+      "name": "platform_sync_data_note_1",
+      "value": "仅同步会话记录与工作区文件索引；应用缓存、核心运行库不会上传。"
+    },
+    {
+      "name": "platform_sync_data_note_2",
+      "value": "云侧数据归属于你的华为账号，退出登录后本机数据不受影响。"
+    },
+    {
+      "name": "platform_sync_installed_title",
+      "value": "本机已装"
+    },
+    {
+      "name": "platform_sync_user_plugin_count",
+      "value": "%1$d 个用户插件"
+    },
+    {
+      "name": "platform_sync_none_installed",
+      "value": "没有安装用户插件"
+    },
+    {
+      "name": "platform_sync_restore_title",
+      "value": "从云端恢复插件"
+    },
+    {
+      "name": "platform_sync_checking",
+      "value": "检查中…"
+    },
+    {
+      "name": "platform_sync_check",
+      "value": "检查"
+    },
+    {
+      "name": "platform_sync_restore_desc",
+      "value": "检查云端插件清单，列出本机缺少的插件"
+    },
+    {
+      "name": "platform_sync_install_selected",
+      "value": "安装选中插件"
+    },
+    {
+      "name": "platform_sync_install",
+      "value": "安装"
+    },
+    {
+      "name": "platform_sync_stats_pending",
+      "value": "尚未统计"
+    },
+    {
+      "name": "platform_sync_no_sessions",
+      "value": "暂无会话记录"
+    },
+    {
+      "name": "platform_sync_sessions_summary",
+      "value": "%1$d 个会话 · 共 %2$s"
+    },
+    {
+      "name": "platform_cloud_err_unsupported_component",
+      "value": "本设备不支持华为账号登录组件（缺少 HuaweiID.UIComponent）"
+    },
+    {
+      "name": "platform_cloud_err_probe_failed",
+      "value": "能力探测异常：%1$s"
+    },
+    {
+      "name": "platform_cloud_err_no_display_name_support",
+      "value": "本设备不支持读取华为账号展示名"
+    },
+    {
+      "name": "platform_cloud_err_profile_state_mismatch",
+      "value": "账号资料响应校验未通过"
+    },
+    {
+      "name": "platform_cloud_err_profile_not_granted",
+      "value": "未获得账号资料授权"
+    },
+    {
+      "name": "platform_cloud_err_profile_empty",
+      "value": "账号未返回可用的展示名"
+    },
+    {
+      "name": "platform_cloud_err_profile_failed",
+      "value": "未读取到账号展示名（code=%1$d）"
+    },
+    {
+      "name": "platform_cloud_err_signin_unsupported",
+      "value": "本设备不支持华为账号登录"
+    },
+    {
+      "name": "platform_cloud_err_login_state_mismatch",
+      "value": "账号登录响应校验未通过"
+    },
+    {
+      "name": "platform_cloud_err_login_no_id",
+      "value": "登录未返回账号标识"
+    },
+    {
+      "name": "platform_cloud_err_login_empty_id",
+      "value": "登录返回的账号标识为空"
+    },
+    {
+      "name": "platform_cloud_err_login_timeout",
+      "value": "登录超时（%1$d 秒未返回）。常见原因：AGC 未登记本应用签名证书指纹或未创建对应应用，导致系统授权无法落地"
+    },
+    {
+      "name": "platform_cloud_err_canceled",
+      "value": "已取消华为账号登录"
+    },
+    {
+      "name": "platform_cloud_err_not_signed_in",
+      "value": "华为账号尚未登录，请重试或在系统设置中登录"
+    },
+    {
+      "name": "platform_cloud_err_unknown",
+      "value": "未知错误"
+    },
+    {
+      "name": "platform_cloud_err_login_failed",
+      "value": "华为账号登录失败：%1$s"
+    },
+    {
+      "name": "platform_fp_no_folder_picker",
+      "value": "当前系统没有系统文件夹选择能力，专属下载目录也无法建立：%1$s"
+    },
+    {
+      "name": "platform_fp_default_failed",
+      "value": "默认工作区无法建立：%1$s"
+    },
+    {
+      "name": "platform_fp_picker_unavailable",
+      "value": "系统文件夹选择器不可用：%1$s（code=%2$s）"
+    },
+    {
+      "name": "platform_fp_no_real_path",
+      "value": "已选中文件夹，但拿不到它的真实路径（Host 需要路径而不是 URI），因此无法作为工作区。"
+    },
+    {
+      "name": "platform_fp_sandbox_fallback_handheld",
+      "value": "所选目录（%1$s）没能建立跨启动的目录授权（%2$s）：手机/平板上选择器给的授权只对本次运行有效，重启后宿主会读不到它；已改用本应用在系统「文件管理 → 下载」下的专属目录，它在文件管理器里可见且 agent 可读写删。"
+    },
+    {
+      "name": "platform_fp_sandbox_fallback",
+      "value": "所选目录（%1$s）没能建立跨启动的目录授权（%2$s），且宿主现在也写不进它；已改用本应用在系统「文件管理 → 下载」下的专属目录，它在文件管理器里可见且 agent 可读写删。"
+    },
+    {
+      "name": "platform_fp_no_bundle",
+      "value": "拿不到本应用包名，无法定位 Download 下的专属目录。"
+    },
+    {
+      "name": "platform_fp_claim_timeout",
+      "value": "公共下载目录认领超时（DOWNLOAD 模式 %1$d ms 未返回）。"
+    },
+    {
+      "name": "platform_fp_download_failed",
+      "value": "公共下载目录不可用（DOWNLOAD 模式失败：%1$s %2$s）。"
+    },
+    {
+      "name": "platform_fp_download_no_path",
+      "value": "DOWNLOAD 模式没有返回可用路径。"
+    },
+    {
+      "name": "platform_fp_not_writable",
+      "value": "已建立 %1$s，但 Host 仍写不进去（真机需按 30 号文档 §7.2 的失败判别取证）。"
+    },
+    {
+      "name": "platform_fp_launch_failed",
+      "value": "无法拉起文件选择器：%1$s（code=%2$s）"
+    },
+    {
+      "name": "platform_fp_encode_failed",
+      "value": "无法编码所选文件"
+    },
+    {
+      "name": "platform_fp_too_large",
+      "value": "文件 %1$s 超过附件上限 %2$s"
+    },
+    {
+      "name": "platform_fp_read_failed",
+      "value": "读取文件失败：%1$s（code=%2$s）"
+    },
+    {
+      "name": "platform_sync_default_workspace",
+      "value": "工作区"
+    },
+    {
+      "name": "platform_sync_account_default_name",
+      "value": "华为账号用户"
+    },
+    {
+      "name": "platform_sync_cloud_unchecked",
+      "value": "尚未检测"
+    },
+    {
+      "name": "platform_sync_cloud_badge_unchecked",
+      "value": "未检测"
+    },
+    {
+      "name": "platform_sync_account_label_fallback",
+      "value": "已登录"
+    },
+    {
+      "name": "platform_sync_cancelled",
+      "value": "同步任务已取消"
+    },
+    {
+      "name": "platform_sync_unknown_error",
+      "value": "未知错误"
+    },
+    {
+      "name": "platform_sync_badge_error",
+      "value": "异常"
+    },
+    {
+      "name": "platform_sync_connected",
+      "value": "已连接"
+    },
+    {
+      "name": "platform_sync_connected_desc",
+      "value": "已连接，数据可同步到云端"
+    },
+    {
+      "name": "platform_sync_dir_not_ready",
+      "value": "同步目录未就绪"
+    },
+    {
+      "name": "platform_sync_busy",
+      "value": "已有同步任务在进行"
+    },
+    {
+      "name": "platform_sync_need_sign_in",
+      "value": "请先登录华为账号"
+    },
+    {
+      "name": "platform_sync_need_enable",
+      "value": "请先开启云同步"
+    },
+    {
+      "name": "platform_sync_action_cancelling",
+      "value": "正在取消当前同步任务"
+    },
+    {
+      "name": "platform_sync_action_nothing_to_cancel",
+      "value": "当前没有正在执行的同步任务"
+    },
+    {
+      "name": "platform_sync_action_signing_in",
+      "value": "正在登录华为账号…"
+    },
+    {
+      "name": "platform_sync_action_upload_started",
+      "value": "已开始上传"
+    },
+    {
+      "name": "platform_sync_action_pull_started",
+      "value": "已开始拉取"
+    },
+    {
+      "name": "platform_sync_action_restore_pick",
+      "value": "请在设置面板里勾选要恢复的插件"
+    },
+    {
+      "name": "platform_sync_action_unknown",
+      "value": "未知动作：%1$s"
+    },
+    {
+      "name": "platform_sync_task_cancelled_error",
+      "value": "同步任务已取消；已提交的系统操作无法撤回"
+    },
+    {
+      "name": "platform_sync_label_upload",
+      "value": "待上传"
+    },
+    {
+      "name": "platform_sync_label_pull",
+      "value": "可拉取"
+    },
+    {
+      "name": "platform_sync_label_skip",
+      "value": "已同步"
+    },
+    {
+      "name": "platform_sync_label_conflict",
+      "value": "内容冲突"
+    },
+    {
+      "name": "platform_sync_label_defer",
+      "value": "待导入（会话使用中）"
+    },
+    {
+      "name": "platform_sync_label_unknown",
+      "value": "未知"
+    },
+    {
+      "name": "platform_sync_plan_skip_session_root_empty",
+      "value": "会话根目录为空"
+    },
+    {
+      "name": "platform_sync_plan_skip_session_root_excluded",
+      "value": "会话根目录命中排除面"
+    },
+    {
+      "name": "platform_sync_plan_skip_session_scan_failed",
+      "value": "扫描会话树失败"
+    },
+    {
+      "name": "platform_sync_plan_skip_excluded_prefix",
+      "value": "跳过 %1$s（排除面）"
+    },
+    {
+      "name": "platform_sync_plan_skip_excluded_session",
+      "value": "跳过 %1$s/%2$s（排除面）"
+    },
+    {
+      "name": "platform_sync_plan_skip_attachment_root_empty",
+      "value": "附件目录为空"
+    },
+    {
+      "name": "platform_sync_plan_skip_attachment_root_missing",
+      "value": "附件目录不存在"
+    },
+    {
+      "name": "platform_sync_plan_skip_attachment_root_unreadable",
+      "value": "附件目录不可访问"
+    },
+    {
+      "name": "platform_sync_plan_skip_too_deep",
+      "value": "目录过深，跳过：%1$s"
+    },
+    {
+      "name": "platform_sync_plan_skip_list_dir_failed",
+      "value": "无法列目录：%1$s"
+    },
+    {
+      "name": "platform_sync_plan_skip_stat_failed",
+      "value": "无法 stat：%1$s"
+    },
+    {
+      "name": "platform_sync_plan_skip_skill_root_empty",
+      "value": "技能目录为空"
+    },
+    {
+      "name": "platform_sync_plan_skip_skill_root_missing",
+      "value": "技能目录不存在"
+    },
+    {
+      "name": "platform_sync_plan_skip_skill_root_unreadable",
+      "value": "技能目录不可访问"
+    },
+    {
+      "name": "platform_sync_task_cancelled_waiting",
+      "value": "任务已取消，正在等待在途系统调用结束"
+    },
+    {
+      "name": "platform_sync_login_timeout",
+      "value": "登录超时：系统未返回授权结果（常见于 AGC 未登记本应用签名证书指纹）"
+    },
+    {
+      "name": "platform_sync_account_save_failed",
+      "value": "账号设置保存失败，稍后自动重试"
+    },
+    {
+      "name": "platform_sync_account_unavailable",
+      "value": "账号设置暂时不可用，稍后自动重试"
+    },
+    {
+      "name": "platform_sync_auth_restoring",
+      "value": "正在恢复华为账号授权…"
+    },
+    {
+      "name": "platform_sync_auth_expired",
+      "value": "原账号授权失效或已切换，请重新登录"
+    },
+    {
+      "name": "platform_sync_account_restore_failed",
+      "value": "暂时无法恢复账号，稍后自动重试"
+    },
+    {
+      "name": "platform_sync_account_read_failed",
+      "value": "暂时无法读取账号设置，稍后自动重试"
+    },
+    {
+      "name": "platform_sync_enabled_pending_confirm",
+      "value": "已开启，等待云端确认"
+    },
+    {
+      "name": "platform_sync_cloud_badge_pending",
+      "value": "待确认"
+    },
+    {
+      "name": "platform_sync_last_unconfirmed",
+      "value": "上次同步未确认完成，可重试"
+    },
+    {
+      "name": "platform_sync_login_ok_not_enabled",
+      "value": "登录成功，云同步尚未开启"
+    },
+    {
+      "name": "platform_sync_cloud_badge_not_enabled",
+      "value": "待开启"
+    },
+    {
+      "name": "platform_sync_cloud_disabled_text",
+      "value": "云同步已关闭"
+    },
+    {
+      "name": "platform_sync_cloud_badge_disabled",
+      "value": "已关闭"
+    },
+    {
+      "name": "platform_sync_waiting_first_sync",
+      "value": "等待首次同步"
+    },
+    {
+      "name": "platform_sync_scanning_local",
+      "value": "正在扫描本机数据…"
+    },
+    {
+      "name": "platform_sync_partial_failed",
+      "value": "部分项目未同步成功"
+    },
+    {
+      "name": "platform_sync_badge_partial_failed",
+      "value": "部分失败"
+    },
+    {
+      "name": "platform_sync_sync_failed_detail",
+      "value": "同步失败：%1$s"
+    },
+    {
+      "name": "platform_sync_import_failed_prefix",
+      "value": "本地导入失败"
+    },
+    {
+      "name": "platform_sync_pull_failed_prefix",
+      "value": "云端拉取失败"
+    },
+    {
+      "name": "platform_sync_failed_prefix_detail",
+      "value": "%1$s：%2$s"
+    },
+    {
+      "name": "platform_sync_pulling_progress",
+      "value": "云端拉取中（schedule=%1$s code=%2$s）"
+    },
+    {
+      "name": "platform_sync_importing",
+      "value": "正在导入…"
+    },
+    {
+      "name": "platform_sync_badge_missing_failed",
+      "value": "存在遗漏/失败"
+    },
+    {
+      "name": "platform_sync_manifest_store_unavailable",
+      "value": "插件清单未上传（同步库不可用）"
+    },
+    {
+      "name": "platform_sync_manifest_not_uploaded",
+      "value": "插件清单未上传"
+    },
+    {
+      "name": "platform_sync_manifest_display_name",
+      "value": "插件清单"
+    },
+    {
+      "name": "platform_sync_manifest_not_uploaded_detail",
+      "value": "插件清单未上传：%1$s"
+    },
+    {
+      "name": "platform_sync_manifest_not_confirmed_detail",
+      "value": "插件清单未确认：%1$s"
+    },
+    {
+      "name": "platform_sync_manifest_confirming",
+      "value": "正在确认插件清单（%1$s/%2$s）"
+    },
+    {
+      "name": "platform_sync_restore_not_signed_in_or_busy",
+      "value": "未登录或已有同步任务在进行"
+    },
+    {
+      "name": "platform_sync_restore_none_selected",
+      "value": "没有选择要安装的插件"
+    },
+    {
+      "name": "platform_sync_installing_plugins",
+      "value": "正在安装插件…"
+    },
+    {
+      "name": "platform_sync_installing_progress",
+      "value": "正在安装 %1$s/%2$s：%3$s"
+    },
+    {
+      "name": "platform_sync_install_done",
+      "value": "安装完成"
+    },
+    {
+      "name": "platform_sync_restore_failed",
+      "value": "插件恢复失败"
+    },
+    {
+      "name": "platform_sync_cancel_requested",
+      "value": "已请求取消；已经提交给系统的操作无法撤回"
+    },
+    {
+      "name": "platform_sync_upload_total",
+      "value": "共 %1$s 项待同步"
+    },
+    {
+      "name": "platform_sync_upload_preparing",
+      "value": "准备 %1$s/%2$s：%3$s"
+    },
+    {
+      "name": "platform_sync_upload_reused_asset",
+      "value": "内容未变，复用已登记不可变资产"
+    },
+    {
+      "name": "platform_sync_upload_checksum_failed",
+      "value": "计算校验值失败：%1$s"
+    },
+    {
+      "name": "platform_sync_syncing_to_cloud",
+      "value": "正在同步到云端…"
+    },
+    {
+      "name": "platform_sync_upload_cloud_syncing",
+      "value": "云端同步中（schedule=%1$s code=%2$s）"
+    },
+    {
+      "name": "platform_sync_verifying_written",
+      "value": "正在核对落库结果…"
+    },
+    {
+      "name": "platform_sync_table_total_items",
+      "value": "同步表共 %1$s 项"
+    },
+    {
+      "name": "platform_sync_stat_failed_short",
+      "value": "统计失败"
+    },
+    {
+      "name": "platform_sync_upload_done",
+      "value": "完成：%1$s 项，%2$s"
+    },
+    {
+      "name": "platform_sync_upload_done_mixed",
+      "value": "完成：成功 %1$s、失败 %2$s%3$s"
+    },
+    {
+      "name": "platform_sync_upload_cloud_error_suffix",
+      "value": "、云端：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_synced_summary",
+      "value": "已同步 %1$s 项（%2$s）%3$s"
+    },
+    {
+      "name": "platform_sync_upload_notice_suffix",
+      "value": "；%1$s"
+    },
+    {
+      "name": "platform_sync_upload_result_counts",
+      "value": "%1$s 项成功、%2$s 项失败"
+    },
+    {
+      "name": "platform_sync_upload_local_written_cloud_failed",
+      "value": "本地已写入 %1$s 项，但云端同步未成功：%2$s"
+    },
+    {
+      "name": "platform_sync_import_nothing",
+      "value": "没有需要导入的内容"
+    },
+    {
+      "name": "platform_sync_import_pending_count",
+      "value": "待导入 %1$s 项"
+    },
+    {
+      "name": "platform_sync_import_verifying",
+      "value": "校验 %1$s/%2$s：%3$s v%4$s"
+    },
+    {
+      "name": "platform_sync_import_unmapped",
+      "value": "工作区未映射（需先确认）"
+    },
+    {
+      "name": "platform_sync_import_unsafe_path",
+      "value": "路径不安全（含非法段）"
+    },
+    {
+      "name": "platform_sync_import_missing_checksum",
+      "value": "记录缺少有效校验值"
+    },
+    {
+      "name": "platform_sync_import_asset_not_ready",
+      "value": "资产尚未就绪（未从云端下载）"
+    },
+    {
+      "name": "platform_sync_import_asset_unreadable",
+      "value": "资产不可读：%1$s"
+    },
+    {
+      "name": "platform_sync_import_asset_size_mismatch",
+      "value": "资产字节数不符（期望 %1$s，实际 %2$s）"
+    },
+    {
+      "name": "platform_sync_import_target_symlink",
+      "value": "目标路径含符号链接或不可检查"
+    },
+    {
+      "name": "platform_sync_import_skipped_same",
+      "value": "本机已存在同摘要文件"
+    },
+    {
+      "name": "platform_sync_import_conflict_no_overwrite",
+      "value": "本机已有内容不同的会话文件（不覆盖）"
+    },
+    {
+      "name": "platform_sync_import_committing",
+      "value": "落位 %1$s/%2$s：%3$s"
+    },
+    {
+      "name": "platform_sync_import_staging_size_mismatch",
+      "value": "暂存副本字节数不符"
+    },
+    {
+      "name": "platform_sync_import_staging_sha_mismatch",
+      "value": "暂存副本SHA256不符"
+    },
+    {
+      "name": "platform_sync_import_target_changed",
+      "value": "校验期间目标路径发生变化（不覆盖）"
+    },
+    {
+      "name": "platform_sync_import_commit_failed",
+      "value": "落位失败：%1$s"
+    },
+    {
+      "name": "platform_sync_import_missing_after_commit",
+      "value": "落位后文件不存在"
+    },
+    {
+      "name": "platform_sync_import_verify_size_mismatch",
+      "value": "验收字节数不符（%1$s vs %2$s）"
+    },
+    {
+      "name": "platform_sync_import_empty_after_open",
+      "value": "文件可打开但读不到内容"
+    },
+    {
+      "name": "platform_sync_import_verify_error",
+      "value": "验收异常：%1$s"
+    },
+    {
+      "name": "platform_sync_import_rollback_failed",
+      "value": "（回滚失败，请手动检查）"
+    },
+    {
+      "name": "platform_sync_import_cloud_empty",
+      "value": "云端没有可拉取的会话、附件或技能文件"
+    },
+    {
+      "name": "platform_sync_import_done",
+      "value": "导入完成：新增 %1$s、已存在并跳过 %2$s、失败 %3$s"
+    },
+    {
+      "name": "platform_sync_import_first_failure",
+      "value": "；首项失败原因：%1$s"
+    },
+    {
+      "name": "platform_sync_import_unmapped_suffix",
+      "value": "；%1$s 项未映射，请先选择或创建对应工作区后再拉取"
+    },
+    {
+      "name": "platform_sync_manifest_pkg_empty",
+      "value": "package.json 为空"
+    },
+    {
+      "name": "platform_sync_manifest_pkg_invalid_json",
+      "value": "package.json 不是合法 JSON"
+    },
+    {
+      "name": "platform_sync_manifest_pkg_null",
+      "value": "package.json 解析为空"
+    },
+    {
+      "name": "platform_sync_manifest_missing_dep",
+      "value": "%1$s 在 bundles 里但 dependencies 里没有（跳过）"
+    },
+    {
+      "name": "platform_sync_manifest_profile_dir_empty",
+      "value": "profileDir 为空"
+    },
+    {
+      "name": "platform_sync_manifest_not_found",
+      "value": "找不到 %1$s"
+    },
+    {
+      "name": "platform_sync_manifest_read_failed",
+      "value": "读取 %1$s 失败"
+    },
+    {
+      "name": "platform_sync_restore_mkdir_failed",
+      "value": "创建安装队列目录失败"
+    },
+    {
+      "name": "platform_sync_restore_write_req_failed",
+      "value": "写入安装请求失败"
+    },
+    {
+      "name": "platform_sync_restore_timeout",
+      "value": "等待安装结果超时"
+    },
+    {
+      "name": "platform_sync_restore_none_to_install",
+      "value": "没有需要安装的插件"
+    },
+    {
+      "name": "platform_sync_restore_installed_count",
+      "value": "已安装 %1$s 个插件"
+    },
+    {
+      "name": "platform_sync_restore_done",
+      "value": "安装完成：成功 %1$s、失败 %2$s"
+    },
+    {
+      "name": "platform_sync_restore_installed",
+      "value": "已安装"
+    },
+    {
+      "name": "platform_sync_contract_check_failed_detail",
+      "value": "云侧契约自检未通过：%1$s（云侧应配：容器 %2$s、数据类型 %3$s、「本地表名称」%4$s、%5$s 个字段且无 NOT NULL）"
+    },
+    {
+      "name": "platform_sync_store_open_failed",
+      "value": "打开同步库失败：%1$s"
+    },
+    {
+      "name": "platform_sync_store_open_empty",
+      "value": "打开同步库失败：实例为空"
+    },
+    {
+      "name": "platform_sync_create_table_failed",
+      "value": "建表失败：%1$s"
+    },
+    {
+      "name": "platform_sync_asset_budget_insufficient",
+      "value": "同步资产保留空间预算不足（512 MiB）；已登记资产可能仍被系统引用，不自动删除，请先减少同步范围"
+    },
+    {
+      "name": "platform_sync_asset_grew_over_budget",
+      "value": "复制期间源文件增长，资产超过512 MiB预算；本次未登记副本已拒绝"
+    },
+    {
+      "name": "platform_sync_asset_uri_failed",
+      "value": "资产路径转 file URI 失败（code=%1$s）：%2$s"
+    },
+    {
+      "name": "platform_sync_asset_uri_empty",
+      "value": "资产路径转 file URI 返回空值，拒绝登记"
+    },
+    {
+      "name": "platform_sync_stage_asset_failed",
+      "value": "暂存资产失败：%1$s"
+    },
+    {
+      "name": "platform_sync_write_unit_failed",
+      "value": "写入单元失败：%1$s"
+    },
+    {
+      "name": "platform_sync_load_index_failed",
+      "value": "读取单元索引失败：%1$s"
+    },
+    {
+      "name": "platform_sync_hint_device_unsupported",
+      "value": "（设备不支持端云同步）"
+    },
+    {
+      "name": "platform_sync_hint_agc_misconfigured",
+      "value": "（多为 AGC 云侧未配置或字段不一致）"
+    },
+    {
+      "name": "platform_sync_declare_table_failed",
+      "value": "声明云端分布式表失败：%1$s%2$s"
+    },
+    {
+      "name": "platform_sync_cloud_call_failed",
+      "value": "cloudSync 调用失败：%1$s"
+    },
+    {
+      "name": "platform_sync_confirm_timeout",
+      "value": "等待云端确认超时；未确认数据已同步"
+    },
+    {
+      "name": "platform_sync_synced_notice_1108",
+      "value": "云端已收下本次数据；本地资产标识未回填（CloudKit -1108），不影响云端数据"
+    },
+    {
+      "name": "platform_sync_diag_raw",
+      "value": "【诊断 raw=%1$s】"
+    },
+    {
+      "name": "platform_sync_diag_raw_empty",
+      "value": "【诊断 raw=空】"
+    },
+    {
+      "name": "platform_sync_cloud_sync_failed",
+      "value": "云端同步未成功：code=%1$s schedule=%2$s%3$s%4$s"
+    },
+    {
+      "name": "platform_sync_bundle_name_placeholder",
+      "value": "本应用包名"
+    },
+    {
+      "name": "platform_sync_hint_cloud_disabled",
+      "value": "（端云同步不可用：①确认已登录华为账号、系统设置里云空间已开启、本应用同步开关已打开；②AGC 已为 %1$s 开启云空间服务并启用端云同步，且已配置本应用签名证书指纹；③AGC 云空间：容器 %2$s；数据类型名 %3$s（只允许字母数字），「本地表名称」必须填 %4$s；④字段须与本地 %5$s 列逐字一致且**都不要勾 NOT NULL**：%6$s；⑤配置改动后须「实施变更到生产环境」，并退出华为账号重新登录再复测（云侧 schema 有 24 小时缓存））"
+    },
+    {
+      "name": "platform_sync_hint_internal_error",
+      "value": "（多为引擎内部错：上传侧常见 CloudKit 资产回填失败 -1108，数据通常已落云；可再点一次重试或改用「拉取并导入」核对云端条目数，反复重试会在云端留下幽灵资产）"
+    },
+    {
+      "name": "platform_sync_code_1027",
+      "value": "云端创建文件失败（1027），请检查网络及文件可访问性后重试"
+    },
+    {
+      "name": "platform_sync_stat_failed",
+      "value": "统计失败：%1$s"
+    },
+    {
+      "name": "platform_sync_list_units_failed",
+      "value": "读取清单失败：%1$s"
+    },
+    {
+      "name": "platform_sync_list_separator",
+      "value": "、"
+    },
+    {
+      "name": "platform_sync_col_unit_id_note",
+      "value": "端侧去重主键；形如 kind/workspaceId/key，全局唯一文本，禁止自增"
+    },
+    {
+      "name": "platform_sync_col_workspace_id_note",
+      "value": "稳定工作区 ID（不是本机绝对路径）"
+    },
+    {
+      "name": "platform_sync_col_session_id_note",
+      "value": "会话类记录的会话 ID；其它类型留空"
+    },
+    {
+      "name": "platform_sync_col_version_note",
+      "value": "会话代际号；其它类型为 0"
+    },
+    {
+      "name": "platform_sync_col_sha256_note",
+      "value": "内容字节校验（64 位小写十六进制）"
+    },
+    {
+      "name": "platform_sync_col_bytes_note",
+      "value": "文件字节数"
+    },
+    {
+      "name": "platform_sync_col_updated_at_note",
+      "value": "内容修改时间（毫秒）；不是上传时间"
+    },
+    {
+      "name": "platform_sync_col_metadata_note",
+      "value": "有 schema 的小 JSON（显示名/原文件名/格式代际）；不放密钥、不放本机路径"
+    },
+    {
+      "name": "platform_sync_col_payload_note",
+      "value": "**云侧必须选 Asset**；Asset.size 全链路统一为字节数、非负整数的字符串"
+    },
+    {
+      "name": "platform_sync_col_device_id_note",
+      "value": "本机稳定设备标识（型号+短哈希，不用序列号/IMEI）"
+    },
+    {
+      "name": "platform_sync_col_uploaded_at_note",
+      "value": "本次上传时间（毫秒）；与 updated_at 分开，用于按设备+日期恢复"
+    },
+    {
+      "name": "platform_sync_contract_problem_count",
+      "value": "列数应为 %1$s，实际 %2$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_duplicate",
+      "value": "列名重复：%1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_pk_name",
+      "value": "主键必须是 unit_id，实际是 %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_pk_type",
+      "value": "主键必须是 TEXT（全局唯一文本），实际是 %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_asset_name",
+      "value": "Asset 列只允许 payload，实际是 %1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_not_cloud",
+      "value": "列 %1$s 未声明为云侧字段（云侧缺列会直接导致 schema 不一致）"
+    },
+    {
+      "name": "platform_sync_contract_problem_pk_count",
+      "value": "必须有且只有 1 个主键，实际 %1$s 个"
+    },
+    {
+      "name": "platform_sync_contract_problem_asset_count",
+      "value": "必须有且只有 1 个 Asset 列（payload），实际 %1$s 个"
+    },
+    {
+      "name": "platform_sync_contract_problem_not_null",
+      "value": "DDL 出现 NOT NULL（官方明文：端云同步不接受）"
+    },
+    {
+      "name": "platform_sync_contract_problem_object_type",
+      "value": "云侧数据类型名必须是纯字母数字：%1$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_db_name",
+      "value": "本地库名必须是容器名 + .db：%1$s vs %2$s"
+    },
+    {
+      "name": "platform_sync_contract_problem_empty_table",
+      "value": "本地表名为空"
+    },
+    {
+      "name": "platform_sync_contract_text_title",
+      "value": "AGC 云空间（端云同步）配置 —— 必须与本地逐字一致"
+    },
+    {
+      "name": "platform_sync_contract_text_container",
+      "value": "容器名            ：%1$s"
+    },
+    {
+      "name": "platform_sync_contract_text_object_type",
+      "value": "数据类型名        ：%1$s   （只允许字母数字）"
+    },
+    {
+      "name": "platform_sync_contract_text_table_name",
+      "value": "「本地表名称」    ：%1$s"
+    },
+    {
+      "name": "platform_sync_contract_text_primary_key",
+      "value": "端侧去重主键      ：unit_id"
+    },
+    {
+      "name": "platform_sync_contract_text_field_count",
+      "value": "字段数            ：%1$s（全部可选，**任何字段都不要勾 NOT NULL**）"
+    },
+    {
+      "name": "platform_sync_contract_text_header_row",
+      "value": "字段名            类型       说明"
+    },
+    {
+      "name": "platform_sync_contract_text_ddl_title",
+      "value": "本地建表 DDL（由本契约生成，勿手改）："
+    },
+    {
+      "name": "platform_sync_import_host_invalid_json",
+      "value": "宿主返回的不是合法 JSON"
+    },
+    {
+      "name": "platform_sync_import_host_bad_shape",
+      "value": "宿主返回结构异常"
+    },
+    {
+      "name": "platform_sync_import_host_http",
+      "value": "宿主导入接口返回 HTTP %1$s"
+    },
+    {
+      "name": "platform_sync_import_host_call_failed",
+      "value": "调用宿主导入接口失败：%1$s"
+    },
+    {
+      "name": "platform_sync_import_asset_digest_mismatch",
+      "value": "资产摘要与记录不一致"
+    },
+    {
+      "name": "platform_sync_import_asset_digest_failed",
+      "value": "资产摘要计算失败：%1$s"
+    },
+    {
+      "name": "platform_sync_import_host_not_ready",
+      "value": "宿主导入接口未就绪（无法改写会话头与合并工作区）"
+    },
+    {
+      "name": "platform_sync_import_writing_count",
+      "value": "正在落盘 %1$s 项…"
+    },
+    {
+      "name": "platform_sync_import_host_failed",
+      "value": "宿主导入失败"
+    },
+    {
+      "name": "platform_sync_import_host_missing_item",
+      "value": "宿主未返回该项结果"
+    },
+    {
+      "name": "platform_sync_import_workspace_restart_suffix",
+      "value": "；已写入工作区注册表，需冷重启应用后生效"
+    },
+    {
+      "name": "platform_sync_plan_skip_no_generation",
+      "value": "跳过 %1$s（无规范代际）"
+    },
+    {
+      "name": "platform_sync_plan_skip_id_unencodable",
+      "value": "跳过 %1$s（会话 ID 无法编码）"
+    },
+    {
+      "name": "platform_sync_plan_registry_unreadable",
+      "value": "工作区注册表不可读"
+    },
+    {
+      "name": "platform_sync_plan_registry_bad_json",
+      "value": "工作区注册表不是合法 JSON"
+    },
+    {
+      "name": "platform_sync_plan_registry_bad_shape",
+      "value": "工作区注册表结构异常"
+    },
+    {
+      "name": "platform_sync_plan_skip_workspace_bad_path",
+      "value": "跳过工作区 %1$s（路径非法）"
+    },
+    {
+      "name": "platform_sync_update_unit_no_row",
+      "value": "更新单元失败：同步表中没有对应行"
+    },
+    {
+      "name": "platform_sync_delete_units_failed",
+      "value": "删除单元失败（已删 %1$s）：%2$s"
+    },
+    {
+      "name": "platform_sync_load_snapshot_failed",
+      "value": "读取同步表快照失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_tmp_file_failed",
+      "value": "写临时文件失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_missing_source",
+      "value": "缺少源文件路径"
+    },
+    {
+      "name": "platform_sync_upload_verifying_local",
+      "value": "校验本机文件 %1$s/%2$s：%3$s"
+    },
+    {
+      "name": "platform_sync_upload_fetching_records",
+      "value": "正在拉取云端同步记录…"
+    },
+    {
+      "name": "platform_sync_upload_declare_failed",
+      "value": "声明云端分布式表失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_pulling_progress",
+      "value": "拉取云端记录中（schedule=%1$s code=%2$s）"
+    },
+    {
+      "name": "platform_sync_upload_pull_records_failed",
+      "value": "拉取云端同步记录失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_read_table_failed",
+      "value": "读取同步表失败：%1$s"
+    },
+    {
+      "name": "platform_sync_upload_content_unchanged",
+      "value": "内容未变"
+    },
+    {
+      "name": "platform_sync_upload_pull_newer",
+      "value": "云端已有更新版本（本机未改，可拉取）"
+    },
+    {
+      "name": "platform_sync_upload_conflict_both",
+      "value": "本机与云端都有修改（不覆盖）"
+    },
+    {
+      "name": "platform_sync_upload_staged_sha_mismatch",
+      "value": "暂存副本校验值与本机不一致"
+    },
+    {
+      "name": "platform_sync_upload_cleanup_stale",
+      "value": "清理本机已删除的 %1$s 项…"
+    },
+    {
+      "name": "platform_sync_upload_stale_display_name",
+      "value": "删除过期项"
+    },
+    {
+      "name": "platform_sync_upload_counts",
+      "value": "新增 %1$s / 更新 %2$s / 删除 %3$s / 跳过 %4$s"
+    },
+    {
+      "name": "platform_sync_upload_counts_conflict",
+      "value": "冲突 %1$s"
+    },
+    {
+      "name": "platform_sync_upload_counts_pulled_newer",
+      "value": "云端较新 %1$s"
+    },
+    {
+      "name": "platform_sync_upload_summary_pushed",
+      "value": "完成：%1$s（%2$s）%3$s"
+    },
+    {
+      "name": "platform_sync_upload_not_pushed_suffix",
+      "value": "；未推送"
+    },
+    {
+      "name": "platform_sync_upload_summary_failed",
+      "value": "完成：%1$s；失败 %2$s"
+    },
+    {
+      "name": "platform_sync_upload_local_written_failed",
+      "value": "本地已写入：%1$s，但云端同步未成功：%2$s"
+    },
+    {
+      "name": "platform_sync_cloud_backup_title",
+      "value": "把数据备份到华为云空间"
+    },
+    {
+      "name": "platform_sync_account_scope_subtitle",
+      "value": "会话、附件、工作区与自建技能随华为账号流转"
+    },
+    {
+      "name": "platform_sync_backup_desc",
+      "value": "登录华为账号后，可将本机数据备份到云端；换一台设备登录同一账号即可恢复并继续之前的工作。"
+    },
+    {
+      "name": "platform_sync_scope_workspace_meta",
+      "value": "工作区元数据"
+    },
+    {
+      "name": "platform_sync_scope_custom_skill",
+      "value": "自建技能"
+    },
+    {
+      "name": "platform_sync_sign_in_scope_note",
+      "value": "登录仅用于确认同步归属；读取昵称或脱敏手机号/邮箱时会单独请求 profile 授权，可拒绝"
+    },
+    {
+      "name": "platform_sync_cloud_backup",
+      "value": "云备份"
+    },
+    {
+      "name": "platform_sync_sign_out_login",
+      "value": "退出登录"
+    },
+    {
+      "name": "platform_sync_backup_restore_group",
+      "value": "备份与恢复"
+    },
+    {
+      "name": "platform_sync_cloud_backup_enable",
+      "value": "开启云备份"
+    },
+    {
+      "name": "platform_sync_backup_on",
+      "value": "已开启 · 数据变更后可同步到云端"
+    },
+    {
+      "name": "platform_sync_backup_off",
+      "value": "已关闭 · 仅保存在本机，不会上传"
+    },
+    {
+      "name": "platform_sync_backup_local",
+      "value": "备份本机数据"
+    },
+    {
+      "name": "platform_sync_last_sync",
+      "value": "上次同步：%1$s"
+    },
+    {
+      "name": "platform_sync_never_synced_backup",
+      "value": "尚未同步过 · 仅更新本设备的云端备份"
+    },
+    {
+      "name": "platform_sync_backup_now",
+      "value": "立即备份"
+    },
+    {
+      "name": "platform_sync_restore_from_cloud",
+      "value": "从云端恢复"
+    },
+    {
+      "name": "platform_sync_restore_missing_desc",
+      "value": "拉取并导入本机缺少的内容；已有不同内容的文件不会被覆盖"
+    },
+    {
+      "name": "platform_sync_restore_now",
+      "value": "恢复"
+    },
+    {
+      "name": "platform_sync_installed_count_note",
+      "value": "本机已装 %1$s 个用户插件，只记安装地址"
+    },
+    {
+      "name": "platform_sync_session_subtitle",
+      "value": "%1$s · 本机%2$s"
+    },
+    {
+      "name": "platform_sync_plugin_restore_group",
+      "value": "插件恢复"
+    },
+    {
+      "name": "platform_sync_data_note_account",
+      "value": "数据归属于你的华为账号；退出登录后本机数据不受影响。"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "@deepseek-ai/dshm-native-plugin-surface",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DSHM 端侧插件：把官方插件面搬进原生表面（ArkUI 外壳 + 嵌入 WebView 正文）。原生在 document start 写入 __DSHM_NATIVE_PLUGIN_SURFACE_MODE__ 才生效：'settings' 注册官方 main 槽位，用 renderFactorySlot 渲染真实 settings.section.view；'right-dock' 不换页，只让上游 rightbar 显示并用 ctx.sidebarRight.openTabIn(sessionId, kind) 选中注册表里的原版页签（会话由 __DSHM_OPEN_WORKSPACE_SESSION__ 绑定）；'main-panel' 不注册槽位，从 ctx.slots.entries('main') 与 sidebar.panellist 的同名 id/key 发现插件自己的原版 main 面板，用 ctx.layout.selectPanel(id) 选中（目标由 __DSHM_NATIVE_PLUGIN_SURFACE_PANEL_ID__ 指定）；'session-header' 只等真实会话头工具条上屏；'shell-overlay' 不注册槽位、不画自己的节点，只用 stock ctx.contextMenus.open(<captured target>, point) 让真实菜单上屏，并用 CSS 收起 Web 正文、透明 body/帧底色（开点可选 __DSHM_NATIVE_PLUGIN_SURFACE_POINT__={x,y}）；'native-menu' 同样不画 Web 菜单，只用 stock ctx.contextMenus.resolve(<captured target>) 的 ready/source 把 MenuActionView 压平成 menuItems 交给 ArkUI 绘制（保留 danger），叶子选中时只调一次 resolution.select(id)，并保留本层等原版 modal/toast 消退后再报 closeRequested（另报 menuOpen、overlayVisible、overlayInteractive）；'command-menu' 为浏览器伴随命令菜单：按 __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ 精确绑定会话，用 inputTriggers.sessionOf(actx) 的 toggleSource('command', hit) 投影原版候选，选中交 pick(source,index)；命令的 popupSelect 由 commandUi.popupFor(actx) 原版控制器打开，选项按 pinned popup.ts 的 group/filtered 顺序投影为 menuItems，选中交 popup.select(index)，确认门用原版 acknowledge/cancel/confirm 与原始标签/勾选态，原版结果未落定不提前 closeRequested。两种菜单目标都从 __DSHM_NATIVE_PLUGIN_MENU_TARGET__={kind,value} 严格读取，只允许 sessionHeader:{sessionId}、session:{sessionId,displayTitle}、workspace:{workspaceId,path,displayTitle}；该全局缺省时才沿用 __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__ 构造旧 sessionHeader，显式非法目标直接报 invalid-menu-target、绝不回退。只有 sessionHeader 会用 __DSHM_OPEN_WORKSPACE_SESSION__ 嵌入会话；侧栏 session/workspace 直接解析捕获行，不导航当前 ArkUI。七种模式都经 __DSHM_NATIVE_PLUGIN_SURFACE__ 暴露 snapshot()[+select()]；ready 只在对应真实内容上屏后为真，closeRequested 只在终态（含短宽限）为真。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js"
+  ],
+  "license": "MIT",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-commands"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3"
+  }
+}

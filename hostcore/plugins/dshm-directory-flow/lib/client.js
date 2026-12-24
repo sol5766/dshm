@@ -1,126 +1,71 @@
 window.__ModuleLoader__.load({
 	id: "@deepseek-ai/dshm-directory-flow",
 	factory: (require) => {
-		var module = { exports: {} };
-		var exports = module.exports;
-		Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 		const React = require("react");
-
-		/*
-		 * ── 为什么需要这个插件（核心 0.3.0 的回归）────────────────────────────
-		 *
-		 * 0.2.x 的 `@deepseek-ai/dsh-client-ui-directory-picker-native/lib/client.js`
-		 * 自己注册三个 `directoryFlow` 槽位：
-		 *   conversation.hero.workspace.directoryFlow
-		 *   sidebar.workspaces.directoryFlow
-		 *   workspace.picker.directoryFlow
-		 * 所以 profile 禁用 `directory-picker-auto`（端侧必须禁：它会挂 Host 侧
-		 * browse 面，列的是沙箱目录）之后，窗口仍然能拿到 native 选择器。
-		 *
-		 * 0.3.0 把这个职责拆走了：native 包只注册 `directory.browser.native`
-		 * 工厂，三个槽位由 `@deepseek-ai/dsh-host-directory-picker-auto` 的 client
-		 * 注册。端侧禁用了 auto ⇒ **没有任何人注册槽位** ⇒ 官方工作区 UI 的
-		 * `directoryFlowAvailable` 恒为 false ⇒ “添加工作区”按钮与目录流程整体消失。
-		 *
-		 * 本插件用**官方 0.2.x 的同一形状**把三个槽位补回来，`pick` 直接走
-		 * WebApp 注入的 `__DSH_DIRECTORY_PICKER__`（DocumentViewPicker），
-		 * 不依赖 auto 的平台判定，也不改上游源码。
-		 */
-		const SLOTS = [
+		const slots = [
 			'conversation.hero.workspace.directoryFlow',
 			'sidebar.workspaces.directoryFlow',
 			'workspace.picker.directoryFlow'
 		];
+		const registered = new WeakSet();
 
-		function nativePicker() {
-			const desktop = globalThis.__DSH_DIRECTORY_PICKER__;
-			if (desktop !== undefined && desktop !== null && typeof desktop.pick === 'function') {
-				return desktop;
+		// Each open owns its callbacks. Closing the outlet unmounts the underlying
+		// picker, including its armed ref, before a later request can complete.
+		function ActiveFlow({ renderFactorySlot, surface, busy, onPicked, onCancel, onError }) {
+			const live = React.useRef(false);
+			const done = React.useRef(false);
+			React.useLayoutEffect(() => {
+				live.current = true;
+				return () => { live.current = false; };
+			}, []);
+			function finish(callback, ...args) {
+				if (!live.current || done.current) return;
+				done.current = true;
+				callback(...args);
 			}
-			return null;
+			return renderFactorySlot(surface, {
+				open: true, busy,
+				onPicked: path => finish(onPicked, path),
+				onCancel: () => finish(onCancel),
+				onError: reason => finish(onError, reason)
+			}, { fallback: null });
 		}
 
-		/**
-		 * 无渲染驱动器：槽位打开时拉起一次目录选择器。
-		 * 入参形状与 `WorkspacePickFlow` 的 flowOwner 一致：
-		 * `{ open, busy, onPicked(path), onCancel(), onError(message) }`。
-		 */
-		function NativeDirectoryFlow(props) {
-			const open = props && props.open === true;
-			const armed = React.useRef(false);
-			const latest = React.useRef(props);
-			latest.current = props;
-			const alive = React.useRef(true);
-			React.useEffect(() => {
-				alive.current = true;
-				return () => {
-					alive.current = false;
-				};
-			}, []);
-			React.useEffect(() => {
-				if (!open) {
-					armed.current = false;
-					return;
-				}
-				if (armed.current) {
-					return;
-				}
-				armed.current = true;
-				let promise;
-				try {
-					const desktop = nativePicker();
-					if (desktop !== null) {
-						promise = desktop.pick();
-					} else if (props && typeof props.pick === 'function') {
-						promise = props.pick();
-					} else {
-						promise = Promise.reject(new Error('目录选择器不可用（__DSH_DIRECTORY_PICKER__ 未注入）'));
-					}
-				} catch (reason) {
-					promise = Promise.reject(reason);
-				}
-				promise.then((path) => {
-					if (!alive.current) {
-						return;
-					}
-					if (path === null || path === undefined) {
-						latest.current.onCancel();
-					} else {
-						latest.current.onPicked(path);
-					}
-				}, (reason) => {
-					if (!alive.current) {
-						return;
-					}
-					latest.current.onError(reason instanceof Error ? reason.message : String(reason));
-				});
-			}, [open, props]);
-			return null;
+		function DirectoryFlow(props) {
+			return props.open ? React.createElement(ActiveFlow, props) : null;
+		}
+
+		function Outlet({ renderFactorySlot, open, busy, onPicked, onCancel, onError }) {
+			return renderFactorySlot('directory.browser',
+				{ open, busy, onPicked, onCancel, onError }, { fallback: null });
+		}
+
+		function* registrations(ctx, surface) {
+			yield ctx.slots.registerFactory({
+				name: 'directory.browser', scope: 'root', inject: () => ({ surface })
+			}, DirectoryFlow);
+			for (const name of slots) {
+				yield ctx.slots.inject(name, () => ctx.slots.register({ name, id: 'dshm-directory-flow' }, Outlet));
+			}
 		}
 
 		function apply(ctx) {
-			/*
-			 * 同一份 document 可能因为多入口被 apply 多次（插件热重载）：
-			 * 只装一次，避免三个槽位各出现两份流程。
-			 */
-			if (globalThis.__DSHM_DIRECTORY_FLOW_APPLIED__ === true) {
+			if (registered.has(ctx)) return;
+			// Keep the system picker preferred on device. A missing bridge is
+			// never permission to enumerate the Host sandbox.
+			const backend = globalThis.__DSH_DIRECTORY_PICKER_BACKEND__?.kind;
+			const native = typeof globalThis.__DSH_DIRECTORY_PICKER__?.pick === 'function';
+			if (native || backend === 'native') {
+				ctx.remoteAccess.whenAccess('directoryPicker/pick', () => registrations(ctx, 'directory.browser.native'));
+			} else if (backend === 'browse' && !globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__) {
+				for (const _registration of registrations(ctx, 'directory.browser.web'));
+			} else {
 				return;
 			}
-			globalThis.__DSHM_DIRECTORY_FLOW_APPLIED__ = true;
-			for (const slot of SLOTS) {
-				ctx.slots.inject(slot, function () {
-					return ctx.slots.register({
-						name: slot,
-						id: 'dshm-directory-flow'
-					}, NativeDirectoryFlow);
-				});
-			}
+			registered.add(ctx);
+			ctx.effect(() => () => registered.delete(ctx), 'dshm-directory-flow: dispose');
 		}
 
-		const inject = ['slots'];
-
-		exports.apply = apply;
-		exports.inject = inject;
-		return module.exports;
+		return { apply, inject: ['slots', 'remoteAccess'] };
 	}
 });

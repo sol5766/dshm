@@ -1,0 +1,15 @@
+{
+  "string": [
+    { "name": "desktop_dock_guide_title", "value": "开始" },
+    { "name": "desktop_dock_guide_add_tab", "value": "新标签页" },
+    { "name": "desktop_dock_guide_split", "value": "分栏" },
+    { "name": "desktop_dock_guide_merge", "value": "合并分屏" },
+    { "name": "desktop_dock_guide_files", "value": "工作区文件" },
+    { "name": "desktop_dock_guide_files_hint", "value": "浏览会话工作区的文件" },
+    { "name": "desktop_dock_guide_browser_hint", "value": "浏览网页" },
+    { "name": "desktop_dock_guide_timeline_hint", "value": "任务树与定时报告" },
+    { "name": "desktop_native_plugin_dock_tab_menu", "value": "当前页签菜单" },
+    { "name": "desktop_native_plugin_dock_title", "value": "原始插件面板" },
+    { "name": "desktop_native_plugin_dock_hint", "value": "插件自带的设置与交互，当前会话仍可见" }
+  ]
+}

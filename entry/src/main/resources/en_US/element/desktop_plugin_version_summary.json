@@ -1,0 +1,9 @@
+{
+  "string": [
+    { "name": "desktop_plugin_versions_available", "value": "Update to %s available" },
+    { "name": "desktop_plugin_versions_none_installable", "value": "No newer version to install directly" },
+    { "name": "desktop_plugin_versions_newer_count", "value": "%s newer" },
+    { "name": "desktop_plugin_versions_collapse", "value": "Collapse" },
+    { "name": "desktop_plugin_versions_checking", "value": "Checking for updates" }
+  ]
+}

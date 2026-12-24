@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "desktop_todo_title", "value": "任务" },
+    { "name": "desktop_todo_progress_done", "value": "%1$d 已完成" },
+    { "name": "desktop_todo_progress_active", "value": "%1$d 进行中" },
+    { "name": "desktop_todo_progress_pending", "value": "%1$d 待处理" },
+    { "name": "desktop_todo_status_done", "value": "已完成" },
+    { "name": "desktop_todo_status_active", "value": "进行中" },
+    { "name": "desktop_todo_status_pending", "value": "待处理" }
+  ]
+}

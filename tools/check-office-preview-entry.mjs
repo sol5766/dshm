@@ -7,7 +7,7 @@ const resources = 'hostruntime/src/main/resources/resfile';
 const archives = readdirSync(resources).filter(name => /^dsh-core-.*\.zip$/.test(name));
 assert.equal(archives.length, 1);
 const sidebar = execFileSync('unzip', ['-p', `${resources}/${archives[0]}`,
-  '*dsh-client-ui-sidebar-documentpreview/lib/client.js'], { encoding: 'utf8' });
+  '*/node_modules/@deepseek-ai/dsh-client-ui-sidebar-documentpreview/lib/client.js'], { encoding: 'utf8' });
 const path = '/storage/Users/currentUser/Documents/example.docx';
 const slots = new Map();
 const definitions = [];
@@ -20,10 +20,17 @@ const services = { react, 'react/jsx-runtime': { jsx, jsxs: jsx },
 const ctx = { effect: f => f(), locale: { register() {}, bind: () => key => key },
   slots: { inject: (_, f) => f(), register: (slot, component) => slots.set(slot.name, component) },
   documentPreviews: { register: def => definitions.push(def) } };
-runInNewContext(readFileSync('hostcore/plugins/dshm-office-system-preview/lib/client.js', 'utf8'), {
+const shellSource = readFileSync('entry/src/main/ets/pages/WebApp.ets', 'utf8');
+const shimStart = shellSource.indexOf('const PLUGIN_COMPAT_JS: string = ' + String.fromCharCode(96));
+const shimEnd = shellSource.indexOf('\n})();', shimStart);
+assert.ok(shimStart >= 0 && shimEnd > shimStart, 'PLUGIN_COMPAT_JS shim missing from entry WebApp.ets');
+const compatShim = shellSource.slice(shimStart + 'const PLUGIN_COMPAT_JS: string = '.length + 1, shimEnd + '\n})();'.length);
+const pluginCtx = {
   window: { __ModuleLoader__: { load: module => module.factory(id => services[id]).apply(ctx) } },
   __DSHM_BRIDGES__: { openFilePreview: target => { calls.push(target); return 'ok'; } }
-});
+};
+runInNewContext(compatShim, pluginCtx);
+runInNewContext(readFileSync('hostcore/plugins/dshm-office-system-preview/lib/client.js', 'utf8'), pluginCtx);
 
 // Exercise the shipped sidebar's first-load dispatch, stopping at its service boundary.
 const start = sidebar.indexOf('function TextPreview(');
