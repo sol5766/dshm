@@ -172,7 +172,7 @@ function verifyTitleAndLeading(source) {
     'dockWindowMenuVisible', 'dockFullscreen', 'dockAutoFullscreen'].map(name =>
       sliceFrom(source, 'private ' + name + '(', '\n  }') + '\n  }');
   const content = sliceFrom(source, 'private WorkbenchContent()', 'this.SidebarResizeHandle()');
-  assert.match(content, /if \(!this\.tabletWorkbench\) \{\s*this\.TopBar\(\)\s*\} else if \(this\.shellLeadingVisible\(\)\) \{[^}]*this\.ShellLeading\(\)/);
+  assert.match(content, /if \(!this\.tabletWorkbench\) \{\s*this\.TopBar\(\)\s*\} else if \(this\.tabletDrawerLeadingVisible\(\)\) \{[\s\S]*?this\.SidebarDrawerOpener\(\)[\s\S]*?\} else if \(this\.shellLeadingVisible\(\)\) \{[^}]*this\.ShellLeading\(\)/);
   assert.ok(source.includes('.borderRadius({ topLeft: this.tabletWorkbench ? 0 : 16 }).clip(true)'));
   const title = sliceFrom(source, 'private TopBar()', 'private WindowMenuButton()');
   assert.ok(title.includes('this.WindowMenuButton()') && title.includes('if (this.shellLeadingVisible()) { this.ShellLeading() }'));
@@ -532,6 +532,7 @@ export function selfTest(sources) {
       ".margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Start)",
       ".margin({ top: 8, right: -4 })\n      .alignSelf(ItemAlign.Center)")],
     ['平板重复顶栏', () => mutate(sources, 'workspace', 'if (!this.tabletWorkbench) {', 'if (true) {')],
+    ['平板窄窗抽屉 opener 丢失', () => mutate(sources, 'workspace', '              this.SidebarDrawerOpener()\n', '')],
     ['窄窗未注册插件仍占位', () => mutate(sources, 'workspace',
       'this.shellSlotRegistered(DESKTOP_NATIVE_PLUGIN_MODE_SHELL_LEADING);', 'true;')],
     ['平板仍保留 PC 右侧三键空间', () => mutate(sources, 'workspace', 'this.tabletWorkbench ? 24 : 184', '184')],
