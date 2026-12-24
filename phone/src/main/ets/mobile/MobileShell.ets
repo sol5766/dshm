@@ -7785,11 +7785,11 @@ export struct MobileShell {
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
       .borderRadius(22)
-      .backgroundColor(Color.Transparent)
-      .border({ width: 1, color: Light.CARD_BORDER })
-      .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-      .systemMaterial(tintedMaterial('regular', false,
-        this.nativeDark ? '#33000000' : '#33FFFFFF', true))
+      .backgroundColor(Light.CARD)
+      .border({ width: 0.5, color: Light.CARD_BORDER })
+      .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
+      .systemMaterial(tintedMaterial('thick', false,
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
     }
     .width('100%')
     .height('100%')
