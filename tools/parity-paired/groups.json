@@ -194,21 +194,23 @@
         {
           "id": "g2-rightbar-tabs",
           "title": "右坞标签栏（guide / files / document 切换）",
-          "fixture": null,
+          "fixture": "fixtures/g2-rightbar-tabs.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-sidebar-right", "path": "src/client/shell/SidebarRight.tsx" },
-            { "package": "dsh-client-ui-sidebar-right", "path": "src/client/shell/TabMenuContent.tsx" }
+            { "package": "dsh-client-ui-sidebar-right", "path": "src/client/shell/TabMenuContent.tsx" },
+            { "package": "dsh-client-ui-dockkit", "path": "src/client/components/dockkit.module.css（.tabStrip/.stripTabs/.tab/.tabTitle）" }
           ],
           "cssAssets": [
             "/dsh-client-ui-theme/src/styles/base.css",
             "/dsh-client-ui-theme/src/styles/design-platform.css",
-            "/dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.module.css"
+            "/dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.module.css",
+            "/dsh-client-ui-dockkit/src/client/components/dockkit.module.css"
           ],
           "states": ["idle", "active", "hover"],
           "dataNote": "三个页签图标 + 标题；记录标签栏高度、图标尺寸、选中指示。",
           "selectors": [".sidebarRight", ".tab", ".tabTitle", ".expandButton"],
-          "offline": { "status": "anchor-mapped" },
-          "gaps": ["页签图标为参考图标组件，离线 fixture 用占位字形；图标描边与着色由真机核对。"],
+          "offline": { "status": "fixture-ready" },
+          "gaps": ["页签图标为参考图标组件，离线 fixture 用占位字形；图标描边与着色由真机核对。", "条内 active/hover 底色为静态类名呈现，真实悬停态由驱动在采集时复测。"],
           "deviceSteps": ["真机切换右坞三页签，核对选中态、悬停态与栏宽/栏高。"]
         },
         {
@@ -349,7 +351,7 @@
         {
           "id": "g3-settings-models",
           "title": "模型 / 供应商卡片与密钥行",
-          "fixture": null,
+          "fixture": "fixtures/g3-settings-models.html",
           "webuiAnchors": [
             { "package": "dsh-client-ui-settings-models", "path": "src/client/ModelsSection.tsx" },
             { "package": "dsh-client-ui-settings-models", "path": "src/client/ProviderEditor.tsx" }
@@ -362,8 +364,8 @@
           "states": ["idle", "expanded", "key-hidden", "hover"],
           "dataNote": "合成供应商卡片：名称、模型列表、密钥输入、重试策略；记录卡片描边、圆角、字段间距。",
           "selectors": [".modelsSection", ".providerCard", ".modelRow", ".apiKeyInput", ".editorFooter"],
-          "offline": { "status": "anchor-mapped" },
-          "gaps": ["密钥与已配置模型来自后端；离线不写真实凭据，占位输入行样式待实测。"],
+          "offline": { "status": "fixture-ready" },
+          "gaps": ["密钥与已配置模型来自后端；离线不写真实凭据，占位输入行样式待实测。", "重试策略折叠段、模型行高级字段在静态 fixture 中未展开，真实折叠/校验态留真机。"],
           "deviceSteps": ["真机打开模型设置，核对卡片、密钥掩码、展开/收起与编辑入口。"]
         },
         {

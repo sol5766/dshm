@@ -115,7 +115,7 @@ import type { DesktopQuotaNotice } from '../desktop/DesktopQuotaNoticeModel';
 import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mimeTypeForName, openExternalUrl, openFileLocation, openSystemPreview, PickOutcome,
   FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration,
   StartupPhase, startupMarks } from 'platform';
-import { desktopMenuOptions, desktopPluginEntryItems } from '../desktop/DesktopMenuOptions';
+import { desktopMenuOptions, desktopPluginEntryItems, DESKTOP_PANEL_RADIUS } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
@@ -1440,6 +1440,7 @@ struct DesktopWorkspace {
   private revealCacheFocused: string = '';
   private revealCacheKeyboard: boolean = false;
   private revealCacheMenu: string = '';
+  private revealCacheHoverCard: string = '';
   private revealCachePinned?: string[];
   private revealCachePending?: Map<string, DesktopSidebarPending>;
   private revealCacheAccess: number = -1;
@@ -1806,6 +1807,10 @@ struct DesktopWorkspace {
   @State private chromeTipLabel: ResourceStr = '';
   private chromeTipTimer: number = -1;
   private chromeTipShortcut: string = '';
+  /** R243 会话行 HoverCard：800ms dwell 的挂起/可见会话 id（空串 = 无卡片）。 */
+  @State private hoverCardSessionId: string = '';
+  @State private hoverCardVisible: boolean = false;
+  private hoverCardTimer: number = -1;
   @State private hoveredDockTabRow: string = '';
   @State private focusedDockTabButton: string = '';
   private dockTabFocusContinuation: number = 0;
@@ -2380,6 +2385,7 @@ struct DesktopWorkspace {
     this.cancelSidebarAnimation();
     this.cancelRowProjectionHold();
     this.cancelChromeTip();
+    this.cancelSessionHoverCard();
     if (this.pluginBootstrapSettleTimer !== -1) {
       clearTimeout(this.pluginBootstrapSettleTimer);
       this.pluginBootstrapSettleTimer = -1;
@@ -7991,6 +7997,7 @@ struct DesktopWorkspace {
         this.revealCacheBlank === session.blank && this.revealCacheHoverPointer === this.hoverPointer &&
         this.revealCacheHovered === this.hoveredSessionRow && this.revealCacheFocused === this.focusedSessionRow &&
         this.revealCacheKeyboard === this.keyboardModality && this.revealCacheMenu === this.menuSessionRow &&
+        this.revealCacheHoverCard === this.hoverCardSessionId &&
         this.revealCachePinned === pinned && this.revealCachePending === pending &&
         this.revealCacheAccess === this.archivedAccessRevision) {
       return cached;
@@ -8045,6 +8052,7 @@ struct DesktopWorkspace {
     this.revealCacheFocused = this.focusedSessionRow;
     this.revealCacheKeyboard = this.keyboardModality;
     this.revealCacheMenu = this.menuSessionRow;
+    this.revealCacheHoverCard = this.hoverCardSessionId;
     this.revealCachePinned = pinned;
     this.revealCachePending = pending;
     this.revealCacheAccess = this.archivedAccessRevision;
@@ -8258,6 +8266,7 @@ struct DesktopWorkspace {
       this.requestSessionRowAccess();
     } else if (this.hoveredSessionRow === id) {
       this.hoveredSessionRow = '';
+      this.releaseSessionHoverCard(id);
       if (this.pressedSessionRow === id) { this.pressedSessionRow = ''; }
       this.releaseRowProjectionSoon();
     }
@@ -8921,6 +8930,7 @@ struct DesktopWorkspace {
   private showSidebarRowContext(workspace: boolean, id: string, offset: Position, focus: boolean,
     anchor?: string): boolean {
     if (!this.sidebarRowAvailable(workspace, id)) { return false; }
+    if (!workspace) { this.cancelSessionHoverCard(); }
     this.requestSessionRowAccess();
     this.requestWorkspaceApplications();
     if (!workspace && this.data !== undefined) { this.requestWorkspaceApplicationIcons(this.data); }
@@ -9488,6 +9498,41 @@ struct DesktopWorkspace {
   /** 收起/展开切换即撤掉未收起的提示：对齐上游 `disabled={wide}` 中途变 true 时撤泡语义。 */
   private onSidebarCollapsedChanged(): void {
     this.cancelChromeTip();
+    this.cancelSessionHoverCard();
+  }
+
+  /**
+   * R243 会话行 HoverCard 最小切片（对齐上游 Rows.tsx / HoverCard.tsx）：
+   *   · 800ms dwell（openDelayMs=800）；仅鼠标 hover（`hoverPointer`），触屏不触发；
+   *   · blank / 菜单打开 / 拖拽中 / 侧栏收起 / 离开 / 卸载均清定时器与卡片；
+   *   · 单锚点（同一时刻仅一行可见），移入另一行先取消旧挂起再重新计时。
+   */
+  private armSessionHoverCard(session: SessionListItem, on: boolean): void {
+    if (!on) { this.releaseSessionHoverCard(session.id); return; }
+    if (!this.hoverPointer || this.sidebarCollapsed || session.blank || session.id.length === 0) { return; }
+    if (this.menuSessionRow === session.id || this.sessionDrag !== undefined) { return; }
+    if (this.hoverCardSessionId !== session.id) { this.cancelSessionHoverCard(); }
+    this.hoverCardSessionId = session.id;
+    if (this.hoverCardVisible || this.hoverCardTimer !== -1) { return; }
+    const pendingId: string = session.id;
+    this.hoverCardTimer = setTimeout((): void => {
+      this.hoverCardTimer = -1;
+      if (this.hoverCardSessionId === pendingId && this.hoverPointer && !this.sidebarCollapsed &&
+        this.menuSessionRow !== pendingId && this.sessionDrag === undefined) {
+        this.hoverCardVisible = true;
+      }
+    }, 800);
+  }
+
+  private releaseSessionHoverCard(id: string): void {
+    if (this.hoverCardSessionId !== id) { return; }
+    this.cancelSessionHoverCard();
+  }
+
+  private cancelSessionHoverCard(): void {
+    if (this.hoverCardTimer !== -1) { clearTimeout(this.hoverCardTimer); this.hoverCardTimer = -1; }
+    this.hoverCardVisible = false;
+    this.hoverCardSessionId = '';
   }
 
   /**
@@ -14197,7 +14242,7 @@ struct DesktopWorkspace {
         builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
         focusable: false, mask: false, autoCancel: false,
         systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('newSession'); } }
       })
   }
 
@@ -14242,7 +14287,7 @@ struct DesktopWorkspace {
           builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
           focusable: false, mask: false, autoCancel: false,
           systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-          onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+          onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('navSchedule'); } }
         })
         .onClick((): void => { this.panel = 'schedule'; })
       if (!this.sidebarCollapsed) {
@@ -14358,7 +14403,7 @@ struct DesktopWorkspace {
         builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
         focusable: false, mask: false, autoCancel: false,
         systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('navMore'); } }
       })
       .bindMenu(this.sidebarPanelMenuOpen, this.SidebarPanelMenuBody, this.sidebarMoreOptions())
   }
@@ -14769,6 +14814,7 @@ struct DesktopWorkspace {
 
   private beginSessionDrag(event: GestureEvent, groupId: string, session: SessionListItem, archived: boolean): void {
     if (!this.canDragSession(session, archived)) { return; }
+    this.cancelSessionHoverCard();
     this.suspendRowProjection();
     this.sessionDrag = { owner: this.sessionId, groupId: groupId, session: session, pinned: this.pinned.includes(session.id) };
     this.updateSessionDrag(event);
@@ -15009,6 +15055,33 @@ struct DesktopWorkspace {
       .onClick((): void => { this.activateSessionRowAction(session, endpoint); })
   }
 
+  /**
+   * R243 会话行 HoverCard 最小切片：标题 + cwd + 相对时间三行，
+   * 宽 244vp、内距 12/16、圆角 16，底色交给 THICK systemMaterial（保留沉浸光感）。
+   */
+  @Builder
+  private SessionHoverCard(session: SessionListItem) {
+    Column({ space: 8 }) {
+      Text(desktopSidebarSessionLabel(session)).fontSize(14).lineHeight(20)
+        .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(3)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .fontFamily(this.typography.textFamily)
+      if (session.cwd.length > 0) {
+        Text(session.cwd).fontSize(12).lineHeight(16)
+          .fontColor($r('app.color.desktop_surface_label_secondary')).maxLines(3)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      if (!session.blank) {
+        Text(this.sidebarSessionTime(session)).fontSize(12).lineHeight(16)
+          .fontColor($r('app.color.desktop_surface_label_secondary')).maxLines(1)
+      }
+    }
+    .width(244).alignItems(HorizontalAlign.Start)
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .backgroundColor(Color.Transparent).borderRadius(DESKTOP_PANEL_RADIUS)
+    .accessibilityLevel('no')
+  }
+
   @Builder
   private SessionRow(groupId: string, depth: number, session: SessionListItem, archived: boolean) {
     Row() {
@@ -15167,7 +15240,12 @@ struct DesktopWorkspace {
       this.sessionRowHighlighted(session.id) ?
       $r('app.color.desktop_surface_hover') : Color.Transparent)
     .hoverEffect(HoverEffect.None)
-    .onHover((hovered: boolean): void => { if (!session.blank) { this.sessionRowHover(session.id, hovered); } })
+    .onHover((hovered: boolean): void => {
+      if (!session.blank) {
+        this.sessionRowHover(session.id, hovered);
+        this.armSessionHoverCard(session, hovered);
+      }
+    })
     // 按下铺满整行：左（标题）与右（置顶 / 归档 / 更多）同一块底色，和工作区行一致。
     .onTouch((event: TouchEvent): void => {
       this.sessionRowPress(session.id, event.type === TouchType.Down);
@@ -15182,11 +15260,22 @@ struct DesktopWorkspace {
       this.sidebarSessionMenuAnchors.delete(this.sidebarRowBodyId(false, session.id));
       this.sidebarSessionMenuAnchors.delete(this.sidebarRowMenuId(false, session.id));
       this.sessionRowHover(session.id, false);
+      this.releaseSessionHoverCard(session.id);
       this.sessionRowFocus(session.id, false);
       this.dropSidebarRowHold(false, session.id);
       if (this.pressedSessionRow === session.id) { this.pressedSessionRow = ''; }
       if (this.sidebarRowContextMatches(false, session.id)) { this.closeSidebarRowContext(); }
       if (this.menuSessionRow === session.id) { this.menuSessionRow = ''; }
+    })
+    .bindPopup(this.hoverCardVisible && this.hoverCardSessionId === session.id && !session.blank &&
+      !this.sidebarCollapsed && this.menuSessionRow !== session.id && this.sessionDrag === undefined, {
+      builder: this.SessionHoverCard(session),
+      placement: Placement.Right, targetSpace: 8, enableArrow: false,
+      focusable: false, mask: false, autoCancel: false, radius: DESKTOP_PANEL_RADIUS,
+      systemMaterial: desktopMenuOptions(Placement.Right, DESKTOP_PANEL_RADIUS).systemMaterial,
+      onStateChange: (event: PopupStateChangeParam): void => {
+        if (!event.isVisible) { this.releaseSessionHoverCard(session.id); }
+      }
     })
   }
 
@@ -15670,7 +15759,7 @@ struct DesktopWorkspace {
         builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
         focusable: false, mask: false, autoCancel: false,
         systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+        onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('navPlugins'); } }
       })
   }
 
@@ -15752,7 +15841,7 @@ struct DesktopWorkspace {
             builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
             focusable: false, mask: false, autoCancel: false,
             systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-            onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+            onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('panel:' + panel.panelId); } }
           })
           .onClick(this.sidebarPanelAction(panel.panelId, this.data))
       }, (panel: DesktopNativeSidebarPanelSlot): string =>
@@ -15807,7 +15896,7 @@ struct DesktopWorkspace {
               builder: this.ChromeTip(), placement: Placement.Right, targetSpace: 6, enableArrow: false,
               focusable: false, mask: false, autoCancel: false,
               systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial,
-              onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+              onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('sidebarToggle'); } }
             })
           }
           .width('100%').height(this.sidebarCollapsed ? 36 : 60).padding({ left: this.sidebarCollapsed ? 0 : 8 })
@@ -18483,7 +18572,7 @@ private SidebarDrawerScrim() {
       builder: this.ChromeTip(), placement: Placement.Bottom, targetSpace: 6, enableArrow: false,
       focusable: false, mask: false, autoCancel: false,
       systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-      onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.cancelChromeTip(); } }
+      onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) { this.releaseChromeTip('sidebarDrawerOpener'); } }
     })
   }
 

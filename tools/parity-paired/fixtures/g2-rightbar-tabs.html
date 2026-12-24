@@ -1,0 +1,90 @@
+<!doctype html>
+<!--
+  离线 fixture：右坞标签栏（g2-rightbar-tabs）。
+  DOM 锚定随包核心树 dsh-client-ui-sidebar-right/src/client/shell/SidebarRight.tsx、
+  TabMenuContent.tsx；标签条几何（28px 高 chip、80px 最小宽、strip 内距）对齐
+  dsh-client-ui-dockkit/src/client/components/dockkit.module.css 的 .tabStrip/.stripTabs/.tab。
+  样式由 capture-offline.mjs 从核心树注入 base.css + design-platform.css +
+  SidebarRight.module.css；条内布局几何在本文件 <style> 内复刻占位。
+  本文件只放静态结构与合成样本，不发起任何网络请求。
+  含：三个页签（引导 idle / 文件 active / 文档 hover 静态呈现）、面板两枚 chrome 图标按钮、
+  活动页签占位体。页签图标为参考占位字形，图标描边与着色由真机核对。
+-->
+<html lang="zh-CN">
+  <head>
+    <style>
+      .stage { padding: 12px; }
+      /* 覆盖注入 .panel 的 absolute 定位（真实宿主侧才由 dockkit 排位置）；
+         高一级特异性确保夹具自身布局不被核心树模块样式压回。 */
+      .stage .sidebarRight {
+        position: static; right: auto; width: 320px;
+        --dsh-sidebar-right-panel-width: 320px;
+        display: flex; flex-direction: column;
+      }
+      .tabStrip {
+        display: flex; gap: 4px; align-items: center;
+        height: 28px; padding: 10px 6px 0 10px;
+      }
+      .stripTabs { display: flex; flex: 0 1 auto; align-items: center; min-width: 0; gap: 4px; }
+      .stripChrome { display: flex; flex: none; gap: 4px; align-items: center; height: 28px; margin-left: auto; }
+      .stage .tab {
+        position: relative; display: flex; flex: 0 1 auto; align-items: center;
+        min-width: 80px; max-width: 170px; height: 28px; padding: 0 10px;
+        border: none; background: transparent; cursor: pointer; user-select: none;
+        color: var(--dsw-alias-label-secondary);
+        font-size: var(--dsh-content-font-size-secondary, 13px); line-height: 1;
+        border-radius: var(--dsw-radius-sm);
+      }
+      .stage .tab .tabTitle { display: flex: 1 1 auto; gap: 5px; align-items: center; min-width: 0; overflow: hidden; line-height: 1.4; }
+      .stage .tab svg { flex: none; }
+      .stage .tab.tabActive { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-markdown-tag); }
+      .stage .tab.tabHover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+      .tabBody { flex: 1 1 auto; min-height: 0; padding: 12px 10px; }
+      .panePlaceholder {
+        display: flex; align-items: center; justify-content: center;
+        min-height: 120px; border: 0.5px dashed var(--dsw-alias-border-l4);
+        border-radius: var(--dsw-radius-lg);
+        color: var(--dsw-alias-label-tertiary); font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stage">
+      <div class="sidebarRight panel" data-sidebar-right data-sidebar-right-open data-key="rightbar-tabs">
+        <div class="tabStrip" role="tablist" aria-label="右坞页签">
+          <div class="stripTabs">
+            <button type="button" class="tab" role="tab" aria-selected="false" data-rightbar-tab="guide" data-key="tab-guide">
+              <span class="tabTitle">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 3.5h4a2 2 0 012 2V13a2 2 0 00-2-2H3V3.5z" stroke-linejoin="round"/><path d="M13 3.5H9a2 2 0 00-2 2V13a2 2 0 012-2h4V3.5z" stroke-linejoin="round"/></svg>
+                <span>引导</span>
+              </span>
+            </button>
+            <button type="button" class="tab tabActive" role="tab" aria-selected="true" data-rightbar-tab="files" data-key="tab-files">
+              <span class="tabTitle">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2.5 4.5A1.5 1.5 0 014 3h3l1.5 2h3A1.5 1.5 0 0113 6.5v5A1.5 1.5 0 0111.5 13h-7A1.5 1.5 0 013 11.5v-7z" stroke-linejoin="round"/></svg>
+                <span>文件</span>
+              </span>
+            </button>
+            <button type="button" class="tab tabHover" role="tab" aria-selected="false" data-rightbar-tab="document" data-key="tab-document">
+              <span class="tabTitle">
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 2.5h5l3 3V13H4V2.5z" stroke-linejoin="round"/><path d="M9 2.5V6h3" stroke-linejoin="round"/></svg>
+                <span>文档</span>
+              </span>
+            </button>
+          </div>
+          <div class="stripChrome">
+            <button type="button" class="iconButton" aria-label="进入全屏" data-key="rightbar-fullscreen">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.33 10.4V13.2c0 .28.22.5.5.5h2.7v1h-2.7c-.82 0-1.5-.68-1.5-1.5v-2.8h1zM14.67 13.2c0 .82-.68 1.5-1.5 1.5h-2.7v-1h2.7c.28 0 .5-.22.5-.5v-2.8h1v2.8zM13.17 1.33c.82 0 1.5.68 1.5 1.5v2.67h-1V2.83c0-.28-.22-.5-.5-.5h-2.7V1.33h2.7zM5.5 1.33H2.83c-.28 0-.5.22-.5.5v2.67h-1V2.83c0-.82.68-1.5 1.5-1.5H5.5V1.33z" fill="currentColor"/></svg>
+            </button>
+            <button type="button" class="iconButton expandButton" aria-label="收起右坞" data-key="rightbar-collapse">
+              <svg class="collapseGlyph" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 3.5L6 8l4 4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="tabBody">
+          <div class="panePlaceholder">文件面板占位体（合成样本）</div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

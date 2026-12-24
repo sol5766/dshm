@@ -7469,7 +7469,7 @@ export struct DesktopConversationPane {
       .accessibilitySelected(this.launcherAnchored())
       .onClick((): void => { this.toggleComposerCommands(); })
       .bindPopup(this.launcherAnchored(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
-        enableArrow: false, mask: false, focusable: true, radius: DESKTOP_RADIUS_LG,
+        enableArrow: false, mask: true, focusable: true, radius: DESKTOP_RADIUS_LG,
         systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
         onStateChange: (event): void => { this.composerPopupChanged(true, event.isVisible); } })
       if (this.composerHasPermission()) {
@@ -7705,7 +7705,7 @@ export struct DesktopConversationPane {
         // 百分比宽度按窗口约束解析，写成 width('100%') 会撑满窗口；这里改由 builder 内部的
         // hostWidth 接收输入卡实测宽度，效果等价于 width('100%') 的贴合目标。
         .bindPopup(this.palette !== '' && !this.launcherAnchored(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
-          enableArrow: false, mask: false, focusable: true,
+          enableArrow: false, mask: true, focusable: true,
           radius: DESKTOP_RADIUS_LG, systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
           onStateChange: (event): void => { this.composerPopupChanged(false, event.isVisible); } })
         this.ComposerArgumentHint()
