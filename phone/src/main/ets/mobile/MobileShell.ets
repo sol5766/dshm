@@ -14591,25 +14591,67 @@ export struct MobileShell {
   }
 
   @Builder
+  NewSessionActionTabBar() {
+    Column() {
+      Button() {
+        Row({ space: 8 }) {
+          if (this.creatingSession) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(Color.White)
+          }
+          Text(this.creatingSession ? '正在创建…' : '创建会话')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+        .height('100%')
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+      }
+        .height(50)
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+        .enabled(!this.creatingSession)
+        .opacity(this.creatingSession ? 0.65 : 1)
+        .onClick(() => {
+          this.confirmNewSession().catch((_err: Object) => {});
+        })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  NewSessionActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.NewSessionActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
+  }
+
+  @Builder
   NewSessionOptionRow(title: string, page: string, last: boolean) {
     Column() {
       Row({ space: 12 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          if (page === 'workspace') {
-            SymbolGlyph($r('sys.symbol.folder'))
-              .fontSize(17)
-              .fontColor([Light.ACCENT])
-          } else if (page === 'model') {
-            WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 18, color: Light.ACCENT, strokeWidth: 1.2 })
-          } else {
-            WebUiIcon({ glyph: WebUiGlyph.SHIELD, iconSize: 18, color: Light.ACCENT, strokeWidth: 1.2 })
-          }
-        }
-        .width(36)
-        .height(36)
-        .borderRadius(12)
-        .backgroundColor(Light.ACCENT_SOFT)
-
         Text(title)
           .fontSize(15)
           .fontWeight(500)
@@ -14630,7 +14672,7 @@ export struct MobileShell {
       }
       .width('100%')
       .height(60)
-      .padding({ left: 14, right: 14 })
+      .padding({ left: 18, right: 14 })
       .alignItems(VerticalAlign.Center)
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
       .onClick(() => { this.openNewSessionPage(page); })
@@ -14639,7 +14681,7 @@ export struct MobileShell {
         Divider()
           .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
           .strokeWidth(0.8)
-          .margin({ left: 62, right: 14 })
+          .margin({ left: 18, right: 14 })
       }
     }
     .width('100%')
@@ -14663,19 +14705,6 @@ export struct MobileShell {
         .opacity(this.sheetReveal ? 1 : 0)
         .translate({ y: this.sheetReveal ? 0 : 16 })
         .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
-
-        Button(this.creatingSession ? '正在创建…' : '创建会话')
-          .fontSize(15)
-          .fontWeight(500)
-          .height(46)
-          .width('100%')
-          .backgroundColor(Light.ACCENT)
-          .fontColor(Light.ON_ACCENT)
-          .enabled(!this.creatingSession)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-          .onClick(() => {
-            this.confirmNewSession().catch((_err: Object) => {});
-          })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 20 })
@@ -17183,6 +17212,8 @@ export struct MobileShell {
         this.PermissionConfirmButtonBar()
       } else if (this.sheet === 'workspace' || (this.sheet === 'new' && this.newSessionPage === 'workspace')) {
         this.WorkspaceActionButton()
+      } else if (this.sheet === 'new' && this.newSessionPage.length === 0) {
+        this.NewSessionActionButton()
       } else if (this.sheet === 'pairing') {
         this.PairingActionButton()
       } else if (this.sheet === 'devicecontrol') {
