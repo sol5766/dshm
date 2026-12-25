@@ -710,6 +710,8 @@ export struct MobileShell {
   @State private newModelId: string = '';
   @State private newModelName: string = '';
   @State private newModelEffort: string = '';
+  /** 新建会话浮窗当前子页：'' 为根页，其余为 workspace / model / permission。 */
+  @State private newSessionPage: string = '';
   @State private creatingSession: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
@@ -3261,6 +3263,8 @@ export struct MobileShell {
         break;
       }
     }
+    this.newSessionPage = '';
+    this.clearPermissionSheetState();
     this.showSheet('new');
   }
 
@@ -3270,6 +3274,78 @@ export struct MobileShell {
     this.newModelName = model.modelName.length > 0 ? model.modelName : model.modelId;
     this.newModelEffort = model.defaultEffort.length > 0
       ? model.defaultEffort : (model.efforts.length > 0 ? model.efforts[0] : '');
+    this.newSessionPage = '';
+  }
+
+  /** 新建会话根页三项设置进入各自子页（与配对/模型等浮窗子页共用同一套滑入与返回动画）。 */
+  private openNewSessionPage(page: string): void {
+    if (page === 'workspace') {
+      this.workspaceNote = '';
+      this.workspacePicking = false;
+      this.notice = '';
+      this.hub.refreshWorkspaceRegistry();
+      this.hub.refreshSessions().catch((_err: Object) => {});
+      this.newSessionPage = 'workspace';
+      return;
+    }
+    if (page === 'model') {
+      this.notice = '';
+      this.newSessionPage = 'model';
+      return;
+    }
+    if (page === 'permission') {
+      this.clearPermissionSheetState();
+      this.permissionTarget = 'new';
+      this.permissionDraft = this.permissionCurrentFor('new');
+      this.notice = '';
+      this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
+      this.hub.refreshSettings().catch((_err: Object) => {});
+      this.newSessionPage = 'permission';
+    }
+  }
+
+  private backNewSessionPage(): void {
+    if (this.newSessionPage === 'permission') {
+      if (this.permissionConfirmOpen) {
+        this.cancelPermissionConfirm();
+        return;
+      }
+      this.clearPermissionSheetState();
+    }
+    if (this.newSessionPage === 'workspace') {
+      this.workspacePicking = false;
+      this.workspaceNote = '';
+    }
+    this.newSessionPage = '';
+  }
+
+  private newSessionWorkspaceSummary(): string {
+    return this.selectedWorkspacePath.length > 0 ? this.workspaceLabel() : '默认工作区';
+  }
+
+  private newSessionModelSummary(): string {
+    if (this.newModelName.length > 0) {
+      return this.newModelName;
+    }
+    return this.newModelId.length > 0 ? this.newModelId : 'Host 默认模型';
+  }
+
+  private newSessionPermissionSummary(): string {
+    const value: string = this.permissionCurrentFor('new');
+    if (value.length === 0) {
+      return '工作区内修改';
+    }
+    return this.permissionLabelForTarget(value, 'default');
+  }
+
+  private newSessionSummaryFor(page: string): string {
+    if (page === 'workspace') {
+      return this.newSessionWorkspaceSummary();
+    }
+    if (page === 'model') {
+      return this.newSessionModelSummary();
+    }
+    return this.newSessionPermissionSummary();
   }
 
   private async confirmNewSession(): Promise<void> {
@@ -3445,6 +3521,10 @@ export struct MobileShell {
     if (this.mobileCacheHydrated) {
       this.persistMobileDefaultsCache();
     }
+    if (this.sheet === 'new') {
+      this.newSessionPage = '';
+      return;
+    }
     this.closeSheet();
   }
 
@@ -3463,7 +3543,11 @@ export struct MobileShell {
         this.cachedWorkspaceName = row.title.length > 0 ? row.title : this.workspaceTail(row.path);
         this.persistMobileDefaultsCache();
         this.workspaceNote = '';
-        this.closeSheet();
+        if (this.sheet === 'new') {
+          this.newSessionPage = '';
+        } else {
+          this.closeSheet();
+        }
       } else {
         this.workspaceNote = note;
       }
@@ -3513,7 +3597,12 @@ export struct MobileShell {
       this.persistMobileDefaultsCache();
       this.hub.refreshWorkspaceRegistry();
       this.hub.refreshSessions().catch((_err: Object) => {});
-      this.workspaceNote = picked.reason.length > 0 ? `${note}；${picked.reason}` : note;
+      if (this.sheet === 'new') {
+        this.workspaceNote = '';
+        this.newSessionPage = '';
+      } else {
+        this.workspaceNote = picked.reason.length > 0 ? `${note}；${picked.reason}` : note;
+      }
     } catch (e) {
       this.workspaceNote = `创建工作空间失败：${(e as Error).message}`;
     } finally {
@@ -3832,6 +3921,7 @@ export struct MobileShell {
     }
     this.composerRevealStep = 0;
     this.sheet = '';
+    this.newSessionPage = '';
     this.settingsTab = '';
     this.modelsPage = '';
     this.modelFromSettings = false;
@@ -4000,6 +4090,15 @@ export struct MobileShell {
       return this.settingsPageTitle();
     }
     if (this.sheet === 'new') {
+      if (this.newSessionPage === 'workspace') {
+        return '工作空间';
+      }
+      if (this.newSessionPage === 'model') {
+        return '选择模型';
+      }
+      if (this.newSessionPage === 'permission') {
+        return '会话权限';
+      }
       return '新建会话';
     }
     if (this.sheet === 'account') {
@@ -4101,7 +4200,16 @@ export struct MobileShell {
       return this.settingsPageSubtitle();
     }
     if (this.sheet === 'new') {
-      return '选择工作区与模型后创建新会话';
+      if (this.newSessionPage === 'workspace') {
+        return '选择新会话的工作目录';
+      }
+      if (this.newSessionPage === 'model') {
+        return '选择新会话使用的模型';
+      }
+      if (this.newSessionPage === 'permission') {
+        return '选择当前新会话的权限模式';
+      }
+      return '工作空间、模型与会话权限';
     }
     if (this.sheet === 'account') {
       if (this.accountWebVisible()) {
@@ -4216,6 +4324,9 @@ export struct MobileShell {
     if (this.sheet === 'addmodel' || this.sheet === 'goal' || this.accountWebVisible()) {
       return true;
     }
+    if (this.sheet === 'new' && this.newSessionPage.length > 0) {
+      return true;
+    }
     if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
       return true;
     }
@@ -4243,6 +4354,10 @@ export struct MobileShell {
   private sheetGoBack(): void {
     if (this.accountWebVisible()) {
       this.closeAccountWeb();
+      return;
+    }
+    if (this.sheet === 'new' && this.newSessionPage.length > 0) {
+      this.backNewSessionPage();
       return;
     }
     if (this.sheet === 'addmodel') {
@@ -5360,15 +5475,27 @@ export struct MobileShell {
       return;
     }
     if (this.permissionTarget === 'new') {
-      if (preset === this.permissionCurrentFor('new')) {
-        this.closeSheet();
-        return;
-      }
-      if (permissionNeedsConfirm(preset)) {
+      const inNewSheet: boolean = this.sheet === 'new';
+      const sameAsCurrent: boolean = preset === this.permissionCurrentFor('new');
+      if (!sameAsCurrent && permissionNeedsConfirm(preset)) {
         this.permissionPending = preset;
         this.permissionAck = false;
         this.permissionNote = '';
         this.permissionConfirmOpen = true;
+        return;
+      }
+      if (inNewSheet) {
+        this.newPermissionPreset = preset;
+        this.permissionConfirmOpen = false;
+        this.permissionPending = '';
+        this.permissionAck = false;
+        this.permissionNote = '';
+        this.clearPermissionSheetState();
+        this.newSessionPage = '';
+        return;
+      }
+      if (sameAsCurrent) {
+        this.closeSheet();
         return;
       }
       this.applyNewPermissionSelection(preset);
@@ -5400,6 +5527,11 @@ export struct MobileShell {
     this.permissionAck = false;
     this.permissionNote = '';
     this.newPermissionPreset = preset;
+    if (this.sheet === 'new') {
+      this.clearPermissionSheetState();
+      this.newSessionPage = '';
+      return;
+    }
     this.closeSheet();
   }
 
@@ -14459,95 +14591,83 @@ export struct MobileShell {
   }
 
   @Builder
-  NewSessionSheetContent() {
-    Scroll() {
-      Column({ space: 12 }) {
-        this.SectionTitle('工作空间', '')
-        Column({ space: 8 }) {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.folder'))
-                .fontSize(17)
-                .fontColor([Light.ACCENT])
-            }
-            .width(38)
-            .height(38)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT)
-            Column({ space: 2 }) {
-              Text(this.selectedWorkspacePath.length > 0 ? this.workspaceLabel() : '默认工作区')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.selectedWorkspacePath.length > 0 ? this.selectedWorkspacePath : '使用 Host 默认工作区')
-                .fontSize(11)
-                .fontColor(Light.TEXT_SECONDARY)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Text('更换')
-              .fontSize(13)
-              .fontColor(Light.ACCENT)
-              .padding({ left: 8, right: 4, top: 6, bottom: 6 })
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => { this.openWorkspaceSheet(); })
+  NewSessionOptionRow(title: string, page: string, last: boolean) {
+    Column() {
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (page === 'workspace') {
+            SymbolGlyph($r('sys.symbol.folder'))
+              .fontSize(17)
+              .fontColor([Light.ACCENT])
+          } else if (page === 'model') {
+            WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 18, color: Light.ACCENT, strokeWidth: 1.2 })
+          } else {
+            WebUiIcon({ glyph: WebUiGlyph.SHIELD, iconSize: 18, color: Light.ACCENT, strokeWidth: 1.2 })
           }
-          .width('100%')
-          .padding(11)
-          .borderRadius(14)
-          .backgroundColor(Light.SURFACE_ALT)
-          .alignItems(VerticalAlign.Center)
+        }
+        .width(36)
+        .height(36)
+        .borderRadius(12)
+        .backgroundColor(Light.ACCENT_SOFT)
+
+        Text(title)
+          .fontSize(15)
+          .fontWeight(500)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+
+        Text(this.newSessionSummaryFor(page))
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .textAlign(TextAlign.End)
+          .layoutWeight(1)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(60)
+      .padding({ left: 14, right: 14 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+      .onClick(() => { this.openNewSessionPage(page); })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 62, right: 14 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  NewSessionHomePage() {
+    Scroll() {
+      Column({ space: 14 }) {
+        Column() {
+          this.NewSessionOptionRow('工作空间', 'workspace', false)
+          this.NewSessionOptionRow('模型', 'model', false)
+          this.NewSessionOptionRow('会话权限', 'permission', true)
         }
         .width('100%')
-
-        this.SectionTitle('模型', '')
-        if (this.snap.models.length === 0) {
-          Text('使用 Host 默认模型')
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
-            .width('100%')
-        } else {
-          Column({ space: 6 }) {
-            ForEach(this.snap.models, (model: ModelOption) => {
-              Row({ space: 10 }) {
-                Column({ space: 2 }) {
-                  Text(model.modelName.length > 0 ? model.modelName : model.modelId)
-                    .fontSize(14)
-                    .fontColor(Light.TEXT)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(model.providerName.length > 0 ? model.providerName : model.provider)
-                    .fontSize(11)
-                    .fontColor(Light.TEXT_SECONDARY)
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-                if (this.newModelProvider === model.provider && this.newModelId === model.modelId) {
-                  SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                    .fontSize(17)
-                    .fontColor([Light.ACCENT])
-                }
-              }
-              .width('100%')
-              .padding(11)
-              .borderRadius(14)
-              .backgroundColor(this.newModelProvider === model.provider && this.newModelId === model.modelId
-                ? Light.ACCENT_SOFT_2 : Light.SURFACE_ALT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-              .onClick(() => { this.pickNewSessionModel(model); })
-            }, (model: ModelOption) => `new-model:${model.provider}/${model.modelId}`)
-          }
-          .width('100%')
-        }
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
         Button(this.creatingSession ? '正在创建…' : '创建会话')
           .fontSize(15)
           .fontWeight(500)
-          .height(44)
+          .height(46)
           .width('100%')
           .backgroundColor(Light.ACCENT)
           .fontColor(Light.ON_ACCENT)
@@ -14558,12 +14678,198 @@ export struct MobileShell {
           })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 20 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  @Builder
+  NewSessionModelRow(model: ModelOption, last: boolean) {
+    Column() {
+      Row({ space: 10 }) {
+        Column({ space: 2 }) {
+          Text(model.modelName.length > 0 ? model.modelName : model.modelId)
+            .fontSize(15)
+            .fontWeight(500)
+            .fontColor(this.newModelProvider === model.provider && this.newModelId === model.modelId
+              ? Light.ACCENT : Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (model.providerName.length > 0 || model.provider.length > 0) {
+            Text(model.providerName.length > 0 ? model.providerName : model.provider)
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        if (this.newModelProvider === model.provider && this.newModelId === model.modelId) {
+          SymbolGlyph($r('sys.symbol.checkmark_circle'))
+            .fontSize(17)
+            .fontColor([Light.ACCENT])
+        }
+      }
+      .width('100%')
+      .height(60)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .linearGradient({
+        angle: 120,
+        colors: this.newModelProvider === model.provider && this.newModelId === model.modelId
+          ? (this.nativeDark ? [['#1C2A45', 0], ['#25213D', 1]] : [['#EFF5FF', 0], ['#F5F1FF', 1]])
+          : (this.nativeDark ? [['#181A21', 0], ['#181A21', 1]] : [['#FFFFFF', 0], ['#FFFFFF', 1]])
+      })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => { this.pickNewSessionModel(model); })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  NewSessionModelPage() {
+    Scroll() {
+      Column({ space: 16 }) {
+        if (this.snap.models.length === 0) {
+          this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
+        } else {
+          ForEach(this.modelProviderGroups(), (group: ModelProviderGroup) => {
+            Column({ space: 8 }) {
+              Text(group.label)
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor(Light.TEXT_SECONDARY)
+                .padding({ left: 4 })
+              Column() {
+                ForEach(group.models, (model: ModelOption, index: number) => {
+                  this.NewSessionModelRow(model, index === group.models.length - 1)
+                }, (model: ModelOption) => `new-pick:${group.key}/${model.provider}/${model.modelId}`)
+              }
+              .width('100%')
+              .borderRadius(22)
+              .clip(true)
+              .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+              .border({ width: 0.8, color: Light.BORDER })
+              .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+          }, (group: ModelProviderGroup) => `new-provider:${group.key}`)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 20 })
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  @Builder
+  NewSessionPermissionPage() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.PermissionDefaultPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.permissionConfirmOpen ? '-28%' : '0%' })
+      .scale({
+        x: this.permissionConfirmOpen ? 0.96 : 1,
+        y: this.permissionConfirmOpen ? 0.96 : 1
+      })
+      .opacity(this.permissionConfirmOpen ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.permissionConfirmOpen
+        ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        this.PermissionConfirmPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.permissionConfirmOpen ? '0%' : '28%' })
+      .scale({
+        x: this.permissionConfirmOpen ? 1 : 0.96,
+        y: this.permissionConfirmOpen ? 1 : 0.96
+      })
+      .opacity(this.permissionConfirmOpen ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.permissionConfirmOpen
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .height('100%')
+    .clip(true)
+  }
+
+  @Builder
+  NewSessionSheetContent() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.NewSessionHomePage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.newSessionPage.length > 0 ? '-28%' : '0%' })
+      .scale({
+        x: this.newSessionPage.length > 0 ? 0.96 : 1,
+        y: this.newSessionPage.length > 0 ? 0.96 : 1
+      })
+      .opacity(this.newSessionPage.length > 0 ? 0 : 1)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.newSessionPage.length > 0
+        ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+
+      Column() {
+        if (this.newSessionPage === 'workspace') {
+          this.WorkspaceSheetContent()
+        } else if (this.newSessionPage === 'model') {
+          this.NewSessionModelPage()
+        } else if (this.newSessionPage === 'permission') {
+          this.NewSessionPermissionPage()
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.newSessionPage.length > 0 ? '0%' : '28%' })
+      .scale({
+        x: this.newSessionPage.length > 0 ? 1 : 0.96,
+        y: this.newSessionPage.length > 0 ? 1 : 0.96
+      })
+      .opacity(this.newSessionPage.length > 0 ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.newSessionPage.length > 0
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
     }
     .width('100%')
     .layoutWeight(1)
-    .align(Alignment.TopStart)
-    .scrollBar(BarState.Off)
+    .clip(true)
   }
 
   private onPairingPrimaryAction(): void {
@@ -16873,9 +17179,9 @@ export struct MobileShell {
       } else if (this.sheet === 'permission' && this.permissionTarget === 'default'
         && !this.permissionConfirmOpen && this.permissionOptionsFor('default').length > 0) {
         this.PermissionDefaultButton()
-      } else if (this.sheet === 'permission' && this.permissionConfirmOpen) {
+      } else if (this.permissionConfirmOpen && (this.sheet === 'permission' || this.sheet === 'new')) {
         this.PermissionConfirmButtonBar()
-      } else if (this.sheet === 'workspace') {
+      } else if (this.sheet === 'workspace' || (this.sheet === 'new' && this.newSessionPage === 'workspace')) {
         this.WorkspaceActionButton()
       } else if (this.sheet === 'pairing') {
         this.PairingActionButton()
