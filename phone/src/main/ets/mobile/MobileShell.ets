@@ -2415,8 +2415,8 @@ export struct MobileShell {
    * 仿系统设置子页面转场：
    * - 消息页容器从右向左滑入（位移 C），旧页同弹簧进度向左让位（最大约 0.2W）；
    * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
-   * - 标题栏不做位移/弹簧动画，只在原位对标题、副标题等做明显的透明度淡入淡出；返回按钮延迟到
-   *   页面快到位时快速淡入，关闭时最先淡出。
+   * - 标题栏随消息页容器一起位移（共用同一条弹簧进度），标题、副标题在原位叠加明显的透明度淡入淡出；
+   *   返回按钮延迟到页面快到位时快速淡入，关闭时最先淡出。
    */
   private syncDetailTitleAnimation(): void {
     if (!this.detailOpen) {
@@ -2479,6 +2479,10 @@ export struct MobileShell {
     } else {
       this.detailTitleVisible = false;
     }
+  }
+
+  private detailTitleOffset(): number {
+    return this.detailShift;
   }
 
   private detailProgress(): number {
@@ -8617,6 +8621,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height(56)
+    .translate({ x: this.detailTitleOffset() })
   }
 
   @Builder
