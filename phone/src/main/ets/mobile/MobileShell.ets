@@ -229,6 +229,13 @@ function buildEffortStarSpecs(): EffortStarSpec[] {
 
 const EFFORT_STAR_SPECS: EffortStarSpec[] = buildEffortStarSpecs();
 
+/** 统一交互与圆角 token：避免各页面按压缩放和圆角取值各自漂移。 */
+const PRESS_SCALE_SMALL: number = 0.96;
+const PRESS_SCALE_ROW: number = 0.98;
+const RADIUS_CARD: number = 22;
+const RADIUS_TILE: number = 16;
+const RADIUS_PILL: number = 14;
+
 /**
  * 原生界面主题色板：明亮/暗黑两套，由主题模式解析后的 NATIVE_DARK 实时取值。
  * 暗黑模式使用纯黑 OLED 背景（#000000）+ 中性深灰表面，避免蓝灰/藏青色调。
@@ -245,16 +252,16 @@ class Light {
   static get PRESS_BG(): string { return NATIVE_DARK ? '#14FFFFFF' : '#0D000000'; }
   static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#12161E' : '#F6F8FC'; }
   static get TEXT(): string { return NATIVE_DARK ? '#F4F5F7' : '#12151B'; }
-  static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A0A6B2' : '#667085'; }
-  static get TEXT_TERTIARY(): string { return NATIVE_DARK ? '#6F7684' : '#98A2B3'; }
+  static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A0A6B2' : '#5B6475'; }
+  static get TEXT_TERTIARY(): string { return NATIVE_DARK ? '#8A91A0' : '#687184'; }
   static get BORDER(): string { return NATIVE_DARK ? '#262832' : '#E7EAF0'; }
   static get DIVIDER(): string { return NATIVE_DARK ? '#1F2129' : '#EEF1F5'; }
-  static get SUCCESS(): string { return NATIVE_DARK ? '#57C99A' : '#2F9E63'; }
+  static get SUCCESS(): string { return NATIVE_DARK ? '#57C99A' : '#1F7A4A'; }
   static get SUCCESS_SOFT(): string { return NATIVE_DARK ? '#12291F' : '#EAF6EF'; }
-  static get WARNING(): string { return NATIVE_DARK ? '#F2A45E' : '#D9772A'; }
+  static get WARNING(): string { return NATIVE_DARK ? '#F2A45E' : '#A85310'; }
   static get WARNING_SOFT(): string { return NATIVE_DARK ? '#2B2116' : '#FFF4E8'; }
   static get WARNING_BORDER(): string { return NATIVE_DARK ? '#3E3021' : '#F3DDC4'; }
-  static get DANGER(): string { return NATIVE_DARK ? '#FF7A70' : '#D64534'; }
+  static get DANGER(): string { return NATIVE_DARK ? '#FF7A70' : '#C03424'; }
   static get DANGER_SOFT(): string { return NATIVE_DARK ? '#2B1716' : '#FCEEEC'; }
   static get SHADOW(): string { return NATIVE_DARK ? '#4D000000' : '#120F172A'; }
   static get SHADOW_SOFT(): string { return NATIVE_DARK ? '#26000000' : '#0A0F172A'; }
@@ -300,11 +307,55 @@ class Light {
   static get OVERLAY_1(): string { return NATIVE_DARK ? '#E6000000' : '#E6FFFFFF'; }
   static get OVERLAY_2(): string { return NATIVE_DARK ? '#99000000' : '#99FFFFFF'; }
   static get OVERLAY_3(): string { return NATIVE_DARK ? '#00000000' : '#00FFFFFF'; }
+  static get SURFACE_ELEVATED(): string { return NATIVE_DARK ? '#181A21' : '#FFFFFF'; }
+  static get FIELD_BG(): string { return NATIVE_DARK ? '#1F2129' : '#F5F7FB'; }
+  static get HAIRLINE(): string { return NATIVE_DARK ? '#14FFFFFF' : '#0B0F172A'; }
+  static get GLASS_FILL(): string { return NATIVE_DARK ? '#66000000' : '#80FFFFFF'; }
+  static get SURFACE_MUTED(): string { return NATIVE_DARK ? '#222533' : '#F4F6FA'; }
+  static get GLASS_BORDER(): string { return NATIVE_DARK ? '#33FFFFFF' : '#66FFFFFF'; }
+  static get GLASS_SHADE(): string { return NATIVE_DARK ? '#4D000000' : '#4DFFFFFF'; }
+  static get GLASS_THICK(): string { return NATIVE_DARK ? '#80000000' : '#99FFFFFF'; }
+  static get ACCENT_BADGE_BG(): string { return NATIVE_DARK ? '#24365E' : '#E6EEFF'; }
+  static get CONTROL_BORDER(): string { return NATIVE_DARK ? '#80FFFFFF' : '#80182431'; }
 }
 interface SessionGroup {
   cwd: string;
   label: string;
   sessions: SessionListItem[];
+}
+
+/** 会话分组列表的懒加载数据源：分组重建时统一通知 LazyForEach 刷新。 */
+class SessionGroupDataSource implements IDataSource {
+  private items: SessionGroup[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): SessionGroup {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  setData(items: SessionGroup[]): void {
+    this.items = items;
+    for (let i: number = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
 }
 
 interface FileTreeRow {
@@ -401,7 +452,7 @@ struct HomeSendButton {
     .opacity(this.canSend ? 1 : 0.35)
     .scale({ x: this.canSend ? 1 : 0.92, y: this.canSend ? 1 : 0.92 })
     .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
     .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
     .onClick(() => {
       this.onTap();
@@ -437,7 +488,7 @@ struct PressSurface {
     .borderRadius(this.radius)
     .backgroundColor(this.pressed ? Light.PRESS_BG : this.baseColor)
     .animation({ duration: 140, curve: Curve.EaseOut })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .onClick(() => {
       this.onTap();
     })
@@ -517,6 +568,7 @@ export struct MobileShell {
   @State private sending: boolean = false;
   @State private notice: string = '';
   @State private sessionGroups: SessionGroup[] = [];
+  private sessionGroupSource: SessionGroupDataSource = new SessionGroupDataSource();
 
   @State private hosts: MobileHostInfo[] = [];
   @State private localName: string = '本机';
@@ -863,6 +915,7 @@ export struct MobileShell {
   private derivedVisiblePlugins: PluginItem[] = [];
   private derivedGeneralGroups: SettingGroup[] = [];
   @State private activeSessionCountValue: number = 0;
+  @State private archivedSessionCountValue: number = 0;
   private openedGroupCacheKey: string = '';
   private openedGroupCache: SessionListItem[] = [];
   private fileTreeCache: FileTreeRow[] = [];
@@ -904,6 +957,8 @@ export struct MobileShell {
   private readAloud: ReadAloud = ReadAloud.sharedInstance();
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
+  /** 任务页空闲轮询降频计数：每 3 个周期（约 6 秒）刷新一次，运行中仍每 2 秒刷新。 */
+  private taskPollIdleTick: number = 0;
   @State private featureSheetVisible: boolean = false;
   /** 刚弹出的一小段时间内锁住浮层内容，避免连续点击的第二下落到正在滑入的页面控件上 */
   @State private sheetInputLocked: boolean = false;
@@ -1097,9 +1152,17 @@ export struct MobileShell {
       if (!this.active || !this.appForegroundActive) {
         return;
       }
-      if (this.tab === TAB_TASKS && !this.detailOpen) {
-        this.hub.refreshSessions().catch((_err: Object): void => {});
+      if (this.tab !== TAB_TASKS || this.detailOpen) {
+        this.taskPollIdleTick = 0;
+        return;
       }
+      const busy: boolean = this.snap.running || this.snap.pending.length > 0
+        || this.runningSessions().length > 0 || this.subagentTrajectoryItems().length > 0;
+      this.taskPollIdleTick++;
+      if (!busy && this.taskPollIdleTick % 3 !== 0) {
+        return;
+      }
+      this.hub.refreshSessions().catch((_err: Object): void => {});
     }, 2000);
   }
 
@@ -3073,9 +3136,16 @@ export struct MobileShell {
     for (let i = 0; i < activeGroups.length; i++) {
       activeCount += activeGroups[i].sessions.length;
     }
+    let archivedCount: number = 0;
+    for (let i = 0; i < archivedGroups.length; i++) {
+      archivedCount += archivedGroups[i].sessions.length;
+    }
     this.activeSessionCountValue = activeCount;
+    this.archivedSessionCountValue = archivedCount;
     this.sessionGroups = activeGroups;
     this.archivedGroups = archivedGroups;
+    // LazyForEach 只绑定单一数据源：按当前分段（会话/归档）同步可见分组，切换分段时由 setShowArchived 刷新。
+    this.sessionGroupSource.setData(this.showArchived ? archivedGroups : activeGroups);
     this.groupsVersion++;
   }
 
@@ -3083,8 +3153,24 @@ export struct MobileShell {
     this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
   }
 
+  private sessionSearching(): boolean {
+    return this.sessionQuery.trim().length > 0;
+  }
+
+  private setShowArchived(value: boolean): void {
+    if (this.showArchived === value) {
+      return;
+    }
+    this.showArchived = value;
+    this.sessionGroupSource.setData(value ? this.archivedGroups : this.sessionGroups);
+  }
+
   private activeSessionCount(): number {
     return this.activeSessionCountValue;
+  }
+
+  private archivedSessionCount(): number {
+    return this.archivedSessionCountValue;
   }
 
   private async loadHosts(): Promise<void> {
@@ -4349,7 +4435,7 @@ export struct MobileShell {
     if (!this.sheetMaterialBuilt || this.sheetMaterialDark !== this.nativeDark) {
       this.sheetMaterialBuilt = true;
       this.sheetMaterialDark = this.nativeDark;
-      this.sheetMaterial = adaptiveMaterial(false, this.nativeDark ? '#4D000000' : '#4DFFFFFF');
+      this.sheetMaterial = adaptiveMaterial(false, Light.GLASS_SHADE);
     }
     return this.sheetMaterial;
   }
@@ -6162,6 +6248,22 @@ export struct MobileShell {
     return out;
   }
 
+  private generalGroupIconKind(title: string): string {
+    if (title === 'ui-theme') {
+      return 'general:ui-theme';
+    }
+    if (title === 'locale') {
+      return 'general:locale';
+    }
+    if (title === 'ui-conversation') {
+      return 'general:ui-conversation';
+    }
+    if (title === 'ui-chat') {
+      return 'general:ui-chat';
+    }
+    return 'general';
+  }
+
   private generalGroupLabel(title: string): string {
     if (title === 'ui-theme') {
       return '字体与显示';
@@ -7055,7 +7157,7 @@ export struct MobileShell {
         .layoutWeight(1)
       if (hint.length > 0) {
         Text(hint)
-          .fontSize(11)
+          .fontSize(12)
           .fontWeight(500)
           .fontColor(Light.TEXT_SECONDARY)
       }
@@ -7269,16 +7371,16 @@ export struct MobileShell {
           .fontSize(22)
           .fontColor([this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY])
         Text(label)
-          .fontSize(11)
+          .fontSize(12)
           .fontWeight(this.tab === tab && !this.detailOpen ? 600 : 400)
           .fontColor(this.tab === tab && !this.detailOpen ? Light.ACCENT : Light.TEXT_TERTIARY)
       }
       .width('100%')
       .height(48)
       .justifyContent(FlexAlign.Center)
-      .borderRadius(16)
+      .borderRadius(RADIUS_TILE)
       .backgroundColor(this.tab === tab && !this.detailOpen ? Light.ACCENT_SOFT : Color.Transparent)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         this.switchTab(tab);
       })
@@ -7385,7 +7487,7 @@ export struct MobileShell {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .borderRadius(14)
+      .borderRadius(RADIUS_PILL)
       .backgroundColor(Light.WARNING_SOFT)
     }
   }
@@ -7424,7 +7526,7 @@ export struct MobileShell {
             .layoutWeight(1)
           if (item.running) {
             Text('运行中')
-              .fontSize(11)
+              .fontSize(12)
               .fontWeight(500)
               .letterSpacing(0.2)
               .fontColor(Light.SUCCESS)
@@ -7453,7 +7555,7 @@ export struct MobileShell {
     .constraintSize({ minHeight: 66 })
     .padding({ left: 14, right: 12 })
     .alignItems(VerticalAlign.Center)
-    .borderRadius(22)
+    .borderRadius(RADIUS_CARD)
     }
   }
 
@@ -7465,10 +7567,20 @@ export struct MobileShell {
         .fontSize(15)
         .fontWeight(500)
         .letterSpacing(0.1)
-        .fontColor(Light.TEXT)
+        .fontColor(item.blank ? Light.TEXT_SECONDARY : Light.TEXT)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
+      if (item.blank) {
+        Text('未开始')
+          .fontSize(12)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+          .borderRadius(9)
+          .backgroundColor(Light.TILE_BG)
+          .maxLines(1)
+      }
       Text(this.timeLabel(item.updatedAt))
         .fontSize(12)
         .fontColor(Light.TEXT_SECONDARY)
@@ -7486,7 +7598,7 @@ export struct MobileShell {
       bottomLeft: last ? 22 : 0,
       bottomRight: last ? 22 : 0
     })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .onClick(() => {
       this.openSession(item);
     })
@@ -7502,7 +7614,7 @@ export struct MobileShell {
       }
       .width(50)
       .height(50)
-      .borderRadius(16)
+      .borderRadius(RADIUS_TILE)
       .backgroundColor(Light.TILE_BG)
       .border({ width: 0.5, color: Light.TILE_BORDER })
       Text(title)
@@ -7518,7 +7630,7 @@ export struct MobileShell {
     }
     .width('100%')
     .padding({ left: 24, right: 24, top: 28, bottom: 28 })
-    .borderRadius(22)
+    .borderRadius(RADIUS_CARD)
     .backgroundColor(Light.SURFACE)
     .border({ width: 0.5, color: Light.BORDER })
     .alignItems(HorizontalAlign.Center)
@@ -7532,7 +7644,7 @@ export struct MobileShell {
       }
       .width(50)
       .height(50)
-      .borderRadius(16)
+      .borderRadius(RADIUS_TILE)
       .backgroundColor(Light.TILE_BG)
       .border({ width: 0.5, color: Light.TILE_BORDER })
       Text(title)
@@ -7548,7 +7660,7 @@ export struct MobileShell {
     }
     .width('100%')
     .padding({ left: 24, right: 24, top: 28, bottom: 28 })
-    .borderRadius(22)
+    .borderRadius(RADIUS_CARD)
     .backgroundColor(Light.SURFACE)
     .border({ width: 0.5, color: Light.BORDER })
     .alignItems(HorizontalAlign.Center)
@@ -7561,7 +7673,7 @@ export struct MobileShell {
         .width('100%')
         .height(72)
         .systemMaterial(tintedMaterial('thin', false,
-          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+          Light.GLASS_FILL, false))
         .hitTestBehavior(HitTestMode.None)
     } else {
       Row()
@@ -7590,11 +7702,11 @@ export struct MobileShell {
   }
 
   @Builder
-  HomeMetaChip(label: string, kind: string) {
+  HomeMetaChip(label: string, kind: string, weight: number) {
     PressSurface({
-      radius: 20,
+      radius: RADIUS_CARD,
       baseColor: '#00000000',
-      weight: 1,
+      weight: weight,
       onTap: () => {
         this.onHomeMeta(kind);
       },
@@ -7670,16 +7782,16 @@ export struct MobileShell {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .constraintSize({ maxWidth: 140 })
                     SymbolGlyph($r('sys.symbol.xmark'))
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor([Light.TEXT_TERTIARY])
                   }
                   .height(32)
                   .padding({ left: 9, right: 8 })
-                  .borderRadius(16)
+                  .borderRadius(RADIUS_TILE)
                   .backgroundColor(Light.ACCENT_SOFT)
                   .border({ width: 0.5, color: this.nativeDark ? '#334F7FE0' : '#332A5CE6' })
                   .alignItems(VerticalAlign.Center)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                   .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
                     .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }).animation({
                       duration: 300,
@@ -7697,15 +7809,15 @@ export struct MobileShell {
                       .fontWeight(600)
                       .fontColor(Light.ACCENT)
                     SymbolGlyph($r('sys.symbol.xmark'))
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor([Light.ACCENT])
                   }
                   .height(32)
                   .padding({ left: 9, right: 8 })
-                  .borderRadius(16)
+                  .borderRadius(RADIUS_TILE)
                   .backgroundColor(Light.ACCENT_SOFT)
                   .alignItems(VerticalAlign.Center)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                   .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
                     .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }).animation({
                       duration: 300,
@@ -7728,15 +7840,15 @@ export struct MobileShell {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                       .constraintSize({ maxWidth: 150 })
                     SymbolGlyph($r('sys.symbol.xmark'))
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor([Light.ACCENT])
                   }
                   .height(32)
                   .padding({ left: 9, right: 8 })
-                  .borderRadius(16)
+                  .borderRadius(RADIUS_TILE)
                   .backgroundColor(Light.ACCENT_SOFT)
                   .alignItems(VerticalAlign.Center)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                   .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
                     .combine(TransitionEffect.scale({ x: 0.86, y: 0.86 }).animation({
                       duration: 300,
@@ -7784,12 +7896,12 @@ export struct MobileShell {
             .backgroundColor(this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
               ? Light.ACCENT_SOFT : Light.TILE_BG)
             .systemMaterial(tintedMaterial('thin', true,
-              this.nativeDark ? '#66000000' : '#80FFFFFF', false, topControlLightColor(this.nativeDark)))
+              Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .animation({ duration: 240, curve: Curve.EaseOut })
             .accessibilityText('添加内容或指令')
             .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
             .onClick(() => {
               this.openComposerSheet();
@@ -7808,7 +7920,7 @@ export struct MobileShell {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .constraintSize({ maxWidth: 170 })
               SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor([Light.TEXT_TERTIARY])
                 .rotate({ angle: 90 })
             }
@@ -7816,11 +7928,11 @@ export struct MobileShell {
             .padding({ left: 12, right: 10 })
             .borderRadius(20)
             .backgroundColor(Light.SURFACE_ALT)
-            .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false,
+            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false,
               topControlLightColor(this.nativeDark)))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
             .onClick(() => {
               this.openModelSheet('default');
@@ -7846,13 +7958,13 @@ export struct MobileShell {
       .border({ width: 0.5, color: Light.CARD_BORDER })
       .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
       .systemMaterial(tintedMaterial('thick', false,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        Light.GLASS_THICK, true))
 
         // 输入框下方工具栏（本机 / 工作空间 / 权限）
         Row({ space: 8 }) {
-          this.HomeMetaChip(this.activeHostLabel(), 'host')
-          this.HomeMetaChip(this.workspaceLabel(), 'workspace')
-          this.HomeMetaChip(this.homeNewPermissionLabel(), 'permission')
+          this.HomeMetaChip(this.activeHostLabel(), 'host', 0.9)
+          this.HomeMetaChip(this.workspaceLabel(), 'workspace', 1.55)
+          this.HomeMetaChip(this.homeNewPermissionLabel(), 'permission', 1.15)
         }
         .width('100%')
         .height(40)
@@ -8134,11 +8246,11 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(14)
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .backgroundColor(Light.CARD_STRONG)
           .border({ width: 0.5, color: Light.CARD_BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
           .onClick(() => {
             this.switchTab(TAB_TASKS);
           })
@@ -8210,8 +8322,8 @@ export struct MobileShell {
             .borderRadius(18)
             .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
             .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
-            .onClick(() => { this.showArchived = false; })
-          Text(`归档 ${this.snap.archivedSessionIds.length}`)
+            .onClick(() => { this.setShowArchived(false); })
+          Text(`归档 ${this.archivedSessionCount()}`)
             .fontSize(13)
             .fontWeight(this.showArchived ? FontWeight.Medium : FontWeight.Regular)
             .fontColor(this.showArchived ? Light.TEXT : Light.TEXT_SECONDARY)
@@ -8221,15 +8333,15 @@ export struct MobileShell {
             .borderRadius(18)
             .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
             .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
-            .onClick(() => { this.showArchived = true; })
+            .onClick(() => { this.setShowArchived(true); })
         }
         .width('100%')
         .height(44)
         .padding(4)
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.TRACK_BG)
         .systemMaterial(tintedMaterial('thin', true,
-          this.nativeDark ? '#66000000' : '#80FFFFFF', false, topControlLightColor(this.nativeDark)))
+          Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
         .scale({ x: this.sessionSearchOpen ? 0.93 : 1, y: this.sessionSearchOpen ? 0.93 : 1 })
         .translate({ x: this.sessionSearchOpen ? -16 : 0 })
         .opacity(this.sessionSearchOpen ? 0 : 1)
@@ -8263,12 +8375,14 @@ export struct MobileShell {
                 .fontSize(12)
                 .fontColor([Light.TEXT_SECONDARY])
             }
-            .width(24)
-            .height(24)
-            .borderRadius(12)
+            .width(26)
+            .height(26)
+            .borderRadius(13)
             .backgroundColor(Light.SURFACE_ALT)
             .systemMaterial(tintedMaterial('thin', true,
-              this.nativeDark ? '#66000000' : '#80FFFFFF', false, topControlLightColor(this.nativeDark)))
+              Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+            .responseRegion({ x: -9, y: -9, width: 44, height: 44 })
+            .accessibilityText('清空搜索内容')
             .onClick(() => {
               this.sessionQuery = '';
               this.onSessionQueryChanged();
@@ -8278,11 +8392,11 @@ export struct MobileShell {
         .width('100%')
         .height(44)
         .padding({ left: 12, right: 8 })
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .systemMaterial(tintedMaterial('thick', true,
-          this.nativeDark ? '#80000000' : '#99FFFFFF', true, topControlLightColor(this.nativeDark)))
+          Light.GLASS_THICK, true, topControlLightColor(this.nativeDark)))
         .opacity(this.sessionSearchOpen ? 1 : 0)
         .scale({ x: this.sessionSearchOpen ? 1 : 0.88, y: 1 })
         .translate({ x: this.sessionSearchOpen ? 0 : 18 })
@@ -8305,7 +8419,7 @@ export struct MobileShell {
       .backgroundColor(Light.SURFACE)
       .border({ width: 0.5, color: Light.TILE_BORDER })
       .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true, topControlLightColor(this.nativeDark)))
+        Light.GLASS_THICK, true, topControlLightColor(this.nativeDark)))
       .accessibilityText(this.sessionSearchOpen ? '关闭搜索' : '搜索会话')
       .onTouch((event: TouchEvent) => { this.onHeaderLeftTouch(event); })
       .onClick(() => {
@@ -8472,7 +8586,7 @@ export struct MobileShell {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       Text(`${group.sessions.length}`)
-        .fontSize(11)
+        .fontSize(12)
         .fontWeight(500)
         .fontColor(Light.TEXT_SECONDARY)
         .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -8487,11 +8601,11 @@ export struct MobileShell {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-    .borderRadius(14)
+    .borderRadius(RADIUS_PILL)
     .backgroundColor(Light.BG)
     .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#B3000000' : '#CCFFFFFF', false))
     .alignItems(VerticalAlign.Center)
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .accessibilityText(`${group.label}，${group.sessions.length} 个会话，${this.isGroupCollapsed(group) ? '已折叠' : '已展开'}`)
     .onClick(() => {
       this.toggleGroupCollapsed(group);
@@ -8512,7 +8626,7 @@ export struct MobileShell {
     .width(76)
     .height('100%')
     .justifyContent(FlexAlign.Center)
-    .borderRadius(22)
+    .borderRadius(RADIUS_CARD)
     .backgroundColor(Light.ACCENT)
     .alignItems(VerticalAlign.Center)
     .onClick(() => {
@@ -8527,9 +8641,14 @@ export struct MobileShell {
       Scroll(this.sessionsScroller) {
         Column({ space: 12 }) {
           this.StatusHint()
-          this.EmptyCard($r('sys.symbol.doc_text'),
-            this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…',
-            this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
+          if (this.sessionSearching()) {
+            this.EmptyCard($r('sys.symbol.magnifyingglass'), '没有匹配的会话',
+              '换个关键词试试，或清空搜索查看全部会话。')
+          } else {
+            this.EmptyCard($r('sys.symbol.doc_text'),
+              this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…',
+              this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
+          }
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 78, bottom: 110 })
@@ -8546,7 +8665,7 @@ export struct MobileShell {
             this.StatusHint()
           }
         }
-        ForEach(this.showArchived ? this.archivedGroups : this.sessionGroups, (group: SessionGroup) => {
+        LazyForEach(this.sessionGroupSource, (group: SessionGroup) => {
           ListItemGroup({ header: this.SessionGroupHeader(group) }) {
             if (!this.isGroupCollapsed(group)) {
               ForEach(group.sessions, (item: SessionListItem, index: number) => {
@@ -8557,7 +8676,7 @@ export struct MobileShell {
               }, (item: SessionListItem) => `session:${item.id}`)
             }
           }
-        }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.groupsVersion}`)
+        }, (group: SessionGroup) => `${this.showArchived ? 'a' : 's'}|${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.groupsVersion}`)
       }
       .width('100%')
       .height('100%')
@@ -8609,7 +8728,7 @@ export struct MobileShell {
 
         Column({ space: 2 }) {
           Text(item.kind === PendingKind.APPROVAL ? '需要授权' : '需要回答')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.WARNING)
           Text(item.title.length > 0 ? item.title : '执行前需要确认')
@@ -8643,7 +8762,7 @@ export struct MobileShell {
             .layoutWeight(1)
             .backgroundColor(Light.SURFACE_ALT)
             .fontColor(Light.TEXT_SECONDARY)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => {
               this.decidePending(item, false);
             })
@@ -8654,7 +8773,7 @@ export struct MobileShell {
             .layoutWeight(1)
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => {
               this.decidePending(item, true);
             })
@@ -8670,7 +8789,7 @@ export struct MobileShell {
               .layoutWeight(1)
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
               .onClick(() => {
                 this.answerPending(item, choice.id);
               })
@@ -8725,7 +8844,7 @@ export struct MobileShell {
             Row({ space: 6 }) {
               if (item.model.length > 0) {
                 Text(item.model)
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_TERTIARY)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -8733,7 +8852,7 @@ export struct MobileShell {
               }
               if (item.at > 0) {
                 Text(this.messageTime(item.at))
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_TERTIARY)
               }
             }
@@ -8750,15 +8869,15 @@ export struct MobileShell {
                 }) {
                 Row({ space: 4 }) {
                   SymbolGlyph($r('sys.symbol.lightbulb'))
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor([Light.TEXT_TERTIARY])
                   Text('思考过程')
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontWeight(500)
                     .fontColor(Light.TEXT_SECONDARY)
                   Blank()
                   Text(this.isReasoningExpanded(item.id) ? '收起' : '展开')
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Light.ACCENT)
                 }
                 .width('100%')
@@ -8831,7 +8950,7 @@ export struct MobileShell {
               .layoutWeight(1)
             Text(item.toolState === ToolState.RUNNING ? '运行中'
               : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
-              .fontSize(11)
+              .fontSize(12)
               .fontWeight(600)
               .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
                 : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
@@ -8874,7 +8993,7 @@ export struct MobileShell {
             .fontSize(12)
             .fontColor([Light.TEXT_TERTIARY])
           Text('思考过程')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(500)
             .fontColor(Light.TEXT_SECONDARY)
         }
@@ -8889,7 +9008,7 @@ export struct MobileShell {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 9 })
-      .borderRadius(14)
+      .borderRadius(RADIUS_PILL)
       .backgroundColor(Light.SURFACE_ALT)
       .border({ width: 0.5, color: Light.BORDER })
       .alignItems(HorizontalAlign.Start)
@@ -8906,7 +9025,7 @@ export struct MobileShell {
       }
       .width('100%')
       .padding(12)
-      .borderRadius(16)
+      .borderRadius(RADIUS_TILE)
       .backgroundColor(Light.DANGER_SOFT)
     } else if (item.body.length > 0) {
       Text(item.body)
@@ -8983,7 +9102,7 @@ export struct MobileShell {
             .layoutWeight(1)
           Text(item.toolState === ToolState.RUNNING ? '运行中'
             : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
-            .fontSize(10)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
               : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
@@ -8993,7 +9112,7 @@ export struct MobileShell {
               : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE))
           if (item.toolOutput.length > 0 || item.toolArgs.length > 0) {
             SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor([Light.TEXT_TERTIARY])
               .rotate({ angle: this.isToolExpanded(item.id) ? 90 : 0 })
               .animation({ duration: 200, curve: Curve.FastOutSlowIn })
@@ -9003,7 +9122,7 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
         if (item.toolOutput.length > 0) {
           Text(item.toolOutput)
-            .fontSize(11)
+            .fontSize(12)
             .lineHeight(16)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(this.isToolExpanded(item.id) ? 200 : 3)
@@ -9012,7 +9131,7 @@ export struct MobileShell {
             .copyOption(CopyOptions.LocalDevice)
         } else if (item.toolArgs.length > 0) {
           Text(item.toolArgs)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_TERTIARY)
             .maxLines(this.isToolExpanded(item.id) ? 200 : 2)
             .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
@@ -9029,7 +9148,7 @@ export struct MobileShell {
     .backgroundColor(Light.SURFACE_ALT)
     .border({ width: 1, color: Light.DIVIDER })
     .alignItems(VerticalAlign.Top)
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .onClick(() => {
       this.toggleTool(item.id);
     })
@@ -9055,7 +9174,7 @@ export struct MobileShell {
         Row({ space: 6 }) {
           if (entry.model.length > 0) {
             Text(entry.model)
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -9063,7 +9182,7 @@ export struct MobileShell {
           }
           if (entry.at > 0) {
             Text(this.messageTime(entry.at))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
           }
         }
@@ -9081,15 +9200,15 @@ export struct MobileShell {
             }) {
             Row({ space: 4 }) {
               SymbolGlyph($r('sys.symbol.lightbulb'))
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor([Light.TEXT_TERTIARY])
               Text('思考过程')
-                .fontSize(11)
+                .fontSize(12)
                 .fontWeight(500)
                 .fontColor(Light.TEXT_SECONDARY)
               Blank()
               Text(this.isReasoningExpanded(entry.id) ? '收起' : '展开')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor(Light.ACCENT)
             }
             .width('100%')
@@ -9163,7 +9282,7 @@ export struct MobileShell {
               .opacity(this.streamDotPulse)
               .scale({ x: 0.75 + 0.35 * this.streamDotPulse, y: 0.75 + 0.35 * this.streamDotPulse })
             Text('正在输出…')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
               .opacity(0.55 + 0.45 * this.streamDotPulse)
           }
@@ -9191,15 +9310,15 @@ export struct MobileShell {
                   .fontColor([Light.TEXT_SECONDARY])
               }
               Text(this.readingEntryId === entry.id ? '停止朗读' : '朗读')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor(this.readingEntryId === entry.id ? Light.ACCENT : Light.TEXT_SECONDARY)
             }
             .constraintSize({ minHeight: 44 })
             .padding({ left: 9, right: 10 })
-            .borderRadius(14)
+            .borderRadius(RADIUS_PILL)
             .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => {
               this.toggleReadAloud(entry);
             })
@@ -9208,15 +9327,15 @@ export struct MobileShell {
                 .fontSize(13)
                 .fontColor([Light.TEXT_SECONDARY])
               Text('分享')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor(Light.TEXT_SECONDARY)
             }
             .constraintSize({ minHeight: 44 })
             .padding({ left: 9, right: 10 })
-            .borderRadius(14)
+            .borderRadius(RADIUS_PILL)
             .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => {
               this.shareAssistantText(entry);
             })
@@ -9286,7 +9405,7 @@ export struct MobileShell {
       .height(38)
       .padding(0)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .opacity(this.detailBackOpacity())
@@ -9325,7 +9444,7 @@ export struct MobileShell {
         .height(38)
         .padding({ left: 14, right: 14 })
         .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-        .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
           topControlLightColor(this.nativeDark)))
         .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
         .opacity(this.detailBackOpacity())
@@ -9344,9 +9463,9 @@ export struct MobileShell {
       }
       .width(38)
       .height(38)
-      .borderRadius(14)
+      .borderRadius(RADIUS_PILL)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .opacity(this.detailBackOpacity())
@@ -9375,7 +9494,7 @@ export struct MobileShell {
           WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.15 })
           Column({ space: 1 }) {
             Text('当前目标')
-              .fontSize(11)
+              .fontSize(12)
               .fontWeight(600)
               .fontColor(Light.ACCENT)
             Text(this.snap.goalText)
@@ -9390,7 +9509,7 @@ export struct MobileShell {
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .borderRadius(16)
+        .borderRadius(RADIUS_TILE)
         .backgroundColor(Light.ACCENT_SOFT_2)
         .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Top)
@@ -9437,7 +9556,7 @@ export struct MobileShell {
             .fontColor(Light.TEXT)
             .placeholderColor(Light.TEXT_TERTIARY)
             .backgroundColor(Color.Transparent)
-            .borderRadius(22)
+            .borderRadius(RADIUS_CARD)
             .height(44)
             .padding({ left: 4, right: 4 })
             .layoutWeight(1)
@@ -9460,7 +9579,7 @@ export struct MobileShell {
           .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.35)
           .scale({ x: this.draft.trim().length > 0 && !this.sending ? 1 : 0.92, y: this.draft.trim().length > 0 && !this.sending ? 1 : 0.92 })
           .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
           .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
           .onClick(() => {
             this.sendDraft().catch((_err: Object) => {});
@@ -9471,12 +9590,12 @@ export struct MobileShell {
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .borderRadius(22)
+      .borderRadius(RADIUS_CARD)
       .backgroundColor(Light.CARD)
       .border({ width: 0.5, color: Light.CARD_BORDER })
       .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
       .systemMaterial(tintedMaterial('thick', false,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        Light.GLASS_THICK, true))
     }
     .width('100%')
     .height('100%')
@@ -9498,7 +9617,7 @@ export struct MobileShell {
           }
           .width(64)
           .height(64)
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .backgroundColor(Light.ACCENT_SOFT)
           Text('这个会话还没有消息')
             .fontSize(16)
@@ -9579,10 +9698,10 @@ export struct MobileShell {
         }
         .constraintSize({ minHeight: 44 })
         .padding({ left: 14, right: 14 })
-        .borderRadius(16)
+        .borderRadius(RADIUS_TILE)
         .backgroundColor(Light.ACCENT_SOFT)
         .border({ width: 0.5, color: Light.BORDER })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
         .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut })
           .combine(TransitionEffect.translate({ y: 8 }).animation({ duration: 200, curve: Curve.EaseOut })))
         .onClick(() => {
@@ -9603,7 +9722,7 @@ export struct MobileShell {
                   Row({ space: 8 }) {
                     Column({ space: 2 }) {
                       Text(item.placement === 'steering' ? '插话中' : '排队中')
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontWeight(600)
                         .fontColor(Light.WARNING)
                       Text(item.text)
@@ -9616,36 +9735,36 @@ export struct MobileShell {
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
                     Text('插话')
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontWeight(600)
                       .fontColor(Light.ACCENT)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                       .borderRadius(10)
                       .backgroundColor(Light.ACCENT_SOFT)
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                       .onClick(() => {
                         this.steerQueued(item).catch((_err: Object) => {});
                       })
                     Text('移除')
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor(Light.TEXT_SECONDARY)
                       .padding({ left: 8, right: 8, top: 5, bottom: 5 })
                       .borderRadius(10)
                       .backgroundColor(Light.SURFACE_ALT)
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                       .onClick(() => {
                         this.removeQueued(item).catch((_err: Object) => {});
                       })
                   }
                   .width('100%')
                   .padding({ left: 10, right: 8, top: 8, bottom: 8 })
-                  .borderRadius(14)
+                  .borderRadius(RADIUS_PILL)
                   .backgroundColor(Light.WARNING_SOFT)
                   .alignItems(VerticalAlign.Top)
                 }, (item: QueuedItem) => `queued:${item.id}`)
                 if (this.snap.queued.length > 2) {
                   Text(`另有 ${this.snap.queued.length - 2} 条排队消息`)
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Light.TEXT_TERTIARY)
                     .width('100%')
                     .padding({ left: 4 })
@@ -9662,20 +9781,20 @@ export struct MobileShell {
                         .fontSize(12)
                         .fontColor([Light.ACCENT])
                       Text(att.name)
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor(Light.TEXT)
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                         .constraintSize({ maxWidth: 140 })
                       SymbolGlyph($r('sys.symbol.xmark'))
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor([Light.TEXT_TERTIARY])
                     }
                     .constraintSize({ minHeight: 44 })
                     .padding({ left: 9, right: 8 })
                     .borderRadius(15)
                     .backgroundColor(Light.ACCENT_SOFT)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                     .onClick(() => {
                       this.removeAttachment(att.receiptId);
                     })
@@ -9960,7 +10079,7 @@ export struct MobileShell {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
         Text(desc)
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(2)
@@ -9999,7 +10118,7 @@ export struct MobileShell {
           .letterSpacing(-0.3)
           .fontColor(Light.TEXT)
         Text(label)
-          .fontSize(10.5)
+          .fontSize(12)
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10029,7 +10148,7 @@ export struct MobileShell {
               .letterSpacing(-0.3)
               .fontColor(Light.TEXT)
             Text('后台会话与子智能体')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
           }
           .alignItems(HorizontalAlign.Start)
@@ -10040,13 +10159,13 @@ export struct MobileShell {
               .height(6)
               .fill(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
             Text(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? '运行中' : '空闲')
-              .fontSize(11)
+              .fontSize(12)
               .fontWeight(500)
               .fontColor(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
           }
           .height(28)
           .padding({ left: 10, right: 11 })
-          .borderRadius(14)
+          .borderRadius(RADIUS_PILL)
           .backgroundColor(Light.TILE_BG)
           .border({ width: 0.5, color: Light.TILE_BORDER })
           .alignItems(VerticalAlign.Center)
@@ -10111,7 +10230,7 @@ export struct MobileShell {
                           .height(5)
                           .fill(Light.SUCCESS)
                         Text('运行中')
-                          .fontSize(11)
+                          .fontSize(12)
                           .fontWeight(500)
                           .fontColor(Light.SUCCESS)
                       }
@@ -10151,7 +10270,7 @@ export struct MobileShell {
             }, (item: SessionListItem) => `task-run:${item.id}`)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .backgroundColor(Light.SURFACE)
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -10198,7 +10317,7 @@ export struct MobileShell {
                             .height(5)
                             .fill(Light.SUCCESS)
                           Text('运行中')
-                            .fontSize(11)
+                            .fontSize(12)
                             .fontWeight(500)
                             .fontColor(Light.SUCCESS)
                         }
@@ -10238,7 +10357,7 @@ export struct MobileShell {
               }, (item: SessionListItem) => `task-sub:${item.id}`)
             }
             .width('100%')
-            .borderRadius(22)
+            .borderRadius(RADIUS_CARD)
             .backgroundColor(Light.SURFACE)
             .border({ width: 0.5, color: Light.BORDER })
             .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -10255,7 +10374,7 @@ export struct MobileShell {
                   .fontColor(Light.TEXT_SECONDARY)
                 Blank()
                 Text('运行中')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.SUCCESS)
               }
               .width('100%')
@@ -10273,7 +10392,7 @@ export struct MobileShell {
                       .layoutWeight(1)
                     if (item.model.length > 0) {
                       Text(item.model)
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor(Light.ACCENT)
                         .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                         .borderRadius(8)
@@ -10293,7 +10412,7 @@ export struct MobileShell {
                   }
                   if (item.elapsedMs > 0) {
                     Text(`耗时 ${Math.max(1, Math.round(item.elapsedMs / 1000))} 秒`)
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor(Light.TEXT_TERTIARY)
                       .width('100%')
                   }
@@ -10305,7 +10424,7 @@ export struct MobileShell {
                 .border({ width: 0.5, color: Light.BORDER })
                 .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
                 .alignItems(HorizontalAlign.Start)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                 .onClick(() => {
                   const selected: SessionListItem | undefined = this.selectedSession();
                   if (selected !== undefined) {
@@ -10370,7 +10489,7 @@ export struct MobileShell {
             .layoutWeight(1)
           if (style === this.currentUiStyle()) {
             Text('当前')
-              .fontSize(11)
+              .fontSize(12)
               .fontWeight(600)
               .fontColor(Light.ACCENT)
           }
@@ -10378,7 +10497,7 @@ export struct MobileShell {
         .width('100%')
         .alignItems(VerticalAlign.Center)
         Text(desc)
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(2)
@@ -10417,7 +10536,7 @@ export struct MobileShell {
             Text(this.hostIdValue(id).length === 0
               ? '本地核心 · 在线'
               : `${provider === 'native' ? '原生远端' : '远端主机'} · ${this.hostStatusLabel(status)}`)
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -10429,12 +10548,12 @@ export struct MobileShell {
 
         if (this.isActiveHost(id)) {
           Text('当前')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+            .backgroundColor(Light.ACCENT_BADGE_BG)
         }
       }
       .width('100%')
@@ -10451,14 +10570,14 @@ export struct MobileShell {
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         this.selectHost(id, name).catch((_err: Object) => {});
       })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -10487,7 +10606,7 @@ export struct MobileShell {
       color: this.isActiveHost(id) ? Light.ACCENT : Light.TILE_BORDER
     })
     .alignItems(VerticalAlign.Center)
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
     .onClick(() => {
       this.selectHost(id, name).catch((_err: Object): void => {});
     })
@@ -10584,6 +10703,22 @@ export struct MobileShell {
             SymbolGlyph($r('sys.symbol.doc_text'))
               .fontSize(18)
               .fontColor([Light.ICON])
+          } else if (iconKind === 'general:ui-theme') {
+            SymbolGlyph($r('sys.symbol.sun_max'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'general:locale') {
+            SymbolGlyph($r('sys.symbol.list_bullet'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'general:ui-conversation') {
+            SymbolGlyph($r('sys.symbol.message_fill'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'general:ui-chat') {
+            SymbolGlyph($r('sys.symbol.doc_text'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
           } else if (iconKind === 'general') {
             WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
           } else if (iconKind === 'diagnostics') {
@@ -10591,7 +10726,9 @@ export struct MobileShell {
               .fontSize(18)
               .fontColor([Light.ICON])
           } else if (iconKind === 'harmony') {
-            WebUiIcon({ glyph: WebUiGlyph.SETTINGS, iconSize: 18, color: Light.ICON, strokeWidth: 1.2 })
+            SymbolGlyph($r('sys.symbol.code'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
           } else if (iconKind === 'about') {
             Image($r('app.media.logo_dark'))
               .width(20)
@@ -10621,6 +10758,9 @@ export struct MobileShell {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([Light.TEXT_TERTIARY])
       }
       .width('100%')
       .constraintSize({ minHeight: 52 })
@@ -10668,7 +10808,7 @@ export struct MobileShell {
           .checked(kind === 'theme' ? this.themeModeSetting === value : value === this.currentUiStyle())
           .radioStyle({
             checkedBackgroundColor: this.systemAccentSolid(),
-            uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
+            uncheckedBorderColor: Light.CONTROL_BORDER,
             indicatorColor: '#FFFFFF'
           })
           .width(24)
@@ -10800,7 +10940,7 @@ export struct MobileShell {
               .width('100%')
               .constraintSize({ minHeight: 44 })
               .alignItems(VerticalAlign.Center)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
               .onClick(() => {
                 this.openAccountLink(this.account.accountInfoUrl);
               })
@@ -10808,7 +10948,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(16)
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .linearGradient({
             angle: 135,
             colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
@@ -10816,7 +10956,7 @@ export struct MobileShell {
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           .systemMaterial(tintedMaterial('thin', false,
-            this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
+            Light.GLASS_SHADE, false))
 
           Column({ space: 12 }) {
             Row({ space: 8 }) {
@@ -10864,7 +11004,7 @@ export struct MobileShell {
                 .fontColor(Light.ACCENT)
                 .constraintSize({ minHeight: 44 })
                 .padding({ left: 8, right: 8 })
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => {
                   this.openAccountLink(this.account.usageUrl);
                 })
@@ -10875,7 +11015,7 @@ export struct MobileShell {
                 .padding({ left: 14, right: 14, top: 9, bottom: 9 })
                 .borderRadius(12)
                 .backgroundColor(Light.ACCENT_SOFT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => {
                   this.openAccountLink(this.account.topUpUrl);
                 })
@@ -10885,13 +11025,13 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(16)
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .linearGradient({
             angle: 135,
             colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
           })
           .systemMaterial(tintedMaterial('thin', false,
-            this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
+            Light.GLASS_SHADE, false))
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
@@ -10921,8 +11061,8 @@ export struct MobileShell {
                   .width('100%')
                   .backgroundColor(Light.ACCENT)
                   .fontColor(Light.ON_ACCENT)
-                  .borderRadius(14)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                  .borderRadius(RADIUS_PILL)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                   .onClick(() => {
                     this.launchAccountSignInUrl(this.account.loginAuthorizeUrl);
                   })
@@ -10934,8 +11074,8 @@ export struct MobileShell {
                   .backgroundColor(Light.TILE_BG)
                   .fontColor(Light.TEXT)
                   .border({ width: 0.5, color: Light.BORDER })
-                  .borderRadius(14)
-                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                  .borderRadius(RADIUS_PILL)
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                   .onClick(() => {
                     this.openAccountInApp(this.account.loginAuthorizeUrl, '');
                   })
@@ -10948,9 +11088,9 @@ export struct MobileShell {
                 .backgroundColor(Light.TILE_BG)
                 .fontColor(Light.TEXT)
                 .border({ width: 0.5, color: Light.BORDER })
-                .borderRadius(14)
+                .borderRadius(RADIUS_PILL)
                 .enabled(!this.accountSignInBusy)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                 .onClick(() => {
                   this.cancelAccountSignIn();
                 })
@@ -10962,9 +11102,9 @@ export struct MobileShell {
                 .width('100%')
                 .backgroundColor(Light.ACCENT)
                 .fontColor(Light.ON_ACCENT)
-                .borderRadius(14)
+                .borderRadius(RADIUS_PILL)
                 .enabled(!this.accountSignInBusy)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                 .onClick(() => {
                   this.beginAccountSignIn();
                 })
@@ -10976,8 +11116,8 @@ export struct MobileShell {
                 .backgroundColor(Light.TILE_BG)
                 .fontColor(Light.TEXT)
                 .border({ width: 0.5, color: Light.BORDER })
-                .borderRadius(14)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+                .borderRadius(RADIUS_PILL)
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
                 .onClick(() => {
                   this.closeSheet();
                 })
@@ -10985,7 +11125,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(20)
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .linearGradient({
             angle: 135,
             colors: [[Light.BRAND_GRAD_1, 0], [Light.BRAND_GRAD_2, 1]]
@@ -10993,7 +11133,7 @@ export struct MobileShell {
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           .systemMaterial(tintedMaterial('thin', false,
-            this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
+            Light.GLASS_SHADE, false))
         }
 
         if (this.accountNote.length > 0) {
@@ -11006,7 +11146,7 @@ export struct MobileShell {
             .borderRadius(12)
             .backgroundColor(Light.ACCENT_SOFT_2)
             .systemMaterial(tintedMaterial('thin', false,
-              this.nativeDark ? '#4D000000' : '#4DFFFFFF', false))
+              Light.GLASS_SHADE, false))
         }
       }
       .width('100%')
@@ -11048,7 +11188,7 @@ export struct MobileShell {
       .systemMaterial(actionButtonMaterial(this.systemDangerTint()))
       .enabled(!this.accountSignOutBusy)
       .opacity(this.accountSignOutBusy ? 0.8 : 1)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         this.confirmAccountSignOut();
       })
@@ -11167,7 +11307,7 @@ export struct MobileShell {
       Column({ space: 16 }) {
         Column({ space: 4 }) {
           Text('我的')
-            .fontSize(30)
+            .fontSize(28)
             .fontWeight(700)
             .letterSpacing(-0.2)
             .fontColor(Light.TEXT)
@@ -11199,7 +11339,7 @@ export struct MobileShell {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(this.accountSubtitle())
-                    .fontSize(11)
+                    .fontSize(12)
                     .lineHeight(15)
                     .fontColor(Light.TEXT_SECONDARY)
                     .maxLines(1)
@@ -11211,6 +11351,9 @@ export struct MobileShell {
                   .fontSize(12)
                   .fontWeight(500)
                   .fontColor(Light.ACCENT)
+                  .padding({ left: 11, right: 11, top: 6, bottom: 6 })
+                  .borderRadius(RADIUS_PILL)
+                  .backgroundColor(Light.ACCENT_SOFT)
               }
               .width('100%')
               .padding({ left: 14, right: 14, top: 13, bottom: 13 })
@@ -11228,7 +11371,7 @@ export struct MobileShell {
                   .fontWeight(600)
                   .fontColor(Light.TEXT)
                 Text(this.accountLoginActive() ? '正在等待完成登录…' : '登录 DeepSeek 账号同步余额与用量')
-                  .fontSize(11)
+                  .fontSize(12)
                   .lineHeight(15)
                   .fontColor(Light.TEXT_SECONDARY)
                   .maxLines(1)
@@ -11246,7 +11389,7 @@ export struct MobileShell {
                 .fontColor(Light.ON_ACCENT)
                 .borderRadius(17)
                 .enabled(!this.accountSignInBusy)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => {
                   if (this.accountLoginActive()) {
                     this.resumeAccountSignIn();
@@ -11283,7 +11426,7 @@ export struct MobileShell {
                 .maxLines(1)
               if (this.snap.authority.length > 0) {
                 Text(`· ${this.snap.authority}`)
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_TERTIARY)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -11296,9 +11439,9 @@ export struct MobileShell {
                 .fontWeight(500)
                 .fontColor(Light.ACCENT)
                 .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-                .borderRadius(14)
+                .borderRadius(RADIUS_PILL)
                 .backgroundColor(Light.ACCENT_SOFT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => {
                   this.openHostPicker();
                 })
@@ -11308,7 +11451,7 @@ export struct MobileShell {
 
             if (!this.hostPickerOpen && (this.hostsLoading || this.hostsError.length > 0)) {
               Text(this.hostsLoading ? '正在读取主机…' : this.hostsError)
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
                 .width('100%')
                 .maxLines(2)
@@ -11342,7 +11485,7 @@ export struct MobileShell {
           this.MeFeatureRow('appearance', '界面风格', 'style')
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11351,14 +11494,14 @@ export struct MobileShell {
           this.SectionTitle('通用设置', '')
           Column() {
             ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
-              this.MeFeatureRow('general', this.generalGroupLabel(group.title), `general:${group.title}`)
+              this.MeFeatureRow(this.generalGroupIconKind(group.title), this.generalGroupLabel(group.title), `general:${group.title}`)
               if (index < this.generalGroups().length - 1) {
                 Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
               }
             }, (group: SettingGroup) => group.title)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .backgroundColor(Light.SURFACE)
           .border({ width: 0.5, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11373,7 +11516,7 @@ export struct MobileShell {
           this.MeFeatureRow('session', '默认会话权限', 'permissions')
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11385,7 +11528,7 @@ export struct MobileShell {
           this.MeFeatureRow('skills', '技能', 'skills')
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11397,7 +11540,7 @@ export struct MobileShell {
           this.MeFeatureRow('diagnostics', '诊断与日志', 'diagnostics')
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11411,7 +11554,7 @@ export struct MobileShell {
           this.MeFeatureRow('harmony', '鸿蒙特性', 'harmony')
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11421,7 +11564,7 @@ export struct MobileShell {
           this.MeFeatureRow('about', '关于 DSHM', 'about')
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -11489,8 +11632,8 @@ export struct MobileShell {
     .padding({ left: 10, right: 12 })
     .borderRadius(17)
     .backgroundColor(active ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false))
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .onClick(() => {
       this.onComposerChip(kind);
     })
@@ -11536,7 +11679,7 @@ export struct MobileShell {
           Column()
             .width(68)
             .height(32)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .radialGradient({
               center: ['50%', '50%'],
               radius: 16,
@@ -11849,7 +11992,7 @@ export struct MobileShell {
 
         if (this.isDefaultModelOption(model)) {
           Text('默认')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
@@ -11870,7 +12013,7 @@ export struct MobileShell {
             ? [['#181A21', 0], ['#181A21', 1]]
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.pickModel(model); })
 
       if (!last) {
@@ -11904,9 +12047,9 @@ export struct MobileShell {
                 }, (model: ModelOption) => `pick:${group.key}/${model.provider}/${model.modelId}`)
               }
               .width('100%')
-              .borderRadius(22)
+              .borderRadius(RADIUS_CARD)
               .clip(true)
-              .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+              .backgroundColor(Light.SURFACE_ELEVATED)
               .border({ width: 0.8, color: Light.BORDER })
               .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
             }
@@ -11991,12 +12134,12 @@ export struct MobileShell {
           .layoutWeight(1)
         if (this.isDefaultPermission(opt)) {
           Text('默认')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+            .backgroundColor(Light.ACCENT_BADGE_BG)
         }
       }
       .width('100%')
@@ -12013,12 +12156,12 @@ export struct MobileShell {
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
       .opacity(this.permissionCanEdit() ? 1 : 0.55)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.choosePermission(opt.value); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -12110,7 +12253,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.ACCENT_SOFT_2)
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
@@ -12132,7 +12275,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.DANGER_SOFT)
           .alignItems(VerticalAlign.Top)
         }
@@ -12150,7 +12293,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.ACCENT_SOFT_2)
           .alignItems(VerticalAlign.Top)
         }
@@ -12170,7 +12313,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.WARNING_SOFT)
           .alignItems(VerticalAlign.Top)
         }
@@ -12187,7 +12330,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.WARNING_SOFT)
           .alignItems(VerticalAlign.Top)
         }
@@ -12202,7 +12345,7 @@ export struct MobileShell {
               .width('100%')
               .backgroundColor(Light.ACCENT_SOFT)
               .fontColor(Light.ACCENT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
               .onClick(() => {
                 this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
               })
@@ -12215,9 +12358,9 @@ export struct MobileShell {
             }, (opt: PermissionOption) => `permission:${opt.value}`)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           .opacity(this.sheetReveal ? 1 : 0)
@@ -12377,14 +12520,14 @@ export struct MobileShell {
           }
           .width('100%')
           .padding({ left: 13, right: 13, top: 13, bottom: 13 })
-          .borderRadius(16)
-          .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+          .borderRadius(RADIUS_TILE)
+          .backgroundColor(Light.FIELD_BG)
           .border({
             width: 0.8,
             color: this.permissionAck ? (this.nativeDark ? '#4D7AA7FF' : '#804F7FE0') : Light.BORDER
           })
           .alignItems(VerticalAlign.Center)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
           .onClick(() => {
             if (!this.permissionBusy) {
               this.permissionAck = !this.permissionAck;
@@ -12411,7 +12554,7 @@ export struct MobileShell {
         .width('100%')
         .padding({ left: 20, right: 20, top: 20, bottom: 20 })
         .borderRadius(26)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
         .alignItems(HorizontalAlign.Start)
@@ -12495,7 +12638,7 @@ export struct MobileShell {
         .fontColor(Light.TEXT)
         .maxLines(1)
       Text(desc)
-        .fontSize(11)
+        .fontSize(12)
         .fontColor(Light.TEXT_TERTIARY)
         .maxLines(1)
     }
@@ -12505,10 +12648,10 @@ export struct MobileShell {
     .alignItems(HorizontalAlign.Center)
     .borderRadius(20)
     .backgroundColor(Light.SURFACE_ALT)
-    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false))
     .border({ width: 0.5, color: Light.TILE_BORDER })
     .shadow({ radius: 12, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
     .opacity(this.composerRevealOpacity(index))
     .translate({ y: this.composerRevealOffset(index) })
     .animation({ duration: 360, curve: curves.springMotion(0.36, 0.86) })
@@ -12537,7 +12680,7 @@ export struct MobileShell {
       }
       .width(40)
       .height(40)
-      .borderRadius(14)
+      .borderRadius(RADIUS_PILL)
       .backgroundColor(kind === 'plan' && this.homePlanNext
         || kind === 'goal' && this.homeGoalNext.length > 0 ? Light.ACCENT_SOFT : Light.TILE_BG)
       .animation({ duration: 240, curve: Curve.EaseOut })
@@ -12548,7 +12691,7 @@ export struct MobileShell {
           .fontWeight(600)
           .fontColor(Light.TEXT)
         Text(desc)
-          .fontSize(11)
+          .fontSize(12)
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -12576,10 +12719,10 @@ export struct MobileShell {
     .padding({ left: 10, right: 10 })
     .borderRadius(17)
     .backgroundColor(Light.SURFACE_ALT)
-    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false))
     .border({ width: 0.5, color: Light.TILE_BORDER })
     .alignItems(VerticalAlign.Center)
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .opacity(this.composerRevealOpacity(index))
     .translate({ y: this.composerRevealOffset(index) })
     .animation({ duration: 360, curve: curves.springMotion(0.36, 0.86) })
@@ -12641,7 +12784,7 @@ export struct MobileShell {
         }
         .width(42)
         .height(42)
-        .borderRadius(14)
+        .borderRadius(RADIUS_PILL)
         .backgroundColor(Light.ACCENT_SOFT)
         Column({ space: 2 }) {
           Text('长期目标')
@@ -12649,7 +12792,7 @@ export struct MobileShell {
             .fontWeight(600)
             .fontColor(Light.TEXT)
           Text('目标会附加到新会话，Agent 会围绕它持续推进')
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(2)
         }
@@ -12693,7 +12836,7 @@ export struct MobileShell {
       .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
       .enabled(this.homeGoalDraft.trim().length > 0)
       .opacity(this.homeGoalDraft.trim().length > 0 ? 1 : 0.4)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
       .onClick(() => {
         this.submitHomeGoal();
       })
@@ -12750,9 +12893,9 @@ export struct MobileShell {
             }
             .width('100%')
             .padding(12)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .backgroundColor(Light.SURFACE_ALT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => { this.chooseCommand(cmd); })
           }, (cmd: CommandCandidate) => `${cmd.name}|${cmd.args}`)
         }
@@ -12799,7 +12942,7 @@ export struct MobileShell {
           .padding({ left: 12, right: 12 })
           .backgroundColor(Light.SURFACE_ALT)
           .fontColor(Light.TEXT)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
           .onClick(() => {
             if (this.snap.selectedSessionId.length > 0) {
               this.hub.openWorkspace(this.snap.selectedSessionId).catch((_err: Object) => {});
@@ -12826,13 +12969,13 @@ export struct MobileShell {
             Text('关闭')
               .fontSize(12)
               .fontColor(Light.ACCENT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
               .onClick(() => { this.hub.closeFilePreview(); })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
           Text(this.previewPath())
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_TERTIARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -12888,7 +13031,7 @@ export struct MobileShell {
                   .layoutWeight(1)
                 if (row.node.deliverable) {
                   Text('交付物')
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Light.ACCENT)
                     .padding({ left: 6, right: 6, top: 1, bottom: 1 })
                     .borderRadius(6)
@@ -12937,7 +13080,7 @@ export struct MobileShell {
 
         if (this.isDefaultModelOption(model)) {
           Text('默认')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
@@ -12946,7 +13089,7 @@ export struct MobileShell {
         }
         if (model.efforts.length > 0) {
           Text(`${model.efforts.length} 档`)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_TERTIARY)
         }
         SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -12968,7 +13111,7 @@ export struct MobileShell {
       })
       .alignItems(VerticalAlign.Center)
       .accessibilityText(`${model.modelName.length > 0 ? model.modelName : model.modelId}，${model.providerName.length > 0 ? model.providerName : model.provider}`)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.openModelSheet('default'); })
 
       if (!last) {
@@ -12993,7 +13136,7 @@ export struct MobileShell {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(subtitle)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -13008,7 +13151,7 @@ export struct MobileShell {
       .height(64)
       .padding({ left: 18, right: 16 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         if (action === 'default') {
           this.openModelSheet('default');
@@ -13019,7 +13162,7 @@ export struct MobileShell {
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -13039,9 +13182,9 @@ export struct MobileShell {
             'models', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -13061,7 +13204,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.ACCENT_SOFT_2)
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
@@ -13092,9 +13235,9 @@ export struct MobileShell {
           this.ModelsHomeRow('自定义模型 API', '填写 API Key 管理模型凭据', 'credentials', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -13138,9 +13281,9 @@ export struct MobileShell {
                 }, (model: ModelOption) => `settings-model:${group.key}/${model.provider}/${model.modelId}`)
               }
               .width('100%')
-              .borderRadius(22)
+              .borderRadius(RADIUS_CARD)
               .clip(true)
-              .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+              .backgroundColor(Light.SURFACE_ELEVATED)
               .border({ width: 0.8, color: Light.BORDER })
               .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
             }
@@ -13184,7 +13327,7 @@ export struct MobileShell {
                 .fontWeight(600)
                 .fontColor(Light.TEXT)
               Text('声明 pi-ai 目录之外的中转站或自部署服务')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor(Light.TEXT_SECONDARY)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -13200,12 +13343,12 @@ export struct MobileShell {
           .height(64)
           .padding({ left: 16, right: 16 })
           .alignItems(VerticalAlign.Center)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
           .onClick(() => { this.openAddModelSheet(); })
         }
         .width('100%')
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -13232,8 +13375,8 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(14)
-          .borderRadius(22)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .alignItems(VerticalAlign.Center)
           .opacity(this.sheetReveal ? 1 : 0)
@@ -13262,12 +13405,12 @@ export struct MobileShell {
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(`${provider.api} · ${provider.baseURL.length > 0 ? provider.baseURL : '未配置端点'}`)
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor(Light.TEXT_SECONDARY)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(`${provider.models.length} 个模型 · 凭据 ${provider.apiKeyEnv.length > 0 ? provider.apiKeyEnv : '—'}`)
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor(Light.TEXT_TERTIARY)
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -13290,9 +13433,9 @@ export struct MobileShell {
             }, (provider: PiAiProviderView) => provider.route)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           .opacity(this.sheetReveal ? 1 : 0)
@@ -13302,7 +13445,7 @@ export struct MobileShell {
 
         if (this.snap.providerCatalog.length > 0) {
           Text(`已注册：${this.snap.providerCatalog.join(' · ')}`)
-            .fontSize(11)
+            .fontSize(12)
             .lineHeight(16)
             .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
@@ -13368,7 +13511,7 @@ export struct MobileShell {
                   Text(cred.configured ? '修改' : '设置')
                     .fontSize(13)
                     .fontColor(Light.ACCENT)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => {
                       this.credentialEditing = cred.ref;
                       this.credentialDraft = '';
@@ -13379,7 +13522,7 @@ export struct MobileShell {
                   Text('清除')
                     .fontSize(13)
                     .fontColor(Light.DANGER)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => { this.clearCredential(cred.ref).catch((_err: Object) => {}); })
                 }
               }
@@ -13391,7 +13534,7 @@ export struct MobileShell {
                     .type(InputType.Password)
                     .fontSize(13)
                     .backgroundColor(Light.SURFACE_ALT)
-                    .borderRadius(14)
+                    .borderRadius(RADIUS_PILL)
                     .constraintSize({ minHeight: 44 })
                     .layoutWeight(1)
                     .onChange((value: string) => { this.credentialDraft = value; })
@@ -13401,14 +13544,14 @@ export struct MobileShell {
                     .backgroundColor(Light.ACCENT)
                     .fontColor(Light.ON_ACCENT)
                     .enabled(!this.credentialBusy && this.credentialDraft.length > 0)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => { this.saveCredential().catch((_err: Object) => {}); })
                   Button('取消')
                     .fontSize(12)
                     .constraintSize({ minHeight: 44 })
                     .backgroundColor(Light.SURFACE_ALT)
                     .fontColor(Light.TEXT_SECONDARY)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => { this.credentialEditing = ''; this.credentialDraft = ''; })
                 }
                 .width('100%')
@@ -13416,7 +13559,7 @@ export struct MobileShell {
             }
             .width('100%')
             .padding(12)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .backgroundColor(Light.SURFACE)
             .border({ width: 0.5, color: Light.BORDER })
           }, (cred: CredentialItem) => cred.ref)
@@ -13519,7 +13662,7 @@ export struct MobileShell {
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(`${plugin.enabled ? '已启用' : '未启用'}${plugin.phase.length > 0 ? ' · ' + plugin.phase : ''}${this.experimentalPluginModules().indexOf(plugin.moduleName) >= 0 ? ' · 官方实验性' : ' · 用户安装'}`)
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Light.TEXT_SECONDARY)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -13545,7 +13688,7 @@ export struct MobileShell {
           .border({ width: 0.5, color: Light.BORDER })
         }
         Text('仅显示官方实验性插件与用户自行安装的插件；基础运行模块不在此列出。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -13593,7 +13736,7 @@ export struct MobileShell {
                     .fontColor(Light.TEXT)
                   if (skill.description.length > 0) {
                     Text(skill.description)
-                      .fontSize(11)
+                      .fontSize(12)
                       .lineHeight(16)
                       .fontColor(Light.TEXT_SECONDARY)
                       .maxLines(2)
@@ -13676,7 +13819,7 @@ export struct MobileShell {
                       .layoutWeight(1)
                     if (preset.isDefault) {
                       Text('默认')
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor(Light.ACCENT)
                         .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                         .borderRadius(7)
@@ -13684,7 +13827,7 @@ export struct MobileShell {
                     }
                     if (presetIsBundled(preset)) {
                       Text('随附')
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor(Light.TEXT_TERTIARY)
                         .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                         .borderRadius(7)
@@ -13695,7 +13838,7 @@ export struct MobileShell {
                   .alignItems(VerticalAlign.Center)
                   if (preset.description.length > 0) {
                     Text(preset.description)
-                      .fontSize(11)
+                      .fontSize(12)
                       .fontColor(Light.TEXT_SECONDARY)
                       .maxLines(2)
                   }
@@ -13706,18 +13849,18 @@ export struct MobileShell {
                   Text('查看')
                     .fontSize(12)
                     .fontColor(Light.ACCENT)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => { this.viewPreset(preset).catch((_err: Object) => {}); })
                   Text('复制')
                     .fontSize(12)
                     .fontColor(Light.ACCENT)
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => { this.startCopyPreset(preset); })
                   if (!presetIsBundled(preset)) {
                     Text('删除')
                       .fontSize(12)
                       .fontColor(Light.DANGER)
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                       .onClick(() => { this.deletePreset(preset.id).catch((_err: Object) => {}); })
                   }
                 }
@@ -13751,7 +13894,7 @@ export struct MobileShell {
                       .layoutWeight(1)
                       .backgroundColor(Light.SURFACE)
                       .fontColor(Light.TEXT_SECONDARY)
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                       .onClick(() => { this.presetFromId = ''; })
                     Button('确认复制')
                       .fontSize(12)
@@ -13760,7 +13903,7 @@ export struct MobileShell {
                       .backgroundColor(Light.ACCENT)
                       .fontColor(Light.ON_ACCENT)
                       .enabled(this.presetCopyId.trim().length > 0 && this.presetCopyName.trim().length > 0)
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                       .onClick(() => { this.confirmCopyPreset().catch((_err: Object) => {}); })
                   }
                   .width('100%')
@@ -13782,7 +13925,7 @@ export struct MobileShell {
                     Text('关闭')
                       .fontSize(12)
                       .fontColor(Light.ACCENT)
-                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                       .onClick(() => {
                         this.presetViewId = '';
                         this.presetViewText = '';
@@ -13790,7 +13933,7 @@ export struct MobileShell {
                   }
                   .width('100%')
                   Text(this.presetViewText)
-                    .fontSize(11)
+                    .fontSize(12)
                     .lineHeight(16)
                     .fontColor(Light.TEXT_SECONDARY)
                     .width('100%')
@@ -13806,14 +13949,14 @@ export struct MobileShell {
             }
             .width('100%')
             .padding(12)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .backgroundColor(Light.SURFACE)
             .border({ width: 0.5, color: Light.BORDER })
             .alignItems(HorizontalAlign.Start)
           }, (preset: AgentPresetRow) => preset.id)
         }
         Text('可复制任意预设创建自定义版本；随附预设不可删除。')
-          .fontSize(11)
+          .fontSize(12)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
           .padding({ left: 4, right: 4 })
@@ -13852,7 +13995,7 @@ export struct MobileShell {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (item.userSet) {
               Text('已修改')
-                .fontSize(10)
+                .fontSize(12)
                 .fontColor(Light.WARNING)
                 .padding({ left: 5, right: 5, top: 1, bottom: 1 })
                 .borderRadius(6)
@@ -13878,12 +14021,12 @@ export struct MobileShell {
       .constraintSize({ minHeight: 60 })
       .padding({ left: 16, right: 14, top: 10, bottom: 10 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.openGeneralItemSheet(item); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 16, right: 16 })
       }
@@ -13920,9 +14063,9 @@ export struct MobileShell {
             }, (item: SettingItem) => item.key)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         }
@@ -13953,7 +14096,7 @@ export struct MobileShell {
           if (item.userSet) {
             Row() {
               Text('已修改')
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor(Light.WARNING)
                 .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                 .borderRadius(7)
@@ -13978,7 +14121,7 @@ export struct MobileShell {
               .fontSize(17)
               .fontColor(Light.TEXT)
               .backgroundColor(Light.SURFACE_ALT)
-              .borderRadius(16)
+              .borderRadius(RADIUS_TILE)
               .height(56)
               .width('100%')
               .enabled(item.hostWritable && !item.readOnly)
@@ -14011,7 +14154,7 @@ export struct MobileShell {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     if (choice.label.length > 0 && choice.label !== choice.value) {
                       Text(choice.value)
-                        .fontSize(11)
+                        .fontSize(12)
                         .fontColor(Light.TEXT_TERTIARY)
                     }
                   }
@@ -14021,7 +14164,7 @@ export struct MobileShell {
                     .checked(this.generalItemDraft === choice.value)
                     .radioStyle({
                       checkedBackgroundColor: this.systemAccentSolid(),
-                      uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
+                      uncheckedBorderColor: Light.CONTROL_BORDER,
                       indicatorColor: '#FFFFFF'
                     })
                     .width(24)
@@ -14057,7 +14200,7 @@ export struct MobileShell {
                     .checked(this.generalItemDraft === opt)
                     .radioStyle({
                       checkedBackgroundColor: this.systemAccentSolid(),
-                      uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
+                      uncheckedBorderColor: Light.CONTROL_BORDER,
                       indicatorColor: '#FFFFFF'
                     })
                     .width(24)
@@ -14089,15 +14232,15 @@ export struct MobileShell {
 
           if ((!item.hostWritable || item.readOnly) && item.kind !== SettingKind.INFO) {
             Text(item.hostWritable ? '此设置形态暂不支持在手机端编辑。' : 'Host 不允许修改这一项。')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
               .width('100%')
           }
         }
         .width('100%')
         .padding(16)
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .alignItems(HorizontalAlign.Start)
@@ -14301,7 +14444,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.ACCENT_SOFT_2)
           .alignItems(VerticalAlign.Top)
         }
@@ -14318,7 +14461,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.DANGER_SOFT)
           .alignItems(VerticalAlign.Top)
         }
@@ -14332,7 +14475,7 @@ export struct MobileShell {
             }
             .width(42)
             .height(42)
-            .borderRadius(14)
+            .borderRadius(RADIUS_PILL)
             .backgroundColor(this.nativeDark ? '#20304A' : '#E6EEFF')
 
             Column({ space: 3 }) {
@@ -14355,7 +14498,7 @@ export struct MobileShell {
                 .fontWeight(600)
                 .fontColor(Light.ACCENT)
               SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor([Light.ACCENT])
             }
             .height(34)
@@ -14363,22 +14506,22 @@ export struct MobileShell {
             .borderRadius(17)
             .backgroundColor(Light.ACCENT_SOFT)
             .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onClick(() => { this.openPermissionSheet('default'); })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
           Text('对应 Host 设置 permission.defaultPreset，影响之后创建的新会话。')
-            .fontSize(11)
+            .fontSize(12)
             .lineHeight(16)
             .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
         }
         .width('100%')
         .padding(14)
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .alignItems(HorizontalAlign.Start)
@@ -14393,7 +14536,7 @@ export struct MobileShell {
             }
             .width(42)
             .height(42)
-            .borderRadius(14)
+            .borderRadius(RADIUS_PILL)
             .backgroundColor(this.nativeDark ? '#20304A' : '#E6EEFF')
 
             Column({ space: 3 }) {
@@ -14418,7 +14561,7 @@ export struct MobileShell {
                 .fontWeight(600)
                 .fontColor(this.snap.selectedSessionId.length > 0 ? Light.ACCENT : Light.TEXT_TERTIARY)
               SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(11)
+                .fontSize(12)
                 .fontColor([this.snap.selectedSessionId.length > 0 ? Light.ACCENT : Light.TEXT_TERTIARY])
             }
             .height(34)
@@ -14428,22 +14571,22 @@ export struct MobileShell {
               ? Light.ACCENT_SOFT : (this.nativeDark ? '#222533' : '#F1F3F7'))
             .alignItems(VerticalAlign.Center)
             .enabled(this.snap.selectedSessionId.length > 0)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onClick(() => { this.openPermissionSheet('session'); })
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
           Text('通过 Host 权限预设接口切换当前会话权限，需要先选中会话。')
-            .fontSize(11)
+            .fontSize(12)
             .lineHeight(16)
             .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
         }
         .width('100%')
         .padding(14)
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .alignItems(HorizontalAlign.Start)
@@ -14456,10 +14599,10 @@ export struct MobileShell {
           .fontWeight(600)
           .height(44)
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .backgroundColor(Light.ACCENT_SOFT)
           .fontColor(Light.ACCENT)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
           .onClick(() => {
             this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
           })
@@ -14605,7 +14748,7 @@ export struct MobileShell {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(subtitle)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -14620,12 +14763,12 @@ export struct MobileShell {
       .height(64)
       .padding({ left: 18, right: 16 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.openDiagnosticsPage(page); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -14652,9 +14795,9 @@ export struct MobileShell {
             'logs', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -14674,7 +14817,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.ACCENT_SOFT_2)
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
@@ -14709,7 +14852,7 @@ export struct MobileShell {
               .fontColor(Light.TEXT)
               .layoutWeight(1)
             Text(`流 ${this.snap.activeStreams} · 待发 ${this.snap.outbox}`)
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
           }
           .width('100%')
@@ -14717,11 +14860,11 @@ export struct MobileShell {
 
           Divider()
             .strokeWidth(0.8)
-            .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+            .color(Light.HAIRLINE)
 
           Column({ space: 4 }) {
             Text('Host 地址')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
             Text(this.snap.authority.length > 0 ? this.snap.authority : '未知 Host 地址')
               .fontSize(14)
@@ -14747,7 +14890,7 @@ export struct MobileShell {
             }
             .width('100%')
             .padding(12)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .backgroundColor(Light.DANGER_SOFT)
             .alignItems(VerticalAlign.Top)
           }
@@ -14765,15 +14908,15 @@ export struct MobileShell {
             }
             .width('100%')
             .padding(12)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .backgroundColor(Light.ACCENT_SOFT_2)
             .alignItems(VerticalAlign.Top)
           }
         }
         .width('100%')
         .padding(16)
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .alignItems(HorizontalAlign.Start)
@@ -14813,8 +14956,8 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(14)
-          .borderRadius(22)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .alignItems(VerticalAlign.Center)
         } else {
@@ -14852,9 +14995,9 @@ export struct MobileShell {
             }, (eventType: string) => eventType)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         }
@@ -14894,18 +15037,18 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(14)
-          .borderRadius(22)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .alignItems(VerticalAlign.Center)
         } else {
           Column({ space: 8 }) {
             Text(`最近 ${Math.min(25, this.snap.trace.length)} 条 / 共 ${this.snap.trace.length} 条`)
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
               .width('100%')
             Text(this.snap.trace.slice(Math.max(0, this.snap.trace.length - 25)).join('\n'))
-              .fontSize(11)
+              .fontSize(12)
               .lineHeight(17)
               .fontColor(Light.TEXT_SECONDARY)
               .width('100%')
@@ -14914,8 +15057,8 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(14)
-          .borderRadius(22)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .borderRadius(RADIUS_CARD)
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           .alignItems(HorizontalAlign.Start)
@@ -15076,7 +15219,7 @@ export struct MobileShell {
           this.SystemRadioRow('theme', 'dark', '深色', '', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -15106,7 +15249,7 @@ export struct MobileShell {
           this.SystemRadioRow('style', UiStyle.DSH, '官方 DSH', '保留完整官方 Web 界面', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
@@ -15269,12 +15412,12 @@ export struct MobileShell {
       .height(60)
       .padding({ left: 18, right: 14 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.openNewSessionPage(page); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 14 })
       }
@@ -15292,9 +15435,9 @@ export struct MobileShell {
           this.NewSessionOptionRow('会话权限', 'permission', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -15330,7 +15473,7 @@ export struct MobileShell {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (model.providerName.length > 0 || model.provider.length > 0) {
             Text(model.providerName.length > 0 ? model.providerName : model.provider)
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -15355,12 +15498,12 @@ export struct MobileShell {
           ? (this.nativeDark ? [['#1C2A45', 0], ['#25213D', 1]] : [['#EFF5FF', 0], ['#F5F1FF', 1]])
           : (this.nativeDark ? [['#181A21', 0], ['#181A21', 1]] : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.pickNewSessionModel(model); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -15388,9 +15531,9 @@ export struct MobileShell {
                 }, (model: ModelOption) => `new-pick:${group.key}/${model.provider}/${model.modelId}`)
               }
               .width('100%')
-              .borderRadius(22)
+              .borderRadius(RADIUS_CARD)
               .clip(true)
-              .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+              .backgroundColor(Light.SURFACE_ELEVATED)
               .border({ width: 0.8, color: Light.BORDER })
               .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
             }
@@ -15529,7 +15672,7 @@ export struct MobileShell {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(subtitle)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -15544,14 +15687,14 @@ export struct MobileShell {
       .height(64)
       .padding({ left: 18, right: 16 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         this.openPairingPage(page);
       })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -15573,8 +15716,8 @@ export struct MobileShell {
     }
     .width('100%')
     .padding(12)
-    .borderRadius(16)
-    .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+    .borderRadius(RADIUS_TILE)
+    .backgroundColor(Light.FIELD_BG)
     .alignItems(VerticalAlign.Top)
   }
 
@@ -15594,9 +15737,9 @@ export struct MobileShell {
             '让其他设备扫描二维码或输入配对码连接本机', 'local', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -15604,7 +15747,7 @@ export struct MobileShell {
         .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
         Text('配对成功后，主机会出现在「主机」列表，可直接切换并接管远端会话。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -15645,7 +15788,7 @@ export struct MobileShell {
             if (this.ossCode.length > 0) {
               Column({ space: 5 }) {
                 Text('8 位验证码')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_SECONDARY)
                 Text(this.ossCode)
                   .fontSize(28)
@@ -15653,14 +15796,14 @@ export struct MobileShell {
                   .fontColor(Light.TEXT)
                   .letterSpacing(4)
                 Text('请把这个验证码告诉对方，并在对方设备上确认绑定')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_SECONDARY)
                   .textAlign(TextAlign.Center)
               }
               .width('100%')
               .padding(14)
-              .borderRadius(16)
-              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+              .borderRadius(RADIUS_TILE)
+              .backgroundColor(Light.FIELD_BG)
               .alignItems(HorizontalAlign.Center)
             }
             if (this.pairingNote.length > 0) {
@@ -15670,7 +15813,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -15691,8 +15834,8 @@ export struct MobileShell {
               .fontSize(13)
               .fontColor(Light.TEXT)
               .placeholderColor(Light.TEXT_TERTIARY)
-              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
-              .borderRadius(14)
+              .backgroundColor(Light.FIELD_BG)
+              .borderRadius(RADIUS_PILL)
               .height(46)
               .padding({ left: 14, right: 14 })
               .width('100%')
@@ -15705,8 +15848,8 @@ export struct MobileShell {
               .fontSize(13)
               .fontColor(Light.TEXT)
               .placeholderColor(Light.TEXT_TERTIARY)
-              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
-              .borderRadius(14)
+              .backgroundColor(Light.FIELD_BG)
+              .borderRadius(RADIUS_PILL)
               .height(46)
               .padding({ left: 14, right: 14 })
               .width('100%')
@@ -15718,7 +15861,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -15740,7 +15883,7 @@ export struct MobileShell {
                   .fontWeight(600)
                   .fontColor(Light.TEXT)
                 Text('仅分享给可信设备，扫码后可直连')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_SECONDARY)
               }
               .alignItems(HorizontalAlign.Start)
@@ -15751,8 +15894,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
 
             if (this.hostPairRunning && this.hostPairUri.length > 0) {
@@ -15774,7 +15917,7 @@ export struct MobileShell {
                 }
                 if (this.hostPairExpires > 0) {
                   Text(`有效期至 ${this.clockLabel(this.hostPairExpires)}`)
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Light.TEXT_TERTIARY)
                 }
               }
@@ -15789,7 +15932,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 18, right: 18, top: 18, bottom: 16 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -15799,7 +15942,7 @@ export struct MobileShell {
         }
 
         Text('配对成功后，主机会出现在「主机」列表，可直接切换并接管远端会话。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -15976,13 +16119,13 @@ export struct MobileShell {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (page === 'headset') {
             Text(this.headsetVoiceText(this.headsetVoiceStatus))
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           } else {
             Text(this.deviceAuthorized ? '已授权 · 可通过无线调试操作本机' : '未连接 · 需要无线调试授权')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(this.deviceAuthorized ? Light.SUCCESS : Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -15998,12 +16141,12 @@ export struct MobileShell {
       .height(64)
       .padding({ left: 18, right: 16 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.openDevicePage(page); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -16025,8 +16168,8 @@ export struct MobileShell {
     }
     .width('100%')
     .padding(12)
-    .borderRadius(16)
-    .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+    .borderRadius(RADIUS_TILE)
+    .backgroundColor(Light.FIELD_BG)
     .alignItems(VerticalAlign.Top)
   }
 
@@ -16039,9 +16182,9 @@ export struct MobileShell {
           this.DeviceMethodRow('无线调试', 'wireless', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -16049,7 +16192,7 @@ export struct MobileShell {
         .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
         Text('授权后 AI 可在当前对话中通过无线调试操作本机；仅在你信任的任务中使用。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -16101,8 +16244,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
             if (this.deviceNote.length > 0) {
               this.DeviceNoteCard()
@@ -16111,7 +16254,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -16149,7 +16292,7 @@ export struct MobileShell {
                 .borderRadius(13)
                 .backgroundColor(this.nativeDark ? '#1F2B44' : '#EAF2FF')
                 .opacity(this.deviceDiscovering ? 0.5 : 1)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => {
                   if (!this.deviceDiscovering) {
                     this.discoverDevicePort().catch((_err: Object) => {});
@@ -16164,8 +16307,8 @@ export struct MobileShell {
               .fontSize(14)
               .fontColor(Light.TEXT)
               .placeholderColor(Light.TEXT_TERTIARY)
-              .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
-              .borderRadius(14)
+              .backgroundColor(Light.FIELD_BG)
+              .borderRadius(RADIUS_PILL)
               .height(46)
               .padding({ left: 14, right: 14 })
               .width('100%')
@@ -16173,7 +16316,7 @@ export struct MobileShell {
                 this.devicePort = value.replace(/[^0-9]/g, '').slice(0, 5);
               })
             Text('开启路径：设置 → 系统 → 开发者选项 → 无线调试（需连接 Wi-Fi）')
-              .fontSize(11)
+              .fontSize(12)
               .lineHeight(17)
               .fontColor(Light.TEXT_TERTIARY)
               .width('100%')
@@ -16185,7 +16328,7 @@ export struct MobileShell {
                   .fontWeight(600)
                   .fontColor(Light.TEXT)
                 Text('启动时自动连接上次授权的设备')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_SECONDARY)
               }
               .alignItems(HorizontalAlign.Start)
@@ -16198,8 +16341,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
 
             if (this.deviceNote.length > 0) {
@@ -16209,7 +16352,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -16220,7 +16363,7 @@ export struct MobileShell {
 
         if (this.devicePage !== 'headset') {
           Text('授权后 AI 可在当前对话中通过无线调试操作本机；仅在你信任的任务中使用。')
-            .fontSize(11)
+            .fontSize(12)
             .lineHeight(16)
             .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
@@ -16407,7 +16550,7 @@ export struct MobileShell {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (page === 'cloud') {
             Text('华为账号云同步、上传/拉取与云备份')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -16417,13 +16560,13 @@ export struct MobileShell {
                 : (this.floatingSessionTitle.length > 0
                   ? this.floatingSessionTitle : `已开启 · ${this.floatingPhaseLabel()}`))
               : '在其他应用上方显示任务状态')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(this.floatingEnabled ? Light.SUCCESS : Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
           } else {
             Text('后台继续任务与会话防截屏')
-              .fontSize(11)
+              .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -16439,12 +16582,12 @@ export struct MobileShell {
       .height(64)
       .padding({ left: 18, right: 16 })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => { this.openHarmonyPage(page); })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -16466,8 +16609,8 @@ export struct MobileShell {
     }
     .width('100%')
     .padding(12)
-    .borderRadius(16)
-    .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+    .borderRadius(RADIUS_TILE)
+    .backgroundColor(Light.FIELD_BG)
     .alignItems(VerticalAlign.Top)
   }
 
@@ -16481,9 +16624,9 @@ export struct MobileShell {
           this.HarmonyMethodRow('后台与隐私', 'privacy', true)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -16491,7 +16634,7 @@ export struct MobileShell {
         .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
         Text('云同步使用 Host 原生云同步面板；悬浮球开关、防截屏与外观直接写入 Host 配置。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -16532,7 +16675,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -16560,7 +16703,7 @@ export struct MobileShell {
                     .width('100%')
                   Text(this.floatingContent.length > 0 ? this.floatingContent
                     : `${this.floatingPhaseLabel()} · 执行中 ${this.floatingRunning} · 待授权 ${this.floatingWaiting}`)
-                    .fontSize(11)
+                    .fontSize(12)
                     .fontColor(Light.TEXT_SECONDARY)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -16582,8 +16725,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
 
             Row({ space: 8 }) {
@@ -16597,8 +16740,8 @@ export struct MobileShell {
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                 .borderRadius(12)
                 .backgroundColor(this.floatingOpacity === 100 ? Light.ACCENT_SOFT
-                  : (this.nativeDark ? '#1F2129' : '#F5F7FB'))
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                  : (Light.FIELD_BG))
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => { this.saveFloating({ 'opacity': 100 }).catch((_err: Object) => {}); })
               Text('85%')
                 .fontSize(12)
@@ -16606,8 +16749,8 @@ export struct MobileShell {
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                 .borderRadius(12)
                 .backgroundColor(this.floatingOpacity === 85 ? Light.ACCENT_SOFT
-                  : (this.nativeDark ? '#1F2129' : '#F5F7FB'))
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                  : (Light.FIELD_BG))
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => { this.saveFloating({ 'opacity': 85 }).catch((_err: Object) => {}); })
               Text('70%')
                 .fontSize(12)
@@ -16615,8 +16758,8 @@ export struct MobileShell {
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                 .borderRadius(12)
                 .backgroundColor(this.floatingOpacity === 70 ? Light.ACCENT_SOFT
-                  : (this.nativeDark ? '#1F2129' : '#F5F7FB'))
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                  : (Light.FIELD_BG))
+                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                 .onClick(() => { this.saveFloating({ 'opacity': 70 }).catch((_err: Object) => {}); })
             }
             .width('100%')
@@ -16635,8 +16778,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 10, top: 6, bottom: 6 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
 
             if (this.floatingNote.length > 0) {
@@ -16646,7 +16789,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -16668,7 +16811,7 @@ export struct MobileShell {
                   .fontWeight(600)
                   .fontColor(Light.TEXT)
                 Text('切到后台时保持会话运行，系统可能显示通知')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_SECONDARY)
                   .maxLines(2)
               }
@@ -16683,8 +16826,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
 
             Row({ space: 10 }) {
@@ -16694,7 +16837,7 @@ export struct MobileShell {
                   .fontWeight(600)
                   .fontColor(Light.TEXT)
                 Text('截屏与录屏显示黑屏')
-                  .fontSize(11)
+                  .fontSize(12)
                   .fontColor(Light.TEXT_SECONDARY)
               }
               .alignItems(HorizontalAlign.Start)
@@ -16708,8 +16851,8 @@ export struct MobileShell {
             }
             .width('100%')
             .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor(this.nativeDark ? '#1F2129' : '#F5F7FB')
+            .borderRadius(RADIUS_TILE)
+            .backgroundColor(Light.FIELD_BG)
             .alignItems(VerticalAlign.Center)
 
             if (this.floatingNote.length > 0) {
@@ -16719,7 +16862,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 20, right: 20, top: 20, bottom: 20 })
           .borderRadius(26)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 8 })
           .alignItems(HorizontalAlign.Start)
@@ -16731,7 +16874,7 @@ export struct MobileShell {
         Text(this.harmonyPage === 'cloud' ? '云同步使用 Host 原生云同步面板。'
           : (this.harmonyPage === 'floating' ? '悬浮球开关与外观直接写入 Host 配置。'
             : '后台与防截屏设置直接写入 Host 配置。'))
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -16833,14 +16976,14 @@ export struct MobileShell {
     Column()
       .width(28)
       .height(28)
-      .borderRadius(14)
+      .borderRadius(RADIUS_PILL)
       .backgroundColor(color)
       .border({
         width: this.floatingBg.toLowerCase() === color.toLowerCase() ? 2 : 0.8,
         color: this.floatingBg.toLowerCase() === color.toLowerCase() ? Light.TEXT : Light.TILE_BORDER
       })
       .responseRegion({ x: -8, y: -8, width: 44, height: 44 })
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
       .onClick(() => {
         this.saveFloating({ 'bgColor': color }).catch((_err: Object) => {});
       })
@@ -17090,7 +17233,7 @@ export struct MobileShell {
         }
         .width('100%')
         .padding(12)
-        .borderRadius(16)
+        .borderRadius(RADIUS_TILE)
         .backgroundColor(Light.ACCENT_SOFT_2)
         .alignItems(VerticalAlign.Top)
 
@@ -17109,13 +17252,13 @@ export struct MobileShell {
           TextInput({ text: this.addModelRoute, placeholder: 'my-gateway' })
             .fontSize(14)
             .fontColor(Light.TEXT)
-            .backgroundColor(this.nativeDark ? '#222533' : '#F4F6FA')
-            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_MUTED)
+            .borderRadius(RADIUS_PILL)
             .height(46)
             .width('100%')
             .onChange((value: string) => { this.addModelRoute = value.trim(); })
           Text('小写字母、数字与连字符，同时作为设置键与凭据引用名。')
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
 
@@ -17127,8 +17270,8 @@ export struct MobileShell {
           TextInput({ text: this.addModelName, placeholder: '我的模型服务' })
             .fontSize(14)
             .fontColor(Light.TEXT)
-            .backgroundColor(this.nativeDark ? '#222533' : '#F4F6FA')
-            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_MUTED)
+            .borderRadius(RADIUS_PILL)
             .height(46)
             .width('100%')
             .onChange((value: string) => { this.addModelName = value; })
@@ -17141,8 +17284,8 @@ export struct MobileShell {
           TextInput({ text: this.addModelBaseUrl, placeholder: baseURLPlaceholder(this.addModelApi) })
             .fontSize(14)
             .fontColor(Light.TEXT)
-            .backgroundColor(this.nativeDark ? '#222533' : '#F4F6FA')
-            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_MUTED)
+            .borderRadius(RADIUS_PILL)
             .height(46)
             .width('100%')
             .onChange((value: string) => { this.addModelBaseUrl = value; })
@@ -17159,7 +17302,7 @@ export struct MobileShell {
               .fontColor(Light.WARNING)
               .width('100%')
               .padding(12)
-              .borderRadius(14)
+              .borderRadius(RADIUS_PILL)
               .backgroundColor(Light.WARNING_SOFT)
           } else {
             Scroll() {
@@ -17172,9 +17315,9 @@ export struct MobileShell {
                     .padding({ left: 13, right: 13, top: 9, bottom: 9 })
                     .borderRadius(15)
                     .backgroundColor(this.addModelApi === api
-                      ? Light.ACCENT_SOFT : (this.nativeDark ? '#222533' : '#F4F6FA'))
+                      ? Light.ACCENT_SOFT : (Light.SURFACE_MUTED))
                     .animation({ duration: 220, curve: Curve.EaseOut })
-                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+                    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
                     .onClick(() => { this.addModelApi = api; })
                 }, (api: string) => api)
               }
@@ -17186,8 +17329,8 @@ export struct MobileShell {
         }
         .width('100%')
         .padding(16)
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .alignItems(HorizontalAlign.Start)
@@ -17210,8 +17353,8 @@ export struct MobileShell {
           TextInput({ text: this.addModelId, placeholder: '例如 deepseek-chat' })
             .fontSize(14)
             .fontColor(Light.TEXT)
-            .backgroundColor(this.nativeDark ? '#222533' : '#F4F6FA')
-            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_MUTED)
+            .borderRadius(RADIUS_PILL)
             .height(46)
             .width('100%')
             .onChange((value: string) => { this.addModelId = value; })
@@ -17224,8 +17367,8 @@ export struct MobileShell {
           TextInput({ text: this.addModelDisplay, placeholder: '例如 DeepSeek Chat' })
             .fontSize(14)
             .fontColor(Light.TEXT)
-            .backgroundColor(this.nativeDark ? '#222533' : '#F4F6FA')
-            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_MUTED)
+            .borderRadius(RADIUS_PILL)
             .height(46)
             .width('100%')
             .onChange((value: string) => { this.addModelDisplay = value; })
@@ -17239,16 +17382,16 @@ export struct MobileShell {
             .type(InputType.Password)
             .fontSize(14)
             .fontColor(Light.TEXT)
-            .backgroundColor(this.nativeDark ? '#222533' : '#F4F6FA')
-            .borderRadius(14)
+            .backgroundColor(Light.SURFACE_MUTED)
+            .borderRadius(RADIUS_PILL)
             .height(46)
             .width('100%')
             .onChange((value: string) => { this.addModelKey = value; })
         }
         .width('100%')
         .padding(16)
-        .borderRadius(22)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .borderRadius(RADIUS_CARD)
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .alignItems(HorizontalAlign.Start)
@@ -17263,7 +17406,7 @@ export struct MobileShell {
             .fontColor(this.addModelNote.indexOf('已添加') === 0 ? Light.SUCCESS : Light.DANGER)
             .width('100%')
             .padding(12)
-            .borderRadius(16)
+            .borderRadius(RADIUS_TILE)
             .backgroundColor(this.addModelNote.indexOf('已添加') === 0
               ? Light.SUCCESS_SOFT : Light.DANGER_SOFT)
         }
@@ -17277,7 +17420,7 @@ export struct MobileShell {
             .layoutWeight(1)
             .backgroundColor(this.nativeDark ? '#2A2D38' : '#FFFFFF')
             .fontColor(Light.TEXT_SECONDARY)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onClick(() => { this.showSheet('modelsettings'); })
           Button(this.addModelBusy ? '正在保存…' : '添加')
             .fontSize(13)
@@ -17288,7 +17431,7 @@ export struct MobileShell {
             .backgroundColor(Light.ACCENT)
             .fontColor(Light.ON_ACCENT)
             .enabled(!this.addModelBusy)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.95 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onClick(() => { this.submitAddModel().catch((_err: Object) => {}); })
         }
         .width('100%')
@@ -17317,7 +17460,7 @@ export struct MobileShell {
       Column({ space: 10 }) {
         if (this.openedGroupCwd.length > 0) {
           Text(this.openedGroupCwd)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_TERTIARY)
             .width('100%')
             .padding({ left: 4, right: 4 })
@@ -17340,17 +17483,17 @@ export struct MobileShell {
               }
               .width('100%')
 
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
               .onClick(() => { this.openSession(item); })
             }, (item: SessionListItem) => item.id)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .backgroundColor(Light.SURFACE)
           .border({ width: 0.5, color: Light.BORDER })
         }
         Text('点击会话后会加载历史记录，并在原会话内继续发送消息。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -17379,7 +17522,7 @@ export struct MobileShell {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.activeHostId.length === 0 && this.localWorkspacePath().length > 0
             ? 'Host 沙箱默认工作区' : '使用 Host 默认工作区')
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -17389,12 +17532,12 @@ export struct MobileShell {
 
         if (this.selectedWorkspacePath.length === 0) {
           Text('当前')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+            .backgroundColor(Light.ACCENT_BADGE_BG)
         }
       }
       .width('100%')
@@ -17411,14 +17554,14 @@ export struct MobileShell {
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         this.selectDefaultWorkspace();
       })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -17438,7 +17581,7 @@ export struct MobileShell {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(`${row.path} · ${row.sessionCount} 个会话`)
-            .fontSize(11)
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -17448,12 +17591,12 @@ export struct MobileShell {
 
         if (row.path === this.selectedWorkspacePath) {
           Text('当前')
-            .fontSize(11)
+            .fontSize(12)
             .fontWeight(600)
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(this.nativeDark ? '#24365E' : '#E6EEFF')
+            .backgroundColor(Light.ACCENT_BADGE_BG)
         }
       }
       .width('100%')
@@ -17470,14 +17613,14 @@ export struct MobileShell {
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
       .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
         this.chooseWorkspaceRow(row).catch((_err: Object) => {});
       })
 
       if (!last) {
         Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .color(Light.HAIRLINE)
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -17569,7 +17712,7 @@ export struct MobileShell {
           }
           .width('100%')
           .padding(12)
-          .borderRadius(16)
+          .borderRadius(RADIUS_TILE)
           .backgroundColor(Light.ACCENT_SOFT_2)
           .alignItems(VerticalAlign.Top)
         }
@@ -17581,9 +17724,9 @@ export struct MobileShell {
           }, (row: WorkspaceRow) => `ws:${row.id}`)
         }
         .width('100%')
-        .borderRadius(22)
+        .borderRadius(RADIUS_CARD)
         .clip(true)
-        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .backgroundColor(Light.SURFACE_ELEVATED)
         .border({ width: 0.8, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
@@ -17600,7 +17743,7 @@ export struct MobileShell {
         }
 
         Text('选择工作区后，新会话会在该目录下创建；创建只登记目录，不会改动目录里的文件。')
-          .fontSize(11)
+          .fontSize(12)
           .lineHeight(16)
           .fontColor(Light.TEXT_TERTIARY)
           .width('100%')
@@ -17646,7 +17789,7 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .accessibilityText('关闭')
@@ -17671,7 +17814,7 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .accessibilityText('返回')
@@ -17916,7 +18059,7 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .accessibilityText('关闭主机选择')
@@ -18013,9 +18156,9 @@ export struct MobileShell {
             }, (host: MobileHostInfo) => `pick:${host.id}`)
           }
           .width('100%')
-          .borderRadius(22)
+          .borderRadius(RADIUS_CARD)
           .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .backgroundColor(Light.SURFACE_ELEVATED)
           .border({ width: 0.8, color: Light.BORDER })
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
@@ -18037,8 +18180,8 @@ export struct MobileShell {
               .layoutWeight(1)
               .backgroundColor(Light.TILE_BG)
               .border({ width: 0.5, color: Light.TILE_BORDER })
-              .borderRadius(14)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+              .borderRadius(RADIUS_PILL)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
               .onClick(() => {
                 this.loadHosts().catch((_err: Object) => {});
               })
@@ -18049,8 +18192,8 @@ export struct MobileShell {
               .height(40)
               .layoutWeight(1)
               .backgroundColor(Light.ACCENT_SOFT)
-              .borderRadius(14)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+              .borderRadius(RADIUS_PILL)
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
               .onClick(() => {
                 this.startOrRefresh(true).catch((_err: Object) => {});
               })
@@ -18073,7 +18216,7 @@ export struct MobileShell {
             .height(42)
             .width('100%')
             .backgroundColor(Light.ACCENT_SOFT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.97 })
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onClick(() => {
               this.hostPickerOpen = false;
               this.openPairingSheet();
