@@ -506,7 +506,7 @@ export struct MobileShell {
   @State private modelFromSettings: boolean = false;
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
   @State private settingsTab: string = '';
-  /** 模型设置子页标识：'' = 首页，models = 可用模型，providers = 模型提供方，credentials = 凭据。 */
+  /** 模型设置子页标识：'' = 首页，models = 可用模型，add = 添加模型方式选择，providers = 第三方模型提供商，credentials = 自定义模型 API。 */
   @State private modelsPage: string = '';
   /** 诊断与日志子页标识：'' = 首页，status = 连接状态，events = 未识别事件，logs = 运行日志。 */
   @State private diagnosticsPage: string = '';
@@ -1580,7 +1580,7 @@ export struct MobileShell {
     this.showSheet('plugins');
   }
 
-  /** 打开模型设置的二级页（models=可用模型，providers=模型提供方，credentials=凭据）。 */
+  /** 打开模型设置的二级页（models=可用模型，add=添加模型方式选择，providers=第三方模型提供商，credentials=自定义模型 API）。 */
   private openModelsPage(page: string): void {
     if (page === 'credentials') {
       this.credentialEditing = '';
@@ -1589,6 +1589,34 @@ export struct MobileShell {
       this.hub.refreshSettings().catch((_err: Object) => {});
     }
     this.modelsPage = page;
+  }
+
+  /** 模型设置各层的固定顺序，用于决定横向滑入/滑出方向。 */
+  private modelsPageIndex(): number {
+    if (this.sheet === 'addmodel') {
+      return 5;
+    }
+    if (this.modelsPage === 'models') {
+      return 1;
+    }
+    if (this.modelsPage === 'add') {
+      return 2;
+    }
+    if (this.modelsPage === 'providers') {
+      return 3;
+    }
+    if (this.modelsPage === 'credentials') {
+      return 4;
+    }
+    return 0;
+  }
+
+  private modelsLayerOffset(index: number): string {
+    const current: number = this.modelsPageIndex();
+    if (current === index) {
+      return '0%';
+    }
+    return index > current ? '28%' : '-28%';
   }
 
   private modelsHomeActive(): boolean {
@@ -3642,11 +3670,14 @@ export struct MobileShell {
       if (this.modelsPage === 'models') {
         return '可用模型';
       }
+      if (this.modelsPage === 'add') {
+        return '添加模型';
+      }
       if (this.modelsPage === 'providers') {
-        return '模型提供方';
+        return '第三方模型提供商';
       }
       if (this.modelsPage === 'credentials') {
-        return '凭据';
+        return '自定义模型 API';
       }
       return '模型设置';
     }
@@ -3716,13 +3747,16 @@ export struct MobileShell {
       if (this.modelsPage === 'models') {
         return '点选模型可调整思考强度或设为默认';
       }
+      if (this.modelsPage === 'add') {
+        return '选择第三方模型提供商或自定义模型 API';
+      }
       if (this.modelsPage === 'providers') {
-        return '自定义路由、端点与凭据引用';
+        return '接入中转站或自部署服务，配置端点与模型';
       }
       if (this.modelsPage === 'credentials') {
-        return '查看、修改或清除 Host 凭据引用';
+        return '填写 API Key 或管理 Host 凭据引用';
       }
-      return '默认模型、可用模型、提供方与凭据';
+      return '默认模型与可用模型';
     }
     if (this.sheet === 'plugins') {
       return '查看已安装插件的启用状态与运行阶段';
@@ -3921,6 +3955,10 @@ export struct MobileShell {
       this.sheet = 'modelsettings';
       return;
     }
+    if (this.sheet === 'modelsettings' && (this.modelsPage === 'providers' || this.modelsPage === 'credentials')) {
+      this.modelsPage = 'add';
+      return;
+    }
     if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
       this.modelsPage = '';
       return;
@@ -3959,16 +3997,6 @@ export struct MobileShell {
     if (this.sheet === 'harmony' && this.harmonyPage.length > 0) {
       this.backHarmonyPage();
     }
-  }
-
-  private credentialSummary(): string {
-    let configured: number = 0;
-    for (let i = 0; i < this.snap.credentials.length; i++) {
-      if (this.snap.credentials[i].configured) {
-        configured++;
-      }
-    }
-    return `${configured} / ${this.snap.credentials.length} 已配置`;
   }
 
   private actionError(note: ActionNotice, okCodes: string[]): string {
@@ -11811,7 +11839,7 @@ export struct MobileShell {
     .width('100%')
   }
 
-  /** 模型设置首页：极简四行入口，模型目录、提供方与凭据明细收进子页。 */
+  /** 模型设置首页：极简两行入口，添加模型走底部光感按钮与选择子页，目录、提供方与凭据收进子页。 */
   @Builder
   SettingsModelsContent() {
     Scroll() {
@@ -11820,14 +11848,7 @@ export struct MobileShell {
           this.ModelsHomeRow('默认模型', this.defaultModelSummary(), 'default', false)
           this.ModelsHomeRow('可用模型',
             this.snap.models.length > 0 ? `${this.snap.models.length} 个模型可选` : '连接 Host 后读取模型目录',
-            'models', false)
-          this.ModelsHomeRow('模型提供方',
-            this.snap.piAiProviders.length > 0
-              ? `${this.snap.piAiProviders.length} 个自定义提供方` : '未配置自定义提供方',
-            'providers', false)
-          this.ModelsHomeRow('凭据',
-            this.snap.credentials.length > 0 ? this.credentialSummary() : '填写 API Key 等模型凭据',
-            'credentials', true)
+            'models', true)
         }
         .width('100%')
         .borderRadius(22)
@@ -11857,6 +11878,40 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  /** 添加模型方式选择子页：第三方模型提供商或自定义模型 API。 */
+  @Builder
+  ModelsAddPickerPage() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column() {
+          this.ModelsHomeRow('第三方模型提供商', '接入中转站或自部署服务', 'providers', false)
+          this.ModelsHomeRow('自定义模型 API', '填写 API Key 管理模型凭据', 'credentials', true)
+        }
+        .width('100%')
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 24 })
@@ -15136,7 +15191,51 @@ export struct MobileShell {
       })
   }
 
-  /** 模型设置首页 <-> 可用模型 / 模型提供方 / 添加模型提供方 子页滑动容器。 */
+  /** 模型设置首页底部“添加模型”按钮：由 HdsTabs 承载系统沉浸光感。 */
+  @Builder
+  ModelsAddTabBar() {
+    Column() {
+      Button() {
+        Text('添加模型')
+          .fontSize(15)
+          .fontWeight(600)
+          .fontColor(Color.White)
+      }
+      .height(50)
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+      .onClick(() => { this.openModelsPage('add'); })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  ModelsAddButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.ModelsAddTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
+  }
+
+  /** 模型设置各层子页滑动容器：首页 / 可用模型 / 添加模型选择 / 第三方模型提供商 / 自定义模型 API / 添加提供方表单。 */
   @Builder
   ModelsSettingsStack() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -15145,7 +15244,7 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
-      .translate({ x: this.modelsHomeActive() ? '0%' : '-28%' })
+      .translate({ x: this.modelsLayerOffset(0) })
       .scale({
         x: this.modelsHomeActive() ? 1 : 0.96,
         y: this.modelsHomeActive() ? 1 : 0.96
@@ -15159,7 +15258,7 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
-      .translate({ x: this.modelsSubActive('models') ? '0%' : (this.sheet === 'addmodel' ? '-28%' : '28%') })
+      .translate({ x: this.modelsLayerOffset(1) })
       .scale({
         x: this.modelsSubActive('models') ? 1 : 0.96,
         y: this.modelsSubActive('models') ? 1 : 0.96
@@ -15170,11 +15269,26 @@ export struct MobileShell {
         ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
 
       Column() {
+        this.ModelsAddPickerPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelsLayerOffset(2) })
+      .scale({
+        x: this.modelsSubActive('add') ? 1 : 0.96,
+        y: this.modelsSubActive('add') ? 1 : 0.96
+      })
+      .opacity(this.modelsSubActive('add') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.modelsSubActive('add')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
         this.ModelsProvidersPage()
       }
       .width('100%')
       .height('100%')
-      .translate({ x: this.modelsSubActive('providers') ? '0%' : (this.sheet === 'addmodel' ? '-28%' : '28%') })
+      .translate({ x: this.modelsLayerOffset(3) })
       .scale({
         x: this.modelsSubActive('providers') ? 1 : 0.96,
         y: this.modelsSubActive('providers') ? 1 : 0.96
@@ -15185,25 +15299,11 @@ export struct MobileShell {
         ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
 
       Column() {
-        this.AddModelSheetContent()
-      }
-      .width('100%')
-      .height('100%')
-      .translate({ x: this.sheet === 'addmodel' ? '0%' : '28%' })
-      .scale({
-        x: this.sheet === 'addmodel' ? 1 : 0.96,
-        y: this.sheet === 'addmodel' ? 1 : 0.96
-      })
-      .opacity(this.sheet === 'addmodel' ? 1 : 0)
-      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
-      .hitTestBehavior(this.sheet === 'addmodel' ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
-
-      Column() {
         this.SettingsCredentialsContent()
       }
       .width('100%')
       .height('100%')
-      .translate({ x: this.modelsSubActive('credentials') ? '0%' : '28%' })
+      .translate({ x: this.modelsLayerOffset(4) })
       .scale({
         x: this.modelsSubActive('credentials') ? 1 : 0.96,
         y: this.modelsSubActive('credentials') ? 1 : 0.96
@@ -15212,6 +15312,20 @@ export struct MobileShell {
       .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
       .hitTestBehavior(this.modelsSubActive('credentials')
         ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.AddModelSheetContent()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelsLayerOffset(5) })
+      .scale({
+        x: this.sheet === 'addmodel' ? 1 : 0.96,
+        y: this.sheet === 'addmodel' ? 1 : 0.96
+      })
+      .opacity(this.sheet === 'addmodel' ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.sheet === 'addmodel' ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
     }
     .width('100%')
     .layoutWeight(1)
@@ -15966,6 +16080,8 @@ export struct MobileShell {
       } else if (this.sheet === 'settings' && this.settingsTab === 'diagnostics'
         && this.diagnosticsPage.length === 0) {
         this.DiagnosticsActionButton()
+      } else if (this.sheet === 'modelsettings' && this.modelsPage.length === 0) {
+        this.ModelsAddButton()
       }
     }
     .width('100%')
