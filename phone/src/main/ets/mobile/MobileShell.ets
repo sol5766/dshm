@@ -502,6 +502,8 @@ export struct MobileShell {
   @State private sheetReveal: boolean = false;
   private sheetRevealTimer: number = -1;
   @State private modelTarget: string = 'session';
+  /** 从模型设置进入的“选择默认模型”子页：标题与返回行为按子页处理。 */
+  @State private modelFromSettings: boolean = false;
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
   @State private settingsTab: string = '';
   /** 模型设置子页标识：'' = 首页，models = 可用模型，providers = 模型提供方。 */
@@ -3505,6 +3507,7 @@ export struct MobileShell {
     this.sheet = '';
     this.settingsTab = '';
     this.modelsPage = '';
+    this.modelFromSettings = false;
     this.clearModelPickSubpage();
     this.clearPermissionSheetState();
   }
@@ -3604,7 +3607,7 @@ export struct MobileShell {
 
   private sheetTitle(): string {
     if (this.sheet === 'model') {
-      return '选择模型';
+      return this.modelFromSettings ? '选择默认模型' : '选择模型';
     }
     if (this.sheet === 'permission') {
       if (this.permissionTarget === 'default') {
@@ -3668,6 +3671,9 @@ export struct MobileShell {
 
   private sheetSubtitle(): string {
     if (this.sheet === 'model') {
+      if (this.modelFromSettings) {
+        return '选择新会话默认使用的模型与思考强度';
+      }
       return this.modelTarget === 'default'
         ? '切换当前使用的模型与推理强度'
         : '选择当前会话使用的模型与推理强度';
@@ -3837,7 +3843,7 @@ export struct MobileShell {
     if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
       return true;
     }
-    if (this.sheet === 'model' && this.modelPickShowList) {
+    if (this.sheet === 'model' && (this.modelPickShowList || this.modelFromSettings)) {
       return true;
     }
     if (this.sheet === 'permission' && this.permissionConfirmOpen) {
@@ -3872,6 +3878,12 @@ export struct MobileShell {
     }
     if (this.sheet === 'model' && this.modelPickShowList) {
       this.closeModelPickList();
+      return;
+    }
+    if (this.sheet === 'model' && this.modelFromSettings) {
+      this.clearModelPickSubpage();
+      this.modelFromSettings = false;
+      this.sheet = 'modelsettings';
       return;
     }
     if (this.sheet === 'permission' && this.permissionConfirmOpen) {
@@ -4258,6 +4270,7 @@ export struct MobileShell {
 
   /** 打开模型浮层：首页直接展示当前模型的思考强度滑块，点当前模型才进入模型列表。 */
   private openModelSheet(target: string = 'session'): void {
+    this.modelFromSettings = target === 'default' && this.sheet === 'modelsettings';
     this.modelTarget = target;
     this.clearModelPickSubpage();
     this.notice = '';
@@ -11781,16 +11794,6 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
-
-        Text('默认模型仅决定启动初始选择，其余内容在子页管理。')
-          .fontSize(11)
-          .lineHeight(16)
-          .fontColor(Light.TEXT_TERTIARY)
-          .width('100%')
-          .padding({ left: 4, right: 4 })
-          .opacity(this.sheetReveal ? 1 : 0)
-          .translate({ y: this.sheetReveal ? 0 : 12 })
-          .animation({ duration: 420, delay: 110, curve: curves.springMotion(0.36, 0.86) })
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 24 })
