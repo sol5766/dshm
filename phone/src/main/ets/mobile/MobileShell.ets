@@ -23,7 +23,11 @@ import {
   HdsTabsController,
   hdsMaterial,
   ScrollEffectType,
-  BlurStrategy
+  BlurStrategy,
+  HdsNavigationMenuContentOptions,
+  HdsNavigationMenuItemOptions,
+  TitleBarContentOptions,
+  TextStyleMode
 } from '@kit.UIDesignKit';
 import { getBoolean, getNumber, getString, parseTarget } from 'connection';
 import {
@@ -755,7 +759,7 @@ export struct MobileShell {
   @State private homeComposerY: number = -1;
   /** 首页纵向滚动偏移：让输入卡材质承载层跟着内容一起滚动。 */
   @State private homeScrollY: number = 0;
-  @State private detailHeaderHeight: number = 62;
+  @State private detailGoalHeight: number = 0;
   /** 对话底部输入浮层实测高度：列表据此预留底部滚动余量，滚动内容可从输入卡下方穿过。 */
   @State private detailComposerHeight: number = 0;
   /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
@@ -8359,112 +8363,52 @@ export struct MobileShell {
     }
   }
 
-  @Builder
-  ConversationHeaderBar() {
-    Column() {
-      Row({ space: 10 }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.chevron_left'))
-            .fontSize(18)
-            .fontColor([Light.TEXT])
-        }
-        .width(38)
-        .constraintSize({ minHeight: 44 })
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-        .accessibilityText('返回会话列表')
-        .responseRegion({ x: -3, y: -3, width: 44, height: 44 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
-          this.closeDetail();
-        })
-
-        Column({ space: 2 }) {
-          Text(this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '会话')
-            .fontSize(16)
-            .fontWeight(600)
-            .fontColor(Light.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Row({ space: 5 }) {
-            Circle({ width: 6, height: 6 })
-              .fill(this.phaseColor())
-            Text(this.composerHint())
-              .fontSize(11)
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .alignItems(VerticalAlign.Center)
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.archivebox'))
-            .fontSize(16)
-            .fontColor([Light.TEXT_SECONDARY])
-        }
-        .width(36)
-        .height(36)
-        .backgroundColor(Light.SURFACE_ALT)
-        .accessibilityText('归档当前会话')
-        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick(() => {
+  /** 会话页 HdsNavigation 标题栏右侧操作：归档 + 运行中显示「停止」。 */
+  private conversationMenus(): HdsNavigationMenuContentOptions {
+    const items: HdsNavigationMenuItemOptions[] = [];
+    items.push({
+      content: {
+        icon: $r('sys.symbol.archivebox'),
+        action: (): void => {
           this.archiveCurrentSession().catch((_err: Object) => {});
-        })
-
-        if (this.snap.running) {
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.circle'))
-              .fontSize(11)
-              .fontColor([Light.DANGER])
-            Text('停止')
-              .fontSize(12)
-              .fontWeight(600)
-              .fontColor(Light.DANGER)
-          }
-          .constraintSize({ minHeight: 44 })
-          .padding({ left: 10, right: 12 })
-          .borderRadius(17)
-          .backgroundColor(Light.DANGER_SOFT)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-          .onClick(() => {
-            this.stopTurn().catch((_err: Object) => {});
-          })
         }
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 10 })
-      .backgroundColor(Color.Transparent)
-      .systemMaterial(tintedMaterial('thin', false,
-        this.nativeDark ? '#66000000' : '#80FFFFFF', false))
-      .alignItems(VerticalAlign.Center)
+    });
+    if (this.snap.running) {
+      items.push({
+        content: {
+          label: '停止',
+          type: TextStyleMode.NORMAL,
+          action: (): void => {
+            this.stopTurn().catch((_err: Object) => {});
+          }
+        }
+      });
     }
-    .width('100%')
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
+    return { value: items };
+  }
+
+  /** 会话页标题栏内容：返回、会话标题与状态副标题、归档/停止操作。 */
+  private conversationTitleContent(): TitleBarContentOptions {
+    return {
+      title: {
+        mainTitle: this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '会话',
+        subTitle: this.composerHint()
+      },
+      backIcon: {
+        icon: $r('sys.symbol.chevron_left'),
+        action: (): void => {
+          this.closeDetail();
+        }
+      },
+      menu: this.conversationMenus()
+    };
   }
 
   @Builder
-  ConversationHeader() {
-    Column() {
-      HdsTabs() {
-        TabContent() {
-        }
-        .tabBar(this.ConversationHeaderBar())
-      }
-      .width('100%')
-      .height(62)
-      .vertical(false)
-      .scrollable(false)
-      .barPosition(BarPosition.End)
-      .barHeight(62)
-      .barBackgroundColor(Color.Transparent)
-      .barBackgroundBlurStyle(BlurStyle.NONE)
-
-      if (this.snap.goalText.length > 0) {
+  ConversationGoalBanner() {
+    if (this.snap.goalText.length > 0) {
+      Column() {
         Row({ space: 8 }) {
           WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.15 })
           Column({ space: 1 }) {
@@ -8483,13 +8427,22 @@ export struct MobileShell {
           .layoutWeight(1)
         }
         .width('100%')
-        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .borderRadius(16)
         .backgroundColor(Light.ACCENT_SOFT_2)
-        .border({ width: { bottom: 1 }, color: Light.BORDER })
+        .border({ width: 0.5, color: Light.BORDER })
         .alignItems(VerticalAlign.Top)
       }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 64, bottom: 4 })
+      .hitTestBehavior(HitTestMode.None)
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const next: number = Number(newArea.height);
+        if (next > 0 && Math.abs(next - this.detailGoalHeight) > 0.5) {
+          this.detailGoalHeight = next;
+        }
+      })
     }
-    .width('100%')
   }
 
   @Builder
@@ -8617,7 +8570,12 @@ export struct MobileShell {
         }
         .width('100%')
         .height('100%')
-        .padding({ left: 16, right: 16, top: this.detailHeaderHeight + 12 })
+        .padding({
+          left: 16,
+          right: 16,
+          top: this.snap.goalText.length > 0 && this.detailGoalHeight > 0
+            ? this.detailGoalHeight + 8 : 68
+        })
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
         .onScrollIndex((_start: number, end: number, _center: number) => {
@@ -8636,16 +8594,7 @@ export struct MobileShell {
         })
       }
 
-      Column() {
-        this.ConversationHeader()
-      }
-      .width('100%')
-      .onAreaChange((_oldArea: Area, newArea: Area) => {
-        const next: number = Number(newArea.height);
-        if (next > 0 && Math.abs(next - this.detailHeaderHeight) > 0.5) {
-          this.detailHeaderHeight = next;
-        }
-      })
+      this.ConversationGoalBanner()
       }
       .width('100%')
       .height('100%')
@@ -8814,6 +8763,9 @@ export struct MobileShell {
     .width('100%')
     .layoutWeight(1)
     .backgroundColor(Color.Transparent)
+    .transition(TransitionEffect.move(TransitionEdge.END)
+      .animation({ duration: 340, curve: curves.springMotion(0.34, 0.86) })
+      .combine(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })))
     .gesture(
       PanGesture({ direction: PanDirection.Right, distance: 90 })
         .onActionEnd(() => {
@@ -17065,11 +17017,14 @@ export struct MobileShell {
         .width('100%')
         .height('100%')
         .mode(NavigationMode.Stack)
-        .hideBackButton(true)
-        .hideTitleBar(true)
+        .hideBackButton(!this.detailOpen)
+        .hideTitleBar(!this.detailOpen, true)
         .titleMode(HdsNavigationTitleMode.MINI)
-        .bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
+        .bindToScrollable(this.detailOpen
+          ? [this.detailScroller]
+          : [this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
         .titleBar({
+          content: this.detailOpen ? this.conversationTitleContent() : undefined,
           style: {
             scrollEffectOpts: {
               enableScrollEffect: true,
