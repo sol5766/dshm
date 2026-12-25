@@ -7622,9 +7622,8 @@ export struct MobileShell {
   }
 
   @Builder
-  ArchiveUndoToast() {
+  ArchiveUndoToastTabBar() {
     Column() {
-      Blank()
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.archivebox'))
           .fontSize(16)
@@ -7657,11 +7656,11 @@ export struct MobileShell {
       .height(50)
       .padding({ left: 14, right: 8 })
       .borderRadius(25)
-      .backgroundColor(Light.SURFACE)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      .shadow({ radius: 22, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
+      // 沉浸光感生效时不可同时铺不透明底色/描边/手写阴影，否则会盖住系统材质与高光
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE)
       .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .alignItems(VerticalAlign.Center)
       .opacity(this.archiveToastVisible ? 1 : 0)
       .translate({ y: this.archiveToastVisible ? 0 : 16 })
@@ -7671,7 +7670,40 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 16, right: 16, bottom: 92 })
+    .padding({ left: 16, right: 16 })
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  @Builder
+  ArchiveUndoToast() {
+    Column() {
+      Blank()
+      Stack({ alignContent: Alignment.Center }) {
+        // 普通内容区的 systemMaterial 在 API26 不生效，借用单页签 HdsTabs 底栏承载系统沉浸光感
+        HdsTabs() {
+          TabContent() {
+          }
+          .tabBar(this.ArchiveUndoToastTabBar())
+        }
+        .width('100%')
+        .height(74)
+        .vertical(false)
+        .scrollable(false)
+        .barPosition(BarPosition.End)
+        .barHeight(74)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
+        .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
+      }
+      .width('100%')
+      .height(74)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ bottom: 80 })
+    .alignItems(HorizontalAlign.Center)
     .hitTestBehavior(HitTestMode.Transparent)
   }
 
