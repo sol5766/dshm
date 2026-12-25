@@ -138,371 +138,98 @@ import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
 import { MarkdownView } from './MarkdownView';
 import { AboutPanel } from '../view/AboutPanel';
 
-const TAB_HOME: string = 'home';
-const TAB_SESSIONS: string = 'sessions';
-const TAB_TASKS: string = 'tasks';
-const TAB_ME: string = 'me';
-/** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
-const LOCAL_HOST_ID: string = '__local__';
-/** 会话页顶部控件的系统跟手光晕色：深色用中性灰、浅色用白，贴近原生标题栏按钮的淡淡反馈。 */
-function topControlLightColor(dark: boolean): string {
-  return dark ? '#808080' : '#FFFFFF';
-}
-/** 会话/归档切换段的选中滑块材质；未选中项返回 undefined 不挂材质。 */
-function sessionSegmentMaterial(active: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
-  if (!active) {
-    return undefined;
-  }
-  return tintedMaterial('thick', true, dark ? '#80000000' : '#CCFFFFFF', true, topControlLightColor(dark));
-}
-
-/** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
-interface ConversationEntry {
-  id: string;
-  /** 'user' | 'assistant' | 'item'（item = 目标/任务/子代理等独立后续条目） */
-  role: string;
-  at: number;
-  model: string;
-  body: string;
-  reasoning: string;
-  streaming: boolean;
-  tools: TrajectoryItem[];
-  errors: string;
-  item: TrajectoryItem;
-  /** ForEach 键（含内容摘要；构建条目时算一次，避免每次渲染重复哈希全文） */
-  key: string;
-}
-
-/** 模型选择列表按提供商分组 */
-interface ModelProviderGroup {
-  key: string;
-  label: string;
-  models: ModelOption[];
-}
-
-let NATIVE_DARK: boolean = false;
-const EFFORT_STAR_IDS: number[] = [
-  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
-];
-const EFFORT_TRACK_HEIGHT: number = 28;
-const EFFORT_THUMB_SIZE: number = 36;
-const EFFORT_STAR_CYCLE_MS: number = 1500;
-/** 最高档先展示“使用额度消耗更快”的停留时长，随后墨汁晕染回模型名与箭头。 */
-const EFFORT_HINT_DELAY_MS: number = 1700;
-/** 悬浮输入卡承载层顶部为阴影留出的透明空间，不计入列表占位高度。 */
-const COMPOSER_SHADOW_TOP_ROOM: number = 14;
-/** 会话页顶部悬浮控件承载层上下为系统材质阴影预留的透明空间。 */
-const SESSIONS_HEADER_SHADOW_ROOM: number = 22;
-
-class EffortStarSpec {
-  size: number = 2;
-  yRatio: number = 0;
-  offset: number = 0;
-  twinkle: number = 0;
-
-  constructor(size: number, yRatio: number, offset: number, twinkle: number) {
-    this.size = size;
-    this.yRatio = yRatio;
-    this.offset = offset;
-    this.twinkle = twinkle;
-  }
-}
-
-function effortStarHash(index: number, salt: number): number {
-  const raw: number = Math.sin(index * 12.9898 + salt * 78.233) * 43758.5453;
-  return raw - Math.floor(raw);
-}
-
-/** 预生成 20 颗星尘的尺寸/纵向位置/相位，逐帧只做轻量坐标与透明度计算。 */
-function buildEffortStarSpecs(): EffortStarSpec[] {
-  const out: EffortStarSpec[] = [];
-  for (let i: number = 0; i < EFFORT_STAR_IDS.length; i++) {
-    out.push(new EffortStarSpec(
-      2 + effortStarHash(i, 2.17) * 2.4,
-      effortStarHash(i, 1.31),
-      i / EFFORT_STAR_IDS.length,
-      i * 0.41
-    ));
-  }
-  return out;
-}
-
-const EFFORT_STAR_SPECS: EffortStarSpec[] = buildEffortStarSpecs();
-
-/** 统一交互与圆角 token：避免各页面按压缩放和圆角取值各自漂移。 */
-const PRESS_SCALE_SMALL: number = 0.96;
-const PRESS_SCALE_ROW: number = 0.98;
-const RADIUS_CARD: number = 22;
-const RADIUS_TILE: number = 16;
-const RADIUS_PILL: number = 14;
-
-/**
- * 原生界面主题色板：明亮/暗黑两套，由主题模式解析后的 NATIVE_DARK 实时取值。
- * 暗黑模式使用纯黑 OLED 背景（#000000）+ 中性深灰表面，避免蓝灰/藏青色调。
- */
-class Light {
-  static get BG(): string { return NATIVE_DARK ? '#000000' : '#F4F5F8'; }
-  static get SURFACE(): string { return NATIVE_DARK ? '#14151A' : '#FFFFFF'; }
-  static get SURFACE_ALT(): string { return NATIVE_DARK ? '#1D1F26' : '#F3F5F9'; }
-  static get ACCENT(): string { return NATIVE_DARK ? '#7AA7FF' : '#2A5CE6'; }
-  static get ACCENT_DARK(): string { return NATIVE_DARK ? '#4F7FE0' : '#1E46BE'; }
-  static get BUBBLE(): string { return NATIVE_DARK ? '#2F5BD8' : '#2A5CE6'; }
-  static get ACCENT_SOFT(): string { return NATIVE_DARK ? '#182130' : '#EDF2FA'; }
-  static get ON_ACCENT(): string { return NATIVE_DARK ? '#0B1220' : '#FFFFFF'; }
-  static get PRESS_BG(): string { return NATIVE_DARK ? '#14FFFFFF' : '#0D000000'; }
-  static get ACCENT_SOFT_2(): string { return NATIVE_DARK ? '#12161E' : '#F6F8FC'; }
-  static get TEXT(): string { return NATIVE_DARK ? '#F4F5F7' : '#12151B'; }
-  static get TEXT_SECONDARY(): string { return NATIVE_DARK ? '#A0A6B2' : '#5B6475'; }
-  static get TEXT_TERTIARY(): string { return NATIVE_DARK ? '#8A91A0' : '#687184'; }
-  static get BORDER(): string { return NATIVE_DARK ? '#262832' : '#E7EAF0'; }
-  static get DIVIDER(): string { return NATIVE_DARK ? '#1F2129' : '#EEF1F5'; }
-  static get SUCCESS(): string { return NATIVE_DARK ? '#57C99A' : '#1F7A4A'; }
-  static get SUCCESS_SOFT(): string { return NATIVE_DARK ? '#12291F' : '#EAF6EF'; }
-  static get WARNING(): string { return NATIVE_DARK ? '#F2A45E' : '#A85310'; }
-  static get WARNING_SOFT(): string { return NATIVE_DARK ? '#2B2116' : '#FFF4E8'; }
-  static get WARNING_BORDER(): string { return NATIVE_DARK ? '#3E3021' : '#F3DDC4'; }
-  static get DANGER(): string { return NATIVE_DARK ? '#FF7A70' : '#C03424'; }
-  static get DANGER_SOFT(): string { return NATIVE_DARK ? '#2B1716' : '#FCEEEC'; }
-  static get SHADOW(): string { return NATIVE_DARK ? '#4D000000' : '#120F172A'; }
-  static get SHADOW_SOFT(): string { return NATIVE_DARK ? '#26000000' : '#0A0F172A'; }
-  static get BACKDROP(): string { return NATIVE_DARK ? '#99000000' : '#40182431'; }
-  static get CARD(): string { return NATIVE_DARK ? '#E616171C' : '#F2FFFFFF'; }
-  static get CARD_BORDER(): string { return NATIVE_DARK ? '#26FFFFFF' : '#E6FFFFFF'; }
-  static get CARD_STRONG(): string { return NATIVE_DARK ? '#EB1A1C22' : '#F7FFFFFF'; }
-  static get TOOLBAR_BG(): string { return NATIVE_DARK ? '#CC1B1D24' : '#EBFFFFFF'; }
-  static get TRACK_BG(): string { return NATIVE_DARK ? '#1A1C22' : '#E9ECF2'; }
-  static get TILE_BG(): string { return NATIVE_DARK ? '#1E2028' : '#F2F4F8'; }
-  static get PILL_BG(): string { return NATIVE_DARK ? '#2A2D37' : '#FFFFFF'; }
-  static get TILE_BORDER(): string { return NATIVE_DARK ? '#2B2E3A' : '#E7EBF2'; }
-  static get AVATAR_BG(): string { return NATIVE_DARK ? '#2A2D35' : '#E9EBEF'; }
-  static get AVATAR_FG(): string { return NATIVE_DARK ? '#A0A6B2' : '#7B8391'; }
-  static get ICON(): string { return NATIVE_DARK ? '#C3C9D4' : '#4E5766'; }
-  static get BRAND_GRAD_1(): string { return NATIVE_DARK ? '#1B1E26' : '#FFFFFF'; }
-  static get BRAND_GRAD_2(): string { return NATIVE_DARK ? '#0F1116' : '#F1F6FF'; }
-  static get HERO_INNER(): string { return NATIVE_DARK ? '#121317' : '#FFFFFF'; }
-  static get HERO_GLOW(): string { return NATIVE_DARK ? '#22FFFFFF' : '#66FFFFFF'; }
-  static get HERO_SHADOW(): string { return NATIVE_DARK ? '#66000000' : '#12415A8A'; }
-  static get HERO_FLOAT_BG(): string { return NATIVE_DARK ? '#F2141416' : '#F7FFFFFF'; }
-  static get HERO_FLOAT_SHADOW(): string { return NATIVE_DARK ? '#44000000' : '#12000000'; }
-  static get SHADOW_CARD(): string { return NATIVE_DARK ? '#33000000' : '#100F172A'; }
-  static get RING_1(): string { return NATIVE_DARK ? '#5B9BFF' : '#5B8CFF'; }
-  static get RING_2(): string { return NATIVE_DARK ? '#A78BFA' : '#9C7CFF'; }
-  static get RING_3(): string { return NATIVE_DARK ? '#FF9A76' : '#FFAE87'; }
-  static get RING_LINE(): string { return NATIVE_DARK ? '#2C2C30' : '#D9E4FF'; }
-  static get HERO_AURA_1(): string { return NATIVE_DARK ? '#14FFFFFF' : '#4DDCE8FF'; }
-  static get HERO_AURA_2(): string { return NATIVE_DARK ? '#0DFFFFFF' : '#38EDE4FF'; }
-  static get HERO_AURA_3(): string { return NATIVE_DARK ? '#0AFFFFFF' : '#2EFFE1D2'; }
-  static get GRAD_1(): string { return NATIVE_DARK ? '#000000' : '#FAFBFD'; }
-  static get GRAD_2(): string { return NATIVE_DARK ? '#000000' : '#F3F5FA'; }
-  static get GRAD_3(): string { return NATIVE_DARK ? '#000000' : '#F6F7FB'; }
-  static get GRAD_4(): string { return NATIVE_DARK ? '#000000' : '#FBF8F5'; }
-  static get CIRCLE_1(): string { return NATIVE_DARK ? '#1E3E7DFF' : '#1F9CC5FF'; }
-  static get CIRCLE_2(): string { return NATIVE_DARK ? '#14A78BFA' : '#18FFD3B8'; }
-  static get CIRCLE_3(): string { return NATIVE_DARK ? '#1200A3FF' : '#149B7CFF'; }
-  static get CIRCLE_4(): string { return NATIVE_DARK ? '#10FF9A76' : '#12F4A9A0'; }
-  static get CIRCLE_1_END(): string { return NATIVE_DARK ? '#003E7DFF' : '#009CC5FF'; }
-  static get CIRCLE_2_END(): string { return NATIVE_DARK ? '#00A78BFA' : '#00FFD3B8'; }
-  static get CIRCLE_3_END(): string { return NATIVE_DARK ? '#0000A3FF' : '#009B7CFF'; }
-  static get CIRCLE_4_END(): string { return NATIVE_DARK ? '#00FF9A76' : '#00F4A9A0'; }
-  static get OVERLAY_1(): string { return NATIVE_DARK ? '#E6000000' : '#E6FFFFFF'; }
-  static get OVERLAY_2(): string { return NATIVE_DARK ? '#99000000' : '#99FFFFFF'; }
-  static get OVERLAY_3(): string { return NATIVE_DARK ? '#00000000' : '#00FFFFFF'; }
-  static get SURFACE_ELEVATED(): string { return NATIVE_DARK ? '#181A21' : '#FFFFFF'; }
-  static get FIELD_BG(): string { return NATIVE_DARK ? '#1F2129' : '#F5F7FB'; }
-  static get HAIRLINE(): string { return NATIVE_DARK ? '#14FFFFFF' : '#0B0F172A'; }
-  static get GLASS_FILL(): string { return NATIVE_DARK ? '#66000000' : '#80FFFFFF'; }
-  static get SURFACE_MUTED(): string { return NATIVE_DARK ? '#222533' : '#F4F6FA'; }
-  static get GLASS_BORDER(): string { return NATIVE_DARK ? '#33FFFFFF' : '#66FFFFFF'; }
-  static get GLASS_SHADE(): string { return NATIVE_DARK ? '#4D000000' : '#4DFFFFFF'; }
-  static get GLASS_THICK(): string { return NATIVE_DARK ? '#80000000' : '#99FFFFFF'; }
-  static get ACCENT_BADGE_BG(): string { return NATIVE_DARK ? '#24365E' : '#E6EEFF'; }
-  static get CONTROL_BORDER(): string { return NATIVE_DARK ? '#80FFFFFF' : '#80182431'; }
-}
-interface SessionGroup {
-  cwd: string;
-  label: string;
-  sessions: SessionListItem[];
-}
-
-/** 会话分组列表的懒加载数据源：分组重建时统一通知 LazyForEach 刷新。 */
-class SessionGroupDataSource implements IDataSource {
-  private items: SessionGroup[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.items.length;
-  }
-
-  getData(index: number): SessionGroup {
-    return this.items[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index: number = this.listeners.indexOf(listener);
-    if (index >= 0) {
-      this.listeners.splice(index, 1);
-    }
-  }
-
-  setData(items: SessionGroup[]): void {
-    this.items = items;
-    for (let i: number = 0; i < this.listeners.length; i++) {
-      this.listeners[i].onDataReloaded();
-    }
-  }
-}
-
-interface FileTreeRow {
-  node: FileNode;
-  depth: number;
-}
-
-/**
- * 会话页顶部光场分组状态：左侧滑块/搜索共用灰光，按住左侧时让右侧蓝色按钮退出共享光场，
- * 避免灰光映射到强调蓝按钮。
- */
-@Observed
-class HeaderTopLightState {
-  leftPressed: boolean = false;
-}
-
-/**
- * 首页输入卡光场分组状态：按压其他光感按钮时让发送键退出共享光场，
- * 避免灰白光晕映射到蓝色发送键；按压发送键时的蓝光可映照到其他按钮。
- */
-@Observed
-class HomeComposerLightState {
-  otherPressed: boolean = false;
-}
-
-/**
- * 会话页新建会话按钮：同色系蓝光柔晕；左侧控件按压期间暂时不挂自定义 lightEffect，
- * 使自身保持纯蓝显示且不受左侧灰光串染。
- */
-@Component
-struct SessionAddButton {
-  @ObjectLink lightState: HeaderTopLightState;
-  @Prop accentTint: string = '';
-  @Prop dark: boolean = false;
-  onTap: () => void = () => {};
-
-  private lightColor(): string {
-    if (this.lightState.leftPressed) {
-      return '';
-    }
-    return this.dark ? '#3B6FD8' : '#66A3FF';
-  }
-
-  build() {
-    Button({ type: ButtonType.Circle }) {
-      SymbolGlyph($r('sys.symbol.plus'))
-        .fontSize(22)
-        .fontColor([Color.White])
-    }
-    .width(44)
-    .height(44)
-    .backgroundColor($r('sys.color.brand'))
-    .systemMaterial(tintedMaterial('thick', true, this.accentTint, true, this.lightColor()))
-    .accessibilityText('新建会话')
-    .onClick(() => {
-      this.onTap();
-    })
-  }
-}
-
-/**
- * 首页输入卡发送按钮：与会话页新建会话按钮同一套蓝色光晕；
- * 其他光感按钮按压期间退出共享光场，避免灰白光晕映射到蓝色按钮。
- */
-@Component
-struct HomeSendButton {
-  @ObjectLink lightState: HomeComposerLightState;
-  @Prop accentTint: string = '';
-  @Prop dark: boolean = false;
-  @Prop canSend: boolean = false;
-  onTap: () => void = () => {};
-
-  private lightColor(): string {
-    if (this.lightState.otherPressed) {
-      return '';
-    }
-    return this.dark ? '#3B6FD8' : '#66A3FF';
-  }
-
-  build() {
-    Button({ type: ButtonType.Circle }) {
-      SymbolGlyph($r('sys.symbol.arrow_up'))
-        .fontSize(18)
-        .fontWeight(600)
-        .fontColor([Color.White])
-    }
-    .width(40)
-    .height(40)
-    .backgroundColor($r('sys.color.brand'))
-    .systemMaterial(tintedMaterial('thick', true, this.accentTint, true, this.lightColor()))
-    .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-    .accessibilityText('发送消息')
-    .enabled(this.canSend)
-    .opacity(this.canSend ? 1 : 0.35)
-    .scale({ x: this.canSend ? 1 : 0.92, y: this.canSend ? 1 : 0.92 })
-    .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
-    .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
-    .onClick(() => {
-      this.onTap();
-    })
-  }
-}
-
-/**
- * 可点击行的按压反馈容器：把按压态与背景色动画收敛在独立小组件内，
- * 避免整页 @State 变更触发 MobileShell.build() 全量重走造成点击延迟或丢点。
- */
-@Component
-struct PressSurface {
-  @Prop radius: number = 0;
-  @Prop baseColor: string = '#00000000';
-  @Prop weight: number = 0;
-  onTap: () => void = () => {};
-  onPress: (pressed: boolean) => void = (_pressed: boolean): void => {};
-  @State private pressed: boolean = false;
-  @BuilderParam content: () => void = this.emptyContent;
-
-  @Builder
-  emptyContent() {
-  }
-
-  build() {
-    Row() {
-      this.content()
-    }
-    .width('100%')
-    .layoutWeight(this.weight)
-    .alignItems(VerticalAlign.Center)
-    .borderRadius(this.radius)
-    .backgroundColor(this.pressed ? Light.PRESS_BG : this.baseColor)
-    .animation({ duration: 140, curve: Curve.EaseOut })
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-    .onClick(() => {
-      this.onTap();
-    })
-    .onTouch((event: TouchEvent) => {
-      if (event.type === TouchType.Down) {
-        this.pressed = true;
-        this.onPress(true);
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.pressed = false;
-        this.onPress(false);
-      }
-    })
-  }
-}
+import {
+  Light,
+  PRESS_SCALE_ROW,
+  PRESS_SCALE_SMALL,
+  RADIUS_CARD,
+  RADIUS_PILL,
+  RADIUS_TILE,
+  isNativeDark,
+  sessionSegmentMaterial,
+  setNativeDark,
+  topControlLightColor
+} from './MobileTheme';
+import {
+  COMPOSER_SHADOW_TOP_ROOM,
+  EFFORT_HINT_DELAY_MS,
+  EFFORT_STAR_CYCLE_MS,
+  EFFORT_STAR_IDS,
+  EFFORT_STAR_SPECS,
+  EFFORT_THUMB_SIZE,
+  EFFORT_TRACK_HEIGHT,
+  EffortStarSpec,
+  HeaderTopLightState,
+  HomeComposerLightState,
+  LOCAL_HOST_ID,
+  SESSIONS_HEADER_SHADOW_ROOM,
+  ConversationRowDataSource,
+  SessionGroupDataSource,
+  TAB_HOME,
+  TAB_ME,
+  TAB_SESSIONS,
+  TAB_TASKS
+} from './MobileModels';
+import type { ConversationEntry, ConversationRow, FileTreeRow, ModelProviderGroup, SessionGroup } from './MobileModels';
+import { HomeSendButton, PressSurface, SessionAddButton } from './MobileControls';
+import {
+  AmbientBackdrop,
+  DefaultAccountAvatar,
+  EmptyCard,
+  SectionTitle,
+  TaskEmptyRow,
+  TaskMetricTile,
+  WebEmptyCard
+} from './MobileWidgets';
+import {
+  actionError,
+  bottomActionTransition,
+  cachedPermissionOptionsForDisk,
+  clockLabel,
+  conversationEntryHash,
+  conversationEntryHasContent,
+  effortDisplayName,
+  effortTimeHaptic,
+  experimentalPluginModules,
+  generalGroupIconKind,
+  generalGroupLabel,
+  generalGroupSummary,
+  generalItemHint,
+  generalItemLabel,
+  generalItemSummary,
+  generalSettingVisible,
+  greeting,
+  greetingForHour,
+  headsetVoiceEnabled,
+  headsetVoiceText,
+  homeComposerTopY,
+  homeStagedMeta,
+  hostIdValue,
+  hostStatusColor,
+  hostStatusLabel,
+  isImageStaged,
+  isSubagentSession,
+  joinConversationText,
+  messageTime,
+  newConversationEntry,
+  pathKey,
+  permissionOptionsFromCache,
+  samePermissionOptionList,
+  sessionCwdLabel,
+  sessionTitle,
+  setAccountBrowserLogin,
+  speechText,
+  subagentItemTitle,
+  tabBarIconColor,
+  tabFromIndex,
+  tabTimeHaptic,
+  themePreferenceInSnapshot,
+  timeLabel,
+  timeText,
+  toggleHeadsetVoice,
+  walletListText,
+  workspaceTail
+} from './MobileHelpers';
 
 @Component
 export struct MobileShell {
@@ -569,6 +296,7 @@ export struct MobileShell {
   @State private notice: string = '';
   @State private sessionGroups: SessionGroup[] = [];
   private sessionGroupSource: SessionGroupDataSource = new SessionGroupDataSource();
+  private conversationRowSource: ConversationRowDataSource = new ConversationRowDataSource();
 
   @State private hosts: MobileHostInfo[] = [];
   @State private localName: string = '本机';
@@ -985,7 +713,7 @@ export struct MobileShell {
 
   aboutToAppear(): void {
     this.tabsThemeDark = this.nativeDark;
-    NATIVE_DARK = this.nativeDark;
+    setNativeDark(this.nativeDark);
     this.syncThemeModeLabel();
     this.materialSupported = immersiveMaterialSupported();
     BackgroundTransfer.init();
@@ -1192,7 +920,7 @@ export struct MobileShell {
   }
 
   private onNativeDarkChanged(): void {
-    NATIVE_DARK = this.nativeDark;
+    setNativeDark(this.nativeDark);
     this.onNeedLightChrome();
     this.tabsThemeDark = this.nativeDark;
   }
@@ -1237,13 +965,6 @@ export struct MobileShell {
   }
 
   /** 底部 HdsTabs 图标颜色：直接随 nativeDark 重算，避免切换深浅后系统资源色被缓存成旧模式。 */
-  private tabBarIconColor(selected: boolean, dark: boolean): string {
-    if (selected) {
-      return dark ? '#317AF7' : '#0A59F7';
-    }
-    return dark ? '#99FFFFFF' : '#99000000';
-  }
-
   /** 危险操作按钮材质着色：与系统强调蓝同档透明度，保持同一套沉浸光感。 */
   private systemDangerTint(): string {
     return this.nativeDark ? '#B8D94A40' : '#B8D93025';
@@ -1293,21 +1014,9 @@ export struct MobileShell {
     }, 160);
   }
 
-  private themePreferenceInSnapshot(snapshot: HubSnapshot): string {
-    for (let i: number = 0; i < snapshot.settings.length; i++) {
-      const items: SettingItem[] = snapshot.settings[i].items;
-      for (let j: number = 0; j < items.length; j++) {
-        if (items[j].key === 'ui-theme.preference') {
-          return items[j].textValue;
-        }
-      }
-    }
-    return '';
-  }
-
   /** Host 设置到达/更新时核对主题：WebUI 改了 Host 的 ui-theme.preference，ArkUI 跟随。 */
   private reconcileThemeFromHostSnapshot(snapshot: HubSnapshot): void {
-    const hostMode: string = this.themePreferenceInSnapshot(snapshot);
+    const hostMode: string = themePreferenceInSnapshot(snapshot);
     if (hostMode !== 'light' && hostMode !== 'dark' && hostMode !== 'system') {
       return;
     }
@@ -1364,7 +1073,7 @@ export struct MobileShell {
         this.pushThemePreferenceToHost();
         return;
       }
-      const hostMode: string = this.themePreferenceInSnapshot(this.hub.snapshot());
+      const hostMode: string = themePreferenceInSnapshot(this.hub.snapshot());
       if (hostMode === localMode) {
         this.themeSyncPending = false;
         return;
@@ -1401,16 +1110,6 @@ export struct MobileShell {
     return undefined;
   }
 
-  private clockLabel(ms: number): string {
-    if (ms <= 0) {
-      return '';
-    }
-    const d: Date = new Date(ms);
-    const hh: string = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
-    const mm: string = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
-    return `${hh}:${mm}`;
-  }
-
   // ───────────────────────── 功能面板：模型 / 插件 / 会话模式 / 主机 / 设备 / 鸿蒙特性 ─────────────────────────
 
   // ───────────────────────── DeepSeek 账号（我的页顶部卡片 + 账号管理浮层） ─────────────────────────
@@ -1440,7 +1139,7 @@ export struct MobileShell {
     if (overview.signedIn) {
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
-      this.setAccountBrowserLogin(false);
+      setAccountBrowserLogin(false);
       this.closeAccountWeb();
       this.stopAccountPoll();
       if (!wasSignedIn) {
@@ -1460,7 +1159,7 @@ export struct MobileShell {
     if (phase === 'failed' || phase === 'expired') {
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
-      this.setAccountBrowserLogin(false);
+      setAccountBrowserLogin(false);
       this.closeAccountWeb();
       this.stopAccountPoll();
       this.accountNote = phase === 'expired' ? '登录已超时，请重新尝试' : '登录失败，请重试';
@@ -1520,7 +1219,7 @@ export struct MobileShell {
     this.accountNote = '';
     this.notice = '';
     this.accountAutoOpenUrl = '';
-    this.setAccountBrowserLogin(false);
+    setAccountBrowserLogin(false);
     this.showSheet('account');
     this.hub.startAccountSignIn().then((overview: AccountOverview): void => {
       this.accountSignInBusy = false;
@@ -1567,13 +1266,6 @@ export struct MobileShell {
   }
 
   /** 系统浏览器等待回调期间通知 EntryAbility 保活 Host；退出等待即释放。 */
-  private setAccountBrowserLogin(active: boolean): void {
-    const current: boolean = AppStorage.get<boolean>(KEY_ACCOUNT_BROWSER_LOGIN) ?? false;
-    if (current !== active) {
-      AppStorage.setOrCreate<boolean>(KEY_ACCOUNT_BROWSER_LOGIN, active);
-    }
-  }
-
   private launchAccountSignInUrl(url: string): void {
     if (url.indexOf('https://') !== 0 && url.indexOf('http://') !== 0) {
       this.accountNote = '登录链接无效，请重新尝试';
@@ -1581,14 +1273,14 @@ export struct MobileShell {
     }
     this.accountNote = '';
     this.closeAccountWeb();
-    this.setAccountBrowserLogin(true);
+    setAccountBrowserLogin(true);
     openExternalUrl(url).then((ok: boolean): void => {
       if (!ok) {
-        this.setAccountBrowserLogin(false);
+        setAccountBrowserLogin(false);
         this.openAccountInApp(url, '系统浏览器打开失败，已切换到应用内登录');
       }
     }).catch((_err: Object): void => {
-      this.setAccountBrowserLogin(false);
+      setAccountBrowserLogin(false);
       this.openAccountInApp(url, '系统浏览器打开失败，已切换到应用内登录');
     });
   }
@@ -1599,7 +1291,7 @@ export struct MobileShell {
       this.accountNote = '登录链接无效，请重新尝试';
       return;
     }
-    this.setAccountBrowserLogin(false);
+    setAccountBrowserLogin(false);
     this.accountNote = note;
     this.accountWebPresent = true;
     if (this.accountWebUrl.length === 0) {
@@ -1626,7 +1318,7 @@ export struct MobileShell {
     }
     const attemptId: string = this.account.loginAttemptId;
     this.closeAccountWeb();
-    this.setAccountBrowserLogin(false);
+    setAccountBrowserLogin(false);
     this.accountSignInFlow = false;
     this.accountAutoOpenUrl = '';
     if (attemptId.length === 0) {
@@ -1673,17 +1365,8 @@ export struct MobileShell {
     return 'DeepSeek 账号';
   }
 
-  private walletListText(wallets: AccountWallet[]): string {
-    const parts: string[] = [];
-    for (let i = 0; i < wallets.length; i++) {
-      const wallet: AccountWallet = wallets[i];
-      parts.push(formatAccountBalance(wallet.balance, wallet.currency));
-    }
-    return parts.join(' · ');
-  }
-
   private rechargeBalanceText(): string {
-    const text: string = this.walletListText(this.account.rechargeWallets);
+    const text: string = walletListText(this.account.rechargeWallets);
     if (text.length > 0) {
       return text;
     }
@@ -1694,7 +1377,7 @@ export struct MobileShell {
   }
 
   private bonusBalanceText(): string {
-    const text: string = this.walletListText(this.account.bonusWallets);
+    const text: string = walletListText(this.account.bonusWallets);
     if (text.length > 0) {
       return text;
     }
@@ -1773,7 +1456,7 @@ export struct MobileShell {
       this.accountEntered = false;
       this.accountSignInFlow = false;
       this.accountAutoOpenUrl = '';
-      this.setAccountBrowserLogin(false);
+      setAccountBrowserLogin(false);
       this.stopAccountPoll();
       this.accountNote = '已退出 DeepSeek 账号';
     }).catch((_err: Object): void => {
@@ -2232,59 +1915,13 @@ export struct MobileShell {
     try {
       const sid: string = snapshot.selectedSessionId;
       const item: SessionListItem | undefined = this.selectedSession();
-      const title: string = item !== undefined ? this.sessionTitle(item) : '';
+      const title: string = item !== undefined ? sessionTitle(item) : '';
       if (AppStorage.get<string>('dshActiveSessionId') !== sid) {
         AppStorage.setOrCreate<string>('dshActiveSessionId', sid);
       }
       if (AppStorage.get<string>('dshActiveSessionTitle') !== title) {
         AppStorage.setOrCreate<string>('dshActiveSessionTitle', title);
       }
-    } catch (_e) { /* ignore */ }
-  }
-
-  private headsetVoiceEnabled(json: string): boolean {
-    if (json.length === 0) {
-      return false;
-    }
-    try {
-      const parsed: Record<string, Object> = JSON.parse(json) as Record<string, Object>;
-      return parsed['enabled'] === true;
-    } catch (_e) {
-      return false;
-    }
-  }
-
-  private headsetVoiceText(json: string): string {
-    if (json.length === 0) {
-      return '状态：已关闭';
-    }
-    try {
-      const parsed: Record<string, Object> = JSON.parse(json) as Record<string, Object>;
-      const error: string = typeof parsed['error'] === 'string' ? parsed['error'] as string : '';
-      if (error.length > 0) {
-        return error;
-      }
-      const phase: string = typeof parsed['phase'] === 'string' ? parsed['phase'] as string : '';
-      const phaseLabels: Record<string, string> = {
-        'disabled': '已关闭',
-        'idle': '等待耳机键',
-        'listening': '正在听写',
-        'transcribing': '正在识别',
-        'thinking': '正在执行',
-        'speaking': '正在播报',
-        'error': '异常'
-      };
-      const label: string = phaseLabels[phase] !== undefined ? phaseLabels[phase] : '已关闭';
-      const title: string = typeof parsed['sessionTitle'] === 'string' ? parsed['sessionTitle'] as string : '';
-      return title.length > 0 ? `${label} · 当前会话：${title}` : label;
-    } catch (_e) {
-      return '状态：已关闭';
-    }
-  }
-
-  private toggleHeadsetVoice(on: boolean): void {
-    try {
-      HeadsetVoiceController.sharedInstance().toggle(on ? '1' : '0');
     } catch (_e) { /* ignore */ }
   }
 
@@ -2737,6 +2374,9 @@ export struct MobileShell {
         }
       }
     }
+    if (this.detailOpen) {
+      this.rebuildConversationRows();
+    }
   }
 
   private isReasoningExpanded(id: string): boolean {
@@ -2857,10 +2497,10 @@ export struct MobileShell {
         this.cachedPermissionLabel = cached.permissionLabel;
       }
       if (this.snap.permissionOptions.length === 0 && this.cachedPermissionOptions.length === 0) {
-        this.cachedPermissionOptions = this.permissionOptionsFromCache(cached.permissionOptions);
+        this.cachedPermissionOptions = permissionOptionsFromCache(cached.permissionOptions);
       }
       if (this.snap.permissionDefaultOptions.length === 0 && this.cachedPermissionDefaultOptions.length === 0) {
-        this.cachedPermissionDefaultOptions = this.permissionOptionsFromCache(cached.permissionDefaultOptions);
+        this.cachedPermissionDefaultOptions = permissionOptionsFromCache(cached.permissionDefaultOptions);
       }
     }
     this.mobileCacheHydrated = true;
@@ -2879,8 +2519,8 @@ export struct MobileShell {
       workspaceName: this.cachedWorkspaceName,
       permissionPreset: this.cachedPermissionPreset,
       permissionLabel: this.cachedPermissionLabel,
-      permissionOptions: this.cachedPermissionOptionsForDisk(this.cachedPermissionOptions),
-      permissionDefaultOptions: this.cachedPermissionOptionsForDisk(this.cachedPermissionDefaultOptions)
+      permissionOptions: cachedPermissionOptionsForDisk(this.cachedPermissionOptions),
+      permissionDefaultOptions: cachedPermissionOptionsForDisk(this.cachedPermissionDefaultOptions)
     };
     this.prefsReady.then((): void => {
       this.prefs.saveMobileDefaultsCache(cache).catch((_err: Object) => {});
@@ -2938,50 +2578,16 @@ export struct MobileShell {
     }
   }
 
-  private permissionOptionsFromCache(list: CachedPermissionOption[] | undefined): PermissionOption[] {
-    const result: PermissionOption[] = [];
-    if (list === undefined) {
-      return result;
-    }
-    for (let i: number = 0; i < list.length; i++) {
-      const one: CachedPermissionOption = list[i];
-      result.push({ value: one.value, name: one.name, description: one.description });
-    }
-    return result;
-  }
-
-  private cachedPermissionOptionsForDisk(list: PermissionOption[]): CachedPermissionOption[] {
-    const result: CachedPermissionOption[] = [];
-    for (let i: number = 0; i < list.length; i++) {
-      const one: PermissionOption = list[i];
-      result.push({ value: one.value, name: one.name, description: one.description });
-    }
-    return result;
-  }
-
-  private samePermissionOptionList(a: PermissionOption[], b: PermissionOption[]): boolean {
-    if (a.length !== b.length) {
-      return false;
-    }
-    for (let i: number = 0; i < a.length; i++) {
-      if (a[i].value !== b[i].value || a[i].name !== b[i].name
-        || a[i].description !== b[i].description) {
-        return false;
-      }
-    }
-    return true;
-  }
-
   /** Host 快照给出权限目录后回写本地缓存；离线/启动阶段空目录不覆盖已有缓存。 */
   private cachePermissionCatalogFromSnapshot(snapshot: HubSnapshot): void {
     let changed: boolean = false;
     if (snapshot.permissionOptions.length > 0
-      && !this.samePermissionOptionList(snapshot.permissionOptions, this.cachedPermissionOptions)) {
+      && !samePermissionOptionList(snapshot.permissionOptions, this.cachedPermissionOptions)) {
       this.cachedPermissionOptions = snapshot.permissionOptions.slice();
       changed = true;
     }
     if (snapshot.permissionDefaultOptions.length > 0
-      && !this.samePermissionOptionList(snapshot.permissionDefaultOptions, this.cachedPermissionDefaultOptions)) {
+      && !samePermissionOptionList(snapshot.permissionDefaultOptions, this.cachedPermissionDefaultOptions)) {
       this.cachedPermissionDefaultOptions = snapshot.permissionDefaultOptions.slice();
       changed = true;
     }
@@ -3026,27 +2632,15 @@ export struct MobileShell {
     }).catch((_err: Object): void => {});
   }
 
-  private isSubagentSession(item: SessionListItem): boolean {
-    return item.origin === 'subagent' || item.parentSessionId.length > 0;
-  }
-
-  private pathKey(path: string): string {
-    let out: string = path;
-    while (out.length > 1 && (out.charAt(out.length - 1) === '/' || out.charAt(out.length - 1) === '\\')) {
-      out = out.substring(0, out.length - 1);
-    }
-    return out;
-  }
-
   private workspaceTitleFor(path: string): string {
-    const tail: string = this.workspaceTail(path);
+    const tail: string = workspaceTail(path);
     return tail.length > 0 ? tail : (path.length > 0 ? path : '未分组工作区');
   }
 
   private findOrCreateGroup(groups: SessionGroup[], cwd: string, title: string): SessionGroup {
-    const key: string = this.pathKey(cwd);
+    const key: string = pathKey(cwd);
     for (let i = 0; i < groups.length; i++) {
-      if (this.pathKey(groups[i].cwd) === key) {
+      if (pathKey(groups[i].cwd) === key) {
         return groups[i];
       }
     }
@@ -3082,10 +2676,10 @@ export struct MobileShell {
     if (query.length === 0) {
       for (let i = 0; i < this.snap.workspaceRows.length; i++) {
         const row: WorkspaceRow = this.snap.workspaceRows[i];
-        const existingKey: string = this.pathKey(row.path);
+        const existingKey: string = pathKey(row.path);
         let exists: boolean = false;
         for (let j = 0; j < activeGroups.length; j++) {
-          if (this.pathKey(activeGroups[j].cwd) === existingKey) {
+          if (pathKey(activeGroups[j].cwd) === existingKey) {
             exists = true;
             break;
           }
@@ -3102,7 +2696,7 @@ export struct MobileShell {
     for (let i = 0; i < sessions.length; i++) {
       const item: SessionListItem = sessions[i];
       // 子智能体会话归任务页，不作为工作区普通会话重复显示
-      if (this.isSubagentSession(item)) {
+      if (isSubagentSession(item)) {
         continue;
       }
       const listedArchived: boolean = archivedIds.indexOf(item.id) >= 0;
@@ -3110,7 +2704,7 @@ export struct MobileShell {
         ? true
         : (this.pendingUnarchivedIds.indexOf(item.id) >= 0 ? false : listedArchived);
       if (query.length > 0) {
-        const haystack: string = `${this.sessionTitle(item)} ${item.cwd}`.toLowerCase();
+        const haystack: string = `${sessionTitle(item)} ${item.cwd}`.toLowerCase();
         if (haystack.indexOf(query) < 0) {
           continue;
         }
@@ -3171,6 +2765,41 @@ export struct MobileShell {
 
   private archivedSessionCount(): number {
     return this.archivedSessionCountValue;
+  }
+
+  private readLocalHostWorkspaceFile(): string {
+    try {
+      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      const path: string = `${ctx.filesDir}/dsh/home/host-ready.json`;
+      if (!fs.accessSync(path)) {
+        return '';
+      }
+      const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
+      return typeof parsed.workspace === 'string' ? parsed.workspace : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  private dshCoreVersion(): string {
+    try {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      const names: string[] = fs.listFileSync(`${ctx.filesDir}/dsh/cores`);
+      const versions: string[] = [];
+      for (let i = 0; i < names.length; i++) {
+        const n: string = names[i];
+        if (!n.endsWith('.staging') && !n.startsWith('.')) {
+          versions.push(n);
+        }
+      }
+      if (versions.length === 0) {
+        return '（核心树为空）';
+      }
+      versions.sort();
+      return versions[versions.length - 1];
+    } catch (e) {
+      return '（未知）';
+    }
   }
 
   private async loadHosts(): Promise<void> {
@@ -3282,12 +2911,8 @@ export struct MobileShell {
     }
   }
 
-  private hostIdValue(id: string): string {
-    return id === LOCAL_HOST_ID ? '' : id;
-  }
-
   private isActiveHost(id: string): boolean {
-    return this.hostIdValue(id) === this.activeHostId;
+    return hostIdValue(id) === this.activeHostId;
   }
 
   private openHostPicker(): void {
@@ -3355,7 +2980,7 @@ export struct MobileShell {
     if (this.connectBusy) {
       return;
     }
-    const targetId: string = this.hostIdValue(id);
+    const targetId: string = hostIdValue(id);
     if (targetId === this.activeHostId) {
       this.hostPickerOpen = false;
       return;
@@ -3388,7 +3013,7 @@ export struct MobileShell {
           const onlineStatus: string = result.host !== undefined ? result.host.status : 'online';
           if (onlineStatus.length > 0 && onlineStatus !== 'online') {
             this.connectBusy = false;
-            this.hostsError = `主机「${name}」当前离线（${this.hostStatusLabel(onlineStatus)}）`;
+            this.hostsError = `主机「${name}」当前离线（${hostStatusLabel(onlineStatus)}）`;
             this.notice = this.hostsError;
             this.loadHosts().catch((_err: Object) => {});
             return;
@@ -3456,6 +3081,7 @@ export struct MobileShell {
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
     this.stopReadAloud();
     this.detailOpen = true;
+    this.rebuildConversationRows();
     this.detailScrollKey = '';
     this.detailAtBottom = true;
     this.detailHasNew = false;
@@ -3874,40 +3500,7 @@ export struct MobileShell {
     }
   }
 
-  private workspaceTail(path: string): string {
-    if (path.length === 0) {
-      return '';
-    }
-    let end: number = path.length;
-    while (end > 0 && (path.charAt(end - 1) === '/' || path.charAt(end - 1) === '\\')) {
-      end--;
-    }
-    let start: number = end;
-    while (start > 0) {
-      const ch: string = path.charAt(start - 1);
-      if (ch === '/' || ch === '\\') {
-        break;
-      }
-      start--;
-    }
-    return path.substring(start, end);
-  }
-
   /** 从本端 host-ready.json 读取沙箱默认工作区（AppStorage 未及时发布时的兜底） */
-  private readLocalHostWorkspaceFile(): string {
-    try {
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const path: string = `${ctx.filesDir}/dsh/home/host-ready.json`;
-      if (!fs.accessSync(path)) {
-        return '';
-      }
-      const parsed = JSON.parse(fs.readTextSync(path)) as Record<string, string>;
-      return typeof parsed.workspace === 'string' ? parsed.workspace : '';
-    } catch (e) {
-      return '';
-    }
-  }
-
   private localWorkspacePath(): string {
     if (this.localHostWorkspace.length > 0) {
       return this.localHostWorkspace;
@@ -3923,10 +3516,10 @@ export struct MobileShell {
     const out: WorkspaceRow[] = [];
     const localPath: string = this.localWorkspacePath();
     const localKey: string = this.activeHostId.length === 0 && localPath.length > 0
-      ? this.pathKey(localPath) : '';
+      ? pathKey(localPath) : '';
     for (let i = 0; i < this.snap.workspaceRows.length; i++) {
       const row: WorkspaceRow = this.snap.workspaceRows[i];
-      if (localKey.length > 0 && this.pathKey(row.path) === localKey) {
+      if (localKey.length > 0 && pathKey(row.path) === localKey) {
         continue;
       }
       out.push(row);
@@ -3991,7 +3584,7 @@ export struct MobileShell {
     if (this.cachedWorkspaceName.length > 0) {
       return this.cachedWorkspaceName;
     }
-    const fallbackName: string = this.workspaceTail(this.selectedWorkspacePath);
+    const fallbackName: string = workspaceTail(this.selectedWorkspacePath);
     return fallbackName.length > 0 ? fallbackName : this.selectedWorkspacePath;
   }
 
@@ -4033,7 +3626,7 @@ export struct MobileShell {
       if (note.indexOf('工作区已') === 0) {
         this.selectedWorkspaceId = row.id;
         this.selectedWorkspacePath = row.path;
-        this.cachedWorkspaceName = row.title.length > 0 ? row.title : this.workspaceTail(row.path);
+        this.cachedWorkspaceName = row.title.length > 0 ? row.title : workspaceTail(row.path);
         this.persistMobileDefaultsCache();
         this.workspaceNote = '';
         if (this.sheet === 'new') {
@@ -4076,7 +3669,7 @@ export struct MobileShell {
       }
       this.selectedWorkspaceId = '';
       this.selectedWorkspacePath = path;
-      this.cachedWorkspaceName = this.workspaceTail(path);
+      this.cachedWorkspaceName = workspaceTail(path);
       for (let i: number = 0; i < this.snap.workspaceRows.length; i++) {
         const row: WorkspaceRow = this.snap.workspaceRows[i];
         if (row.path === path) {
@@ -4111,7 +3704,7 @@ export struct MobileShell {
     let title: string = this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '当前会话';
     for (let i: number = 0; i < this.snap.sessions.length; i++) {
       if (this.snap.sessions[i].id === sid) {
-        title = this.sessionTitle(this.snap.sessions[i]);
+        title = sessionTitle(this.snap.sessions[i]);
         break;
       }
     }
@@ -4186,7 +3779,7 @@ export struct MobileShell {
     if (command !== undefined) {
       const note: ActionNotice = await this.hub.executeCommand(text);
       this.sending = false;
-      const err: string = this.actionError(note, ['command.executed']);
+      const err: string = actionError(note, ['command.executed']);
       if (err.length > 0) {
         this.notice = `命令执行失败：${err}`;
       } else {
@@ -4239,7 +3832,7 @@ export struct MobileShell {
     if (pendingPreset.length > 0) {
       // 直接把首页所选权限补给刚创建的会话，再发送首条消息，避免首轮沿用全局默认
       const pNote: ActionNotice = await this.hub.setSessionPermission(pendingPreset);
-      const pErr: string = this.actionError(pNote, ['permission.session.set']);
+      const pErr: string = actionError(pNote, ['permission.session.set']);
       if (pErr.length > 0) {
         this.sending = false;
         this.notice = `设置新会话权限失败：${pErr}`;
@@ -4251,10 +3844,10 @@ export struct MobileShell {
     if (this.homeGoalNext.trim().length > 0) {
       const goalText: string = this.homeGoalNext.trim();
       const goalNote: ActionNotice = await this.hub.createGoal(goalText);
-      let goalErr: string = this.actionError(goalNote, ['goal.created']);
+      let goalErr: string = actionError(goalNote, ['goal.created']);
       if (goalErr.length > 0) {
         const cmdNote: ActionNotice = await this.hub.executeCommand(`/goal ${goalText}`);
-        goalErr = this.actionError(cmdNote, ['command.executed']);
+        goalErr = actionError(cmdNote, ['command.executed']);
         if (goalErr.length === 0) {
           this.hub.refreshGoal().catch((_err: Object) => {});
         }
@@ -4268,7 +3861,7 @@ export struct MobileShell {
     }
     if (this.homePlanNext) {
       const planNote: ActionNotice = await this.hub.executeCommand('/plan');
-      const planErr: string = this.actionError(planNote, ['command.executed']);
+      const planErr: string = actionError(planNote, ['command.executed']);
       if (planErr.length > 0) {
         this.sending = false;
         this.notice = `开启计划模式失败：${planErr}`;
@@ -4402,7 +3995,7 @@ export struct MobileShell {
     this.clearSheetInputLock();
     this.closeAccountWeb();
     this.accountWebPresent = false;
-    this.setAccountBrowserLogin(false);
+    setAccountBrowserLogin(false);
     this.stopOssPairPoll();
     if (this.floatingPollTimer >= 0) {
       clearInterval(this.floatingPollTimer);
@@ -4454,27 +4047,6 @@ export struct MobileShell {
   }
 
   /** 当前运行的 dsh 核心版本：core 目录名（与 Web 壳关于页同口径）。 */
-  private dshCoreVersion(): string {
-    try {
-      const ctx = getContext(this) as common.UIAbilityContext;
-      const names: string[] = fs.listFileSync(`${ctx.filesDir}/dsh/cores`);
-      const versions: string[] = [];
-      for (let i = 0; i < names.length; i++) {
-        const n: string = names[i];
-        if (!n.endsWith('.staging') && !n.startsWith('.')) {
-          versions.push(n);
-        }
-      }
-      if (versions.length === 0) {
-        return '（核心树为空）';
-      }
-      versions.sort();
-      return versions[versions.length - 1];
-    } catch (e) {
-      return '（未知）';
-    }
-  }
-
   /** 设置页最后一项 → 专门的关于浮层；关闭后留在设置页。 */
   private openAboutFromSettings(): void {
     this.closeSheet();
@@ -4726,7 +4298,7 @@ export struct MobileShell {
       if (this.generalItemKey.length > 0) {
         const item: SettingItem | undefined = this.findSettingItem(this.generalItemKey);
         if (item !== undefined) {
-          return this.generalItemLabel(item);
+          return generalItemLabel(item);
         }
       }
       return this.generalPageTitle();
@@ -4775,7 +4347,7 @@ export struct MobileShell {
     }
     if (this.settingsTab === 'general') {
       if (this.generalItemKey.length > 0) {
-        return this.generalGroupLabel(this.generalPage);
+        return generalGroupLabel(this.generalPage);
       }
       return this.generalPageSubtitle();
     }
@@ -4907,19 +4479,6 @@ export struct MobileShell {
     }
   }
 
-  private actionError(note: ActionNotice, okCodes: string[]): string {
-    for (let i = 0; i < okCodes.length; i++) {
-      if (note.code === okCodes[i]) {
-        return '';
-      }
-    }
-    const reason: string = note.params['reason'] ?? '';
-    if (reason.length > 0) {
-      return reason;
-    }
-    return note.code;
-  }
-
   private modelLabel(): string {
     const name: string = this.currentModelName.length > 0 ? this.currentModelName : this.currentModelId;
     if (name.length === 0) {
@@ -4977,13 +4536,13 @@ export struct MobileShell {
 
   private defaultModelEffortLabel(): string {
     if (this.optimisticDefaultActive) {
-      return this.optimisticDefaultEffort.length > 0 ? this.effortDisplayName(this.optimisticDefaultEffort) : '';
+      return this.optimisticDefaultEffort.length > 0 ? effortDisplayName(this.optimisticDefaultEffort) : '';
     }
     if (this.cachedModelActive) {
-      return this.cachedModelEffort.length > 0 ? this.effortDisplayName(this.cachedModelEffort) : '';
+      return this.cachedModelEffort.length > 0 ? effortDisplayName(this.cachedModelEffort) : '';
     }
     const def = this.snap.defaultSelection;
-    return def !== undefined && def.effort.length > 0 ? this.effortDisplayName(def.effort) : '';
+    return def !== undefined && def.effort.length > 0 ? effortDisplayName(def.effort) : '';
   }
 
   private isDefaultModelOption(model: ModelOption): boolean {
@@ -5333,35 +4892,6 @@ export struct MobileShell {
   }
 
   /** Codex 风格档位名称：内部仍是后端原始 id，仅展示层映射为 Codex 的称呼。 */
-  private effortDisplayName(effort: string): string {
-    const key: string = effort.trim().toLowerCase();
-    if (key === 'off' || key === 'none') {
-      return 'Off';
-    }
-    if (key === 'minimal') {
-      return 'Minimal';
-    }
-    if (key === 'low' || key === 'light') {
-      return 'Light';
-    }
-    if (key === 'medium') {
-      return 'Medium';
-    }
-    if (key === 'high') {
-      return 'High';
-    }
-    if (key === 'xhigh' || key === 'extra-high' || key === 'extra_high' || key === 'extrahigh') {
-      return 'Extra High';
-    }
-    if (key === 'max') {
-      return 'Max';
-    }
-    if (key === 'ultra') {
-      return 'Ultra';
-    }
-    return effort.length > 0 ? effort.charAt(0).toUpperCase() + effort.substring(1) : '—';
-  }
-
   private effortSliderMax(): number {
     return Math.max(0, this.modelPickEfforts.length - 1);
   }
@@ -5532,18 +5062,11 @@ export struct MobileShell {
         effectId: vibrator.HapticFeedback.EFFECT_HARD
       };
       vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {
-        this.effortTimeHaptic();
+        effortTimeHaptic();
       });
     } catch (err) {
-      this.effortTimeHaptic();
+      effortTimeHaptic();
     }
-  }
-
-  private effortTimeHaptic(): void {
-    try {
-      const effect: vibrator.VibrateTime = { type: 'time', duration: 40 };
-      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {});
-    } catch (err) { /* 无马达或触感关闭时静默 */ }
   }
 
   private pulseEffortLabel(): void {
@@ -5678,7 +5201,7 @@ export struct MobileShell {
     }
     if (mode === 'session' || mode === 'both') {
       const note: ActionNotice = await this.hub.selectSessionModel(provider, modelId, effort);
-      const err: string = this.actionError(note, ['model.selected']);
+      const err: string = actionError(note, ['model.selected']);
       if (err.length > 0) {
         if (this.desiredKey === key) {
           if (mode === 'both') {
@@ -6117,7 +5640,7 @@ export struct MobileShell {
     if (this.desiredSessionPermissionKey !== key) {
       return;
     }
-    const err: string = this.actionError(note, ['permission.session.set']);
+    const err: string = actionError(note, ['permission.session.set']);
     if (err.length > 0) {
       this.optimisticSessionPermissionActive = false;
       this.optimisticSessionPermissionPreset = '';
@@ -6220,14 +5743,6 @@ export struct MobileShell {
   }
 
   /** 手机端通用设置过滤：已在「主题/模型设置/权限」提供的项，以及内部 onboarding 状态不再重复展示。 */
-  private generalSettingVisible(key: string): boolean {
-    if (key === 'ui-theme.preference' || key === 'ui-settings.enabled') {
-      return false;
-    }
-    return !key.startsWith('agent-default-model.') && !key.startsWith('permission.')
-      && !key.startsWith('ui-settings-account.') && !key.startsWith('ui-onboarding.');
-  }
-
   private phoneGeneralGroups(groups: SettingGroup[]): SettingGroup[] {
     const projected: SettingGroup[] = projectGeneralGroups(groups);
     const out: SettingGroup[] = [];
@@ -6236,7 +5751,7 @@ export struct MobileShell {
       const items: SettingItem[] = [];
       for (let j = 0; j < group.items.length; j++) {
         const item: SettingItem = group.items[j];
-        if (this.generalSettingVisible(item.key)) {
+        if (generalSettingVisible(item.key)) {
           items.push(item);
         }
       }
@@ -6248,63 +5763,12 @@ export struct MobileShell {
     return out;
   }
 
-  private generalGroupIconKind(title: string): string {
-    if (title === 'ui-theme') {
-      return 'general:ui-theme';
-    }
-    if (title === 'locale') {
-      return 'general:locale';
-    }
-    if (title === 'ui-conversation') {
-      return 'general:ui-conversation';
-    }
-    if (title === 'ui-chat') {
-      return 'general:ui-chat';
-    }
-    return 'general';
-  }
-
-  private generalGroupLabel(title: string): string {
-    if (title === 'ui-theme') {
-      return '字体与显示';
-    }
-    if (title === 'locale') {
-      return '区域格式';
-    }
-    if (title === 'ui-conversation') {
-      return '会话交互';
-    }
-    if (title === 'ui-chat') {
-      return '聊天显示';
-    }
-    return title;
-  }
-
-  private generalGroupSummary(title: string): string {
-    if (title === 'ui-theme') {
-      return '字号、代码与终端字体';
-    }
-    if (title === 'locale') {
-      return '区域与语言偏好';
-    }
-    if (title === 'ui-conversation') {
-      return '忙碌发送与上传并发';
-    }
-    if (title === 'ui-chat') {
-      return '消息展示、折叠与链接打开';
-    }
-    if (title === '其他已修改项') {
-      return '用户改过的其它 Host 设置';
-    }
-    return 'Host 通用设置分组';
-  }
-
   private generalPageTitle(): string {
-    return this.generalPage.length > 0 ? this.generalGroupLabel(this.generalPage) : '通用设置';
+    return this.generalPage.length > 0 ? generalGroupLabel(this.generalPage) : '通用设置';
   }
 
   private generalPageSubtitle(): string {
-    return this.generalPage.length > 0 ? this.generalGroupSummary(this.generalPage) : 'Host 通用设置';
+    return this.generalPage.length > 0 ? generalGroupSummary(this.generalPage) : 'Host 通用设置';
   }
 
   private generalActiveItems(): SettingItem[] {
@@ -6317,69 +5781,7 @@ export struct MobileShell {
     return [];
   }
 
-  private generalItemLabel(item: SettingItem): string {
-    if (item.key === 'ui-theme.fontSize') {
-      return '界面字号';
-    }
-    if (item.key === 'ui-theme.codeFontSize') {
-      return '代码字号';
-    }
-    if (item.key === 'ui-theme.terminalFontSize') {
-      return '终端字号';
-    }
-    if (item.key === 'ui-theme.textFontFamily') {
-      return '正文字体';
-    }
-    if (item.key === 'ui-theme.codeFontFamily') {
-      return '代码字体';
-    }
-    if (item.key === 'ui-theme.terminalFontFamily') {
-      return '终端字体';
-    }
-    if (item.key === 'locale.preference') {
-      return '区域偏好';
-    }
-    if (item.key === 'ui-conversation.busyEnter') {
-      return '忙碌时发送方式';
-    }
-    if (item.key === 'ui-conversation.maxConcurrentFileUploads') {
-      return '并发上传文件数';
-    }
-    if (item.key === 'ui-chat.transcriptView') {
-      return '对话显示密度';
-    }
-    if (item.key === 'ui-chat.collapseTiming') {
-      return '自动折叠工具输出';
-    }
-    if (item.key === 'ui-chat.foldedReplies') {
-      return '回复折叠方式';
-    }
-    if (item.key === 'ui-chat.performanceUsage') {
-      return '运行用量显示';
-    }
-    if (item.key === 'ui-chat.linkOpening') {
-      return '链接打开方式';
-    }
-    return item.label;
-  }
-
   /** 去掉 hint 里的「Host 设置项 key」，只保留对用户有意义的说明。 */
-  private generalItemHint(item: SettingItem): string {
-    if (item.key === 'locale.preference') {
-      return '语言区域代码，例如 zh-CN';
-    }
-    let hint: string = item.hint.replace(`Host 设置项 ${item.key}`, '').trim();
-    while (hint.length > 0) {
-      const tail: string = hint.substring(hint.length - 1);
-      if (tail === ';' || tail === '；' || tail === ',' || tail === '，' || tail === ' ') {
-        hint = hint.substring(0, hint.length - 1).trim();
-      } else {
-        break;
-      }
-    }
-    return hint;
-  }
-
   private async refreshGeneralSettings(): Promise<void> {
     if (this.generalRefreshing) {
       return;
@@ -6419,27 +5821,6 @@ export struct MobileShell {
       return [];
     }
     return [item];
-  }
-
-  private generalItemSummary(item: SettingItem): string {
-    if (item.kind === SettingKind.TOGGLE) {
-      return item.boolValue ? '已开启' : '已关闭';
-    }
-    if (item.kind === SettingKind.CHOICE) {
-      for (let i = 0; i < item.choices.length; i++) {
-        const choice: SettingChoice = item.choices[i];
-        if (choice.value === item.textValue) {
-          return choice.label.length > 0 ? choice.label : choice.value;
-        }
-      }
-      for (let i = 0; i < item.options.length; i++) {
-        if (item.options[i] === item.textValue) {
-          return item.options[i];
-        }
-      }
-      return item.textValue.length > 0 ? item.textValue : '未设置';
-    }
-    return item.textValue.length > 0 ? item.textValue : '未设置';
   }
 
   private async saveGeneralItem(): Promise<void> {
@@ -6676,21 +6057,6 @@ export struct MobileShell {
       && !this.sending && this.snap.phase === HubPhase.LIVE;
   }
 
-  private homeStagedMeta(file: PickedFile): string {
-    const kind: string = file.mediaType.indexOf('image/') === 0 ? '图片' : '文件';
-    if (file.bytes < 1024) {
-      return `${kind} · ${file.bytes} B`;
-    }
-    if (file.bytes < 1024 * 1024) {
-      return `${kind} · ${Math.round(file.bytes / 1024)} KB`;
-    }
-    return `${kind} · ${(file.bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-
-  private isImageStaged(file: PickedFile): boolean {
-    return file.mediaType.indexOf('image/') === 0;
-  }
-
   private addHomeStaged(picked: PickedFile): void {
     const next: PickedFile[] = this.homeStagedFiles.slice();
     next.push(picked);
@@ -6776,7 +6142,7 @@ export struct MobileShell {
       return;
     }
     const note: ActionNotice = await this.hub.executeCommand('/plan');
-    const err: string = this.actionError(note, ['command.executed']);
+    const err: string = actionError(note, ['command.executed']);
     if (err.length > 0) {
       this.notice = `切换计划模式失败：${err}`;
     }
@@ -6879,62 +6245,13 @@ export struct MobileShell {
     return undefined;
   }
 
-  private newConversationEntry(id: string, role: string, at: number, item: TrajectoryItem): ConversationEntry {
-    return {
-      id: id,
-      role: role,
-      at: at,
-      model: '',
-      body: '',
-      reasoning: '',
-      streaming: false,
-      tools: [],
-      errors: '',
-      item: item,
-      key: ''
-    };
-  }
-
-  private joinConversationText(previous: string, next: string): string {
-    if (previous.length === 0) {
-      return next;
-    }
-    if (next.length === 0 || previous === next) {
-      return previous;
-    }
-    return previous + '\n\n' + next;
-  }
-
   /**
    * ForEach 键：同一轮助手卡 id 固定（assistant:<首条记录 id>），新增工具结果或最终回答时
    * 只有条目内容变化而 id 不变；若键只看 id，ArkUI 会复用旧节点导致界面停在“运行中”。
    * 把可变的正文/思考/错误/流式状态与工具状态一起纳入哈希，内容推进时键随之变化。
    */
   private conversationEntryKey(entry: ConversationEntry): string {
-    return entry.key.length > 0 ? entry.key : this.conversationEntryHash(entry);
-  }
-
-  private conversationEntryHash(entry: ConversationEntry): string {
-    let raw: string = entry.role + '|' + entry.body + '|' + entry.reasoning + '|' + entry.errors
-      + '|' + (entry.streaming ? '1' : '0');
-    for (let i = 0; i < entry.tools.length; i++) {
-      const tool: TrajectoryItem = entry.tools[i];
-      raw += '|' + tool.id + ':' + tool.toolState + ':' + tool.toolArgs + ':' + tool.toolOutput;
-    }
-    if (entry.item !== undefined) {
-      raw += '|' + entry.item.id + ':' + entry.item.title + ':' + entry.item.progress + ':' + entry.item.body;
-    }
-    let hash: number = 2166136261;
-    for (let i = 0; i < raw.length; i++) {
-      hash ^= raw.charCodeAt(i);
-      hash = (hash * 16777619) >>> 0;
-    }
-    return entry.id + '#' + hash.toString(16);
-  }
-
-  private conversationEntryHasContent(entry: ConversationEntry): boolean {
-    return entry.body.length > 0 || entry.reasoning.length > 0
-      || entry.tools.length > 0 || entry.errors.length > 0 || entry.streaming;
+    return entry.key.length > 0 ? entry.key : conversationEntryHash(entry);
   }
 
   /**
@@ -6960,12 +6277,12 @@ export struct MobileShell {
       }
       if (item.kind === TrajectoryKind.MESSAGE && item.speaker === Speaker.USER) {
         if (current !== undefined) {
-          if (this.conversationEntryHasContent(current)) {
+          if (conversationEntryHasContent(current)) {
             out.push(current);
           }
           current = undefined;
         }
-        const entry: ConversationEntry = this.newConversationEntry(`user:${item.id}`, 'user', item.at, item);
+        const entry: ConversationEntry = newConversationEntry(`user:${item.id}`, 'user', item.at, item);
         entry.body = item.body;
         out.push(entry);
         continue;
@@ -6973,17 +6290,17 @@ export struct MobileShell {
       if (item.kind === TrajectoryKind.MESSAGE || item.kind === TrajectoryKind.REASONING
         || item.kind === TrajectoryKind.TOOL || item.kind === TrajectoryKind.ERROR) {
         if (current === undefined) {
-          current = this.newConversationEntry(`assistant:${item.id}`, 'assistant', item.at, item);
+          current = newConversationEntry(`assistant:${item.id}`, 'assistant', item.at, item);
         }
         if (item.at > current.at) {
           current.at = item.at;
         }
         if (item.kind === TrajectoryKind.MESSAGE) {
           if (item.reasoning.length > 0) {
-            current.reasoning = this.joinConversationText(current.reasoning, item.reasoning);
+            current.reasoning = joinConversationText(current.reasoning, item.reasoning);
           }
           if (item.body.length > 0) {
-            current.body = this.joinConversationText(current.body, item.body);
+            current.body = joinConversationText(current.body, item.body);
           }
           if (item.model.length > 0 && current.model.length === 0) {
             current.model = item.model;
@@ -6992,34 +6309,60 @@ export struct MobileShell {
             current.streaming = true;
           }
         } else if (item.kind === TrajectoryKind.REASONING) {
-          current.reasoning = this.joinConversationText(current.reasoning, item.body);
+          current.reasoning = joinConversationText(current.reasoning, item.body);
         } else if (item.kind === TrajectoryKind.TOOL) {
           current.tools.push(item);
         } else {
-          current.errors = this.joinConversationText(current.errors,
+          current.errors = joinConversationText(current.errors,
             item.body.length > 0 ? item.body : '执行出错');
         }
         continue;
       }
       if (current !== undefined) {
-        if (this.conversationEntryHasContent(current)) {
+        if (conversationEntryHasContent(current)) {
           out.push(current);
         }
         current = undefined;
       }
-      const standalone: ConversationEntry = this.newConversationEntry(`item:${item.id}`, 'item', item.at, item);
+      const standalone: ConversationEntry = newConversationEntry(`item:${item.id}`, 'item', item.at, item);
       standalone.item = item;
       out.push(standalone);
     }
-    if (current !== undefined && this.conversationEntryHasContent(current)) {
+    if (current !== undefined && conversationEntryHasContent(current)) {
       out.push(current);
     }
     for (let i = 0; i < out.length; i++) {
-      out[i].key = this.conversationEntryHash(out[i]);
+      out[i].key = conversationEntryHash(out[i]);
     }
     this.cachedEntries = out;
     this.entriesReady = true;
     return out;
+  }
+
+  /** 同步会话详情懒加载数据源：对话条目 + 待处理卡，供 LazyForEach 按变化重建。 */
+  private rebuildConversationRows(): void {
+    const entries: ConversationEntry[] = this.conversationEntries();
+    const pending: PendingItem[] = this.pendingForSelected();
+    const rows: ConversationRow[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry: ConversationEntry = entries[i];
+      const row: ConversationRow = {
+        key: `entry:${this.conversationEntryKey(entry)}`,
+        entry: entry,
+        pending: undefined
+      };
+      rows.push(row);
+    }
+    for (let i = 0; i < pending.length; i++) {
+      const item: PendingItem = pending[i];
+      const row: ConversationRow = {
+        key: `pending:${item.id}`,
+        entry: undefined,
+        pending: item
+      };
+      rows.push(row);
+    }
+    this.conversationRowSource.setData(rows);
   }
 
   private selectedSession(): SessionListItem | undefined {
@@ -7029,26 +6372,6 @@ export struct MobileShell {
       }
     }
     return undefined;
-  }
-
-  private sessionTitle(item: SessionListItem): string {
-    if (item.blank) {
-      return '新会话';
-    }
-    return item.title.length > 0 ? item.title : '未命名会话';
-  }
-
-  private sessionCwdLabel(cwd: string): string {
-    if (cwd.length === 0) {
-      return '默认工作区';
-    }
-    const parts: string[] = cwd.split('/');
-    for (let i = parts.length - 1; i >= 0; i--) {
-      if (parts[i].length > 0) {
-        return parts[i];
-      }
-    }
-    return cwd;
   }
 
   private phaseLabel(): string {
@@ -7080,91 +6403,7 @@ export struct MobileShell {
     return Light.WARNING;
   }
 
-  private timeLabel(ms: number): string {
-    if (ms <= 0) {
-      return '';
-    }
-    const diff: number = Date.now() - ms;
-    if (diff < 60000) {
-      return '刚刚';
-    }
-    if (diff < 3600000) {
-      return `${Math.floor(diff / 60000)} 分钟前`;
-    }
-    if (diff < 86400000) {
-      return `${Math.floor(diff / 3600000)} 小时前`;
-    }
-    const days: number = Math.floor(diff / 86400000);
-    if (days < 30) {
-      return `${days} 天前`;
-    }
-    const d: Date = new Date(ms);
-    const month: number = d.getMonth() + 1;
-    const day: number = d.getDate();
-    return `${month}/${day}`;
-  }
-
-  private greeting(): string {
-    const hour: number = new Date().getHours();
-    if (hour < 6) {
-      return '夜深了';
-    }
-    if (hour < 12) {
-      return '上午好';
-    }
-    if (hour < 18) {
-      return '下午好';
-    }
-    return '晚上好';
-  }
-
-  private hostStatusLabel(status: string): string {
-    if (status === 'online') {
-      return '在线';
-    }
-    if (status === 'reauth') {
-      return '需重新授权';
-    }
-    if (status === 'incompatible') {
-      return '版本不兼容';
-    }
-    if (status === 'connecting') {
-      return '连接中';
-    }
-    return '离线';
-  }
-
-  private hostStatusColor(status: string): string {
-    if (status === 'online') {
-      return Light.SUCCESS;
-    }
-    if (status === 'reauth' || status === 'incompatible') {
-      return Light.WARNING;
-    }
-    return Light.TEXT_TERTIARY;
-  }
-
   // ───────────────────────── 明亮主题通用构件 ─────────────────────────
-
-  @Builder
-  SectionTitle(title: string, hint: string) {
-    Row({ space: 8 }) {
-      Text(title)
-        .fontSize(13)
-        .fontWeight(600)
-        .letterSpacing(0.6)
-        .fontColor(Light.TEXT_SECONDARY)
-        .layoutWeight(1)
-      if (hint.length > 0) {
-        Text(hint)
-          .fontSize(12)
-          .fontWeight(500)
-          .fontColor(Light.TEXT_SECONDARY)
-      }
-    }
-    .width('100%')
-    .padding({ left: 4, right: 4 })
-  }
 
   private tabTitle(): string {
     if (this.tab === TAB_SESSIONS) {
@@ -7190,19 +6429,6 @@ export struct MobileShell {
       return 3;
     }
     return 0;
-  }
-
-  private tabFromIndex(index: number): string {
-    if (index === 1) {
-      return TAB_SESSIONS;
-    }
-    if (index === 2) {
-      return TAB_TASKS;
-    }
-    if (index === 3) {
-      return TAB_ME;
-    }
-    return TAB_HOME;
   }
 
   private switchTab(tab: string): void {
@@ -7241,18 +6467,11 @@ export struct MobileShell {
         effectId: vibrator.HapticFeedback.EFFECT_HARD
       };
       vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {
-        this.tabTimeHaptic();
+        tabTimeHaptic();
       });
     } catch (err) {
-      this.tabTimeHaptic();
+      tabTimeHaptic();
     }
-  }
-
-  private tabTimeHaptic(): void {
-    try {
-      const effect: vibrator.VibrateTime = { type: 'time', duration: 30 };
-      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {});
-    } catch (err) { /* 无马达或触感关闭时静默 */ }
   }
 
   private clearTabPressTimer(): void {
@@ -7516,7 +6735,7 @@ export struct MobileShell {
 
       Column({ space: 3 }) {
         Row({ space: 6 }) {
-          Text(this.sessionTitle(item))
+          Text(sessionTitle(item))
             .fontSize(15)
             .fontWeight(500)
             .letterSpacing(0.1)
@@ -7537,7 +6756,7 @@ export struct MobileShell {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        Text(`${this.sessionCwdLabel(item.cwd)} · ${this.timeLabel(item.updatedAt)}`)
+        Text(`${sessionCwdLabel(item.cwd)} · ${timeLabel(item.updatedAt)}`)
           .fontSize(12)
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(1)
@@ -7563,7 +6782,7 @@ export struct MobileShell {
   @Builder
   SessionCompactRow(item: SessionListItem, first: boolean, last: boolean) {
     Row({ space: 10 }) {
-      Text(this.sessionTitle(item))
+      Text(sessionTitle(item))
         .fontSize(15)
         .fontWeight(500)
         .letterSpacing(0.1)
@@ -7581,7 +6800,7 @@ export struct MobileShell {
           .backgroundColor(Light.TILE_BG)
           .maxLines(1)
       }
-      Text(this.timeLabel(item.updatedAt))
+      Text(timeLabel(item.updatedAt))
         .fontSize(12)
         .fontColor(Light.TEXT_SECONDARY)
         .maxLines(1)
@@ -7605,68 +6824,6 @@ export struct MobileShell {
   }
 
   @Builder
-  EmptyCard(icon: Resource, title: string, desc: string) {
-    Column({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(icon)
-          .fontSize(23)
-          .fontColor([Light.ICON])
-      }
-      .width(50)
-      .height(50)
-      .borderRadius(RADIUS_TILE)
-      .backgroundColor(Light.TILE_BG)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      Text(title)
-        .fontSize(15)
-        .fontWeight(500)
-        .letterSpacing(0.1)
-        .fontColor(Light.TEXT)
-      Text(desc)
-        .fontSize(12)
-        .fontColor(Light.TEXT_SECONDARY)
-        .textAlign(TextAlign.Center)
-        .lineHeight(19)
-    }
-    .width('100%')
-    .padding({ left: 24, right: 24, top: 28, bottom: 28 })
-    .borderRadius(RADIUS_CARD)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
-  WebEmptyCard(glyph: WebUiGlyph, title: string, desc: string) {
-    Column({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        WebUiIcon({ glyph: glyph, iconSize: 24, color: Light.ICON, strokeWidth: 1.15 })
-      }
-      .width(50)
-      .height(50)
-      .borderRadius(RADIUS_TILE)
-      .backgroundColor(Light.TILE_BG)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      Text(title)
-        .fontSize(15)
-        .fontWeight(500)
-        .letterSpacing(0.1)
-        .fontColor(Light.TEXT)
-      Text(desc)
-        .fontSize(12)
-        .fontColor(Light.TEXT_SECONDARY)
-        .textAlign(TextAlign.Center)
-        .lineHeight(19)
-    }
-    .width('100%')
-    .padding({ left: 24, right: 24, top: 28, bottom: 28 })
-    .borderRadius(RADIUS_CARD)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
   TopGlassOverlay() {
     if (this.materialSupported) {
       Row()
@@ -7686,19 +6843,6 @@ export struct MobileShell {
         })
         .hitTestBehavior(HitTestMode.None)
     }
-  }
-
-  private greetingForHour(hour: number): string {
-    if (hour >= 5 && hour < 11) {
-      return '早上好';
-    }
-    if (hour >= 11 && hour < 13) {
-      return '中午好';
-    }
-    if (hour >= 13 && hour < 18) {
-      return '下午好';
-    }
-    return '晚上好';
   }
 
   @Builder
@@ -7771,7 +6915,7 @@ export struct MobileShell {
               Row({ space: 8 }) {
                 ForEach(this.homeStagedFiles, (file: PickedFile, index: number) => {
                   Row({ space: 5 }) {
-                    SymbolGlyph($r(this.isImageStaged(file) ? 'sys.symbol.picture' : 'sys.symbol.doc_text'))
+                    SymbolGlyph($r(isImageStaged(file) ? 'sys.symbol.picture' : 'sys.symbol.doc_text'))
                       .fontSize(13)
                       .fontColor([Light.ACCENT])
                     Text(file.name)
@@ -7988,12 +7132,6 @@ export struct MobileShell {
     .alignItems(HorizontalAlign.Center)
   }
 
-  private homeComposerTopY(height: number): number {
-    const h: number = height > 0 ? height : 805.037;
-    const pad: number = Math.max(0, Math.min(110, (h - 491) * 0.35));
-    return Math.max(0, (h - 340 - pad) / 2);
-  }
-
   /**
    * 沉浸光感材质仅对导航标题栏 / 横向 Tabs 底部 TabBar 生效。
    * 用一个单页签、透明背板的 HdsTabs 作为承载层，把输入卡放进底部 TabBar 区域；
@@ -8022,7 +7160,7 @@ export struct MobileShell {
       .width('100%')
       .height(340)
       .justifyContent(FlexAlign.Center)
-      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : this.homeComposerTopY(805.037) })
+      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : homeComposerTopY(805.037) })
       .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
@@ -8033,7 +7171,7 @@ export struct MobileShell {
       const nextHeight: number = Number(newArea.height);
       if (nextHeight > 0 && Math.abs(nextHeight - this.homeOverlayHeight) > 0.5) {
         this.homeOverlayHeight = nextHeight;
-        const nextY: number = this.homeComposerTopY(nextHeight);
+        const nextY: number = homeComposerTopY(nextHeight);
         if (this.homeComposerY < 0) {
           this.homeComposerY = nextY;
         } else if (Math.abs(nextY - this.homeComposerY) > 0.1) {
@@ -8192,7 +7330,7 @@ export struct MobileShell {
       Column({ space: 20 }) {
         // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
         Column({ space: 8 }) {
-          Text(`${this.greetingForHour(new Date().getHours())}，想完成什么？`)
+          Text(`${greetingForHour(new Date().getHours())}，想完成什么？`)
             .fontSize(27)
             .fontWeight(600)
             .letterSpacing(0.4)
@@ -8491,7 +7629,7 @@ export struct MobileShell {
 
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
     const sid: string = item.id;
-    const title: string = this.sessionTitle(item);
+    const title: string = sessionTitle(item);
     const applyOptimisticHide = (): void => {
       this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
       if (this.pendingArchivedIds.indexOf(sid) < 0) {
@@ -8642,10 +7780,10 @@ export struct MobileShell {
         Column({ space: 12 }) {
           this.StatusHint()
           if (this.sessionSearching()) {
-            this.EmptyCard($r('sys.symbol.magnifyingglass'), '没有匹配的会话',
+            EmptyCard($r('sys.symbol.magnifyingglass'), '没有匹配的会话',
               '换个关键词试试，或清空搜索查看全部会话。')
           } else {
-            this.EmptyCard($r('sys.symbol.doc_text'),
+            EmptyCard($r('sys.symbol.doc_text'),
               this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…',
               this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
           }
@@ -8851,7 +7989,7 @@ export struct MobileShell {
                   .constraintSize({ maxWidth: 150 })
               }
               if (item.at > 0) {
-                Text(this.messageTime(item.at))
+                Text(messageTime(item.at))
                   .fontSize(12)
                   .fontColor(Light.TEXT_TERTIARY)
               }
@@ -9055,21 +8193,6 @@ export struct MobileShell {
     return out;
   }
 
-  private messageTime(at: number): string {
-    if (at <= 0) {
-      return '';
-    }
-    const d: Date = new Date(at);
-    const hh: string = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
-    const mm: string = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
-    const now: Date = new Date();
-    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()
-      && d.getDate() === now.getDate()) {
-      return `今天 ${hh}:${mm}`;
-    }
-    return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
-  }
-
   private composerHint(): string {
     const current: string = this.sessionPermissionValue();
     if (current.length > 0) {
@@ -9181,7 +8304,7 @@ export struct MobileShell {
               .constraintSize({ maxWidth: 150 })
           }
           if (entry.at > 0) {
-            Text(this.messageTime(entry.at))
+            Text(messageTime(entry.at))
               .fontSize(12)
               .fontColor(Light.TEXT_TERTIARY)
           }
@@ -9603,10 +8726,19 @@ export struct MobileShell {
     .justifyContent(FlexAlign.Center)
   }
   @Builder
+  ConversationRowItem(row: ConversationRow) {
+    if (row.entry !== undefined) {
+      this.ConversationEntryRow(row.entry);
+    } else if (row.pending !== undefined) {
+      this.PendingCard(row.pending);
+    }
+  }
+
+  @Builder
   ConversationView() {
     Stack({ alignContent: Alignment.TopStart }) {
       // 消息页自持氛围背景，滑入时完整盖住原会话列表页（仿系统设置子页面切换）
-      this.AmbientBackdrop()
+      AmbientBackdrop()
       Stack({ alignContent: Alignment.TopStart }) {
       if (this.snap.trajectory.length === 0) {
         Column({ space: 12 }) {
@@ -9634,16 +8766,11 @@ export struct MobileShell {
         .alignItems(HorizontalAlign.Center)
       } else {
         List({ space: 12, scroller: this.detailScroller }) {
-          ForEach(this.conversationEntries(), (entry: ConversationEntry) => {
+          LazyForEach(this.conversationRowSource, (row: ConversationRow) => {
             ListItem() {
-              this.ConversationEntryRow(entry)
+              this.ConversationRowItem(row)
             }
-          }, (entry: ConversationEntry) => this.conversationEntryKey(entry))
-          ForEach(this.pendingForSelected(), (item: PendingItem) => {
-            ListItem() {
-              this.PendingCard(item)
-            }
-          }, (item: PendingItem) => `pending:${item.id}`)
+          }, (row: ConversationRow) => row.key)
           // 底部输入浮层占位：用尾部留白项撑起滚动空间，避免 List padding 裁掉输入卡下方内容
           ListItem() {
             Column()
@@ -9861,18 +8988,6 @@ export struct MobileShell {
   }
 
   /** 朗读文本预处理：剥离 Markdown 标记与代码块，避免读出符号。 */
-  private speechText(markdown: string): string {
-    const clean: string = markdown
-      .replace(/```[\s\S]*?```/g, ' 代码块 ')
-      .replace(/`([^`]+)`/g, '$1')
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/^#{1,6}\s+/gm, '')
-      .replace(/[*_>~|#]/g, ' ')
-      .replace(/\s+/g, ' ');
-    return clean.trim();
-  }
-
   private stopReadAloud(): void {
     if (this.readTimer >= 0) {
       clearTimeout(this.readTimer);
@@ -9890,7 +9005,7 @@ export struct MobileShell {
       return;
     }
     this.stopReadAloud();
-    const clean: string = this.speechText(entry.body);
+    const clean: string = speechText(entry.body);
     if (clean.length === 0) {
       this.notice = '这条回答没有可朗读的文本';
       return;
@@ -9957,7 +9072,7 @@ export struct MobileShell {
         continue;
       }
       running.push(item);
-      if (this.isSubagentSession(item)) {
+      if (isSubagentSession(item)) {
         subagentSessions.push(item);
       } else {
         mainRunning.push(item);
@@ -9969,7 +9084,7 @@ export struct MobileShell {
     if (!hasSelected && this.snap.running && this.snap.selectedSessionId.length > 0) {
       for (let i = 0; i < this.snap.sessions.length; i++) {
         const item: SessionListItem = this.snap.sessions[i];
-        if (item.id === this.snap.selectedSessionId && !this.isSubagentSession(item)) {
+        if (item.id === this.snap.selectedSessionId && !isSubagentSession(item)) {
           mainRunning.unshift(item);
           break;
         }
@@ -9984,7 +9099,7 @@ export struct MobileShell {
         }
       }
     }
-    const experimental: string[] = this.experimentalPluginModules();
+    const experimental: string[] = experimentalPluginModules();
     const plugins: PluginItem[] = [];
     for (let i = 0; i < this.snap.plugins.length; i++) {
       const item: PluginItem = this.snap.plugins[i];
@@ -10030,14 +9145,10 @@ export struct MobileShell {
     for (let i = 0; i < this.snap.sessions.length; i++) {
       const parent: SessionListItem = this.snap.sessions[i];
       if (parent.id === item.parentSessionId) {
-        return this.sessionTitle(parent);
+        return sessionTitle(parent);
       }
     }
     return '上级会话';
-  }
-
-  private subagentItemTitle(item: TrajectoryItem): string {
-    return item.subagentName.length > 0 ? item.subagentName : (item.title.length > 0 ? item.title : '未命名子代理');
   }
 
   private activeSubagentCount(): number {
@@ -10057,84 +9168,7 @@ export struct MobileShell {
     }
   }
 
-  @Builder
-  TaskEmptyRow(icon: Resource, title: string, desc: string) {
-    Row({ space: 12 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(icon)
-          .fontSize(17)
-          .fontColor([Light.TEXT_TERTIARY])
-      }
-      .width(36)
-      .height(36)
-      .borderRadius(12)
-      .backgroundColor(Light.TILE_BG)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      Column({ space: 2 }) {
-        Text(title)
-          .fontSize(13)
-          .fontWeight(500)
-          .fontColor(Light.TEXT)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        Text(desc)
-          .fontSize(12)
-          .lineHeight(16)
-          .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .width('100%')
-    .padding({ left: 12, right: 14, top: 12, bottom: 12 })
-    .borderRadius(20)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .shadow({ radius: 16, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
-    .alignItems(VerticalAlign.Center)
-  }
-
   /** 任务页顶部指标卡：图标 + 数值 + 说明，两张等宽并排。 */
-  @Builder
-  TaskMetricTile(icon: Resource, color: string, soft: string, count: number, label: string) {
-    Row({ space: 10 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(icon)
-          .fontSize(16)
-          .fontColor([color])
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(12)
-      .backgroundColor(soft)
-      Column({ space: 1 }) {
-        Text(`${count}`)
-          .fontSize(22)
-          .fontWeight(700)
-          .letterSpacing(-0.3)
-          .fontColor(Light.TEXT)
-        Text(label)
-          .fontSize(12)
-          .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .layoutWeight(1)
-    .padding({ left: 12, right: 10, top: 12, bottom: 12 })
-    .borderRadius(20)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
-    .alignItems(VerticalAlign.Center)
-  }
-
   @Builder
   TasksTab() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -10175,9 +9209,9 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
 
         Row({ space: 10 }) {
-          this.TaskMetricTile($r('sys.symbol.checkmark_circle'), Light.ACCENT, Light.ACCENT_SOFT,
+          TaskMetricTile($r('sys.symbol.checkmark_circle'), Light.ACCENT, Light.ACCENT_SOFT,
             this.mainRunningSessions().length, '运行中会话')
-          this.TaskMetricTile($r('sys.symbol.person_2'), Light.SUCCESS, Light.SUCCESS_SOFT,
+          TaskMetricTile($r('sys.symbol.person_2'), Light.SUCCESS, Light.SUCCESS_SOFT,
             this.activeSubagentCount(), '活跃子智能体')
         }
         .width('100%')
@@ -10186,12 +9220,12 @@ export struct MobileShell {
         this.StatusHint()
 
         if (this.mainRunningSessions().length === 0 && this.activeSubagentCount() === 0) {
-          this.EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
+          EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
             '会话开始运行或委派子智能体后，会实时显示在这里。')
         } else {
-        this.SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
+        SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
         if (this.mainRunningSessions().length === 0) {
-          this.TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
+          TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
         } else {
           Column() {
             ForEach(this.mainRunningSessions(), (item: SessionListItem, index: number) => {
@@ -10216,7 +9250,7 @@ export struct MobileShell {
                   .backgroundColor(Light.ACCENT_SOFT)
                   Column({ space: 3 }) {
                     Row({ space: 6 }) {
-                      Text(this.sessionTitle(item))
+                      Text(sessionTitle(item))
                         .fontSize(15)
                         .fontWeight(500)
                         .letterSpacing(0.1)
@@ -10241,7 +9275,7 @@ export struct MobileShell {
                     }
                     .width('100%')
                     .alignItems(VerticalAlign.Center)
-                    Text(`${this.sessionCwdLabel(item.cwd)} · ${this.timeLabel(item.updatedAt)}`)
+                    Text(`${sessionCwdLabel(item.cwd)} · ${timeLabel(item.updatedAt)}`)
                       .fontSize(12)
                       .fontColor(Light.TEXT_SECONDARY)
                       .maxLines(1)
@@ -10276,9 +9310,9 @@ export struct MobileShell {
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         }
 
-        this.SectionTitle('子智能体', `${this.activeSubagentCount()}`)
+        SectionTitle('子智能体', `${this.activeSubagentCount()}`)
         if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
-          this.TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
+          TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
         } else {
           if (this.runningSubagentSessions().length > 0) {
             Column() {
@@ -10304,7 +9338,7 @@ export struct MobileShell {
                     .backgroundColor(Light.SUCCESS_SOFT)
                     Column({ space: 3 }) {
                       Row({ space: 6 }) {
-                        Text(this.sessionTitle(item))
+                        Text(sessionTitle(item))
                           .fontSize(14)
                           .fontWeight(FontWeight.Medium)
                           .fontColor(Light.TEXT)
@@ -10328,7 +9362,7 @@ export struct MobileShell {
                       }
                       .width('100%')
                       .alignItems(VerticalAlign.Center)
-                      Text(`上级：${this.parentTitleOf(item)} · ${this.sessionCwdLabel(item.cwd)}`)
+                      Text(`上级：${this.parentTitleOf(item)} · ${sessionCwdLabel(item.cwd)}`)
                         .fontSize(12)
                         .fontColor(Light.TEXT_SECONDARY)
                         .maxLines(1)
@@ -10383,7 +9417,7 @@ export struct MobileShell {
               ForEach(this.subagentTrajectoryItems(), (item: TrajectoryItem) => {
                 Column({ space: 6 }) {
                   Row({ space: 8 }) {
-                    Text(this.subagentItemTitle(item))
+                    Text(subagentItemTitle(item))
                       .fontSize(14)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(Light.TEXT)
@@ -10532,10 +9566,10 @@ export struct MobileShell {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Row({ space: 5 }) {
             Circle({ width: 7, height: 7 })
-              .fill(this.hostIdValue(id).length === 0 ? Light.SUCCESS : this.hostStatusColor(status))
-            Text(this.hostIdValue(id).length === 0
+              .fill(hostIdValue(id).length === 0 ? Light.SUCCESS : hostStatusColor(status))
+            Text(hostIdValue(id).length === 0
               ? '本地核心 · 在线'
-              : `${provider === 'native' ? '原生远端' : '远端主机'} · ${this.hostStatusLabel(status)}`)
+              : `${provider === 'native' ? '原生远端' : '远端主机'} · ${hostStatusLabel(status)}`)
               .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
@@ -10588,7 +9622,7 @@ export struct MobileShell {
   HostChip(id: string, name: string, status: string) {
     Row({ space: 6 }) {
       Circle({ width: 7, height: 7 })
-        .fill(this.hostIdValue(id).length === 0 ? Light.SUCCESS : this.hostStatusColor(status))
+        .fill(hostIdValue(id).length === 0 ? Light.SUCCESS : hostStatusColor(status))
       Text(name)
         .fontSize(12)
         .fontWeight(this.isActiveHost(id) ? 600 : 500)
@@ -10830,20 +9864,6 @@ export struct MobileShell {
   }
 
   @Builder
-  DefaultAccountAvatar(size: number) {
-    Stack({ alignContent: Alignment.Center }) {
-      SymbolGlyph($r('sys.symbol.person_fill'))
-        .fontSize(size * 0.52)
-        .fontColor([Light.AVATAR_FG])
-    }
-    .width(size)
-    .height(size)
-    .borderRadius(size / 2)
-    .backgroundColor(Light.AVATAR_BG)
-    .border({ width: 0.5, color: Light.TILE_BORDER })
-  }
-
-  @Builder
   AccountAvatar(size: number) {
     Stack({ alignContent: Alignment.Center }) {
       SymbolGlyph($r('sys.symbol.person_fill'))
@@ -11038,7 +10058,7 @@ export struct MobileShell {
           this.AccountSignOutButton()
         } else {
           Column({ space: 12 }) {
-            this.DefaultAccountAvatar(56)
+            DefaultAccountAvatar(56)
             Text(this.accountLoginActive() ? '等待完成登录' : '登录 DeepSeek')
               .fontSize(17)
               .fontWeight(600)
@@ -11364,7 +10384,7 @@ export struct MobileShell {
             }
           } else {
             Row({ space: 12 }) {
-              this.DefaultAccountAvatar(40)
+              DefaultAccountAvatar(40)
               Column({ space: 2 }) {
                 Text('账号管理')
                   .fontSize(15)
@@ -11478,7 +10498,7 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
         // 设置项直接整合在设置页（我的）内，不再经过设置中心抽屉首页。
-        this.SectionTitle('外观与个性化', '')
+        SectionTitle('外观与个性化', '')
         Column() {
           this.MeFeatureRow('theme', '主题', 'theme')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
@@ -11491,10 +10511,10 @@ export struct MobileShell {
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
         if (this.generalGroups().length > 0) {
-          this.SectionTitle('通用设置', '')
+          SectionTitle('通用设置', '')
           Column() {
             ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
-              this.MeFeatureRow(this.generalGroupIconKind(group.title), this.generalGroupLabel(group.title), `general:${group.title}`)
+              this.MeFeatureRow(generalGroupIconKind(group.title), generalGroupLabel(group.title), `general:${group.title}`)
               if (index < this.generalGroups().length - 1) {
                 Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
               }
@@ -11507,7 +10527,7 @@ export struct MobileShell {
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         }
 
-        this.SectionTitle('模型与对话', '')
+        SectionTitle('模型与对话', '')
         Column() {
           this.MeFeatureRow('model', '模型设置', 'models')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
@@ -11521,7 +10541,7 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-        this.SectionTitle('扩展', '')
+        SectionTitle('扩展', '')
         Column() {
           this.MeFeatureRow('plugin', '插件', 'plugins')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
@@ -11533,7 +10553,7 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-        this.SectionTitle('系统与运行', '')
+        SectionTitle('系统与运行', '')
         Column() {
           this.MeFeatureRow('usage', '用量统计', 'usage')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
@@ -11545,7 +10565,7 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-        this.SectionTitle('连接与设备', '')
+        SectionTitle('连接与设备', '')
         Column() {
           this.MeFeatureRow('pair', '新增主机', 'pair')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
@@ -11559,7 +10579,7 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-        this.SectionTitle('关于', '')
+        SectionTitle('关于', '')
         Column() {
           this.MeFeatureRow('about', '关于 DSHM', 'about')
         }
@@ -11644,17 +10664,17 @@ export struct MobileShell {
   EffortSliderCard() {
     Column({ space: 10 }) {
       Column({ space: 3 }) {
-        Text(this.effortDisplayName(this.modelPickEffort))
+        Text(effortDisplayName(this.modelPickEffort))
           .fontSize(18)
           .fontWeight(600)
           .fontColor(this.isModelPickMaxEffort()
             ? '#b06dff'
-            : (this.isModelPickOffEffort() ? (NATIVE_DARK ? '#9AA3B2' : '#4B5563') : Light.ACCENT))
+            : (this.isModelPickOffEffort() ? (isNativeDark() ? '#9AA3B2' : '#4B5563') : Light.ACCENT))
           .padding({ left: 12, right: 12, top: 5, bottom: 5 })
           .borderRadius(10)
           .backgroundColor(this.isModelPickMaxEffort()
-            ? (NATIVE_DARK ? '#3A2358' : '#F1E8FF')
-            : (NATIVE_DARK ? '#20304A' : '#EEF1F6'))
+            ? (isNativeDark() ? '#3A2358' : '#F1E8FF')
+            : (isNativeDark() ? '#20304A' : '#EEF1F6'))
           .animation({ duration: 340, curve: Curve.EaseOut })
           .scale({ x: this.effortLabelScale, y: this.effortLabelScale })
           .animation({ duration: 120, curve: Curve.EaseOut })
@@ -11843,7 +10863,7 @@ export struct MobileShell {
             .width('100%')
             .height(EFFORT_TRACK_HEIGHT)
             .borderRadius(EFFORT_TRACK_HEIGHT / 2)
-            .backgroundColor(NATIVE_DARK ? '#2B2E38' : '#E9EBF0')
+            .backgroundColor(isNativeDark() ? '#2B2E38' : '#E9EBF0')
             .position({ x: 0, y: 14 })
             .hitTestBehavior(HitTestMode.None)
           Row()
@@ -11852,7 +10872,7 @@ export struct MobileShell {
             .borderRadius(EFFORT_TRACK_HEIGHT / 2)
             .linearGradient({
               angle: 90,
-              colors: [[NATIVE_DARK ? '#1F73E8' : '#0169cc', 0], ['#4C8DFF', 1]]
+              colors: [[isNativeDark() ? '#1F73E8' : '#0169cc', 0], ['#4C8DFF', 1]]
             })
             .position({ x: 0, y: 14 })
             .hitTestBehavior(HitTestMode.None)
@@ -11874,7 +10894,7 @@ export struct MobileShell {
               .height(5)
               .borderRadius(2.5)
               .backgroundColor(index <= Math.round(this.modelPickEffortPos)
-                ? '#CCFFFFFF' : (NATIVE_DARK ? '#80FFFFFF' : '#66000000'))
+                ? '#CCFFFFFF' : (isNativeDark() ? '#80FFFFFF' : '#66000000'))
               .opacity(this.isModelPickMaxEffort() ? 0 : 1)
               .animation({ duration: 240, curve: Curve.EaseOut })
               .position({ x: this.effortStopX(index), y: 25.5 })
@@ -11901,7 +10921,7 @@ export struct MobileShell {
             .height(EFFORT_THUMB_SIZE)
             .borderRadius(EFFORT_THUMB_SIZE / 2)
             .backgroundColor('#FFFFFF')
-            .border({ width: 0.5, color: NATIVE_DARK ? '#26FFFFFF' : '#14000000' })
+            .border({ width: 0.5, color: isNativeDark() ? '#26FFFFFF' : '#14000000' })
             .shadow({ radius: 10, color: '#2E000000', offsetX: 0, offsetY: 2 })
             .scale({
               x: this.effortDragging ? 1.12 : 1,
@@ -11913,7 +10933,7 @@ export struct MobileShell {
         }
         .width('100%')
         .height(56)
-        .accessibilityText(`思考强度滑块，当前${this.effortDisplayName(this.modelPickEffort)}`)
+        .accessibilityText(`思考强度滑块，当前${effortDisplayName(this.modelPickEffort)}`)
         .onAreaChange((_oldArea: Area, newArea: Area) => {
           const nextWidth: number = Number(newArea.width);
           if (nextWidth > 0 && Math.abs(nextWidth - this.effortSliderWidth) > 0.5) {
@@ -11949,7 +10969,7 @@ export struct MobileShell {
     .padding({ left: 14, right: 14, top: 14, bottom: 12 })
     .borderRadius(24)
     .backgroundColor(Light.SURFACE)
-    .systemMaterial(tintedMaterial('thin', true, NATIVE_DARK ? '#66000000' : '#E6FFFFFF', false))
+    .systemMaterial(tintedMaterial('thin', true, isNativeDark() ? '#66000000' : '#E6FFFFFF', false))
     .border({ width: 0.5, color: Light.CARD_BORDER })
     .shadow({ radius: 24, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 10 })
     .onAppear(() => {
@@ -11997,7 +11017,7 @@ export struct MobileShell {
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(NATIVE_DARK ? '#24365E' : '#E6EEFF')
+            .backgroundColor(isNativeDark() ? '#24365E' : '#E6EEFF')
         }
       }
       .width('100%')
@@ -12006,10 +11026,10 @@ export struct MobileShell {
       .linearGradient({
         angle: 120,
         colors: this.isModelRowSelected(model)
-          ? (NATIVE_DARK
+          ? (isNativeDark()
             ? [['#1C2A45', 0], ['#25213D', 1]]
             : [['#EFF5FF', 0], ['#F5F1FF', 1]])
-          : (NATIVE_DARK
+          : (isNativeDark()
             ? [['#181A21', 0], ['#181A21', 1]]
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
@@ -12018,7 +11038,7 @@ export struct MobileShell {
 
       if (!last) {
         Divider()
-          .color(NATIVE_DARK ? '#14FFFFFF' : '#0B0F172A')
+          .color(isNativeDark() ? '#14FFFFFF' : '#0B0F172A')
           .strokeWidth(0.8)
           .margin({ left: 18, right: 18 })
       }
@@ -12031,7 +11051,7 @@ export struct MobileShell {
     Scroll() {
       Column({ space: 16 }) {
         if (this.snap.models.length === 0) {
-          this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
+          WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           ForEach(this.modelProviderGroups(), (group: ModelProviderGroup) => {
             Column({ space: 8 }) {
@@ -12337,7 +11357,7 @@ export struct MobileShell {
 
         if (this.permissionOptionsFor(this.permissionTarget).length === 0) {
           Column({ space: 12 }) {
-            this.WebEmptyCard(WebUiGlyph.SHIELD, '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
+            WebEmptyCard(WebUiGlyph.SHIELD, '暂无权限选项', '权限预设目录会在连接 Host 后自动读取。')
             Button('重新读取权限目录')
               .fontSize(13)
               .fontWeight(600)
@@ -12856,7 +11876,7 @@ export struct MobileShell {
     Scroll() {
       Column({ space: 8 }) {
         if (this.snap.commands.length === 0) {
-          this.EmptyCard($r('sys.symbol.code'), '暂无可用命令', '当前会话没有返回斜杠命令目录。')
+          EmptyCard($r('sys.symbol.code'), '暂无可用命令', '当前会话没有返回斜杠命令目录。')
         } else {
           ForEach(this.snap.commands, (cmd: CommandCandidate) => {
             Row({ space: 10 }) {
@@ -12916,7 +11936,7 @@ export struct MobileShell {
   private previewText(): string { const p: FilePreview | undefined = this.snap.filePreview; return p === undefined ? '' : p.text; }
   private workspaceLabelOfSelected(): string {
     const selected: SessionListItem | undefined = this.selectedSession();
-    return selected !== undefined ? this.sessionCwdLabel(selected.cwd) : '当前会话';
+    return selected !== undefined ? sessionCwdLabel(selected.cwd) : '当前会话';
   }
 
   @Builder
@@ -13003,7 +12023,7 @@ export struct MobileShell {
 
       if (this.snap.fileNodes.length === 0) {
         Column() {
-          this.EmptyCard($r('sys.symbol.folder'), '暂无可显示的文件', '当前会话没有返回工作区文件列表。')
+          EmptyCard($r('sys.symbol.folder'), '暂无可显示的文件', '当前会话没有返回工作区文件列表。')
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
@@ -13085,7 +12105,7 @@ export struct MobileShell {
             .fontColor(Light.ACCENT)
             .padding({ left: 9, right: 9, top: 4, bottom: 4 })
             .borderRadius(11)
-            .backgroundColor(NATIVE_DARK ? '#24365E' : '#E6EEFF')
+            .backgroundColor(isNativeDark() ? '#24365E' : '#E6EEFF')
         }
         if (model.efforts.length > 0) {
           Text(`${model.efforts.length} 档`)
@@ -13102,10 +12122,10 @@ export struct MobileShell {
       .linearGradient({
         angle: 120,
         colors: this.isDefaultModelOption(model)
-          ? (NATIVE_DARK
+          ? (isNativeDark()
             ? [['#1C2A45', 0], ['#25213D', 1]]
             : [['#EFF5FF', 0], ['#F5F1FF', 1]])
-          : (NATIVE_DARK
+          : (isNativeDark()
             ? [['#181A21', 0], ['#181A21', 1]]
             : [['#FFFFFF', 0], ['#FFFFFF', 1]])
       })
@@ -13117,7 +12137,7 @@ export struct MobileShell {
       if (!last) {
         Divider()
           .strokeWidth(0.8)
-          .color(NATIVE_DARK ? '#14FFFFFF' : '#0B0F172A')
+          .color(isNativeDark() ? '#14FFFFFF' : '#0B0F172A')
           .margin({ left: 18, right: 18 })
       }
     }
@@ -13265,7 +12285,7 @@ export struct MobileShell {
     Scroll() {
       Column({ space: 12 }) {
         if (this.snap.models.length === 0) {
-          this.WebEmptyCard(WebUiGlyph.MODEL, '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
+          WebEmptyCard(WebUiGlyph.MODEL, '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
         } else {
           ForEach(this.modelProviderGroups(), (group: ModelProviderGroup, index: number) => {
             Column({ space: 8 }) {
@@ -13480,7 +12500,7 @@ export struct MobileShell {
             .backgroundColor(Light.ACCENT_SOFT_2)
         }
         if (this.snap.credentials.length === 0) {
-          this.EmptyCard($r('sys.symbol.key'), '暂无凭据引用', 'Host 返回的凭据引用会显示在这里。')
+          EmptyCard($r('sys.symbol.key'), '暂无凭据引用', 'Host 返回的凭据引用会显示在这里。')
         } else {
           ForEach(this.snap.credentials, (cred: CredentialItem) => {
             Column({ space: 8 }) {
@@ -13574,55 +12594,6 @@ export struct MobileShell {
     .scrollBar(BarState.Off)
   }
 
-  private experimentalPluginModules(): string[] {
-    // 与内置核心 cordis.patch.yml 的实验性插件条目一一对应（按实际模块名，不是 bundle 别名）。
-    return [
-      '@deepseek-ai/dsh-client-ui-connectors',
-      '@deepseek-ai/dsh-client-ui-exec-host',
-      '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
-      '@deepseek-ai/dsh-client-ui-plugin-market',
-      '@deepseek-ai/dsh-client-ui-read-aloud',
-      '@deepseek-ai/dsh-client-ui-slot-inspector',
-      '@deepseek-ai/dsh-exec-host',
-      '@deepseek-ai/dsh-exec-host-ssh-config',
-      '@deepseek-ai/dsh-experimental-api-speech-to-text',
-      '@deepseek-ai/dsh-experimental-auto-review',
-      '@deepseek-ai/dsh-experimental-client-ui-cot-translation',
-      '@deepseek-ai/dsh-experimental-client-ui-forge',
-      '@deepseek-ai/dsh-experimental-client-ui-stats',
-      '@deepseek-ai/dsh-experimental-client-ui-voice-input',
-      '@deepseek-ai/dsh-experimental-forge',
-      '@deepseek-ai/dsh-experimental-forge-github',
-      '@deepseek-ai/dsh-experimental-forge-session',
-      '@deepseek-ai/dsh-experimental-inspector',
-      '@deepseek-ai/dsh-experimental-liveshare',
-      '@deepseek-ai/dsh-experimental-session-inspector',
-      '@deepseek-ai/dsh-experimental-speech-to-text',
-      '@deepseek-ai/dsh-experimental-speech-to-text-sensevoice',
-      '@deepseek-ai/dsh-experimental-tool-worktree',
-      '@deepseek-ai/dsh-experimental-translator',
-      '@deepseek-ai/dsh-experimental-worktree',
-      '@deepseek-ai/dsh-forge-gitlab',
-      '@deepseek-ai/dsh-plugin-market',
-      '@deepseek-ai/dsh-read-aloud',
-      '@deepseek-ai/dsh-session-auto-resume',
-      '@deepseek-ai/dsh-session-query-sqlite',
-      '@deepseek-ai/dsh-session-title-all-prompts-llm',
-      '@deepseek-ai/dsh-skill-badge',
-      '@deepseek-ai/dsh-speech-to-text-deepseek',
-      '@deepseek-ai/dsh-terminal',
-      '@deepseek-ai/dsh-terminal-panel',
-      '@deepseek-ai/dsh-text-to-speech',
-      '@deepseek-ai/dsh-text-to-speech-deepseek',
-      '@deepseek-ai/dsh-timeline',
-      '@deepseek-ai/dsh-tool-exec-host',
-      '@deepseek-ai/dsh-tool-ralph',
-      '@deepseek-ai/dsh-tool-session-query',
-      '@deepseek-ai/dsh-tool-terminal',
-      '@deepseek-ai/dsh-workflow-ptc'
-    ];
-  }
-
   /** 仅展示官方实验性插件与用户自行安装的插件 */
   private visiblePlugins(): PluginItem[] {
     this.ensureDerived();
@@ -13638,7 +12609,7 @@ export struct MobileShell {
           .fontColor(Light.TEXT_SECONDARY)
           .width('100%')
         if (this.visiblePlugins().length === 0) {
-          this.WebEmptyCard(WebUiGlyph.PLUGIN, '暂无插件',
+          WebEmptyCard(WebUiGlyph.PLUGIN, '暂无插件',
             '这里只显示官方实验性插件和用户自行安装的插件。')
         } else {
           Column() {
@@ -13661,7 +12632,7 @@ export struct MobileShell {
                     .fontColor(Light.TEXT)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(`${plugin.enabled ? '已启用' : '未启用'}${plugin.phase.length > 0 ? ' · ' + plugin.phase : ''}${this.experimentalPluginModules().indexOf(plugin.moduleName) >= 0 ? ' · 官方实验性' : ' · 用户安装'}`)
+                  Text(`${plugin.enabled ? '已启用' : '未启用'}${plugin.phase.length > 0 ? ' · ' + plugin.phase : ''}${experimentalPluginModules().indexOf(plugin.moduleName) >= 0 ? ' · 官方实验性' : ' · 用户安装'}`)
                     .fontSize(12)
                     .fontColor(Light.TEXT_SECONDARY)
                     .maxLines(1)
@@ -13714,7 +12685,7 @@ export struct MobileShell {
             .width('100%')
         }
         if (this.snap.skills.length === 0) {
-          this.EmptyCard($r('sys.symbol.lightbulb'), '暂无技能', '当前 Host 没有返回技能清单。')
+          EmptyCard($r('sys.symbol.lightbulb'), '暂无技能', '当前 Host 没有返回技能清单。')
         } else {
           Column() {
             ForEach(this.snap.skills, (skill: SkillRow, index: number) => {
@@ -13794,7 +12765,7 @@ export struct MobileShell {
             .width('100%')
         }
         if (this.snap.presets.length === 0) {
-          this.EmptyCard($r('sys.symbol.person_2'), '暂无预设', '当前 Host 没有返回 Agent 预设。')
+          EmptyCard($r('sys.symbol.person_2'), '暂无预设', '当前 Host 没有返回 Agent 预设。')
         } else {
           ForEach(this.snap.presets, (preset: AgentPresetRow) => {
             Column({ space: 8 }) {
@@ -13970,16 +12941,6 @@ export struct MobileShell {
     .scrollBar(BarState.Off)
   }
 
-  private timeText(ms: number): string {
-    if (ms <= 0) {
-      return '—';
-    }
-    if (ms < 1000) {
-      return `${ms} 毫秒`;
-    }
-    return `${(ms / 1000).toFixed(1)} 秒`;
-  }
-
   /** 通用设置分组列表行：只做入口，具体修改进入对应设置项子页。 */
   @Builder
   GeneralSettingRow(item: SettingItem, last: boolean) {
@@ -13987,7 +12948,7 @@ export struct MobileShell {
       Row({ space: 8 }) {
         Column({ space: 2 }) {
           Row({ space: 6 }) {
-            Text(this.generalItemLabel(item))
+            Text(generalItemLabel(item))
               .fontSize(15)
               .fontWeight(500)
               .fontColor(Light.TEXT)
@@ -14007,7 +12968,7 @@ export struct MobileShell {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Text(this.generalItemSummary(item))
+        Text(generalItemSummary(item))
           .fontSize(12)
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(1)
@@ -14055,7 +13016,7 @@ export struct MobileShell {
       Column({ space: 12 }) {
         this.GeneralNoteBanner()
         if (this.generalActiveItems().length === 0) {
-          this.WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '连接 Host 后会自动读取这一分组的设置。')
+          WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '连接 Host 后会自动读取这一分组的设置。')
         } else {
           Column() {
             ForEach(this.generalActiveItems(), (item: SettingItem, index: number) => {
@@ -14086,8 +13047,8 @@ export struct MobileShell {
       Column({ space: 12 }) {
         this.GeneralNoteBanner()
         Column({ space: 12 }) {
-          if (this.generalItemHint(item).length > 0) {
-            Text(this.generalItemHint(item))
+          if (generalItemHint(item).length > 0) {
+            Text(generalItemHint(item))
               .fontSize(13)
               .lineHeight(19)
               .fontColor(Light.TEXT_SECONDARY)
@@ -14102,7 +13063,7 @@ export struct MobileShell {
                 .borderRadius(7)
                 .backgroundColor(Light.WARNING_SOFT)
               Blank()
-              Text(`当前值 ${this.generalItemSummary(item)}`)
+              Text(`当前值 ${generalItemSummary(item)}`)
                 .fontSize(12)
                 .fontColor(Light.TEXT_SECONDARY)
                 .maxLines(1)
@@ -14128,7 +13089,7 @@ export struct MobileShell {
               .onChange((value: string) => { this.generalItemDraft = value; })
           } else if (item.kind === SettingKind.TOGGLE) {
             Row() {
-              Text(this.generalItemLabel(item))
+              Text(generalItemLabel(item))
                 .fontSize(15)
                 .fontWeight(500)
                 .fontColor(Light.TEXT)
@@ -14224,7 +13185,7 @@ export struct MobileShell {
             }
             .width('100%')
           } else {
-            Text(this.generalItemSummary(item))
+            Text(generalItemSummary(item))
               .fontSize(15)
               .fontColor(Light.TEXT)
               .width('100%')
@@ -14259,7 +13220,7 @@ export struct MobileShell {
     if (this.generalActiveItemList().length === 0) {
       Scroll() {
         Column() {
-          this.WebEmptyCard(WebUiGlyph.SETTINGS, '设置项已不存在', '返回上一页重新选择设置项。')
+          WebEmptyCard(WebUiGlyph.SETTINGS, '设置项已不存在', '返回上一页重新选择设置项。')
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 2, bottom: 24 })
@@ -14667,22 +13628,22 @@ export struct MobileShell {
         Column({ space: 10 }) {
           Row() {
             Text('模型用时').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
-            Text(this.timeText(this.snap.statsLlmMs)).fontSize(13).fontColor(Light.TEXT)
+            Text(timeText(this.snap.statsLlmMs)).fontSize(13).fontColor(Light.TEXT)
           }.width('100%')
           Divider().strokeWidth(0.5).color(Light.DIVIDER)
           Row() {
             Text('工具用时').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
-            Text(this.timeText(this.snap.statsToolMs)).fontSize(13).fontColor(Light.TEXT)
+            Text(timeText(this.snap.statsToolMs)).fontSize(13).fontColor(Light.TEXT)
           }.width('100%')
           Divider().strokeWidth(0.5).color(Light.DIVIDER)
           Row() {
             Text('首字延迟').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
-            Text(`${this.timeText(this.snap.statsTtftMs)} · ${this.snap.statsTtftSteps} 步`).fontSize(13).fontColor(Light.TEXT)
+            Text(`${timeText(this.snap.statsTtftMs)} · ${this.snap.statsTtftSteps} 步`).fontSize(13).fontColor(Light.TEXT)
           }.width('100%')
           Divider().strokeWidth(0.5).color(Light.DIVIDER)
           Row() {
             Text('解码速度').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
-            Text(`${this.snap.statsDecodeTokens} tokens · ${this.timeText(this.snap.statsDecodeMs)}`).fontSize(13).fontColor(Light.TEXT)
+            Text(`${this.snap.statsDecodeTokens} tokens · ${timeText(this.snap.statsDecodeMs)}`).fontSize(13).fontColor(Light.TEXT)
           }.width('100%')
         }
         .width('100%')
@@ -14691,7 +13652,7 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
 
-        this.SectionTitle('Token 用量', '')
+        SectionTitle('Token 用量', '')
         Column({ space: 10 }) {
           Row() {
             Text('未缓存输入').fontSize(13).fontColor(Light.TEXT_SECONDARY).layoutWeight(1)
@@ -15516,7 +14477,7 @@ export struct MobileShell {
     Scroll() {
       Column({ space: 16 }) {
         if (this.snap.models.length === 0) {
-          this.WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
+          WebEmptyCard(WebUiGlyph.MODEL, '暂无可用模型', '模型目录会在连接 Host 后自动读取。')
         } else {
           ForEach(this.modelProviderGroups(), (group: ModelProviderGroup) => {
             Column({ space: 8 }) {
@@ -15916,7 +14877,7 @@ export struct MobileShell {
                     .letterSpacing(2)
                 }
                 if (this.hostPairExpires > 0) {
-                  Text(`有效期至 ${this.clockLabel(this.hostPairExpires)}`)
+                  Text(`有效期至 ${clockLabel(this.hostPairExpires)}`)
                     .fontSize(12)
                     .fontColor(Light.TEXT_TERTIARY)
                 }
@@ -16118,7 +15079,7 @@ export struct MobileShell {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (page === 'headset') {
-            Text(this.headsetVoiceText(this.headsetVoiceStatus))
+            Text(headsetVoiceText(this.headsetVoiceStatus))
               .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
@@ -16230,15 +15191,15 @@ export struct MobileShell {
               .fontColor(Light.TEXT_SECONDARY)
               .width('100%')
             Row({ space: 10 }) {
-              Text(this.headsetVoiceText(this.headsetVoiceStatus))
+              Text(headsetVoiceText(this.headsetVoiceStatus))
                 .fontSize(13)
                 .fontColor(Light.TEXT)
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.headsetVoiceEnabled(this.headsetVoiceStatus) })
+              Toggle({ type: ToggleType.Switch, isOn: headsetVoiceEnabled(this.headsetVoiceStatus) })
                 .onChange((isOn: boolean) => {
-                  this.toggleHeadsetVoice(isOn);
+                  toggleHeadsetVoice(isOn);
                 })
                 .systemMaterial(toggleSystemMaterial())
             }
@@ -16432,20 +15393,20 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
       } else if (this.devicePage === 'headset') {
         Button() {
-          Text(this.headsetVoiceEnabled(this.headsetVoiceStatus) ? '关闭耳机语音' : '开启耳机语音')
+          Text(headsetVoiceEnabled(this.headsetVoiceStatus) ? '关闭耳机语音' : '开启耳机语音')
             .fontSize(15)
             .fontWeight(600)
-            .fontColor(this.headsetVoiceEnabled(this.headsetVoiceStatus) || this.nativeDark
+            .fontColor(headsetVoiceEnabled(this.headsetVoiceStatus) || this.nativeDark
               ? Color.White : '#1F2937')
         }
           .height(50)
           .width('100%')
           .padding(0)
           .backgroundColor(Color.Transparent)
-          .systemMaterial(actionButtonMaterial(this.headsetVoiceEnabled(this.headsetVoiceStatus)
+          .systemMaterial(actionButtonMaterial(headsetVoiceEnabled(this.headsetVoiceStatus)
             ? this.systemNeutralTint() : this.systemAccentTint()))
           .onClick(() => {
-            this.toggleHeadsetVoice(!this.headsetVoiceEnabled(this.headsetVoiceStatus));
+            toggleHeadsetVoice(!headsetVoiceEnabled(this.headsetVoiceStatus));
           })
       } else {
         Button() {
@@ -16990,17 +15951,9 @@ export struct MobileShell {
   }
 
   /** 浮窗底部操作按钮统一样式：淡入 + 右下侧滑入。 */
-  private bottomActionTransition(): TransitionEffect {
-    return TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
-        duration: 320,
-        curve: curves.springMotion(0.34, 0.86)
-      }));
-  }
-
   /** 底部操作按钮仅播放入场动画，退场直接移除，避免父子页按钮进出场叠播。 */
   private bottomActionEnterTransition(): TransitionEffect {
-    return TransitionEffect.asymmetric(this.bottomActionTransition(), TransitionEffect.IDENTITY);
+    return TransitionEffect.asymmetric(bottomActionTransition(), TransitionEffect.IDENTITY);
   }
 
   /** 模型设置首页底部操作是否激活（「添加模型」）。 */
@@ -17468,7 +16421,7 @@ export struct MobileShell {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (this.openedGroupSessions().length === 0) {
-          this.EmptyCard($r('sys.symbol.doc_text'), '该工作区暂无会话', '在首页输入任务或点击「+」即可在该工作区新建会话。')
+          EmptyCard($r('sys.symbol.doc_text'), '该工作区暂无会话', '在首页输入任务或点击「+」即可在该工作区新建会话。')
         } else {
           Column() {
             ForEach(this.openedGroupSessions(), (item: SessionListItem, index: number) => {
@@ -18246,10 +17199,10 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)])
+          .fontColor([tabBarIconColor(false, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-          .fontColor([this.tabBarIconColor(true, dark)])
+          .fontColor([tabBarIconColor(true, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '首页'))
 
@@ -18258,10 +17211,10 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)])
+          .fontColor([tabBarIconColor(false, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-          .fontColor([this.tabBarIconColor(true, dark)])
+          .fontColor([tabBarIconColor(true, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '会话'))
 
@@ -18270,10 +17223,10 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)])
+          .fontColor([tabBarIconColor(false, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-          .fontColor([this.tabBarIconColor(true, dark)])
+          .fontColor([tabBarIconColor(true, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '任务'))
 
@@ -18282,10 +17235,10 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)])
+          .fontColor([tabBarIconColor(false, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-          .fontColor([this.tabBarIconColor(true, dark)])
+          .fontColor([tabBarIconColor(true, dark)])
           .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '我的'))
     }
@@ -18309,7 +17262,7 @@ export struct MobileShell {
       const fromTabBar: boolean = Date.now() - this.lastTabBarTouchAt < 400;
       const prevTab: string = this.tab;
       this.tabSwitchProgrammatic = false;
-      this.tab = this.tabFromIndex(index);
+      this.tab = tabFromIndex(index);
       if (this.tab === TAB_ME && prevTab !== TAB_ME) {
         this.refreshAccountHeader();
       }
@@ -18342,64 +17295,10 @@ export struct MobileShell {
   }
 
   /** 应用氛围背景：根页与消息页各自持有一份，消息页滑入时可完整盖住原页面，保持视觉连续。 */
-  @Builder
-  AmbientBackdrop() {
-    Column() {
-      Column()
-        .width(460)
-        .height(460)
-        .borderRadius(230)
-        .radialGradient({
-          center: ['50%', '50%'],
-          radius: 230,
-          colors: [[Light.CIRCLE_1, 0], [Light.CIRCLE_1_END, 1]]
-        })
-        .position({ x: -140, y: -150 })
-      Column()
-        .width(430)
-        .height(430)
-        .borderRadius(215)
-        .radialGradient({
-          center: ['50%', '50%'],
-          radius: 215,
-          colors: [[Light.CIRCLE_2, 0], [Light.CIRCLE_2_END, 1]]
-        })
-        .position({ x: 220, y: 20 })
-      Column()
-        .width(420)
-        .height(420)
-        .borderRadius(210)
-        .radialGradient({
-          center: ['50%', '50%'],
-          radius: 210,
-          colors: [[Light.CIRCLE_3, 0], [Light.CIRCLE_3_END, 1]]
-        })
-        .position({ x: 170, y: 900 })
-      Column()
-        .width(420)
-        .height(420)
-        .borderRadius(210)
-        .radialGradient({
-          center: ['50%', '50%'],
-          radius: 210,
-          colors: [[Light.CIRCLE_4, 0], [Light.CIRCLE_4_END, 1]]
-        })
-        .position({ x: -160, y: 1360 })
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(Light.BG)
-    .linearGradient({
-      angle: 150,
-      colors: [[Light.GRAD_1, 0], [Light.GRAD_2, 0.32], [Light.GRAD_3, 0.62], [Light.GRAD_4, 1]]
-    })
-    .hitTestBehavior(HitTestMode.None)
-  }
-
   build() {
     Stack() {
       // 氛围背景层：落在内容下方，为 HDS 标题栏/悬浮页签和顶部玻璃提供可透视内容
-      this.AmbientBackdrop()
+      AmbientBackdrop()
 
       Column() {
         /*
@@ -18456,14 +17355,14 @@ export struct MobileShell {
              */
             originalStyle: {
               backgroundStyle: {
-                backgroundColor: NATIVE_DARK ? '#00000000' : '#00FFFFFF',
+                backgroundColor: isNativeDark() ? '#00000000' : '#00FFFFFF',
                 maskExtraHeight: 0,
                 blurRadius: 0
               }
             },
             scrollEffectStyle: {
               backgroundStyle: {
-                backgroundColor: NATIVE_DARK ? '#CC000000' : '#D9FFFFFF',
+                backgroundColor: isNativeDark() ? '#CC000000' : '#D9FFFFFF',
                 maskExtraHeight: 0,
                 blurRadius: 24
               }
@@ -18484,7 +17383,7 @@ export struct MobileShell {
         Row()
           .width('100%')
           .height('100%')
-          .backgroundColor(NATIVE_DARK ? '#66000000' : '#33000000')
+          .backgroundColor(isNativeDark() ? '#66000000' : '#33000000')
           .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
           .onClick((): void => {
             if (Date.now() - this.featureSheetShownAt < 420) {
