@@ -506,7 +506,7 @@ export struct MobileShell {
   @State private modelFromSettings: boolean = false;
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
   @State private settingsTab: string = '';
-  /** 模型设置子页标识：'' = 首页，models = 可用模型，providers = 模型提供方。 */
+  /** 模型设置子页标识：'' = 首页，models = 可用模型，providers = 模型提供方，credentials = 凭据。 */
   @State private modelsPage: string = '';
   /** 诊断与日志子页标识：'' = 首页，status = 连接状态，events = 未识别事件，logs = 运行日志。 */
   @State private diagnosticsPage: string = '';
@@ -1580,8 +1580,14 @@ export struct MobileShell {
     this.showSheet('plugins');
   }
 
-  /** 打开模型设置的二级页（models=可用模型，providers=模型提供方）。 */
+  /** 打开模型设置的二级页（models=可用模型，providers=模型提供方，credentials=凭据）。 */
   private openModelsPage(page: string): void {
+    if (page === 'credentials') {
+      this.credentialEditing = '';
+      this.credentialDraft = '';
+      this.credentialNote = '';
+      this.hub.refreshSettings().catch((_err: Object) => {});
+    }
     this.modelsPage = page;
   }
 
@@ -3639,6 +3645,9 @@ export struct MobileShell {
       if (this.modelsPage === 'providers') {
         return '模型提供方';
       }
+      if (this.modelsPage === 'credentials') {
+        return '凭据';
+      }
       return '模型设置';
     }
     if (this.sheet === 'plugins') {
@@ -3710,7 +3719,10 @@ export struct MobileShell {
       if (this.modelsPage === 'providers') {
         return '自定义路由、端点与凭据引用';
       }
-      return '默认模型、可用模型与自定义提供方';
+      if (this.modelsPage === 'credentials') {
+        return '查看、修改或清除 Host 凭据引用';
+      }
+      return '默认模型、可用模型、提供方与凭据';
     }
     if (this.sheet === 'plugins') {
       return '查看已安装插件的启用状态与运行阶段';
@@ -10097,13 +10109,11 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
-        this.SectionTitle('扩展与凭据', '')
+        this.SectionTitle('扩展', '')
         Column() {
           this.MeFeatureRow('plugin', '插件', 'plugins')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
           this.MeFeatureRow('skills', '技能', 'skills')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
-          this.MeFeatureRow('credentials', '凭据', 'credentials')
         }
         .width('100%')
         .borderRadius(22)
@@ -11801,7 +11811,7 @@ export struct MobileShell {
     .width('100%')
   }
 
-  /** 模型设置首页：极简三行入口，模型目录与提供方明细收进子页。 */
+  /** 模型设置首页：极简四行入口，模型目录、提供方与凭据明细收进子页。 */
   @Builder
   SettingsModelsContent() {
     Scroll() {
@@ -11814,7 +11824,10 @@ export struct MobileShell {
           this.ModelsHomeRow('模型提供方',
             this.snap.piAiProviders.length > 0
               ? `${this.snap.piAiProviders.length} 个自定义提供方` : '未配置自定义提供方',
-            'providers', true)
+            'providers', false)
+          this.ModelsHomeRow('凭据',
+            this.snap.credentials.length > 0 ? this.credentialSummary() : '填写 API Key 等模型凭据',
+            'credentials', true)
         }
         .width('100%')
         .borderRadius(22)
@@ -15184,6 +15197,21 @@ export struct MobileShell {
       .opacity(this.sheet === 'addmodel' ? 1 : 0)
       .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
       .hitTestBehavior(this.sheet === 'addmodel' ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.SettingsCredentialsContent()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelsSubActive('credentials') ? '0%' : '28%' })
+      .scale({
+        x: this.modelsSubActive('credentials') ? 1 : 0.96,
+        y: this.modelsSubActive('credentials') ? 1 : 0.96
+      })
+      .opacity(this.modelsSubActive('credentials') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.modelsSubActive('credentials')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
     }
     .width('100%')
     .layoutWeight(1)
