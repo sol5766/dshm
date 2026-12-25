@@ -713,6 +713,9 @@ export struct MobileShell {
   /** 新建会话浮窗当前子页：'' 为根页，其余为 workspace / model / permission。 */
   @State private newSessionPage: string = '';
   @State private creatingSession: boolean = false;
+  /** 新建会话与工作空间底部按钮的按压态，驱动按压缩放与高光扫光。 */
+  @State private newActionPressed: boolean = false;
+  @State private workspaceActionPressed: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
   @State private pendingArchivedIds: string[] = [];
@@ -3264,6 +3267,8 @@ export struct MobileShell {
       }
     }
     this.newSessionPage = '';
+    this.newActionPressed = false;
+    this.workspaceActionPressed = false;
     this.clearPermissionSheetState();
     this.showSheet('new');
   }
@@ -3922,6 +3927,8 @@ export struct MobileShell {
     this.composerRevealStep = 0;
     this.sheet = '';
     this.newSessionPage = '';
+    this.newActionPressed = false;
+    this.workspaceActionPressed = false;
     this.settingsTab = '';
     this.modelsPage = '';
     this.modelFromSettings = false;
@@ -14594,21 +14601,53 @@ export struct MobileShell {
   NewSessionActionTabBar() {
     Column() {
       Button() {
-        Row({ space: 8 }) {
-          if (this.creatingSession) {
-            LoadingProgress()
-              .width(18)
-              .height(18)
-              .color(Color.White)
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .borderRadius(25)
+            .linearGradient({
+              angle: 180,
+              colors: [['#40FFFFFF', 0], ['#12FFFFFF', 0.48], ['#00FFFFFF', 1]]
+            })
+            .hitTestBehavior(HitTestMode.None)
+
+          Row()
+            .width(120)
+            .height(120)
+            .rotate({ angle: 22 })
+            .linearGradient({
+              angle: 90,
+              colors: [['#00FFFFFF', 0], ['#66FFFFFF', 0.5], ['#00FFFFFF', 1]]
+            })
+            .translate({ x: this.newActionPressed ? 230 : -230 })
+            .opacity(this.newActionPressed ? 1 : 0)
+            .animation({
+              duration: this.newActionPressed ? 460 : 200,
+              curve: Curve.EaseOut
+            })
+            .hitTestBehavior(HitTestMode.None)
+
+          Row({ space: 8 }) {
+            if (this.creatingSession) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White)
+            }
+            Text(this.creatingSession ? '正在创建…' : '创建会话')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(Color.White)
           }
-          Text(this.creatingSession ? '正在创建…' : '创建会话')
-            .fontSize(15)
-            .fontWeight(600)
-            .fontColor(Color.White)
+          .alignItems(VerticalAlign.Center)
+          .justifyContent(FlexAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
         }
+        .width('100%')
         .height('100%')
-        .alignItems(VerticalAlign.Center)
-        .justifyContent(FlexAlign.Center)
+        .borderRadius(25)
+        .clip(true)
       }
         .height(50)
         .width('100%')
@@ -14617,6 +14656,18 @@ export struct MobileShell {
         .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
         .enabled(!this.creatingSession)
         .opacity(this.creatingSession ? 0.65 : 1)
+        .scale({
+          x: this.newActionPressed ? 0.965 : 1,
+          y: this.newActionPressed ? 0.935 : 1
+        })
+        .animation({ duration: 140, curve: Curve.FastOutSlowIn })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.newActionPressed = true;
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.newActionPressed = false;
+          }
+        })
         .onClick(() => {
           this.confirmNewSession().catch((_err: Object) => {});
         })
@@ -14643,31 +14694,67 @@ export struct MobileShell {
     .barBackgroundBlurStyle(BlurStyle.NONE)
   }
 
-  /** 新建会话根页与工作空间子页共用的固定底栏槽位，按钮切换改为原位交叉淡入淡出与轻微上下位移。 */
+  /** 新建会话根页与工作空间子页共用的固定底栏槽位，两枚按钮以绕 Y 轴的 3D 卡片翻转交接。 */
   @Builder
   NewSessionBottomActions() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column() {
-        this.NewSessionActionButton()
+        Column() {
+          this.NewSessionActionButton()
+        }
+        .width('100%')
+        .height(72)
+        .opacity(this.newSessionPage.length === 0 ? 1 : 0)
+        .animation({
+          duration: this.newSessionPage.length === 0 ? 200 : 120,
+          delay: this.newSessionPage.length === 0 ? 110 : 0,
+          curve: Curve.EaseOut
+        })
       }
       .width('100%')
       .height(72)
-      .opacity(this.newSessionPage.length === 0 ? 1 : 0)
-      .translate({ y: this.newSessionPage.length === 0 ? 0 : 10 })
-      .scale({ x: this.newSessionPage.length === 0 ? 1 : 0.97, y: this.newSessionPage.length === 0 ? 1 : 0.97 })
       .hitTestBehavior(this.newSessionPage.length === 0 ? HitTestMode.Default : HitTestMode.None)
-      .animation({ duration: 300, curve: curves.springMotion(0.34, 1) })
+      .rotate({
+        x: 0,
+        y: 1,
+        z: 0,
+        angle: this.newSessionPage.length === 0 ? 0 : -90,
+        perspective: 800
+      })
+      .scale({
+        x: this.newSessionPage.length === 0 ? 1 : 0.92,
+        y: this.newSessionPage.length === 0 ? 1 : 0.92
+      })
+      .animation({ duration: 340, curve: curves.springMotion(0.36, 0.92) })
 
       Column() {
-        this.WorkspaceActionButton()
+        Column() {
+          this.WorkspaceActionButton()
+        }
+        .width('100%')
+        .height(72)
+        .opacity(this.newSessionPage === 'workspace' ? 1 : 0)
+        .animation({
+          duration: this.newSessionPage === 'workspace' ? 200 : 120,
+          delay: this.newSessionPage === 'workspace' ? 110 : 0,
+          curve: Curve.EaseOut
+        })
       }
       .width('100%')
       .height(72)
-      .opacity(this.newSessionPage === 'workspace' ? 1 : 0)
-      .translate({ y: this.newSessionPage === 'workspace' ? 0 : 10 })
-      .scale({ x: this.newSessionPage === 'workspace' ? 1 : 0.97, y: this.newSessionPage === 'workspace' ? 1 : 0.97 })
       .hitTestBehavior(this.newSessionPage === 'workspace' ? HitTestMode.Default : HitTestMode.None)
-      .animation({ duration: 300, curve: curves.springMotion(0.34, 1) })
+      .rotate({
+        x: 0,
+        y: 1,
+        z: 0,
+        angle: this.newSessionPage === 'workspace' ? 0 : 90,
+        perspective: 800
+      })
+      .scale({
+        x: this.newSessionPage === 'workspace' ? 1 : 0.92,
+        y: this.newSessionPage === 'workspace' ? 1 : 0.92
+      })
+      .animation({ duration: 340, curve: curves.springMotion(0.36, 0.92) })
     }
     .width('100%')
     .height(72)
@@ -16917,21 +17004,53 @@ export struct MobileShell {
   WorkspaceActionTabBar() {
     Column() {
       Button() {
-        Row({ space: 8 }) {
-          if (this.workspacePicking) {
-            LoadingProgress()
-              .width(18)
-              .height(18)
-              .color(Color.White)
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .borderRadius(25)
+            .linearGradient({
+              angle: 180,
+              colors: [['#40FFFFFF', 0], ['#12FFFFFF', 0.48], ['#00FFFFFF', 1]]
+            })
+            .hitTestBehavior(HitTestMode.None)
+
+          Row()
+            .width(120)
+            .height(120)
+            .rotate({ angle: 22 })
+            .linearGradient({
+              angle: 90,
+              colors: [['#00FFFFFF', 0], ['#66FFFFFF', 0.5], ['#00FFFFFF', 1]]
+            })
+            .translate({ x: this.workspaceActionPressed ? 230 : -230 })
+            .opacity(this.workspaceActionPressed ? 1 : 0)
+            .animation({
+              duration: this.workspaceActionPressed ? 460 : 200,
+              curve: Curve.EaseOut
+            })
+            .hitTestBehavior(HitTestMode.None)
+
+          Row({ space: 8 }) {
+            if (this.workspacePicking) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White)
+            }
+            Text(this.workspacePicking ? '正在处理…' : '选择文件夹并创建工作空间')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(Color.White)
           }
-          Text(this.workspacePicking ? '正在处理…' : '选择文件夹并创建工作空间')
-            .fontSize(15)
-            .fontWeight(600)
-            .fontColor(Color.White)
+          .alignItems(VerticalAlign.Center)
+          .justifyContent(FlexAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
         }
+        .width('100%')
         .height('100%')
-        .alignItems(VerticalAlign.Center)
-        .justifyContent(FlexAlign.Center)
+        .borderRadius(25)
+        .clip(true)
       }
         .height(50)
         .width('100%')
@@ -16940,6 +17059,18 @@ export struct MobileShell {
         .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
         .enabled(!this.workspacePicking)
         .opacity(this.workspacePicking ? 0.65 : 1)
+        .scale({
+          x: this.workspaceActionPressed ? 0.965 : 1,
+          y: this.workspaceActionPressed ? 0.935 : 1
+        })
+        .animation({ duration: 140, curve: Curve.FastOutSlowIn })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.workspaceActionPressed = true;
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.workspaceActionPressed = false;
+          }
+        })
         .onClick(() => {
           this.pickNewWorkspace().catch((_err: Object) => {});
         })
