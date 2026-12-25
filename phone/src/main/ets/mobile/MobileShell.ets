@@ -24,10 +24,7 @@ import {
   hdsMaterial,
   ScrollEffectType,
   BlurStrategy,
-  HdsNavigationMenuContentOptions,
-  HdsNavigationMenuItemOptions,
   TitleBarContentOptions,
-  TextStyleMode,
   HdsSnackBar,
   SnackBarIconOptions,
   SnackBarMessageOptions,
@@ -441,6 +438,11 @@ export struct MobileShell {
   @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
   /** 消息页标题栏进场状态：由透明+右侧小偏移过渡到原位，避免系统显隐动画直接跳出。 */
   @State private detailTitleIn: boolean = false;
+  /** 标题栏在退出动画期间继续保持挂载，让内容随页面滑出后再隐藏。 */
+  @State private detailTitleVisible: boolean = false;
+  /** 进入动画期间保留原页面垫在消息页下方，动画结束后再卸载。 */
+  @State private detailPageCovered: boolean = false;
+  @State private shellWidth: number = 440;
   private detailTitleEnterPending: boolean = false;
   private detailTitleEnterToken: number = 0;
   /** 展开/收起的思考与工具行（按条目/工具 id 记录）。 */
@@ -2407,39 +2409,63 @@ export struct MobileShell {
     }, 450);
   }
 
-  /** 消息页标题栏淡入并从右向左小幅滑入；退出时重置，下一次进入重新播放。 */
+  /** 仿系统设置子页面导航：消息页整页从右滑入，标题栏内容随页面同步从右滑入/滑出。 */
   private syncDetailTitleAnimation(): void {
     if (!this.detailOpen) {
-      this.detailTitleEnterToken += 1;
-      this.detailTitleEnterPending = false;
-      if (this.detailTitleIn) {
-        this.detailTitleIn = false;
-      }
+      this.onDetailTitleClosed();
       return;
     }
-    if (this.detailTitleEnterPending || this.detailTitleIn) {
+    if (this.detailTitleVisible && (this.detailTitleIn || this.detailTitleEnterPending)) {
       return;
     }
+    const token: number = ++this.detailTitleEnterToken;
+    this.detailTitleVisible = true;
     this.detailTitleEnterPending = true;
     this.detailTitleIn = false;
-    const token: number = ++this.detailTitleEnterToken;
+    this.detailPageCovered = false;
     setTimeout(() => {
       if (token !== this.detailTitleEnterToken || !this.detailOpen) {
         return;
       }
       this.detailTitleEnterPending = false;
-      this.getUIContext().animateTo({ duration: 260, curve: Curve.FastOutSlowIn }, (): void => {
+      this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
         this.detailTitleIn = true;
       });
-    }, 24);
+      setTimeout(() => {
+        if (token !== this.detailTitleEnterToken || !this.detailOpen) {
+          return;
+        }
+        this.detailPageCovered = true;
+      }, 380);
+    }, 16);
   }
 
-  private detailTitleInset(): number {
-    return this.detailOpen && !this.detailTitleIn ? 20 : 0;
+  private onDetailTitleClosed(): void {
+    this.detailTitleEnterPending = false;
+    if (!this.detailTitleVisible) {
+      this.detailTitleIn = false;
+      this.detailPageCovered = false;
+      return;
+    }
+    const token: number = ++this.detailTitleEnterToken;
+    if (this.detailTitleIn) {
+      this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
+        this.detailTitleIn = false;
+      });
+    } else {
+      this.detailTitleIn = false;
+    }
+    setTimeout(() => {
+      if (token !== this.detailTitleEnterToken || this.detailOpen) {
+        return;
+      }
+      this.detailTitleVisible = false;
+      this.detailPageCovered = false;
+    }, 380);
   }
 
-  private detailTitleColor(color: string): string {
-    return (this.detailTitleIn ? '#FF' : '#00') + color.substring(1);
+  private detailTitleOffset(): number {
+    return this.detailTitleIn ? 0 : this.shellWidth;
   }
 
   private onLaunchUrlChanged(): void {
@@ -8459,46 +8485,100 @@ export struct MobileShell {
     }
   }
 
-  /** 会话页 HdsNavigation 标题栏右侧操作：归档 + 运行中显示「停止」。 */
-  private conversationMenus(): HdsNavigationMenuContentOptions {
-    const items: HdsNavigationMenuItemOptions[] = [];
-    items.push({
-      content: {
-        icon: $r('sys.symbol.archivebox'),
-        action: (): void => {
-          this.archiveCurrentSession().catch((_err: Object) => {});
-        }
-      }
-    });
-    if (this.snap.running) {
-      items.push({
-        content: {
-          label: '停止',
-          type: TextStyleMode.NORMAL,
-          action: (): void => {
-            this.stopTurn().catch((_err: Object) => {});
-          }
-        }
-      });
-    }
-    return { value: items };
-  }
-
-  /** 会话页标题栏内容：返回、会话标题与状态副标题、归档/停止操作。 */
-  private conversationTitleContent(): TitleBarContentOptions {
+  /** 会话页标题栏内容：自定义 stackBuilder 承载标题行，使返回/标题/操作整体随页面滑入滑出。 */
+  private detailTitleBarContent(): TitleBarContentOptions {
     return {
       title: {
-        mainTitle: this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '会话',
-        subTitle: this.composerHint()
+        mainTitle: '',
+        subTitle: ''
       },
-      backIcon: {
-        icon: $r('sys.symbol.chevron_left'),
-        action: (): void => {
-          this.closeDetail();
-        }
-      },
-      menu: this.conversationMenus()
+      stackBuilder: (): void => {
+        this.ConversationTitleBar()
+      }
     };
+  }
+
+  @Builder
+  ConversationTitleBar() {
+    Row({ space: 10 }) {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([Light.ICON])
+      }
+      .width(38)
+      .height(38)
+      .padding(0)
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .responseRegion({ x: -6, y: -6, width: 50, height: 50 })
+      .accessibilityText('返回')
+      .onClick((): void => {
+        this.closeDetail();
+      })
+
+      Column({ space: 1 }) {
+        Text(this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '会话')
+          .fontSize(19)
+          .fontWeight(600)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.composerHint())
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      if (this.snap.running) {
+        Button({ type: ButtonType.Capsule }) {
+          Text('停止')
+            .fontSize(13)
+            .fontWeight(500)
+            .fontColor(Light.TEXT)
+        }
+        .height(38)
+        .padding({ left: 14, right: 14 })
+        .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+        .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+          topControlLightColor(this.nativeDark)))
+        .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+        .accessibilityText('停止')
+        .onClick((): void => {
+          this.stopTurn().catch((_err: Object): void => {});
+        })
+      }
+
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.archivebox'))
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([Light.ICON])
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(14)
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .responseRegion({ x: -6, y: -6, width: 50, height: 50 })
+      .accessibilityText('归档')
+      .onClick((): void => {
+        this.archiveCurrentSession().catch((_err: Object): void => {});
+      })
+    }
+    .width('100%')
+    .height(56)
+    .padding({ left: 16, right: 16 })
+    .alignItems(VerticalAlign.Center)
+    .translate({ x: this.detailTitleOffset() })
   }
 
   @Builder
@@ -8620,6 +8700,8 @@ export struct MobileShell {
   @Builder
   ConversationView() {
     Stack({ alignContent: Alignment.TopStart }) {
+      // 消息页自持氛围背景，滑入时完整盖住原会话列表页（仿系统设置子页面切换）
+      this.AmbientBackdrop()
       Stack({ alignContent: Alignment.TopStart }) {
       if (this.snap.trajectory.length === 0) {
         Column({ space: 12 }) {
@@ -8860,8 +8942,7 @@ export struct MobileShell {
     .layoutWeight(1)
     .backgroundColor(Color.Transparent)
     .transition(TransitionEffect.move(TransitionEdge.END)
-      .animation({ duration: 340, curve: curves.springMotion(0.34, 0.86) })
-      .combine(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })))
+      .animation({ duration: 340, curve: curves.springMotion(0.34, 0.86) }))
     .gesture(
       PanGesture({ direction: PanDirection.Right, distance: 90 })
         .onActionEnd(() => {
@@ -17046,54 +17127,65 @@ export struct MobileShell {
     return [this.tabsThemeDark];
   }
 
+  /** 应用氛围背景：根页与消息页各自持有一份，消息页滑入时可完整盖住原页面，保持视觉连续。 */
+  @Builder
+  AmbientBackdrop() {
+    Column() {
+      Column()
+        .width(460)
+        .height(460)
+        .borderRadius(230)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 230,
+          colors: [[Light.CIRCLE_1, 0], [Light.CIRCLE_1_END, 1]]
+        })
+        .position({ x: -140, y: -150 })
+      Column()
+        .width(430)
+        .height(430)
+        .borderRadius(215)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 215,
+          colors: [[Light.CIRCLE_2, 0], [Light.CIRCLE_2_END, 1]]
+        })
+        .position({ x: 220, y: 20 })
+      Column()
+        .width(420)
+        .height(420)
+        .borderRadius(210)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 210,
+          colors: [[Light.CIRCLE_3, 0], [Light.CIRCLE_3_END, 1]]
+        })
+        .position({ x: 170, y: 900 })
+      Column()
+        .width(420)
+        .height(420)
+        .borderRadius(210)
+        .radialGradient({
+          center: ['50%', '50%'],
+          radius: 210,
+          colors: [[Light.CIRCLE_4, 0], [Light.CIRCLE_4_END, 1]]
+        })
+        .position({ x: -160, y: 1360 })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(Light.BG)
+    .linearGradient({
+      angle: 150,
+      colors: [[Light.GRAD_1, 0], [Light.GRAD_2, 0.32], [Light.GRAD_3, 0.62], [Light.GRAD_4, 1]]
+    })
+    .hitTestBehavior(HitTestMode.None)
+  }
+
   build() {
     Stack() {
       // 氛围背景层：落在内容下方，为 HDS 标题栏/悬浮页签和顶部玻璃提供可透视内容
-      Column() {
-        Column()
-          .width(460)
-          .height(460)
-          .borderRadius(230)
-          .radialGradient({
-            center: ['50%', '50%'],
-            radius: 230,
-            colors: [[Light.CIRCLE_1, 0], [Light.CIRCLE_1_END, 1]]
-          })
-          .position({ x: -140, y: -150 })
-        Column()
-          .width(430)
-          .height(430)
-          .borderRadius(215)
-          .radialGradient({
-            center: ['50%', '50%'],
-            radius: 215,
-            colors: [[Light.CIRCLE_2, 0], [Light.CIRCLE_2_END, 1]]
-          })
-          .position({ x: 220, y: 20 })
-        Column()
-          .width(420)
-          .height(420)
-          .borderRadius(210)
-          .radialGradient({
-            center: ['50%', '50%'],
-            radius: 210,
-            colors: [[Light.CIRCLE_3, 0], [Light.CIRCLE_3_END, 1]]
-          })
-          .position({ x: 170, y: 900 })
-        Column()
-          .width(420)
-          .height(420)
-          .borderRadius(210)
-          .radialGradient({
-            center: ['50%', '50%'],
-            radius: 210,
-            colors: [[Light.CIRCLE_4, 0], [Light.CIRCLE_4_END, 1]]
-          })
-          .position({ x: -160, y: 1360 })
-      }
-      .width('100%')
-      .height('100%')
-      .hitTestBehavior(HitTestMode.None)
+      this.AmbientBackdrop()
 
       Column() {
         /*
@@ -17105,31 +17197,32 @@ export struct MobileShell {
          *   · 会话页顶部搜索框、按钮与归档滑块放进标题栏 stackBuilder / bottomBuilder 内再挂材质。
          */
         HdsNavigation() {
-          if (this.detailOpen) {
-            this.ConversationView()
-          } else {
-            /* HdsTabs 会缓存底栏样式与材质；用 ForEach 主题 key 强制销毁重建页签树，避免复用旧节点。 */
-            ForEach(this.rootTabsThemes(), (dark: boolean) => {
-              this.RootTabsStack(dark)
-            }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
+          Stack() {
+            // 进入动画期间保留原页面垫在下方，消息页自持背景滑入完成后再卸载，贴近系统设置子页面切换观感
+            if (!this.detailOpen || !this.detailPageCovered) {
+              /* HdsTabs 会缓存底栏样式与材质；用 ForEach 主题 key 强制销毁重建页签树，避免复用旧节点。 */
+              ForEach(this.rootTabsThemes(), (dark: boolean) => {
+                this.RootTabsStack(dark)
+              }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
+            }
+            if (this.detailOpen) {
+              this.ConversationView()
+            }
           }
+          .width('100%')
+          .height('100%')
         }
         .width('100%')
         .height('100%')
         .mode(NavigationMode.Stack)
-        .hideBackButton(!this.detailOpen)
-        // 进入时不走系统整条显隐动画（由 detailTitleIn 驱动横向淡入滑入），退出保留系统收起动画
-        .hideTitleBar(!this.detailOpen, !this.detailOpen)
+        .hideBackButton(true)
+        .hideTitleBar(!this.detailTitleVisible, false)
         .titleMode(HdsNavigationTitleMode.MINI)
         .bindToScrollable(this.detailOpen
           ? [this.detailScroller]
           : [this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
         .titleBar({
-          padding: {
-            start: LengthMetrics.vp(16 + this.detailTitleInset()),
-            end: LengthMetrics.vp(16 + this.detailTitleInset())
-          },
-          content: this.detailOpen ? this.conversationTitleContent() : undefined,
+          content: this.detailTitleBarContent(),
           style: {
             scrollEffectOpts: {
               enableScrollEffect: true,
@@ -17147,19 +17240,6 @@ export struct MobileShell {
                 backgroundColor: NATIVE_DARK ? '#00000000' : '#00FFFFFF',
                 maskExtraHeight: 0,
                 blurRadius: 0
-              },
-              contentStyle: {
-                titleStyle: {
-                  mainTitleColor: this.detailTitleColor(Light.TEXT),
-                  subTitleColor: this.detailTitleColor(Light.TEXT_SECONDARY)
-                },
-                backIconStyle: {
-                  iconColor: this.detailTitleColor(Light.TEXT)
-                },
-                menuStyle: {
-                  iconColor: this.detailTitleColor(Light.TEXT),
-                  textColor: this.detailTitleColor(Light.TEXT)
-                }
               }
             },
             scrollEffectStyle: {
@@ -17167,19 +17247,6 @@ export struct MobileShell {
                 backgroundColor: NATIVE_DARK ? '#CC000000' : '#D9FFFFFF',
                 maskExtraHeight: 0,
                 blurRadius: 24
-              },
-              contentStyle: {
-                titleStyle: {
-                  mainTitleColor: this.detailTitleColor(Light.TEXT),
-                  subTitleColor: this.detailTitleColor(Light.TEXT_SECONDARY)
-                },
-                backIconStyle: {
-                  iconColor: this.detailTitleColor(Light.TEXT)
-                },
-                menuStyle: {
-                  iconColor: this.detailTitleColor(Light.TEXT),
-                  textColor: this.detailTitleColor(Light.TEXT)
-                }
               }
             },
             systemMaterialEffect: {
@@ -17259,10 +17326,11 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Light.BG)
-      .linearGradient({
-        angle: 150,
-        colors: [[Light.GRAD_1, 0], [Light.GRAD_2, 0.32], [Light.GRAD_3, 0.62], [Light.GRAD_4, 1]]
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const next: number = Number(newArea.width);
+        if (next > 0 && Math.abs(next - this.shellWidth) > 0.5) {
+          this.shellWidth = next;
+        }
       })
   }
 }
