@@ -423,6 +423,8 @@ export struct MobileShell {
   @State private accountWebPresent: boolean = false;
   /** 功能 Sheet：'' | model | permission | commands | files */
   @State private sheet: string = '';
+  /** 最近一次真正展示功能浮层的时间戳，用于拦截弹出瞬间的遮罩误触 */
+  private featureSheetShownAt: number = 0;
   @State private currentModelProvider: string = '';
   @State private currentModelId: string = '';
   @State private currentModelName: string = '';
@@ -3575,6 +3577,7 @@ export struct MobileShell {
       return;
     }
     this.sheet = name;
+    this.featureSheetShownAt = Date.now();
     this.featureSheetVisible = true;
   }
 
@@ -3597,6 +3600,7 @@ export struct MobileShell {
       this.pendingSheet = '';
       this.sheet = next;
       setTimeout((): void => {
+        this.featureSheetShownAt = Date.now();
         this.featureSheetVisible = true;
       }, 16);
       return;
@@ -9567,6 +9571,10 @@ export struct MobileShell {
   }
 
   private onMeFeature(action: string): void {
+    // 浮层已弹出/正在弹出时忽略底层设置行的连续点击，避免误切子页或误触遮罩
+    if (this.featureSheetVisible) {
+      return;
+    }
     if (action.startsWith('general:')) {
       this.openGeneralGroupSheet(action.substring(8));
       return;
@@ -17111,6 +17119,21 @@ export struct MobileShell {
       .height('100%')
       .backgroundColor(Color.Transparent)
 
+      // 功能浮层自带页面内蒙层（配合 enableOutsideInteractive: true 避免弹出瞬间被连续点击误关）
+      if (this.featureSheetVisible) {
+        Row()
+          .width('100%')
+          .height('100%')
+          .backgroundColor(NATIVE_DARK ? '#66000000' : '#33000000')
+          .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
+          .onClick((): void => {
+            if (Date.now() - this.featureSheetShownAt < 420) {
+              return;
+            }
+            this.closeSheet();
+          })
+      }
+
       /*
        * 弹层/半模态走系统接口（不铺内容区材质）：
        * API 26 + 应用级 UIMaterial.state=enable 时，bindSheet 自动获得材质、形变与流光；
@@ -17146,6 +17169,9 @@ export struct MobileShell {
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
+          // 关闭系统蒙层（否则连续点击的第二下会落在刚出现的蒙层上把浮窗立刻点掉），
+          // 改由页面内蒙层接管：短时间防误触 + 点击空白处关闭，下滑/返回键仍走系统自然手势。
+          enableOutsideInteractive: true,
           onWillDisappear: (): void => { this.onFeatureSheetWillDisappear(); },
           onDisappear: () => { this.onFeatureSheetDisappear(); }
         })
