@@ -9096,10 +9096,10 @@ export struct MobileShell {
   StyleCard(style: string, title: string, desc: string) {
     PressSurface({
       radius: 18,
-      baseColor: style === UiStyle.HARMONY ? Light.ACCENT_SOFT : Light.SURFACE_ALT,
+      baseColor: style === this.currentUiStyle() ? Light.ACCENT_SOFT : Light.SURFACE_ALT,
       weight: 1,
       onTap: () => {
-        if (style !== UiStyle.HARMONY) {
+        if (style !== this.currentUiStyle()) {
           this.switchStyle(style).catch((_err: Object) => {});
         }
       }
@@ -9114,7 +9114,7 @@ export struct MobileShell {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          if (style === UiStyle.HARMONY) {
+          if (style === this.currentUiStyle()) {
             Text('当前')
               .fontSize(11)
               .fontWeight(600)
@@ -9135,12 +9135,12 @@ export struct MobileShell {
       .padding({ left: 14, right: 14, top: 15, bottom: 15 })
       .borderRadius(18)
       .border({
-        width: style === UiStyle.HARMONY ? 1.2 : 0.5,
-        color: style === UiStyle.HARMONY ? Light.ACCENT : Light.BORDER
+        width: style === this.currentUiStyle() ? 1.2 : 0.5,
+        color: style === this.currentUiStyle() ? Light.ACCENT : Light.BORDER
       })
       .shadow({
-        radius: style === UiStyle.HARMONY ? 12 : 0,
-        color: style === UiStyle.HARMONY ? Light.SHADOW_SOFT : '#00000000',
+        radius: style === this.currentUiStyle() ? 12 : 0,
+        color: style === this.currentUiStyle() ? Light.SHADOW_SOFT : '#00000000',
         offsetX: 0,
         offsetY: 4
       })
@@ -9365,7 +9365,11 @@ export struct MobileShell {
     }
   }
 
-  /** 使用系统原生 Radio 的单选列表行：主题与界面风格共用，点击整行即可切换。 */
+  /** 当前生效的界面风格：原生壳可见时为鸿蒙原生，否则为官方 DSH。 */
+  private currentUiStyle(): string {
+    return this.active ? UiStyle.HARMONY : UiStyle.DSH;
+  }
+
   private handleSystemRadio(kind: string, value: string): void {
     if (kind === 'theme') {
       if (this.themeModeSetting !== value) {
@@ -9373,7 +9377,7 @@ export struct MobileShell {
       }
       return;
     }
-    if (value !== UiStyle.HARMONY) {
+    if (value !== this.currentUiStyle()) {
       this.switchStyle(value).catch((_err: Object) => {});
     }
   }
@@ -9397,7 +9401,7 @@ export struct MobileShell {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
         Radio({ value: `${kind}:${value}`, group: kind === 'theme' ? 'theme-radio' : 'style-radio' })
-          .checked(kind === 'theme' ? this.themeModeSetting === value : value === UiStyle.HARMONY)
+          .checked(kind === 'theme' ? this.themeModeSetting === value : value === this.currentUiStyle())
           .radioStyle({
             checkedBackgroundColor: this.systemAccentSolid(),
             uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
