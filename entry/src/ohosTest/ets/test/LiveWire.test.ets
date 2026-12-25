@@ -98,7 +98,8 @@ function session(id: string, cwd: string, updatedAt: number): SessionListItem {
   const raw: Record<string, Object> = {};
   return {
     id: id, title: id, cwd: cwd, updatedAt: updatedAt, createdAt: 0,
-    running: false, blank: false, raw: raw as Object
+    running: false, blank: false, raw: raw as Object,
+    parentSessionId: '', origin: '', subagentCatalog: []
   };
 }
 

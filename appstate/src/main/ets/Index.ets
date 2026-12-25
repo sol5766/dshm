@@ -54,7 +54,7 @@ export {
 
 // ── 会话列表 ──
 export { projectSessionList, sessionListEndpoint, sessionListPayload } from './model/SessionList';
-export type { SessionListItem, SessionListPage } from './model/SessionList';
+export type { SessionListItem, SessionListPage, SubagentCatalogEntry } from './model/SessionList';
 
 // ── 轨迹与待决的呈现层契约 ──
 export {

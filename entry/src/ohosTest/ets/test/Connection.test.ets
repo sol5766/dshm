@@ -489,5 +489,21 @@ export default function connectionTest() {
       expect(page.items.length).assertEqual(1);
       expect(page.items[0].id).assertEqual('a');
     });
+
+    it('projects the parent subagent catalog entries', 0, () => {
+      const page = projectSessionList(parseJson(
+        '[{"sessionId":"p","updatedAt":2,"cwd":"/x","running":true,'
+        + '"projections":{"values":{"subagentCatalog":['
+        + '{"id":"child-1","createdAt":100,"mode":"continuable","label":"Research thesis","name":"thesis"},'
+        + '{"id":"child-2","createdAt":200,"mode":"one-shot"}]}}}]'));
+      expect(page.items.length).assertEqual(1);
+      expect(page.items[0].subagentCatalog.length).assertEqual(2);
+      expect(page.items[0].subagentCatalog[0].id).assertEqual('child-1');
+      expect(page.items[0].subagentCatalog[0].label).assertEqual('Research thesis');
+      expect(page.items[0].subagentCatalog[0].name).assertEqual('thesis');
+      expect(page.items[0].subagentCatalog[0].mode).assertEqual('continuable');
+      expect(page.items[0].subagentCatalog[1].label).assertEqual('');
+      expect(page.items[0].subagentCatalog[1].mode).assertEqual('one-shot');
+    });
   });
 }

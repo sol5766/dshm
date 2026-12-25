@@ -67,6 +67,7 @@ import {
   isConversationVisibleEvent,
   isSystemAuthoredEvent,
   mayChangeSessionTitle,
+  mayChangeSubagentRoster,
   mayChangeTurnState,
   CREDENTIALS_DESCRIBE_ENDPOINT,
   CREDENTIALS_SET_ENDPOINT,
@@ -3275,7 +3276,8 @@ export class SessionHub {
         }
         // 运行态与标题都可能因事件变化；标题取投影，需要重新拉列表才准，
         // 这里只在「轮次结束」类事件上做一次轻量刷新，避免每个 token 都拉一次列表。
-        if (mayChangeTurnState(eventType) || mayChangeSessionTitle(eventType)) {
+        if (mayChangeTurnState(eventType) || mayChangeSessionTitle(eventType)
+          || mayChangeSubagentRoster(eventType)) {
           this.scheduleSessionRefresh();
         }
         if (eventType === EVENT_TURN_END) {
@@ -3404,7 +3406,8 @@ export class SessionHub {
         next.push({
           id: s.id, title: title, cwd: s.cwd, updatedAt: s.updatedAt, createdAt: s.createdAt,
           running: s.running, blank: s.blank, raw: s.raw,
-          parentSessionId: s.parentSessionId, origin: s.origin
+          parentSessionId: s.parentSessionId, origin: s.origin,
+          subagentCatalog: s.subagentCatalog
         });
       } else {
         next.push(s);

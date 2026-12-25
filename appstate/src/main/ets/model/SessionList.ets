@@ -14,7 +14,7 @@
  * 缺失字段不猜测；同时保留 `raw` 供尚未建模的字段使用。
  */
 
-import { getNumber, getRecord, getString, isRecord } from 'connection';
+import { getArray, getNumber, getRecord, getString, isRecord } from 'connection';
 import { FIELD_ALIASES, SESSION_LIST_ENDPOINT, sessionListArgs, titleFromProjections } from 'dshcompat';
 
 /**
@@ -25,6 +25,20 @@ import { FIELD_ALIASES, SESSION_LIST_ENDPOINT, sessionListArgs, titleFromProject
  * 只能靠改名规避。保持模块私有最简单，也避免出现三份可被误用的公开别名。
  */
 const UNTITLED_SESSION: string = '新会话';
+
+/** 父会话投影里的子智能体目录项（`projections.values.subagentCatalog`） */
+export interface SubagentCatalogEntry {
+  /** 子会话 id */
+  id: string;
+  /** 显示标签（Host 的 label，可能为空） */
+  label: string;
+  /** 子智能体名称（continuable/external 才有，可能为空） */
+  name: string;
+  /** 模式：one-shot / continuable / external / unknown */
+  mode: string;
+  /** 创建时间（毫秒时间戳） */
+  createdAt: number;
+}
 
 /** 列表项（宽松投影；未知字段保留在 raw 中） */
 export interface SessionListItem {
@@ -48,6 +62,8 @@ export interface SessionListItem {
   parentSessionId: string;
   /** 来源（实测唯一取值 'subagent'） */
   origin: string;
+  /** 父会话投影里的直接子智能体目录（无则空数组） */
+  subagentCatalog: SubagentCatalogEntry[];
 }
 
 /** 列表返回 */
@@ -116,7 +132,8 @@ export function projectSessionList(value: Object | undefined): SessionListPage {
       blank: pickBoolean(raw, ['blank']),
       raw: raw,
       parentSessionId: pickString(raw, ['parentSessionId']),
-      origin: pickString(raw, ['origin'])
+      origin: pickString(raw, ['origin']),
+      subagentCatalog: pickSubagentCatalog(raw)
     };
     if (item.id.length === 0) {
       // 无 id 的条目无法用于后续调用，跳过而不是产出脏数据
@@ -138,6 +155,47 @@ export function sessionListEndpoint(): string {
 /** 会话查询的 args 载荷（形状由 dshcompat 的上表决定） */
 export function sessionListPayload(body: Object): Object | undefined {
   return sessionListArgs(body);
+}
+
+/**
+ * 取父会话投影里的子智能体目录。
+ *
+ * 实测线形：`projections.values.subagentCatalog` 是数组，项为
+ * `{id, createdAt, mode, label?, name?}`（`id` 就是子会话 id）。
+ * 投影缺失/形态异常时返回空数组（不猜测条目）。
+ */
+function pickSubagentCatalog(source: Object): SubagentCatalogEntry[] {
+  const out: SubagentCatalogEntry[] = [];
+  const projections: Object | undefined = getRecord(source, 'projections');
+  if (projections === undefined) {
+    return out;
+  }
+  const values: Object | undefined = getRecord(projections, 'values');
+  if (values === undefined) {
+    return out;
+  }
+  const list: Object[] | undefined = getArray(values, 'subagentCatalog');
+  if (list === undefined) {
+    return out;
+  }
+  for (let i = 0; i < list.length; i++) {
+    const entry: Object = list[i];
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const id: string = getString(entry, 'id') ?? '';
+    if (id.length === 0) {
+      continue;
+    }
+    out.push({
+      id: id,
+      label: getString(entry, 'label') ?? '',
+      name: getString(entry, 'name') ?? '',
+      mode: getString(entry, 'mode') ?? '',
+      createdAt: getNumber(entry, 'createdAt') ?? 0
+    });
+  }
+  return out;
 }
 
 /** 按候选键名取第一个非空字符串 */

@@ -94,6 +94,7 @@ import type {
   SettingItem,
   SessionListItem,
   SkillRow,
+  SubagentCatalogEntry,
   TrajectoryItem,
   WorkspaceRow
 } from 'appstate';
@@ -171,7 +172,7 @@ import {
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, TaskRow } from './MobileModels';
+import type { ConversationEntry, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, SubagentTaskItem, TaskRow } from './MobileModels';
 import { HomeSendButton, PressSurface, SessionAddButton } from './MobileControls';
 import {
   AmbientBackdrop,
@@ -220,7 +221,9 @@ import {
   sessionTitle,
   setAccountBrowserLogin,
   speechText,
+  subagentCatalogTitle,
   subagentItemTitle,
+  subagentModeLabel,
   tabBarIconColor,
   tabFromIndex,
   tabTimeHaptic,
@@ -301,6 +304,12 @@ export struct MobileShell {
   private taskRunSource: RowListDataSource<TaskRow> = new RowListDataSource<TaskRow>();
   private taskSubSource: RowListDataSource<TaskRow> = new RowListDataSource<TaskRow>();
   private taskTrajSource: RowListDataSource<TaskRow> = new RowListDataSource<TaskRow>();
+  /** 任务页展示用计数：显式 @State 才能在派生缓存命中时仍被 ArkUI 订阅重绘 */
+  @State private taskRunningCount: number = 0;
+  @State private taskActiveSubagentCount: number = 0;
+  @State private taskSubagentRowCount: number = 0;
+  @State private taskSubagentListCount: number = 0;
+  @State private taskTrajectoryCount: number = 0;
   private meGeneralSource: RowListDataSource<MeRow> = new RowListDataSource<MeRow>();
   private settingRowSource: RowListDataSource<SettingRow> = new RowListDataSource<SettingRow>();
   private taskRunSig: string = '';
@@ -650,6 +659,7 @@ export struct MobileShell {
   private derivedRunningSessions: SessionListItem[] = [];
   private derivedMainRunning: SessionListItem[] = [];
   private derivedSubagentSessions: SessionListItem[] = [];
+  private derivedSubagentCatalog: SubagentTaskItem[] = [];
   private derivedSubagentTrajectory: TrajectoryItem[] = [];
   private derivedVisiblePlugins: PluginItem[] = [];
   private derivedGeneralGroups: SettingGroup[] = [];
@@ -2820,7 +2830,9 @@ export struct MobileShell {
         gapAfter: i === main.length - 1 ? 14 : 0,
         first: i === 0,
         last: i === main.length - 1,
-        session: item
+        session: item,
+        parentId: '',
+        running: true
       };
       runRows.push(row);
       runSig += `${row.key}|${row.title}|${row.hint}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
@@ -2829,24 +2841,49 @@ export struct MobileShell {
       this.taskRunSig = runSig;
       this.taskRunSource.setData(runRows);
     }
+    const catalogItems: SubagentTaskItem[] = this.catalogSubagents();
     const subRows: TaskRow[] = [];
     let subSig: string = '';
     for (let i = 0; i < subs.length; i++) {
       const item: SessionListItem = subs[i];
-      const last: boolean = i === subs.length - 1;
       const row: TaskRow = {
         key: `task:sub:${item.id}`,
         title: sessionTitle(item),
         hint: `上级：${this.parentTitleOf(item)} · ${sessionCwdLabel(item.cwd)}`,
         body: '',
         elapsedMs: 0,
-        gapAfter: last && trajs.length > 0 ? 14 : 0,
-        first: i === 0,
-        last: last,
-        session: item
+        gapAfter: 0,
+        first: false,
+        last: false,
+        session: item,
+        parentId: item.parentSessionId,
+        running: true
       };
       subRows.push(row);
-      subSig += `${row.key}|${row.title}|${row.hint}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
+    }
+    for (let i = 0; i < catalogItems.length; i++) {
+      const entry: SubagentTaskItem = catalogItems[i];
+      const row: TaskRow = {
+        key: `task:sub:${entry.id}`,
+        title: entry.title,
+        hint: entry.hint,
+        body: '',
+        elapsedMs: 0,
+        gapAfter: 0,
+        first: false,
+        last: false,
+        session: undefined,
+        parentId: entry.parentId,
+        running: entry.running
+      };
+      subRows.push(row);
+    }
+    for (let i = 0; i < subRows.length; i++) {
+      const row: TaskRow = subRows[i];
+      row.first = i === 0;
+      row.last = i === subRows.length - 1;
+      row.gapAfter = row.last && trajs.length > 0 ? 14 : 0;
+      subSig += `${row.key}|${row.title}|${row.hint}|${row.running ? '1' : '0'}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
     }
     if (subSig !== this.taskSubSig) {
       this.taskSubSig = subSig;
@@ -2866,7 +2903,9 @@ export struct MobileShell {
         gapAfter: last ? 0 : 8,
         first: false,
         last: false,
-        session: undefined
+        session: undefined,
+        parentId: '',
+        running: false
       };
       trajRows.push(row);
       trajSig += `${row.key}|${row.title}|${row.hint}|${row.body}|${row.elapsedMs}|${row.gapAfter};`;
@@ -2875,6 +2914,11 @@ export struct MobileShell {
       this.taskTrajSig = trajSig;
       this.taskTrajSource.setData(trajRows);
     }
+    this.taskRunningCount = main.length;
+    this.taskActiveSubagentCount = this.activeSubagentCount();
+    this.taskSubagentRowCount = this.subagentRowCount();
+    this.taskSubagentListCount = subs.length + catalogItems.length;
+    this.taskTrajectoryCount = trajs.length;
   }
 
   /** 同步我的页通用设置分组的懒加载行。 */
@@ -9286,8 +9330,60 @@ export struct MobileShell {
         }
       }
     }
+    const catalogItems: SubagentTaskItem[] = [];
+    let selectedHasCatalog: boolean = false;
+    for (let i = 0; i < mainRunning.length; i++) {
+      const parent: SessionListItem = mainRunning[i];
+      const parentTitle: string = sessionTitle(parent);
+      for (let j = 0; j < parent.subagentCatalog.length; j++) {
+        const entry: SubagentCatalogEntry = parent.subagentCatalog[j];
+        if (parent.id === this.snap.selectedSessionId) {
+          selectedHasCatalog = true;
+        }
+        let duplicated: boolean = false;
+        for (let k = 0; k < catalogItems.length; k++) {
+          if (catalogItems[k].id === entry.id) {
+            duplicated = true;
+            break;
+          }
+        }
+        if (duplicated) {
+          continue;
+        }
+        let entryRunning: boolean = false;
+        for (let k = 0; k < subagentSessions.length; k++) {
+          if (subagentSessions[k].id === entry.id) {
+            entryRunning = true;
+            break;
+          }
+        }
+        catalogItems.push({
+          id: entry.id,
+          title: subagentCatalogTitle(entry),
+          parentId: parent.id,
+          hint: `上级：${parentTitle} · ${subagentModeLabel(entry.mode)}`,
+          running: entryRunning
+        });
+      }
+    }
+    // 目录是子智能体花名册的权威来源：已在目录里的子会话不再单列，
+    // 仅保留目录尚未追上的最新委派会话作为兜底行。
+    const unmatchedSubs: SessionListItem[] = [];
+    for (let i = 0; i < subagentSessions.length; i++) {
+      const sub: SessionListItem = subagentSessions[i];
+      let listed: boolean = false;
+      for (let k = 0; k < catalogItems.length; k++) {
+        if (catalogItems[k].id === sub.id) {
+          listed = true;
+          break;
+        }
+      }
+      if (!listed) {
+        unmatchedSubs.push(sub);
+      }
+    }
     const subTrajectory: TrajectoryItem[] = [];
-    if (this.snap.running) {
+    if (this.snap.running && !selectedHasCatalog) {
       for (let i = 0; i < this.snap.trajectory.length; i++) {
         const item: TrajectoryItem = this.snap.trajectory[i];
         if (item.kind === TrajectoryKind.SUBAGENT && !item.internal) {
@@ -9307,7 +9403,8 @@ export struct MobileShell {
     }
     this.derivedRunningSessions = running;
     this.derivedMainRunning = mainRunning;
-    this.derivedSubagentSessions = subagentSessions;
+    this.derivedSubagentSessions = unmatchedSubs;
+    this.derivedSubagentCatalog = catalogItems;
     this.derivedSubagentTrajectory = subTrajectory;
     this.derivedVisiblePlugins = plugins;
     this.derivedGeneralGroups = this.phoneGeneralGroups(this.snap.settings);
@@ -9329,6 +9426,11 @@ export struct MobileShell {
     return this.derivedSubagentSessions;
   }
 
+  private catalogSubagents(): SubagentTaskItem[] {
+    this.ensureDerived();
+    return this.derivedSubagentCatalog;
+  }
+
   private subagentTrajectoryItems(): TrajectoryItem[] {
     this.ensureDerived();
     return this.derivedSubagentTrajectory;
@@ -9347,21 +9449,67 @@ export struct MobileShell {
     return '上级会话';
   }
 
+  /** 目录里当前确实在运行的子智能体数量 */
+  private runningCatalogCount(): number {
+    const items: SubagentTaskItem[] = this.catalogSubagents();
+    let count: number = 0;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].running) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /** 任务页“活跃子智能体”指标：只在运行的子智能体与轨迹条目计入 */
   private activeSubagentCount(): number {
-    return this.runningSubagentSessions().length + this.subagentTrajectoryItems().length;
+    return this.runningSubagentSessions().length + this.runningCatalogCount()
+      + this.subagentTrajectoryItems().length;
+  }
+
+  /** 任务页子智能体分区展示的行数（含目录里已空闲的历史委派） */
+  private subagentRowCount(): number {
+    return this.runningSubagentSessions().length + this.catalogSubagents().length
+      + this.subagentTrajectoryItems().length;
   }
 
   private openSubagentParent(item: SessionListItem): void {
     if (item.parentSessionId.length === 0) {
       return;
     }
+    this.openSubagentParentById(item.parentSessionId);
+  }
+
+  private openSubagentParentById(parentId: string): void {
+    if (parentId.length === 0) {
+      return;
+    }
     for (let i = 0; i < this.snap.sessions.length; i++) {
       const parent: SessionListItem = this.snap.sessions[i];
-      if (parent.id === item.parentSessionId) {
+      if (parent.id === parentId) {
         this.openSession(parent, true);
         return;
       }
     }
+  }
+
+  /** 任务页分区标题：直接读 @State 计数，保证运行中数量变化时刷新。 */
+  @Builder
+  TaskSectionHeader(kind: string) {
+    Row({ space: 8 }) {
+      Text(kind === 'run' ? '运行中的会话' : '子智能体')
+        .fontSize(13)
+        .fontWeight(600)
+        .letterSpacing(0.6)
+        .fontColor(Light.TEXT_SECONDARY)
+        .layoutWeight(1)
+      Text(kind === 'run' ? `${this.taskRunningCount}` : `${this.taskSubagentRowCount}`)
+        .fontSize(12)
+        .fontWeight(500)
+        .fontColor(Light.TEXT_SECONDARY)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
   }
 
   /** 任务页顶部指标卡：图标 + 数值 + 说明，两张等宽并排。 */
@@ -9388,11 +9536,11 @@ export struct MobileShell {
               Circle()
                 .width(6)
                 .height(6)
-                .fill(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
-              Text(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? '运行中' : '空闲')
+                .fill(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
+              Text(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? '运行中' : '空闲')
                 .fontSize(12)
                 .fontWeight(500)
-                .fontColor(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
+                .fontColor(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
             }
             .height(28)
             .padding({ left: 10, right: 11 })
@@ -9406,10 +9554,14 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
 
           Row({ space: 10 }) {
-            TaskMetricTile($r('sys.symbol.checkmark_circle'), Light.ACCENT, Light.ACCENT_SOFT,
-              this.mainRunningSessions().length, '运行中会话')
-            TaskMetricTile($r('sys.symbol.person_2'), Light.SUCCESS, Light.SUCCESS_SOFT,
-              this.activeSubagentCount(), '活跃子智能体')
+            TaskMetricTile({
+              icon: $r('sys.symbol.checkmark_circle'), color: Light.ACCENT, soft: Light.ACCENT_SOFT,
+              count: this.taskRunningCount, label: '运行中会话'
+            })
+            TaskMetricTile({
+              icon: $r('sys.symbol.person_2'), color: Light.SUCCESS, soft: Light.SUCCESS_SOFT,
+              count: this.taskActiveSubagentCount, label: '活跃子智能体'
+            })
           }
           .width('100%')
           .alignItems(VerticalAlign.Top)
@@ -9419,7 +9571,7 @@ export struct MobileShell {
         .width('100%')
         .padding({ bottom: 14 })
       }
-      if (this.mainRunningSessions().length === 0 && this.activeSubagentCount() === 0) {
+      if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
         ListItem() {
           EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
             '会话开始运行或委派子智能体后，会实时显示在这里。')
@@ -9427,12 +9579,12 @@ export struct MobileShell {
       } else {
         ListItem() {
           Column() {
-            SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
+            this.TaskSectionHeader('run')
           }
           .width('100%')
           .padding({ bottom: 14 })
         }
-        if (this.mainRunningSessions().length === 0) {
+        if (this.taskRunningCount === 0) {
           ListItem() {
             Column() {
               TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
@@ -9453,17 +9605,17 @@ export struct MobileShell {
         }
         ListItem() {
           Column() {
-            SectionTitle('子智能体', `${this.activeSubagentCount()}`)
+            this.TaskSectionHeader('sub')
           }
           .width('100%')
           .padding({ bottom: 14 })
         }
-        if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
+        if (this.taskSubagentRowCount === 0) {
           ListItem() {
             TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
           }
         } else {
-          if (this.runningSubagentSessions().length > 0) {
+          if (this.taskSubagentListCount > 0) {
             LazyForEach(this.taskSubSource, (row: TaskRow) => {
               ListItem() {
                 Column() {
@@ -9474,7 +9626,7 @@ export struct MobileShell {
               }
             }, (row: TaskRow) => row.key)
           }
-          if (this.subagentTrajectoryItems().length > 0) {
+          if (this.taskTrajectoryCount > 0) {
             ListItem() {
               Column() {
                 Row({ space: 6 }) {
@@ -9544,14 +9696,18 @@ export struct MobileShell {
         baseColor: '#00000000',
         weight: 0,
         onTap: () => {
-          const item: SessionListItem | undefined = row.session;
-          if (item === undefined) {
+          if (variant === 'run') {
+            const item: SessionListItem | undefined = row.session;
+            if (item !== undefined) {
+              this.openSession(item, true);
+            }
             return;
           }
-          if (variant === 'run') {
-            this.openSession(item, true);
-          } else {
-            this.openSubagentParent(item);
+          const sub: SessionListItem | undefined = row.session;
+          if (sub !== undefined) {
+            this.openSubagentParent(sub);
+          } else if (row.parentId.length > 0) {
+            this.openSubagentParentById(row.parentId);
           }
         }
       }) {
@@ -9631,18 +9787,25 @@ export struct MobileShell {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
                 Row({ space: 4 }) {
-                  Circle()
-                    .width(5)
-                    .height(5)
-                    .fill(Light.SUCCESS)
-                  Text('运行中')
-                    .fontSize(12)
-                    .fontWeight(500)
-                    .fontColor(Light.SUCCESS)
+                  if (row.running) {
+                    Circle()
+                      .width(5)
+                      .height(5)
+                      .fill(Light.SUCCESS)
+                    Text('运行中')
+                      .fontSize(12)
+                      .fontWeight(500)
+                      .fontColor(Light.SUCCESS)
+                  } else {
+                    Text('空闲')
+                      .fontSize(12)
+                      .fontWeight(500)
+                      .fontColor(Light.TEXT_SECONDARY)
+                  }
                 }
                 .padding({ left: 7, right: 8, top: 3, bottom: 3 })
                 .borderRadius(10)
-                .backgroundColor(Light.SUCCESS_SOFT)
+                .backgroundColor(row.running ? Light.SUCCESS_SOFT : Light.TILE_BG)
                 .alignItems(VerticalAlign.Center)
               }
               .width('100%')

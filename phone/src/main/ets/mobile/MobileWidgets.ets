@@ -129,40 +129,48 @@ export function TaskEmptyRow(icon: Resource, title: string, desc: string) {
 }
 
 /** 任务页顶部指标卡：图标 + 数值 + 说明，两张等宽并排。 */
-@Builder
-export function TaskMetricTile(icon: Resource, color: string, soft: string, count: number, label: string) {
-  Row({ space: 10 }) {
-    Stack({ alignContent: Alignment.Center }) {
-      SymbolGlyph(icon)
-        .fontSize(16)
-        .fontColor([color])
+@Component
+export struct TaskMetricTile {
+  @Prop icon: Resource = $r('sys.symbol.checkmark_circle');
+  @Prop color: string = '';
+  @Prop soft: string = '';
+  @Prop count: number = 0;
+  @Prop label: string = '';
+
+  build() {
+    Row({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(this.icon)
+          .fontSize(16)
+          .fontColor([this.color])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(12)
+      .backgroundColor(this.soft)
+      Column({ space: 1 }) {
+        Text(`${this.count}`)
+          .fontSize(22)
+          .fontWeight(700)
+          .letterSpacing(-0.3)
+          .fontColor(Light.TEXT)
+        Text(this.label)
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
     }
-    .width(34)
-    .height(34)
-    .borderRadius(12)
-    .backgroundColor(soft)
-    Column({ space: 1 }) {
-      Text(`${count}`)
-        .fontSize(22)
-        .fontWeight(700)
-        .letterSpacing(-0.3)
-        .fontColor(Light.TEXT)
-      Text(label)
-        .fontSize(12)
-        .fontColor(Light.TEXT_SECONDARY)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-    }
-    .alignItems(HorizontalAlign.Start)
     .layoutWeight(1)
+    .padding({ left: 12, right: 10, top: 12, bottom: 12 })
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
+    .alignItems(VerticalAlign.Center)
   }
-  .layoutWeight(1)
-  .padding({ left: 12, right: 10, top: 12, bottom: 12 })
-  .borderRadius(20)
-  .backgroundColor(Light.SURFACE)
-  .border({ width: 0.5, color: Light.BORDER })
-  .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
-  .alignItems(VerticalAlign.Center)
 }
 
 @Builder
