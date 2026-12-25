@@ -711,8 +711,13 @@ export struct MobileShell {
   @State private newModelName: string = '';
   @State private newModelEffort: string = '';
   /** 新建会话浮窗当前子页：'' 为根页，其余为 workspace / model / permission。 */
-  @State private newSessionPage: string = '';
+  @State @Watch('onNewSessionPageChanged') private newSessionPage: string = '';
   @State private creatingSession: boolean = false;
+  /** 底栏按钮单面翻转状态：当前渲染面、绕 X 轴角度与缩放。 */
+  @State private bottomFace: string = '';
+  @State private bottomAngle: number = 0;
+  @State private bottomScale: number = 1;
+  @State private bottomFlipping: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
   @State private pendingArchivedIds: string[] = [];
@@ -757,6 +762,8 @@ export struct MobileShell {
   };
   private pendingSnapshot: HubSnapshot | undefined = undefined;
   private snapshotFlushTimer: number = -1;
+  private bottomFlipTimer: number = -1;
+  private bottomFlipToken: number = 0;
   /** 隐藏/后台期间跳过的快照更新标记：重新激活时一次性补齐。 */
   private snapshotDirty: boolean = false;
   /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
@@ -3264,6 +3271,7 @@ export struct MobileShell {
       }
     }
     this.newSessionPage = '';
+    this.resetNewSessionBottomFlip();
     this.clearPermissionSheetState();
     this.showSheet('new');
   }
@@ -3317,6 +3325,88 @@ export struct MobileShell {
       this.workspaceNote = '';
     }
     this.newSessionPage = '';
+  }
+
+  private onNewSessionPageChanged(): void {
+    if (this.sheet !== 'new') {
+      this.resetNewSessionBottomFlip();
+      return;
+    }
+    this.syncNewSessionBottomFace();
+  }
+
+  private resetNewSessionBottomFlip(): void {
+    this.bottomFlipToken++;
+    if (this.bottomFlipTimer >= 0) {
+      clearTimeout(this.bottomFlipTimer);
+      this.bottomFlipTimer = -1;
+    }
+    this.bottomFace = '';
+    this.bottomAngle = 0;
+    this.bottomScale = 1;
+    this.bottomFlipping = false;
+  }
+
+  private animateBottomFlip(angle: number, scale: number, duration: number, curve: Curve): void {
+    this.getUIContext().animateTo({ duration: duration, curve: curve }, () => {
+      this.bottomAngle = angle;
+      this.bottomScale = scale;
+    });
+  }
+
+  /** 底栏按钮以单面卡片绕 X 轴翻转 180°：先翻到侧面临界切换内容，再从另一侧翻回正面。 */
+  private syncNewSessionBottomFace(): void {
+    const target: string = this.newSessionPage === ''
+      ? '' : (this.newSessionPage === 'workspace' ? 'workspace' : 'none');
+    this.bottomFlipToken++;
+    const token: number = this.bottomFlipToken;
+    if (this.bottomFlipTimer >= 0) {
+      clearTimeout(this.bottomFlipTimer);
+      this.bottomFlipTimer = -1;
+    }
+    if (target === this.bottomFace) {
+      this.bottomFlipping = false;
+      this.animateBottomFlip(0, 1, 160, Curve.EaseOut);
+      return;
+    }
+    if (this.bottomFace === 'none') {
+      this.bottomFace = target;
+      this.bottomAngle = 90;
+      this.bottomScale = 0.92;
+      this.bottomFlipping = true;
+      this.animateBottomFlip(0, 1, 240, Curve.EaseOut);
+      this.bottomFlipTimer = setTimeout((): void => {
+        this.bottomFlipTimer = -1;
+        if (token === this.bottomFlipToken) {
+          this.bottomFlipping = false;
+        }
+      }, 250);
+      return;
+    }
+    this.bottomFlipping = true;
+    this.animateBottomFlip(-90, 0.92, 150, Curve.EaseIn);
+    this.bottomFlipTimer = setTimeout((): void => {
+      this.bottomFlipTimer = -1;
+      if (token !== this.bottomFlipToken) {
+        return;
+      }
+      this.bottomFace = target;
+      if (target === 'none') {
+        this.bottomAngle = 0;
+        this.bottomScale = 1;
+        this.bottomFlipping = false;
+        return;
+      }
+      this.bottomAngle = 90;
+      this.bottomScale = 0.92;
+      this.animateBottomFlip(0, 1, 250, Curve.EaseOut);
+      this.bottomFlipTimer = setTimeout((): void => {
+        this.bottomFlipTimer = -1;
+        if (token === this.bottomFlipToken) {
+          this.bottomFlipping = false;
+        }
+      }, 260);
+    }, 150);
   }
 
   private newSessionWorkspaceSummary(): string {
@@ -3922,6 +4012,7 @@ export struct MobileShell {
     this.composerRevealStep = 0;
     this.sheet = '';
     this.newSessionPage = '';
+    this.resetNewSessionBottomFlip();
     this.settingsTab = '';
     this.modelsPage = '';
     this.modelFromSettings = false;
@@ -14615,7 +14706,7 @@ export struct MobileShell {
         .padding(0)
         .backgroundColor(Color.Transparent)
         .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
-        .enabled(!this.creatingSession && this.newSessionPage.length === 0)
+        .enabled(!this.creatingSession)
         .opacity(this.creatingSession ? 0.65 : 1)
         .onClick(() => {
           this.confirmNewSession().catch((_err: Object) => {});
@@ -14643,69 +14734,28 @@ export struct MobileShell {
     .barBackgroundBlurStyle(BlurStyle.NONE)
   }
 
-  /** 新建会话根页与工作空间子页共用的固定底栏槽位，两枚按钮以绕 Y 轴的 3D 卡片翻转交接。 */
+  /** 新建会话根页与工作空间子页共用的固定底栏槽位，单面卡片绕 X 轴翻转 180° 交接按钮。 */
   @Builder
   NewSessionBottomActions() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column() {
-        Column() {
+        if (this.bottomFace === 'workspace') {
+          this.WorkspaceActionTabs()
+        } else if (this.bottomFace === '') {
           this.NewSessionActionButton()
         }
-        .width('100%')
-        .height(72)
-        .opacity(this.newSessionPage.length === 0 ? 1 : 0)
-        .animation({
-          duration: this.newSessionPage.length === 0 ? 200 : 120,
-          delay: this.newSessionPage.length === 0 ? 110 : 0,
-          curve: Curve.EaseOut
-        })
       }
       .width('100%')
       .height(72)
-      .zIndex(this.newSessionPage.length === 0 ? 1 : 0)
-      .hitTestBehavior(this.newSessionPage.length === 0 ? HitTestMode.Default : HitTestMode.None)
       .rotate({
-        x: 0,
-        y: 1,
+        x: 1,
+        y: 0,
         z: 0,
-        angle: this.newSessionPage.length === 0 ? 0 : -90,
-        perspective: 800
+        angle: this.bottomAngle,
+        perspective: 600
       })
-      .scale({
-        x: this.newSessionPage.length === 0 ? 1 : 0.92,
-        y: this.newSessionPage.length === 0 ? 1 : 0.92
-      })
-      .animation({ duration: 340, curve: curves.springMotion(0.36, 0.92) })
-
-      Column() {
-        Column() {
-          this.WorkspaceActionButton()
-        }
-        .width('100%')
-        .height(72)
-        .opacity(this.newSessionPage === 'workspace' ? 1 : 0)
-        .animation({
-          duration: this.newSessionPage === 'workspace' ? 200 : 120,
-          delay: this.newSessionPage === 'workspace' ? 110 : 0,
-          curve: Curve.EaseOut
-        })
-      }
-      .width('100%')
-      .height(72)
-      .zIndex(this.newSessionPage === 'workspace' ? 1 : 0)
-      .hitTestBehavior(this.newSessionPage === 'workspace' ? HitTestMode.Default : HitTestMode.None)
-      .rotate({
-        x: 0,
-        y: 1,
-        z: 0,
-        angle: this.newSessionPage === 'workspace' ? 0 : 90,
-        perspective: 800
-      })
-      .scale({
-        x: this.newSessionPage === 'workspace' ? 1 : 0.92,
-        y: this.newSessionPage === 'workspace' ? 1 : 0.92
-      })
-      .animation({ duration: 340, curve: curves.springMotion(0.36, 0.92) })
+      .scale({ x: this.bottomScale, y: this.bottomScale })
+      .hitTestBehavior(this.bottomFlipping ? HitTestMode.Block : HitTestMode.Default)
     }
     .width('100%')
     .height(72)
@@ -16951,16 +17001,6 @@ export struct MobileShell {
     .width('100%')
   }
 
-  private workspaceActionEnabled(): boolean {
-    if (this.workspacePicking) {
-      return false;
-    }
-    if (this.sheet === 'workspace') {
-      return true;
-    }
-    return this.sheet === 'new' && this.newSessionPage === 'workspace';
-  }
-
   @Builder
   WorkspaceActionTabBar() {
     Column() {
@@ -16986,7 +17026,7 @@ export struct MobileShell {
         .padding(0)
         .backgroundColor(Color.Transparent)
         .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
-        .enabled(this.workspaceActionEnabled())
+        .enabled(!this.workspacePicking)
         .opacity(this.workspacePicking ? 0.65 : 1)
         .onClick(() => {
           this.pickNewWorkspace().catch((_err: Object) => {});
@@ -16999,7 +17039,7 @@ export struct MobileShell {
   }
 
   @Builder
-  WorkspaceActionButton() {
+  WorkspaceActionTabs() {
     HdsTabs() {
       TabContent() {
       }
@@ -17012,6 +17052,15 @@ export struct MobileShell {
     .barHeight(72)
     .barBackgroundColor(Color.Transparent)
     .barBackgroundBlurStyle(BlurStyle.NONE)
+  }
+
+  @Builder
+  WorkspaceActionButton() {
+    Column() {
+      this.WorkspaceActionTabs()
+    }
+    .width('100%')
+    .height(72)
     .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
       .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
         duration: 320,
