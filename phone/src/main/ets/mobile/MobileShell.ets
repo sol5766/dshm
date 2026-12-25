@@ -16956,8 +16956,7 @@ export struct MobileShell {
   }
 
   build() {
-    WithTheme({ colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
-      Stack() {
+    Stack() {
       // 氛围背景层：落在内容下方，为 HDS 标题栏/悬浮页签和顶部玻璃提供可透视内容
       Column() {
         Column()
@@ -17057,6 +17056,13 @@ export struct MobileShell {
                 titleStyle: {
                   mainTitleColor: Light.TEXT,
                   subTitleColor: Light.TEXT_SECONDARY
+                },
+                backIconStyle: {
+                  iconColor: Light.TEXT
+                },
+                menuStyle: {
+                  iconColor: Light.TEXT,
+                  textColor: Light.TEXT
                 }
               }
             },
@@ -17070,6 +17076,13 @@ export struct MobileShell {
                 titleStyle: {
                   mainTitleColor: Light.TEXT,
                   subTitleColor: Light.TEXT_SECONDARY
+                },
+                backIconStyle: {
+                  iconColor: Light.TEXT
+                },
+                menuStyle: {
+                  iconColor: Light.TEXT,
+                  textColor: Light.TEXT
                 }
               }
             },
@@ -17155,6 +17168,5 @@ export struct MobileShell {
         angle: 150,
         colors: [[Light.GRAD_1, 0], [Light.GRAD_2, 0.32], [Light.GRAD_3, 0.62], [Light.GRAD_4, 1]]
       })
-    }
   }
 }
