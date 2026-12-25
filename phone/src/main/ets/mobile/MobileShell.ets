@@ -315,6 +315,50 @@ interface FileTreeRow {
 }
 
 /**
+ * 会话页顶部光场分组状态：左侧滑块/搜索共用灰光，按住左侧时让右侧蓝色按钮退出共享光场，
+ * 避免灰光映射到强调蓝按钮。
+ */
+@Observed
+class HeaderTopLightState {
+  leftPressed: boolean = false;
+}
+
+/**
+ * 会话页新建会话按钮：同色系蓝光柔晕；左侧控件按压期间暂时不挂自定义 lightEffect，
+ * 使自身保持纯蓝显示且不受左侧灰光串染。
+ */
+@Component
+struct SessionAddButton {
+  @ObjectLink lightState: HeaderTopLightState;
+  @Prop accentTint: string = '';
+  @Prop dark: boolean = false;
+  onTap: () => void = () => {};
+
+  private lightColor(): string {
+    if (this.lightState.leftPressed) {
+      return '';
+    }
+    return this.dark ? '#3B6FD8' : '#66A3FF';
+  }
+
+  build() {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph($r('sys.symbol.plus'))
+        .fontSize(22)
+        .fontColor([Color.White])
+    }
+    .width(44)
+    .height(44)
+    .backgroundColor($r('sys.color.brand'))
+    .systemMaterial(tintedMaterial('thick', true, this.accentTint, true, this.lightColor()))
+    .accessibilityText('新建会话')
+    .onClick(() => {
+      this.onTap();
+    })
+  }
+}
+
+/**
  * 可点击行的按压反馈容器：把按压态与背景色动画收敛在独立小组件内，
  * 避免整页 @State 变更触发 MobileShell.build() 全量重走造成点击延迟或丢点。
  */
@@ -666,6 +710,7 @@ export struct MobileShell {
   @State private openedGroupCwd: string = '';
   @State private openedGroupArchived: boolean = false;
   @State private archivedGroups: SessionGroup[] = [];
+  @State private headerTopLight: HeaderTopLightState = new HeaderTopLightState();
 
   /** 正在朗读的助手卡 entry id（空 = 未朗读） */
   @State private readingEntryId: string = '';
@@ -7338,6 +7383,14 @@ export struct MobileShell {
 
   // ───────────────────────── 会话列表 ─────────────────────────
 
+  private onHeaderLeftTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      this.headerTopLight.leftPressed = true;
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.headerTopLight.leftPressed = false;
+    }
+  }
+
   /*
    * 会话页顶部导航栏放在会话页 TabContent 内部，随根 HdsTabs 横向滑页一起移动。
    * ArkUI 沉浸光感对普通组件仅限定在导航标题栏 / 横向页签底栏区域生效，
@@ -7383,6 +7436,7 @@ export struct MobileShell {
         .opacity(this.sessionSearchOpen ? 0 : 1)
         .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
         .hitTestBehavior(this.sessionSearchOpen ? HitTestMode.None : HitTestMode.Default)
+        .onTouch((event: TouchEvent) => { this.onHeaderLeftTouch(event); })
 
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
@@ -7437,6 +7491,7 @@ export struct MobileShell {
         .enabled(this.sessionSearchOpen)
         .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
         .hitTestBehavior(this.sessionSearchOpen ? HitTestMode.Default : HitTestMode.None)
+        .onTouch((event: TouchEvent) => { this.onHeaderLeftTouch(event); })
       }
       .layoutWeight(1)
       .height(44)
@@ -7451,8 +7506,9 @@ export struct MobileShell {
       .backgroundColor(Light.SURFACE)
       .border({ width: 0.5, color: Light.TILE_BORDER })
       .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true, topControlLightColor(this.nativeDark)))
       .accessibilityText(this.sessionSearchOpen ? '关闭搜索' : '搜索会话')
+      .onTouch((event: TouchEvent) => { this.onHeaderLeftTouch(event); })
       .onClick(() => {
         if (this.sessionSearchOpen) {
           this.sessionSearchOpen = false;
@@ -7469,20 +7525,11 @@ export struct MobileShell {
         }
       })
 
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(22)
-          .fontColor([Color.White])
-      }
-      .width(44)
-      .height(44)
-      .backgroundColor($r('sys.color.brand'))
-      // 强调蓝按钮单独用同色系蓝光柔晕；相邻搜索按钮改用系统局部柔光，避免灰光串染蓝色按钮。
-      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true,
-        this.nativeDark ? '#3B6FD8' : '#66A3FF'))
-      .accessibilityText('新建会话')
-      .onClick(() => {
-        this.newSession().catch((_err: Object) => {});
+      SessionAddButton({
+        lightState: this.headerTopLight,
+        accentTint: this.systemAccentTint(),
+        dark: this.nativeDark,
+        onTap: () => { this.newSession().catch((_err: Object) => {}); }
       })
     }
     .width('100%')
