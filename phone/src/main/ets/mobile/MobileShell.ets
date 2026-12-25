@@ -15275,29 +15275,37 @@ export struct MobileShell {
         .opacity(0.45)
         .margin({ top: 8 })
 
-      Row({ space: 10 }) {
-        if (this.sheetCanGoBack()) {
-          // 返回按钮复用关闭按钮的承载层与沉浸材质，保留按压形变、高光与跟手光圈
-          Stack({ alignContent: Alignment.Center }) {
-            HdsTabs() {
-              TabContent() {
-              }
-              .tabBar(this.SheetBackTabBar())
+      Row() {
+        // 返回钮始终挂载，进入/退出子页时随槽位宽度、透明度与弹性缩放一起展开/收起，标题同步平滑让位
+        Stack({ alignContent: Alignment.Center }) {
+          HdsTabs() {
+            TabContent() {
             }
-            .width(84)
-            .height(88)
-            .position({ x: -16, y: -18 })
-            .vertical(false)
-            .scrollable(false)
-            .barPosition(BarPosition.End)
-            .barHeight(88)
-            .barBackgroundColor(Color.Transparent)
-            .barBackgroundBlurStyle(BlurStyle.NONE)
-            .hitTestBehavior(HitTestMode.Transparent)
+            .tabBar(this.SheetBackTabBar())
           }
-          .width(52)
-          .height(52)
+          .width(84)
+          .height(88)
+          .position({ x: -16, y: -18 })
+          .vertical(false)
+          .scrollable(false)
+          .barPosition(BarPosition.End)
+          .barHeight(88)
+          .barBackgroundColor(Color.Transparent)
+          .barBackgroundBlurStyle(BlurStyle.NONE)
+          .hitTestBehavior(HitTestMode.Transparent)
         }
+        .width(this.sheetCanGoBack() ? 52 : 0)
+        .height(52)
+        .margin({ right: this.sheetCanGoBack() ? 10 : 0 })
+        .opacity(this.sheetCanGoBack() ? 1 : 0)
+        .scale({
+          x: this.sheetCanGoBack() ? 1 : 0.55,
+          y: this.sheetCanGoBack() ? 1 : 0.55
+        })
+        .translate({ x: this.sheetCanGoBack() ? 0 : -14 })
+        .hitTestBehavior(this.sheetCanGoBack() ? HitTestMode.Default : HitTestMode.None)
+        .animation({ duration: 360, curve: curves.springMotion(0.34, 0.86) })
+
         if (this.sheetHasHeader()) {
           Column({ space: 3 }) {
             Text(this.sheetTitle())
@@ -15316,6 +15324,7 @@ export struct MobileShell {
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
+          .margin({ right: 10 })
         } else {
           Blank()
         }
