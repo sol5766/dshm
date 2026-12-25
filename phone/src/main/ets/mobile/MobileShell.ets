@@ -436,13 +436,14 @@ export struct MobileShell {
   @State private materialSupported: boolean = false;
   @State @Watch('onChromeLayoutChanged') private tab: string = TAB_HOME;
   @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
-  /** 消息页标题栏进场状态：由透明+右侧小偏移过渡到原位，避免系统显隐动画直接跳出。 */
-  @State private detailTitleIn: boolean = false;
-  /** 标题栏在退出动画期间继续保持挂载，让内容随页面滑出后再隐藏。 */
+  /** 消息页容器横向位移：0 为完全展开，shellWidth 为位于屏幕右侧外；正文内部再反向一半形成画幕揭示视差。 */
+  @State private detailShift: number = 440;
+  /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
   @State private detailTitleVisible: boolean = false;
-  /** 进入动画期间保留原页面垫在消息页下方，动画结束后再卸载。 */
-  @State private detailPageCovered: boolean = false;
+  /** 旧页让位状态：与新页滑入同帧启动，避免新页尚未启动时旧页先左移露出右侧空隙。 */
+  @State private detailRootOut: boolean = false;
   @State private shellWidth: number = 440;
+  private detailTitleAtOpen: boolean = false;
   private detailTitleEnterPending: boolean = false;
   private detailTitleEnterToken: number = 0;
   /** 展开/收起的思考与工具行（按条目/工具 id 记录）。 */
@@ -2409,63 +2410,72 @@ export struct MobileShell {
     }, 450);
   }
 
-  /** 仿系统设置子页面导航：消息页整页从右滑入，标题栏内容随页面同步从右滑入/滑出。 */
+  /**
+   * 仿系统设置子页面转场：
+   * - 消息页容器从右向左滑入（位移 C），旧页线性向左让出（位移约 -0.24W）；
+   * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
+   * - 标题栏内容与容器同步平移 C，并在滑动过程中由透明淡入。
+   */
   private syncDetailTitleAnimation(): void {
     if (!this.detailOpen) {
       this.onDetailTitleClosed();
       return;
     }
-    if (this.detailTitleVisible && (this.detailTitleIn || this.detailTitleEnterPending)) {
+    if (this.detailTitleVisible && (this.detailTitleAtOpen || this.detailTitleEnterPending)) {
       return;
     }
     const token: number = ++this.detailTitleEnterToken;
     this.detailTitleVisible = true;
     this.detailTitleEnterPending = true;
-    this.detailTitleIn = false;
-    this.detailPageCovered = false;
+    this.detailTitleAtOpen = false;
+    this.detailShift = this.shellWidth;
     setTimeout(() => {
       if (token !== this.detailTitleEnterToken || !this.detailOpen) {
         return;
       }
       this.detailTitleEnterPending = false;
+      this.detailTitleAtOpen = true;
+      this.detailRootOut = true;
       this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
-        this.detailTitleIn = true;
+        this.detailShift = 0;
       });
-      setTimeout(() => {
-        if (token !== this.detailTitleEnterToken || !this.detailOpen) {
-          return;
-        }
-        this.detailPageCovered = true;
-      }, 380);
     }, 16);
   }
 
   private onDetailTitleClosed(): void {
     this.detailTitleEnterPending = false;
+    this.detailRootOut = false;
     if (!this.detailTitleVisible) {
-      this.detailTitleIn = false;
-      this.detailPageCovered = false;
+      this.detailTitleAtOpen = false;
+      this.detailShift = this.shellWidth;
       return;
     }
     const token: number = ++this.detailTitleEnterToken;
-    if (this.detailTitleIn) {
+    this.detailTitleAtOpen = false;
+    if (this.detailShift !== this.shellWidth) {
       this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
-        this.detailTitleIn = false;
+        this.detailShift = this.shellWidth;
       });
-    } else {
-      this.detailTitleIn = false;
     }
     setTimeout(() => {
       if (token !== this.detailTitleEnterToken || this.detailOpen) {
         return;
       }
       this.detailTitleVisible = false;
-      this.detailPageCovered = false;
     }, 380);
   }
 
   private detailTitleOffset(): number {
-    return this.detailTitleIn ? 0 : this.shellWidth;
+    return this.detailShift;
+  }
+
+  private detailTitleOpacity(): number {
+    const width: number = Math.max(1, this.shellWidth);
+    return Math.max(0, Math.min(1, 1 - this.detailShift / width));
+  }
+
+  private detailRootOffset(): number {
+    return this.detailRootOut ? -this.shellWidth * 0.24 : 0;
   }
 
   private onLaunchUrlChanged(): void {
@@ -8579,6 +8589,7 @@ export struct MobileShell {
     .padding({ left: 16, right: 16 })
     .alignItems(VerticalAlign.Center)
     .translate({ x: this.detailTitleOffset() })
+    .opacity(this.detailTitleOpacity())
   }
 
   @Builder
@@ -8776,6 +8787,7 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
+      .translate({ x: -this.detailShift * 0.5 })
       .clip(true)
 
       // 底部输入浮层：覆盖在列表上方，让消息内容延伸到输入卡下方
@@ -8936,13 +8948,15 @@ export struct MobileShell {
     .height('100%')
     .justifyContent(FlexAlign.End)
     .alignItems(HorizontalAlign.Center)
+    .translate({ x: -this.detailShift * 0.5 })
     .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .layoutWeight(1)
     .backgroundColor(Color.Transparent)
-    .transition(TransitionEffect.move(TransitionEdge.END)
-      .animation({ duration: 340, curve: curves.springMotion(0.34, 0.86) }))
+    .translate({ x: this.detailShift })
+    .clip(true)
+    .hitTestBehavior(this.detailOpen ? HitTestMode.Default : HitTestMode.None)
     .gesture(
       PanGesture({ direction: PanDirection.Right, distance: 90 })
         .onActionEnd(() => {
@@ -17198,14 +17212,20 @@ export struct MobileShell {
          */
         HdsNavigation() {
           Stack() {
-            // 进入动画期间保留原页面垫在下方，消息页自持背景滑入完成后再卸载，贴近系统设置子页面切换观感
-            if (!this.detailOpen || !this.detailPageCovered) {
+            // 原页面常驻垫底：进入时线性左移让位，退出时反向回位，同时保留列表滚动位置
+            Stack() {
               /* HdsTabs 会缓存底栏样式与材质；用 ForEach 主题 key 强制销毁重建页签树，避免复用旧节点。 */
               ForEach(this.rootTabsThemes(), (dark: boolean) => {
                 this.RootTabsStack(dark)
               }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
             }
-            if (this.detailOpen) {
+            .width('100%')
+            .height('100%')
+            .translate({ x: this.detailRootOffset() })
+            .animation({ duration: 340, curve: Curve.Linear })
+            .hitTestBehavior(this.detailOpen ? HitTestMode.None : HitTestMode.Default)
+
+            if (this.detailOpen || this.detailTitleVisible) {
               this.ConversationView()
             }
           }
