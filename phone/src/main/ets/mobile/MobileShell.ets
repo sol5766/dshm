@@ -6915,42 +6915,36 @@ export struct MobileShell {
         this.onHomeMeta(kind);
       }
     }) {
-      Row({ space: 4 }) {
-        Stack() {
-          if (kind === 'host') {
-            SymbolGlyph($r('sys.symbol.link'))
-              .fontSize(11)
-              .fontColor([Light.ACCENT])
-          } else if (kind === 'workspace') {
-            SymbolGlyph($r('sys.symbol.folder'))
-              .fontSize(11)
-              .fontColor([Light.WARNING])
-          } else {
-            WebUiIcon({ glyph: this.homeNewPermissionGlyph(), iconSize: 13, color: Light.SUCCESS, strokeWidth: 1.15 })
-          }
+      Row({ space: 5 }) {
+        if (kind === 'host') {
+          SymbolGlyph($r('sys.symbol.link'))
+            .fontSize(13)
+            .fontColor([Light.ACCENT])
+        } else if (kind === 'workspace') {
+          SymbolGlyph($r('sys.symbol.folder'))
+            .fontSize(13)
+            .fontColor([Light.WARNING])
+        } else {
+          WebUiIcon({ glyph: this.homeNewPermissionGlyph(), iconSize: 14, color: Light.SUCCESS, strokeWidth: 1.15 })
         }
-        .width(22)
-        .height(22)
-        .borderRadius(11)
-        .backgroundColor(kind === 'host' ? Light.ACCENT_SOFT : (kind === 'workspace' ? Light.WARNING_SOFT : Light.SUCCESS_SOFT))
-        .alignContent(Alignment.Center)
 
         Text(kind === 'permission' ? this.homeNewPermissionLabel() : label)
-          .fontSize(11.5)
+          .fontSize(12.5)
           .fontWeight(500)
           .letterSpacing(0.1)
           .fontColor(Light.TEXT)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
+          .constraintSize({ maxWidth: '82%' })
       }
       .width('100%')
       .height(40)
-      .padding({ left: 6, right: 8 })
+      .padding({ left: 10, right: 10 })
+      .justifyContent(FlexAlign.Center)
       .borderRadius(20)
       .backgroundColor(Light.TILE_BG)
-      .border({ width: 0.5, color: Light.TILE_BORDER })
-      .shadow({ radius: 10, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 3 })
+      .border({ width: 0.5, color: this.nativeDark ? '#1FFFFFFF' : '#DCE3EE' })
+      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
       .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66181A21' : '#99FFFFFF', true))
       .alignItems(VerticalAlign.Center)
     }
