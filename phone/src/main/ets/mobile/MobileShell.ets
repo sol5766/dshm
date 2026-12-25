@@ -8617,7 +8617,7 @@ export struct MobileShell {
       .padding({ left: 16, right: 16 })
       .alignItems(VerticalAlign.Center)
       .opacity(this.detailTitleOpacity())
-      .animation({ duration: 260, curve: Curve.FastOutSlowIn })
+      .animation({ duration: 340, curve: Curve.EaseInOut })
     }
     .width('100%')
     .height(56)
