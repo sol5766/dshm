@@ -14641,8 +14641,38 @@ export struct MobileShell {
     .barHeight(72)
     .barBackgroundColor(Color.Transparent)
     .barBackgroundBlurStyle(BlurStyle.NONE)
-    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+  }
+
+  /** 新建会话根页与工作空间子页共用的固定底栏槽位，按钮切换改为原位交叉淡入淡出与轻微上下位移。 */
+  @Builder
+  NewSessionBottomActions() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        this.NewSessionActionButton()
+      }
+      .width('100%')
+      .height(72)
+      .opacity(this.newSessionPage.length === 0 ? 1 : 0)
+      .translate({ y: this.newSessionPage.length === 0 ? 0 : 10 })
+      .scale({ x: this.newSessionPage.length === 0 ? 1 : 0.97, y: this.newSessionPage.length === 0 ? 1 : 0.97 })
+      .hitTestBehavior(this.newSessionPage.length === 0 ? HitTestMode.Default : HitTestMode.None)
+      .animation({ duration: 300, curve: curves.springMotion(0.34, 1) })
+
+      Column() {
+        this.WorkspaceActionButton()
+      }
+      .width('100%')
+      .height(72)
+      .opacity(this.newSessionPage === 'workspace' ? 1 : 0)
+      .translate({ y: this.newSessionPage === 'workspace' ? 0 : 10 })
+      .scale({ x: this.newSessionPage === 'workspace' ? 1 : 0.97, y: this.newSessionPage === 'workspace' ? 1 : 0.97 })
+      .hitTestBehavior(this.newSessionPage === 'workspace' ? HitTestMode.Default : HitTestMode.None)
+      .animation({ duration: 300, curve: curves.springMotion(0.34, 1) })
+    }
+    .width('100%')
+    .height(72)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ y: 12 }).animation({
         duration: 320,
         curve: curves.springMotion(0.34, 0.86)
       })))
@@ -17210,10 +17240,10 @@ export struct MobileShell {
         this.PermissionDefaultButton()
       } else if (this.permissionConfirmOpen && (this.sheet === 'permission' || this.sheet === 'new')) {
         this.PermissionConfirmButtonBar()
-      } else if (this.sheet === 'workspace' || (this.sheet === 'new' && this.newSessionPage === 'workspace')) {
+      } else if (this.sheet === 'workspace') {
         this.WorkspaceActionButton()
-      } else if (this.sheet === 'new' && this.newSessionPage.length === 0) {
-        this.NewSessionActionButton()
+      } else if (this.sheet === 'new' && !this.permissionConfirmOpen) {
+        this.NewSessionBottomActions()
       } else if (this.sheet === 'pairing') {
         this.PairingActionButton()
       } else if (this.sheet === 'devicecontrol') {
