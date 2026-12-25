@@ -91,6 +91,13 @@ export interface ActiveHostChoice {
   name: string;
 }
 
+/** 缓存的权限预设选项（与 Host 权限目录投影同形） */
+export interface CachedPermissionOption {
+  value: string;
+  name: string;
+  description: string;
+}
+
 /**
  * 移动端启动缓存：把最近一次与 Host 对齐的默认模型 / 默认工作空间 / 默认权限
  * 存在本机，App 启动首帧即可展示；Host 加载完成后由调用方重新核对并回写。
@@ -105,6 +112,28 @@ export interface MobileDefaultsCache {
   workspaceName: string;
   permissionPreset: string;
   permissionLabel: string;
+  /** 最近一次从 Host 读取的权限预设目录；旧缓存缺字段时按空数组处理 */
+  permissionOptions?: CachedPermissionOption[];
+  permissionDefaultOptions?: CachedPermissionOption[];
+}
+
+function parseCachedPermissionOptions(raw: CachedPermissionOption[] | undefined): CachedPermissionOption[] {
+  const list: CachedPermissionOption[] = [];
+  if (raw === undefined || raw === null || !Array.isArray(raw)) {
+    return list;
+  }
+  for (let i: number = 0; i < raw.length; i++) {
+    const item: CachedPermissionOption | undefined = raw[i];
+    if (item === undefined || item === null || typeof item.value !== 'string' || item.value.length === 0) {
+      continue;
+    }
+    list.push({
+      value: item.value,
+      name: typeof item.name === 'string' ? item.name : '',
+      description: typeof item.description === 'string' ? item.description : ''
+    });
+  }
+  return list;
 }
 
 /** 把任意输入收窄为界面风格；未知值回退到 fallback（默认官方 DSH 界面） */
@@ -493,7 +522,9 @@ export class LocalPrefs {
         workspaceId: typeof parsed.workspaceId === 'string' ? parsed.workspaceId : '',
         workspaceName: typeof parsed.workspaceName === 'string' ? parsed.workspaceName : '',
         permissionPreset: typeof parsed.permissionPreset === 'string' ? parsed.permissionPreset : '',
-        permissionLabel: typeof parsed.permissionLabel === 'string' ? parsed.permissionLabel : ''
+        permissionLabel: typeof parsed.permissionLabel === 'string' ? parsed.permissionLabel : '',
+        permissionOptions: parseCachedPermissionOptions(parsed.permissionOptions),
+        permissionDefaultOptions: parseCachedPermissionOptions(parsed.permissionDefaultOptions)
       };
     } catch (err) {
       const e = err as BusinessError;

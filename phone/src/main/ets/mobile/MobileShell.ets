@@ -108,6 +108,7 @@ import {
   KEY_THEME_MODE,
   BackgroundTransfer,
   LocalPrefs,
+  CachedPermissionOption,
   MobileDefaultsCache,
   applyThemeMode,
   themeModeOf,
@@ -661,6 +662,9 @@ export struct MobileShell {
   @State private cachedPermissionActive: boolean = false;
   private cachedPermissionPreset: string = '';
   private cachedPermissionLabel: string = '';
+  /** 启动缓存里的权限预设目录：Host 未就绪或目录尚未刷新时回退展示，避免启动即显示“暂无权限选项”。 */
+  @State private cachedPermissionOptions: PermissionOption[] = [];
+  @State private cachedPermissionDefaultOptions: PermissionOption[] = [];
   /** 首页工具条显示的权限文案（具体预设名，不使用泛称）。 */
   @State private permissionChipLabel: string = '工作区内修改';
   private bootModelFromCache: boolean = false;
@@ -2648,6 +2652,7 @@ export struct MobileShell {
       this.cacheDefaultModelFromSnapshot(snapshot);
     }
     this.reconcileCachedPermission(snapshot);
+    this.cachePermissionCatalogFromSnapshot(snapshot);
     this.syncPermissionChipLabel();
     this.reconcileCachedWorkspace(snapshot);
     this.reconcileThemeFromHostSnapshot(snapshot);
@@ -2788,6 +2793,12 @@ export struct MobileShell {
         this.cachedPermissionPreset = cached.permissionPreset;
         this.cachedPermissionLabel = cached.permissionLabel;
       }
+      if (this.snap.permissionOptions.length === 0 && this.cachedPermissionOptions.length === 0) {
+        this.cachedPermissionOptions = this.permissionOptionsFromCache(cached.permissionOptions);
+      }
+      if (this.snap.permissionDefaultOptions.length === 0 && this.cachedPermissionDefaultOptions.length === 0) {
+        this.cachedPermissionDefaultOptions = this.permissionOptionsFromCache(cached.permissionDefaultOptions);
+      }
     }
     this.mobileCacheHydrated = true;
     this.syncPermissionChipLabel();
@@ -2804,7 +2815,9 @@ export struct MobileShell {
       workspaceId: this.selectedWorkspaceId,
       workspaceName: this.cachedWorkspaceName,
       permissionPreset: this.cachedPermissionPreset,
-      permissionLabel: this.cachedPermissionLabel
+      permissionLabel: this.cachedPermissionLabel,
+      permissionOptions: this.cachedPermissionOptionsForDisk(this.cachedPermissionOptions),
+      permissionDefaultOptions: this.cachedPermissionOptionsForDisk(this.cachedPermissionDefaultOptions)
     };
     this.prefsReady.then((): void => {
       this.prefs.saveMobileDefaultsCache(cache).catch((_err: Object) => {});
@@ -2847,13 +2860,69 @@ export struct MobileShell {
     if (preset.length === 0) {
       return;
     }
-    const label: string = permissionLabelOf(preset,
-      snapshot.permissionDefaultOptions.length > 0 ? snapshot.permissionDefaultOptions : snapshot.permissionOptions);
+    const options: PermissionOption[] = snapshot.permissionDefaultOptions.length > 0
+      ? snapshot.permissionDefaultOptions
+      : (snapshot.permissionOptions.length > 0 ? snapshot.permissionOptions
+        : (this.cachedPermissionDefaultOptions.length > 0
+          ? this.cachedPermissionDefaultOptions : this.cachedPermissionOptions));
+    const label: string = permissionLabelOf(preset, options);
     const changed: boolean = this.cachedPermissionPreset !== preset || this.cachedPermissionLabel !== label;
     this.cachedPermissionActive = false;
     this.cachedPermissionPreset = preset;
     this.cachedPermissionLabel = label;
     if (changed && this.mobileCacheHydrated && !this.permissionBusy) {
+      this.persistMobileDefaultsCache();
+    }
+  }
+
+  private permissionOptionsFromCache(list: CachedPermissionOption[] | undefined): PermissionOption[] {
+    const result: PermissionOption[] = [];
+    if (list === undefined) {
+      return result;
+    }
+    for (let i: number = 0; i < list.length; i++) {
+      const one: CachedPermissionOption = list[i];
+      result.push({ value: one.value, name: one.name, description: one.description });
+    }
+    return result;
+  }
+
+  private cachedPermissionOptionsForDisk(list: PermissionOption[]): CachedPermissionOption[] {
+    const result: CachedPermissionOption[] = [];
+    for (let i: number = 0; i < list.length; i++) {
+      const one: PermissionOption = list[i];
+      result.push({ value: one.value, name: one.name, description: one.description });
+    }
+    return result;
+  }
+
+  private samePermissionOptionList(a: PermissionOption[], b: PermissionOption[]): boolean {
+    if (a.length !== b.length) {
+      return false;
+    }
+    for (let i: number = 0; i < a.length; i++) {
+      if (a[i].value !== b[i].value || a[i].name !== b[i].name
+        || a[i].description !== b[i].description) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Host 快照给出权限目录后回写本地缓存；离线/启动阶段空目录不覆盖已有缓存。 */
+  private cachePermissionCatalogFromSnapshot(snapshot: HubSnapshot): void {
+    let changed: boolean = false;
+    if (snapshot.permissionOptions.length > 0
+      && !this.samePermissionOptionList(snapshot.permissionOptions, this.cachedPermissionOptions)) {
+      this.cachedPermissionOptions = snapshot.permissionOptions.slice();
+      changed = true;
+    }
+    if (snapshot.permissionDefaultOptions.length > 0
+      && !this.samePermissionOptionList(snapshot.permissionDefaultOptions, this.cachedPermissionDefaultOptions)) {
+      this.cachedPermissionDefaultOptions = snapshot.permissionDefaultOptions.slice();
+      changed = true;
+    }
+    if (changed && this.mobileCacheHydrated) {
       this.persistMobileDefaultsCache();
     }
   }
@@ -5704,11 +5773,23 @@ export struct MobileShell {
 
   private permissionOptionsFor(target: string): PermissionOption[] {
     if (target === 'default' || target === 'new') {
-      return this.snap.permissionDefaultOptions.length > 0
-        ? this.snap.permissionDefaultOptions : this.snap.permissionOptions;
+      if (this.snap.permissionDefaultOptions.length > 0) {
+        return this.snap.permissionDefaultOptions;
+      }
+      if (this.snap.permissionOptions.length > 0) {
+        return this.snap.permissionOptions;
+      }
+      return this.cachedPermissionDefaultOptions.length > 0
+        ? this.cachedPermissionDefaultOptions : this.cachedPermissionOptions;
     }
-    return this.snap.permissionOptions.length > 0
-      ? this.snap.permissionOptions : this.snap.permissionDefaultOptions;
+    if (this.snap.permissionOptions.length > 0) {
+      return this.snap.permissionOptions;
+    }
+    if (this.snap.permissionDefaultOptions.length > 0) {
+      return this.snap.permissionDefaultOptions;
+    }
+    return this.cachedPermissionOptions.length > 0
+      ? this.cachedPermissionOptions : this.cachedPermissionDefaultOptions;
   }
 
   private sessionPermissionValue(): string {
@@ -7220,11 +7301,11 @@ export struct MobileShell {
         : permissionLabelOf(this.cachedPermissionPreset, this.snap.permissionDefaultOptions);
     }
     if (this.snap.permissionDefaultPreset.length > 0) {
-      return permissionLabelOf(this.snap.permissionDefaultPreset, this.snap.permissionDefaultOptions);
+      return permissionLabelOf(this.snap.permissionDefaultPreset, this.permissionOptionsFor('default'));
     }
     if (this.cachedPermissionPreset.length > 0) {
       return this.cachedPermissionLabel.length > 0 ? this.cachedPermissionLabel
-        : permissionLabelOf(this.cachedPermissionPreset, this.snap.permissionDefaultOptions);
+        : permissionLabelOf(this.cachedPermissionPreset, this.permissionOptionsFor('default'));
     }
     return '工作区内修改';
   }
@@ -12066,7 +12147,25 @@ export struct MobileShell {
           .backgroundColor(Light.DANGER_SOFT)
           .alignItems(VerticalAlign.Top)
         }
-        if (this.permissionTarget === 'default'
+        if (this.permissionTarget === 'default' && !this.snap.connected
+          && this.permissionOptionsFor('default').length > 0) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.lightbulb'))
+              .fontSize(15)
+              .fontColor([Light.ACCENT])
+            Text('Host 尚未连接，当前展示上次缓存的权限选项；连接完成后可修改新会话默认权限。')
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(16)
+          .backgroundColor(Light.ACCENT_SOFT_2)
+          .alignItems(VerticalAlign.Top)
+        }
+        if (this.permissionTarget === 'default' && this.snap.connected
           && (!this.snap.permissionDefaultPresent || !this.snap.permissionDefaultWritable)) {
           Row({ space: 8 }) {
             SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
@@ -17729,7 +17828,8 @@ export struct MobileShell {
       if (this.modelsAddBottomActive() || this.modelDefaultBottomActive()) {
         this.ModelFlowActionButton()
       } else if (this.sheet === 'permission' && this.permissionTarget === 'default'
-        && !this.permissionConfirmOpen && this.permissionOptionsFor('default').length > 0) {
+        && this.snap.connected && !this.permissionConfirmOpen
+        && this.permissionOptionsFor('default').length > 0) {
         this.PermissionDefaultButton()
       } else if (this.permissionConfirmOpen && (this.sheet === 'permission' || this.sheet === 'new')) {
         this.PermissionConfirmButtonBar()
