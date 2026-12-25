@@ -439,6 +439,10 @@ export struct MobileShell {
   @State private materialSupported: boolean = false;
   @State @Watch('onChromeLayoutChanged') private tab: string = TAB_HOME;
   @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
+  /** 消息页标题栏进场状态：由透明+右侧小偏移过渡到原位，避免系统显隐动画直接跳出。 */
+  @State private detailTitleIn: boolean = false;
+  private detailTitleEnterPending: boolean = false;
+  private detailTitleEnterToken: number = 0;
   /** 展开/收起的思考与工具行（按条目/工具 id 记录）。 */
   @State private expandedReasons: string[] = [];
   @State private expandedTools: string[] = [];
@@ -2394,12 +2398,48 @@ export struct MobileShell {
    * 等本帧 HDS 布局完成后再让宿主把明亮状态栏（深色图标）补回来。
    */
   private onChromeLayoutChanged(): void {
+    this.syncDetailTitleAnimation();
     setTimeout(() => {
       this.onNeedLightChrome();
     }, 120);
     setTimeout(() => {
       this.onNeedLightChrome();
     }, 450);
+  }
+
+  /** 消息页标题栏淡入并从右向左小幅滑入；退出时重置，下一次进入重新播放。 */
+  private syncDetailTitleAnimation(): void {
+    if (!this.detailOpen) {
+      this.detailTitleEnterToken += 1;
+      this.detailTitleEnterPending = false;
+      if (this.detailTitleIn) {
+        this.detailTitleIn = false;
+      }
+      return;
+    }
+    if (this.detailTitleEnterPending || this.detailTitleIn) {
+      return;
+    }
+    this.detailTitleEnterPending = true;
+    this.detailTitleIn = false;
+    const token: number = ++this.detailTitleEnterToken;
+    setTimeout(() => {
+      if (token !== this.detailTitleEnterToken || !this.detailOpen) {
+        return;
+      }
+      this.detailTitleEnterPending = false;
+      this.getUIContext().animateTo({ duration: 260, curve: Curve.FastOutSlowIn }, (): void => {
+        this.detailTitleIn = true;
+      });
+    }, 24);
+  }
+
+  private detailTitleInset(): number {
+    return this.detailOpen && !this.detailTitleIn ? 20 : 0;
+  }
+
+  private detailTitleColor(color: string): string {
+    return (this.detailTitleIn ? '#FF' : '#00') + color.substring(1);
   }
 
   private onLaunchUrlChanged(): void {
@@ -17078,12 +17118,17 @@ export struct MobileShell {
         .height('100%')
         .mode(NavigationMode.Stack)
         .hideBackButton(!this.detailOpen)
-        .hideTitleBar(!this.detailOpen, true)
+        // 进入时不走系统整条显隐动画（由 detailTitleIn 驱动横向淡入滑入），退出保留系统收起动画
+        .hideTitleBar(!this.detailOpen, !this.detailOpen)
         .titleMode(HdsNavigationTitleMode.MINI)
         .bindToScrollable(this.detailOpen
           ? [this.detailScroller]
           : [this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
         .titleBar({
+          padding: {
+            start: LengthMetrics.vp(16 + this.detailTitleInset()),
+            end: LengthMetrics.vp(16 + this.detailTitleInset())
+          },
           content: this.detailOpen ? this.conversationTitleContent() : undefined,
           style: {
             scrollEffectOpts: {
@@ -17105,15 +17150,15 @@ export struct MobileShell {
               },
               contentStyle: {
                 titleStyle: {
-                  mainTitleColor: Light.TEXT,
-                  subTitleColor: Light.TEXT_SECONDARY
+                  mainTitleColor: this.detailTitleColor(Light.TEXT),
+                  subTitleColor: this.detailTitleColor(Light.TEXT_SECONDARY)
                 },
                 backIconStyle: {
-                  iconColor: Light.TEXT
+                  iconColor: this.detailTitleColor(Light.TEXT)
                 },
                 menuStyle: {
-                  iconColor: Light.TEXT,
-                  textColor: Light.TEXT
+                  iconColor: this.detailTitleColor(Light.TEXT),
+                  textColor: this.detailTitleColor(Light.TEXT)
                 }
               }
             },
@@ -17125,15 +17170,15 @@ export struct MobileShell {
               },
               contentStyle: {
                 titleStyle: {
-                  mainTitleColor: Light.TEXT,
-                  subTitleColor: Light.TEXT_SECONDARY
+                  mainTitleColor: this.detailTitleColor(Light.TEXT),
+                  subTitleColor: this.detailTitleColor(Light.TEXT_SECONDARY)
                 },
                 backIconStyle: {
-                  iconColor: Light.TEXT
+                  iconColor: this.detailTitleColor(Light.TEXT)
                 },
                 menuStyle: {
-                  iconColor: Light.TEXT,
-                  textColor: Light.TEXT
+                  iconColor: this.detailTitleColor(Light.TEXT),
+                  textColor: this.detailTitleColor(Light.TEXT)
                 }
               }
             },
