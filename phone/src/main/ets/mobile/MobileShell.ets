@@ -16468,7 +16468,8 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .accessibilityText('关闭')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
@@ -16492,7 +16493,8 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .accessibilityText('返回')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
@@ -16733,7 +16735,8 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
       .accessibilityText('关闭主机选择')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
@@ -16963,6 +16966,7 @@ export struct MobileShell {
     .barFloatingStyle(this.keyboardOpen ? undefined : {
       barBottomMargin: 14,
       adaptToHandedness: true,
+      lightColor: dark ? '#808080' : '#FFFFFF',
       systemMaterialEffect: {
         materialType: hdsMaterial.MaterialType.IMMERSIVE,
         materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE

@@ -383,7 +383,8 @@ export struct AboutPanel {
       .width(40)
       .height(40)
       .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
-      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        this.themeDark ? '#808080' : '#FFFFFF'))
       .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.dividerColor() })
       .accessibilityText('关闭')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
@@ -407,7 +408,8 @@ export struct AboutPanel {
       .width(40)
       .height(40)
       .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
-      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        this.themeDark ? '#808080' : '#FFFFFF'))
       .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.dividerColor() })
       .accessibilityText('返回关于DSHM')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
