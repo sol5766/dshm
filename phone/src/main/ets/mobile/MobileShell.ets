@@ -440,8 +440,9 @@ export struct MobileShell {
   @State private detailShift: number = 440;
   /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
   @State private detailTitleVisible: boolean = false;
-  /** 标题栏独立淡入/淡出状态：与页面同向小幅滑入滑出，使用普通缓动而不是弹簧。 */
+  /** 标题栏透明度独立缓动；返回按钮延迟到页面快到位时再快速淡入，关闭时最先淡出。 */
   @State private detailTitleIn: boolean = false;
+  @State private detailBackIn: boolean = false;
   @State private shellWidth: number = 440;
   private detailTitleAtOpen: boolean = false;
   private detailTitleEnterPending: boolean = false;
@@ -2414,7 +2415,8 @@ export struct MobileShell {
    * 仿系统设置子页面转场：
    * - 消息页容器从右向左滑入（位移 C），旧页同弹簧进度向左让位（最大约 0.2W）；
    * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
-   * - 标题栏独立从屏幕最右侧滑入到原位并淡入，退出时滑回最右侧并淡出，使用普通缓动而非页面弹簧。
+   * - 标题栏整体跟随页面容器位移 C，只叠加明显的透明度淡入淡出；返回按钮延迟到页面快到位时快速淡入，
+   *   关闭时最先淡出。
    */
   private syncDetailTitleAnimation(): void {
     if (!this.detailOpen) {
@@ -2429,6 +2431,7 @@ export struct MobileShell {
     this.detailTitleEnterPending = true;
     this.detailTitleAtOpen = false;
     this.detailTitleIn = false;
+    this.detailBackIn = false;
     this.detailShift = this.shellWidth;
     setTimeout(() => {
       if (token !== this.detailTitleEnterToken || !this.detailOpen) {
@@ -2440,12 +2443,19 @@ export struct MobileShell {
       this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
         this.detailShift = 0;
       });
+      setTimeout((): void => {
+        if (token !== this.detailTitleEnterToken || !this.detailOpen) {
+          return;
+        }
+        this.detailBackIn = true;
+      }, 220);
     }, 16);
   }
 
   private onDetailTitleClosed(): void {
     this.detailTitleEnterPending = false;
     this.detailTitleIn = false;
+    this.detailBackIn = false;
     if (!this.detailTitleVisible) {
       this.detailTitleAtOpen = false;
       this.detailShift = this.shellWidth;
@@ -2472,7 +2482,7 @@ export struct MobileShell {
   }
 
   private detailTitleOffset(): number {
-    return this.detailTitleIn ? 0 : Math.max(1, this.shellWidth);
+    return this.detailShift;
   }
 
   private detailProgress(): number {
@@ -2482,6 +2492,10 @@ export struct MobileShell {
 
   private detailTitleOpacity(): number {
     return this.detailTitleIn ? 1 : 0;
+  }
+
+  private detailBackOpacity(): number {
+    return this.detailBackIn ? 1 : 0;
   }
 
   /** 旧页与消息页共用同一条弹簧进度，避免两条动画曲线不同步造成复位发顿。 */
@@ -8521,7 +8535,8 @@ export struct MobileShell {
 
   @Builder
   ConversationTitleBar() {
-    Row({ space: 10 }) {
+    Row() {
+      Row({ space: 10 }) {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.chevron_left'))
           .fontSize(20)
@@ -8535,6 +8550,8 @@ export struct MobileShell {
       .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .opacity(this.detailBackOpacity())
+      .animation({ duration: 110, curve: Curve.FastOutSlowIn })
       .responseRegion({ x: -6, y: -6, width: 50, height: 50 })
       .accessibilityText('返回')
       .onClick((): void => {
@@ -8596,12 +8613,15 @@ export struct MobileShell {
       })
     }
     .width('100%')
+      .height(56)
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .opacity(this.detailTitleOpacity())
+      .animation({ duration: 260, curve: Curve.FastOutSlowIn })
+    }
+    .width('100%')
     .height(56)
-    .padding({ left: 16, right: 16 })
-    .alignItems(VerticalAlign.Center)
     .translate({ x: this.detailTitleOffset() })
-    .opacity(this.detailTitleOpacity())
-    .animation({ duration: 300, curve: Curve.FastOutSlowIn })
   }
 
   @Builder
