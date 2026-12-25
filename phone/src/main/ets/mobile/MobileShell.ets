@@ -489,7 +489,7 @@ export struct MobileShell {
   /** 账号管理子页（应用内登录）是否已挂载，用于退出时保留滑动动画。 */
   @State private accountWebPresent: boolean = false;
   /** 功能 Sheet：'' | model | permission | commands | files */
-  @State private sheet: string = '';
+  @State @Watch('onModelFlowSheetChanged') private sheet: string = '';
   /** 最近一次真正展示功能浮层的时间戳，用于拦截弹出瞬间的遮罩误触 */
   private featureSheetShownAt: number = 0;
   @State private currentModelProvider: string = '';
@@ -497,9 +497,9 @@ export struct MobileShell {
   @State private currentModelName: string = '';
   @State private currentModelEffort: string = '';
   @State private modelPickProvider: string = '';
-  @State private modelPickModel: string = '';
+  @State @Watch('onModelFlowStateChanged') private modelPickModel: string = '';
   /** 选择模型列表是否展开；false 时浮层首页直接显示当前模型的思考强度滑块。 */
-  @State private modelPickShowList: boolean = false;
+  @State @Watch('onModelFlowStateChanged') private modelPickShowList: boolean = false;
   @State private modelPickName: string = '';
   @State private modelPickEfforts: string[] = [];
   @State private modelPickEffort: string = '';
@@ -576,7 +576,7 @@ export struct MobileShell {
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
   @State private settingsTab: string = '';
   /** 模型设置子页标识：'' = 首页，models = 可用模型，add = 添加模型方式选择，providers = 第三方模型提供商，credentials = 自定义模型 API。 */
-  @State private modelsPage: string = '';
+  @State @Watch('onModelFlowStateChanged') private modelsPage: string = '';
   /** 通用设置当前浮窗对应的 Host 分组标题（如 ui-theme / ui-chat），每个分组一个独立浮窗。 */
   @State private generalPage: string = '';
   /** 通用设置浮窗内部二级页：'' = 分组项列表，非空 = 单个设置项的 key。 */
@@ -720,6 +720,13 @@ export struct MobileShell {
   @State private bottomOpacity: number = 1;
   @State private bottomOffsetY: number = 0;
   @State private bottomFlipping: boolean = false;
+  /** 模型设置底栏翻转状态：当前渲染面、翻转角度、缩放、透明度与位移。 */
+  @State private modelFlowFace: string = '';
+  @State private modelFlowAngle: number = 0;
+  @State private modelFlowScale: number = 1;
+  @State private modelFlowOpacity: number = 1;
+  @State private modelFlowOffsetY: number = 0;
+  @State private modelFlowFlipping: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
   @State private pendingArchivedIds: string[] = [];
@@ -766,6 +773,8 @@ export struct MobileShell {
   private snapshotFlushTimer: number = -1;
   private bottomFlipTimer: number = -1;
   private bottomFlipToken: number = 0;
+  private modelFlowFlipTimer: number = -1;
+  private modelFlowFlipToken: number = 0;
   /** 隐藏/后台期间跳过的快照更新标记：重新激活时一次性补齐。 */
   private snapshotDirty: boolean = false;
   /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
@@ -3463,6 +3472,126 @@ export struct MobileShell {
     }, 130);
   }
 
+  /** 模型设置底栏当前应展示的面：'add' 添加模型，'default' 设为默认，'' 无底部操作。 */
+  private modelFlowFaceTarget(): string {
+    if (this.modelsAddBottomActive()) {
+      return 'add';
+    }
+    if (this.modelDefaultBottomActive()) {
+      return 'default';
+    }
+    return '';
+  }
+
+  /** 翻转过程中按状态机当前面渲染，其余时间直接跟随最新目标面。 */
+  private modelFlowShowingFace(): string {
+    if (this.modelFlowFlipping) {
+      return this.modelFlowFace;
+    }
+    const target: string = this.modelFlowFaceTarget();
+    return target.length > 0 ? target : this.modelFlowFace;
+  }
+
+  private resetModelFlowBottomFlip(): void {
+    this.modelFlowFlipToken++;
+    if (this.modelFlowFlipTimer >= 0) {
+      clearTimeout(this.modelFlowFlipTimer);
+      this.modelFlowFlipTimer = -1;
+    }
+    this.modelFlowFace = '';
+    this.modelFlowAngle = 0;
+    this.modelFlowScale = 1;
+    this.modelFlowOpacity = 1;
+    this.modelFlowOffsetY = 0;
+    this.modelFlowFlipping = false;
+  }
+
+  private cancelModelFlowFlip(): void {
+    this.modelFlowFlipToken++;
+    if (this.modelFlowFlipTimer >= 0) {
+      clearTimeout(this.modelFlowFlipTimer);
+      this.modelFlowFlipTimer = -1;
+    }
+    this.modelFlowAngle = 0;
+    this.modelFlowScale = 1;
+    this.modelFlowOpacity = 1;
+    this.modelFlowOffsetY = 0;
+    this.modelFlowFlipping = false;
+  }
+
+  private animateModelFlow(angle: number, scale: number, opacity: number, offsetY: number,
+    duration: number, curve: Curve): void {
+    this.getUIContext().animateTo({ duration: duration, curve: curve }, () => {
+      this.modelFlowAngle = angle;
+      this.modelFlowScale = scale;
+      this.modelFlowOpacity = opacity;
+      this.modelFlowOffsetY = offsetY;
+    });
+  }
+
+  /** 模型设置首页与默认模型子页之间的底部操作交接使用 3D 翻转，返回时反向。 */
+  private onModelFlowSheetChanged(): void {
+    if (this.sheet !== 'modelsettings' && this.sheet !== 'model') {
+      this.resetModelFlowBottomFlip();
+      return;
+    }
+    const target: string = this.modelFlowFaceTarget();
+    if (target.length === 0) {
+      // 新页面不展示底部操作（如默认模型先落到列表页）：按钮卸载并复位变换。
+      this.cancelModelFlowFlip();
+      return;
+    }
+    const from: string = this.modelFlowFace;
+    if (from.length === 0 || from === target) {
+      this.cancelModelFlowFlip();
+      this.modelFlowFace = target;
+      return;
+    }
+    const enteringDefault: boolean = from === 'add' && target === 'default';
+    const outAngle: number = enteringDefault ? -54 : 54;
+    this.modelFlowFlipToken++;
+    const token: number = this.modelFlowFlipToken;
+    if (this.modelFlowFlipTimer >= 0) {
+      clearTimeout(this.modelFlowFlipTimer);
+      this.modelFlowFlipTimer = -1;
+    }
+    this.modelFlowFace = from;
+    this.modelFlowFlipping = true;
+    this.animateModelFlow(outAngle, 0.93, 0, 0, 150, Curve.EaseIn);
+    this.modelFlowFlipTimer = setTimeout((): void => {
+      this.modelFlowFlipTimer = -1;
+      if (token !== this.modelFlowFlipToken) {
+        return;
+      }
+      this.modelFlowFace = target;
+      this.modelFlowAngle = -outAngle;
+      this.modelFlowScale = 0.93;
+      this.modelFlowOpacity = 0;
+      this.modelFlowOffsetY = 0;
+      this.animateModelFlow(0, 1, 1, 0, 250, Curve.EaseOut);
+      this.modelFlowFlipTimer = setTimeout((): void => {
+        this.modelFlowFlipTimer = -1;
+        if (token === this.modelFlowFlipToken) {
+          this.modelFlowFlipping = false;
+        }
+      }, 260);
+    }, 150);
+  }
+
+  /** 子页内部列表/模型草稿变化时静默同步当前面，不触发翻转。 */
+  private onModelFlowStateChanged(): void {
+    if (this.sheet !== 'modelsettings' && this.sheet !== 'model') {
+      return;
+    }
+    if (this.modelFlowFlipping) {
+      return;
+    }
+    const target: string = this.modelFlowFaceTarget();
+    if (target.length > 0) {
+      this.modelFlowFace = target;
+    }
+  }
+
   private newSessionWorkspaceSummary(): string {
     return this.selectedWorkspacePath.length > 0 ? this.workspaceLabel() : '默认工作区';
   }
@@ -4067,6 +4196,7 @@ export struct MobileShell {
     this.sheet = '';
     this.newSessionPage = '';
     this.resetNewSessionBottomFlip();
+    this.resetModelFlowBottomFlip();
     this.settingsTab = '';
     this.modelsPage = '';
     this.modelFromSettings = false;
@@ -16458,53 +16588,41 @@ export struct MobileShell {
     Column() {
       Button() {
         Stack({ alignContent: Alignment.Center }) {
-          Row() {
-            Text('添加模型')
-              .fontSize(15)
-              .fontWeight(600)
-              .fontColor(Color.White)
-          }
-          .width('100%')
-          .height('100%')
-          .alignItems(VerticalAlign.Center)
-          .justifyContent(FlexAlign.Center)
-          .opacity(this.modelsAddBottomActive() ? 1 : 0)
-          .animation({
-            duration: this.modelsAddBottomActive() ? 150 : 90,
-            delay: this.modelsAddBottomActive() ? 90 : 0,
-            curve: Curve.EaseInOut
-          })
-          .hitTestBehavior(HitTestMode.None)
-
-          Row({ space: 8 }) {
-            if (!this.modelsAddBottomActive() && this.modelDefaultBusy) {
-              LoadingProgress()
-                .width(18)
-                .height(18)
-                .color(Color.White)
-            } else if (!this.modelsAddBottomActive() && this.modelDefaultDone) {
-              SymbolGlyph($r('sys.symbol.checkmark'))
+          if (this.modelFlowShowingFace() === 'add') {
+            Row() {
+              Text('添加模型')
                 .fontSize(15)
-                .fontColor([Light.SUCCESS])
+                .fontWeight(600)
+                .fontColor(Color.White)
             }
-            Text(this.modelsAddBottomActive()
-              ? '设为默认'
-              : (this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认')))
-              .fontSize(15)
-              .fontWeight(600)
-              .fontColor(!this.modelsAddBottomActive() && this.modelDefaultDone ? Light.SUCCESS : Color.White)
+            .width('100%')
+            .height('100%')
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
+          } else {
+            Row({ space: 8 }) {
+              if (this.modelDefaultBusy) {
+                LoadingProgress()
+                  .width(18)
+                  .height(18)
+                  .color(Color.White)
+              } else if (this.modelDefaultDone) {
+                SymbolGlyph($r('sys.symbol.checkmark'))
+                  .fontSize(15)
+                  .fontColor([Light.SUCCESS])
+              }
+              Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(this.modelDefaultDone ? Light.SUCCESS : Color.White)
+            }
+            .width('100%')
+            .height('100%')
+            .alignItems(VerticalAlign.Center)
+            .justifyContent(FlexAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
           }
-          .width('100%')
-          .height('100%')
-          .alignItems(VerticalAlign.Center)
-          .justifyContent(FlexAlign.Center)
-          .opacity(this.modelsAddBottomActive() ? 0 : 1)
-          .animation({
-            duration: this.modelsAddBottomActive() ? 90 : 150,
-            delay: this.modelsAddBottomActive() ? 0 : 90,
-            curve: Curve.EaseInOut
-          })
-          .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
         .height('100%')
@@ -16512,14 +16630,14 @@ export struct MobileShell {
       .height(50)
       .width('100%')
       .padding(0)
-      .backgroundColor(!this.modelsAddBottomActive() && this.modelDefaultDone
+      .backgroundColor(this.modelFlowShowingFace() !== 'add' && this.modelDefaultDone
         ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
         : Color.Transparent)
-      .systemMaterial(!this.modelsAddBottomActive() && this.modelDefaultDone
+      .systemMaterial(this.modelFlowShowingFace() !== 'add' && this.modelDefaultDone
         ? undefined
         : actionButtonMaterial(this.systemAccentTint()))
       .onClick(() => {
-        if (this.modelsAddBottomActive()) {
+        if (this.modelFlowShowingFace() === 'add') {
           this.openModelsPage('add');
         } else {
           this.onSetDefaultClick();
@@ -16534,18 +16652,37 @@ export struct MobileShell {
 
   @Builder
   ModelFlowActionButton() {
-    HdsTabs() {
-      TabContent() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        HdsTabs() {
+          TabContent() {
+          }
+          .tabBar(this.ModelFlowActionTabBar())
+        }
+        .width('100%')
+        .height(72)
+        .vertical(false)
+        .barPosition(BarPosition.End)
+        .barHeight(72)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
       }
-      .tabBar(this.ModelFlowActionTabBar())
+      .width('100%')
+      .height(72)
+      .rotate({
+        x: 0,
+        y: 1,
+        z: 0,
+        angle: this.modelFlowAngle,
+        perspective: 1100
+      })
+      .scale({ x: this.modelFlowScale, y: this.modelFlowScale })
+      .opacity(this.modelFlowOpacity)
+      .translate({ y: this.modelFlowOffsetY })
+      .hitTestBehavior(this.modelFlowFlipping ? HitTestMode.Block : HitTestMode.Default)
     }
     .width('100%')
     .height(72)
-    .vertical(false)
-    .barPosition(BarPosition.End)
-    .barHeight(72)
-    .barBackgroundColor(Color.Transparent)
-    .barBackgroundBlurStyle(BlurStyle.NONE)
     .transition(this.bottomActionEnterTransition())
   }
 
