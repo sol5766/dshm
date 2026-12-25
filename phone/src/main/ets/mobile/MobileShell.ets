@@ -7721,7 +7721,10 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16, top: 78, bottom: 110 })
+      .padding({ left: 16, right: 16 })
+      // 用 contentStart/EndOffset 预留悬浮控件空间，避免 padding 收缩绘制区把内容裁在 HdsTabs 上方
+      .contentStartOffset(78)
+      .contentEndOffset(110)
       .sticky(StickyStyle.Header)
       .edgeEffect(EdgeEffect.Spring)
       .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
