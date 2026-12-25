@@ -6437,6 +6437,10 @@ export struct MobileShell {
     if (diff < 86400000) {
       return `${Math.floor(diff / 3600000)} 小时前`;
     }
+    const days: number = Math.floor(diff / 86400000);
+    if (days < 30) {
+      return `${days} 天前`;
+    }
     const d: Date = new Date(ms);
     const month: number = d.getMonth() + 1;
     const day: number = d.getDate();
@@ -6898,17 +6902,39 @@ export struct MobileShell {
     }
   }
 
+  /** 会话页分组列表的单行：仅标题与相对时间，首尾行圆角拼成整组卡片。 */
   @Builder
-  SessionCard(item: SessionListItem) {
-    Column() {
-      this.SessionRow(item)
+  SessionCompactRow(item: SessionListItem, first: boolean, last: boolean) {
+    Row({ space: 10 }) {
+      Text(this.sessionTitle(item))
+        .fontSize(15)
+        .fontWeight(500)
+        .letterSpacing(0.1)
+        .fontColor(Light.TEXT)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      Text(this.timeLabel(item.updatedAt))
+        .fontSize(12)
+        .fontColor(Light.TEXT_SECONDARY)
+        .maxLines(1)
     }
     .width('100%')
-    .borderRadius(22)
+    .height(52)
+    .padding({ left: 16, right: 16 })
+    .alignItems(VerticalAlign.Center)
     .backgroundColor(Light.SURFACE)
     .border({ width: 0.5, color: Light.BORDER })
-    .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+    .borderRadius({
+      topLeft: first ? 22 : 0,
+      topRight: first ? 22 : 0,
+      bottomLeft: last ? 22 : 0,
+      bottomRight: last ? 22 : 0
+    })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+    .onClick(() => {
+      this.openSession(item);
+    })
   }
 
   @Builder
@@ -7812,10 +7838,10 @@ export struct MobileShell {
           }
         }
         ForEach(this.showArchived ? this.archivedGroups : this.sessionGroups, (group: SessionGroup) => {
-          ListItemGroup({ header: this.SessionGroupHeader(group), space: 10 }) {
-            ForEach(group.sessions, (item: SessionListItem) => {
+          ListItemGroup({ header: this.SessionGroupHeader(group) }) {
+            ForEach(group.sessions, (item: SessionListItem, index: number) => {
               ListItem() {
-                this.SessionCard(item)
+                this.SessionCompactRow(item, index === 0, index === group.sessions.length - 1)
               }
               .swipeAction(this.sessionSwipeAction(item))
             }, (item: SessionListItem) => `session:${item.id}`)
