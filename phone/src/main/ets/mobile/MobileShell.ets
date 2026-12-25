@@ -321,6 +321,15 @@ class HeaderTopLightState {
 }
 
 /**
+ * 首页输入卡光场分组状态：按压其他光感按钮时让发送键退出共享光场，
+ * 避免灰白光晕映射到蓝色发送键；按压发送键时的蓝光可映照到其他按钮。
+ */
+@Observed
+class HomeComposerLightState {
+  otherPressed: boolean = false;
+}
+
+/**
  * 会话页新建会话按钮：同色系蓝光柔晕；左侧控件按压期间暂时不挂自定义 lightEffect，
  * 使自身保持纯蓝显示且不受左侧灰光串染。
  */
@@ -356,6 +365,50 @@ struct SessionAddButton {
 }
 
 /**
+ * 首页输入卡发送按钮：与会话页新建会话按钮同一套蓝色光晕；
+ * 其他光感按钮按压期间退出共享光场，避免灰白光晕映射到蓝色按钮。
+ */
+@Component
+struct HomeSendButton {
+  @ObjectLink lightState: HomeComposerLightState;
+  @Prop accentTint: string = '';
+  @Prop dark: boolean = false;
+  @Prop canSend: boolean = false;
+  onTap: () => void = () => {};
+
+  private lightColor(): string {
+    if (this.lightState.otherPressed) {
+      return '';
+    }
+    return this.dark ? '#3B6FD8' : '#66A3FF';
+  }
+
+  build() {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph($r('sys.symbol.arrow_up'))
+        .fontSize(18)
+        .fontWeight(600)
+        .fontColor([Color.White])
+    }
+    .width(40)
+    .height(40)
+    .backgroundColor($r('sys.color.brand'))
+    .systemMaterial(tintedMaterial('thick', true, this.accentTint, true, this.lightColor()))
+    .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
+    .accessibilityText('发送消息')
+    .enabled(this.canSend)
+    .opacity(this.canSend ? 1 : 0.35)
+    .scale({ x: this.canSend ? 1 : 0.92, y: this.canSend ? 1 : 0.92 })
+    .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+    .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
+    .onClick(() => {
+      this.onTap();
+    })
+  }
+}
+
+/**
  * 可点击行的按压反馈容器：把按压态与背景色动画收敛在独立小组件内，
  * 避免整页 @State 变更触发 MobileShell.build() 全量重走造成点击延迟或丢点。
  */
@@ -365,6 +418,7 @@ struct PressSurface {
   @Prop baseColor: string = '#00000000';
   @Prop weight: number = 0;
   onTap: () => void = () => {};
+  onPress: (pressed: boolean) => void = (_pressed: boolean): void => {};
   @State private pressed: boolean = false;
   @BuilderParam content: () => void = this.emptyContent;
 
@@ -389,8 +443,10 @@ struct PressSurface {
     .onTouch((event: TouchEvent) => {
       if (event.type === TouchType.Down) {
         this.pressed = true;
+        this.onPress(true);
       } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
         this.pressed = false;
+        this.onPress(false);
       }
     })
   }
@@ -738,6 +794,8 @@ export struct MobileShell {
   @State private openedGroupArchived: boolean = false;
   @State private archivedGroups: SessionGroup[] = [];
   @State private headerTopLight: HeaderTopLightState = new HeaderTopLightState();
+  /** 首页输入卡光场分组状态（控制发送键与相邻光感按钮的光晕隔离）。 */
+  @State private homeComposerLight: HomeComposerLightState = new HomeComposerLightState();
 
   /** 正在朗读的助手卡 entry id（空 = 未朗读） */
   @State private readingEntryId: string = '';
@@ -7451,6 +7509,9 @@ export struct MobileShell {
       weight: 1,
       onTap: () => {
         this.onHomeMeta(kind);
+      },
+      onPress: (pressed: boolean): void => {
+        this.homeComposerLight.otherPressed = pressed;
       }
     }) {
       Row({ space: 5 }) {
@@ -7641,6 +7702,7 @@ export struct MobileShell {
             .accessibilityText('添加内容或指令')
             .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+            .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
             .onClick(() => {
               this.openComposerSheet();
             })
@@ -7671,31 +7733,19 @@ export struct MobileShell {
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .alignItems(VerticalAlign.Center)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
+            .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
             .onClick(() => {
               this.openModelSheet('default');
             })
 
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.arrow_up'))
-                .fontSize(18)
-                .fontWeight(600)
-                .fontColor([Color.White])
-            }
-            .width(40)
-            .height(40)
-            .backgroundColor($r('sys.color.brand'))
-            .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true,
-              topControlLightColor(this.nativeDark)))
-            .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-            .accessibilityText('发送消息')
-            .enabled(this.homeCanSend())
-            .opacity(this.homeCanSend() ? 1 : 0.35)
-            .scale({ x: this.homeCanSend() ? 1 : 0.92, y: this.homeCanSend() ? 1 : 0.92 })
-            .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
-            .onClick(() => {
-              this.quickSend().catch((_err: Object) => {});
+            HomeSendButton({
+              lightState: this.homeComposerLight,
+              accentTint: this.systemAccentTint(),
+              dark: this.nativeDark,
+              canSend: this.homeCanSend(),
+              onTap: () => {
+                this.quickSend().catch((_err: Object) => {});
+              }
             })
           }
           .width('100%')
@@ -7923,6 +7973,14 @@ export struct MobileShell {
       this.headerTopLight.leftPressed = true;
     } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
       this.headerTopLight.leftPressed = false;
+    }
+  }
+
+  private onHomeOtherTouch(event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      this.homeComposerLight.otherPressed = true;
+    } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+      this.homeComposerLight.otherPressed = false;
     }
   }
 
