@@ -508,6 +508,8 @@ export struct MobileShell {
   @State private settingsTab: string = '';
   /** 模型设置子页标识：'' = 首页，models = 可用模型，providers = 模型提供方。 */
   @State private modelsPage: string = '';
+  /** 诊断与日志子页标识：'' = 首页，status = 连接状态，events = 未识别事件，logs = 运行日志。 */
+  @State private diagnosticsPage: string = '';
   @State private credentialEditing: string = '';
   @State private credentialDraft: string = '';
   @State private credentialBusy: boolean = false;
@@ -1568,6 +1570,7 @@ export struct MobileShell {
       this.hub.loadStaticFacts().catch((_err: Object) => {});
     }
     this.settingsTab = tab;
+    this.diagnosticsPage = '';
     this.showSheet('settings');
   }
 
@@ -1588,6 +1591,19 @@ export struct MobileShell {
 
   private modelsSubActive(page: string): boolean {
     return this.sheet === 'modelsettings' && this.modelsPage === page;
+  }
+
+  /** 打开诊断与日志的二级页（status=连接状态，events=未识别事件，logs=运行日志）。 */
+  private openDiagnosticsPage(page: string): void {
+    this.diagnosticsPage = page;
+  }
+
+  private diagnosticsHomeActive(): boolean {
+    return this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length === 0;
+  }
+
+  private diagnosticsSubActive(page: string): boolean {
+    return this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage === page;
   }
 
   private defaultModelSummary(): string {
@@ -3508,6 +3524,7 @@ export struct MobileShell {
     this.settingsTab = '';
     this.modelsPage = '';
     this.modelFromSettings = false;
+    this.diagnosticsPage = '';
     this.clearModelPickSubpage();
     this.clearPermissionSheetState();
   }
@@ -3798,6 +3815,17 @@ export struct MobileShell {
     if (this.settingsTab === 'usage') {
       return '用量统计';
     }
+    if (this.settingsTab === 'diagnostics') {
+      if (this.diagnosticsPage === 'status') {
+        return '连接状态';
+      }
+      if (this.diagnosticsPage === 'events') {
+        return '未识别事件';
+      }
+      if (this.diagnosticsPage === 'logs') {
+        return '运行日志';
+      }
+    }
     return '诊断与日志';
   }
 
@@ -3832,6 +3860,17 @@ export struct MobileShell {
     if (this.settingsTab === 'usage') {
       return '当前会话的轮次、步骤与 Token 用量';
     }
+    if (this.settingsTab === 'diagnostics') {
+      if (this.diagnosticsPage === 'status') {
+        return 'Host 连接阶段、地址与最近错误';
+      }
+      if (this.diagnosticsPage === 'events') {
+        return 'Host 未识别的事件类型';
+      }
+      if (this.diagnosticsPage === 'logs') {
+        return 'Host 最近记录与诊断结果';
+      }
+    }
     return '连接状态、未识别事件与运行日志';
   }
 
@@ -3841,6 +3880,9 @@ export struct MobileShell {
       return true;
     }
     if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
+      return true;
+    }
+    if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       return true;
     }
     if (this.sheet === 'model' && (this.modelPickShowList || this.modelFromSettings)) {
@@ -3869,6 +3911,10 @@ export struct MobileShell {
     }
     if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
       this.modelsPage = '';
+      return;
+    }
+    if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
+      this.diagnosticsPage = '';
       return;
     }
     if (this.sheet === 'goal') {
@@ -13058,105 +13104,476 @@ export struct MobileShell {
   }
 
   @Builder
+  DiagnosticsHomeRow(title: string, subtitle: string, page: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(title)
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(subtitle)
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => { this.openDiagnosticsPage(page); })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  /** 诊断与日志首页：极简三行入口，状态细节、事件与日志收进子页。 */
+  @Builder
   SettingsDiagnosticsContent() {
     Scroll() {
       Column({ space: 12 }) {
-        Column({ space: 8 }) {
+        Column() {
+          this.DiagnosticsHomeRow('连接状态',
+            this.snap.authority.length > 0
+              ? `${this.phaseLabel()} · ${this.snap.authority}` : this.phaseLabel(),
+            'status', false)
+          this.DiagnosticsHomeRow('未识别事件',
+            this.snap.unknownEventTypes.length > 0
+              ? `${this.snap.unknownEventTypes.length} 类事件` : '暂无未识别事件',
+            'events', false)
+          this.DiagnosticsHomeRow('运行日志',
+            this.snap.trace.length > 0 ? `${this.snap.trace.length} 条记录` : '暂无运行日志',
+            'logs', true)
+        }
+        .width('100%')
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
+
+        if (this.diagnosticsNote.length > 0) {
+          Row({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.lightbulb'))
+              .fontSize(15)
+              .fontColor([Light.ACCENT])
+            Text(this.diagnosticsNote)
+              .fontSize(12)
+              .lineHeight(18)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(12)
+          .borderRadius(16)
+          .backgroundColor(Light.ACCENT_SOFT_2)
+          .alignItems(VerticalAlign.Top)
+          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  /** 连接状态子页：阶段、地址、流与最近错误。 */
+  @Builder
+  DiagnosticsStatusPage() {
+    Scroll() {
+      Column() {
+        Column({ space: 12 }) {
           Row({ space: 8 }) {
             Circle({ width: 8, height: 8 }).fill(this.phaseColor())
             Text(this.phaseLabel())
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
+              .fontSize(16)
+              .fontWeight(600)
               .fontColor(Light.TEXT)
-            Blank()
+              .layoutWeight(1)
             Text(`流 ${this.snap.activeStreams} · 待发 ${this.snap.outbox}`)
               .fontSize(11)
               .fontColor(Light.TEXT_TERTIARY)
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-          Text(this.snap.authority.length > 0 ? this.snap.authority : '未知 Host 地址')
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          if (this.snap.lastError.length > 0) {
-            Text(this.snap.lastError)
-              .fontSize(12)
-              .lineHeight(18)
-              .fontColor(Light.DANGER)
-              .width('100%')
-          }
-          if (this.diagnosticsNote.length > 0) {
-            Text(this.diagnosticsNote)
-              .fontSize(12)
-              .lineHeight(18)
-              .fontColor(Light.TEXT_SECONDARY)
-              .width('100%')
-          }
-          Row({ space: 8 }) {
-            Button('运行诊断')
-              .fontSize(13)
-              .constraintSize({ minHeight: 44 })
-              .layoutWeight(1)
-              .backgroundColor(Light.ACCENT_SOFT)
-              .fontColor(Light.ACCENT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => { this.diagnoseNow().catch((_err: Object) => {}); })
-            Button('清理本机缓存')
-              .fontSize(13)
-              .constraintSize({ minHeight: 44 })
-              .layoutWeight(1)
-              .backgroundColor(Light.SURFACE_ALT)
+
+          Divider()
+            .strokeWidth(0.8)
+            .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+
+          Column({ space: 4 }) {
+            Text('Host 地址')
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+            Text(this.snap.authority.length > 0 ? this.snap.authority : '未知 Host 地址')
+              .fontSize(14)
+              .fontWeight(500)
               .fontColor(Light.TEXT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-              .onClick(() => {
-                this.hub.clearLocalCache();
-                this.diagnosticsNote = '已清理本机缓存';
-              })
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
           }
+          .alignItems(HorizontalAlign.Start)
           .width('100%')
+
+          if (this.snap.lastError.length > 0) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+                .fontSize(15)
+                .fontColor([Light.DANGER])
+              Text(this.snap.lastError)
+                .fontSize(12)
+                .lineHeight(18)
+                .fontColor(Light.DANGER)
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(Light.DANGER_SOFT)
+            .alignItems(VerticalAlign.Top)
+          }
+
+          if (this.diagnosticsNote.length > 0) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.lightbulb'))
+                .fontSize(15)
+                .fontColor([Light.ACCENT])
+              Text(this.diagnosticsNote)
+                .fontSize(12)
+                .lineHeight(18)
+                .fontColor(Light.TEXT_SECONDARY)
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor(Light.ACCENT_SOFT_2)
+            .alignItems(VerticalAlign.Top)
+          }
         }
         .width('100%')
-        .padding(14)
-        .borderRadius(18)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-
-        this.SectionTitle('未识别事件', `${this.snap.unknownEventTypes.length}`)
-        Text(this.snap.unknownEventTypes.length > 0
-          ? this.snap.unknownEventTypes.join(' · ')
-          : '暂无未识别事件')
-          .fontSize(12)
-          .lineHeight(18)
-          .fontColor(Light.TEXT_SECONDARY)
-          .width('100%')
-          .padding(12)
-          .borderRadius(14)
-          .backgroundColor(Light.SURFACE)
-
-        this.SectionTitle('运行日志', `${this.snap.trace.length}`)
-        Text(this.snap.trace.length > 0
-          ? this.snap.trace.slice(Math.max(0, this.snap.trace.length - 25)).join('\n')
-          : '暂无运行日志')
-          .fontSize(11)
-          .lineHeight(17)
-          .fontColor(Light.TEXT_SECONDARY)
-          .width('100%')
-          .padding(12)
-          .borderRadius(14)
-          .backgroundColor(Light.SURFACE)
-          .maxLines(80)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .padding(16)
+        .borderRadius(22)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .alignItems(HorizontalAlign.Start)
+        .opacity(this.sheetReveal ? 1 : 0)
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
     }
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
+  }
+
+  /** 未识别事件子页：按类型列出的极简列表。 */
+  @Builder
+  DiagnosticsEventsPage() {
+    Scroll() {
+      Column() {
+        if (this.snap.unknownEventTypes.length === 0) {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                .fontSize(18)
+                .fontColor([Light.SUCCESS])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(13)
+            .backgroundColor(Light.SUCCESS_SOFT)
+            Text('暂无未识别事件')
+              .fontSize(13)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(22)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .alignItems(VerticalAlign.Center)
+        } else {
+          Column() {
+            ForEach(this.snap.unknownEventTypes, (eventType: string, index: number) => {
+              Column() {
+                Row({ space: 12 }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+                      .fontSize(17)
+                      .fontColor([Light.WARNING])
+                  }
+                  .width(36)
+                  .height(36)
+                  .borderRadius(12)
+                  .backgroundColor(Light.WARNING_SOFT)
+                  Text(eventType)
+                    .fontSize(14)
+                    .fontColor(Light.TEXT)
+                    .layoutWeight(1)
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .width('100%')
+                .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                .alignItems(VerticalAlign.Center)
+                if (index < this.snap.unknownEventTypes.length - 1) {
+                  Divider()
+                    .strokeWidth(0.8)
+                    .color(Light.DIVIDER)
+                    .margin({ left: 62, right: 14 })
+                }
+              }
+              .width('100%')
+            }, (eventType: string) => eventType)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .clip(true)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+      .opacity(this.sheetReveal ? 1 : 0)
+      .translate({ y: this.sheetReveal ? 0 : 16 })
+      .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  /** 运行日志子页：最近记录文本卡。 */
+  @Builder
+  DiagnosticsLogsPage() {
+    Scroll() {
+      Column() {
+        if (this.snap.trace.length === 0) {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.doc_text'))
+                .fontSize(18)
+                .fontColor([Light.TEXT_TERTIARY])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(13)
+            .backgroundColor(this.nativeDark ? '#222533' : '#F1F3F7')
+            Text('暂无运行日志')
+              .fontSize(13)
+              .fontColor(Light.TEXT_SECONDARY)
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(22)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .alignItems(VerticalAlign.Center)
+        } else {
+          Column({ space: 8 }) {
+            Text(`最近 ${Math.min(25, this.snap.trace.length)} 条 / 共 ${this.snap.trace.length} 条`)
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+              .width('100%')
+            Text(this.snap.trace.slice(Math.max(0, this.snap.trace.length - 25)).join('\n'))
+              .fontSize(11)
+              .lineHeight(17)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+              .maxLines(80)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .width('100%')
+          .padding(14)
+          .borderRadius(22)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .alignItems(HorizontalAlign.Start)
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+      .opacity(this.sheetReveal ? 1 : 0)
+      .translate({ y: this.sheetReveal ? 0 : 16 })
+      .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  /** 诊断与日志首页 <-> 连接状态 / 未识别事件 / 运行日志 子页滑动容器。 */
+  @Builder
+  DiagnosticsStack() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.SettingsDiagnosticsContent()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.diagnosticsHomeActive() ? '0%' : '-28%' })
+      .scale({
+        x: this.diagnosticsHomeActive() ? 1 : 0.96,
+        y: this.diagnosticsHomeActive() ? 1 : 0.96
+      })
+      .opacity(this.diagnosticsHomeActive() ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.diagnosticsHomeActive()
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.DiagnosticsStatusPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.diagnosticsSubActive('status') ? '0%' : '28%' })
+      .scale({
+        x: this.diagnosticsSubActive('status') ? 1 : 0.96,
+        y: this.diagnosticsSubActive('status') ? 1 : 0.96
+      })
+      .opacity(this.diagnosticsSubActive('status') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.diagnosticsSubActive('status')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.DiagnosticsEventsPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.diagnosticsSubActive('events') ? '0%' : '28%' })
+      .scale({
+        x: this.diagnosticsSubActive('events') ? 1 : 0.96,
+        y: this.diagnosticsSubActive('events') ? 1 : 0.96
+      })
+      .opacity(this.diagnosticsSubActive('events') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.diagnosticsSubActive('events')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.DiagnosticsLogsPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.diagnosticsSubActive('logs') ? '0%' : '28%' })
+      .scale({
+        x: this.diagnosticsSubActive('logs') ? 1 : 0.96,
+        y: this.diagnosticsSubActive('logs') ? 1 : 0.96
+      })
+      .opacity(this.diagnosticsSubActive('logs') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.diagnosticsSubActive('logs')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
+
+  /** 诊断与日志底部操作栏：清理缓存（中性材质）与运行诊断（强调材质），由 HdsTabs 承载系统沉浸光感。 */
+  @Builder
+  DiagnosticsActionTabBar() {
+    Column() {
+      Row({ space: 10 }) {
+        Button() {
+          Text('清理本机缓存')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(this.nativeDark ? Light.TEXT : '#1F2937')
+        }
+          .height(50)
+          .layoutWeight(1)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemNeutralTint()))
+          .onClick(() => {
+            this.hub.clearLocalCache();
+            this.diagnosticsNote = '已清理本机缓存';
+          })
+
+        Button() {
+          Text('运行诊断')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+          .height(50)
+          .layoutWeight(1)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+          .onClick(() => { this.diagnoseNow().catch((_err: Object) => {}); })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  DiagnosticsActionButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.DiagnosticsActionTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
   }
 
   @Builder
@@ -13243,7 +13660,7 @@ export struct MobileShell {
     } else if (this.settingsTab === 'usage') {
       this.SettingsUsageContent()
     } else if (this.settingsTab === 'diagnostics') {
-      this.SettingsDiagnosticsContent()
+      this.DiagnosticsStack()
     } else {
       this.ThemeSheetContent()
     }
@@ -15514,6 +15931,9 @@ export struct MobileShell {
         this.DeviceControlActionButton()
       } else if (this.sheet === 'harmony') {
         this.HarmonyActionButton()
+      } else if (this.sheet === 'settings' && this.settingsTab === 'diagnostics'
+        && this.diagnosticsPage.length === 0) {
+        this.DiagnosticsActionButton()
       }
     }
     .width('100%')
