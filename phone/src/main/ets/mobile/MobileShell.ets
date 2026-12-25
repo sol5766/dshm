@@ -508,6 +508,9 @@ export struct MobileShell {
   @State private settingsTab: string = '';
   /** 模型设置子页标识：'' = 首页，models = 可用模型，add = 添加模型方式选择，providers = 第三方模型提供商，credentials = 自定义模型 API。 */
   @State private modelsPage: string = '';
+  /** 通用设置子页标识：'' = 极简首页，否则为当前打开的分组标题（如 ui-theme / ui-chat）。 */
+  @State private generalPage: string = '';
+  @State private generalRefreshing: boolean = false;
   /** 诊断与日志子页标识：'' = 首页，status = 连接状态，events = 未识别事件，logs = 运行日志。 */
   @State private diagnosticsPage: string = '';
   @State private credentialEditing: string = '';
@@ -1570,6 +1573,7 @@ export struct MobileShell {
       this.hub.loadStaticFacts().catch((_err: Object) => {});
     }
     this.settingsTab = tab;
+    this.generalPage = '';
     this.diagnosticsPage = '';
     this.showSheet('settings');
   }
@@ -1627,7 +1631,22 @@ export struct MobileShell {
     return this.sheet === 'modelsettings' && this.modelsPage === page;
   }
 
-  /** 打开诊断与日志的二级页（status=连接状态，events=未识别事件，logs=运行日志）。 */
+  /** 打开通用设置分组子页；标题直接使用 Host 分组名，渲染时映射为中文标题。 */
+  private openGeneralPage(page: string): void {
+    this.settingEditKey = '';
+    this.settingEditDraft = '';
+    this.settingsNote = '';
+    this.generalPage = page;
+  }
+
+  private generalHomeActive(): boolean {
+    return this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length === 0;
+  }
+
+  private generalSubActive(): boolean {
+    return this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length > 0;
+  }
+
   private openDiagnosticsPage(page: string): void {
     this.diagnosticsPage = page;
   }
@@ -3558,6 +3577,8 @@ export struct MobileShell {
     this.settingsTab = '';
     this.modelsPage = '';
     this.modelFromSettings = false;
+    this.generalPage = '';
+    this.generalRefreshing = false;
     this.diagnosticsPage = '';
     this.clearModelPickSubpage();
     this.clearPermissionSheetState();
@@ -3838,7 +3859,7 @@ export struct MobileShell {
       return '界面风格';
     }
     if (this.settingsTab === 'general') {
-      return '通用设置';
+      return this.generalPageTitle();
     }
     if (this.settingsTab === 'permissions') {
       return '默认会话权限';
@@ -3883,7 +3904,7 @@ export struct MobileShell {
       return '选择鸿蒙原生或官方 DSH 界面';
     }
     if (this.settingsTab === 'general') {
-      return 'Host 提供的通用设置分组';
+      return this.generalPageSubtitle();
     }
     if (this.settingsTab === 'permissions') {
       return '新会话默认权限与当前会话权限';
@@ -3931,6 +3952,9 @@ export struct MobileShell {
     if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       return true;
     }
+    if (this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length > 0) {
+      return true;
+    }
     if (this.sheet === 'model' && (this.modelPickShowList || this.modelFromSettings)) {
       return true;
     }
@@ -3965,6 +3989,13 @@ export struct MobileShell {
     }
     if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       this.diagnosticsPage = '';
+      return;
+    }
+    if (this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length > 0) {
+      this.settingEditKey = '';
+      this.settingEditDraft = '';
+      this.settingsNote = '';
+      this.generalPage = '';
       return;
     }
     if (this.sheet === 'goal') {
@@ -5280,6 +5311,167 @@ export struct MobileShell {
   private generalGroups(): SettingGroup[] {
     this.ensureDerived();
     return this.derivedGeneralGroups;
+  }
+
+  /** 手机端通用设置过滤：已在「主题/模型设置/权限」提供的项，以及内部 onboarding 状态不再重复展示。 */
+  private generalSettingVisible(key: string): boolean {
+    if (key === 'ui-theme.preference' || key === 'ui-settings.enabled') {
+      return false;
+    }
+    return !key.startsWith('agent-default-model.') && !key.startsWith('permission.')
+      && !key.startsWith('ui-settings-account.') && !key.startsWith('ui-onboarding.');
+  }
+
+  private phoneGeneralGroups(groups: SettingGroup[]): SettingGroup[] {
+    const projected: SettingGroup[] = projectGeneralGroups(groups);
+    const out: SettingGroup[] = [];
+    for (let i = 0; i < projected.length; i++) {
+      const group: SettingGroup = projected[i];
+      const items: SettingItem[] = [];
+      for (let j = 0; j < group.items.length; j++) {
+        const item: SettingItem = group.items[j];
+        if (this.generalSettingVisible(item.key)) {
+          items.push(item);
+        }
+      }
+      if (items.length > 0) {
+        const filteredGroup: SettingGroup = { title: group.title, items: items };
+        out.push(filteredGroup);
+      }
+    }
+    return out;
+  }
+
+  private generalGroupLabel(title: string): string {
+    if (title === 'ui-theme') {
+      return '字体与显示';
+    }
+    if (title === 'locale') {
+      return '区域格式';
+    }
+    if (title === 'ui-conversation') {
+      return '会话交互';
+    }
+    if (title === 'ui-chat') {
+      return '聊天显示';
+    }
+    return title;
+  }
+
+  private generalGroupSummary(title: string): string {
+    if (title === 'ui-theme') {
+      return '字号、代码与终端字体';
+    }
+    if (title === 'locale') {
+      return '区域与语言偏好';
+    }
+    if (title === 'ui-conversation') {
+      return '忙碌发送与上传并发';
+    }
+    if (title === 'ui-chat') {
+      return '消息展示、折叠与链接打开';
+    }
+    if (title === '其他已修改项') {
+      return '用户改过的其它 Host 设置';
+    }
+    return 'Host 通用设置分组';
+  }
+
+  private generalPageTitle(): string {
+    return this.generalPage.length > 0 ? this.generalGroupLabel(this.generalPage) : '通用设置';
+  }
+
+  private generalPageSubtitle(): string {
+    return this.generalPage.length > 0 ? this.generalGroupSummary(this.generalPage) : '字体、区域、会话与聊天显示';
+  }
+
+  private generalActiveItems(): SettingItem[] {
+    const groups: SettingGroup[] = this.generalGroups();
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].title === this.generalPage) {
+        return groups[i].items;
+      }
+    }
+    return [];
+  }
+
+  private generalItemLabel(item: SettingItem): string {
+    if (item.key === 'ui-theme.fontSize') {
+      return '界面字号';
+    }
+    if (item.key === 'ui-theme.codeFontSize') {
+      return '代码字号';
+    }
+    if (item.key === 'ui-theme.terminalFontSize') {
+      return '终端字号';
+    }
+    if (item.key === 'ui-theme.textFontFamily') {
+      return '正文字体';
+    }
+    if (item.key === 'ui-theme.codeFontFamily') {
+      return '代码字体';
+    }
+    if (item.key === 'ui-theme.terminalFontFamily') {
+      return '终端字体';
+    }
+    if (item.key === 'locale.preference') {
+      return '区域偏好';
+    }
+    if (item.key === 'ui-conversation.busyEnter') {
+      return '忙碌时发送方式';
+    }
+    if (item.key === 'ui-conversation.maxConcurrentFileUploads') {
+      return '并发上传文件数';
+    }
+    if (item.key === 'ui-chat.transcriptView') {
+      return '对话显示密度';
+    }
+    if (item.key === 'ui-chat.collapseTiming') {
+      return '自动折叠工具输出';
+    }
+    if (item.key === 'ui-chat.foldedReplies') {
+      return '回复折叠方式';
+    }
+    if (item.key === 'ui-chat.performanceUsage') {
+      return '运行用量显示';
+    }
+    if (item.key === 'ui-chat.linkOpening') {
+      return '链接打开方式';
+    }
+    return item.label;
+  }
+
+  /** 去掉 hint 里的「Host 设置项 key」，只保留对用户有意义的说明。 */
+  private generalItemHint(item: SettingItem): string {
+    if (item.key === 'locale.preference') {
+      return '语言区域代码，例如 zh-CN';
+    }
+    let hint: string = item.hint.replace(`Host 设置项 ${item.key}`, '').trim();
+    while (hint.length > 0) {
+      const tail: string = hint.substring(hint.length - 1);
+      if (tail === ';' || tail === '；' || tail === ',' || tail === '，' || tail === ' ') {
+        hint = hint.substring(0, hint.length - 1).trim();
+      } else {
+        break;
+      }
+    }
+    return hint;
+  }
+
+  private async refreshGeneralSettings(): Promise<void> {
+    if (this.generalRefreshing) {
+      return;
+    }
+    this.generalRefreshing = true;
+    this.settingsNote = '正在刷新通用设置…';
+    try {
+      await this.hub.refreshSettings();
+      this.settingsNote = '通用设置已刷新';
+    } catch (e) {
+      this.settingsNote = `刷新设置失败：${(e as Error).message}`;
+    } finally {
+      this.generalRefreshing = false;
+    }
   }
 
   private settingValueText(item: SettingItem): string {
@@ -8672,7 +8864,7 @@ export struct MobileShell {
     this.derivedSubagentSessions = subagentSessions;
     this.derivedSubagentTrajectory = subTrajectory;
     this.derivedVisiblePlugins = plugins;
-    this.derivedGeneralGroups = projectGeneralGroups(this.snap.settings);
+    this.derivedGeneralGroups = this.phoneGeneralGroups(this.snap.settings);
     this.derivedReady = true;
   }
 
@@ -12585,14 +12777,14 @@ export struct MobileShell {
     Column({ space: 8 }) {
       Row({ space: 10 }) {
         Column({ space: 2 }) {
-          Text(item.label)
+          Text(this.generalItemLabel(item))
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(Light.TEXT)
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (item.hint.length > 0) {
-            Text(item.hint)
+          if (this.generalItemHint(item).length > 0) {
+            Text(this.generalItemHint(item))
               .fontSize(11)
               .lineHeight(16)
               .fontColor(Light.TEXT_SECONDARY)
@@ -12659,6 +12851,8 @@ export struct MobileShell {
                 })
             }, (choice: SettingChoice) => choice.value)
           }
+          .width('100%')
+          .justifyContent(FlexAlign.Start)
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
@@ -12683,6 +12877,8 @@ export struct MobileShell {
                 })
             }, (opt: string) => opt)
           }
+          .width('100%')
+          .justifyContent(FlexAlign.Start)
         }
         .width('100%')
         .scrollable(ScrollDirection.Horizontal)
@@ -12755,46 +12951,211 @@ export struct MobileShell {
   }
 
   @Builder
-  SettingsGeneralContent() {
+  GeneralNoteBanner() {
+    if (this.settingsNote.length > 0) {
+      Text(this.settingsNote)
+        .fontSize(12)
+        .lineHeight(18)
+        .fontColor(Light.TEXT_SECONDARY)
+        .width('100%')
+        .padding(10)
+        .borderRadius(12)
+        .backgroundColor(Light.ACCENT_SOFT_2)
+    }
+  }
+
+  @Builder
+  GeneralHomeRow(title: string, subtitle: string, page: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(title)
+            .fontSize(16)
+            .fontWeight(600)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(subtitle)
+            .fontSize(11)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => { this.openGeneralPage(page); })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  /** 通用设置首页：按分组收敛成极简入口，具体开关与选项收进子页。 */
+  @Builder
+  SettingsGeneralHome() {
     Scroll() {
       Column({ space: 12 }) {
-        if (this.settingsNote.length > 0) {
-          Text(this.settingsNote)
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(Light.TEXT_SECONDARY)
-            .width('100%')
-            .padding(10)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT_2)
-        }
+        this.GeneralNoteBanner()
         if (this.generalGroups().length === 0) {
           this.WebEmptyCard(WebUiGlyph.SETTINGS, '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
         } else {
-          ForEach(this.generalGroups(), (group: SettingGroup) => {
-            Column({ space: 8 }) {
-              Text(group.title)
-                .fontSize(15)
-                .fontWeight(600)
-                .fontColor(Light.TEXT)
-                .width('100%')
-                .padding({ left: 4, right: 4 })
-              ForEach(group.items, (item: SettingItem) => {
-                this.GeneralSettingRow(item)
-              }, (item: SettingItem) => item.key)
-            }
-            .width('100%')
-            .alignItems(HorizontalAlign.Start)
-          }, (group: SettingGroup) => group.title)
+          Column() {
+            ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
+              this.GeneralHomeRow(this.generalGroupLabel(group.title),
+                this.generalGroupSummary(group.title), group.title,
+                index === this.generalGroups().length - 1)
+            }, (group: SettingGroup) => group.title)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .clip(true)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 16 })
+          .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
     }
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
+
+  /** 通用设置分组子页：直接展示该分组下的设置卡片。 */
+  @Builder
+  SettingsGeneralGroupPage() {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.GeneralNoteBanner()
+        if (this.generalActiveItems().length === 0) {
+          this.WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '返回上一页选择其它设置分组。')
+        } else {
+          Column({ space: 8 }) {
+            ForEach(this.generalActiveItems(), (item: SettingItem) => {
+              this.GeneralSettingRow(item)
+            }, (item: SettingItem) => item.key)
+          }
+          .width('100%')
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  /** 通用设置首页 <-> 分组子页滑动容器。 */
+  @Builder
+  GeneralStack() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.SettingsGeneralHome()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.generalHomeActive() ? '0%' : '-28%' })
+      .scale({
+        x: this.generalHomeActive() ? 1 : 0.96,
+        y: this.generalHomeActive() ? 1 : 0.96
+      })
+      .opacity(this.generalHomeActive() ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.generalHomeActive()
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.SettingsGeneralGroupPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.generalSubActive() ? '0%' : '28%' })
+      .scale({
+        x: this.generalSubActive() ? 1 : 0.96,
+        y: this.generalSubActive() ? 1 : 0.96
+      })
+      .opacity(this.generalSubActive() ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.generalSubActive()
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
+
+  /** 通用设置首页底部操作：刷新 Host 通用设置，由 HdsTabs 承载系统沉浸光感。 */
+  @Builder
+  GeneralRefreshTabBar() {
+    Column() {
+      Button() {
+        Text(this.generalRefreshing ? '刷新中…' : '刷新设置')
+          .fontSize(15)
+          .fontWeight(600)
+          .fontColor(Color.White)
+      }
+      .height(50)
+      .width('100%')
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+      .onClick(() => {
+        this.refreshGeneralSettings().catch((_err: Object) => {});
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  GeneralRefreshButton() {
+    HdsTabs() {
+      TabContent() {
+      }
+      .tabBar(this.GeneralRefreshTabBar())
+    }
+    .width('100%')
+    .height(72)
+    .vertical(false)
+    .barPosition(BarPosition.End)
+    .barHeight(72)
+    .barBackgroundColor(Color.Transparent)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .transition(this.bottomActionEnterTransition())
+  }
+
+  @Builder
+  SettingsGeneralContent() {
+    this.GeneralStack()
   }
 
 @Builder
@@ -16090,6 +16451,9 @@ export struct MobileShell {
       } else if (this.sheet === 'settings' && this.settingsTab === 'diagnostics'
         && this.diagnosticsPage.length === 0) {
         this.DiagnosticsActionButton()
+      } else if (this.sheet === 'settings' && this.settingsTab === 'general'
+        && this.generalPage.length === 0) {
+        this.GeneralRefreshButton()
       }
     }
     .width('100%')
