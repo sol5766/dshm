@@ -706,6 +706,13 @@ export struct MobileShell {
   @State private diagnosticsNote: string = '';
   @State private meScrolled: boolean = false;
   @State private homeScrolled: boolean = false;
+  /** 首页本地核心启动卡片循环动画相位：核心呼吸、轨道角度、扩散光环与三点波。 */
+  @State private bootPulse: number = 1;
+  @State private bootSpin: number = 0;
+  @State private bootHalo: number = 0;
+  @State private bootDotA: number = 0.35;
+  @State private bootDotB: number = 0.35;
+  @State private bootDotC: number = 0.35;
   @State private tasksScrolled: boolean = false;
   /** 新增主机（扫码/配对码） */
   @State private pairingUri: string = '';
@@ -7845,6 +7852,163 @@ export struct MobileShell {
     })
   }
 
+  private homeBootAccent(): string {
+    return this.hostBootError.length > 0 ? Light.WARNING : Light.ACCENT;
+  }
+
+  private homeBootSoft(): string {
+    if (this.hostBootError.length > 0) {
+      return this.nativeDark ? '#2B2116' : '#FFF4E8';
+    }
+    return this.nativeDark ? '#182130' : '#EDF2FA';
+  }
+
+  private homeBootBadgeBorder(): string {
+    if (this.hostBootError.length > 0) {
+      return this.nativeDark ? '#3E3021' : '#F3DDC4';
+    }
+    return this.nativeDark ? '#334C7FE0' : '#332A5CE6';
+  }
+
+  /** 启动卡片循环动画：核心呼吸、光点绕轨、光环扩散、三点波依次起伏。 */
+  private startHomeBootAnimations(): void {
+    this.getUIContext().keyframeAnimateTo({ delay: 0, iterations: -1 }, [
+      { duration: 900, curve: Curve.EaseInOut, event: () => { this.bootPulse = 0.3; } },
+      { duration: 900, curve: Curve.EaseInOut, event: () => { this.bootPulse = 1; } }
+    ]);
+    this.getUIContext().animateTo({ duration: 2600, curve: Curve.Linear, iterations: -1 }, () => {
+      this.bootSpin = 360;
+    });
+    this.getUIContext().animateTo({ duration: 1800, curve: Curve.EaseOut, iterations: -1 }, () => {
+      this.bootHalo = 1;
+    });
+    this.getUIContext().keyframeAnimateTo({ delay: 0, iterations: -1 }, [
+      { duration: 340, curve: Curve.EaseInOut, event: () => { this.bootDotA = 1; } },
+      { duration: 340, curve: Curve.EaseInOut, event: () => { this.bootDotA = 0.28; } }
+    ]);
+    this.getUIContext().keyframeAnimateTo({ delay: -170, iterations: -1 }, [
+      { duration: 340, curve: Curve.EaseInOut, event: () => { this.bootDotB = 1; } },
+      { duration: 340, curve: Curve.EaseInOut, event: () => { this.bootDotB = 0.28; } }
+    ]);
+    this.getUIContext().keyframeAnimateTo({ delay: -340, iterations: -1 }, [
+      { duration: 340, curve: Curve.EaseInOut, event: () => { this.bootDotC = 1; } },
+      { duration: 340, curve: Curve.EaseInOut, event: () => { this.bootDotC = 0.28; } }
+    ]);
+  }
+
+  @Builder
+  HomeBootStatusCard() {
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        Circle()
+          .width(30)
+          .height(30)
+          .fill(Color.Transparent)
+          .stroke(this.homeBootAccent())
+          .strokeWidth(1.2)
+          .opacity(0.5 * (1 - this.bootHalo))
+          .scale({
+            x: 0.8 + this.bootHalo * 0.9,
+            y: 0.8 + this.bootHalo * 0.9
+          })
+        Circle()
+          .width(28)
+          .height(28)
+          .fill(Color.Transparent)
+          .stroke(this.homeBootAccent())
+          .strokeWidth(1)
+          .opacity(0.22)
+        Stack({ alignContent: Alignment.Top }) {
+          Circle()
+            .width(5)
+            .height(5)
+            .fill(this.homeBootAccent())
+        }
+        .width(28)
+        .height(28)
+        .rotate({ angle: this.bootSpin })
+        Circle()
+          .width(11)
+          .height(11)
+          .fill(this.homeBootAccent())
+          .opacity(0.72 + 0.28 * this.bootPulse)
+          .scale({
+            x: 0.85 + 0.2 * this.bootPulse,
+            y: 0.85 + 0.2 * this.bootPulse
+          })
+          .shadow({ radius: 10, color: this.homeBootAccent(), offsetX: 0, offsetY: 0 })
+      }
+      .width(42)
+      .height(42)
+      .borderRadius(15)
+      .backgroundColor(this.homeBootSoft())
+      .border({ width: 0.6, color: this.homeBootBadgeBorder() })
+
+      Column({ space: 4 }) {
+        Row({ space: 5 }) {
+          Text('正在启动本地核心')
+            .fontSize(14)
+            .fontWeight(600)
+            .letterSpacing(0.2)
+            .fontColor(Light.TEXT)
+          Row({ space: 3 }) {
+            Circle()
+              .width(3)
+              .height(3)
+              .fill(this.homeBootAccent())
+              .opacity(0.28 + 0.72 * this.bootDotA)
+            Circle()
+              .width(3)
+              .height(3)
+              .fill(this.homeBootAccent())
+              .opacity(0.28 + 0.72 * this.bootDotB)
+            Circle()
+              .width(3)
+              .height(3)
+              .fill(this.homeBootAccent())
+              .opacity(0.28 + 0.72 * this.bootDotC)
+          }
+          .alignItems(VerticalAlign.Center)
+          .margin({ top: 3 })
+        }
+        .alignItems(VerticalAlign.Center)
+
+        Text(this.hostBootError.length > 0 ? this.hostBootError : '正在准备会话、工作区与模型服务')
+          .fontSize(12)
+          .lineHeight(17)
+          .fontColor(this.hostBootError.length > 0 ? Light.DANGER : Light.TEXT_SECONDARY)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 14, top: 12, bottom: 12 })
+    .borderRadius(20)
+    .linearGradient({
+      angle: 135,
+      colors: [
+        [this.nativeDark ? '#2A3346' : '#FFFFFF', 0],
+        [this.nativeDark ? '#191D26' : '#F4F8FF', 1]
+      ]
+    })
+    .border({ width: 0.7, color: this.nativeDark ? '#334C7FE0' : '#D7E5FF' })
+    .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+    .onAppear(() => {
+      this.startHomeBootAnimations();
+    })
+    .transition(TransitionEffect.OPACITY.animation({ duration: 240, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ y: 14 }).animation({
+        duration: 420,
+        curve: curves.springMotion(0.34, 0.86)
+      }))
+      .combine(TransitionEffect.scale({ x: 0.96, y: 0.96 }).animation({
+        duration: 420,
+        curve: curves.springMotion(0.34, 0.86)
+      })))
+  }
+
   @Builder
   HomeTab() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -7872,29 +8036,7 @@ export struct MobileShell {
           .height(this.homeComposerBlockHeight())
 
         if (this.launchUrl.length === 0) {
-          Row({ space: 10 }) {
-            SymbolGlyph($r('sys.symbol.lightbulb'))
-              .fontSize(18)
-              .fontColor([Light.ACCENT])
-            Column({ space: 2 }) {
-              Text('正在启动本地核心…')
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Light.TEXT)
-              if (this.hostBootError.length > 0) {
-                Text(this.hostBootError)
-                  .fontSize(12)
-                  .fontColor(Light.DANGER)
-                  .maxLines(2)
-              }
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .padding(14)
-          .borderRadius(18)
-          .backgroundColor(Light.CARD_STRONG)
+          this.HomeBootStatusCard()
         }
 
         this.StatusHint()
