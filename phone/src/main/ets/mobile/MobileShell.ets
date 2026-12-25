@@ -146,12 +146,16 @@ const TAB_TASKS: string = 'tasks';
 const TAB_ME: string = 'me';
 /** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
 const LOCAL_HOST_ID: string = '__local__';
+/** 会话页顶部控件的系统跟手光晕色：深色用中性灰、浅色用白，贴近原生标题栏按钮的淡淡反馈。 */
+function topControlLightColor(dark: boolean): string {
+  return dark ? '#808080' : '#FFFFFF';
+}
 /** 会话/归档切换段的选中滑块材质；未选中项返回 undefined 不挂材质。 */
 function sessionSegmentMaterial(active: boolean, dark: boolean): uiMaterial.ImmersiveMaterial | undefined {
   if (!active) {
     return undefined;
   }
-  return tintedMaterial('thick', true, dark ? '#80000000' : '#CCFFFFFF', true);
+  return tintedMaterial('thick', true, dark ? '#80000000' : '#CCFFFFFF', true, topControlLightColor(dark));
 }
 
 /** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
@@ -7354,7 +7358,6 @@ export struct MobileShell {
             .borderRadius(18)
             .backgroundColor(this.showArchived ? Color.Transparent : Light.SURFACE)
             .systemMaterial(sessionSegmentMaterial(!this.showArchived, this.nativeDark))
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
             .onClick(() => { this.showArchived = false; })
           Text(`归档 ${this.snap.archivedSessionIds.length}`)
             .fontSize(13)
@@ -7366,7 +7369,6 @@ export struct MobileShell {
             .borderRadius(18)
             .backgroundColor(this.showArchived ? Light.SURFACE : Color.Transparent)
             .systemMaterial(sessionSegmentMaterial(this.showArchived, this.nativeDark))
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
             .onClick(() => { this.showArchived = true; })
         }
         .width('100%')
@@ -7375,7 +7377,7 @@ export struct MobileShell {
         .borderRadius(22)
         .backgroundColor(Light.TRACK_BG)
         .systemMaterial(tintedMaterial('thin', true,
-          this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+          this.nativeDark ? '#66000000' : '#80FFFFFF', false, topControlLightColor(this.nativeDark)))
         .scale({ x: this.sessionSearchOpen ? 0.93 : 1, y: this.sessionSearchOpen ? 0.93 : 1 })
         .translate({ x: this.sessionSearchOpen ? -16 : 0 })
         .opacity(this.sessionSearchOpen ? 0 : 1)
@@ -7412,7 +7414,8 @@ export struct MobileShell {
             .height(24)
             .borderRadius(12)
             .backgroundColor(Light.SURFACE_ALT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+            .systemMaterial(tintedMaterial('thin', true,
+              this.nativeDark ? '#66000000' : '#80FFFFFF', false, topControlLightColor(this.nativeDark)))
             .onClick(() => {
               this.sessionQuery = '';
               this.onSessionQueryChanged();
@@ -7426,7 +7429,7 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .systemMaterial(tintedMaterial('thick', true,
-          this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+          this.nativeDark ? '#80000000' : '#99FFFFFF', true, topControlLightColor(this.nativeDark)))
         .opacity(this.sessionSearchOpen ? 1 : 0)
         .scale({ x: this.sessionSearchOpen ? 1 : 0.88, y: 1 })
         .translate({ x: this.sessionSearchOpen ? 0 : 18 })
@@ -7448,8 +7451,7 @@ export struct MobileShell {
       .backgroundColor(Light.SURFACE)
       .border({ width: 0.5, color: Light.TILE_BORDER })
       .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.93 })
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true, topControlLightColor(this.nativeDark)))
       .accessibilityText(this.sessionSearchOpen ? '关闭搜索' : '搜索会话')
       .onClick(() => {
         if (this.sessionSearchOpen) {
@@ -7475,8 +7477,7 @@ export struct MobileShell {
       .width(44)
       .height(44)
       .backgroundColor($r('sys.color.brand'))
-      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true, topControlLightColor(this.nativeDark)))
       .accessibilityText('新建会话')
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
