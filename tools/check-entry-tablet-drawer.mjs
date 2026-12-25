@@ -118,8 +118,22 @@ export function judge(text) {
     if (!/this\.toggleSidebarDrawer\(\)/.test(openerBody.body)) {
       problems.push('entry: opener 点击未走 toggle（toggleSidebarDrawer / sidebarDrawerOpen 分支），仍是 open-only');
     }
-    if (!/this\.sidebarDrawerOpen \? \$r\('app\.string\.desktop_experiment_collapse_sidebar'\)\s*:/.test(openerBody.body) ||
-        !openerBody.body.includes('app.string.desktop_experiment_expand_sidebar')) {
+    // 仅核对 opener 自身的 .accessibilityText(...) 表达式；armChromeTip 回调里同样
+    // 带开合三元文案，不能用整段构建体匹配，否则读屏文案静态化变异体无法判红。
+    const a11yIdx = openerBody.body.indexOf('.accessibilityText(');
+    let a11yExpr = '';
+    if (a11yIdx >= 0) {
+      const parenStart = openerBody.body.indexOf('(', a11yIdx);
+      let depth = 0;
+      let end = parenStart;
+      for (let i = parenStart; i < openerBody.body.length; i += 1) {
+        if (openerBody.body[i] === '(') depth += 1;
+        else if (openerBody.body[i] === ')') { depth -= 1; if (depth === 0) { end = i; break; } }
+      }
+      a11yExpr = openerBody.body.slice(parenStart, end + 1);
+    }
+    if (!/this\.sidebarDrawerOpen \? \$r\('app\.string\.desktop_experiment_collapse_sidebar'\)\s*:/.test(a11yExpr) ||
+        !a11yExpr.includes('app.string.desktop_experiment_expand_sidebar')) {
       problems.push('entry: opener accessibilityText 未随 sidebarDrawerOpen 切换（展开/收起文案静态化）');
     }
   }

@@ -203,6 +203,7 @@ function verifyDraftWriter(source) {
     page.syncAgentTerminalWatch = () => {};
     page.syncDraftSend = () => {};
     page.closeSidebarRowContext = () => {};
+    page.closeSidebarDrawer = () => {};
     page.closeSearch = () => {};
     page.filterGroups = () => {};
     page.revealWorkspace = () => {};
