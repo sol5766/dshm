@@ -10641,11 +10641,7 @@ export struct MobileShell {
     .barHeight(72)
     .barBackgroundColor(Color.Transparent)
     .barBackgroundBlurStyle(BlurStyle.NONE)
-    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
-        duration: 320,
-        curve: curves.springMotion(0.34, 0.86)
-      })))
+    .transition(this.bottomActionEnterTransition())
   }
 
   @Builder
@@ -15191,6 +15187,20 @@ export struct MobileShell {
       })
   }
 
+  /** 浮窗底部操作按钮统一样式：淡入 + 右下侧滑入。 */
+  private bottomActionTransition(): TransitionEffect {
+    return TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
+      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
+        duration: 320,
+        curve: curves.springMotion(0.34, 0.86)
+      }));
+  }
+
+  /** 底部操作按钮仅播放入场动画，退场直接移除，避免父子页按钮进出场叠播。 */
+  private bottomActionEnterTransition(): TransitionEffect {
+    return TransitionEffect.asymmetric(this.bottomActionTransition(), TransitionEffect.IDENTITY);
+  }
+
   /** 模型设置首页底部“添加模型”按钮：由 HdsTabs 承载系统沉浸光感。 */
   @Builder
   ModelsAddTabBar() {
@@ -15228,11 +15238,7 @@ export struct MobileShell {
     .barHeight(72)
     .barBackgroundColor(Color.Transparent)
     .barBackgroundBlurStyle(BlurStyle.NONE)
-    .transition(TransitionEffect.OPACITY.animation({ duration: 260, curve: Curve.EaseOut })
-      .combine(TransitionEffect.translate({ x: 64, y: 12 }).animation({
-        duration: 320,
-        curve: curves.springMotion(0.34, 0.86)
-      })))
+    .transition(this.bottomActionEnterTransition())
   }
 
   /** 模型设置各层子页滑动容器：首页 / 可用模型 / 添加模型选择 / 第三方模型提供商 / 自定义模型 API / 添加提供方表单。 */
