@@ -10580,71 +10580,6 @@ export struct MobileShell {
   }
 
   @Builder
-  ModelDefaultTabBar() {
-    Column() {
-      Button() {
-        Row({ space: 8 }) {
-          if (this.modelDefaultBusy) {
-            LoadingProgress()
-              .width(18)
-              .height(18)
-              .color(Color.White)
-          } else if (this.modelDefaultDone) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(15)
-              .fontColor([Light.SUCCESS])
-          }
-          Text(this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认'))
-            .fontSize(15)
-            .fontWeight(600)
-            .fontColor(this.modelDefaultDone ? Light.SUCCESS : Color.White)
-        }
-        .height('100%')
-        .alignItems(VerticalAlign.Center)
-        .justifyContent(FlexAlign.Center)
-      }
-        .height(50)
-        .width('100%')
-        .padding(0)
-        .backgroundColor(this.modelDefaultDone
-          ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
-          : Color.Transparent)
-        .systemMaterial(this.modelDefaultDone
-          ? undefined
-          : actionButtonMaterial(this.systemAccentTint()))
-        .onClick(() => {
-          this.onSetDefaultClick();
-        })
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
-    .justifyContent(FlexAlign.Center)
-  }
-
-  /**
-   * 「设为默认」主操作按钮。Button 的系统沉浸光感仅在底部 TabBar 区域生效，
-   * 因此与首页输入卡一样，用单页签透明背板的 HdsTabs 把按钮放进底部 TabBar 承载层，
-   * 由系统材质负责按压挤压、边缘流光与跟手光感，不叠加自定义触摸特效。
-   */
-  @Builder
-  ModelDefaultButton() {
-    HdsTabs() {
-      TabContent() {
-      }
-      .tabBar(this.ModelDefaultTabBar())
-    }
-    .width('100%')
-    .height(72)
-    .vertical(false)
-    .barPosition(BarPosition.End)
-    .barHeight(72)
-    .barBackgroundColor(Color.Transparent)
-    .barBackgroundBlurStyle(BlurStyle.NONE)
-    .transition(this.bottomActionEnterTransition())
-  }
-
-  @Builder
   ModelSliderPage() {
     Scroll() {
       Column({ space: 10 }) {
@@ -15201,22 +15136,92 @@ export struct MobileShell {
     return TransitionEffect.asymmetric(this.bottomActionTransition(), TransitionEffect.IDENTITY);
   }
 
-  /** 模型设置首页底部“添加模型”按钮：由 HdsTabs 承载系统沉浸光感。 */
+  /** 模型设置首页底部操作是否激活（「添加模型」）。 */
+  private modelsAddBottomActive(): boolean {
+    return this.sheet === 'modelsettings' && this.modelsPage.length === 0;
+  }
+
+  /** 模型子页默认模型底部操作是否激活（「设为默认」）。 */
+  private modelDefaultBottomActive(): boolean {
+    return this.sheet === 'model' && !this.modelPickShowList && this.modelPickModel.length > 0;
+  }
+
+  /**
+   * 模型设置/默认模型共用的底部操作按钮：用单页签透明背板的 HdsTabs 承载系统沉浸光感，
+   * 按钮外壳保持挂载，父子页切换时仅标签文字淡入淡出。
+   */
   @Builder
-  ModelsAddTabBar() {
+  ModelFlowActionTabBar() {
     Column() {
       Button() {
-        Text('添加模型')
-          .fontSize(15)
-          .fontWeight(600)
-          .fontColor(Color.White)
+        Stack({ alignContent: Alignment.Center }) {
+          Row() {
+            Text('添加模型')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(Color.White)
+          }
+          .width('100%')
+          .height('100%')
+          .alignItems(VerticalAlign.Center)
+          .justifyContent(FlexAlign.Center)
+          .opacity(this.modelsAddBottomActive() ? 1 : 0)
+          .animation({
+            duration: this.modelsAddBottomActive() ? 150 : 90,
+            delay: this.modelsAddBottomActive() ? 90 : 0,
+            curve: Curve.EaseInOut
+          })
+          .hitTestBehavior(HitTestMode.None)
+
+          Row({ space: 8 }) {
+            if (!this.modelsAddBottomActive() && this.modelDefaultBusy) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White)
+            } else if (!this.modelsAddBottomActive() && this.modelDefaultDone) {
+              SymbolGlyph($r('sys.symbol.checkmark'))
+                .fontSize(15)
+                .fontColor([Light.SUCCESS])
+            }
+            Text(this.modelsAddBottomActive()
+              ? '设为默认'
+              : (this.modelDefaultBusy ? '处理中' : (this.modelDefaultDone ? '设置成功' : '设为默认')))
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(!this.modelsAddBottomActive() && this.modelDefaultDone ? Light.SUCCESS : Color.White)
+          }
+          .width('100%')
+          .height('100%')
+          .alignItems(VerticalAlign.Center)
+          .justifyContent(FlexAlign.Center)
+          .opacity(this.modelsAddBottomActive() ? 0 : 1)
+          .animation({
+            duration: this.modelsAddBottomActive() ? 90 : 150,
+            delay: this.modelsAddBottomActive() ? 0 : 90,
+            curve: Curve.EaseInOut
+          })
+          .hitTestBehavior(HitTestMode.None)
+        }
+        .width('100%')
+        .height('100%')
       }
       .height(50)
       .width('100%')
       .padding(0)
-      .backgroundColor(Color.Transparent)
-      .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
-      .onClick(() => { this.openModelsPage('add'); })
+      .backgroundColor(!this.modelsAddBottomActive() && this.modelDefaultDone
+        ? (this.nativeDark ? '#332F9E63' : '#CCEAF6EF')
+        : Color.Transparent)
+      .systemMaterial(!this.modelsAddBottomActive() && this.modelDefaultDone
+        ? undefined
+        : actionButtonMaterial(this.systemAccentTint()))
+      .onClick(() => {
+        if (this.modelsAddBottomActive()) {
+          this.openModelsPage('add');
+        } else {
+          this.onSetDefaultClick();
+        }
+      })
     }
     .width('100%')
     .height('100%')
@@ -15225,11 +15230,11 @@ export struct MobileShell {
   }
 
   @Builder
-  ModelsAddButton() {
+  ModelFlowActionButton() {
     HdsTabs() {
       TabContent() {
       }
-      .tabBar(this.ModelsAddTabBar())
+      .tabBar(this.ModelFlowActionTabBar())
     }
     .width('100%')
     .height(72)
@@ -16067,10 +16072,9 @@ export struct MobileShell {
       } else if (this.sheet === 'account') {
         this.AccountSheetStack()
       }
-      if (this.sheet === 'model' && !this.modelPickShowList && this.modelPickModel.length > 0) {
-        this.ModelDefaultButton()
-      }
-      if (this.sheet === 'permission' && this.permissionTarget === 'default'
+      if (this.modelsAddBottomActive() || this.modelDefaultBottomActive()) {
+        this.ModelFlowActionButton()
+      } else if (this.sheet === 'permission' && this.permissionTarget === 'default'
         && !this.permissionConfirmOpen && this.permissionOptionsFor('default').length > 0) {
         this.PermissionDefaultButton()
       } else if (this.sheet === 'permission' && this.permissionConfirmOpen) {
@@ -16086,8 +16090,6 @@ export struct MobileShell {
       } else if (this.sheet === 'settings' && this.settingsTab === 'diagnostics'
         && this.diagnosticsPage.length === 0) {
         this.DiagnosticsActionButton()
-      } else if (this.sheet === 'modelsettings' && this.modelsPage.length === 0) {
-        this.ModelsAddButton()
       }
     }
     .width('100%')
