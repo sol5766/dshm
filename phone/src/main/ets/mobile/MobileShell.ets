@@ -716,6 +716,8 @@ export struct MobileShell {
   @State private pendingArchivedIds: string[] = [];
   @State private pendingUnarchivedIds: string[] = [];
   @State private showArchived: boolean = false;
+  /** 会话页各工作区分组的折叠状态 key（会话/归档分开记）。 */
+  @State private collapsedGroupKeys: string[] = [];
   @State private openedGroupCwd: string = '';
   @State private openedGroupArchived: boolean = false;
   @State private archivedGroups: SessionGroup[] = [];
@@ -7763,30 +7765,63 @@ export struct MobileShell {
     };
   }
 
+  private sessionGroupKey(group: SessionGroup): string {
+    const scope: string = this.showArchived ? 'a' : 's';
+    return `${scope}:${group.cwd.length > 0 ? group.cwd : '__default__'}`;
+  }
+
+  private isGroupCollapsed(group: SessionGroup): boolean {
+    return this.collapsedGroupKeys.indexOf(this.sessionGroupKey(group)) >= 0;
+  }
+
+  private toggleGroupCollapsed(group: SessionGroup): void {
+    const key: string = this.sessionGroupKey(group);
+    if (this.collapsedGroupKeys.indexOf(key) >= 0) {
+      this.collapsedGroupKeys = this.collapsedGroupKeys.filter((k: string): boolean => k !== key);
+    } else {
+      this.collapsedGroupKeys = this.collapsedGroupKeys.concat([key]);
+    }
+  }
+
   @Builder
   SessionGroupHeader(group: SessionGroup) {
-    Row({ space: 6 }) {
+    Row({ space: 8 }) {
       SymbolGlyph($r('sys.symbol.folder'))
-        .fontSize(13)
-        .fontColor([Light.TEXT_SECONDARY])
+        .fontSize(14)
+        .fontColor([Light.ACCENT])
       Text(group.label)
         .fontSize(13)
         .fontWeight(600)
         .letterSpacing(0.2)
-        .fontColor(Light.TEXT_SECONDARY)
+        .fontColor(Light.TEXT)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
       Text(`${group.sessions.length}`)
         .fontSize(11)
-        .fontColor(Light.TEXT_TERTIARY)
+        .fontWeight(500)
+        .fontColor(Light.TEXT_SECONDARY)
+        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+        .borderRadius(9)
+        .backgroundColor(this.nativeDark ? '#24FFFFFF' : '#12000000')
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(12)
+        .fontWeight(FontWeight.Bold)
+        .fontColor([Light.TEXT_TERTIARY])
+        .rotate({ angle: this.isGroupCollapsed(group) ? 0 : 90 })
+        .animation({ duration: 200, curve: Curve.FastOutSlowIn })
     }
     .width('100%')
-    .padding({ left: 10, right: 10, top: 6, bottom: 8 })
-    .borderRadius(12)
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .borderRadius(14)
     .backgroundColor(Light.BG)
     .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#B3000000' : '#CCFFFFFF', false))
     .alignItems(VerticalAlign.Center)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.985 })
+    .accessibilityText(`${group.label}，${group.sessions.length} 个会话，${this.isGroupCollapsed(group) ? '已折叠' : '已展开'}`)
+    .onClick(() => {
+      this.toggleGroupCollapsed(group);
+    })
   }
 
   @Builder
@@ -7839,12 +7874,14 @@ export struct MobileShell {
         }
         ForEach(this.showArchived ? this.archivedGroups : this.sessionGroups, (group: SessionGroup) => {
           ListItemGroup({ header: this.SessionGroupHeader(group) }) {
-            ForEach(group.sessions, (item: SessionListItem, index: number) => {
-              ListItem() {
-                this.SessionCompactRow(item, index === 0, index === group.sessions.length - 1)
-              }
-              .swipeAction(this.sessionSwipeAction(item))
-            }, (item: SessionListItem) => `session:${item.id}`)
+            if (!this.isGroupCollapsed(group)) {
+              ForEach(group.sessions, (item: SessionListItem, index: number) => {
+                ListItem() {
+                  this.SessionCompactRow(item, index === 0, index === group.sessions.length - 1)
+                }
+                .swipeAction(this.sessionSwipeAction(item))
+              }, (item: SessionListItem) => `session:${item.id}`)
+            }
           }
         }, (group: SessionGroup) => `${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.groupsVersion}`)
       }
