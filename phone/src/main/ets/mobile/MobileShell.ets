@@ -504,6 +504,8 @@ export struct MobileShell {
   @State private modelTarget: string = 'session';
   /** 设置子页标识（设置项已整合到“我的”页，不再有抽屉里的设置中心首页）。 */
   @State private settingsTab: string = '';
+  /** 模型设置子页标识：'' = 首页，models = 可用模型，providers = 模型提供方。 */
+  @State private modelsPage: string = '';
   @State private credentialEditing: string = '';
   @State private credentialDraft: string = '';
   @State private credentialBusy: boolean = false;
@@ -1547,6 +1549,7 @@ export struct MobileShell {
   private openModelsSheet(): void {
     this.settingsNote = '';
     this.notice = '';
+    this.modelsPage = '';
     this.hub.refreshSettings().catch((_err: Object) => {});
     this.hub.loadStaticFacts().catch((_err: Object) => {});
     this.showSheet('modelsettings');
@@ -1570,6 +1573,25 @@ export struct MobileShell {
     this.notice = '';
     this.hub.loadStaticFacts().catch((_err: Object) => {});
     this.showSheet('plugins');
+  }
+
+  /** 打开模型设置的二级页（models=可用模型，providers=模型提供方）。 */
+  private openModelsPage(page: string): void {
+    this.modelsPage = page;
+  }
+
+  private modelsHomeActive(): boolean {
+    return this.sheet === 'modelsettings' && this.modelsPage.length === 0;
+  }
+
+  private modelsSubActive(page: string): boolean {
+    return this.sheet === 'modelsettings' && this.modelsPage === page;
+  }
+
+  private defaultModelSummary(): string {
+    const name: string = this.defaultModelName();
+    const effort: string = this.defaultModelEffortLabel();
+    return effort.length > 0 ? `${name} · ${effort}` : name;
   }
 
   private openAddModelSheet(): void {
@@ -3482,6 +3504,7 @@ export struct MobileShell {
     this.composerRevealStep = 0;
     this.sheet = '';
     this.settingsTab = '';
+    this.modelsPage = '';
     this.clearModelPickSubpage();
     this.clearPermissionSheetState();
   }
@@ -3590,6 +3613,12 @@ export struct MobileShell {
       return '会话权限';
     }
     if (this.sheet === 'modelsettings') {
+      if (this.modelsPage === 'models') {
+        return '可用模型';
+      }
+      if (this.modelsPage === 'providers') {
+        return '模型提供方';
+      }
       return '模型设置';
     }
     if (this.sheet === 'plugins') {
@@ -3652,7 +3681,13 @@ export struct MobileShell {
         : '选择当前新会话的权限模式';
     }
     if (this.sheet === 'modelsettings') {
-      return '默认模型、自定义模型提供方与模型目录';
+      if (this.modelsPage === 'models') {
+        return '点选模型可调整思考强度或设为默认';
+      }
+      if (this.modelsPage === 'providers') {
+        return '自定义路由、端点与凭据引用';
+      }
+      return '默认模型、可用模型与自定义提供方';
     }
     if (this.sheet === 'plugins') {
       return '查看已安装插件的启用状态与运行阶段';
@@ -3799,6 +3834,9 @@ export struct MobileShell {
     if (this.sheet === 'addmodel' || this.sheet === 'goal' || this.accountWebVisible()) {
       return true;
     }
+    if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
+      return true;
+    }
     if (this.sheet === 'model' && this.modelPickShowList) {
       return true;
     }
@@ -3821,6 +3859,10 @@ export struct MobileShell {
     }
     if (this.sheet === 'addmodel') {
       this.sheet = 'modelsettings';
+      return;
+    }
+    if (this.sheet === 'modelsettings' && this.modelsPage.length > 0) {
+      this.modelsPage = '';
       return;
     }
     if (this.sheet === 'goal') {
@@ -11650,78 +11692,76 @@ export struct MobileShell {
     .width('100%')
   }
 
-  @Builder
-  SettingsModelsContent() {
-    Scroll() {
-      Column({ space: 16 }) {
-        // 默认模型主卡：简洁展示当前启动默认值与更换入口
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            Text('默认模型')
-              .fontSize(12)
-              .fontWeight(600)
-              .letterSpacing(0.3)
-              .fontColor(Light.ACCENT)
-            if (this.defaultModelEffortLabel().length > 0) {
-              Text(this.defaultModelEffortLabel())
-                .fontSize(11)
-                .fontWeight(600)
-                .fontColor(Light.ACCENT)
-                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-                .borderRadius(9)
-                .backgroundColor(this.nativeDark ? '#20304A' : '#E6EEFF')
-            }
-            Blank()
-            Row({ space: 3 }) {
-              Text('更换')
-                .fontSize(13)
-                .fontWeight(600)
-                .fontColor(Light.ACCENT)
-              SymbolGlyph($r('sys.symbol.chevron_right'))
-                .fontSize(11)
-                .fontColor([Light.ACCENT])
-            }
-            .height(34)
-            .padding({ left: 12, right: 9 })
-            .borderRadius(17)
-            .backgroundColor(this.nativeDark ? '#20304A' : '#E6EEFF')
-            .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => { this.openModelSheet('default'); })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-
-          Text(this.defaultModelName())
-            .fontSize(19)
+@Builder
+  ModelsHomeRow(title: string, subtitle: string, action: string, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
+        Column({ space: 3 }) {
+          Text(title)
+            .fontSize(16)
             .fontWeight(600)
-            .letterSpacing(0.1)
             .fontColor(Light.TEXT)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Text('仅决定 App 启动时默认选择的模型')
+          Text(subtitle)
             .fontSize(11)
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
+      }
+      .width('100%')
+      .height(64)
+      .padding({ left: 18, right: 16 })
+      .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => {
+        if (action === 'default') {
+          this.openModelSheet('default');
+        } else {
+          this.openModelsPage(action);
+        }
+      })
+
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 18, right: 18 })
+      }
+    }
+    .width('100%')
+  }
+
+  /** 模型设置首页：极简三行入口，模型目录与提供方明细收进子页。 */
+  @Builder
+  SettingsModelsContent() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column() {
+          this.ModelsHomeRow('默认模型', this.defaultModelSummary(), 'default', false)
+          this.ModelsHomeRow('可用模型',
+            this.snap.models.length > 0 ? `${this.snap.models.length} 个模型可选` : '连接 Host 后读取模型目录',
+            'models', false)
+          this.ModelsHomeRow('模型提供方',
+            this.snap.piAiProviders.length > 0
+              ? `${this.snap.piAiProviders.length} 个自定义提供方` : '未配置自定义提供方',
+            'providers', true)
         }
         .width('100%')
-        .padding({ left: 16, right: 14, top: 12, bottom: 14 })
-        .borderRadius(24)
-        .linearGradient({
-          angle: 135,
-          colors: NATIVE_DARK
-            ? [['#1C2A45', 0], ['#25213D', 1]]
-            : [['#EFF5FF', 0], ['#F5F1FF', 1]]
-        })
-        .border({ width: 0.8, color: NATIVE_DARK ? '#355386' : '#CEDEFF' })
-        .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
-        .alignItems(HorizontalAlign.Start)
+        .borderRadius(22)
+        .clip(true)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
-        .translate({ y: this.sheetReveal ? 0 : 12 })
-        .animation({ duration: 420, curve: curves.springMotion(0.36, 0.86) })
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
         if (this.settingsNote.length > 0) {
           Row({ space: 8 }) {
@@ -11742,43 +11782,36 @@ export struct MobileShell {
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
 
-        Row({ space: 8 }) {
-          Text('可用模型')
-            .fontSize(13)
-            .fontWeight(600)
-            .fontColor(Light.TEXT_SECONDARY)
-          Text(`${this.snap.models.length}`)
-            .fontSize(11)
-            .fontWeight(600)
-            .fontColor(Light.TEXT_TERTIARY)
-            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-            .borderRadius(9)
-            .backgroundColor(this.nativeDark ? '#222533' : '#E9EBF0')
-          Blank()
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(12)
-              .fontColor([Light.ACCENT])
-            Text('添加提供方')
-              .fontSize(12)
-              .fontWeight(600)
-              .fontColor(Light.ACCENT)
-          }
-          .height(34)
-          .padding({ left: 10, right: 12 })
-          .borderRadius(17)
-          .backgroundColor(Light.ACCENT_SOFT)
-          .alignItems(VerticalAlign.Center)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-          .onClick(() => { this.openAddModelSheet(); })
-        }
-        .width('100%')
-        .padding({ left: 4, right: 2 })
-        .alignItems(VerticalAlign.Center)
-        .opacity(this.sheetReveal ? 1 : 0)
-        .translate({ y: this.sheetReveal ? 0 : 14 })
-        .animation({ duration: 420, delay: 50, curve: curves.springMotion(0.36, 0.86) })
+        Text('默认模型仅决定启动初始选择，其余内容在子页管理。')
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+          .padding({ left: 4, right: 4 })
+          .opacity(this.sheetReveal ? 1 : 0)
+          .translate({ y: this.sheetReveal ? 0 : 12 })
+          .animation({ duration: 420, delay: 110, curve: curves.springMotion(0.36, 0.86) })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+    .onAppear(() => {
+      this.startSheetReveal();
+    })
+    .onDisAppear(() => {
+      this.stopSheetReveal();
+    })
+  }
 
+  /** 可用模型子页：按提供方分组的极简模型列表。 */
+  @Builder
+  ModelsListPage() {
+    Scroll() {
+      Column({ space: 12 }) {
         if (this.snap.models.length === 0) {
           this.WebEmptyCard(WebUiGlyph.MODEL, '暂无模型', '连接 Host 后自动读取模型目录与提供方。')
         } else {
@@ -11806,40 +11839,69 @@ export struct MobileShell {
             .alignItems(HorizontalAlign.Start)
             .opacity(this.sheetReveal ? 1 : 0)
             .translate({ y: this.sheetReveal ? 0 : 16 })
-            .animation({ duration: 420, delay: 90 + index * 45, curve: curves.springMotion(0.36, 0.86) })
+            .animation({ duration: 420, delay: 60 + index * 45, curve: curves.springMotion(0.36, 0.86) })
           }, (group: ModelProviderGroup) => `settings-provider-group:${group.key}`)
         }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
 
-        if (this.snap.providerCatalog.length > 0) {
-          Text(`已注册：${this.snap.providerCatalog.join(' · ')}`)
-            .fontSize(11)
-            .lineHeight(16)
-            .fontColor(Light.TEXT_TERTIARY)
-            .width('100%')
-            .padding({ left: 4 })
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
+  /** 模型提供方子页：添加入口、自定义提供方明细与已注册列表。 */
+  @Builder
+  ModelsProvidersPage() {
+    Scroll() {
+      Column({ space: 12 }) {
+        Column() {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(16)
+                .fontColor([Light.ACCENT])
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(10)
+            .backgroundColor(Light.ACCENT_SOFT)
 
-        Row({ space: 8 }) {
-          Text('模型提供方')
-            .fontSize(13)
-            .fontWeight(600)
-            .fontColor(Light.TEXT_SECONDARY)
-          Text(`${this.snap.piAiProviders.length}`)
-            .fontSize(11)
-            .fontWeight(600)
-            .fontColor(Light.TEXT_TERTIARY)
-            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-            .borderRadius(9)
-            .backgroundColor(this.nativeDark ? '#222533' : '#E9EBF0')
+            Column({ space: 2 }) {
+              Text('添加模型提供方')
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(Light.TEXT)
+              Text('声明 pi-ai 目录之外的中转站或自部署服务')
+                .fontSize(11)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(13)
+              .fontColor([Light.TEXT_TERTIARY])
+          }
+          .width('100%')
+          .height(64)
+          .padding({ left: 16, right: 16 })
+          .alignItems(VerticalAlign.Center)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .onClick(() => { this.openAddModelSheet(); })
         }
         .width('100%')
-        .padding({ left: 4, right: 2 })
-        .alignItems(VerticalAlign.Center)
+        .borderRadius(22)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         .opacity(this.sheetReveal ? 1 : 0)
-        .translate({ y: this.sheetReveal ? 0 : 14 })
-        .animation({ duration: 420, delay: 140, curve: curves.springMotion(0.36, 0.86) })
+        .translate({ y: this.sheetReveal ? 0 : 16 })
+        .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
 
         if (this.snap.piAiProviders.length === 0) {
           Row({ space: 12 }) {
@@ -11852,7 +11914,8 @@ export struct MobileShell {
             .height(40)
             .borderRadius(13)
             .backgroundColor(this.nativeDark ? '#222533' : '#F1F3F7')
-            Text('未检测到自定义模型提供方路由；可在官方 DSH 界面的模型设置中新增。')
+
+            Text('未配置自定义模型提供方。')
               .fontSize(12)
               .lineHeight(18)
               .fontColor(Light.TEXT_SECONDARY)
@@ -11866,7 +11929,7 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
           .opacity(this.sheetReveal ? 1 : 0)
           .translate({ y: this.sheetReveal ? 0 : 16 })
-          .animation({ duration: 420, delay: 170, curve: curves.springMotion(0.36, 0.86) })
+          .animation({ duration: 420, delay: 100, curve: curves.springMotion(0.36, 0.86) })
         } else {
           Column() {
             ForEach(this.snap.piAiProviders, (provider: PiAiProviderView, index: number) => {
@@ -11925,22 +11988,30 @@ export struct MobileShell {
           .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
           .opacity(this.sheetReveal ? 1 : 0)
           .translate({ y: this.sheetReveal ? 0 : 16 })
-          .animation({ duration: 420, delay: 170, curve: curves.springMotion(0.36, 0.86) })
+          .animation({ duration: 420, delay: 100, curve: curves.springMotion(0.36, 0.86) })
+        }
+
+        if (this.snap.providerCatalog.length > 0) {
+          Text(`已注册：${this.snap.providerCatalog.join(' · ')}`)
+            .fontSize(11)
+            .lineHeight(16)
+            .fontColor(Light.TEXT_TERTIARY)
+            .width('100%')
+            .padding({ left: 4, right: 4 })
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .opacity(this.sheetReveal ? 1 : 0)
+            .translate({ y: this.sheetReveal ? 0 : 12 })
+            .animation({ duration: 420, delay: 140, curve: curves.springMotion(0.36, 0.86) })
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
     }
     .width('100%')
     .layoutWeight(1)
     .align(Alignment.TopStart)
     .scrollBar(BarState.Off)
-    .onAppear(() => {
-      this.startSheetReveal();
-    })
-    .onDisAppear(() => {
-      this.stopSheetReveal();
-    })
   }
 
   @Builder
@@ -14628,7 +14699,7 @@ export struct MobileShell {
       })
   }
 
-  /** 模型设置 <-> 添加模型提供方 子页滑动容器。 */
+  /** 模型设置首页 <-> 可用模型 / 模型提供方 / 添加模型提供方 子页滑动容器。 */
   @Builder
   ModelsSettingsStack() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -14637,14 +14708,44 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
-      .translate({ x: this.sheet === 'addmodel' ? '-28%' : '0%' })
+      .translate({ x: this.modelsHomeActive() ? '0%' : '-28%' })
       .scale({
-        x: this.sheet === 'addmodel' ? 0.96 : 1,
-        y: this.sheet === 'addmodel' ? 0.96 : 1
+        x: this.modelsHomeActive() ? 1 : 0.96,
+        y: this.modelsHomeActive() ? 1 : 0.96
       })
-      .opacity(this.sheet === 'addmodel' ? 0 : 1)
+      .opacity(this.modelsHomeActive() ? 1 : 0)
       .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
-      .hitTestBehavior(this.sheet === 'addmodel' ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+      .hitTestBehavior(this.modelsHomeActive() ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.ModelsListPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelsSubActive('models') ? '0%' : (this.sheet === 'addmodel' ? '-28%' : '28%') })
+      .scale({
+        x: this.modelsSubActive('models') ? 1 : 0.96,
+        y: this.modelsSubActive('models') ? 1 : 0.96
+      })
+      .opacity(this.modelsSubActive('models') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.modelsSubActive('models')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.ModelsProvidersPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.modelsSubActive('providers') ? '0%' : (this.sheet === 'addmodel' ? '-28%' : '28%') })
+      .scale({
+        x: this.modelsSubActive('providers') ? 1 : 0.96,
+        y: this.modelsSubActive('providers') ? 1 : 0.96
+      })
+      .opacity(this.modelsSubActive('providers') ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.modelsSubActive('providers')
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
 
       Column() {
         this.AddModelSheetContent()
