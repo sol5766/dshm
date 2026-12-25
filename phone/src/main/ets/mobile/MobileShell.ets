@@ -9979,6 +9979,43 @@ export struct MobileShell {
     .alignItems(VerticalAlign.Center)
   }
 
+  /** 任务页顶部指标卡：图标 + 数值 + 说明，两张等宽并排。 */
+  @Builder
+  TaskMetricTile(icon: Resource, color: string, soft: string, count: number, label: string) {
+    Row({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph(icon)
+          .fontSize(16)
+          .fontColor([color])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(12)
+      .backgroundColor(soft)
+      Column({ space: 1 }) {
+        Text(`${count}`)
+          .fontSize(22)
+          .fontWeight(700)
+          .letterSpacing(-0.3)
+          .fontColor(Light.TEXT)
+        Text(label)
+          .fontSize(10.5)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+    }
+    .layoutWeight(1)
+    .padding({ left: 12, right: 10, top: 12, bottom: 12 })
+    .borderRadius(20)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
+    .alignItems(VerticalAlign.Center)
+  }
+
   @Builder
   TasksTab() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -10018,70 +10055,21 @@ export struct MobileShell {
         .padding({ left: 4, right: 4, top: 2, bottom: 2 })
         .alignItems(VerticalAlign.Center)
 
-        Row() {
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(15)
-                .fontColor([Light.ACCENT])
-            }
-            .width(34)
-            .height(34)
-            .borderRadius(12)
-            .backgroundColor(Light.ACCENT_SOFT)
-            Column({ space: 1 }) {
-              Text(`${this.mainRunningSessions().length}`)
-                .fontSize(22)
-                .fontWeight(700)
-                .letterSpacing(-0.3)
-                .fontColor(Light.TEXT)
-              Text('运行中会话')
-                .fontSize(10.5)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-          }
-          .layoutWeight(1)
-          Divider()
-            .vertical(true)
-            .height(32)
-            .strokeWidth(0.5)
-            .color(Light.DIVIDER)
-          Row({ space: 10 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.person_2'))
-                .fontSize(15)
-                .fontColor([Light.SUCCESS])
-            }
-            .width(34)
-            .height(34)
-            .borderRadius(12)
-            .backgroundColor(Light.SUCCESS_SOFT)
-            Column({ space: 1 }) {
-              Text(`${this.activeSubagentCount()}`)
-                .fontSize(22)
-                .fontWeight(700)
-                .letterSpacing(-0.3)
-                .fontColor(Light.TEXT)
-              Text('活跃子智能体')
-                .fontSize(10.5)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-          }
-          .layoutWeight(1)
-          .padding({ left: 12 })
+        Row({ space: 10 }) {
+          this.TaskMetricTile($r('sys.symbol.checkmark_circle'), Light.ACCENT, Light.ACCENT_SOFT,
+            this.mainRunningSessions().length, '运行中会话')
+          this.TaskMetricTile($r('sys.symbol.person_2'), Light.SUCCESS, Light.SUCCESS_SOFT,
+            this.activeSubagentCount(), '活跃子智能体')
         }
         .width('100%')
-        .padding({ left: 14, right: 14, top: 13, bottom: 13 })
-        .borderRadius(22)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.BORDER })
-        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-        .alignItems(VerticalAlign.Center)
+        .alignItems(VerticalAlign.Top)
 
         this.StatusHint()
 
+        if (this.mainRunningSessions().length === 0 && this.activeSubagentCount() === 0) {
+          this.EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
+            '会话开始运行或委派子智能体后，会实时显示在这里。')
+        } else {
         this.SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
         if (this.mainRunningSessions().length === 0) {
           this.TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
@@ -10117,13 +10105,20 @@ export struct MobileShell {
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
                         .layoutWeight(1)
-                      Text('运行中')
-                        .fontSize(11)
-                        .fontWeight(500)
-                        .fontColor(Light.SUCCESS)
-                        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-                        .borderRadius(9)
-                        .backgroundColor(Light.SUCCESS_SOFT)
+                      Row({ space: 4 }) {
+                        Circle()
+                          .width(5)
+                          .height(5)
+                          .fill(Light.SUCCESS)
+                        Text('运行中')
+                          .fontSize(11)
+                          .fontWeight(500)
+                          .fontColor(Light.SUCCESS)
+                      }
+                      .padding({ left: 7, right: 8, top: 3, bottom: 3 })
+                      .borderRadius(10)
+                      .backgroundColor(Light.SUCCESS_SOFT)
+                      .alignItems(VerticalAlign.Center)
                     }
                     .width('100%')
                     .alignItems(VerticalAlign.Center)
@@ -10197,13 +10192,20 @@ export struct MobileShell {
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
-                        Text('运行中')
-                          .fontSize(11)
-                          .fontWeight(500)
-                          .fontColor(Light.SUCCESS)
-                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                          .borderRadius(8)
-                          .backgroundColor(Light.SUCCESS_SOFT)
+                        Row({ space: 4 }) {
+                          Circle()
+                            .width(5)
+                            .height(5)
+                            .fill(Light.SUCCESS)
+                          Text('运行中')
+                            .fontSize(11)
+                            .fontWeight(500)
+                            .fontColor(Light.SUCCESS)
+                        }
+                        .padding({ left: 7, right: 8, top: 3, bottom: 3 })
+                        .borderRadius(10)
+                        .backgroundColor(Light.SUCCESS_SOFT)
+                        .alignItems(VerticalAlign.Center)
                       }
                       .width('100%')
                       .alignItems(VerticalAlign.Center)
@@ -10216,6 +10218,9 @@ export struct MobileShell {
                     }
                     .alignItems(HorizontalAlign.Start)
                     .layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_right'))
+                      .fontSize(12)
+                      .fontColor([Light.TEXT_TERTIARY])
                   }
                   .width('100%')
                   .padding({ left: 14, right: 14, top: 12, bottom: 12 })
@@ -10311,6 +10316,7 @@ export struct MobileShell {
             }
             .width('100%')
           }
+        }
         }
       }
       .width('100%')
