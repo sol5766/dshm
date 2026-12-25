@@ -642,6 +642,8 @@ export struct MobileShell {
   private derivedSubagentTrajectory: TrajectoryItem[] = [];
   private derivedVisiblePlugins: PluginItem[] = [];
   private derivedGeneralGroups: SettingGroup[] = [];
+  private modelGroupsReady: boolean = false;
+  private cachedModelProviderGroups: ModelProviderGroup[] = [];
   @State private activeSessionCountValue: number = 0;
   @State private archivedSessionCountValue: number = 0;
   private openedGroupCacheKey: string = '';
@@ -2322,6 +2324,7 @@ export struct MobileShell {
     this.entriesReady = false;
     this.pendingReady = false;
     this.derivedReady = false;
+    this.modelGroupsReady = false;
     this.snapshotVersion++;
     this.snap = snapshot;
     this.publishActiveSession(snapshot);
@@ -2734,6 +2737,12 @@ export struct MobileShell {
     for (let i = 0; i < archivedGroups.length; i++) {
       archivedCount += archivedGroups[i].sessions.length;
     }
+    // 分组内容与现有完全一致时不重置数据源，避免流式输出等无关快照让整表重建。
+    if (activeCount === this.activeSessionCountValue && archivedCount === this.archivedSessionCountValue
+      && this.sameSessionGroups(activeGroups, this.sessionGroups)
+      && this.sameSessionGroups(archivedGroups, this.archivedGroups)) {
+      return;
+    }
     this.activeSessionCountValue = activeCount;
     this.archivedSessionCountValue = archivedCount;
     this.sessionGroups = activeGroups;
@@ -2741,6 +2750,42 @@ export struct MobileShell {
     // LazyForEach 只绑定单一数据源：按当前分段（会话/归档）同步可见分组，切换分段时由 setShowArchived 刷新。
     this.sessionGroupSource.setData(this.showArchived ? archivedGroups : activeGroups);
     this.groupsVersion++;
+  }
+
+  private sameSessionGroupRow(a: SessionListItem, b: SessionListItem): boolean {
+    return a.id === b.id && a.title === b.title && a.blank === b.blank && a.running === b.running
+      && a.updatedAt === b.updatedAt && a.cwd === b.cwd && a.origin === b.origin
+      && a.parentSessionId === b.parentSessionId;
+  }
+
+  private sameSessionGroups(next: SessionGroup[], prev: SessionGroup[]): boolean {
+    if (next.length !== prev.length) {
+      return false;
+    }
+    for (let i = 0; i < next.length; i++) {
+      const a: SessionGroup = next[i];
+      const b: SessionGroup = prev[i];
+      if (a.cwd !== b.cwd || a.label !== b.label || a.sessions.length !== b.sessions.length) {
+        return false;
+      }
+      for (let j = 0; j < a.sessions.length; j++) {
+        if (!this.sameSessionGroupRow(a.sessions[j], b.sessions[j])) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** 分组行的懒加载键：只随该分组标题、会话内容和折叠状态变化，未变化的分组不重建。 */
+  private sessionGroupLazyKey(group: SessionGroup): string {
+    const scope: string = this.showArchived ? 'a' : 's';
+    let signature: string = '';
+    for (let i = 0; i < group.sessions.length; i++) {
+      const item: SessionListItem = group.sessions[i];
+      signature += `${item.id}:${item.updatedAt}:${item.title}:${item.blank ? '1' : '0'}:${item.running ? '1' : '0'};`;
+    }
+    return `${scope}|${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.isGroupCollapsed(group) ? 'c' : 'o'}|${signature}`;
   }
 
   private onSessionQueryChanged(): void {
@@ -4571,7 +4616,11 @@ export struct MobileShell {
       && model.provider === this.currentModelProvider;
   }
 
+  /** 模型按提供商分组：同一快照内复用结果，避免多个选择列表在每次渲染时重复分组。 */
   private modelProviderGroups(): ModelProviderGroup[] {
+    if (this.modelGroupsReady) {
+      return this.cachedModelProviderGroups;
+    }
     const groups: ModelProviderGroup[] = [];
     for (let i: number = 0; i < this.snap.models.length; i++) {
       const model: ModelOption = this.snap.models[i];
@@ -4592,6 +4641,8 @@ export struct MobileShell {
       }
       groups[found].models.push(model);
     }
+    this.cachedModelProviderGroups = groups;
+    this.modelGroupsReady = true;
     return groups;
   }
 
@@ -7707,6 +7758,8 @@ export struct MobileShell {
     } else {
       this.collapsedGroupKeys = this.collapsedGroupKeys.concat([key]);
     }
+    // 折叠状态参与分组懒加载键，主动刷新可见分组只重建被切换的那一组。
+    this.sessionGroupSource.setData(this.showArchived ? this.archivedGroups : this.sessionGroups);
   }
 
   @Builder
@@ -7814,11 +7867,12 @@ export struct MobileShell {
               }, (item: SessionListItem) => `session:${item.id}`)
             }
           }
-        }, (group: SessionGroup) => `${this.showArchived ? 'a' : 's'}|${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.groupsVersion}`)
+        }, (group: SessionGroup) => this.sessionGroupLazyKey(group))
       }
       .width('100%')
       .height('100%')
       .padding({ left: 16, right: 16 })
+      .cachedCount(3)
       // 用 contentStart/EndOffset 预留悬浮控件空间，避免 padding 收缩绘制区把内容裁在 HdsTabs 上方
       .contentStartOffset(78)
       .contentEndOffset(110)
@@ -8047,7 +8101,6 @@ export struct MobileShell {
                 codeBackground: Light.SURFACE_ALT,
                 dividerColor: Light.DIVIDER
               })
-                .width('100%')
             } else if (item.reasoning.length === 0) {
               Text(item.streaming ? '正在思考…' : '（空消息）')
                 .fontSize(13)
@@ -8373,7 +8426,6 @@ export struct MobileShell {
             codeBackground: Light.SURFACE_ALT,
             dividerColor: Light.DIVIDER
           })
-            .width('100%')
         } else if (entry.tools.length === 0 && entry.errors.length === 0) {
           Text(entry.streaming ? '正在思考…' : '（无文本回复）')
             .fontSize(13)
@@ -8786,6 +8838,7 @@ export struct MobileShell {
           top: this.snap.goalText.length > 0 && this.detailGoalHeight > 0
             ? this.detailGoalHeight + 8 : 68
         })
+        .cachedCount(2)
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
         .onScrollIndex((_start: number, end: number, _center: number) => {
