@@ -1631,20 +1631,17 @@ export struct MobileShell {
     return this.sheet === 'modelsettings' && this.modelsPage === page;
   }
 
-  /** 打开通用设置分组子页；标题直接使用 Host 分组名，渲染时映射为中文标题。 */
-  private openGeneralPage(page: string): void {
+  /** 直接打开某个 General 分组对应的独立浮窗（每个分组一个浮窗，不再经过通用设置首页）。 */
+  private openGeneralGroupSheet(groupTitle: string): void {
+    this.settingsNote = '';
+    this.notice = '';
     this.settingEditKey = '';
     this.settingEditDraft = '';
-    this.settingsNote = '';
-    this.generalPage = page;
-  }
-
-  private generalHomeActive(): boolean {
-    return this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length === 0;
-  }
-
-  private generalSubActive(): boolean {
-    return this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length > 0;
+    this.hub.refreshSettings().catch((_err: Object) => {});
+    this.settingsTab = 'general';
+    this.generalPage = groupTitle;
+    this.diagnosticsPage = '';
+    this.showSheet('settings');
   }
 
   private openDiagnosticsPage(page: string): void {
@@ -3952,9 +3949,6 @@ export struct MobileShell {
     if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       return true;
     }
-    if (this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length > 0) {
-      return true;
-    }
     if (this.sheet === 'model' && (this.modelPickShowList || this.modelFromSettings)) {
       return true;
     }
@@ -3989,13 +3983,6 @@ export struct MobileShell {
     }
     if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       this.diagnosticsPage = '';
-      return;
-    }
-    if (this.sheet === 'settings' && this.settingsTab === 'general' && this.generalPage.length > 0) {
-      this.settingEditKey = '';
-      this.settingEditDraft = '';
-      this.settingsNote = '';
-      this.generalPage = '';
       return;
     }
     if (this.sheet === 'goal') {
@@ -5382,7 +5369,7 @@ export struct MobileShell {
   }
 
   private generalPageSubtitle(): string {
-    return this.generalPage.length > 0 ? this.generalGroupSummary(this.generalPage) : '字体、区域、会话与聊天显示';
+    return this.generalPage.length > 0 ? this.generalGroupSummary(this.generalPage) : 'Host 通用设置';
   }
 
   private generalActiveItems(): SettingItem[] {
@@ -9472,6 +9459,10 @@ export struct MobileShell {
   }
 
   private onMeFeature(action: string): void {
+    if (action.startsWith('general:')) {
+      this.openGeneralGroupSheet(action.substring(8));
+      return;
+    }
     if (action === 'models') {
       this.openModelsSheet();
     } else if (action === 'theme') {
@@ -9489,7 +9480,9 @@ export struct MobileShell {
     } else if (action === 'credentials') {
       this.openSettingsSubpage('credentials');
     } else if (action === 'general') {
-      this.openSettingsSubpage('general');
+      if (this.generalGroups().length > 0) {
+        this.openGeneralGroupSheet(this.generalGroups()[0].title);
+      }
     } else if (action === 'usage') {
       this.openSettingsSubpage('usage');
     } else if (action === 'diagnostics') {
@@ -10341,10 +10334,25 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
+        if (this.generalGroups().length > 0) {
+          this.SectionTitle('通用设置', '')
+          Column() {
+            ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
+              this.MeFeatureRow('general', this.generalGroupLabel(group.title), `general:${group.title}`)
+              if (index < this.generalGroups().length - 1) {
+                Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+              }
+            }, (group: SettingGroup) => group.title)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 0.5, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        }
+
         this.SectionTitle('系统与运行', '')
         Column() {
-          this.MeFeatureRow('general', '通用设置', 'general')
-          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
           this.MeFeatureRow('usage', '用量统计', 'usage')
           Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
           this.MeFeatureRow('diagnostics', '诊断与日志', 'diagnostics')
@@ -12964,96 +12972,14 @@ export struct MobileShell {
     }
   }
 
-  @Builder
-  GeneralHomeRow(title: string, subtitle: string, page: string, last: boolean) {
-    Column() {
-      Row({ space: 8 }) {
-        Column({ space: 3 }) {
-          Text(title)
-            .fontSize(16)
-            .fontWeight(600)
-            .fontColor(Light.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(subtitle)
-            .fontSize(11)
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(13)
-          .fontColor([Light.TEXT_TERTIARY])
-      }
-      .width('100%')
-      .height(64)
-      .padding({ left: 18, right: 16 })
-      .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
-      .onClick(() => { this.openGeneralPage(page); })
-
-      if (!last) {
-        Divider()
-          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
-          .strokeWidth(0.8)
-          .margin({ left: 18, right: 18 })
-      }
-    }
-    .width('100%')
-  }
-
-  /** 通用设置首页：按分组收敛成极简入口，具体开关与选项收进子页。 */
-  @Builder
-  SettingsGeneralHome() {
-    Scroll() {
-      Column({ space: 12 }) {
-        this.GeneralNoteBanner()
-        if (this.generalGroups().length === 0) {
-          this.WebEmptyCard(WebUiGlyph.SETTINGS, '暂无通用设置', '连接 Host 后会自动读取通用设置分组。')
-        } else {
-          Column() {
-            ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
-              this.GeneralHomeRow(this.generalGroupLabel(group.title),
-                this.generalGroupSummary(group.title), group.title,
-                index === this.generalGroups().length - 1)
-            }, (group: SettingGroup) => group.title)
-          }
-          .width('100%')
-          .borderRadius(22)
-          .clip(true)
-          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
-          .border({ width: 0.8, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-          .opacity(this.sheetReveal ? 1 : 0)
-          .translate({ y: this.sheetReveal ? 0 : 16 })
-          .animation({ duration: 420, delay: 60, curve: curves.springMotion(0.36, 0.86) })
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
-    }
-    .width('100%')
-    .layoutWeight(1)
-    .align(Alignment.TopStart)
-    .scrollBar(BarState.Off)
-    .onAppear(() => {
-      this.startSheetReveal();
-    })
-    .onDisAppear(() => {
-      this.stopSheetReveal();
-    })
-  }
-
-  /** 通用设置分组子页：直接展示该分组下的设置卡片。 */
+  /** 单个通用设置分组浮窗：直接展示该分组下的设置卡片。 */
   @Builder
   SettingsGeneralGroupPage() {
     Scroll() {
       Column({ space: 12 }) {
         this.GeneralNoteBanner()
         if (this.generalActiveItems().length === 0) {
-          this.WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '返回上一页选择其它设置分组。')
+          this.WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '连接 Host 后会自动读取这一分组的设置。')
         } else {
           Column({ space: 8 }) {
             ForEach(this.generalActiveItems(), (item: SettingItem) => {
@@ -13072,46 +12998,7 @@ export struct MobileShell {
     .scrollBar(BarState.Off)
   }
 
-  /** 通用设置首页 <-> 分组子页滑动容器。 */
-  @Builder
-  GeneralStack() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Column() {
-        this.SettingsGeneralHome()
-      }
-      .width('100%')
-      .height('100%')
-      .translate({ x: this.generalHomeActive() ? '0%' : '-28%' })
-      .scale({
-        x: this.generalHomeActive() ? 1 : 0.96,
-        y: this.generalHomeActive() ? 1 : 0.96
-      })
-      .opacity(this.generalHomeActive() ? 1 : 0)
-      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
-      .hitTestBehavior(this.generalHomeActive()
-        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
-
-      Column() {
-        this.SettingsGeneralGroupPage()
-      }
-      .width('100%')
-      .height('100%')
-      .translate({ x: this.generalSubActive() ? '0%' : '28%' })
-      .scale({
-        x: this.generalSubActive() ? 1 : 0.96,
-        y: this.generalSubActive() ? 1 : 0.96
-      })
-      .opacity(this.generalSubActive() ? 1 : 0)
-      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
-      .hitTestBehavior(this.generalSubActive()
-        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
-    }
-    .width('100%')
-    .layoutWeight(1)
-    .clip(true)
-  }
-
-  /** 通用设置首页底部操作：刷新 Host 通用设置，由 HdsTabs 承载系统沉浸光感。 */
+  /** 通用设置浮窗底部操作：刷新 Host 通用设置，由 HdsTabs 承载系统沉浸光感。 */
   @Builder
   GeneralRefreshTabBar() {
     Column() {
@@ -13155,7 +13042,7 @@ export struct MobileShell {
 
   @Builder
   SettingsGeneralContent() {
-    this.GeneralStack()
+    this.SettingsGeneralGroupPage()
   }
 
 @Builder
@@ -16451,8 +16338,7 @@ export struct MobileShell {
       } else if (this.sheet === 'settings' && this.settingsTab === 'diagnostics'
         && this.diagnosticsPage.length === 0) {
         this.DiagnosticsActionButton()
-      } else if (this.sheet === 'settings' && this.settingsTab === 'general'
-        && this.generalPage.length === 0) {
+      } else if (this.sheet === 'settings' && this.settingsTab === 'general') {
         this.GeneralRefreshButton()
       }
     }
