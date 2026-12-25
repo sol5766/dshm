@@ -7483,7 +7483,8 @@ export struct MobileShell {
       .backgroundColor(Light.TILE_BG)
       .border({ width: 0.5, color: this.nativeDark ? '#1FFFFFFF' : '#DCE3EE' })
       .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-      .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66181A21' : '#99FFFFFF', true))
+      .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66181A21' : '#99FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
       .alignItems(VerticalAlign.Center)
     }
   }
@@ -7634,7 +7635,7 @@ export struct MobileShell {
             .backgroundColor(this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
               ? Light.ACCENT_SOFT : Light.TILE_BG)
             .systemMaterial(tintedMaterial('thin', true,
-              this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+              this.nativeDark ? '#66000000' : '#80FFFFFF', false, topControlLightColor(this.nativeDark)))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .animation({ duration: 240, curve: Curve.EaseOut })
             .accessibilityText('添加内容或指令')
@@ -7665,7 +7666,8 @@ export struct MobileShell {
             .padding({ left: 12, right: 10 })
             .borderRadius(20)
             .backgroundColor(Light.SURFACE_ALT)
-            .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false))
+            .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#66000000' : '#80FFFFFF', false,
+              topControlLightColor(this.nativeDark)))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .alignItems(VerticalAlign.Center)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
@@ -7682,7 +7684,8 @@ export struct MobileShell {
             .width(40)
             .height(40)
             .backgroundColor($r('sys.color.brand'))
-            .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
+            .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true,
+              topControlLightColor(this.nativeDark)))
             .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
             .accessibilityText('发送消息')
             .enabled(this.homeCanSend())
