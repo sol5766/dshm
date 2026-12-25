@@ -7937,20 +7937,6 @@ export struct MobileShell {
     return this.hostBootError.length > 0 ? Light.WARNING : Light.ACCENT;
   }
 
-  private homeBootSoft(): string {
-    if (this.hostBootError.length > 0) {
-      return this.nativeDark ? '#2B2116' : '#FFF4E8';
-    }
-    return this.nativeDark ? '#182130' : '#EDF2FA';
-  }
-
-  private homeBootBadgeBorder(): string {
-    if (this.hostBootError.length > 0) {
-      return this.nativeDark ? '#3E3021' : '#F3DDC4';
-    }
-    return this.nativeDark ? '#334C7FE0' : '#332A5CE6';
-  }
-
   /** 启动卡片循环动画：核心呼吸、光点绕轨、光环扩散、三点波依次起伏。 */
   private startHomeBootAnimations(): void {
     this.getUIContext().keyframeAnimateTo({ delay: 0, iterations: -1 }, [
@@ -8021,9 +8007,6 @@ export struct MobileShell {
       }
       .width(42)
       .height(42)
-      .borderRadius(15)
-      .backgroundColor(this.homeBootSoft())
-      .border({ width: 0.6, color: this.homeBootBadgeBorder() })
 
       Column({ space: 4 }) {
         Row({ space: 5 }) {
