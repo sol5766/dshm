@@ -2,7 +2,7 @@
  * 手机原生界面共享模型与懒加载数据源。
  * 从 MobileShell.ets 拆出：包含 tab 常量、对话/会话分组结构、光场状态与星尘参数。
  */
-import type { FileNode, ModelOption, PendingItem, SessionListItem, TrajectoryItem } from 'appstate';
+import type { FileNode, ModelOption, PendingItem, SessionListItem, SettingItem, TrajectoryItem } from 'appstate';
 
 export const TAB_HOME: string = 'home';
 export const TAB_SESSIONS: string = 'sessions';
@@ -185,4 +185,70 @@ export class HeaderTopLightState {
 @Observed
 export class HomeComposerLightState {
   otherPressed: boolean = false;
+}
+
+/** 任务页懒加载行：运行中的会话、子智能体会话或子智能体轨迹条目。 */
+export interface TaskRow {
+  key: string;
+  title: string;
+  hint: string;
+  body: string;
+  elapsedMs: number;
+  gapAfter: number;
+  first: boolean;
+  last: boolean;
+  session: SessionListItem | undefined;
+}
+
+/** 我的页通用设置分组入口行。 */
+export interface MeRow {
+  key: string;
+  title: string;
+  iconKind: string;
+  action: string;
+  gapAfter: number;
+  first: boolean;
+  last: boolean;
+}
+
+/** 设置分组页懒加载行：设置项与其在卡片中的首尾位置。 */
+export interface SettingRow {
+  key: string;
+  item: SettingItem;
+  first: boolean;
+  last: boolean;
+}
+
+/** 通用扁平行数据源：整表重建时通知 LazyForEach 刷新（调用方按内容签名决定是否重建）。 */
+export class RowListDataSource<T> implements IDataSource {
+  private items: T[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): T {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  setData(items: T[]): void {
+    this.items = items;
+    for (let i: number = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
 }

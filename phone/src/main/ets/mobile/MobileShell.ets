@@ -164,13 +164,14 @@ import {
   LOCAL_HOST_ID,
   SESSIONS_HEADER_SHADOW_ROOM,
   ConversationRowDataSource,
+  RowListDataSource,
   SessionGroupDataSource,
   TAB_HOME,
   TAB_ME,
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry, ConversationRow, FileTreeRow, ModelProviderGroup, SessionGroup } from './MobileModels';
+import type { ConversationEntry, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, TaskRow } from './MobileModels';
 import { HomeSendButton, PressSurface, SessionAddButton } from './MobileControls';
 import {
   AmbientBackdrop,
@@ -297,6 +298,16 @@ export struct MobileShell {
   @State private sessionGroups: SessionGroup[] = [];
   private sessionGroupSource: SessionGroupDataSource = new SessionGroupDataSource();
   private conversationRowSource: ConversationRowDataSource = new ConversationRowDataSource();
+  private taskRunSource: RowListDataSource<TaskRow> = new RowListDataSource<TaskRow>();
+  private taskSubSource: RowListDataSource<TaskRow> = new RowListDataSource<TaskRow>();
+  private taskTrajSource: RowListDataSource<TaskRow> = new RowListDataSource<TaskRow>();
+  private meGeneralSource: RowListDataSource<MeRow> = new RowListDataSource<MeRow>();
+  private settingRowSource: RowListDataSource<SettingRow> = new RowListDataSource<SettingRow>();
+  private taskRunSig: string = '';
+  private taskSubSig: string = '';
+  private taskTrajSig: string = '';
+  private meGeneralSig: string = '';
+  private settingRowSig: string = '';
 
   @State private hosts: MobileHostInfo[] = [];
   @State private localName: string = '本机';
@@ -415,7 +426,7 @@ export struct MobileShell {
   /** 模型设置子页标识：'' = 首页，models = 可用模型，add = 添加模型方式选择，providers = 第三方模型提供商，credentials = 自定义模型 API。 */
   @State @Watch('onModelFlowStateChanged') private modelsPage: string = '';
   /** 通用设置当前浮窗对应的 Host 分组标题（如 ui-theme / ui-chat），每个分组一个独立浮窗。 */
-  @State private generalPage: string = '';
+  @State @Watch('onGeneralPageChanged') private generalPage: string = '';
   /** 通用设置浮窗内部二级页：'' = 分组项列表，非空 = 单个设置项的 key。 */
   @State private generalItemKey: string = '';
   @State private generalItemDraft: string = '';
@@ -2329,6 +2340,9 @@ export struct MobileShell {
     this.snap = snapshot;
     this.publishActiveSession(snapshot);
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
+    this.rebuildTaskRows();
+    this.rebuildMeRows();
+    this.rebuildSettingRows();
     if (selectionChanged) {
       this.lastSelectedSession = snapshot.selectedSessionId;
       this.optimisticSessionPermissionActive = false;
@@ -2786,6 +2800,135 @@ export struct MobileShell {
       signature += `${item.id}:${item.updatedAt}:${item.title}:${item.blank ? '1' : '0'}:${item.running ? '1' : '0'};`;
     }
     return `${scope}|${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.isGroupCollapsed(group) ? 'c' : 'o'}|${signature}`;
+  }
+
+  /** 同步任务页三个懒加载列表：按内容签名判断是否需要重建，避免流式快照触发整表刷新。 */
+  private rebuildTaskRows(): void {
+    const main: SessionListItem[] = this.mainRunningSessions();
+    const subs: SessionListItem[] = this.runningSubagentSessions();
+    const trajs: TrajectoryItem[] = this.subagentTrajectoryItems();
+    const runRows: TaskRow[] = [];
+    let runSig: string = '';
+    for (let i = 0; i < main.length; i++) {
+      const item: SessionListItem = main[i];
+      const row: TaskRow = {
+        key: `task:run:${item.id}`,
+        title: sessionTitle(item),
+        hint: `${sessionCwdLabel(item.cwd)} · ${timeLabel(item.updatedAt)}`,
+        body: '',
+        elapsedMs: 0,
+        gapAfter: i === main.length - 1 ? 14 : 0,
+        first: i === 0,
+        last: i === main.length - 1,
+        session: item
+      };
+      runRows.push(row);
+      runSig += `${row.key}|${row.title}|${row.hint}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
+    }
+    if (runSig !== this.taskRunSig) {
+      this.taskRunSig = runSig;
+      this.taskRunSource.setData(runRows);
+    }
+    const subRows: TaskRow[] = [];
+    let subSig: string = '';
+    for (let i = 0; i < subs.length; i++) {
+      const item: SessionListItem = subs[i];
+      const last: boolean = i === subs.length - 1;
+      const row: TaskRow = {
+        key: `task:sub:${item.id}`,
+        title: sessionTitle(item),
+        hint: `上级：${this.parentTitleOf(item)} · ${sessionCwdLabel(item.cwd)}`,
+        body: '',
+        elapsedMs: 0,
+        gapAfter: last && trajs.length > 0 ? 14 : 0,
+        first: i === 0,
+        last: last,
+        session: item
+      };
+      subRows.push(row);
+      subSig += `${row.key}|${row.title}|${row.hint}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
+    }
+    if (subSig !== this.taskSubSig) {
+      this.taskSubSig = subSig;
+      this.taskSubSource.setData(subRows);
+    }
+    const trajRows: TaskRow[] = [];
+    let trajSig: string = '';
+    for (let i = 0; i < trajs.length; i++) {
+      const item: TrajectoryItem = trajs[i];
+      const last: boolean = i === trajs.length - 1;
+      const row: TaskRow = {
+        key: `task:traj:${item.id}`,
+        title: subagentItemTitle(item),
+        hint: item.model,
+        body: item.body,
+        elapsedMs: item.elapsedMs,
+        gapAfter: last ? 0 : 8,
+        first: false,
+        last: false,
+        session: undefined
+      };
+      trajRows.push(row);
+      trajSig += `${row.key}|${row.title}|${row.hint}|${row.body}|${row.elapsedMs}|${row.gapAfter};`;
+    }
+    if (trajSig !== this.taskTrajSig) {
+      this.taskTrajSig = trajSig;
+      this.taskTrajSource.setData(trajRows);
+    }
+  }
+
+  /** 同步我的页通用设置分组的懒加载行。 */
+  private rebuildMeRows(): void {
+    const groups: SettingGroup[] = this.generalGroups();
+    const rows: MeRow[] = [];
+    let sig: string = '';
+    for (let i = 0; i < groups.length; i++) {
+      const group: SettingGroup = groups[i];
+      const last: boolean = i === groups.length - 1;
+      const row: MeRow = {
+        key: `me:general:${group.title}`,
+        title: generalGroupLabel(group.title),
+        iconKind: generalGroupIconKind(group.title),
+        action: `general:${group.title}`,
+        first: i === 0,
+        last: last,
+        gapAfter: last ? 16 : 0
+      };
+      rows.push(row);
+      sig += `${row.key}|${row.title}|${row.iconKind}|${row.action}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'}|${row.gapAfter};`;
+    }
+    if (sig === this.meGeneralSig) {
+      return;
+    }
+    this.meGeneralSig = sig;
+    this.meGeneralSource.setData(rows);
+  }
+
+  /** 同步设置分组页的懒加载设置项行。 */
+  private rebuildSettingRows(): void {
+    const items: SettingItem[] = this.generalActiveItems();
+    const rows: SettingRow[] = [];
+    let sig: string = this.generalPage + '|';
+    for (let i = 0; i < items.length; i++) {
+      const item: SettingItem = items[i];
+      const row: SettingRow = {
+        key: `setting:${item.key}`,
+        item: item,
+        first: i === 0,
+        last: i === items.length - 1
+      };
+      rows.push(row);
+      sig += `${item.key}|${generalItemLabel(item)}|${generalItemSummary(item)}|${item.userSet ? '1' : '0'};`;
+    }
+    if (sig === this.settingRowSig) {
+      return;
+    }
+    this.settingRowSig = sig;
+    this.settingRowSource.setData(rows);
+  }
+
+  private onGeneralPageChanged(): void {
+    this.rebuildSettingRows();
   }
 
   private onSessionQueryChanged(): void {
@@ -9225,316 +9368,158 @@ export struct MobileShell {
   @Builder
   TasksTab() {
     Stack({ alignContent: Alignment.TopStart }) {
-    Scroll(this.tasksScroller) {
-      Column({ space: 14 }) {
-        Row() {
-          Column({ space: 2 }) {
-            Text('任务')
-              .fontSize(28)
-              .fontWeight(700)
-              .letterSpacing(-0.3)
-              .fontColor(Light.TEXT)
-            Text('后台会话与子智能体')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-          }
-          .alignItems(HorizontalAlign.Start)
-          Blank()
-          Row({ space: 5 }) {
-            Circle()
-              .width(6)
-              .height(6)
-              .fill(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
-            Text(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? '运行中' : '空闲')
-              .fontSize(12)
-              .fontWeight(500)
-              .fontColor(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
-          }
-          .height(28)
-          .padding({ left: 10, right: 11 })
-          .borderRadius(RADIUS_PILL)
-          .backgroundColor(Light.TILE_BG)
-          .border({ width: 0.5, color: Light.TILE_BORDER })
-          .alignItems(VerticalAlign.Center)
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-        .alignItems(VerticalAlign.Center)
-
-        Row({ space: 10 }) {
-          TaskMetricTile($r('sys.symbol.checkmark_circle'), Light.ACCENT, Light.ACCENT_SOFT,
-            this.mainRunningSessions().length, '运行中会话')
-          TaskMetricTile($r('sys.symbol.person_2'), Light.SUCCESS, Light.SUCCESS_SOFT,
-            this.activeSubagentCount(), '活跃子智能体')
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-
-        this.StatusHint()
-
-        if (this.mainRunningSessions().length === 0 && this.activeSubagentCount() === 0) {
-          EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
-            '会话开始运行或委派子智能体后，会实时显示在这里。')
-        } else {
-        SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
-        if (this.mainRunningSessions().length === 0) {
-          TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
-        } else {
-          Column() {
-            ForEach(this.mainRunningSessions(), (item: SessionListItem, index: number) => {
-              Column() {
-                PressSurface({
-                  radius: 20,
-                  baseColor: '#00000000',
-                  weight: 0,
-                  onTap: () => {
-                    this.openSession(item, true);
-                  }
-                }) {
-                Row({ space: 12 }) {
-                  Stack({ alignContent: Alignment.Center }) {
-                    SymbolGlyph($r('sys.symbol.doc_text'))
-                      .fontSize(18)
-                      .fontColor([Light.ACCENT])
-                  }
-                  .width(40)
-                  .height(40)
-                  .borderRadius(13)
-                  .backgroundColor(Light.ACCENT_SOFT)
-                  Column({ space: 3 }) {
-                    Row({ space: 6 }) {
-                      Text(sessionTitle(item))
-                        .fontSize(15)
-                        .fontWeight(500)
-                        .letterSpacing(0.1)
-                        .fontColor(Light.TEXT)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                      Row({ space: 4 }) {
-                        Circle()
-                          .width(5)
-                          .height(5)
-                          .fill(Light.SUCCESS)
-                        Text('运行中')
-                          .fontSize(12)
-                          .fontWeight(500)
-                          .fontColor(Light.SUCCESS)
-                      }
-                      .padding({ left: 7, right: 8, top: 3, bottom: 3 })
-                      .borderRadius(10)
-                      .backgroundColor(Light.SUCCESS_SOFT)
-                      .alignItems(VerticalAlign.Center)
-                    }
-                    .width('100%')
-                    .alignItems(VerticalAlign.Center)
-                    Text(`${sessionCwdLabel(item.cwd)} · ${timeLabel(item.updatedAt)}`)
-                      .fontSize(12)
-                      .fontColor(Light.TEXT_SECONDARY)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                  }
-                  .alignItems(HorizontalAlign.Start)
-                  .layoutWeight(1)
-                  SymbolGlyph($r('sys.symbol.chevron_right'))
-                    .fontSize(12)
-                    .fontColor([Light.TEXT_TERTIARY])
-                }
-                .width('100%')
-                .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-                .alignItems(VerticalAlign.Center)
-                .borderRadius(20)
-                }
-                if (index < this.mainRunningSessions().length - 1) {
-                  Divider()
-                    .strokeWidth(0.5)
-                    .color(Light.DIVIDER)
-                    .margin({ left: 66, right: 16 })
-                }
-              }
-              .width('100%')
-            }, (item: SessionListItem) => `task-run:${item.id}`)
+    List({ scroller: this.tasksScroller }) {
+      ListItem() {
+        Column({ space: 14 }) {
+          Row() {
+            Column({ space: 2 }) {
+              Text('任务')
+                .fontSize(28)
+                .fontWeight(700)
+                .letterSpacing(-0.3)
+                .fontColor(Light.TEXT)
+              Text('后台会话与子智能体')
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Start)
+            Blank()
+            Row({ space: 5 }) {
+              Circle()
+                .width(6)
+                .height(6)
+                .fill(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
+              Text(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? '运行中' : '空闲')
+                .fontSize(12)
+                .fontWeight(500)
+                .fontColor(this.mainRunningSessions().length + this.activeSubagentCount() > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
+            }
+            .height(28)
+            .padding({ left: 10, right: 11 })
+            .borderRadius(RADIUS_PILL)
+            .backgroundColor(Light.TILE_BG)
+            .border({ width: 0.5, color: Light.TILE_BORDER })
+            .alignItems(VerticalAlign.Center)
           }
           .width('100%')
-          .borderRadius(RADIUS_CARD)
-          .backgroundColor(Light.SURFACE)
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-        }
+          .padding({ left: 4, right: 4, top: 2, bottom: 2 })
+          .alignItems(VerticalAlign.Center)
 
-        SectionTitle('子智能体', `${this.activeSubagentCount()}`)
-        if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
-          TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
-        } else {
-          if (this.runningSubagentSessions().length > 0) {
+          Row({ space: 10 }) {
+            TaskMetricTile($r('sys.symbol.checkmark_circle'), Light.ACCENT, Light.ACCENT_SOFT,
+              this.mainRunningSessions().length, '运行中会话')
+            TaskMetricTile($r('sys.symbol.person_2'), Light.SUCCESS, Light.SUCCESS_SOFT,
+              this.activeSubagentCount(), '活跃子智能体')
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+
+          this.StatusHint()
+        }
+        .width('100%')
+        .padding({ bottom: 14 })
+      }
+      if (this.mainRunningSessions().length === 0 && this.activeSubagentCount() === 0) {
+        ListItem() {
+          EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
+            '会话开始运行或委派子智能体后，会实时显示在这里。')
+        }
+      } else {
+        ListItem() {
+          Column() {
+            SectionTitle('运行中的会话', `${this.mainRunningSessions().length}`)
+          }
+          .width('100%')
+          .padding({ bottom: 14 })
+        }
+        if (this.mainRunningSessions().length === 0) {
+          ListItem() {
             Column() {
-              ForEach(this.runningSubagentSessions(), (item: SessionListItem, index: number) => {
-                Column() {
-                  PressSurface({
-                    radius: 20,
-                    baseColor: '#00000000',
-                    weight: 0,
-                    onTap: () => {
-                      this.openSubagentParent(item);
-                    }
-                  }) {
-                  Row({ space: 12 }) {
-                    Stack({ alignContent: Alignment.Center }) {
-                      SymbolGlyph($r('sys.symbol.person_2'))
-                        .fontSize(17)
-                        .fontColor([Light.SUCCESS])
-                    }
-                    .width(40)
-                    .height(40)
-                    .borderRadius(13)
-                    .backgroundColor(Light.SUCCESS_SOFT)
-                    Column({ space: 3 }) {
-                      Row({ space: 6 }) {
-                        Text(sessionTitle(item))
-                          .fontSize(14)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(Light.TEXT)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .layoutWeight(1)
-                        Row({ space: 4 }) {
-                          Circle()
-                            .width(5)
-                            .height(5)
-                            .fill(Light.SUCCESS)
-                          Text('运行中')
-                            .fontSize(12)
-                            .fontWeight(500)
-                            .fontColor(Light.SUCCESS)
-                        }
-                        .padding({ left: 7, right: 8, top: 3, bottom: 3 })
-                        .borderRadius(10)
-                        .backgroundColor(Light.SUCCESS_SOFT)
-                        .alignItems(VerticalAlign.Center)
-                      }
-                      .width('100%')
-                      .alignItems(VerticalAlign.Center)
-                      Text(`上级：${this.parentTitleOf(item)} · ${sessionCwdLabel(item.cwd)}`)
-                        .fontSize(12)
-                        .fontColor(Light.TEXT_SECONDARY)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .width('100%')
-                    }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
-                    SymbolGlyph($r('sys.symbol.chevron_right'))
-                      .fontSize(12)
-                      .fontColor([Light.TEXT_TERTIARY])
-                  }
-                  .width('100%')
-                  .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-                  .alignItems(VerticalAlign.Center)
-                  .borderRadius(20)
-                  }
-                  if (index < this.runningSubagentSessions().length - 1 && this.subagentTrajectoryItems().length === 0) {
-                    Divider()
-                      .strokeWidth(0.5)
-                      .color(Light.DIVIDER)
-                      .margin({ left: 66, right: 16 })
-                  }
-                }
-                .width('100%')
-              }, (item: SessionListItem) => `task-sub:${item.id}`)
+              TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
             }
             .width('100%')
-            .borderRadius(RADIUS_CARD)
-            .backgroundColor(Light.SURFACE)
-            .border({ width: 0.5, color: Light.BORDER })
-            .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+            .padding({ bottom: 14 })
           }
-          if (this.subagentTrajectoryItems().length > 0) {
-            Column({ space: 8 }) {
-              Row({ space: 6 }) {
-                SymbolGlyph($r('sys.symbol.person_2'))
-                  .fontSize(13)
-                  .fontColor([Light.ACCENT])
-                Text('当前会话')
-                  .fontSize(12)
-                  .fontWeight(500)
-                  .fontColor(Light.TEXT_SECONDARY)
-                Blank()
-                Text('运行中')
-                  .fontSize(12)
-                  .fontColor(Light.SUCCESS)
+        } else {
+          LazyForEach(this.taskRunSource, (row: TaskRow) => {
+            ListItem() {
+              Column() {
+                this.TaskSessionRow(row, 'run')
               }
               .width('100%')
-              .padding({ left: 4, right: 4 })
-              .alignItems(VerticalAlign.Center)
-              ForEach(this.subagentTrajectoryItems(), (item: TrajectoryItem) => {
-                Column({ space: 6 }) {
-                  Row({ space: 8 }) {
-                    Text(subagentItemTitle(item))
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(Light.TEXT)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .layoutWeight(1)
-                    if (item.model.length > 0) {
-                      Text(item.model)
-                        .fontSize(12)
-                        .fontColor(Light.ACCENT)
-                        .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-                        .borderRadius(8)
-                        .backgroundColor(Light.ACCENT_SOFT)
-                    }
-                  }
-                  .width('100%')
-                  .alignItems(VerticalAlign.Center)
-                  if (item.body.length > 0) {
-                    Text(item.body)
-                      .fontSize(12)
-                      .lineHeight(18)
-                      .fontColor(Light.TEXT_SECONDARY)
-                      .maxLines(4)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                  }
-                  if (item.elapsedMs > 0) {
-                    Text(`耗时 ${Math.max(1, Math.round(item.elapsedMs / 1000))} 秒`)
-                      .fontSize(12)
-                      .fontColor(Light.TEXT_TERTIARY)
-                      .width('100%')
-                  }
+              .padding({ bottom: row.gapAfter })
+            }
+          }, (row: TaskRow) => row.key)
+        }
+        ListItem() {
+          Column() {
+            SectionTitle('子智能体', `${this.activeSubagentCount()}`)
+          }
+          .width('100%')
+          .padding({ bottom: 14 })
+        }
+        if (this.runningSubagentSessions().length === 0 && this.subagentTrajectoryItems().length === 0) {
+          ListItem() {
+            TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
+          }
+        } else {
+          if (this.runningSubagentSessions().length > 0) {
+            LazyForEach(this.taskSubSource, (row: TaskRow) => {
+              ListItem() {
+                Column() {
+                  this.TaskSessionRow(row, 'sub')
                 }
                 .width('100%')
-                .padding(12)
-                .borderRadius(18)
-                .backgroundColor(Light.SURFACE)
-                .border({ width: 0.5, color: Light.BORDER })
-                .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
-                .alignItems(HorizontalAlign.Start)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-                .onClick(() => {
-                  const selected: SessionListItem | undefined = this.selectedSession();
-                  if (selected !== undefined) {
-                    this.openSession(selected, true);
-                  }
-                })
-              }, (item: TrajectoryItem) => `task-subitem:${item.id}`)
+                .padding({ bottom: row.gapAfter })
+              }
+            }, (row: TaskRow) => row.key)
+          }
+          if (this.subagentTrajectoryItems().length > 0) {
+            ListItem() {
+              Column() {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.person_2'))
+                    .fontSize(13)
+                    .fontColor([Light.ACCENT])
+                  Text('当前会话')
+                    .fontSize(12)
+                    .fontWeight(500)
+                    .fontColor(Light.TEXT_SECONDARY)
+                  Blank()
+                  Text('运行中')
+                    .fontSize(12)
+                    .fontColor(Light.SUCCESS)
+                }
+                .width('100%')
+                .padding({ left: 4, right: 4 })
+                .alignItems(VerticalAlign.Center)
+              }
+              .width('100%')
+              .padding({ bottom: 8 })
             }
-            .width('100%')
+            LazyForEach(this.taskTrajSource, (row: TaskRow) => {
+              ListItem() {
+                Column() {
+                  this.TaskTrajectoryRow(row)
+                }
+                .width('100%')
+                .padding({ bottom: row.gapAfter })
+              }
+            }, (row: TaskRow) => row.key)
           }
         }
-        }
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 110 })
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.TopStart)
+    .padding({ left: 16, right: 16 })
+    .contentStartOffset(16)
+    .contentEndOffset(110)
     .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
     .scrollBar(BarState.Off)
-    .onScroll((_xOffset: number, yOffset: number): void => {
-      const scrolled: boolean = yOffset > 6;
+    .cachedCount(4)
+    .onDidScroll((_offset: number, _state: ScrollState): void => {
+      const scrolled: boolean = this.tasksScroller.currentOffset().yOffset > 6;
       if (scrolled !== this.tasksScrolled) {
         this.tasksScrolled = scrolled;
       }
@@ -9547,6 +9532,204 @@ export struct MobileShell {
     .height('100%')
     .onAppear(() => {
       this.hub.refreshSessions().catch((_err: Object): void => {});
+    })
+  }
+
+  /** 任务会话行：运行中的会话（run）或子智能体会话（sub），首尾行拼接为同一张卡片。 */
+  @Builder
+  TaskSessionRow(row: TaskRow, variant: string) {
+    Column() {
+      PressSurface({
+        radius: 20,
+        baseColor: '#00000000',
+        weight: 0,
+        onTap: () => {
+          const item: SessionListItem | undefined = row.session;
+          if (item === undefined) {
+            return;
+          }
+          if (variant === 'run') {
+            this.openSession(item, true);
+          } else {
+            this.openSubagentParent(item);
+          }
+        }
+      }) {
+        if (variant === 'run') {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.doc_text'))
+                .fontSize(18)
+                .fontColor([Light.ACCENT])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(13)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Column({ space: 3 }) {
+              Row({ space: 6 }) {
+                Text(row.title)
+                  .fontSize(15)
+                  .fontWeight(500)
+                  .letterSpacing(0.1)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Row({ space: 4 }) {
+                  Circle()
+                    .width(5)
+                    .height(5)
+                    .fill(Light.SUCCESS)
+                  Text('运行中')
+                    .fontSize(12)
+                    .fontWeight(500)
+                    .fontColor(Light.SUCCESS)
+                }
+                .padding({ left: 7, right: 8, top: 3, bottom: 3 })
+                .borderRadius(10)
+                .backgroundColor(Light.SUCCESS_SOFT)
+                .alignItems(VerticalAlign.Center)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              Text(row.hint)
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(12)
+              .fontColor([Light.TEXT_TERTIARY])
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(20)
+        } else {
+          Row({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.person_2'))
+                .fontSize(17)
+                .fontColor([Light.SUCCESS])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(13)
+            .backgroundColor(Light.SUCCESS_SOFT)
+            Column({ space: 3 }) {
+              Row({ space: 6 }) {
+                Text(row.title)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Light.TEXT)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                Row({ space: 4 }) {
+                  Circle()
+                    .width(5)
+                    .height(5)
+                    .fill(Light.SUCCESS)
+                  Text('运行中')
+                    .fontSize(12)
+                    .fontWeight(500)
+                    .fontColor(Light.SUCCESS)
+                }
+                .padding({ left: 7, right: 8, top: 3, bottom: 3 })
+                .borderRadius(10)
+                .backgroundColor(Light.SUCCESS_SOFT)
+                .alignItems(VerticalAlign.Center)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+              Text(row.hint)
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(12)
+              .fontColor([Light.TEXT_TERTIARY])
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(20)
+        }
+      }
+    }
+    .width('100%')
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .borderRadius({
+      topLeft: row.first ? RADIUS_CARD : 0,
+      topRight: row.first ? RADIUS_CARD : 0,
+      bottomLeft: row.last ? RADIUS_CARD : 0,
+      bottomRight: row.last ? RADIUS_CARD : 0
+    })
+  }
+
+  /** 子智能体轨迹卡片：标题、模型标签、正文摘要与耗时。 */
+  @Builder
+  TaskTrajectoryRow(row: TaskRow) {
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        Text(row.title)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (row.hint.length > 0) {
+          Text(row.hint)
+            .fontSize(12)
+            .fontColor(Light.ACCENT)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+            .borderRadius(8)
+            .backgroundColor(Light.ACCENT_SOFT)
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      if (row.body.length > 0) {
+        Text(row.body)
+          .fontSize(12)
+          .lineHeight(18)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(4)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      if (row.elapsedMs > 0) {
+        Text(`耗时 ${Math.max(1, Math.round(row.elapsedMs / 1000))} 秒`)
+          .fontSize(12)
+          .fontColor(Light.TEXT_TERTIARY)
+          .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(12)
+    .borderRadius(18)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+    .alignItems(HorizontalAlign.Start)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+    .onClick(() => {
+      const selected: SessionListItem | undefined = this.selectedSession();
+      if (selected !== undefined) {
+        this.openSession(selected, true);
+      }
     })
   }
   // ───────────────────────── 我的 ─────────────────────────
@@ -9854,6 +10037,23 @@ export struct MobileShell {
       .padding({ left: 16, right: 16 })
       .alignItems(VerticalAlign.Center)
     }
+  }
+
+  /** 我的页通用设置分组入口行：首尾行拼接为同一张卡片。 */
+  @Builder
+  MeGeneralRowCard(row: MeRow) {
+    Column() {
+      this.MeFeatureRow(row.iconKind, row.title, row.action)
+    }
+    .width('100%')
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .borderRadius({
+      topLeft: row.first ? RADIUS_CARD : 0,
+      topRight: row.first ? RADIUS_CARD : 0,
+      bottomLeft: row.last ? RADIUS_CARD : 0,
+      bottomRight: row.last ? RADIUS_CARD : 0
+    })
   }
 
   /** 当前生效的界面风格：原生壳可见时为鸿蒙原生，否则为官方 DSH。 */
@@ -10376,8 +10576,9 @@ export struct MobileShell {
   @Builder
   MeTab() {
     Stack({ alignContent: Alignment.TopStart }) {
-    Scroll(this.meScroller) {
-      Column({ space: 16 }) {
+      List({ scroller: this.meScroller }) {
+        ListItem() {
+          Column() {
         Column({ space: 4 }) {
           Text('我的')
             .fontSize(28)
@@ -10391,6 +10592,12 @@ export struct MobileShell {
         .width('100%')
         .alignItems(HorizontalAlign.Start)
         .padding({ left: 4, top: 4, bottom: 2 })
+          }
+          .width('100%')
+          .padding({ bottom: 16 })
+        }
+        ListItem() {
+          Column() {
         // 账号管理放最上方，主机与连接信息统一收进同一张简洁卡片
         Column() {
           if (this.account.signedIn) {
@@ -10550,7 +10757,12 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 20, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 7 })
-        // 设置项直接整合在设置页（我的）内，不再经过设置中心抽屉首页。
+          }
+          .width('100%')
+          .padding({ bottom: 16 })
+        }
+        ListItem() {
+          Column({ space: 16 }) {
         SectionTitle('外观与个性化', '')
         Column() {
           this.MeFeatureRow('theme', '主题', 'theme')
@@ -10562,24 +10774,30 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
-        if (this.generalGroups().length > 0) {
-          SectionTitle('通用设置', '')
-          Column() {
-            ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
-              this.MeFeatureRow(generalGroupIconKind(group.title), generalGroupLabel(group.title), `general:${group.title}`)
-              if (index < this.generalGroups().length - 1) {
-                Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
-              }
-            }, (group: SettingGroup) => group.title)
           }
           .width('100%')
-          .borderRadius(RADIUS_CARD)
-          .backgroundColor(Light.SURFACE)
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .padding({ bottom: 16 })
         }
-
+        if (this.generalGroups().length > 0) {
+          ListItem() {
+            Column() {
+              SectionTitle('通用设置', '')
+            }
+            .width('100%')
+            .padding({ bottom: 16 })
+          }
+          LazyForEach(this.meGeneralSource, (row: MeRow) => {
+            ListItem() {
+              Column() {
+                this.MeGeneralRowCard(row)
+              }
+              .width('100%')
+              .padding({ bottom: row.gapAfter })
+            }
+          }, (row: MeRow) => row.key)
+        }
+        ListItem() {
+          Column({ space: 16 }) {
         SectionTitle('模型与对话', '')
         Column() {
           this.MeFeatureRow('model', '模型设置', 'models')
@@ -10593,7 +10811,12 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
+          }
+          .width('100%')
+          .padding({ bottom: 16 })
+        }
+        ListItem() {
+          Column({ space: 16 }) {
         SectionTitle('扩展', '')
         Column() {
           this.MeFeatureRow('plugin', '插件', 'plugins')
@@ -10605,7 +10828,12 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
+          }
+          .width('100%')
+          .padding({ bottom: 16 })
+        }
+        ListItem() {
+          Column({ space: 16 }) {
         SectionTitle('系统与运行', '')
         Column() {
           this.MeFeatureRow('usage', '用量统计', 'usage')
@@ -10617,7 +10845,12 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
+          }
+          .width('100%')
+          .padding({ bottom: 16 })
+        }
+        ListItem() {
+          Column({ space: 16 }) {
         SectionTitle('连接与设备', '')
         Column() {
           this.MeFeatureRow('pair', '新增主机', 'pair')
@@ -10631,7 +10864,12 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
+          }
+          .width('100%')
+          .padding({ bottom: 16 })
+        }
+        ListItem() {
+          Column({ space: 16 }) {
         SectionTitle('关于', '')
         Column() {
           this.MeFeatureRow('about', '关于 DSHM', 'about')
@@ -10641,24 +10879,27 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          }
+          .width('100%')
+        }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 18, bottom: 110 })
-    }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
-    .scrollBar(BarState.Off)
-    .onScroll((_xOffset: number, yOffset: number): void => {
-      const scrolled: boolean = yOffset > 6;
-      if (scrolled !== this.meScrolled) {
-        this.meScrolled = scrolled;
+      .height('100%')
+      .padding({ left: 16, right: 16 })
+      .contentStartOffset(18)
+      .contentEndOffset(110)
+      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+      .scrollBar(BarState.Off)
+      .cachedCount(4)
+      .onDidScroll((_offset: number, _state: ScrollState): void => {
+        const scrolled: boolean = this.meScroller.currentOffset().yOffset > 6;
+        if (scrolled !== this.meScrolled) {
+          this.meScrolled = scrolled;
+        }
+      })
+      if (this.meScrolled) {
+        this.TopGlassOverlay()
       }
-    })
-    if (this.meScrolled) {
-      this.TopGlassOverlay()
-    }
     }
     .width('100%')
     .height('100%')
@@ -12996,56 +13237,64 @@ export struct MobileShell {
 
   /** 通用设置分组列表行：只做入口，具体修改进入对应设置项子页。 */
   @Builder
-  GeneralSettingRow(item: SettingItem, last: boolean) {
-    Column() {
-      Row({ space: 8 }) {
-        Column({ space: 2 }) {
-          Row({ space: 6 }) {
-            Text(generalItemLabel(item))
-              .fontSize(15)
-              .fontWeight(500)
-              .fontColor(Light.TEXT)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (item.userSet) {
-              Text('已修改')
-                .fontSize(12)
-                .fontColor(Light.WARNING)
-                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-                .borderRadius(6)
-                .backgroundColor(Light.WARNING_SOFT)
-            }
+  GeneralSettingRow(item: SettingItem) {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Row({ space: 6 }) {
+          Text(generalItemLabel(item))
+            .fontSize(15)
+            .fontWeight(500)
+            .fontColor(Light.TEXT)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (item.userSet) {
+            Text('已修改')
+              .fontSize(12)
+              .fontColor(Light.WARNING)
+              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+              .borderRadius(6)
+              .backgroundColor(Light.WARNING_SOFT)
           }
-          .alignItems(VerticalAlign.Center)
         }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        Text(generalItemSummary(item))
-          .fontSize(12)
-          .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .constraintSize({ maxWidth: 140 })
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(13)
-          .fontColor([Light.TEXT_TERTIARY])
+        .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
-      .constraintSize({ minHeight: 60 })
-      .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-      .alignItems(VerticalAlign.Center)
-      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-      .onClick(() => { this.openGeneralItemSheet(item); })
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
 
-      if (!last) {
-        Divider()
-          .color(Light.HAIRLINE)
-          .strokeWidth(0.8)
-          .margin({ left: 16, right: 16 })
-      }
+      Text(generalItemSummary(item))
+        .fontSize(12)
+        .fontColor(Light.TEXT_SECONDARY)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 140 })
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([Light.TEXT_TERTIARY])
     }
     .width('100%')
+    .constraintSize({ minHeight: 60 })
+    .padding({ left: 16, right: 14, top: 10, bottom: 10 })
+    .alignItems(VerticalAlign.Center)
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+    .onClick(() => { this.openGeneralItemSheet(item); })
+  }
+
+  /** 设置分组卡片行：首尾行拼接圆角，行间共享边界形成整卡。 */
+  @Builder
+  SettingCardRow(row: SettingRow) {
+    Column() {
+      this.GeneralSettingRow(row.item)
+    }
+    .width('100%')
+    .backgroundColor(Light.SURFACE_ELEVATED)
+    .border({ width: 0.8, color: Light.BORDER })
+    .borderRadius({
+      topLeft: row.first ? RADIUS_CARD : 0,
+      topRight: row.first ? RADIUS_CARD : 0,
+      bottomLeft: row.last ? RADIUS_CARD : 0,
+      bottomRight: row.last ? RADIUS_CARD : 0
+    })
+    .clip(true)
   }
 
   @Builder
@@ -13065,32 +13314,35 @@ export struct MobileShell {
   /** 单个通用设置分组浮窗首页：列出该分组下的设置项，点击进入设置项子页。 */
   @Builder
   SettingsGeneralGroupPage() {
-    Scroll() {
-      Column({ space: 12 }) {
-        this.GeneralNoteBanner()
-        if (this.generalActiveItems().length === 0) {
-          WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '连接 Host 后会自动读取这一分组的设置。')
-        } else {
+    List() {
+      if (this.settingsNote.length > 0) {
+        ListItem() {
           Column() {
-            ForEach(this.generalActiveItems(), (item: SettingItem, index: number) => {
-              this.GeneralSettingRow(item, index === this.generalActiveItems().length - 1)
-            }, (item: SettingItem) => item.key)
+            this.GeneralNoteBanner()
           }
           .width('100%')
-          .borderRadius(RADIUS_CARD)
-          .clip(true)
-          .backgroundColor(Light.SURFACE_ELEVATED)
-          .border({ width: 0.8, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+          .padding({ bottom: 12 })
         }
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+      if (this.generalActiveItems().length === 0) {
+        ListItem() {
+          WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '连接 Host 后会自动读取这一分组的设置。')
+        }
+      } else {
+        LazyForEach(this.settingRowSource, (row: SettingRow) => {
+          ListItem() {
+            this.SettingCardRow(row)
+          }
+        }, (row: SettingRow) => row.key)
+      }
     }
     .width('100%')
     .layoutWeight(1)
-    .align(Alignment.TopStart)
+    .padding({ left: 16, right: 16 })
+    .contentStartOffset(2)
+    .contentEndOffset(24)
     .scrollBar(BarState.Off)
+    .cachedCount(4)
   }
 
   /** 单个设置项子页：展示说明与控件，保存/恢复默认由底部沉浸光感按钮触发。 */
