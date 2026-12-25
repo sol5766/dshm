@@ -713,10 +713,12 @@ export struct MobileShell {
   /** 新建会话浮窗当前子页：'' 为根页，其余为 workspace / model / permission。 */
   @State @Watch('onNewSessionPageChanged') private newSessionPage: string = '';
   @State private creatingSession: boolean = false;
-  /** 底栏按钮单面翻转状态：当前渲染面、绕 X 轴角度与缩放。 */
+  /** 底栏按钮过渡状态：当前渲染面、翻转角度、缩放、透明度与位移。 */
   @State private bottomFace: string = '';
   @State private bottomAngle: number = 0;
   @State private bottomScale: number = 1;
+  @State private bottomOpacity: number = 1;
+  @State private bottomOffsetY: number = 0;
   @State private bottomFlipping: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
@@ -3344,17 +3346,22 @@ export struct MobileShell {
     this.bottomFace = '';
     this.bottomAngle = 0;
     this.bottomScale = 1;
+    this.bottomOpacity = 1;
+    this.bottomOffsetY = 0;
     this.bottomFlipping = false;
   }
 
-  private animateBottomFlip(angle: number, scale: number, duration: number, curve: Curve): void {
+  private animateBottom(angle: number, scale: number, opacity: number, offsetY: number,
+    duration: number, curve: Curve): void {
     this.getUIContext().animateTo({ duration: duration, curve: curve }, () => {
       this.bottomAngle = angle;
       this.bottomScale = scale;
+      this.bottomOpacity = opacity;
+      this.bottomOffsetY = offsetY;
     });
   }
 
-  /** 底栏按钮以单面卡片绕 X 轴翻转 180°：先翻到侧面临界切换内容，再从另一侧翻回正面。 */
+  /** 仅“根页 → 工作空间子页”使用克制的 3D 翻转；其余切换为正常淡入淡出与轻微位移。 */
   private syncNewSessionBottomFace(): void {
     const target: string = this.newSessionPage === ''
       ? '' : (this.newSessionPage === 'workspace' ? 'workspace' : 'none');
@@ -3366,15 +3373,17 @@ export struct MobileShell {
     }
     if (target === this.bottomFace) {
       this.bottomFlipping = false;
-      this.animateBottomFlip(0, 1, 160, Curve.EaseOut);
+      this.animateBottom(0, 1, 1, 0, 160, Curve.EaseOut);
       return;
     }
     if (this.bottomFace === 'none') {
       this.bottomFace = target;
-      this.bottomAngle = -90;
-      this.bottomScale = 0.92;
+      this.bottomAngle = 0;
+      this.bottomScale = 1;
+      this.bottomOpacity = 0;
+      this.bottomOffsetY = 8;
       this.bottomFlipping = true;
-      this.animateBottomFlip(0, 1, 240, Curve.EaseOut);
+      this.animateBottom(0, 1, 1, 0, 240, Curve.EaseOut);
       this.bottomFlipTimer = setTimeout((): void => {
         this.bottomFlipTimer = -1;
         if (token === this.bottomFlipToken) {
@@ -3383,11 +3392,31 @@ export struct MobileShell {
       }, 250);
       return;
     }
-    // 进入子页向一侧翻面，返回时反向翻回，与页面进退方向一致。
-    const dir: number = this.newSessionPage === '' ? 1 : -1;
-    const outAngle: number = dir * 90;
+    if (this.bottomFace === '' && target === 'workspace') {
+      this.bottomFlipping = true;
+      this.animateBottom(-36, 0.96, 0, 0, 150, Curve.EaseIn);
+      this.bottomFlipTimer = setTimeout((): void => {
+        this.bottomFlipTimer = -1;
+        if (token !== this.bottomFlipToken) {
+          return;
+        }
+        this.bottomFace = target;
+        this.bottomAngle = 36;
+        this.bottomScale = 0.96;
+        this.bottomOpacity = 0;
+        this.bottomOffsetY = 0;
+        this.animateBottom(0, 1, 1, 0, 240, Curve.EaseOut);
+        this.bottomFlipTimer = setTimeout((): void => {
+          this.bottomFlipTimer = -1;
+          if (token === this.bottomFlipToken) {
+            this.bottomFlipping = false;
+          }
+        }, 250);
+      }, 150);
+      return;
+    }
     this.bottomFlipping = true;
-    this.animateBottomFlip(outAngle, 0.92, 150, Curve.EaseIn);
+    this.animateBottom(0, 1, 0, 8, 130, Curve.EaseIn);
     this.bottomFlipTimer = setTimeout((): void => {
       this.bottomFlipTimer = -1;
       if (token !== this.bottomFlipToken) {
@@ -3397,19 +3426,23 @@ export struct MobileShell {
       if (target === 'none') {
         this.bottomAngle = 0;
         this.bottomScale = 1;
+        this.bottomOpacity = 1;
+        this.bottomOffsetY = 0;
         this.bottomFlipping = false;
         return;
       }
-      this.bottomAngle = -outAngle;
-      this.bottomScale = 0.92;
-      this.animateBottomFlip(0, 1, 250, Curve.EaseOut);
+      this.bottomAngle = 0;
+      this.bottomScale = 1;
+      this.bottomOpacity = 0;
+      this.bottomOffsetY = 8;
+      this.animateBottom(0, 1, 1, 0, 220, Curve.EaseOut);
       this.bottomFlipTimer = setTimeout((): void => {
         this.bottomFlipTimer = -1;
         if (token === this.bottomFlipToken) {
           this.bottomFlipping = false;
         }
-      }, 260);
-    }, 150);
+      }, 230);
+    }, 130);
   }
 
   private newSessionWorkspaceSummary(): string {
@@ -14737,7 +14770,7 @@ export struct MobileShell {
     .barBackgroundBlurStyle(BlurStyle.NONE)
   }
 
-  /** 新建会话根页与工作空间子页共用的固定底栏槽位，单面卡片绕 Y 轴横向翻转 180° 交接按钮。 */
+  /** 新建会话根页与工作空间子页共用的固定底栏槽位，仅进入工作空间时做轻微 3D 翻转交接。 */
   @Builder
   NewSessionBottomActions() {
     Stack({ alignContent: Alignment.Bottom }) {
@@ -14755,9 +14788,11 @@ export struct MobileShell {
         y: 1,
         z: 0,
         angle: this.bottomAngle,
-        perspective: 900
+        perspective: 1400
       })
       .scale({ x: this.bottomScale, y: this.bottomScale })
+      .opacity(this.bottomOpacity)
+      .translate({ y: this.bottomOffsetY })
       .hitTestBehavior(this.bottomFlipping ? HitTestMode.Block : HitTestMode.Default)
     }
     .width('100%')
