@@ -508,8 +508,12 @@ export struct MobileShell {
   @State private settingsTab: string = '';
   /** 模型设置子页标识：'' = 首页，models = 可用模型，add = 添加模型方式选择，providers = 第三方模型提供商，credentials = 自定义模型 API。 */
   @State private modelsPage: string = '';
-  /** 通用设置子页标识：'' = 极简首页，否则为当前打开的分组标题（如 ui-theme / ui-chat）。 */
+  /** 通用设置当前浮窗对应的 Host 分组标题（如 ui-theme / ui-chat），每个分组一个独立浮窗。 */
   @State private generalPage: string = '';
+  /** 通用设置浮窗内部二级页：'' = 分组项列表，非空 = 单个设置项的 key。 */
+  @State private generalItemKey: string = '';
+  @State private generalItemDraft: string = '';
+  @State private generalItemSwitch: boolean = false;
   @State private generalRefreshing: boolean = false;
   /** 诊断与日志子页标识：'' = 首页，status = 连接状态，events = 未识别事件，logs = 运行日志。 */
   @State private diagnosticsPage: string = '';
@@ -568,8 +572,6 @@ export struct MobileShell {
   private permissionGen: number = 0;
   /** 通用设置 / 预设 / 诊断交互态 */
   @State private settingsNote: string = '';
-  @State private settingEditKey: string = '';
-  @State private settingEditDraft: string = '';
   @State private settingBusy: boolean = false;
   @State private presetFromId: string = '';
   @State private presetCopyId: string = '';
@@ -1574,6 +1576,9 @@ export struct MobileShell {
     }
     this.settingsTab = tab;
     this.generalPage = '';
+    this.generalItemKey = '';
+    this.generalItemDraft = '';
+    this.generalItemSwitch = false;
     this.diagnosticsPage = '';
     this.showSheet('settings');
   }
@@ -1635,13 +1640,38 @@ export struct MobileShell {
   private openGeneralGroupSheet(groupTitle: string): void {
     this.settingsNote = '';
     this.notice = '';
-    this.settingEditKey = '';
-    this.settingEditDraft = '';
+    this.generalItemKey = '';
+    this.generalItemDraft = '';
+    this.generalItemSwitch = false;
     this.hub.refreshSettings().catch((_err: Object) => {});
     this.settingsTab = 'general';
     this.generalPage = groupTitle;
     this.diagnosticsPage = '';
     this.showSheet('settings');
+  }
+
+  /** 打开单个通用设置项子页，并带入当前值作为草稿。 */
+  private openGeneralItemSheet(item: SettingItem): void {
+    this.settingsNote = '';
+    this.generalItemKey = item.key;
+    this.generalItemDraft = item.textValue;
+    this.generalItemSwitch = item.boolValue;
+  }
+
+  /** 从单个设置项子页返回到所属分组列表。 */
+  private backGeneralItem(): void {
+    this.settingsNote = '';
+    this.generalItemKey = '';
+    this.generalItemDraft = '';
+    this.generalItemSwitch = false;
+  }
+
+  private generalItemHomeActive(): boolean {
+    return this.generalItemKey.length === 0;
+  }
+
+  private generalItemSubActive(): boolean {
+    return this.generalItemKey.length > 0;
   }
 
   private openDiagnosticsPage(page: string): void {
@@ -3575,6 +3605,9 @@ export struct MobileShell {
     this.modelsPage = '';
     this.modelFromSettings = false;
     this.generalPage = '';
+    this.generalItemKey = '';
+    this.generalItemDraft = '';
+    this.generalItemSwitch = false;
     this.generalRefreshing = false;
     this.diagnosticsPage = '';
     this.clearModelPickSubpage();
@@ -3856,6 +3889,12 @@ export struct MobileShell {
       return '界面风格';
     }
     if (this.settingsTab === 'general') {
+      if (this.generalItemKey.length > 0) {
+        const item: SettingItem | undefined = this.findSettingItem(this.generalItemKey);
+        if (item !== undefined) {
+          return this.generalItemLabel(item);
+        }
+      }
       return this.generalPageTitle();
     }
     if (this.settingsTab === 'permissions') {
@@ -3901,6 +3940,9 @@ export struct MobileShell {
       return '选择鸿蒙原生或官方 DSH 界面';
     }
     if (this.settingsTab === 'general') {
+      if (this.generalItemKey.length > 0) {
+        return this.generalGroupLabel(this.generalPage);
+      }
       return this.generalPageSubtitle();
     }
     if (this.settingsTab === 'permissions') {
@@ -3949,6 +3991,9 @@ export struct MobileShell {
     if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       return true;
     }
+    if (this.sheet === 'settings' && this.settingsTab === 'general' && this.generalItemKey.length > 0) {
+      return true;
+    }
     if (this.sheet === 'model' && (this.modelPickShowList || this.modelFromSettings)) {
       return true;
     }
@@ -3983,6 +4028,10 @@ export struct MobileShell {
     }
     if (this.sheet === 'settings' && this.settingsTab === 'diagnostics' && this.diagnosticsPage.length > 0) {
       this.diagnosticsPage = '';
+      return;
+    }
+    if (this.sheet === 'settings' && this.settingsTab === 'general' && this.generalItemKey.length > 0) {
+      this.backGeneralItem();
       return;
     }
     if (this.sheet === 'goal') {
@@ -5461,29 +5510,81 @@ export struct MobileShell {
     }
   }
 
-  private settingValueText(item: SettingItem): string {
-    if (item.textValue.length > 0) {
-      return item.textValue;
+  private generalActiveItem(): SettingItem | undefined {
+    if (this.generalItemKey.length === 0) {
+      return undefined;
     }
+    return this.findSettingItem(this.generalItemKey);
+  }
+
+  private generalItemWritable(): boolean {
+    const item: SettingItem | undefined = this.generalActiveItem();
+    return item !== undefined && item.hostWritable && !item.readOnly;
+  }
+
+  private generalActiveItemUserSet(): boolean {
+    const item: SettingItem | undefined = this.generalActiveItem();
+    return item !== undefined && item.userSet;
+  }
+
+  private generalActiveItemList(): SettingItem[] {
+    const item: SettingItem | undefined = this.generalActiveItem();
+    if (item === undefined) {
+      return [];
+    }
+    return [item];
+  }
+
+  private generalItemSummary(item: SettingItem): string {
     if (item.kind === SettingKind.TOGGLE) {
       return item.boolValue ? '已开启' : '已关闭';
     }
-    return '—';
+    if (item.kind === SettingKind.CHOICE) {
+      for (let i = 0; i < item.choices.length; i++) {
+        const choice: SettingChoice = item.choices[i];
+        if (choice.value === item.textValue) {
+          return choice.label.length > 0 ? choice.label : choice.value;
+        }
+      }
+      for (let i = 0; i < item.options.length; i++) {
+        if (item.options[i] === item.textValue) {
+          return item.options[i];
+        }
+      }
+      return item.textValue.length > 0 ? item.textValue : '未设置';
+    }
+    return item.textValue.length > 0 ? item.textValue : '未设置';
   }
 
-  private settingWritable(item: SettingItem): boolean {
-    return item.hostWritable && !item.readOnly && !this.settingBusy;
-  }
-
-  private async writeSettingValue(item: SettingItem, value: Object): Promise<void> {
-    if (this.settingBusy) {
+  private async saveGeneralItem(): Promise<void> {
+    const item: SettingItem | undefined = this.generalActiveItem();
+    if (item === undefined || this.settingBusy) {
       return;
     }
     this.settingBusy = true;
     this.settingsNote = '';
     try {
+      let value: Object = this.generalItemDraft;
+      if (item.kind === SettingKind.TEXT) {
+        const parsed: SettingInputResult = parseSettingInput(item, this.generalItemDraft);
+        if (!parsed.ok) {
+          this.settingsNote = parsed.message;
+          return;
+        }
+        value = parsed.value as Object;
+      } else if (item.kind === SettingKind.TOGGLE) {
+        value = this.generalItemSwitch as Object;
+      } else if (item.kind !== SettingKind.CHOICE) {
+        this.settingsNote = '此设置形态暂不支持在手机端编辑。';
+        return;
+      }
       const result = await this.hub.writeSetting(item.key, value);
       this.settingsNote = result.message;
+      if (result.outcome === SettingsWriteOutcome.OK) {
+        this.generalItemKey = '';
+        this.generalItemDraft = '';
+        this.generalItemSwitch = false;
+      }
     } catch (e) {
       this.settingsNote = `写入设置失败：${(e as Error).message}`;
     } finally {
@@ -5491,35 +5592,9 @@ export struct MobileShell {
     }
   }
 
-  private toggleSettingItem(item: SettingItem, value: boolean): void {
-    this.writeSettingValue(item, value as Object).catch((_err: Object) => {});
-  }
-
-  private chooseSettingItem(item: SettingItem, value: string): void {
-    this.writeSettingValue(item, value as Object).catch((_err: Object) => {});
-  }
-
-  private startSettingEdit(item: SettingItem): void {
-    this.settingEditKey = item.key;
-    this.settingEditDraft = item.textValue;
-    this.settingsNote = '';
-  }
-
-  private async saveSettingEdit(item: SettingItem): Promise<void> {
-    const parsed: SettingInputResult = parseSettingInput(item, this.settingEditDraft);
-    if (!parsed.ok) {
-      this.settingsNote = parsed.message;
-      return;
-    }
-    await this.writeSettingValue(item, parsed.value as Object);
-    if (this.settingsNote.indexOf('已写入') >= 0) {
-      this.settingEditKey = '';
-      this.settingEditDraft = '';
-    }
-  }
-
-  private async unsetSettingItem(item: SettingItem): Promise<void> {
-    if (this.settingBusy) {
+  private async restoreGeneralItemDefault(): Promise<void> {
+    const item: SettingItem | undefined = this.generalActiveItem();
+    if (item === undefined || this.settingBusy) {
       return;
     }
     this.settingBusy = true;
@@ -5527,6 +5602,11 @@ export struct MobileShell {
     try {
       const result = await this.hub.unsetSetting(item.key);
       this.settingsNote = result.message;
+      if (result.outcome === SettingsWriteOutcome.OK) {
+        this.generalItemKey = '';
+        this.generalItemDraft = '';
+        this.generalItemSwitch = false;
+      }
     } catch (e) {
       this.settingsNote = `恢复默认失败：${(e as Error).message}`;
     } finally {
@@ -10308,6 +10388,23 @@ export struct MobileShell {
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
 
+        if (this.generalGroups().length > 0) {
+          this.SectionTitle('通用设置', '')
+          Column() {
+            ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
+              this.MeFeatureRow('general', this.generalGroupLabel(group.title), `general:${group.title}`)
+              if (index < this.generalGroups().length - 1) {
+                Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
+              }
+            }, (group: SettingGroup) => group.title)
+          }
+          .width('100%')
+          .borderRadius(22)
+          .backgroundColor(Light.SURFACE)
+          .border({ width: 0.5, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        }
+
         this.SectionTitle('模型与对话', '')
         Column() {
           this.MeFeatureRow('model', '模型设置', 'models')
@@ -10333,23 +10430,6 @@ export struct MobileShell {
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
         .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-
-        if (this.generalGroups().length > 0) {
-          this.SectionTitle('通用设置', '')
-          Column() {
-            ForEach(this.generalGroups(), (group: SettingGroup, index: number) => {
-              this.MeFeatureRow('general', this.generalGroupLabel(group.title), `general:${group.title}`)
-              if (index < this.generalGroups().length - 1) {
-                Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
-              }
-            }, (group: SettingGroup) => group.title)
-          }
-          .width('100%')
-          .borderRadius(22)
-          .backgroundColor(Light.SURFACE)
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-        }
 
         this.SectionTitle('系统与运行', '')
         Column() {
@@ -12780,182 +12860,58 @@ export struct MobileShell {
     return `${(ms / 1000).toFixed(1)} 秒`;
   }
 
+  /** 通用设置分组列表行：只做入口，具体修改进入对应设置项子页。 */
   @Builder
-  GeneralSettingRow(item: SettingItem) {
-    Column({ space: 8 }) {
-      Row({ space: 10 }) {
+  GeneralSettingRow(item: SettingItem, last: boolean) {
+    Column() {
+      Row({ space: 8 }) {
         Column({ space: 2 }) {
-          Text(this.generalItemLabel(item))
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Light.TEXT)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.generalItemHint(item).length > 0) {
-            Text(this.generalItemHint(item))
-              .fontSize(11)
-              .lineHeight(16)
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(3)
+          Row({ space: 6 }) {
+            Text(this.generalItemLabel(item))
+              .fontSize(15)
+              .fontWeight(500)
+              .fontColor(Light.TEXT)
+              .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (item.userSet) {
+              Text('已修改')
+                .fontSize(10)
+                .fontColor(Light.WARNING)
+                .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                .borderRadius(6)
+                .backgroundColor(Light.WARNING_SOFT)
+            }
           }
+          .alignItems(VerticalAlign.Center)
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        if (item.kind === SettingKind.TOGGLE) {
-          Toggle({ type: ToggleType.Switch, isOn: item.boolValue })
-            .enabled(this.settingWritable(item))
-            .onChange((isOn: boolean) => {
-              this.toggleSettingItem(item, isOn);
-            })
-            .systemMaterial(toggleSystemMaterial())
-        } else if (item.kind === SettingKind.TEXT && this.settingEditKey !== item.key) {
-          Row({ space: 6 }) {
-            Text(item.textValue.length > 0 ? item.textValue : '未设置')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 110 })
-            if (this.settingWritable(item)) {
-              Text('编辑')
-                .fontSize(12)
-                .fontColor(Light.ACCENT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.975 })
-                .onClick(() => { this.startSettingEdit(item); })
-            }
-          }
-          .alignItems(VerticalAlign.Center)
-        } else if (item.kind !== SettingKind.CHOICE && this.settingEditKey !== item.key) {
-          Text(this.settingValueText(item))
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: 130 })
-        }
+        Text(this.generalItemSummary(item))
+          .fontSize(12)
+          .fontColor(Light.TEXT_SECONDARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: 140 })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([Light.TEXT_TERTIARY])
       }
       .width('100%')
+      .constraintSize({ minHeight: 60 })
+      .padding({ left: 16, right: 14, top: 10, bottom: 10 })
       .alignItems(VerticalAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+      .onClick(() => { this.openGeneralItemSheet(item); })
 
-      if (item.kind === SettingKind.CHOICE && item.choices.length > 0) {
-        Scroll() {
-          Row({ space: 6 }) {
-            ForEach(item.choices, (choice: SettingChoice) => {
-              Text(choice.label.length > 0 ? choice.label : choice.value)
-                .fontSize(12)
-                .fontWeight(item.textValue === choice.value ? 600 : 400)
-                .fontColor(item.textValue === choice.value ? Light.ACCENT : Light.TEXT_SECONDARY)
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
-                .backgroundColor(item.textValue === choice.value ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-                .opacity(this.settingWritable(item) ? 1 : 0.6)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  if (this.settingWritable(item)) {
-                    this.chooseSettingItem(item, choice.value);
-                  }
-                })
-            }, (choice: SettingChoice) => choice.value)
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.Start)
-        }
-        .width('100%')
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-      } else if (item.kind === SettingKind.CHOICE && item.options.length > 0) {
-        Scroll() {
-          Row({ space: 6 }) {
-            ForEach(item.options, (opt: string) => {
-              Text(opt)
-                .fontSize(12)
-                .fontWeight(item.textValue === opt ? 600 : 400)
-                .fontColor(item.textValue === opt ? Light.ACCENT : Light.TEXT_SECONDARY)
-                .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                .borderRadius(12)
-                .backgroundColor(item.textValue === opt ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-                .opacity(this.settingWritable(item) ? 1 : 0.6)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-                .onClick(() => {
-                  if (this.settingWritable(item)) {
-                    this.chooseSettingItem(item, opt);
-                  }
-                })
-            }, (opt: string) => opt)
-          }
-          .width('100%')
-          .justifyContent(FlexAlign.Start)
-        }
-        .width('100%')
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-      }
-
-      if (item.kind === SettingKind.TEXT && this.settingEditKey === item.key) {
-        Row({ space: 8 }) {
-          TextInput({ text: this.settingEditDraft, placeholder: item.textValue })
-            .fontSize(13)
-            .fontColor(Light.TEXT)
-            .backgroundColor(Light.SURFACE_ALT)
-            .borderRadius(12)
-            .constraintSize({ minHeight: 44 })
-            .layoutWeight(1)
-            .onChange((value: string) => { this.settingEditDraft = value; })
-          Button('保存')
-            .fontSize(12)
-            .constraintSize({ minHeight: 44 })
-            .backgroundColor(Light.ACCENT)
-            .fontColor(Light.ON_ACCENT)
-            .enabled(!this.settingBusy)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => { this.saveSettingEdit(item).catch((_err: Object) => {}); })
-          Button('取消')
-            .fontSize(12)
-            .constraintSize({ minHeight: 44 })
-            .backgroundColor(Light.SURFACE_ALT)
-            .fontColor(Light.TEXT_SECONDARY)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => {
-              this.settingEditKey = '';
-              this.settingEditDraft = '';
-            })
-        }
-        .width('100%')
-      }
-
-      if ((!item.hostWritable || item.readOnly) && item.kind !== SettingKind.INFO) {
-        Text(item.hostWritable ? '此设置形态暂不支持在手机端编辑。' : 'Host 不允许修改这一项。')
-          .fontSize(11)
-          .fontColor(Light.TEXT_TERTIARY)
-          .width('100%')
-      }
-      if (item.userSet && this.settingWritable(item)) {
-        Row({ space: 6 }) {
-          Text('已修改')
-            .fontSize(11)
-            .fontColor(Light.WARNING)
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(7)
-            .backgroundColor(Light.WARNING_SOFT)
-          Blank()
-          Text('恢复默认')
-            .fontSize(12)
-            .fontColor(Light.ACCENT)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-            .onClick(() => { this.unsetSettingItem(item).catch((_err: Object) => {}); })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
+      if (!last) {
+        Divider()
+          .color(this.nativeDark ? '#14FFFFFF' : '#0B0F172A')
+          .strokeWidth(0.8)
+          .margin({ left: 16, right: 16 })
       }
     }
     .width('100%')
-    .padding(12)
-    .borderRadius(16)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -12972,7 +12928,7 @@ export struct MobileShell {
     }
   }
 
-  /** 单个通用设置分组浮窗：直接展示该分组下的设置卡片。 */
+  /** 单个通用设置分组浮窗首页：列出该分组下的设置项，点击进入设置项子页。 */
   @Builder
   SettingsGeneralGroupPage() {
     Scroll() {
@@ -12981,12 +12937,17 @@ export struct MobileShell {
         if (this.generalActiveItems().length === 0) {
           this.WebEmptyCard(WebUiGlyph.SETTINGS, '该分组暂无可调项', '连接 Host 后会自动读取这一分组的设置。')
         } else {
-          Column({ space: 8 }) {
-            ForEach(this.generalActiveItems(), (item: SettingItem) => {
-              this.GeneralSettingRow(item)
+          Column() {
+            ForEach(this.generalActiveItems(), (item: SettingItem, index: number) => {
+              this.GeneralSettingRow(item, index === this.generalActiveItems().length - 1)
             }, (item: SettingItem) => item.key)
           }
           .width('100%')
+          .borderRadius(22)
+          .clip(true)
+          .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+          .border({ width: 0.8, color: Light.BORDER })
+          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
         }
       }
       .width('100%')
@@ -12998,7 +12959,308 @@ export struct MobileShell {
     .scrollBar(BarState.Off)
   }
 
-  /** 通用设置浮窗底部操作：刷新 Host 通用设置，由 HdsTabs 承载系统沉浸光感。 */
+  /** 单个设置项子页：展示说明与控件，保存/恢复默认由底部沉浸光感按钮触发。 */
+  @Builder
+  GeneralItemPageBody(item: SettingItem) {
+    Scroll() {
+      Column({ space: 12 }) {
+        this.GeneralNoteBanner()
+        Column({ space: 12 }) {
+          if (this.generalItemHint(item).length > 0) {
+            Text(this.generalItemHint(item))
+              .fontSize(13)
+              .lineHeight(19)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+          }
+          if (item.userSet) {
+            Row() {
+              Text('已修改')
+                .fontSize(11)
+                .fontColor(Light.WARNING)
+                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                .borderRadius(7)
+                .backgroundColor(Light.WARNING_SOFT)
+              Blank()
+              Text(`当前值 ${this.generalItemSummary(item)}`)
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 170 })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+
+          if (item.kind === SettingKind.TEXT) {
+            TextInput({
+              text: this.generalItemDraft,
+              placeholder: item.textValue.length > 0 ? item.textValue : '请输入'
+            })
+              .fontSize(17)
+              .fontColor(Light.TEXT)
+              .backgroundColor(Light.SURFACE_ALT)
+              .borderRadius(16)
+              .height(56)
+              .width('100%')
+              .enabled(item.hostWritable && !item.readOnly)
+              .onChange((value: string) => { this.generalItemDraft = value; })
+          } else if (item.kind === SettingKind.TOGGLE) {
+            Row() {
+              Text(this.generalItemLabel(item))
+                .fontSize(15)
+                .fontWeight(500)
+                .fontColor(Light.TEXT)
+                .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.generalItemSwitch })
+                .enabled(item.hostWritable && !item.readOnly)
+                .onChange((isOn: boolean) => { this.generalItemSwitch = isOn; })
+                .systemMaterial(toggleSystemMaterial())
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 56 })
+            .alignItems(VerticalAlign.Center)
+          } else if (item.kind === SettingKind.CHOICE && item.choices.length > 0) {
+            Column() {
+              ForEach(item.choices, (choice: SettingChoice, index: number) => {
+                Row({ space: 12 }) {
+                  Column({ space: 2 }) {
+                    Text(choice.label.length > 0 ? choice.label : choice.value)
+                      .fontSize(15)
+                      .fontWeight(500)
+                      .fontColor(Light.TEXT)
+                      .maxLines(2)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    if (choice.label.length > 0 && choice.label !== choice.value) {
+                      Text(choice.value)
+                        .fontSize(11)
+                        .fontColor(Light.TEXT_TERTIARY)
+                    }
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  Radio({ value: choice.value, group: 'general-item-choice' })
+                    .checked(this.generalItemDraft === choice.value)
+                    .radioStyle({
+                      checkedBackgroundColor: this.systemAccentSolid(),
+                      uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
+                      indicatorColor: '#FFFFFF'
+                    })
+                    .width(24)
+                    .height(24)
+                    .hitTestBehavior(HitTestMode.None)
+                }
+                .width('100%')
+                .constraintSize({ minHeight: 56 })
+                .padding({ top: 8, bottom: 8 })
+                .alignItems(VerticalAlign.Center)
+                .opacity(item.hostWritable && !item.readOnly ? 1 : 0.6)
+                .onClick(() => {
+                  if (item.hostWritable && !item.readOnly) {
+                    this.generalItemDraft = choice.value;
+                  }
+                })
+                if (index < item.choices.length - 1) {
+                  Divider().strokeWidth(0.8).color(Light.DIVIDER)
+                }
+              }, (choice: SettingChoice) => choice.value)
+            }
+            .width('100%')
+          } else if (item.kind === SettingKind.CHOICE && item.options.length > 0) {
+            Column() {
+              ForEach(item.options, (opt: string, index: number) => {
+                Row({ space: 12 }) {
+                  Text(opt)
+                    .fontSize(15)
+                    .fontWeight(500)
+                    .fontColor(Light.TEXT)
+                    .layoutWeight(1)
+                  Radio({ value: opt, group: 'general-item-choice' })
+                    .checked(this.generalItemDraft === opt)
+                    .radioStyle({
+                      checkedBackgroundColor: this.systemAccentSolid(),
+                      uncheckedBorderColor: this.nativeDark ? '#80FFFFFF' : '#80182431',
+                      indicatorColor: '#FFFFFF'
+                    })
+                    .width(24)
+                    .height(24)
+                    .hitTestBehavior(HitTestMode.None)
+                }
+                .width('100%')
+                .constraintSize({ minHeight: 56 })
+                .padding({ top: 8, bottom: 8 })
+                .alignItems(VerticalAlign.Center)
+                .opacity(item.hostWritable && !item.readOnly ? 1 : 0.6)
+                .onClick(() => {
+                  if (item.hostWritable && !item.readOnly) {
+                    this.generalItemDraft = opt;
+                  }
+                })
+                if (index < item.options.length - 1) {
+                  Divider().strokeWidth(0.8).color(Light.DIVIDER)
+                }
+              }, (opt: string) => opt)
+            }
+            .width('100%')
+          } else {
+            Text(this.generalItemSummary(item))
+              .fontSize(15)
+              .fontColor(Light.TEXT)
+              .width('100%')
+          }
+
+          if ((!item.hostWritable || item.readOnly) && item.kind !== SettingKind.INFO) {
+            Text(item.hostWritable ? '此设置形态暂不支持在手机端编辑。' : 'Host 不允许修改这一项。')
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+              .width('100%')
+          }
+        }
+        .width('100%')
+        .padding(16)
+        .borderRadius(22)
+        .backgroundColor(this.nativeDark ? '#181A21' : '#FFFFFF')
+        .border({ width: 0.8, color: Light.BORDER })
+        .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .align(Alignment.TopStart)
+    .scrollBar(BarState.Off)
+  }
+
+  @Builder
+  SettingsGeneralItemPage() {
+    if (this.generalActiveItemList().length === 0) {
+      Scroll() {
+        Column() {
+          this.WebEmptyCard(WebUiGlyph.SETTINGS, '设置项已不存在', '返回上一页重新选择设置项。')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 2, bottom: 24 })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Off)
+    } else {
+      ForEach(this.generalActiveItemList(), (item: SettingItem) => {
+        this.GeneralItemPageBody(item)
+      }, (item: SettingItem) => item.key)
+    }
+  }
+
+  /** 通用设置：分组列表 <-> 单个设置项子页滑动容器。 */
+  @Builder
+  GeneralStack() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column() {
+        this.SettingsGeneralGroupPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.generalItemHomeActive() ? '0%' : '-28%' })
+      .scale({
+        x: this.generalItemHomeActive() ? 1 : 0.96,
+        y: this.generalItemHomeActive() ? 1 : 0.96
+      })
+      .opacity(this.generalItemHomeActive() ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.generalItemHomeActive()
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+
+      Column() {
+        this.SettingsGeneralItemPage()
+      }
+      .width('100%')
+      .height('100%')
+      .translate({ x: this.generalItemSubActive() ? '0%' : '28%' })
+      .scale({
+        x: this.generalItemSubActive() ? 1 : 0.96,
+        y: this.generalItemSubActive() ? 1 : 0.96
+      })
+      .opacity(this.generalItemSubActive() ? 1 : 0)
+      .animation({ duration: 380, curve: curves.springMotion(0.34, 0.86) })
+      .hitTestBehavior(this.generalItemSubActive()
+        ? HitTestMode.Default : HitTestMode.BLOCK_DESCENDANTS)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .clip(true)
+  }
+
+  /** 单个设置项底部操作：恢复默认（中性材质）与保存（强调材质），由 HdsTabs 承载系统沉浸光感。 */
+  @Builder
+  GeneralItemActionTabBar() {
+    Column() {
+      Row({ space: 10 }) {
+        if (this.generalActiveItemUserSet()) {
+          Button() {
+            Text('恢复默认')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(this.nativeDark ? Light.TEXT : '#1F2937')
+          }
+          .height(50)
+          .layoutWeight(1)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(actionButtonMaterial(this.systemNeutralTint()))
+          .enabled(!this.settingBusy)
+          .onClick(() => {
+            this.restoreGeneralItemDefault().catch((_err: Object) => {});
+          })
+        }
+        Button() {
+          Text(this.settingBusy ? '保存中…' : '保存')
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(Color.White)
+        }
+        .height(50)
+        .layoutWeight(1)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
+        .enabled(!this.settingBusy)
+        .onClick(() => {
+          this.saveGeneralItem().catch((_err: Object) => {});
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  GeneralItemActionButton() {
+    if (this.generalItemWritable()) {
+      HdsTabs() {
+        TabContent() {
+        }
+        .tabBar(this.GeneralItemActionTabBar())
+      }
+      .width('100%')
+      .height(72)
+      .vertical(false)
+      .barPosition(BarPosition.End)
+      .barHeight(72)
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+      .transition(this.bottomActionEnterTransition())
+    }
+  }
+
+  /** 通用设置分组浮窗底部操作：刷新 Host 通用设置，由 HdsTabs 承载系统沉浸光感。 */
   @Builder
   GeneralRefreshTabBar() {
     Column() {
@@ -13042,7 +13304,7 @@ export struct MobileShell {
 
   @Builder
   SettingsGeneralContent() {
-    this.SettingsGeneralGroupPage()
+    this.GeneralStack()
   }
 
 @Builder
@@ -16338,6 +16600,9 @@ export struct MobileShell {
       } else if (this.sheet === 'settings' && this.settingsTab === 'diagnostics'
         && this.diagnosticsPage.length === 0) {
         this.DiagnosticsActionButton()
+      } else if (this.sheet === 'settings' && this.settingsTab === 'general'
+        && this.generalItemKey.length > 0) {
+        this.GeneralItemActionButton()
       } else if (this.sheet === 'settings' && this.settingsTab === 'general') {
         this.GeneralRefreshButton()
       }
