@@ -3393,13 +3393,13 @@ export struct MobileShell {
         this.bottomOpacity = 0;
         this.bottomOffsetY = 0;
         this.bottomFlipping = true;
-        this.animateBottom(0, 1, 1, 0, 280, Curve.EaseOut);
+        this.animateBottom(0, 1, 1, 0, 200, Curve.EaseOut);
         this.bottomFlipTimer = setTimeout((): void => {
           this.bottomFlipTimer = -1;
           if (token === this.bottomFlipToken) {
             this.bottomFlipping = false;
           }
-        }, 290);
+        }, 210);
         return;
       }
       this.bottomAngle = 0;
@@ -3421,7 +3421,7 @@ export struct MobileShell {
     if (enteringWorkspace || returningRoot) {
       const outAngle: number = enteringWorkspace ? -54 : 54;
       this.bottomFlipping = true;
-      this.animateBottom(outAngle, 0.93, 0, 0, 150, Curve.EaseIn);
+      this.animateBottom(outAngle, 0.93, 0, 0, 110, Curve.EaseIn);
       this.bottomFlipTimer = setTimeout((): void => {
         this.bottomFlipTimer = -1;
         if (token !== this.bottomFlipToken) {
@@ -3432,14 +3432,14 @@ export struct MobileShell {
         this.bottomScale = 0.93;
         this.bottomOpacity = 0;
         this.bottomOffsetY = 0;
-        this.animateBottom(0, 1, 1, 0, 250, Curve.EaseOut);
+        this.animateBottom(0, 1, 1, 0, 190, Curve.EaseOut);
         this.bottomFlipTimer = setTimeout((): void => {
           this.bottomFlipTimer = -1;
           if (token === this.bottomFlipToken) {
             this.bottomFlipping = false;
           }
-        }, 260);
-      }, 150);
+        }, 200);
+      }, 110);
       return;
     }
     this.bottomFlipping = true;
@@ -3557,7 +3557,7 @@ export struct MobileShell {
     }
     this.modelFlowFace = from;
     this.modelFlowFlipping = true;
-    this.animateModelFlow(outAngle, 0.93, 0, 0, 150, Curve.EaseIn);
+    this.animateModelFlow(outAngle, 0.93, 0, 0, 110, Curve.EaseIn);
     this.modelFlowFlipTimer = setTimeout((): void => {
       this.modelFlowFlipTimer = -1;
       if (token !== this.modelFlowFlipToken) {
@@ -3568,14 +3568,14 @@ export struct MobileShell {
       this.modelFlowScale = 0.93;
       this.modelFlowOpacity = 0;
       this.modelFlowOffsetY = 0;
-      this.animateModelFlow(0, 1, 1, 0, 250, Curve.EaseOut);
+      this.animateModelFlow(0, 1, 1, 0, 190, Curve.EaseOut);
       this.modelFlowFlipTimer = setTimeout((): void => {
         this.modelFlowFlipTimer = -1;
         if (token === this.modelFlowFlipToken) {
           this.modelFlowFlipping = false;
         }
-      }, 260);
-    }, 150);
+      }, 200);
+    }, 110);
   }
 
   /** 子页内部列表/模型草稿变化时静默同步当前面，不触发翻转。 */
