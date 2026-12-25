@@ -440,6 +440,8 @@ export struct MobileShell {
   @State private detailShift: number = 440;
   /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
   @State private detailTitleVisible: boolean = false;
+  /** 标题与副标题透明度：独立淡入淡出，不随位移动画抖动。 */
+  @State private detailTitleIn: boolean = false;
   /** 返回按钮延迟到页面快到位时再快速淡入，关闭时最先淡出。 */
   @State private detailBackIn: boolean = false;
   @State private shellWidth: number = 440;
@@ -2414,8 +2416,8 @@ export struct MobileShell {
    * 仿系统设置子页面转场：
    * - 消息页容器从右向左滑入（位移 C），旧页同弹簧进度向左让位（最大约 0.2W）；
    * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
-   * - 标题栏随消息页容器一起位移，透明度按转场进度映射（前 21% 透明、86% 完全显现，与系统设置子页一致）；
-   *   返回按钮延迟到页面快到位时快速淡入，关闭时最先淡出。
+   * - 标题栏随消息页容器一起位移，标题与副标题独立做透明度淡入淡出（与系统设置子页一致，无回弹）；
+   *   返回与右侧按钮延迟到页面快到位时快速淡入，关闭时最先淡出。
    */
   private syncDetailTitleAnimation(): void {
     if (!this.detailOpen) {
@@ -2429,6 +2431,7 @@ export struct MobileShell {
     this.detailTitleVisible = true;
     this.detailTitleEnterPending = true;
     this.detailTitleAtOpen = false;
+    this.detailTitleIn = false;
     this.detailBackIn = false;
     this.detailShift = this.shellWidth;
     setTimeout(() => {
@@ -2437,9 +2440,10 @@ export struct MobileShell {
       }
       this.detailTitleEnterPending = false;
       this.detailTitleAtOpen = true;
-      this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
+      this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 1) }, (): void => {
         this.detailShift = 0;
       });
+      this.detailTitleIn = true;
       setTimeout((): void => {
         if (token !== this.detailTitleEnterToken || !this.detailOpen) {
           return;
@@ -2451,6 +2455,7 @@ export struct MobileShell {
 
   private onDetailTitleClosed(): void {
     this.detailTitleEnterPending = false;
+    this.detailTitleIn = false;
     this.detailBackIn = false;
     if (!this.detailTitleVisible) {
       this.detailTitleAtOpen = false;
@@ -2462,7 +2467,7 @@ export struct MobileShell {
     if (this.detailShift !== this.shellWidth) {
       this.getUIContext().animateTo({
         duration: 340,
-        curve: curves.springMotion(0.34, 0.86),
+        curve: curves.springMotion(0.34, 1),
         onFinish: (): void => {
           if (token !== this.detailTitleEnterToken || this.detailOpen) {
             return;
@@ -2477,18 +2482,18 @@ export struct MobileShell {
     }
   }
 
+  /** 位移统一钳制在静止位右侧，避免任何曲线过冲把页面/标题栏带回弹。 */
+  private detailSlideOffset(): number {
+    return Math.max(0, this.detailShift);
+  }
+
   private detailTitleOffset(): number {
-    return this.detailShift;
+    return this.detailSlideOffset();
   }
 
   private detailProgress(): number {
     const width: number = Math.max(1, this.shellWidth);
-    return Math.max(0, Math.min(1, 1 - this.detailShift / width));
-  }
-
-  private detailTitleOpacity(): number {
-    const progress: number = this.detailProgress();
-    return Math.max(0, Math.min(1, (progress - 0.21) / 0.65));
+    return Math.max(0, Math.min(1, 1 - this.detailSlideOffset() / width));
   }
 
   private detailBackOpacity(): number {
@@ -8570,6 +8575,8 @@ export struct MobileShell {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      .opacity(this.detailTitleIn ? 1 : 0)
+      .animation({ duration: 340, curve: Curve.FastOutSlowIn })
 
       if (this.snap.running) {
         Button({ type: ButtonType.Capsule }) {
@@ -8584,6 +8591,8 @@ export struct MobileShell {
         .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
           topControlLightColor(this.nativeDark)))
         .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+        .opacity(this.detailBackOpacity())
+        .animation({ duration: 110, curve: Curve.FastOutSlowIn })
         .accessibilityText('停止')
         .onClick((): void => {
           this.stopTurn().catch((_err: Object): void => {});
@@ -8603,6 +8612,8 @@ export struct MobileShell {
       .systemMaterial(tintedMaterial('thick', true, this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true,
         topControlLightColor(this.nativeDark)))
       .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
+      .opacity(this.detailBackOpacity())
+      .animation({ duration: 110, curve: Curve.FastOutSlowIn })
       .responseRegion({ x: -6, y: -6, width: 50, height: 50 })
       .accessibilityText('归档')
       .onClick((): void => {
@@ -8613,7 +8624,6 @@ export struct MobileShell {
       .height(56)
       .padding({ left: 16, right: 16 })
       .alignItems(VerticalAlign.Center)
-      .opacity(this.detailTitleOpacity())
     }
     .width('100%')
     .height(56)
@@ -8815,7 +8825,7 @@ export struct MobileShell {
       }
       .width('100%')
       .height('100%')
-      .translate({ x: -this.detailShift * 0.5 })
+      .translate({ x: -this.detailSlideOffset() * 0.5 })
 
       // 底部输入浮层：覆盖在列表上方，让消息内容延伸到输入卡下方
       Column() {
@@ -8975,13 +8985,13 @@ export struct MobileShell {
     .height('100%')
     .justifyContent(FlexAlign.End)
     .alignItems(HorizontalAlign.Center)
-    .translate({ x: -this.detailShift * 0.5 })
+    .translate({ x: -this.detailSlideOffset() * 0.5 })
     .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .layoutWeight(1)
     .backgroundColor(Color.Transparent)
-    .translate({ x: this.detailShift })
+    .translate({ x: this.detailSlideOffset() })
     .clip(true)
     .hitTestBehavior(this.detailOpen ? HitTestMode.Default : HitTestMode.None)
     .gesture(
