@@ -590,6 +590,9 @@ export struct MobileShell {
   @State private scanning: boolean = false;
   /** 新增主机子页：'' 主列表 | scan 扫码 | link 粘贴链接 | local 本机配对码 */
   @State private pairingPage: string = '';
+  /** 退场动画期间保留的详情页展示态，避免退出瞬间内容闪回「本机配对码」 */
+  @State private pairingViewPage: string = '';
+  private pairingExitTimer: number = -1;
   @State private ossCode: string = '';
   @State private pairIncludeToken: boolean = true;
   @State private hostPairRunning: boolean = false;
@@ -1786,6 +1789,14 @@ export struct MobileShell {
     }
   }
 
+  private clearPairingExit(): void {
+    if (this.pairingExitTimer >= 0) {
+      clearTimeout(this.pairingExitTimer);
+      this.pairingExitTimer = -1;
+    }
+    this.pairingViewPage = '';
+  }
+
   private openPairingSheet(): void {
     this.pairingUri = '';
     this.pairingToken = '';
@@ -1794,6 +1805,7 @@ export struct MobileShell {
     this.pairingBusy = false;
     this.scanning = false;
     this.pairingPage = '';
+    this.clearPairingExit();
     this.stopOssPairPoll();
     this.showSheet('pairing');
     this.hostClient.hostPairState().then((res): void => {
@@ -1804,7 +1816,9 @@ export struct MobileShell {
   }
 
   private openPairingPage(page: string): void {
+    this.clearPairingExit();
     this.pairingPage = page;
+    this.pairingViewPage = page;
     this.pairingNote = '';
   }
 
@@ -1812,8 +1826,22 @@ export struct MobileShell {
     if (this.pairingBusy || this.scanning) {
       return;
     }
+    const leaving: string = this.pairingPage;
     this.pairingPage = '';
     this.pairingNote = '';
+    if (leaving.length === 0) {
+      this.clearPairingExit();
+      return;
+    }
+    // 详情层还要播放 380ms 滑出动画，期间保持其内容与底部按钮不变，动画结束后再清展示态
+    this.pairingViewPage = leaving;
+    if (this.pairingExitTimer >= 0) {
+      clearTimeout(this.pairingExitTimer);
+    }
+    this.pairingExitTimer = setTimeout((): void => {
+      this.pairingExitTimer = -1;
+      this.pairingViewPage = '';
+    }, 420);
   }
 
   private async scanPairing(): Promise<void> {
@@ -3813,13 +3841,13 @@ export struct MobileShell {
       return '查看已安装插件的启用状态与运行阶段';
     }
     if (this.sheet === 'pairing') {
-      if (this.pairingPage === 'scan') {
+      if (this.pairingViewPage === 'scan') {
         return '扫描其他设备「被远程连接」的二维码';
       }
-      if (this.pairingPage === 'link') {
+      if (this.pairingViewPage === 'link') {
         return '粘贴配对链接并填写启动令牌';
       }
-      if (this.pairingPage === 'local') {
+      if (this.pairingViewPage === 'local') {
         return '让其他设备扫描二维码或输入配对码连接本机';
       }
       return '选择一种方式连接其他设备或本机';
@@ -4000,7 +4028,7 @@ export struct MobileShell {
     if (this.sheet === 'permission' && this.permissionConfirmOpen) {
       return true;
     }
-    if (this.sheet === 'pairing' && this.pairingPage.length > 0) {
+    if (this.sheet === 'pairing' && this.pairingViewPage.length > 0) {
       return true;
     }
     if (this.sheet === 'devicecontrol' && this.devicePage.length > 0) {
@@ -14288,16 +14316,21 @@ export struct MobileShell {
   }
 
   private onPairingPrimaryAction(): void {
-    if (this.pairingPage === 'link') {
+    if (this.pairingPage.length === 0 && this.pairingViewPage.length > 0) {
+      return;
+    }
+    if (this.pairingViewPage === 'link') {
       this.handlePairingText(this.pairingUri).catch((_err: Object) => {});
       return;
     }
-    if (this.pairingPage === 'local') {
+    if (this.pairingViewPage === 'local') {
       this.generateHostPairing().catch((_err: Object) => {});
       return;
     }
     if (this.pairingPage.length === 0) {
+      this.clearPairingExit();
       this.pairingPage = 'scan';
+      this.pairingViewPage = 'scan';
       this.pairingNote = '';
     }
     this.scanPairing().catch((_err: Object) => {});
@@ -14415,7 +14448,7 @@ export struct MobileShell {
   PairingDetailPage() {
     Scroll() {
       Column({ space: 14 }) {
-        if (this.pairingPage === 'scan') {
+        if (this.pairingViewPage === 'scan') {
           Column({ space: 16 }) {
             Text('扫码添加主机')
               .fontSize(18)
@@ -14463,7 +14496,7 @@ export struct MobileShell {
           .opacity(this.sheetReveal ? 1 : 0)
           .translate({ y: this.sheetReveal ? 0 : 12 })
           .animation({ duration: 380, delay: 40, curve: curves.springMotion(0.36, 0.86) })
-        } else if (this.pairingPage === 'link') {
+        } else if (this.pairingViewPage === 'link') {
           Column({ space: 14 }) {
             Text('粘贴配对链接')
               .fontSize(18)
@@ -14603,7 +14636,7 @@ export struct MobileShell {
   @Builder
   PairingActionTabBar() {
     Column() {
-      if (this.pairingPage === 'local' && this.hostPairRunning && this.hostPairUri.length > 0) {
+      if (this.pairingViewPage === 'local' && this.hostPairRunning && this.hostPairUri.length > 0) {
         Row({ space: 10 }) {
           Button() {
             Row({ space: 8 }) {
@@ -14653,17 +14686,17 @@ export struct MobileShell {
       } else {
         Button() {
           Row({ space: 8 }) {
-            if (this.pairingPage === 'link'
+            if (this.pairingViewPage === 'link'
               ? this.pairingBusy
-              : (this.pairingPage === 'local' ? this.pairingBusy : (this.scanning || this.pairingBusy))) {
+              : (this.pairingViewPage === 'local' ? this.pairingBusy : (this.scanning || this.pairingBusy))) {
               LoadingProgress()
                 .width(18)
                 .height(18)
                 .color(Color.White)
             }
-            Text(this.pairingPage === 'link'
+            Text(this.pairingViewPage === 'link'
               ? (this.pairingBusy ? '正在处理…' : '连接 / 配对')
-              : (this.pairingPage === 'local'
+              : (this.pairingViewPage === 'local'
                 ? (this.pairingBusy ? '正在生成…' : '生成配对二维码')
                 : (this.scanning ? '正在打开扫码…' : '扫码配对')))
               .fontSize(15)
@@ -14679,13 +14712,13 @@ export struct MobileShell {
           .padding(0)
           .backgroundColor(Color.Transparent)
           .systemMaterial(actionButtonMaterial(this.systemAccentTint()))
-          .enabled(this.pairingPage === 'link'
+          .enabled(this.pairingViewPage === 'link'
             ? (!this.pairingBusy && this.pairingUri.trim().length > 0)
-            : (this.pairingPage === 'local'
+            : (this.pairingViewPage === 'local'
               ? !this.pairingBusy : (!this.scanning && !this.pairingBusy)))
-          .opacity(this.pairingPage === 'link'
+          .opacity(this.pairingViewPage === 'link'
             ? (!this.pairingBusy && this.pairingUri.trim().length > 0 ? 1 : 0.55)
-            : (this.pairingPage === 'local'
+            : (this.pairingViewPage === 'local'
               ? (this.pairingBusy ? 0.65 : 1) : (!this.scanning && !this.pairingBusy ? 1 : 0.65)))
           .onClick(() => { this.onPairingPrimaryAction(); })
       }
