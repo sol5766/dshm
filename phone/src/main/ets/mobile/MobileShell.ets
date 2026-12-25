@@ -3369,10 +3369,23 @@ export struct MobileShell {
     if (sid.length === 0) {
       return;
     }
+    let title: string = this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '当前会话';
+    for (let i: number = 0; i < this.snap.sessions.length; i++) {
+      if (this.snap.sessions[i].id === sid) {
+        title = this.sessionTitle(this.snap.sessions[i]);
+        break;
+      }
+    }
     const note: ActionNotice = await this.hub.archiveSession(sid);
     if (note.code === 'session.archived') {
+      this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+      if (this.pendingArchivedIds.indexOf(sid) < 0) {
+        this.pendingArchivedIds = this.pendingArchivedIds.concat([sid]);
+      }
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
       this.detailOpen = false;
-      this.notice = '已归档当前会话';
+      this.notice = '';
+      this.showArchiveUndoToast(sid, title);
     } else {
       const reason: string = note.params['reason'] ?? note.code;
       this.notice = `归档失败：${reason}`;
@@ -7480,6 +7493,19 @@ export struct MobileShell {
     .height('100%')
     .justifyContent(FlexAlign.Center)
   }
+  private showArchiveUndoToast(sid: string, title: string): void {
+    this.archiveToastGen++;
+    const gen: number = this.archiveToastGen;
+    this.archiveToastId = sid;
+    this.archiveToastText = `已归档「${title}」`;
+    this.archiveToastVisible = true;
+    setTimeout(() => {
+      if (gen === this.archiveToastGen) {
+        this.archiveToastVisible = false;
+      }
+    }, 4500);
+  }
+
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
     const sid: string = item.id;
     const title: string = this.sessionTitle(item);
@@ -7494,16 +7520,7 @@ export struct MobileShell {
     setTimeout(applyOptimisticHide, 200);
     const note: ActionNotice = await this.hub.archiveSession(sid);
     if (note.code === 'session.archived') {
-      this.archiveToastGen++;
-      const gen: number = this.archiveToastGen;
-      this.archiveToastId = sid;
-      this.archiveToastText = `已归档「${title}」`;
-      this.archiveToastVisible = true;
-      setTimeout(() => {
-        if (gen === this.archiveToastGen) {
-          this.archiveToastVisible = false;
-        }
-      }, 4500);
+      this.showArchiveUndoToast(sid, title);
     } else {
       this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
       this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
@@ -7605,6 +7622,60 @@ export struct MobileShell {
   }
 
   @Builder
+  ArchiveUndoToast() {
+    Column() {
+      Blank()
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.archivebox'))
+          .fontSize(16)
+          .fontColor([Light.ACCENT])
+        Text(this.archiveToastText)
+          .fontSize(13)
+          .fontWeight(500)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        Row() {
+          Text('撤销')
+            .fontSize(12)
+            .fontWeight(600)
+            .fontColor(Light.ACCENT)
+        }
+        .height(32)
+        .padding({ left: 13, right: 13 })
+        .borderRadius(16)
+        .backgroundColor(Light.ACCENT_SOFT)
+        .alignItems(VerticalAlign.Center)
+        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
+        .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
+        .onClick(() => {
+          this.undoArchiveSession();
+        })
+      }
+      .width('100%')
+      .height(50)
+      .padding({ left: 14, right: 8 })
+      .borderRadius(25)
+      .backgroundColor(Light.SURFACE)
+      .border({ width: 0.5, color: Light.TILE_BORDER })
+      .shadow({ radius: 22, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
+      .systemMaterial(tintedMaterial('thick', true,
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
+      .alignItems(VerticalAlign.Center)
+      .opacity(this.archiveToastVisible ? 1 : 0)
+      .translate({ y: this.archiveToastVisible ? 0 : 16 })
+      .scale({ x: this.archiveToastVisible ? 1 : 0.97, y: this.archiveToastVisible ? 1 : 0.97 })
+      .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
+      .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, bottom: 92 })
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  @Builder
   SessionsTab() {
     Stack({ alignContent: Alignment.TopStart }) {
     if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
@@ -7649,56 +7720,6 @@ export struct MobileShell {
       .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
       .scrollBar(BarState.Off)
     }
-      Column() {
-        Blank()
-        Row({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.archivebox'))
-            .fontSize(16)
-            .fontColor([Light.ACCENT])
-          Text(this.archiveToastText)
-            .fontSize(13)
-            .fontWeight(500)
-            .fontColor(Light.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Row() {
-            Text('撤销')
-              .fontSize(12)
-              .fontWeight(600)
-              .fontColor(Light.ACCENT)
-          }
-          .height(32)
-          .padding({ left: 13, right: 13 })
-          .borderRadius(16)
-          .backgroundColor(Light.ACCENT_SOFT)
-          .alignItems(VerticalAlign.Center)
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-          .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
-          .onClick(() => {
-            this.undoArchiveSession();
-          })
-        }
-        .width('100%')
-        .height(50)
-        .padding({ left: 14, right: 8 })
-        .borderRadius(25)
-        .backgroundColor(Light.SURFACE)
-        .border({ width: 0.5, color: Light.TILE_BORDER })
-        .shadow({ radius: 22, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 8 })
-        .systemMaterial(tintedMaterial('thick', true,
-          this.nativeDark ? '#80000000' : '#99FFFFFF', true))
-        .alignItems(VerticalAlign.Center)
-        .opacity(this.archiveToastVisible ? 1 : 0)
-        .translate({ y: this.archiveToastVisible ? 0 : 16 })
-        .scale({ x: this.archiveToastVisible ? 1 : 0.97, y: this.archiveToastVisible ? 1 : 0.97 })
-        .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
-        .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
-      }
-      .width('100%')
-      .height('100%')
-      .padding({ left: 16, right: 16, bottom: 92 })
-      .hitTestBehavior(HitTestMode.Transparent)
       HdsTabs() {
         TabContent() {
         }
@@ -17099,6 +17120,9 @@ export struct MobileShell {
       .width('100%')
       .height('100%')
       .backgroundColor(Color.Transparent)
+
+      // 归档撤销提示挂在根层，会话页与列表页都能在底部弹出沉浸光感浮层
+      this.ArchiveUndoToast()
 
       // 功能浮层自带页面内蒙层（配合 enableOutsideInteractive: true 避免弹出瞬间被连续点击误关）
       if (this.featureSheetVisible) {
