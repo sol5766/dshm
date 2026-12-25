@@ -17811,9 +17811,11 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)]),
+          .fontColor([this.tabBarIconColor(false, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
           .fontColor([this.tabBarIconColor(true, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '首页'))
 
       TabContent() {
@@ -17821,9 +17823,11 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)]),
+          .fontColor([this.tabBarIconColor(false, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
           .fontColor([this.tabBarIconColor(true, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '会话'))
 
       TabContent() {
@@ -17831,9 +17835,11 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)]),
+          .fontColor([this.tabBarIconColor(false, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
           .fontColor([this.tabBarIconColor(true, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '任务'))
 
       TabContent() {
@@ -17841,9 +17847,11 @@ export struct MobileShell {
       }
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
-          .fontColor([this.tabBarIconColor(false, dark)]),
+          .fontColor([this.tabBarIconColor(false, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE),
         selected: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
           .fontColor([this.tabBarIconColor(true, dark)])
+          .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '我的'))
     }
     .width('100%')
