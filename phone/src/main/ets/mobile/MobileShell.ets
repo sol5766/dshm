@@ -440,8 +440,6 @@ export struct MobileShell {
   @State private detailShift: number = 440;
   /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
   @State private detailTitleVisible: boolean = false;
-  /** 旧页让位状态：与新页滑入同帧启动，避免新页尚未启动时旧页先左移露出右侧空隙。 */
-  @State private detailRootOut: boolean = false;
   @State private shellWidth: number = 440;
   private detailTitleAtOpen: boolean = false;
   private detailTitleEnterPending: boolean = false;
@@ -2435,7 +2433,6 @@ export struct MobileShell {
       }
       this.detailTitleEnterPending = false;
       this.detailTitleAtOpen = true;
-      this.detailRootOut = true;
       this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
         this.detailShift = 0;
       });
@@ -2444,7 +2441,6 @@ export struct MobileShell {
 
   private onDetailTitleClosed(): void {
     this.detailTitleEnterPending = false;
-    this.detailRootOut = false;
     if (!this.detailTitleVisible) {
       this.detailTitleAtOpen = false;
       this.detailShift = this.shellWidth;
@@ -2453,29 +2449,39 @@ export struct MobileShell {
     const token: number = ++this.detailTitleEnterToken;
     this.detailTitleAtOpen = false;
     if (this.detailShift !== this.shellWidth) {
-      this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
+      this.getUIContext().animateTo({
+        duration: 340,
+        curve: curves.springMotion(0.34, 0.86),
+        onFinish: (): void => {
+          if (token !== this.detailTitleEnterToken || this.detailOpen) {
+            return;
+          }
+          this.detailTitleVisible = false;
+        }
+      }, (): void => {
         this.detailShift = this.shellWidth;
       });
-    }
-    setTimeout(() => {
-      if (token !== this.detailTitleEnterToken || this.detailOpen) {
-        return;
-      }
+    } else {
       this.detailTitleVisible = false;
-    }, 380);
+    }
   }
 
   private detailTitleOffset(): number {
     return this.detailShift;
   }
 
-  private detailTitleOpacity(): number {
+  private detailProgress(): number {
     const width: number = Math.max(1, this.shellWidth);
     return Math.max(0, Math.min(1, 1 - this.detailShift / width));
   }
 
+  private detailTitleOpacity(): number {
+    return this.detailProgress();
+  }
+
+  /** 旧页与消息页共用同一条弹簧进度，避免两条动画曲线不同步造成复位发顿。 */
   private detailRootOffset(): number {
-    return this.detailRootOut ? -this.shellWidth * 0.24 : 0;
+    return -this.shellWidth * 0.2 * this.detailProgress();
   }
 
   private onLaunchUrlChanged(): void {
@@ -8788,7 +8794,6 @@ export struct MobileShell {
       .width('100%')
       .height('100%')
       .translate({ x: -this.detailShift * 0.5 })
-      .clip(true)
 
       // 底部输入浮层：覆盖在列表上方，让消息内容延伸到输入卡下方
       Column() {
@@ -17222,7 +17227,6 @@ export struct MobileShell {
             .width('100%')
             .height('100%')
             .translate({ x: this.detailRootOffset() })
-            .animation({ duration: 340, curve: Curve.Linear })
             .hitTestBehavior(this.detailOpen ? HitTestMode.None : HitTestMode.Default)
 
             if (this.detailOpen || this.detailTitleVisible) {
