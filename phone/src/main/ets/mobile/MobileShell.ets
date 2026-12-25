@@ -7477,7 +7477,8 @@ export struct MobileShell {
       .width(44)
       .height(44)
       .backgroundColor($r('sys.color.brand'))
-      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true, topControlLightColor(this.nativeDark)))
+      // 蓝色主按钮用同色系蓝光光晕，避免中性灰或纯白叠在强调蓝上发灰、发白。
+      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true, '#3B6FD8'))
       .accessibilityText('新建会话')
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
