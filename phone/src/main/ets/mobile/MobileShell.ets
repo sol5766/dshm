@@ -3371,7 +3371,7 @@ export struct MobileShell {
     }
     if (this.bottomFace === 'none') {
       this.bottomFace = target;
-      this.bottomAngle = 90;
+      this.bottomAngle = -90;
       this.bottomScale = 0.92;
       this.bottomFlipping = true;
       this.animateBottomFlip(0, 1, 240, Curve.EaseOut);
@@ -3383,8 +3383,11 @@ export struct MobileShell {
       }, 250);
       return;
     }
+    // 进入子页向一侧翻面，返回时反向翻回，与页面进退方向一致。
+    const dir: number = this.newSessionPage === '' ? 1 : -1;
+    const outAngle: number = dir * 90;
     this.bottomFlipping = true;
-    this.animateBottomFlip(-90, 0.92, 150, Curve.EaseIn);
+    this.animateBottomFlip(outAngle, 0.92, 150, Curve.EaseIn);
     this.bottomFlipTimer = setTimeout((): void => {
       this.bottomFlipTimer = -1;
       if (token !== this.bottomFlipToken) {
@@ -3397,7 +3400,7 @@ export struct MobileShell {
         this.bottomFlipping = false;
         return;
       }
-      this.bottomAngle = 90;
+      this.bottomAngle = -outAngle;
       this.bottomScale = 0.92;
       this.animateBottomFlip(0, 1, 250, Curve.EaseOut);
       this.bottomFlipTimer = setTimeout((): void => {
@@ -14734,7 +14737,7 @@ export struct MobileShell {
     .barBackgroundBlurStyle(BlurStyle.NONE)
   }
 
-  /** 新建会话根页与工作空间子页共用的固定底栏槽位，单面卡片绕 X 轴翻转 180° 交接按钮。 */
+  /** 新建会话根页与工作空间子页共用的固定底栏槽位，单面卡片绕 Y 轴横向翻转 180° 交接按钮。 */
   @Builder
   NewSessionBottomActions() {
     Stack({ alignContent: Alignment.Bottom }) {
@@ -14748,11 +14751,11 @@ export struct MobileShell {
       .width('100%')
       .height(72)
       .rotate({
-        x: 1,
-        y: 0,
+        x: 0,
+        y: 1,
         z: 0,
         angle: this.bottomAngle,
-        perspective: 600
+        perspective: 900
       })
       .scale({ x: this.bottomScale, y: this.bottomScale })
       .hitTestBehavior(this.bottomFlipping ? HitTestMode.Block : HitTestMode.Default)
