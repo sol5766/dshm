@@ -753,6 +753,9 @@ export struct MobileShell {
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
   @State private featureSheetVisible: boolean = false;
+  /** 刚弹出的一小段时间内锁住浮层内容，避免连续点击的第二下落到正在滑入的页面控件上 */
+  @State private sheetInputLocked: boolean = false;
+  private sheetInputTimer: number = -1;
   /** 首页输入浮层上一次布局高度（vp）：用于判断视口高度变化并驱动输入卡位置过渡。 */
   private homeOverlayHeight: number = 0;
   /** 首页输入卡顶部位置（vp）：绝对定位，显式动画过渡，避免随窗口 RESIZE 的原生布局动画抖动。 */
@@ -3567,6 +3570,25 @@ export struct MobileShell {
 
   // ───────────────────────── 会话内 DSH 原生能力 ─────────────────────────
 
+  private lockSheetInput(): void {
+    if (this.sheetInputTimer >= 0) {
+      clearTimeout(this.sheetInputTimer);
+    }
+    this.sheetInputLocked = true;
+    this.sheetInputTimer = setTimeout((): void => {
+      this.sheetInputTimer = -1;
+      this.sheetInputLocked = false;
+    }, 430);
+  }
+
+  private clearSheetInputLock(): void {
+    if (this.sheetInputTimer >= 0) {
+      clearTimeout(this.sheetInputTimer);
+      this.sheetInputTimer = -1;
+    }
+    this.sheetInputLocked = false;
+  }
+
   private showSheet(name: string): void {
     if (name === 'settings' && this.settingsTab.length === 0) {
       this.settingsTab = 'theme';
@@ -3582,6 +3604,7 @@ export struct MobileShell {
     }
     this.sheet = name;
     this.featureSheetShownAt = Date.now();
+    this.lockSheetInput();
     this.featureSheetVisible = true;
   }
 
@@ -3605,6 +3628,7 @@ export struct MobileShell {
       this.sheet = next;
       setTimeout((): void => {
         this.featureSheetShownAt = Date.now();
+        this.lockSheetInput();
         this.featureSheetVisible = true;
       }, 16);
       return;
@@ -3623,6 +3647,7 @@ export struct MobileShell {
   }
 
   private resetSheetState(): void {
+    this.clearSheetInputLock();
     this.closeAccountWeb();
     this.accountWebPresent = false;
     this.setAccountBrowserLogin(false);
@@ -16604,6 +16629,7 @@ export struct MobileShell {
     .height('100%')
     .padding({ bottom: 4 + this.bottomInset })
     .alignItems(HorizontalAlign.Center)
+    .hitTestBehavior(this.sheetInputLocked ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
   }
 
   // ───────────────────────── 主机选择浮层 ─────────────────────────
