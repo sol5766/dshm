@@ -27,7 +27,13 @@ import {
   HdsNavigationMenuContentOptions,
   HdsNavigationMenuItemOptions,
   TitleBarContentOptions,
-  TextStyleMode
+  TextStyleMode,
+  HdsSnackBar,
+  SnackBarIconOptions,
+  SnackBarMessageOptions,
+  SnackBarOperationOptions,
+  SnackBarStyleOptions,
+  SnackBarOperationType
 } from '@kit.UIDesignKit';
 import { getBoolean, getNumber, getString, parseTarget } from 'connection';
 import {
@@ -650,9 +656,6 @@ export struct MobileShell {
   @State private creatingSession: boolean = false;
   @State private sessionQuery: string = '';
   @State private sessionSearchOpen: boolean = false;
-  @State private archiveToastVisible: boolean = false;
-  @State private archiveToastText: string = '';
-  @State private archiveToastId: string = '';
   @State private pendingArchivedIds: string[] = [];
   @State private pendingUnarchivedIds: string[] = [];
   @State private showArchived: boolean = false;
@@ -721,7 +724,7 @@ export struct MobileShell {
   private lastGroupsQuery: string = '';
   private lastGroupsOverride: string = '';
   private lastGroupsArchivedKey: string = '';
-  private archiveToastGen: number = 0;
+  private archiveSnackBar: HdsSnackBar | undefined = undefined;
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
   private cachedLocalWorkspaceRead: boolean = false;
@@ -7493,17 +7496,34 @@ export struct MobileShell {
     .height('100%')
     .justifyContent(FlexAlign.Center)
   }
+  private archiveSnackBarInstance(): HdsSnackBar {
+    if (this.archiveSnackBar === undefined) {
+      this.archiveSnackBar = new HdsSnackBar(this.getUIContext());
+    }
+    return this.archiveSnackBar;
+  }
+
   private showArchiveUndoToast(sid: string, title: string): void {
-    this.archiveToastGen++;
-    const gen: number = this.archiveToastGen;
-    this.archiveToastId = sid;
-    this.archiveToastText = `已归档「${title}」`;
-    this.archiveToastVisible = true;
-    setTimeout(() => {
-      if (gen === this.archiveToastGen) {
-        this.archiveToastVisible = false;
+    const snack: HdsSnackBar = this.archiveSnackBarInstance();
+    snack.dismiss();
+    const icon: SnackBarIconOptions = {
+      icon: $r('sys.symbol.archivebox')
+    };
+    const message: SnackBarMessageOptions = {
+      title: `已归档「${title}」`
+    };
+    const operation: SnackBarOperationOptions = {
+      operationType: SnackBarOperationType.TEXT_ONLY,
+      content: '撤销',
+      onContentClick: (): void => {
+        snack.dismiss();
+        this.undoArchiveSession(sid);
       }
-    }, 4500);
+    };
+    const style: SnackBarStyleOptions = {
+      duration: 5000
+    };
+    snack.show(icon, message, operation, style);
   }
 
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
@@ -7529,13 +7549,10 @@ export struct MobileShell {
     }
   }
 
-  private undoArchiveSession(): void {
-    const sid: string = this.archiveToastId;
+  private undoArchiveSession(sid: string): void {
     if (sid.length === 0) {
       return;
     }
-    this.archiveToastGen++;
-    this.archiveToastVisible = false;
     this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
     if (this.pendingUnarchivedIds.indexOf(sid) < 0) {
       this.pendingUnarchivedIds = this.pendingUnarchivedIds.concat([sid]);
@@ -7619,92 +7636,6 @@ export struct MobileShell {
     .onClick(() => {
       this.archiveSessionFromList(item).catch((_err: Object): void => {});
     })
-  }
-
-  @Builder
-  ArchiveUndoToastTabBar() {
-    Column() {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.archivebox'))
-          .fontSize(16)
-          .fontColor([Light.ACCENT])
-        Text(this.archiveToastText)
-          .fontSize(13)
-          .fontWeight(500)
-          .fontColor(Light.TEXT)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        Row() {
-          Text('撤销')
-            .fontSize(12)
-            .fontWeight(600)
-            .fontColor(Light.ACCENT)
-        }
-        .height(32)
-        .padding({ left: 13, right: 13 })
-        .borderRadius(16)
-        .backgroundColor(Light.ACCENT_SOFT)
-        .alignItems(VerticalAlign.Center)
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.92 })
-        .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
-        .onClick(() => {
-          this.undoArchiveSession();
-        })
-      }
-      .width('100%')
-      .height(50)
-      .padding({ left: 14, right: 8 })
-      .borderRadius(25)
-      // 沉浸光感生效时不可同时铺不透明底色/描边/手写阴影，否则会盖住系统材质与高光
-      .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE)
-      .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
-      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
-      .alignItems(VerticalAlign.Center)
-      .opacity(this.archiveToastVisible ? 1 : 0)
-      .translate({ y: this.archiveToastVisible ? 0 : 16 })
-      .scale({ x: this.archiveToastVisible ? 1 : 0.97, y: this.archiveToastVisible ? 1 : 0.97 })
-      .animation({ duration: 280, curve: curves.springMotion(0.32, 0.86) })
-      .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ left: 16, right: 16 })
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .hitTestBehavior(HitTestMode.Transparent)
-  }
-
-  @Builder
-  ArchiveUndoToast() {
-    Column() {
-      Blank()
-      Stack({ alignContent: Alignment.Center }) {
-        // 普通内容区的 systemMaterial 在 API26 不生效，借用单页签 HdsTabs 底栏承载系统沉浸光感
-        HdsTabs() {
-          TabContent() {
-          }
-          .tabBar(this.ArchiveUndoToastTabBar())
-        }
-        .width('100%')
-        .height(74)
-        .vertical(false)
-        .scrollable(false)
-        .barPosition(BarPosition.End)
-        .barHeight(74)
-        .barBackgroundColor(Color.Transparent)
-        .barBackgroundBlurStyle(BlurStyle.NONE)
-        .hitTestBehavior(this.archiveToastVisible ? HitTestMode.Default : HitTestMode.None)
-      }
-      .width('100%')
-      .height(74)
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ bottom: 80 })
-    .alignItems(HorizontalAlign.Center)
-    .hitTestBehavior(HitTestMode.Transparent)
   }
 
   @Builder
@@ -17152,9 +17083,6 @@ export struct MobileShell {
       .width('100%')
       .height('100%')
       .backgroundColor(Color.Transparent)
-
-      // 归档撤销提示挂在根层，会话页与列表页都能在底部弹出沉浸光感浮层
-      this.ArchiveUndoToast()
 
       // 功能浮层自带页面内蒙层（配合 enableOutsideInteractive: true 避免弹出瞬间被连续点击误关）
       if (this.featureSheetVisible) {
