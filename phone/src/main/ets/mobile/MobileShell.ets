@@ -440,8 +440,7 @@ export struct MobileShell {
   @State private detailShift: number = 440;
   /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
   @State private detailTitleVisible: boolean = false;
-  /** 标题栏透明度独立缓动；返回按钮延迟到页面快到位时再快速淡入，关闭时最先淡出。 */
-  @State private detailTitleIn: boolean = false;
+  /** 返回按钮延迟到页面快到位时再快速淡入，关闭时最先淡出。 */
   @State private detailBackIn: boolean = false;
   @State private shellWidth: number = 440;
   private detailTitleAtOpen: boolean = false;
@@ -2415,7 +2414,7 @@ export struct MobileShell {
    * 仿系统设置子页面转场：
    * - 消息页容器从右向左滑入（位移 C），旧页同弹簧进度向左让位（最大约 0.2W）；
    * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
-   * - 标题栏随消息页容器一起位移（共用同一条弹簧进度），标题、副标题在原位叠加明显的透明度淡入淡出；
+   * - 标题栏随消息页容器一起位移，透明度按转场进度映射（前 21% 透明、86% 完全显现，与系统设置子页一致）；
    *   返回按钮延迟到页面快到位时快速淡入，关闭时最先淡出。
    */
   private syncDetailTitleAnimation(): void {
@@ -2430,7 +2429,6 @@ export struct MobileShell {
     this.detailTitleVisible = true;
     this.detailTitleEnterPending = true;
     this.detailTitleAtOpen = false;
-    this.detailTitleIn = false;
     this.detailBackIn = false;
     this.detailShift = this.shellWidth;
     setTimeout(() => {
@@ -2439,7 +2437,6 @@ export struct MobileShell {
       }
       this.detailTitleEnterPending = false;
       this.detailTitleAtOpen = true;
-      this.detailTitleIn = true;
       this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
         this.detailShift = 0;
       });
@@ -2454,7 +2451,6 @@ export struct MobileShell {
 
   private onDetailTitleClosed(): void {
     this.detailTitleEnterPending = false;
-    this.detailTitleIn = false;
     this.detailBackIn = false;
     if (!this.detailTitleVisible) {
       this.detailTitleAtOpen = false;
@@ -2491,7 +2487,8 @@ export struct MobileShell {
   }
 
   private detailTitleOpacity(): number {
-    return this.detailTitleIn ? 1 : 0;
+    const progress: number = this.detailProgress();
+    return Math.max(0, Math.min(1, (progress - 0.21) / 0.65));
   }
 
   private detailBackOpacity(): number {
@@ -8617,7 +8614,6 @@ export struct MobileShell {
       .padding({ left: 16, right: 16 })
       .alignItems(VerticalAlign.Center)
       .opacity(this.detailTitleOpacity())
-      .animation({ duration: 340, curve: Curve.EaseInOut })
     }
     .width('100%')
     .height(56)
