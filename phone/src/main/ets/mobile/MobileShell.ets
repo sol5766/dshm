@@ -7451,7 +7451,7 @@ export struct MobileShell {
       .backgroundColor(Light.SURFACE)
       .border({ width: 0.5, color: Light.TILE_BORDER })
       .systemMaterial(tintedMaterial('thick', true,
-        this.nativeDark ? '#80000000' : '#99FFFFFF', true, topControlLightColor(this.nativeDark)))
+        this.nativeDark ? '#80000000' : '#99FFFFFF', true))
       .accessibilityText(this.sessionSearchOpen ? '关闭搜索' : '搜索会话')
       .onClick(() => {
         if (this.sessionSearchOpen) {
@@ -7477,8 +7477,9 @@ export struct MobileShell {
       .width(44)
       .height(44)
       .backgroundColor($r('sys.color.brand'))
-      // 不传自定义 lightEffect：保留系统按压形变与自身反馈，同时避免相邻搜索按钮的灰光映射到强调蓝按钮。
-      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
+      // 强调蓝按钮单独用同色系蓝光柔晕；相邻搜索按钮改用系统局部柔光，避免灰光串染蓝色按钮。
+      .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true,
+        this.nativeDark ? '#3B6FD8' : '#66A3FF'))
       .accessibilityText('新建会话')
       .onClick(() => {
         this.newSession().catch((_err: Object) => {});
