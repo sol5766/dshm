@@ -3874,13 +3874,13 @@ export struct MobileShell {
       return '查看已安装插件的启用状态与运行阶段';
     }
     if (this.sheet === 'pairing') {
-      if (this.pairingViewPage === 'scan') {
+      if (this.pairingPage === 'scan') {
         return '扫描其他设备「被远程连接」的二维码';
       }
-      if (this.pairingViewPage === 'link') {
+      if (this.pairingPage === 'link') {
         return '粘贴配对链接并填写启动令牌';
       }
-      if (this.pairingViewPage === 'local') {
+      if (this.pairingPage === 'local') {
         return '让其他设备扫描二维码或输入配对码连接本机';
       }
       return '选择一种方式连接其他设备或本机';
@@ -4061,7 +4061,7 @@ export struct MobileShell {
     if (this.sheet === 'permission' && this.permissionConfirmOpen) {
       return true;
     }
-    if (this.sheet === 'pairing' && this.pairingViewPage.length > 0) {
+    if (this.sheet === 'pairing' && this.pairingPage.length > 0) {
       return true;
     }
     if (this.sheet === 'devicecontrol' && this.devicePage.length > 0) {
