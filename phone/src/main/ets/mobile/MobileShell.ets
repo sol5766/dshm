@@ -440,6 +440,8 @@ export struct MobileShell {
   @State private detailShift: number = 440;
   /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
   @State private detailTitleVisible: boolean = false;
+  /** 标题栏独立淡入/淡出状态：与页面同向小幅滑入滑出，使用普通缓动而不是弹簧。 */
+  @State private detailTitleIn: boolean = false;
   @State private shellWidth: number = 440;
   private detailTitleAtOpen: boolean = false;
   private detailTitleEnterPending: boolean = false;
@@ -2410,9 +2412,9 @@ export struct MobileShell {
 
   /**
    * 仿系统设置子页面转场：
-   * - 消息页容器从右向左滑入（位移 C），旧页线性向左让出（位移约 -0.24W）；
+   * - 消息页容器从右向左滑入（位移 C），旧页同弹簧进度向左让位（最大约 0.2W）；
    * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
-   * - 标题栏内容与容器同步平移 C，并在滑动过程中由透明淡入。
+   * - 标题栏独立做同方向的淡入滑入/淡出滑出（短位移 + 透明度缓动），不跟随页面弹簧。
    */
   private syncDetailTitleAnimation(): void {
     if (!this.detailOpen) {
@@ -2426,6 +2428,7 @@ export struct MobileShell {
     this.detailTitleVisible = true;
     this.detailTitleEnterPending = true;
     this.detailTitleAtOpen = false;
+    this.detailTitleIn = false;
     this.detailShift = this.shellWidth;
     setTimeout(() => {
       if (token !== this.detailTitleEnterToken || !this.detailOpen) {
@@ -2433,6 +2436,7 @@ export struct MobileShell {
       }
       this.detailTitleEnterPending = false;
       this.detailTitleAtOpen = true;
+      this.detailTitleIn = true;
       this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 0.86) }, (): void => {
         this.detailShift = 0;
       });
@@ -2441,6 +2445,7 @@ export struct MobileShell {
 
   private onDetailTitleClosed(): void {
     this.detailTitleEnterPending = false;
+    this.detailTitleIn = false;
     if (!this.detailTitleVisible) {
       this.detailTitleAtOpen = false;
       this.detailShift = this.shellWidth;
@@ -2467,7 +2472,7 @@ export struct MobileShell {
   }
 
   private detailTitleOffset(): number {
-    return this.detailShift;
+    return this.detailTitleIn ? 0 : 24;
   }
 
   private detailProgress(): number {
@@ -2476,7 +2481,7 @@ export struct MobileShell {
   }
 
   private detailTitleOpacity(): number {
-    return this.detailProgress();
+    return this.detailTitleIn ? 1 : 0;
   }
 
   /** 旧页与消息页共用同一条弹簧进度，避免两条动画曲线不同步造成复位发顿。 */
@@ -8596,6 +8601,7 @@ export struct MobileShell {
     .alignItems(VerticalAlign.Center)
     .translate({ x: this.detailTitleOffset() })
     .opacity(this.detailTitleOpacity())
+    .animation({ duration: 240, curve: Curve.FastOutSlowIn })
   }
 
   @Builder
