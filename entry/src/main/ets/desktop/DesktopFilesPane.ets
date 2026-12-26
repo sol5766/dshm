@@ -81,8 +81,15 @@ interface WorkspaceFileMenu {
   offset: Position;
 }
 
+interface OriginalFileMenuRow extends DesktopNativePluginMenuItem {
+  /** 投影时一次确定：有已知原生 iconKey 时留空，否则为原版行带来的真实 SVG artwork。 */
+  artwork: string;
+  /** artwork 的轻量短指纹，仅用于 ForEach key 感知 iconData 变化。 */
+  artworkKey: string;
+}
+
 interface OriginalFileMenuProjection {
-  item: DesktopNativePluginMenuItem;
+  item: OriginalFileMenuRow;
   reserveIcon: boolean;
 }
 
@@ -2012,17 +2019,40 @@ export struct DesktopFilesPane {
     }
   }
 
-  /** 原版结构化叶行一次投影图标列，避免逐行重算全组；未知图标键保持无图标。 */
+  /**
+   * 与 SettingsPane.desktopNavHostScope 同款的 32 位 FNV-1a 短指纹：
+   * 仅在 artwork 非空时用于 ForEach key，使 iconData 变化可刷新又不把整段 12 KiB URI 拼进 key。
+   */
+  private originalFileMenuArtworkKey(value: string): string {
+    let hash: number = 2166136261;
+    for (let i = 0; i < value.length; i++) {
+      hash = (hash ^ value.charCodeAt(i)) >>> 0;
+      hash = (hash + (hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24)) >>> 0;
+    }
+    return 'h' + hash.toString(16) + '-' + value.length;
+  }
+
+  /** 原版结构化叶行一次投影图标列与 artwork，避免逐行每帧重复判定；未知图标键且无 artwork 时保持无图标。 */
   private originalFileMenuProjection(): OriginalFileMenuProjection[] {
     const columns: DesktopMenuIconColumnRow[] = [];
+    const rows: OriginalFileMenuRow[] = [];
     for (const row of this.originalFileMenuRows) {
-      columns.push({ hasIcon: this.originalFileMenuIcon(row.iconKey) !== undefined,
+      const icon = this.originalFileMenuIcon(row.iconKey);
+      const artwork = icon === undefined && row.iconData !== undefined ? row.iconData : '';
+      rows.push({
+        id: row.id, parentId: row.parentId, label: row.label, shortcutLabel: row.shortcutLabel,
+        commandId: row.commandId, detail: row.detail, disabled: row.disabled, checked: row.checked,
+        danger: row.danger, separatorBefore: row.separatorBefore, hasChildren: row.hasChildren,
+        iconKey: row.iconKey, artwork: artwork,
+        artworkKey: artwork.length > 0 ? this.originalFileMenuArtworkKey(artwork) : ''
+      });
+      columns.push({ hasIcon: icon !== undefined || artwork.length > 0,
         separatorBefore: row.separatorBefore });
     }
     const reserveIcons = desktopMenuIconColumns(columns);
     const projection: OriginalFileMenuProjection[] = [];
-    for (let index = 0; index < this.originalFileMenuRows.length; index++) {
-      const item = this.originalFileMenuRows[index];
+    for (let index = 0; index < rows.length; index++) {
+      const item = rows[index];
       if (item === undefined) { continue; }
       projection.push({ item: item, reserveIcon: reserveIcons[index] === true });
     }
@@ -2050,13 +2080,14 @@ export struct DesktopFilesPane {
   }
 
   @Builder
-  private OriginalFileMenuItem(row: DesktopNativePluginMenuItem, serial: number, reserveIcon: boolean,
+  private OriginalFileMenuItem(row: OriginalFileMenuRow, serial: number, reserveIcon: boolean,
     separatorBefore: boolean) {
     // 结构化叶行保留既有禁用/层级守卫，只复用共享行度量、图标键、危险态与分隔；不推断子级契约。
     DesktopMenuRow({
       label: row.label,
       reserveIcon: reserveIcon,
       icon: this.originalFileMenuIcon(row.iconKey),
+      leadingArtwork: row.artwork,
       rowEnabled: !row.disabled && !row.hasChildren,
       danger: row.danger,
       separatorBefore: separatorBefore,
@@ -2156,7 +2187,8 @@ export struct DesktopFilesPane {
       }, (entry: OriginalFileMenuProjection): string =>
         this.originalFileMenuSerial + ':' + entry.item.id + ':' + entry.item.label + ':' + entry.item.disabled + ':' +
         entry.item.danger + ':' + entry.item.separatorBefore + ':' + entry.item.hasChildren + ':' +
-        entry.item.iconKey + ':' + (entry.reserveIcon ? 1 : 0))
+        entry.item.iconKey + ':' + (entry.reserveIcon ? 1 : 0) +
+        (entry.item.artwork.length > 0 ? ':' + entry.item.artworkKey : ''))
     }
   }
 

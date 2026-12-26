@@ -11993,6 +11993,161 @@ function fileActionLabel(action) {
 	}
 }
 
+/* R262 · file-actions 原版图标桥（窄范围）：合法 ReactNode / `(size) => ReactNode`(14) 在严格 detached
+ * HTML document 的单个惰性 React root 中按小批渲染普通单 `<svg>` 与静态基本图元（属性显式 allowlist），
+ * 封成 `data:image/svg+xml;base64,...`（≤ 12 KiB）；其余省略 iconData，完整净化仍由 ArkUI desktopPluginSvg 负责。 */
+const FILE_ACTION_ICON_SIZE = 14, FILE_ACTION_ICON_PREFIX = 'data:image/svg+xml;base64,', FILE_ACTION_ICON_MAX_DATA = 12 * 1024;
+const FILE_ACTION_ICON_BATCH = 4, FILE_ACTION_ICON_SVG_NS = 'http://www.w3.org/2000/svg';
+const FILE_ACTION_ICON_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon']);
+const FILE_ACTION_ICON_ATTRS = new Set(('viewbox width height fill stroke stroke-width stroke-linecap stroke-linejoin '
+	+ 'stroke-miterlimit stroke-dasharray stroke-dashoffset fill-rule clip-rule opacity fill-opacity stroke-opacity '
+	+ 'transform vector-effect d points x y x1 x2 y1 y2 cx cy r rx ry class aria-hidden focusable role').split(' '));
+const FILE_ACTION_ICON_COLOR = /^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+const FILE_ACTION_ICON_UNSAFE = /url\s*\(|(?:https?|ftp|file|blob|data|javascript)\s*:|@import|:\/\/|(?:^|[\s("'])\/\/|\\/i;
+
+function fileActionIconForeground() {
+	try {
+		const style = getComputedStyle(document.documentElement);
+		return [style.getPropertyValue('--dsw-alias-label-primary'), style.color]
+			.map(value => typeof value === 'string' ? value.trim() : '').find(value => FILE_ACTION_ICON_COLOR.test(value)) || '';
+	} catch (error) { return ''; }
+}
+function fileActionIconData(svg) {
+	try {
+		if (!svg || svg.nodeType !== 1 || svg.namespaceURI !== FILE_ACTION_ICON_SVG_NS || svg.localName !== 'svg') return '';
+		const stack = [svg];
+		for (let count = 0; stack.length > 0; ) {
+			const node = stack.pop();
+			if (++count > 384) return '';
+			const tag = String(node.localName || '');
+			if (!FILE_ACTION_ICON_TAGS.has(tag) || (node !== svg && tag === 'svg')) return '';
+			for (const attribute of Array.from(node.attributes || [])) {
+				const name = String(attribute.name || '').toLowerCase(), value = String(attribute.value ?? '');
+				if (name === 'xmlns' && node === svg) {
+					if (value !== FILE_ACTION_ICON_SVG_NS) return '';
+					continue;
+				}
+				if (!FILE_ACTION_ICON_ATTRS.has(name) || value.length > 4096 || FILE_ACTION_ICON_UNSAFE.test(value)) return '';
+			}
+			for (const child of Array.from(node.childNodes || [])) { if (child.nodeType !== 1) return ''; stack.push(child); }
+		}
+		const Serializer = globalThis.XMLSerializer;
+		if (typeof Serializer !== 'function') return '';
+		let xml = new Serializer().serializeToString(svg);
+		const foreground = fileActionIconForeground();
+		if (foreground) xml = xml.replace(/currentcolor/gi, foreground);
+		if (!xml.startsWith('<svg') || /[&]|<[!?]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(xml)
+			|| xml.length > FILE_ACTION_ICON_MAX_DATA) return '';
+		const bytes = new TextEncoder().encode(xml);
+		if (4 * Math.ceil(bytes.length / 3) + FILE_ACTION_ICON_PREFIX.length > FILE_ACTION_ICON_MAX_DATA) return '';
+		let binary = '';
+		for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+		const data = FILE_ACTION_ICON_PREFIX + btoa(binary);
+		return data.length <= FILE_ACTION_ICON_MAX_DATA ? data : '';
+	} catch (error) { return ''; }
+}
+/** 惰性加载 stock loader 支持的真实导出；失败保持 null，不影响文字动作与快照。 */
+function loadFileActionIconRuntime() {
+	try {
+		const { createRoot } = require('react-dom/client');
+		const { flushSync } = require('react-dom');
+		if (!React || typeof React.createElement !== 'function' || typeof React.Component !== 'function'
+			|| typeof createRoot !== 'function' || typeof flushSync !== 'function') return null;
+		const Host = props => React.createElement(React.Fragment, null,
+			typeof props.icon === 'function' ? props.icon(FILE_ACTION_ICON_SIZE) : props.icon);
+		class Boundary extends React.Component {
+			state = { failed: false };
+			static getDerivedStateFromError() { return { failed: true }; }
+			componentDidCatch() {}
+			render() { return this.state.failed ? null : React.createElement(Host, { icon: this.props.icon }); }
+		}
+		return { React, createRoot, flushSync, Boundary };
+	} catch (error) { return null; }
+}
+/** 单个 file-actions 菜单生命周期：一个严格 detached 的惰性 root、小批渲染、按动作缓存。 */
+function createFileActionIconResolver() {
+	let runtime, root = null, container = null, sequence = 0, released = false;
+	const cache = new Map();
+	const dispose = unmount => {
+		const previous = root;
+		root = container = null;
+		if (unmount && previous) { try { previous.unmount(); } catch (error) { /* 丢弃引用即可 */ } }
+	};
+	const ensureRoot = () => {
+		if (released) return null;
+		if (!document.implementation || typeof document.implementation.createHTMLDocument !== 'function') return null;
+		if (runtime === undefined) runtime = loadFileActionIconRuntime();
+		if (!runtime) return null;
+		if (root && container) return runtime;
+		try {
+			const host = document.implementation.createHTMLDocument('').createElement('div');
+			host.setAttribute('inert', ''); host.setAttribute('aria-hidden', 'true');
+			container = host;
+			root = runtime.createRoot(host);
+			return runtime;
+		} catch (error) { dispose(false); return null; }
+	};
+	const render = entries => {
+		const result = entries.map(() => '');
+		const active = ensureRoot();
+		if (!active) return result;
+		let broken = false;
+		try {
+			sequence += 1;
+			const children = entries.map((entry, index) => active.React.createElement('div',
+				{ key: sequence + ':' + index }, active.React.createElement(active.Boundary, { icon: entry.icon })));
+			active.flushSync(() => root.render(active.React.createElement(active.React.Fragment, null, children)));
+			const wrappers = Array.from(container.childNodes || container.children || []);
+			entries.forEach((entry, index) => {
+				const wrapper = wrappers[index];
+				const svg = wrapper && wrapper.childNodes && wrapper.childNodes.length === 1 ? wrapper.childNodes[0] : null;
+				if (svg && svg.nodeType === 1 && svg.namespaceURI === FILE_ACTION_ICON_SVG_NS) result[index] = fileActionIconData(svg);
+			});
+		} catch (error) { broken = true; }
+		try { if (root) active.flushSync(() => root.render(null)); } catch (error) { broken = true; }
+		if (broken) dispose(true);
+		return result;
+	};
+	return {
+		resolve(items, actions) {
+			if (released || !Array.isArray(items)) return;
+			let budget = FILE_ACTION_ICON_BATCH;
+			const pending = [];
+			for (const item of items) {
+				let action, icon;
+				try { action = actions.get(item.id); icon = action ? action.icon : undefined; }
+				catch (error) { icon = undefined; }
+				const cached = cache.get(item.id);
+				if (cached && cached.action === action && cached.icon === icon) {
+					if (cached.data) item.iconData = cached.data; else delete item.iconData;
+					continue;
+				}
+				delete item.iconData;
+				if (icon === null || icon === undefined || typeof icon === 'boolean'
+					|| typeof icon === 'string' || typeof icon === 'number') {
+					cache.set(item.id, { action, icon, data: '' });
+				} else if (budget > 0) {
+					budget -= 1;
+					pending.push({ item, action, icon });
+				}
+			}
+			if (pending.length > 0) {
+				const rendered = render(pending);
+				pending.forEach((entry, index) => {
+					const data = rendered[index] || '';
+					cache.set(entry.item.id, { action: entry.action, icon: entry.icon, data });
+					if (data) entry.item.iconData = data;
+				});
+			}
+			if (cache.size > items.length) {
+				const live = new Set(items.map(item => item.id));
+				for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
+			}
+		},
+		release() { released = true; cache.clear(); dispose(true); runtime = null; }
+	};
+}
+
 function applyFileActionsMode(ctx) {
 	activeMode = MODE_FILE_ACTIONS;
 	const row = readFileActionRow();
@@ -12020,12 +12175,19 @@ function applyFileActionsMode(ctx) {
 		let seenEffect = false;
 		let effectGoneAt = 0;
 		const deadline = Date.now() + 10000;
+		const iconResolver = createFileActionIconResolver();
+		let iconActions = new Map();
 		const adopted = () => row !== null && ctx.sidebarRight?.mounted.getSnapshot() === row.sessionId
 			&& dockActions(ctx, row.sessionId) !== undefined;
 
 		const fill = () => {
-			items = service.getFileActions().filter(action => fileActionApplies(action, row))
-				.map(action => ({ id: action.id, label: fileActionLabel(action) }));
+			const actions = service.getFileActions().filter(action => fileActionApplies(action, row));
+			const nextIconActions = new Map();
+			for (const action of actions) {
+				if (!nextIconActions.has(action.id)) nextIconActions.set(action.id, action);
+			}
+			iconActions = nextIconActions;
+			items = actions.map(action => ({ id: action.id, label: fileActionLabel(action) }));
 		};
 
 		const stopFileActionsWatch = () => {
@@ -12079,6 +12241,7 @@ function applyFileActionsMode(ctx) {
 			mode: MODE_FILE_ACTIONS,
 			snapshot() {
 				try { bind(); } catch (error) { phase = 'empty'; }
+				if (phase === 'menu') iconResolver.resolve(items, iconActions);
 				const selected = phase === 'running' || phase === 'settled' || phase === 'failed';
 				const effect = selected ? readOriginalOverlay() : { visible: false, modal: false };
 				if (effect.visible) { seenEffect = true; effectGoneAt = 0; }
@@ -12088,6 +12251,7 @@ function applyFileActionsMode(ctx) {
 				if (phase !== 'loading' && opened && row !== null
 					&& ctx.sidebarRight?.mounted.getSnapshot() !== row.sessionId) phase = 'done';
 				if (phase === 'done') stopFileActionsWatch();
+				if (phase === 'done') iconResolver.release();
 				return {
 					mode: MODE_FILE_ACTIONS,
 					ready: phase !== 'loading',
@@ -12112,6 +12276,7 @@ function applyFileActionsMode(ctx) {
 				}
 				runningItem = { ...item, disabled: true };
 				stopFileActionsWatch();
+				iconResolver.release();
 				phase = 'running';
 				try {
 					Promise.resolve(action.run({ ...row, fail })).then(settle, error => {
@@ -12130,6 +12295,7 @@ function applyFileActionsMode(ctx) {
 		return () => {
 			alive = false;
 			stopFileActionsWatch();
+			iconResolver.release();
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root.getAttribute(MODE_ATTR) === MODE_FILE_ACTIONS) root.removeAttribute(MODE_ATTR);
 			style.remove();

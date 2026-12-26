@@ -597,6 +597,10 @@ const MAX_COMPOSER_DOCK_HEIGHT: number = 240;
 const MAX_SECTION_LABEL_CHARS: number = 64;
 /** 侧栏「创建插件」草稿的字符上限：超长视为畸形动作，不交给宿主。 */
 const MAX_SIDEBAR_PROMPT_CHARS: number = 4096;
+/** R262：file-actions 原版图标数据 URI 前缀（仅 SVG base64，不接受外链或任意 HTML）。 */
+const FILE_ACTION_ICON_DATA_PREFIX: string = 'data:image/svg+xml;base64,';
+/** R262：file-actions 图标数据 URI 整串（含前缀）字符上限 12 KiB，超限整条不接收。 */
+const MAX_FILE_ACTION_ICON_DATA_CHARS: number = 12 * 1024;
 /** 命令菜单草稿 claim 名的字符上限：它只是"这次写回"的精确命名，超长即畸形请求。 */
 const MAX_COMMAND_DRAFT_KIND_CHARS: number = 64;
 /** 命令菜单 consume 草稿携带的规范命令名长度上限。 */
@@ -701,6 +705,11 @@ export interface DesktopNativePluginMenuItem {
   separatorBefore: boolean;
   hasChildren: boolean;
   iconKey: string;
+  /**
+   * R262：仅 file-actions 行携带的原版 SVG 数据 URI（`data:image/svg+xml;base64,...`，整串 ≤ 12 KiB）。
+   * 只做前缀 / 字符集 / 长度透传，不在本层解析或净化 SVG 内容；缺失或非 file-actions 省略。
+   */
+  iconData?: string;
   /** 可选的内置菜单锚点：目标前 / 后插入；沿用分区锚点的安全 ID 边界，缺省表示无锚点。 */
   beforeBuiltinId?: string;
   afterBuiltinId?: string;
@@ -1395,6 +1404,24 @@ export function desktopNativeConversationRegionMode(value: string): boolean {
 }
 
 /**
+ * R262：file-actions 图标数据 URI 的线格式校验。
+ * 只检查整串长度 / 固定前缀 / base64 字符集与载荷长度 4 的倍数，不解码、不检查 SVG 内容
+ * （真正的 SVG 净化由既有 DesktopPluginArtwork / desktopPluginSvg 负责）。
+ * 先限长再用同一有界正则校验；缺失、超长、非 SVG base64 或畸形填充一律返回空串。
+ */
+function fileActionIconData(value: string | undefined): string {
+  if (value === undefined || value.length <= FILE_ACTION_ICON_DATA_PREFIX.length ||
+    value.length > MAX_FILE_ACTION_ICON_DATA_CHARS || !value.startsWith(FILE_ACTION_ICON_DATA_PREFIX)) {
+    return '';
+  }
+  const payload: string = value.slice(FILE_ACTION_ICON_DATA_PREFIX.length);
+  if (payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) {
+    return '';
+  }
+  return value;
+}
+
+/**
  * 页面给出的分区名 → 可安全显示的按钮文案。
  *
  * 【为什么必须净化】label 是页面（含第三方插件）可控的字符串，会直接进原生外壳。
@@ -1781,6 +1808,7 @@ export function sameDesktopNativePluginMenuItems(left: DesktopNativePluginMenuIt
       a.disabled !== b.disabled || a.checked !== b.checked || a.danger !== b.danger ||
       a.separatorBefore !== b.separatorBefore || a.hasChildren !== b.hasChildren ||
       a.iconKey !== b.iconKey ||
+      (a.iconData ?? '') !== (b.iconData ?? '') ||
       a.beforeBuiltinId !== b.beforeBuiltinId || a.afterBuiltinId !== b.afterBuiltinId ||
       a.afterContent !== b.afterContent) {
       return false;
@@ -2186,6 +2214,10 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
       hasChildren: getBoolean(menuRows[i], 'hasChildren') ?? false,
       iconKey: safeDesktopNativePluginLabel(getString(menuRows[i], 'iconKey') ?? '', '')
     };
+    const iconData: string = fileActionIconData(getString(menuRows[i], 'iconData'));
+    if (iconData.length > 0) {
+      item.iconData = iconData;
+    }
     const beforeBuiltinId = getString(menuRows[i], 'beforeBuiltinId');
     if (beforeBuiltinId !== undefined && /^[a-z][a-z0-9./-]{0,47}$/.test(beforeBuiltinId)) {
       item.beforeBuiltinId = beforeBuiltinId;
@@ -6915,6 +6947,17 @@ export struct DesktopNativePluginSurface {
     const origin: string = JSON.stringify(this.origin);
     const requireFileViewer: string = this.fileViewerMode() ? 'true' : 'false';
     const requireFileActions: string = this.fileActionsMode() ? 'true' : 'false';
+    // R262：只有 file-actions 原版菜单行透传 iconData；非 file-actions 快照不加入该属性。
+    // 网页与 ArkTS 解析使用同一有界 base64 正则（先限长），再要求载荷长度为 4 的倍数。
+    const fileActionIconDataAssign: string = this.fileActionsMode() ?
+      `var rawIconData = entry.iconData;
+          if (typeof rawIconData === "string" && rawIconData.length > ${FILE_ACTION_ICON_DATA_PREFIX.length} &&
+              rawIconData.length <= ${MAX_FILE_ACTION_ICON_DATA_CHARS} &&
+              rawIconData.indexOf(${JSON.stringify(FILE_ACTION_ICON_DATA_PREFIX)}) === 0 &&
+              (rawIconData.length - ${FILE_ACTION_ICON_DATA_PREFIX.length}) % 4 === 0 &&
+              /^[A-Za-z0-9+/]+={0,2}$/.test(rawIconData.slice(${FILE_ACTION_ICON_DATA_PREFIX.length}))) {
+            preparedMenuItem.iconData = rawIconData;
+          }` : '';
     const requireInputOverlay: string = this.inputOverlayMode() ? 'true' : 'false';
     const requireApproval: string = this.approvalSurfaceMode() ? 'true' : 'false';
     const requireForge: string = this.forgeReviewMode() ? 'true' : 'false';
@@ -7092,7 +7135,7 @@ export struct DesktopNativePluginSurface {
           if (!entry || typeof entry !== "object") { continue; }
           var itemId = typeof entry.id === "string" ? entry.id : "";
           if (!itemId) { continue; }
-          menuItems.push({
+          var preparedMenuItem = {
             id: itemId,
             parentId: typeof entry.parentId === "string" ? entry.parentId : "",
             label: typeof entry.label === "string" ? entry.label : "",
@@ -7110,7 +7153,9 @@ export struct DesktopNativePluginSurface {
             afterBuiltinId: typeof entry.afterBuiltinId === "string" &&
               /^[a-z][a-z0-9./-]{0,47}$/.test(entry.afterBuiltinId) ? entry.afterBuiltinId : undefined,
             afterContent: entry.afterContent === true ? true : undefined
-          });
+          };
+          ${fileActionIconDataAssign}
+          menuItems.push(preparedMenuItem);
         }
         const overlayActionRegions = (() => {
           if (value.overlayVisible !== true || value.overlayInteractive === true ||

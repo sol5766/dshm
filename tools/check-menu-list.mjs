@@ -277,6 +277,28 @@ function judge(texts) {
   if (!content.includes('}.layoutWeight(1).alignItems(VerticalAlign.Center)')) {
     problems.push('✗ 未传 badge 的普通行 label 分组丢失原 layoutWeight(1) 行度量');
   }
+
+  // ---- R262 file-actions 可选 artwork：默认空串不影响普通行；与 icon / reserveIcon 互斥；只走 DesktopPluginArtwork 14vp 无回退 ----
+  if (!menu.includes("import { DesktopPluginArtwork } from './DesktopPluginArtwork';")) {
+    problems.push('✗ missing DesktopPluginArtwork import for leadingArtwork');
+  }
+  if (!menu.includes("@Prop leadingArtwork: string = '';")) {
+    problems.push('✗ leadingArtwork 默认必须为空串（普通行渲染路径不变）');
+  }
+  const iconBranch = content.indexOf('if (this.icon !== undefined) {');
+  const artworkBranch = content.indexOf('} else if (this.leadingArtwork.length > 0) {');
+  const reserveBranch = content.indexOf('} else if (this.reserveIcon) {');
+  const artworkBody = sliceOf(content, '} else if (this.leadingArtwork.length > 0) {', '} else if (this.reserveIcon) {');
+  if (artworkBranch < 0 || !artworkBody || !(iconBranch >= 0 && iconBranch < artworkBranch && artworkBranch < reserveBranch)) {
+    problems.push('✗ leadingArtwork 必须位于 icon 之后、reserveIcon 之前的互斥分支');
+  } else {
+    if (!artworkBody.includes('DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })')) {
+      problems.push('✗ leadingArtwork 必须走 DesktopPluginArtwork 14vp 且 allowFallback=false');
+    }
+    if (artworkBody.includes('Image(')) {
+      problems.push('✗ leadingArtwork 不得直接用 Image 渲染');
+    }
+  }
   if (menu.includes('workspace_border')) {
     problems.push('✗ DesktopMenuList 仍残留 workspace_border');
   }
@@ -389,6 +411,12 @@ if (process.argv.includes('--self-test')) {
       'if (this.badge !== undefined) {', 'if (true) {'), /badge 必须保持可选分支/],
     ['menu', (t) => t.replace(
       'Text(this.label).flexShrink(1)', 'Text(this.label).flexShrink(1) Text(this.label)'), /单份统一排版/],
+    ['menu', (t) => t.replace("@Prop leadingArtwork: string = '';", ''), /leadingArtwork 默认/],
+    ['menu', (t) => t.replace('allowFallback: false', 'allowFallback: true'), /leadingArtwork 必须走/],
+    ['menu', (t) => t.replace('artworkSize: 14', 'artworkSize: 16'), /leadingArtwork 必须走/],
+    ['menu', (t) => t.replace(
+      '        } else if (this.leadingArtwork.length > 0) {\n          DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })\n        } else if (this.reserveIcon) {',
+      '        } else if (this.reserveIcon) {'), /leadingArtwork 必须位于/],
     ['baseColor', (t) => setColor(t, 'desktop_state_error_primary', '#B33232'), /base desktop_state_error_primary/],
     ['darkColor', (t) => setColor(t, 'desktop_state_error_primary', '#FF9794'), /dark desktop_state_error_primary/],
     ['baseColor', (t) => setColor(t, 'desktop_hairline_l2', '#33FFFFFF'), /base desktop_hairline_l2/],

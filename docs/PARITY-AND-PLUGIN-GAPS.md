@@ -666,3 +666,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 已确认并修复 Better Sidebar 0.33.0 原包无法激活的根因：该包导入 `@deepseek-ai/dsh-session/surface`，当前核心移除了该 exports。核心打包只补这一旧子路径，从现行公开入口转发 `isSurfaceEligibleType`（`@deepseek-ai/dsh-session`）与 `foldSurface`（`@deepseek-ai/dsh-session-store`），透传真实实现并保留已有官方出口；原包 manifest、patch、Host 与 Web 入口哈希一致。正式重包 SHA-256 为 `126ccbc79b563988e836f94c57035d96c6bf4c333d72ee0c9d670f09bf5532b0`，其中原包 549 文件逐一比对无改动。
 - 隔离普通浏览器启用同一未改包后，同一打开菜单中合成迟注册动作出现且注销后消失；真实 WebUI 使用同一正式产物的旧出口和原版 provider 也通过动态注册/注销。最终 tablet QA 目标菜单实测：下载 y824 → 插件动作 y900 → 复制路径 y976；动作消失后七行原生菜单仍开且原普通顺序恢复。静态守住目录、预览和无插件场景；目录、预览单独真机仍待取证。
 - tablet/default/phone 调试构建通过。双层试验、实际产物与最终证据见原报告 `dist/acceptance/20261226-r261-file-action-binding/REPORT.md`（全量回放数字以该报告为准）。物理旋转与 PC 发布 Profile 按例跳过。
+
+**R262 原版文件动作图标**
+
+- 原版 Better Sidebar 文件动作在 WebUI 的右键菜单和悬停按钮复用同一个 14px 图标。原生文件右键菜单已接入这份 React 图标，复用既有 ArkUI SVG 净化和 14vp 图标列。支持单根 SVG 与静态基本图元，外部资源和不支持的图形保留可操作的文字菜单行。
+- 同一个合成动作通过未修改的 Better Sidebar 0.33.0 注册。原版 WebUI 的悬停按钮宽 20 CSS px，右键菜单行高 24 CSS px，两个入口均绘制相同的青色 SVG。正式核心的桥复验时，动作带图标上屏并在注销后消失。原生文件行的悬停按钮仍待接入，包括跨行切换、注销、触屏与回焦。原生日常文件菜单的行高与交互态继续逐屏核对。
+- tablet、default 与 phone 调试构建通过。平板覆盖安装后，右键文件行显示同一青色图标，下载 → 插件动作 → 复制路径的次序一致。注销后菜单保持打开，恢复原有七行。证据见 `dist/acceptance/20261226-r262-file-action-artwork/`。物理旋转与 PC 发布 Profile 继续跳过。

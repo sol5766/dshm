@@ -10408,14 +10408,25 @@ function nodeSnapshotParsers(source, bounds) {
   };
   const whitelist = source.slice(source.indexOf('const SEAT_KINDS:'), source.indexOf('const MAX_SEAT_NODES:'));
   const parser = [whitelist, ...['desktopSidebarPanelId', 'safeDesktopNativePluginLabel', 'menuTargetId',
-    'sidebarPromptText', 'commandConsumeName', 'commandDraftClaim', 'parseCommandSearch',
+    'sidebarPromptText', 'commandConsumeName', 'commandDraftClaim', 'parseCommandSearch', 'fileActionIconData',
     'parseDesktopNativePluginSnapshot', 'parseDesktopNativeNodeGeometry', 'emptyDesktopNativePluginSnapshot'].map(fn),
     '({ parseDesktopNativePluginSnapshot, parseDesktopNativeNodeGeometry })'].join('\n');
   const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
   const numeric = Object.fromEntries([...source.matchAll(/^const ([A-Z_0-9]+): number = (\d+);/gm)]
     .map(match => [match[1], Number(match[2])]));
+  const iconConstants = {};
+  for (const name of ['FILE_ACTION_ICON_DATA_PREFIX', 'MAX_FILE_ACTION_ICON_DATA_CHARS']) {
+    const match = source.match(new RegExp('^const ' + name + ':[^\\n]* = ([^\\n]+);\\s*$', 'm'));
+    assert.ok(match, 'missing native file-action icon constant ' + name);
+    iconConstants[name] = runInNewContext(match[1]);
+  }
+  assert.equal(iconConstants.FILE_ACTION_ICON_DATA_PREFIX, 'data:image/svg+xml;base64,',
+    'file-action icons must cross the bridge as base64 SVG data URIs only');
+  assert.equal(iconConstants.MAX_FILE_ACTION_ICON_DATA_CHARS, 12 * 1024,
+    'file-action icon data must stay capped at 12 KiB on the native boundary');
   return runInNewContext(stripTypeScriptTypes(parser, { mode: 'strip' }), {
-    ...numeric, ...bounds, parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } },
+    ...numeric, ...bounds, ...iconConstants,
+    parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } },
     getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
     getRecord: (row, key) => {
       const value = row !== null && row !== undefined && typeof row === 'object' ? row[key] : undefined;
@@ -10534,6 +10545,45 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
     assert.equal(Object.prototype.hasOwnProperty.call(placedMenu.menuItems[1], key), false,
       'invalid placement field must be dropped: ' + key);
+  }
+  // R262 file-actions 可选 iconData：仅 base64 SVG data URI ≤12 KiB 可过桥；其它模式与非法值必须折叠省略。
+  const iconPrefix = 'data:image/svg+xml;base64,';
+  const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1L15 15"/></svg>';
+  const validIcon = iconPrefix + Buffer.from(iconSvg, 'utf8').toString('base64');
+  const iconPayload = (mode, iconData) => ({ mode, ready: true, menuOpen: true, sessionId: 's', selected: '/work/README.md',
+    overlayVisible: false, overlayInteractive: false, error: '', closeRequested: false,
+    menuItems: [{ id: 'qa.icon', parentId: '', label: 'Icon', iconKey: '', iconData }] });
+  const rawSnapshot = (mode, payload) => {
+    surface.mode = mode;
+    surface.sessionId = 's';
+    return runInNewContext(surface.snapshotScript(), {
+      window: { location: { origin: surface.origin } },
+      globalThis: { __DSHM_NATIVE_PLUGIN_SURFACE__: { mode, sessionId: 's', snapshot: () => payload },
+        __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode },
+      document: { querySelectorAll: () => [], querySelector: () => null },
+    }, { timeout: 1000 });
+  };
+  assert.equal(read('file-actions', iconPayload('file-actions', validIcon)).menuItems[0].iconData, validIcon,
+    'file-actions must carry a valid base64 SVG icon across the native bridge');
+  assert.ok(rawSnapshot('file-actions', iconPayload('file-actions', validIcon)).includes(validIcon));
+  const maxIcon = iconPrefix + 'A'.repeat(12260);
+  assert.equal(read('file-actions', iconPayload('file-actions', maxIcon)).menuItems[0].iconData, maxIcon,
+    'the 12 KiB boundary icon must remain accepted');
+  for (const mode of ['native-menu', 'command-menu']) {
+    assert.equal(Object.hasOwn(read(mode, iconPayload(mode, validIcon)).menuItems[0], 'iconData'), false,
+      mode + ' must never project file-action iconData');
+    assert.ok(!rawSnapshot(mode, iconPayload(mode, validIcon)).includes(validIcon),
+      mode + ' snapshot script must strip file-action iconData');
+  }
+  for (const bad of ['https://evil.example/icon.svg', 'data:image/png;base64,AAAA', iconSvg,
+    'javascript:alert(1)', iconPrefix + 'A'.repeat(12264), iconPrefix + 'A'.repeat(12262), iconPrefix + 'A!AA',
+    iconPrefix, 7, null]) {
+    const parsed = read('file-actions', iconPayload('file-actions', bad));
+    assert.equal(Object.hasOwn(parsed.menuItems[0], 'iconData'), false, 'native bridge must reject invalid iconData');
+    if (typeof bad === 'string' && bad.length > 0) {
+      assert.ok(!rawSnapshot('file-actions', iconPayload('file-actions', bad)).includes(bad),
+        'file-actions snapshot script must strip invalid iconData');
+    }
   }
   checkUserSlotDimensions(read, source);
   const actionMode = 'user-actions';
@@ -10699,10 +10749,18 @@ function snapshotSurfaceModel(source) {
   assert.ok(sidebarSlotIdsMatch, 'snapshot sidebar slot whitelist must stay explicit');
   const sidebarSlotIds = [...sidebarSlotIdsMatch[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
   assert.ok(sidebarSlotIds.length > 0, 'snapshot sidebar slot whitelist must not be empty');
+  const fileActionIconConstants = {};
+  for (const name of ['FILE_ACTION_ICON_DATA_PREFIX', 'MAX_FILE_ACTION_ICON_DATA_CHARS']) {
+    const match = source.match(new RegExp('^const ' + name + ':[^\\n]* = ([^\\n]+);\\s*$', 'm'));
+    assert.ok(match, 'snapshot file-action icon constant must stay explicit: ' + name);
+    fileActionIconConstants[name] = runInNewContext(match[1]);
+  }
+  assert.equal(fileActionIconConstants.FILE_ACTION_ICON_DATA_PREFIX, 'data:image/svg+xml;base64,');
+  assert.equal(fileActionIconConstants.MAX_FILE_ACTION_ICON_DATA_CHARS, 12 * 1024);
   const SnapshotSurface = runInNewContext(stripTypeScriptTypes(
     `class InputOverlaySnapshotSurface {\n${fragments.join('\n')}\n}\nInputOverlaySnapshotSurface`, { mode: 'strip' }), {
       ...modeConstants,
-      ...numericConstants, STATE_READY: 'ready',
+      ...numericConstants, ...fileActionIconConstants, STATE_READY: 'ready',
       DESKTOP_SIDEBAR_SLOT_IDS: sidebarSlotIds,
       desktopNativePluginSurfaceMode: nativeModeFunction(source),
     }, { timeout: 1000 });
@@ -13936,10 +13994,110 @@ function checkForgeReviewEntry(source, nativeSource, page) {
  *   · 选中执行 / 菜单结束（离开会话）/ 卸载都要退掉订阅且不重复退订；
  *   · 保留原有快照形状、禁用态、选中失败反馈与清理语义。
  */
+function checkFileActionArtwork(source, surfaceSource = nativeSurface, pageSource = workspacePage) {
+  const read = (name) => readFileSync(new URL('../entry/src/main/ets/desktop/' + name, import.meta.url), 'utf8');
+  const filesPane = read('DesktopFilesPane.ets'), menuList = read('DesktopMenuList.ets'), artwork = read('DesktopPluginArtwork.ets');
+  // 网页半边：resolver 只在 file-actions 生命周期创建 / 解析 / 释放，且只在 detached inert host 渲染。
+  assert.equal((source.match(/\bcreateFileActionIconResolver\(\)/g) || []).length, 2,
+    'icon resolver must only be created inside applyFileActionsMode');
+  const applyStart = source.indexOf('function applyFileActionsMode(ctx) {');
+  const applySource = source.slice(applyStart, source.indexOf('\nconst MODE_FILE_VIEWER', applyStart));
+  assert.ok(applyStart >= 0 && applySource.includes('const iconResolver = createFileActionIconResolver();') &&
+    applySource.includes("if (phase === 'menu') iconResolver.resolve(items, iconActions);") &&
+    applySource.includes('iconResolver.release();'), 'icon resolver must stay scoped to the file-actions menu lifecycle');
+  assert.ok(source.includes("document.implementation.createHTMLDocument('')") &&
+    source.includes("host.setAttribute('inert', '')") && source.includes("host.setAttribute('aria-hidden', 'true')"),
+  'file-action icons must render in an inert detached HTML document');
+  // 原生菜单模型：同标签仅 iconData 更新不得被去重吞掉。
+  const sameStart = surfaceSource.indexOf('export function sameDesktopNativePluginMenuItems(');
+  const sameEnd = surfaceSource.indexOf('\n}', sameStart);
+  assert.ok(sameStart >= 0 && sameEnd > sameStart, 'sameDesktopNativePluginMenuItems must stay present');
+  const same = runInNewContext(stripTypeScriptTypes(
+    surfaceSource.slice(sameStart, sameEnd + 2).replace(/^export /, ''), { mode: 'strip' }) +
+    '\n;sameDesktopNativePluginMenuItems');
+  const base = { id: 'qa.icon.same', commandId: '', parentId: '', label: 'Same Label', shortcutLabel: '', detail: '', disabled: false, checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' };
+  const iconA = 'data:image/svg+xml;base64,QUFB', iconB = 'data:image/svg+xml;base64,QkJC';
+  assert.equal(same([base], [{ ...base, iconData: iconA }]), false, 'adding iconData must invalidate equality');
+  assert.equal(same([{ ...base, iconData: iconA }], [{ ...base, iconData: iconB }]), false, 'iconData update must not be deduped');
+  // 范围与安全回退：只有 file-actions 壳接收行；已知 iconKey 优先；artwork 只走净化后的 non-fallback 组件。
+  assert.ok(pageSource.includes("if (this.pluginShellTargetKind === 'file-actions' && this.originalFileMenuAction.length === 0) {\n" +
+    '          this.originalFileMenuRows = rows;'), 'iconData rows may only be adopted for the file-actions shell');
+  assert.ok(pageSource.includes("originalFileMenuRows: this.originalFileMenuOwner === index + ':' + tab.id ? this.originalFileMenuRows : []"));
+  assert.ok(filesPane.includes("const artwork = icon === undefined && row.iconData !== undefined ? row.iconData : '';") &&
+    filesPane.includes('leadingArtwork: row.artwork,') && filesPane.includes('entry.item.artworkKey') &&
+    (filesPane.match(/leadingArtwork:/g) || []).length === 1,
+  'file-action artwork must stay scoped to original rows without a native icon and keep ForEach artwork keys');
+  assert.ok(menuList.includes("@Prop leadingArtwork: string = '';") &&
+    menuList.includes('DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })'),
+  'leadingArtwork must default empty and render via non-fallback DesktopPluginArtwork at 14px');
+  assert.ok(artwork.includes('@Prop allowFallback: boolean = true;') &&
+    artwork.includes('const sanitized = desktopPluginSvg(input);') &&
+    artwork.includes('source = image.createImageSource(sanitized);') &&
+    artwork.includes('return this.allowFallback || this.picture !== undefined;'),
+  'SVG artwork must pass desktopPluginSvg and fallback-free rows must only show decoded pixels');
+}
+
 async function checkFileActionsReactive(source) {
   const makeRig = () => {
     const sessionId = 'file-actions-session';
     const row = { path: '/work/README.md', root: '/work', isDir: false };
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const HTML_NS = 'http://www.w3.org/1999/xhtml';
+    const icon = { roots: [], unmounts: 0 };
+    const makeNode = (tag, ns) => {
+      const attrs = new Map();
+      return { nodeType: 1, localName: tag, namespaceURI: ns, childNodes: [],
+        get attributes() { return Array.from(attrs, ([name, value]) => ({ name, value })); },
+        setAttribute(name, value) { attrs.set(name, String(value)); },
+        getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; } };
+    };
+    const serialize = (node) => node.nodeType === 3 ? node.nodeValue : '<' + node.localName +
+      node.attributes.map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>' +
+      node.childNodes.map(serialize).join('') + '</' + node.localName + '>';
+    class XMLSerializer { serializeToString(node) { return serialize(node); } }
+    const render = (element, parent, ns) => {
+      if (element === null || element === undefined || typeof element === 'boolean') return;
+      if (Array.isArray(element)) { element.forEach((child) => render(child, parent, ns)); return; }
+      if (typeof element !== 'object') { parent.childNodes.push({ nodeType: 3, nodeValue: String(element) }); return; }
+      const { type, props = {}, children = [] } = element;
+      if (type === 'Fragment') { children.forEach((child) => render(child, parent, ns)); return; }
+      if (typeof type === 'function') {
+        if (!(type.prototype && type.prototype.render)) {
+          render(type({ ...props, children: children.length === 1 ? children[0] : children }), parent, ns);
+          return;
+        }
+        const instance = new type(props);
+        let output;
+        try { output = instance.render(); } catch (error) {
+          instance.state = { ...(instance.state || {}), ...(type.getDerivedStateFromError ? type.getDerivedStateFromError(error) : {}) };
+          output = instance.render();
+        }
+        render(output, parent, ns);
+        return;
+      }
+      if (typeof type !== 'string') return;
+      const next = type === 'svg' || ns === SVG_NS ? SVG_NS : HTML_NS;
+      const node = makeNode(type, next);
+      for (const [key, value] of Object.entries(props)) {
+        if (key === 'key' || key === 'children' || value == null || value === false) continue;
+        node.setAttribute(key === 'className' ? 'class' : key, value === true ? '' : String(value));
+      }
+      parent.childNodes.push(node);
+      children.forEach((child) => render(child, node, next));
+    };
+    class FakeComponent { constructor(props) { this.props = props; this.state = {}; } }
+    const React = { Fragment: 'Fragment', Component: FakeComponent,
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+      useReducer: (_reducer, initial) => [initial, () => {}], useEffect: () => {}, useCallback: (cb) => cb };
+    const moduleRequire = (id) => id === 'react' ? React
+      : id === 'react-dom/client' ? { createRoot: (host) => {
+        icon.roots.push(host);
+        return { render: (element) => {
+          host.childNodes.length = 0;
+          if (element !== null && element !== undefined) render(element, host, HTML_NS);
+        }, unmount: () => { icon.unmounts++; host.childNodes.length = 0; } };
+      } }
+      : id === 'react-dom' ? { flushSync: (run) => run() } : undefined;
     const rootAttributes = new Map();
     const root = {
       setAttribute: (name, value) => rootAttributes.set(name, value),
@@ -13965,6 +14123,7 @@ async function checkFileActionsReactive(source) {
           if (this.parentNode !== null) this.parentNode.removeChild(this);
         },
       }),
+      implementation: { createHTMLDocument: () => ({ createElement: () => makeNode('div', HTML_NS) }) },
       querySelector: (selector) => {
         if (selector === '[role="dialog"][aria-modal="true"]') return null;
         if (selector === '[role="alert"][style*="--dsh-toast-hold"]') return null;
@@ -14004,8 +14163,16 @@ async function checkFileActionsReactive(source) {
       get: (name) => (name === 'betterSidebar' ? service : undefined),
     };
     const fixture = {
+      moduleRequire,
       globals: {
         document,
+        TextEncoder,
+        btoa: (input) => Buffer.from(input, 'binary').toString('base64'),
+        XMLSerializer,
+        getComputedStyle: () => ({
+          display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto', color: '#112233',
+          getPropertyValue: (name) => (name === '--dsw-alias-label-primary' ? '#112233' : ''),
+        }),
         __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: sessionId,
         __DSHM_NATIVE_PLUGIN_FILE_ACTION_TARGET__: row,
         __DSHM_OPEN_WORKSPACE_SESSION__: (id) => { spies.openCalls.push(id); return true; },
@@ -14013,7 +14180,7 @@ async function checkFileActionsReactive(source) {
       ctx,
     };
     return {
-      sessionId, row, document, styles, spies, fixture,
+      sessionId, row, document, styles, spies, fixture, icon, h: React.createElement,
       register: (action) => { registry = [...registry, action]; emit(); },
       dispose: (id) => { registry = registry.filter((action) => action.id !== id); emit(); },
       removeSilently: (id) => { registry = registry.filter((action) => action.id !== id); },
@@ -14118,7 +14285,44 @@ async function checkFileActionsReactive(source) {
   assert.equal(snapshot.selected, rig.row.path);
   state.cleanups.forEach((cleanup) => cleanup());
   assert.equal(rig.spies.offCalls, 1, 'cleanup after selection must not unsubscribe twice');
-
+  // R262 共用图标正例 + 边界 / 安全回退（沿用同一 R258 fixture）。
+  const iconRig = makeRig();
+  const iconState = boot(source, 'file-actions', iconRig.fixture);
+  const iconSizes = [];
+  const iconUrl = (data) => Buffer.from(data.slice('data:image/svg+xml;base64,'.length), 'base64').toString('utf8');
+  const svg = (label) => iconRig.h('svg', { viewBox: '0 0 16 16' },
+    iconRig.h('path', { d: label, fill: 'none', stroke: 'currentColor' }));
+  iconRig.register({ id: 'qa.icon', label: 'Icon', order: 1,
+    icon: (size) => { iconSizes.push(size); return svg('M1 1L2 2'); }, run: () => {} });
+  let iconSnapshot = iconState.api.snapshot();
+  let iconRow = iconSnapshot.menuItems[0];
+  assert.ok(iconRow.iconData && iconRow.iconData.startsWith('data:image/svg+xml;base64,'), 'factory SVG must project');
+  assert.ok(iconRow.iconData.length <= 12 * 1024);
+  assert.deepEqual(iconSizes, [14], 'icon factory must be called with stock 14px');
+  assert.ok(iconUrl(iconRow.iconData).includes('stroke="#112233"'), 'currentColor must resolve to label primary');
+  assert.equal(iconRig.icon.roots.length, 1);
+  assert.deepEqual(['inert', 'aria-hidden'].map((name) => iconRig.icon.roots[0].getAttribute(name)), ['', 'true']);
+  const iconBefore = iconRow.iconData;
+  iconRig.dispose('qa.icon');
+  iconRig.register({ id: 'qa.icon', label: 'Icon', order: 1, icon: svg('M3 3L4 4'), run: () => {} });
+  iconRow = iconState.api.snapshot().menuItems[0];
+  assert.ok(iconRow.iconData && iconRow.iconData !== iconBefore && iconUrl(iconRow.iconData).includes('M3 3L4 4'),
+    'same-label icon update must replace cached data');
+  for (const [id, icon] of [
+    ['qa.icon.string', '<svg/>'],
+    ['qa.icon.external', iconRig.h('svg', { viewBox: '0 0 16 16', fill: 'url(https://evil.example/a)' },
+      iconRig.h('path', { d: 'M0 0' }))],
+    ['qa.icon.unknown', iconRig.h('svg', { viewBox: '0 0 16 16' }, iconRig.h('foreignObject', {}))],
+    ['qa.icon.oversize', iconRig.h('svg', { viewBox: '0 0 16 16' },
+      ...Array.from({ length: 4 }, () => iconRig.h('path', { d: 'M0 0' + ' L1 1'.repeat(650) })))],
+  ]) {
+    iconRig.dispose('qa.icon');
+    iconRig.register({ id, label: 'Bad', order: 1, icon, run: () => {} });
+    const badRow = iconState.api.snapshot().menuItems.find((item) => item.id === id);
+    assert.ok(badRow && !Object.hasOwn(badRow, 'iconData'), 'invalid icon must not cross bridge: ' + id);
+  }
+  iconState.cleanups.forEach((cleanup) => cleanup());
+  assert.equal(iconRig.icon.unmounts, 1, 'unloading file-actions must unmount the detached icon root');
   const endRig = makeRig();
   const endState = boot(source, 'file-actions', endRig.fixture);
   let endSnapshot = endState.api.snapshot();
@@ -14513,7 +14717,8 @@ checkNativeMenu(original);
 checkNativeMenuOwners(original);
 checkNativeMenuSidebarPlacement(original);
 await checkFileActionsReactive(original);
-if (process.argv.includes('--self-test')) {
+  checkFileActionArtwork(original, nativeSurface, workspacePage);
+  if (process.argv.includes('--self-test')) {
   // R258 旧实现只读一次注册表：去掉打开完成后的订阅，迟到注册/注销与退订回归必须判红。
   const fileActionsReadOnce = original.replace(
     "\t\t\tfill();\n\t\t\tphase = 'menu';\n\t\t\twatchFileActions();",
@@ -14540,6 +14745,15 @@ if (process.argv.includes('--self-test')) {
   assert.notEqual(fileActionsLeakWatch, original,
     'expected file-actions unsubscribe mutation anchor was not found');
   await assert.rejects(() => checkFileActionsReactive(fileActionsLeakWatch));
+  // R262 旧实现不带图标投影：去掉解析调用，图标正例必须判红。
+  const fileActionsNoIcons = original.replace(
+    "if (phase === 'menu') iconResolver.resolve(items, iconActions);", '');
+  assert.notEqual(fileActionsNoIcons, original, 'expected file-actions icon projection mutation anchor was not found');
+  await assert.rejects(() => checkFileActionsReactive(fileActionsNoIcons));
+  // 原生去重忽略 iconData ⇒ 同标签图标更新被吞，回归必须判红。
+  const nativeMenuIgnoreIconData = nativeSurface.replace("(a.iconData ?? '') !== (b.iconData ?? '') ||\n", '');
+  assert.notEqual(nativeMenuIgnoreIconData, nativeSurface, 'expected native menu iconData dedupe mutation anchor was not found');
+  assert.throws(() => checkFileActionArtwork(original, nativeMenuIgnoreIconData, workspacePage));
 }
 checkSidebarMenuOrder();
 checkSidebarMergedKeyboardOrder(workspacePage);

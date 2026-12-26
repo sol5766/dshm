@@ -15,6 +15,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { Fs, Radius, Sp } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import { DesktopPluginArtwork } from './DesktopPluginArtwork';
 import type { DesktopShortcut } from './DesktopShortcuts';
 
 const MENU_SHORTCUT_LINE_HEIGHT: number = 16;
@@ -99,6 +100,8 @@ export struct DesktopMenuRow {
   @Prop shortcutLabel: string = '';
   @Prop reserveIcon: boolean = false;
   icon: ResourceStr | undefined = undefined;
+  /** 仅原版文件动作行可传的真实 SVG artwork（有界 data URI）；与 icon 互斥显示。 */
+  @Prop leadingArtwork: string = '';
   dangerIcon: ResourceStr | undefined = undefined;
   endIcon: ResourceStr | undefined = undefined;
   /** 仅选择型菜单显式传入；undefined 时不下发 accessibilitySelected。 */
@@ -138,6 +141,8 @@ export struct DesktopMenuRow {
             Image(this.icon).width(14).height(14).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
           }
+        } else if (this.leadingArtwork.length > 0) {
+          DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })
         } else if (this.reserveIcon) {
           Row().width(14).height(14).accessibilityLevel('no')
         }
