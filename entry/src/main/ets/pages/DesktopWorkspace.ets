@@ -9278,8 +9278,7 @@ struct DesktopWorkspace {
             Menu() {
               if (card.inline) {
                 DesktopMenuRow({
-                  label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
-                    item.id === card.branch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),
+                  label: $r('app.string.desktop_workspace_r14_menu_back'),
                   icon: $r('app.media.dsh_browser_chevron_left_outline'),
                   rowId: 'desktopSidebarInlineMenuBack-' + serial,
                   focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
@@ -9328,8 +9327,7 @@ struct DesktopWorkspace {
     Menu() {
       if (!rootOnly && this.sidebarInlineMenuSerial === serial && this.sidebarInlineMenuBranch.length > 0) {
         DesktopMenuRow({
-          label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
-            item.id === this.sidebarInlineMenuBranch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),
+          label: $r('app.string.desktop_workspace_r14_menu_back'),
           icon: $r('app.media.dsh_browser_chevron_left_outline'),
           rowId: 'desktopSidebarInlineMenuBack-' + serial,
           focusRing: this.sidebarMenuKeyboard || this.keyboardModality,

@@ -730,3 +730,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 继续使用 R251 的同一合成第三方菜单。在 993 设备像素宽的平板 QA 自由窗，根菜单右侧剩余约 278 设备像素，310 像素宽的子卡向左展开，与根卡相隔 7 像素。根菜单的活动行与侧卡顶部齐平，两张卡片保留沉浸材质。
 - 再悬停二级分支时，向右侧开的候选会覆盖根卡，实际在原侧卡槽位呈现内联页。根卡矩形保持不动，内联页左缘变化 1 像素、顶缘与宽度相同，返回行、叶项和禁用项同屏可见。三次 Esc 依次回焦二级分支、根插件项和会话行，结束后恢复原窗口宽度。证据见 `dist/acceptance/r273-tablet-sidebar-layout/` 的 `layout-verdict.json`、`left-flyout.png` 和 `deep-ancestor-inline.png`。
 - 平板本轮只覆盖原生静态布局与触发状态。原版 WebUI 的独立窄窗画面仍待补证。物理旋转、PC 发布 Profile 和动效验收暂缓。
+
+**R274 加号菜单锚点与侧栏返回文案**
+
+- 加号菜单与由它打开的模型和权限面板改为锚定输入卡外框，按原版保留 4 vp 顶部间距。平板同一 QA 会话中，根菜单和权限子页改前分别覆盖输入卡 98、99 个设备像素。宽窗和 993 设备像素的窄窗复验中，两侧均齐平，顶距为 8、7 设备像素，面板完整留在窗口内。证据见 `dist/acceptance/r274-plus-anchor/tablet-candidate-geometry.json`。
+- 使用 R251 同一合成菜单拓扑，在 390×734 CSS px 的离线浏览器实际渲染打包原版 Menu。两侧均放不下时显示单卡及「返回」行，点击返回恢复根卡。34 项断言通过。见 `dist/acceptance/20261226-r252-sidebar-flyouts/web-narrow-followup/` 的 `menu-card-390.png` 和 `geometry.json`。
+- 平板侧栏的根菜单内联页和深层侧卡内联页均采用原版「返回」文案，实测与 34 vp 行高一致。深层 Esc 回焦实际二级父项，验收后恢复原窗宽。证据见 `dist/acceptance/r274-plus-anchor/sidebar-back-caption-tablet.json`。tablet 与 default 调试构建及相关门禁通过。物理旋转、PC 发布 Profile 和动效验收暂缓。

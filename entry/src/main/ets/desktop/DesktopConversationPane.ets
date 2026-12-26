@@ -7599,10 +7599,6 @@ export struct DesktopConversationPane {
       .accessibilityText($r('app.string.desktop_composer_commands'))
       .accessibilitySelected(this.launcherAnchored())
       .onClick((): void => { this.toggleComposerCommands(); })
-      .bindPopup(this.launcherAnchored(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
-        enableArrow: false, mask: true, focusable: true, radius: DESKTOP_RADIUS_LG,
-        systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
-        onStateChange: (event): void => { this.composerPopupChanged(true, event.isVisible); } })
       if (this.composerHasPermission()) {
         // WebUI 的权限药丸是 28 高、padding 0 4px 0 12px，标签 13/20、字重 500（PermissionSelect.module.css:7-17）；
         // Button 的字符串 label 不能设行高，这里换成 Text 标签。
@@ -8035,6 +8031,11 @@ export struct DesktopConversationPane {
       this.takeComposerSeatRect('conversation.composer', area);
       this.takeComposerSeatRect('conversation.composer.bar', area);
     })
+    .bindPopup(this.launcherAnchored(), { builder: this.CommandPopup(), placement: Placement.TopLeft,
+      enableArrow: false, mask: true, focusable: true, radius: DESKTOP_RADIUS_LG,
+      systemMaterial: desktopMenuOptions(Placement.TopLeft).systemMaterial,
+      targetSpace: 4,
+      onStateChange: (event): void => { this.composerPopupChanged(true, event.isVisible); } })
     // WebUI `.card` 本身 `border: 0`，描边走 elevation-soft 的 0.5px l2 发丝（InputBar.module.css:68-69；
     // gradient-shadow-text.css:33,38-39）；悬浮拖入时改品牌色。ArkUI 只能叠一层投影，第二层柔光记平台限制。
     // 拖入描边取 `desktop_state_business_primary`（R15 D15-10/V15-06 收口）：WebUI 输入卡拖入是全屏 DropOverlay 蒙层、
