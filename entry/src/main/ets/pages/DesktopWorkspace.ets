@@ -482,6 +482,7 @@ interface DesktopDockTabContext extends DesktopDockTabTarget {
 
 interface DesktopSidebarMenuItem extends DesktopMenuEntry {
   openInApp?: DesktopOpenInAppMenu;
+  shortcutLabel?: string;
 }
 
 interface DesktopSidebarPluginMenuCard {
@@ -6086,23 +6087,25 @@ struct DesktopWorkspace {
     } catch (_) { return undefined; }
   }
 
-  private sidebarMenuTextWidth(label: ResourceStr): number {
+  private sidebarMenuTextWidth(label: ResourceStr, fontSize: number = Fs.COMPACT): number {
     try {
       const text: string = this.accessibilityLabel(label);
-      const cached = this.sidebarMenuTextWidths.get(text);
+      const key: string = String(fontSize) + ':' + text;
+      const cached = this.sidebarMenuTextWidths.get(key);
       if (cached !== undefined) { return cached; }
       const ui = this.getUIContext();
-      const width: number = ui.px2vp(ui.getMeasureUtils().measureText({ textContent: text, fontSize: Fs.COMPACT,
+      const width: number = ui.px2vp(ui.getMeasureUtils().measureText({ textContent: text, fontSize: fontSize,
         fontWeight: 400 }));
       if (!Number.isFinite(width) || width < 0) { return 0; }
-      if (this.sidebarMenuTextWidths.size < 128) { this.sidebarMenuTextWidths.set(text, width); }
+      if (this.sidebarMenuTextWidths.size < 128) { this.sidebarMenuTextWidths.set(key, width); }
       return width;
     } catch (_) { return 0; }
   }
 
-  private sidebarMenuRowWidth(label: ResourceStr, icon: boolean, trailing: boolean): number {
+  private sidebarMenuRowWidth(label: ResourceStr, icon: boolean, trailing: boolean, shortcut: string = ''): number {
     // MenuSurface: 4vp on both edges. MenuRow: 8vp on both edges, 14vp icons and 6vp gaps.
-    return 24 + this.sidebarMenuTextWidth(label) + (icon ? 20 : 0) + (trailing ? 20 : 0);
+    const caption: number = shortcut.length > 0 ? 6 + this.sidebarMenuTextWidth(shortcut, Fs.MICRO) : 0;
+    return 24 + this.sidebarMenuTextWidth(label) + (icon ? 20 : 0) + (trailing ? 20 : 0) + caption;
   }
 
   private sidebarRootMenuWidth(workspace: boolean, id: string, serial: number, rootOnly: boolean = false): number {
@@ -6119,7 +6122,7 @@ struct DesktopWorkspace {
     for (const item of this.sidebarRowContextItems(workspace, id)) {
       const application: boolean = item.openInApp !== undefined;
       width = Math.max(width, this.sidebarMenuRowWidth(item.value, item.icon !== undefined || application,
-        !workspace && application));
+        !workspace && application, item.shortcutLabel ?? ''));
     }
     for (const item of this.sidebarInlineMenuRowsFor(serial, '')) {
       width = Math.max(width, this.sidebarMenuRowWidth(this.sidebarPluginMenuLabel(item),
@@ -7761,15 +7764,17 @@ struct DesktopWorkspace {
           this.activateSessionRowAction(session, pinned ? WORKSPACE_UNPIN_SESSION_ENDPOINT : WORKSPACE_PIN_SESSION_ENDPOINT);
         } });
     }
-    append(SESSION_RENAME_ENDPOINT, { value: labels.rename, icon: $r('app.media.dsh_dock_edit'),
+    append(SESSION_RENAME_ENDPOINT, { value: labels.rename, shortcutId: DesktopShortcut.RENAME,
+      icon: $r('app.media.dsh_dock_edit'),
       action: (): void => { this.showRename(session.id, false, sessionListStoredTitle(session)); } });
     if (!archived) {
       append(SESSION_STATUS_MARK_ENDPOINT, { value: unread ? labels.markRead : labels.markUnread,
+        shortcutId: DesktopShortcut.TOGGLE_READ,
         enabled: this.readingReady,
         icon: unread ? $r('app.media.dsh_session_mail_read_outline') : $r('app.media.dsh_session_mail_unread_outline'),
         action: (): void => { this.markReading(session.id, !unread); } });
     }
-    append(SESSION_FORK_ENDPOINT, { value: labels.fork, icon: $r('app.media.dsh_session_branch_outline'),
+    append(SESSION_FORK_ENDPOINT, { value: labels.fork, shortcutId: DesktopShortcut.FORK, icon: $r('app.media.dsh_session_branch_outline'),
       action: (): void => { this.forkFrom(session.id); } });
     // WebUI context-menus.tsx:73/81 `separatorBefore`：copy id 与归档各自起一组。
     actions.push({ value: labels.copyId, icon: $r('app.media.dsh_session_copy'), separatorBefore: true,
@@ -7780,6 +7785,7 @@ struct DesktopWorkspace {
         action: (): void => { this.restoreSession(session.id); } });
     } else {
       append(WORKSPACE_ARCHIVE_SESSION_ENDPOINT, { value: labels.archive, separatorBefore: true,
+        shortcutId: DesktopShortcut.ARCHIVE,
         icon: $r('app.media.dsh_session_archive_outline'),
         action: (): void => { this.archiveSession(session.id, this.accessibilityLabel(this.sessionLabel(session))); } });
     }
@@ -8655,6 +8661,7 @@ struct DesktopWorkspace {
         // 34/6-8/13-20、图标 14、danger、separatorBefore 都由 DesktopMenuRow 统一。
         DesktopMenuRow({
           label: item.value,
+          shortcutLabel: item.shortcutLabel ?? '',
           icon: item.openInApp !== undefined ? $r('app.media.dsh_reference_menu_right_up') : item.icon,
           dangerIcon: item.dangerIcon,
           endIcon: !workspace && item.openInApp !== undefined ? $r('app.media.dsh_browser_chevron_right_outline') : undefined,
@@ -8689,6 +8696,7 @@ struct DesktopWorkspace {
       }
     }
     .width('100%')
+    .onKeyPreIme((event: KeyEvent): boolean => this.sidebarSessionMenuShortcutKey(event, serial))
     .backgroundColor(Color.Transparent)
     .borderRadius(DESKTOP_RADIUS_LG)
   }
@@ -8983,11 +8991,65 @@ struct DesktopWorkspace {
     this.showSidebarRowContext(workspace, id, { x: 0, y: 0 }, false, anchor);
   }
 
-  private chooseSidebarRowMenuItem(context: DesktopSidebarRowContext, rendered: MenuElement): void {
+  private sidebarSessionMenuCommand(id: DesktopShortcut): boolean {
+    return id === DesktopShortcut.RENAME || id === DesktopShortcut.TOGGLE_READ ||
+      id === DesktopShortcut.FORK || id === DesktopShortcut.ARCHIVE;
+  }
+
+  private sidebarSessionMenuShortcutLabel(item: DesktopMenuEntry): string {
+    if (item.shortcutId === undefined || item.enabled === false ||
+      (!this.hoverPointer && !this.sidebarMenuKeyboard && !this.keyboardModality)) { return ''; }
+    const row = this.shortcutBindings.find((binding: DesktopShortcutRow): boolean =>
+      binding.id === item.shortcutId && !binding.occupiedBy);
+    return row === undefined ? '' : desktopShortcutLabels(row.binding).join(' + ');
+  }
+
+  private sidebarSessionMenuShortcutAction(id: DesktopShortcut): boolean {
+    const context = this.sidebarRowContext;
+    if (context === undefined || context.workspace || context.owner !== this.data ||
+      !this.workspaceShortcutsAvailable() || !this.sidebarRowAvailable(false, context.id) ||
+      (this.sidebarInlineMenuBranch.length > 0 && !this.sidebarPluginSideOpen())) { return false; }
+    const fresh = this.sidebarRowRawItems(false, context.id).find((item: DesktopMenuEntry): boolean =>
+      item.shortcutId === id && item.enabled !== false);
+    if (fresh === undefined) { return false; }
+    this.chooseSidebarRowMenuItem(context, fresh);
+    return true;
+  }
+
+  private sidebarSessionMenuShortcutKey(event: KeyEvent, serial: number): boolean {
+    const context = this.sidebarRowContext;
+    if (context === undefined || context.workspace || context.serial !== serial || event.metaKey === 1) { return false; }
+    const chord = this.shortcutChordTracker.keyFor(event);
+    if (event.type === KeyType.Up) { this.clearChordFired(); return false; }
+    if (event.type !== KeyType.Down || (!chord.ctrl && !chord.alt)) { return false; }
+    const rows = this.sidebarRowRawItems(false, context.id);
+    const binding = this.shortcutBindings.find((r: DesktopShortcutRow): boolean => !r.occupiedBy &&
+      desktopShortcutEqual(r.binding, chord) &&
+      rows.some((item: DesktopMenuEntry): boolean => item.shortcutId === r.id && item.enabled !== false));
+    if (binding === undefined) {
+      if (this.chordSecondCode(chord) !== 0 ||
+        !this.shortcutBindings.some((r: DesktopShortcutRow): boolean => !r.occupiedBy &&
+          desktopShortcutIsChord(r.binding) && desktopShortcutOverlaps(r.binding, chord) &&
+          rows.some((item: DesktopMenuEntry): boolean => item.shortcutId === r.id && item.enabled !== false))) {
+        return false;
+      }
+      event.stopPropagation();
+      return true;
+    }
+    if (!this.chordFired(event)) {
+      if (!this.sidebarSessionMenuShortcutAction(binding.id)) { return false; }
+      this.markChordFired(event);
+    }
+    event.stopPropagation();
+    return true;
+  }
+
+  private chooseSidebarRowMenuItem(context: DesktopSidebarRowContext, rendered: DesktopMenuEntry): void {
     if (this.sidebarRowContext?.serial !== context.serial || this.data !== context.owner ||
       !this.sidebarRowAvailable(context.workspace, context.id)) { return; }
-    const fresh = this.sidebarRowRawItems(context.workspace, context.id).find((item: MenuElement): boolean =>
-      item.value === rendered.value && item.enabled !== false);
+    const fresh = this.sidebarRowRawItems(context.workspace, context.id).find((item: DesktopMenuEntry): boolean =>
+      item.enabled !== false && (rendered.shortcutId === undefined ? item.value === rendered.value :
+        item.shortcutId === rendered.shortcutId));
     if (fresh === undefined) { return; }
     // A choice is a terminal dismiss: supersede the restore lease, then run only the live callback once.
     this.closeSidebarRowContext();
@@ -9307,6 +9369,7 @@ struct DesktopWorkspace {
     const items = this.sidebarRowRawItems(workspace, id).map((item: DesktopMenuEntry): DesktopSidebarMenuItem => ({
       value: item.value, icon: item.icon, symbolIcon: item.symbolIcon, enabled: item.enabled,
       danger: item.danger, dangerIcon: item.dangerIcon, separatorBefore: item.separatorBefore,
+      shortcutLabel: this.sidebarSessionMenuShortcutLabel(item),
       action: (): void => this.chooseSidebarRowMenuItem(context, item)
     }));
     const pluginItem = this.sidebarRowPluginItem(workspace, id);
@@ -9907,6 +9970,9 @@ struct DesktopWorkspace {
 
   private workspaceShortcut(key: DesktopShortcut): boolean {
     if (!this.workspaceShortcutsAvailable()) { return false; }
+    if (this.sidebarRowContext?.workspace === false && this.sidebarSessionMenuCommand(key)) {
+      return this.sidebarSessionMenuShortcutAction(key);
+    }
     if (key === DesktopShortcut.REFERENCE) { this.shortcutsOpen = true; return true; }
     if (key === DesktopShortcut.NEW_SESSION) { this.newSession(); return true; }
     if (key === DesktopShortcut.LEFT_SIDEBAR) { this.toggleSidebar(); return true; }
@@ -18584,6 +18650,7 @@ struct DesktopWorkspace {
                 row.binding.code !== KeyCode.KEYCODE_ENTER &&
                 row.id !== DesktopShortcut.NEW_TERMINAL && row.id !== DesktopShortcut.FILES &&
                 row.id !== DesktopShortcut.OPEN_LOCAL &&
+                !(this.sidebarRowContext?.workspace === false && this.sidebarSessionMenuCommand(row.id)) &&
                 !desktopShortcutIsDockCommand(row.id)) {
                 Button().width(0).height(0).focusable(false).accessibilityLevel('no')
                   .keyboardShortcut(desktopShortcutValue(row.binding), desktopShortcutModifiers(row.binding),

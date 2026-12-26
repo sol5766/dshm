@@ -15,8 +15,12 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
+import type { DesktopShortcut } from './DesktopShortcuts';
+
+const MENU_SHORTCUT_LINE_HEIGHT: number = 16;
 
 export interface DesktopMenuEntry extends MenuElement {
+  shortcutId?: DesktopShortcut;
   /** Destructive row: the label and its icon use the error token. */
   danger?: boolean;
   /** Baked error-token variant of `icon`; danger rows tint either artwork to state-error-primary. */
@@ -46,6 +50,7 @@ export function DesktopMenuHeading(text: ResourceStr) {
 @Component
 export struct DesktopMenuRow {
   label: ResourceStr = '';
+  shortcutLabel: string = '';
   icon: ResourceStr | undefined = undefined;
   dangerIcon: ResourceStr | undefined = undefined;
   endIcon: ResourceStr | undefined = undefined;
@@ -86,6 +91,10 @@ export struct DesktopMenuRow {
         Text(this.label).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
           .fontColor(this.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
+        if (this.shortcutLabel.length > 0) {
+          Text(this.shortcutLabel).fontSize(Fs.MICRO).lineHeight(MENU_SHORTCUT_LINE_HEIGHT).maxLines(1)
+            .fontColor($r('app.color.desktop_surface_label_tertiary'))
+        }
         if (this.endIcon !== undefined) {
           Image(this.endIcon).width(14).height(14).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')

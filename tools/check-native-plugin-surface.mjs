@@ -13490,6 +13490,55 @@ function checkSidebarRootMenuWidth(source) {
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1, true), 186, 'an open side chain pins the root width');
 }
 
+function checkSidebarSessionShortcutScope(source) {
+  const methods = projectionMethods(source, [
+    'sidebarSessionMenuShortcutLabel', 'sidebarSessionMenuShortcutAction', 'chooseSidebarRowMenuItem',
+  ]);
+  const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'), {
+    desktopShortcutLabels: () => ['Ctrl', 'Alt', 'G'],
+  });
+  const menu = new Workspace();
+  const owner = {};
+  const selected = { id: 'sidebar-target', owner, serial: 3, workspace: false };
+  const calls = [];
+  const action = { value: 'Rename', shortcutId: 'session.rename', action: () => calls.push('sidebar-target') };
+  const binding = { id: action.shortcutId, binding: { code: 1 }, occupiedBy: '' };
+  Object.assign(menu, {
+    sessionId: 'current-session', data: owner, sidebarRowContext: selected,
+    hoverPointer: true, sidebarInlineMenuBranch: '', shortcutBindings: [binding],
+    workspaceShortcutsAvailable: () => true, sidebarRowAvailable: () => true,
+    sidebarPluginSideOpen: () => false,
+    sidebarRowRawItems: (_, id) => id === 'sidebar-target' ? [action] : [],
+    closeSidebarRowContext: () => { menu.sidebarRowContext = undefined; },
+  });
+  assert.equal(menu.sidebarSessionMenuShortcutLabel(action), 'Ctrl + Alt + G');
+  binding.occupiedBy = 'conflict';
+  assert.equal(menu.sidebarSessionMenuShortcutLabel(action), '');
+  binding.occupiedBy = '';
+  menu.hoverPointer = false;
+  assert.equal(menu.sidebarSessionMenuShortcutLabel(action), '');
+  menu.keyboardModality = true;
+  assert.equal(menu.sidebarSessionMenuShortcutLabel(action), 'Ctrl + Alt + G');
+  assert.equal(menu.sidebarSessionMenuShortcutLabel({ ...action, enabled: false }), '');
+  menu.sidebarRowContext = { ...selected, owner: {} };
+  assert.equal(menu.sidebarSessionMenuShortcutAction(action.shortcutId), false);
+  menu.sidebarRowContext = selected;
+  menu.sidebarInlineMenuBranch = 'hidden-root';
+  assert.equal(menu.sidebarSessionMenuShortcutAction(action.shortcutId), false);
+  menu.sidebarInlineMenuBranch = '';
+  assert.equal(menu.sidebarSessionMenuShortcutAction(action.shortcutId), true);
+  assert.deepEqual(calls, ['sidebar-target']);
+  assert.equal(menu.sidebarSessionMenuShortcutAction(action.shortcutId), false, 'closed popup cannot rerun a different session');
+}
+
+checkSidebarSessionShortcutScope(workspacePage);
+if (process.argv.includes('--self-test')) {
+  const wrongTarget = replaceInMethod(workspacePage,
+    'private sidebarSessionMenuShortcutAction(id: DesktopShortcut): boolean {',
+    'this.sidebarRowRawItems(false, context.id).find', 'this.sidebarRowRawItems(false, this.sessionId).find');
+  assert.notEqual(wrongTarget, workspacePage);
+  assert.throws(() => checkSidebarSessionShortcutScope(wrongTarget));
+}
 checkSidebarRootMenuWidth(workspacePage);
 if (process.argv.includes('--self-test')) {
   const fixedRoot = replaceInMethod(workspacePage,
