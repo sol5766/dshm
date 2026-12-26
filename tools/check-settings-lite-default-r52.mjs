@@ -203,7 +203,7 @@ export function evaluateStatic(overrides = new Map()) {
     'launchChanged 应复位 exhausted');
   need(surface, /private liteSettingsChanged\(\): void \{\s*\n\s*this\.liteSettingsExhausted = false;/, 'DEF_SURF_RESET',
     'liteSettingsChanged 应复位 exhausted');
-  need(surface, /aboutToDisappear\(\): void \{\s*\n(?:\s*this\.resetCommandMenuSearchLocal\(\);\s*\n)?\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/,
+  need(surface, /aboutToDisappear\(\): void \{\s*\n(?:\s*this\.clearFileRowForDocumentChange\?\.\(true\);\s*\n)?(?:\s*this\.resetCommandMenuSearchLocal\(\);\s*\n)?\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/,
     'DEF_SURF_RESET', 'aboutToDisappear 应清理 lite 期限');
 
   // ── B. R52-2 真机通过的主机端修复契约 ──

@@ -685,3 +685,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 - 交付卡片的右键菜单已接到共享普通菜单行和 16vp 外圆角。平板同一经 Host 读取的合成交付用例中，行高由 91 缩至 65 设备像素；悬停底由约 20% 白色叠加回到约 8%。七项操作顺序和 Esc 关闭一致。本轮没有执行下载或剪贴板操作。见 `dist/acceptance/20261226-r265-file-row/DELIVERY-REPORT.md`。
 - Better Sidebar 文件行内动作已取得 stock 按钮、Tab 顺序、一次点击执行和确认弹窗的浏览器基准。原生候选仍待合入并验证会话及路径的租约隔离、焦点、点击和原版弹窗交互。见同目录 `WEB-REFERENCE.md`。
+
+**R266–R267 Better Sidebar 文件行内动作闭环**
+
+- R266 将原生与网页行内动作候选合入正式工作树（基点 4add88b5），tablet/default/phone 调试构建通过；平板初测行内按钮点击已到原版动作回执，但原版 Modal 未上屏、Tab 未进按钮，随后转入 R267 修正。进度记录见 `dist/acceptance/20261226-r265-file-row/`。
+- R267 修订键盘链路在同一合成夹具、未改 Better Sidebar 注册上全通过：右键 Esc 回原文件行，两个 Tab 依次进入两个原版插件动作，Enter 打开异步原版弹窗，点击关闭后回到触发行；Web 与 ArkUI 使用同一夹具。证据见 `dist/acceptance/20261226-r265-file-row/r267-revised-keyboard.json`。
+- 本轮全量 793 项（较基线新增 0、修复 29、已有 20）；最后一次全量早于 ArkTS 最终回焦改动，该改动后仅做针对门禁复验。tablet/default/phone 已构建。完整第三方与逐屏仍未验；物理旋转与 PC 发布 Profile 跳过。

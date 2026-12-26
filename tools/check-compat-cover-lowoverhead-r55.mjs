@@ -451,13 +451,17 @@ function staticChecks(src) {
     '[SINGLE-WEB-PROXY]', '必须保持单 WebView / 单 javaScriptProxy / 单 CompatMirrorSurface（不新增第二 WebView）');
   check(!/\bWeb\s*\(|WebView|@ohos\.web\.webview/.test(mirror) && !/\bWeb\s*\(|WebView|@ohos\.web\.webview/.test(view),
     '[SINGLE-WEB-PROXY]', 'CompatMirrorSurface / CompatNodeView 不得创建任何 WebView');
-  check(surface.includes('methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS :') &&
+  const proxyMethods = extractMethod(surface, 'private surfaceProxyMethods(');
+  check(surface.includes('methodList: this.surfaceProxyMethods(), controller: this.controller') &&
+    proxyMethods.includes('if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; }') &&
+    proxyMethods.includes('if (this.fileRowHostEnabled()) { return DESKTOP_COMPAT_PUSH_METHODS; }') &&
+    proxyMethods.includes('return this.settingsCompatProxyMethods?.() ?? [];') &&
     countOf(surface, 'desktopCompatSubscribeScript(') === 1 && countOf(surface, 'desktopCompatUnsubscribeScript(') === 1 &&
     countOf(compatUi, 'function createCompatUi(') === 1 && countOf(client, 'compatState') >= 1 &&
     compatUi.includes('const MutationObserverCtor = source.MutationObserver !== undefined') &&
     compatUi.includes('function emitPatch(upserts, removedIds) {') &&
     compatUi.includes('function applyScan(emitMode) {'),
-    '[SINGLE-WEB-PROXY]', '单 proxy 方法表 / 单订阅退订脚本 / hostcore patch 推送驱动必须保留（镜像刷新由 tree/patch 驱动）');
+    '[SINGLE-WEB-PROXY]', '单 proxy 方法表（overlay / file-row opt-in / settings 兼容三分支）/ 单订阅退订脚本 / hostcore patch 推送驱动必须保留（镜像刷新由 tree/patch 驱动）');
   check(mirror.includes('compatShadowTree') || surface.includes('CompatMirrorSurface({') &&
     surface.includes('tree: this.compatShadowTree'), '[SINGLE-WEB-PROXY]', '镜像仍由 compatShadowTree 驱动');
 

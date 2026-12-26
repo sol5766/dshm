@@ -119,6 +119,9 @@ async function verifyNative(openWorkspaceOwner) {
   assert.equal(trust.desktopLocalDirectoryHost(launch), true);
   assert.equal(trust.desktopLocalDirectoryHost(O + '/?token=another'), false);
   const pendingPick = [];
+  // refreshDirectoryAccess() 在权限代数变化后复核文件行目标；本夹具只跑目录授权链，
+  // 真实源仍有该私有方法（下方断言），这里只补无副作用 stub（fileRow 服务不在本夹具范围）。
+  assert.ok(ws.includes('private reconcileFileRowTarget(): void {'), 'real source must keep reconcileFileRowTarget');
   const W = testMethods(ws, ['addWorkspace', 'pickPluginWorkspaceDirectory', 'workspaceFolderScopeCurrent',
     'directoryAccessAllowed', 'refreshDirectoryAccess'], {
     ...trust,
@@ -127,6 +130,7 @@ async function verifyNative(openWorkspaceOwner) {
   let grant = true;
   Object.assign(W, { data: { createWorkspace: () => assert.fail('owner must create exactly once') },
     getUIContext: () => ({ getHostContext: () => ({}) }),
+    reconcileFileRowTarget: () => {},
     hostUrl: launch, directoryHostOrigin: O, archivedAccessRevision: 1, sessionRowAccess: { allowsDirectoryPicker: () => grant },
     pageVisible: true, pageActive: true, ready: true, directoryAccessGeneration: 3, nativeSelectionVersion: 4, panel: 'session' });
   W.refreshDirectoryAccess();

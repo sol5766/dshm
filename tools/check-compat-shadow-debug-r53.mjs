@@ -181,7 +181,11 @@ function loadSurfaceHarness(surfaceSrc, coordSrc, protocolSrc) {
     if (!raw) { throw new Error(`surface method missing: ${name}`); }
     methods += raw.replace(/^private\s+/, '') + '\n';
   }
-  const classBody = sanitizeTs(`class Harness {\n${methods}\n  current(): boolean { return true; }\n}`);
+  // 夹具固定为 settings 模式：file-row 通道不可用，方法清单回退既有 settingsCompatProxyMethods()。
+  const classBody = sanitizeTs(`class Harness {\n${methods}\n` +
+    `  fileRowHostEnabled(): boolean { return false; }\n` +
+    `  surfaceProxyMethods(): string[] { return this.settingsCompatProxyMethods?.() ?? []; }\n` +
+    `  current(): boolean { return true; }\n}`);
   const factory = new Function('__conn', '__scripts', '__constants', '__initialFlag', `
     const { getArray, getBoolean, getNumber, getString, isRecord, parseJson, getField, getRecord } = __conn;
     const { desktopCompatEnvelopeCheck, desktopCompatWireAction, desktopCompatSubscribeScript,
@@ -189,6 +193,7 @@ function loadSurfaceHarness(surfaceSrc, coordSrc, protocolSrc) {
     const { DESKTOP_COMPAT_PUSH_METHODS, DESKTOP_COMPAT_MAX_PUSH_CHARS,
       DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS, MODE_SETTINGS, STATE_READY } = __constants;
     const DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS = MODE_SETTINGS;
+    const BuildProfile = { DEBUG: false };
     let DESKTOP_COMPAT_SHADOW_ENABLED = __initialFlag;
     ${classBody}
     return { Harness, setFlag(v) { DESKTOP_COMPAT_SHADOW_ENABLED = v; } };

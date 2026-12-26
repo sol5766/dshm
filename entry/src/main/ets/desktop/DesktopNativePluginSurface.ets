@@ -40,6 +40,40 @@ import {
   desktopCompatUnsubscribeScript,
   desktopCompatWireAction
 } from './DesktopCompatRuntimeCoordinator';
+import {
+  DESKTOP_FILE_ROW_MAX_PAYLOAD_BYTES,
+  DESKTOP_FILE_ROW_MAX_REQUEST_BYTES,
+  DesktopFileRowEnvelopeCheck,
+  DesktopFileRowInvokeCheck,
+  DesktopFileRowModalState,
+  DesktopFileRowRequestCheck,
+  desktopFileRowEnvelopeCheck,
+  desktopFileRowInvokeCheck,
+  desktopFileRowReadyEnvelope,
+  desktopFileRowRequestCheck
+} from './DesktopFileRowActionProtocol';
+
+// R265：把纯协议边界与强类型签名一并导出给后续整合方（不新增桥方法、不改 dshcompat）。
+export {
+  DESKTOP_FILE_ROW_ENVELOPE_KIND,
+  DESKTOP_FILE_ROW_HOST_GLOBAL,
+  DESKTOP_FILE_ROW_MAX_ID_CHARS,
+  DESKTOP_FILE_ROW_MAX_PAYLOAD_BYTES,
+  DESKTOP_FILE_ROW_MAX_REQUEST_BYTES,
+  DESKTOP_FILE_ROW_MAX_ROWS,
+  DESKTOP_FILE_ROW_MAX_ROW_BYTES,
+  DesktopFileRowEnvelopeCheck,
+  DesktopFileRowInvokeCheck,
+  DesktopFileRowInvokePayload,
+  DesktopFileRowModalState,
+  DesktopFileRowRequestCheck,
+  DesktopFileRowRequestPayload,
+  desktopFileRowEnvelopeCheck,
+  desktopFileRowInvokeCheck,
+  desktopFileRowReadyEnvelope,
+  desktopFileRowRequestCheck,
+  desktopFileRowUtf8Bytes
+} from './DesktopFileRowActionProtocol';
 
 /** R59-1：lite 会话 cookie 原生换取（同源根路径 `GET /?token=`）的连接 / 读取上限，与硬超时同源。 */
 const LITE_AUTH_TIMEOUT_MS: number = DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS;
@@ -1021,6 +1055,10 @@ export interface DesktopNativePluginSnapshot {
   overlayVisible: boolean;
   /** 页面浮层是否要接管输入；非模态提示为 false，输入仍交给原生控件。 */
   overlayInteractive: boolean;
+  /** 原版 file-row 动作完成后页面给出的按次关闭请求；仅 conversation-node + file-row opt-in 快照携带。 */
+  overlayCloseRequested: boolean;
+  /** 当前已 adopt 且 file-row 服务就绪的只读握手信号；仅 opt-in conversation-node 快照可携带。 */
+  fileRowReady: boolean;
   overlayActionRegions: DesktopNativeToastActionRegion[];
   /** 页面给出的失败原因（如 `menu-empty`）；空串表示没有额外原因。 */
   error: string;
@@ -1205,7 +1243,8 @@ export interface DesktopNativeSeatSnapshot {
 export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot {
   return { ready: false, sections: [], selected: '', closeRequested: false,
     details: false, fold: false,
-    menuOpen: false, menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false, overlayActionRegions: [], error: '',
+    menuOpen: false, menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false,
+    overlayCloseRequested: false, fileRowReady: false, overlayActionRegions: [], error: '',
     status: '', children: 0,
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
     sessionId: '', sidebarAction: '', sidebarPrompt: '',
@@ -1962,6 +2001,8 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const menuOpen: boolean = getBoolean(root, 'menuOpen') ?? false;
   const overlayVisible: boolean = getBoolean(root, 'overlayVisible') ?? false;
   const overlayInteractive: boolean = getBoolean(root, 'overlayInteractive') ?? false;
+  const overlayCloseRequested: boolean = getBoolean(root, 'overlayCloseRequested') ?? false;
+  const fileRowReady: boolean = getBoolean(root, 'fileRowReady') ?? false;
   const error: string = getString(root, 'error') ?? '';
   const status: string = getString(root, 'status') ?? '';
   const children: number = getNumber(root, 'children') ?? 0;
@@ -2293,7 +2334,9 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   return { ready: ready, sections: sections, selected: selected, closeRequested: closeRequested,
     details: sessionPanelDetails, fold: sessionPanelFold,
     menuOpen: menuOpen, menuItems: menuItems, commandSearch: commandSearch, overlayVisible: overlayVisible,
-    overlayInteractive: overlayInteractive, overlayActionRegions: parseToastActionRegions(root), error: error,
+    overlayInteractive: overlayInteractive, overlayCloseRequested: overlayCloseRequested,
+    fileRowReady: fileRowReady,
+    overlayActionRegions: parseToastActionRegions(root), error: error,
     status: status, children: children,
     attachmentRequested: attachmentRequested, commandDraftKind: commandDraftKind,
     commandDraftText: commandDraftText, commandDraftContinue: commandDraftContinue,
@@ -2734,6 +2777,67 @@ export struct DesktopNativePluginSurface {
    */
   @Prop @Watch('generalInlineChanged') generalInline: boolean = false;
   @Prop nativeShortcutRows: DesktopShortcutRow[] = [];
+
+  /**
+   * R265 candidate：可信 Native file-row 协议传输（仅 `conversation-node` 模式消费）。
+   *
+   * 显式 opt-in：只有上游把 `nativeFileRowHost` 置 true 时才在文档开始注入
+   * `globalThis.__DSHM_NATIVE_FILE_ROW_HOST__ = true;`，并在同一既有 `javaScriptProxy`
+   * 的方法清单中加入 `compatPush`；其它模式 / opt-in=false 时文档脚本、代理方法清单与
+   * 既有 settings / 业务桥逐字不变。开关在挂载期间可切换，变化时按新配置重载当前文档。
+   *
+   * 请求通道（宿主 → Native → 页面 bridge，独立 prop，一次性消费）：
+   *   · `fileRowRequest`：对应页面 `fileRowRequest(json)` 的
+   *     `{ kind: 'lease' | 'cancel', leaseId, sessionId, root, path, isDir }`；
+   *   · `fileRowInvoke`：对应页面 `fileRowInvoke(json)` 的 `{ leaseId, requestId, actionId }`。
+   *   每次赋值变化（且与上次已消费值不同）只在当前文档就绪、同源、同会话、同世代时
+   *   经既有 WebView `runJavaScript` 派发一次；未就绪时仅暂存到当前文档就绪，重启 / 换页 /
+   *   换会话 / 卸载即丢弃，宿主需重新赋值。校验失败或超出 payload 上限的值直接丢弃。
+   *
+   * 回调通道（页面 → 既有 compatPush → Native → 宿主，独立回调）：
+   *   · `onFileRowEvent`：只转发当前文档、精确会话、白名单重建后的
+   *     `dshm-file-row-v1` 信封（ready / rows / result）；行内 idle `iconData` 与可选
+   *     `hoverIconData` 均按同一 SVG base64 白名单和 12 KiB 单行上限透传，`fixed` 行只保留
+   *     idle 字段；同模式下 settings 消息一律拒绝，settings 模式也不会把本信封交给该回调；
+   *   · `onFileRowModalState`：上报原版 Modal 可见 / 可交互状态及一次性的
+   *     `overlayCloseRequested` 关闭事件（用 `closeRequestSerial` 单调序号与普通 false 区分；
+   *     供后续映射到既有 overlay，本候选不新建任何 UI），只在状态变化或新关闭事件时回调；
+   *     换会话 / 换页 / 重启 / 卸载 / opt-out 归零。
+   *
+   * 生命周期：请求 prop 在挂载前或首次文档就绪前赋值会被暂存；`restart` / `onPageBegin` /
+   * `aboutToDisappear` 会清空待派发请求并把原版 Modal 状态归零。复用同一 WebView 与同一
+   * `javaScriptProxy`，不新增代理、不新增轮询/定时器、不改变任何 WebView 安全设置。
+   */
+  @Prop @Watch('nativeFileRowHostChanged') nativeFileRowHost: boolean = false;
+  /** 宿主 → 页面的 `fileRowRequest(json)` 请求正文；每次变化只消费一次。 */
+  @Prop @Watch('fileRowRequestChanged') fileRowRequest: string = '';
+  /** 宿主 → 页面的 `fileRowInvoke(json)` 请求正文；每次变化只消费一次。 */
+  @Prop @Watch('fileRowInvokeChanged') fileRowInvoke: string = '';
+  /** 页面经既有 compatPush 上报的已校验 file-row 信封（白名单重建后的规范 JSON）。 */
+  onFileRowEvent: (raw: string) => void = (_raw: string): void => {};
+  /** 原版 Modal 状态（供后续映射到既有 overlay；本候选只报告，不新建 UI）。 */
+  onFileRowModalState: (state: DesktopFileRowModalState) => void =
+    (_state: DesktopFileRowModalState): void => {};
+
+  private fileRowPendingRequest: string = '';
+  private fileRowPendingInvoke: string = '';
+  @State private fileRowModalVisible: boolean = false;
+  @State private fileRowModalInteractive: boolean = false;
+  /** 上一次页面快照的 overlayCloseRequested 原始电平，用于按次上升沿去重。 */
+  private fileRowModalCloseRaw: boolean = false;
+  /** 每次新关闭请求单调 +1；普通 false 状态保留当前序号，避免与按次关闭事件混淆。 */
+  private fileRowModalCloseSerial: number = 0;
+  /** 最近一次已向父层上报 file-row ready 的 documentEpoch；同世代 push/snapshot 去重，换世代自动重新武装。 */
+  private fileRowReadyEpoch: number = -1;
+  /** 当前已校验并已派发给页面的 lease；取消 / 新 lease / 换页 / 卸载清空。 */
+  private fileRowLeaseId: string = '';
+  /** 当前 invoke 在发往 JS 前记录的已核验 leaseId / requestId；仅用于接纳同一调用的 overlay 事件。 */
+  private fileRowInvokeLeaseId: string = '';
+  private fileRowInvokeRequestId: string = '';
+  /** 记录当前 invoke 时的 documentEpoch，拒绝旧文档代次的迟到 overlay push。 */
+  private fileRowInvokeEpoch: number = -1;
+  /** 当前 invoke 已收到权威 overlay push；此后不再让旧 snapshot fallback 覆盖新状态。 */
+  private fileRowOverlayEventSeen: boolean = false;
 
   @State private surfaceState: string = STATE_UNAVAILABLE;
   @State private sections: DesktopNativePluginSection[] = [];
@@ -3267,9 +3371,13 @@ export struct DesktopNativePluginSurface {
       desktopNativePluginSurfaceMode(this.mode));
     // 锚定清单此刻必为空：命中区只能是空的，等页面首拍回报后才放开。
     this.refreshNodeHitRects();
+    // R265：挂载首帧可能已带非空请求 prop；restart 刚清空状态，这里补排队，等当前文档就绪后再派发。
+    this.fileRowRequestChanged();
+    this.fileRowInvokeChanged();
   }
 
   aboutToDisappear(): void {
+    this.clearFileRowForDocumentChange?.(true);
     this.resetCommandMenuSearchLocal();
     this.cancelSurfaceHandshake();
     this.clearLiteSettingsDeadline();
@@ -3321,6 +3429,337 @@ export struct DesktopNativePluginSurface {
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return []; }
     if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return []; }
     return DESKTOP_COMPAT_PUSH_METHODS;
+  }
+
+  // ───────────────────────────── R265 candidate：可信 Native file-row 协议传输 ─────────────────────────────
+
+  /** 只有 conversation-node 且上游显式 opt-in 才打开 file-row 通道；settings / 其它模式恒 false。 */
+  private fileRowHostEnabled(): boolean {
+    return this.nativeFileRowHost === true &&
+      desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE;
+  }
+
+  /**
+   * 单一既有 `javaScriptProxy` 的方法清单：
+   *   · 输入浮层模式沿用既有四项，保持互斥；
+   *   · file-row opt-in 时只加 `compatPush`（不新增第二份代理、不新增代理方法）；
+   *   · 其余模式逐字退回既有 settingsCompatProxyMethods（settings 行为不变）。
+   */
+  private surfaceProxyMethods(): string[] {
+    if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; }
+    if (this.fileRowHostEnabled()) { return DESKTOP_COMPAT_PUSH_METHODS; }
+    return this.settingsCompatProxyMethods?.() ?? [];
+  }
+
+  /** 当前文档 / 源 / 会话 / opt-in 的总闸：页面 bridge 派发与 compatPush 回包共用。 */
+  private fileRowDocumentGateOk(): boolean {
+    if (!this.fileRowHostEnabled()) { return false; }
+    if (!this.alive || !this.readyDoc || !this.controllerAttached) { return false; }
+    if (this.sessionId.trim().length === 0) { return false; }
+    if (this.origin.length === 0 || this.origin !== desktopNativePluginOrigin(this.launchUrl)) { return false; }
+    try {
+      if (!this.acceptDocument(this.controller.getUrl())) { return false; }
+    } catch (_) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * 出站请求要求同一已校验文档 / 会话在当前代次完成 file-row ready latch；
+   * 不依赖 conversation-node 正文 bodyReady（普通 Better Sidebar 插件不注册正文槽，
+   * bodyReady 可为 false，独立 fileRowReady 才是该通道的就绪判据）。
+   */
+  private fileRowOutboundGateOk(): boolean {
+    if (!this.fileRowDocumentGateOk()) { return false; }
+    if (this.fileRowReadyEpoch !== this.documentEpoch) { return false; }
+    return this.current(this.revision, this.documentEpoch);
+  }
+
+  /** opt-in 开关变化：仅已挂载时按新配置重载当前文档（文档开始注入 / 代理方法清单同步收敛）。 */
+  private nativeFileRowHostChanged(): void {
+    if (!this.alive) { return; }
+    this.clearFileRowForDocumentChange?.(true);
+    this.restart();
+  }
+
+  /** 宿主更新 fileRowRequest prop：暂存并在当前文档就绪时一次性派发；空串撤销待派发值。 */
+  private fileRowRequestChanged(): void {
+    if (!this.alive) { return; }
+    const value: string = typeof this.fileRowRequest === 'string' ? this.fileRowRequest : '';
+    if (!this.fileRowHostEnabled() || value.length === 0) {
+      this.fileRowPendingRequest = '';
+      return;
+    }
+    if (this.fileRowPendingRequest === value) { return; }
+    this.fileRowPendingRequest = value;
+    this.flushFileRowPending();
+  }
+
+  /** 宿主更新 fileRowInvoke prop：与 fileRowRequest 同口径，独立一次性消费。 */
+  private fileRowInvokeChanged(): void {
+    if (!this.alive) { return; }
+    const value: string = typeof this.fileRowInvoke === 'string' ? this.fileRowInvoke : '';
+    if (!this.fileRowHostEnabled() || value.length === 0) {
+      this.fileRowPendingInvoke = '';
+      return;
+    }
+    if (this.fileRowPendingInvoke === value) { return; }
+    this.fileRowPendingInvoke = value;
+    this.flushFileRowPending();
+  }
+
+  /** 只在既有快照就绪拍 / 请求 prop 变化时消费待派发请求；不新增任何轮询。 */
+  private flushFileRowPending(): void {
+    if (!this.alive) { return; }
+    if (!this.fileRowHostEnabled()) {
+      this.fileRowPendingRequest = '';
+      this.fileRowPendingInvoke = '';
+      return;
+    }
+    if (!this.fileRowOutboundGateOk()) { return; }
+    if (this.fileRowPendingRequest.length > 0) {
+      const raw: string = this.fileRowPendingRequest;
+      this.fileRowPendingRequest = '';
+      this.dispatchFileRowRequest(raw);
+    }
+    if (this.fileRowPendingInvoke.length > 0) {
+      const raw: string = this.fileRowPendingInvoke;
+      this.fileRowPendingInvoke = '';
+      this.dispatchFileRowInvoke(raw);
+    }
+  }
+
+  private dispatchFileRowRequest(raw: string): void {
+    if (!this.fileRowOutboundGateOk()) { return; }
+    if (raw.length === 0 || raw.length > DESKTOP_FILE_ROW_MAX_REQUEST_BYTES) { return; }
+    const check: DesktopFileRowRequestCheck = desktopFileRowRequestCheck(raw, this.sessionId);
+    if (!check.ok || check.raw.length === 0) { return; }
+    if (check.kind === 'lease') {
+      // 新 lease 立即作废旧 invoke 跟踪与 Modal，拒绝上一调用的迟到事件。
+      this.resetFileRowInvocationState?.(true);
+      this.fileRowLeaseId = check.leaseId;
+    } else if (this.fileRowLeaseId.length === 0 || this.fileRowLeaseId === check.leaseId) {
+      // 取消仅清理匹配当前 lease 的跟踪与 Modal，避免迟到 cancel 抢占新 lease。
+      this.resetFileRowInvocationState?.(true);
+    }
+    this.runFileRowBridgeScript('fileRowRequest', check.raw);
+  }
+
+  private dispatchFileRowInvoke(raw: string): void {
+    if (!this.fileRowOutboundGateOk()) { return; }
+    if (raw.length === 0 || raw.length > DESKTOP_FILE_ROW_MAX_REQUEST_BYTES) { return; }
+    const check: DesktopFileRowInvokeCheck = desktopFileRowInvokeCheck(raw);
+    if (!check.ok || check.raw.length === 0) { return; }
+    // 只允许对当前已校验 lease 发起 invoke，并在发往 JS 前记录本次已核验 lease / request。
+    if (this.fileRowLeaseId.length === 0 || check.leaseId !== this.fileRowLeaseId) { return; }
+    this.fileRowInvokeLeaseId = check.leaseId;
+    this.fileRowInvokeRequestId = check.requestId;
+    this.fileRowInvokeEpoch = this.documentEpoch;
+    this.fileRowOverlayEventSeen = false;
+    this.runFileRowBridgeScript('fileRowInvoke', check.raw);
+  }
+
+  /**
+   * 经既有 WebView / 既有页面 bridge 派发一条请求：
+   * 顶层帧 + 同源 + 页面模式 + opt-in 全局 + api.mode / api.sessionId 逐字一致 + 方法存在，
+   * 全部满足才调用；payload 只传白名单重建后的规范 JSON 字符串。
+   */
+  private runFileRowBridgeScript(method: string, payloadJson: string): void {
+    if (!this.fileRowOutboundGateOk()) { return; }
+    const methodName: string = method === 'fileRowInvoke' ? 'fileRowInvoke' : 'fileRowRequest';
+    const run: number = this.revision;
+    const epoch: number = this.documentEpoch;
+    const origin: string = JSON.stringify(this.origin);
+    const mode: string = JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE);
+    const session: string = JSON.stringify(this.sessionId);
+    const payload: string = JSON.stringify(payloadJson);
+    const script: string = `(function(){try{if(window!==window.top)return '0';` +
+      `if(location.origin!==${origin})return '0';` +
+      `if(globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__!==${mode})return '0';` +
+      `if(globalThis.__DSHM_NATIVE_FILE_ROW_HOST__!==true)return '0';` +
+      `var api=globalThis.__DSHM_NATIVE_PLUGIN_SURFACE__;` +
+      `if(!api||api.mode!==${mode}||typeof api.sessionId!=='string'||api.sessionId!==${session})return '0';` +
+      `if(typeof api.${methodName}!=='function')return '0';` +
+      `api.${methodName}(${payload});return '1';}catch(e){return '0';}})()`;
+    try {
+      this.controller.runJavaScript(script).then((_result: string): void => {
+        // 只认同一文档世代；迟到回执不影响新文档 / 新会话。
+        if (!this.current(run, epoch)) { return; }
+      }).catch((): void => {});
+    } catch (_) {
+      // 页面已卸载 / 控制器不可用：静默丢弃，等宿主按生命周期重新下发。
+    }
+  }
+
+  /**
+   * file-row 握手：有效 push ready 或当前已校验快照 fileRowReady 任一到达即向父层报一次
+   * 可验证规范 ready；以 documentEpoch 去重，同代重复到包不再上报，换页 / 重启自动重新武装。
+   */
+  private reportFileRowReadyOnce(rawReady: string): void {
+    if (!this.fileRowDocumentGateOk()) { return; }
+    if (this.fileRowReadyEpoch === this.documentEpoch) { return; }
+    const session: string = this.sessionId;
+    const ready: DesktopFileRowEnvelopeCheck = rawReady.length > 0 ?
+      desktopFileRowEnvelopeCheck(rawReady, session) : desktopFileRowReadyEnvelope(session);
+    if (!ready.ok || ready.event !== 'ready' || ready.raw.length === 0) { return; }
+    if (!this.fileRowDocumentGateOk()) { return; }
+    this.fileRowReadyEpoch = this.documentEpoch;
+    try {
+      this.onFileRowEvent(ready.raw);
+    } catch (_) {
+      // 宿主回调异常不反向影响快照消费 / 既有业务桥。
+    }
+    // ready latch 后立即消费暂存请求；不依赖正文快照 ready / bodyReady，也不新增轮询。
+    this.flushFileRowPending?.();
+  }
+
+  /** 内置 conversation-node 快照（同文档 / 精确会话 / opt-in）里的 fileRowReady 握手入口。 */
+  private reportFileRowReadyFromSnapshot(fileRowReady: boolean): void {
+    if (fileRowReady !== true) { return; }
+    if (!this.fileRowDocumentGateOk()) { return; }
+    this.reportFileRowReadyOnce('');
+  }
+
+  /**
+   * 页面经同一既有代理 `compatPush` 进入：本模式只接 file-row 信封。
+   * 先过 mode / opt-in / alive / 文档 / 源 / 会话闸门，再做 payload / rows 校验；
+   * 同模式下的 settings 信封因 kind 不匹配被 pure validator 拒绝，绝不转给 settings 协调器。
+   */
+  private fileRowCompatPushFromProxy(raw: string): void {
+    if (!this.fileRowDocumentGateOk()) { return; }
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > DESKTOP_FILE_ROW_MAX_PAYLOAD_BYTES) { return; }
+    const check: DesktopFileRowEnvelopeCheck = desktopFileRowEnvelopeCheck(raw, this.sessionId);
+    if (!check.ok || check.raw.length === 0) { return; }
+    if (!this.fileRowDocumentGateOk()) { return; }
+    if (check.event === 'overlay') {
+      this.acceptFileRowOverlayEvent(check);
+      return;
+    }
+    if (check.event === 'ready') {
+      this.reportFileRowReadyOnce(check.raw);
+      return;
+    }
+    try {
+      this.onFileRowEvent(check.raw);
+    } catch (_) {
+      // 宿主回调异常不反向影响页面桥 / 既有业务桥。
+    }
+  }
+
+  /**
+   * 只接纳当前已校验 lease 的当前 invoke 同一 request 的 overlay push；
+   * 不同 lease / request、取消或新调用后的迟到事件全部拒绝（stale / 异步抢占）。
+   */
+  private acceptFileRowOverlayEvent(check: DesktopFileRowEnvelopeCheck): void {
+    if (!this.fileRowDocumentGateOk()) { return; }
+    if (this.fileRowInvokeEpoch !== this.documentEpoch) { return; }
+    if (check.leaseId.length === 0 || check.requestId.length === 0) { return; }
+    if (this.fileRowLeaseId.length === 0 || check.leaseId !== this.fileRowLeaseId) { return; }
+    if (check.leaseId !== this.fileRowInvokeLeaseId || check.requestId !== this.fileRowInvokeRequestId) { return; }
+    this.fileRowOverlayEventSeen = true;
+    this.reportFileRowModalState(check.overlayVisible, check.overlayInteractive, check.overlayCloseRequested);
+  }
+
+  /**
+   * 旧 snapshot 只作当前已核验 invoke 的 fallback：必须同已校验文档 / 会话 / opt-in，
+   * 且尚未收到该 invoke 的权威 overlay push；避免过期 false/true 覆盖新事件。
+   */
+  private fileRowSnapshotModalFallbackOk(): boolean {
+    if (!this.fileRowDocumentGateOk()) { return false; }
+    if (this.fileRowInvokeEpoch !== this.documentEpoch) { return false; }
+    if (this.fileRowOverlayEventSeen) { return false; }
+    if (this.fileRowLeaseId.length === 0 || this.fileRowInvokeLeaseId.length === 0 ||
+      this.fileRowInvokeRequestId.length === 0) { return false; }
+    return this.fileRowLeaseId === this.fileRowInvokeLeaseId;
+  }
+
+  /**
+   * R265：只有仍绑定同一已校验文档 / 会话 / opt-in、当前 invoke 代次与当前 lease 的
+   * verified Modal 状态才允许驱动 ArkWeb 可见性；取消 / 新 lease / 换页 / 卸载立即失效。
+   */
+  private fileRowModalTrusted(): boolean {
+    if (this.fileRowDocumentGateOk() !== true) { return false; }
+    if (this.fileRowInvokeEpoch !== this.documentEpoch) { return false; }
+    if (this.fileRowLeaseId.length === 0 || this.fileRowLeaseId !== this.fileRowInvokeLeaseId) { return false; }
+    return this.fileRowInvokeRequestId.length > 0;
+  }
+
+  /** 文件行动作 opt-in 的 Web 可见性：仅可信 verified Modal 可见；纯 toast 可见仍不接管命中。 */
+  private fileRowWebModalVisible(): boolean {
+    return this.fileRowModalVisible === true && this.fileRowModalTrusted();
+  }
+
+  /** 文件行动作 opt-in 的 Web 交互态：必须 visible && interactive && 非隐藏探针面。 */
+  private fileRowWebModalInteractive(): boolean {
+    return this.fileRowWebModalVisible() && this.fileRowModalInteractive === true && !this.hiddenProbeSurface;
+  }
+
+  /**
+   * 上报原版 Modal 可见 / 可交互状态与一次性的 overlayCloseRequested 关闭事件
+   * （只在变化或上升沿时回调；本候选不创建任何 UI）。
+   * `closeRequested=true` 只在按次事件回调出现；普通状态变更的 closeRequested 恒 false，
+   * 且 closeRequestSerial 仅在上升沿递增，供 UI 与普通 false 区分。
+   */
+  private reportFileRowModalState(visible: boolean, interactive: boolean, closeRequested: boolean): void {
+    if (!this.fileRowHostEnabled()) { return; }
+    const nextVisible: boolean = visible === true;
+    const nextInteractive: boolean = nextVisible && interactive === true;
+    const rawClose: boolean = closeRequested === true;
+    const closeEdge: boolean = rawClose && !this.fileRowModalCloseRaw;
+    this.fileRowModalCloseRaw = rawClose;
+    const stateChanged: boolean = nextVisible !== this.fileRowModalVisible ||
+      nextInteractive !== this.fileRowModalInteractive;
+    if (!stateChanged && !closeEdge) { return; }
+    this.fileRowModalVisible = nextVisible;
+    this.fileRowModalInteractive = nextInteractive;
+    if (closeEdge) { this.fileRowModalCloseSerial += 1; }
+    const state: DesktopFileRowModalState = {
+      visible: nextVisible,
+      interactive: nextInteractive,
+      closeRequested: closeEdge,
+      closeRequestSerial: this.fileRowModalCloseSerial
+    };
+    try {
+      this.onFileRowModalState(state);
+    } catch (_) {
+      // 宿主回调异常不影响快照消费 / 既有业务桥。
+    }
+  }
+
+  /** 清空当前已校验 lease / invoke 跟踪与 Modal（取消、新 lease、换页、卸载、opt-out、会话不符）。 */
+  private resetFileRowInvocationState(reportModal: boolean): void {
+    this.fileRowLeaseId = '';
+    this.fileRowInvokeLeaseId = '';
+    this.fileRowInvokeRequestId = '';
+    this.fileRowInvokeEpoch = -1;
+    this.fileRowOverlayEventSeen = false;
+    this.fileRowModalCloseRaw = false;
+    const wasVisible: boolean = this.fileRowModalVisible;
+    const wasInteractive: boolean = this.fileRowModalInteractive;
+    this.fileRowModalVisible = false;
+    this.fileRowModalInteractive = false;
+    if (reportModal && (wasVisible || wasInteractive)) {
+      const state: DesktopFileRowModalState = {
+        visible: false,
+        interactive: false,
+        closeRequested: false,
+        closeRequestSerial: this.fileRowModalCloseSerial
+      };
+      try {
+        this.onFileRowModalState(state);
+      } catch (_) {
+        // 卸载期宿主已撤销回调时静默。
+      }
+    }
+  }
+
+  /** 文档重启 / 换页 / 卸载 / opt-out：清空待派发请求、lease/invoke 跟踪并归零原版 Modal 上报。 */
+  private clearFileRowForDocumentChange(reportModal: boolean): void {
+    this.fileRowPendingRequest = '';
+    this.fileRowPendingInvoke = '';
+    this.fileRowReadyEpoch = -1;
+    this.resetFileRowInvocationState(reportModal);
   }
 
   private compatShadowChanged(): void {
@@ -3692,6 +4131,11 @@ export struct DesktopNativePluginSurface {
 
   /** 页面经单一代理 `compatPush` 进入：限长 + 信封浅校验后只转发宿主协调器。 */
   private compatPushFromProxy(raw: string): void {
+    // R265：file-row opt-in（仅 conversation-node）独占本模式；settings 消息在此分支被拒绝。
+    if (this.fileRowHostEnabled()) {
+      this.fileRowCompatPushFromProxy(raw);
+      return;
+    }
     if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return; }
     if (!this.alive || !this.compatSubscribed || this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) {
       this.compatShadowDiag?.(`surface.push.drop code=unsubscribed len=${typeof raw === 'string' ? raw.length : -1}`);
@@ -4944,6 +5388,8 @@ export struct DesktopNativePluginSurface {
   }
 
   private restart(): void {
+    // R265：换文档即清空待派发 file-row 请求，并把原版 Modal 上报归零（不跨世代重放旧请求）。
+    this.clearFileRowForDocumentChange?.(true);
     this.resetCommandMenuSearchLocal();
     this.cancelMenuHoverOpen();
     // R51-4：每轮重启先撤销 lite 期限与「正在尝试」标记；`liteSettingsExhausted` 保留
@@ -6723,6 +7169,9 @@ export struct DesktopNativePluginSurface {
     const rowForeground: string = /^#[0-9A-F]{6}$/.test(rowForegroundRaw) ? rowForegroundRaw : '';
     const rowForegroundAssignment: string = this.rowProjectionMode() ?
       `\n      globalThis.__DSHM_NATIVE_ROW_FOREGROUND__ = ${JSON.stringify(rowForeground)};` : '';
+    // R265：只有 conversation-node + 上游显式 opt-in 才向页面宣告 file-row 宿主能力。
+    const fileRowHostAssignment: string = this.fileRowHostEnabled?.() === true ?
+      '\n      globalThis.__DSHM_NATIVE_FILE_ROW_HOST__ = true;' : '';
     const session: string = JSON.stringify(this.sessionId);
     const hostMode: string = desktopNativePluginSurfaceMode(this.mode);
     const sessionAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK ||
@@ -6864,7 +7313,7 @@ export struct DesktopNativePluginSurface {
     const sidebarSlotPanelAssignment: string = sidebarSlotPanel.length > 0 ?
       `globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SLOT_PANEL__ = ${JSON.stringify(sidebarSlotPanel)};` : '';
     const script: string = `if (window === window.top) { try {
-      globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};${rowForegroundAssignment}
+      globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = ${mode};${rowForegroundAssignment}${fileRowHostAssignment}
       ${hostMode === 'shell-slots' && this.inspectorDocument() ?
         'if (location.origin === ' + JSON.stringify(this.origin) + ') globalThis.__DSHM_NATIVE_SHELL_INSPECTOR_ELIGIBLE__ = true;' : ''}
       ${this.directoryScript()}
@@ -6966,6 +7415,22 @@ export struct DesktopNativePluginSurface {
     const measureInline: string = this.inlineMode() ? 'true' : 'false';
     // 行内投影卡同样要实测：页面给出骨架的自然高度，原生据此决定卡高。
     const measureRow: string = this.rowProjectionMode() ? 'true' : 'false';
+    // R265：仅 file-row opt-in 的 conversation-node 快照探测原版 Modal（只读 DOM 查询，不新建 UI）；
+    // 其它模式脚本逐字保持原样。
+    const fileRowModalProbe: boolean = this.fileRowHostEnabled?.() === true;
+    // 同源/顶层/精确 mode/session 的只读判据与 modal 探针并行，只在 opt-in 快照里透传 fileRowReady。
+    const fileRowReadyField: string = fileRowModalProbe ?
+      '          fileRowReady: window === window.top && location.origin === ' + origin + ' &&\n' +
+      '            typeof value.fileRowReady === "boolean" && value.fileRowReady === true &&\n' +
+      '            api.mode === ' + JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE) + ' &&\n' +
+      '            value.mode === ' + JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE) + ' &&\n' +
+      '            typeof api.sessionId === "string" && api.sessionId === expectedSession &&\n' +
+      '            typeof value.sessionId === "string" && value.sessionId === expectedSession &&\n' +
+      '            expectedSession.length > 0 && expectedSession.length <= ' + MAX_MENU_TARGET_ID_CHARS + ',\n' : '';
+    const fileRowModalProbeScript: string = fileRowModalProbe ?
+      '\n        var fileRowModalVisible = false;\n' +
+      '        try { fileRowModalVisible = document.querySelector(' +
+      JSON.stringify('[role="dialog"][aria-modal="true"]') + ') !== null; } catch (e) { fileRowModalVisible = false; }' : '';
     // 行内投影限幅（vp）：非法值退回 420，至少保留 1vp 让预检条能出现；与 rowProjectionMaxLimit 同口径。
     const rowMaxRaw: number = this.rowProjectionMaxHeight;
     const rowMaxWhole: number = Number.isFinite(rowMaxRaw) ? Math.floor(rowMaxRaw) : 420;
@@ -6981,7 +7446,8 @@ export struct DesktopNativePluginSurface {
       (desktopSidebarPanelFactorySlot(slotId)
         ? '[data-slot-factory="' + slotId + '"]' : '[data-slot="' + slotId + '"]');
     const empty: string = JSON.stringify({ ready: false, sections: [], selected: "", closeRequested: false,
-      menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false, error: "",
+      menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false,
+      overlayCloseRequested: false, error: "",
       attachmentRequested: false, commandDraftKind: "", commandDraftText: "", commandDraftContinue: false,
       sessionId: "", sidebarAction: "", sidebarPrompt: "",
       dockTabMenuId: "", contentHeight: 0, revision: -1, insertText: "", insertStart: -1, insertEnd: -1,
@@ -7479,7 +7945,7 @@ export struct DesktopNativePluginSurface {
           if (typeof sidebarSlot === "string" && sidebarSlot.length > 0 && sidebarSlots.indexOf(sidebarSlot) < 0) {
             sidebarSlots.push(sidebarSlot);
           }
-        }
+        }${fileRowModalProbeScript}
         return JSON.stringify({
           ready: value.ready === true,
           controls: Array.isArray(value.controls) ? value.controls.slice(0, 32) : [],
@@ -7515,9 +7981,9 @@ export struct DesktopNativePluginSurface {
           closeRequested: value.closeRequested === true,
           menuOpen: value.menuOpen === true,
           menuItems: menuItems,
-          overlayVisible: value.overlayVisible === true,
-          overlayInteractive: value.overlayInteractive === true,
-          overlayActionRegions: overlayActionRegions,
+          overlayVisible: value.overlayVisible === true${fileRowModalProbe ? ' || fileRowModalVisible' : ''},
+          overlayInteractive: value.overlayInteractive === true${fileRowModalProbe ? ' || fileRowModalVisible' : ''},
+${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: value.overlayCloseRequested === true,\n' : ''}          overlayActionRegions: overlayActionRegions,
           error: typeof value.error === "string" ? value.error : "",
           status: typeof value.status === "string" ? value.status : "",
           children: Number.isSafeInteger(value.children) ? value.children : 0,
@@ -8990,6 +9456,9 @@ export struct DesktopNativePluginSurface {
     // 快照带的 seatNodes / seatSlotNames 随精确会话现读，会话不符一律清空，不带旧会话清单。
     if (this.conversationNodeMode()) {
       if (!exactSession) {
+        // R265：会话不符时清空 lease/invoke 跟踪并归零原版 Modal 上报（仅 file-row opt-in 生效，其余模式 no-op）。
+        this.resetFileRowInvocationState?.(true);
+        this.reportFileRowModalState?.(false, false, false);
         if (this.bodyReady !== false) { this.bodyReady = false; }
         if (this.seatNodes.length > 0) { this.seatNodes = []; }
         if (this.seatSlotNames.length > 0) { this.seatSlotNames = []; }
@@ -8998,6 +9467,13 @@ export struct DesktopNativePluginSurface {
         this.publishNodeBody(false, 0);
         return;
       }
+      // R265：旧 snapshot 仅作为当前已核验 invoke 的 fallback；权威 overlay push 已到则忽略过期快照。
+      if (this.fileRowSnapshotModalFallbackOk?.() === true) {
+        this.reportFileRowModalState?.(snapshot.overlayVisible, snapshot.overlayInteractive,
+          snapshot.overlayCloseRequested);
+      }
+      // R265：同页已验证快照的 fileRowReady 可补上早期错过的 push ready；按 documentEpoch 只报一次。
+      this.reportFileRowReadyFromSnapshot?.(snapshot.fileRowReady === true);
       // R25-3：快照逐拍解析出新数组；内容一致不重写 @State，避免每拍触发整面重绘。
       let seatNodesSame: boolean = this.seatNodes.length === snapshot.seatNodes.length;
       for (let i = 0; seatNodesSame && i < snapshot.seatNodes.length; i++) {
@@ -9034,6 +9510,8 @@ export struct DesktopNativePluginSurface {
       if (this.bodyReady !== true) { this.bodyReady = true; }
       this.publishNodeBody(true, snapshot.seatNodes.length);
       if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
+      // R265：当前会话首个就绪拍（或后续就绪拍）消费暂存的 file-row 请求；不新增轮询。
+      this.flushFileRowPending?.();
       return;
     }
     const exactTarget: boolean = this.assistantTargetId.length > 0 &&
@@ -10020,6 +10498,8 @@ export struct DesktopNativePluginSurface {
     this.inputOverlayTimeoutWhileHidden = false;
     this.releaseCompatShadow?.();
     this.resetCompatCoverState?.();
+    // R265：文档失败即作废待派发 file-row 请求并归零原版 Modal 上报。
+    this.clearFileRowForDocumentChange?.(true);
     this.stop();
     this.documentEpoch++;
     this.revision++;
@@ -11137,7 +11617,10 @@ export struct DesktopNativePluginSurface {
     // 整壳槽位与原位通道都没有可显示的原生状态卡：未注册 / 没有已核验矩形时就该什么都不出现，
     // 失败也保持透明。@Builder 内不允许 return 提前退出，改用条件包裹整段 UI，
     // 渲染语义与提前返回一致。
-    if (!this.shellSlotMode() && !this.nodeLaneMode()) {
+    // R265：file-row opt-in 的独立 verified Modal 可见时，不画普通空态 / 加载 / 失败状态卡遮挡它；
+    // 其余模式与未显示 Modal 时的状态卡保持原样。
+    if (!this.shellSlotMode() && !this.nodeLaneMode() &&
+      !(this.fileRowHostEnabled?.() === true && this.fileRowWebModalVisible())) {
       if (this.overlayMode()) {
         this.shellStateCard()
         if ((this.assistantActionsMode() && !this.assistantEmpty && this.bodyReady && !this.nodeLaneMode() ||
@@ -11308,6 +11791,10 @@ export struct DesktopNativePluginSurface {
 
   /** 页面底色：全局浮层透明（露出原生工作台），其余形态沿用设置面板 / 主区画布底色。 */
   private pageBackground(): ResourceColor {
+    // R265：file-row opt-in conversation-node 与既有透明浮层同口径，放大同一 WebView 时露出原生底。
+    if (this.fileRowHostEnabled?.() === true) {
+      return Color.Transparent;
+    }
     if (this.overlayMode() || this.inlineMode() || this.managerSlotMode() || this.heroFrameMode()) {
       return Color.Transparent;
     }
@@ -11348,6 +11835,11 @@ export struct DesktopNativePluginSurface {
     if (desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_ACTION_CARD) {
       return this.bodyReady || this.actionCardBridgeSeen ? 1 : 0;
     }
+    // R265：file-row opt-in 的独立 Modal 只信已校验文档 / lease 的 verified visible；
+    // 普通 conversation-node 仍依赖正文 bodyReady，不改变 settings / composer / 其它 probe。
+    if (this.fileRowHostEnabled?.() === true) {
+      return this.fileRowWebModalVisible() ? 1 : 0;
+    }
     if (this.inputOverlayMode() || this.assistantActionsMode() || this.optionsOverlayMode() ||
       this.sessionPanelMode() || this.pluginConfigMode()) {
       return this.bodyReady ? 1 : 0;
@@ -11377,6 +11869,10 @@ export struct DesktopNativePluginSurface {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive() ? HitTestMode.Default : HitTestMode.None; }
     // R24：隐藏探针面 / pointer-passive 整壳槽不接命中（宿主包装 hitTestBehavior(None) 的内层兜底）。
     if (this.hiddenProbeSurface) { return HitTestMode.None; }
+    // R265：file-row opt-in 仅 verified visible && interactive 且非隐藏探针面时接管命中；纯 toast 仍穿透。
+    if (this.fileRowHostEnabled?.() === true) {
+      return this.fileRowWebModalInteractive() ? HitTestMode.Default : HitTestMode.None;
+    }
     if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_ROOT_SLOT ||
       this.mode === DESKTOP_NATIVE_PLUGIN_MODE_WORKSPACE_PICKER_DIRECTORY_FLOW ||
@@ -11431,6 +11927,10 @@ export struct DesktopNativePluginSurface {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
     // R24：隐藏探针面永不进入无障碍树（加载 / 回报链路不变）。
     if (this.hiddenProbeSurface) { return false; }
+    // R265：file-row opt-in 仅 verified visible && interactive 且非隐藏探针面时进入无障碍树；纯 toast 不进入。
+    if (this.fileRowHostEnabled?.() === true) {
+      return this.fileRowWebModalInteractive();
+    }
     if (this.shellBarPaused) { return false; }
     // R24：pointer-passive 整壳槽不进读屏；真实交互槽（shell-leading / shell-bottom）仍走 shellBar 分支。
     if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SHELL_QUOTA_NOTICE ||
@@ -11483,6 +11983,10 @@ export struct DesktopNativePluginSurface {
     if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }
     // R24：隐藏探针面（1vp 自举目录面）不占 Tab 序；加载与回调不依赖焦点，保持 enabled 不变。
     if (this.hiddenProbeSurface) { return false; }
+    // R265：file-row opt-in 仅 verified visible && interactive 且非隐藏探针面时允许获焦；纯 toast 不获焦。
+    if (this.fileRowHostEnabled?.() === true) {
+      return this.fileRowWebModalInteractive();
+    }
     if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0; }
     // R24：pointer-passive 整壳槽不进入键盘焦点（与宿主 hitTestBehavior(None) 语义一致）；
     // shell-leading / shell-bottom 在上面 shellBar 分支保持可聚焦。
@@ -11536,6 +12040,14 @@ export struct DesktopNativePluginSurface {
   }
 
   /**
+   * R265：仅 file-row opt-in 的 conversation-node 且非隐藏探针面时，沿用既有点击焦点机制；
+   * settings / input-overlay / 其他 mode 保持原条件。
+   */
+  private fileRowFocusAllowed(): boolean {
+    return this.fileRowHostEnabled?.() === true && !this.hiddenProbeSurface;
+  }
+
+  /**
    * 输入浮层指针按下即接管平台焦点：ArkUI 的获焦交接在快速点击 / 触摸 tap 时可能晚到点击之后，
    * ArkWeb 获焦又会把 DOM 焦点退回 body，插件的内联编辑输入框因此立刻失焦退出。
    * 在按下第一拍就请求本 ArkWeb 的焦点（已持有则跳过），把这次交接提前到点击之前；
@@ -11543,7 +12055,8 @@ export struct DesktopNativePluginSurface {
    */
   private focusInputOverlayPageOnPress(): void {
     this.recordDirectoryPress();
-    if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }
+    if (!this.alive || (!this.inputOverlayMode() && this.fileRowFocusAllowed?.() !== true) ||
+      this.pageWebFocused || !this.webFocusable()) { return; }
     try {
       this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);
     } catch (_) {
@@ -11800,7 +12313,7 @@ export struct DesktopNativePluginSurface {
       .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
       .javaScriptAccess(true)
       .javaScriptProxy({ object: this.inputOverlayBridge, name: '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__',
-        methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? []), controller: this.controller })
+        methodList: this.surfaceProxyMethods(), controller: this.controller })
       .domStorageAccess(true)
       .databaseAccess(false)
       .fileAccess(false)
@@ -11864,6 +12377,8 @@ export struct DesktopNativePluginSurface {
         this.busy = false;
         this.readyDoc = false;
         this.bodyReady = false;
+        // R265：新文档开始加载即作废上一世代的 file-row 待派发请求与原版 Modal 上报。
+        this.clearFileRowForDocumentChange?.(true);
         this.generalInlineHeight = 0;
         this.resetRowProjectionHeight();
         this.withdrawMeasuredSlots();

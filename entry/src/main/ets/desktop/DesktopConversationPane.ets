@@ -60,6 +60,7 @@ import { DesktopSharedTasksSection, DesktopSubagentsControl, desktopSubagentPane
   from './DesktopSubagentsControl';
 import type { DesktopSubagentPanelCounts } from './DesktopSubagentsControl';
 import type { DesktopSubagentEntry } from './DesktopSubagents';
+import type { DesktopFileRowModalState } from './DesktopFileRowActionProtocol';
 import type { SessionListItem } from 'appstate';
 import { DesktopProcessPane } from './DesktopProcessPane';
 import type { DesktopProcessQuestionPanel } from './DesktopProcessPane';
@@ -580,6 +581,19 @@ export struct DesktopConversationPane {
   onHeroOptions: (sessionId: string) => void = (_sessionId: string): void => {};
   /** 原版消息操作入口的可用性：由 Workspace 按宿主 / 会话态给出，面板再叠加自身归属判定。 */
   @Prop assistantActionsAvailable: boolean = false;
+  /**
+   * R265：原版文件树行内动作。父级（Workspace）把 opt-in、一次性请求与「当前租约是否有
+   * 原版 Modal」的判定传下来；面板只负责把它接到既有 `conversation-node` 隐藏探针，
+   * 并在 Modal 可交互时把同一块已就绪 carrier 放大到可见可交互。请求空串 = 无请求。
+   */
+  @Prop fileRowHostEnabled: boolean = false;
+  @Prop fileRowRequest: string = '';
+  @Prop fileRowInvoke: string = '';
+  @Prop fileRowModalVisible: boolean = false;
+  @Prop fileRowModalInteractive: boolean = false;
+  onFileRowEvent: (raw: string) => void = (_raw: string): void => {};
+  onFileRowModalState: (state: DesktopFileRowModalState) => void =
+    (_state: DesktopFileRowModalState): void => {};
   /** 会话视图面白名单正文槽当前有插件注册的数量（0 = 无注册，默认与旧行为一致）。 */
   @Prop chatBodySlotCount: number = 0;
   onAssistantActions: (sessionId: string, messageId: string, turn: number, endSeq: number) => void =
@@ -980,6 +994,29 @@ export struct DesktopConversationPane {
   private userNodeProbeAvailable(): boolean {
     return this.pluginCompatible && !this.embedded && this.sessionId.length > 0 &&
       (this.snapshot?.sessionId ?? '') === this.sessionId && this.pluginCommandEntryAvailable();
+  }
+
+  /** R265：隐藏探针里的原版 Modal 是否当前允许露出（父级已判定属于当前租约）。 */
+  private fileRowCarrierActive(): boolean {
+    return this.fileRowHostEnabled && this.userNodeProbeAvailable() &&
+      (this.fileRowModalVisible || this.fileRowModalInteractive);
+  }
+
+  /** 只有真是可交互 Modal 才接过命中 / 焦点 / 无障碍；仅 Toast 可见时保持穿透。 */
+  private fileRowCarrierInteractive(): boolean {
+    return this.fileRowHostEnabled && this.userNodeProbeAvailable() &&
+      this.fileRowModalVisible && this.fileRowModalInteractive;
+  }
+
+  private acceptFileRowProbeEvent(raw: string): void {
+    if (!this.fileRowHostEnabled || !this.userNodeProbeAvailable()) { return; }
+    this.onFileRowEvent(raw);
+  }
+
+  private acceptFileRowProbeModalState(state: DesktopFileRowModalState): void {
+    if (!this.fileRowHostEnabled) { return; }
+    // 完整状态原样上交（含 closeRequested / closeRequestSerial）；归属与跨会话降级由父级统一判定。
+    this.onFileRowModalState(state);
   }
 
   /**
@@ -8370,6 +8407,53 @@ export struct DesktopConversationPane {
     .clip(false)
   }
 
+  /**
+   * R265：原版文件树行内动作的隐藏 carrier（复用 userNodeProbeAvailable 的 conversation-node 1vp 探针）。
+   * 固定挂在外层 build Stack、ConversationRegionLayers 之后的兄弟层：原版 Modal 可见时把同一实例
+   * 在原位放大到整块面板，并抬到整域替换面之上承接真实点按 / 命中，不再被外层 ConversationRegionLayers
+   * 盖住；原生正文的 visibility / enabled 仍只由 regionBodyReplacesNative 决定。
+   * 只改尺寸 / opacity / 命中，不按 Modal 切换 builder 重建；缩回 1vp、toast 穿透、无障碍与槽位上报不变。
+   */
+  @Builder
+  private FileRowCarrier() {
+    if (this.userNodeProbeAvailable()) {
+      DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
+        mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
+        // 默认仍是 1×1 不可见探针；只有父级确认「当前租约的原版 Modal 可交互」时，才把同一块
+        // 已就绪 carrier 放开命中（Native 的 hiddenProbeSurface 会连带禁掉 ArkWeb 命中 / 焦点）。
+        hiddenProbeSurface: !this.fileRowCarrierInteractive(),
+        nativeFileRowHost: this.fileRowHostEnabled,
+        fileRowRequest: this.fileRowRequest,
+        fileRowInvoke: this.fileRowInvoke,
+        onFileRowEvent: (raw: string): void => { this.acceptFileRowProbeEvent(raw); },
+        onFileRowModalState: (state: DesktopFileRowModalState): void => {
+          this.acceptFileRowProbeModalState(state);
+        },
+        sessionId: this.snapshot?.sessionId ?? '',
+        pluginEpoch: this.pluginEpoch,
+        onNodeSlots: (kinds: string[]): void => {
+          this.onUserNodeSlotKinds(this.sessionId, kinds);
+        },
+        // 逐槽槽名（同一份台账的精确读数）：四个入口各认自己的真实槽名，空态不增加入口。
+        onSeatSlotNames: (session: string, names: string[]): void => {
+          this.onUserNodeSeatSlotNames(session, names);
+          this.onNodeLaneSlots(session, names);
+        } })
+        // 1vp 而不是 0：0 高会让 ArkWeb 失去有效视口、页面台账读不出来（同其它探针）。
+        // 绝对定位到父 Stack 左上角：探针在布局流里不占任何空间，hero / 输入卡 / 发送钮的基线
+        // 一像素不动（历史 bug：Column 里的 1vp 子项把整块底栏顶高 1px）。不接命中、不进无障碍树。
+        // R265：原版 Modal 出现时同一节点放大铺满整块面板（页面 CSS 只露出原版 dialog），
+        // 不新建 WebView、不假装隐藏 Modal 已完成；关闭 / 租约撤销后立刻缩回 1×1。
+        .position({ x: 0, y: 0 })
+        .width(this.fileRowCarrierActive() ? '100%' : 1)
+        .height(this.fileRowCarrierActive() ? '100%' : 1)
+        .opacity(this.fileRowCarrierActive() ? 1 : 0)
+        .zIndex(this.fileRowCarrierActive() ? 30 : 0)
+        .hitTestBehavior(this.fileRowCarrierInteractive() ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(this.fileRowCarrierInteractive() ? 'auto' : 'no-hide-descendants')
+    }
+  }
+
   @Builder
   private ConversationBody() {
     // 叠加承载（寄生占位修复）：正文面只有一个参与布局的根 Stack。插件面 / 族注册探针一律是这层
@@ -8631,31 +8715,6 @@ export struct DesktopConversationPane {
               .zIndex(1)
           }
         }.width('100%').height('100%')
-      }
-      // 命令 / 工具**共用一条原位通道**（wave6）：一条透明 ArkWeb 顶替 wave5 的两块整页宿主。
-      // 逐节点几何由本侧实测（真实节点 key + onAreaChange）后随 `nodeGeometry` 下发；宿主的
-      // responseRegion 收敛到这些矩形，因此只有匹配区域接收交互，正文滚动 / 原生行不受影响。
-      // 复用用户节点的 1vp 探针。它持续读取逐槽台账，空注册不创建全高页面，晚注册也能恢复。
-      if (this.userNodeProbeAvailable()) {
-        DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
-          mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,
-          hiddenProbeSurface: true,
-          sessionId: this.snapshot?.sessionId ?? '',
-          pluginEpoch: this.pluginEpoch,
-          onNodeSlots: (kinds: string[]): void => {
-            this.onUserNodeSlotKinds(this.sessionId, kinds);
-          },
-          // 逐槽槽名（同一份台账的精确读数）：四个入口各认自己的真实槽名，空态不增加入口。
-          onSeatSlotNames: (session: string, names: string[]): void => {
-            this.onUserNodeSeatSlotNames(session, names);
-            this.onNodeLaneSlots(session, names);
-          } })
-          // 1vp 而不是 0：0 高会让 ArkWeb 失去有效视口、页面台账读不出来（同其它探针）。
-          // 绝对定位到父 Stack 左上角：探针在布局流里不占任何空间，hero / 输入卡 / 发送钮的基线
-          // 一像素不动（历史 bug：Column 里的 1vp 子项把整块底栏顶高 1px）。不接命中、不进无障碍树。
-          .position({ x: 0, y: 0 })
-          .width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no-hide-descendants')
       }
       if (this.nodeLaneAvailable()) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,
@@ -9638,6 +9697,9 @@ export struct DesktopConversationPane {
     Stack({ alignContent: Alignment.TopStart }) {
       this.ConversationContents()
       this.ConversationRegionLayers()
+      // R265：文件行原版 Modal 的 carrier 固定放在外层 Stack、整域替换面之后；Modal 可见时提高 zIndex
+      // 覆盖整块正文（含 region layers），原生正文可见性 / 禁用仍只由 regionBodyReplacesNative 决定。
+      this.FileRowCarrier()
       if (this.inputOverlaySurfaceMounted && (!this.embedded || this.pageVisible) && this.pluginLaunchUrl.length > 0 && this.sessionId.length > 0 &&
         this.composerControlsVisible() && !this.pluginToolsOpen && this.pluginCompatible) {
         DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,

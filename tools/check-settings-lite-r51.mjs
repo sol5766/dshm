@@ -301,7 +301,7 @@ export function evaluateStatic(overrides = new Map()) {
   // 换地址复位 exhausted；lite 地址变化复位；销毁清理
   need(surface, /private launchChanged\(\): void \{\s*\n\s*\/\/ R51-4[^\n]*\n\s*this\.liteSettingsExhausted = false;/, 'SURF_LAUNCH_RESET', 'launchChanged 应复位 exhausted');
   need(surface, /private liteSettingsChanged\(\): void \{\s*\n\s*this\.liteSettingsExhausted = false;/, 'SURF_LITE_CHANGED_RESET', 'liteSettingsChanged 应复位 exhausted');
-  need(surface, /aboutToDisappear\(\): void \{\s*\n(?:\s*this\.resetCommandMenuSearchLocal\(\);\s*\n)?\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/, 'SURF_DISPOSE_CLEAR', 'aboutToDisappear 应清理 lite 期限');
+  need(surface, /aboutToDisappear\(\): void \{\s*\n(?:\s*this\.clearFileRowForDocumentChange\?\.\(true\);\s*\n)?(?:\s*this\.resetCommandMenuSearchLocal\(\);\s*\n)?\s*this\.cancelSurfaceHandshake\(\);\s*\n\s*this\.clearLiteSettingsDeadline\(\);/, 'SURF_DISPOSE_CLEAR', 'aboutToDisappear 应清理 lite 期限');
 
   return v;
 }

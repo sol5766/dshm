@@ -37,6 +37,11 @@ import type { DesktopTerminalRosterSink } from '../desktop/DesktopTerminalRoster
 import lazy { DesktopBrowserPane } from '../desktop/DesktopBrowserPane';
 import { desktopBrowserAddress } from '../desktop/DesktopBrowserAddress';
 import lazy { DesktopFilesPane } from '../desktop/DesktopFilesPane';
+import type { DesktopFileRowUiItem, DesktopFileRowUiSnapshot } from '../desktop/DesktopFilesPane';
+import { DesktopFileRowController, desktopFileRowParseEvent, desktopFileRowPath, desktopFileRowRootPath,
+  desktopFileRowSameSnapshot, desktopFileRowSameTarget } from '../desktop/DesktopFileRowController';
+import type { DesktopFileRowEvent, DesktopFileRowTarget } from '../desktop/DesktopFileRowController';
+import type { DesktopFileRowModalState } from '../desktop/DesktopFileRowActionProtocol';
 import { DesktopFileNavigatorBook, DesktopFileNavigatorLink, desktopFileNavigatorKey } from '../desktop/DesktopFileNavigator';
 import { desktopFileTypeIcon } from '../desktop/DesktopFileType';
 import { desktopArtifactLine } from '../desktop/DesktopFileNavigatorModel';
@@ -505,6 +510,13 @@ interface DesktopDockTabMenuBinding {
   readonly tabId: string;
 }
 
+/** R267：文件行异步原版 Modal 关闭后的回焦凭证（绑定捕获时的会话 / 数据 / 行目标 / 触发动作）。 */
+interface DesktopFileRowRefocus {
+  readonly target: DesktopFileRowTarget;
+  readonly data: DesktopWorkspaceData;
+  readonly actionId: string;
+}
+
 interface DesktopSidebarMenuItem extends DesktopMenuEntry {
   openInApp?: DesktopOpenInAppMenu;
   shortcutLabel?: string;
@@ -861,6 +873,8 @@ interface DesktopMainPaneHandlers {
   onRightDock: () => void;
   onFiles: () => void;
   onTerminal: () => void;
+  onFileRowEvent: (raw: string) => void;
+  onFileRowModalState: (state: DesktopFileRowModalState) => void;
   onPermission: (preset: string) => void;
 }
 
@@ -947,6 +961,8 @@ const DESKTOP_MAIN_PANE_NOOP_HANDLERS: DesktopMainPaneHandlers = {
   onRightDock: (): void => {},
   onFiles: (): void => {},
   onTerminal: (): void => {},
+  onFileRowEvent: (_raw: string): void => {},
+  onFileRowModalState: (_state: DesktopFileRowModalState): void => {},
   onPermission: (_preset: string): void => {}
 };
 
@@ -972,6 +988,15 @@ struct DesktopMainConversationHost {
   @Prop heroWindowWidth: number = 0;
   @Prop heroOptionsAvailable: boolean = false;
   @Prop assistantActionsAvailable: boolean = false;
+  // R265：原版文件树行内动作 → Workspace 父级协调 → ConversationPane 隐藏探针 / 载体。
+  @Prop fileRowHostEnabled: boolean = false;
+  @Prop fileRowRequest: string = '';
+  @Prop fileRowInvoke: string = '';
+  @Prop fileRowModalVisible: boolean = false;
+  @Prop fileRowModalInteractive: boolean = false;
+  onFileRowEvent: (raw: string) => void = (_raw: string): void => {};
+  onFileRowModalState: (state: DesktopFileRowModalState) => void =
+    (_state: DesktopFileRowModalState): void => {};
   @Prop chatBodySlotCount: number = 0;
   @Prop userSlotProjection?: DesktopUserSlotProjection = undefined;
   @Prop transcriptRestoreRatio: number = -1;
@@ -1141,6 +1166,13 @@ struct DesktopMainConversationHost {
       onHeroOptions: this.handlers.onHeroOptions,
       assistantActionsAvailable: this.assistantActionsAvailable,
       chatBodySlotCount: this.chatBodySlotCount,
+      fileRowHostEnabled: this.fileRowHostEnabled,
+      fileRowRequest: this.fileRowRequest,
+      fileRowInvoke: this.fileRowInvoke,
+      fileRowModalVisible: this.fileRowModalVisible,
+      fileRowModalInteractive: this.fileRowModalInteractive,
+      onFileRowEvent: this.onFileRowEvent,
+      onFileRowModalState: this.onFileRowModalState,
       onAssistantActions: this.handlers.onAssistantActions,
       onOriginalAssistantRender: this.handlers.onOriginalAssistantRender,
       userSlotProjection: this.paneUserSlotProjection(),
@@ -1570,7 +1602,7 @@ struct DesktopWorkspace {
   /** assistant-render 正文槽注册计数（0 = 无注册）。由会话视图面的 `onChatBodySlots` 回填，切会话复位 0。 */
   @State private chatBodySlotCount: number = 0;
   @State private defaultDockWidth: number = 340;
-  @State private rightDock: DesktopDockLayout = emptyDesktopDock();
+  @State @Watch('onFileRowDockChanged') private rightDock: DesktopDockLayout = emptyDesktopDock();
   @State private dockDragWidth: number = 0;
   @State private dockDragFraction: number = 0;
   @State private dockGripHover: number = 0;
@@ -1782,7 +1814,7 @@ struct DesktopWorkspace {
    * 本次浮层锁定的原版菜单目标（`sessionHeader` / `session` / `workspace`）。
    * 点击侧栏行菜单或工作台头部那一刻生成，之后不随行标题 / 路径 / 当前会话漂移。
    */
-  @State private pluginShellTarget: string = '';
+  @State @Watch('onFileRowShellTargetChanged') private pluginShellTarget: string = '';
   @State private pluginShellSerial: number = 0;
   @State private userBeforeDismissRequest: number = 0;
   @State private pluginShellTargetKind: string = '';
@@ -1798,6 +1830,22 @@ struct DesktopWorkspace {
   @State private originalFileMenuSerial: number = -1;
   @State private originalFileMenuRows: DesktopNativePluginMenuItem[] = [];
   @State private originalFileMenuAction: string = '';
+  // R265：原版文件树行内动作。父级只持有「当前这一条」目标 / 租约 / 快照 / Modal 判定；
+  // 请求与 invoke 是写进隐藏探针的一次性载荷，快照只回传当前 owner 的文件面板。
+  private readonly fileRow: DesktopFileRowController = new DesktopFileRowController();
+  private fileRowSourceData?: DesktopWorkspaceData = undefined;
+  private fileRowModalOpened: boolean = false;
+  private fileRowReleasePending: boolean = false;
+  private fileRowInvokeAwaitingModal: boolean = false;
+  private fileRowInvokeAction: string = '';
+  private fileRowRefocus?: DesktopFileRowRefocus = undefined;
+  private fileRowRefocusSerial: number = 0;
+  private fileRowCloseSerial: number = 0;
+  @State private fileRowRequest: string = '';
+  @State private fileRowInvoke: string = '';
+  @State private fileRowSnapshot?: DesktopFileRowUiSnapshot = undefined;
+  @State private fileRowModalVisible: boolean = false;
+  @State private fileRowModalInteractive: boolean = false;
   @State private sidebarInlineMenuRows: DesktopNativePluginMenuItem[] = [];
   @State private sidebarInlineMenuBranch: string = '';
   @State private sidebarPluginMenuCards: DesktopSidebarPluginMenuCard[] = [];
@@ -2132,7 +2180,7 @@ struct DesktopWorkspace {
   private sessionPanelBack?: () => void;
   private readonly replyMedia = new DesktopReplyMedia();
   private readonly tabletWorkbench: boolean = readDeviceFacts().form === FormFactor.TABLET;
-  @State private workbenchWidth: number = 440;
+  @State @Watch('onFileRowDockChanged') private workbenchWidth: number = 440;
   @State private workbenchHeight: number = 640;
   private accountOpening: boolean = false;
   private accountClosePending: boolean = false;
@@ -2441,6 +2489,7 @@ struct DesktopWorkspace {
     // R27-1：页面销毁前注销共享设置面桥接收器并取消首开兜底定时器。
     this.releaseSettingsSharedProbeSink();
     this.releaseShellInspector(false);
+    this.cancelFileRowTarget();
     // R29-1：页面销毁清掉刷新轮 / 清单重试定时器（不留回调改已销毁页面状态）。
     this.cancelSurfaceRound();
     this.cancelSurfaceManifestRetry();
@@ -2572,6 +2621,7 @@ struct DesktopWorkspace {
       this.closeSidebarRowContext();
     }
     this.closePluginShellOverlay();
+    this.cancelFileRowTarget();
     this.cancelWaitingDraftSend();
     // 碰一碰：页面隐藏不是 detach，文件留在接收器队列；回到前台再补发，不空转。
     this.knockReadyDestination = '';
@@ -2624,6 +2674,7 @@ struct DesktopWorkspace {
       this.dropSkinPublication();
       this.previewSkin = undefined;
       this.closePluginShellOverlay();
+      this.cancelFileRowTarget();
       this.clearDirectWorkspaceBodyHandoff();
     }
     // cordis 定向只属于"从插件卡打开的那一次"：离开主区面板即作废，
@@ -2665,6 +2716,7 @@ struct DesktopWorkspace {
    * （同 `dshDesktopWorkbenchPainted`），且只发给本窗口那个 Ability 实例。
    */
   private publishWindowTitle(): void {
+    this.reconcileFileRowTarget();
     if (this.settingsOpen && this.inspectorRequested) { this.releaseShellInspector(false); }
     try {
       this.desktopContinueTitle = this.sessionId.length > 0 ? this.windowTitleText(this.selectedTitle) : '';
@@ -3829,6 +3881,7 @@ struct DesktopWorkspace {
     this.shellBottomMeasured = 0;
     // 换宿主 / 宿主失联：浮层宿主必须立刻销毁，不能把旧宿主的菜单留在新宿主上。
     this.closePluginShellOverlay();
+    this.cancelFileRowTarget();
     if (!this.pageActive) {
       return;
     }
@@ -5702,6 +5755,428 @@ struct DesktopWorkspace {
   }
 
   /**
+   * R265：原版文件树行内动作的父级协调。
+   *
+   * · 探针复用 ConversationPane 主区那块 `conversation-node` 1×1 隐藏 ArkWeb；父级只决定
+   *   「谁能拿 lease / 何时撤销 / 哪条结果还算数」，不发常驻定时器。
+   * · 绑定口径沿用原版文件树与 popup 的 Host guards：当前真实会话（`pluginShellAvailable`）、
+   *   当前宿主 data/hostUrl、原版文件树归属 `fileNavigatorBinding`（owner / pane / session / root）、
+   *   FilePane intent serial、归一后的绝对路径，以及目录权限代数 `directoryAccessGeneration`。
+   * · 只有目标行真实出现（非空 path、所属 dock 面板仍可见、探针就绪）才分配 lease；
+   *   换目标 / 换会话 / 换 pane / 不可见 / 退出时撤销，晚到事件按 lease 与 requestId 丢弃。
+   */
+  private fileRowProbeOptIn(): boolean {
+    // 稳定门禁（不随 hover / 浮层开合翻转，避免反复重载这块隐藏探针）。
+    return this.compatibleClientPlugins && this.ready && desktopNativePluginTarget(this.hostUrl).length > 0;
+  }
+
+  private fileRowHostRouteAvailable(): boolean {
+    const session: string = this.sessionId;
+    if (session.length === 0 || !this.fileRowProbeOptIn() || !this.pageActive) { return false; }
+    if (this.dockFullscreen() || this.accountOnboarding.visible || this.quotaDialogToken >= 0 ||
+      this.pluginShellTarget.length !== 0) {
+      return false;
+    }
+    return this.pluginShellAvailable(session);
+  }
+
+  private fileRowOwner(index: number, tabId: string): string {
+    // 与 originalFileMenuOwner 同一套 dock owner 键。
+    return index + ':' + tabId;
+  }
+
+  private fileRowAvailableFor(tab: DesktopDockTab): boolean {
+    if ((tab.sourceSessionId ?? this.sessionId) !== this.sessionId) { return false; }
+    // 不含「探针文档已就绪」：否则就绪晚于 hover 时父级无状态翻转，FilePane 不会再发 intent。
+    // 文档未就绪时目标照样记下，`ready` 事件到达后再补发 lease。
+    return this.fileRowHostRouteAvailable();
+  }
+
+  /** 只把快照交给当前绑定的那个 owner / pane，其它文件面板永远拿不到别人的行按钮。 */
+  private fileRowSnapshotFor(index: number, tabId: string): DesktopFileRowUiSnapshot | undefined {
+    const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot;
+    const target: DesktopFileRowTarget | undefined = this.fileRow.target();
+    if (snapshot === undefined || target === undefined || !this.fileRowTargetLive(target)) { return undefined; }
+    const owner: string = this.fileRowOwner(index, tabId);
+    if (target.owner !== owner || target.serial !== snapshot.serial || target.path !== snapshot.path) {
+      return undefined;
+    }
+    const tab: DesktopDockTab | undefined = this.dockStoredTab(index, tabId);
+    if (tab === undefined) { return undefined; }
+    return this.fileNavigatorBinding(index, tab).paneId === target.pane ? snapshot : undefined;
+  }
+
+  /**
+   * 目标仍严格落在当前 permission / 真实会话 / dock owner / serial / path 上。
+   * 任何一条漂移都视为失配（调用方随即撤销 lease 并清空快照）。
+   */
+  /**
+   * 目标本身（不校验「已采纳归属」的 data）：供新目标的 prospective 核验与已采纳目标复用。
+   * 其余权限 / 会话 / 宿主 / dock owner-pane / root / path 约束一条不少。
+   */
+  private fileRowTargetLiveIn(target: DesktopFileRowTarget, data: DesktopWorkspaceData | undefined): boolean {
+    if (data === undefined || !this.fileRowProbeOptIn()) { return false; }
+    if (!this.pageActive || !this.pluginShellAvailable(target.session)) { return false; }
+    if (target.session !== this.sessionId || target.host !== this.hostUrl) { return false; }
+    if (target.permission !== this.directoryAccessGeneration) { return false; }
+    if (this.dockFullscreen() || this.accountOnboarding.visible || this.quotaDialogToken >= 0 ||
+      this.pluginShellTarget.length !== 0) {
+      return false;
+    }
+    const tab: DesktopDockTab | undefined = this.dockStoredTab(target.index, target.tabId);
+    if (tab === undefined || (tab.kind !== DesktopDockKind.FILES && tab.kind !== DesktopDockKind.PREVIEW)) {
+      return false;
+    }
+    if (!this.dockTabShown(target.index, target.tabId)) { return false; }
+    const binding = this.fileNavigatorBinding(target.index, tab);
+    if (binding.owner !== target.session || binding.sessionId !== target.session || binding.paneId !== target.pane) {
+      return false;
+    }
+    return desktopFileRowRootPath(binding.root) === target.root &&
+      desktopFileRowPath(target.root, target.path) === target.absolute;
+  }
+
+  /** 已采纳目标的完整核验：data 必须是捕获目标时的那一份，且目标本身仍成立。 */
+  private fileRowTargetLive(target: DesktopFileRowTarget): boolean {
+    const data: DesktopWorkspaceData | undefined = this.data;
+    return data !== undefined && data === this.fileRowSourceData && this.fileRowTargetLiveIn(target, data);
+  }
+
+  /** 用当前 dock 的真实绑定构造目标；路径归一沿用原版文件树口径（root 也必须与当前面板一致）。 */
+  private fileRowTargetFor(index: number, tab: DesktopDockTab, path: string, root: string,
+    serial: number): DesktopFileRowTarget | undefined {
+    if (tab.kind !== DesktopDockKind.FILES && tab.kind !== DesktopDockKind.PREVIEW) { return undefined; }
+    const binding = this.fileNavigatorBinding(index, tab);
+    const session: string = binding.sessionId;
+    if (binding.owner !== this.sessionId || session !== this.sessionId) { return undefined; }
+    const liveRoot: string = desktopFileRowRootPath(binding.root);
+    const nextRoot: string = desktopFileRowRootPath(root.length > 0 ? root : binding.root);
+    if (liveRoot.length === 0 || nextRoot !== liveRoot) { return undefined; }
+    const absolutePath: string = desktopFileRowPath(nextRoot, path);
+    if (path.length === 0 || absolutePath.length === 0) { return undefined; }
+    // `path` 保持 FilePane 原始相对路径（快照 / invoke 逐字匹配），`absolute` 供探针 lease 使用。
+    return { index: index, tabId: tab.id, owner: this.fileRowOwner(index, tab.id), pane: binding.paneId,
+      session: session, root: nextRoot, path: path, absolute: absolutePath, serial: serial,
+      permission: this.directoryAccessGeneration, host: this.hostUrl };
+  }
+
+  /** 撤销当前租约并清空父级快照 / Modal 判定；若已有 lease，向探针发一条 cancel（空路径）。 */
+  private cancelFileRowTarget(): void {
+    const cancel: string = this.fileRow.takeCancelRequest();
+    this.fileRow.setTarget(undefined);
+    this.fileRowSourceData = undefined;
+    this.fileRowModalOpened = false;
+    this.fileRowReleasePending = false;
+    this.fileRowInvokeAwaitingModal = false;
+    this.fileRowInvokeAction = '';
+    this.cancelFileRowRefocus();
+    if (cancel.length > 0) { this.fileRowRequest = cancel; }
+    if (this.fileRowSnapshot !== undefined) { this.fileRowSnapshot = undefined; }
+    if (this.fileRowModalVisible) { this.fileRowModalVisible = false; }
+    if (this.fileRowModalInteractive) { this.fileRowModalInteractive = false; }
+  }
+
+  /** R267：撤销在途的文件行回焦（token 递增让旧帧回调作废；无定时器 / 无 toast）。 */
+  private cancelFileRowRefocus(): void {
+    this.fileRowRefocusSerial += 1;
+    this.fileRowRefocus = undefined;
+  }
+
+  /** R267：本 Modal 自己的 carrier / render 焦点门闸是否仍占用焦点（Modal 状态 / 新 invoke / 其它浮层）。 */
+  private fileRowModalFocusGateOpen(): boolean {
+    return this.fileRowModalVisible || this.fileRowModalInteractive || this.fileRowModalOpened ||
+      this.fileRowInvokeAwaitingModal || this.pluginShellTarget.length !== 0;
+  }
+
+  /**
+   * R267：回焦凭证仍在同一页面 / 同一对话与 data、同一可见文件 pane / owner / serial 上成立，
+   * 且本 Modal 的 carrier / render 焦点门闸已退场（后台 / 失配 / 新浮层一律不夺焦）。
+   */
+  private fileRowRefocusLive(refocus: DesktopFileRowRefocus): boolean {
+    if (!this.pageActive || !this.pageVisible || !this.readingFocused || this.panel !== 'session' ||
+      this.settingsOpen || this.switching) { return false; }
+    const target: DesktopFileRowTarget = refocus.target;
+    const data: DesktopWorkspaceData | undefined = this.data;
+    if (data === undefined || data !== refocus.data || this.sessionId !== target.session ||
+      this.hostUrl !== target.host) { return false; }
+    if (target.owner !== this.fileRowOwner(target.index, target.tabId) || target.path.length === 0 ||
+      target.pane.length === 0 || target.serial < 0) { return false; }
+    if (!this.fileRowTargetLiveIn(target, data)) { return false; }
+    const current: DesktopFileRowTarget | undefined = this.fileRow.target();
+    if (current !== undefined && !desktopFileRowSameTarget(current, target)) { return false; }
+    const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot;
+    if (snapshot !== undefined && (snapshot.serial !== target.serial || snapshot.path !== target.path)) {
+      return false;
+    }
+    return !this.fileRowModalFocusGateOpen();
+  }
+
+  /** 首选原 action 按钮（同一快照仍含该动作时才在树），否则回退到主行焦点 ID。 */
+  private fileRowRefocusKeys(refocus: DesktopFileRowRefocus): string[] {
+    const target: DesktopFileRowTarget = refocus.target;
+    const keys: string[] = [];
+    const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot;
+    if (refocus.actionId.length > 0 && snapshot !== undefined && snapshot.serial === target.serial &&
+      snapshot.path === target.path && Array.isArray(snapshot.rows) &&
+      snapshot.rows.some((row: DesktopFileRowUiItem): boolean => row.id === refocus.actionId)) {
+      keys.push('desktopFileRowAction-' + target.path + '-' + refocus.actionId + target.tabId);
+    }
+    keys.push('desktopFileNavigatorRow-' + target.path + target.tabId);
+    return keys;
+  }
+
+  private requestFileRowRefocusFocus(key: string): boolean {
+    if (key.length === 0) { return false; }
+    try {
+      this.getUIContext().getFocusController().requestFocus(key);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * R267：可信可交互的原版文件行 Modal 关闭后回焦原触发行。
+   * · 先等下一帧：父级 @State 驱动的 FileRowCarrier / ArkWeb focusable 门闸退场并完成 render；
+   * · 每帧重新复核同一对话 / data / 可见文件 pane / owner / serial 与门闸；失配即放弃（不抢焦点、不 toast）；
+   * · 首选原 action 按钮，抛错回退主行；最多补两帧（沿用 dock chrome 的帧回焦惯例），失败静默结束。
+   */
+  private scheduleFileRowRefocus(refocus: DesktopFileRowRefocus, attempt: number): void {
+    this.fileRowRefocus = refocus;
+    const token: number = ++this.fileRowRefocusSerial;
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (token !== this.fileRowRefocusSerial || this.fileRowRefocus !== refocus) { return; }
+      if (!this.fileRowRefocusLive(refocus)) {
+        this.cancelFileRowRefocus();
+        return;
+      }
+      const keys: string[] = this.fileRowRefocusKeys(refocus);
+      let focused: boolean = false;
+      for (let index: number = 0; index < keys.length && !focused; index++) {
+        focused = this.requestFileRowRefocusFocus(keys[index]);
+      }
+      if (!focused && attempt < 2) {
+        this.scheduleFileRowRefocus(refocus, attempt + 1);
+        return;
+      }
+      this.cancelFileRowRefocus();
+    }));
+  }
+
+  /** 状态位变化后的轻量复核：目标不再成立就立刻撤销（无定时器）。 */
+  private reconcileFileRowTarget(): void {
+    const target: DesktopFileRowTarget | undefined = this.fileRow.target();
+    if (target === undefined) { return; }
+    if (!this.fileRowTargetLive(target)) { this.cancelFileRowTarget(); }
+  }
+
+  private onFileRowDockChanged(): void {
+    this.reconcileFileRowTarget();
+  }
+
+  private onFileRowShellTargetChanged(): void {
+    if (this.pluginShellTarget.length !== 0) { this.cancelFileRowTarget(); }
+  }
+
+  /** FilePane 的代理回调：空 path 取消当前 owner 的那条目标；非空只在目标真实出现时分配 lease。 */
+  private onDockFileRowIntent(index: number, tab: DesktopDockTab, path: string, root: string,
+    serial: number): void {
+    const owner: string = this.fileRowOwner(index, tab.id);
+    const current: DesktopFileRowTarget | undefined = this.fileRow.target();
+    const ownsCurrent: boolean = current !== undefined && current.owner === owner;
+    if (path.length === 0) {
+      if (current !== undefined && current.owner === owner && current.serial === serial) {
+        if (this.fileRow.invoking() || this.fileRowInvokeAwaitingModal || this.fileRowModalVisible ||
+          this.fileRowModalOpened) {
+          // 指针从 dock 行移入原版 Modal 会先触发 hover leave：先记下，等 Modal 真正关闭再收口；
+          // 若 Modal 关闭时指针从未离开（键盘触发 / 自动收起），租约与快照原样保留。
+          this.fileRowReleasePending = true;
+          return;
+        }
+        this.cancelFileRowTarget();
+      }
+      return;
+    }
+    if (this.fileRowModalVisible || this.fileRowModalOpened) { return; }
+    if (!this.fileRowHostRouteAvailable()) {
+      if (ownsCurrent) { this.cancelFileRowTarget(); }
+      return;
+    }
+    const stored: DesktopDockTab | undefined = this.dockStoredTab(index, tab.id);
+    if (stored === undefined || !this.dockTabShown(index, tab.id)) {
+      if (ownsCurrent) { this.cancelFileRowTarget(); }
+      return;
+    }
+    const target: DesktopFileRowTarget | undefined = this.fileRowTargetFor(index, stored, path, root, serial);
+    const data: DesktopWorkspaceData | undefined = this.data;
+    if (target === undefined || data === undefined || !this.fileRowTargetLiveIn(target, data)) {
+      if (ownsCurrent) { this.cancelFileRowTarget(); }
+      return;
+    }
+    if (current !== undefined && desktopFileRowSameTarget(current, target)) { return; }
+    // 新目标：旧租约直接作废（页面收到新 lease 时会 revoke 旧 lease 并结算旧请求，晚到结果由 requestId 丢弃）。
+    this.fileRowSourceData = data;
+    this.fileRowModalOpened = false;
+    this.fileRowReleasePending = false;
+    this.fileRowInvokeAwaitingModal = false;
+    this.fileRowInvokeAction = '';
+    this.cancelFileRowRefocus();
+    this.fileRow.setTarget(target);
+    if (this.fileRowSnapshot !== undefined) { this.fileRowSnapshot = undefined; }
+    if (this.fileRowModalVisible) { this.fileRowModalVisible = false; }
+    if (this.fileRowModalInteractive) { this.fileRowModalInteractive = false; }
+    if (this.fileRow.isReady(target.session)) {
+      const lease: string = this.fileRow.takeLeaseRequest();
+      if (lease.length > 0) { this.fileRowRequest = lease; }
+    }
+  }
+
+  /** FilePane 的行内按钮点击：校验 owner / serial / path / 当前快照行，单飞转发给隐藏探针。 */
+  private onDockFileRowInvoke(index: number, tab: DesktopDockTab, actionId: string,
+    path: string, serial: number): void {
+    const target: DesktopFileRowTarget | undefined = this.fileRow.target();
+    if (target === undefined || actionId.length === 0) { return; }
+    if (target.index !== index || target.tabId !== tab.id || target.owner !== this.fileRowOwner(index, tab.id) ||
+      target.serial !== serial || path.length === 0 || target.path !== path ||
+      target.absolute.length === 0 || desktopFileRowPath(target.root, path) !== target.absolute) {
+      return;
+    }
+    if (this.fileRow.invoking() || this.fileRowModalVisible || this.fileRowModalOpened) { return; }
+    if (!this.fileRowTargetLive(target) || !this.fileRow.hasLease()) {
+      this.cancelFileRowTarget();
+      return;
+    }
+    const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot;
+    if (snapshot === undefined || snapshot.serial !== target.serial || snapshot.path !== target.path ||
+      !snapshot.rows.some((row: DesktopFileRowUiItem): boolean => row.id === actionId)) {
+      return;
+    }
+    const invoke: string = this.fileRow.takeInvokeRequest(actionId);
+    if (invoke.length > 0) {
+      this.fileRowInvokeAction = actionId;
+      this.cancelFileRowRefocus();
+      this.fileRowInvokeAwaitingModal = true;
+      this.fileRowInvoke = invoke;
+    }
+  }
+
+  /** 隐藏探针事件（Native 已按文档 + 会话校验过的 canonical raw JSON）；父级再按当前 lease 复核。 */
+  private acceptFileRowProbeEvent(raw: string): void {
+    const event: DesktopFileRowEvent | undefined = desktopFileRowParseEvent(raw);
+    if (event === undefined || event.session !== this.sessionId || !this.fileRowProbeOptIn()) { return; }
+    if (event.event === 'ready') {
+      // 新文档就绪：旧租约随旧文档销毁，清掉旧快照 / Modal 判定；目标仍成立就立刻重新分配一条。
+      this.fileRow.acceptReady(event.session);
+      if (this.fileRowSnapshot !== undefined) { this.fileRowSnapshot = undefined; }
+      if (this.fileRowModalVisible) { this.fileRowModalVisible = false; }
+      if (this.fileRowModalInteractive) { this.fileRowModalInteractive = false; }
+      this.fileRowModalOpened = false;
+      this.fileRowReleasePending = false;
+      this.fileRowInvokeAwaitingModal = false;
+      this.fileRowInvokeAction = '';
+      this.cancelFileRowRefocus();
+      this.fileRowCloseSerial = 0;
+      const target: DesktopFileRowTarget | undefined = this.fileRow.target();
+      if (target === undefined) { return; }
+      if (!this.fileRowTargetLive(target)) {
+        this.cancelFileRowTarget();
+        return;
+      }
+      const lease: string = this.fileRow.takeLeaseRequest();
+      if (lease.length > 0) { this.fileRowRequest = lease; }
+      return;
+    }
+    if (!this.fileRow.sameLease(event.session, event.lease)) { return; }
+    const target: DesktopFileRowTarget | undefined = this.fileRow.target();
+    if (target === undefined || !this.fileRowTargetLive(target)) {
+      this.cancelFileRowTarget();
+      return;
+    }
+    if (event.event === 'rows') {
+      const next: DesktopFileRowUiSnapshot = { path: target.path, serial: target.serial, rows: event.rows };
+      if (!desktopFileRowSameSnapshot(this.fileRowSnapshot, next)) { this.fileRowSnapshot = next; }
+      return;
+    }
+    if (event.event === 'result') {
+      const actionId: string = this.fileRow.settleInvoke(event.request);
+      if (actionId.length === 0) { return; }
+      if (!event.ok) {
+        this.fileRowInvokeAwaitingModal = false;
+        if (event.error === 'file-row-stale-lease' || event.error === 'file-row-lease-cancelled' ||
+          event.error === 'file-row-session-not-adopted') {
+          this.cancelFileRowTarget();
+          return;
+        }
+        this.notifyFileRowFailure(event.error);
+      }
+    }
+  }
+
+  /**
+   * 隐藏探针里的原版 Modal 状态（完整 DesktopFileRowModalState，由 ConversationPane 转发）。
+   * 只对当前归属（当前租约 + 仍 live 的目标）生效；归属失效 / 跨会话一律降级为撤销租约。
+   * `closeRequested` 按单调 `closeRequestSerial` 只消费一次；Modal 关闭时仅当 pane 已离开该行
+   * （记录过 hover/focus leave）才收口租约，否则保留租约与行按钮。
+   */
+  private acceptFileRowModalState(state: DesktopFileRowModalState): void {
+    const target: DesktopFileRowTarget | undefined = this.fileRow.target();
+    const sourceData: DesktopWorkspaceData | undefined = this.fileRowSourceData;
+    const live: boolean = target !== undefined && this.fileRow.hasLease() && sourceData !== undefined &&
+      sourceData === this.data && this.fileRowTargetLive(target);
+    if (!live) {
+      if (this.fileRowModalVisible) { this.fileRowModalVisible = false; }
+      if (this.fileRowModalInteractive) { this.fileRowModalInteractive = false; }
+      this.fileRowModalOpened = false;
+      this.fileRowInvokeAwaitingModal = false;
+      this.fileRowInvokeAction = '';
+      if (target !== undefined) { this.cancelFileRowTarget(); }
+      return;
+    }
+    const visible: boolean = state.visible === true;
+    const interactive: boolean = visible && state.interactive === true;
+    const closeRequested: boolean = state.closeRequested === true;
+    const closeSerial: number = typeof state.closeRequestSerial === 'number' ? state.closeRequestSerial : 0;
+    const wasAwaiting: boolean = this.fileRowInvokeAwaitingModal;
+    const wasVisible: boolean = this.fileRowModalVisible;
+    this.fileRowInvokeAwaitingModal = false;
+    if (this.fileRowModalVisible !== visible) { this.fileRowModalVisible = visible; }
+    if (this.fileRowModalInteractive !== interactive) { this.fileRowModalInteractive = interactive; }
+    if (interactive) { this.fileRowModalOpened = true; }
+    let closed: boolean = wasVisible && !visible;
+    if (closeRequested && closeSerial > this.fileRowCloseSerial) {
+      this.fileRowCloseSerial = closeSerial;
+      if (visible) {
+        if (this.fileRowModalVisible) { this.fileRowModalVisible = false; }
+        if (this.fileRowModalInteractive) { this.fileRowModalInteractive = false; }
+      }
+      if (this.fileRowModalOpened || wasVisible) { closed = true; }
+    }
+    if (!visible && wasAwaiting && this.fileRowReleasePending) {
+      // 动作已回包、Modal 状态回来说明没开 Modal，而 pane 已离开该行：此时安全收口。
+      closed = true;
+    }
+    if (closed) {
+      // R267：只有可信归属内真实可交互 Modal（fileRowModalOpened 仅在 live + interactive 时置位）
+      // 关闭才回焦原触发行；普通 toast / 未交互关闭 / 归属失效一律不回焦。
+      const realModalClosed: boolean = this.fileRowModalOpened;
+      const refocus: DesktopFileRowRefocus | undefined =
+        realModalClosed && target !== undefined && sourceData !== undefined ?
+          { target: target, data: sourceData, actionId: this.fileRowInvokeAction } : undefined;
+      this.fileRowModalOpened = false;
+      this.fileRowInvokeAction = '';
+      if (this.fileRowReleasePending) { this.cancelFileRowTarget(); }
+      if (refocus !== undefined) { this.scheduleFileRowRefocus(refocus, 0); }
+    }
+  }
+
+  private notifyFileRowFailure(error: string): void {
+    if (!this.pageActive || error === 'file-row-lease-cancelled' || error === 'file-row-action-busy') { return; }
+    const message: ResourceStr = error.length === 0 || error.startsWith('file-row-') ?
+      $r('app.string.desktop_experiment_action_failed') : error;
+    try { this.getUIContext().getPromptAction().showToast({ message: message }); } catch (_) {}
+  }
+
+  /**
    * 原生文件面板的「原版文件动作」回调：与原版用户消息前段共用同一份插件壳，
    * 只在没有既有浮层、会话仍是当前真实会话且路径非空时打开 file-actions 浮层。
    */
@@ -6659,6 +7134,7 @@ struct DesktopWorkspace {
     this.cancelLandingDirectory();
     if (this.sidebarRowContext?.serial === this.sidebarInlineMenuSerial) { this.closeSidebarRowContext(); }
     this.closePluginShellOverlay();
+    this.cancelFileRowTarget();
     if (this.panel === 'conversation-views') { this.panel = 'session'; }
     // 正文槽注册清单随会话走：切换即收回计数，避免上一会话的注册项把新会话入口点亮。
     this.chatBodySlotCount = 0;
@@ -6683,6 +7159,7 @@ struct DesktopWorkspace {
       this.releaseSettingsOverlay('host-change');
       if (this.sidebarRowContext?.serial === this.sidebarInlineMenuSerial) { this.closeSidebarRowContext(); }
       this.closePluginShellOverlay();
+      this.cancelFileRowTarget();
       // 宿主掉线后会话视图没有可加载的页面，同样退回原生会话面板。
       if (this.panel === 'conversation-views') { this.panel = 'session'; }
       // 预检属于上一份宿主：掉线即收起 Forge 入口，等新宿主自举面重新回报。
@@ -8314,6 +8791,8 @@ struct DesktopWorkspace {
     const revoked = this.directoryAccessGranted && !granted;
     this.directoryAccessGranted = granted;
     if (revoked) { this.directoryAccessGeneration++; }
+    // 权限代数变化（撤销 / 重新授权）后，旧权限下拿到的行内动作目标 / 租约立即作废。
+    this.reconcileFileRowTarget();
     if (this.settingsOpen) { this.syncChatImport(); }
   }
 
@@ -16745,6 +17224,10 @@ struct DesktopWorkspace {
       onRightDock: (): void => this.toggleRightDock(),
       onFiles: (): void => this.showWorkspaceFiles(true),
       onTerminal: (): void => this.showTerminal(false, true),
+      onFileRowEvent: (raw: string): void => { this.acceptFileRowProbeEvent(raw); },
+      onFileRowModalState: (state: DesktopFileRowModalState): void => {
+        this.acceptFileRowModalState(state);
+      },
       onPermission: (preset: string): void => {
         const conversation = this.data?.conversation;
         if (conversation !== undefined) {
@@ -16857,6 +17340,14 @@ struct DesktopWorkspace {
             heroOptionsAvailable: this.workbenchHeroOptionsAvailable(),
             assistantActionsAvailable: this.workbenchAssistantActionsAvailable(),
             chatBodySlotCount: this.chatBodySlotCount,
+            // R265：行内动作的父级协调状态与隐藏探针一次性载荷。
+            fileRowHostEnabled: this.fileRowProbeOptIn(),
+            fileRowRequest: this.fileRowRequest,
+            fileRowInvoke: this.fileRowInvoke,
+            fileRowModalVisible: this.fileRowModalVisible,
+            fileRowModalInteractive: this.fileRowModalInteractive,
+            onFileRowEvent: this.mainPaneHandlers().onFileRowEvent,
+            onFileRowModalState: this.mainPaneHandlers().onFileRowModalState,
             userSlotProjection: this.pluginShellUserProjection,
             transcriptRestoreRatio: this.webScrollRestoreRatio,
             sessionSummaries: this.sessionSummaries,
@@ -18003,6 +18494,15 @@ struct DesktopWorkspace {
           },
           onOriginalFileMenuClose: (serial: number, actionId: string): void => {
             this.finishOriginalFileMenu(index + ':' + tab.id, serial, actionId);
+          },
+          // R265：原版文件树行内动作代理（目标出现才要 lease；快照 / 可用性由父级协调回填）。
+          fileRowAvailable: this.fileRowAvailableFor(tab),
+          fileRowSnapshot: this.fileRowSnapshotFor(index, tab.id),
+          onFileRowIntent: (path: string, root: string, serial: number): void => {
+            this.onDockFileRowIntent(index, tab, path, root, serial);
+          },
+          onFileRowInvoke: (actionId: string, path: string, serial: number): void => {
+            this.onDockFileRowInvoke(index, tab, actionId, path, serial);
           },
           canReferenceWorkspaceFile: this.fileMenuCanReference(tab.sourceSessionId ?? this.sessionId),
           onReferenceWorkspaceFile: (path: string): void => {

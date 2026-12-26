@@ -208,8 +208,11 @@ function loadSurfaceHarness(surfaceSrc, coordSrc, protocolSrc) {
     if (!raw) { throw new Error(`surface method missing: ${name}`); }
     methods += raw.replace(/^private\s+/, '') + '\n';
   }
+  // 夹具固定为 settings 模式：file-row 通道不可用，方法清单回退既有 settingsCompatProxyMethods()。
+  const stubs = '  fileRowHostEnabled() { return false; }\n' +
+    '  surfaceProxyMethods() { return this.settingsCompatProxyMethods?.() ?? []; }\n';
   const diagStub = '  compatShadowDiag(line) { if (this.__diag) { this.__diag.push(String(line)); } }\n';
-  const classBody = sanitizeTs(`class Harness {\n${methods}\n${diagStub}  current(): boolean { return true; }\n}`);
+  const classBody = sanitizeTs(`class Harness {\n${methods}\n${stubs}${diagStub}  current(): boolean { return true; }\n}`);
   const factory = new Function('__conn', '__scripts', '__constants', '__initialFlag', `
     const { getArray, getBoolean, getNumber, getString, isRecord, parseJson, getField, getRecord } = __conn;
     const { desktopCompatEnvelopeCheck, desktopCompatWireAction, desktopCompatSubscribeScript,
@@ -217,6 +220,7 @@ function loadSurfaceHarness(surfaceSrc, coordSrc, protocolSrc) {
     const { DESKTOP_COMPAT_PUSH_METHODS, DESKTOP_COMPAT_MAX_PUSH_CHARS,
       DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS, MODE_SETTINGS, STATE_READY } = __constants;
     const DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS = MODE_SETTINGS;
+    const BuildProfile = { DEBUG: false };
     let DESKTOP_COMPAT_SHADOW_ENABLED = __initialFlag;
     ${classBody}
     return { Harness, setFlag(v) { DESKTOP_COMPAT_SHADOW_ENABLED = v; } };
@@ -396,10 +400,22 @@ function staticChecks(src) {
     surface.includes('clipped.length < 220'), '[PRIVACY]', 'R53-1 有界诊断基线（tag / 预算 / 限长 220）被破坏');
 
   // LOADPATH：Web 创建路径与生命周期锚点保持
-  const proxyExpr = 'this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? [])';
-  check(surface.includes(proxyExpr), '[LOADPATH]', '.javaScriptProxy methodList 单行表达式被改');
-  check(surface.includes("this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? [])"), '[LOADPATH]',
-    'methodList 选择表达式缺失');
+  const normalize = (t) => t.replace(/\s+/g, ' ').trim();
+  // R265：methodList 选择搬到 surfaceProxyMethods()，仍须单一代理显式委托且保留 overlay / settings 兜底。
+  const proxyBlock = extractMethod(surface, '.javaScriptProxy(');
+  check(normalize(proxyBlock).includes('methodList: this.surfaceProxyMethods(), controller: this.controller }') &&
+    (proxyBlock.match(/methodList:/g) || []).length === 1,
+  '[LOADPATH]', '.javaScriptProxy methodList 必须且只能委托 surfaceProxyMethods()');
+  const surfaceProxyMethod = extractMethod(surface, 'private surfaceProxyMethods(');
+  check(normalize(surfaceProxyMethod).includes(
+    'if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; } ' +
+    'if (this.fileRowHostEnabled()) { return DESKTOP_COMPAT_PUSH_METHODS; } ' +
+    'return this.settingsCompatProxyMethods?.() ?? [];'),
+  '[LOADPATH]', 'surfaceProxyMethods 选择表达式被改（overlay / file-row opt-in / settings 兜底顺序必须保持）');
+  const fileRowHostMethod = extractMethod(surface, 'private fileRowHostEnabled(');
+  check(normalize(fileRowHostMethod).includes(
+    'return this.nativeFileRowHost === true && desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE;'),
+  '[LOADPATH]', 'fileRowHostEnabled 必须仅限 conversation-node 且显式 opt-in（settings 不得走 file-row 清单）');
   const proxyTotal = surface.split('.javaScriptProxy(').length - 1 + pane.split('.javaScriptProxy(').length - 1 +
     mirror.split('.javaScriptProxy(').length - 1 + coordinator.split('.javaScriptProxy(').length - 1;
   check(proxyTotal === 1, '[LOADPATH]', `javaScriptProxy 只允许一处，实际 ${proxyTotal}`);
@@ -407,7 +423,6 @@ function staticChecks(src) {
     (mirror.match(/\bWeb\(\s*\{/g) || []).length;
   check(webTotal === 1, '[LOADPATH]', `Web 组件只允许一处，实际 ${webTotal}`);
   const proxyMethod = extractMethod(surface, 'private settingsCompatProxyMethods(');
-  const normalize = (t) => t.replace(/\s+/g, ' ').trim();
   check(normalize(proxyMethod).includes(
     'if (!DESKTOP_COMPAT_SHADOW_ENABLED) { return []; } if (this.mode !== DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { return []; } return DESKTOP_COMPAT_PUSH_METHODS;'),
   '[LOADPATH]', 'settingsCompatProxyMethods 规范化体被改（methoList 空表路径必须保持）');

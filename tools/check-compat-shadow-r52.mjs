@@ -208,7 +208,7 @@ function loadCore(coordSrc, protocolSrc) {
   return { protocol, coord, parseCounts: conn.parseCounts };
 }
 
-const SURFACE_METHODS = ['settingsCompatProxyMethods', 'compatShadowChanged',
+const SURFACE_METHODS = ['settingsCompatProxyMethods', 'fileRowHostEnabled', 'compatShadowChanged',
   'compatShadowReadyToSubscribe', 'syncCompatShadowSubscription', 'releaseCompatShadow',
   'compatPushFromProxy', 'compatSurfaceFallback', 'compatShadowCovering'];
 
@@ -226,8 +226,13 @@ function loadSurfaceHarness(surfaceSrc, coordSrc, protocolSrc) {
     const { desktopCompatEnvelopeCheck, desktopCompatWireAction, desktopCompatSubscribeScript,
       desktopCompatUnsubscribeScript } = __scripts;
     const { DESKTOP_COMPAT_PUSH_METHODS, DESKTOP_COMPAT_MAX_PUSH_CHARS,
-      DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS, MODE_SETTINGS, STATE_READY } = __constants;
+      DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS, MODE_SETTINGS, MODE_CONVERSATION_NODE, STATE_READY } = __constants;
     const DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS = MODE_SETTINGS;
+    const DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE = MODE_CONVERSATION_NODE;
+    const BuildProfile = { DEBUG: false };
+    function desktopNativePluginSurfaceMode(value) {
+      return value === MODE_CONVERSATION_NODE ? MODE_CONVERSATION_NODE : MODE_SETTINGS;
+    }
     let DESKTOP_COMPAT_SHADOW_ENABLED = __initialFlag;
     ${classBody}
     return { Harness, setFlag(v) { DESKTOP_COMPAT_SHADOW_ENABLED = v; } };
@@ -237,6 +242,7 @@ function loadSurfaceHarness(surfaceSrc, coordSrc, protocolSrc) {
     DESKTOP_COMPAT_MAX_PUSH_CHARS: core.coord.DESKTOP_COMPAT_MAX_PUSH_CHARS,
     DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS: core.coord.DESKTOP_COMPAT_MAX_SCRIPT_RESULT_CHARS,
     MODE_SETTINGS: 'settings',
+    MODE_CONVERSATION_NODE: 'conversation-node',
     STATE_READY: 'ready'
   }, false);
 }
@@ -251,6 +257,7 @@ function makeSurfaceHarness(harness, flag) {
   harness.setFlag(flag);
   const s = new harness.Harness();
   s.mode = 'settings';
+  s.nativeFileRowHost = false;
   s.alive = true;
   s.readyDoc = true;
   s.controllerAttached = true;
@@ -379,10 +386,14 @@ async function validate(src) {
   check(surface.includes('this.inputOverlayBridge.bind((') &&
     surface.includes('this.inputOverlayBridge.bindCompatPush((raw: string): void => this.compatPushFromProxy(raw));'),
   '[PROXY]', 'aboutToAppear 须保留既有 bind 并绑定 compatPush');
-  check(surface.includes('methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS :') &&
+  const proxyMethods = extractMethod(surface, 'private surfaceProxyMethods(');
+  check(surface.includes('methodList: this.surfaceProxyMethods()') &&
     !/methodList:[^\n]*\n/.test(surface.slice(surface.indexOf('methodList:'), surface.indexOf('methodList:') + 200)
-      .split('controller: this.controller')[0]),
-  '[PROXY]', 'methodList 仍须是 overlay 恒四项、非 overlay 走兼容方法清单的单行表达式');
+      .split('controller: this.controller')[0]) &&
+    proxyMethods.includes('if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; }') &&
+    proxyMethods.includes('if (this.fileRowHostEnabled()) { return DESKTOP_COMPAT_PUSH_METHODS; }') &&
+    proxyMethods.includes('return this.settingsCompatProxyMethods?.() ?? [];'),
+  '[PROXY]', 'methodList 仍须是单行委托 surfaceProxyMethods：overlay 恒四项、file-row opt-in 清单、非 overlay 走兼容方法清单');
 
   // ── SCOPE：所有 compat 入口首行 flag 守卫 + 无定时器 + 不按插件名分支 ──
   const guarded = [
@@ -399,7 +410,13 @@ async function validate(src) {
       const body = extractMethod(text, marker);
       check(body.length > 0, '[SCOPE]', `${where} 缺失方法 ${marker}`);
       if (body.length > 0) {
-        const firstLines = body.slice(0, 240);
+        let scopeBody = body;
+        if (where === 'surface' && marker === 'private compatPushFromProxy(') {
+          scopeBody = scopeBody.replace(
+            /^private compatPushFromProxy\(raw: string\): void \{\n(?:\s*\/\/[^\n]*\n)?\s*if \(this\.fileRowHostEnabled\(\)\) \{\n\s*this\.fileRowCompatPushFromProxy\(raw\);\n\s*return;\n\s*\}\n(?:\s*if \(BuildProfile\.DEBUG && desktopNativePluginSurfaceMode\(this\.mode\) === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE\) \{\n\s*this\.qaFileRow\('surface\.pushNative', 'res=optout ' \+ this\.qaFileRowDetailLine\(\)\);\n\s*\}\n)?/,
+            'private compatPushFromProxy(raw: string): void {\n');
+        }
+        const firstLines = scopeBody.slice(0, 240);
         check(/if \(!DESKTOP_COMPAT_SHADOW_ENABLED\) \{ return/.test(firstLines),
           '[SCOPE]', `${where} ${marker} 首段缺少开关守卫（开关关闭必须空操作）`);
       }

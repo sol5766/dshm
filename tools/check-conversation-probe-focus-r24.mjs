@@ -9,10 +9,13 @@
  *   要求：三处 `.enabled(...)` 全部移除（不得以 enabled(false)/enabled(条件) 隐藏探针），
  *   保留 focusable / tabIndex / opacity / hitTestBehavior / accessibilityLevel 隔离与全部加载/轮询链路。
  *
- * F2（P2）：DesktopConversationPane.ets 的 `conversation-node` 1vp 探针与 `input-trigger-menu`
- *   0×0 探针在页面 ready 后仍会经 `DesktopNativePluginSurface.webFocusable()` 进入 Tab 序。
- *   要求：两处探测挂载显式传 `hiddenProbeSurface: true`（surface 内 webFocusable/webHitTest/
- *   webAccessible 对该标记恒关），且不得对探针使用 `.enabled(false)` 冻结 ArkWeb 加载
+ * F2（P2）：DesktopConversationPane.ets 的 `conversation-node` 1vp 探针（R265 起收敛为外层
+ *   稳定 FileRowCarrier，mode 仍为 conversation-node）与 `input-trigger-menu`
+ *   0×0 探针在页面 ready 后仍会经 DesktopNativePluginSurface.webFocusable() 进入 Tab 序。
+ *   要求：conversation-node 探针默认 1vp/透明/绝对定位，hiddenProbeSurface 按「当前租约的
+ *   原版 Modal 可见且可交互」派生（默认隐藏、仅该状态放开命中/无障碍），且全页唯一 WebView；
+ *   input-trigger-menu 探针显式传 `hiddenProbeSurface: true`；surface 内 webFocusable/webHitTest/
+ *   webAccessible 对该标记恒关；且不得对探针使用 `.enabled(false)` 冻结 ArkWeb 加载
  *   （surfaceWebEnabled 不因 hiddenProbeSurface 变 false）；真实会话 / 输入区插件面仍可聚焦。
  *
  * 新门禁不登记 gates.yml；用法：node tools/check-conversation-probe-focus-r24.mjs [--self-test]
@@ -129,23 +132,66 @@ export function judge(t) {
     }
   }
 
-  // ── F2-a：conversation-node 1vp 探针与 input-trigger 0×0 探针挂载隐藏探针语义 ──────
+  // ── F2-a：conversation-node 1vp 探针（最外层稳定 FileRowCarrier）与 input-trigger 0×0 探针 ──
   {
-    const nodeProbe = slice(pane, '      if (this.userNodeProbeAvailable()) {',
-      ['\n      if (this.nodeLaneAvailable()) {']);
-    need(nodeProbe !== undefined, '✗ pane：找不到 conversation-node 1vp 探针挂载');
-    if (nodeProbe !== undefined) {
-      need(nodeProbe.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE'),
+    // R265：conversation-node 探针收敛为外层 build Stack 里、ConversationRegionLayers 之后的
+    // 稳定兄弟 FileRowCarrier。默认仍是 1vp 不可见探针；hiddenProbeSurface 由「当前租约的原版
+    // Modal 可见且可交互」派生，只有此时才放大、接命中 / 焦点 / 无障碍。全页仍只有这一块
+    // conversation-node WebView（用户族 / node-lane / file-row 共用），不得另起第二块。
+    const carrier = slice(pane, '  private FileRowCarrier() {', ['\n  @Builder', '\n  private ']);
+    need(carrier !== undefined, '✗ pane：找不到 conversation-node 1vp 探针挂载（FileRowCarrier）');
+    if (carrier !== undefined) {
+      need(carrier.includes('if (this.userNodeProbeAvailable()) {'),
+        '✗ pane：conversation-node 探针挂载丢失 userNodeProbeAvailable() 门控');
+      need(carrier.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,'),
         '✗ pane：conversation-node 探针 mode 锚点回退');
-      need(nodeProbe.includes('hiddenProbeSurface: true'),
-        '✗ pane：conversation-node 1vp 探针未传 hiddenProbeSurface: true（就绪后仍可进 Tab，R24 F2）');
-      need(!nodeProbe.includes('.enabled(') && !nodeProbe.includes('enabled: false'),
+      need(carrier.includes('hiddenProbeSurface: !this.fileRowCarrierInteractive(),'),
+        '✗ pane：conversation-node 1vp 探针未按可交互 Modal 派生 hiddenProbeSurface（就绪后仍可进 Tab，R24 F2）');
+      need(!carrier.includes('.enabled(') && !carrier.includes('enabled: false'),
         '✗ pane：conversation-node 探针不得用 .enabled(false) 隐藏（会冻结 ArkWeb 加载）');
-      need(nodeProbe.includes('.width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)') &&
-        nodeProbe.includes(".accessibilityLevel('no-hide-descendants')"),
-        '✗ pane：conversation-node 探针 1vp / 透明 / 不接命中 / 读屏隔离回退');
+      need(carrier.includes('.position({ x: 0, y: 0 })') &&
+        carrier.includes(".width(this.fileRowCarrierActive() ? '100%' : 1)") &&
+        carrier.includes(".height(this.fileRowCarrierActive() ? '100%' : 1)") &&
+        carrier.includes('.opacity(this.fileRowCarrierActive() ? 1 : 0)'),
+        '✗ pane：conversation-node 探针 1vp / 透明 / 绝对定位（不占布局）默认态回退');
+      const carrierZ = carrier.match(/\.zIndex\(this\.fileRowCarrierActive\(\) \? (\d+) : 0\)/);
+      need(carrierZ !== null && Number(carrierZ[1]) > 3,
+        '✗ pane：conversation-node 可交互 Modal 未抬到整域替换面之上');
+      need(carrier.includes('.hitTestBehavior(this.fileRowCarrierInteractive() ? HitTestMode.Default : HitTestMode.None)'),
+        '✗ pane：conversation-node 探针仅可交互 Modal 才能接命中（R24 F2）');
+      need(carrier.includes(".accessibilityLevel(this.fileRowCarrierInteractive() ? 'auto' : 'no-hide-descendants')"),
+        '✗ pane：conversation-node 探针默认必须读屏隔离（no-hide-descendants），仅可交互 Modal 暴露');
+      need(countOf(carrier, 'DesktopNativePluginSurface({') === 1,
+        '✗ pane：FileRowCarrier 只能挂一块 conversation-node WebView');
+      need(countOf(pane, 'mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,') === 1,
+        '✗ pane：conversation-node 探针必须全页唯一（不得另起第二块 WebView）');
+
+      const flat = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+      const activeGate = slice(pane, 'private fileRowCarrierActive(): boolean {', ['\n  }']);
+      const interactiveGate = slice(pane, 'private fileRowCarrierInteractive(): boolean {', ['\n  }']);
+      need(flat(activeGate).includes(
+        'return this.fileRowHostEnabled && this.userNodeProbeAvailable() && (this.fileRowModalVisible || this.fileRowModalInteractive);'),
+        '✗ pane：fileRowCarrierActive() 放大闸门回退（需宿主启用 + 探针可用 + Modal 可见/可交互）');
+      need(flat(interactiveGate).includes(
+        'return this.fileRowHostEnabled && this.userNodeProbeAvailable() && this.fileRowModalVisible && this.fileRowModalInteractive;'),
+        '✗ pane：fileRowCarrierInteractive() 可交互闸门回退（需宿主启用 + 探针可用 + Modal 可见且可交互）');
+
+      const outerBuild = slice(pane, '  build() {', ['\n  }\n}']);
+      need(outerBuild !== undefined, '✗ pane：找不到外层 build()');
+      if (outerBuild !== undefined) {
+        const contentsAt = outerBuild.indexOf('this.ConversationContents()');
+        const regionAt = outerBuild.indexOf('this.ConversationRegionLayers()');
+        const carrierCallAt = outerBuild.indexOf('this.FileRowCarrier()');
+        need(contentsAt >= 0 && regionAt > contentsAt && carrierCallAt > regionAt,
+          '✗ pane：FileRowCarrier 须作为外层 build Stack 中 ConversationRegionLayers 之后的稳定兄弟挂载');
+        need(countOf(outerBuild, 'this.FileRowCarrier()') === 1,
+          '✗ pane：外层 build 只能挂载一处 FileRowCarrier');
+      }
+      need(countOf(pane, 'this.FileRowCarrier()') === 1,
+        '✗ pane：FileRowCarrier 只能在最外层 build 挂载一次（不得在正文 / 子 builder 重建）');
+
       for (const hook of ['pluginEpoch: this.pluginEpoch', 'onNodeSlots:', 'onSeatSlotNames:']) {
-        need(nodeProbe.includes(hook), `✗ pane：conversation-node 探针回调/属性锚点回退 ${hook}`);
+        need(carrier.includes(hook), `✗ pane：conversation-node 探针回调/属性锚点回退 ${hook}`);
       }
     }
     const triggerProbe = slice(pane,
@@ -284,14 +330,45 @@ function main() {
 
     // F2：旧 1vp / 0×0 探针未隐藏 / 用 enabled(false) / 一刀切关真实面
     expectFail('F2 旧 1vp 探针：conversation-node 去掉 hiddenProbeSurface', 'pane',
-      (s) => rep(s, '          mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,\n          hiddenProbeSurface: true,\n',
-        '          mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,\n'));
+      (s) => rep(s, '        hiddenProbeSurface: !this.fileRowCarrierInteractive(),\n', ''));
     expectFail('F2 旧 0×0 探针：input-trigger 去掉 hiddenProbeSurface', 'pane',
       (s) => rep(s, 'mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER, hiddenProbeSurface: true, sessionId: this.sessionId,',
         'mode: DESKTOP_NATIVE_PLUGIN_MODE_INPUT_TRIGGER, sessionId: this.sessionId,'));
     expectFail('F2 conversation-node 探针改用 .enabled(false) 隐藏（冻结加载）', 'pane',
-      (s) => rep(s, "          .width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)\n          .accessibilityLevel('no-hide-descendants')",
-        "          .width(1).height(1).opacity(0).hitTestBehavior(HitTestMode.None)\n          .enabled(false)\n          .accessibilityLevel('no-hide-descendants')"));
+      (s) => rep(s, "        .width(this.fileRowCarrierActive() ? '100%' : 1)\n        .height(this.fileRowCarrierActive() ? '100%' : 1)",
+        "        .width(this.fileRowCarrierActive() ? '100%' : 1)\n        .enabled(false)\n        .height(this.fileRowCarrierActive() ? '100%' : 1)"));
+    expectFail('F2 conversation-node 探针 mode 偏离旧锚点', 'pane',
+      (s) => rep(s, '        mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,\n',
+        '        mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,\n'));
+    expectFail('F2 FileRowCarrier 默认 1vp 丢失（常驻铺满）', 'pane',
+      (s) => rep(s, ".width(this.fileRowCarrierActive() ? '100%' : 1)", ".width('100%')"));
+    expectFail('F2 FileRowCarrier 默认透明隔离丢失', 'pane',
+      (s) => rep(s, '.opacity(this.fileRowCarrierActive() ? 1 : 0)', '.opacity(1)'));
+    expectFail('F2 FileRowCarrier 可交互 modal：hiddenProbeSurface 写死 false', 'pane',
+      (s) => rep(s, '        hiddenProbeSurface: !this.fileRowCarrierInteractive(),\n',
+        '        hiddenProbeSurface: false,\n'));
+    expectFail('F2 FileRowCarrier 可交互 modal：可交互闸门脱离可见+可交互', 'pane',
+      (s) => rep(s, '      this.fileRowModalVisible && this.fileRowModalInteractive;', '      true;'));
+    expectFail('F2 FileRowCarrier 放大闸门脱离 modal 状态', 'pane',
+      (s) => rep(s, '      (this.fileRowModalVisible || this.fileRowModalInteractive);', '      true;'));
+    expectFail('F2 FileRowCarrier 命中不再由可交互 modal 把关', 'pane',
+      (s) => rep(s, '.hitTestBehavior(this.fileRowCarrierInteractive() ? HitTestMode.Default : HitTestMode.None)',
+        '.hitTestBehavior(HitTestMode.Default)'));
+    expectFail('F2 FileRowCarrier 无障碍默认暴露（未隐藏）', 'pane',
+      (s) => rep(s, ".accessibilityLevel(this.fileRowCarrierInteractive() ? 'auto' : 'no-hide-descendants')",
+        ".accessibilityLevel('auto')"));
+    expectFail('F2 FileRowCarrier 不再由外层 build 稳定挂载', 'pane',
+      (s) => rep(s, '      this.FileRowCarrier()\n', ''));
+    expectFail('F2 FileRowCarrier 被挪到 ConversationRegionLayers 之前', 'pane',
+      (s) => rep(rep(s, '      this.FileRowCarrier()\n', ''),
+        '      this.ConversationContents()\n',
+        '      this.ConversationContents()\n      this.FileRowCarrier()\n'));
+    expectFail('F2 唯一 WebView：外层重复挂 FileRowCarrier', 'pane',
+      (s) => rep(s, '      this.ConversationContents()\n      this.ConversationRegionLayers()\n',
+        '      this.ConversationContents()\n      this.ConversationRegionLayers()\n      this.FileRowCarrier()\n'));
+    expectFail('F2 唯一 WebView：carrier 内再起第二块 conversation-node WebView', 'pane',
+      (s) => rep(s, '        } })\n        // 1vp 而不是 0',
+        '        } })\n      DesktopNativePluginSurface({ launchUrl: this.pluginLaunchUrl,\n        mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE })\n        // 1vp 而不是 0'));
     expectFail('F2 input-trigger 探针改用 .enabled(false) 隐藏（冻结加载）', 'pane',
       (s) => rep(s, "          .width(0).height(0).opacity(0).hitTestBehavior(HitTestMode.None)\n          .accessibilityLevel('no-hide-descendants')",
         "          .width(0).height(0).opacity(0).hitTestBehavior(HitTestMode.None)\n          .enabled(false)\n          .accessibilityLevel('no-hide-descendants')"));
@@ -316,7 +393,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log(`自检通过：${mutationCount} 个变异体全部判红（F1 旧 enabled 隐藏门控 / 加载链路破坏；F2 旧 1vp、0×0 探针可聚焦 / enabled(false) 冻结 / hiddenProbeSurface 失守 / 真实面误关）`);
+    console.log(`自检通过：${mutationCount} 个变异体全部判红（F1 旧 enabled 隐藏门控 / 加载链路破坏；F2 FileRowCarrier 旧 1vp 默认态、可交互 modal 闸门、命中/无障碍、外层稳定挂载与唯一 WebView，input-trigger 0×0 探针可聚焦 / enabled(false) 冻结 / hiddenProbeSurface 失守 / 真实面误关）`);
     return;
   }
 
@@ -325,7 +402,7 @@ function main() {
     console.error(`❌ conversation-region 禁 enabled 隐藏 + 探针焦点隔离门禁 ${errors.length} 项不成立`);
     process.exit(1);
   }
-  console.log('✅ conversation-region 不以 enabled 隐藏探针、加载/轮询链路完整；conversation-node 1vp / input-trigger 0×0 探针不进 Tab 且不冻结加载；真实插件面仍可聚焦 均通过');
+  console.log('✅ conversation-region 不以 enabled 隐藏探针、加载/轮询链路完整；FileRowCarrier 1vp / 可交互 modal 才放开命中与无障碍 / 唯一 conversation-node WebView、input-trigger 0×0 探针不进 Tab 且不冻结加载；真实插件面仍可聚焦 均通过');
 }
 
 if (process.argv[1] !== undefined && process.argv[1].endsWith('check-conversation-probe-focus-r24.mjs')) { main(); }

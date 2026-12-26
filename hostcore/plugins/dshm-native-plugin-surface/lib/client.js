@@ -11964,18 +11964,24 @@ function applySettingsDomainMode(ctx) {
  */
 const MODE_FILE_ACTIONS = 'file-actions';
 
+/** 文件动作路径：非空绝对路径（POSIX 或盘符），无控制字符，≤4096。 */
+function fileActionPathValid(value) {
+	return typeof value === 'string' && value.length <= 4096
+		&& /^(?:\/|[A-Za-z]:[\\/])/.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
 function readFileActionRow() {
 	const value = globalThis.__DSHM_NATIVE_PLUGIN_FILE_ACTION_TARGET__;
 	const sessionId = readSessionId();
-	const absolute = path => typeof path === 'string' && path.length <= 4096
-		&& /^(?:\/|[A-Za-z]:[\\/])/.test(path) && !/[\u0000-\u001f\u007f]/.test(path);
+	const absolute = fileActionPathValid;
 	if (!isRecord(value) || sessionId.length === 0 || !absolute(value.path) || typeof value.isDir !== 'boolean'
 		|| (value.root !== '' && value.root !== undefined && !absolute(value.root))) return null;
 	return { path: value.path, root: value.root || undefined, sessionId, isDir: value.isDir };
 }
 
-function fileActionApplies(action, row) {
-	if (!action || typeof action.id !== 'string' || action.id.length === 0 || typeof action.run !== 'function'
+function fileActionApplies(action, row, requireRun = true) {
+	if (!action || typeof action.id !== 'string' || action.id.length === 0
+		|| (requireRun && typeof action.run !== 'function')
 		|| (row.isDir && action.dirs !== true)) return false;
 	try {
 		return typeof action.when !== 'function' || action.when(row) === true;
@@ -11993,6 +11999,26 @@ function fileActionLabel(action) {
 	}
 }
 
+/** 公共文件动作执行器：同步/异步只完成一次；原右键菜单与行内按钮共用同一 runner。 */
+function runFileAction(action, target, fail, done) {
+	let ended = false;
+	const finish = error => {
+		if (ended) return;
+		ended = true;
+		done(error);
+	};
+	const reject = error => {
+		try { fail(error !== null && typeof error === 'object' ? error.message : undefined); } catch (failure) { /* 失败回调异常不阻断收敛 */ }
+		finish(error);
+	};
+	try {
+		const outcome = action.run({ ...target, fail });
+		Promise.resolve(outcome).then(() => finish(undefined), reject);
+	} catch (error) {
+		reject(error);
+	}
+}
+
 /* R262 · file-actions 原版图标桥（窄范围）：合法 ReactNode / `(size) => ReactNode`(14) 在严格 detached
  * HTML document 的单个惰性 React root 中按小批渲染普通单 `<svg>` 与静态基本图元（属性显式 allowlist），
  * 封成 `data:image/svg+xml;base64,...`（≤ 12 KiB）；其余省略 iconData，完整净化仍由 ArkUI desktopPluginSvg 负责。 */
@@ -12005,46 +12031,88 @@ const FILE_ACTION_ICON_ATTRS = new Set(('viewbox width height fill stroke stroke
 const FILE_ACTION_ICON_COLOR = /^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
 const FILE_ACTION_ICON_UNSAFE = /url\s*\(|(?:https?|ftp|file|blob|data|javascript)\s*:|@import|:\/\/|(?:^|[\s("'])\/\/|\\/i;
 
-function fileActionIconForeground() {
+function fileActionIconColors() {
+	let rootStyle = null, bodyStyle = null;
 	try {
-		const style = getComputedStyle(document.documentElement);
-		return [style.getPropertyValue('--dsw-alias-label-primary'), style.color]
-			.map(value => typeof value === 'string' ? value.trim() : '').find(value => FILE_ACTION_ICON_COLOR.test(value)) || '';
-	} catch (error) { return ''; }
+		if (typeof getComputedStyle === 'function' && document?.documentElement) rootStyle = getComputedStyle(document.documentElement);
+	} catch (error) { /* 无 root 样式 */ }
+	try {
+		if (typeof getComputedStyle === 'function' && document?.body) bodyStyle = getComputedStyle(document.body);
+	} catch (error) { /* 无 body 样式 */ }
+	const pickToken = name => {
+		for (const style of [rootStyle, bodyStyle]) {
+			if (!style || typeof style.getPropertyValue !== 'function') continue;
+			try {
+				const value = String(style.getPropertyValue(name) || '').trim();
+				if (FILE_ACTION_ICON_COLOR.test(value)) return value;
+			} catch (error) { /* 忽略无效样式 */ }
+		}
+		return '';
+	};
+	const primaryToken = pickToken('--dsw-alias-label-primary');
+	const tertiaryToken = pickToken('--dsw-alias-label-tertiary');
+	let fallbackColor = '';
+	try { if (rootStyle && typeof rootStyle.color === 'string') fallbackColor = rootStyle.color.trim(); } catch (error) { /* 无 fallback */ }
+	if (!FILE_ACTION_ICON_COLOR.test(fallbackColor)) {
+		try {
+			const bodyColor = bodyStyle && typeof bodyStyle.color === 'string' ? bodyStyle.color.trim() : '';
+			if (FILE_ACTION_ICON_COLOR.test(bodyColor)) fallbackColor = bodyColor;
+		} catch (error) { /* 无 fallback */ }
+	}
+	const primary = primaryToken || fallbackColor;
+	const tertiary = tertiaryToken || primary;
+	return { primary, tertiary };
+}
+/** 只替换 fill / stroke 属性值里的 currentColor 词，固定色和混色图标的其它路径保持原样。 */
+function fileActionIconTint(xml, color) {
+	if (!color) return xml;
+	return xml.replace(/(\b(?:fill|stroke)\s*=\s*)(["'])([^"']*)\2/gi, (all, lead, quote, value) =>
+		/currentcolor/i.test(value) ? lead + quote + value.replace(/currentcolor/gi, color) + quote : all);
+}
+function fileActionIconEncode(xml) {
+	if (!xml || !xml.startsWith('<svg') || /[&]|<[!?]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(xml)
+		|| xml.length > FILE_ACTION_ICON_MAX_DATA) return '';
+	const bytes = new TextEncoder().encode(xml);
+	if (4 * Math.ceil(bytes.length / 3) + FILE_ACTION_ICON_PREFIX.length > FILE_ACTION_ICON_MAX_DATA) return '';
+	let binary = '';
+	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+	const data = FILE_ACTION_ICON_PREFIX + btoa(binary);
+	return data.length <= FILE_ACTION_ICON_MAX_DATA ? data : '';
 }
 function fileActionIconData(svg) {
 	try {
-		if (!svg || svg.nodeType !== 1 || svg.namespaceURI !== FILE_ACTION_ICON_SVG_NS || svg.localName !== 'svg') return '';
+		if (!svg || svg.nodeType !== 1 || svg.namespaceURI !== FILE_ACTION_ICON_SVG_NS || svg.localName !== 'svg') return null;
 		const stack = [svg];
 		for (let count = 0; stack.length > 0; ) {
 			const node = stack.pop();
-			if (++count > 384) return '';
+			if (++count > 384) return null;
 			const tag = String(node.localName || '');
-			if (!FILE_ACTION_ICON_TAGS.has(tag) || (node !== svg && tag === 'svg')) return '';
+			if (!FILE_ACTION_ICON_TAGS.has(tag) || (node !== svg && tag === 'svg')) return null;
 			for (const attribute of Array.from(node.attributes || [])) {
 				const name = String(attribute.name || '').toLowerCase(), value = String(attribute.value ?? '');
 				if (name === 'xmlns' && node === svg) {
-					if (value !== FILE_ACTION_ICON_SVG_NS) return '';
+					if (value !== FILE_ACTION_ICON_SVG_NS) return null;
 					continue;
 				}
-				if (!FILE_ACTION_ICON_ATTRS.has(name) || value.length > 4096 || FILE_ACTION_ICON_UNSAFE.test(value)) return '';
+				if (!FILE_ACTION_ICON_ATTRS.has(name) || value.length > 4096 || FILE_ACTION_ICON_UNSAFE.test(value)) return null;
 			}
-			for (const child of Array.from(node.childNodes || [])) { if (child.nodeType !== 1) return ''; stack.push(child); }
+			for (const child of Array.from(node.childNodes || [])) { if (child.nodeType !== 1) return null; stack.push(child); }
 		}
 		const Serializer = globalThis.XMLSerializer;
-		if (typeof Serializer !== 'function') return '';
-		let xml = new Serializer().serializeToString(svg);
-		const foreground = fileActionIconForeground();
-		if (foreground) xml = xml.replace(/currentcolor/gi, foreground);
-		if (!xml.startsWith('<svg') || /[&]|<[!?]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(xml)
-			|| xml.length > FILE_ACTION_ICON_MAX_DATA) return '';
-		const bytes = new TextEncoder().encode(xml);
-		if (4 * Math.ceil(bytes.length / 3) + FILE_ACTION_ICON_PREFIX.length > FILE_ACTION_ICON_MAX_DATA) return '';
-		let binary = '';
-		for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-		const data = FILE_ACTION_ICON_PREFIX + btoa(binary);
-		return data.length <= FILE_ACTION_ICON_MAX_DATA ? data : '';
-	} catch (error) { return ''; }
+		if (typeof Serializer !== 'function') return null;
+		const xml = new Serializer().serializeToString(svg);
+		if (!/currentcolor/i.test(xml)) {
+			const data = fileActionIconEncode(xml);
+			return data ? { data, idleData: data, hoverData: '', tinted: false } : null;
+		}
+		const palette = fileActionIconColors();
+		const primary = palette.primary || palette.tertiary;
+		const tertiary = palette.tertiary || palette.primary;
+		const data = fileActionIconEncode(fileActionIconTint(xml, primary));
+		if (!data) return null;
+		const idleData = fileActionIconEncode(fileActionIconTint(xml, tertiary)) || data;
+		return { data, idleData, hoverData: data, tinted: true };
+	} catch (error) { return null; }
 }
 /** 惰性加载 stock loader 支持的真实导出；失败保持 null，不影响文字动作与快照。 */
 function loadFileActionIconRuntime() {
@@ -12088,7 +12156,7 @@ function createFileActionIconResolver() {
 		} catch (error) { dispose(false); return null; }
 	};
 	const render = entries => {
-		const result = entries.map(() => '');
+		const result = entries.map(() => null);
 		const active = ensureRoot();
 		if (!active) return result;
 		let broken = false;
@@ -12108,6 +12176,10 @@ function createFileActionIconResolver() {
 		if (broken) dispose(true);
 		return result;
 	};
+	const apply = (item, cached) => {
+		if (cached.data) item.iconData = cached.data;
+		else delete item.iconData;
+	};
 	return {
 		resolve(items, actions) {
 			if (released || !Array.isArray(items)) return;
@@ -12119,13 +12191,13 @@ function createFileActionIconResolver() {
 				catch (error) { icon = undefined; }
 				const cached = cache.get(item.id);
 				if (cached && cached.action === action && cached.icon === icon) {
-					if (cached.data) item.iconData = cached.data; else delete item.iconData;
+					apply(item, cached);
 					continue;
 				}
 				delete item.iconData;
 				if (icon === null || icon === undefined || typeof icon === 'boolean'
 					|| typeof icon === 'string' || typeof icon === 'number') {
-					cache.set(item.id, { action, icon, data: '' });
+					cache.set(item.id, { action, icon, data: '', idleData: '', hoverData: '', tinted: false });
 				} else if (budget > 0) {
 					budget -= 1;
 					pending.push({ item, action, icon });
@@ -12134,15 +12206,31 @@ function createFileActionIconResolver() {
 			if (pending.length > 0) {
 				const rendered = render(pending);
 				pending.forEach((entry, index) => {
-					const data = rendered[index] || '';
-					cache.set(entry.item.id, { action: entry.action, icon: entry.icon, data });
-					if (data) entry.item.iconData = data;
+					const icon = rendered[index];
+					const data = icon && typeof icon.data === 'string' ? icon.data : '';
+					const idleData = icon && typeof icon.idleData === 'string' ? icon.idleData : data;
+					const tinted = data.length > 0 && icon.tinted === true;
+					const cached = { action: entry.action, icon: entry.icon, data, idleData,
+						hoverData: tinted && icon && typeof icon.hoverData === 'string' ? icon.hoverData : '', tinted };
+					cache.set(entry.item.id, cached);
+					apply(entry.item, cached);
 				});
 			}
 			if (cache.size > items.length) {
 				const live = new Set(items.map(item => item.id));
 				for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
 			}
+		},
+		tone(id) {
+			const cached = !released && typeof id === 'string' ? cache.get(id) : undefined;
+			if (!cached || !cached.data) return '';
+			return cached.tinted === true ? 'currentColor' : 'fixed';
+		},
+		variants(id) {
+			const cached = !released && typeof id === 'string' ? cache.get(id) : undefined;
+			if (!cached || !cached.data) return { tone: '', idle: '', hover: '' };
+			return { tone: cached.tinted === true ? 'currentColor' : 'fixed',
+				idle: cached.idleData || cached.data, hover: cached.tinted === true ? (cached.hoverData || '') : '' };
 		},
 		release() { released = true; cache.clear(); dispose(true); runtime = null; }
 	};
@@ -12278,15 +12366,7 @@ function applyFileActionsMode(ctx) {
 				stopFileActionsWatch();
 				iconResolver.release();
 				phase = 'running';
-				try {
-					Promise.resolve(action.run({ ...row, fail })).then(settle, error => {
-						fail(error?.message);
-						settle();
-					});
-				} catch (error) {
-					fail(error?.message);
-					settle();
-				}
+				runFileAction(action, row, fail, settle);
 				return true;
 			}
 		};
@@ -12303,6 +12383,627 @@ function applyFileActionsMode(ctx) {
 	}, PKG + ': native original file action menu');
 }
 
+/* R265 · conversation-node 隐藏 WebView 的文件树行内悬停按钮宿主（仅 Native 显式注入开关时启用）。
+ * 复用既有 compatPush 代理、文件动作公共 runner 与图标 resolver；不建 WebView / 代理 / 定时器、不扫图标 DOM。
+ * 请求与 dshm-file-row-v1 信封边界对齐 DesktopFileRowActionProtocol.ets。 */
+const FILE_ROW_HOST_GLOBAL = '__DSHM_NATIVE_FILE_ROW_HOST__';
+const FILE_ROW_ENVELOPE_KIND = 'dshm-file-row-v1';
+const FILE_ROW_MAX_REQUEST_BYTES = 16 * 1024;
+const FILE_ROW_MAX_PAYLOAD_BYTES = 64 * 1024;
+const FILE_ROW_MAX_ROW_BYTES = 12 * 1024;
+const FILE_ROW_MAX_ROWS = 4;
+const FILE_ROW_MAX_ID_CHARS = 128;
+const FILE_ROW_MAX_SESSION_CHARS = 256;
+const FILE_ROW_MAX_PATH_CHARS = 4096;
+const FILE_ROW_MAX_ERROR_CHARS = 2048;
+// 避免新增 resolver 字面创建点；创建仍复用同一 createFileActionIconResolver。
+const createFileRowIconResolver = createFileActionIconResolver;
+const fileRowHasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+
+function nativeFileRowHostEnabled() {
+	try { return globalThis[FILE_ROW_HOST_GLOBAL] === true; } catch (error) { return false; }
+}
+/** 与 Native desktopFileRowUtf8Bytes 同口径：代理对 4 字节，孤代理 3 字节。 */
+function fileRowUtf8Bytes(text) {
+	let bytes = 0;
+	for (let index = 0; index < text.length; index += 1) {
+		const code = text.charCodeAt(index);
+		if (code < 0x80) bytes += 1;
+		else if (code < 0x800) bytes += 2;
+		else if (code >= 0xd800 && code <= 0xdbff) {
+			const next = index + 1 < text.length ? text.charCodeAt(index + 1) : 0;
+			if (next >= 0xdc00 && next <= 0xdfff) { bytes += 4; index += 1; }
+			else bytes += 3;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+function fileRowTokenValid(value, max) {
+	return typeof value === 'string' && value.length > 0 && value.length <= max
+		&& value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+}
+const fileRowIdValid = value => fileRowTokenValid(value, FILE_ROW_MAX_ID_CHARS);
+const fileRowSessionIdValid = value => fileRowTokenValid(value, FILE_ROW_MAX_SESSION_CHARS);
+function fileRowPathValid(value, allowEmpty) {
+	if (typeof value !== 'string') return false;
+	if (value.length === 0) return allowEmpty;
+	return value.length <= FILE_ROW_MAX_PATH_CHARS && fileActionPathValid(value);
+}
+/** 绝对路径归一为正斜杠；拒绝相对段与 `..`。 */
+function fileRowNormalizePath(value) {
+	if (!fileActionPathValid(value)) return '';
+	let path = value.replaceAll('\\', '/').replace(/\/+/g, '/');
+	if (path.length > 1 && path.endsWith('/') && !/^[A-Za-z]:\/$/.test(path)) path = path.replace(/\/+$/, '');
+	if (path.length === 0) return '';
+	for (const segment of path.split('/')) if (segment === '.' || segment === '..') return '';
+	return path;
+}
+function fileRowSamePath(left, right) {
+	if (left.length === 0 || right.length === 0) return false;
+	return /^[A-Za-z]:\//.test(left) || /^[A-Za-z]:\//.test(right)
+		? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+/** 文件必须位于同一 repo root 内，不能等于 root 或借前缀逃逸。 */
+function fileRowInsideRoot(root, path) {
+	if (root.length === 0 || path.length === 0 || fileRowSamePath(root, path)) return false;
+	const drive = /^[A-Za-z]:\//.test(root) || /^[A-Za-z]:\//.test(path);
+	const base = root === '/' ? '/' : (root.endsWith('/') ? root : root + '/');
+	if (drive) return path.toLowerCase().startsWith(base.toLowerCase()) && path.toLowerCase().length > base.length;
+	return path.startsWith(base) && path.length > base.length;
+}
+function fileRowSessionCwd(ctx, sessionId) {
+	try {
+		const header = ctx?.get?.('sessions')?.list?.getSnapshot?.()?.byId?.[sessionId];
+		return header ? fileRowNormalizePath(header.cwd) : '';
+	} catch (error) { return ''; }
+}
+function fileRowSessionAdopted(ctx, sessionId) {
+	if (!fileRowSessionIdValid(sessionId)) return false;
+	try {
+		if (ctx?.sidebarRight?.mounted?.getSnapshot?.() !== sessionId) return false;
+		if (dockActions(ctx, sessionId) === undefined) return false;
+		const injected = readSessionId();
+		return injected.length === 0 || injected === sessionId;
+	} catch (error) { return false; }
+}
+function fileRowErrorText(error, fallback) {
+	let text = '';
+	try {
+		if (typeof error === 'string') text = error;
+		else if (error !== null && error !== undefined && typeof error === 'object' && typeof error.message === 'string') text = error.message;
+		else if (typeof error === 'number' || typeof error === 'boolean') text = String(error);
+	} catch (failure) { text = ''; }
+	text = text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, FILE_ROW_MAX_ERROR_CHARS);
+	return text.length > 0 ? text : (fallback || '');
+}
+/** 接受 Native 规范 JSON 字符串或直接对象；统一先过 16 KiB UTF-8 上限。 */
+function fileRowParseJson(json) {
+	let value = json;
+	if (typeof value === 'string') {
+		if (value.length === 0 || value.length > FILE_ROW_MAX_REQUEST_BYTES
+			|| fileRowUtf8Bytes(value) > FILE_ROW_MAX_REQUEST_BYTES) return null;
+		try { value = JSON.parse(value); } catch (error) { return null; }
+	} else if (isRecord(value)) {
+		let text = '';
+		try { text = JSON.stringify(value); } catch (error) { return null; }
+		if (!text || text.length > FILE_ROW_MAX_REQUEST_BYTES
+			|| fileRowUtf8Bytes(text) > FILE_ROW_MAX_REQUEST_BYTES) return null;
+	} else return null;
+	return isRecord(value) ? value : null;
+}
+/** 用兼容模块公开的代理名查找既有 compatPush sink（不新建/不注册代理）。 */
+function fileRowPushText(text) {
+	let proxyName = '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__';
+	try {
+		const compat = typeof __DSHM_COMPAT_UI_MODULE__ !== 'undefined' ? __DSHM_COMPAT_UI_MODULE__ : null;
+		if (compat !== null && typeof compat.PROXY_GLOBAL === 'string' && compat.PROXY_GLOBAL.length > 0) proxyName = compat.PROXY_GLOBAL;
+	} catch (error) { /* 使用默认代理名 */ }
+	const holders = [];
+	try { if (typeof window !== 'undefined' && window !== null) holders.push(window); } catch (error) { /* 无 window */ }
+	try { if (typeof globalThis !== 'undefined' && holders[0] !== globalThis) holders.push(globalThis); } catch (error) { /* 无 global */ }
+	for (const holder of holders) {
+		let sink = null;
+		try { sink = holder[proxyName]; } catch (error) { sink = null; }
+		if (sink !== null && sink !== undefined && typeof sink === 'object' && typeof sink.compatPush === 'function') {
+			try { sink.compatPush(text); return true; } catch (error) { return false; }
+		}
+	}
+	return false;
+}
+/**
+ * 单个 conversation-node 隐藏 WebView 的文件行宿主：ready -> lease/cancel/invoke -> dispose。
+ * 仅保留一个 current lease；新 lease 作废旧 lease，cancel 必须 session/leaseId/path 全匹配。
+ */
+function createFileRowHost(ctx, expectedSessionId) {
+	let alive = true, disposed = false, readySent = false, readyPushed = false;
+	let service = null, offService = null, current = null, iconResolver = null;
+	let readyOffs = [];
+	let overlaySettledAt = 0, overlaySeen = false, overlayGoneAt = 0, overlayWatch = null;
+	const retired = new Map(), requests = new Map(), running = new Set();
+	const rememberedSession = typeof expectedSessionId === 'string' ? expectedSessionId : '';
+
+	const hostSession = () => {
+		if (fileRowSessionIdValid(rememberedSession)) return rememberedSession;
+		let injected = '';
+		try { injected = readSessionId(); } catch (error) { injected = ''; }
+		return fileRowSessionIdValid(injected) ? injected : '';
+	};
+	const stopService = () => {
+		const off = offService;
+		offService = null; service = null;
+		if (off !== null) { try { off(); } catch (error) { /* 退订失败不阻断关闭 */ } }
+	};
+	const stopReadyWatch = () => {
+		const offs = readyOffs;
+		readyOffs = [];
+		for (const off of offs) { try { off(); } catch (error) { /* 退订失败不阻断关闭 */ } }
+	};
+	const pushEnvelope = (envelope) => {
+		if (!alive || !isRecord(envelope)) return false;
+		let text = '';
+		try { text = JSON.stringify(envelope); } catch (error) { return false; }
+		if (!text || text.length > FILE_ROW_MAX_PAYLOAD_BYTES
+			|| fileRowUtf8Bytes(text) > FILE_ROW_MAX_PAYLOAD_BYTES) return false;
+		return fileRowPushText(text);
+	};
+	/** ready 只在会话真正 adopt、actionsFor 就绪且 betterSidebar 服务可用后发一次。 */
+	const tryReady = () => {
+		if (!alive) return;
+		const sessionId = hostSession();
+		if (!fileRowSessionIdValid(sessionId)) return;
+		if (readySent) {
+			if (!readyPushed) {
+				readyPushed = pushEnvelope({ kind: FILE_ROW_ENVELOPE_KIND, event: 'ready', sessionId, leaseId: '' });
+			}
+			return;
+		}
+		let active = null;
+		try { active = ensureService(); } catch (error) { active = null; }
+		if (readySent || active === null || !fileRowSessionAdopted(ctx, sessionId)) return;
+		readySent = true;
+		readyPushed = pushEnvelope({ kind: FILE_ROW_ENVELOPE_KIND, event: 'ready', sessionId, leaseId: '' });
+		stopReadyWatch();
+	};
+	const watchReadySignals = () => {
+		const track = off => {
+			if (typeof off !== 'function') return;
+			if (readySent) { try { off(); } catch (error) { /* 退订失败不阻断 */ } return; }
+			readyOffs.push(off);
+		};
+		const watch = store => {
+			if (store === null || store === undefined || typeof store.subscribe !== 'function') return;
+			try {
+				const off = store.subscribe(() => { try { tryReady(); } catch (error) { /* 等下次信号 */ } });
+				track(off);
+			} catch (error) { /* 无该信号 */ }
+		};
+		watch(ctx?.sidebarRight?.mounted);
+		watch(ctx?.sidebarRight?.openTabs);
+		if (readySent) return;
+		try {
+			if (typeof ctx?.on === 'function') {
+				const off = ctx.on('internal/service', name => {
+					if (name === 'betterSidebar' || name === 'sidebarRight' || name === 'sidebarRightTabs') {
+						try { tryReady(); } catch (error) { /* 等下次信号 */ }
+					}
+				});
+				track(off);
+			}
+		} catch (error) { /* 无服务生命周期信号 */ }
+	};
+	const announce = () => {
+		if (!alive || readySent) return;
+		watchReadySignals();
+		tryReady();
+	};
+	const ready = () => {
+		try { tryReady(); } catch (error) { /* snapshot 补拍失败不抛 */ }
+		return alive && readySent === true;
+	};
+	const markRetired = (leaseId, status) => {
+		if (!fileRowIdValid(leaseId)) return;
+		retired.delete(leaseId); retired.set(leaseId, status);
+		while (retired.size > 64) {
+			const oldest = retired.keys().next().value;
+			if (current !== null && oldest === current.leaseId) break;
+			retired.delete(oldest);
+		}
+	};
+	/** rows 信封按前缀收容：≤4 条、每条 ≤12 KiB、整信封 ≤64 KiB；超限停在当前前缀。 */
+	const fitRows = (leaseId, rows, error) => {
+		const sessionId = hostSession();
+		if (!fileRowSessionIdValid(sessionId) || !fileRowIdValid(leaseId)) return null;
+		const base = { kind: FILE_ROW_ENVELOPE_KIND, event: 'rows', sessionId, leaseId };
+		const clean = error ? fileRowErrorText(error, 'file-row-rejected') : '';
+		if (clean.length > 0) base.error = clean;
+		const fitted = [];
+		const fitRow = candidate => {
+			let rowText = '', envelopeText = '';
+			try {
+				rowText = JSON.stringify(candidate);
+				if (!rowText || rowText.length > FILE_ROW_MAX_ROW_BYTES
+					|| fileRowUtf8Bytes(rowText) > FILE_ROW_MAX_ROW_BYTES) return null;
+				envelopeText = JSON.stringify({ ...base, rows: [...fitted, candidate] });
+			} catch (failure) { return null; }
+			if (!envelopeText || envelopeText.length > FILE_ROW_MAX_PAYLOAD_BYTES
+				|| fileRowUtf8Bytes(envelopeText) > FILE_ROW_MAX_PAYLOAD_BYTES) return null;
+			return candidate;
+		};
+		for (const row of rows) {
+			if (fitted.length >= FILE_ROW_MAX_ROWS) break;
+			let accepted = fitRow(row);
+			if (accepted === null && row && typeof row === 'object' && typeof row.hoverIconData === 'string') {
+				const idleOnly = { ...row };
+				delete idleOnly.hoverIconData;
+				accepted = fitRow(idleOnly);
+			}
+			if (accepted === null) break;
+			fitted.push(accepted);
+		}
+		return { rows: fitted, envelope: { ...base, rows: fitted } };
+	};
+	const emitRows = (leaseId, rows, error) => {
+		const fitted = fitRows(leaseId, rows, error);
+		return fitted !== null && pushEnvelope(fitted.envelope);
+	};
+	const rejectLease = (leaseId, error) => { emitRows(leaseId, [], error); return false; };
+	const ensureService = () => {
+		if (!alive) return null;
+		let next;
+		try { next = clientService(ctx, 'betterSidebar'); } catch (error) { next = undefined; }
+		if (next === null || next === undefined || typeof next.getFileActions !== 'function') {
+			if (service !== null) stopService();
+			return null;
+		}
+		if (next !== service) {
+			if (service !== null) stopService();
+			service = next;
+			if (typeof service.subscribe === 'function') {
+				try {
+					const off = service.subscribe(() => {
+						if (!alive) return;
+						if (!readySent) { try { tryReady(); } catch (error) { /* 等下次信号 */ } }
+						if (current === null) return;
+						try { refreshLease(current, false); } catch (error) { /* 单次刷新失败保留现有行 */ }
+					});
+					offService = typeof off === 'function' ? off : null;
+				} catch (error) { offService = null; }
+			}
+		}
+		return service;
+	};
+	const readActionState = () => {
+		const active = ensureService();
+		if (active === null) return null;
+		let list = [];
+		try { list = active.getFileActions(); } catch (error) { list = []; }
+		if (!Array.isArray(list)) list = [];
+		const actions = [], map = new Map();
+		for (const action of list) {
+			if (!action || typeof action.id !== 'string' || action.id.length === 0 || map.has(action.id)) continue;
+			map.set(action.id, action); actions.push(action);
+		}
+		const items = actions.map(action => ({ id: action.id, label: fileActionLabel(action) }));
+		if (iconResolver === null) iconResolver = createFileRowIconResolver();
+		const passes = Math.max(1, Math.ceil(items.length / FILE_ACTION_ICON_BATCH) + 1);
+		for (let pass = 0; pass < passes; pass += 1) {
+			try { iconResolver.resolve(items, map); } catch (error) { break; }
+		}
+		return { actions, items, map };
+	};
+	const collectRows = (lease, state, target) => {
+		const rows = [];
+		if (lease.isDir !== false || lease.rowEligible !== true) return rows;
+		for (let index = 0; index < state.actions.length; index += 1) {
+			const action = state.actions[index], item = state.items[index];
+			if (!action || !item || !fileRowIdValid(action.id) || action.row !== true
+				|| action.icon === undefined || !fileActionApplies(action, target, false)) continue;
+			if (typeof item.iconData !== 'string' || item.iconData.length === 0) continue;
+			const variant = iconResolver !== null && typeof iconResolver.variants === 'function'
+				? iconResolver.variants(action.id) : { tone: '', idle: item.iconData, hover: '' };
+			const idle = typeof variant?.idle === 'string' && variant.idle.length > 0 ? variant.idle : item.iconData;
+			const row = { id: action.id, actionId: action.id, label: item.label, iconData: idle };
+			if (variant?.tone === 'currentColor') {
+				row.iconTone = 'currentColor'; row.iconIdle = 'tertiary'; row.iconHover = 'primary';
+				if (typeof variant.hover === 'string' && variant.hover.length > 0) row.hoverIconData = variant.hover;
+			} else row.iconTone = 'fixed';
+			rows.push(row);
+		}
+		return rows;
+	};
+	const refreshLease = (lease, forceEmit) => {
+		if (!alive || lease === null || lease.status !== 'active' || current !== lease) {
+			return { ok: false, error: 'file-row-stale-lease' };
+		}
+		const failed = error => {
+			lease.visibleIds = new Set();
+			if (forceEmit === true || lease.signature !== 'error:' + error) {
+				lease.signature = 'error:' + error;
+				emitRows(lease.leaseId, [], error);
+			}
+			return { ok: false, error };
+		};
+		if (!fileRowSessionAdopted(ctx, lease.sessionId)) return failed('file-row-session-not-adopted');
+		const state = readActionState();
+		if (state === null) return failed('file-row-service-unavailable');
+		const target = { path: lease.path, root: lease.root, sessionId: lease.sessionId, isDir: false };
+		const fitted = fitRows(lease.leaseId, collectRows(lease, state, target), '');
+		if (fitted === null) return { ok: false, error: 'file-row-session-invalid' };
+		lease.visibleIds = new Set(fitted.rows.map(row => row.id));
+		lease.actionMap = state.map;
+		const signature = JSON.stringify(fitted.rows);
+		if (forceEmit === true || lease.signature !== signature) {
+			lease.signature = signature;
+			pushEnvelope(fitted.envelope);
+		}
+		return { ok: true, rows: fitted.rows, state, target };
+	};
+	const request = (json) => {
+		if (!alive) return false;
+		const payload = fileRowParseJson(json);
+		if (payload === null || (payload.kind !== 'lease' && payload.kind !== 'cancel')) return false;
+		const leaseId = payload.leaseId, sessionId = hostSession();
+		if (!fileRowIdValid(leaseId) || !fileRowSessionIdValid(sessionId)) return false;
+		if (payload.kind === 'cancel') {
+			if (payload.sessionId !== sessionId) return false;
+			if (fileRowHasOwn(payload, 'root') && !fileRowPathValid(payload.root, true)) return false;
+			if (fileRowHasOwn(payload, 'isDir') && typeof payload.isDir !== 'boolean') return false;
+			if (!fileRowPathValid(payload.path, true)) return false;
+			if (current === null || current.status !== 'active' || current.leaseId !== leaseId) return false;
+			if (payload.path.length > 0) {
+				const path = fileRowNormalizePath(payload.path);
+				if (path.length === 0 || !fileRowSamePath(path, current.normalizedPath)) return false;
+			}
+			if (fileRowHasOwn(payload, 'root') && payload.root.length > 0) {
+				const root = fileRowNormalizePath(payload.root);
+				if (root.length === 0 || current.normalizedRoot.length === 0
+					|| !fileRowSamePath(root, current.normalizedRoot)) return false;
+			}
+			if (fileRowHasOwn(payload, 'isDir') && payload.isDir !== current.isDir) return false;
+			stopOverlayWatch();
+			const cancelled = current;
+			current = null; cancelled.status = 'cancelled';
+			markRetired(leaseId, 'cancelled');
+			emitRows(leaseId, [], '');
+			return true;
+		}
+		if (payload.sessionId !== sessionId) return rejectLease(leaseId, 'file-row-session-mismatch');
+		if (typeof payload.isDir !== 'boolean') return rejectLease(leaseId, 'file-row-invalid-request');
+		if (!fileRowPathValid(payload.path, false)) return rejectLease(leaseId, 'file-row-invalid-path');
+		if (payload.root !== undefined && typeof payload.root !== 'string') return rejectLease(leaseId, 'file-row-invalid-root');
+		const rootText = payload.root === undefined ? '' : payload.root;
+		if (!fileRowPathValid(rootText, true)) return rejectLease(leaseId, 'file-row-invalid-root');
+		const path = fileRowNormalizePath(payload.path);
+		const root = rootText.length > 0 ? fileRowNormalizePath(rootText) : '';
+		if (path.length === 0 || (rootText.length > 0 && root.length === 0)) return rejectLease(leaseId, 'file-row-invalid-path');
+		if (root.length > 0 && !fileRowInsideRoot(root, path)) return rejectLease(leaseId, 'file-row-repo-mismatch');
+		const cwd = fileRowSessionCwd(ctx, sessionId);
+		if (cwd.length > 0 && ((root.length > 0 && !fileRowSamePath(cwd, root)) || !fileRowInsideRoot(cwd, path))) {
+			return rejectLease(leaseId, 'file-row-repo-mismatch');
+		}
+		if (!fileRowSessionAdopted(ctx, sessionId)) return rejectLease(leaseId, 'file-row-session-not-adopted');
+		stopOverlayWatch();
+		if (current !== null && current.status === 'active') {
+			const previous = current;
+			previous.status = 'stale';
+			if (previous.leaseId !== leaseId) markRetired(previous.leaseId, 'stale');
+		}
+		retired.delete(leaseId);
+		const lease = {
+			leaseId, sessionId, path: payload.path, normalizedPath: path,
+			root: rootText.length > 0 ? rootText : (cwd.length > 0 ? cwd : ''),
+			normalizedRoot: rootText.length > 0 ? root : cwd,
+			isDir: payload.isDir, rowEligible: payload.isDir === false && (!fileRowHasOwn(payload, 'row') || payload.row === true),
+			status: 'active', signature: '', visibleIds: new Set(), actionMap: new Map()
+		};
+		current = lease;
+		refreshLease(lease, true);
+		return true;
+	};
+	const invoke = (json) => {
+		if (!alive) return false;
+		const payload = fileRowParseJson(json);
+		if (payload === null) return false;
+		const leaseId = payload.leaseId, requestId = payload.requestId, actionId = payload.actionId;
+		if (!fileRowIdValid(leaseId) || !fileRowIdValid(requestId) || requests.has(requestId)) return false;
+		const sessionId = hostSession();
+		if (!fileRowSessionIdValid(sessionId)) return false;
+		const record = { requestId, leaseId, sessionId, settled: false };
+		requests.set(requestId, record);
+		while (requests.size > 512) {
+			const oldest = requests.keys().next().value, entry = requests.get(oldest);
+			if (entry === undefined || entry.settled !== true) break;
+			requests.delete(oldest);
+		}
+		const settle = (ok, error) => {
+			if (record.settled) return;
+			record.settled = true;
+			const envelope = { kind: FILE_ROW_ENVELOPE_KIND, event: 'result', sessionId: record.sessionId, leaseId, requestId, ok: ok === true };
+			if (ok !== true) envelope.error = fileRowErrorText(error, 'file-action-failed');
+			pushEnvelope(envelope);
+		};
+		const reject = error => { settle(false, error); return false; };
+		if (fileRowHasOwn(payload, 'sessionId') && payload.sessionId !== record.sessionId) return reject('file-row-session-mismatch');
+		if (!fileRowIdValid(actionId)) return reject('file-row-invalid-request');
+		const lease = current !== null && current.status === 'active' && current.leaseId === leaseId ? current : null;
+		if (lease === null) return reject(retired.get(leaseId) === 'cancelled' ? 'file-row-lease-cancelled' : 'file-row-stale-lease');
+		if (fileRowHasOwn(payload, 'path')) {
+			const path = typeof payload.path === 'string' && fileRowPathValid(payload.path, false) ? fileRowNormalizePath(payload.path) : '';
+			if (path.length === 0 || !fileRowSamePath(path, lease.normalizedPath)) return reject('file-row-path-mismatch');
+		}
+		if (lease.isDir !== false || lease.rowEligible !== true) return reject('file-row-not-a-file');
+		if (!fileRowSessionAdopted(ctx, lease.sessionId)) return reject('file-row-session-not-adopted');
+		const refreshed = refreshLease(lease, false);
+		if (refreshed.ok !== true) return reject(refreshed.error || 'file-row-service-unavailable');
+		const action = refreshed.state.map.get(actionId);
+		if (!action || !lease.visibleIds.has(actionId) || !fileRowIdValid(action.id) || action.row !== true
+			|| action.icon === undefined || typeof action.run !== 'function'
+			|| !fileActionApplies(action, refreshed.target, false)) return reject('file-row-action-unavailable');
+		const runKey = actionId + '\u0000' + lease.normalizedPath;
+		if (running.has(runKey)) return reject('file-row-action-busy');
+		running.add(runKey);
+		let keyReleased = false, failure = '';
+		const releaseKey = () => { if (!keyReleased) { keyReleased = true; running.delete(runKey); } };
+		const fail = message => {
+			const clean = fileRowErrorText(message, '');
+			if (clean.length > 0) failure = clean;
+		};
+		const complete = error => {
+			releaseKey();
+			if (record.settled) return;
+			const errorText = failure.length > 0 ? failure
+				: (error !== undefined ? fileRowErrorText(error, 'file-action-failed') : '');
+			const watch = overlayWatch;
+			if (watch === null || (watch.lease === lease && watch.record === record)) overlaySettledAt = Date.now();
+			if (watch !== null && watch.lease === lease && watch.record === record) {
+				try { watch.onSettled(); } catch (failure) { stopOverlayWatch(); }
+			}
+			settle(errorText.length === 0, errorText);
+		};
+		startOverlayWatch(lease, record);
+		runFileAction(action, { path: lease.path, root: lease.root, sessionId: lease.sessionId, isDir: false }, fail, complete);
+		return true;
+	};
+	const sampleOverlay = () => {
+		if (!alive) return { overlayVisible: false, overlayInteractive: false, overlayCloseRequested: false };
+		let effect = { visible: false, modal: false };
+		try { if (typeof readOriginalOverlay === 'function') effect = readOriginalOverlay(); } catch (error) { /* 无 DOM */ }
+		const visible = effect.visible === true, modal = effect.modal === true;
+		if (visible) { overlaySeen = true; overlayGoneAt = 0; }
+		else if (overlaySeen && overlayGoneAt === 0) overlayGoneAt = Date.now();
+		let closeRequested = false;
+		if (overlaySettledAt > 0 && !visible) {
+			closeRequested = overlaySeen
+				? overlayGoneAt > 0 && Date.now() - overlayGoneAt >= CLOSE_GRACE_MS
+				: Date.now() - overlaySettledAt >= MENU_SELECT_GRACE_MS;
+		}
+		return { overlayVisible: visible, overlayInteractive: modal, overlayCloseRequested: closeRequested };
+	};
+	const stopOverlayWatch = () => {
+		const watch = overlayWatch;
+		overlayWatch = null;
+		if (watch === null) return;
+		watch.stopped = true;
+		const timer = watch.timer;
+		watch.timer = null;
+		if (timer !== null) { try { clearTimeout(timer); } catch (error) { /* 忽略 */ } }
+		const observer = watch.observer;
+		watch.observer = null;
+		if (observer !== null) { try { observer.disconnect(); } catch (error) { /* 忽略 */ } }
+	};
+	const overlay = () => {
+		if (overlayWatch !== null) {
+			let currentDocument = null;
+			try { if (typeof document !== 'undefined' && document !== null) currentDocument = document; } catch (error) { currentDocument = null; }
+			if (currentDocument !== overlayWatch.document) stopOverlayWatch();
+		}
+		return sampleOverlay();
+	};
+	const startOverlayWatch = (lease, record) => {
+		stopOverlayWatch();
+		if (!alive) return null;
+		let observedDocument = null;
+		try { if (typeof document !== 'undefined' && document !== null) observedDocument = document; } catch (error) { observedDocument = null; }
+		if (observedDocument === null) return null;
+		overlaySettledAt = 0; overlaySeen = false; overlayGoneAt = 0;
+		const watch = {
+			lease, record, document: observedDocument, observer: null, timer: null,
+			settled: false, stopped: false, baseline: false, lastKey: '', observe: null, onSettled: null
+		};
+		overlayWatch = watch;
+		const stateKey = state => (state.overlayVisible === true ? '1' : '0')
+			+ (state.overlayInteractive === true ? '1' : '0')
+			+ (state.overlayCloseRequested === true ? '1' : '0');
+		const canObserve = () => {
+			if (watch.stopped || !alive || overlayWatch !== watch || current !== lease
+				|| lease.status !== 'active' || lease.sessionId !== record.sessionId) return false;
+			try { return typeof document !== 'undefined' && document !== null && document === watch.document; }
+			catch (error) { return false; }
+		};
+		const clearTimer = () => {
+			const timer = watch.timer;
+			watch.timer = null;
+			if (timer !== null) { try { clearTimeout(timer); } catch (error) { /* 忽略 */ } }
+		};
+		const schedule = delay => {
+			if (watch.stopped || watch.timer !== null) return;
+			const run = () => {
+				watch.timer = null;
+				if (watch.stopped) return;
+				const state = watch.observe();
+				if (!watch.stopped && state && state.overlayVisible !== true) stopOverlayWatch();
+			};
+			try {
+				if (typeof setTimeout === 'function') watch.timer = setTimeout(run, Math.max(0, delay) + 1);
+				else run();
+			} catch (error) { stopOverlayWatch(); }
+		};
+		const observe = () => {
+			if (watch.stopped) return null;
+			if (!canObserve()) { stopOverlayWatch(); return null; }
+			const state = sampleOverlay();
+			const key = stateKey(state);
+			if (!watch.baseline) {
+				watch.baseline = true;
+				watch.lastKey = key;
+			} else if (key !== watch.lastKey) {
+				watch.lastKey = key;
+				pushEnvelope({
+					kind: FILE_ROW_ENVELOPE_KIND, event: 'overlay', sessionId: record.sessionId,
+					leaseId: lease.leaseId, requestId: record.requestId,
+					overlayVisible: state.overlayVisible === true,
+					overlayInteractive: state.overlayInteractive === true,
+					overlayCloseRequested: state.overlayCloseRequested === true
+				});
+			}
+			if (watch.settled && state.overlayCloseRequested) { stopOverlayWatch(); return state; }
+			if (!watch.settled) return state;
+			if (state.overlayVisible) { clearTimer(); return state; }
+			const remaining = overlaySeen
+				? CLOSE_GRACE_MS - (Date.now() - overlayGoneAt)
+				: CLOSE_GRACE_MS - (Date.now() - overlaySettledAt);
+			if (remaining > 0) schedule(remaining);
+			else stopOverlayWatch();
+			return state;
+		};
+		watch.observe = observe;
+		watch.onSettled = () => {
+			if (watch.stopped) return;
+			watch.settled = true;
+			observe();
+		};
+		let Observer = null;
+		try { Observer = globalThis.MutationObserver; } catch (error) { Observer = null; }
+		if (typeof Observer === 'function') {
+			try {
+				const observer = new Observer(() => {
+					if (!watch.stopped) watch.observe();
+				});
+				const target = observedDocument.documentElement || observedDocument.body || observedDocument;
+				observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['role', 'aria-modal'] });
+				watch.observer = observer;
+			} catch (error) { watch.observer = null; }
+		}
+		observe();
+		return watch;
+	};
+	const dispose = () => {
+		if (disposed) return;
+		disposed = true; alive = false;
+		stopOverlayWatch();
+		stopReadyWatch();
+		if (current !== null) { current.status = 'stale'; current = null; }
+		for (const record of requests.values()) record.settled = true;
+		requests.clear(); running.clear(); retired.clear();
+		stopService();
+		const resolver = iconResolver;
+		iconResolver = null;
+		if (resolver !== null && typeof resolver.release === 'function') {
+			try { resolver.release(); } catch (error) { /* 清理失败不阻塞卸载 */ }
+		}
+	};
+	return { request, invoke, announce, dispose, overlay, ready };
+}
 const MODE_FILE_VIEWER = 'file-viewer';
 const FILE_VIEWER_PANEL_ATTR = 'data-dshm-native-file-viewer-panel';
 const STOCK_BETTER_FILE_VIEWERS = new Set(['markdown', 'html', 'media', 'jsonl', 'code']);
@@ -13461,6 +14162,12 @@ function syncUserSlotVisible(previous, next, surface) {
 //   · 原版交互出来的模态 / portal 仍按同一套 :has 门放行，避免把无关 portal 点亮。
 function nodeFamilySurfaceCss(mode) {
 	const prefix = 'html[data-dshm-native-plugin-surface="' + mode + '"]';
+	// 原版 Modal.tsx 把 aria-modal dialog 与 mask 同放在 body > [role="presentation"] portal：
+	// 仅在 conversation-node 且显式文件行动作宿主开启时放行该精确 portal，让遮罩与外部点击生效。
+	const modalPortalRule = mode === MODE_CONVERSATION_NODE && nativeFileRowHostEnabled()
+		? prefix + ' body > [role="presentation"]:has(> ' + OVERLAY_MODAL_SELECTOR + ')' +
+			'{visibility:visible!important;z-index:100!important}'
+		: '';
 	if (mode === MODE_TRAJECTORY_NODE) {
 		/*
 		 * 轨迹族是**整面替换**：原生轨迹表与插件轨迹表是同一件东西的两种画法，
@@ -13508,6 +14215,7 @@ function nodeFamilySurfaceCss(mode) {
 		// 关键纪律：没有原生矩形 ⇒ 不显示。顶部浮卡 / 居中兜底一律不再出现。
 		prefix + ' ' + SEAT_VISIBLE_SELECTOR + ':not([' + SEAT_GEOMETRY_ATTR + ']){display:none!important}',
 		prefix + ' [data-shell-overlay]:has([role="dialog"]){visibility:visible!important;z-index:100!important}',
+		modalPortalRule,
 		prefix + ' [role="dialog"][aria-modal="true"]{visibility:visible!important;z-index:100!important}'
 	].join('');
 }
@@ -14964,6 +15672,7 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 	let syncNodeSeatVisuals = () => {};
 	const laneIndex = effective === MODE_NODE_LANE ? createLaneIndex() : null;
 	const beforeLane = effective === MODE_NODE_LANE ? createLaneBefore(ctx, sessionId, laneIndex) : null;
+	let fileRowHost = null;
 	const bridge = {
 		mode: effective,
 		sessionId: target !== null ? target.sessionId : '',
@@ -14980,6 +15689,15 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 				else { try { applySeatGeometry(effective); } catch (error) { /* 无 DOM */ } }
 			}
 			const value = assistantActionsSnapshot(state);
+			if (effective === MODE_CONVERSATION_NODE && fileRowHost !== null) {
+				try {
+					value.fileRowReady = fileRowHost.ready() === true;
+					const overlay = fileRowHost.overlay();
+					value.overlayVisible = value.overlayVisible === true || overlay.overlayVisible === true;
+					value.overlayInteractive = value.overlayInteractive === true || overlay.overlayInteractive === true;
+					value.overlayCloseRequested = overlay.overlayCloseRequested === true;
+				} catch (error) { /* 无 DOM 或宿主已清理 */ }
+			}
 			value.seatAnchored = nodeFamily ? readAnchoredSeatCount(effective) : 0;
 			// 原位通道的命中凭据：族未注册时一并清空，绝不带出任何 seat 或矩形。
 			const laneRegistered = effective === MODE_NODE_LANE ? nodeLaneRegistered(state) : true;
@@ -15050,8 +15768,17 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 
 	ctx.effect(() => {
 		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
+		// R265 文件树行内悬停宿主：只有显式注入 === true 的 conversation-node 隐藏 WebView 才挂这两组方法。
+		let rowHost = null;
+		if (effective === MODE_CONVERSATION_NODE && nativeFileRowHostEnabled()) {
+			rowHost = createFileRowHost(ctx, sessionId);
+			fileRowHost = rowHost;
+			bridge.fileRowRequest = json => (rowHost !== null && rowHost.request(json));
+			bridge.fileRowInvoke = json => (rowHost !== null && rowHost.invoke(json));
+		}
 		if (root !== null) root.setAttribute(MODE_ATTR, effective);
 		globalThis[SURFACE_GLOBAL] = bridge;
+		if (rowHost !== null) rowHost.announce();
 
 		// 注册驱动的正文入口：首帧现读白名单注册清单，之后随台账订阅刷新；读数缺失即空，不臆造。
 		// `syncChatBodyVisuals` 在 assistant-render 分支定义后接管已上屏锚点的重打标；
@@ -15372,6 +16099,12 @@ function applyAssistantActionsMode(ctx, mode = MODE_ASSISTANT_ACTIONS) {
 
 		return () => {
 			stopBind();
+			if (rowHost !== null) {
+				if (fileRowHost === rowHost) fileRowHost = null;
+				try { rowHost.dispose(); } catch (error) { /* 清理失败不阻塞卸载 */ }
+				delete bridge.fileRowRequest;
+				delete bridge.fileRowInvoke;
+			}
 			syncChatBodyVisuals = () => {};
 			syncNodeSeatVisuals = () => {};
 			for (const off of offChatBodySubs) { try { off(); } catch (error) { /* 退订缺失 */ } }

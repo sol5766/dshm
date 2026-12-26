@@ -48,6 +48,7 @@ import type { DesktopDocumentViewState } from './DesktopDocumentZoomModel';
 import type { DesktopNativePluginMenuItem } from './DesktopNativePluginSurface';
 import { DesktopDirectoryOpenButton } from './DesktopDirectoryOpenButton';
 import { desktopFocusBox } from './DesktopFocus';
+import { DesktopPluginArtwork } from './DesktopPluginArtwork';
 import { desktopFileContextDefaultLabel, desktopFileRevealError, desktopOpenInAppError, desktopOpenInAppTitle } from './DesktopOpenInApp';
 import { desktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import type { DesktopDirectoryOpenTarget, DesktopOpenInAppOption } from './DesktopOpenInApp';
@@ -231,6 +232,32 @@ function nextNavigatorFocus(rows: DesktopFileNavigatorRow[], path: string | unde
 }
 
 /**
+ * R265 Better Sidebar 0.33.0 行内动作承载：仅文件叶行在悬停/行焦点/动作钮焦点时经 onFileRowIntent(path, root, serial)
+ * 申请快照，离开真实行/不可见/查询变化/右键菜单时以空 path 释放；点击动作钮先阻止冒泡再 onFileRowInvoke。
+ * 图标交给既有 DesktopPluginArtwork 校验/解码并随组件释放（idle iconData + 可选 hoverIconData 已由上游着色）；
+ * 无 ArkWeb、无轮询、无每行订阅。
+ */
+export interface DesktopFileRowUiItem {
+  id: string;
+  label: string;
+  iconData: string;
+  hoverIconData?: string;
+}
+
+export interface DesktopFileRowUiSnapshot {
+  path: string;
+  serial: number;
+  rows: DesktopFileRowUiItem[];
+}
+
+/** 行内动作投影项（id 去重、label 回退 id、预拼 ForEach key）。 */
+interface FilesPaneRowAction { id: string; label: string; iconData: string; hoverIconData: string; key: string; }
+
+const FILE_ROW_ACTION_BUTTON: number = 20;
+const FILE_ROW_ACTION_RADIUS: number = 4;
+const FILE_ROW_ACTION_ICON: number = 14;
+
+/**
  * 导航器快照是否与当前渲染内容逐字段一致（行/搜索命中/偏好/结果均按引用比较）。
  * 相同则跳过 @State 赋值，避免无变化的整列表 ForEach 重新 diff。
  */
@@ -277,6 +304,11 @@ export struct DesktopFilesPane {
   readDocumentView?: () => DesktopDocumentViewState | undefined;
   onDocumentView?: (view: DesktopDocumentViewState) => void;
   onReferenceWorkspaceFile: (absolutePath: string) => void = (_absolutePath: string): void => {};
+  // R265 行内动作桥：fileRowAvailable / 当前激活行快照；lease(path,root,serial) 空 path 取消；invoke(actionId,path,serial)。
+  @Prop @Watch('fileRowAvailabilityChanged') fileRowAvailable: boolean = false;
+  @Prop fileRowSnapshot: DesktopFileRowUiSnapshot | undefined = undefined;
+  onFileRowIntent: (path: string, root: string, serial: number) => void = (_path: string, _root: string, _serial: number): void => {};
+  onFileRowInvoke: (actionId: string, path: string, serial: number) => void = (_actionId: string, _path: string, _serial: number): void => {};
 
   @State private navigatorView: DesktopFileNavigatorView = emptyDesktopFileNavigatorView();
   @State private searchSettingsOpen: boolean = false;
@@ -291,6 +323,15 @@ export struct DesktopFilesPane {
   @State private hoveredSearchTool: string = '';
   /** 文件树行悬停态（WebUI FileTree.module.css:57-65 `.row:hover` interactive-bg-hover）。 */
   @State private hoveredFileRow: string = '';
+  // R265 行内动作：激活/焦点来源（行按钮焦点、动作按钮焦点键 path+'\0'+actionId）与已发租约。
+  @State private fileRowActivePath: string = '';
+  @State private fileRowFocusPath: string = '';
+  @State private fileRowActionFocusKey: string = '';
+  private fileRowFocusRevision: number = 0;
+  private fileRowLeaseSerial: number = 0;
+  private fileRowLeaseActive: boolean = false;
+  private fileRowLeasePath: string = '';
+  private fileRowLeaseRoot: string = '';
   @State private draftSearchRules: DesktopFileSearchRule[] = [];
   @State private emptyHintOpen: boolean = false;
   @State private selected?: DesktopFileNavigatorRow = undefined;
@@ -395,6 +436,7 @@ export struct DesktopFilesPane {
   aboutToDisappear(): void {
     this.releasePreviewRefresh?.();
     this.releasePreviewRefresh = undefined;
+    this.resetFileRowActions();
     this.stopNavigator();
     this.active = false;
     this.closePreview();
@@ -481,6 +523,7 @@ export struct DesktopFilesPane {
     const navigator = book.get(link.owner, link.paneId, link.sessionId, this.host, this.preferenceBook);
     if (navigator === this.navigatorBinding) {
       if (this.navigatorRoot === link.root) { return; }
+      this.resetFileRowActions();
       this.cancelFileMenu();
       if (this.searchSettingsOpen && this.searchSettingsRoot !== link.root) { this.closeSearchSettings(false); }
       this.navigatorRoot = link.root;
@@ -499,6 +542,7 @@ export struct DesktopFilesPane {
   private stopNavigator(): void {
     this.navigatorOpenRevision++;
     this.navigatorFocusedRow = '';
+    this.resetFileRowActions();
     this.cancelFileMenu();
     this.closeSearchSettings(false);
     this.navigatorListening?.();
@@ -513,8 +557,8 @@ export struct DesktopFilesPane {
   private drawNavigator(view: DesktopFileNavigatorView): void {
     const previous = this.navigatorView;
     if (previous.open !== view.open) { this.navigatorOpenRevision++; }
-    if (!view.open) { this.navigatorFocusedRow = ''; }
-    if (previous.query !== view.query) { this.hoveredFileRow = ''; }
+    if (!view.open) { this.navigatorFocusedRow = ''; this.resetFileRowActions(); }
+    if (previous.query !== view.query) { this.resetFileRowActions(); }
     if (!sameDesktopFileNavigatorView(previous, view)) { this.navigatorView = view; }
     // R15 F-02：快照等价（含搜索态未切换）时不重置懒加载数据源，避免每次 emit 全量 onDataReloaded。
     const changed = !sameDesktopFileNavigatorView(previous, view);
@@ -542,6 +586,7 @@ export struct DesktopFilesPane {
       }
     }
     this.revealPreviewFile();
+    this.syncFileRowLease();
   }
 
   /**
@@ -671,7 +716,7 @@ export struct DesktopFilesPane {
   }
 
   private searchVisibilityChanged(): void {
-    if (!this.shown) { this.closePreviewPathHint(); }
+    if (!this.shown) { this.closePreviewPathHint(); this.resetFileRowActions(); }
     this.watchNavigator();
     this.fileOpenOriginChanged();
     if (!this.active || !this.shown) { return; }
@@ -679,7 +724,7 @@ export struct DesktopFilesPane {
   }
 
   private queueSearch(value: string, force: boolean = false): void {
-    if (value !== this.navigatorView.query) { this.cancelFileMenu(); }
+    if (value !== this.navigatorView.query) { this.cancelFileMenu(); this.resetFileRowActions(); }
     this.navigatorBinding?.queueSearch(value, force);
   }
 
@@ -1709,6 +1754,7 @@ export struct DesktopFilesPane {
     this.fileMenuKeyboardModality = keyboardOpened;
     if (target.key === 'preview') { this.closePreviewPathHint(); }
     this.fileMenuRequestKey = target.key;
+    this.suspendFileRowForMenu();
     if (rowFocusId !== undefined) {
       this.navigatorFocusRevision++;
       this.requestNavigatorFocus(rowFocusId);
@@ -1837,6 +1883,7 @@ export struct DesktopFilesPane {
       event.getModifierKeyState?.(['Shift']) === true || !this.active || !this.shown || this.fileMenu !== undefined ||
       this.fileMenuRequestKey !== this.fileTarget(row).key) { return false; }
     this.cancelFileMenu();
+    this.resumeHoverFileRow();
     event.stopPropagation();
     return true;
   }
@@ -1910,6 +1957,7 @@ export struct DesktopFilesPane {
     this.cancelFileMenu(original);
     if (original.length > 0) { return; }
     if (action !== undefined) { this.runFileAction(menu, action.action, action.application); }
+    this.resumeHoverFileRow();
   }
 
   private originalActionPath(menu: WorkspaceFileMenu | undefined): string {
@@ -2408,8 +2456,117 @@ export struct DesktopFilesPane {
     return this.hoveredFileRow === row.path ? $r('app.color.desktop_surface_hover') : Color.Transparent;
   }
 
+  // R265 行内动作：仅真实文件叶行（非目录/非状态行）承载；悬停/行焦点/动作钮焦点共用唯一租约（syncFileRowLease）。
+  private fileRowCandidate(row: DesktopFileNavigatorRow): boolean { return row.note === undefined && !row.directory; }
+  private fileRowLeafAt(path: string): boolean { return path.length > 0 && this.navigatorRowList().some((row: DesktopFileNavigatorRow): boolean => row.path === path && this.fileRowCandidate(row)); }
+  private fileRowActionFocusRow(): string { const split: number = this.fileRowActionFocusKey.indexOf('\u0000'); return split > 0 ? this.fileRowActionFocusKey.slice(0, split) : ''; }
+
+  private fileRowFallback(): string {
+    const actionRow: string = this.fileRowActionFocusRow();
+    if (actionRow.length > 0 && this.fileRowLeafAt(actionRow)) { return actionRow; }
+    if (this.fileRowFocusPath.length > 0 && this.fileRowLeafAt(this.fileRowFocusPath)) { return this.fileRowFocusPath; }
+    return this.hoveredFileRow.length > 0 && this.fileRowLeafAt(this.hoveredFileRow) ? this.hoveredFileRow : '';
+  }
+
+  private syncFileRowLease(): void {
+    if (this.fileRowActivePath.length > 0 && !this.fileRowLeafAt(this.fileRowActivePath)) { this.fileRowActivePath = ''; }
+    const root: string = this.fileRoot();
+    const ready: boolean = this.fileRowActivePath.length > 0 && this.fileRowAvailable && this.active && this.shown &&
+      (!this.previewOnly || this.navigatorView.open) && this.fileMenu === undefined && this.fileMenuRequestKey === '' && root.length > 0;
+    const target: string = ready ? this.fileRowActivePath : '';
+    const targetRoot: string = ready ? root : '';
+    if (this.fileRowLeaseActive && (target.length === 0 || target !== this.fileRowLeasePath || targetRoot !== this.fileRowLeaseRoot)) {
+      this.onFileRowIntent('', this.fileRowLeaseRoot, this.fileRowLeaseSerial);
+      this.fileRowLeaseActive = false; this.fileRowLeasePath = ''; this.fileRowLeaseRoot = '';
+    }
+    if (target.length > 0 && (!this.fileRowLeaseActive || target !== this.fileRowLeasePath || targetRoot !== this.fileRowLeaseRoot)) {
+      this.fileRowLeaseSerial++;
+      this.fileRowLeaseActive = true; this.fileRowLeasePath = target; this.fileRowLeaseRoot = targetRoot;
+      this.onFileRowIntent(target, targetRoot, this.fileRowLeaseSerial);
+    }
+  }
+
+  private resetFileRowActions(): void { this.fileRowFocusRevision++; this.hoveredFileRow = ''; this.fileRowFocusPath = ''; this.fileRowActionFocusKey = ''; this.fileRowActivePath = ''; this.syncFileRowLease(); }
+  private suspendFileRowForMenu(): void { this.fileRowActivePath = ''; this.syncFileRowLease(); }
+  private resumeHoverFileRow(): void { if (this.fileRowActivePath.length === 0) { this.fileRowActivePath = this.fileRowFallback(); } this.syncFileRowLease(); }
+  private fileRowAvailabilityChanged(): void { this.syncFileRowLease(); }
+  private fileRowHoverChanged(row: DesktopFileNavigatorRow, hovered: boolean): void {
+    if (hovered && this.fileRowCandidate(row)) { this.fileRowActivePath = row.path; } else if (!hovered && this.fileRowActivePath === row.path) { this.fileRowActivePath = this.fileRowFallback(); } else { return; }
+    this.syncFileRowLease();
+  }
+  private focusFileRow(row: DesktopFileNavigatorRow): void {
+    if (!this.fileRowCandidate(row)) { return; }
+    this.fileRowFocusRevision++;
+    this.fileRowFocusPath = row.path;
+    this.fileRowActionFocusKey = '';
+    this.fileRowActivePath = row.path;
+    this.syncFileRowLease();
+  }
+  private focusFileRowAction(path: string, actionId: string): void {
+    if (!this.fileRowLeafAt(path)) { return; }
+    this.fileRowFocusRevision++;
+    this.fileRowActionFocusKey = path + '\u0000' + actionId;
+    this.fileRowFocusPath = '';
+    this.fileRowActivePath = path;
+    this.syncFileRowLease();
+  }
+  /** 等焦点切换跨帧落定：行按钮 → 行内动作按钮时由 actionFocusKey 接手，避免中间态把临时动作条卸载掉。 */
+  private blurFileRowFocus(path: string, actionId: string): void {
+    const key: string = actionId.length > 0 ? path + '\u0000' + actionId : '';
+    const revision: number = ++this.fileRowFocusRevision;
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (revision !== this.fileRowFocusRevision) { return; }
+      if (actionId.length > 0 ? this.fileRowActionFocusKey !== key : this.fileRowFocusPath !== path) { return; }
+      if (actionId.length > 0) { this.fileRowActionFocusKey = ''; } else { this.fileRowFocusPath = ''; }
+      if (this.fileRowActivePath === path) { this.fileRowActivePath = this.fileRowFallback(); }
+      this.syncFileRowLease();
+    }));
+  }
+  private blurFileRow(row: DesktopFileNavigatorRow): void { this.blurFileRowFocus(row.path, ''); }
+  private blurFileRowAction(path: string, actionId: string): void { this.blurFileRowFocus(path, actionId); }
+  private fileRowRowGone(row: DesktopFileNavigatorRow): void {
+    const path: string = row.path;
+    this.fileRowFocusRevision++;
+    if (this.hoveredFileRow === path) { this.hoveredFileRow = ''; }
+    if (this.fileRowFocusPath === path) { this.fileRowFocusPath = ''; }
+    if (this.fileRowActionFocusRow() === path) { this.fileRowActionFocusKey = ''; }
+    if (this.fileRowActivePath === path) { this.fileRowActivePath = this.fileRowFallback(); this.syncFileRowLease(); }
+  }
+  private projectFileRowActions(snapshot: DesktopFileRowUiSnapshot): FilesPaneRowAction[] {
+    const items: FilesPaneRowAction[] = [];
+    const source: DesktopFileRowUiItem[] = Array.isArray(snapshot.rows) ? snapshot.rows : [];
+    for (let index = 0; index < source.length; index++) {
+      const item: DesktopFileRowUiItem | undefined = source[index];
+      if (item === undefined || typeof item.id !== 'string' || item.id.length === 0 || items.some((a: FilesPaneRowAction): boolean => a.id === item.id)) { continue; }
+      const raw: string = typeof item.label === 'string' ? item.label.trim() : '';
+      const label: string = raw.length > 0 ? raw : item.id; const iconData: string = typeof item.iconData === 'string' ? item.iconData : '';
+      const hoverIconData: string = typeof item.hoverIconData === 'string' ? item.hoverIconData : '';
+      items.push({ id: item.id, label: label, iconData: iconData, hoverIconData: hoverIconData, key: item.id });
+    }
+    return items;
+  }
+  private fileRowActionsFor(row: DesktopFileNavigatorRow): FilesPaneRowAction[] { const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot; return snapshot !== undefined && snapshot.path === row.path ? this.projectFileRowActions(snapshot) : []; }
+  private fileRowActionSerial(row: DesktopFileNavigatorRow): number { const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot; return snapshot !== undefined && snapshot.path === row.path ? snapshot.serial : -1; }
+  private fileRowActionsVisible(row: DesktopFileNavigatorRow): boolean {
+    return this.fileRowAvailable && this.active && this.shown && this.fileRowCandidate(row) && (!this.previewOnly || this.navigatorView.open) && this.fileMenu === undefined && this.fileMenuRequestKey === '' && this.fileRowActivePath === row.path && this.fileRowActionsFor(row).length > 0;
+  }
+  private invokeFileRowAction(actionId: string, path: string, serial: number): void {
+    const snapshot: DesktopFileRowUiSnapshot | undefined = this.fileRowSnapshot;
+    if (!this.fileRowAvailable || actionId.length === 0 || snapshot === undefined || snapshot.path !== path || snapshot.serial !== serial || !this.active || !this.shown || this.fileMenu !== undefined || this.fileMenuRequestKey !== '') { return; }
+    if (this.projectFileRowActions(snapshot).some((item: FilesPaneRowAction): boolean => item.id === actionId)) { this.onFileRowInvoke(actionId, path, serial); }
+  }
+
+  /** 可见行内动作条：在主列 Stack 之外、与主列同 Row 的真实兄弟，临时显隐由行/动作焦点与悬停租约守卫。 */
   @Builder
   private FileLineDecoration(row: DesktopFileNavigatorRow) {
+    if (this.fileRowActionsVisible(row)) {
+      this.FileRowActions(row, this.fileRowActionsFor(row), this.fileRowActionSerial(row))
+    }
+  }
+
+  /** 原文件行视觉装饰：与 labeled Button 同处主列 Stack，缩进、图标、名称/匹配、加载指示保持像素一致且不截命中/焦点。 */
+  @Builder
+  private FileLineContent(row: DesktopFileNavigatorRow) {
     Row({ space: 6 }) {
       if (row.directory) {
         Image(row.expanded ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_sidebar_workspace'))
@@ -2439,10 +2596,38 @@ export struct DesktopFilesPane {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       if (row.loading) {
         LoadingProgress().width(14).height(14).color($r('sys.color.font_tertiary'))
+          .focusable(false).accessibilityLevel('no')
       }
     }.width('100%').height(FILE_ROW_HEIGHT).padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10 })
       .borderRadius(Radius.M)
-      .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS).accessibilityLevel('no-hide-descendants')
+      // 纯装饰层：自身与全部后代不参与触摸/焦点/读屏，命中与键盘都落到底层 labeled Button。
+      .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS).focusable(false).tabIndex(-1)
+      .accessibilityLevel('no-hide-descendants')
+  }
+
+  @Builder
+  private FileRowActions(row: DesktopFileNavigatorRow, rows: FilesPaneRowAction[], serial: number) {
+    Row() {
+      ForEach(rows, (item: FilesPaneRowAction): void => {
+        DesktopFileRowActionButton({
+          actionId: item.id,
+          label: item.label,
+          iconData: item.iconData,
+          hoverIconData: item.hoverIconData,
+          rowPath: row.path,
+          focusScope: this.focusScope,
+          onInvoke: (actionId: string): void => { this.invokeFileRowAction(actionId, row.path, serial); },
+          onFocusAction: (actionId: string): void => { this.focusFileRowAction(row.path, actionId); },
+          onBlurAction: (actionId: string): void => { this.blurFileRowAction(row.path, actionId); }
+        })
+      }, (item: FilesPaneRowAction): string => item.key)
+    }.key('desktopFileRowActions-' + row.path)
+      // 动作条占右侧固定列（主列 Stack 之外的兄弟）；负左边距回补 4vp，保持文字到动作条 6vp、
+      // 动作条距行右缘 10vp 以及按钮 20/4/14 的像素不变，不与文件名重叠。
+      .margin({ left: -4, right: 10 })
+      .height(FILE_ROW_ACTION_BUTTON)
+      .hitTestBehavior(HitTestMode.Default)
+      .accessibilityLevel('no')
   }
 
   @Builder
@@ -2450,17 +2635,19 @@ export struct DesktopFilesPane {
     if (row.note !== undefined) {
       this.FileNote(row)
     } else {
+      // 两列：左主列局部 Stack（旧 labeled Button + 纯装饰内容），右动作条在 Stack 外与主列同层为真实兄弟。
+      Row() {
       Stack({ alignContent: Alignment.Start }) {
-      // Use a labeled Button for focus. Draw the richer row as its sibling.
+      // 保留旧透明 labeled Button 的焦点/命中语义：稳定 id、全宽可视层与右键/键盘/菜单绑定都在按钮自身。
       Button(row.name, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
         .key((row.spans === undefined ? 'desktopWorkspaceFile-' : 'desktopFileSearchResult-') + row.path)
         .id(this.navigatorRowFocusId(row.path))
         .width('100%').height(FILE_ROW_HEIGHT).padding(0).fontColor(Color.Transparent)
-        .borderRadius(Radius.M).backgroundColor(this.fileRowBackground(row))
+        .borderRadius(Radius.M).backgroundColor(Color.Transparent)
         .accessibilityText(row.name).accessibilitySelected(row.openable && this.navigatorCurrent === row.path)
         .focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox()).focusOnTouch(false)
-        .onFocus((): void => { this.navigatorFocusedRow = row.path; })
-        .onBlur((): void => { if (this.navigatorFocusedRow === row.path) { this.navigatorFocusedRow = ''; } })
+        .onFocus((): void => { this.navigatorFocusedRow = row.path; this.focusFileRow(row); })
+        .onBlur((): void => { if (this.navigatorFocusedRow === row.path) { this.navigatorFocusedRow = ''; } this.blurFileRow(row); })
         .onMouse((event: MouseEvent): void => {
           if (row.openable) {
             this.fileMenuMouse(event, this.fileTarget(row), FILE_ROW_HEIGHT, this.navigatorRowFocusId(row.path));
@@ -2484,13 +2671,19 @@ export struct DesktopFilesPane {
           if (row.directory || this.onOpenFile === undefined) { this.select(row); }
           else { this.onOpenFile(row.path, row.name); }
         }).hoverEffect(HoverEffect.None)
+      this.FileLineContent(row)
+      }.layoutWeight(1).height(FILE_ROW_HEIGHT)
       this.FileLineDecoration(row)
       }.width('100%').height(FILE_ROW_HEIGHT)
+        .borderRadius(Radius.M).backgroundColor(this.fileRowBackground(row))
         .onHover((hovered: boolean): void => {
           if (hovered) { this.hoveredFileRow = row.path; }
           else if (this.hoveredFileRow === row.path) { this.hoveredFileRow = ''; }
+          this.fileRowHoverChanged(row, hovered);
         })
         .hoverEffect(HoverEffect.None)
+        // R265：真实行实例被回收/滚出/替换时释放该行租约（不订阅、不轮询）。
+        .onDisAppear((): void => { this.fileRowRowGone(row); })
     }
   }
 
@@ -2947,5 +3140,56 @@ export struct DesktopFilesPane {
     .height('100%').width('100%').backgroundColor($r('app.color.workspace_canvas'))
     // WebUI FilesBody.module.css:45 navigator 左侧 0.5px border-l3。
     .border({ width: { left: 0.5 }, color: $r('app.color.desktop_chrome_divider') })
+  }
+}
+
+/** R265 行内动作小按钮（20vp / 4vp 圆角 / 14vp 图标）：图标交给既有 DesktopPluginArtwork（allowFallback=false，生命周期随组件）；idle=iconData，hoverIconData 不同时才预热第二层并以 opacity 切换。 */
+@Component
+struct DesktopFileRowActionButton {
+  @Prop actionId: string = '';
+  @Prop label: string = '';
+  @Prop iconData: string = '';
+  @Prop hoverIconData: string = '';
+  @Prop rowPath: string = '';
+  @Prop focusScope: string = '';
+  onInvoke: (actionId: string) => void = (_actionId: string): void => {};
+  onFocusAction: (actionId: string) => void = (_actionId: string): void => {};
+  onBlurAction: (actionId: string) => void = (_actionId: string): void => {};
+  @State private hovered: boolean = false;
+
+  private hasHoverVariant(): boolean {
+    return this.hoverIconData.length > 0 && this.hoverIconData !== this.iconData;
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Center }) {
+      // 透明 labeled Button 独占焦点/命中/读屏；图标 Stack 为不截命中或焦点的纯装饰兄弟。
+      Button('', { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
+        .key('desktopFileRowAction-' + this.rowPath + '-' + this.actionId)
+        .id('desktopFileRowAction-' + this.rowPath + '-' + this.actionId + this.focusScope)
+        .width(FILE_ROW_ACTION_BUTTON).height(FILE_ROW_ACTION_BUTTON).padding(0)
+        .borderRadius(FILE_ROW_ACTION_RADIUS)
+        .backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
+        .hoverEffect(HoverEffect.None)
+        .accessibilityText(this.label)
+        .onHover((hovered: boolean): void => { this.hovered = hovered; })
+        .onFocus((): void => { this.onFocusAction(this.actionId); })
+        .onBlur((): void => { this.onBlurAction(this.actionId); })
+        // 独立可点击按钮：原生命中落在本按钮（动作条在行主列 Stack 之外，不经过主行按钮），只触发行内动作。
+        .onClick((): void => { this.onInvoke(this.actionId); })
+      Stack({ alignContent: Alignment.Center }) {
+        DesktopPluginArtwork({ icon: this.iconData, artworkSize: FILE_ROW_ACTION_ICON, allowFallback: false })
+          .opacity(this.hovered && this.hasHoverVariant() ? 0 : 1)
+          .animation({ duration: 120, curve: Curve.EaseOut })
+        if (this.hasHoverVariant()) {
+          DesktopPluginArtwork({ icon: this.hoverIconData, artworkSize: FILE_ROW_ACTION_ICON, allowFallback: false })
+            .opacity(this.hovered ? 1 : 0)
+            .animation({ duration: 120, curve: Curve.EaseOut })
+        }
+      }.width(FILE_ROW_ACTION_ICON).height(FILE_ROW_ACTION_ICON)
+        .hitTestBehavior(HitTestMode.BLOCK_DESCENDANTS).focusable(false).tabIndex(-1)
+        .accessibilityLevel('no-hide-descendants')
+    }.width(FILE_ROW_ACTION_BUTTON).height(FILE_ROW_ACTION_BUTTON)
   }
 }

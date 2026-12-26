@@ -443,7 +443,7 @@ const MUTANTS = [
     (t) => t.replace("return this.hoveredFileRow === row.path ? $r('app.color.desktop_surface_hover') : Color.Transparent;",
       "return Color.Transparent;")],
   ['行按钮缺少 hoverEffect(None)',
-    (t) => t.replace("}).hoverEffect(HoverEffect.None)\n      this.FileLineDecoration", "})\n      this.FileLineDecoration")],
+    (t) => t.replace("}).hoverEffect(HoverEffect.None)\n      this.FileLineContent(row)", "})\n      this.FileLineContent(row)")],
   ['hidden 行墨色丢失（恒主文字色）',
     (t) => t.replace("return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');",
       "return $r('sys.color.font_primary');")],

@@ -36,6 +36,7 @@ const INPUT_OVERLAY_CONTRACT = 'dshcompat/src/main/ets/InputOverlayProxy.ets';
 const INPUT_OVERLAY_SURFACE = 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets';
 // R52-1：单一代理新增的 compatPush 方法清单与默认关开关定义在协调器里。
 const COMPAT_SHADOW_COORDINATOR = 'entry/src/main/ets/desktop/DesktopCompatRuntimeCoordinator.ets';
+const FILE_ROW_PROTOCOL = 'entry/src/main/ets/desktop/DesktopFileRowActionProtocol.ets';
 const COMPAT_PUSH_METHODS = ['compatPush'];
 /*
  * 输入区浮层契约：前两项是原版 `conversation.input.overlay` 的插入桥，后两项是
@@ -173,19 +174,77 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
   }
   const proxyBlocks = Array.from(surfaceSrc.matchAll(/\.javaScriptProxy\s*\(\s*\{([\s\S]*?)\}\s*\)/g), (m) => m[1]);
   const proxyBlock = proxyBlocks.find((body) => /name:\s*'__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__'/.test(body));
-  if (proxyBlock === undefined) {
-    problems.push('overlay 必须单独注册为 __DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__，overlay 模式 methodList 只含契约四项');
+  if (proxyBlocks.length !== 1 || proxyBlock === undefined) {
+    problems.push('overlay 必须且只能注册一份 __DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__ javaScriptProxy（代理保持单一）');
   } else {
     /*
-     * R52-1 真实实现：同一单一 javaScriptProxy 的 methodList 为
-     *   overlay 模式 ? INPUT_OVERLAY_PROXY_METHODS（恒为契约四项）
-     *   : (this.settingsCompatProxyMethods?.() ?? [])（默认关空表；仅开关 true + settings 注入 compatPush）
-     * 字面锚点必须精确匹配，不允许兜底为任意数组/额外方法或绕过默认关守卫。
+     * R265：同一单一 javaScriptProxy 的 methodList 显式委托给 surfaceProxyMethods()：
+     *   · 旧 input-overlay mode 恒为 INPUT_OVERLAY_PROXY_METHODS（契约五项）；
+     *   · 旧 settings mode 仍走 settingsCompatProxyMethods()（默认关空表；仅开关 true + settings 注入 compatPush）；
+     *   · 新 file-row 仅在 conversation-node + nativeFileRowHost === true 时显式授权 compatPush；
+     *   · 其它 mode 保持 []；字面锚点钉死 methodList 委托，不允许内联任意数组兜底。
      */
     const methodListMatch = proxyBlock.match(
-      /methodList:\s*this\.inputOverlayMode\(\)\s*\?\s*INPUT_OVERLAY_PROXY_METHODS\s*:\s*\(this\.settingsCompatProxyMethods\?\.\(\)\s*\?\?\s*\[\]\)(?=\s*,\s*controller:)/);
+      /methodList:\s*this\.surfaceProxyMethods\(\)(?=\s*,\s*controller:)/);
     if (methodListMatch === null) {
-      problems.push('overlay JSProxy methodList 必须且只能为 overlay ? INPUT_OVERLAY_PROXY_METHODS : (settingsCompatProxyMethods() ?? [])');
+      problems.push('overlay JSProxy methodList 必须且只能为 this.surfaceProxyMethods()（单一代理显式授权清单）');
+    }
+    const surfaceProxyMethodsMatch = surfaceSrc.match(
+      /private surfaceProxyMethods\(\):\s*string\[\]\s*\{([\s\S]*?)\n  \}/);
+    if (surfaceProxyMethodsMatch === null) {
+      problems.push('DesktopNativePluginSurface 缺少 surfaceProxyMethods()');
+    } else {
+      const body = surfaceProxyMethodsMatch[1].replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
+      const expectedBody = 'if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; } ' +
+        'if (this.fileRowHostEnabled()) { return DESKTOP_COMPAT_PUSH_METHODS; } ' +
+        'return this.settingsCompatProxyMethods?.() ?? [];';
+      if (body !== expectedBody) {
+        problems.push('surfaceProxyMethods() 必须且只能按序为：旧 overlay 契约清单、显式 file-row opt-in 清单、旧 settingsCompatProxyMethods() 兜底');
+      }
+    }
+    const fileRowHostMatch = surfaceSrc.match(
+      /private fileRowHostEnabled\(\):\s*boolean\s*\{([\s\S]*?)\n  \}/);
+    if (fileRowHostMatch === null) {
+      problems.push('DesktopNativePluginSurface 缺少 fileRowHostEnabled()');
+    } else {
+      const body = fileRowHostMatch[1].replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
+      const expectedBody = 'return this.nativeFileRowHost === true && ' +
+        'desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE;';
+      if (body !== expectedBody) {
+        problems.push('fileRowHostEnabled() 必须且只能是：nativeFileRowHost === true 且 mode 为 conversation-node');
+      }
+    }
+    if (!/@Prop\s+@Watch\('nativeFileRowHostChanged'\)\s+nativeFileRowHost:\s*boolean\s*=\s*false;/.test(surfaceSrc)) {
+      problems.push('nativeFileRowHost 必须为默认 false 的显式 @Prop opt-in（@Watch 重载）');
+    }
+    /*
+     * R265 真机修复：file-row 出站就绪只认同一已校验文档 / 会话在当前 documentEpoch 的
+     * 独立 ready latch，不借用 conversation-node 正文 bodyReady；latch 后立即消费 pending。
+     */
+    const fileRowOutboundMatch = surfaceSrc.match(
+      /private fileRowOutboundGateOk\(\):\s*boolean\s*\{([\s\S]*?)\n  \}/);
+    if (fileRowOutboundMatch === null) {
+      problems.push('DesktopNativePluginSurface 缺少 fileRowOutboundGateOk()');
+    } else {
+      const body = fileRowOutboundMatch[1].replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
+      const expectedBody = 'if (!this.fileRowDocumentGateOk()) { return false; } ' +
+        'if (this.fileRowReadyEpoch !== this.documentEpoch) { return false; } ' +
+        'return this.current(this.revision, this.documentEpoch);';
+      if (body !== expectedBody) {
+        problems.push('fileRowOutboundGateOk() 必须且只能要求：同一已校验文档 / 会话闸门、当前 documentEpoch 的独立 fileRowReadyEpoch latch、当前代次；不得依赖正文 bodyReady');
+      }
+    }
+    const fileRowReadyOnceMatch = surfaceSrc.match(
+      /private reportFileRowReadyOnce\(rawReady:\s*string\):\s*void\s*\{([\s\S]*?)\n  \}/);
+    if (fileRowReadyOnceMatch === null) {
+      problems.push('DesktopNativePluginSurface 缺少 reportFileRowReadyOnce()');
+    } else {
+      const body = fileRowReadyOnceMatch[1];
+      const latchAt = body.indexOf('this.fileRowReadyEpoch = this.documentEpoch;');
+      const flushAt = body.indexOf('this.flushFileRowPending?.();');
+      if (latchAt < 0 || flushAt < 0 || flushAt < latchAt) {
+        problems.push('reportFileRowReadyOnce() 在 file-row ready latch 后必须立即调用 flushFileRowPending() 消费暂存请求');
+      }
     }
     const compatMethodsMatch = surfaceSrc.match(/private settingsCompatProxyMethods\(\):\s*string\[\]\s*\{([\s\S]*?)\n  \}/);
     if (compatMethodsMatch === null) {
@@ -232,12 +291,175 @@ function judgeInputOverlay(surfaceSrc, contract, entrySrc, phoneSrc, coordinator
   return problems;
 }
 
+/**
+ * R265 file-row overlay 传输门禁：
+ *   · 协议只把 event:'overlay' 作为显式白名单事件，要求 requestId 与三个布尔状态；
+ *   · Native 在发往 JS 前记录当前已核验 invoke 的 lease/request，只接纳匹配当前 lease 与
+ *     当前 invoke request 的 overlay push；
+ *   · 已收到权威 overlay push 后，旧 snapshot 不得再覆盖 modal；取消 / 新 lease / 换页 /
+ *     卸载清空 lease / invoke / overlay 跟踪与 Modal。
+ */
+function judgeFileRowOverlay(surfaceSrc, protocolSrc) {
+  const problems = [];
+  const compact = (text) => text.replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
+  const methodBody = (src, signature) => {
+    const match = src.match(new RegExp(signature + '\\s*\\{([\\s\\S]*?)\\n  \\}'));
+    return match === null ? '' : match[1];
+  };
+  const protocolFlat = compact(protocolSrc);
+  if (!/eventRaw !== 'ready' && eventRaw !== 'rows' && eventRaw !== 'result' && eventRaw !== 'overlay'/.test(protocolFlat)) {
+    problems.push("file-row 协议必须只把 overlay 加入 ready / rows / result 之外的显式事件白名单");
+  }
+  if (!/if \(event === 'overlay' && requestId\.length === 0\) \{ return fileRowEnvelopeReject\('overlay-missing-request-id'\); \}/.test(protocolFlat)) {
+    problems.push('file-row overlay 协议必须要求非空 requestId，避免串到其他调用');
+  }
+  for (const field of ['overlayVisible', 'overlayInteractive', 'overlayCloseRequested']) {
+    if (!protocolFlat.includes(`getBoolean(parsed, '${field}')`)) {
+      problems.push(`file-row overlay 协议必须严格校验 ${field} 为布尔字段`);
+    }
+  }
+  for (const field of ['overlayVisible', 'overlayInteractive', 'overlayCloseRequested']) {
+    if (!protocolSrc.includes(`,"${field}":`)) {
+      problems.push(`file-row overlay 协议重建规范 JSON 必须包含白名单字段 ${field}`);
+    }
+  }
+
+  const invoke = compact(methodBody(surfaceSrc, 'private dispatchFileRowInvoke\\(raw:\\s*string\\):\\s*void'));
+  const invokeGuard = 'if (this.fileRowLeaseId.length === 0 || check.leaseId !== this.fileRowLeaseId) { return; }';
+  const invokeGuardAt = invoke.indexOf(invokeGuard);
+  const invokeLeaseAt = invoke.indexOf('this.fileRowInvokeLeaseId = check.leaseId;');
+  const invokeRequestAt = invoke.indexOf('this.fileRowInvokeRequestId = check.requestId;');
+  const invokeEpochAt = invoke.indexOf('this.fileRowInvokeEpoch = this.documentEpoch;');
+  const invokeRunAt = invoke.indexOf("this.runFileRowBridgeScript('fileRowInvoke', check.raw);");
+  if (invokeGuardAt < 0 || invokeLeaseAt < 0 || invokeRequestAt < 0 || invokeEpochAt < 0 || invokeRunAt < 0 ||
+      invokeGuardAt > invokeLeaseAt || invokeLeaseAt > invokeRunAt || invokeRequestAt > invokeRunAt ||
+      invokeEpochAt > invokeRunAt) {
+    problems.push('dispatchFileRowInvoke() 必须只对当前已校验 lease 发起，并在发往 JS 前记录已核验 leaseId / requestId / documentEpoch');
+  }
+
+  const accept = compact(methodBody(surfaceSrc,
+    'private acceptFileRowOverlayEvent\\(check:\\s*DesktopFileRowEnvelopeCheck\\):\\s*void'));
+  const acceptRequired = [
+    'if (!this.fileRowDocumentGateOk()) { return; }',
+    'if (this.fileRowInvokeEpoch !== this.documentEpoch) { return; }',
+    'if (check.leaseId.length === 0 || check.requestId.length === 0) { return; }',
+    'if (this.fileRowLeaseId.length === 0 || check.leaseId !== this.fileRowLeaseId) { return; }',
+    'if (check.leaseId !== this.fileRowInvokeLeaseId || check.requestId !== this.fileRowInvokeRequestId) { return; }',
+    'this.fileRowOverlayEventSeen = true;',
+    'this.reportFileRowModalState(check.overlayVisible, check.overlayInteractive, check.overlayCloseRequested);'
+  ];
+  for (const snippet of acceptRequired) {
+    if (!accept.includes(snippet)) {
+      problems.push('acceptFileRowOverlayEvent() 必须同时校验文档闸门、当前 lease 与当前 invoke 同一 request，并即时上报 modal 状态');
+      break;
+    }
+  }
+
+  const fallback = compact(methodBody(surfaceSrc, 'private fileRowSnapshotModalFallbackOk\\(\\):\\s*boolean'));
+  const fallbackRequired = [
+    'if (!this.fileRowDocumentGateOk()) { return false; }',
+    'if (this.fileRowInvokeEpoch !== this.documentEpoch) { return false; }',
+    'if (this.fileRowOverlayEventSeen) { return false; }',
+    'this.fileRowLeaseId.length === 0',
+    'this.fileRowInvokeLeaseId.length === 0',
+    'this.fileRowInvokeRequestId.length === 0',
+    'return this.fileRowLeaseId === this.fileRowInvokeLeaseId;'
+  ];
+  for (const snippet of fallbackRequired) {
+    if (!fallback.includes(snippet)) {
+      problems.push('fileRowSnapshotModalFallbackOk() 必须只在当前已核验 invoke 且尚未收到权威 overlay push 时允许旧 snapshot fallback');
+      break;
+    }
+  }
+  const snapshotCall = compact(surfaceSrc).includes(
+    'if (this.fileRowSnapshotModalFallbackOk?.() === true) { ' +
+    'this.reportFileRowModalState?.(snapshot.overlayVisible, snapshot.overlayInteractive, snapshot.overlayCloseRequested); }');
+  if (!snapshotCall) {
+    problems.push('conversation-node snapshot 消费必须经 fileRowSnapshotModalFallbackOk() 守卫后才上报 modal');
+  }
+
+  const reset = compact(methodBody(surfaceSrc, 'private resetFileRowInvocationState\\(reportModal:\\s*boolean\\):\\s*void'));
+  for (const snippet of [
+    "this.fileRowLeaseId = '';", "this.fileRowInvokeLeaseId = '';", "this.fileRowInvokeRequestId = '';",
+    'this.fileRowInvokeEpoch = -1;', 'this.fileRowOverlayEventSeen = false;',
+    'this.fileRowModalVisible = false;', 'this.fileRowModalInteractive = false;'
+  ]) {
+    if (!reset.includes(snippet)) {
+      problems.push('resetFileRowInvocationState() 必须清空 lease / invoke / overlay 跟踪并归零 Modal');
+      break;
+    }
+  }
+  const clearDoc = compact(methodBody(surfaceSrc, 'private clearFileRowForDocumentChange\\(reportModal:\\s*boolean\\):\\s*void'));
+  if (!clearDoc.includes('this.resetFileRowInvocationState(reportModal);')) {
+    problems.push('clearFileRowForDocumentChange() 必须清空 lease / invoke / overlay 跟踪与 Modal');
+  }
+  const requestDispatch = compact(methodBody(surfaceSrc, 'private dispatchFileRowRequest\\(raw:\\s*string\\):\\s*void'));
+  if ((requestDispatch.split('this.resetFileRowInvocationState?.(true);').length - 1) < 2 ||
+      !requestDispatch.includes('this.fileRowLeaseId = check.leaseId;')) {
+    problems.push('dispatchFileRowRequest() 新 lease 与匹配的 cancel 必须清空旧 invoke 跟踪与 Modal');
+  }
+  const compat = compact(methodBody(surfaceSrc, 'private fileRowCompatPushFromProxy\\(raw:\\s*string\\):\\s*void'));
+  if (!compat.includes("if (check.event === 'overlay') { this.acceptFileRowOverlayEvent(check); return; }")) {
+    problems.push("fileRowCompatPushFromProxy() 必须把 overlay 事件交给 acceptFileRowOverlayEvent() 消费");
+  }
+  // R265：无正文但独立 Modal 可见可点 / 纯 toast 仅可见穿透（仅 file-row opt-in）。
+  if (!/@State\s+private\s+fileRowModalVisible:\s*boolean\s*=\s*false;/.test(surfaceSrc) ||
+      !/@State\s+private\s+fileRowModalInteractive:\s*boolean\s*=\s*false;/.test(surfaceSrc)) {
+    problems.push('fileRowModalVisible / fileRowModalInteractive 必须为 @State，verified overlay 才能更新 ArkWeb 属性而不重建 WebView');
+  }
+  const modalTrusted = compact(methodBody(surfaceSrc, 'private fileRowModalTrusted\\(\\):\\s*boolean'));
+  for (const snippet of [
+    'if (this.fileRowDocumentGateOk() !== true) { return false; }',
+    'if (this.fileRowInvokeEpoch !== this.documentEpoch) { return false; }',
+    'if (this.fileRowLeaseId.length === 0 || this.fileRowLeaseId !== this.fileRowInvokeLeaseId) { return false; }',
+    'return this.fileRowInvokeRequestId.length > 0;'
+  ]) {
+    if (!modalTrusted.includes(snippet)) {
+      problems.push('fileRowModalTrusted() 必须绑定同一已校验文档 / 会话 / opt-in、当前 invoke 代次与当前 lease');
+      break;
+    }
+  }
+  const modalVisibleHelper = compact(methodBody(surfaceSrc, 'private fileRowWebModalVisible\\(\\):\\s*boolean'));
+  if (!modalVisibleHelper.includes('return this.fileRowModalVisible === true && this.fileRowModalTrusted();')) {
+    problems.push('fileRowWebModalVisible() 必须只绑定可信 fileRowModalVisible');
+  }
+  const modalInteractiveHelper = compact(methodBody(surfaceSrc, 'private fileRowWebModalInteractive\\(\\):\\s*boolean'));
+  if (!modalInteractiveHelper.includes(
+    'return this.fileRowWebModalVisible() && this.fileRowModalInteractive === true && !this.hiddenProbeSurface;')) {
+    problems.push('fileRowWebModalInteractive() 必须绑定 visible && interactive && !hiddenProbeSurface');
+  }
+  const webOpacity = compact(methodBody(surfaceSrc, 'private webOpacity\\(\\):\\s*number'));
+  if (!webOpacity.includes('if (this.fileRowHostEnabled?.() === true) { return this.fileRowWebModalVisible() ? 1 : 0; }')) {
+    problems.push('file-row opt-in 的 webOpacity 必须只绑定可信 fileRowModalVisible，不得依赖正文 bodyReady');
+  }
+  const webHit = compact(methodBody(surfaceSrc, 'private webHitTest\\(\\):\\s*HitTestMode'));
+  if (!webHit.includes('if (this.fileRowHostEnabled?.() === true) { ' +
+    'return this.fileRowWebModalInteractive() ? HitTestMode.Default : HitTestMode.None; }')) {
+    problems.push('file-row opt-in 的 webHitTest 必须绑定 visible && interactive && !hiddenProbeSurface，纯 toast 仍穿透');
+  }
+  for (const [label, signature] of [
+    ['webAccessible', 'private webAccessible\\(\\):\\s*boolean'],
+    ['webFocusable', 'private webFocusable\\(\\):\\s*boolean'],
+  ]) {
+    const body = compact(methodBody(surfaceSrc, signature));
+    if (!body.includes('if (this.fileRowHostEnabled?.() === true) { return this.fileRowWebModalInteractive(); }')) {
+      problems.push(`file-row opt-in 的 ${label} 必须绑定 visible && interactive && !hiddenProbeSurface`);
+    }
+  }
+  const statusOverlay = compact(methodBody(surfaceSrc, 'private statusOverlay\\(\\)'));
+  if (!statusOverlay.includes('!(this.fileRowHostEnabled?.() === true && this.fileRowWebModalVisible())')) {
+    problems.push('file-row opt-in 的独立 Modal 可见时不得被普通空态 / 加载 / 失败状态卡遮挡');
+  }
+  return problems;
+}
+
 const selfTest = process.argv.includes('--self-test');
 const srcs = {};
 const problems = [];
 const inputOverlayContract = readFileSync(join(ROOT, INPUT_OVERLAY_CONTRACT), 'utf8');
 const inputOverlaySurface = readFileSync(join(ROOT, INPUT_OVERLAY_SURFACE), 'utf8');
 const inputOverlayCoordinator = readFileSync(join(ROOT, COMPAT_SHADOW_COORDINATOR), 'utf8');
+const fileRowProtocol = readFileSync(join(ROOT, FILE_ROW_PROTOCOL), 'utf8');
 /*
  * 【2026-11-16 追加：生成清单比对】methodList 与 bridges 是两份人工清单，
  * 漂移方向有两个（漏登记 / 多定义）。定义侧已由 gen-bridge-methods.mjs 生成清单，
@@ -259,6 +481,7 @@ for (const [mod, rel] of Object.entries(FILES)) {
   }
 }
 problems.push(...judgeInputOverlay(inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator));
+problems.push(...judgeFileRowOverlay(inputOverlaySurface, fileRowProtocol));
 
 if (!selfTest) {
   if (problems.length > 0) {
@@ -274,7 +497,8 @@ if (!selfTest) {
 let ok = true;
 console.log('--self-test：变异体必须判红 --');
 const baseline = judge(srcs.entry).concat(
-  judgeInputOverlay(inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator));
+  judgeInputOverlay(inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator),
+  judgeFileRowOverlay(inputOverlaySurface, fileRowProtocol));
 console.log(`  基线：${baseline.length} 处问题（应为 0）`);
 if (baseline.length !== 0) { ok = false; }
 for (const [label, mutated] of [
@@ -302,9 +526,34 @@ for (const [label, mutatedSurface, mutatedContract, mutatedEntry, mutatedPhone, 
     'submitInputRightAction(snapshot: string, text: number): boolean {'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   // R52-1：compatPush 单一代理接线必须按真实实现钉死（默认关 / 仅设置模式 / 仅 compatPush）。
   ['methodList 非 overlay 分支退回空表（丢 compatPush）', inputOverlaySurface.replace(
-    '(this.settingsCompatProxyMethods?.() ?? [])', '[]'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+    'this.settingsCompatProxyMethods?.() ?? []', '[]'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['methodList 非 overlay 分支绕过 settingsCompatProxyMethods', inputOverlaySurface.replace(
-    '(this.settingsCompatProxyMethods?.() ?? [])', "DESKTOP_COMPAT_PUSH_METHODS"), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+    'this.settingsCompatProxyMethods?.() ?? []', 'DESKTOP_COMPAT_PUSH_METHODS'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['旧 settings 模式不再走 settingsCompatProxyMethods 兜底', inputOverlaySurface.replace(
+    'return this.settingsCompatProxyMethods?.() ?? [];', 'return [];'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['file-row 授权分支混入额外方法', inputOverlaySurface.replace(
+    'if (this.fileRowHostEnabled()) { return DESKTOP_COMPAT_PUSH_METHODS; }',
+    "if (this.fileRowHostEnabled()) { return [...DESKTOP_COMPAT_PUSH_METHODS, 'extraBridge']; }"),
+    inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['file-row 授权绕过显式 opt-in', inputOverlaySurface.replace(
+    'return this.nativeFileRowHost === true &&',
+    'return true &&'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['file-row 出站就绪退回正文 bodyReady', inputOverlaySurface.replace(
+    'if (this.fileRowReadyEpoch !== this.documentEpoch) { return false; }',
+    'if (!this.bodyReady) { return false; }'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['file-row 出站不要求独立 ready latch', inputOverlaySurface.replace(
+    'if (this.fileRowReadyEpoch !== this.documentEpoch) { return false; }',
+    ''), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['file-row ready latch 后不消费 pending', inputOverlaySurface.replace(
+    '    // ready latch 后立即消费暂存请求；不依赖正文快照 ready / bodyReady，也不新增轮询。\n    this.flushFileRowPending?.();',
+    ''), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['旧原始三元式 methodList 绕过显式授权清单', inputOverlaySurface.replace(
+    'methodList: this.surfaceProxyMethods()',
+    'methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? [])'),
+    inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+  ['新增第二份 javaScriptProxy 代理', inputOverlaySurface +
+    "\n.javaScriptProxy({ object: this.inputOverlayBridge, name: '__DSHM_NATIVE_PLUGIN_INPUT_OVERLAY_2__', methodList: [], controller: this.controller })",
+    inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['compatPush 清单混入额外方法', inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone,
     inputOverlayCoordinator.replace("DESKTOP_COMPAT_PUSH_METHODS: string[] = ['compatPush'];", "DESKTOP_COMPAT_PUSH_METHODS: string[] = ['compatPush', 'extraBridge'];")],
   ['compatPush 方法清单为空', inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone,
@@ -318,7 +567,9 @@ for (const [label, mutatedSurface, mutatedContract, mutatedEntry, mutatedPhone, 
   ['特征开关默认改 false', inputOverlaySurface, inputOverlayContract, srcs.entry, srcs.phone,
     inputOverlayCoordinator.replace('DESKTOP_COMPAT_SHADOW_ENABLED: boolean = true;', 'DESKTOP_COMPAT_SHADOW_ENABLED: boolean = false;')],
   ['overlay 分支混入 compatPush', inputOverlaySurface.replace(
-    'this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS :', "this.inputOverlayMode() ? [...INPUT_OVERLAY_PROXY_METHODS, 'compatPush'] :"), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
+    'if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; }',
+    "if (this.inputOverlayMode()) { return [...INPUT_OVERLAY_PROXY_METHODS, 'compatPush']; }"),
+    inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['删掉 bridge.compatPush 方法', inputOverlaySurface.replace(
     'compatPush(json: string): void {', 'compatPushDisabled(json: string): void {'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
   ['bridge 混入第二条代理方法', inputOverlaySurface.replace(
@@ -326,6 +577,39 @@ for (const [label, mutatedSurface, mutatedContract, mutatedEntry, mutatedPhone, 
     '  extraBridge(json: string): void {}\n\n  bindCompatPush(handler: (raw: string) => void): void {'), inputOverlayContract, srcs.entry, srcs.phone, inputOverlayCoordinator],
 ]) {
   const judged = judgeInputOverlay(mutatedSurface, mutatedContract, mutatedEntry, mutatedPhone, mutatedCoordinator);
+  const red = judged.length > 0;
+  console.log(`  ${red ? '✅' : '❌'} ${label} ⇒ ${red ? `判红（${judged.length} 处）` : '未判红（门禁没牙）'}`);
+  if (!red) { ok = false; }
+}
+for (const [label, mutatedSurface, mutatedProtocol] of [
+  ['file-row invoke 未在发往 JS 前记录 request', inputOverlaySurface.replace(
+    '    this.fileRowInvokeRequestId = check.requestId;\n', ''), fileRowProtocol],
+  ['file-row invoke 未校验当前已核验 lease', inputOverlaySurface.replace(
+    '    if (this.fileRowLeaseId.length === 0 || check.leaseId !== this.fileRowLeaseId) { return; }\n', ''),
+    fileRowProtocol],
+  ['file-row overlay 未绑定当前 invoke request', inputOverlaySurface.replace(
+    '    if (check.leaseId !== this.fileRowInvokeLeaseId || check.requestId !== this.fileRowInvokeRequestId) { return; }\n', ''),
+    fileRowProtocol],
+  ['file-row overlay 未校验当前文档代次', inputOverlaySurface.replace(
+    '    if (this.fileRowInvokeEpoch !== this.documentEpoch) { return; }\n', ''), fileRowProtocol],
+  ['file-row snapshot fallback 可被过期状态覆盖', inputOverlaySurface.replace(
+    '    if (this.fileRowOverlayEventSeen) { return false; }\n', ''), fileRowProtocol],
+  ['取消/新 lease 不清空 invoke 跟踪', inputOverlaySurface.replace(
+    "    this.fileRowInvokeLeaseId = '';\n    this.fileRowInvokeRequestId = '';\n", ''), fileRowProtocol],
+  ['file-row 协议不再接纳 overlay 事件', inputOverlaySurface,
+    fileRowProtocol.replace(" && eventRaw !== 'overlay'", '')],
+  ['file-row overlay 协议丢失 requestId 绑定', inputOverlaySurface, fileRowProtocol.replace(
+    "  if (event === 'overlay' && requestId.length === 0) {\n    return fileRowEnvelopeReject('overlay-missing-request-id');\n  }\n", '')],
+  ['无正文 file-row Modal 可见退回 bodyReady', inputOverlaySurface.replace(
+    'if (this.fileRowHostEnabled?.() === true) {\n      return this.fileRowWebModalVisible() ? 1 : 0;\n    }',
+    'if (this.fileRowHostEnabled?.() === true) {\n      return this.bodyReady ? 1 : 0;\n    }'), fileRowProtocol],
+  ['file-row 纯 toast 仍接管命中', inputOverlaySurface.replace(
+    'return this.fileRowWebModalInteractive() ? HitTestMode.Default : HitTestMode.None;',
+    'return this.fileRowWebModalVisible() ? HitTestMode.Default : HitTestMode.None;'), fileRowProtocol],
+  ['file-row 独立 Modal 可见仍被普通状态卡遮挡', inputOverlaySurface.replace(
+    '!(this.fileRowHostEnabled?.() === true && this.fileRowWebModalVisible())', 'true'), fileRowProtocol],
+]) {
+  const judged = judgeFileRowOverlay(mutatedSurface, mutatedProtocol);
   const red = judged.length > 0;
   console.log(`  ${red ? '✅' : '❌'} ${label} ⇒ ${red ? `判红（${judged.length} 处）` : '未判红（门禁没牙）'}`);
   if (!red) { ok = false; }

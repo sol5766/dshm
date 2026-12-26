@@ -337,7 +337,7 @@ function surfaceHandshakeFixture(source) {
       'sendInputOverlayStateIfNeeded', 'pushNodeGeometryOnDocument', 'composerSeatRectsChanged',
       'publishChatBodySlots', 'publishComposerSeats', 'reportSidebarSlots', 'reportSidebarPanelSlots',
       'reportForgeReview', 'consumeOriginalCommandDraft', 'consumeSidebarAction', 'consumeAttachmentRequest',
-      'applyDockTabMenuSnapshot', 'applyOverlaySnapshot']) host[name] = () => {};
+      'applyDockTabMenuSnapshot', 'applyOverlaySnapshot', 'clearFileRowForDocumentChange']) host[name] = () => {};
     const fail = host.fail.bind(host);
     host.fail = () => { log.failures++; fail(); };
     const tick = async () => {
@@ -7891,9 +7891,11 @@ function checkComposerDockSeat(source, nativeSource = nativeSurface, paneSource 
     'ArkUI must withdraw the dock height on reset');
   assert.ok(nativeSource.includes('this.resetComposerDockHeight();'),
     'restart / unload must withdraw any previously reported dock height');
-  const exactReport = nativeSource.slice(nativeSource.indexOf('if (this.inputOverlayMode()) {'),
-    nativeSource.indexOf('if (this.inputOverlayMode()) {') + 1800);
-  assert.ok(exactReport.includes('exact ? this.sessionId : \'\', exact ? snapshot.composerDockHeight : 0'),
+  const dockReportLine = "this.publishComposerDockHeight(exact ? this.sessionId : '', exact ? snapshot.composerDockHeight : 0);";
+  const dockReportAt = nativeSource.indexOf(dockReportLine);
+  const dockGateAt = dockReportAt >= 0 ? nativeSource.lastIndexOf('if (this.inputOverlayMode()) {', dockReportAt) : -1;
+  const exactReport = dockGateAt >= 0 ? nativeSource.slice(dockGateAt, dockGateAt + 1800) : '';
+  assert.ok(exactReport.includes(dockReportLine),
     'ArkUI must only report dock height for an exact, ready, error-free session');
 
   // 命中区域：宿主只把精确会话 + ready 槽的实测矩形放进 responseRegion。
@@ -10016,12 +10018,20 @@ function checkInputTriggerSurfaceStartup(source) {
 }
 
 function checkInputOverlayProxyScope(source, proxySource = inputOverlayProxy) {
-  const modeStart = source.indexOf('  private inputOverlayMode(): boolean {');
-  const modeEnd = source.indexOf('\n  private fileActionsMode(): boolean {', modeStart);
-  assert.ok(modeStart >= 0 && modeEnd > modeStart, 'input-overlay mode predicate must stay extractable');
-  const modeMethod = source.slice(modeStart, modeEnd);
+  const methodSlice = (name) => {
+    const start = source.indexOf(`  private ${name}(`);
+    const end = start >= 0 ? source.indexOf('\n  }', start) : -1;
+    assert.ok(start >= 0 && end > start, `proxy scope method ${name} must stay extractable`);
+    return source.slice(start, end + 4);
+  };
+  const modeMethod = methodSlice('inputOverlayMode');
+  const settingsMethods = methodSlice('settingsCompatProxyMethods');
+  const fileRowHostMethod = methodSlice('fileRowHostEnabled');
+  const surfaceProxyMethod = methodSlice('surfaceProxyMethods');
   const methodListMatch = source.match(/\.javaScriptProxy\(\{ object: this\.inputOverlayBridge,[\s\S]*?methodList: ([^,]+), controller: this\.controller \}\)/);
   assert.ok(methodListMatch, 'input-overlay bridge must retain a scoped javaScriptProxy method list');
+  assert.equal(methodListMatch[1], 'this.surfaceProxyMethods()',
+    'single javaScriptProxy must route through the shared opt-in mode gate');
   const methodListExpression = methodListMatch[1];
   const methodNamesMatch = proxySource.match(/export const INPUT_OVERLAY_PROXY_METHODS: string\[\] = \[([\s\S]*?)\];/);
   assert.ok(methodNamesMatch, 'input-overlay proxy allowlist must remain explicit');
@@ -10029,24 +10039,40 @@ function checkInputOverlayProxyScope(source, proxySource = inputOverlayProxy) {
   assert.deepEqual(methods, ['captureInputOverlay', 'insertInputOverlayText',
     'captureInputRightAction', 'submitInputRightAction', 'setInputRightPreedit'],
     'overlay capture / conditional insert, one-shot right-slot action and synthetic preedit test bridge belong on the proxy');
+  const pushMethods = ['compatPush'];
 
-  const ModeSurface = runInNewContext(stripTypeScriptTypes(`class InputOverlayModeSurface {\n${modeMethod}\n}\nInputOverlayModeSurface`, {
-    mode: 'strip',
-  }), {
+  const ModeSurface = runInNewContext(stripTypeScriptTypes(
+    `class InputOverlayModeSurface {\n  mode = '';\n  nativeFileRowHost = false;\n${modeMethod}\n${settingsMethods}\n${fileRowHostMethod}\n${surfaceProxyMethod}\n}\nInputOverlayModeSurface`, {
+      mode: 'strip',
+    }), {
     ...modeConstants,
+    INPUT_OVERLAY_PROXY_METHODS: methods,
+    DESKTOP_COMPAT_SHADOW_ENABLED: true,
+    DESKTOP_COMPAT_PUSH_METHODS: pushMethods,
     desktopNativePluginSurfaceMode: nativeModeFunction(source),
   });
-  for (const mode of ['input-overlay', 'settings', 'shell-overlay', 'native-menu', 'command-menu', 'another-surface']) {
+  const scopedMethods = (mode, nativeFileRowHost = false) => {
     const surface = new ModeSurface();
     surface.mode = mode;
-    // Evaluate against a surface with the extracted production predicate.
-    const scoped = runInNewContext(`(function(){return ${methodListExpression}}).call(surface)`, {
+    surface.nativeFileRowHost = nativeFileRowHost;
+    return runInNewContext(`(function(){return ${methodListExpression}}).call(surface)`, {
       INPUT_OVERLAY_PROXY_METHODS: methods,
       surface,
     }, { timeout: 1000 });
-    assert.equal(JSON.stringify(scoped), JSON.stringify(mode === 'input-overlay' ? methods : []),
-      `proxy methods must be exposed only in input-overlay mode (${mode})`);
+  };
+  for (const mode of ['input-overlay', 'settings', 'shell-overlay', 'native-menu', 'command-menu', 'another-surface']) {
+    const expected = mode === 'input-overlay' ? methods : (mode === 'settings' ? pushMethods : []);
+    assert.equal(JSON.stringify(scopedMethods(mode)), JSON.stringify(expected),
+      `proxy methods must match the scoped mode contract (${mode})`);
   }
+  assert.equal(JSON.stringify(scopedMethods(modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE, true)),
+    JSON.stringify(pushMethods), 'file-row opt-in exposes only compatPush in conversation-node');
+  assert.equal(JSON.stringify(scopedMethods(modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE, false)),
+    '[]', 'conversation-node without explicit opt-in keeps the proxy method list empty');
+  assert.equal(JSON.stringify(scopedMethods(modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_ASSISTANT_ACTIONS, true)),
+    '[]', 'file-row opt-in must not expose compatPush outside conversation-node');
+  assert.equal(JSON.stringify(scopedMethods('input-overlay', true)), JSON.stringify(methods),
+    'input-overlay still owns the proxy method list even when file-row opt-in is set');
 }
 
 function checkInputOverlayProxyMethods(source) {
@@ -13535,8 +13561,8 @@ function checkInputOverlayRightFocusRestore(source) {
 
 /**
  * 输入浮层真实触控焦点门禁：
- *   · ArkWeb 的按下即 requestFocus 只能服务于 input-overlay 浮层，其它宿主形态不得在
- *     触摸按下时抢走原生焦点（输入浮层内联编辑器依赖先获焦，避免获焦重置 DOM 焦点）；
+ *   · ArkWeb 的按下即 requestFocus 只能服务于 input-overlay 浮层，或显式 opt-in 且已退出隐藏探针态的
+ *     file-row 原版可交互 Modal；其它宿主形态不得在触摸按下时抢走原生焦点；
  *   · 必须保留 alive / 已有焦点去重 / webFocusable 门，按下接线只在 TouchType.Down；
  *   · focusOnTouch 也必须限定在浮层形态，禁止无条件 focusOnTouch(true)。
  */
@@ -13548,6 +13574,11 @@ function checkInputOverlayTouchFocus(nativeSource = nativeSurface) {
     'the touch focus helper must require the surface to be alive');
   assert.ok(focusBody.includes('!this.inputOverlayMode()'),
     'the touch requestFocus helper must stay limited to input-overlay mode');
+  assert.ok(focusBody.includes('if (!this.alive || (!this.inputOverlayMode() && this.fileRowFocusAllowed?.() !== true) || this.pageWebFocused || !this.webFocusable()) { return; }'),
+    'requestFocus must stay limited to input-overlay or opt-in file-row interactive modal');
+  const fileRowFocus = methodBodyOf(nativeSource, 'private fileRowFocusAllowed(): boolean {').replace(/\s+/g, ' ');
+  assert.ok(fileRowFocus.includes('return this.fileRowHostEnabled?.() === true && !this.hiddenProbeSurface;'),
+    'file-row press focus must require host opt-in and a non-hidden interactive carrier');
   assert.ok(focusBody.includes('this.pageWebFocused'),
     'the touch focus helper must skip when the page already owns focus');
   assert.ok(focusBody.includes('!this.webFocusable()'),
@@ -14037,102 +14068,110 @@ function checkFileActionArtwork(source, surfaceSource = nativeSurface, pageSourc
   'SVG artwork must pass desktopPluginSvg and fallback-free rows must only show decoded pixels');
 }
 
+/** R258 / R262 / R265 共用的小型页面 VM：假 DOM、假 React root、SVG 序列化与图标前景，不引入新框架。 */
+function createFileActionPageVm() {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const HTML_NS = 'http://www.w3.org/1999/xhtml';
+  const icon = { roots: [], unmounts: 0 };
+  const makeNode = (tag, ns) => {
+    const attrs = new Map();
+    return { nodeType: 1, localName: tag, namespaceURI: ns, childNodes: [],
+      get attributes() { return Array.from(attrs, ([name, value]) => ({ name, value })); },
+      setAttribute(name, value) { attrs.set(name, String(value)); },
+      getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; } };
+  };
+  const serialize = (node) => node.nodeType === 3 ? node.nodeValue : '<' + node.localName +
+    node.attributes.map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>' +
+    node.childNodes.map(serialize).join('') + '</' + node.localName + '>';
+  class XMLSerializer { serializeToString(node) { return serialize(node); } }
+  const render = (element, parent, ns) => {
+    if (element === null || element === undefined || typeof element === 'boolean') return;
+    if (Array.isArray(element)) { element.forEach((child) => render(child, parent, ns)); return; }
+    if (typeof element !== 'object') { parent.childNodes.push({ nodeType: 3, nodeValue: String(element) }); return; }
+    const { type, props = {}, children = [] } = element;
+    if (type === 'Fragment') { children.forEach((child) => render(child, parent, ns)); return; }
+    if (typeof type === 'function') {
+      if (!(type.prototype && type.prototype.render)) {
+        render(type({ ...props, children: children.length === 1 ? children[0] : children }), parent, ns);
+        return;
+      }
+      const instance = new type(props);
+      let output;
+      try { output = instance.render(); } catch (error) {
+        instance.state = { ...(instance.state || {}), ...(type.getDerivedStateFromError ? type.getDerivedStateFromError(error) : {}) };
+        output = instance.render();
+      }
+      render(output, parent, ns);
+      return;
+    }
+    if (typeof type !== 'string') return;
+    const next = type === 'svg' || ns === SVG_NS ? SVG_NS : HTML_NS;
+    const node = makeNode(type, next);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === 'key' || key === 'children' || value == null || value === false) continue;
+      node.setAttribute(key === 'className' ? 'class' : key, value === true ? '' : String(value));
+    }
+    parent.childNodes.push(node);
+    children.forEach((child) => render(child, node, next));
+  };
+  class FakeComponent { constructor(props) { this.props = props; this.state = {}; } }
+  const React = { Fragment: 'Fragment', Component: FakeComponent,
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useReducer: (_reducer, initial) => [initial, () => {}], useEffect: () => {}, useCallback: (cb) => cb };
+  const moduleRequire = (id) => id === 'react' ? React
+    : id === 'react-dom/client' ? { createRoot: (host) => {
+      icon.roots.push(host);
+      return { render: (element) => {
+        host.childNodes.length = 0;
+        if (element !== null && element !== undefined) render(element, host, HTML_NS);
+      }, unmount: () => { icon.unmounts++; host.childNodes.length = 0; } };
+    } }
+    : id === 'react-dom' ? { flushSync: (run) => run() } : undefined;
+  const rootAttributes = new Map();
+  const root = {
+    setAttribute: (name, value) => rootAttributes.set(name, value),
+    removeAttribute: (name) => rootAttributes.delete(name),
+    getAttribute: (name) => (rootAttributes.has(name) ? rootAttributes.get(name) : null),
+  };
+  const styles = [];
+  const head = {
+    appendChild: (node) => { styles.push(node); node.parentNode = head; },
+    removeChild: (node) => { if (node !== null && node.parentNode === head) node.parentNode = null; },
+  };
+  const document = {
+    documentElement: root,
+    head,
+    body: null,
+    createElement: (tag) => ({
+      tagName: String(tag).toUpperCase(),
+      dataset: {},
+      textContent: '',
+      parentNode: null,
+      removed: 0,
+      remove() {
+        this.removed++;
+        if (this.parentNode !== null) this.parentNode.removeChild(this);
+      },
+    }),
+    implementation: { createHTMLDocument: () => ({ createElement: () => makeNode('div', HTML_NS) }) },
+    querySelector: (selector) => {
+      if (selector === '[role="dialog"][aria-modal="true"]') return null;
+      if (selector === '[role="alert"][style*="--dsh-toast-hold"]') return null;
+      return null;
+    },
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return { icon, moduleRequire, document, styles, XMLSerializer, h: React.createElement };
+}
+
 async function checkFileActionsReactive(source) {
   const makeRig = () => {
     const sessionId = 'file-actions-session';
     const row = { path: '/work/README.md', root: '/work', isDir: false };
-    const SVG_NS = 'http://www.w3.org/2000/svg';
-    const HTML_NS = 'http://www.w3.org/1999/xhtml';
-    const icon = { roots: [], unmounts: 0 };
-    const makeNode = (tag, ns) => {
-      const attrs = new Map();
-      return { nodeType: 1, localName: tag, namespaceURI: ns, childNodes: [],
-        get attributes() { return Array.from(attrs, ([name, value]) => ({ name, value })); },
-        setAttribute(name, value) { attrs.set(name, String(value)); },
-        getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; } };
-    };
-    const serialize = (node) => node.nodeType === 3 ? node.nodeValue : '<' + node.localName +
-      node.attributes.map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>' +
-      node.childNodes.map(serialize).join('') + '</' + node.localName + '>';
-    class XMLSerializer { serializeToString(node) { return serialize(node); } }
-    const render = (element, parent, ns) => {
-      if (element === null || element === undefined || typeof element === 'boolean') return;
-      if (Array.isArray(element)) { element.forEach((child) => render(child, parent, ns)); return; }
-      if (typeof element !== 'object') { parent.childNodes.push({ nodeType: 3, nodeValue: String(element) }); return; }
-      const { type, props = {}, children = [] } = element;
-      if (type === 'Fragment') { children.forEach((child) => render(child, parent, ns)); return; }
-      if (typeof type === 'function') {
-        if (!(type.prototype && type.prototype.render)) {
-          render(type({ ...props, children: children.length === 1 ? children[0] : children }), parent, ns);
-          return;
-        }
-        const instance = new type(props);
-        let output;
-        try { output = instance.render(); } catch (error) {
-          instance.state = { ...(instance.state || {}), ...(type.getDerivedStateFromError ? type.getDerivedStateFromError(error) : {}) };
-          output = instance.render();
-        }
-        render(output, parent, ns);
-        return;
-      }
-      if (typeof type !== 'string') return;
-      const next = type === 'svg' || ns === SVG_NS ? SVG_NS : HTML_NS;
-      const node = makeNode(type, next);
-      for (const [key, value] of Object.entries(props)) {
-        if (key === 'key' || key === 'children' || value == null || value === false) continue;
-        node.setAttribute(key === 'className' ? 'class' : key, value === true ? '' : String(value));
-      }
-      parent.childNodes.push(node);
-      children.forEach((child) => render(child, node, next));
-    };
-    class FakeComponent { constructor(props) { this.props = props; this.state = {}; } }
-    const React = { Fragment: 'Fragment', Component: FakeComponent,
-      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-      useReducer: (_reducer, initial) => [initial, () => {}], useEffect: () => {}, useCallback: (cb) => cb };
-    const moduleRequire = (id) => id === 'react' ? React
-      : id === 'react-dom/client' ? { createRoot: (host) => {
-        icon.roots.push(host);
-        return { render: (element) => {
-          host.childNodes.length = 0;
-          if (element !== null && element !== undefined) render(element, host, HTML_NS);
-        }, unmount: () => { icon.unmounts++; host.childNodes.length = 0; } };
-      } }
-      : id === 'react-dom' ? { flushSync: (run) => run() } : undefined;
-    const rootAttributes = new Map();
-    const root = {
-      setAttribute: (name, value) => rootAttributes.set(name, value),
-      removeAttribute: (name) => rootAttributes.delete(name),
-      getAttribute: (name) => (rootAttributes.has(name) ? rootAttributes.get(name) : null),
-    };
-    const styles = [];
-    const head = {
-      appendChild: (node) => { styles.push(node); node.parentNode = head; },
-      removeChild: (node) => { if (node !== null && node.parentNode === head) node.parentNode = null; },
-    };
-    const document = {
-      documentElement: root,
-      head,
-      body: null,
-      createElement: (tag) => ({
-        tagName: String(tag).toUpperCase(),
-        textContent: '',
-        parentNode: null,
-        removed: 0,
-        remove() {
-          this.removed++;
-          if (this.parentNode !== null) this.parentNode.removeChild(this);
-        },
-      }),
-      implementation: { createHTMLDocument: () => ({ createElement: () => makeNode('div', HTML_NS) }) },
-      querySelector: (selector) => {
-        if (selector === '[role="dialog"][aria-modal="true"]') return null;
-        if (selector === '[role="alert"][style*="--dsh-toast-hold"]') return null;
-        return null;
-      },
-      querySelectorAll: () => [],
-      addEventListener() {},
-      removeEventListener() {},
-    };
+    const vm = createFileActionPageVm();
+    const { document, styles, icon, h, moduleRequire, XMLSerializer } = vm;
     let registry = [];
     let mounted = sessionId;
     const subscribers = new Set();
@@ -14180,7 +14219,7 @@ async function checkFileActionsReactive(source) {
       ctx,
     };
     return {
-      sessionId, row, document, styles, spies, fixture, icon, h: React.createElement,
+      sessionId, row, document, styles, spies, fixture, icon, h,
       register: (action) => { registry = [...registry, action]; emit(); },
       dispose: (id) => { registry = registry.filter((action) => action.id !== id); emit(); },
       removeSilently: (id) => { registry = registry.filter((action) => action.id !== id); },
@@ -14348,6 +14387,297 @@ async function checkFileActionsReactive(source) {
   assert.equal(unloadState.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined);
   assert.equal(unloadRig.styles.length, 1);
   assert.equal(unloadRig.styles[0].removed, 1);
+}
+
+/**
+ * R265 file-row Web bridge 行为回放（与 Native DesktopFileRowActionProtocol 的真实协议逐字段对齐）：
+ *   conversation-node + __DSHM_NATIVE_FILE_ROW_HOST__===true 才挂 fileRowRequest/fileRowInvoke；
+ *   lease/cancel 走 { kind, leaseId, sessionId, root, path, isDir }，invoke 走 { leaseId, requestId, actionId }；
+ *   回包只认 compatPush 的 { kind:'dshm-file-row-v1', event:'ready'|'rows'|'result', ... }。
+ * 复用 R258/R262 的页面 VM 和假 React/SVG；旧实现缺桥时自然判红。
+ */
+async function checkFileRowActionsBridge(source) {
+  const TAG = 'dshm-file-row-v1';
+  const SESSION = 'file-row-session';
+  const ROOT = '/work';
+  const ROW_PATH = '/work/README.md';
+  const OTHER_PATH = '/work/OTHER.md';
+  const ICON_PREFIX = 'data:image/svg+xml;base64,';
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  const createRig = (options = {}) => {
+    const sessionId = options.sessionId ?? SESSION;
+    const vm = createFileActionPageVm();
+    const pushes = [];
+    const sink = { compatPush(text) { pushes.push(typeof text === 'string' ? JSON.parse(text) : text); } };
+    let registry = [];
+    const subscribers = new Set();
+    const service = {
+      getFileActions: () => registry.slice().sort((left, right) => (left.order ?? 0) - (right.order ?? 0)),
+      subscribe: (listener) => {
+        const token = { listener };
+        subscribers.add(token);
+        return () => subscribers.delete(token);
+      },
+    };
+    const emit = () => { for (const token of [...subscribers]) token.listener(); };
+    const ctx = {
+      slots: { entries: () => [], entriesOfSlot: () => [], subscribe: () => () => {}, inject: (_name, fn) => fn(), register: () => () => {} },
+      sidebarRight: { mounted: { getSnapshot: () => sessionId }, actionsFor: (id) => (id === sessionId ? {} : undefined) },
+      get: (name) => (name === 'betterSidebar' ? service : undefined),
+    };
+    const globals = {
+      document: vm.document,
+      TextEncoder,
+      btoa: (input) => Buffer.from(input, 'binary').toString('base64'),
+      XMLSerializer: vm.XMLSerializer,
+      getComputedStyle: () => ({
+        display: 'block', visibility: 'visible', opacity: '1', pointerEvents: 'auto', color: '#112233',
+        getPropertyValue: (name) => (name === '--dsw-alias-label-primary' ? '#112233' : ''),
+      }),
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: sessionId,
+      __DSHM_NATIVE_PLUGIN_ASSISTANT_TARGET__: { messageId: 'reply', turn: 4, seq: 20 },
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      __DSHM_NATIVE_PLUGIN_INPUT_OVERLAY__: sink,
+      setTimeout: () => 1,
+      clearTimeout() {},
+    };
+    if (Object.hasOwn(options, 'host')) globals.__DSHM_NATIVE_FILE_ROW_HOST__ = options.host;
+    const state = boot(source, options.mode ?? 'conversation-node', {
+      moduleRequire: vm.moduleRequire, globals, ctx, querySelectorAll: () => [],
+    });
+    return {
+      sessionId, vm, state, pushes, h: vm.h,
+      register: (action) => { registry = [...registry, action]; emit(); },
+      dispose: (id) => { registry = registry.filter((action) => action.id !== id); emit(); },
+      cleanup: () => { for (const cleanup of state.cleanups) cleanup(); },
+    };
+  };
+  const tagged = (rig) => rig.pushes.filter((message) => message && message.kind === TAG);
+  const lastRows = (rig, leaseId) => tagged(rig).filter((message) => message.event === 'rows' && message.leaseId === leaseId).pop();
+  const lastResult = (rig, requestId) => tagged(rig).filter((message) => message.event === 'result' && message.requestId === requestId).pop();
+  const leaseJson = ({ session, leaseId, path = ROW_PATH, root = ROOT, isDir = false }) =>
+    JSON.stringify({ kind: 'lease', leaseId, sessionId: session, root, path, isDir });
+  const cancelJson = ({ session, leaseId, path = ROW_PATH, root = ROOT, isDir = false }) =>
+    JSON.stringify({ kind: 'cancel', leaseId, sessionId: session, root, path, isDir });
+  const invokeJson = ({ leaseId, requestId, actionId }) => JSON.stringify({ leaseId, requestId, actionId });
+  const lease = async (rig, fields) => {
+    const result = rig.state.api.fileRowRequest(leaseJson({ session: rig.sessionId, ...fields }));
+    await flush();
+    return { result, rows: lastRows(rig, fields.leaseId) };
+  };
+  const cancel = async (rig, fields) => {
+    const result = rig.state.api.fileRowRequest(cancelJson({ session: rig.sessionId, ...fields }));
+    await flush();
+    return result;
+  };
+  const invoke = async (rig, fields) => {
+    const result = rig.state.api.fileRowInvoke(invokeJson(fields));
+    await flush();
+    return { result, resultEvent: lastResult(rig, fields.requestId) };
+  };
+  const iconOf = (rig, d, sizes, stroke = 'currentColor') => (size) => {
+    if (sizes !== undefined) sizes.push(size);
+    return rig.h('svg', { viewBox: '0 0 16 16' },
+      rig.h('path', { d, fill: 'none', stroke }));
+  };
+
+  // 1. 显式开关 + 既有 conversation-node 限定；关闭/其它模式不得挂出这两个方法。
+  for (const host of [undefined, false, 'true', 1]) {
+    const rig = createRig({ host });
+    assert.equal(typeof rig.state.api.fileRowRequest, 'undefined', 'fileRowRequest must require host === true');
+    assert.equal(typeof rig.state.api.fileRowInvoke, 'undefined', 'fileRowInvoke must require host === true');
+    rig.cleanup();
+  }
+  for (const mode of ['assistant-actions', 'node-lane']) {
+    const rig = createRig({ host: true, mode });
+    assert.equal(typeof rig.state.api.fileRowRequest, 'undefined', 'file-row bridge is limited to conversation-node');
+    assert.equal(typeof rig.state.api.fileRowInvoke, 'undefined', 'file-row bridge is limited to conversation-node');
+    rig.cleanup();
+  }
+  const main = createRig({ host: true });
+  assert.equal(typeof main.state.api.fileRowRequest, 'function', 'conversation-node + host true must enable fileRowRequest');
+  assert.equal(typeof main.state.api.fileRowInvoke, 'function', 'conversation-node + host true must enable fileRowInvoke');
+  const ready = tagged(main).find((message) => message.event === 'ready');
+  assert.ok(ready, 'file-row host must announce a dshm-file-row-v1 ready envelope through compatPush');
+  assert.equal(ready.sessionId, main.sessionId);
+  assert.equal(ready.leaseId, '');
+
+  // 2. 按钮行投影：action.row:true、非目录、when 通过、R262 实际 SVG 才出现；注销立即归空。
+  const sizes = [];
+  const runs = [];
+  main.register({ id: 'qa.row.a', label: 'Open A', order: 1, row: true, icon: iconOf(main, 'M1 1L2 2', sizes), run: (target) => { runs.push(target); } });
+  main.register({ id: 'qa.row.b', label: () => 'Second B', order: 2, row: true, icon: iconOf(main, 'M3 3L4 4', sizes, '#445566'), run: () => {} });
+  main.register({ id: 'qa.row.no-row', label: 'No Row', order: 3, icon: iconOf(main, 'M5 5L6 6', sizes), run: () => {} });
+  main.register({ id: 'qa.row.no-icon', label: 'No Icon', order: 4, row: true, run: () => {} });
+  main.register({ id: 'qa.row.bad-string', label: 'Bad String', order: 5, row: true, icon: '<svg/>', run: () => {} });
+  main.register({
+    id: 'qa.row.bad-node', label: 'Bad Node', order: 6, row: true,
+    icon: () => main.h('svg', { viewBox: '0 0 16 16' }, main.h('foreignObject', {})), run: () => {},
+  });
+  main.register({ id: 'qa.row.hidden', label: 'Hidden', order: 7, row: true, icon: iconOf(main, 'M7 7L8 8', sizes), when: () => false, run: () => {} });
+  const mainLease = await lease(main, { leaseId: 'lease-main', path: ROW_PATH });
+  assert.equal(mainLease.result, true);
+  assert.ok(mainLease.rows, 'lease must push a rows envelope');
+  assert.equal(mainLease.rows.error ?? '', '');
+  assert.deepEqual(mainLease.rows.rows.map((row) => row.id), ['qa.row.a', 'qa.row.b'],
+    'eligible row actions must be projected in order');
+  assert.deepEqual(mainLease.rows.rows.map((row) => row.label), ['Open A', 'Second B']);
+  const [rowA, rowB] = mainLease.rows.rows;
+  assert.ok(rowA.iconData.startsWith(ICON_PREFIX) && rowB.iconData.startsWith(ICON_PREFIX));
+  assert.notEqual(rowA.iconData, rowB.iconData);
+  assert.equal(rowA.iconTone, 'currentColor');
+  assert.equal(rowA.iconIdle, 'tertiary');
+  assert.equal(rowA.iconHover, 'primary');
+  assert.equal(rowB.iconTone, 'fixed');
+  assert.equal(Object.hasOwn(rowB, 'iconIdle'), false, 'fixed icons must not carry idle theme tint');
+  assert.equal(Object.hasOwn(rowB, 'iconHover'), false, 'fixed icons must not carry hover theme tint');
+  const svgA = Buffer.from(rowA.iconData.slice(ICON_PREFIX.length), 'base64').toString('utf8');
+  const svgB = Buffer.from(rowB.iconData.slice(ICON_PREFIX.length), 'base64').toString('utf8');
+  assert.ok(svgA.includes('M1 1L2 2') && svgA.includes('stroke="#112233"') && !/currentcolor/i.test(svgA),
+    'R262 detached SVG extraction must resolve currentColor to label primary');
+  assert.ok(svgB.includes('M3 3L4 4') && svgB.includes('stroke="#445566"') && !/currentcolor/i.test(svgB),
+    'fixed icon colors must pass through without theme replacement');
+  assert.ok(sizes.length >= 2 && sizes.every((size) => size === 14));
+  const dirLease = await lease(main, { leaseId: 'lease-dir', path: '/work/src', isDir: true });
+  assert.deepEqual(dirLease.rows.rows, [], 'directory rows must not expose action buttons');
+  const mainAgain = await lease(main, { leaseId: 'lease-main-2', path: ROW_PATH });
+  assert.deepEqual(mainAgain.rows.rows.map((row) => row.id), ['qa.row.a', 'qa.row.b']);
+  main.dispose('qa.row.a');
+  await flush();
+  assert.deepEqual(lastRows(main, 'lease-main-2').rows.map((row) => row.id), ['qa.row.b'],
+    'dispose must refresh the live row immediately');
+  main.dispose('qa.row.b');
+  await flush();
+  assert.deepEqual(lastRows(main, 'lease-main-2').rows, [],
+    'unregistering the last action must immediately leave an empty row');
+  const unregInvoke = await invoke(main, { leaseId: 'lease-main-2', requestId: 'req-unreg', actionId: 'qa.row.a' });
+  assert.equal(unregInvoke.result, false);
+  assert.equal(unregInvoke.resultEvent?.ok, false, 'invoke after unregister must be rejected');
+  assert.equal(runs.length, 0);
+  const hiddenLease = await lease(main, { leaseId: 'lease-hidden', path: ROW_PATH });
+  assert.deepEqual(hiddenLease.rows.rows, [], 'when:false actions must not become buttons');
+  main.cleanup();
+
+  // 3. use-time invoke：when 实时复核、错 leaseId/actionId 拒绝、成功一次、同 requestId 第二次拒绝。
+  const guard = createRig({ host: true });
+  const guardRuns = [];
+  let allowed = true;
+  guard.register({ id: 'qa.row.guard', label: 'Guard', order: 1, row: true, icon: iconOf(guard, 'M9 9L10 10'),
+    when: () => allowed, run: (target) => { guardRuns.push(target); } });
+  assert.equal((await lease(guard, { leaseId: 'lease-guard', path: ROW_PATH })).result, true);
+  allowed = false;
+  const whenFalse = await invoke(guard, { leaseId: 'lease-guard', requestId: 'req-when-false', actionId: 'qa.row.guard' });
+  assert.equal(whenFalse.result, false);
+  assert.equal(whenFalse.resultEvent?.ok, false, 'use-time invoke must re-check when');
+  assert.equal(guardRuns.length, 0);
+  allowed = true;
+  const ok = await invoke(guard, { leaseId: 'lease-guard', requestId: 'req-ok', actionId: 'qa.row.guard' });
+  assert.equal(ok.result, true);
+  assert.equal(ok.resultEvent?.ok, true);
+  assert.equal(guardRuns.length, 1);
+  assert.equal(guardRuns[0].path, ROW_PATH);
+  assert.equal(guardRuns[0].root, ROOT);
+  assert.equal(guardRuns[0].sessionId, guard.sessionId);
+  assert.equal(guardRuns[0].isDir, false);
+  const dup = await invoke(guard, { leaseId: 'lease-guard', requestId: 'req-ok', actionId: 'qa.row.guard' });
+  assert.equal(dup.result, false, 'the same requestId must not execute twice');
+  assert.equal(guardRuns.length, 1);
+  assert.equal(tagged(guard).filter((message) => message.event === 'result' && message.requestId === 'req-ok').length, 1);
+  const wrongLease = await invoke(guard, { leaseId: 'lease-other', requestId: 'req-wrong-lease', actionId: 'qa.row.guard' });
+  assert.equal(wrongLease.result, false);
+  assert.equal(wrongLease.resultEvent?.ok, false);
+  assert.equal(guardRuns.length, 1);
+  const wrongAction = await invoke(guard, { leaseId: 'lease-guard', requestId: 'req-wrong-action', actionId: 'qa.row.other' });
+  assert.equal(wrongAction.result, false);
+  assert.equal(wrongAction.resultEvent?.ok, false);
+  assert.equal(guardRuns.length, 1);
+  guard.cleanup();
+
+  // 4. lease/cancel 隔离：跨 session / 越界 path / 被替换 lease / 错 leaseId/path/session 的 cancel 不得误伤当前 lease；cancel 后迟到 invoke 拒绝。
+  const iso = createRig({ host: true });
+  const isoRuns = [];
+  iso.register({ id: 'qa.row.iso', label: 'Iso', order: 1, row: true, icon: iconOf(iso, 'M2 2L4 4'), run: (target) => { isoRuns.push(target); } });
+  const wrongSessionLease = await lease(iso, { session: SESSION + '-other', leaseId: 'lease-bad-session', path: ROW_PATH });
+  assert.equal(wrongSessionLease.result, false);
+  assert.deepEqual(wrongSessionLease.rows?.rows, [], 'a lease from another session must not project buttons');
+  assert.ok((wrongSessionLease.rows?.error ?? '').length > 0, 'cross-session lease must report an error');
+  const outside = await lease(iso, { leaseId: 'lease-outside', path: '/outside/README.md', root: ROOT });
+  assert.equal(outside.result, false);
+  assert.deepEqual(outside.rows?.rows, [], 'a path outside root must not project buttons');
+  assert.ok((outside.rows?.error ?? '').length > 0);
+  const base = await lease(iso, { leaseId: 'lease-a', path: ROW_PATH });
+  assert.equal(base.result, true);
+  assert.deepEqual(base.rows.rows.map((row) => row.id), ['qa.row.iso']);
+  const next = await lease(iso, { leaseId: 'lease-b', path: ROW_PATH });
+  assert.equal(next.result, true);
+  assert.deepEqual(next.rows.rows.map((row) => row.id), ['qa.row.iso']);
+  const staleInvoke = await invoke(iso, { leaseId: 'lease-a', requestId: 'req-stale', actionId: 'qa.row.iso' });
+  assert.equal(staleInvoke.result, false);
+  assert.equal(staleInvoke.resultEvent?.ok, false, 'a superseded lease must not invoke');
+  let runMark = isoRuns.length;
+  const invalidNew = await lease(iso, { leaseId: 'lease-invalid-new', path: '/outside/README.md', root: ROOT });
+  assert.equal(invalidNew.result, false);
+  assert.deepEqual(invalidNew.rows?.rows, [], 'an invalid new lease must not project buttons');
+  assert.ok((invalidNew.rows?.error ?? '').length > 0, 'an invalid new lease must report an error');
+  const afterInvalidNew = await invoke(iso, { leaseId: 'lease-b', requestId: 'req-after-invalid-new', actionId: 'qa.row.iso' });
+  assert.ok(afterInvalidNew.result === true && afterInvalidNew.resultEvent?.ok === true,
+    'an invalid new lease must not revoke the current lease');
+  assert.equal(isoRuns.length, runMark + 1);
+  runMark = isoRuns.length;
+  await cancel(iso, { session: SESSION + '-other', leaseId: 'lease-b', path: ROW_PATH });
+  const afterWrongSession = await invoke(iso, { leaseId: 'lease-b', requestId: 'req-after-wrong-session', actionId: 'qa.row.iso' });
+  assert.ok(afterWrongSession.result === true && afterWrongSession.resultEvent?.ok === true,
+    'cancel with a mismatched sessionId must not revoke the lease');
+  assert.equal(isoRuns.length, runMark + 1);
+  runMark = isoRuns.length;
+  assert.equal(await cancel(iso, { leaseId: 'lease-b', root: '/other-root', path: ROW_PATH }), false,
+    'cancel with a mismatched root must be rejected');
+  const afterWrongRoot = await invoke(iso, { leaseId: 'lease-b', requestId: 'req-after-wrong-root', actionId: 'qa.row.iso' });
+  assert.ok(afterWrongRoot.result === true && afterWrongRoot.resultEvent?.ok === true,
+    'cancel with a mismatched root must not revoke the lease');
+  assert.equal(isoRuns.length, runMark + 1);
+  runMark = isoRuns.length;
+  await cancel(iso, { leaseId: 'lease-b', path: OTHER_PATH });
+  const afterWrongPath = await invoke(iso, { leaseId: 'lease-b', requestId: 'req-after-wrong-path', actionId: 'qa.row.iso' });
+  assert.ok(afterWrongPath.result === true && afterWrongPath.resultEvent?.ok === true,
+    'cancel with a mismatched path must not revoke the lease');
+  assert.equal(isoRuns.length, runMark + 1);
+  runMark = isoRuns.length;
+  await cancel(iso, { leaseId: 'lease-a', path: ROW_PATH });
+  await cancel(iso, { leaseId: 'lease-missing', path: ROW_PATH });
+  const afterWrongLease = await invoke(iso, { leaseId: 'lease-b', requestId: 'req-after-wrong-lease', actionId: 'qa.row.iso' });
+  assert.ok(afterWrongLease.result === true && afterWrongLease.resultEvent?.ok === true,
+    'cancel with another/unknown leaseId must not revoke the current lease');
+  assert.equal(isoRuns.length, runMark + 1);
+  runMark = isoRuns.length;
+  assert.equal(await cancel(iso, { leaseId: 'lease-b', path: ROW_PATH }), true);
+  const late = await invoke(iso, { leaseId: 'lease-b', requestId: 'req-late', actionId: 'qa.row.iso' });
+  assert.equal(late.result, false);
+  assert.equal(late.resultEvent?.ok, false, 'an invoke arriving after cancel must be rejected');
+  assert.equal(late.resultEvent?.error, 'file-row-lease-cancelled');
+  assert.equal(isoRuns.length, runMark);
+  const pushesBeforeLate = tagged(iso).length;
+  iso.dispose('qa.row.iso');
+  await flush();
+  assert.equal(tagged(iso).slice(pushesBeforeLate).filter((message) => message.event === 'rows' && message.leaseId === 'lease-b').length, 0,
+    'a cancelled lease must not get late row updates from later unregister');
+  iso.cleanup();
+
+  // 5. Native 信封上限：JS 投影必须遵守 dshm-file-row-v1 的 rows <= 4，否则 Native 校验会整条丢弃。
+  const cap = createRig({ host: true });
+  for (let index = 0; index < 5; index += 1) {
+    cap.register({
+      id: 'qa.row.cap' + index, label: 'Cap ' + index, order: index, row: true,
+      icon: iconOf(cap, 'M' + (index + 1) + ' ' + (index + 1) + 'L' + (index + 2) + ' ' + (index + 2)),
+    });
+  }
+  const capLease = await lease(cap, { leaseId: 'lease-cap', path: ROW_PATH });
+  assert.equal(capLease.result, true);
+  assert.deepEqual(capLease.rows.rows.map((row) => row.id),
+    ['qa.row.cap0', 'qa.row.cap1', 'qa.row.cap2', 'qa.row.cap3'],
+    'rows must keep the exact first four eligible actions in order');
+  cap.cleanup();
 }
 
 const picker = 'const onboardingActive=useSessions(state=>{return true;}); onboardingActive';
@@ -14717,6 +15047,15 @@ checkNativeMenu(original);
 checkNativeMenuOwners(original);
 checkNativeMenuSidebarPlacement(original);
 await checkFileActionsReactive(original);
+await checkFileRowActionsBridge(original);
+if (process.argv.includes('--self-test')) {
+  // R265 旧实现尚无 file-row bridge：拿掉两个入口方法即退回旧面，契约回放必须判红。
+  const legacyFileRow = original
+    .replaceAll('fileRowRequest', 'fileRowRequestLegacyDisabled')
+    .replaceAll('fileRowInvoke', 'fileRowInvokeLegacyDisabled');
+  assert.notEqual(legacyFileRow, original, 'expected file-row bridge symbols for the legacy red arm');
+  await assert.rejects(() => checkFileRowActionsBridge(legacyFileRow));
+}
   checkFileActionArtwork(original, nativeSurface, workspacePage);
   if (process.argv.includes('--self-test')) {
   // R258 旧实现只读一次注册表：去掉打开完成后的订阅，迟到注册/注销与退订回归必须判红。
@@ -15627,13 +15966,18 @@ if (process.argv.includes('--self-test')) {
     'if (!snapshot.ready) { return; }');
   assert.ok(inputTriggerAppliesLateRows !== nativeSurface, 'expected input-trigger late revision guard mutation anchor was not found');
   assert.throws(() => checkInputTriggerSurfaceStartup(inputTriggerAppliesLateRows));
-  // R52-1：methodList 真实实现为 overlay ? 契约四项 : (settingsCompatProxyMethods() ?? [])；
-  // 变异臂把整条表达式退化为无条件暴露契约四项（非 overlay 也注入），必须判红。
+  // R52-1 / R265：methodList 真实实现经 surfaceProxyMethods 汇合 overlay / file-row opt-in / settings；
+  // 变异臂把共享入口退化为无条件暴露契约四项（非 overlay 也注入），必须判红。
   const inputOverlayProxyUnscoped = nativeSurface.replace(
-    'methodList: this.inputOverlayMode() ? INPUT_OVERLAY_PROXY_METHODS : (this.settingsCompatProxyMethods?.() ?? []), controller: this.controller',
-    'methodList: INPUT_OVERLAY_PROXY_METHODS, controller: this.controller');
+    'if (this.inputOverlayMode()) { return INPUT_OVERLAY_PROXY_METHODS; }',
+    'return INPUT_OVERLAY_PROXY_METHODS;');
   assert.ok(inputOverlayProxyUnscoped !== nativeSurface, 'expected input-overlay proxy scope mutation anchor was not found');
   assert.throws(() => checkInputOverlayProxyScope(inputOverlayProxyUnscoped));
+  const inputOverlayFileNameOnly = nativeSurface.replace(
+    'return this.nativeFileRowHost === true &&\n      desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE;',
+    'return this.nativeFileRowHost === true;');
+  assert.ok(inputOverlayFileNameOnly !== nativeSurface, 'expected file-row mode gate mutation anchor was not found');
+  assert.throws(() => checkInputOverlayProxyScope(inputOverlayFileNameOnly));
   const inputOverlayCaptureUnscoped = nativeSurface.replace(
     'if (!this.proxyInputOverlayCallerAllowed()) { return \'\'; }',
     'if (false) { return \'\'; }');
@@ -16825,11 +17169,117 @@ if (process.argv.includes('--self-test')) {
   }
 
   const probeOccupiesLayout = conversationPane.replace(
-    '          .position({ x: 0, y: 0 })\n          .width(1).height(1)', '          .width(1).height(1)');
+    "        .position({ x: 0, y: 0 })\n        .width(this.fileRowCarrierActive() ? '100%' : 1)",
+    "        .width(this.fileRowCarrierActive() ? '100%' : 1)");
   assert.ok(probeOccupiesLayout !== conversationPane,
     'expected the user-node probe absolute-position anchor was not found');
   expectRed(() => checkConversationBodyOverlay(probeOccupiesLayout),
     /absolutely positioned/, 'user-node probe placeholder');
+
+  const carrierGuardDropped = conversationPane.replace(
+    '    if (this.userNodeProbeAvailable()) {\n      DesktopNativePluginSurface({',
+    '    if (true) {\n      DesktopNativePluginSurface({');
+  assert.ok(carrierGuardDropped !== conversationPane,
+    'expected the carrier probe-availability guard anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierGuardDropped),
+    /mount only when the original probe is available/, 'carrier without probe');
+
+  const carrierProbeDuplicated = conversationPane.replace(
+    '        mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,\n',
+    '        mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,\n' +
+      '        mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,\n');
+  assert.ok(carrierProbeDuplicated !== conversationPane,
+    'expected the shared conversation-node probe anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierProbeDuplicated),
+    /exactly one shared conversation-node probe/, 'duplicate conversation-node probe');
+
+  const carrierNotHidden = conversationPane.replace(
+    "        .width(this.fileRowCarrierActive() ? '100%' : 1)\n" +
+    "        .height(this.fileRowCarrierActive() ? '100%' : 1)",
+    "        .width('100%').height('100%')");
+  assert.ok(carrierNotHidden !== conversationPane,
+    'expected the carrier read-only-size anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierNotHidden),
+    /hidden 1vp probe/, 'carrier reading full size while idle');
+
+  const carrierHitAlways = conversationPane.replace(
+    '.hitTestBehavior(this.fileRowCarrierInteractive() ? HitTestMode.Default : HitTestMode.None)',
+    '.hitTestBehavior(HitTestMode.Default)');
+  assert.ok(carrierHitAlways !== conversationPane,
+    'expected the carrier hit gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierHitAlways),
+    /never take hits unless a valid Modal is interactive/, 'carrier hit while passive');
+
+  const carrierA11yAlways = conversationPane.replace(
+    ".accessibilityLevel(this.fileRowCarrierInteractive() ? 'auto' : 'no-hide-descendants')",
+    ".accessibilityLevel('auto')");
+  assert.ok(carrierA11yAlways !== conversationPane,
+    'expected the carrier accessibility gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierA11yAlways),
+    /stay out of the accessibility tree unless a valid Modal is interactive/, 'carrier a11y while passive');
+
+  const carrierHiddenProbeOpen = conversationPane.replace(
+    'hiddenProbeSurface: !this.fileRowCarrierInteractive(),',
+    'hiddenProbeSurface: false,');
+  assert.ok(carrierHiddenProbeOpen !== conversationPane,
+    'expected the carrier hiddenProbeSurface anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierHiddenProbeOpen),
+    /hiddenProbeSurface/, 'carrier native hit gate');
+
+  const carrierActiveWithoutOptin = replaceInMethod(conversationPane,
+    'private fileRowCarrierActive(): boolean {',
+    'return this.fileRowHostEnabled && this.userNodeProbeAvailable() &&',
+    'return this.userNodeProbeAvailable() &&');
+  assert.ok(carrierActiveWithoutOptin !== conversationPane,
+    'expected the active carrier opt-in gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierActiveWithoutOptin),
+    /fileRowCarrierActive must require host opt-in/, 'carrier active without opt-in');
+
+  const carrierInteractiveWithoutOptin = replaceInMethod(conversationPane,
+    'private fileRowCarrierInteractive(): boolean {',
+    'return this.fileRowHostEnabled && this.userNodeProbeAvailable() &&',
+    'return this.userNodeProbeAvailable() &&');
+  assert.ok(carrierInteractiveWithoutOptin !== conversationPane,
+    'expected the interactive carrier opt-in gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierInteractiveWithoutOptin),
+    /fileRowCarrierInteractive must require host opt-in/, 'carrier interactive without opt-in');
+
+  const carrierInteractiveNotVisible = conversationPane.replace(
+    'this.fileRowModalVisible && this.fileRowModalInteractive;',
+    'this.fileRowModalInteractive;');
+  assert.ok(carrierInteractiveNotVisible !== conversationPane,
+    'expected the visible interactive Modal gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierInteractiveNotVisible),
+    /visible interactive Modal/, 'carrier interactive without visible Modal');
+
+  const carrierEventUngated = replaceInMethod(conversationPane,
+    'private acceptFileRowProbeEvent(raw: string): void {',
+    'if (!this.fileRowHostEnabled || !this.userNodeProbeAvailable()) { return; }',
+    'if (!this.fileRowHostEnabled) { return; }');
+  assert.ok(carrierEventUngated !== conversationPane,
+    'expected the file-row event availability gate anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierEventUngated),
+    /gated by host opt-in and an available probe/, 'file-row event without probe');
+
+  const carrierZBelowRegions = conversationPane.replace(
+    '.zIndex(this.fileRowCarrierActive() ? 30 : 0)',
+    '.zIndex(this.fileRowCarrierActive() ? 2 : 0)');
+  assert.ok(carrierZBelowRegions !== conversationPane,
+    'expected the carrier active zIndex anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierZBelowRegions),
+    /layer above the conversation region surfaces/, 'carrier under region layers');
+
+  const carrierLine = '      this.FileRowCarrier()\n';
+  const carrierCallRemoved = conversationPane.replace(carrierLine, '');
+  assert.ok(carrierCallRemoved !== conversationPane,
+    'expected the outer FileRowCarrier call anchor was not found');
+  const carrierBeforeRegions = carrierCallRemoved.replace(
+    '      this.ConversationRegionLayers()\n',
+    carrierLine + '      this.ConversationRegionLayers()\n');
+  assert.ok(carrierBeforeRegions !== carrierCallRemoved,
+    'expected the ConversationRegionLayers sibling anchor was not found');
+  expectRed(() => checkConversationBodyOverlay(carrierBeforeRegions),
+    /outer build Stack sibling after ConversationRegionLayers/, 'carrier before region layers');
 
   const transcriptFillDropped = conversationPane.replace(
     "        .width('100%').height('100%')\n" +
@@ -17070,6 +17520,9 @@ function checkSettingsSectionMirror(input) {
  *     · Column 根 + 1vp 探针 ⇒ 探针实占布局，hero / 输入卡 / 发送钮整体从基线上移 1vp；
  *     · Column 根 + 全高 node-lane ⇒ 正文 layoutWeight(1) 被挤成 0，正文与命中矩形一起归零；
  *     · 轨迹托盘与轨迹插件必须同处一块 full-size Stack，插件未 ready 时透明且不接命中。
+ *   R265 的文件行 carrier 复用同一块 conversation-node 1vp 探针，但固定为外层 build Stack 中
+ *   ConversationRegionLayers 之后的稳定兄弟节点：默认隐藏 1vp，只有 opt-in 且可见可交互的
+ *   原版 Modal 才放开命中 / 无障碍，并抬到整域替换面之上；未启用原版探针时不挂载体。
  *   只核结构与语义锚点，不解锁也不拦截正文里的其它行。
  */
 function checkConversationBodyOverlay(paneSource = conversationPane) {
@@ -17121,19 +17574,86 @@ function checkConversationBodyOverlay(paneSource = conversationPane) {
   assert.ok(!body.includes('.layoutWeight('),
     'no layoutWeight may remain inside the conversation body (a sibling would squeeze the transcript to 0)');
 
-  // 4. 族注册探针：绝对定位、1vp、零命中、零无障碍。
-  const probeAt = body.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,');
-  assert.ok(probeAt > transcriptClose && probeAt < rootClose,
-    'the user-node probe must overlay the body root, not sit inside the transcript');
-  const probeBlock = body.slice(probeAt, probeAt + 1200);
-  assert.ok(probeBlock.includes('.position({ x: 0, y: 0 })'),
-    'the 1vp user-node probe must be absolutely positioned so it cannot occupy layout');
-  assert.ok(probeBlock.includes('.width(1).height(1)'), 'the user-node probe must stay a 1vp surface');
-  assert.ok(probeBlock.includes('.opacity(0)'), 'the user-node probe must stay invisible');
-  assert.ok(probeBlock.includes('hitTestBehavior(HitTestMode.None)'),
-    'the user-node probe must never take hits');
-  assert.ok(probeBlock.includes("accessibilityLevel('no-hide-descendants')"),
-    'the user-node probe must stay out of the accessibility tree');
+  // 4. 原 conversation-node 1vp 探针收敛为外层稳定兄弟 FileRowCarrier：
+  //    · 未启用原版探针时完全不挂载（no extra work）；
+  //    · 仍是 1vp 透明绝对定位探针，只有当前租约的有效可交互 Modal 才放开命中/无障碍；
+  //    · 仍只有这一块 conversation-node WebView（用户族 / node-lane / file-row 共用）。
+  const carrierAt = paneSource.indexOf('  private FileRowCarrier() {');
+  assert.ok(carrierAt >= 0, 'the persistent user-node probe must stay named FileRowCarrier');
+  const carrierEnd = paneSource.indexOf('\n  @Builder', carrierAt + 1);
+  assert.ok(carrierEnd > carrierAt, 'the user-node carrier builder must be delimited by the next @Builder');
+  const carrier = paneSource.slice(carrierAt, carrierEnd);
+  const carrierGuardAt = carrier.indexOf('if (this.userNodeProbeAvailable()) {');
+  assert.ok(carrierGuardAt >= 0, 'the user-node carrier must mount only when the original probe is available');
+  const carrierGuardOpen = carrier.indexOf('{', carrierGuardAt);
+  const carrierGuardClose = braceClose(carrier, carrierGuardOpen);
+  const carrierMountAt = carrier.indexOf('DesktopNativePluginSurface({', carrierGuardOpen);
+  assert.ok(carrierMountAt > carrierGuardOpen && carrierMountAt < carrierGuardClose,
+    'the conversation-node probe must stay inside the userNodeProbeAvailable gate');
+  assert.equal((carrier.match(/DesktopNativePluginSurface\(\{/g) || []).length, 1,
+    'the user-node carrier must mount exactly one DesktopNativePluginSurface');
+  const carrierSurface = carrier.slice(carrierMountAt, carrierGuardClose);
+  for (const prop of [
+    'mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,',
+    'hiddenProbeSurface: !this.fileRowCarrierInteractive(),',
+    'nativeFileRowHost: this.fileRowHostEnabled,',
+    'fileRowRequest: this.fileRowRequest,',
+    'fileRowInvoke: this.fileRowInvoke,',
+    'this.acceptFileRowProbeEvent(raw)',
+    'this.acceptFileRowProbeModalState(state)',
+  ]) {
+    assert.ok(carrierSurface.includes(prop), 'the same conversation-node probe must keep file-row binding: ' + prop);
+  }
+  assert.equal(body.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,'), false,
+    'the user-node probe must live in FileRowCarrier, not inside the conversation body');
+  assert.equal((paneSource.match(/mode: DESKTOP_NATIVE_PLUGIN_MODE_CONVERSATION_NODE,/g) || []).length, 1,
+    'the pane must keep exactly one shared conversation-node probe');
+
+  const compact = (text) => text.replace(/\s+/g, ' ').trim();
+  const carrierChain = compact(carrier.slice(carrierMountAt));
+  assert.ok(carrierChain.includes('.position({ x: 0, y: 0 })'),
+    'the user-node carrier must be absolutely positioned so it cannot occupy layout');
+  assert.ok(!carrier.includes('.layoutWeight('),
+    'the user-node carrier must never take layout weight from the conversation body');
+  assert.ok(carrierChain.includes(".width(this.fileRowCarrierActive() ? '100%' : 1) .height(this.fileRowCarrierActive() ? '100%' : 1)") &&
+    carrierChain.includes('.opacity(this.fileRowCarrierActive() ? 1 : 0)'),
+    'the user-node carrier must stay a hidden 1vp probe until an active original Modal');
+  assert.ok(carrierChain.includes('.hitTestBehavior(this.fileRowCarrierInteractive() ? HitTestMode.Default : HitTestMode.None)'),
+    'the user-node carrier must never take hits unless a valid Modal is interactive');
+  assert.ok(carrierChain.includes(".accessibilityLevel(this.fileRowCarrierInteractive() ? 'auto' : 'no-hide-descendants')"),
+    'the user-node carrier must stay out of the accessibility tree unless a valid Modal is interactive');
+  const carrierZ = carrierChain.match(/\.zIndex\(this\.fileRowCarrierActive\(\) \? (\d+) : 0\)/);
+  assert.ok(carrierZ !== null && Number(carrierZ[1]) > 3,
+    'the active user-node carrier must layer above the conversation region surfaces');
+
+  const activeGate = compact(methodBodyOf(paneSource, 'private fileRowCarrierActive(): boolean {'));
+  assert.ok(activeGate.includes('return this.fileRowHostEnabled && this.userNodeProbeAvailable() && (this.fileRowModalVisible || this.fileRowModalInteractive);'),
+    'fileRowCarrierActive must require host opt-in, an available probe and Modal state');
+  const interactiveGate = compact(methodBodyOf(paneSource, 'private fileRowCarrierInteractive(): boolean {'));
+  assert.ok(interactiveGate.includes('return this.fileRowHostEnabled && this.userNodeProbeAvailable() && this.fileRowModalVisible && this.fileRowModalInteractive;'),
+    'fileRowCarrierInteractive must require host opt-in, an available probe and a visible interactive Modal');
+  const eventGate = compact(methodBodyOf(paneSource, 'private acceptFileRowProbeEvent(raw: string): void {'));
+  assert.ok(eventGate.includes('if (!this.fileRowHostEnabled || !this.userNodeProbeAvailable()) { return; }'),
+    'file-row probe events must stay gated by host opt-in and an available probe');
+  const modalGate = compact(methodBodyOf(paneSource, 'private acceptFileRowProbeModalState(state: DesktopFileRowModalState): void {'));
+  assert.ok(modalGate.includes('if (!this.fileRowHostEnabled) { return; }'),
+    'file-row Modal state must stay gated by host opt-in');
+
+  const outerBuild = methodBodyOf(paneSource, '  build() {');
+  assert.ok(outerBuild.length > 0, 'the conversation pane outer build must be extractable');
+  const outerStackToken = 'Stack({ alignContent: Alignment.TopStart }) {';
+  const outerStackAt = outerBuild.indexOf(outerStackToken);
+  const contentsAt = outerBuild.indexOf('this.ConversationContents()');
+  const regionAt = outerBuild.indexOf('this.ConversationRegionLayers()');
+  const carrierCallAt = outerBuild.indexOf('this.FileRowCarrier()');
+  assert.ok(outerStackAt >= 0 && contentsAt > outerStackAt && regionAt > contentsAt && carrierCallAt > regionAt,
+    'FileRowCarrier must be an outer build Stack sibling after ConversationRegionLayers');
+  const outerStackClose = braceClose(outerBuild, outerStackAt + outerStackToken.length - 1);
+  assert.ok(outerStackClose > carrierCallAt, 'FileRowCarrier must stay inside the outer build Stack');
+  assert.equal((outerBuild.match(/this\.FileRowCarrier\(\)/g) || []).length, 1,
+    'the outer build must mount exactly one FileRowCarrier');
+  assert.equal(body.includes('this.FileRowCarrier()'), false,
+    'FileRowCarrier must stay a stable outer sibling, not be rebuilt inside ConversationBody');
 
   // 5. node-lane：同一层 overlay、全尺寸叠加，不给正文让位也不被正文挤掉。
   const laneAt = body.indexOf('mode: DESKTOP_NATIVE_PLUGIN_MODE_NODE_LANE,');
@@ -25148,15 +25668,31 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkConversationChatFlow(flowStepProcessWrongExclusion),
     'excluding the wrong sublayer attribute instead of [data-step-process-content] must fail the chat flow gate');
 
-  // 真实触控焦点：requestFocus 仅限 input-overlay 浮层；放宽门 / 无条件 focusOnTouch /
-  // 去掉按下接线 / 去掉已有焦点去重 / 删掉 requestFocus 本身，逐项必须判红。
+  // 真实触控焦点：requestFocus 仅限 input-overlay 浮层或显式 opt-in 的非隐藏 file-row Modal；
+  // 放宽门 / 无条件 focusOnTouch / 去掉按下接线 / 去掉已有焦点去重 / 删掉 requestFocus 本身，逐项必须判红。
+  const focusGuardLine = 'if (!this.alive || (!this.inputOverlayMode() && this.fileRowFocusAllowed?.() !== true) ||\n' +
+    '      this.pageWebFocused || !this.webFocusable()) { return; }';
   const touchFocusGuardDropped = nativeSurface.replace(
-    'if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }',
+    focusGuardLine,
     'if (!this.alive || this.pageWebFocused || !this.webFocusable()) { return; }');
   assert.ok(touchFocusGuardDropped !== nativeSurface,
     'self-test: expected touch focus mode guard anchor was not found');
   assert.throws(() => checkInputOverlayTouchFocus(touchFocusGuardDropped),
-    'requestFocus without the input-overlay mode guard must fail the touch focus gate');
+    'requestFocus without the input-overlay / file-row interactive guard must fail the touch focus gate');
+  const fileRowFocusUngated = nativeSurface.replace(
+    'return this.fileRowHostEnabled?.() === true && !this.hiddenProbeSurface;',
+    'return !this.hiddenProbeSurface;');
+  assert.ok(fileRowFocusUngated !== nativeSurface,
+    'self-test: expected file-row focus opt-in anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(fileRowFocusUngated),
+    'file-row focus without host opt-in must fail the touch focus gate');
+  const fileRowFocusHiddenAllowed = nativeSurface.replace(
+    'return this.fileRowHostEnabled?.() === true && !this.hiddenProbeSurface;',
+    'return this.fileRowHostEnabled?.() === true;');
+  assert.ok(fileRowFocusHiddenAllowed !== nativeSurface,
+    'self-test: expected file-row hidden carrier focus anchor was not found');
+  assert.throws(() => checkInputOverlayTouchFocus(fileRowFocusHiddenAllowed),
+    'file-row focus while still a hidden probe must fail the touch focus gate');
   const touchFocusUnconditional = nativeSurface.replace(
     '.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode() ||\n        this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE)',
     '.focusOnTouch(true)');
@@ -25165,8 +25701,9 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkInputOverlayTouchFocus(touchFocusUnconditional),
     'unconditional focusOnTouch(true) must fail the touch focus gate');
   const touchFocusDedupDropped = nativeSurface.replace(
-    'if (!this.alive || !this.inputOverlayMode() || this.pageWebFocused || !this.webFocusable()) { return; }',
-    'if (!this.alive || !this.inputOverlayMode() || !this.webFocusable()) { return; }');
+    focusGuardLine,
+    'if (!this.alive || (!this.inputOverlayMode() && this.fileRowFocusAllowed?.() !== true) ||\n' +
+    '      !this.webFocusable()) { return; }');
   assert.ok(touchFocusDedupDropped !== nativeSurface,
     'self-test: expected touch focus dedup anchor was not found');
   assert.throws(() => checkInputOverlayTouchFocus(touchFocusDedupDropped),
