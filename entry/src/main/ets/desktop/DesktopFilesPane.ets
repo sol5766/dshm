@@ -17,6 +17,8 @@ import { DesktopFilePreviewFailure, desktopFilePreviewFailureRecourse, desktopFi
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DesktopMenuRow, desktopMenuIconColumns } from './DesktopMenuList';
+import type { DesktopMenuIconColumnRow } from './DesktopMenuList';
 import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
 import { DesktopFileSearchPreferencePatch, DesktopFileSearchRule } from './DesktopFileSearchModel';
 import { DesktopFileSearchPreferenceBook } from './DesktopFileSearchPreference';
@@ -77,6 +79,11 @@ interface WorkspaceFileMenu {
   authorized: string;
   copyPath: string;
   offset: Position;
+}
+
+interface OriginalFileMenuProjection {
+  item: DesktopNativePluginMenuItem;
+  reserveIcon: boolean;
 }
 
 /** 每行 ForEach 键的缓存（键随行对象 + 当前查询串固化，行对象由导航器不可变创建）。 */
@@ -1994,11 +2001,45 @@ export struct DesktopFilesPane {
     }
   }
 
+  /** 原版结构化叶行沿用侧栏内联插件行的已知图标键映射；未知键保持无图标。 */
+  private originalFileMenuIcon(key: string): Resource | undefined {
+    switch (key) {
+      case 'workspace.copy':
+      case 'session-log-download.copy': return $r('app.media.dsh_session_copy');
+      case 'session-log-download.download': return $r('app.media.dsh_session_download');
+      case 'session-log-download.feedback': return $r('app.media.dsh_feedback_paper_plane_outline');
+      default: return undefined;
+    }
+  }
+
+  /** 原版结构化叶行一次投影图标列，避免逐行重算全组；未知图标键保持无图标。 */
+  private originalFileMenuProjection(): OriginalFileMenuProjection[] {
+    const columns: DesktopMenuIconColumnRow[] = [];
+    for (const row of this.originalFileMenuRows) {
+      columns.push({ hasIcon: this.originalFileMenuIcon(row.iconKey) !== undefined,
+        separatorBefore: row.separatorBefore });
+    }
+    const reserveIcons = desktopMenuIconColumns(columns);
+    const projection: OriginalFileMenuProjection[] = [];
+    for (let index = 0; index < this.originalFileMenuRows.length; index++) {
+      const item = this.originalFileMenuRows[index];
+      if (item === undefined) { continue; }
+      projection.push({ item: item, reserveIcon: reserveIcons[index] === true });
+    }
+    return projection;
+  }
+
   @Builder
-  private FileContextItem(action: DesktopFileContextAction, enabled: boolean, serial: number, application: string) {
-    MenuItem({ content: this.fileContextTitle(action), startIcon: this.fileContextIcon(action) })
-      .key('desktopFileContext-' + action).id('desktopFileContext-' + action + '-' + this.focusScope).enabled(enabled)
-      .onChange((_selected: boolean): void => { if (enabled) { this.chooseFileAction(action, serial, application); } })
+  private FileContextItem(action: DesktopFileContextAction, enabled: boolean, serial: number, application: string,
+    separatorBefore: boolean) {
+    DesktopMenuRow({
+      label: this.fileContextTitle(action),
+      icon: this.fileContextIcon(action),
+      rowEnabled: enabled,
+      separatorBefore: separatorBefore,
+      rowId: 'desktopFileContext-' + action + '-' + this.focusScope,
+      onChoose: (): void => { if (enabled) { this.chooseFileAction(action, serial, application); } }
+    })
   }
 
   /** 原版行是否属于当前这一份菜单：序号对齐、行非空且目标路径仍通过绝对路径校验。 */
@@ -2009,41 +2050,46 @@ export struct DesktopFilesPane {
   }
 
   @Builder
-  private OriginalFileMenuItem(row: DesktopNativePluginMenuItem, serial: number) {
-    // 原版行只做展示与选择，不复制插件侧的图标 / 层级 / 命令逻辑。
-    MenuItem({ content: row.label })
-      .key('desktopFileContext-original-' + row.id)
-      .enabled(!row.disabled && !row.hasChildren)
-      .onChange((_selected: boolean): void => { this.chooseOriginalFileAction(row.id, serial); })
+  private OriginalFileMenuItem(row: DesktopNativePluginMenuItem, serial: number, reserveIcon: boolean,
+    separatorBefore: boolean) {
+    // 结构化叶行保留既有禁用/层级守卫，只复用共享行度量、图标键、危险态与分隔；不推断子级契约。
+    DesktopMenuRow({
+      label: row.label,
+      reserveIcon: reserveIcon,
+      icon: this.originalFileMenuIcon(row.iconKey),
+      rowEnabled: !row.disabled && !row.hasChildren,
+      danger: row.danger,
+      separatorBefore: separatorBefore,
+      rowId: 'desktopFileContext-original-' + serial + '-' + row.id,
+      onChoose: (): void => {
+        if (!row.disabled && !row.hasChildren) { this.chooseOriginalFileAction(row.id, serial); }
+      }
+    })
   }
 
   @Builder
   private FileContextMenu() {
     Menu() {
-      MenuItemGroup() {
-        ForEach(this.pathFileItems(), (item: DesktopFileContextItem): void => {
-          this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1,
-            item.action === DesktopFileContextAction.OPEN ? this.menuFileDefault(this.fileMenu)?.id ?? '' : '')
-        }, (item: DesktopFileContextItem): string => item.action + this.fileContextTitle(item.action) + (item.enabled ? 1 : 0))
-      }
+      ForEach(this.pathFileItems(), (item: DesktopFileContextItem): void => {
+        this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1,
+          item.action === DesktopFileContextAction.OPEN ? this.menuFileDefault(this.fileMenu)?.id ?? '' : '', false)
+      }, (item: DesktopFileContextItem): string => item.action + this.fileContextTitle(item.action) + (item.enabled ? 1 : 0))
       if (this.fileMenu?.target.directory !== true) {
-        MenuItemGroup() {
-          ForEach(this.fileTransferItems(), (item: DesktopFileContextItem): void => {
-            this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1, '')
-          }, (item: DesktopFileContextItem): string => item.action)
-        }
-        MenuItemGroup() {
-          this.FileContextItem(DesktopFileContextAction.ADD_TO_CHAT, this.canReferenceWorkspaceFile && !!this.fileMenu?.copyPath,
-            this.fileMenu?.serial ?? -1, '')
-        }
+        ForEach(this.fileTransferItems(), (item: DesktopFileContextItem, index: number): void => {
+          this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1, '', index === 0)
+        }, (item: DesktopFileContextItem): string => item.action + (item.enabled ? 1 : 0))
+        this.FileContextItem(DesktopFileContextAction.ADD_TO_CHAT,
+          this.canReferenceWorkspaceFile && !!this.fileMenu?.copyPath,
+          this.fileMenu?.serial ?? -1, '', true)
       }
       if (this.originalFileMenuAttached()) {
-        MenuItemGroup() {
-          ForEach(this.originalFileMenuRows, (row: DesktopNativePluginMenuItem): void => {
-            this.OriginalFileMenuItem(row, this.originalFileMenuSerial)
-          }, (row: DesktopNativePluginMenuItem): string =>
-            this.originalFileMenuSerial + ':' + row.id + ':' + row.label + ':' + row.disabled)
-        }
+        ForEach(this.originalFileMenuProjection(), (entry: OriginalFileMenuProjection, index: number): void => {
+          this.OriginalFileMenuItem(entry.item, this.originalFileMenuSerial, entry.reserveIcon,
+            index === 0 || entry.item.separatorBefore)
+        }, (entry: OriginalFileMenuProjection): string =>
+          this.originalFileMenuSerial + ':' + entry.item.id + ':' + entry.item.label + ':' + entry.item.disabled + ':' +
+          entry.item.danger + ':' + entry.item.separatorBefore + ':' + entry.item.hasChildren + ':' +
+          entry.item.iconKey + ':' + (entry.reserveIcon ? 1 : 0))
       }
     }.width(216)
   }

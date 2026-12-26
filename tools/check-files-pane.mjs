@@ -249,6 +249,52 @@ export function judge(files) {
     problems.push('✗ 关闭面板按钮未接 focusBox');
   }
 
+  // 九、文件操作菜单标准行回归：内置行与原版叶行复用 DesktopMenuRow，
+  //     separatorBefore 挂到下一组真实首个动作，原版叶保留 disabled/hasChildren 保护。
+  if (!/import \{ DesktopMenuRow, desktopMenuIconColumns \} from '\.\/DesktopMenuList';/.test(pane)) {
+    problems.push('✗ FilesPane 未导入共享行 DesktopMenuRow / desktopMenuIconColumns');
+  }
+  const fileMenuRegions = {
+    fileContextItem: sliceRegion(pane, 'private FileContextItem(', 'private originalFileMenuAttached('),
+    originalItem: sliceRegion(pane, 'private OriginalFileMenuItem(', 'private FileContextMenu()'),
+    fileContextMenu: sliceRegion(pane, 'private FileContextMenu()', 'private PreviewPathLabel()'),
+    originalProjection: sliceRegion(pane, 'private originalFileMenuProjection()', 'private FileContextItem('),
+  };
+  if (fileMenuRegions.fileContextItem === '') problems.push('✗ 找不到 FileContextItem 构建区');
+  if (fileMenuRegions.originalItem === '') problems.push('✗ 找不到 OriginalFileMenuItem 构建区');
+  if (fileMenuRegions.fileContextMenu === '') problems.push('✗ 找不到 FileContextMenu 构建区');
+  expect(problems, 'fileContextItem', fileMenuRegions.fileContextItem, /DesktopMenuRow\(\{/,
+    '内置文件操作行应复用共享 DesktopMenuRow');
+  expect(problems, 'fileContextItem', fileMenuRegions.fileContextItem,
+    /label:\s*this\.fileContextTitle\(action\),[\s\S]{0,160}?icon:\s*this\.fileContextIcon\(action\),[\s\S]{0,160}?rowEnabled:\s*enabled,[\s\S]{0,160}?separatorBefore:\s*separatorBefore,[\s\S]{0,200}?rowId:\s*'desktopFileContext-' \+ action \+ '-' \+ this\.focusScope,[\s\S]{0,200}?onChoose:\s*\(\):\s*void => \{ if \(enabled\) \{ this\.chooseFileAction\(action, serial, application\); \} \}/,
+    '内置行应把 label/icon/enabled/separatorBefore/rowId/onChoose 传给 DesktopMenuRow');
+  expect(problems, 'originalItem', fileMenuRegions.originalItem, /DesktopMenuRow\(\{/,
+    '原版叶行应复用共享 DesktopMenuRow');
+  expect(problems, 'originalItem', fileMenuRegions.originalItem,
+    /label:\s*row\.label,[\s\S]{0,160}?reserveIcon:\s*reserveIcon,[\s\S]{0,160}?icon:\s*this\.originalFileMenuIcon\(row\.iconKey\),[\s\S]{0,160}?rowEnabled:\s*!row\.disabled && !row\.hasChildren,[\s\S]{0,120}?danger:\s*row\.danger,[\s\S]{0,120}?separatorBefore:\s*separatorBefore,[\s\S]{0,160}?rowId:\s*'desktopFileContext-original-' \+ serial \+ '-' \+ row\.id,/,
+    '原版叶行应传共享行字段并保留 !disabled && !hasChildren 启用守卫');
+  expect(problems, 'originalItem', fileMenuRegions.originalItem,
+    /onChoose:\s*\(\):\s*void => \{\s*if \(!row\.disabled && !row\.hasChildren\) \{ this\.chooseOriginalFileAction\(row\.id, serial\); \}\s*\}/,
+    '原版叶行选择回调应保留 !disabled && !hasChildren 守卫');
+  for (const [name, region] of [['fileContextItem', fileMenuRegions.fileContextItem],
+    ['originalItem', fileMenuRegions.originalItem], ['fileContextMenu', fileMenuRegions.fileContextMenu]]) {
+    if (/\bMenuItem\(/.test(region)) {
+      problems.push(`✗ ${name} 仍手写旧 MenuItem，应统一走 DesktopMenuRow`);
+    }
+  }
+  expect(problems, 'originalProjection', fileMenuRegions.originalProjection,
+    /separatorBefore:\s*row\.separatorBefore[\s\S]{0,200}?desktopMenuIconColumns\(columns\)/,
+    '原版图标列投影应保留 separatorBefore 并走 desktopMenuIconColumns');
+  expect(problems, 'fileContextMenu', fileMenuRegions.fileContextMenu,
+    /this\.FileContextItem\(item\.action, item\.enabled, this\.fileMenu\?\.serial \?\? -1, '', index === 0\)/,
+    '传输组 separatorBefore 应附到该组真实首个动作（index === 0）');
+  expect(problems, 'fileContextMenu', fileMenuRegions.fileContextMenu,
+    /this\.FileContextItem\(DesktopFileContextAction\.ADD_TO_CHAT,[\s\S]{0,160}?'', true\)/,
+    '引用到对话组 separatorBefore 应附到该组真实首个动作（true）');
+  expect(problems, 'fileContextMenu', fileMenuRegions.fileContextMenu,
+    /this\.OriginalFileMenuItem\(entry\.item, this\.originalFileMenuSerial, entry\.reserveIcon,\s*index === 0 \|\| entry\.item\.separatorBefore\)/,
+    '原版组 separatorBefore 应为首行或行自带标记');
+
   return problems;
 }
 
@@ -319,6 +365,9 @@ const MUTANTS = [
   ['焦点环：树行放开不可打开行',
     (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1)',
       '.focusable(true).tabIndex(0)')],
+  ['文件操作菜单：原版叶行回退手写 MenuItem',
+    (t) => t.replace("DesktopMenuRow({\n      label: row.label,",
+      "MenuItem({\n      content: row.label,")],
   ['焦点环：关闭面板按钮丢 focusBox',
     (t) => t.replace("}.width(32).padding(0)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))",
       "}.width(32).padding(0)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))")],

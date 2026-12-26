@@ -406,6 +406,33 @@ export function judge(sources) {
   if (!workspace.includes('.bindMenu(this.dockTabMenu(index, tab), desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG))')) {
     problems.push('DockTab 更多钮 bindMenu(DockTabMenu) 未以 DESKTOP_RADIUS_LG 取菜单外框');
   }
+  // 现行右坞页签菜单为共享 DesktopMenuRow 的 @Builder（沿用 dockTabMenu 名字）：固定 builder 主体、
+  // 关闭项 page.close 标识与快捷尾标取值，防止回退系统 MenuElement[] 数组或丢共享行。
+  const dockTabMenu = sliceUntil(workspace,
+    '@Builder\n  private dockTabMenu(index: number, tab: DesktopDockTab) {', ['\n  /**', '\n  private ']);
+  if (dockTabMenu.length === 0 || !/Menu\(\) \{/.test(dockTabMenu) ||
+    !/DesktopMenuRow\(\{/.test(dockTabMenu) || !/this\.dockTabMenuRows\(index, tab\)/.test(dockTabMenu) ||
+    /MenuElement\[\]/.test(dockTabMenu)) {
+    problems.push('dockTabMenu 不再是共享 DesktopMenuRow 的 @Builder Menu（回退系统数组或丢共享行）');
+  } else if (!/shortcutLabel: this\.dockTabMenuShortcutLabel\(row\.item\)/.test(dockTabMenu)) {
+    problems.push('dockTabMenu 共享行未把快捷尾标传给 DesktopMenuRow shortcutLabel');
+  }
+  // 关闭项复用 page.close 快捷标识；尾标只读当前活跃绑定且跳过禁用/已占用。
+  const dockTabMenuItems = sliceUntil(workspace,
+    'private dockTabMenuItems(index: number, tab: DesktopDockTab): DesktopMenuEntry[] {', ['\n  }']);
+  if (dockTabMenuItems.length === 0 ||
+    !/value: \$r\('app\.string\.desktop_dock_close_tab'\)[\s\S]{0,160}?enabled: close, shortcutId: DesktopShortcut\.CLOSE_DOCK_TAB,/.test(dockTabMenuItems)) {
+    problems.push('dockTabMenuItems 关闭项未声明 page.close（DesktopShortcut.CLOSE_DOCK_TAB）快捷标识');
+  }
+  const dockTabShortcut = sliceUntil(workspace,
+    'private dockTabMenuShortcutLabel(item: DesktopMenuEntry): string {', ['\n  }']);
+  if (dockTabShortcut.length === 0 ||
+    !/item\.enabled === false/.test(dockTabShortcut) ||
+    !/this\.shortcutBindings\.find\(/.test(dockTabShortcut) ||
+    !/!binding\.occupiedBy/.test(dockTabShortcut) ||
+    !/desktopShortcutLabels\(row\.binding\)/.test(dockTabShortcut)) {
+    problems.push('dockTabMenuShortcutLabel 未按 shortcutBindings 的 disabled/occupiedBy 取关闭行尾标');
+  }
 
   // 10. 分栏上限保持 2：偏好恢复 / 模型拆分 / 宿主渲染三处一致（MAX_DOCK_PANES=4 需嵌套 split 树，原生为单 fraction 两分栏）。
   if (!/if \(rows\.length > 2\) \{ return layout; \}/.test(preference) ||
@@ -698,6 +725,19 @@ function selfTest(sources) {
     ['closeDockTab 直接调度续接', () => mutate(sources, 'workspace',
       'else { this.removeDockTab(index, id); }',
       "else { this.removeDockTab(index, id); this.scheduleDockTabFocusContinuation(this.rightDock, 0, id, '', this.data, undefined, this.sessionId); }")],
+    ['dockTabMenu 回退系统数组', () => mutate(sources, 'workspace',
+      '@Builder\n  private dockTabMenu(index: number, tab: DesktopDockTab) {',
+      'private dockTabMenu(index: number, tab: DesktopDockTab): MenuElement[] {')],
+    ['DockTab 关闭项丢 page.close 标识', () => mutate(sources, 'workspace',
+      'enabled: close, shortcutId: DesktopShortcut.CLOSE_DOCK_TAB,',
+      'enabled: close,')],
+    ['DockTab 关闭尾标忽略已占用键位', () => {
+      const body = sliceUntil(sources.workspace,
+        'private dockTabMenuShortcutLabel(item: DesktopMenuEntry): string {', ['\n  }']);
+      const from = 'binding.id === item.shortcutId && !binding.occupiedBy';
+      assert.ok(body.includes(from), '找不到 dockTabMenuShortcutLabel 占用判断');
+      return mutate(sources, 'workspace', body, body.replace(from, 'binding.id === item.shortcutId'));
+    }],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

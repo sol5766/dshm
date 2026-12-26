@@ -131,10 +131,15 @@ export struct DesktopMenuRow {
       .padding({ left: 8, right: 8, top: 6, bottom: 6 })
       // WebUI Menu.module.css `.item` 的行底就是 hover 半透明 wash（radius-md）；危险行的
       // `.danger:hover` 另取 `--dsw-alias-interactive-bg-hover-danger`（红 5% / 15%）。
+      // `:hover` 排除 `:disabled` / `[aria-disabled]`，禁用行不挂 hover wash。
       .borderRadius(Radius.M)
-      .backgroundColor(this.hovered ?
+      .backgroundColor(this.rowEnabled && this.hovered ?
         (this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
         Color.Transparent).hoverEffect(HoverEffect.None)
+      // WebUI `Menu.module.css:278-282` `.item:disabled / [aria-disabled] { opacity: 0.4 }`：
+      // MenuItem 的 disabled 只作用于系统节点，自绘内容 Row 显式取同一 0.4 档（同
+      // DesktopNativePluginSurface 菜单行）；只压这一行，不连带分隔线与整张 popup。
+      .opacity(this.rowEnabled ? 1 : 0.4)
     }.width('100%')
   }
 

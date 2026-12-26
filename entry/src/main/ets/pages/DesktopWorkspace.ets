@@ -483,6 +483,11 @@ interface DesktopDockTabContext extends DesktopDockTabTarget {
   offset: Position;
 }
 
+interface DesktopDockTabMenuRow {
+  item: DesktopMenuEntry;
+  reserveIcon: boolean;
+}
+
 interface DesktopSidebarMenuItem extends DesktopMenuEntry {
   openInApp?: DesktopOpenInAppMenu;
   shortcutLabel?: string;
@@ -17074,7 +17079,7 @@ struct DesktopWorkspace {
     };
   }
 
-  private dockTabMenu(index: number, tab: DesktopDockTab): MenuElement[] {
+  private dockTabMenuItems(index: number, tab: DesktopDockTab): DesktopMenuEntry[] {
     const session = this.sessionId;
     const data = this.data;
     const anchor = this.dockStoredTab(index, tab.id);
@@ -17087,7 +17092,7 @@ struct DesktopWorkspace {
       if (this.isDockTabContext(index, tab.id)) { this.dockTabContext = undefined; }
       action();
     };
-    const items: MenuElement[] = [];
+    const items: DesktopMenuEntry[] = [];
     if (anchor.terminalId) {
       items.push({ value: $r('app.string.desktop_terminal_rename_action'), action: guarded((): void => {
         this.startTerminalRename(index, tab.id);
@@ -17115,7 +17120,7 @@ struct DesktopWorkspace {
     if (!close && others.length === 0) { return items; }
     const right = position < 0 ? [] : tabs.slice(position + 1).filter(closeable);
     items.push({ value: $r('app.string.desktop_dock_close_tab'), icon: $r('app.media.dsh_dock_close'),
-      enabled: close,
+      enabled: close, shortcutId: DesktopShortcut.CLOSE_DOCK_TAB,
       action: guarded((): void => this.closeDockTab(index, tab.id)) });
     items.push({ value: $r('app.string.desktop_dock_close_others'), enabled: others.length > 0,
       action: guarded((): void => this.closeDockTabs(index, anchor, others)) });
@@ -17124,6 +17129,69 @@ struct DesktopWorkspace {
         action: guarded((): void => this.closeDockTabs(index, anchor, right)) });
     }
     return items;
+  }
+
+  /**
+   * 右坞页签菜单体：右键/键盘的标题钮 bindMenu 与活动页签 ⋯ 钮 bindMenu 共用。
+   * 行度量、图标列与 hover 交给 DesktopMenuRow；16vp 外框与材质仍由 MenuOptions 提供。
+   */
+  @Builder
+  private dockTabMenu(index: number, tab: DesktopDockTab) {
+    Menu() {
+      ForEach(this.dockTabMenuRows(index, tab), (row: DesktopDockTabMenuRow, position: number): void => {
+        DesktopMenuRow({
+          label: row.item.value,
+          icon: row.item.icon,
+          reserveIcon: row.reserveIcon,
+          rowEnabled: row.item.enabled !== false,
+          shortcutLabel: this.dockTabMenuShortcutLabel(row.item),
+          rowId: 'desktopDockTabMenuItem-' + index + '-' + tab.id + '-' + position,
+          onChoose: (): void => { row.item.action(); }
+        })
+      }, (row: DesktopDockTabMenuRow, position: number): string => position + ':' +
+        this.accessibilityLabel(row.item.value) + ':' + (row.item.enabled !== false ? 1 : 0) + ':' +
+        this.dockTabMenuShortcutLabel(row.item) + ':' + (row.reserveIcon ? 1 : 0))
+    }.width(this.dockTabMenuWidth(index, tab))
+  }
+
+  /** 按共享 Menu 的图标列规则：同一组内只要有一行带图标，其余无图标行预留 14vp 图标位。 */
+  private dockTabMenuRows(index: number, tab: DesktopDockTab): DesktopDockTabMenuRow[] {
+    const items: DesktopMenuEntry[] = this.dockTabMenuItems(index, tab);
+    const columns: DesktopMenuIconColumnRow[] = [];
+    for (const item of items) {
+      columns.push({ hasIcon: item.icon !== undefined, separatorBefore: item.separatorBefore === true });
+    }
+    const reserve: boolean[] = desktopMenuIconColumns(columns);
+    const rows: DesktopDockTabMenuRow[] = [];
+    for (let position = 0; position < items.length; position++) {
+      const item = items[position];
+      if (item === undefined) { continue; }
+      rows.push({ item: item, reserveIcon: reserve[position] === true });
+    }
+    return rows;
+  }
+
+  /**
+   * 关闭行尾部键位提示：沿用 R254 侧栏会话菜单的活跃配置口径——
+   * 仅未禁用且当前键位未被占用时显示；触屏/无悬停且非键盘模态不显示。
+   */
+  private dockTabMenuShortcutLabel(item: DesktopMenuEntry): string {
+    if (item.shortcutId === undefined || item.enabled === false ||
+      (!this.hoverPointer && !this.keyboardModality)) { return ''; }
+    const row = this.shortcutBindings.find((binding: DesktopShortcutRow): boolean =>
+      binding.id === item.shortcutId && !binding.occupiedBy);
+    return row === undefined ? '' : desktopShortcutLabels(row.binding).join(' + ');
+  }
+
+  /** 144–360 内容定宽（与侧栏根卡同一量法），随最宽一行的图标位与键位提示增长。 */
+  private dockTabMenuWidth(index: number, tab: DesktopDockTab): number {
+    const maxWidth: number = Math.min(360, Math.max(1, this.workbenchWidth - 24));
+    let width: number = 144;
+    for (const row of this.dockTabMenuRows(index, tab)) {
+      width = Math.max(width, this.sidebarMenuRowWidth(row.item.value, row.reserveIcon, false,
+        this.dockTabMenuShortcutLabel(row.item)));
+    }
+    return Math.min(maxWidth, Math.ceil(width));
   }
 
   private closeDockTabs(pane: number, anchor: DesktopDockTab, targets: DesktopDockTab[]): void {

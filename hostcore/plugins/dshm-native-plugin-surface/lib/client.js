@@ -6814,6 +6814,7 @@ function projectMenuItems(views, catalog, rootExtras) {
 }
 
 const SIDEBAR_MENU_PROVIDER_ORDER = Symbol.for('dshm.menu-provider-order');
+const SIDEBAR_MENU_PROVIDER_ID = Symbol.for('dshm.menu-provider-id');
 const SIDEBAR_SESSION_MENU_ANCHOR_IDS = new Set([
 	'session.pin/pin',
 	'session.rename/rename',
@@ -6873,22 +6874,62 @@ function readMenuProviderOrder(view) {
 	return typeof order === 'number' && Number.isFinite(order) ? order : null;
 }
 
+/** 官方 provider id：各映射锚点完整动作 id 最后斜线之前的部分。 */
+function sidebarAnchorProviderId(anchorId) {
+	if (typeof anchorId !== 'string') return '';
+	const slash = anchorId.lastIndexOf('/');
+	return slash > 0 ? anchorId.slice(0, slash) : '';
+}
+
+/** 第三方根视图携带的内部 provider id；旧核心缺失或非字符串时返回空串。 */
+function readMenuProviderId(view) {
+	if (view === null || view === undefined) return '';
+	let providerId;
+	try {
+		providerId = view[SIDEBAR_MENU_PROVIDER_ID];
+	} catch (error) {
+		return '';
+	}
+	return typeof providerId === 'string' ? providerId : '';
+}
+
 /**
- * 用官方 rank 反查同阶段最近的内建锚点（after = 更小 rank 的最近一个，before = 更大 rank 的最近一个）。
- * 与官方项同 rank 时无法判断先后，返回 null 保留注册源顺序的旧形状。
+ * 用官方 rank 反查同阶段最近的内建锚点（after = 排序在前的最近一个，before = 排序在后的最近一个）。
+ * 真实 WebUI Registry 排序为 `a.order - b.order || a.id.localeCompare(b.id)`：
+ * 与官方项同 rank 时用真实 provider id 做同样的平局比较以决定先后；
+ * 旧核心缺 provider id 或平局比较相等时返回 null，保留旧的未锚定形态。
  */
-function sidebarRankAnchors(order, ranks) {
+function sidebarRankAnchors(order, ranks, providerId) {
 	let afterBuiltinId = '';
 	let beforeBuiltinId = '';
 	let afterOrder = -Infinity;
+	let afterProviderId = '';
 	let beforeOrder = Infinity;
+	let beforeProviderId = '';
 	for (const entry of ranks) {
-		if (entry.order === order) return null;
-		if (entry.order < order && entry.order > afterOrder) {
-			afterOrder = entry.order;
-			afterBuiltinId = entry.id;
-		} else if (entry.order > order && entry.order < beforeOrder) {
+		const entryProviderId = sidebarAnchorProviderId(entry.id);
+		let direction;
+		if (entry.order < order) {
+			direction = -1;
+		} else if (entry.order > order) {
+			direction = 1;
+		} else {
+			if (providerId.length === 0 || entryProviderId.length === 0) return null;
+			const tie = providerId.localeCompare(entryProviderId);
+			if (tie === 0) return null;
+			direction = tie < 0 ? 1 : -1;
+		}
+		if (direction < 0) {
+			if (entry.order > afterOrder
+				|| (entry.order === afterOrder && entryProviderId.localeCompare(afterProviderId) > 0)) {
+				afterOrder = entry.order;
+				afterProviderId = entryProviderId;
+				afterBuiltinId = entry.id;
+			}
+		} else if (entry.order < beforeOrder
+			|| (entry.order === beforeOrder && entryProviderId.localeCompare(beforeProviderId) < 0)) {
 			beforeOrder = entry.order;
+			beforeProviderId = entryProviderId;
 			beforeBuiltinId = entry.id;
 		}
 	}
@@ -6899,7 +6940,8 @@ function sidebarRankAnchors(order, ranks) {
  * 侧栏第三方菜单：过滤前正向 + 逆向两遍线性扫描，为每个插件根记录同一
  * `afterContent` 阶段内最近可信内建锚点（after = 上一个，before = 下一个）。
  * 隐藏目标只含第三方根、完全取不到可信邻接时，才按插件根上的内部 provider order
- * 和核实的官方 rank 回退；真实邻接优先，同 rank 保持源顺序，无 rank 的旧包维持旧形状。
+ * 和核实的官方 rank 回退；真实邻接优先，同 rank 按注册表 order+id 平局比较，缺 provider id
+ * 的旧包维持旧形状。
  * 仅根行带锚点；插件子级、权限、选择与回调沿用原投影。
  */
 function projectSidebarThirdPartyMenuItems(actions, owner, catalog, targetKind) {
@@ -6935,7 +6977,8 @@ function projectSidebarThirdPartyMenuItems(actions, owner, catalog, targetKind) 
 		if (extra.afterBuiltinId === '' && extra.beforeBuiltinId === '') {
 			const order = readMenuProviderOrder(list[index]);
 			if (order !== null) {
-				const ranked = sidebarRankAnchors(order, extra.afterContent ? rankTable.footer : rankTable.body);
+				const ranked = sidebarRankAnchors(order, extra.afterContent ? rankTable.footer : rankTable.body,
+					readMenuProviderId(list[index]));
 				if (ranked !== null) {
 					extra.afterBuiltinId = ranked.afterBuiltinId;
 					extra.beforeBuiltinId = ranked.beforeBuiltinId;

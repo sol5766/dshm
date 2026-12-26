@@ -155,6 +155,40 @@ function judge(texts) {
     }
   }
 
+  // ---- 禁用行：自绘内容 Row 显式 0.4，hover wash 只在启用行挂（Menu.module.css:278-282）----
+  const contentStart = menu.indexOf('private Content()');
+  const buildStart = menu.indexOf('\n  build()');
+  const content = contentStart < 0 || buildStart < 0 ? '' : menu.slice(contentStart, buildStart);
+  const rowChain = sliceOf(content, 'Row({ space: 6 })', "}.width('100%')");
+  if (!content || !rowChain) {
+    problems.push('✗ 未找到 DesktopMenuRow.Content 的自绘内容 Row');
+  } else {
+    if (!rowChain.includes('.opacity(this.rowEnabled ? 1 : 0.4)')) {
+      problems.push('✗ 自绘内容 Row 未显式取 0.4 禁用透明度（Menu.module.css:278-282，禁用文字/图标不得像可点）');
+    }
+    if (rowChain.includes('0.45')) {
+      problems.push('✗ 自绘内容 Row 禁用透明度退回 0.45（WebUI 为 0.4）');
+    }
+    if (!rowChain.includes('.backgroundColor(this.rowEnabled && this.hovered ?')) {
+      problems.push('✗ 行 hover wash 未并入 rowEnabled（Menu.module.css :hover 排除 disabled / aria-disabled）');
+    }
+    if (content.includes(".backgroundColor(this.hovered ?")) {
+      problems.push('✗ 行 hover wash 仍绕过 rowEnabled，禁用行会被点亮');
+    }
+    if (/\.width\('100%'\)\s*\.opacity\(/.test(content)) {
+      problems.push('✗ 禁用透明度挂到了 Column / popup 层，会连带 hairline 一起变淡');
+    }
+    if (separator && separator.includes('.opacity(')) {
+      problems.push('✗ 分隔线 hairline 不得随禁用行降低透明度');
+    }
+  }
+  if (!/\.enabled\(this\.rowEnabled\)/.test(menu) || menu.split('.enabled(this.rowEnabled)').length - 1 !== 2) {
+    problems.push('✗ MenuItem 的两条分支都必须保留 .enabled(this.rowEnabled) 原生禁用态');
+  }
+  if (menu.split('.onChange((_selected: boolean): void => { this.onChoose(); })').length - 1 !== 2) {
+    problems.push('✗ MenuItem 保留的 onChoose 变更回调缺失（两条分支都不得改动）');
+  }
+
   // ---- 既有行度量不回退（审计 §二.6；Menu.module.css:204-238,288-302）----
   if (!menu.includes('Row({ space: 6 })')) {
     problems.push('✗ 行度量回退：未找到 Row({ space: 6 })');
@@ -171,9 +205,9 @@ function judge(texts) {
   if (!menu.includes('.fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)')) {
     problems.push('✗ 行度量回退：行文字不是 13/20/400');
   }
-  if (!menu.includes(".backgroundColor(this.hovered ?") ||
+  if (!menu.includes(".backgroundColor(this.rowEnabled && this.hovered ?") ||
       !menu.includes("$r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')")) {
-    problems.push('✗ 行 hover wash 回退：危险/普通行底令牌缺失');
+    problems.push('✗ 行 hover wash 回退：危险/普通行底令牌缺失或未并入 rowEnabled');
   }
   if (!menu.includes('focusBox({ strokeWidth: LengthMetrics.vp(0) })')) {
     problems.push('✗ 指针菜单隐藏焦点框行为回退');
@@ -208,7 +242,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS 共享菜单分隔线 / 分组标题 / 危险行语义色与行度量');
+console.log('PASS 共享菜单分隔线 / 分组标题 / 危险行语义色 / 禁用行 0.4 与行度量');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
@@ -249,6 +283,19 @@ if (process.argv.includes('--self-test')) {
     ['menu', (t) => t.replace(
       "$r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')",
       "$r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_hover')"), /hover wash/],
+    ['menu', (t) => t.replace('      .opacity(this.rowEnabled ? 1 : 0.4)\n', ''), /禁用透明度/],
+    ['menu', (t) => t.replace('this.rowEnabled ? 1 : 0.4', 'this.rowEnabled ? 1 : 0.45'), /禁用透明度/],
+    ['menu', (t) => t.replace(
+      '.backgroundColor(this.rowEnabled && this.hovered ?',
+      '.backgroundColor(this.hovered ?'), /未并入 rowEnabled|绕过 rowEnabled/],
+    ['menu', (t) => t.replace(
+      "      .opacity(this.rowEnabled ? 1 : 0.4)\n    }.width('100%')",
+      "    }.width('100%').opacity(this.rowEnabled ? 1 : 0.4)"), /hairline|内容 Row/],
+    ['menu', (t) => t.replace(
+      '.enabled(this.rowEnabled)\n        .borderRadius(Radius.M)\n        // WebUI `focus.css:2-13`',
+      '.enabled(true)\n        .borderRadius(Radius.M)\n        // WebUI `focus.css:2-13`'), /原生禁用态/],
+    ['menu', (t) => t.replace(
+      'this.onChoose(); })\n    }', 'void 0; })\n    }'), /onChoose/],
     ['menu', (t) => t.replace('focusBox({ strokeWidth: LengthMetrics.vp(0) })', ''), /焦点框/],
     ['baseColor', (t) => setColor(t, 'desktop_state_error_primary', '#B33232'), /base desktop_state_error_primary/],
     ['darkColor', (t) => setColor(t, 'desktop_state_error_primary', '#FF9794'), /dark desktop_state_error_primary/],

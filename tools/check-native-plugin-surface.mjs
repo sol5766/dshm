@@ -1229,6 +1229,7 @@ function checkNativeMenuSidebarPlacement(source) {
   // 真机隐藏来源：官方 provider 完全不挂载，resolution.source 只剩第三方根；
   // context-menu 把 provider.order 通过 Symbol 交给桥，桥按已核对官方 rank 补齐邻接锚点。
   const providerOrder = Symbol.for('dshm.menu-provider-order');
+  const providerId = Symbol.for('dshm.menu-provider-id');
   const hiddenSession = make(sessionTarget, [{ ...parent, [providerOrder]: 280 }]);
   snapshot = hiddenSession.state.api.snapshot();
   assert.deepEqual(owned(snapshot.menuItems, (row) => row.id),
@@ -1254,6 +1255,74 @@ function checkNativeMenuSidebarPlacement(source) {
     'footer fallback uses only footer official ranks and keeps the footer phase');
   assert.equal(Object.prototype.hasOwnProperty.call(hiddenFooterRow, 'afterBuiltinId'), false,
     'a footer provider order must not borrow a content-phase official rank as its after anchor');
+
+  // R257 同序平局：真实 provider.id 与官方 provider.id 按 localeCompare 决定先后。
+  // 会话 order=300 与官方 session.fork 同序：a.* 排在 fork 之前，z.* 排在 fork 之后。
+  const hiddenTie = make(sessionTarget, [
+    { id: 'r251.hidden/a', label: 'Hidden a', [owner]: plugin, [providerOrder]: 300, [providerId]: 'a.alpha' },
+    { id: 'r251.hidden/z', label: 'Hidden z', [owner]: plugin, [providerOrder]: 300, [providerId]: 'z.omega' },
+  ]);
+  snapshot = hiddenTie.state.api.snapshot();
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id),
+    ['r251.hidden/a', 'r251.hidden/z']);
+  const [hiddenA, hiddenZ] = snapshot.menuItems;
+  assert.equal(hiddenA.afterBuiltinId, 'session.read-state/mark',
+    'a provider id sorting before session.fork keeps the previous official rank as after anchor');
+  assert.equal(hiddenA.beforeBuiltinId, 'session.fork/fork',
+    'a provider id sorting before session.fork uses fork as its before anchor');
+  assert.equal(hiddenZ.afterBuiltinId, 'session.fork/fork',
+    'a provider id sorting after session.fork uses fork as its after anchor');
+  assert.equal(hiddenZ.beforeBuiltinId, 'session.id/copy',
+    'a provider id sorting after session.fork keeps the next official rank as before anchor');
+  for (const row of [hiddenA, hiddenZ]) {
+    assert.equal(Object.prototype.hasOwnProperty.call(row, 'afterContent'), false,
+      'same-order tie-break providers stay in the content phase');
+  }
+
+  // 旧桥不携带 provider.id：同序无法平局比较，保持未锚定的旧快照形状。
+  const legacyTie = make(sessionTarget, [
+    { id: 'r251.hidden/legacy-tie', label: 'Legacy tie', [owner]: plugin, [providerOrder]: 300 },
+  ]);
+  const legacyTieRow = legacyTie.state.api.snapshot().menuItems[0];
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(legacyTieRow, key), false,
+      'a same-order provider without provider id must keep the legacy unanchored snapshot shape: ' + key);
+  }
+
+  // afterContent 同序同样按 provider.id 平局：footer 官方只有 session.archive/archive（600）。
+  const hiddenFooterTie = make(sessionTarget, [
+    { id: 'r251.hidden/footer-a', label: 'Footer a', [owner]: plugin, afterContent: true,
+      [providerOrder]: 600, [providerId]: 'a.footer' },
+    { id: 'r251.hidden/footer-z', label: 'Footer z', [owner]: plugin, afterContent: true,
+      [providerOrder]: 600, [providerId]: 'z.footer' },
+  ]);
+  snapshot = hiddenFooterTie.state.api.snapshot();
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id),
+    ['r251.hidden/footer-a', 'r251.hidden/footer-z']);
+  const [footerA, footerZ] = snapshot.menuItems;
+  assert.equal(footerA.afterContent, true);
+  assert.equal(footerA.beforeBuiltinId, 'session.archive/archive',
+    'a footer provider sorting before session.archive uses archive as its before anchor');
+  assert.equal(Object.prototype.hasOwnProperty.call(footerA, 'afterBuiltinId'), false,
+    'a footer provider sorting before archive has no previous footer official anchor');
+  assert.equal(footerZ.afterContent, true);
+  assert.equal(footerZ.afterBuiltinId, 'session.archive/archive',
+    'a footer provider sorting after session.archive uses archive as its after anchor');
+  assert.equal(Object.prototype.hasOwnProperty.call(footerZ, 'beforeBuiltinId'), false,
+    'a footer provider sorting after archive has no next footer official anchor');
+
+  // 旧桥 footer 同序缺 provider.id：不得猜测先后，保留 footer 阶段但不出锚点。
+  const legacyFooterTie = make(sessionTarget, [
+    { id: 'r251.hidden/legacy-footer-tie', label: 'Legacy footer tie', [owner]: plugin,
+      afterContent: true, [providerOrder]: 600 },
+  ]);
+  const legacyFooterTieRow = legacyFooterTie.state.api.snapshot().menuItems[0];
+  assert.equal(legacyFooterTieRow.afterContent, true,
+    'an old footer provider keeps its footer phase flag');
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(legacyFooterTieRow, key), false,
+      'a same-order footer provider without provider id must not guess an anchor: ' + key);
+  }
 
   const hiddenUnknown = make(sessionTarget, [
     { id: 'r251.hidden/unknown', label: 'Unknown rank', [owner]: plugin },
@@ -14624,6 +14693,14 @@ if (process.argv.includes('--self-test')) {
     "if (false && extra.afterBuiltinId === '' && extra.beforeBuiltinId === '') {");
   assert.ok(sidebarRankFallbackMissing !== original, 'expected sidebar rank fallback mutation anchor was not found');
   assert.throws(() => checkNativeMenuSidebarPlacement(sidebarRankFallbackMissing));
+  // 同 order 缺 provider id 平局比较（丢 tie-break）⇒ 两侧插件锚点 fixture 必须红。
+  const sidebarTieBreakMissing = original.replace(
+    "\t\t\tconst tie = providerId.localeCompare(entryProviderId);\n"
+    + "\t\t\tif (tie === 0) return null;\n"
+    + "\t\t\tdirection = tie < 0 ? 1 : -1;",
+    "\t\t\treturn null;");
+  assert.ok(sidebarTieBreakMissing !== original, 'expected sidebar tie-break mutation anchor was not found');
+  assert.throws(() => checkNativeMenuSidebarPlacement(sidebarTieBreakMissing));
   // 命令菜单：不按 pinned group 顺序、拒用 popup filter 顺序、提前关闭、绕过确认门、候选 parameter 错、禁行可选 ⇒ 红。
   const commandOrder = original.replace(
     'const ordered = filtered ? filteredOptions : orderCommandOptions(options);',

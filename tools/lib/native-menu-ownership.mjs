@@ -20,15 +20,18 @@ import assert from 'node:assert/strict';
  *   ① 注册表 `register(input)` → `register(input,providerModule)`，第二参数默认可缺省；
  *   ② provider 对象在 `kind` 后补 `module:providerModule`；
  *   ③ `project` 产出的每个 `MenuActionView` 在 `id` 后、同一对象字面量层补
- *      `[Symbol.for('dshm.menu-provider-module')]:provider.module` 与
- *      `[Symbol.for('dshm.menu-provider-order')]:provider.order`；
+ *      `[Symbol.for('dshm.menu-provider-module')]:provider.module`、
+ *      `[Symbol.for('dshm.menu-provider-order')]:provider.order` 与
+ *      `[Symbol.for('dshm.menu-provider-id')]:provider.id`；同序号时按原版 Registry
+ *      的 `a.order-b.order||a.id.localeCompare(b.id)` 排序，必须用注册表 provider.id，
+ *      不得从动作 id 字符串反推；
  *   ④ 读取服务的 `register` 时捕获调用方模块名，取出函数后仍可按原接口调用；
  *   ⑤ `ctx.provide('contextMenus', contextMenus)` 之前给服务对象补非枚举 `ctx`
  *      与 Cordis tracker。普通 WebUI 不读这两个属性，行为逐字不变。
  *
  * 每个锚点都必须恰好命中一次；重复、缺失或已带标记但片段被改动都 fail-loud。
- * 旧版 ③ 的 PROJECT marker + owner 片段按完整片段精确升级；幂等：五处标记齐全
- * 且为当前片段时返回原字符串。
+ * 旧版 ③ 的 PROJECT marker + 双 Symbol（module + order）或更早的单 Symbol（module）
+ * 片段按完整片段精确升级，未知片段继续报错；幂等：五处标记齐全且为当前片段时返回原字符串。
  *
  * 自检：
  *   node tools/lib/native-menu-ownership.mjs --self-test
@@ -57,8 +60,10 @@ const PROJECT_ANCHOR =
 const PROJECT_TAIL = '...children===void 0?{}:{children:children.map(child=>project(child,id))}}';
 const PROJECT_MODULE_FRAGMENT = `[Symbol.for(${q('dshm.menu-provider-module')})]:provider.module,`;
 const PROJECT_ORDER_FRAGMENT = `[Symbol.for(${q('dshm.menu-provider-order')})]:provider.order,`;
-const PROJECT_PATCHED = `return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}${PROJECT_MARK}${PROJECT_TAIL}`;
-const PROJECT_LEGACY_PATCHED = `return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_MARK}${PROJECT_TAIL}`;
+const PROJECT_ID_FRAGMENT = `[Symbol.for(${q('dshm.menu-provider-id')})]:provider.id,`;
+const PROJECT_PATCHED = `return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}${PROJECT_ID_FRAGMENT}${PROJECT_MARK}${PROJECT_TAIL}`;
+const PROJECT_DUAL_SYMBOL_PATCHED = `return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}${PROJECT_MARK}${PROJECT_TAIL}`;
+const PROJECT_SINGLE_SYMBOL_PATCHED = `return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_MARK}${PROJECT_TAIL}`;
 
 const SERVICE_ANCHOR = 'register:input=>registry.register(input),resolve:target=>';
 const SERVICE_PATCHED = `get register(){${SERVICE_MARK}`
@@ -102,10 +107,12 @@ function patchProject(source) {
     throw new Error(`[pack-core] Native menu ownership projected view module marker changed: hits=${markerHits}, expected 1`);
   }
   if (countHits(source, PROJECT_PATCHED) === 1) return source;
-  if (countHits(source, PROJECT_LEGACY_PATCHED) === 1) {
-    return source.replace(PROJECT_LEGACY_PATCHED, () => PROJECT_PATCHED);
+  for (const previous of [PROJECT_DUAL_SYMBOL_PATCHED, PROJECT_SINGLE_SYMBOL_PATCHED]) {
+    if (countHits(source, previous) === 1) {
+      return source.replace(previous, () => PROJECT_PATCHED);
+    }
   }
-  throw new Error('[pack-core] Native menu ownership projected view module previous snippet changed: marker present without current snippet');
+  throw new Error('[pack-core] Native menu ownership projected view module previous snippet changed: marker present without current or known previous snippet');
 }
 
 function decorationFor(name) {
@@ -170,7 +177,7 @@ export function patchNativeMenuOwnership(stage, log = () => {}) {
   const patched = nativeMenuOwnershipSource(source);
   if (patched === source) return false;
   writeFileSync(file, patched, 'utf8');
-  log('[pack-core] Native menu ownership: provider module + provider order + Cordis tracker');
+  log('[pack-core] Native menu ownership: provider module + provider order + provider id + Cordis tracker');
   return true;
 }
 
@@ -194,10 +201,13 @@ function selfTest() {
   assert.equal(countHits(once, PROVIDER_MARK), 1, 'provider marker must appear once');
   assert.ok(once.includes('kind:input.target,module:providerModule,'), 'provider must carry module');
   assert.equal(countHits(once, PROJECT_MARK), 1, 'project marker must appear once');
-  assert.ok(once.includes(`return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}${PROJECT_MARK}`),
-    'projected view must add provider module and provider order symbols after id at the same layer');
-  assert.ok(once.includes(`${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}`),
-    'projected view must carry provider module and provider order symbols');
+  assert.ok(once.includes(`return{...view,id,${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}${PROJECT_ID_FRAGMENT}${PROJECT_MARK}`),
+    'projected view must add provider module, provider order, and registry provider id symbols after id at the same layer');
+  assert.ok(once.includes(`${PROJECT_MODULE_FRAGMENT}${PROJECT_ORDER_FRAGMENT}${PROJECT_ID_FRAGMENT}`),
+    'projected view must carry provider module, provider order, and registry provider id symbols');
+  assert.equal(PROJECT_ID_FRAGMENT, `[Symbol.for(${q('dshm.menu-provider-id')})]:provider.id,`,
+    'projected view must use registry provider.id rather than infer it from the action id string');
+  assert.equal(countHits(once, PROJECT_ID_FRAGMENT), 1, 'provider id symbol must appear once');
   assert.equal(countHits(once, SERVICE_MARK), 1, 'service marker must appear once');
   assert.ok(once.includes('this.ctx?.fiber?.entry?.options?.name'),
     'service register must resolve the caller module name');
@@ -210,13 +220,22 @@ function selfTest() {
     'decoration must precede ctx.provide');
   assert.equal(nativeMenuOwnershipSource(once), once, 'transform must be idempotent');
 
-  // 旧版 PROJECT marker + owner 片段没有 order 属性，必须精确升级一次。
-  const legacy = once.replace(PROJECT_ORDER_FRAGMENT, '');
-  assert.notEqual(legacy, once, 'legacy fixture must omit the order symbol');
-  assert.equal(countHits(legacy, PROJECT_MARK), 1, 'legacy fixture keeps the project marker');
-  assert.equal(nativeMenuOwnershipSource(legacy), once,
-    'legacy project marker + owner snippet must upgrade to provider module and order');
-  assert.equal(nativeMenuOwnershipSource(once), once, 'upgraded transform must remain idempotent');
+  // 上一版 PROJECT marker + 双 Symbol（module + order）片段没有 provider id，必须精确升级一次。
+  const dual = once.replace(PROJECT_ID_FRAGMENT, '');
+  assert.notEqual(dual, once, 'dual-symbol fixture must omit the provider id symbol');
+  assert.equal(countHits(dual, PROJECT_MARK), 1, 'dual-symbol fixture keeps the project marker');
+  assert.equal(nativeMenuOwnershipSource(dual), once,
+    'dual-symbol project marker + module/order snippet must upgrade to include provider id');
+  assert.equal(nativeMenuOwnershipSource(once), once, 'upgraded dual-symbol transform must remain idempotent');
+
+  // 更早的旧版 PROJECT marker + 单 Symbol（只有 module）片段必须精确升级一次。
+  const single = dual.replace(PROJECT_ORDER_FRAGMENT, '');
+  assert.notEqual(single, dual, 'single-symbol fixture must omit the provider order symbol');
+  assert.equal(countHits(single, PROJECT_SINGLE_SYMBOL_PATCHED), 1, 'single-symbol fixture matches the legacy snippet');
+  assert.equal(countHits(single, PROJECT_MARK), 1, 'single-symbol fixture keeps the project marker');
+  assert.equal(nativeMenuOwnershipSource(single), once,
+    'single-symbol project marker + module snippet must upgrade to module/order/id');
+  assert.equal(nativeMenuOwnershipSource(once), once, 'upgraded single-symbol transform must remain idempotent');
 
   // 读取注册函数时绑定调用来源，取出后调用仍保留来源。
   const calls = [];
@@ -263,9 +282,24 @@ function selfTest() {
     'tampered project order snippet must fail loud',
   );
   assert.throws(
-    () => nativeMenuOwnershipSource(legacy.replace('provider.module,', 'provider.owner,')),
+    () => nativeMenuOwnershipSource(once.replace('provider.id,', 'view.id,')),
     /previous snippet changed/,
-    'tampered legacy project owner snippet must fail loud',
+    'tampered project provider id snippet must fail loud',
+  );
+  assert.throws(
+    () => nativeMenuOwnershipSource(dual.replace('provider.order,', 'provider.rank,')),
+    /previous snippet changed/,
+    'tampered dual-symbol previous snippet must fail loud',
+  );
+  assert.throws(
+    () => nativeMenuOwnershipSource(dual.replace(PROJECT_MODULE_FRAGMENT, '')),
+    /previous snippet changed/,
+    'unknown projected symbol fragment must fail loud',
+  );
+  assert.throws(
+    () => nativeMenuOwnershipSource(single.replace('provider.module,', 'provider.owner,')),
+    /previous snippet changed/,
+    'tampered single-symbol legacy snippet must fail loud',
   );
   assert.throws(
     () => nativeMenuOwnershipSource(once + PROJECT_MARK),
@@ -289,12 +323,14 @@ function selfTest() {
       }
       assert.equal(countHits(patched, PROJECT_ORDER_FRAGMENT), 1,
         'pinned menu ownership: provider order symbol must appear once');
+      assert.equal(countHits(patched, PROJECT_ID_FRAGMENT), 1,
+        'pinned menu ownership: provider id symbol must appear once');
       assert.equal(nativeMenuOwnershipSource(patched), patched, 'pinned transform must be idempotent');
       console.log('pinned menu ownership: anchors unique, transform idempotent');
     }
   }
 
-  console.log('self-test: provider module/order + projected symbols + Cordis tracker + detached register passed');
+  console.log('self-test: provider module/order/id + projected symbols + Cordis tracker + detached register passed');
 }
 
 const invokedDirectly = process.argv[1] !== undefined
