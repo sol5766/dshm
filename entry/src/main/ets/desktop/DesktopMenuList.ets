@@ -8,12 +8,16 @@
  *  - group hairline: 0.5 high, margin 3 8, border-l2 (:381-385);
  *  - heading: 11/16/500, tertiary, padding 4/7/2 (MenuGroup.module.css:19-29).
  *
+ * Opt-in file profile (`fileProfile`, R262 文件树右键菜单实测): stock `.compactList`
+ * (:252-308) —— 24 高 / 8 圆角 / padding 2 6 / gap 5 / 11-17 文字 / 12 图标；
+ * 分隔线 margin 2 6；focus-visible 与 hover 同用交互底色且无 outline。
+ *
  * `MenuItem`'s own content is not styleable (its text keeps the system size), so each row is a
  * `MenuItem(CustomBuilder)` with the row drawn here. The separator is drawn at the top of the
  * following row, which keeps the 0.5 + 3/3 spacing without a selectable hairline item.
  */
 import { LengthMetrics } from '@kit.ArkUI';
-import { Fs, Radius, Sp } from 'appstate';
+import { Fs, Radius, Sp, Sz } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DesktopPluginArtwork } from './DesktopPluginArtwork';
 import type { DesktopShortcut } from './DesktopShortcuts';
@@ -22,6 +26,16 @@ const MENU_SHORTCUT_LINE_HEIGHT: number = 16;
 /** PermissionSelect.module.css `.badge`：8/10/500；Fs 无 8 号档，沿用共享菜单局部排版常量。 */
 const MENU_FONT_BADGE: number = 8;
 const MENU_LINE_BADGE: number = 10;
+/** 文件树右键菜单 opt-in 档：Menu.module.css:252-308 `.compactList`（R262 WebUI 暗色实测）。 */
+const MENU_FILE_ROW_HEIGHT: number = Sz.POINTER_MIN;
+const MENU_FILE_RADIUS: number = Radius.S;
+const MENU_FILE_ICON: number = 12;
+const MENU_FILE_GAP: number = 5;
+const MENU_FILE_PAD_X: number = 6;
+const MENU_FILE_PAD_Y: number = 2;
+const MENU_FILE_LINE_HEIGHT: number = 17;
+const MENU_FILE_SEPARATOR_X: number = 6;
+const MENU_FILE_SEPARATOR_Y: number = 2;
 
 /**
  * 选择型菜单的选中语义。只有显式传入 `checked` 的行才写 `accessibilitySelected`；
@@ -82,6 +96,14 @@ export function DesktopMenuSeparator() {
     .margin({ left: 8, right: 8, top: 3, bottom: 3 })
 }
 
+/** 文件树 opt-in 档分隔线：stock `.compactList .separator` margin 2px 6px。 */
+@Builder
+export function DesktopMenuFileSeparator() {
+  Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
+    .margin({ left: MENU_FILE_SEPARATOR_X, right: MENU_FILE_SEPARATOR_X,
+      top: MENU_FILE_SEPARATOR_Y, bottom: MENU_FILE_SEPARATOR_Y })
+}
+
 /** Non-interactive group heading; only menus that actually group their rows use it. */
 @Builder
 export function DesktopMenuHeading(text: ResourceStr) {
@@ -111,8 +133,13 @@ export struct DesktopMenuRow {
   rowEnabled: boolean = true;
   danger: boolean = false;
   separatorBefore: boolean = false;
+  /** Opt-in file-tree profile（stock `.compactList`）；默认 false 时保持普通菜单行度量。 */
+  fileProfile: boolean = false;
+  /** 文件树菜单的键盘焦点可见性（WebUI :focus-visible）；指针打开时为 false，不点亮首行。 */
+  @Prop fileFocusVisible: boolean = false;
   rowId: string = 'desktopMenuRow';
   @State private hovered: boolean = false;
+  @State private focused: boolean = false;
   /** 系统焦点框只该在键盘导航时出现；指针打开的菜单把它藏掉。 */
   focusRing: boolean = true;
   onChoose: () => void = (): void => {};
@@ -120,13 +147,57 @@ export struct DesktopMenuRow {
   onKeyRow: (event: KeyEvent) => boolean = (event: KeyEvent): boolean => false;
   onAreaRow: (area: Area) => void = (area: Area): void => {};
 
+  private rowGap(): number {
+    return this.fileProfile ? MENU_FILE_GAP : 6;
+  }
+
+  private rowRadius(): number {
+    return this.fileProfile ? MENU_FILE_RADIUS : Radius.M;
+  }
+
+  private iconPx(): number {
+    return this.fileProfile ? MENU_FILE_ICON : 14;
+  }
+
+  private labelFontSize(): number {
+    return this.fileProfile ? Fs.MICRO : Fs.COMPACT;
+  }
+
+  private labelLineHeight(): number {
+    return this.fileProfile ? MENU_FILE_LINE_HEIGHT : 20;
+  }
+
+  private labelColor(): ResourceColor {
+    if (this.danger) { return $r('app.color.desktop_state_error_primary'); }
+    return this.fileProfile ? $r('app.color.desktop_surface_label_primary') : $r('sys.color.font_primary');
+  }
+
+  private rowBackground(): ResourceColor {
+    const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));
+    return active ?
+      (this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
+      Color.Transparent;
+  }
+
+  private focusContent(): void {
+    if (this.fileProfile && !this.focused) { this.focused = true; }
+  }
+
+  private blurContent(): void {
+    if (this.focused) { this.focused = false; }
+  }
+
   @Builder
   private Content() {
     Column() {
       if (this.separatorBefore) {
-        DesktopMenuSeparator()
+        if (this.fileProfile) {
+          DesktopMenuFileSeparator()
+        } else {
+          DesktopMenuSeparator()
+        }
       }
-      Row({ space: 6 }) {
+      Row({ space: this.rowGap() }) {
         if (this.icon !== undefined) {
           // 描线图标不能用 fillColor：它会覆盖 SVG 根 fill，把线条图标整块涂成实心剪影
           // （2026-12-07 `82bd3a2` / `7e5ab89` 已按同一口径清理过其它调用点）。
@@ -134,22 +205,26 @@ export struct DesktopMenuRow {
           // colorFilter 着色到语义令牌（同侧栏工作区图标先例），避免烘焙旧错误色。
           if (this.danger) {
             Image(this.dangerIcon !== undefined ? this.dangerIcon : this.icon)
-              .width(14).height(14).supportSvg2(true).draggable(false)
+              .width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
               .colorFilter($r('app.color.desktop_state_error_primary'))
               .accessibilityLevel('no')
           } else {
-            Image(this.icon).width(14).height(14).supportSvg2(true).draggable(false)
+            Image(this.icon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
           }
         } else if (this.leadingArtwork.length > 0) {
-          DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })
+          if (this.fileProfile) {
+            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: MENU_FILE_ICON, allowFallback: false })
+          } else {
+            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })
+          }
         } else if (this.reserveIcon) {
-          Row().width(14).height(14).accessibilityLevel('no')
+          Row().width(this.iconPx()).height(this.iconPx()).accessibilityLevel('no')
         }
         Row({ space: Sp.XS }) {
           Text(this.label).flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
-            .fontColor(this.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
+            .fontSize(this.labelFontSize()).lineHeight(this.labelLineHeight()).fontWeight(400)
+            .fontColor(this.labelColor())
           if (this.badge !== undefined) {
             // PermissionSelect.module.css `.badge`：8/10/500、字距 0.2、label-tertiary，紧邻 label。
             Text(this.badge).fontSize(MENU_FONT_BADGE).lineHeight(MENU_LINE_BADGE).fontWeight(500).letterSpacing(0.2)
@@ -161,23 +236,25 @@ export struct DesktopMenuRow {
             .fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
         if (this.checked === true) {
-          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).draggable(false)
+          Image($r('app.media.dsh_dock_check')).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
             .colorFilter($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no')
         } else if (this.endIcon !== undefined) {
-          Image(this.endIcon).width(14).height(14).supportSvg2(true).draggable(false)
+          Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
         }
       }
-      .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
-      .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      .width('100%').constraintSize({ minHeight: this.fileProfile ? MENU_FILE_ROW_HEIGHT : 34 })
+      .alignItems(VerticalAlign.Center)
+      .padding(this.fileProfile ?
+        { left: MENU_FILE_PAD_X, right: MENU_FILE_PAD_X, top: MENU_FILE_PAD_Y, bottom: MENU_FILE_PAD_Y } :
+        { left: 8, right: 8, top: 6, bottom: 6 })
       // WebUI Menu.module.css `.item` 的行底就是 hover 半透明 wash（radius-md）；危险行的
       // `.danger:hover` 另取 `--dsw-alias-interactive-bg-hover-danger`（红 5% / 15%）。
       // `:hover` 排除 `:disabled` / `[aria-disabled]`，禁用行不挂 hover wash。
-      .borderRadius(Radius.M)
-      .backgroundColor(this.rowEnabled && this.hovered ?
-        (this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
-        Color.Transparent).hoverEffect(HoverEffect.None)
+      // 文件树 profile 的 :focus-visible 同样画 hover 填充（outline: none）。
+      .borderRadius(this.rowRadius())
+      .backgroundColor(this.rowBackground()).hoverEffect(HoverEffect.None)
       // WebUI `Menu.module.css:278-282` `.item:disabled / [aria-disabled] { opacity: 0.4 }`：
       // MenuItem 的 disabled 只作用于系统节点，自绘内容 Row 显式取同一 0.4 档（同
       // DesktopNativePluginSurface 菜单行）；只压这一行，不连带分隔线与整张 popup。
@@ -192,10 +269,12 @@ export struct DesktopMenuRow {
         .attributeModifier(new DesktopMenuSelectionAttribute(this.checked))
         .padding(0)
         .enabled(this.rowEnabled)
-        .borderRadius(Radius.M)
+        .borderRadius(this.rowRadius())
         // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环，只在键盘导航/键盘打开时显示。
         .focusBox(desktopFocusBox())
         .focusOnTouch(false)
+        .onFocus((): void => { this.focusContent(); })
+        .onBlur((): void => { this.blurContent(); })
         .onHover((hovered: boolean): void => {
           if (this.hovered !== hovered) { this.hovered = hovered; }
           this.onHoverRow(hovered);
@@ -210,9 +289,11 @@ export struct DesktopMenuRow {
         .attributeModifier(new DesktopMenuSelectionAttribute(this.checked))
         .padding(0)
         .enabled(this.rowEnabled)
-        .borderRadius(Radius.M)
+        .borderRadius(this.rowRadius())
         .focusBox({ strokeWidth: LengthMetrics.vp(0) })
         .focusOnTouch(false)
+        .onFocus((): void => { this.focusContent(); })
+        .onBlur((): void => { this.blurContent(); })
         .onHover((hovered: boolean): void => {
           if (this.hovered !== hovered) { this.hovered = hovered; }
           this.onHoverRow(hovered);

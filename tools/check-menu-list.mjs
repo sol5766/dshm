@@ -18,6 +18,7 @@ const FILES = {
   darkColor: 'entry/src/main/resources/dark/element/color.json',
   baseSurface: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
   darkSurface: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+  tokens: 'platform/src/main/ets/ui/Tokens.ets',
 };
 const EXPECTED_TOKENS = [
   ['desktop_hairline_l2', '#1A000000', '#1FFFFFFF',
@@ -131,13 +132,24 @@ function judge(texts) {
   }
 
   // ---- 危险行：文字与图标均取 state-error-primary（Menu.module.css:352-358）----
-  if (!/\.fontColor\(this\.danger \? \$r\('app\.color\.desktop_state_error_primary'\) : \$r\('sys\.color\.font_primary'\)\)/.test(menu)) {
-    problems.push('✗ 危险行文字色未取 state-error-primary（desktop_state_error_primary，Menu.module.css:352-354）');
+  const labelColor = sliceOf(menu, 'private labelColor(): ResourceColor {', '\n  }');
+  if (!labelColor) {
+    problems.push('✗ 未找到行文字色 labelColor 方法');
+  } else {
+    if (!labelColor.includes("if (this.danger) { return $r('app.color.desktop_state_error_primary'); }")) {
+      problems.push('✗ 危险行文字色未取 state-error-primary（desktop_state_error_primary，Menu.module.css:352-354）');
+    }
+    if (!labelColor.includes("return this.fileProfile ? $r('app.color.desktop_surface_label_primary') : $r('sys.color.font_primary');")) {
+      problems.push('✗ 文件树 profile idle 文字色应为 label-primary，默认菜单仍为 sys.color.font_primary');
+    }
   }
   if (menu.includes('workspace_status_error')) {
     problems.push('✗ DesktopMenuList 仍残留语义不匹配的 workspace_status_error');
   }
-  const dangerIcon = sliceOf(menu, 'if (this.danger) {', '} else {');
+  const dangerIconStart = menu.indexOf('if (this.danger) {', menu.indexOf('private Content()'));
+  const dangerIconEnd = dangerIconStart < 0 ? -1 : menu.indexOf('} else {', dangerIconStart);
+  const dangerIcon = dangerIconStart >= 0 && dangerIconEnd > dangerIconStart
+    ? menu.slice(dangerIconStart, dangerIconEnd) : '';
   if (!dangerIcon) {
     problems.push('✗ 未找到危险行图标分支');
   } else {
@@ -147,8 +159,8 @@ function judge(texts) {
     if (!dangerIcon.includes(".colorFilter($r('app.color.desktop_state_error_primary'))")) {
       problems.push('✗ 危险行图标未用 colorFilter 取 state-error-primary（Menu.module.css:356-358）');
     }
-    if (!/\.width\(14\)\.height\(14\)\.supportSvg2\(true\)\.draggable\(false\)/.test(dangerIcon)) {
-      problems.push('✗ 危险行图标度量不是 14×14（Menu.module.css:284-298）');
+    if (!/\.width\(this\.iconPx\(\)\)\.height\(this\.iconPx\(\)\)\.supportSvg2\(true\)\.draggable\(false\)/.test(dangerIcon)) {
+      problems.push('✗ 危险行图标度量未走 opt-in iconPx（默认 14 / 文件树 12，Menu.module.css:288-308）');
     }
     if (!dangerIcon.includes(".accessibilityLevel('no')")) {
       problems.push('✗ 危险行图标丢失 accessibilityLevel(no)');
@@ -158,11 +170,11 @@ function judge(texts) {
     }
   }
 
-  // ---- 禁用行：自绘内容 Row 显式 0.4，hover wash 只在启用行挂（Menu.module.css:278-282）----
+  // ---- 禁用行：自绘内容 Row 显式 0.4，hover/focus wash 只在启用行挂（Menu.module.css:278-282）----
   const contentStart = menu.indexOf('private Content()');
   const buildStart = menu.indexOf('\n  build()');
   const content = contentStart < 0 || buildStart < 0 ? '' : menu.slice(contentStart, buildStart);
-  const rowChain = sliceOf(content, 'Row({ space: 6 })', "}.width('100%')");
+  const rowChain = sliceOf(content, 'Row({ space: this.rowGap() })', "}.width('100%')");
   if (!content || !rowChain) {
     problems.push('✗ 未找到 DesktopMenuRow.Content 的自绘内容 Row');
   } else {
@@ -172,8 +184,8 @@ function judge(texts) {
     if (rowChain.includes('0.45')) {
       problems.push('✗ 自绘内容 Row 禁用透明度退回 0.45（WebUI 为 0.4）');
     }
-    if (!rowChain.includes('.backgroundColor(this.rowEnabled && this.hovered ?')) {
-      problems.push('✗ 行 hover wash 未并入 rowEnabled（Menu.module.css :hover 排除 disabled / aria-disabled）');
+    if (!rowChain.includes('.backgroundColor(this.rowBackground())')) {
+      problems.push('✗ 行背景未走 rowBackground（hover/focus 与 danger 分档）');
     }
     if (content.includes(".backgroundColor(this.hovered ?")) {
       problems.push('✗ 行 hover wash 仍绕过 rowEnabled，禁用行会被点亮');
@@ -185,6 +197,21 @@ function judge(texts) {
       problems.push('✗ 分隔线 hairline 不得随禁用行降低透明度');
     }
   }
+  const rowBackground = sliceOf(menu, 'private rowBackground(): ResourceColor {', '\n  }');
+  if (!rowBackground) {
+    problems.push('✗ 未找到 rowBackground（hover/focus wash 判定）');
+  } else {
+    if (!rowBackground.includes('const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));')) {
+      problems.push('✗ 行 hover/focus wash 未并入 rowEnabled 与 fileProfile 键盘可见态（Menu.module.css :hover/:focus-visible 排除 disabled）');
+    }
+    if (!rowBackground.includes("this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')")) {
+      problems.push('✗ 行 hover/focus wash 回退：危险/普通行底令牌缺失');
+    }
+  }
+  if (menu.split('.onFocus((): void => { this.focusContent(); })').length - 1 !== 2 ||
+      menu.split('.onBlur((): void => { this.blurContent(); })').length - 1 !== 2) {
+    problems.push('✗ 两条 MenuItem 分支都应接入 onFocus/onBlur 焦点态（fileProfile :focus-visible 填充）');
+  }
   if (!/\.enabled\(this\.rowEnabled\)/.test(menu) || menu.split('.enabled(this.rowEnabled)').length - 1 !== 2) {
     problems.push('✗ MenuItem 的两条分支都必须保留 .enabled(this.rowEnabled) 原生禁用态');
   }
@@ -193,27 +220,73 @@ function judge(texts) {
   }
 
   // ---- 既有行度量不回退（审计 §二.6；Menu.module.css:204-238,288-302）----
-  if (!menu.includes('Row({ space: 6 })')) {
-    problems.push('✗ 行度量回退：未找到 Row({ space: 6 })');
+  const rowGapFn = sliceOf(menu, 'private rowGap(): number {', '\n  }');
+  const rowRadiusFn = sliceOf(menu, 'private rowRadius(): number {', '\n  }');
+  const iconPxFn = sliceOf(menu, 'private iconPx(): number {', '\n  }');
+  const labelSizeFn = sliceOf(menu, 'private labelFontSize(): number {', '\n  }');
+  const labelLineFn = sliceOf(menu, 'private labelLineHeight(): number {', '\n  }');
+  if (!rowGapFn.includes('return this.fileProfile ? MENU_FILE_GAP : 6;')) {
+    problems.push('✗ 行度量回退：默认 gap 应为 6，文件树 profile 取 MENU_FILE_GAP');
   }
-  if (!menu.includes('.width(\'100%\').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)')) {
-    problems.push('✗ 行度量回退：minHeight 不是 34');
+  if (!menu.includes(".width('100%').constraintSize({ minHeight: this.fileProfile ? MENU_FILE_ROW_HEIGHT : 34 })")) {
+    problems.push('✗ 行度量回退：默认 minHeight 不是 34 / 文件树 profile 未取 MENU_FILE_ROW_HEIGHT');
   }
-  if (!/\.padding\(\{\s*left:\s*8,\s*right:\s*8,\s*top:\s*6,\s*bottom:\s*6\s*\}\)/.test(menu)) {
-    problems.push('✗ 行度量回退：padding 不是 6 8');
+  if (!/\.padding\(this\.fileProfile \?\s*\{ left: MENU_FILE_PAD_X, right: MENU_FILE_PAD_X, top: MENU_FILE_PAD_Y, bottom: MENU_FILE_PAD_Y \} :\s*\{ left: 8, right: 8, top: 6, bottom: 6 \}\)/.test(menu)) {
+    problems.push('✗ 行度量回退：默认 padding 不是 6 8，或文件树 profile 未取 2 6');
   }
-  if (!menu.includes('.borderRadius(Radius.M)')) {
-    problems.push('✗ 行度量回退：圆角不是 Radius.M（12）');
+  if (!rowRadiusFn.includes('return this.fileProfile ? MENU_FILE_RADIUS : Radius.M;')) {
+    problems.push('✗ 行度量回退：默认圆角不是 Radius.M（12）/ 文件树 profile 未取 MENU_FILE_RADIUS');
   }
-  if (!menu.includes('.fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)')) {
-    problems.push('✗ 行度量回退：行文字不是 13/20/400');
+  if (!labelSizeFn.includes('return this.fileProfile ? Fs.MICRO : Fs.COMPACT;') ||
+      !labelLineFn.includes('return this.fileProfile ? MENU_FILE_LINE_HEIGHT : 20;')) {
+    problems.push('✗ 行度量回退：默认行文字不是 13/20，或文件树 profile 未取 11/17');
   }
-  if (!menu.includes(".backgroundColor(this.rowEnabled && this.hovered ?") ||
-      !menu.includes("$r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')")) {
-    problems.push('✗ 行 hover wash 回退：危险/普通行底令牌缺失或未并入 rowEnabled');
+  if (!iconPxFn.includes('return this.fileProfile ? MENU_FILE_ICON : 14;')) {
+    problems.push('✗ 图标度量回退：默认 14 / 文件树 compact 12 未走 opt-in iconPx');
   }
   if (!menu.includes('focusBox({ strokeWidth: LengthMetrics.vp(0) })')) {
     problems.push('✗ 指针菜单隐藏焦点框行为回退');
+  }
+
+  // ---- R262 文件树 opt-in file profile：stock Menu.module.css:252-308 .compactList 实测映射 ----
+  const fileConstants = [
+    ['MENU_FILE_ROW_HEIGHT', 'Sz.POINTER_MIN', /const MENU_FILE_ROW_HEIGHT: number = Sz\.POINTER_MIN;/],
+    ['MENU_FILE_RADIUS', 'Radius.S', /const MENU_FILE_RADIUS: number = Radius\.S;/],
+    ['MENU_FILE_ICON', '12', /const MENU_FILE_ICON: number = 12;/],
+    ['MENU_FILE_GAP', '5', /const MENU_FILE_GAP: number = 5;/],
+    ['MENU_FILE_PAD_X', '6', /const MENU_FILE_PAD_X: number = 6;/],
+    ['MENU_FILE_PAD_Y', '2', /const MENU_FILE_PAD_Y: number = 2;/],
+    ['MENU_FILE_LINE_HEIGHT', '17', /const MENU_FILE_LINE_HEIGHT: number = 17;/],
+    ['MENU_FILE_SEPARATOR_X', '6', /const MENU_FILE_SEPARATOR_X: number = 6;/],
+    ['MENU_FILE_SEPARATOR_Y', '2', /const MENU_FILE_SEPARATOR_Y: number = 2;/],
+  ];
+  for (const [name, expected, pattern] of fileConstants) {
+    if (!pattern.test(menu)) {
+      problems.push(`✗ 文件树 file profile 常量 ${name} 应为 ${expected}（Menu.module.css:252-308）`);
+    }
+  }
+  if (!/export function DesktopMenuFileSeparator\(\) \{\s*Divider\(\)\.width\('100%'\)\.strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)\s*\.margin\(\{ left: MENU_FILE_SEPARATOR_X, right: MENU_FILE_SEPARATOR_X,\s*top: MENU_FILE_SEPARATOR_Y, bottom: MENU_FILE_SEPARATOR_Y \}\)\s*\}/.test(menu)) {
+    problems.push('✗ 文件树 profile 分隔线应保持 0.5 border-l2 且 margin 2 6（Menu.module.css:272-274）');
+  }
+  if (!content.includes("if (this.fileProfile) {\n          DesktopMenuFileSeparator()\n        } else {\n          DesktopMenuSeparator()\n        }")) {
+    problems.push('✗ separators 未按 fileProfile 分流（普通菜单仍用 3 8）');
+  }
+  if (!content.includes("if (this.fileProfile) {\n            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: MENU_FILE_ICON, allowFallback: false })\n          } else {\n            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })\n          }")) {
+    problems.push('✗ leadingArtwork 应随 fileProfile 切 12vp，普通菜单仍 14vp 且 allowFallback=false');
+  }
+  if (!menu.includes('@Prop fileFocusVisible: boolean = false;') ||
+      !menu.includes('const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));')) {
+    problems.push('✗ 文件树 profile 的 focus-visible 填充必须受 rowEnabled/fileProfile/focused/fileFocusVisible 共同约束');
+  }
+  const tokens = texts.tokens || '';
+  for (const [pattern, label] of [
+    [/static readonly POINTER_MIN: number = 24;/, 'Sz.POINTER_MIN = 24'],
+    [/static readonly MICRO: number = 11;/, 'Fs.MICRO = 11'],
+    [/static readonly S: number = 8;/, 'Radius.S = 8'],
+  ]) {
+    if (!pattern.test(tokens)) {
+      problems.push(`✗ Tokens.ets 缺少既有令牌 ${label}`);
+    }
   }
 
   // ---- 选择型菜单可选 checked/badge（PermissionSelect.module.css:54-76）----
@@ -240,15 +313,15 @@ function judge(texts) {
   }
   const checkedIcon = sliceOf(content, 'if (this.checked === true) {', '} else if (this.endIcon !== undefined) {');
   if (!checkedIcon ||
-      !checkedIcon.includes("Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).draggable(false)") ||
+      !checkedIcon.includes("Image($r('app.media.dsh_dock_check')).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)") ||
       !checkedIcon.includes(".colorFilter($r('app.color.desktop_surface_label_primary'))") ||
       !checkedIcon.includes(".accessibilityLevel('no')")) {
-    problems.push('✗ checked=true 未沿用 14vp 勾图标与 label-primary 语义色');
+    problems.push('✗ checked=true 未沿用 14vp 默认 / 12vp compact 勾图标与 label-primary 语义色');
   }
   if (content.split('Text(this.label)').length - 1 !== 1) {
     problems.push('✗ label 必须保持单份统一排版（badge 不得复制第二份 label 分支）');
   }
-  if (!menu.includes("import { Fs, Radius, Sp } from 'appstate';") ||
+  if (!menu.includes("import { Fs, Radius, Sp, Sz } from 'appstate';") ||
       !content.includes('Row({ space: Sp.XS })')) {
     problems.push('✗ Auto badge 与 label 的 gap=4 必须取既有 Sp.XS 令牌');
   }
@@ -258,8 +331,9 @@ function judge(texts) {
     problems.push('✗ 未找到 label/badge 统一排版分组（需保留 layoutWeight(1) 维持普通行度量）');
   } else {
     if (!labelGroup.includes('Text(this.label).flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })') ||
-        !labelGroup.includes('.fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)')) {
-      problems.push('✗ label/badge 分组未保持 label 13/20/400 且可收缩');
+        !labelGroup.includes('.fontSize(this.labelFontSize()).lineHeight(this.labelLineHeight()).fontWeight(400)') ||
+        !labelGroup.includes('.fontColor(this.labelColor())')) {
+      problems.push('✗ label/badge 分组未保持可收缩并按 fileProfile 切 11/17 或 13/20');
     }
     if (!labelGroup.includes('if (this.badge !== undefined) {')) {
       problems.push('✗ badge 必须保持可选分支（undefined 时不得新增节点影响普通行度量）');
@@ -293,7 +367,10 @@ function judge(texts) {
     problems.push('✗ leadingArtwork 必须位于 icon 之后、reserveIcon 之前的互斥分支');
   } else {
     if (!artworkBody.includes('DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })')) {
-      problems.push('✗ leadingArtwork 必须走 DesktopPluginArtwork 14vp 且 allowFallback=false');
+      problems.push('✗ leadingArtwork 必须走 DesktopPluginArtwork 14vp（普通菜单行）且 allowFallback=false');
+    }
+    if (!artworkBody.includes('DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: MENU_FILE_ICON, allowFallback: false })')) {
+      problems.push('✗ leadingArtwork 必须走 DesktopPluginArtwork 12vp（文件树 profile）且 allowFallback=false');
     }
     if (artworkBody.includes('Image(')) {
       problems.push('✗ leadingArtwork 不得直接用 Image 渲染');
@@ -351,8 +428,12 @@ if (process.argv.includes('--self-test')) {
       "Text(text).width('100%').fontSize(Fs.MICRO).lineHeight(16).fontWeight(500)\n    .fontColor($r('sys.color.font_tertiary'))",
       "Text(text).width('100%').fontSize(Fs.MICRO).lineHeight(16).fontWeight(500)\n    .fontColor($r('sys.color.font_secondary'))"), /分组标题颜色/],
     ['menu', (t) => t.replace(
-      "$r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary')",
-      "$r('app.color.workspace_status_error') : $r('sys.color.font_primary')"), /危险行文字色/],
+      "if (this.danger) { return $r('app.color.desktop_state_error_primary'); }",
+      "if (this.danger) { return $r('app.color.workspace_status_error'); }"), /危险行文字色/],
+    ['menu', (t) => t.replace(
+      "return this.fileProfile ? $r('app.color.desktop_surface_label_primary') : $r('sys.color.font_primary');",
+      "return this.fileProfile ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');"),
+      /文件树 profile idle 文字色/],
     ['menu', (t) => t.replace(
       ".colorFilter($r('app.color.desktop_state_error_primary'))",
       ".fillColor($r('app.color.desktop_state_error_primary'))"), /危险行图标/],
@@ -361,26 +442,47 @@ if (process.argv.includes('--self-test')) {
     ['menu', (t) => t.replace(
       "Image(this.dangerIcon !== undefined ? this.dangerIcon : this.icon)",
       'Image(this.icon)'), /dangerIcon/],
-    ['menu', (t) => t.replace("constraintSize({ minHeight: 34 })", "constraintSize({ minHeight: 32 })"), /minHeight/],
     ['menu', (t) => t.replace(
-      'padding({ left: 8, right: 8, top: 6, bottom: 6 })',
-      'padding({ left: 8, right: 8, top: 5, bottom: 6 })'), /padding 不是 6 8/],
-    ['menu', (t) => t.replace(/\.borderRadius\(Radius\.M\)/g, '.borderRadius(Radius.S)'), /圆角/],
-    ['menu', (t) => t.replace('.fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)', '.fontSize(Fs.MICRO).lineHeight(20).fontWeight(400)'), /行文字/],
+      'const MENU_FILE_ROW_HEIGHT: number = Sz.POINTER_MIN;',
+      'const MENU_FILE_ROW_HEIGHT: number = 22;'), /MENU_FILE_ROW_HEIGHT/],
+    ['menu', (t) => t.replace(
+      'minHeight: this.fileProfile ? MENU_FILE_ROW_HEIGHT : 34',
+      'minHeight: this.fileProfile ? MENU_FILE_ROW_HEIGHT : 32'), /minHeight/],
+    ['menu', (t) => t.replace(
+      '{ left: 8, right: 8, top: 6, bottom: 6 })',
+      '{ left: 8, right: 8, top: 5, bottom: 6 })'), /padding 不是 6 8/],
+    ['menu', (t) => t.replace(
+      'return this.fileProfile ? MENU_FILE_RADIUS : Radius.M;',
+      'return this.fileProfile ? MENU_FILE_RADIUS : Radius.S;'), /圆角/],
+    ['menu', (t) => t.replace(
+      'return this.fileProfile ? Fs.MICRO : Fs.COMPACT;',
+      'return this.fileProfile ? Fs.MICRO : Fs.CAPTION;'), /行文字|行度量/],
     ['menu', (t) => t.replace(
       "$r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')",
-      "$r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_hover')"), /hover wash/],
+      "$r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_hover')"), /hover wash|hover\/focus wash/],
     ['menu', (t) => t.replace('      .opacity(this.rowEnabled ? 1 : 0.4)\n', ''), /禁用透明度/],
     ['menu', (t) => t.replace('this.rowEnabled ? 1 : 0.4', 'this.rowEnabled ? 1 : 0.45'), /禁用透明度/],
     ['menu', (t) => t.replace(
-      '.backgroundColor(this.rowEnabled && this.hovered ?',
-      '.backgroundColor(this.hovered ?'), /未并入 rowEnabled|绕过 rowEnabled/],
+      'const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));',
+      'const active: boolean = (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));'),
+      /未并入 rowEnabled|绕过 rowEnabled/],
+    ['menu', (t) => t.replace(
+      'const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));',
+      'const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused));'),
+      /键盘可见态|focus-visible 填充/],
+    ['menu', (t) => t.replace('MENU_FILE_GAP: number = 5;', 'MENU_FILE_GAP: number = 6;'), /MENU_FILE_GAP/],
+    ['menu', (t) => t.replace('MENU_FILE_PAD_X: number = 6;', 'MENU_FILE_PAD_X: number = 5;'), /MENU_FILE_PAD_X/],
+    ['menu', (t) => t.replace('MENU_FILE_PAD_Y: number = 2;', 'MENU_FILE_PAD_Y: number = 3;'), /MENU_FILE_PAD_Y/],
+    ['menu', (t) => t.replace('MENU_FILE_LINE_HEIGHT: number = 17;', 'MENU_FILE_LINE_HEIGHT: number = 18;'), /MENU_FILE_LINE_HEIGHT/],
+    ['menu', (t) => t.replace('MENU_FILE_RADIUS: number = Radius.S;', 'MENU_FILE_RADIUS: number = Radius.M;'), /MENU_FILE_RADIUS/],
+    ['menu', (t) => t.replace('MENU_FILE_ICON: number = 12;', 'MENU_FILE_ICON: number = 13;'), /MENU_FILE_ICON/],
+    ['menu', (t) => t.replace('MENU_FILE_SEPARATOR_X: number = 6;', 'MENU_FILE_SEPARATOR_X: number = 8;'), /MENU_FILE_SEPARATOR_X/],
     ['menu', (t) => t.replace(
       "      .opacity(this.rowEnabled ? 1 : 0.4)\n    }.width('100%')",
       "    }.width('100%').opacity(this.rowEnabled ? 1 : 0.4)"), /hairline|内容 Row/],
     ['menu', (t) => t.replace(
-      '.enabled(this.rowEnabled)\n        .borderRadius(Radius.M)\n        // WebUI `focus.css:2-13`',
-      '.enabled(true)\n        .borderRadius(Radius.M)\n        // WebUI `focus.css:2-13`'), /原生禁用态/],
+      '.enabled(this.rowEnabled)\n        .borderRadius(this.rowRadius())\n        // WebUI `focus.css:2-13`',
+      '.enabled(true)\n        .borderRadius(this.rowRadius())\n        // WebUI `focus.css:2-13`'), /原生禁用态/],
     ['menu', (t) => t.replace(
       'this.onChoose(); })\n    }', 'void 0; })\n    }'), /onChoose/],
     ['menu', (t) => t.replace('focusBox({ strokeWidth: LengthMetrics.vp(0) })', ''), /焦点框/],
@@ -415,8 +517,8 @@ if (process.argv.includes('--self-test')) {
     ['menu', (t) => t.replace('allowFallback: false', 'allowFallback: true'), /leadingArtwork 必须走/],
     ['menu', (t) => t.replace('artworkSize: 14', 'artworkSize: 16'), /leadingArtwork 必须走/],
     ['menu', (t) => t.replace(
-      '        } else if (this.leadingArtwork.length > 0) {\n          DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })\n        } else if (this.reserveIcon) {',
-      '        } else if (this.reserveIcon) {'), /leadingArtwork 必须位于/],
+      '        } else if (this.leadingArtwork.length > 0) {',
+      '        } else if (false) {'), /leadingArtwork 必须位于/],
     ['baseColor', (t) => setColor(t, 'desktop_state_error_primary', '#B33232'), /base desktop_state_error_primary/],
     ['darkColor', (t) => setColor(t, 'desktop_state_error_primary', '#FF9794'), /dark desktop_state_error_primary/],
     ['baseColor', (t) => setColor(t, 'desktop_hairline_l2', '#33FFFFFF'), /base desktop_hairline_l2/],

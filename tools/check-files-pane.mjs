@@ -257,7 +257,7 @@ export function judge(files) {
   const fileMenuRegions = {
     fileContextItem: sliceRegion(pane, 'private FileContextItem(', 'private originalFileMenuAttached('),
     originalItem: sliceRegion(pane, 'private OriginalFileMenuItem(', 'private FileContextMenu()'),
-    fileContextMenu: sliceRegion(pane, 'private FileContextMenu()', 'private PreviewPathLabel()'),
+    fileContextMenu: sliceRegion(pane, 'private FileContextMenuRows()', 'private PreviewPathLabel()'),
     originalProjection: sliceRegion(pane, 'private originalFileMenuProjection()', 'private FileContextItem('),
   };
   if (fileMenuRegions.fileContextItem === '') problems.push('✗ 找不到 FileContextItem 构建区');
@@ -266,13 +266,13 @@ export function judge(files) {
   expect(problems, 'fileContextItem', fileMenuRegions.fileContextItem, /DesktopMenuRow\(\{/,
     '内置文件操作行应复用共享 DesktopMenuRow');
   expect(problems, 'fileContextItem', fileMenuRegions.fileContextItem,
-    /label:\s*this\.fileContextTitle\(action\),[\s\S]{0,160}?icon:\s*this\.fileContextIcon\(action\),[\s\S]{0,160}?rowEnabled:\s*enabled,[\s\S]{0,160}?separatorBefore:\s*separatorBefore,[\s\S]{0,200}?rowId:\s*'desktopFileContext-' \+ action \+ '-' \+ this\.focusScope,[\s\S]{0,200}?onChoose:\s*\(\):\s*void => \{ if \(enabled\) \{ this\.chooseFileAction\(action, serial, application\); \} \}/,
-    '内置行应把 label/icon/enabled/separatorBefore/rowId/onChoose 传给 DesktopMenuRow');
+    /label:\s*this\.fileContextTitle\(action\),[\s\S]{0,240}?icon:\s*this\.fileContextIcon\(action\),[\s\S]{0,240}?rowEnabled:\s*enabled,[\s\S]{0,160}?fileProfile:\s*this\.fileMenuUsesFileProfile\(\),[\s\S]{0,160}?focusRing:\s*!this\.fileMenuUsesFileProfile\(\),[\s\S]{0,180}?fileFocusVisible:\s*this\.fileMenuFocusVisible\(\),[\s\S]{0,160}?separatorBefore:\s*separatorBefore,[\s\S]{0,220}?rowId:\s*'desktopFileContext-' \+ action \+ '-' \+ this\.focusScope,[\s\S]{0,220}?onHoverRow:\s*\(hovered:\s*boolean\):\s*void => \{ this\.hoverFileMenuRow\(hovered\); \},[\s\S]{0,180}?onKeyRow:\s*\(event:\s*KeyEvent\):\s*boolean => this\.fileMenuRowKey\(event\),[\s\S]{0,220}?onChoose:\s*\(\):\s*void => \{ if \(enabled\) \{ this\.chooseFileAction\(action, serial, application\); \} \}/,
+    '内置行应把 label/icon/enabled/按目标条件限定的 fileProfile+focus/separatorBefore/rowId/onHoverRow/onKeyRow/onChoose 传给 DesktopMenuRow');
   expect(problems, 'originalItem', fileMenuRegions.originalItem, /DesktopMenuRow\(\{/,
     '原版叶行应复用共享 DesktopMenuRow');
   expect(problems, 'originalItem', fileMenuRegions.originalItem,
-    /label:\s*row\.label,[\s\S]{0,160}?reserveIcon:\s*reserveIcon,[\s\S]{0,160}?icon:\s*this\.originalFileMenuIcon\(row\.iconKey\),[\s\S]{0,160}?rowEnabled:\s*!row\.disabled && !row\.hasChildren,[\s\S]{0,120}?danger:\s*row\.danger,[\s\S]{0,120}?separatorBefore:\s*separatorBefore,[\s\S]{0,160}?rowId:\s*'desktopFileContext-original-' \+ serial \+ '-' \+ row\.id,/,
-    '原版叶行应传共享行字段并保留 !disabled && !hasChildren 启用守卫');
+    /label:\s*row\.label,[\s\S]{0,180}?reserveIcon:\s*reserveIcon,[\s\S]{0,180}?icon:\s*this\.originalFileMenuIcon\(row\.iconKey\),[\s\S]{0,180}?rowEnabled:\s*!row\.disabled && !row\.hasChildren,[\s\S]{0,140}?danger:\s*row\.danger,[\s\S]{0,180}?fileProfile:\s*this\.fileMenuUsesFileProfile\(\),[\s\S]{0,160}?focusRing:\s*!this\.fileMenuUsesFileProfile\(\),[\s\S]{0,180}?fileFocusVisible:\s*this\.fileMenuFocusVisible\(\),[\s\S]{0,160}?separatorBefore:\s*separatorBefore,[\s\S]{0,180}?rowId:\s*'desktopFileContext-original-' \+ serial \+ '-' \+ row\.id,[\s\S]{0,180}?onHoverRow:\s*\(hovered:\s*boolean\):\s*void => \{ this\.hoverFileMenuRow\(hovered\); \},[\s\S]{0,180}?onKeyRow:\s*\(event:\s*KeyEvent\):\s*boolean => this\.fileMenuRowKey\(event\),/,
+    '原版叶行应传共享行字段、按目标条件限定的 fileProfile+focus 与 !disabled && !hasChildren 启用守卫');
   expect(problems, 'originalItem', fileMenuRegions.originalItem,
     /onChoose:\s*\(\):\s*void => \{\s*if \(!row\.disabled && !row\.hasChildren\) \{ this\.chooseOriginalFileAction\(row\.id, serial\); \}\s*\}/,
     '原版叶行选择回调应保留 !disabled && !hasChildren 守卫');
@@ -315,8 +315,8 @@ export function judge(files) {
   expect(problems, 'FileContextMenu', fileMenuRegions.fileContextMenu,
     /if \(this\.fileContextOriginalMenuOrder\(\)\) \{[\s\S]{0,240}?this\.FileContextOpeningRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{ this\.FileContextTransferRows\(\) \}\s*this\.FileContextOriginalRows\(\)\s*this\.FileContextCopyPathRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{ this\.FileContextAddToChatRow\(\) \}\s*\} else \{/,
     '有插件项的树/工作区菜单行序应为 opening → transfer → 原版插件组 → copy path → addToChat（目录不渲染 transfer/addToChat）');
-  expect(problems, 'FileContextMenu', fileMenuRegions.fileContextMenu,
-    /\} else \{[\s\S]{0,240}?this\.FileContextPathRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{\s*this\.FileContextTransferRows\(\)\s*this\.FileContextAddToChatRow\(\)\s*\}\s*this\.FileContextOriginalRows\(\)\s*\}\s*\}\.width\(216\)/,
+  expect(problems, 'FileContextMenuRows', fileMenuRegions.fileContextMenu,
+    /\} else \{[\s\S]{0,240}?this\.FileContextPathRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{\s*this\.FileContextTransferRows\(\)\s*this\.FileContextAddToChatRow\(\)\s*\}\s*this\.FileContextOriginalRows\(\)\s*\}\s*\}\s*@Builder\s*private FileContextMenu\(\)/,
     '预览头部/无插件菜单应保持 path → transfer → addToChat → 原版插件组原顺序');
   expect(problems, 'FileContextOriginalRows', fileMenuRegions.fileContextMenu,
     /private FileContextOriginalRows\(\) \{\s*if \(this\.originalFileMenuAttached\(\)\) \{/,
@@ -327,6 +327,75 @@ export function judge(files) {
   expect(problems, 'FileContextCopyPathRows', fileMenuRegions.fileContextMenu,
     /ForEach\(this\.fileContextCopyPathItems\(\), \(item: DesktopFileContextItem\): void => \{\s*this\.FileContextItem\(item\.action, item\.enabled, this\.fileMenu\?\.serial \?\? -1, '', false\)/,
     'copy path 行应渲染 fileContextCopyPathItems 且无首行分隔');
+
+  // 十、R265 文件菜单 compact/preview 外框与宽度最小值：预览保持 216/16，树/搜索/根 compact 156 起、12 外圆角。
+  expect(problems, 'fileContextCompact', pane,
+    /export function fileContextCompact\(key: string\): boolean \{\s*return key === 'root' \|\| key\.startsWith\('tree:'\) \|\| key\.startsWith\('result:'\);\s*\}/,
+    'compact 判定只允许 root / tree: / result:（preview 保持普通菜单外框）');
+  expect(problems, 'const', pane, /const FILE_CONTEXT_MENU_WIDTH: number = 216;/,
+    '预览文件菜单普通外宽应保持 216vp');
+  expect(problems, 'const', pane, /const FILE_CONTEXT_COMPACT_MIN_WIDTH: number = 156;/,
+    '紧凑文件菜单最小外宽应为 156vp');
+  expect(problems, 'const', pane, /const FILE_CONTEXT_COMPACT_MAX_WIDTH: number = 360;/,
+    '紧凑文件菜单最大外宽应为 360vp');
+  expect(problems, 'const', pane, /const FILE_CONTEXT_COMPACT_VIEWPORT_INSET: number = 24;/,
+    '紧凑文件菜单视口两侧留边应为 24vp');
+  expect(problems, 'const', pane, /const FILE_CONTEXT_COMPACT_PAD: number = Sp\.XS;/,
+    '紧凑文件菜单外框内边距应为 Sp.XS（4vp）');
+  const fileContextMenuOuter = sliceRegion(pane, 'private FileContextMenu()', 'private FileContextPathRows()');
+  if (fileContextMenuOuter === '') problems.push('✗ 找不到 FileContextMenu 外框构建区');
+  expect(problems, 'FileContextMenu', fileContextMenuOuter,
+    /if \(fileContextCompact\(this\.fileMenu\?\.target\.key \?\? ''\)\) \{\s*Menu\(\) \{\s*this\.FileContextMenuRows\(\)\s*\}\.width\(this\.fileContextMenuWidth\(\)\)\.padding\(FILE_CONTEXT_COMPACT_PAD\)\.borderRadius\(DESKTOP_MENU_RADIUS\)\s*\} else \{\s*Menu\(\) \{\s*this\.FileContextMenuRows\(\)\s*\}\.width\(FILE_CONTEXT_MENU_WIDTH\)\s*\}/,
+    '紧凑外框只走 fileContextCompact：内容自适应宽度 + 4vp 内边距 + 12vp 圆角；预览分支保持普通 216vp 宽度');
+  const fileContextOptionsFn = sliceRegion(pane, 'private fileContextOptions(key: string)', 'private cancelFileMenu(');
+  if (fileContextOptionsFn === '') problems.push('✗ 找不到 fileContextOptions 外框选项区');
+  expect(problems, 'fileContextOptions', fileContextOptionsFn,
+    /const compact = fileContextCompact\(key\);[\s\S]{0,200}?const radius = compact \? DESKTOP_MENU_RADIUS : DESKTOP_RADIUS_LG;/,
+    'compact 外圆角应为 DESKTOP_MENU_RADIUS（12vp），预览保持 DESKTOP_RADIUS_LG（16vp）');
+  const fileContextWidthFn = sliceRegion(pane, 'private fileContextMenuWidth(): number {', 'private originalFileMenuIcon(');
+  if (fileContextWidthFn === '') problems.push('✗ 找不到 fileContextMenuWidth 宽度测量区');
+  expect(problems, 'fileContextMenuWidth', fileContextWidthFn,
+    /const available: number = Math\.max\(1, this\.viewportWidth - FILE_CONTEXT_COMPACT_VIEWPORT_INSET\);\s*const minimum: number = Math\.min\(FILE_CONTEXT_COMPACT_MIN_WIDTH, available\);\s*const maximum: number = Math\.max\(minimum, Math\.min\(FILE_CONTEXT_COMPACT_MAX_WIDTH, available\)\);\s*const outer: number = rows \+ FILE_CONTEXT_COMPACT_PAD \* 2;\s*return Math\.min\(maximum, Math\.max\(minimum, Math\.ceil\(outer\)\)\);/,
+    '紧凑宽度应按视口 24 留边与 156..360 最小/最大宽度收敛');
+  const fileContextOriginalWidthFn = sliceRegion(pane, 'private fileContextOriginalRowWidth(): number {',
+    'private fileContextMenuWidth()');
+  if (fileContextOriginalWidthFn === '') problems.push('✗ 找不到 fileContextOriginalRowWidth 宽度测量区');
+  expect(problems, 'fileContextOriginalRowWidth', fileContextOriginalWidthFn,
+    /this\.originalFileMenuRows[\s\S]*desktopMenuIconColumns\(columns\)/,
+    '原版行宽度应按 raw row 与图标列规则计算');
+  if (fileContextOriginalWidthFn.includes('this.originalFileMenuProjection(')) {
+    problems.push('✗ fileContextOriginalRowWidth：宽度测量不得调用 originalFileMenuProjection 重算整份图标哈希');
+  }
+
+  // 十一、R261/R262 文件树 opt-in 档与键盘焦点可见态：
+  //     fileProfile / 焦点行为只限非 preview（tree/root/search）；预览头部保持普通 MenuOverlay 行行为；
+  //     键盘打开才点亮焦点行，指针移入菜单行清除键盘模态避免双亮；关闭/取消清理状态，保留回焦路径。
+  const fileProfileHelpers = sliceRegion(pane, 'private fileMenuUsesFileProfile(): boolean {', 'private cancelPendingFileRowMenu(');
+  if (fileProfileHelpers === '') problems.push('✗ 找不到 fileProfile/焦点可见态辅助方法区');
+  expect(problems, 'fileMenuUsesFileProfile', fileProfileHelpers,
+    /private fileMenuUsesFileProfile\(\): boolean \{\s*return fileContextCompact\(this\.fileMenu\?\.target\.key \?\? ''\);\s*\}/,
+    'fileProfile 必须复用 fileContextCompact 统一限定 tree/root/search（排除 preview）');
+  expect(problems, 'fileMenuFocusVisible', fileProfileHelpers,
+    /private fileMenuFocusVisible\(\): boolean \{\s*return this\.fileMenuUsesFileProfile\(\) && this\.fileMenuKeyboardModality;\s*\}/,
+    'focus 可见态必须受 fileProfile 限制');
+  expect(problems, 'fileMenuRowKey', fileProfileHelpers,
+    /private fileMenuRowKey\(event: KeyEvent\): boolean \{\s*return this\.fileMenuUsesFileProfile\(\) \? this\.noteFileMenuKey\(event\) : false;\s*\}/,
+    '菜单行按键只在 fileProfile 目标切换键盘可见态');
+  expect(problems, 'hoverFileMenuRow', fileProfileHelpers,
+    /private hoverFileMenuRow\(hovered: boolean\): void \{\s*if \(hovered && this\.fileMenuUsesFileProfile\(\) && this\.fileMenuKeyboardModality\) \{\s*this\.fileMenuKeyboardModality = false;\s*\}\s*\}/,
+    '指针移入菜单行应清除键盘可见模态，避免焦点行与 hover 双亮');
+  expect(problems, 'fileMenuKeyboard', pane,
+    /private async showFileMenu\(target: WorkspaceFileMenuTarget, offset: Position, rowFocusId\?: string,\s*keyboardOpened: boolean = false\): Promise<void> \{[\s\S]{0,400}?this\.cancelFileMenu\(\);\s*this\.fileMenuKeyboardModality = keyboardOpened;/,
+    'showFileMenu 应默认按指针打开并记录键盘打开来源');
+  expect(problems, 'fileMenuKeyboard', pane,
+    /this\.showFileMenu\(target, \{ x: 0, y: 0 \}, undefined, true\);/,
+    'fileMenuKey 键盘打开应传入 keyboardOpened=true');
+  expect(problems, 'fileMenuKeyboard', pane,
+    /private noteFileMenuKey\(event: KeyEvent\): boolean \{\s*if \(event\.type === KeyType\.Down && !this\.fileMenuKeyboardModality\) \{ this\.fileMenuKeyboardModality = true; \}\s*return false;\s*\}/,
+    '菜单内按键应把 fileMenuKeyboardModality 切到键盘可见态且不吞键');
+  expect(problems, 'fileMenuKeyboard', pane,
+    /this\.fileMenuRequestKey = '';\s*this\.fileMenuKeyboardModality = false;/,
+    '取消/收尾菜单应重置键盘焦点可见态');
 
   return problems;
 }
@@ -405,8 +474,34 @@ const MUTANTS = [
     (t) => t.replace("}.width(32).padding(0)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))",
       "}.width(32).padding(0)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))")],
   ['原版文件动作行序退化：插件菜单把 copy path 排回原版插件组之前',
-    (t) => t.replace("this.FileContextOriginalRows()\n        this.FileContextCopyPathRows()",
-      "this.FileContextCopyPathRows()\n        this.FileContextOriginalRows()")],
+    (t) => t.replace("this.FileContextOriginalRows()\n      this.FileContextCopyPathRows()",
+      "this.FileContextCopyPathRows()\n      this.FileContextOriginalRows()")],
+  ['文件菜单外框回退：compact 分支/最小宽度/预览宽度与圆角漂移',
+    (t) => t.replace('}.width(this.fileContextMenuWidth()).padding(FILE_CONTEXT_COMPACT_PAD).borderRadius(DESKTOP_MENU_RADIUS)',
+      '}.width(FILE_CONTEXT_MENU_WIDTH).borderRadius(DESKTOP_RADIUS_LG)')
+      .replace('const FILE_CONTEXT_COMPACT_MIN_WIDTH: number = 156;', 'const FILE_CONTEXT_COMPACT_MIN_WIDTH: number = 148;')
+      .replace('const FILE_CONTEXT_MENU_WIDTH: number = 216;', 'const FILE_CONTEXT_MENU_WIDTH: number = 200;')
+      .replace('const radius = compact ? DESKTOP_MENU_RADIUS : DESKTOP_RADIUS_LG;', 'const radius = DESKTOP_RADIUS_LG;')],
+  ['文件树行退出 opt-in file profile',
+    (t) => t.replace('fileProfile: this.fileMenuUsesFileProfile(),', 'fileProfile: false,')],
+  ['文件树行用了带蓝框的键盘分支',
+    (t) => t.replace('focusRing: !this.fileMenuUsesFileProfile(),', 'focusRing: true,')],
+  ['预览头部误用 compact 文件档',
+    (t) => t.replace("return key === 'root' || key.startsWith('tree:') || key.startsWith('result:');",
+      "return key !== '';")],
+  ['焦点可见态未限定 file profile 目标',
+    (t) => t.replace('return this.fileMenuUsesFileProfile() && this.fileMenuKeyboardModality;',
+      'return this.fileMenuKeyboardModality;')],
+  ['菜单行按键未限定 file profile 目标',
+    (t) => t.replace('return this.fileMenuUsesFileProfile() ? this.noteFileMenuKey(event) : false;',
+      'return this.noteFileMenuKey(event);')],
+  ['hover 移入行不清键盘可见模态',
+    (t) => t.replace('this.fileMenuKeyboardModality = false;\n    }\n  }', '}\n  }')],
+  ['键盘打开菜单未标记键盘可见态',
+    (t) => t.replace('this.showFileMenu(target, { x: 0, y: 0 }, undefined, true);',
+      'this.showFileMenu(target, { x: 0, y: 0 });')],
+  ['菜单内按键不切换键盘可见态',
+    (t) => t.replace('this.fileMenuKeyboardModality = true; }', 'this.fileMenuKeyboardModality = false; }')],
 ];
 
 export function selfTest(files) {

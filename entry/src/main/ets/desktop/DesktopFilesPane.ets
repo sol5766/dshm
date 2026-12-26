@@ -5,7 +5,7 @@ import { taskpool } from '@kit.ArkTS';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { KeyCode } from '@kit.InputKit';
 import { resourceManager } from '@kit.LocalizationKit';
-import { FilePreview, PreviewKind, previewKindOf, projectWorkspaceText, Fs, Radius } from 'appstate';
+import { FilePreview, PreviewKind, previewKindOf, projectWorkspaceText, Fs, Radius, Sp } from 'appstate';
 import { getArray, getBoolean, getField, getNumber, getRecord, getString, parseJson, RpcCancellation } from 'connection';
 import { dialogMaterial, isSystemPreviewableName, mimeTypeForName, openFileLocation, openSystemPreview, uriFromPath } from 'platform';
 import { DesktopDocumentMarkdown } from './DesktopDocumentMarkdown';
@@ -16,7 +16,7 @@ import { DesktopFilePreviewFailure, desktopFilePreviewFailureRecourse, desktopFi
   desktopFilePreviewRetryLabel } from './DesktopFilePreviewErrors';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
-import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopMenuRow, desktopMenuIconColumns } from './DesktopMenuList';
 import type { DesktopMenuIconColumnRow } from './DesktopMenuList';
 import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
@@ -173,6 +173,15 @@ interface PendingWorkspaceFileAction {
 }
 
 const FILE_MENU_ASSOCIATION_WAIT_MS: number = 300;
+/** 普通文件菜单（预览头部）外宽；紧凑外框取自 Better Sidebar FileTree `.compactList` 实测值。 */
+const FILE_CONTEXT_MENU_WIDTH: number = 216;
+const FILE_CONTEXT_COMPACT_MIN_WIDTH: number = 156;
+const FILE_CONTEXT_COMPACT_MAX_WIDTH: number = 360;
+const FILE_CONTEXT_COMPACT_VIEWPORT_INSET: number = 24;
+const FILE_CONTEXT_COMPACT_PAD: number = Sp.XS;
+const FILE_CONTEXT_COMPACT_ROW_PAD: number = 6;
+const FILE_CONTEXT_COMPACT_ICON: number = 12;
+const FILE_CONTEXT_COMPACT_GAP: number = 5;
 const PREVIEW_LINES: number = 400;
 const FILE_ROW_HEIGHT: number = 30;
 const FILE_HEADER_HEIGHT: number = 38;
@@ -199,6 +208,11 @@ function previewFilePath(path: string): string {
 function previewFallbackName(name: string): string {
   const leaf = name.replace(FILE_NAME_URL_SUFFIX, '');
   return previewPathLeafStart(leaf) === 0 && !FILE_PATH_CONTROL.test(leaf) && !FILE_PATH_SCHEME.test(leaf) ? leaf : '';
+}
+
+/** 仅文件树（tree:）/ Search（result:）/ Root 使用 stock compact 外框；预览头部（preview）保持普通菜单外框。 */
+export function fileContextCompact(key: string): boolean {
+  return key === 'root' || key.startsWith('tree:') || key.startsWith('result:');
 }
 
 function imageName(name: string): boolean {
@@ -322,6 +336,8 @@ export struct DesktopFilesPane {
   @State private navigatorRowWidth: number = 0;
   @State private navigatorCurrent: string = '';
   @State private fileMenu?: WorkspaceFileMenu = undefined;
+  /** 文件树菜单当前是否处于键盘焦点可见态（WebUI :focus-visible）：指针打开为 false。 */
+  @State private fileMenuKeyboardModality: boolean = false;
   private fileMenuSerial: number = 0;
   private fileMenuRequestKey: string = '';
   private announcedSearch: string = '';
@@ -341,6 +357,7 @@ export struct DesktopFilesPane {
   private headerTargetKey: string = '';
   private headerTargetValue?: WorkspaceFileMenuTarget = undefined;
   private idleFileContextOptions?: ContextMenuOptions = undefined;
+  private idleFileContextCompactOptions?: ContextMenuOptions = undefined;
   private navigatorDragWidth: number = 0;
   private revealNavigatorPath: string = '';
   private active: boolean = false;
@@ -1684,10 +1701,12 @@ export struct DesktopFilesPane {
     }
   }
 
-  private async showFileMenu(target: WorkspaceFileMenuTarget, offset: Position, rowFocusId?: string): Promise<void> {
+  private async showFileMenu(target: WorkspaceFileMenuTarget, offset: Position, rowFocusId?: string,
+    keyboardOpened: boolean = false): Promise<void> {
     if (!this.active || !this.shown || !this.sessionId || this.fileMenuRequestKey === target.key ||
       (target.key === 'root' && !this.fileRoot())) { return; }
     this.cancelFileMenu();
+    this.fileMenuKeyboardModality = keyboardOpened;
     if (target.key === 'preview') { this.closePreviewPathHint(); }
     this.fileMenuRequestKey = target.key;
     if (rowFocusId !== undefined) {
@@ -1782,8 +1801,34 @@ export struct DesktopFilesPane {
       return false;
     }
     event.stopPropagation();
-    this.showFileMenu(target, { x: 0, y: 0 });
+    this.showFileMenu(target, { x: 0, y: 0 }, undefined, true);
     return true;
+  }
+
+  /** 菜单内任意方向键/激活键即进入键盘焦点可见态，后续焦点行沿用 WebUI 的 hover 填充。 */
+  private noteFileMenuKey(event: KeyEvent): boolean {
+    if (event.type === KeyType.Down && !this.fileMenuKeyboardModality) { this.fileMenuKeyboardModality = true; }
+    return false;
+  }
+
+  /** 文件树 / 工作区根 / 搜索树走原版 compact 文件档；预览头部 TextPreview 走普通 MenuOverlay。 */
+  private fileMenuUsesFileProfile(): boolean {
+    return fileContextCompact(this.fileMenu?.target.key ?? '');
+  }
+
+  private fileMenuFocusVisible(): boolean {
+    return this.fileMenuUsesFileProfile() && this.fileMenuKeyboardModality;
+  }
+
+  private fileMenuRowKey(event: KeyEvent): boolean {
+    return this.fileMenuUsesFileProfile() ? this.noteFileMenuKey(event) : false;
+  }
+
+  /** 指针移到菜单行时退出键盘可见态，避免焦点行与 hover 行双亮。 */
+  private hoverFileMenuRow(hovered: boolean): void {
+    if (hovered && this.fileMenuUsesFileProfile() && this.fileMenuKeyboardModality) {
+      this.fileMenuKeyboardModality = false;
+    }
   }
 
   private cancelPendingFileRowMenu(event: KeyEvent, row: DesktopFileNavigatorRow): boolean {
@@ -1803,19 +1848,21 @@ export struct DesktopFilesPane {
 
   private fileContextOptions(key: string): ContextMenuOptions {
     const visible = this.fileMenu;
-    // 原版文件预览（TextPreview kind='file'）走 MenuOverlay 的默认 Menu：未传 compact，
-    // 外框为 --dsw-radius-lg（16vp），故这里用 DESKTOP_RADIUS_LG，不跟随普通菜单的 12。
+    const compact = fileContextCompact(key);
+    // 文件树 / Search / Root 走 stock compact 外框（12vp）；预览头部（TextPreview kind='file'）保持普通菜单外框 16vp。
+    const radius = compact ? DESKTOP_MENU_RADIUS : DESKTOP_RADIUS_LG;
     if (visible?.target.key !== key) {
-      if (this.idleFileContextOptions === undefined) {
-        const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
-        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
-          systemMaterial: idle.systemMaterial };
-      }
-      return this.idleFileContextOptions;
+      const cached = compact ? this.idleFileContextCompactOptions : this.idleFileContextOptions;
+      if (cached !== undefined) { return cached; }
+      const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft, radius);
+      const options: ContextMenuOptions = { placement: Placement.BottomLeft, borderRadius: radius,
+        systemMaterial: idle.systemMaterial };
+      if (compact) { this.idleFileContextCompactOptions = options; } else { this.idleFileContextOptions = options; }
+      return options;
     }
-    const options: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
+    const options: MenuOptions = desktopMenuOptions(Placement.BottomLeft, radius);
     const serial = visible.serial;
-    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
+    return { placement: Placement.BottomLeft, borderRadius: radius,
       systemMaterial: options.systemMaterial, offset: visible.offset,
       onDisappear: (): void => { this.finishFileMenu(serial); } };
   }
@@ -1826,6 +1873,7 @@ export struct DesktopFilesPane {
     this.originalFileMenuStarted = -1;
     this.fileMenuSerial++;
     this.fileMenuRequestKey = '';
+    this.fileMenuKeyboardModality = false;
     this.fileMenuRead?.cancel();
     this.fileMenuRead = undefined;
     this.fileAssociationUnsubscribe?.();
@@ -2008,6 +2056,75 @@ export struct DesktopFilesPane {
     }
   }
 
+  private fileContextLabelText(label: ResourceStr): string {
+    if (typeof label === 'string') { return label; }
+    try {
+      return this.getUIContext().getHostContext()?.resourceManager.getStringSync(label.id) ?? '';
+    } catch (_) { return ''; }
+  }
+
+  private fileContextTextWidth(text: string): number {
+    if (text.length === 0) { return 0; }
+    try {
+      const ui = this.getUIContext();
+      const width: number = ui.px2vp(ui.getMeasureUtils().measureText({ textContent: text, fontSize: Fs.MICRO,
+        fontWeight: 400 }));
+      return Number.isFinite(width) && width > 0 ? width : 0;
+    } catch (_) { return 0; }
+  }
+
+  private fileContextRowWidth(label: ResourceStr, icon: boolean): number {
+    return FILE_CONTEXT_COMPACT_ROW_PAD * 2 + (icon ? FILE_CONTEXT_COMPACT_ICON + FILE_CONTEXT_COMPACT_GAP : 0) +
+      this.fileContextTextWidth(this.fileContextLabelText(label));
+  }
+
+  private fileContextNativeRowWidth(items: DesktopFileContextItem[]): number {
+    let width: number = 0;
+    for (const item of items) {
+      width = Math.max(width, this.fileContextRowWidth(this.fileContextTitle(item.action), true));
+    }
+    return width;
+  }
+
+  private fileContextOriginalRowWidth(): number {
+    if (!this.originalFileMenuAttached()) { return 0; }
+    // 只需原版 raw 行的标签与图标列占位；不调用 originalFileMenuProjection，避免为量宽重算 artwork 指纹。
+    const columns: DesktopMenuIconColumnRow[] = [];
+    for (const row of this.originalFileMenuRows) {
+      const icon = this.originalFileMenuIcon(row.iconKey);
+      const artwork: string = icon === undefined && row.iconData !== undefined ? row.iconData : '';
+      columns.push({ hasIcon: icon !== undefined || artwork.length > 0, separatorBefore: row.separatorBefore });
+    }
+    const reserveIcons = desktopMenuIconColumns(columns);
+    let width: number = 0;
+    for (let index = 0; index < this.originalFileMenuRows.length; index++) {
+      const row = this.originalFileMenuRows[index];
+      if (row === undefined) { continue; }
+      width = Math.max(width, this.fileContextRowWidth(row.label, reserveIcons[index] === true));
+    }
+    return width;
+  }
+
+  /** 菜单建构时合并两种行序的共同行集合测一次内容宽，再收敛到 stock `.compactList` 的 156..360 与视口两侧 24。 */
+  private fileContextMenuWidth(): number {
+    const menu = this.fileMenu;
+    let rows: number = 0;
+    if (menu !== undefined) {
+      rows = Math.max(rows, this.fileContextNativeRowWidth(this.pathFileItems()));
+      if (menu.target.directory !== true) {
+        rows = Math.max(rows, this.fileContextNativeRowWidth(this.fileTransferItems()));
+        rows = Math.max(rows,
+          this.fileContextRowWidth(this.fileContextTitle(DesktopFileContextAction.ADD_TO_CHAT), true));
+      }
+      rows = Math.max(rows, this.fileContextOriginalRowWidth());
+    }
+    const available: number = Math.max(1, this.viewportWidth - FILE_CONTEXT_COMPACT_VIEWPORT_INSET);
+    const minimum: number = Math.min(FILE_CONTEXT_COMPACT_MIN_WIDTH, available);
+    const maximum: number = Math.max(minimum, Math.min(FILE_CONTEXT_COMPACT_MAX_WIDTH, available));
+    const outer: number = rows + FILE_CONTEXT_COMPACT_PAD * 2;
+    return Math.min(maximum, Math.max(minimum, Math.ceil(outer)));
+  }
+
   /** 原版结构化叶行沿用侧栏内联插件行的已知图标键映射；未知键保持无图标。 */
   private originalFileMenuIcon(key: string): Resource | undefined {
     switch (key) {
@@ -2066,8 +2183,13 @@ export struct DesktopFilesPane {
       label: this.fileContextTitle(action),
       icon: this.fileContextIcon(action),
       rowEnabled: enabled,
+      fileProfile: this.fileMenuUsesFileProfile(),
+      focusRing: !this.fileMenuUsesFileProfile(),
+      fileFocusVisible: this.fileMenuFocusVisible(),
       separatorBefore: separatorBefore,
       rowId: 'desktopFileContext-' + action + '-' + this.focusScope,
+      onHoverRow: (hovered: boolean): void => { this.hoverFileMenuRow(hovered); },
+      onKeyRow: (event: KeyEvent): boolean => this.fileMenuRowKey(event),
       onChoose: (): void => { if (enabled) { this.chooseFileAction(action, serial, application); } }
     })
   }
@@ -2090,8 +2212,13 @@ export struct DesktopFilesPane {
       leadingArtwork: row.artwork,
       rowEnabled: !row.disabled && !row.hasChildren,
       danger: row.danger,
+      fileProfile: this.fileMenuUsesFileProfile(),
+      focusRing: !this.fileMenuUsesFileProfile(),
+      fileFocusVisible: this.fileMenuFocusVisible(),
       separatorBefore: separatorBefore,
       rowId: 'desktopFileContext-original-' + serial + '-' + row.id,
+      onHoverRow: (hovered: boolean): void => { this.hoverFileMenuRow(hovered); },
+      onKeyRow: (event: KeyEvent): boolean => this.fileMenuRowKey(event),
       onChoose: (): void => {
         if (!row.disabled && !row.hasChildren) { this.chooseOriginalFileAction(row.id, serial); }
       }
@@ -2120,25 +2247,36 @@ export struct DesktopFilesPane {
   }
 
   @Builder
-  private FileContextMenu() {
-    Menu() {
-      if (this.fileContextOriginalMenuOrder()) {
-        // 原版文件树菜单相对位置：原生 opening → 既有 transfer → 原版插件组（带已有首行分隔）→ copy path → addToChat。
-        this.FileContextOpeningRows()
-        if (this.fileMenu?.target.directory !== true) { this.FileContextTransferRows() }
-        this.FileContextOriginalRows()
-        this.FileContextCopyPathRows()
-        if (this.fileMenu?.target.directory !== true) { this.FileContextAddToChatRow() }
-      } else {
-        // 无原版插件行或预览头部：保持原生既有行顺序（path → transfer → addToChat → 原版插件组）。
-        this.FileContextPathRows()
-        if (this.fileMenu?.target.directory !== true) {
-          this.FileContextTransferRows()
-          this.FileContextAddToChatRow()
-        }
-        this.FileContextOriginalRows()
+  private FileContextMenuRows() {
+    if (this.fileContextOriginalMenuOrder()) {
+      // 原版文件树菜单相对位置：原生 opening → 既有 transfer → 原版插件组（带已有首行分隔）→ copy path → addToChat。
+      this.FileContextOpeningRows()
+      if (this.fileMenu?.target.directory !== true) { this.FileContextTransferRows() }
+      this.FileContextOriginalRows()
+      this.FileContextCopyPathRows()
+      if (this.fileMenu?.target.directory !== true) { this.FileContextAddToChatRow() }
+    } else {
+      // 无原版插件行或预览头部：保持原生既有行顺序（path → transfer → addToChat → 原版插件组）。
+      this.FileContextPathRows()
+      if (this.fileMenu?.target.directory !== true) {
+        this.FileContextTransferRows()
+        this.FileContextAddToChatRow()
       }
-    }.width(216)
+      this.FileContextOriginalRows()
+    }
+  }
+
+  @Builder
+  private FileContextMenu() {
+    if (fileContextCompact(this.fileMenu?.target.key ?? '')) {
+      Menu() {
+        this.FileContextMenuRows()
+      }.width(this.fileContextMenuWidth()).padding(FILE_CONTEXT_COMPACT_PAD).borderRadius(DESKTOP_MENU_RADIUS)
+    } else {
+      Menu() {
+        this.FileContextMenuRows()
+      }.width(FILE_CONTEXT_MENU_WIDTH)
+    }
   }
 
   @Builder
