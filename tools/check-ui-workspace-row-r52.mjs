@@ -328,7 +328,7 @@ export function selfTest(data) {
       expect: /\[INTERACT\]/,
       mutate: (d) => ({ workspace: replaceInRegion(d.workspace,
         'private workspaceActions(group: DesktopWorkspaceGroup): DesktopMenuEntry[] {', '\n  @Builder\n  private WorkspaceRemovalContent(',
-        "append(WORKSPACE_RENAME_ENDPOINT, labels.rename, $r('app.media.dsh_dock_edit'),\n      (latest: DesktopWorkspaceGroup): void => { this.showRename(latest.id, true, this.accessibilityLabel(latest.title)); });",
+        "append(WORKSPACE_RENAME_ENDPOINT, labels.rename, $r('app.media.dsh_dock_edit'),\n      (latest: DesktopWorkspaceGroup): void => { this.showRename(latest.id, true, this.accessibilityLabel(latest.title)); },\n      false, 'workspace.rename/rename');",
         '', 'rename action') }),
     },
     {
@@ -336,7 +336,7 @@ export function selfTest(data) {
       expect: /\[INTERACT\]/,
       mutate: (d) => ({ workspace: replaceInRegion(d.workspace,
         'private workspaceActions(group: DesktopWorkspaceGroup): DesktopMenuEntry[] {', '\n  @Builder\n  private WorkspaceRemovalContent(',
-        "append(WORKSPACE_DELETE_ENDPOINT, labels.deleteWorkspace, $r('app.media.dsh_dock_trash'),\n      (latest: DesktopWorkspaceGroup): void => { this.openWorkspaceRemoval(latest); }, true);",
+        "append(WORKSPACE_DELETE_ENDPOINT, labels.deleteWorkspace, $r('app.media.dsh_dock_trash'),\n      (latest: DesktopWorkspaceGroup): void => { this.openWorkspaceRemoval(latest); }, true, 'workspace.delete/delete');",
         '', 'delete action') }),
     },
     {

@@ -6763,7 +6763,7 @@ function shortcutKeysLabel(keys) {
 	return parts.join(' ');
 }
 
-function projectMenuItems(views, catalog) {
+function projectMenuItems(views, catalog, rootExtras) {
 	const shortcuts = new Map();
 	for (const entry of Array.isArray(catalog) ? catalog : []) {
 		if (!isRecord(entry) || typeof entry.id !== 'string' || entry.id.length === 0) continue;
@@ -6772,15 +6772,16 @@ function projectMenuItems(views, catalog) {
 		if (label.length > 0) shortcuts.set(entry.id, label);
 	}
 	const rows = [];
-	const walk = (list, parentId) => {
-		for (const view of list) {
+	const walk = (list, parentId, extras) => {
+		for (let index = 0; index < list.length; index += 1) {
+			const view = list[index];
 			if (view === null || view === undefined) continue;
 			const id = typeof view.id === 'string' ? view.id : '';
 			if (id.length === 0) continue;
 			const commandId = typeof view.commandId === 'string' ? view.commandId : '';
 			const icon = view.icon;
 			const children = Array.isArray(view.children) ? view.children : [];
-			rows.push({
+			const row = {
 				id,
 				parentId,
 				label: typeof view.label === 'string' ? view.label : '',
@@ -6793,12 +6794,158 @@ function projectMenuItems(views, catalog) {
 				hasChildren: children.length > 0,
 				iconKey: icon !== null && icon !== undefined && typeof icon.key === 'string' ? icon.key : '',
 				shortcutLabel: commandId.length > 0 ? (shortcuts.get(commandId) || '') : ''
-			});
-			if (children.length > 0) walk(children, id);
+			};
+			const extra = Array.isArray(extras) ? extras[index] : null;
+			if (extra !== null && extra !== undefined) {
+				if (typeof extra.beforeBuiltinId === 'string' && extra.beforeBuiltinId.length > 0) {
+					row.beforeBuiltinId = extra.beforeBuiltinId;
+				}
+				if (typeof extra.afterBuiltinId === 'string' && extra.afterBuiltinId.length > 0) {
+					row.afterBuiltinId = extra.afterBuiltinId;
+				}
+				if (extra.afterContent === true) row.afterContent = true;
+			}
+			rows.push(row);
+			if (children.length > 0) walk(children, id, null);
 		}
 	};
-	walk(Array.isArray(views) ? views : [], '');
+	walk(Array.isArray(views) ? views : [], '', rootExtras);
 	return rows;
+}
+
+const SIDEBAR_MENU_PROVIDER_ORDER = Symbol.for('dshm.menu-provider-order');
+const SIDEBAR_SESSION_MENU_ANCHOR_IDS = new Set([
+	'session.pin/pin',
+	'session.rename/rename',
+	'session.read-state/mark',
+	'session.fork/fork',
+	'session.id/copy',
+	'session.archive/archive'
+]);
+const SIDEBAR_WORKSPACE_MENU_ANCHOR_IDS = new Set([
+	'workspace.rename/rename',
+	'open-in-app.workspace/reveal',
+	'workspace.delete/delete'
+]);
+
+/**
+ * 核实的官方菜单 provider rank（升序，按阶段分组）。
+ * 仅作为隐藏侧栏目标取不到可信内建邻接时的回退；会话 archive 只属于 footer 阶段。
+ */
+const SIDEBAR_SESSION_MENU_RANKS = {
+	body: [
+		{ id: 'session.pin/pin', order: 100 },
+		{ id: 'session.rename/rename', order: 200 },
+		{ id: 'session.read-state/mark', order: 250 },
+		{ id: 'session.fork/fork', order: 300 },
+		{ id: 'session.id/copy', order: 450 }
+	],
+	footer: [
+		{ id: 'session.archive/archive', order: 600 }
+	]
+};
+const SIDEBAR_WORKSPACE_MENU_RANKS = {
+	body: [
+		{ id: 'workspace.rename/rename', order: 100 },
+		{ id: 'open-in-app.workspace/reveal', order: 200 },
+		{ id: 'workspace.delete/delete', order: 300 }
+	],
+	footer: []
+};
+
+/** 内建菜单项：必须带 ArkUI 可映射的稳定 id 与可信 owner（已登记且不在外部模块集合）。 */
+function isTrustedBuiltinMenuView(view, owner, anchors) {
+	if (view === null || view === undefined || typeof view.id !== 'string' || view.id.length === 0) return false;
+	if (!anchors.has(view.id)) return false;
+	const moduleId = view[owner];
+	return typeof moduleId === 'string' && moduleId.length > 0 && !isExternalWebModule(moduleId);
+}
+
+/** 第三方根视图携带的内部 provider order；只接受有限数，旧包缺失时返回 null。 */
+function readMenuProviderOrder(view) {
+	if (view === null || view === undefined) return null;
+	let order;
+	try {
+		order = view[SIDEBAR_MENU_PROVIDER_ORDER];
+	} catch (error) {
+		return null;
+	}
+	return typeof order === 'number' && Number.isFinite(order) ? order : null;
+}
+
+/**
+ * 用官方 rank 反查同阶段最近的内建锚点（after = 更小 rank 的最近一个，before = 更大 rank 的最近一个）。
+ * 与官方项同 rank 时无法判断先后，返回 null 保留注册源顺序的旧形状。
+ */
+function sidebarRankAnchors(order, ranks) {
+	let afterBuiltinId = '';
+	let beforeBuiltinId = '';
+	let afterOrder = -Infinity;
+	let beforeOrder = Infinity;
+	for (const entry of ranks) {
+		if (entry.order === order) return null;
+		if (entry.order < order && entry.order > afterOrder) {
+			afterOrder = entry.order;
+			afterBuiltinId = entry.id;
+		} else if (entry.order > order && entry.order < beforeOrder) {
+			beforeOrder = entry.order;
+			beforeBuiltinId = entry.id;
+		}
+	}
+	return { afterBuiltinId, beforeBuiltinId };
+}
+
+/**
+ * 侧栏第三方菜单：过滤前正向 + 逆向两遍线性扫描，为每个插件根记录同一
+ * `afterContent` 阶段内最近可信内建锚点（after = 上一个，before = 下一个）。
+ * 隐藏目标只含第三方根、完全取不到可信邻接时，才按插件根上的内部 provider order
+ * 和核实的官方 rank 回退；真实邻接优先，同 rank 保持源顺序，无 rank 的旧包维持旧形状。
+ * 仅根行带锚点；插件子级、权限、选择与回调沿用原投影。
+ */
+function projectSidebarThirdPartyMenuItems(actions, owner, catalog, targetKind) {
+	const list = Array.isArray(actions) ? actions : [];
+	const anchors = targetKind === 'workspace' ? SIDEBAR_WORKSPACE_MENU_ANCHOR_IDS : SIDEBAR_SESSION_MENU_ANCHOR_IDS;
+	const rankTable = targetKind === 'workspace' ? SIDEBAR_WORKSPACE_MENU_RANKS : SIDEBAR_SESSION_MENU_RANKS;
+	const extrasByIndex = new Array(list.length).fill(null);
+	const pluginIndexes = [];
+	const lastByPhase = ['', ''];
+	for (let index = 0; index < list.length; index += 1) {
+		const view = list[index];
+		if (isExternalWebModule(view?.[owner])) {
+			const afterContent = view.afterContent === true;
+			extrasByIndex[index] = { beforeBuiltinId: '', afterBuiltinId: lastByPhase[afterContent ? 1 : 0], afterContent };
+			pluginIndexes.push(index);
+		} else if (isTrustedBuiltinMenuView(view, owner, anchors)) {
+			lastByPhase[view.afterContent === true ? 1 : 0] = view.id;
+		}
+	}
+	const nextByPhase = ['', ''];
+	for (let index = list.length - 1; index >= 0; index -= 1) {
+		const extra = extrasByIndex[index];
+		if (extra !== null) {
+			extra.beforeBuiltinId = nextByPhase[extra.afterContent ? 1 : 0];
+		} else if (isTrustedBuiltinMenuView(list[index], owner, anchors)) {
+			nextByPhase[list[index].afterContent === true ? 1 : 0] = list[index].id;
+		}
+	}
+	const selected = [];
+	const rootExtras = [];
+	for (const index of pluginIndexes) {
+		const extra = extrasByIndex[index];
+		if (extra.afterBuiltinId === '' && extra.beforeBuiltinId === '') {
+			const order = readMenuProviderOrder(list[index]);
+			if (order !== null) {
+				const ranked = sidebarRankAnchors(order, extra.afterContent ? rankTable.footer : rankTable.body);
+				if (ranked !== null) {
+					extra.afterBuiltinId = ranked.afterBuiltinId;
+					extra.beforeBuiltinId = ranked.beforeBuiltinId;
+				}
+			}
+		}
+		selected.push(list[index]);
+		rootExtras.push(extra);
+	}
+	return projectMenuItems(selected, catalog, rootExtras);
 }
 
 /**
@@ -6823,7 +6970,9 @@ function sameMenuItems(left, right) {
 			|| a.commandId !== b.commandId
 			|| a.disabled !== b.disabled || a.checked !== b.checked || a.danger !== b.danger
 			|| a.separatorBefore !== b.separatorBefore || a.hasChildren !== b.hasChildren
-			|| a.iconKey !== b.iconKey || a.shortcutLabel !== b.shortcutLabel) return false;
+			|| a.iconKey !== b.iconKey || a.shortcutLabel !== b.shortcutLabel
+			|| a.beforeBuiltinId !== b.beforeBuiltinId || a.afterBuiltinId !== b.afterBuiltinId
+			|| a.afterContent !== b.afterContent) return false;
 	}
 	return true;
 }
@@ -6852,19 +7001,29 @@ function menuSnapshot() {
 		targetId: menuTargetId(menu.target),
 		error: menu.error,
 		menuOpen: menu.menuOpen === true,
-		menuItems: menu.items.map((row) => ({
-			id: row.id,
-			parentId: row.parentId,
-			label: row.label,
-			commandId: row.commandId,
-			disabled: row.disabled,
-			checked: row.checked,
-			danger: row.danger,
-			separatorBefore: row.separatorBefore,
-			hasChildren: row.hasChildren,
-			iconKey: row.iconKey,
-			shortcutLabel: row.shortcutLabel
-		})),
+		menuItems: menu.items.map((row) => {
+			const item = {
+				id: row.id,
+				parentId: row.parentId,
+				label: row.label,
+				commandId: row.commandId,
+				disabled: row.disabled,
+				checked: row.checked,
+				danger: row.danger,
+				separatorBefore: row.separatorBefore,
+				hasChildren: row.hasChildren,
+				iconKey: row.iconKey,
+				shortcutLabel: row.shortcutLabel
+			};
+			if (typeof row.beforeBuiltinId === 'string' && row.beforeBuiltinId.length > 0) {
+				item.beforeBuiltinId = row.beforeBuiltinId;
+			}
+			if (typeof row.afterBuiltinId === 'string' && row.afterBuiltinId.length > 0) {
+				item.afterBuiltinId = row.afterBuiltinId;
+			}
+			if (row.afterContent === true) item.afterContent = true;
+			return item;
+		}),
 		overlayVisible: menu.overlayVisible === true,
 		overlayInteractive: menu.overlayInteractive === true
 	};
@@ -7107,8 +7266,14 @@ function applyNativeMenuMode(ctx) {
 			let rows = [];
 			try {
 				const actions = resolution.source.getSnapshot();
-				const selected = thirdPartyOnly ? actions.filter((view) => isExternalWebModule(view?.[owner])) : actions;
-				rows = projectMenuItems(selected, readShortcutCatalog(ctx));
+				const sidebarThirdParty = thirdPartyOnly && menu.target !== null
+					&& (menu.target.kind === 'session' || menu.target.kind === 'workspace');
+				if (sidebarThirdParty) {
+					rows = projectSidebarThirdPartyMenuItems(actions, owner, readShortcutCatalog(ctx), menu.target.kind);
+				} else {
+					const selected = thirdPartyOnly ? actions.filter((view) => isExternalWebModule(view?.[owner])) : actions;
+					rows = projectMenuItems(selected, readShortcutCatalog(ctx));
+				}
 			} catch (error) { rows = []; }
 			const ready = rows.length > 0;
 			let changed = false;

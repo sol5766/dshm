@@ -43,6 +43,8 @@ export function desktopMenuIconColumns(rows: DesktopMenuIconColumnRow[]): boolea
 
 export interface DesktopMenuEntry extends MenuElement {
   shortcutId?: DesktopShortcut;
+  /** Confirmed WebUI built-in action id used as a plugin row anchor. */
+  builtinId?: string;
   /** Destructive row: the label and its icon use the error token. */
   danger?: boolean;
   /** Baked error-token variant of `icon`; danger rows tint either artwork to state-error-primary. */

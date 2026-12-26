@@ -1111,6 +1111,203 @@ function checkNativeMenuOwners(source) {
   assert.deepEqual(selections, ['child']);
 }
 
+/*
+ * 侧栏第三方菜单锚点（native-menu / thirdPartyOnly）：
+ *   · 从过滤前全量源计算根行可选 beforeBuiltinId（下一个内建）/ afterBuiltinId（上一个）/
+ *     afterContent（独立页脚），外部行仍只保留第三方；
+ *   · 子行不带根字段；缺省锚点不写空串 / false，旧快照形状仍可用；
+ *   · 全量源排序变化而外部行标签不变时，锚点变化仍要刷新快照。
+ */
+function checkNativeMenuSidebarPlacement(source) {
+  const bundled = '@deepseek-ai/dsh-client-ui-workspace';
+  const packed = source.replace('/* DSHM_BUNDLED_WEB_MODULES */ []', JSON.stringify([bundled]));
+  const owner = Symbol.for('dshm.menu-provider-module');
+  const plugin = 'qa-sidebar-plugin';
+  const sessionTarget = { kind: 'session', value: { sessionId: 'fixture-session', displayTitle: 'Fixture' } };
+  const make = (target, initialViews) => {
+    let views = initialViews;
+    const listeners = new Set();
+    const selects = [];
+    const state = boot(packed, 'native-menu', {
+      globals: {
+        __DSHM_NATIVE_PLUGIN_THIRD_PARTY_MENU__: true,
+        __DSHM_NATIVE_PLUGIN_MENU_TARGET__: target,
+        setTimeout: () => 1,
+        clearTimeout: () => {},
+      },
+      ctx: {
+        contextMenus: {
+          resolve: () => ({
+            source: {
+              getSnapshot: () => views,
+              subscribe: (run) => { listeners.add(run); return () => { listeners.delete(run); }; },
+            },
+            ready: { then: (run) => { run(); } },
+            select: (id) => { selects.push(id); },
+            dispose: () => {},
+          }),
+        },
+      },
+      documentBody: {},
+    });
+    return {
+      state, selects,
+      setViews: (next) => { views = next; },
+      refresh: () => { for (const run of Array.from(listeners)) run(); },
+    };
+  };
+
+  const parent = {
+    id: 'r251.nested/parent', label: 'Parent', [owner]: plugin,
+    children: [{ id: 'r251.nested/child', label: 'Child' }],
+  };
+  const footerPlugin = { id: 'r251.footer/archive', label: 'Plugin archive', [owner]: plugin, afterContent: true };
+  const session = make(sessionTarget, [
+    { id: 'session.read-state/mark', label: 'Mark as read', [owner]: bundled },
+    parent,
+    { id: 'session.fork/fork', label: 'Fork', [owner]: bundled },
+    { id: 'session.archive/archive', label: 'Archive', afterContent: true, [owner]: bundled },
+    footerPlugin,
+  ]);
+  let snapshot = session.state.api.snapshot();
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id),
+    ['r251.nested/parent', 'r251.nested/child', 'r251.footer/archive'],
+    'thirdPartyOnly must keep only external rows, still taking anchors from the full source');
+  const root = snapshot.menuItems[0];
+  assert.equal(root.parentId, '');
+  assert.equal(root.afterBuiltinId, 'session.read-state/mark', 'the previous trusted builtin is the after anchor');
+  assert.equal(root.beforeBuiltinId, 'session.fork/fork', 'the next trusted builtin is the before anchor');
+  assert.equal(Object.prototype.hasOwnProperty.call(root, 'afterContent'), false,
+    'a content-phase plugin root must not carry the footer flag');
+  const child = snapshot.menuItems[1];
+  assert.equal(child.parentId, 'r251.nested/parent');
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(child, key), false,
+      'a plugin child row must not carry root placement field ' + key);
+  }
+  const footer = snapshot.menuItems[2];
+  assert.equal(footer.afterContent, true, 'afterContent marks an independent footer plugin root');
+  assert.equal(footer.afterBuiltinId, 'session.archive/archive', 'footer anchors stay in the footer phase');
+  assert.equal(Object.prototype.hasOwnProperty.call(footer, 'beforeBuiltinId'), false,
+    'an absent anchor must stay omitted instead of writing an empty string');
+
+  // 排序变化但外部行标签不变：外部过滤结果完全一样，锚点却从 between 变成 after fork。
+  session.setViews([
+    { id: 'session.read-state/mark', label: 'Mark as read', [owner]: bundled },
+    { id: 'session.fork/fork', label: 'Fork', [owner]: bundled },
+    parent,
+    { id: 'session.archive/archive', label: 'Archive', afterContent: true, [owner]: bundled },
+    footerPlugin,
+  ]);
+  session.refresh();
+  snapshot = session.state.api.snapshot();
+  const moved = snapshot.menuItems[0];
+  assert.equal(moved.id, 'r251.nested/parent');
+  assert.equal(moved.label, 'Parent', 'labels stay unchanged across the source reorder');
+  assert.equal(moved.afterBuiltinId, 'session.fork/fork', 'a reordered source must refresh the changed after anchor');
+  assert.equal(Object.prototype.hasOwnProperty.call(moved, 'beforeBuiltinId'), false,
+    'the footer archive must not become a content-phase before anchor');
+  assert.equal(session.state.api.select('r251.nested/parent'), false, 'a parent row with children stays unselectable');
+  assert.equal(session.state.api.select('r251.nested/child'), true, 'the original child action id still selects');
+  assert.deepEqual(session.selects, ['r251.nested/child']);
+
+  // 真实工作区样本：rename / reveal / delete 都是主体内建锚点。
+  const workspace = make({ kind: 'workspace',
+    value: { workspaceId: 'fixture', path: '/fixture', displayTitle: 'Fixture' } }, [
+    { id: 'workspace.rename/rename', label: 'Rename', [owner]: bundled },
+    { id: 'open-in-app.workspace/reveal', label: 'Reveal', [owner]: bundled },
+    { id: 'r251.workspace/root', label: 'Workspace plugin', [owner]: plugin },
+    { id: 'workspace.delete/delete', label: 'Delete', danger: true, [owner]: bundled },
+  ]);
+  snapshot = workspace.state.api.snapshot();
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id), ['r251.workspace/root']);
+  assert.equal(snapshot.menuItems[0].afterBuiltinId, 'open-in-app.workspace/reveal');
+  assert.equal(snapshot.menuItems[0].beforeBuiltinId, 'workspace.delete/delete');
+  assert.equal(Object.prototype.hasOwnProperty.call(snapshot.menuItems[0], 'afterContent'), false,
+    'workspace.delete/delete is a content-phase builtin anchor, not a footer');
+
+  // 真机隐藏来源：官方 provider 完全不挂载，resolution.source 只剩第三方根；
+  // context-menu 把 provider.order 通过 Symbol 交给桥，桥按已核对官方 rank 补齐邻接锚点。
+  const providerOrder = Symbol.for('dshm.menu-provider-order');
+  const hiddenSession = make(sessionTarget, [{ ...parent, [providerOrder]: 280 }]);
+  snapshot = hiddenSession.state.api.snapshot();
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id),
+    ['r251.nested/parent', 'r251.nested/child']);
+  const hiddenRoot = snapshot.menuItems[0];
+  assert.equal(hiddenRoot.afterBuiltinId, 'session.read-state/mark',
+    'hidden official providers still infer the previous official rank as the after anchor');
+  assert.equal(hiddenRoot.beforeBuiltinId, 'session.fork/fork',
+    'hidden official providers still infer the next official rank as the before anchor');
+  assert.equal(Object.prototype.hasOwnProperty.call(hiddenRoot, 'afterContent'), false,
+    'a 280 provider order stays in the content phase');
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(snapshot.menuItems[1], key), false,
+      'hidden-source plugin children must still omit root placement field ' + key);
+  }
+
+  const hiddenFooter = make(sessionTarget, [
+    { id: 'r251.hidden/footer', label: 'Hidden footer', [owner]: plugin, afterContent: true, [providerOrder]: 550 },
+  ]);
+  const hiddenFooterRow = hiddenFooter.state.api.snapshot().menuItems[0];
+  assert.equal(hiddenFooterRow.afterContent, true);
+  assert.equal(hiddenFooterRow.beforeBuiltinId, 'session.archive/archive',
+    'footer fallback uses only footer official ranks and keeps the footer phase');
+  assert.equal(Object.prototype.hasOwnProperty.call(hiddenFooterRow, 'afterBuiltinId'), false,
+    'a footer provider order must not borrow a content-phase official rank as its after anchor');
+
+  const hiddenUnknown = make(sessionTarget, [
+    { id: 'r251.hidden/unknown', label: 'Unknown rank', [owner]: plugin },
+  ]);
+  const unknownRow = hiddenUnknown.state.api.snapshot().menuItems[0];
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(unknownRow, key), false,
+      'an unknown provider order must preserve the old unanchored snapshot shape: ' + key);
+  }
+
+  const hiddenWorkspace = make({ kind: 'workspace',
+    value: { workspaceId: 'hidden', path: '/hidden', displayTitle: 'Hidden' } }, [
+    { id: 'r251.workspace/first', label: 'First', [owner]: plugin, [providerOrder]: 150 },
+    { id: 'r251.workspace/second', label: 'Second', [owner]: plugin, [providerOrder]: 250 },
+  ]);
+  snapshot = hiddenWorkspace.state.api.snapshot();
+  assert.deepEqual(owned(snapshot.menuItems, (row) => row.id),
+    ['r251.workspace/first', 'r251.workspace/second']);
+  assert.equal(snapshot.menuItems[0].afterBuiltinId, 'workspace.rename/rename');
+  assert.equal(snapshot.menuItems[0].beforeBuiltinId, 'open-in-app.workspace/reveal');
+  assert.equal(snapshot.menuItems[1].afterBuiltinId, 'open-in-app.workspace/reveal');
+  assert.equal(snapshot.menuItems[1].beforeBuiltinId, 'workspace.delete/delete');
+  for (const row of snapshot.menuItems) {
+    assert.equal(Object.prototype.hasOwnProperty.call(row, 'afterContent'), false,
+      'all workspace official anchors stay in the content phase');
+  }
+
+  // 没有内建锚点的旧式外部行保持旧快照字段形状（无新增可选字段）。
+  const legacy = make({ kind: 'session', value: { sessionId: 'legacy', displayTitle: 'Legacy' } }, [
+    { id: 'r251.nested/parent', label: 'Parent', [owner]: plugin, children: [{ id: 'r251.nested/child', label: 'Child' }] },
+  ]);
+  const legacyRow = legacy.state.api.snapshot().menuItems[0];
+  assert.deepEqual(Object.keys(legacyRow).sort(),
+    ['checked', 'commandId', 'danger', 'disabled', 'hasChildren', 'iconKey', 'id', 'label', 'parentId',
+      'separatorBefore', 'shortcutLabel'], 'a plugin row without anchors must keep the legacy snapshot shape');
+}
+
+function checkSidebarMenuOrder() {
+  const source = readFileSync(
+    new URL('../entry/src/main/ets/desktop/DesktopSidebarMenuOrder.ets', import.meta.url), 'utf8',
+  ).replace(/^export /gm, '');
+  const { desktopSidebarMenuOrder: order } = runInNewContext(stripTypeScriptTypes(source) +
+    '\n;({desktopSidebarMenuOrder})');
+  const native = ['session.pin/pin', 'session.read-state/mark', 'session.fork/fork', 'session.archive/archive']
+    .map((builtinId) => ({ builtinId }));
+  const rows = Array.from(order(false, native, [
+    { beforeBuiltinId: 'session.fork/fork', afterBuiltinId: 'session.read-state/mark' },
+    { afterContent: true },
+    {},
+  ]), (row) => (row.native ? 'n' : 'p') + row.index + (row.footer ? ':f' : ''));
+  assert.deepEqual(rows, ['n0', 'n1', 'p0', 'n2', 'p2', 'n3:f', 'p1:f'],
+    'anchored roots sit in their gap, footer roots follow archive, and old snapshots land at the content tail');
+}
+
 /** 右坞 fixture：`openTabs` 是本会话布局里已开的 `TabRecord`（决定标签取哪一路）。 */
 function dockFixture(openTabs) {
   let attempts = 0;
@@ -9916,6 +10113,34 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   assert.equal(catalog.sameDesktopNativePluginSections(ordered.sections, ordered.sections), true);
   assert.equal(catalog.sameDesktopNativePluginSections(ordered.sections,
     [{ ...ordered.sections[0], before: 'general' }, ordered.sections[1]]), false, 'reordering alone changes catalog');
+  // 旧 native-menu 快照不带根锚点字段仍必须可用；新字段只在合法时透出。
+  const legacyMenu = read('native-menu', {
+    mode: 'native-menu', ready: true, menuOpen: true, sessionId: 's',
+    menuItems: [{ id: 'legacy', parentId: '', label: 'Legacy', commandId: '', disabled: false,
+      checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '', shortcutLabel: '' }],
+  });
+  assert.equal(legacyMenu.menuItems.length, 1);
+  assert.equal(legacyMenu.menuItems[0].id, 'legacy');
+  assert.equal(legacyMenu.menuItems[0].label, 'Legacy');
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(legacyMenu.menuItems[0], key), false,
+      'an old snapshot without placement fields must stay usable, not invent ' + key);
+  }
+  const placedMenu = read('native-menu', {
+    mode: 'native-menu', ready: true, menuOpen: true, sessionId: 's',
+    menuItems: [
+      { id: 'r251.nested/parent', parentId: '', label: 'Parent', beforeBuiltinId: 'session.fork/fork',
+        afterBuiltinId: 'session.read-state/mark', afterContent: true },
+      { id: 'bad', parentId: 'r251.nested/parent', label: 'Bad', beforeBuiltinId: 'bad id', afterContent: 'yes' },
+    ],
+  });
+  assert.equal(placedMenu.menuItems[0].beforeBuiltinId, 'session.fork/fork');
+  assert.equal(placedMenu.menuItems[0].afterBuiltinId, 'session.read-state/mark');
+  assert.equal(placedMenu.menuItems[0].afterContent, true);
+  for (const key of ['beforeBuiltinId', 'afterBuiltinId', 'afterContent']) {
+    assert.equal(Object.prototype.hasOwnProperty.call(placedMenu.menuItems[1], key), false,
+      'invalid placement field must be dropped: ' + key);
+  }
   checkUserSlotDimensions(read, source);
   const actionMode = 'user-actions';
   const actionValue = { mode: actionMode, selected: 'u1', messageId: 'u1', turn: 4, seq: 7, sessionId: 's',
@@ -13397,6 +13622,13 @@ function loadMenuIconColumns() {
     '\ndesktopMenuIconColumns');
 }
 
+function loadSidebarMenuOrder() {
+  const source = readFileSync(
+    new URL('../entry/src/main/ets/desktop/DesktopSidebarMenuOrder.ets', import.meta.url), 'utf8',
+  ).replace(/^export /gm, '');
+  return runInNewContext(stripTypeScriptTypes(source) + '\n;({desktopSidebarMenuOrder})').desktopSidebarMenuOrder;
+}
+
 function checkSidebarPluginFlyouts(source) {
   const layout = readFileSync(
     new URL('../entry/src/main/ets/desktop/DesktopSubmenuLayout.ets', import.meta.url), 'utf8',
@@ -13404,10 +13636,11 @@ function checkSidebarPluginFlyouts(source) {
   const methods = projectionMethods(source, [
     'sidebarPluginSideOpen', 'sidebarPluginCardId', 'sidebarPluginMenuFrame',
     'showSidebarPluginChildren', 'sidebarPluginMenuLabel', 'sidebarPluginMenuShortcut',
-    'sidebarMenuIconColumns', 'sidebarMenuTextWidth', 'sidebarMenuRowWidth',
+    'sidebarPluginIconColumns', 'sidebarMenuTextWidth', 'sidebarMenuRowWidth',
   ]);
   const Menu = runInNewContext(stripTypeScriptTypes(layout + '\nclass Menu {\n' + methods + '\n} Menu'),
-    { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns() });
+    { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns(),
+      desktopSidebarMenuOrder: loadSidebarMenuOrder() });
   const root = { branch: 'root', parentId: '', id: 'root' };
   const branch = { parentId: 'root', id: 'branch', label: 'Child', detail: '', shortcutLabel: '' };
   const leaf = { parentId: 'branch', id: 'leaf', label: 'Leaf', detail: '', shortcutLabel: '' };
@@ -13464,9 +13697,11 @@ function checkSidebarPluginFlyouts(source) {
 
 function checkSidebarRootMenuWidth(source) {
   const methods = projectionMethods(source, ['sidebarMenuTextWidth', 'sidebarMenuRowWidth', 'sidebarRootMenuWidth',
-    'sidebarMenuIconColumns', 'sidebarPluginMenuPresentation']);
+    'sidebarPluginMenuPresentation', 'sidebarPluginIconColumns', 'sidebarRootMenuPresentation',
+    'sidebarNativeRowKey', 'sidebarPluginRowKey', 'sidebarRowMenuItemId']);
   const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'),
-    { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns() });
+    { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns(),
+      desktopSidebarMenuOrder: loadSidebarMenuOrder() });
   const menu = new Workspace();
   const textWidths = new Map([['Pinned', 36], ['Plugin action', 121.5], ['Long title', 390]]);
   let measured = 0;
@@ -13491,7 +13726,8 @@ function checkSidebarRootMenuWidth(source) {
   menu.sidebarRowContext = { serial: 1, workspace: false, id: 'session' };
   assert.equal(menu.sidebarPluginMenuPresentation(1, '').length, 0);
   menu.sidebarInlineMenuRowsFor = () => [{ label: 'Arriving plugin', iconKey: '' }];
-  assert.equal(menu.sidebarPluginMenuPresentation(1, '')[0].reserveIcon, true,
+  assert.equal(menu.sidebarRootMenuPresentation(false, 'session', 1)
+    .find(slot => slot.plugin !== undefined).reserveIcon, true,
     'an asynchronously arriving iconless root row must arrive together with its inherited slot');
   assert.equal(menu.sidebarPluginMenuPresentation(1, 'subtree')[0].reserveIcon, false,
     'an iconless child card must not inherit the root slot');
@@ -13516,6 +13752,75 @@ function checkSidebarRootMenuWidth(source) {
   menu.sidebarPluginMenuRoot = { width: 186 };
   menu.sidebarPluginMenuCards = [{ inline: false, rect: { width: 163 } }];
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1, true), 186, 'an open side chain pins the root width');
+}
+
+function checkSidebarMergedKeyboardOrder(source) {
+  const methods = projectionMethods(source, [
+    'sidebarRootMenuPresentation', 'sidebarNativeRowKey', 'sidebarPluginRowKey', 'sidebarRowMenuItemId',
+    'sidebarRootMenuFocusRows', 'focusSidebarRootMenuKey', 'sidebarRowMenuBoundaryKey', 'sidebarInlineMenuKey',
+  ]);
+  const key = { ESCAPE: 1, DOWN: 3, UP: 4, LEFT: 5, RIGHT: 6, HOME: 7, END: 8, ENTER: 9, SPACE: 10 };
+  const KeyCode = {
+    KEYCODE_ESCAPE: key.ESCAPE, KEYCODE_DPAD_DOWN: key.DOWN, KEYCODE_DPAD_UP: key.UP,
+    KEYCODE_DPAD_LEFT: key.LEFT, KEYCODE_DPAD_RIGHT: key.RIGHT, KEYCODE_MOVE_HOME: key.HOME,
+    KEYCODE_MOVE_END: key.END, KEYCODE_ENTER: key.ENTER, KEYCODE_SPACE: key.SPACE,
+  };
+  const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'), {
+    KeyCode, KeyType: { Down: 1, Up: 2 },
+    desktopMenuIconColumns: loadMenuIconColumns(), desktopSidebarMenuOrder: loadSidebarMenuOrder(),
+  });
+  const plugin = {
+    id: 'r251.nested/parent', parentId: '', label: 'Parent', shortcutLabel: '', commandId: '', detail: '',
+    disabled: false, checked: false, danger: false, separatorBefore: false, hasChildren: true, iconKey: '',
+    beforeBuiltinId: 'session.fork/fork', afterBuiltinId: 'session.read-state/mark',
+  };
+  const nativeRows = [
+    { value: 'Mark', icon: { id: 1 }, enabled: true, builtinId: 'session.read-state/mark' },
+    { value: 'Fork', enabled: true, builtinId: 'session.fork/fork' },
+    { value: 'Archive', enabled: true, builtinId: 'session.archive/archive', separatorBefore: true },
+  ];
+  const menu = new Workspace();
+  const focused = [];
+  const stopped = [];
+  const owner = {};
+  Object.assign(menu, {
+    data: owner,
+    sidebarRowContext: { serial: 1, workspace: false, id: 'session', owner, anchor: 'more' },
+    sidebarInlineMenuSerial: 1,
+    sidebarInlineMenuBranch: '',
+    sidebarMenuKeyboard: false,
+    sidebarRowContextItems: () => nativeRows,
+    sidebarInlineMenuRowsFor: () => [plugin],
+    sidebarRowAvailable: () => true,
+    sidebarInlineMenuIcon: () => undefined,
+    accessibilityLabel: (label) => typeof label === 'string' ? label : 'Pinned',
+    requestSidebarRowFocus: (id) => { focused.push(id); return true; },
+  });
+  const press = (keyCode) => ({
+    type: 1, keyCode, metaKey: 0, getModifierKeyState: () => false,
+    stopPropagation: () => { stopped.push(keyCode); },
+  });
+  const slots = Array.from(menu.sidebarRootMenuPresentation(false, 'session', 1),
+    (slot) => slot.item !== undefined ? 'n' + slot.index : 'p' + slot.index);
+  assert.deepEqual(slots, ['n0', 'p0', 'n1', 'n2'],
+    'merged root menu must place an anchored plugin row between native rows before the archive footer');
+  const rowIds = Array.from(menu.sidebarRootMenuFocusRows(false, 'session', 1), (row) => row.id);
+  assert.deepEqual(rowIds, ['desktopSidebarMenuItem-1-0', 'desktopSidebarInlineMenu-1-r251.nested/parent',
+    'desktopSidebarMenuItem-1-1', 'desktopSidebarMenuItem-1-2'], 'focus rows must follow the merged slot order');
+
+  assert.equal(menu.sidebarRowMenuBoundaryKey(press(key.DOWN), false, 'session', 1, 0, 'Mark'), true);
+  assert.equal(focused.at(-1), 'desktopSidebarInlineMenu-1-r251.nested/parent',
+    'down from the previous native row must focus the plugin row in its merged slot');
+  assert.equal(menu.sidebarInlineMenuKey(press(key.DOWN), 1, plugin), true);
+  assert.equal(focused.at(-1), 'desktopSidebarMenuItem-1-1',
+    'down from the plugin row must focus the following native row');
+  assert.equal(menu.sidebarRowMenuBoundaryKey(press(key.UP), false, 'session', 1, 1, 'Fork'), true);
+  assert.equal(focused.at(-1), 'desktopSidebarInlineMenu-1-r251.nested/parent',
+    'up from the native row after the plugin must focus the plugin row');
+  assert.equal(menu.sidebarInlineMenuKey(press(key.UP), 1, plugin), true);
+  assert.equal(focused.at(-1), 'desktopSidebarMenuItem-1-0',
+    'up from the plugin row must focus the preceding native row');
+  assert.equal(stopped.length, 4, 'all cross-row arrow moves must consume the key event');
 }
 
 function checkSidebarSessionShortcutScope(source) {
@@ -13593,6 +13898,9 @@ if (process.argv.includes('--self-test')) {
 }
 checkNativeMenu(original);
 checkNativeMenuOwners(original);
+checkNativeMenuSidebarPlacement(original);
+checkSidebarMenuOrder();
+checkSidebarMergedKeyboardOrder(workspacePage);
 checkNativeMenuErrors(original);
 checkCommandMenu(original);
 checkCommandPopupOptionReplay(original);
@@ -14299,6 +14607,23 @@ if (process.argv.includes('--self-test')) {
   const dangerDropped = original.replace('danger: view.danger === true,', 'danger: false,');
   assert.ok(dangerDropped !== original, 'expected menu danger mutation anchor was not found');
   assert.throws(() => checkNativeMenu(dangerDropped));
+  // 侧栏锚点：过滤后源没有内建锚点、或排序变化不比较新字段 ⇒ fixture 必须红。
+  const filteredSidebarAnchors = original.replace(
+    'rows = projectSidebarThirdPartyMenuItems(actions, owner, readShortcutCatalog(ctx), menu.target.kind);',
+    'rows = projectSidebarThirdPartyMenuItems(actions.filter((view) => isExternalWebModule(view?.[owner])), owner, readShortcutCatalog(ctx), menu.target.kind);');
+  assert.ok(filteredSidebarAnchors !== original, 'expected sidebar anchor source mutation anchor was not found');
+  assert.throws(() => checkNativeMenuSidebarPlacement(filteredSidebarAnchors));
+  const sidebarPlacementNotCompared = original.replace(
+    '\n\t\t\t|| a.beforeBuiltinId !== b.beforeBuiltinId || a.afterBuiltinId !== b.afterBuiltinId'
+    + '\n\t\t\t|| a.afterContent !== b.afterContent', '');
+  assert.ok(sidebarPlacementNotCompared !== original, 'expected sidebar anchor comparison mutation anchor was not found');
+  assert.throws(() => checkNativeMenuSidebarPlacement(sidebarPlacementNotCompared));
+  // 隐藏来源缺少 provider order rank 回退 ⇒ fixture 必须红。
+  const sidebarRankFallbackMissing = original.replace(
+    "if (extra.afterBuiltinId === '' && extra.beforeBuiltinId === '') {",
+    "if (false && extra.afterBuiltinId === '' && extra.beforeBuiltinId === '') {");
+  assert.ok(sidebarRankFallbackMissing !== original, 'expected sidebar rank fallback mutation anchor was not found');
+  assert.throws(() => checkNativeMenuSidebarPlacement(sidebarRankFallbackMissing));
   // 命令菜单：不按 pinned group 顺序、拒用 popup filter 顺序、提前关闭、绕过确认门、候选 parameter 错、禁行可选 ⇒ 红。
   const commandOrder = original.replace(
     'const ordered = filtered ? filteredOptions : orderCommandOptions(options);',

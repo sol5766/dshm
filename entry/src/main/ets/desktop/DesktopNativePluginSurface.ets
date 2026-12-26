@@ -701,6 +701,11 @@ export interface DesktopNativePluginMenuItem {
   separatorBefore: boolean;
   hasChildren: boolean;
   iconKey: string;
+  /** 可选的内置菜单锚点：目标前 / 后插入；沿用分区锚点的安全 ID 边界，缺省表示无锚点。 */
+  beforeBuiltinId?: string;
+  afterBuiltinId?: string;
+  /** 可选页脚标记；缺省为否。 */
+  afterContent?: boolean;
 }
 
 interface DesktopNativeToastActionRegion {
@@ -1766,7 +1771,9 @@ export function sameDesktopNativePluginMenuItems(left: DesktopNativePluginMenuIt
       a.shortcutLabel !== b.shortcutLabel || a.detail !== b.detail ||
       a.disabled !== b.disabled || a.checked !== b.checked || a.danger !== b.danger ||
       a.separatorBefore !== b.separatorBefore || a.hasChildren !== b.hasChildren ||
-      a.iconKey !== b.iconKey) {
+      a.iconKey !== b.iconKey ||
+      a.beforeBuiltinId !== b.beforeBuiltinId || a.afterBuiltinId !== b.afterBuiltinId ||
+      a.afterContent !== b.afterContent) {
       return false;
     }
   }
@@ -2170,6 +2177,17 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
       hasChildren: getBoolean(menuRows[i], 'hasChildren') ?? false,
       iconKey: safeDesktopNativePluginLabel(getString(menuRows[i], 'iconKey') ?? '', '')
     };
+    const beforeBuiltinId = getString(menuRows[i], 'beforeBuiltinId');
+    if (beforeBuiltinId !== undefined && /^[a-z][a-z0-9./-]{0,47}$/.test(beforeBuiltinId)) {
+      item.beforeBuiltinId = beforeBuiltinId;
+    }
+    const afterBuiltinId = getString(menuRows[i], 'afterBuiltinId');
+    if (afterBuiltinId !== undefined && /^[a-z][a-z0-9./-]{0,47}$/.test(afterBuiltinId)) {
+      item.afterBuiltinId = afterBuiltinId;
+    }
+    if (getBoolean(menuRows[i], 'afterContent') === true) {
+      item.afterContent = true;
+    }
     menuItems.push(item);
   }
   // 审批 / 计划评审的请求绑定字段：与菜单目标同口径净化（去控制字符、有界），空串即无绑定。
@@ -7068,7 +7086,12 @@ export struct DesktopNativePluginSurface {
             danger: entry.danger === true,
             separatorBefore: entry.separatorBefore === true,
             hasChildren: entry.hasChildren === true,
-            iconKey: typeof entry.iconKey === "string" ? entry.iconKey : ""
+            iconKey: typeof entry.iconKey === "string" ? entry.iconKey : "",
+            beforeBuiltinId: typeof entry.beforeBuiltinId === "string" &&
+              /^[a-z][a-z0-9./-]{0,47}$/.test(entry.beforeBuiltinId) ? entry.beforeBuiltinId : undefined,
+            afterBuiltinId: typeof entry.afterBuiltinId === "string" &&
+              /^[a-z][a-z0-9./-]{0,47}$/.test(entry.afterBuiltinId) ? entry.afterBuiltinId : undefined,
+            afterContent: entry.afterContent === true ? true : undefined
           });
         }
         const overlayActionRegions = (() => {
