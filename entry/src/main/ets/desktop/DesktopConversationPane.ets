@@ -108,6 +108,7 @@ import type { DesktopCommand, DesktopCommandContribution, DesktopCommandRecord, 
 import { loadDesktopPluginComponentSearch } from './DesktopPluginComponentSearch';
 import type { DesktopPluginComponentSearchFactory } from './DesktopPluginComponentSearch';
 import { desktopMenuOptions, desktopPluginEntryItems } from './DesktopMenuOptions';
+import { DesktopMenuRow } from './DesktopMenuList';
 import { DesktopModelPicker } from './DesktopModelPicker';
 import { activeDesktopReference, desktopDraftFileReferencePath, desktopReferenceChoices, desktopReferenceCrumbs, desktopReferenceText,
   desktopFileReferenceInsertion, desktopSettledReference } from './DesktopReferences';
@@ -200,6 +201,14 @@ const COMPOSER_TOOLBAR_GAP_COMPACT: number = 8;
 const COMPOSER_TOOLBAR_COMPACT_WIDTH: number = 560;
 const COMPOSER_TOOLBAR_BUTTON: number = 32;
 const COMPOSER_PERMISSION_COMPACT_WIDTH: number = 220;
+// 权限药丸菜单按内容量宽后再钳住（同共享 Menu 行度量：MenuSurface 4vp×2 + 行内 8vp×2 计 24，
+// 图标/尾勾各 14vp + 6vp 间隙计 20，Auto 的 EXP badge 连间隙预留 40）。
+const PERMISSION_MENU_WIDTH_MIN: number = 144;
+const PERMISSION_MENU_WIDTH_MAX: number = 320;
+const PERMISSION_MENU_ROW_CHROME: number = 24;
+const PERMISSION_MENU_ICON_SLOT: number = 20;
+const PERMISSION_MENU_TRAILING_SLOT: number = 20;
+const PERMISSION_MENU_BADGE_SLOT: number = 40;
 const COMPOSER_MAX_HEIGHT: number = 336;
 // 原版 Maid Atelier 输入卡蕾丝：三块 54×33 的贴图段（左右横向平铺、中间单图），
 // 原版左右各内缩 53；窄卡先收内缩，超出部分由 12 高的可视窗口裁掉。
@@ -3376,26 +3385,6 @@ export struct DesktopConversationPane {
   private permissionUnavailableSuffix(): string {
     return this.getUIContext().getHostContext()?.resourceManager.getStringSync(
       $r('app.string.desktop_sandbox_menu_workspace_unavailable').id) ?? '';
-  }
-
-  /**
-   * 权限菜单条目。`workspace-write` 在 HarmonyOS 上没有沙箱后端（Landlock/bubblewrap 都没有），
-   * 选中后 bash 与终端一律抛 SandboxUnavailableError；这里把它标灰并挂上原因，
-   * 免得用户在「看着能用」的菜单里把命令能力关掉却不知道为什么。
-   */
-  private permissionMenuItems(): MenuElement[] {
-    const snapshot = this.snapshot;
-    if (snapshot === undefined) { return []; }
-    const owner = snapshot.sessionId;
-    const version = snapshot.permissionCatalogVersion;
-    return snapshot.permissions.map((row: DesktopPermissionOption): MenuElement => {
-      const unavailable = desktopWorkspaceWriteUnavailable(row.value);
-      return {
-        value: (row.value === snapshot.permission ? '✓ ' : '') +
-          (this.permissionLabel(row.value, row.title) || row.title) + (unavailable ? this.permissionUnavailableSuffix() : ''),
-        action: (): void => { this.chooseFooterPermission(owner, version, row.value); }
-      };
-    });
   }
 
   /** 输入卡上的权限药丸文案；当前档不可用时同样带上原因。 */
@@ -7315,14 +7304,100 @@ export struct DesktopConversationPane {
     return this.tabletEditor ? Math.max(16, this.typography.textSize) : this.typography.textSize;
   }
 
-  private permissionPillGlyph(): ResourceStr {
-    switch (this.snapshot?.permission) {
+  /** 药丸与菜单共用的唯一权限图标映射（本地 4 枚 permission assets）：不传 value 时取当前档，未知档返回空串。 */
+  private permissionPillGlyph(value?: string): ResourceStr {
+    const permission: string | undefined = value !== undefined ? value : this.snapshot?.permission;
+    switch (permission) {
       case 'read-only': return $r('app.media.dsh_permission_read_only');
       case 'workspace-write': return $r('app.media.dsh_permission_workspace_write');
       case 'danger-full-access': return $r('app.media.dsh_permission_full_access');
       case 'auto': return $r('app.media.dsh_permission_auto_review');
       default: return '';
     }
+  }
+
+  /** 权限菜单行图标：复用上面的唯一映射；未知档无图（undefined），由共享行按无图标处理。 */
+  private permissionMenuGlyph(value: string): ResourceStr | undefined {
+    const glyph: ResourceStr = this.permissionPillGlyph(value);
+    return glyph === '' ? undefined : glyph;
+  }
+
+  /** `workspace-write` 在 HarmonyOS 上没有沙箱后端（Landlock/bubblewrap 都没有），保留本机不可用后缀说明原因。 */
+  private permissionMenuRowLabel(row: DesktopPermissionOption): string {
+    return (this.permissionLabel(row.value, row.title) || row.title) +
+      (desktopWorkspaceWriteUnavailable(row.value) ? this.permissionUnavailableSuffix() : '');
+  }
+
+  private permissionMenuBadge(value: string): ResourceStr | undefined {
+    return value === 'auto' ? $r('app.string.desktop_permission_auto_badge') : undefined;
+  }
+
+  /** 同一组内只要有一行带图标，共享行其余行也要预留 14vp 图标列（与 DesktopMenuList 的图标列规则一致）。 */
+  private permissionMenuReserveIcon(): boolean {
+    return (this.snapshot?.permissions ?? []).some((row: DesktopPermissionOption): boolean =>
+      this.permissionMenuGlyph(row.value) !== undefined);
+  }
+
+  private permissionMenuTextWidth(text: string): number {
+    try {
+      const ui = this.getUIContext();
+      const width: number = ui.px2vp(ui.getMeasureUtils().measureText({ textContent: text,
+        fontSize: Fs.COMPACT, fontWeight: 400 }));
+      return Number.isFinite(width) && width > 0 ? width : 0;
+    } catch (_) { return 0; }
+  }
+
+  /**
+   * 权限菜单宽度：按最宽一行文案量出内容宽（行外框 24 + 文案 + 图标/尾勾/badge 槽），
+   * 钳在 144–320 并随输入面板收窄；超出上限的长标题由共享行单行省略。
+   */
+  private permissionMenuWidth(): number {
+    const snapshot = this.snapshot;
+    const maxWidth: number = Math.min(PERMISSION_MENU_WIDTH_MAX,
+      Math.max(PERMISSION_MENU_WIDTH_MIN, this.paneWidth - 24));
+    if (snapshot === undefined || snapshot.permissions.length === 0) { return PERMISSION_MENU_WIDTH_MIN; }
+    const reserveIcon: boolean = this.permissionMenuReserveIcon();
+    let width: number = PERMISSION_MENU_WIDTH_MIN;
+    for (const row of snapshot.permissions) {
+      let rowWidth: number = PERMISSION_MENU_ROW_CHROME + this.permissionMenuTextWidth(this.permissionMenuRowLabel(row));
+      if (reserveIcon) { rowWidth += PERMISSION_MENU_ICON_SLOT; }
+      if (row.value === snapshot.permission) { rowWidth += PERMISSION_MENU_TRAILING_SLOT; }
+      if (row.value === 'auto') { rowWidth += PERMISSION_MENU_BADGE_SLOT; }
+      width = Math.max(width, rowWidth);
+    }
+    return Math.min(maxWidth, Math.ceil(width));
+  }
+
+  @Builder
+  private permissionMenuRow(row: DesktopPermissionOption, owner: string, version: number, current: string) {
+    DesktopMenuRow({
+      label: this.permissionMenuRowLabel(row),
+      icon: this.permissionMenuGlyph(row.value),
+      reserveIcon: this.permissionMenuReserveIcon(),
+      checked: row.value === current,
+      badge: this.permissionMenuBadge(row.value),
+      rowId: 'desktopComposerPermissionItem-' + row.value,
+      onChoose: (): void => { this.chooseFooterPermission(owner, version, row.value); }
+    })
+  }
+
+  /**
+   * 权限药丸菜单体：沿用原 PermissionSelect 的普通 Menu 默认行，行度量交给共享 DesktopMenuRow——
+   * 内置 4 档各用对应本地权限图标，未知档无图；尾部勾与读屏 selected 由 checked 对应当前档，
+   * Auto 挂 EXP badge。owner / version 在菜单构建时随快照捕获，选择仍只走 chooseFooterPermission
+   * 的 canChoosePermission / consent 守卫，不改变任何权限语义、点击确认或选择流程。
+   */
+  @Builder
+  private permissionMenuItems() {
+    Menu() {
+      ForEach(this.snapshot?.permissions ?? [], (row: DesktopPermissionOption): void => {
+        this.permissionMenuRow(row, this.snapshot?.sessionId ?? '', this.snapshot?.permissionCatalogVersion ?? -1,
+          this.snapshot?.permission ?? '')
+      }, (row: DesktopPermissionOption): string => row.value + ':' + this.permissionMenuRowLabel(row) + ':' +
+        (this.snapshot?.permission === row.value ? '1' : '0') + ':' + (this.snapshot?.sessionId ?? '') + ':' +
+        String(this.snapshot?.permissionCatalogVersion ?? -1))
+    }
+    .width(this.permissionMenuWidth())
   }
 
   private permissionPillShowsText(): boolean {

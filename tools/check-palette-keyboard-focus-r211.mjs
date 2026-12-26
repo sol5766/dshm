@@ -13,6 +13,9 @@
  *   C3 面板行 / 贡献行可聚焦：稳定焦点 key + 禁用行移出 Tab 序列；
  *   C4 弹层（加号锚点 / 输入卡锚点）均可聚焦，无残留 paletteChoiceFocusable 接线；
  *   C5 窄窗宽度约束保留：minWidth 220、maxWidth 100%（窄视口 320×640 不溢出）。
+ *   C6 风险确认首焦对齐原版 acknowledgement checkbox：firstFocusKey 先检查 riskPreset 落
+ *      desktopPermissionRiskAck；riskPreset 的 watch 复用 schedulePanelFocus；普通 model/permission
+ *      与旧 revision guard 口径不变（R259 窄门禁）。
  *
  * 退出码：0 通过；1 契约失败；3 前置源码缺失。
  * 用法：
@@ -100,6 +103,32 @@ function judge(sources) {
     palette.includes('constraintSize({ minWidth: 220, maxWidth: \'100%\' })'),
     '面板窄窗宽度约束缺失（minWidth 220 / maxWidth 100% 被改）');
 
+  // ── C6 风险确认首焦对齐原版 acknowledgement checkbox（R259 窄门禁）─────────────
+  const firstFocusBody = sliceMethod(palette, 'private firstFocusKey(): string');
+  const riskAckBranch = "if (this.riskPreset) { return 'desktopPermissionRiskAck'; }";
+  const modelModeBranch = "if (this.viewMode === 'model' || this.viewMode === 'permission') {";
+  const modelSearchReturn = "return this.handheldDevice() ? this.initialRowFocusKey() : 'desktopSlashSearch';";
+  const riskAckIndex = firstFocusBody.indexOf(riskAckBranch);
+  const modelModeIndex = firstFocusBody.indexOf(modelModeBranch);
+  need(problems, 'C6',
+    firstFocusBody.length > 0 &&
+      riskAckIndex >= 0 &&
+      modelModeIndex >= 0 &&
+      riskAckIndex < modelModeIndex &&
+      palette.includes("Checkbox().key('desktopPermissionRiskAck')"),
+    '风险确认首焦未先检查 riskPreset 落 acknowledgement 勾选框（desktopPermissionRiskAck 缺失或顺序被改）');
+  need(problems, 'C6',
+    palette.includes("@Prop @Watch('onRiskPresetChanged') riskPreset: string = '';") &&
+      sliceMethod(palette, 'private onRiskPresetChanged(): void').includes('this.schedulePanelFocus();') &&
+      !sliceMethod(palette, 'private onRiskPresetChanged(): void').includes('requestFocus('),
+    'riskPreset 的 watch 未复用现有 schedulePanelFocus（或另起了一套焦点调度）');
+  need(problems, 'C6',
+    firstFocusBody.includes(modelModeBranch) &&
+      firstFocusBody.includes(modelSearchReturn) &&
+      scheduleBody.includes("if (!this.riskPreset && this.viewMode !== 'model' && this.viewMode !== 'permission') { return; }") &&
+      scheduleBody.includes('this.focusRevision !== revision'),
+    '普通 model/permission 首焦或旧 revision guard / 早退口径被改');
+
   return problems;
 }
 
@@ -138,6 +167,11 @@ function selfTestMutations(sources) {
     const withoutFocus = method.replace('.requestFocus(target)', '');
     return src.replace(method, () => withoutFocus);
   });
+
+  // ⑦ 风险确认首焦回退到搜索框：C6 判红。
+  push('风险确认首焦回退搜索框', (src) => src.replace(
+    "if (this.riskPreset) { return 'desktopPermissionRiskAck'; }",
+    "if (this.riskPreset) { return 'desktopSlashSearch'; }"));
 
   const results = [];
   for (const mutation of mutations) {

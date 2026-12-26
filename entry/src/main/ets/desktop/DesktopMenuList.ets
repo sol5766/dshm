@@ -13,11 +13,33 @@
  * following row, which keeps the 0.5 + 3/3 spacing without a selectable hairline item.
  */
 import { LengthMetrics } from '@kit.ArkUI';
-import { Fs, Radius } from 'appstate';
+import { Fs, Radius, Sp } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import type { DesktopShortcut } from './DesktopShortcuts';
 
 const MENU_SHORTCUT_LINE_HEIGHT: number = 16;
+/** PermissionSelect.module.css `.badge`：8/10/500；Fs 无 8 号档，沿用共享菜单局部排版常量。 */
+const MENU_FONT_BADGE: number = 8;
+const MENU_LINE_BADGE: number = 10;
+
+/**
+ * 选择型菜单的选中语义。只有显式传入 `checked` 的行才写 `accessibilitySelected`；
+ * 普通行在 modifier 内直接跳过，保持 MenuItem 的默认无障碍语义。
+ * 用 `AttributeModifier` 是因为 SDK 签名只收 boolean，不能把 undefined 塞进属性链。
+ */
+class DesktopMenuSelectionAttribute implements AttributeModifier<MenuItemAttribute> {
+  private readonly checked: boolean | undefined;
+
+  constructor(checked: boolean | undefined) {
+    this.checked = checked;
+  }
+
+  applyNormalAttribute(instance: MenuItemAttribute): void {
+    if (this.checked !== undefined) {
+      instance.accessibilitySelected(this.checked);
+    }
+  }
+}
 
 export interface DesktopMenuIconColumnRow {
   hasIcon: boolean;
@@ -79,6 +101,10 @@ export struct DesktopMenuRow {
   icon: ResourceStr | undefined = undefined;
   dangerIcon: ResourceStr | undefined = undefined;
   endIcon: ResourceStr | undefined = undefined;
+  /** 仅选择型菜单显式传入；undefined 时不下发 accessibilitySelected。 */
+  checked: boolean | undefined = undefined;
+  /** 紧邻 label 的 8/10/500 tertiary 徽标（Auto badge）；undefined 时行度量与既有使用者完全一致。 */
+  badge: ResourceStr | undefined = undefined;
   rowEnabled: boolean = true;
   danger: boolean = false;
   separatorBefore: boolean = false;
@@ -115,14 +141,25 @@ export struct DesktopMenuRow {
         } else if (this.reserveIcon) {
           Row().width(14).height(14).accessibilityLevel('no')
         }
-        Text(this.label).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
-          .fontColor(this.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
+        Row({ space: Sp.XS }) {
+          Text(this.label).flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)
+            .fontColor(this.danger ? $r('app.color.desktop_state_error_primary') : $r('sys.color.font_primary'))
+          if (this.badge !== undefined) {
+            // PermissionSelect.module.css `.badge`：8/10/500、字距 0.2、label-tertiary，紧邻 label。
+            Text(this.badge).fontSize(MENU_FONT_BADGE).lineHeight(MENU_LINE_BADGE).fontWeight(500).letterSpacing(0.2)
+              .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1).flexShrink(0)
+          }
+        }.layoutWeight(1).alignItems(VerticalAlign.Center)
         if (this.shortcutLabel.length > 0) {
           Text(this.shortcutLabel).fontSize(Fs.MICRO).lineHeight(MENU_SHORTCUT_LINE_HEIGHT).maxLines(1)
             .fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
-        if (this.endIcon !== undefined) {
+        if (this.checked === true) {
+          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).draggable(false)
+            .colorFilter($r('app.color.desktop_surface_label_primary'))
+            .accessibilityLevel('no')
+        } else if (this.endIcon !== undefined) {
           Image(this.endIcon).width(14).height(14).supportSvg2(true).draggable(false)
             .accessibilityLevel('no')
         }
@@ -147,6 +184,7 @@ export struct DesktopMenuRow {
     if (this.focusRing) {
       MenuItem(this.Content)
         .id(this.rowId)
+        .attributeModifier(new DesktopMenuSelectionAttribute(this.checked))
         .padding(0)
         .enabled(this.rowEnabled)
         .borderRadius(Radius.M)
@@ -164,6 +202,7 @@ export struct DesktopMenuRow {
       // 指针打开的菜单不画焦点框，避免一弹出就有一个蓝框；键盘导航时走上面的分支。
       MenuItem(this.Content)
         .id(this.rowId)
+        .attributeModifier(new DesktopMenuSelectionAttribute(this.checked))
         .padding(0)
         .enabled(this.rowEnabled)
         .borderRadius(Radius.M)

@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // 共享菜单列表门禁（2026-12-16 任务 T）：
 // 钉住 DesktopMenuList.ets 的分组分隔线、分组标题、危险行墨色/图标与既有行度量，
+// 以及选择型菜单的可选 checked/badge（仅 checked 显式定义才写无障碍选中态、勾图标独占尾标、
+// Auto badge 紧邻 label 的 8/10/500 tertiary 且不改变普通行度量），
 // 防止回退到 workspace_border / workspace_status_error 或旧的行几何。
 // 真源：随包 WebUI dsh-client-ui-primitives/src/client/Menu.module.css:204-238,284-302,352-364,381-385；
-//      MenuGroup.module.css:19-29；design-platform.css:200/291/355/446。
+//      MenuGroup.module.css:19-29；dsh-client-ui-permission-presets/src/client/PermissionSelect.module.css:54-76；
+//      design-platform.css:200/291/355/446。
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -212,6 +215,68 @@ function judge(texts) {
   if (!menu.includes('focusBox({ strokeWidth: LengthMetrics.vp(0) })')) {
     problems.push('✗ 指针菜单隐藏焦点框行为回退');
   }
+
+  // ---- 选择型菜单可选 checked/badge（PermissionSelect.module.css:54-76）----
+  if (!menu.includes('checked: boolean | undefined = undefined;')) {
+    problems.push('✗ DesktopMenuRow 缺少可选 checked: boolean | undefined（选择菜单专用）');
+  }
+  if (!menu.includes('badge: ResourceStr | undefined = undefined;')) {
+    problems.push('✗ DesktopMenuRow 缺少可选 badge: ResourceStr | undefined');
+  }
+  const selection = sliceOf(menu, 'class DesktopMenuSelectionAttribute', '\n}');
+  if (!selection.includes('implements AttributeModifier<MenuItemAttribute>') ||
+      !/if \(this\.checked !== undefined\) \{\s*instance\.accessibilitySelected\(this\.checked\);\s*\}/.test(selection)) {
+    problems.push('✗ 选中语义必须在 checked 显式定义时才设置 accessibilitySelected（常规行保持默认语义）');
+  }
+  if (menu.split('.attributeModifier(new DesktopMenuSelectionAttribute(this.checked))').length - 1 !== 2) {
+    problems.push('✗ MenuItem 的两条分支都必须接入 DesktopMenuSelectionAttribute');
+  }
+  if (menu.split('accessibilitySelected(').length - 1 !== 1 ||
+      !selection.includes('accessibilitySelected(')) {
+    problems.push('✗ accessibilitySelected 只允许在 DesktopMenuSelectionAttribute 内按 checked 条件写入一次');
+  }
+  if (!/if \(this\.checked === true\) \{[\s\S]*?\} else if \(this\.endIcon !== undefined\) \{/.test(content)) {
+    problems.push('✗ checked=true 必须显示勾图标且与 endIcon 互斥（表观尾标不能双显示）');
+  }
+  const checkedIcon = sliceOf(content, 'if (this.checked === true) {', '} else if (this.endIcon !== undefined) {');
+  if (!checkedIcon ||
+      !checkedIcon.includes("Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).draggable(false)") ||
+      !checkedIcon.includes(".colorFilter($r('app.color.desktop_surface_label_primary'))") ||
+      !checkedIcon.includes(".accessibilityLevel('no')")) {
+    problems.push('✗ checked=true 未沿用 14vp 勾图标与 label-primary 语义色');
+  }
+  if (content.split('Text(this.label)').length - 1 !== 1) {
+    problems.push('✗ label 必须保持单份统一排版（badge 不得复制第二份 label 分支）');
+  }
+  if (!menu.includes("import { Fs, Radius, Sp } from 'appstate';") ||
+      !content.includes('Row({ space: Sp.XS })')) {
+    problems.push('✗ Auto badge 与 label 的 gap=4 必须取既有 Sp.XS 令牌');
+  }
+  const labelGroupEnd = '.layoutWeight(1).alignItems(VerticalAlign.Center)';
+  const labelGroup = sliceOf(content, 'Row({ space: Sp.XS })', '}' + labelGroupEnd);
+  if (!labelGroup) {
+    problems.push('✗ 未找到 label/badge 统一排版分组（需保留 layoutWeight(1) 维持普通行度量）');
+  } else {
+    if (!labelGroup.includes('Text(this.label).flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })') ||
+        !labelGroup.includes('.fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)')) {
+      problems.push('✗ label/badge 分组未保持 label 13/20/400 且可收缩');
+    }
+    if (!labelGroup.includes('if (this.badge !== undefined) {')) {
+      problems.push('✗ badge 必须保持可选分支（undefined 时不得新增节点影响普通行度量）');
+    }
+    if (!labelGroup.includes('Text(this.badge).fontSize(MENU_FONT_BADGE).lineHeight(MENU_LINE_BADGE).fontWeight(500).letterSpacing(0.2)') ||
+        !labelGroup.includes(".fontColor($r('app.color.desktop_surface_label_tertiary'))") ||
+        !labelGroup.includes('.maxLines(1).flexShrink(0)')) {
+      problems.push('✗ Auto badge 不是 8/10/500 tertiary（MENU_FONT_BADGE / MENU_LINE_BADGE 令牌）');
+    }
+  }
+  if (!/const MENU_FONT_BADGE: number = 8;/.test(menu) ||
+      !/const MENU_LINE_BADGE: number = 10;/.test(menu)) {
+    problems.push('✗ Auto badge 的局部字体令牌不是 8/10');
+  }
+  if (!content.includes('}.layoutWeight(1).alignItems(VerticalAlign.Center)')) {
+    problems.push('✗ 未传 badge 的普通行 label 分组丢失原 layoutWeight(1) 行度量');
+  }
   if (menu.includes('workspace_border')) {
     problems.push('✗ DesktopMenuList 仍残留 workspace_border');
   }
@@ -242,7 +307,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS 共享菜单分隔线 / 分组标题 / 危险行语义色 / 禁用行 0.4 与行度量');
+console.log('PASS 共享菜单分隔线 / 分组标题 / 危险行语义色 / 禁用行 0.4 / checked-badge 行度量');
 
 if (process.argv.includes('--self-test')) {
   const mutations = [
@@ -297,6 +362,33 @@ if (process.argv.includes('--self-test')) {
     ['menu', (t) => t.replace(
       'this.onChoose(); })\n    }', 'void 0; })\n    }'), /onChoose/],
     ['menu', (t) => t.replace('focusBox({ strokeWidth: LengthMetrics.vp(0) })', ''), /焦点框/],
+    ['menu', (t) => t.replace(
+      'checked: boolean | undefined = undefined;', 'checked: boolean = false;'), /可选 checked/],
+    ['menu', (t) => t.replace(
+      'badge: ResourceStr | undefined = undefined;', 'badge?: ResourceStr;'), /可选 badge/],
+    ['menu', (t) => t.replace(
+      'if (this.checked !== undefined) {\n      instance.accessibilitySelected(this.checked);\n    }',
+      'instance.accessibilitySelected(this.checked === true);'), /选中语义/],
+    ['menu', (t) => t.replace(
+      '        .attributeModifier(new DesktopMenuSelectionAttribute(this.checked))\n', ''),
+      /DesktopMenuSelectionAttribute/],
+    ['menu', (t) => t.replace(
+      ".colorFilter($r('app.color.desktop_surface_label_primary'))\n            .accessibilityLevel('no')",
+      ".colorFilter($r('app.color.desktop_surface_label_tertiary'))\n            .accessibilityLevel('no')"), /勾图标/],
+    ['menu', (t) => t.replace(
+      '        } else if (this.endIcon !== undefined) {', '        }\n        if (this.endIcon !== undefined) {'), /双显示/],
+    ['menu', (t) => t.replace('Row({ space: Sp.XS })', 'Row({ space: 6 })'), /Sp\.XS/],
+    ['menu', (t) => t.replace(
+      'Text(this.badge).fontSize(MENU_FONT_BADGE).lineHeight(MENU_LINE_BADGE).fontWeight(500).letterSpacing(0.2)',
+      'Text(this.badge).fontSize(MENU_FONT_BADGE).lineHeight(MENU_LINE_BADGE).fontWeight(600).letterSpacing(0.2)'), /8\/10\/500/],
+    ['menu', (t) => t.replace(
+      'Text(this.label).flexShrink(1).maxLines(1)', 'Text(this.label).layoutWeight(1).maxLines(1)'), /可收缩/],
+    ['menu', (t) => t.replace(
+      '}.layoutWeight(1).alignItems(VerticalAlign.Center)', '}.alignItems(VerticalAlign.Center)'), /普通行 label 分组/],
+    ['menu', (t) => t.replace(
+      'if (this.badge !== undefined) {', 'if (true) {'), /badge 必须保持可选分支/],
+    ['menu', (t) => t.replace(
+      'Text(this.label).flexShrink(1)', 'Text(this.label).flexShrink(1) Text(this.label)'), /单份统一排版/],
     ['baseColor', (t) => setColor(t, 'desktop_state_error_primary', '#B33232'), /base desktop_state_error_primary/],
     ['darkColor', (t) => setColor(t, 'desktop_state_error_primary', '#FF9794'), /dark desktop_state_error_primary/],
     ['baseColor', (t) => setColor(t, 'desktop_hairline_l2', '#33FFFFFF'), /base desktop_hairline_l2/],

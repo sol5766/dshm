@@ -46,7 +46,7 @@ export struct DesktopCommandPalette {
   @Prop loading: boolean = false;
   @Prop @Watch('syncErrorAnnouncement') error: string = '';
   @Prop @Watch('syncErrorAnnouncement') skillError: boolean = false;
-  @Prop riskPreset: string = '';
+  @Prop @Watch('onRiskPresetChanged') riskPreset: string = '';
   @Prop agreed: boolean = false;
   @State private riskCancelHovered: boolean = false;
   @State private riskConfirmHovered: boolean = false;
@@ -125,8 +125,13 @@ export struct DesktopCommandPalette {
     return first;
   }
 
-  /** 面板挂载后首个可聚焦控件：桌面落搜索框；手持设备落到已勾选 / 首行，不主动弹软键盘。 */
+  /**
+   * 面板挂载或风险确认展开后的首个可聚焦控件：风险确认页落 acknowledgement 勾选框
+   * （对齐原版 RiskConfirmation.tsx 的 modalAutofocus）；桌面 model/permission 落搜索框；
+   * 手持设备落到已勾选 / 首行，不主动弹软键盘。
+   */
   private firstFocusKey(): string {
+    if (this.riskPreset) { return 'desktopPermissionRiskAck'; }
     if (this.viewMode === 'model' || this.viewMode === 'permission') {
       return this.handheldDevice() ? this.initialRowFocusKey() : 'desktopSlashSearch';
     }
@@ -225,16 +230,22 @@ export struct DesktopCommandPalette {
     this.scheduleRestoreFocus();
   }
 
+  /** 风险确认展开 / 收起后重排首焦：展开落勾选框，回列表沿用原首焦口径。 */
+  private onRiskPresetChanged(): void {
+    this.schedulePanelFocus();
+  }
+
   /**
-   * 面板挂载后把焦点落到首个可聚焦控件。commands/reference 的筛选仍由输入卡承担，
-   * 打开后保留输入卡焦点、不把焦点拉进面板；model/permission 面板自带搜索框，落进搜索框。
-   * 过期轮次 / 已卸载时不覆盖新一轮焦点。
+   * 面板挂载 / 风险确认展开或收起后把焦点落到当前界面的首个可聚焦控件。
+   * commands/reference 的筛选仍由输入卡承担，打开后保留输入卡焦点、不把焦点拉进面板；
+   * model/permission 面板自带搜索框，落进搜索框；风险确认展开落 acknowledgement 勾选框。
+   * 过期轮次 / 已卸载时不覆盖新一轮焦点，回列表也不保留过期确认焦点。
    */
   private schedulePanelFocus(): void {
     this.clearFocusTimer();
     this.pointerTouch = false;
-    if (this.viewMode !== 'model' && this.viewMode !== 'permission') { return; }
     const revision: number = ++this.focusRevision;
+    if (!this.riskPreset && this.viewMode !== 'model' && this.viewMode !== 'permission') { return; }
     let timerId: number = -1;
     timerId = setTimeout((): void => {
       this.focusTimer = -1;

@@ -15,6 +15,9 @@
  *    `announceForAccessibility*` 动态事件：按「最终文本 + 级别」去重，同一内容不重复播报、消失后可重播；
  *  - TeamDisableDialog：`ALERT_DIALOG` 语义 + 物理 Escape（共享 `desktopDialogEscapeClose`），
  *    `teamSaving` 忙碌守卫，取消/ESC 只关闭不触发 `onTeamMode`，关闭后焦点回到可用输入区；
+ *  - 权限药丸菜单（R259）：改由共享 `DesktopMenuRow` 构建，行勾选对应当前档（checked → selected）、
+ *    行选择必须经 chooseFooterPermission(owner, version, preset) 的 canChoosePermission + consent 守卫；
+ *    danger-full-access/auto 两风险档确认还需 agreed；无沙箱能力仅追加不可用后缀；外框圆角与 onDisappear 保留；
  *  - 旧行为不回退：原触摸点击 / hover 接线 / 长按菜单 / 提示展示与取消按钮 / 材质 / 性能守卫都在。
  *
  * 用法：
@@ -416,6 +419,57 @@ export function judge(src) {
     submitted.includes('this.hasDraft()) { this.handleSend(); }'),
     'composerSubmitted 缺风险态/model/permission/组合与长按输入守卫');
 
+  // ---------- L. 权限药丸菜单切共享 DesktopMenuRow（R259）：新勾选 / owner+version 路径 / consent+agreed ----------
+  need('PERM', /import \{ DesktopMenuRow \} from '\.\/DesktopMenuList';/.test(text),
+    '未从共享 DesktopMenuList 导入 DesktopMenuRow');
+  const permItems = methodBody(text, 'private permissionMenuItems(');
+  need('PERM', text.includes('@Builder\n  private permissionMenuItems() {') && permItems.includes('Menu() {'),
+    'permissionMenuItems 未保持 @Builder 菜单体（Menu()）');
+  need('PERM', permItems.includes('ForEach(this.snapshot?.permissions ?? []') &&
+    permItems.includes("this.permissionMenuRow(row, this.snapshot?.sessionId ?? '', this.snapshot?.permissionCatalogVersion ?? -1,\n          this.snapshot?.permission ?? '')") &&
+    permItems.includes('.width(this.permissionMenuWidth())') && !permItems.includes('MenuElement'),
+    '权限菜单未以快照 permissions 逐行构建共享 MenuRow（owner/version/current 应随快照捕获）');
+  const permRow = methodBody(text, 'private permissionMenuRow(');
+  need('PERM', permRow.includes('DesktopMenuRow({') &&
+    permRow.includes('label: this.permissionMenuRowLabel(row),') &&
+    permRow.includes('icon: this.permissionMenuGlyph(row.value),') &&
+    permRow.includes('reserveIcon: this.permissionMenuReserveIcon(),') &&
+    permRow.includes('badge: this.permissionMenuBadge(row.value),') &&
+    permRow.includes("rowId: 'desktopComposerPermissionItem-' + row.value,"),
+    '权限菜单行未走共享 DesktopMenuRow（label/icon/badge/rowId 接线回退）');
+  need('PERM', permRow.includes('checked: row.value === current,'),
+    '权限菜单行勾选未对应当前档（checked 应为 row.value === current，读屏 selected 依赖该勾选态）');
+  need('PERM', permRow.includes('onChoose: (): void => { this.chooseFooterPermission(owner, version, row.value); }') &&
+    !permRow.includes('this.onPermission(') && !permItems.includes('this.onPermission('),
+    '权限菜单选择绕过 chooseFooterPermission(owner, version, row.value)（直接 onPermission 会跳过 canChoosePermission/consent）');
+  const permRowLabel = methodBody(text, 'private permissionMenuRowLabel(');
+  need('PERM', permRowLabel.includes('(this.permissionLabel(row.value, row.title) || row.title) +') &&
+    permRowLabel.includes("(desktopWorkspaceWriteUnavailable(row.value) ? this.permissionUnavailableSuffix() : '')") &&
+    !permRow.includes('✓') && !permItems.includes('✓'),
+    '权限菜单行文案回退（无沙箱能力时只应追加不可用后缀，勾选不再用 ✓ 前缀）');
+  const consent = methodBody(text, 'private requiresPermissionConsent(');
+  need('PERM', consent.includes("preset === 'danger-full-access' || preset === 'auto'"),
+    '两风险档 consent 判据回退（danger-full-access / auto 必须都需确认）');
+  const choose = methodBody(text, 'private chooseFooterPermission(');
+  const canAt = choose.indexOf('if (!this.canChoosePermission(owner, version, preset)) { return; }');
+  const consentAt = choose.indexOf('if (!this.requiresPermissionConsent(preset)) { this.onPermission(preset); return; }');
+  need('PERM', choose.includes('this.permissionMenuOpen = false;') && canAt >= 0 && consentAt > canAt &&
+    choose.split('this.onPermission(').length === 2 &&
+    choose.includes('this.footerPermissionOwner = owner;') && choose.includes('this.footerPermissionVersion = version;') &&
+    choose.indexOf('this.footerPermissionOwner = owner;') > consentAt &&
+    choose.indexOf('this.riskPreset = preset;') > consentAt && choose.includes("this.palette = 'permission';"),
+    'chooseFooterPermission 守卫顺序回退（先 canChoosePermission，风险档转确认且保留 owner/version，不得直发 onPermission）');
+  const pick = methodBody(text, 'private async pickPalette(');
+  const agreedAt = pick.indexOf("this.footerPermissionOwner === session && id === 'confirm' && this.agreed &&");
+  const confirmGuardAt = pick.indexOf('this.canChoosePermission(this.footerPermissionOwner, this.footerPermissionVersion, preset))');
+  const confirmApplyAt = pick.indexOf('this.closePalette();\n        this.onPermission(preset);', Math.max(0, agreedAt));
+  need('PERM', agreedAt >= 0 && confirmGuardAt > agreedAt && confirmApplyAt > confirmGuardAt,
+    '风险档确认路径缺 agreed + canChoosePermission 守卫（两风险档确认必须勾选同意后仍过 owner/version 校验）');
+  const permOptions = methodBody(text, 'private permissionMenuOptions(');
+  need('PERM', permOptions.includes('desktopMenuOptions(this.menuOptions?.placement ?? Placement.TopLeft, DESKTOP_RADIUS_LG)') &&
+    permOptions.includes('options.onDisappear = (): void => { this.permissionMenuOpen = false; };'),
+    '权限菜单外框圆角或 onDisappear 收起回退');
+
   return problems;
 }
 
@@ -677,7 +731,14 @@ function main() {
       expect: /非面板分支缺加载守卫或长按 repeat 未拦截发送\/入队/ },
     { name: '防误发：composerSubmitted 缺风险/palette 拦截',
       mutate: s => s.replace("if (this.riskPreset || this.palette === 'model' || this.palette === 'permission') { return; }", ''),
-      expect: /composerSubmitted 缺风险态\/model\/permission\/组合与长按输入守卫/ }
+      expect: /composerSubmitted 缺风险态\/model\/permission\/组合与长按输入守卫/ },
+    { name: '权限菜单行勾选未对应当前档',
+      mutate: s => s.replace('checked: row.value === current,', 'checked: true,'),
+      expect: /权限菜单行勾选未对应当前档/ },
+    { name: '权限菜单选择绕过 consent 守卫',
+      mutate: s => s.replace('onChoose: (): void => { this.chooseFooterPermission(owner, version, row.value); }',
+        'onChoose: (): void => { this.onPermission(row.value); }'),
+      expect: /权限菜单选择绕过 chooseFooterPermission/ }
   ];
 
   let missed = 0;
