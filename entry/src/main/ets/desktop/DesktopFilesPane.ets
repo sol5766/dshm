@@ -321,6 +321,7 @@ export struct DesktopFilesPane {
   @State private searchFieldFocused: boolean = false;
   /** 搜索栏工具钮悬停态（WebUI FilesBody.module.css:271-282 `.tool:hover` / `[aria-pressed]` / `[aria-expanded]`）。 */
   @State private hoveredSearchTool: string = '';
+  @State private hoveredHeaderTool: string = '';
   /** 文件树行悬停态（WebUI FileTree.module.css:57-65 `.row:hover` interactive-bg-hover）。 */
   @State private hoveredFileRow: string = '';
   // R265 行内动作：激活/焦点来源（行按钮焦点、动作按钮焦点键 path+'\0'+actionId）与已发租约。
@@ -435,6 +436,7 @@ export struct DesktopFilesPane {
   }
 
   aboutToDisappear(): void {
+    this.hoveredHeaderTool = '';
     this.releasePreviewRefresh?.();
     this.releasePreviewRefresh = undefined;
     this.resetFileRowActions();
@@ -1006,6 +1008,7 @@ export struct DesktopFilesPane {
   }
 
   private closePreview(): void {
+    this.hoveredHeaderTool = '';
     this.closePreviewPathHint();
     this.previewPathHovered = false;
     this.previewPathFocused = false;
@@ -2379,14 +2382,34 @@ export struct DesktopFilesPane {
     }
   }
 
+  private headerToolHover(tool: string, hovered: boolean): void {
+    if (hovered || this.hoveredHeaderTool === tool) {
+      this.hoveredHeaderTool = hovered ? tool : '';
+    }
+  }
+
+  private headerToolLit(tool: string, active: boolean = false): boolean {
+    return active || this.hoveredHeaderTool === tool;
+  }
+
+  private headerToolTint(tool: string, active: boolean = false): Resource {
+    return this.headerToolLit(tool, active) ?
+      $r('app.color.desktop_surface_label_primary') :
+      $r('app.color.desktop_surface_label_secondary');
+  }
+
+  private headerToolBg(tool: string, active: boolean = false): ResourceColor {
+    return this.headerToolLit(tool, active) ? $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
   @Builder
   private PreviewPathLabel() {
     Text() {
       if (this.previewHeadingDirectory()) {
-        Span(this.previewHeadingDirectory()).fontColor($r('sys.color.font_secondary'))
+        Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_tertiary'))
       }
-      Span(this.previewHeadingName()).fontColor($r('sys.color.font_primary')).fontWeight(FontWeight.Medium)
-    }.key('desktopFilePreviewPathLabel').layoutWeight(1).fontSize(Fs.SECONDARY).maxLines(1)
+      Span(this.previewHeadingName()).fontColor($r('app.color.desktop_surface_label_primary'))
+    }.key('desktopFilePreviewPathLabel').layoutWeight(1).fontSize(Fs.CAPTION).margin({ right: 12 }).maxLines(1)
       .textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.START)
   }
 
@@ -2432,7 +2455,8 @@ export struct DesktopFilesPane {
           this.PreviewPathLabel()
         } else {
           Text((this.selected === undefined ? this.headerFileTarget().name : '') || $r('app.string.desktop_dock_file_tab'))
-            .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_primary')).margin({ right: 12 })
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.START)
         }
       }.width('100%').height(FILE_HEADER_HEIGHT).hitTestBehavior(HitTestMode.None)
     }.layoutWeight(1).height(FILE_HEADER_HEIGHT)
@@ -3107,48 +3131,68 @@ export struct DesktopFilesPane {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image(this.previewWrap ? $r('app.media.dsh_file_preview_nowrap') : $r('app.media.dsh_file_preview_wrap'))
                 .width(15).height(15).supportSvg2(true).accessibilityLevel('no')
+                .colorFilter(this.headerToolTint('previewWrap'))
             }.key('desktopFilePreviewWrap').width(28).height(28).padding(0).borderRadius(Radius.S)
+              .backgroundColor(this.headerToolBg('previewWrap'))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText($r('app.string.desktop_file_preview_wrap')).accessibilitySelected(this.previewWrap)
               .bindTips(this.previewWrap ? $r('app.string.desktop_markdown_code_unwrap') :
                 $r('app.string.desktop_markdown_code_wrap'), FILE_PREVIEW_TOOL_TIPS)
-              .onClick((): void => { this.previewWrap = !this.previewWrap; }).hoverEffect(HoverEffect.Auto)
+              .onHover((hovered: boolean): void => { this.headerToolHover('previewWrap', hovered); })
+              .onClick((): void => { this.previewWrap = !this.previewWrap; }).hoverEffect(HoverEffect.None)
           }
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
+              .colorFilter(this.headerToolTint('previewReload'))
           }.key('desktopFilePreviewReload').width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.previewLoading)
+            .backgroundColor(this.headerToolBg('previewReload'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityText($r('app.string.desktop_file_preview_reload'))
-            .bindTips($r('app.string.desktop_file_preview_reload'), FILE_PREVIEW_TOOL_TIPS).onClick((): void => {
-              this.reloadPreview();
-            }).hoverEffect(HoverEffect.Auto)
+            .bindTips($r('app.string.desktop_file_preview_reload'), FILE_PREVIEW_TOOL_TIPS)
+            .onHover((hovered: boolean): void => { this.headerToolHover('previewReload', hovered); })
+            .onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.None)
           if (this.previewOnly && this.fileRoot()) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image(this.navigatorView.open ? $r('app.media.dsh_sidebar_folder_open') : $r('app.media.dsh_sidebar_workspace'))
                 .width(16).height(16).supportSvg2(true).accessibilityLevel('no')
+                .colorFilter(this.headerToolTint('navigator', this.navigatorView.open))
             }.key('desktopFilePreviewNavigatorToggle').id(this.fileFocusId('desktopFilePreviewNavigatorToggle'))
               .width(28).height(28).padding(0).borderRadius(Radius.S).accessibilitySelected(this.navigatorView.open)
+              .backgroundColor(this.headerToolBg('navigator', this.navigatorView.open))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
                 $r('app.string.desktop_file_navigator_show'))
               .bindTips(this.navigatorView.open ? $r('app.string.desktop_file_navigator_hide') :
                 $r('app.string.desktop_file_navigator_show'), FILE_PREVIEW_TOOL_TIPS)
-              .onClick((): void => { this.togglePreviewNavigator(); }).hoverEffect(HoverEffect.Auto)
+              .onHover((hovered: boolean): void => { this.headerToolHover('navigator', hovered); })
+              .onClick((): void => { this.togglePreviewNavigator(); }).hoverEffect(HoverEffect.None)
           }
         } else {
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Image($r('app.media.dsh_browser_refresh_outline')).width(15).height(15).supportSvg2(true)
+              .colorFilter(this.headerToolTint('listReload')).accessibilityLevel('no')
+          }.key('desktopFileListReload').width(28).height(28).padding(0).borderRadius(Radius.S)
+            .backgroundColor(this.headerToolBg('listReload'))
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .accessibilityText($r('app.string.desktop_common_refresh'))
+            .bindTips($r('app.string.desktop_common_refresh'), FILE_PREVIEW_TOOL_TIPS)
+            .onHover((hovered: boolean): void => { this.headerToolHover('listReload', hovered); })
+            .onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.None)
           // WebUI FilesBody.tsx:98-114 的搜索开关：`aria-expanded={searchBarOpen}`，点一下展开/收起。
           if (!this.previewOnly) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
               Image($r('app.media.dsh_workspace_search_outline')).width(15).height(15).supportSvg2(true).accessibilityLevel('no')
+                .colorFilter(this.headerToolTint('search', this.searchBarOpen))
             }.key('desktopFileSearchToggle').id(this.fileFocusId('desktopFileSearchToggle'))
               .width(28).height(28).padding(0).borderRadius(Radius.S)
+              .backgroundColor(this.headerToolBg('search', this.searchBarOpen))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText($r('app.string.desktop_file_results_placeholder'))
               .accessibilitySelected(this.searchBarOpen)
               .bindTips($r('app.string.desktop_file_results_placeholder'), FILE_PREVIEW_TOOL_TIPS)
-              .onClick((): void => { this.toggleSearchBar(); }).hoverEffect(HoverEffect.Auto)
+              .onHover((hovered: boolean): void => { this.headerToolHover('search', hovered); })
+              .onClick((): void => { this.toggleSearchBar(); }).hoverEffect(HoverEffect.None)
           }
-          Button($r('app.string.desktop_common_refresh'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.refresh(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
         }
         if (this.selected !== undefined && this.fileOpen !== undefined) {
           DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-header' })

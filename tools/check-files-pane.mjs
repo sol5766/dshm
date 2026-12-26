@@ -244,6 +244,14 @@ export function judge(files) {
   if (!/\.key\('desktopFilePreviewWrap'\)[\s\S]{0,500}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(pane)) {
     problems.push('✗ 预览换行按钮未接 focusBox/focusOnTouch(false)');
   }
+  const pathLabel = sliceRegion(pane, 'private PreviewPathLabel()', 'private PreviewPathHint()');
+  expect(problems, 'PreviewPathLabel', pathLabel,
+    /\.key\('desktopFilePreviewPathLabel'\)\.layoutWeight\(1\)\.fontSize\(Fs\.CAPTION\)\.margin\(\{ right: 12 \}\)\.maxLines\(1\)/,
+    '路径栏使用单行 12 vp 文字，右内距与工具行间距合计 16 vp');
+  expect(problems, 'PreviewPathLabel', pathLabel,
+    /desktop_surface_label_tertiary[\s\S]+desktop_surface_label_primary/,
+    '目录使用三级文字色，文件名使用主文字色');
+  if (pathLabel.includes('FontWeight.Medium')) problems.push('✗ 文件名应使用原版常规字重');
   const closeFocusAt = pane.indexOf('desktop_files_close_panel');
   if (closeFocusAt < 0 || !pane.slice(Math.max(0, closeFocusAt - 350), closeFocusAt + 80).includes('.focusBox(desktopFocusBox())')) {
     problems.push('✗ 关闭面板按钮未接 focusBox');
@@ -414,6 +422,11 @@ function runMain() {
 
 /* 变异体：每个都必须让 judge 判红（缺项 / 错误值 / 旧实现）。 */
 const MUTANTS = [
+  ['路径标签右侧间距回退',
+    (t) => t.replace(".fontSize(Fs.CAPTION).margin({ right: 12 }).maxLines(1)", ".fontSize(Fs.CAPTION).maxLines(1)")],
+  ['目录色误用主文字色',
+    (t) => t.replace("Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_tertiary'))",
+      "Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_primary'))")],
   ['搜索框底色旧值 workspace_canvas',
     (t) => t.replace(".backgroundColor($r('app.color.desktop_surface_layer1'))\n      .border({ width: 0.5, color: this.searchFieldFocused",
       ".backgroundColor($r('app.color.workspace_canvas'))\n      .border({ width: 0.5, color: this.searchFieldFocused")],

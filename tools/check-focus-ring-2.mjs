@@ -231,7 +231,9 @@ export function judge(src) {
   const headerClose = closeAt < 0 ? '' : files.slice(Math.max(0, closeAt - 350), closeAt + 250);
   requireBoth(problems, 'C: Files 关闭面板按钮', headerClose);
   if (!/onClick\(this\.onHide\)/.test(headerClose)) { problems.push('C: Files 关闭面板命令回退'); }
-  const headerRefresh = slice(files, "Button($r('app.string.desktop_common_refresh')", ['\n        } else {']);
+  const refreshAnchor = ".key('desktopFileListReload')";
+  if (files.split(refreshAnchor).length !== 2) { problems.push('C: Files 刷新锚点不唯一'); }
+  const headerRefresh = slice(files, refreshAnchor, ['if (!this.previewOnly)']);
   requireBoth(problems, 'C: Files 刷新按钮', headerRefresh);
   if (!/this\.refresh\(\)/.test(headerRefresh)) { problems.push('C: Files 刷新命令回退'); }
 
