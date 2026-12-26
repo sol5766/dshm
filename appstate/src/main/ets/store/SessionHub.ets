@@ -203,6 +203,7 @@ import {
   projectSessionReferences,
   projectSessionPage,
   sessionCursorOf,
+  followSubagentAddress,
   sessionPageEndpoint,
   sessionPagePayload,
   projectWorkspaceFailure,
@@ -232,6 +233,7 @@ import {
 import type {
   CommandCandidate,
   ControlFrame,
+  FollowSubagentAddress,
   FileUploadValue,
   PromptContentPart,
   QueuedItem,
@@ -558,6 +560,9 @@ export class SessionHub {
   private pendingList: PendingItem[] = [];
   private trajectoryList: TrajectoryItem[] = [];
   private selectedSessionId: string = '';
+  /** 当前选中的是子智能体会话时，追流地址所需的父会话 id 与委派模式（普通会话为空串） */
+  private selectedSubagentParentId: string = '';
+  private selectedSubagentMode: string = '';
   private running: boolean = false;
   private eventsReady: boolean = false;
   private controlReady: boolean = false;
@@ -996,7 +1001,7 @@ export class SessionHub {
       this.refreshSessions();
       if (this.selectedSessionId.length > 0) {
         // `selectSession` 的守卫已放宽为「同会话但流已断 ⇒ 重开」，因此这里可以安全复用
-        this.selectSession(this.selectedSessionId);
+        this.reopenSelectedFollow();
       }
       return;
     }
@@ -2637,6 +2642,44 @@ export class SessionHub {
    * 被写两遍，且抓包会看到多于一条 follow 流，直接违反 D1 §7.7.5b 的验收点。
    */
   async selectSession(sessionId: string): Promise<void> {
+    if (this.selectedSessionId === sessionId && this.selectedSubagentParentId.length > 0) {
+      this.cancelFollow();
+    }
+    this.selectedSubagentParentId = '';
+    this.selectedSubagentMode = '';
+    await this.openFollowSession(sessionId, undefined);
+  }
+
+  /**
+   * 选中子智能体会话：追流使用 subagent 地址（父子 id + 模式），
+   * 重连与失序重开时保持同一地址，不会退化成普通会话地址。
+   */
+  async selectSubagent(parentSessionId: string, childSessionId: string, mode: string): Promise<void> {
+    if (parentSessionId.length === 0 || childSessionId.length === 0) {
+      return;
+    }
+    const followMode: string = mode === 'continuable' ? 'continuable' : 'one-shot';
+    if (this.selectedSessionId === childSessionId && this.selectedSubagentParentId.length === 0) {
+      this.cancelFollow();
+    }
+    this.selectedSubagentParentId = parentSessionId;
+    this.selectedSubagentMode = followMode;
+    await this.openFollowSession(childSessionId, followSubagentAddress(parentSessionId, childSessionId, followMode));
+  }
+
+  /** 重连/失序后按原地址重开当前 follow。 */
+  private reopenSelectedFollow(): void {
+    if (this.selectedSessionId.length === 0) {
+      return;
+    }
+    if (this.selectedSubagentParentId.length > 0) {
+      this.selectSubagent(this.selectedSubagentParentId, this.selectedSessionId, this.selectedSubagentMode);
+      return;
+    }
+    this.selectSession(this.selectedSessionId);
+  }
+
+  private async openFollowSession(sessionId: string, subagentAddress: FollowSubagentAddress | undefined): Promise<void> {
     /**
      * 【守卫为什么要看 `followCancel`】只比 id 会让"重连后重开流"无处落脚：
      * 载体恢复时 `selectedSessionId` 没变，而 `followCancel` 已在流被终结时清空。
@@ -2678,11 +2721,20 @@ export class SessionHub {
       return;
     }
 
-    const address: Record<string, Object> = {};
-    address['kind'] = 'session';
-    address['sessionId'] = sessionId;
     const request: Record<string, Object> = {};
-    request['address'] = address as Object;
+    if (subagentAddress !== undefined) {
+      const subAddress: Record<string, Object> = {};
+      subAddress['kind'] = subagentAddress.kind;
+      subAddress['parentSessionId'] = subagentAddress.parentSessionId;
+      subAddress['childSessionId'] = subagentAddress.childSessionId;
+      subAddress['mode'] = subagentAddress.mode;
+      request['address'] = subAddress as Object;
+    } else {
+      const address: Record<string, Object> = {};
+      address['kind'] = 'session';
+      address['sessionId'] = sessionId;
+      request['address'] = address as Object;
+    }
     request['maxMessages'] = 60;
     // assistantStream:true 让 Host 额外推送「正在进行中的助手输出」，
     // 这样流式光标与逐字输出才有数据（否则只能等整条消息落盘）。
@@ -3200,7 +3252,11 @@ export class SessionHub {
     this.selectedSessionId = '';
     setTimeout(() => {
       if (this.selectedSessionId.length === 0 && sessionId.length > 0) {
-        this.selectSession(sessionId);
+        if (this.selectedSubagentParentId.length > 0) {
+          this.selectSubagent(this.selectedSubagentParentId, sessionId, this.selectedSubagentMode);
+        } else {
+          this.selectSession(sessionId);
+        }
       }
     }, 300);
   }
@@ -3407,7 +3463,8 @@ export class SessionHub {
           id: s.id, title: title, cwd: s.cwd, updatedAt: s.updatedAt, createdAt: s.createdAt,
           running: s.running, blank: s.blank, raw: s.raw,
           parentSessionId: s.parentSessionId, origin: s.origin,
-          subagentCatalog: s.subagentCatalog
+          subagentCatalog: s.subagentCatalog, subagentTiming: s.subagentTiming,
+          tokenTotal: s.tokenTotal
         });
       } else {
         next.push(s);

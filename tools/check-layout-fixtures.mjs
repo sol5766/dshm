@@ -80,7 +80,9 @@ const PURE_FILES = [
   'appstate/src/main/ets/model/Jobs.ets',
   'dshcompat/src/main/ets/RemoteEvents.ets',
   'dshcompat/src/main/ets/EventShape.ets',
-  'appstate/src/main/ets/model/Present.ets'
+  'appstate/src/main/ets/model/Present.ets',
+  // 任务页子智能体花名册（纯函数）：用测试数据验证状态/排序/嵌套/时长，不依赖模型输出
+  'appstate/src/main/ets/model/SubagentRoster.ets'
 ];
 
 /** ArkUI 全局的声明补丁：Tokens.ets 用它取系统资源色/符号 */
@@ -289,6 +291,7 @@ const PA = require2('./PiAiProviders.js');
 const WP = require2('./WebPermission.js');
 const SP = require2('./SpeechPcm.js');
 const CP = require2('./CoreProjection.js');
+const SR = require2('./SubagentRoster.js');
 const t = makeAsserter(selfTest);
 
 console.log('# 布局 fixture 门禁（四形态 + 断点边界 + 让步链）\n');
@@ -2241,6 +2244,130 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
     const data = sec * SP.WAV_BYTES_PER_SECOND;
     t.eq(`整数秒录音 ${sec}s 的字节数能被 640 整除`, data % SP.HMS_CHUNK_BYTES, 0);
   }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 任务页子智能体花名册（纯函数 + fixture 测试数据，不依赖模型输出）
+// ══════════════════════════════════════════════════════════════════════════
+{
+  console.log('\n# 任务页子智能体花名册（fixture 测试数据）\n');
+  const { buildSubagentRoster, subagentDurationMs, SubagentRowState,
+    subagentModeLabel, subagentDurationLabel, subagentTokensLabel, subagentMetaLabel } = SR;
+
+  const timing = (o) => Object.assign({
+    settledMs: 0, activeSince: 0, activeThrough: 0,
+    hasActive: false, lastTurnCompleted: false, lastTurnEndedAt: 0
+  }, o || {});
+  const session = (o) => Object.assign({
+    id: '', title: '', cwd: '', updatedAt: 0, createdAt: 0, running: false,
+    parentSessionId: '', origin: '', subagentCatalog: [], subagentTiming: timing(),
+    tokenTotal: 0
+  }, o);
+
+  // 运行时长公式
+  t.eq('时长：无 active 段退回 settledMs',
+    subagentDurationMs(timing({ settledMs: 500 }), false, 10000), 500);
+  t.eq('时长：运行中算到 now（settled + now - since）',
+    subagentDurationMs(timing({ settledMs: 100, hasActive: true, activeSince: 1500 }), true, 2000), 600);
+  t.eq('时长：已结束算到 activeThrough',
+    subagentDurationMs(timing({ settledMs: 100, hasActive: true, activeSince: 1500, activeThrough: 1800 }), false, 99999), 400);
+  t.eq('时长：activeThrough 早于 since 不产生负数',
+    subagentDurationMs(timing({ settledMs: 100, hasActive: true, activeSince: 2000, activeThrough: 1000 }), false, 10000), 100);
+
+  // 标签
+  t.eq('模式标签：one-shot', subagentModeLabel('one-shot'), '一次性任务');
+  t.eq('模式标签：continuable', subagentModeLabel('continuable'), '可持续会话');
+  t.eq('模式标签：external', subagentModeLabel('external'), '外部任务');
+  t.eq('模式标签：空模式退回子智能体', subagentModeLabel(''), '子智能体');
+  t.eq('时长标签：0 为空串', subagentDurationLabel(0), '');
+  t.eq('时长标签：45 秒', subagentDurationLabel(45000), '45 秒');
+  t.eq('时长标签：2 分 5 秒', subagentDurationLabel(125000), '2 分 5 秒');
+  t.eq('时长标签：整分钟', subagentDurationLabel(120000), '2 分钟');
+  t.eq('时长标签：1 小时 1 分', subagentDurationLabel(3660000), '1 小时 1 分');
+  t.eq('用量标签：0 为空串', subagentTokensLabel(0), '');
+  t.eq('用量标签：999', subagentTokensLabel(999), '999 tokens');
+  t.eq('用量标签：1500 → 1.5k', subagentTokensLabel(1500), '1.5k tokens');
+  t.eq('用量标签：2500000 → 2.5M', subagentTokensLabel(2500000), '2.5M tokens');
+  t.eq('次级信息：时长 · 用量', subagentMetaLabel(45000, 1200), '45 秒 · 1.2k tokens');
+  t.eq('次级信息：只有时长', subagentMetaLabel(45000, 0), '45 秒');
+  t.eq('次级信息：零时长零用量为空串', subagentMetaLabel(0, 0), '');
+
+  // 花名册：测试数据覆盖 运行中/已完成/空闲/嵌套/仅目录/外部/兜底/去重
+  const catalog = [
+    { id: 'c-run', label: '运行中委派', name: '', mode: 'continuable', createdAt: 300 },
+    { id: 'c-done', label: '已完成委派', name: '', mode: 'one-shot', createdAt: 200 },
+    { id: 'c-idle', label: '', name: '', mode: 'one-shot', createdAt: 100 },
+    { id: 'c-cwd', label: '', name: '', mode: 'one-shot', createdAt: 75 },
+    { id: 'c-external', label: '外部委派', name: '', mode: 'external', createdAt: 50 },
+    { id: 'c-missing', label: '仅目录项', name: '', mode: 'unknown', createdAt: 25 }
+  ];
+  const sessions = [
+    session({ id: 'p', title: '主会话', running: true, subagentCatalog: catalog }),
+    session({ id: 'c-run', title: '', cwd: '/repo/child', origin: 'subagent', parentSessionId: 'p',
+      running: true,
+      subagentTiming: timing({ settledMs: 2000, hasActive: true, activeSince: 5000 }),
+      tokenTotal: 1200,
+      subagentCatalog: [
+        { id: 'n-run', label: '嵌套委派', name: '', mode: 'one-shot', createdAt: 400 },
+        { id: 'c-run', label: '自引用', name: '', mode: 'one-shot', createdAt: 10 }
+      ] }),
+    session({ id: 'n-run', title: '', origin: 'subagent', parentSessionId: 'c-run', running: true,
+      subagentTiming: timing({ hasActive: true, activeSince: 7000 }), tokenTotal: 50 }),
+    session({ id: 'c-done', title: '', origin: 'subagent', parentSessionId: 'p', running: false,
+      subagentTiming: timing({ hasActive: true, activeSince: 1000, activeThrough: 4000, lastTurnCompleted: true }),
+      tokenTotal: 500 }),
+    session({ id: 'c-idle', title: '闲置子会话', origin: 'subagent', parentSessionId: 'p', running: false }),
+    session({ id: 'c-cwd', title: '', cwd: '/repo/child-cwd', origin: 'subagent', parentSessionId: 'p', running: false }),
+    session({ id: 'c-external', title: '', origin: 'subagent', parentSessionId: 'p', running: false,
+      subagentCatalog: [{ id: 'ext-nested', label: '外部嵌套', name: '', mode: 'one-shot', createdAt: 5 }] }),
+    session({ id: 'orphan-run', title: '孤儿运行', origin: 'subagent', parentSessionId: 'p', running: true,
+      createdAt: 250, subagentTiming: timing({ hasActive: true, activeSince: 9000 }), tokenTotal: 77 }),
+    session({ id: 'idle-not-cataloged', title: '未登记空闲', origin: 'subagent', parentSessionId: 'p', running: false })
+  ];
+  const roster = buildSubagentRoster([sessions[0]], sessions, 10000);
+  t.eq('花名册：运行/历史计数', [roster.runningCount, roster.historyCount], [3, 5]);
+  t.eq('花名册：排序（running → done → idle，同档 createdAt 倒序）',
+    roster.rows.map((r) => r.id).join(','),
+    'n-run,c-run,orphan-run,c-done,c-idle,c-cwd,c-external,c-missing');
+  t.eq('花名册：嵌套层级', roster.rows.find((r) => r.id === 'n-run').depth, 1);
+  t.eq('花名册：嵌套父会话 id', roster.rows.find((r) => r.id === 'n-run').parentId, 'c-run');
+  t.eq('花名册：嵌套父会话标题取目录 label', roster.rows.find((r) => r.id === 'n-run').parentTitle, '运行中委派');
+  t.eq('花名册：顶层父会话标题', roster.rows.find((r) => r.id === 'c-run').parentTitle, '主会话');
+  t.eq('花名册：运行中状态与时长',
+    [roster.rows.find((r) => r.id === 'c-run').state, roster.rows.find((r) => r.id === 'c-run').durationMs],
+    ['running', 7000]);
+  t.eq('花名册：已完成状态与时长',
+    [roster.rows.find((r) => r.id === 'c-done').state, roster.rows.find((r) => r.id === 'c-done').durationMs],
+    ['done', 3000]);
+  t.eq('花名册：空闲状态与用量',
+    [roster.rows.find((r) => r.id === 'c-idle').state, roster.rows.find((r) => r.id === 'c-idle').durationMs,
+      roster.rows.find((r) => r.id === 'c-idle').tokensTotal],
+    ['idle', 0, 0]);
+  t.eq('花名册：有 label 的目录项标题取 label', roster.rows.find((r) => r.id === 'c-run').title, '运行中委派');
+  t.eq('花名册：无 label 时取子会话标题', roster.rows.find((r) => r.id === 'c-idle').title, '闲置子会话');
+  t.eq('花名册：无标题子会话取 cwd 末段', roster.rows.find((r) => r.id === 'c-cwd').title, 'child-cwd');
+  t.eq('花名册：仅目录项标题取 label 且默认空闲',
+    [roster.rows.find((r) => r.id === 'c-missing').title, roster.rows.find((r) => r.id === 'c-missing').state],
+    ['仅目录项', 'idle']);
+  t.eq('花名册：external 不递归展开其目录', roster.rows.find((r) => r.id === 'ext-nested'), undefined);
+  t.eq('花名册：自引用目录项不重复展开',
+    roster.rows.filter((r) => r.id === 'c-run').length, 1);
+  t.eq('花名册：目录未收录的运行中子会话兜底', roster.rows.find((r) => r.id === 'orphan-run').state, 'running');
+  t.eq('花名册：兜底行时长与用量',
+    [roster.rows.find((r) => r.id === 'orphan-run').durationMs, roster.rows.find((r) => r.id === 'orphan-run').tokensTotal],
+    [1000, 77]);
+  t.eq('花名册：未收录且空闲的子会话不展示', roster.rows.find((r) => r.id === 'idle-not-cataloged'), undefined);
+  t.eq('花名册：状态枚举取值', SubagentRowState.RUNNING, 'running');
+
+  // 父会话不在 sessions/主运行集时，运行中子会话仍以兜底行显示
+  const lone = session({ id: 'lone', title: '孤立子', origin: 'subagent', parentSessionId: 'gone', running: true });
+  const loneRoster = buildSubagentRoster([], [lone], 10000);
+  t.eq('花名册：孤儿运行兜底行标题', loneRoster.rows.map((r) => r.title).join(','), '孤立子');
+  t.eq('花名册：找不到父会话时上级标题为默认值', loneRoster.rows[0].parentTitle, '上级会话');
+
+  // 无数据：空花名册不生成任何行
+  const empty = buildSubagentRoster([], [], 10000);
+  t.eq('花名册：空输入 ⇒ 空结果', [empty.rows.length, empty.runningCount, empty.historyCount], [0, 0, 0]);
 }
 
 t.done();

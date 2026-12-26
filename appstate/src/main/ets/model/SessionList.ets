@@ -14,8 +14,9 @@
  * 缺失字段不猜测；同时保留 `raw` 供尚未建模的字段使用。
  */
 
-import { getArray, getNumber, getRecord, getString, isRecord } from 'connection';
+import { getArray, getBoolean, getNumber, getRecord, getString, isRecord } from 'connection';
 import { FIELD_ALIASES, SESSION_LIST_ENDPOINT, sessionListArgs, titleFromProjections } from 'dshcompat';
+import type { RosterSession, SubagentCatalogEntry, SubagentTiming } from './SubagentRoster';
 
 /**
  * 无标题时的中性兜底文案。
@@ -26,44 +27,19 @@ import { FIELD_ALIASES, SESSION_LIST_ENDPOINT, sessionListArgs, titleFromProject
  */
 const UNTITLED_SESSION: string = '新会话';
 
-/** 父会话投影里的子智能体目录项（`projections.values.subagentCatalog`） */
-export interface SubagentCatalogEntry {
-  /** 子会话 id */
-  id: string;
-  /** 显示标签（Host 的 label，可能为空） */
-  label: string;
-  /** 子智能体名称（continuable/external 才有，可能为空） */
-  name: string;
-  /** 模式：one-shot / continuable / external / unknown */
-  mode: string;
-  /** 创建时间（毫秒时间戳） */
-  createdAt: number;
-}
+export type { SubagentCatalogEntry, SubagentTiming } from './SubagentRoster';
 
-/** 列表项（宽松投影；未知字段保留在 raw 中） */
-export interface SessionListItem {
-  /** 会话 id */
-  id: string;
-  /** 标题（Host 侧生成的标题；缺失时上层用首条用户消息兜底） */
-  title: string;
-  /** 工作区路径（可空） */
-  cwd: string;
-  /** 最近活动时间（毫秒时间戳；无则 0） */
-  updatedAt: number;
-  /** 创建时间（毫秒时间戳；无则 0） */
-  createdAt: number;
-  /** 是否正在运行（Host 若未提供则为 false） */
-  running: boolean;
+/**
+ * 列表项（宽松投影；未知字段保留在 raw 中）。
+ *
+ * 字段形状来自纯逻辑模块 `SubagentRoster`（id/title/running/subagentCatalog/
+ * subagentTiming/tokenTotal 等），使任务页聚合函数可直接消费会话列表项。
+ */
+export interface SessionListItem extends RosterSession {
   /** 是否「空会话」（尚无任何轮次）。列表默认不过滤，但 UI 可用它区分「刚建好还没说话」 */
   blank: boolean;
   /** 原始对象（供尚未建模的字段使用） */
   raw: Object;
-  /** 父会话 id（仅子智能体会话有） */
-  parentSessionId: string;
-  /** 来源（实测唯一取值 'subagent'） */
-  origin: string;
-  /** 父会话投影里的直接子智能体目录（无则空数组） */
-  subagentCatalog: SubagentCatalogEntry[];
 }
 
 /** 列表返回 */
@@ -133,7 +109,9 @@ export function projectSessionList(value: Object | undefined): SessionListPage {
       raw: raw,
       parentSessionId: pickString(raw, ['parentSessionId']),
       origin: pickString(raw, ['origin']),
-      subagentCatalog: pickSubagentCatalog(raw)
+      subagentCatalog: pickSubagentCatalog(raw),
+      subagentTiming: pickSubagentTiming(raw),
+      tokenTotal: pickTokenTotal(raw)
     };
     if (item.id.length === 0) {
       // 无 id 的条目无法用于后续调用，跳过而不是产出脏数据
@@ -196,6 +174,69 @@ function pickSubagentCatalog(source: Object): SubagentCatalogEntry[] {
     });
   }
   return out;
+}
+
+/**
+ * 取子智能体运行计时投影（`projections.values.subagentTiming`）。
+ *
+ * 线形（实测）：`{settledMs, active?:{since,through}, lastTurnCompleted?, lastTurnEndedAt?}`。
+ * 缺失或形态异常时返回全零对象，不猜测时间。
+ */
+function pickSubagentTiming(source: Object): SubagentTiming {
+  const out: SubagentTiming = {
+    settledMs: 0, activeSince: 0, activeThrough: 0,
+    hasActive: false, lastTurnCompleted: false, lastTurnEndedAt: 0
+  };
+  const projections: Object | undefined = getRecord(source, 'projections');
+  if (projections === undefined) {
+    return out;
+  }
+  const values: Object | undefined = getRecord(projections, 'values');
+  if (values === undefined) {
+    return out;
+  }
+  const timing: Object | undefined = getRecord(values, 'subagentTiming');
+  if (timing === undefined) {
+    return out;
+  }
+  out.settledMs = getNumber(timing, 'settledMs') ?? 0;
+  out.lastTurnCompleted = getBoolean(timing, 'lastTurnCompleted') === true;
+  out.lastTurnEndedAt = getNumber(timing, 'lastTurnEndedAt') ?? 0;
+  const active: Object | undefined = getRecord(timing, 'active');
+  if (active !== undefined) {
+    const since: number = getNumber(active, 'since') ?? 0;
+    const through: number = getNumber(active, 'through') ?? 0;
+    if (since > 0) {
+      out.hasActive = true;
+      out.activeSince = since;
+      out.activeThrough = through;
+    }
+  }
+  return out;
+}
+
+/**
+ * 取会话累计 token 用量（`projections.values.tokenUsage` 四桶之和）。
+ * 缺失或异常时返回 0；是否展示由界面层按 >0 判断。
+ */
+function pickTokenTotal(source: Object): number {
+  const projections: Object | undefined = getRecord(source, 'projections');
+  if (projections === undefined) {
+    return 0;
+  }
+  const values: Object | undefined = getRecord(projections, 'values');
+  if (values === undefined) {
+    return 0;
+  }
+  const usage: Object | undefined = getRecord(values, 'tokenUsage');
+  if (usage === undefined) {
+    return 0;
+  }
+  const uncached: number = getNumber(usage, 'uncachedInputTokens') ?? 0;
+  const output: number = getNumber(usage, 'outputTokens') ?? 0;
+  const cacheRead: number = getNumber(usage, 'cacheReadTokens') ?? 0;
+  const cacheWrite: number = getNumber(usage, 'cacheWriteTokens') ?? 0;
+  return uncached + output + cacheRead + cacheWrite;
 }
 
 /** 按候选键名取第一个非空字符串 */

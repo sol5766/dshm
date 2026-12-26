@@ -12,7 +12,6 @@ import type {
   PermissionOption,
   SessionListItem,
   SettingChoice,
-  SubagentCatalogEntry,
   SettingItem,
   TrajectoryItem
 } from 'appstate';
@@ -155,34 +154,6 @@ export function samePermissionOptionList(a: PermissionOption[], b: PermissionOpt
 
 export function isSubagentSession(item: SessionListItem): boolean {
   return item.origin === 'subagent' || item.parentSessionId.length > 0;
-}
-
-/** 子智能体目录项的显示标题：优先 label，其次名称，最后退回子会话 id。 */
-export function subagentCatalogTitle(entry: SubagentCatalogEntry): string {
-  if (entry.label.length > 0) {
-    return entry.label;
-  }
-  if (entry.name.length > 0) {
-    return entry.name;
-  }
-  return entry.id;
-}
-
-/** 子智能体委派模式的中文短标签（未知模式保留原值）。 */
-export function subagentModeLabel(mode: string): string {
-  if (mode === 'one-shot') {
-    return '一次性任务';
-  }
-  if (mode === 'continuable') {
-    return '可持续会话';
-  }
-  if (mode === 'external') {
-    return '外部任务';
-  }
-  if (mode === 'unknown') {
-    return '子智能体';
-  }
-  return mode.length > 0 ? mode : '子智能体';
 }
 
 export function pathKey(path: string): string {

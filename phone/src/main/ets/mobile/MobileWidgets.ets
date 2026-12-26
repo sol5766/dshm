@@ -1,5 +1,5 @@
 /**
- * 手机原生界面通用构建器：空态卡、分组标题、任务页行与指标卡、默认头像和氛围背景。
+ * 手机原生界面通用构建器：空态卡、分组标题、默认头像和氛围背景。
  * 从 MobileShell.ets 拆出，均为不依赖页面状态的纯展示块。
  */
 import { Light, RADIUS_CARD, RADIUS_TILE } from './MobileTheme';
@@ -85,92 +85,6 @@ export function WebEmptyCard(glyph: WebUiGlyph, title: string, desc: string) {
   .backgroundColor(Light.SURFACE)
   .border({ width: 0.5, color: Light.BORDER })
   .alignItems(HorizontalAlign.Center)
-}
-
-@Builder
-export function TaskEmptyRow(icon: Resource, title: string, desc: string) {
-  Row({ space: 12 }) {
-    Stack({ alignContent: Alignment.Center }) {
-      SymbolGlyph(icon)
-        .fontSize(17)
-        .fontColor([Light.TEXT_TERTIARY])
-    }
-    .width(36)
-    .height(36)
-    .borderRadius(12)
-    .backgroundColor(Light.TILE_BG)
-    .border({ width: 0.5, color: Light.TILE_BORDER })
-    Column({ space: 2 }) {
-      Text(title)
-        .fontSize(13)
-        .fontWeight(500)
-        .fontColor(Light.TEXT)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-      Text(desc)
-        .fontSize(12)
-        .lineHeight(16)
-        .fontColor(Light.TEXT_SECONDARY)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-    }
-    .alignItems(HorizontalAlign.Start)
-    .layoutWeight(1)
-  }
-  .width('100%')
-  .padding({ left: 12, right: 14, top: 12, bottom: 12 })
-  .borderRadius(20)
-  .backgroundColor(Light.SURFACE)
-  .border({ width: 0.5, color: Light.BORDER })
-  .shadow({ radius: 16, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
-  .alignItems(VerticalAlign.Center)
-}
-
-/** 任务页顶部指标卡：图标 + 数值 + 说明，两张等宽并排。 */
-@Component
-export struct TaskMetricTile {
-  @Prop icon: Resource = $r('sys.symbol.checkmark_circle');
-  @Prop color: string = '';
-  @Prop soft: string = '';
-  @Prop count: number = 0;
-  @Prop label: string = '';
-
-  build() {
-    Row({ space: 10 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph(this.icon)
-          .fontSize(16)
-          .fontColor([this.color])
-      }
-      .width(34)
-      .height(34)
-      .borderRadius(12)
-      .backgroundColor(this.soft)
-      Column({ space: 1 }) {
-        Text(`${this.count}`)
-          .fontSize(22)
-          .fontWeight(700)
-          .letterSpacing(-0.3)
-          .fontColor(Light.TEXT)
-        Text(this.label)
-          .fontSize(12)
-          .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-    }
-    .layoutWeight(1)
-    .padding({ left: 12, right: 10, top: 12, bottom: 12 })
-    .borderRadius(20)
-    .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 5 })
-    .alignItems(VerticalAlign.Center)
-  }
 }
 
 @Builder

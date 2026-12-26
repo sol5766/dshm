@@ -99,7 +99,12 @@ function session(id: string, cwd: string, updatedAt: number): SessionListItem {
   return {
     id: id, title: id, cwd: cwd, updatedAt: updatedAt, createdAt: 0,
     running: false, blank: false, raw: raw as Object,
-    parentSessionId: '', origin: '', subagentCatalog: []
+    parentSessionId: '', origin: '', subagentCatalog: [],
+    subagentTiming: {
+      settledMs: 0, activeSince: 0, activeThrough: 0,
+      hasActive: false, lastTurnCompleted: false, lastTurnEndedAt: 0
+    },
+    tokenTotal: 0
   };
 }
 

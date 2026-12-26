@@ -40,6 +40,7 @@ import {
   PIAI_SETTINGS_NS,
   baseURLPlaceholder,
   buildRouteProfile,
+  buildSubagentRoster,
   checkApiKeyDraft,
   checkBaseURL,
   checkModels,
@@ -61,6 +62,8 @@ import {
   projectGeneralGroups,
   SessionHub,
   SettingKind,
+  subagentMetaLabel,
+  SubagentRowState,
   Speaker,
   ToolState,
   TrajectoryKind
@@ -94,7 +97,8 @@ import type {
   SettingItem,
   SessionListItem,
   SkillRow,
-  SubagentCatalogEntry,
+  SubagentRosterResult,
+  SubagentRosterRow,
   TrajectoryItem,
   WorkspaceRow
 } from 'appstate';
@@ -172,15 +176,13 @@ import {
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, SubagentTaskItem, TaskRow } from './MobileModels';
+import type { ConversationEntry, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, TaskRow } from './MobileModels';
 import { HomeSendButton, PressSurface, SessionAddButton } from './MobileControls';
 import {
   AmbientBackdrop,
   DefaultAccountAvatar,
   EmptyCard,
   SectionTitle,
-  TaskEmptyRow,
-  TaskMetricTile,
   WebEmptyCard
 } from './MobileWidgets';
 import {
@@ -221,9 +223,7 @@ import {
   sessionTitle,
   setAccountBrowserLogin,
   speechText,
-  subagentCatalogTitle,
   subagentItemTitle,
-  subagentModeLabel,
   tabBarIconColor,
   tabFromIndex,
   tabTimeHaptic,
@@ -310,6 +310,8 @@ export struct MobileShell {
   @State private taskSubagentRowCount: number = 0;
   @State private taskSubagentListCount: number = 0;
   @State private taskTrajectoryCount: number = 0;
+  @State private taskHistoryCount: number = 0;
+  @State private taskHistoryExpanded: boolean = false;
   private meGeneralSource: RowListDataSource<MeRow> = new RowListDataSource<MeRow>();
   private settingRowSource: RowListDataSource<SettingRow> = new RowListDataSource<SettingRow>();
   private taskRunSig: string = '';
@@ -658,8 +660,9 @@ export struct MobileShell {
   private derivedReady: boolean = false;
   private derivedRunningSessions: SessionListItem[] = [];
   private derivedMainRunning: SessionListItem[] = [];
-  private derivedSubagentSessions: SessionListItem[] = [];
-  private derivedSubagentCatalog: SubagentTaskItem[] = [];
+  private derivedSubagentRoster: SubagentRosterRow[] = [];
+  private derivedSubagentRunningCount: number = 0;
+  private derivedSubagentHistoryCount: number = 0;
   private derivedSubagentTrajectory: TrajectoryItem[] = [];
   private derivedVisiblePlugins: PluginItem[] = [];
   private derivedGeneralGroups: SettingGroup[] = [];
@@ -908,13 +911,14 @@ export struct MobileShell {
         return;
       }
       const busy: boolean = this.snap.running || this.snap.pending.length > 0
-        || this.runningSessions().length > 0 || this.subagentTrajectoryItems().length > 0;
+        || this.runningSessions().length > 0 || this.activeSubagentCount() > 0;
       this.taskPollIdleTick++;
-      if (!busy && this.taskPollIdleTick % 3 !== 0) {
+      // 空闲时每 4 拍（约 12 秒）才兜底拉一次；有任务运行或子智能体活跃时保持 3 秒节奏。
+      if (!busy && this.taskPollIdleTick % 4 !== 0) {
         return;
       }
       this.hub.refreshSessions().catch((_err: Object): void => {});
-    }, 2000);
+    }, 3000);
   }
 
   private onShellBackTick(): void {
@@ -2815,16 +2819,18 @@ export struct MobileShell {
   /** 同步任务页三个懒加载列表：按内容签名判断是否需要重建，避免流式快照触发整表刷新。 */
   private rebuildTaskRows(): void {
     const main: SessionListItem[] = this.mainRunningSessions();
-    const subs: SessionListItem[] = this.runningSubagentSessions();
+    const roster: SubagentRosterRow[] = this.subagentRoster();
     const trajs: TrajectoryItem[] = this.subagentTrajectoryItems();
     const runRows: TaskRow[] = [];
     let runSig: string = '';
     for (let i = 0; i < main.length; i++) {
       const item: SessionListItem = main[i];
+      const runTitle: string = sessionTitle(item);
+      const runHint: string = `${sessionCwdLabel(item.cwd)} · ${timeLabel(item.updatedAt)}`;
       const row: TaskRow = {
-        key: `task:run:${item.id}`,
-        title: sessionTitle(item),
-        hint: `${sessionCwdLabel(item.cwd)} · ${timeLabel(item.updatedAt)}`,
+        key: `task:run:${item.id}:${runTitle}:${runHint}`,
+        title: runTitle,
+        hint: runHint,
         body: '',
         elapsedMs: 0,
         gapAfter: i === main.length - 1 ? 14 : 0,
@@ -2832,7 +2838,13 @@ export struct MobileShell {
         last: i === main.length - 1,
         session: item,
         parentId: '',
-        running: true
+        running: true,
+        done: false,
+        meta: '',
+        historyToggle: false,
+        subagentId: '',
+        subagentMode: '',
+        depth: 0
       };
       runRows.push(row);
       runSig += `${row.key}|${row.title}|${row.hint}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
@@ -2841,32 +2853,26 @@ export struct MobileShell {
       this.taskRunSig = runSig;
       this.taskRunSource.setData(runRows);
     }
-    const catalogItems: SubagentTaskItem[] = this.catalogSubagents();
+    const activeRows: SubagentRosterRow[] = [];
+    const historyRows: SubagentRosterRow[] = [];
+    for (let i = 0; i < roster.length; i++) {
+      const entry: SubagentRosterRow = roster[i];
+      if (entry.state === SubagentRowState.RUNNING) {
+        activeRows.push(entry);
+      } else {
+        historyRows.push(entry);
+      }
+    }
     const subRows: TaskRow[] = [];
     let subSig: string = '';
-    for (let i = 0; i < subs.length; i++) {
-      const item: SessionListItem = subs[i];
+    for (let i = 0; i < activeRows.length; i++) {
+      const entry: SubagentRosterRow = activeRows[i];
+      const activeHint: string = `上级：${entry.parentTitle}`;
+      const activeMeta: string = subagentMetaLabel(entry.durationMs, entry.tokensTotal);
       const row: TaskRow = {
-        key: `task:sub:${item.id}`,
-        title: sessionTitle(item),
-        hint: `上级：${this.parentTitleOf(item)} · ${sessionCwdLabel(item.cwd)}`,
-        body: '',
-        elapsedMs: 0,
-        gapAfter: 0,
-        first: false,
-        last: false,
-        session: item,
-        parentId: item.parentSessionId,
-        running: true
-      };
-      subRows.push(row);
-    }
-    for (let i = 0; i < catalogItems.length; i++) {
-      const entry: SubagentTaskItem = catalogItems[i];
-      const row: TaskRow = {
-        key: `task:sub:${entry.id}`,
+        key: `task:sub:${entry.id}:running:${entry.depth}:${entry.title}:${activeHint}:${activeMeta}`,
         title: entry.title,
-        hint: entry.hint,
+        hint: activeHint,
         body: '',
         elapsedMs: 0,
         gapAfter: 0,
@@ -2874,16 +2880,71 @@ export struct MobileShell {
         last: false,
         session: undefined,
         parentId: entry.parentId,
-        running: entry.running
+        running: true,
+        done: false,
+        meta: activeMeta,
+        historyToggle: false,
+        subagentId: entry.id,
+        subagentMode: entry.mode,
+        depth: entry.depth
       };
       subRows.push(row);
+    }
+    if (historyRows.length > 0) {
+      if (this.taskHistoryExpanded) {
+        for (let i = 0; i < historyRows.length; i++) {
+          const entry: SubagentRosterRow = historyRows[i];
+          const historyHint: string = `上级：${entry.parentTitle}`;
+          const historyMeta: string = subagentMetaLabel(entry.durationMs, entry.tokensTotal);
+          const row: TaskRow = {
+            key: `task:sub:${entry.id}:${entry.state}:${entry.depth}:${entry.title}:${historyHint}:${historyMeta}`,
+            title: entry.title,
+            hint: historyHint,
+            body: '',
+            elapsedMs: 0,
+            gapAfter: 0,
+            first: false,
+            last: false,
+            session: undefined,
+            parentId: entry.parentId,
+            running: false,
+            done: entry.state === SubagentRowState.DONE,
+            meta: historyMeta,
+            historyToggle: false,
+            subagentId: entry.id,
+            subagentMode: entry.mode,
+            depth: entry.depth
+          };
+          subRows.push(row);
+        }
+      }
+      const toggleRow: TaskRow = {
+        key: `task:sub:history:${this.taskHistoryExpanded ? '1' : '0'}:${historyRows.length}`,
+        title: this.taskHistoryExpanded ? '收起历史委派' : `历史委派 ${historyRows.length} 条`,
+        hint: this.taskHistoryExpanded ? '点击收起' : '点击展开查看已完成/空闲条目',
+        body: '',
+        elapsedMs: 0,
+        gapAfter: 0,
+        first: false,
+        last: false,
+        session: undefined,
+        parentId: '',
+        running: false,
+        done: false,
+        meta: '',
+        historyToggle: true,
+        subagentId: '',
+        subagentMode: '',
+        depth: 0
+      };
+      subRows.push(toggleRow);
     }
     for (let i = 0; i < subRows.length; i++) {
       const row: TaskRow = subRows[i];
       row.first = i === 0;
       row.last = i === subRows.length - 1;
       row.gapAfter = row.last && trajs.length > 0 ? 14 : 0;
-      subSig += `${row.key}|${row.title}|${row.hint}|${row.running ? '1' : '0'}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
+      subSig += `${row.key}|${row.title}|${row.hint}|${row.meta}|${row.running ? '1' : '0'}|${row.done ? '1' : '0'}|${row.historyToggle ? '1' : '0'}|${row.subagentId}|${row.subagentMode}|${row.depth}|${row.gapAfter}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'};`;
     }
     if (subSig !== this.taskSubSig) {
       this.taskSubSig = subSig;
@@ -2894,9 +2955,10 @@ export struct MobileShell {
     for (let i = 0; i < trajs.length; i++) {
       const item: TrajectoryItem = trajs[i];
       const last: boolean = i === trajs.length - 1;
+      const trajTitle: string = subagentItemTitle(item);
       const row: TaskRow = {
-        key: `task:traj:${item.id}`,
-        title: subagentItemTitle(item),
+        key: `task:traj:${item.id}:${trajTitle}:${item.model}:${item.elapsedMs}:${item.body}`,
+        title: trajTitle,
         hint: item.model,
         body: item.body,
         elapsedMs: item.elapsedMs,
@@ -2905,7 +2967,13 @@ export struct MobileShell {
         last: false,
         session: undefined,
         parentId: '',
-        running: false
+        running: false,
+        done: false,
+        meta: '',
+        historyToggle: false,
+        subagentId: '',
+        subagentMode: '',
+        depth: 0
       };
       trajRows.push(row);
       trajSig += `${row.key}|${row.title}|${row.hint}|${row.body}|${row.elapsedMs}|${row.gapAfter};`;
@@ -2917,8 +2985,21 @@ export struct MobileShell {
     this.taskRunningCount = main.length;
     this.taskActiveSubagentCount = this.activeSubagentCount();
     this.taskSubagentRowCount = this.subagentRowCount();
-    this.taskSubagentListCount = subs.length + catalogItems.length;
+    this.taskSubagentListCount = subRows.length;
     this.taskTrajectoryCount = trajs.length;
+    this.taskHistoryCount = historyRows.length;
+  }
+
+  /** 展开/收起历史委派行（纯本地状态，不重新请求宿主）。 */
+  private toggleTaskHistory(): void {
+    this.taskHistoryExpanded = !this.taskHistoryExpanded;
+    this.rebuildTaskRows();
+  }
+
+  /** 任务页子智能体行的左缩进：按嵌套层级递增，最多三层，避免深层把内容压得过窄。 */
+  private taskDepthIndent(depth: number): number {
+    const capped: number = depth > 3 ? 3 : depth;
+    return 14 + capped * 12;
   }
 
   /** 同步我的页通用设置分组的懒加载行。 */
@@ -3310,7 +3391,8 @@ export struct MobileShell {
     return this.workspaceTitleFor(this.openedGroupCwd);
   }
 
-  private openSession(item: SessionListItem, fromTasks: boolean = false): void {
+  /** 进入会话详情前的公共状态复位（普通会话与子智能体会话共用）。 */
+  private beginDetailOpen(fromTasks: boolean): void {
     this.stopReadAloud();
     this.detailOpen = true;
     this.rebuildConversationRows();
@@ -3324,10 +3406,35 @@ export struct MobileShell {
     }
     this.featureSheetVisible = false;
     this.resetSheetState();
+  }
+
+  private openSession(item: SessionListItem, fromTasks: boolean = false): void {
+    this.beginDetailOpen(fromTasks);
     this.hub.selectSession(item.id).then((): void => {
       // commandsFor 在 selectSession 内异步拉取命令目录后才有值，稍等再读目标
       setTimeout((): void => {
         if (this.snap.selectedSessionId === item.id) {
+          this.hub.refreshGoal().catch((_err: Object) => {});
+        }
+      }, 700);
+    }).catch((_err: Object) => {});
+  }
+
+  /** 打开子智能体会话：走 subagent 追流地址（父会话 id + 子会话 id + 模式）。 */
+  private openSubagentSession(row: TaskRow): void {
+    const childId: string = row.subagentId;
+    const parentId: string = row.parentId;
+    if (childId.length === 0 || parentId.length === 0) {
+      return;
+    }
+    if (row.subagentMode === 'external') {
+      this.openSubagentParentById(parentId);
+      return;
+    }
+    this.beginDetailOpen(true);
+    this.hub.selectSubagent(parentId, childId, row.subagentMode).then((): void => {
+      setTimeout((): void => {
+        if (this.snap.selectedSessionId === childId) {
           this.hub.refreshGoal().catch((_err: Object) => {});
         }
       }, 700);
@@ -8012,6 +8119,39 @@ export struct MobileShell {
     })
   }
 
+  /** 会话页空态卡：直接读 @State（全局 @Builder 按值传参不会随状态变化重绘）。 */
+  @Builder
+  SessionsEmptyCard() {
+    Column({ space: 12 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(23)
+          .fontColor([Light.ICON])
+      }
+      .width(50)
+      .height(50)
+      .borderRadius(RADIUS_TILE)
+      .backgroundColor(Light.TILE_BG)
+      .border({ width: 0.5, color: Light.TILE_BORDER })
+      Text(this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…')
+        .fontSize(15)
+        .fontWeight(500)
+        .letterSpacing(0.1)
+        .fontColor(Light.TEXT)
+      Text(this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
+        .fontSize(12)
+        .fontColor(Light.TEXT_SECONDARY)
+        .textAlign(TextAlign.Center)
+        .lineHeight(19)
+    }
+    .width('100%')
+    .padding({ left: 24, right: 24, top: 28, bottom: 28 })
+    .borderRadius(RADIUS_CARD)
+    .backgroundColor(Light.SURFACE)
+    .border({ width: 0.5, color: Light.BORDER })
+    .alignItems(HorizontalAlign.Center)
+  }
+
   @Builder
   SessionsTab() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -8023,9 +8163,7 @@ export struct MobileShell {
             EmptyCard($r('sys.symbol.magnifyingglass'), '没有匹配的会话',
               '换个关键词试试，或清空搜索查看全部会话。')
           } else {
-            EmptyCard($r('sys.symbol.doc_text'),
-              this.snap.phase === HubPhase.LIVE ? (this.showArchived ? '没有归档会话' : '暂无会话') : '正在连接 Host…',
-              this.snap.lastError.length > 0 ? this.snap.lastError : '连接就绪后，这里会列出当前主机的全部会话。')
+            this.SessionsEmptyCard()
           }
         }
         .width('100%')
@@ -9304,7 +9442,6 @@ export struct MobileShell {
     }
     const running: SessionListItem[] = [];
     const mainRunning: SessionListItem[] = [];
-    const subagentSessions: SessionListItem[] = [];
     let hasSelected: boolean = false;
     for (let i = 0; i < this.snap.sessions.length; i++) {
       const item: SessionListItem = this.snap.sessions[i];
@@ -9312,9 +9449,7 @@ export struct MobileShell {
         continue;
       }
       running.push(item);
-      if (isSubagentSession(item)) {
-        subagentSessions.push(item);
-      } else {
+      if (!isSubagentSession(item)) {
         mainRunning.push(item);
         if (item.id === this.snap.selectedSessionId) {
           hasSelected = true;
@@ -9330,58 +9465,15 @@ export struct MobileShell {
         }
       }
     }
-    const catalogItems: SubagentTaskItem[] = [];
     let selectedHasCatalog: boolean = false;
     for (let i = 0; i < mainRunning.length; i++) {
       const parent: SessionListItem = mainRunning[i];
-      const parentTitle: string = sessionTitle(parent);
-      for (let j = 0; j < parent.subagentCatalog.length; j++) {
-        const entry: SubagentCatalogEntry = parent.subagentCatalog[j];
-        if (parent.id === this.snap.selectedSessionId) {
-          selectedHasCatalog = true;
-        }
-        let duplicated: boolean = false;
-        for (let k = 0; k < catalogItems.length; k++) {
-          if (catalogItems[k].id === entry.id) {
-            duplicated = true;
-            break;
-          }
-        }
-        if (duplicated) {
-          continue;
-        }
-        let entryRunning: boolean = false;
-        for (let k = 0; k < subagentSessions.length; k++) {
-          if (subagentSessions[k].id === entry.id) {
-            entryRunning = true;
-            break;
-          }
-        }
-        catalogItems.push({
-          id: entry.id,
-          title: subagentCatalogTitle(entry),
-          parentId: parent.id,
-          hint: `上级：${parentTitle} · ${subagentModeLabel(entry.mode)}`,
-          running: entryRunning
-        });
+      if (parent.id === this.snap.selectedSessionId && parent.subagentCatalog.length > 0) {
+        selectedHasCatalog = true;
+        break;
       }
     }
-    // 目录是子智能体花名册的权威来源：已在目录里的子会话不再单列，
-    // 仅保留目录尚未追上的最新委派会话作为兜底行。
-    const unmatchedSubs: SessionListItem[] = [];
-    for (let i = 0; i < subagentSessions.length; i++) {
-      const sub: SessionListItem = subagentSessions[i];
-      let listed: boolean = false;
-      for (let k = 0; k < catalogItems.length; k++) {
-        if (catalogItems[k].id === sub.id) {
-          listed = true;
-          break;
-        }
-      }
-      if (!listed) {
-        unmatchedSubs.push(sub);
-      }
-    }
+    const roster: SubagentRosterResult = buildSubagentRoster(mainRunning, this.snap.sessions, Date.now());
     const subTrajectory: TrajectoryItem[] = [];
     if (this.snap.running && !selectedHasCatalog) {
       for (let i = 0; i < this.snap.trajectory.length; i++) {
@@ -9403,8 +9495,9 @@ export struct MobileShell {
     }
     this.derivedRunningSessions = running;
     this.derivedMainRunning = mainRunning;
-    this.derivedSubagentSessions = unmatchedSubs;
-    this.derivedSubagentCatalog = catalogItems;
+    this.derivedSubagentRoster = roster.rows;
+    this.derivedSubagentRunningCount = roster.runningCount;
+    this.derivedSubagentHistoryCount = roster.historyCount;
     this.derivedSubagentTrajectory = subTrajectory;
     this.derivedVisiblePlugins = plugins;
     this.derivedGeneralGroups = this.phoneGeneralGroups(this.snap.settings);
@@ -9421,14 +9514,9 @@ export struct MobileShell {
     return this.derivedMainRunning;
   }
 
-  private runningSubagentSessions(): SessionListItem[] {
+  private subagentRoster(): SubagentRosterRow[] {
     this.ensureDerived();
-    return this.derivedSubagentSessions;
-  }
-
-  private catalogSubagents(): SubagentTaskItem[] {
-    this.ensureDerived();
-    return this.derivedSubagentCatalog;
+    return this.derivedSubagentRoster;
   }
 
   private subagentTrajectoryItems(): TrajectoryItem[] {
@@ -9436,48 +9524,21 @@ export struct MobileShell {
     return this.derivedSubagentTrajectory;
   }
 
-  private parentTitleOf(item: SessionListItem): string {
-    if (item.parentSessionId.length === 0) {
-      return '';
-    }
-    for (let i = 0; i < this.snap.sessions.length; i++) {
-      const parent: SessionListItem = this.snap.sessions[i];
-      if (parent.id === item.parentSessionId) {
-        return sessionTitle(parent);
-      }
-    }
-    return '上级会话';
-  }
-
-  /** 目录里当前确实在运行的子智能体数量 */
-  private runningCatalogCount(): number {
-    const items: SubagentTaskItem[] = this.catalogSubagents();
-    let count: number = 0;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].running) {
-        count++;
-      }
-    }
-    return count;
-  }
-
   /** 任务页“活跃子智能体”指标：只在运行的子智能体与轨迹条目计入 */
   private activeSubagentCount(): number {
-    return this.runningSubagentSessions().length + this.runningCatalogCount()
-      + this.subagentTrajectoryItems().length;
+    this.ensureDerived();
+    return this.derivedSubagentRunningCount + this.subagentTrajectoryItems().length;
   }
 
-  /** 任务页子智能体分区展示的行数（含目录里已空闲的历史委派） */
+  /** 任务页子智能体分区展示的总行数（含目录里已完成/空闲的历史委派） */
   private subagentRowCount(): number {
-    return this.runningSubagentSessions().length + this.catalogSubagents().length
-      + this.subagentTrajectoryItems().length;
+    return this.subagentRoster().length + this.subagentTrajectoryItems().length;
   }
 
-  private openSubagentParent(item: SessionListItem): void {
-    if (item.parentSessionId.length === 0) {
-      return;
-    }
-    this.openSubagentParentById(item.parentSessionId);
+  /** 历史委派（已完成或空闲）行数 */
+  private subagentHistoryCount(): number {
+    this.ensureDerived();
+    return this.derivedSubagentHistoryCount;
   }
 
   private openSubagentParentById(parentId: string): void {
@@ -9503,7 +9564,10 @@ export struct MobileShell {
         .letterSpacing(0.6)
         .fontColor(Light.TEXT_SECONDARY)
         .layoutWeight(1)
-      Text(kind === 'run' ? `${this.taskRunningCount}` : `${this.taskSubagentRowCount}`)
+      Text(kind === 'run' ? `${this.taskRunningCount}`
+        : (this.taskHistoryCount > 0
+          ? `活跃 ${this.taskActiveSubagentCount} · 历史 ${this.taskHistoryCount}`
+          : `${this.taskActiveSubagentCount}`))
         .fontSize(12)
         .fontWeight(500)
         .fontColor(Light.TEXT_SECONDARY)
@@ -9512,7 +9576,7 @@ export struct MobileShell {
     .alignItems(VerticalAlign.Center)
   }
 
-  /** 任务页顶部指标卡：图标 + 数值 + 说明，两张等宽并排。 */
+  /** 任务页：精简布局，仅保留标题、状态、分区计数与关键行信息。 */
   @Builder
   TasksTab() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -9532,39 +9596,14 @@ export struct MobileShell {
             }
             .alignItems(HorizontalAlign.Start)
             Blank()
-            Row({ space: 5 }) {
-              Circle()
-                .width(6)
-                .height(6)
-                .fill(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? Light.SUCCESS : Light.TEXT_TERTIARY)
-              Text(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? '运行中' : '空闲')
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
-            }
-            .height(28)
-            .padding({ left: 10, right: 11 })
-            .borderRadius(RADIUS_PILL)
-            .backgroundColor(Light.TILE_BG)
-            .border({ width: 0.5, color: Light.TILE_BORDER })
-            .alignItems(VerticalAlign.Center)
+            Text(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? '运行中' : '空闲')
+              .fontSize(12)
+              .fontWeight(500)
+              .fontColor(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
           }
           .width('100%')
           .padding({ left: 4, right: 4, top: 2, bottom: 2 })
           .alignItems(VerticalAlign.Center)
-
-          Row({ space: 10 }) {
-            TaskMetricTile({
-              icon: $r('sys.symbol.checkmark_circle'), color: Light.ACCENT, soft: Light.ACCENT_SOFT,
-              count: this.taskRunningCount, label: '运行中会话'
-            })
-            TaskMetricTile({
-              icon: $r('sys.symbol.person_2'), color: Light.SUCCESS, soft: Light.SUCCESS_SOFT,
-              count: this.taskActiveSubagentCount, label: '活跃子智能体'
-            })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Top)
 
           this.StatusHint()
         }
@@ -9573,8 +9612,19 @@ export struct MobileShell {
       }
       if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
         ListItem() {
-          EmptyCard($r('sys.symbol.checkmark_circle'), '当前没有运行中的任务',
-            '会话开始运行或委派子智能体后，会实时显示在这里。')
+          Column({ space: 6 }) {
+            Text('当前没有运行中的任务')
+              .fontSize(14)
+              .fontWeight(500)
+              .fontColor(Light.TEXT)
+            Text('会话开始运行或委派子智能体后，会实时显示在这里。')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .textAlign(TextAlign.Center)
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 28, bottom: 28 })
+          .alignItems(HorizontalAlign.Center)
         }
       } else {
         ListItem() {
@@ -9586,11 +9636,11 @@ export struct MobileShell {
         }
         if (this.taskRunningCount === 0) {
           ListItem() {
-            Column() {
-              TaskEmptyRow($r('sys.symbol.checkmark_circle'), '暂无运行中的会话', '会话开始运行后会实时显示在这里')
-            }
-            .width('100%')
-            .padding({ bottom: 14 })
+            Text('暂无运行中的会话')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+              .padding({ left: 4, bottom: 14 })
           }
         } else {
           LazyForEach(this.taskRunSource, (row: TaskRow) => {
@@ -9612,7 +9662,11 @@ export struct MobileShell {
         }
         if (this.taskSubagentRowCount === 0) {
           ListItem() {
-            TaskEmptyRow($r('sys.symbol.person_2'), '暂无活跃的子智能体', '委派子智能体后，执行进展会显示在这里')
+            Text('暂无活跃的子智能体')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .width('100%')
+              .padding({ left: 4, bottom: 14 })
           }
         } else {
           if (this.taskSubagentListCount > 0) {
@@ -9630,9 +9684,6 @@ export struct MobileShell {
             ListItem() {
               Column() {
                 Row({ space: 6 }) {
-                  SymbolGlyph($r('sys.symbol.person_2'))
-                    .fontSize(13)
-                    .fontColor([Light.ACCENT])
                   Text('当前会话')
                     .fontSize(12)
                     .fontWeight(500)
@@ -9703,82 +9754,52 @@ export struct MobileShell {
             }
             return;
           }
-          const sub: SessionListItem | undefined = row.session;
-          if (sub !== undefined) {
-            this.openSubagentParent(sub);
-          } else if (row.parentId.length > 0) {
-            this.openSubagentParentById(row.parentId);
+          if (row.historyToggle) {
+            this.toggleTaskHistory();
+            return;
           }
+          this.openSubagentSession(row);
         }
       }) {
         if (variant === 'run') {
-          Row({ space: 12 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.doc_text'))
-                .fontSize(18)
-                .fontColor([Light.ACCENT])
-            }
-            .width(40)
-            .height(40)
-            .borderRadius(13)
-            .backgroundColor(Light.ACCENT_SOFT)
-            Column({ space: 3 }) {
-              Row({ space: 6 }) {
-                Text(row.title)
-                  .fontSize(15)
-                  .fontWeight(500)
-                  .letterSpacing(0.1)
-                  .fontColor(Light.TEXT)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                Row({ space: 4 }) {
-                  Circle()
-                    .width(5)
-                    .height(5)
-                    .fill(Light.SUCCESS)
-                  Text('运行中')
-                    .fontSize(12)
-                    .fontWeight(500)
-                    .fontColor(Light.SUCCESS)
-                }
-                .padding({ left: 7, right: 8, top: 3, bottom: 3 })
-                .borderRadius(10)
-                .backgroundColor(Light.SUCCESS_SOFT)
-                .alignItems(VerticalAlign.Center)
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-              Text(row.hint)
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
+          Row({ space: 8 }) {
+            Text(row.title)
+              .fontSize(15)
+              .fontWeight(500)
+              .letterSpacing(0.1)
+              .fontColor(Light.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            Text('运行中')
               .fontSize(12)
-              .fontColor([Light.TEXT_TERTIARY])
+              .fontWeight(500)
+              .fontColor(Light.SUCCESS)
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+          .alignItems(VerticalAlign.Center)
+          .borderRadius(20)
+        } else if (row.historyToggle) {
+          Row() {
+            Text(this.taskHistoryExpanded
+              ? '收起历史委派'
+              : `历史委派 ${this.taskHistoryCount} 条`)
+              .fontSize(12)
+              .fontWeight(500)
+              .fontColor(Light.ACCENT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
           }
           .width('100%')
           .padding({ left: 14, right: 14, top: 12, bottom: 12 })
           .alignItems(VerticalAlign.Center)
           .borderRadius(20)
         } else {
-          Row({ space: 12 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.person_2'))
-                .fontSize(17)
-                .fontColor([Light.SUCCESS])
-            }
-            .width(40)
-            .height(40)
-            .borderRadius(13)
-            .backgroundColor(Light.SUCCESS_SOFT)
+          Row() {
             Column({ space: 3 }) {
-              Row({ space: 6 }) {
+              Row({ space: 8 }) {
                 Text(row.title)
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
@@ -9786,45 +9807,27 @@ export struct MobileShell {
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .layoutWeight(1)
-                Row({ space: 4 }) {
-                  if (row.running) {
-                    Circle()
-                      .width(5)
-                      .height(5)
-                      .fill(Light.SUCCESS)
-                    Text('运行中')
-                      .fontSize(12)
-                      .fontWeight(500)
-                      .fontColor(Light.SUCCESS)
-                  } else {
-                    Text('空闲')
-                      .fontSize(12)
-                      .fontWeight(500)
-                      .fontColor(Light.TEXT_SECONDARY)
-                  }
-                }
-                .padding({ left: 7, right: 8, top: 3, bottom: 3 })
-                .borderRadius(10)
-                .backgroundColor(row.running ? Light.SUCCESS_SOFT : Light.TILE_BG)
-                .alignItems(VerticalAlign.Center)
+                Text(row.running ? '运行中' : (row.done ? '已完成' : '空闲'))
+                  .fontSize(12)
+                  .fontWeight(500)
+                  .fontColor(row.running ? Light.SUCCESS : (row.done ? Light.ACCENT : Light.TEXT_SECONDARY))
               }
               .width('100%')
               .alignItems(VerticalAlign.Center)
-              Text(row.hint)
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .width('100%')
+              if (row.meta.length > 0) {
+                Text(row.meta)
+                  .fontSize(11)
+                  .fontColor(Light.TEXT_TERTIARY)
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+              }
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(12)
-              .fontColor([Light.TEXT_TERTIARY])
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .padding({ left: this.taskDepthIndent(row.depth), right: 14, top: 12, bottom: 12 })
           .alignItems(VerticalAlign.Center)
           .borderRadius(20)
         }

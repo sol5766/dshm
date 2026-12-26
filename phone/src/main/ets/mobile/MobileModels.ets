@@ -187,19 +187,6 @@ export class HomeComposerLightState {
   otherPressed: boolean = false;
 }
 
-/**
- * 任务页子智能体目录条目：来自运行中父会话的 `subagentCatalog` 投影。
- * 它代表一次委派事实（子会话可能不在会话列表里），因此不带 SessionListItem。
- */
-export interface SubagentTaskItem {
-  id: string;
-  title: string;
-  parentId: string;
-  hint: string;
-  /** 该目录项对应的子会话当前是否在运行（取自会话列表 running） */
-  running: boolean;
-}
-
 /** 任务页懒加载行：运行中的会话、子智能体会话或子智能体轨迹条目。 */
 export interface TaskRow {
   key: string;
@@ -216,6 +203,18 @@ export interface TaskRow {
   parentId: string;
   /** 该行是否表示正在运行的任务（目录中的历史子智能体为空闲） */
   running: boolean;
+  /** 子智能体是否已完成最近一轮（running=false 时区分“已完成/空闲”） */
+  done: boolean;
+  /** 子智能体次级信息：模式 · 时长 · 用量（单列一行，避免上级标题被截断） */
+  meta: string;
+  /** 是否为“展开/收起历史委派”操作行 */
+  historyToggle: boolean;
+  /** 子智能体 id（非子智能体行为空串） */
+  subagentId: string;
+  /** 子智能体委派模式（非子智能体行为空串） */
+  subagentMode: string;
+  /** 嵌套层级（顶层父会话的子智能体为 0） */
+  depth: number;
 }
 
 /** 我的页通用设置分组入口行。 */
