@@ -289,26 +289,42 @@ export function judge(src) {
       'ConversationPane 引用标签分隔符仍固定全角顿号（R15 本地化）');
   }
 
-  // ---- E. R199 运行状态扫光：上游 CSS 参数 + 生命周期清理 ----
+  // ---- E. R272/R199 运行状态扫光：上游 CSS 105° 投影 + 48 子步节奏 + 滑动裁剪 ----
   {
     const running = src.chatRunning;
     const stopBlock = slice(running, 'private stopShimmer(', 'private syncShimmer(');
     const disappear = slice(running, 'aboutToDisappear(): void {', 'onWillApplyTheme');
     const options = slice(running, 'const options: AnimatorOptions', 'const animator =');
+    const buildShader = slice(running, 'private buildHighlightShader(', 'private readMotionSetting(');
+    const overlayGate = slice(running, 'private shimmerOverlayActive(', 'private buildShimmerClip(');
+    const clipBuilder = slice(running, 'private buildShimmerClip(', 'private buildHighlightShader(');
+    const baseLabel = slice(running, "Text(this.label()).key('desktopChatRunningLabel')",
+      'if (this.shimmerOverlayActive())');
+    const overlay = slice(running, "Text(this.label()).key('desktopChatRunningShimmerLabel')",
+      '.accessibilityGroup(true)');
     need('E', running.includes('SHIMMER_STEPS: number = 48') &&
-      running.includes('SHIMMER_TRAVEL_STEPS: number = 32') &&
+      running.includes('SHIMMER_TRAVEL_STEPS: number = 24') &&
       running.includes('SHIMMER_DURATION: number = 1500') &&
-      running.includes('SHIMMER_DELAY: number = 300'),
-      'DesktopChatRunningStatus 扫光参数偏离上游 TextShimmer.module.css（48 步 / 32 步行程 / 1500ms / 300ms 延迟）');
+      running.includes('SHIMMER_DELAY: number = 300') &&
+      running.includes('SHIMMER_TRAVEL_MS: number = 1000') &&
+      running.includes('SHIMMER_ANGLE_DEG: number = 105'),
+      'DesktopChatRunningStatus 扫光参数偏离上游 TextShimmer.module.css（48 子步 / 前 1000ms / 余 500ms 静态 / 1500ms / 300ms / 105°）');
     need('E', options.includes("iterations: -1") && options.includes("easing: 'linear'") &&
-      options.includes("fill: 'none'"),
-      'DesktopChatRunningStatus 扫光 AnimatorOptions 偏离上游（线性 / 无限循环 / fill none）');
-    need('E', running.includes('angle: 105'),
+      options.includes("fill: 'none'") && options.includes('duration: SHIMMER_DURATION') &&
+      options.includes('delay: SHIMMER_DELAY'),
+      'DesktopChatRunningStatus 扫光 AnimatorOptions 偏离上游（线性 / 无限循环 / fill none / 1500ms / 延迟 300ms）');
+    need('E', buildShader.includes('angle: SHIMMER_ANGLE_DEG'),
       'DesktopChatRunningStatus 扫光渐变角度偏离上游 105deg');
+    const palette = slice(running, 'private ensurePalette(', 'private ensureMotionListener(');
     need('E', running.includes("desktop_chat_running_label") &&
       running.includes("desktop_chat_running_shimmer") &&
-      running.includes('0xFF345EBA') && running.includes('0xFF243D80'),
-      'DesktopChatRunningStatus 扫光未取基色/扫光令牌或兜底值缺失');
+      running.includes('0xFF243D80') && running.includes('FALLBACK_RUNNING_SHIMMER') &&
+      palette.includes("this.resolvePaletteColor($r('app.color.desktop_chat_running_shimmer'),") &&
+      palette.includes('FALLBACK_RUNNING_SHIMMER') &&
+      palette.includes('this.runningHighlight = highlight;') &&
+      !running.includes('runningInk') && !running.includes('FALLBACK_RUNNING_INK') &&
+      !running.includes("resolvePaletteColor($r('app.color.desktop_chat_running_label')"),
+      'DesktopChatRunningStatus 基色应直引资源，仅保留上层高光令牌解析/兜底（不得保留 runningInk 冗余链）');
     need('E', stopBlock.includes('animator.cancel()') && stopBlock.includes('animator.onFrame = (_: number)'),
       'DesktopChatRunningStatus stopShimmer 未取消动画帧并清空回调（动画帧泄漏）');
     need('E', disappear.includes('this.stopClock();') && disappear.includes('this.stopShimmer();') &&
@@ -325,15 +341,169 @@ export function judge(src) {
     need('E', running.includes('this.getUIContext().createAnimator(options)') &&
       running.includes('if (this.animator !== animator) { return; }'),
       'DesktopChatRunningStatus 扫光动画帧缺少归属校验（旧动画回调泄漏）');
-    need('E', running.includes('.shaderStyle(this.buildShader())') &&
-      running.includes("Text(this.label()).key('desktopChatRunningLabel')"),
-      'DesktopChatRunningStatus 运行文字未挂扫光着色器');
-    need('E', running.includes('shimmerIntensity(width * position, band, width)') &&
-      !running.includes('shimmerIntensity(band + width * position'),
-      'DesktopChatRunningStatus 扫光采样点重复叠加 band（高光不会随 sweep 平移）');
+    need('E', running.includes("import { RectShape } from '@kit.ArkUI';"),
+      'DesktopChatRunningStatus 未从 @kit.ArkUI 引入本机 SDK 的 RectShape');
+    need('E', running.includes('private labelHeight: number = 0;') &&
+      baseLabel.includes('const width = Number(current.width);') &&
+      baseLabel.includes('const height = Number(current.height);') &&
+      baseLabel.includes('this.labelWidth = width;') &&
+      baseLabel.includes('this.labelHeight = height;'),
+      'DesktopChatRunningStatus 未测量真实标签宽高（onAreaChange 需同时取 width/height）');
+    need('E', running.includes('private labelHeight: number = 0;') &&
+      baseLabel.includes(".fontColor($r('app.color.desktop_chat_running_label'))") &&
+      baseLabel.includes('.maxLines(1)') &&
+      !baseLabel.includes('.shaderStyle(') && !baseLabel.includes('.clipShape(') &&
+      !baseLabel.includes('.opacity(0)'),
+      'DesktopChatRunningStatus 底层 Text 应常驻基色/无障碍，不得挂整盒着色或裁剪（会裁掉底字）');
+    need('E', running.includes('.accessibilityGroup(true)') &&
+      running.includes(".accessibilityText($r('app.string.desktop_chat_running'))") &&
+      (running.match(/\.onAreaChange\(/g) ?? []).length === 1 &&
+      (running.match(/\.onVisibleAreaChange\(/g) ?? []).length === 1,
+      'DesktopChatRunningStatus 无障碍分组/文案丢失，或出现额外尺寸/可见区监听（同步尺寸写循环/事件重建）');
+    need('E', running.includes('if (this.shimmerOverlayActive()) {') &&
+      running.indexOf("key('desktopChatRunningShimmerLabel')") > running.indexOf("key('desktopChatRunningLabel')") &&
+      overlay.includes('Text(this.label())') &&
+      overlay.includes('.fontSize(this.bodySize - 2)') && overlay.includes('.lineHeight(this.bodySize + 8)') &&
+      overlay.includes('.fontFamily(this.textFamily)') && overlay.includes('.maxLines(1)'),
+      'DesktopChatRunningStatus 扫光装饰 Text 未在底层之上叠加且未复用同文案/字体/行高');
+    need('E', overlay.includes('.width(this.labelWidth).height(this.labelHeight)') &&
+      !overlay.includes(".width('100%')") && !overlay.includes('.width(100%)') &&
+      !overlay.includes(".height('100%')") && !overlay.includes('.height(100%)'),
+      'DesktopChatRunningStatus 装饰 Text 尺寸未锁定实测 W/H（禁止无约束 100% overlay）');
+    need('E', (running.match(/\.shaderStyle\(/g) ?? []).length === 1 &&
+      overlay.includes('.shaderStyle(this.buildHighlightShader())') &&
+      buildShader.includes('angle: SHIMMER_ANGLE_DEG') &&
+      buildShader.includes('desktopChatRunningShimmerShift(band, width, height)') &&
+      buildShader.includes('const stop = edge + shift;') &&
+      buildShader.includes('shimmerHighlightColor(highlight, shimmerIntensity(position - shift))') &&
+      !buildShader.includes('band + width * edge') && !buildShader.includes('shimmerIntensity(position + shift)'),
+      'DesktopChatRunningStatus 上层 105° shader 未只输出固定高光色+ramp alpha（停靠点投影或采样错误）');
+    need('E', overlay.includes('.clipShape(this.buildShimmerClip())') &&
+      clipBuilder.includes('desktopChatRunningShimmerWindow(this.sweepStart(this.labelWidth), this.labelWidth)') &&
+      clipBuilder.includes('new RectShape({ width: bounds.width, height: this.labelHeight })') &&
+      clipBuilder.includes('.offset({ x: bounds.left, y: 0 })') &&
+      (running.match(/\.clipShape\(/g) ?? []).length === 1,
+      'DesktopChatRunningStatus 装饰 Text 未用 RectShape clipShape 按实测 W/H 独立裁剪滑动窗（底层基字不可被裁）');
+    need('E', overlay.includes('.hitTestBehavior(HitTestMode.None)') &&
+      overlay.includes(".accessibilityLevel('no')") &&
+      !overlay.includes('.onAreaChange(') && !overlay.includes('.onVisibleAreaChange('),
+      'DesktopChatRunningStatus 装饰 Text 未设被动命中/读屏隐藏，或挂了额外尺寸/可见区事件');
+    need('E', overlayGate.includes('this.holding') && overlayGate.includes('!this.visible') &&
+      overlayGate.includes('this.reducedMotion') && overlayGate.includes('this.reduceMotion') &&
+      overlayGate.includes('this.systemReduceMotion') && overlayGate.includes('this.shimmerStep < 0') &&
+      overlayGate.includes('!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0') &&
+      overlayGate.includes('desktopChatRunningShimmerWindow(this.sweepStart(width), width).width > 0'),
+      'DesktopChatRunningStatus 装饰 Text 未仅在可见有效扫光阶段挂载（延迟/尾段/减弱动效/holding/离屏/非法尺寸须无额外 Text）');
+    need('E', running.includes('const visibleStep = desktopChatRunningShimmerStep(progress);') &&
+      running.includes('return desktopChatRunningShimmerBand(this.shimmerStep, width);'),
+      'DesktopChatRunningStatus 扫光时间线未走 CSS 前 1000ms 48 子步 + 余 500ms 静态节奏');
+    const stateLine = (name) => new RegExp(`^\\s*@State private ${name}:`, 'm');
+    need('E', stateLine('visible').test(running) && stateLine('labelWidth').test(running) &&
+      stateLine('labelHeight').test(running) &&
+      !/^\s*private visible: boolean = false;$/m.test(running) &&
+      !/^\s*private labelWidth: number = 0;$/m.test(running) &&
+      !/^\s*private labelHeight: number = 0;$/m.test(running) &&
+      running.includes('this.visible = visible && ratio > 0;'),
+      'DesktopChatRunningStatus 可见性/标签宽高须为 @State，变更才能触发 overlay 刷新（R272 响应式回归）');
+    const gateHead = overlayGate.indexOf('if (this.holding || !this.visible ||');
+    const beforeGate = gateHead > 0 ? overlayGate.slice(0, gateHead) : '';
+    need('E', gateHead > 0 &&
+      beforeGate.includes('const width: number = this.labelWidth;') &&
+      beforeGate.includes('const height: number = this.labelHeight;'),
+      'DesktopChatRunningStatus shimmerOverlayActive 须在条件短路前显式读取 @State 宽高（ArkUI 依赖收集）');
+    need('E', !/\b(?:qaFixedPhase|fixedPhase|shimmerPhase|phaseOverride|shimmerOverride|shimmerStepOverride|shimmerBypass|bypassShimmer)\b/.test(running) &&
+      !/@(?:State|Prop|Link|Provide|Consume)\s+(?:private\s+)?(?:qa|QA|Qa)[A-Z]\w*/.test(running),
+      'DesktopChatRunningStatus 正式源不得混入 QA 固定相位 prop/描述/旁路');
+    try {
+      const pure = running.slice(0, running.indexOf('@Component'));
+      const shimmer = loadModule(pure, ['desktopChatRunningShimmerLength', 'desktopChatRunningShimmerShift',
+        'desktopChatRunningShimmerStep', 'desktopChatRunningShimmerBand', 'desktopChatRunningShimmerWindow',
+        'shimmerHighlightColor']);
+      const rad = 105 * Math.PI / 180;
+      const sin105 = Math.sin(rad);
+      const cosAbs = Math.abs(Math.cos(rad));
+      const configs = [[278, 42, 279.3978], [420, 60, 421.2180], [278, 28, 275.7743],
+        [278, 22, 274.2214], [120, 22, 121.6051], [180, 14, 177.4901]];
+      for (const [w, h, expected] of configs) {
+        const length = shimmer.desktopChatRunningShimmerLength(w, h);
+        need('E', Math.abs(length - expected) < 0.0002 &&
+          Math.abs(length - (w * sin105 + h * cosAbs)) < 1e-9,
+          `DesktopChatRunningStatus 渐变线长 L(${w}x${h})=${length} 偏离证据/公式 ${expected}`);
+      }
+      const W = 278;
+      const H = 42;
+      const L = shimmer.desktopChatRunningShimmerLength(W, H);
+      for (const j of [0, 1, 12, 24, 36, 47]) {
+        const band = shimmer.desktopChatRunningShimmerBand(j, W);
+        need('E', Math.abs(band - W * (j / 24 - 1)) < 1e-9,
+          `DesktopChatRunningStatus 子步 ${j} 的 band=${band} 未按 CSS W·(j/24-1) 排布（48 子步 / 步长 W/24）`);
+        const shift = shimmer.desktopChatRunningShimmerShift(band, W, H);
+        const projectedCenter = W / 2 + shift * (L / sin105);
+        need('E', Math.abs(projectedCenter - (W / 2 + band)) < 1e-9,
+          `DesktopChatRunningStatus band=${band} 投影中心偏移 ${projectedCenter - (W / 2 + band)}px`);
+      }
+      const shiftDegenerate = shimmer.desktopChatRunningShimmerShift(100, W, 0);
+      const shiftWithHeight = shimmer.desktopChatRunningShimmerShift(100, W, H);
+      need('E', Math.abs(shiftDegenerate - 100 / W) < 1e-12 &&
+        Math.abs(shiftWithHeight - 100 / W) > 0.01,
+        'DesktopChatRunningStatus 停靠点投影未使用真实标签高度 H');
+      need('E', shimmer.desktopChatRunningShimmerStep(0) === 0 &&
+        shimmer.desktopChatRunningShimmerStep(999.999 / 1500) === 47 &&
+        shimmer.desktopChatRunningShimmerStep(500 / 1500) === 24 &&
+        shimmer.desktopChatRunningShimmerStep(1000 / 1500) === -1 &&
+        shimmer.desktopChatRunningShimmerStep(0.8) === -1 &&
+        shimmer.desktopChatRunningShimmerStep(1) === -1,
+        'DesktopChatRunningStatus 扫光进度未映射为前 1000ms 48 子步 / 余 500ms 静态不可见');
+      for (let j = 0; j < 48; j += 1) {
+        const centerProgress = ((j + 0.5) * (1000 / 48)) / 1500;
+        need('E', shimmer.desktopChatRunningShimmerStep(centerProgress) === j,
+          `DesktopChatRunningStatus 第 ${j} 个 CSS 子步中心进度映射错误`);
+      }
+      // R272 滑动裁剪窗：j=0/1/24/47 对照 x0=max(0,band)、x1=min(W,W+band)。
+      for (const j of [0, 1, 24, 47]) {
+        const band = shimmer.desktopChatRunningShimmerBand(j, W);
+        const win = shimmer.desktopChatRunningShimmerWindow(band, W);
+        const left = Math.max(0, band);
+        const right = Math.min(W, W + band);
+        const expectedWidth = right > left ? right - left : 0;
+        need('E', Math.abs(win.left - (expectedWidth > 0 ? left : 0)) < 1e-9 &&
+          Math.abs(win.width - expectedWidth) < 1e-9,
+          `DesktopChatRunningStatus 第 ${j} 子步裁剪窗 [${win.left},${win.left + win.width}] 未按 x0=max(0,band), x1=min(W,W+band) 收敛`);
+        need('E', win.left >= 0 && win.width >= 0 && win.left + win.width <= W + 1e-9,
+          `DesktopChatRunningStatus 第 ${j} 子步裁剪窗越出标签 [0,W]`);
+      }
+      const win0 = shimmer.desktopChatRunningShimmerWindow(shimmer.desktopChatRunningShimmerBand(0, W), W);
+      const win1 = shimmer.desktopChatRunningShimmerWindow(shimmer.desktopChatRunningShimmerBand(1, W), W);
+      const win24 = shimmer.desktopChatRunningShimmerWindow(shimmer.desktopChatRunningShimmerBand(24, W), W);
+      const win47 = shimmer.desktopChatRunningShimmerWindow(shimmer.desktopChatRunningShimmerBand(47, W), W);
+      need('E', win0.width === 0 && Math.abs(win1.left) < 1e-9 &&
+        Math.abs(win1.width - W / 24) < 1e-9 && Math.abs(win24.left) < 1e-9 &&
+        Math.abs(win24.width - W) < 1e-9 && Math.abs(win47.left - W * 23 / 24) < 1e-9 &&
+        Math.abs(win47.width - W / 24) < 1e-9,
+        'DesktopChatRunningStatus 裁剪窗在 j=0/1/24/47 应依次为空 / 左侧 W/24 / 整幅 / 右侧 W/24');
+      need('E', win0.width < W && win1.width < W && win47.width < W && win1.width > 0 && win47.width > 0,
+        'DesktopChatRunningStatus 裁剪窗在首尾子步退化为整盒（旧着色全盒）');
+      for (const badWidth of [0, -1, NaN, Infinity, -Infinity]) {
+        const win = shimmer.desktopChatRunningShimmerWindow(12, badWidth);
+        need('E', win.left === 0 && win.width === 0,
+          `DesktopChatRunningStatus 非法宽度 ${String(badWidth)} 未归一为空窗`);
+      }
+      for (const badBand of [NaN, Infinity, -Infinity, -W, W, -2 * W, 2 * W]) {
+        const win = shimmer.desktopChatRunningShimmerWindow(badBand, W);
+        need('E', win.left === 0 && win.width === 0,
+          `DesktopChatRunningStatus 非法/越界 band ${String(badBand)} 未归一为空窗`);
+      }
+      need('E', shimmer.shimmerHighlightColor(0xFF243D80, 0) === '#00243d80' &&
+        shimmer.shimmerHighlightColor(0xFF243D80, 1) === '#ff243d80' &&
+        shimmer.shimmerHighlightColor(0xFF243D80, 0.5) === '#80243d80',
+        'DesktopChatRunningStatus 上层 shader 未输出固定高光色 + ramp alpha');
+    } catch (error) {
+      bad('E', 'DesktopChatRunningStatus 扫光纯函数求值失败：' + (error && error.message ? error.message : String(error)));
+    }
     const intervalCount = (running.match(/setInterval\(/g) ?? []).length;
-    need('E', intervalCount === 1 && !running.includes('requestAnimationFrame'),
-      'DesktopChatRunningStatus 扫光不得新增高频定时器/帧回调（保持单一 1000ms 时钟）');
+    need('E', intervalCount === 1 && !running.includes('requestAnimationFrame') &&
+      !running.includes('setTimeout(') && !running.includes('Canvas(') && !running.includes('OffscreenCanvas'),
+      'DesktopChatRunningStatus 扫光不得新增高频定时器/帧回调/Canvas（保持单一 1000ms 时钟，不重新排版）');
   }
   return problems;
 }
@@ -391,7 +561,7 @@ const MUTANTS = [
   ['D', '分隔符退回顿号', (s) => ({ ...s, pane: s.pane.replace(
     "const separator = this.sessionLocale === 'zh' || this.sessionLocale === 'ja' ? '、' : ', ';",
     "const separator = '、';") })],
-  ['E', '扫光去掉 shaderStyle', (s) => ({ ...s, chatRunning: s.chatRunning.replace('.shaderStyle(this.buildShader())', '') })],
+  ['E', '扫光去掉 shaderStyle', (s) => ({ ...s, chatRunning: s.chatRunning.replace('.shaderStyle(this.buildHighlightShader())', '') })],
   ['E', '扫光时长偏离上游', (s) => ({ ...s, chatRunning: s.chatRunning.replace('SHIMMER_DURATION: number = 1500', 'SHIMMER_DURATION: number = 1200') })],
   ['E', '扫光延迟清零', (s) => ({ ...s, chatRunning: s.chatRunning.replace('SHIMMER_DELAY: number = 300', 'SHIMMER_DELAY: number = 0') })],
   ['E', 'stopShimmer 不取消动画', (s) => ({ ...s, chatRunning: s.chatRunning.replace('animator.cancel();', '') })],
@@ -401,8 +571,71 @@ const MUTANTS = [
   ['E', '去掉主题配色重读', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.mounted) { this.refreshShimmerAppearance(); }', 'if (this.mounted) { }') })],
   ['E', '扫光新增高频定时器', (s) => ({ ...s, chatRunning: s.chatRunning.replace('this.timer = setInterval(', 'this.timer = setInterval((): void => {}, 16); this.timer = setInterval(') })],
   ['E', '去掉动画帧归属校验', (s) => ({ ...s, chatRunning: s.chatRunning.replace('if (this.animator !== animator) { return; }', '') })],
-  ['E', '扫光采样点重复叠加 band', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
-    'shimmerIntensity(width * position, band, width)', 'shimmerIntensity(band + width * position, band, width)') })]
+  ['E', '扫光停止位退回归一化宽度', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'const shift = desktopChatRunningShimmerShift(band, width, height);', 'const shift = band / width;') })],
+  ['E', '扫光忽略标签高度 H', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'return width * SHIMMER_SIN + height * SHIMMER_COS_ABS;', 'return width * SHIMMER_SIN;') })],
+  ['E', '扫光行程步长退回 W/16', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'SHIMMER_TRAVEL_STEPS: number = 24', 'SHIMMER_TRAVEL_STEPS: number = 16') })],
+  ['E', '扫光余 500ms 未静止不可见', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'if (clamped >= SHIMMER_TRAVEL_MS / SHIMMER_DURATION) { return -1; }',
+    'if (clamped >= 2) { return -1; }') })],
+  ['E', '扫光未测量标签高度', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'this.labelHeight = height;', '') })],
+  ['E', '扫光采样点重复叠加 shift', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'shimmerIntensity(position - shift)', 'shimmerIntensity(position + shift)') })],
+  ['E', '底层基字仍挂整盒着色', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    ".fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)",
+    ".fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1).shaderStyle(this.buildHighlightShader())") })],
+  ['E', '底层基字被窗口裁剪', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    ".fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)",
+    ".fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1).clipShape(this.buildShimmerClip())") })],
+  ['E', '上层退回归整盒裁剪', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '.clipShape(this.buildShimmerClip())',
+    '.clipShape(new RectShape({ width: this.labelWidth, height: this.labelHeight }))') })],
+  ['E', '裁剪窗退归整盒', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'Math.max(0, band)', '0').replace('Math.min(width, width + band)', 'width') })],
+  ['E', '装饰层改无约束 100% 宽度', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '.width(this.labelWidth).height(this.labelHeight)', ".width('100%').height(this.labelHeight)") })],
+  ['E', '装饰层未被动命中', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '.hitTestBehavior(HitTestMode.None)', '') })],
+  ['E', '装饰层未对读屏隐藏', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    "                .hitTestBehavior(HitTestMode.None)\n                .accessibilityLevel('no')",
+    '                .hitTestBehavior(HitTestMode.None)') })],
+  ['E', '装饰层常驻（离屏/减弱仍渲染）', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'if (this.shimmerOverlayActive()) {', 'if (true) {') })],
+  ['E', '装饰层漏 visible 闸门', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'if (this.holding || !this.visible || this.reducedMotion || this.reduceMotion || this.systemReduceMotion ||\n      this.shimmerStep < 0) {',
+    'if (this.holding || this.reducedMotion || this.reduceMotion || this.systemReduceMotion ||\n      this.shimmerStep < 0) {') })],
+  ['E', '装饰层附加尺寸监听', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '.width(this.labelWidth).height(this.labelHeight)\n                .shaderStyle(this.buildHighlightShader())',
+    '.width(this.labelWidth).height(this.labelHeight).onAreaChange((_: Area, __: Area): void => {})\n                .shaderStyle(this.buildHighlightShader())') })],
+  ['E', '非法宽度未归一空窗', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'if (!Number.isFinite(width) || !Number.isFinite(band) || width <= 0) { return { left: 0, width: 0 }; }',
+    'if (width <= 0) { return { left: 0, width: 0 }; }') })],
+  ['E', '上层高光 alpha 退归不透明', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'const alpha = Math.round(255 * shimmerUnit(intensity));', 'const alpha = 255;') })],
+  ['E', '标签宽度退回普通字段（非 @State）', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '@State private labelWidth: number = 0;', 'private labelWidth: number = 0;') })],
+  ['E', '标签高度退回普通字段（非 @State）', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '@State private labelHeight: number = 0;', 'private labelHeight: number = 0;') })],
+  ['E', '可见性退回普通字段（非 @State）', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '@State private visible: boolean = false;', 'private visible: boolean = false;') })],
+  ['E', 'overlay 条件短路后才读取 @State 宽高', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '    const width: number = this.labelWidth;\n    const height: number = this.labelHeight;\n    if (this.holding || !this.visible || this.reducedMotion || this.reduceMotion || this.systemReduceMotion ||\n      this.shimmerStep < 0) {\n      return false;\n    }\n    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) { return false; }',
+    '    if (this.holding || !this.visible || this.reducedMotion || this.reduceMotion || this.systemReduceMotion ||\n      this.shimmerStep < 0) {\n      return false;\n    }\n    const width: number = this.labelWidth;\n    const height: number = this.labelHeight;\n    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) { return false; }') })],
+  ['E', 'overlay 短路前漏读 @State 宽度', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '    const width: number = this.labelWidth;\n    const height: number = this.labelHeight;\n    if (this.holding || !this.visible ||',
+    '    const width: number = 0;\n    const height: number = this.labelHeight;\n    if (this.holding || !this.visible ||') })],
+  ['E', 'overlay 短路前漏读 @State 高度', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '    const width: number = this.labelWidth;\n    const height: number = this.labelHeight;\n    if (this.holding || !this.visible ||',
+    '    const width: number = this.labelWidth;\n    const height: number = 0;\n    if (this.holding || !this.visible ||') })],
+  ['E', '正式源混入 QA 固定相位 prop', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    '  @Prop bodySize: number = 14;', '  @Prop bodySize: number = 14;\n  @Prop qaFixedPhase: number = -1;') })],
+  ['E', '扫光未测量标签宽度', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'this.labelWidth = width;', '') })],
+  ['E', '可见区回调丢失 visible/ratio 更新', (s) => ({ ...s, chatRunning: s.chatRunning.replace(
+    'this.visible = visible && ratio > 0;', 'this.visible = false;') })]
 ];
 
 export function selfTest(src) {

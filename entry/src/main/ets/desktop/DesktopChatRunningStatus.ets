@@ -1,31 +1,71 @@
 import { accessibility } from '@kit.AccessibilityKit';
 import { settings } from '@kit.BasicServicesKit';
+import { RectShape } from '@kit.ArkUI';
 import type { AnimatorOptions, AnimatorResult, Theme } from '@kit.ArkUI';
 
 const RUN_CLOCK_INTERVAL_MS: number = 1000;
 // 上游 TextShimmer.module.css：1.5s / 0.3s / steps(48,end) / infinite；扫光在 0..66.6667% 走完 -100%→100%。
+// 原版 CSS 前 1000ms 有 48 个子步（sweepTx = W·(j/24 - 1)），余 500ms 静止在 +W 不可见。
 const SHIMMER_STEPS: number = 48;
-const SHIMMER_TRAVEL_STEPS: number = 32;
+const SHIMMER_TRAVEL_STEPS: number = 24;
 const SHIMMER_DURATION: number = 1500;
 const SHIMMER_DELAY: number = 300;
+const SHIMMER_TRAVEL_MS: number = 1000;
+const SHIMMER_ANGLE_DEG: number = 105;
+const SHIMMER_SIN: number = Math.sin(SHIMMER_ANGLE_DEG * Math.PI / 180);
+const SHIMMER_COS_ABS: number = Math.abs(Math.cos(SHIMMER_ANGLE_DEG * Math.PI / 180));
+const SHIMMER_EDGES: number[] = [0, 0.4, 0.6, 1];
 // 上游 ChatView.module.css 运行态覆盖：基色 label-deep-diving / 扫光 label-deep-diving-shimmer。
-// 优先读取浅深资源 desktop_chat_running_label / desktop_chat_running_shimmer，仅解析失败时兜底原静态值。
-const FALLBACK_RUNNING_INK: number = 0xFF345EBA;
+// 底层基字直接引用 desktop_chat_running_label 资源；上层高光优先解析 desktop_chat_running_shimmer，仅解析失败时兜底原静态值。
 const FALLBACK_RUNNING_SHIMMER: number = 0xFF243D80;
 
 function shimmerUnit(value: number): number { return Math.min(1, Math.max(0, value)); }
 
-function shimmerIntensity(point: number, start: number, width: number): number {
-  const position = (point - start) / width;
+function shimmerIntensity(position: number): number {
   return shimmerUnit(Math.min(position / 0.4, (1 - position) / 0.4));
 }
 
-function shimmerColor(base: number, highlight: number, intensity: number): string {
-  const amount = shimmerUnit(intensity);
-  const r = Math.round(((base >>> 16 & 255) * (1 - amount)) + ((highlight >>> 16 & 255) * amount));
-  const g = Math.round(((base >>> 8 & 255) * (1 - amount)) + ((highlight >>> 8 & 255) * amount));
-  const b = Math.round(((base & 255) * (1 - amount)) + ((highlight & 255) * amount));
-  const color = ((0xFF << 24) | (r << 16) | (g << 8) | b) >>> 0;
+// CSS mask 渐变线长 L = W·sin105° + H·|cos105°|（W/H 取真实标签宽高）。
+export function desktopChatRunningShimmerLength(width: number, height: number): number {
+  return width * SHIMMER_SIN + height * SHIMMER_COS_ABS;
+}
+
+// 把 CSS 横向平移 band 投影到 105° 渐变停靠点轴：stop = edge + band·sin105° / L。
+export function desktopChatRunningShimmerShift(band: number, width: number, height: number): number {
+  const length = desktopChatRunningShimmerLength(width, height);
+  return length > 0 ? band * SHIMMER_SIN / length : 0;
+}
+
+// Animator progress → CSS steps(48,end) 子步索引；前 1000ms 48 子步，余 500ms 静止不可见。
+export function desktopChatRunningShimmerStep(progress: number): number {
+  const clamped = shimmerUnit(progress);
+  if (clamped >= SHIMMER_TRAVEL_MS / SHIMMER_DURATION) { return -1; }
+  return Math.min(SHIMMER_STEPS - 1,
+    Math.floor(clamped * SHIMMER_DURATION * SHIMMER_STEPS / SHIMMER_TRAVEL_MS));
+}
+
+export function desktopChatRunningShimmerBand(step: number, width: number): number {
+  return width * (step / SHIMMER_TRAVEL_STEPS - 1);
+}
+
+export interface DesktopChatRunningShimmerWindow {
+  left: number;
+  width: number;
+}
+
+// CSS .sweep 滑动盒宽 W、横移 band，与标签 [0,W] 相交即裁剪窗口 [max(0,band), min(W,W+band)]。
+// 空/非法宽度或越界 band 一律归为空窗，避免 NaN/负宽度进入 RectShape。
+export function desktopChatRunningShimmerWindow(band: number, width: number): DesktopChatRunningShimmerWindow {
+  if (!Number.isFinite(width) || !Number.isFinite(band) || width <= 0) { return { left: 0, width: 0 }; }
+  const left = Math.max(0, band);
+  const right = Math.min(width, width + band);
+  if (!(right > left)) { return { left: 0, width: 0 }; }
+  return { left: left, width: right - left };
+}
+
+function shimmerHighlightColor(highlight: number, intensity: number): string {
+  const alpha = Math.round(255 * shimmerUnit(intensity));
+  const color = ((alpha << 24) | (highlight & 0xFFFFFF)) >>> 0;
   return '#' + color.toString(16).padStart(8, '0');
 }
 
@@ -55,18 +95,18 @@ export struct DesktopChatRunningStatus {
   @State private systemReduceMotion: boolean = false;
   @State private whaleFailed: boolean = false;
   @State private shimmerStep: number = -1;
-  @State private runningInk: number = FALLBACK_RUNNING_INK;
   @State private runningHighlight: number = FALLBACK_RUNNING_SHIMMER;
 
   private timer: number = -1;
   private mounted: boolean = false;
   private announced: boolean = false;
-  private visible: boolean = false;
+  @State private visible: boolean = false;
   private reducedMotion: boolean = false;
   private observingMotion: boolean = false;
   private animator?: AnimatorResult;
   private paletteReady: boolean = false;
-  private labelWidth: number = 0;
+  @State private labelWidth: number = 0;
+  @State private labelHeight: number = 0;
   private readonly motionChanged = (enabled: boolean): void => {
     this.reducedMotion = enabled;
     this.syncShimmer();
@@ -146,10 +186,8 @@ export struct DesktopChatRunningStatus {
   private ensurePalette(): void {
     if (this.paletteReady) { return; }
     this.paletteReady = true;
-    const ink: number = this.resolvePaletteColor($r('app.color.desktop_chat_running_label'), FALLBACK_RUNNING_INK);
     const highlight: number = this.resolvePaletteColor($r('app.color.desktop_chat_running_shimmer'),
       FALLBACK_RUNNING_SHIMMER);
-    if (this.runningInk !== ink) { this.runningInk = ink; }
     if (this.runningHighlight !== highlight) { this.runningHighlight = highlight; }
   }
 
@@ -215,37 +253,54 @@ export struct DesktopChatRunningStatus {
     this.animator = animator;
     animator.onFrame = (progress: number): void => {
       if (this.animator !== animator) { return; }
-      const step = Math.floor(shimmerUnit(progress) * SHIMMER_STEPS);
-      const visibleStep = step < SHIMMER_TRAVEL_STEPS ? step : -1;
+      const visibleStep = desktopChatRunningShimmerStep(progress);
       if (this.shimmerStep !== visibleStep) { this.shimmerStep = visibleStep; }
     };
     animator.play();
   }
 
   private sweepStart(width: number): number {
-    return width * (2 * this.shimmerStep / SHIMMER_TRAVEL_STEPS - 1);
+    return desktopChatRunningShimmerBand(this.shimmerStep, width);
   }
 
-  private buildShader(): ShaderStyle {
-    const base = this.runningInk;
-    const moving = !this.holding && this.shimmerStep >= 0;
+  private shimmerOverlayActive(): boolean {
+    // ArkUI 仅收集本次构建实际读取的 @State：宽高须在条件短路前显式读取，尺寸变化才能刷新 overlay。
+    const width: number = this.labelWidth;
+    const height: number = this.labelHeight;
+    if (this.holding || !this.visible || this.reducedMotion || this.reduceMotion || this.systemReduceMotion ||
+      this.shimmerStep < 0) {
+      return false;
+    }
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) { return false; }
+    return desktopChatRunningShimmerWindow(this.sweepStart(width), width).width > 0;
+  }
+
+  // 本机 SDK @ohos.arkui.shape.d.ts：RectShape(width/height:number=vp)，offset({x,y}:Position) 为相对组件布局位置的偏移；
+  // onAreaChange 测得的 labelWidth/labelHeight 同为 vp。裁剪只挂上层装饰 Text，底层常驻基字不受裁剪。
+  private buildShimmerClip(): RectShape {
+    const bounds = desktopChatRunningShimmerWindow(this.sweepStart(this.labelWidth), this.labelWidth);
+    return new RectShape({ width: bounds.width, height: this.labelHeight }).offset({ x: bounds.left, y: 0 });
+  }
+
+  private buildHighlightShader(): ShaderStyle {
     const width = this.labelWidth;
-    if (!moving || width <= 0) { return new ColorShaderStyle(base); }
+    const height = this.labelHeight;
     const band = this.sweepStart(width);
-    const positions: number[] = [0, 1];
-    for (const edge of [0, 0.4, 0.6, 1]) {
-      const stop = (band + width * edge) / width;
+    const shift = desktopChatRunningShimmerShift(band, width, height);
+    // 固定边按升序扫描，stop 随之严格递增，首尾 0/1 直接收口，无需每帧 sort。
+    const positions: number[] = [0];
+    for (const edge of SHIMMER_EDGES) {
+      const stop = edge + shift;
       if (stop > 0 && stop < 1) { positions.push(stop); }
     }
-    positions.sort((a: number, b: number): number => a - b);
+    positions.push(1);
     const colors: Array<[ResourceColor, number]> = [];
     const highlight = this.runningHighlight;
     for (const position of positions) {
-      // 遮罩条随 sweep 平移：屏幕坐标 position 对应条内偏移 (position*width - band)，不能把 band 再加到采样点上。
-      const shimmer = shimmerIntensity(width * position, band, width);
-      colors.push([shimmerColor(base, highlight, shimmer), position]);
+      // 停靠点已含 shift：颜色按未投影的 CSS 局部停靠位 (position - shift) 取 ramp alpha，不能把 band 再加回采样点。
+      colors.push([shimmerHighlightColor(highlight, shimmerIntensity(position - shift)), position]);
     }
-    const options: LinearGradientOptions = { angle: 105, colors: colors };
+    const options: LinearGradientOptions = { angle: SHIMMER_ANGLE_DEG, colors: colors };
     return new LinearGradientStyle(options);
   }
 
@@ -311,19 +366,32 @@ export struct DesktopChatRunningStatus {
         }
         Row({ space: 6 }) {
           this.Whale()
-          // WebUI RunningStatus.tsx:44 TextShimmer + ChatView.module.css:263-264：基色 label-deep-diving，
-          // 扫光采样 label-deep-diving-shimmer（令牌 desktop_chat_running_shimmer，亮 #243D80 / 暗 #8ABCFE）。
-          Text(this.label()).key('desktopChatRunningLabel').fontSize(this.bodySize - 2).lineHeight(this.bodySize + 8)
-            .fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)
-            .shaderStyle(this.buildShader())
-            .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
-              this.visible = visible && ratio > 0;
-              this.syncShimmer();
-            })
-            .onAreaChange((_previous: Area, current: Area): void => {
-              const width = Number(current.width);
-              if (Math.abs(this.labelWidth - width) > 0.1) { this.labelWidth = width; }
-            })
+          // WebUI RunningStatus.tsx:44 TextShimmer + ChatView.module.css:263-264：底层常驻基色 label-deep-diving + 无障碍；
+          // 扫光只在上层叠同文案/字体的装饰 Text（label-deep-diving-shimmer），按滑动窗裁剪，不裁底层基字。
+          Stack({ alignContent: Alignment.TopStart }) {
+            Text(this.label()).key('desktopChatRunningLabel').fontSize(this.bodySize - 2).lineHeight(this.bodySize + 8)
+              .fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)
+              .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
+                this.visible = visible && ratio > 0;
+                this.syncShimmer();
+              })
+              .onAreaChange((_previous: Area, current: Area): void => {
+                const width = Number(current.width);
+                const height = Number(current.height);
+                if (Math.abs(this.labelWidth - width) > 0.1) { this.labelWidth = width; }
+                if (Math.abs(this.labelHeight - height) > 0.1) { this.labelHeight = height; }
+              })
+            if (this.shimmerOverlayActive()) {
+              Text(this.label()).key('desktopChatRunningShimmerLabel')
+                .fontSize(this.bodySize - 2).lineHeight(this.bodySize + 8)
+                .fontFamily(this.textFamily).fontColor($r('app.color.desktop_chat_running_shimmer')).maxLines(1)
+                .width(this.labelWidth).height(this.labelHeight)
+                .shaderStyle(this.buildHighlightShader())
+                .clipShape(this.buildShimmerClip())
+                .hitTestBehavior(HitTestMode.None)
+                .accessibilityLevel('no')
+            }
+          }
         }.height(this.bodySize + 14).margin({ top: 4 }).accessibilityGroup(true)
           .accessibilityText($r('app.string.desktop_chat_running'))
       }

@@ -718,3 +718,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 平板 ArkWeb 的透明边框实际量化为 0.526316 CSS px。按设备比例校准后，五例颜色正确；随后在原生层把描边绘制约束到 Button 实测宽高。最终同夹具像素采样确认四个应绘控件均有四边描边，透明对照四边保持中性色，跨入透明控件的红色像素为 0。见 `tablet-computed-outline-values.json`、`tablet-fractional-outline-horizontal-spill.json`、`tablet-bounded-outline-border-verdict.json`。
 - 最终平板包中，悬停内部 RGB 各升 17，禁用控件悬停变化为 0；鼠标和键盘 Enter 都取得同一按钮的本地内存回执，禁用控件无动作。Tab 焦点环在按钮顶边外侧采到 RGB 122/170/255。见 `tablet-bounded-outline-pointer-and-pixels.json`、`tablet-bounded-outline-keyboard.json`。标准插件页已在隔离 QA Host 安装并启用合成包 `@local/r271-stock-outline-probe`；设备采样覆盖该夹具，其他原包及 R269 认证项仍待验。
 - 三端调试产物内嵌同一核心 `62f39bfc…66e0`。平板和 default 的描边尺寸版本已重建，平板入口声明 `tablet`。分数 DPR 核心全量 795 项无新增失败，保留 20 项基线失败；最后的原生尺寸调整复验了 8 项相关门禁，R54 自检的 105 个变异均被检出。证据见 `bounded-three-product-core-proof.json`、`bounded-final-tablet-device-types.json`、`bounded-gate-summary.json`、`bounded-scoped-gates.json`。物理旋转与 PC 发布 Profile 跳过。
+
+**R272 运行状态扫光**
+
+- 原版 WebUI 的 105° 渐变同时受标签宽高影响。按渐变轴投影修正扫光位移，六种标签尺寸的半亮边缘残差不超过 1.10 px。原生使用 WebUI 的 48 个行程子步和 500 ms 静态尾段，只裁剪装饰高光层，底字与无障碍节点独立保留。
+- 平板初测固定相位未显示高光。标签实测宽高和可见性纳入响应式状态后，仅注入固定相位的夹具在 114×42 设备像素标签上通过。三个关键相位的高光质心依次为 25.47、54.33、86.99 px，检测到的越界像素为 0。实时行保留正式动画路径，录屏采到 144 个唯一时间帧，81 次可判定位移中有 76 次向右。采样频率不足以判断逐显示帧节奏。
+- R16 门禁与 57 个变异自检、过程性能门禁、ArkTS 编译检查均通过。tablet 与 default 调试包构建通过，平板入口声明为 tablet，试验后已覆盖恢复普通 QA 包。证据见 `dist/acceptance/20261226-r272-r199-sweep/` 下的 `r272-sweep-summary.json`、`r272-reactive-proof.json` 和 `r272-clean-tablet-restore-receipt.json`。物理旋转与 PC 发布 Profile 跳过。
