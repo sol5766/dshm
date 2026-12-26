@@ -117,8 +117,10 @@ import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mi
   StartupPhase, startupMarks } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems, DESKTOP_PANEL_RADIUS } from '../desktop/DesktopMenuOptions';
 import { DesktopMenuRow, DesktopMenuSeparator } from '../desktop/DesktopMenuList';
+import { placeDesktopSubmenu } from '../desktop/DesktopSubmenuLayout';
+import type { DesktopSubmenuRect } from '../desktop/DesktopSubmenuLayout';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
-import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
 import lazy { DesktopPluginsPane } from '../desktop/DesktopPluginsPane';
 import lazy { DesktopSchedulePane } from '../desktop/DesktopSchedulePane';
@@ -478,6 +480,12 @@ interface DesktopDockTabContext extends DesktopDockTabTarget {
 
 interface DesktopSidebarMenuItem extends DesktopMenuEntry {
   openInApp?: DesktopOpenInAppMenu;
+}
+
+interface DesktopSidebarPluginMenuCard {
+  branch: string;
+  inline: boolean;
+  rect: DesktopSubmenuRect;
 }
 
 interface DesktopSidebarRowContext {
@@ -1743,6 +1751,8 @@ struct DesktopWorkspace {
   @State private originalFileMenuAction: string = '';
   @State private sidebarInlineMenuRows: DesktopNativePluginMenuItem[] = [];
   @State private sidebarInlineMenuBranch: string = '';
+  @State private sidebarPluginMenuCards: DesktopSidebarPluginMenuCard[] = [];
+  private sidebarPluginMenuRoot?: DesktopSubmenuRect;
   @State private sidebarInlineMenuSerial: number = -1;
   private sidebarInlineHoverTimer: number = -1;
   private sidebarInlineHoverId: string = '';
@@ -6037,11 +6047,11 @@ struct DesktopWorkspace {
     }
   }
 
-  private sidebarInlineMenuRowsFor(serial: number): DesktopNativePluginMenuItem[] {
+  private sidebarInlineMenuRowsFor(serial: number, branch: string = this.sidebarInlineMenuBranch): DesktopNativePluginMenuItem[] {
     if (this.sidebarInlineMenuSerial !== serial || this.sidebarInlineLegacySerial === serial ||
       this.sidebarRowContext?.serial !== serial) { return []; }
     return this.sidebarInlineMenuRows.filter((item: DesktopNativePluginMenuItem): boolean =>
-      item.parentId === this.sidebarInlineMenuBranch);
+      item.parentId === branch);
   }
 
   private sidebarInlineMenuIcon(key: string): Resource | undefined {
@@ -6054,15 +6064,98 @@ struct DesktopWorkspace {
     }
   }
 
-  private chooseSidebarInlineMenuItem(serial: number, item: DesktopNativePluginMenuItem): void {
+  private sidebarPluginSideOpen(): boolean {
+    return this.sidebarPluginMenuCards.some((card: DesktopSidebarPluginMenuCard): boolean => !card.inline);
+  }
+
+  private sidebarPluginCardId(branch: string): string {
+    return branch.length === 0 ? 'desktopSidebarPluginRootMenu' : 'desktopSidebarPluginCard-' + branch;
+  }
+
+  private sidebarPluginMenuRect(id: string): DesktopSubmenuRect | undefined {
+    try {
+      const ui = this.getUIContext();
+      const box = ui.getComponentUtils().getRectangleById(id);
+      if (box.size.width <= 0 || box.size.height <= 0) { return undefined; }
+      return { x: ui.px2vp(box.windowOffset.x) - Number(this.workbenchBounds?.globalPosition.x ?? 0),
+        y: ui.px2vp(box.windowOffset.y) - Number(this.workbenchBounds?.globalPosition.y ?? 0),
+        width: ui.px2vp(box.size.width), height: ui.px2vp(box.size.height) };
+    } catch (_) { return undefined; }
+  }
+
+  private sidebarPluginMenuFrame(): DesktopSubmenuRect {
+    const root: DesktopSubmenuRect = this.sidebarPluginMenuRoot ?? { x: 0, y: 0, width: 240, height: 1 };
+    let left: number = root.x;
+    let top: number = root.y;
+    let right: number = root.x + root.width;
+    let bottom: number = root.y + root.height;
+    for (const card of this.sidebarPluginMenuCards) {
+      left = Math.min(left, card.rect.x);
+      top = Math.min(top, card.rect.y);
+      right = Math.max(right, card.rect.x + card.rect.width);
+      bottom = Math.max(bottom, card.rect.y + card.rect.height);
+    }
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  private showSidebarPluginChildren(serial: number, item: DesktopNativePluginMenuItem, focusChild: boolean): void {
+    const parentIndex = this.sidebarPluginMenuCards.findIndex((card: DesktopSidebarPluginMenuCard): boolean =>
+      card.branch === item.parentId);
+    if (item.parentId.length > 0 && parentIndex < 0 && item.parentId !== this.sidebarInlineMenuBranch) { return; }
+    const alreadyOpen = this.sidebarPluginMenuCards[parentIndex + 1]?.branch === item.id;
+    if (alreadyOpen && !focusChild) { return; }
+    const rootProbe = this.sidebarPluginMenuRect(this.sidebarPluginCardId(''));
+    if (this.sidebarPluginMenuCards.length === 0 || rootProbe !== undefined && !this.sidebarPluginSideOpen() &&
+      this.sidebarInlineMenuBranch.length === 0) { this.sidebarPluginMenuRoot = rootProbe; }
+    const parent = this.sidebarPluginMenuRect(this.sidebarPluginCardId(item.parentId)) ??
+      this.sidebarPluginMenuCards[parentIndex]?.rect ?? this.sidebarPluginMenuRoot;
+    const trigger = this.sidebarPluginMenuRect('desktopSidebarInlineMenu-' + serial + '-' + item.id);
+    const children = this.sidebarInlineMenuRowsFor(serial, item.id);
+    const ui = this.getUIContext();
+    let width: number = 163;
+    let rowHeight: number = 8;
+    for (const row of children) {
+      const label = this.sidebarPluginMenuLabel(row);
+      try {
+        width = Math.max(width, 56 + ui.px2vp(ui.getMeasureUtils().measureText({ textContent: label,
+          fontSize: Fs.COMPACT })));
+      } catch (_) {}
+      rowHeight += 34 + (row.separatorBefore ? 7 : 0);
+    }
+    width = Math.min(width, 360, Math.max(1, this.workbenchWidth - 24));
+    const height: number = Math.min(rowHeight, Math.max(1, this.workbenchHeight - 24));
+    const offset: number = parent !== undefined && trigger !== undefined ? Math.max(0, trigger.y - parent.y) : 0;
+    const placement = parent === undefined ? undefined :
+      placeDesktopSubmenu(parent, this.workbenchWidth, this.workbenchHeight, width, height, offset);
+    const ancestors = this.sidebarPluginMenuCards.slice(0, parentIndex + 1);
+    // A grandchild cannot cover an earlier card when the available side flips.
+    const overlapsAncestor = placement !== undefined && !placement.inline && [this.sidebarPluginMenuRoot,
+      ...ancestors.slice(0, -1).map((card: DesktopSidebarPluginMenuCard): DesktopSubmenuRect => card.rect)]
+      .some((rect: DesktopSubmenuRect | undefined): boolean =>
+        rect !== undefined && rect !== parent && placement.x < rect.x + rect.width && placement.x + width > rect.x &&
+        placement.y < rect.y + rect.height && placement.y + height > rect.y);
+    const inline = placement === undefined || placement.inline || overlapsAncestor;
+    const rect: DesktopSubmenuRect = inline ? { x: parent?.x ?? 0, y: parent?.y ?? 0,
+      width: parent?.width ?? width, height: Math.min(height + 41, Math.max(1, this.workbenchHeight - 24)) } :
+      { x: placement?.x ?? 0, y: placement?.y ?? 0, width: width, height: height };
+    this.sidebarPluginMenuCards = [...ancestors, { branch: item.id, inline: inline, rect: rect }];
+    this.sidebarInlineMenuBranch = item.id;
+    if (focusChild || inline) { this.focusSidebarInlineBranch(serial, item.id); }
+  }
+
+  private sidebarPluginMenuLabel(row: DesktopNativePluginMenuItem): string {
+    return row.label + (row.detail.length > 0 ? ' · ' + row.detail : '') +
+      (row.shortcutLabel.length > 0 ? '    ' + row.shortcutLabel : '');
+  }
+
+  private chooseSidebarInlineMenuItem(serial: number, item: DesktopNativePluginMenuItem, focusChild: boolean = true): void {
     const context = this.sidebarRowContext;
     if (context === undefined || context.serial !== serial || context.owner !== this.data ||
       this.sidebarInlineMenuSerial !== serial || this.sidebarInlineLegacySerial === serial ||
       !this.sidebarRowAvailable(context.workspace, context.id) || item.disabled) { return; }
     this.cancelSidebarInlineHover();
     if (item.hasChildren) {
-      this.sidebarInlineMenuBranch = item.id;
-      this.focusSidebarInlineBranch(serial, item.id);
+      this.showSidebarPluginChildren(serial, item, focusChild);
       return;
     }
     // Keep the inline host alive while the selected plugin action presents its Toast/Modal.
@@ -6090,9 +6183,9 @@ struct DesktopWorkspace {
     this.sidebarInlineHoverTimer = setTimeout((): void => {
       this.cancelSidebarInlineHover();
       if (this.sidebarMenuKeyboard || this.keyboardModality || this.sidebarInlineMenuBranch !== branch) { return; }
-      const live = this.sidebarInlineMenuRowsFor(serial).find((row: DesktopNativePluginMenuItem): boolean =>
+      const live = this.sidebarInlineMenuRowsFor(serial, item.parentId).find((row: DesktopNativePluginMenuItem): boolean =>
         row.id === item.id && row.hasChildren && !row.disabled);
-      if (live !== undefined) { this.chooseSidebarInlineMenuItem(serial, live); }
+      if (live !== undefined) { this.chooseSidebarInlineMenuItem(serial, live, false); }
     }, 160);
   }
 
@@ -6102,6 +6195,7 @@ struct DesktopWorkspace {
       this.sidebarInlineMenuSerial !== serial) { return; }
     this.cancelSidebarInlineHover();
     const parent = this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean => item.id === branch);
+    this.sidebarPluginMenuCards = this.sidebarPluginMenuCards.slice(0, -1);
     this.sidebarInlineMenuBranch = parent?.parentId ?? '';
     this.focusSidebarInlineBranch(serial, this.sidebarInlineMenuBranch, branch);
   }
@@ -8392,19 +8486,107 @@ struct DesktopWorkspace {
   @Builder
   private SidebarSessionContextMenu() {
     Row({ space: 4 }) {
-      this.SidebarRowMenuBody(false, this.sidebarRowContext?.id ?? '', this.sidebarRowContext?.serial ?? -1)
+      this.SidebarRootMenuCard(false, this.sidebarRowContext?.id ?? '', this.sidebarRowContext?.serial ?? -1, false)
       if (this.sidebarRowContext !== undefined && this.sidebarApplicationBranch === this.sidebarRowContext.serial) {
         Column() {
           this.SidebarOpenInAppMenu(this.sidebarRowContext.id, this.sidebarRowContext.serial)
-        }.padding({ top: this.sidebarApplicationBranchTop })
+        }
+        .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+        .backdropBlur(DESKTOP_MENU_BLUR)
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
+        .borderRadius(DESKTOP_RADIUS_LG)
+        .systemMaterial(desktopMenuOptions(Placement.BottomLeft).systemMaterial)
+        .margin({ top: this.sidebarApplicationBranchTop })
       }
     }.alignItems(VerticalAlign.Top)
   }
 
   @Builder
-  private SidebarRowMenuBody(workspace: boolean, id: string, serial: number) {
+  private SidebarPluginMenuRows(serial: number, branch: string) {
+    ForEach(this.sidebarInlineMenuRowsFor(serial, branch), (item: DesktopNativePluginMenuItem): void => {
+      DesktopMenuRow({
+        label: this.sidebarPluginMenuLabel(item),
+        icon: this.sidebarInlineMenuIcon(item.iconKey),
+        endIcon: item.hasChildren ? $r('app.media.dsh_browser_chevron_right_outline') :
+          (item.checked ? $r('app.media.dsh_dock_check') : undefined),
+        rowEnabled: !item.disabled,
+        danger: item.danger,
+        separatorBefore: item.separatorBefore,
+        focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+        rowId: 'desktopSidebarInlineMenu-' + serial + '-' + item.id,
+        onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, item); },
+        onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, item, hovered),
+        onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, item)
+      })
+    }, (item: DesktopNativePluginMenuItem): string => item.id + ':' + item.parentId + ':' +
+      item.label + ':' + item.shortcutLabel + ':' + item.commandId + ':' + item.detail + ':' +
+      item.hasChildren + ':' + item.disabled + ':' + item.checked + ':' + item.danger + ':' +
+      item.separatorBefore + ':' + item.iconKey)
+  }
+
+  @Builder
+  private SidebarPluginSideCards(workspace: boolean, id: string, serial: number, frame: DesktopSubmenuRect) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.sidebarPluginMenuRoot !== undefined && this.sidebarPluginMenuCards[0]?.inline !== true) {
+        Column() {
+          this.SidebarRootMenuCard(workspace, id, serial, true)
+        }
+        .position({ x: this.sidebarPluginMenuRoot.x - frame.x, y: this.sidebarPluginMenuRoot.y - frame.y })
+      }
+      ForEach(this.sidebarPluginMenuCards, (card: DesktopSidebarPluginMenuCard, index: number): void => {
+        if (this.sidebarPluginMenuCards[index + 1]?.inline !== true) {
+          Column() {
+            Menu() {
+              if (card.inline) {
+                DesktopMenuRow({
+                  label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
+                    item.id === card.branch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),
+                  icon: $r('app.media.dsh_browser_chevron_left_outline'),
+                  rowId: 'desktopSidebarInlineMenuBack-' + serial,
+                  focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+                  onChoose: (): void => { this.backSidebarInlineMenu(serial); }
+                })
+                DesktopMenuSeparator()
+              }
+              this.SidebarPluginMenuRows(serial, card.branch)
+            }
+            .width('100%').backgroundColor(Color.Transparent)
+          }
+          .id(this.sidebarPluginCardId(card.branch))
+          .width(card.rect.width).constraintSize({ maxHeight: card.rect.height })
+          .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+          .backdropBlur(DESKTOP_MENU_BLUR)
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
+          .borderRadius(DESKTOP_RADIUS_LG)
+          .systemMaterial(desktopMenuOptions(Placement.BottomLeft).systemMaterial)
+          .shadow({ radius: 20, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+            color: $r('app.color.desktop_surface_shadow_prominent') })
+          .position({ x: card.rect.x - frame.x, y: card.rect.y - frame.y })
+        }
+      }, (card: DesktopSidebarPluginMenuCard): string => card.branch + ':' + card.inline)
+    }
+    .width(frame.width).height(frame.height)
+  }
+
+  @Builder
+  private SidebarRootMenuCard(workspace: boolean, id: string, serial: number, rootOnly: boolean) {
+    Column() {
+      this.SidebarRowMenuBody(workspace, id, serial, rootOnly)
+    }
+    .width(Math.min(240, Math.max(1, this.workbenchWidth - 24)))
+    .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+    .backdropBlur(DESKTOP_MENU_BLUR)
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
+    .borderRadius(DESKTOP_RADIUS_LG)
+    .systemMaterial(desktopMenuOptions(Placement.BottomLeft).systemMaterial)
+    .shadow({ radius: 20, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+      color: $r('app.color.desktop_surface_shadow_prominent') })
+  }
+
+  @Builder
+  private SidebarRowMenuBody(workspace: boolean, id: string, serial: number, rootOnly: boolean) {
     Menu() {
-      if (this.sidebarInlineMenuSerial === serial && this.sidebarInlineMenuBranch.length > 0) {
+      if (!rootOnly && this.sidebarInlineMenuSerial === serial && this.sidebarInlineMenuBranch.length > 0) {
         DesktopMenuRow({
           label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
             item.id === this.sidebarInlineMenuBranch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),
@@ -8417,26 +8599,7 @@ struct DesktopWorkspace {
               checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' })
         })
         DesktopMenuSeparator()
-        ForEach(this.sidebarInlineMenuRowsFor(serial), (pluginItem: DesktopNativePluginMenuItem): void => {
-          DesktopMenuRow({
-            label: (pluginItem.checked ? '✓  ' : '') + pluginItem.label +
-              (pluginItem.detail.length > 0 ? ' · ' + pluginItem.detail : '') +
-              (pluginItem.shortcutLabel.length > 0 ? '    ' + pluginItem.shortcutLabel : ''),
-            icon: this.sidebarInlineMenuIcon(pluginItem.iconKey),
-            endIcon: pluginItem.hasChildren ? $r('app.media.dsh_browser_chevron_right_outline') : undefined,
-            rowEnabled: !pluginItem.disabled,
-            danger: pluginItem.danger,
-            separatorBefore: pluginItem.separatorBefore,
-            focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
-            rowId: 'desktopSidebarInlineMenu-' + serial + '-' + pluginItem.id,
-            onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, pluginItem); },
-            onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, pluginItem, hovered),
-            onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, pluginItem)
-          })
-        }, (pluginItem: DesktopNativePluginMenuItem): string => pluginItem.id + ':' + pluginItem.parentId + ':' +
-          pluginItem.label + ':' + pluginItem.shortcutLabel + ':' + pluginItem.commandId + ':' + pluginItem.detail + ':' +
-          pluginItem.hasChildren + ':' + pluginItem.disabled + ':' + pluginItem.checked + ':' + pluginItem.danger + ':' +
-          pluginItem.separatorBefore + ':' + pluginItem.iconKey)
+        this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch)
       } else {
       ForEach(this.sidebarRowContextItems(workspace, id), (item: DesktopSidebarMenuItem, index: number): void => {
         // WebUI primitives Menu 行（Menu.module.css:205-220、:284-298、:348-360、:377-381）：
@@ -8473,38 +8636,11 @@ struct DesktopWorkspace {
           }
         })
       }, (item: DesktopSidebarMenuItem, index: number): string => this.sidebarRowMenuItemId(index))
-      ForEach(this.sidebarInlineMenuRowsFor(serial), (pluginItem: DesktopNativePluginMenuItem): void => {
-        DesktopMenuRow({
-          label: (pluginItem.checked ? '✓  ' : '') + pluginItem.label +
-            (pluginItem.detail.length > 0 ? ' · ' + pluginItem.detail : '') +
-            (pluginItem.shortcutLabel.length > 0 ? '    ' + pluginItem.shortcutLabel : ''),
-          icon: this.sidebarInlineMenuIcon(pluginItem.iconKey),
-          endIcon: pluginItem.hasChildren ? $r('app.media.dsh_browser_chevron_right_outline') : undefined,
-          rowEnabled: !pluginItem.disabled,
-          danger: pluginItem.danger,
-          separatorBefore: pluginItem.separatorBefore,
-          focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
-          rowId: 'desktopSidebarInlineMenu-' + serial + '-' + pluginItem.id,
-          onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, pluginItem); },
-          onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, pluginItem, hovered),
-          onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, pluginItem)
-        })
-      }, (pluginItem: DesktopNativePluginMenuItem): string => pluginItem.id + ':' + pluginItem.parentId + ':' +
-        pluginItem.label + ':' + pluginItem.shortcutLabel + ':' + pluginItem.commandId + ':' + pluginItem.detail + ':' +
-        pluginItem.hasChildren + ':' + pluginItem.disabled + ':' + pluginItem.checked + ':' + pluginItem.danger + ':' +
-        pluginItem.separatorBefore + ':' + pluginItem.iconKey)
+      this.SidebarPluginMenuRows(serial, '')
       }
     }
     .width(Math.min(240, Math.max(1, this.workbenchWidth - 24)))
-    /*
-     * 【2026-12-07 回归修复（用户反馈"弹出菜单不是沉浸光感、圆角也没了"）】
-     * 这里原来是 `backgroundColor(workspace ? Transparent : workspace_panel)` + `borderRadius(workspace ? 0 : 16)`：
-     * 工作区行菜单被画成 0 圆角的方角，会话行菜单则整块盖了不透明底色——而 popup 本身
-     * （`sidebarRowMenuPopup`）已经挂了 `systemMaterial`，不透明底直接把它盖掉，于是"只有会话菜单
-     * 不是光感材质、工作区菜单是方角"这两件事同时出现。
-     * 现在菜单体一律透明 + 统一 16 圆角（WebUI MenuSurface 的 radius-lg），底色/阴影/材质交给 popup：
-     * API≥26 出沉浸光感，API<26 由 popup 的默认底色兜底，文字照样可读。
-     */
+    .id(this.sidebarPluginCardId(rootOnly ? '' : this.sidebarInlineMenuBranch))
     .backgroundColor(Color.Transparent)
     .borderRadius(DESKTOP_RADIUS_LG)
   }
@@ -8626,7 +8762,7 @@ struct DesktopWorkspace {
     const first = items.findIndex((item: MenuElement): boolean => item.enabled !== false);
     let last = items.length - 1;
     while (items[last].enabled === false) { last--; }
-    const inlineRows = this.sidebarInlineMenuRowsFor(serial);
+    const inlineRows = this.sidebarInlineMenuRowsFor(serial, this.sidebarPluginSideOpen() ? '' : this.sidebarInlineMenuBranch);
     const enabledInlineRows = inlineRows.filter((item: DesktopNativePluginMenuItem): boolean => !item.disabled);
     const firstInline = enabledInlineRows.length > 0 ? enabledInlineRows[0] : undefined;
     const lastInline = enabledInlineRows.length > 0 ? enabledInlineRows[enabledInlineRows.length - 1] : undefined;
@@ -8662,14 +8798,7 @@ struct DesktopWorkspace {
 
   private sidebarApplicationsPopup(): CustomPopupOptions {
     const context = this.sidebarRowContext;
-    const options = this.sidebarRowMenuPopup(false, context?.id ?? '', context?.anchor ?? '', Placement.BottomLeft);
-    options.builder = (): void => { this.SidebarSessionContextMenu(); };
-    // 菜单体已改为透明（材质由 popup 提供），这里不能再用"透明 popup + 无材质"的组合，
-    // 否则整个菜单会没有底面。材质拿得到就交给系统材质，拿不到退回面板底色。
-    const material = desktopMenuOptions(Placement.BottomLeft).systemMaterial;
-    options.systemMaterial = material;
-    options.popupColor = material === undefined ? $r('app.color.workspace_panel') : Color.Transparent;
-    return options;
+    return this.sidebarRowMenuPopup(false, context?.id ?? '', context?.anchor ?? '', Placement.BottomLeft);
   }
 
   private sidebarSessionMenuOffset(id: string, anchor: string, local: Position): Position | undefined {
@@ -8734,12 +8863,23 @@ struct DesktopWorkspace {
     return 16 + rowCount * 48 + separatorCount * 6;
   }
 
+  @Builder
+  private SidebarRowMenuPopupContent(workspace: boolean, id: string, serial: number) {
+    if (this.sidebarPluginSideOpen()) {
+      this.SidebarPluginSideCards(workspace, id, serial, this.sidebarPluginMenuFrame())
+    } else if (workspace) {
+      this.SidebarRootMenuCard(workspace, id, serial, false)
+    } else {
+      this.SidebarSessionContextMenu()
+    }
+  }
+
   private sidebarRowMenuPopup(workspace: boolean, id: string, anchor: string,
     placement: Placement): CustomPopupOptions {
     const open = this.sidebarRowContext;
     const serial = open === undefined ? -1 : open.serial;
     const options: CustomPopupOptions = {
-      builder: (): void => { this.SidebarRowMenuBody(workspace, id, serial); },
+      builder: (): void => { this.SidebarRowMenuPopupContent(workspace, id, serial); },
       placement: placement,
       targetSpace: 4,
       enableArrow: false,
@@ -8747,7 +8887,10 @@ struct DesktopWorkspace {
       autoCancel: true,
       focusable: true,
       offset: { x: 0, y: 0 },
-      systemMaterial: desktopMenuOptions(placement).systemMaterial,
+      // The popup is a hit-test envelope; each visible card owns its own immersive surface.
+      popupColor: Color.Transparent,
+      backgroundBlurStyle: BlurStyle.NONE,
+      shadow: { radius: 1, color: Color.Transparent },
       onWillDismiss: (action: DismissPopupAction): void => {
         const current = this.sidebarRowContext;
         if (current !== undefined && current.serial === serial && current.workspace === workspace &&
@@ -8766,6 +8909,13 @@ struct DesktopWorkspace {
     if (open !== undefined && open.serial === serial && open.anchor === anchor) {
       options.offset = workspace ? open.offset : this.clampSidebarSessionMenuOffset(open.offset,
         this.sidebarSessionMenuEstimatedHeight(id, serial));
+      const root = this.sidebarPluginMenuRoot;
+      if (this.sidebarPluginSideOpen() && root !== undefined) {
+        const frame = this.sidebarPluginMenuFrame();
+        const offset: Position = options.offset ?? { x: 0, y: 0 };
+        const align: number = placement === Placement.BottomRight ? frame.width - root.width : 0;
+        options.offset = { x: Number(offset.x) + frame.x - root.x + align, y: Number(offset.y) + frame.y - root.y };
+      }
     }
     return options;
   }
@@ -8814,6 +8964,7 @@ struct DesktopWorkspace {
 
   private sidebarRowMenuWillDismiss(context: DesktopSidebarRowContext, action: DismissPopupAction): void {
     if (action.reason === DismissReason.PRESS_BACK) {
+      if (this.sidebarInlineMenuBranch.length > 0) { this.backSidebarInlineMenu(context.serial); return; }
       if (this.sidebarApplicationBranch === context.serial) { this.closeSidebarApplicationBranch(context, true); return; }
       this.markSidebarRowRestore(context);
     }
@@ -8879,6 +9030,8 @@ struct DesktopWorkspace {
 
   private detachSidebarRowContext(): void {
     this.cancelSidebarInlineHover();
+    this.sidebarPluginMenuCards = [];
+    this.sidebarPluginMenuRoot = undefined;
     this.sidebarRowContextSerial++;
     this.sidebarRowContext = undefined;
     this.sidebarApplicationBranch = -1;
@@ -9013,7 +9166,10 @@ struct DesktopWorkspace {
 
   private sidebarRowMouse(event: MouseEvent, workspace: boolean, id: string): void {
     if (event.button !== MouseButton.Right || !this.sidebarRowAvailable(workspace, id)) { return; }
-    if (event.action === MouseAction.Press) { event.stopPropagation(); }
+    if (event.action === MouseAction.Press) {
+      this.notePointerModality();
+      event.stopPropagation();
+    }
     if (event.action === MouseAction.Release && this.showSidebarRowContext(workspace, id,
       { x: event.x, y: event.y - (workspace ? 34 : 32) }, true)) { event.stopPropagation(); }
   }
@@ -19279,8 +19435,12 @@ private SidebarDrawerScrim() {
       }
       if (this.sidebarRowContext !== undefined && event.type === KeyType.Down && event.keyCode === KeyCode.KEYCODE_ESCAPE) {
         const context = this.sidebarRowContext;
-        this.markSidebarRowRestore(context);
-        this.finishSidebarRowDismiss(context);
+        if (this.sidebarInlineMenuBranch.length > 0) {
+          this.backSidebarInlineMenu(context.serial);
+        } else {
+          this.markSidebarRowRestore(context);
+          this.finishSidebarRowDismiss(context);
+        }
         event.stopPropagation();
         return true;
       }

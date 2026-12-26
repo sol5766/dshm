@@ -13388,6 +13388,68 @@ function checkSubmenuAncestorAnchors(source) {
   assert.equal(menu.menuSideCardPlacement(1).inline, true);
 }
 
+function checkSidebarPluginFlyouts(source) {
+  const layout = readFileSync(
+    new URL('../entry/src/main/ets/desktop/DesktopSubmenuLayout.ets', import.meta.url), 'utf8',
+  ).replace(/^export /gm, '');
+  const methods = projectionMethods(source, [
+    'sidebarPluginSideOpen', 'sidebarPluginCardId', 'sidebarPluginMenuFrame',
+    'showSidebarPluginChildren', 'sidebarPluginMenuLabel',
+  ]);
+  const Menu = runInNewContext(stripTypeScriptTypes(layout + '\nclass Menu {\n' + methods + '\n} Menu'),
+    { Fs: { COMPACT: 13 } });
+  const root = { branch: 'root', parentId: '', id: 'root' };
+  const branch = { parentId: 'root', id: 'branch', label: 'Child', detail: '', shortcutLabel: '' };
+  const leaf = { parentId: 'branch', id: 'leaf', label: 'Leaf', detail: '', shortcutLabel: '' };
+  function prepare(x, width) {
+    const menu = new Menu();
+    const focus = [];
+    const rootRect = { x, y: 76, width: 240, height: 260 };
+    Object.assign(menu, {
+      workbenchWidth: width, workbenchHeight: 670, sidebarPluginMenuCards: [], sidebarInlineMenuBranch: '',
+      sidebarPluginMenuRect: id => {
+        if (id === 'desktopSidebarPluginRootMenu') return rootRect;
+        if (id === 'desktopSidebarInlineMenu-1-root') return { y: 178 };
+        if (id === 'desktopSidebarInlineMenu-1-branch') return { y: 210 };
+        return undefined;
+      },
+      getUIContext: () => ({ px2vp: n => n, getMeasureUtils: () => ({ measureText: () => 72 }) }),
+      sidebarInlineMenuRowsFor: (_, branchId) => branchId === 'root' ? [branch] : [leaf],
+      focusSidebarInlineBranch: (_, id) => focus.push(id),
+    });
+    return { menu, focus };
+  }
+  const wide = prepare(150, 1100);
+  wide.menu.showSidebarPluginChildren(1, root, false);
+  assert.equal(wide.menu.sidebarPluginSideOpen(), true);
+  assert.equal(wide.menu.sidebarPluginMenuCards[0].rect.x, 394);
+  assert.equal(wide.menu.sidebarPluginMenuCards[0].rect.y, 178);
+  assert.deepEqual(wide.focus, [], 'side hover must keep keyboard focus with its parent');
+  wide.menu.showSidebarPluginChildren(1, branch, true);
+  assert.equal(wide.menu.sidebarPluginMenuCards[0].rect.y, 178, 'grandchild must preserve the first side anchor');
+  assert.equal(wide.menu.sidebarPluginMenuCards[1].rect.x, 561);
+  assert.deepEqual(wide.focus, ['branch']);
+
+  const left = prepare(620, 900);
+  left.menu.showSidebarPluginChildren(1, root, false);
+  assert.equal(left.menu.sidebarPluginMenuCards[0].rect.x, 453);
+  assert.equal(left.menu.sidebarPluginMenuFrame().x, 453);
+
+  const narrow = prepare(70, 390);
+  narrow.menu.showSidebarPluginChildren(1, root, false);
+  assert.equal(narrow.menu.sidebarPluginSideOpen(), false);
+  assert.equal(narrow.menu.sidebarPluginMenuCards[0].rect.x, 70);
+  assert.deepEqual(narrow.focus, ['root'], 'inline replacement must focus the visible child list');
+}
+
+checkSidebarPluginFlyouts(workspacePage);
+if (process.argv.includes('--self-test')) {
+  const alwaysInline = replaceInMethod(workspacePage,
+    'private showSidebarPluginChildren(serial: number, item: DesktopNativePluginMenuItem, focusChild: boolean): void {',
+    'const inline = placement === undefined || placement.inline || overlapsAncestor;', 'const inline = true;');
+  assert.notEqual(alwaysInline, workspacePage);
+  assert.throws(() => checkSidebarPluginFlyouts(alwaysInline));
+}
 checkSubmenuAncestorAnchors(nativeSurface);
 if (process.argv.includes('--self-test')) {
   const lastLevelOnly = replaceInMethod(nativeSurface, 'private menuSideCardPlacement(level: number): DesktopSubmenuPlacement {',
