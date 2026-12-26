@@ -383,7 +383,8 @@ export struct AboutPanel {
       .width(40)
       .height(40)
       .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
-      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        this.themeDark ? '#808080' : '#FFFFFF'))
       .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.dividerColor() })
       .accessibilityText('关闭')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
@@ -407,7 +408,8 @@ export struct AboutPanel {
       .width(40)
       .height(40)
       .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.groupBg())
-      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true))
+      .systemMaterial(tintedMaterial('thick', true, this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true,
+        this.themeDark ? '#808080' : '#FFFFFF'))
       .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.dividerColor() })
       .accessibilityText('返回关于DSHM')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
@@ -421,29 +423,37 @@ export struct AboutPanel {
 
   @Builder
   private Header() {
-    Row({ space: 10 }) {
-      if (this.showLicenses) {
-        // 与关闭按钮同款承载层与沉浸材质，保留按压形变、高光与跟手光圈
-        Stack({ alignContent: Alignment.Center }) {
-          HdsTabs() {
-            TabContent() {
-            }
-            .tabBar(this.SheetBackTabBar())
+    Row() {
+      // 返回钮始终挂载：进入/退出子页时随槽位宽度、透明度与弹性缩放展开/收起，标题同步平滑让位
+      Stack({ alignContent: Alignment.Center }) {
+        HdsTabs() {
+          TabContent() {
           }
-          .width(84)
-          .height(88)
-          .position({ x: -16, y: -18 })
-          .vertical(false)
-          .scrollable(false)
-          .barPosition(BarPosition.End)
-          .barHeight(88)
-          .barBackgroundColor(Color.Transparent)
-          .barBackgroundBlurStyle(BlurStyle.NONE)
-          .hitTestBehavior(HitTestMode.Transparent)
+          .tabBar(this.SheetBackTabBar())
         }
-        .width(52)
-        .height(52)
+        .width(84)
+        .height(88)
+        .position({ x: -16, y: -18 })
+        .vertical(false)
+        .scrollable(false)
+        .barPosition(BarPosition.End)
+        .barHeight(88)
+        .barBackgroundColor(Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
+        .hitTestBehavior(HitTestMode.Transparent)
       }
+      .width(this.showLicenses ? 52 : 0)
+      .height(52)
+      .margin({ right: this.showLicenses ? 10 : 0 })
+      .opacity(this.showLicenses ? 1 : 0)
+      .scale({
+        x: this.showLicenses ? 1 : 0.55,
+        y: this.showLicenses ? 1 : 0.55
+      })
+      .translate({ x: this.showLicenses ? 0 : -14 })
+      .hitTestBehavior(this.showLicenses ? HitTestMode.Default : HitTestMode.None)
+      .animation({ duration: 360, curve: curves.springMotion(0.34, 0.86) })
+
       Column({ space: 3 }) {
         Text(this.showLicenses ? '开源组件声明' : '关于DSHM')
           .fontSize(22)
@@ -461,6 +471,7 @@ export struct AboutPanel {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+      .margin({ right: 10 })
       if (this.dragHandle) {
         // 承载层向外扩出阴影空间，避免原生材质阴影被 HdsTabs 自身边界裁切
         Stack({ alignContent: Alignment.Center }) {
@@ -531,6 +542,29 @@ export struct AboutPanel {
       }
     }
     .width('100%')
+  }
+
+  @Builder
+  private LinkActionTabBar() {
+    Row({ space: 8 }) {
+      ForEach(this.links, (link: SupportLink) => {
+        Button(link.label, { type: ButtonType.Capsule })
+          .fontSize(12)
+          .fontWeight(500)
+          .fontColor(this.txtPrimary())
+          .backgroundColor(Color.Transparent)
+          .systemMaterial(tintedMaterial('thick', true,
+            this.themeDark ? '#33FFFFFF' : '#66FFFFFF', true, '#66FFFFFF'))
+          .height(40)
+          .layoutWeight(1)
+          .padding({ left: 6, right: 6 })
+          .onClick((): void => { this.onLink(link.url); })
+      }, (link: SupportLink) => link.url)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -605,33 +639,52 @@ export struct AboutPanel {
           .width('100%')
           .height(56)
           .padding(0)
+          .borderRadius(20)
+          .clip(true)
           .backgroundColor(Color.Transparent)
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
           .onClick((): void => { this.switchPage(true); })
         }
         .width('100%')
         .borderRadius(20)
+        .clip(true)
         .backgroundColor(this.cardBg())
         .border({ width: 0.5, color: this.cardBorder() })
         .shadow({ radius: 18, color: this.cardShadow(), offsetX: 0, offsetY: 6 })
 
         if (this.links.length > 0) {
-          Row({ space: 8 }) {
-            ForEach(this.links, (link: SupportLink) => {
-              Button(link.label, { type: ButtonType.Capsule })
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(this.txtSecondary())
-                .backgroundColor(this.cardBg())
-                .border({ width: 0.5, color: this.cardBorder() })
-                .height(38)
-                .layoutWeight(1)
-                .padding({ left: 6, right: 6 })
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
-                .onClick((): void => { this.onLink(link.url); })
-            }, (link: SupportLink) => link.url)
+          if (immersiveMaterialSupported()) {
+            HdsTabs() {
+              TabContent() {
+              }
+              .tabBar(this.LinkActionTabBar())
+            }
+            .width('100%')
+            .height(54)
+            .vertical(false)
+            .scrollable(false)
+            .barPosition(BarPosition.End)
+            .barHeight(54)
+            .barBackgroundColor(Color.Transparent)
+            .barBackgroundBlurStyle(BlurStyle.NONE)
+          } else {
+            Row({ space: 8 }) {
+              ForEach(this.links, (link: SupportLink) => {
+                Button(link.label, { type: ButtonType.Capsule })
+                  .fontSize(12)
+                  .fontWeight(500)
+                  .fontColor(this.txtSecondary())
+                  .backgroundColor(this.cardBg())
+                  .border({ width: 0.5, color: this.cardBorder() })
+                  .height(38)
+                  .layoutWeight(1)
+                  .padding({ left: 6, right: 6 })
+                  .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.96 })
+                  .onClick((): void => { this.onLink(link.url); })
+              }, (link: SupportLink) => link.url)
+            }
+            .width('100%')
           }
-          .width('100%')
         }
       }
       .width('100%')
@@ -872,7 +925,8 @@ export struct AboutPanel {
         .borderRadius(2)
         .backgroundColor(this.txtFaint())
         .opacity(0.45)
-        .margin({ top: 8 })
+        /* 对齐其他浮窗（FeatureSheet/HostPicker 的 Column({ space: 10 })）：拖拽条到标题行留 10vp。 */
+        .margin({ top: 8, bottom: 10 })
     }
     this.Header()
     if (this.loadError.length > 0) {

@@ -103,6 +103,7 @@ import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPi
 import { BrowserSurfaceHost, CloudSyncSettings, openCloudBackupSettings } from 'platform';
 import {
   KEY_ACTIVE_HOST_ID,
+  localized,
   KEY_ACTIVE_HOST_NAME,
   KEY_NATIVE_DARK,
   KEY_THEME_MODE,
@@ -5456,6 +5457,13 @@ struct WebApp {
       // 鸿蒙原生界面不保留主 ArkWeb：卸载 Web 组件并清理启动/重试状态，
       // 避免隐藏 WebView 继续占用 render 进程（系统里出现第二个 DSHM 进程）。
       this.releaseWebViewForNative();
+      // 冷启动恢复原生偏好时，启动动作可能已先入 Web 的等待队列。
+      if (this.pendingLaunchAction.length > 0) {
+        const pending: string = this.pendingLaunchAction;
+        this.pendingLaunchAction = '';
+        AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', this.pendingOpenSessionId);
+        AppStorage.setOrCreate<string>('dshNativeLaunchAction', pending);
+      }
       return;
     }
     this.prepareWebViewForDsh();
@@ -6618,8 +6626,18 @@ struct WebApp {
     if (sid.length === 0) {
       return;
     }
+    this.dispatchOpenSession(sid, '');
+  }
+
+  /** 通知和卡片共用分流，原生模式不挂载主 Web，不能等待 Web 的 onPageEnd。 */
+  private dispatchOpenSession(sid: string, title: string): void {
+    if (this.uiStyle === 'harmony') {
+      AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', sid);
+      AppStorage.setOrCreate<string>('dshNativeLaunchAction', 'open-session');
+      return;
+    }
     this.pendingOpenSessionId = sid;
-    this.pendingOpenSessionTitle = '';
+    this.pendingOpenSessionTitle = title;
     this.dispatchWebAction('open-session');
   }
 
@@ -6764,6 +6782,8 @@ struct WebApp {
           const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
           const turn: number = Number(rec.turn);
           message = '任务执行中：' + title + (Number.isFinite(turn) && turn > 0 ? '（第 ' + turn + ' 轮）' : '');
+        } else if (rec.anyActive === true) {
+          message = localized(ctx, $r('app.string.mobile_task_other_active'));
         } else if (String(rec.state ?? '') === 'error') {
           message = '最近任务失败';
         } else if (String(rec.state ?? '') === 'done') {
@@ -6834,14 +6854,7 @@ struct WebApp {
       const title: string = AppStorage.get<string>('dshLaunchTitle') ?? '';
       AppStorage.setOrCreate<string>('dshLaunchSessionId', '');
       AppStorage.setOrCreate<string>('dshLaunchTitle', '');
-      if (this.uiStyle === 'harmony') {
-        AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', sid);
-        AppStorage.setOrCreate<string>('dshNativeLaunchAction', id);
-        return;
-      }
-      this.pendingOpenSessionId = sid;
-      this.pendingOpenSessionTitle = title;
-      this.dispatchWebAction(id);
+      this.dispatchOpenSession(sid, title);
       return;
     }
     if (id !== 'new-session') {

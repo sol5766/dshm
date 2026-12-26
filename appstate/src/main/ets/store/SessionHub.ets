@@ -594,6 +594,41 @@ export class SessionHub {
   private traceEnabled: boolean = true;
   private unknownTypes: string[] = [];
   private outboxList: OutboxEntry[] = [];
+  private mobileHostId: string = '';
+  private hostRevision: number = 0;
+  private parkedOutboxes: Map<string, OutboxEntry[]> = new Map<string, OutboxEntry[]>();
+
+  /** 切换手机代理目标时隔离待发文本与回执。相同主机重连保留会话和草稿。 */
+  bindMobileHost(id: string): void {
+    if (id === this.mobileHostId) {
+      return;
+    }
+    this.hostRevision++;
+    if (this.outboxList.length > 0) {
+      this.parkedOutboxes.set(this.mobileHostId, this.outboxList);
+    }
+    this.mobileHostId = id;
+    this.outboxList = this.parkedOutboxes.get(id) ?? [];
+    this.parkedOutboxes.delete(id);
+    this.stopRunWatch();
+    this.followEpoch++;
+    this.selectedSessionId = '';
+    this.selectedSubagentParentId = '';
+    this.selectedSubagentMode = '';
+    this.sessions = [];
+    this.commands = [];
+    this.commandsFor = '';
+    this.goalText = '';
+    this.goalNote = '';
+    this.trajectoryList = [];
+    this.pendingList = [];
+    this.attachmentList = [];
+    this.queuedItems = [];
+    this.jobs = [];
+    this.running = false;
+    this.turnSettling = false;
+    this.notify();
+  }
   private models: ModelOption[] = [];
   private defaultSelection: ModelSelection | undefined = undefined;
   private plugins: PluginItem[] = [];
@@ -2335,7 +2370,12 @@ export class SessionHub {
       this.notify();
       return undefined;
     }
+    const revision: number = this.hostRevision;
+    const selection: string = this.selectedSessionId;
     const result: RpcResult = await this.conn.call(SESSION_CREATE_ENDPOINT, args);
+    if (revision !== this.hostRevision) {
+      return undefined;
+    }
     if (!result.ok) {
       const failure = result.error;
       const code: string = failure === undefined ? 'unknown' : failure.code;
@@ -2348,6 +2388,9 @@ export class SessionHub {
     const sessionId: string | undefined = value === undefined ? undefined : getString(value, 'sessionId');
     this.record(`create ok ${sessionId === undefined ? '(无 sessionId)' : sessionId.substring(0, 12)}`);
     await this.refreshSessions();
+    if (revision !== this.hostRevision || selection !== this.selectedSessionId) {
+      return undefined;
+    }
     if (sessionId !== undefined && sessionId.length > 0) {
       await this.selectSession(sessionId);
     }
@@ -2365,7 +2408,11 @@ export class SessionHub {
       this.notify();
       return;
     }
+    const revision: number = this.hostRevision;
     const result: RpcResult = await this.conn.call(SESSION_LIST_ENDPOINT, args);
+    if (revision !== this.hostRevision) {
+      return;
+    }
     if (!result.ok) {
       const failure = result.error;
       const code: string = failure === undefined ? 'unknown' : failure.code;
@@ -2707,6 +2754,10 @@ export class SessionHub {
     this.runWatchTicks = 0;
     this.stopRunWatch();
     if (changed) {
+      this.commands = [];
+      this.commandsFor = '';
+      this.goalText = '';
+      this.goalNote = '';
       // 附件回执是**上一个会话的** Agent 作用域内的东西，切会话后一律失效。
       // 不清理会让用户以为附件还挂着，实际发送时被 Host 判为未知回执。
       this.attachmentList = [];
@@ -2951,7 +3002,11 @@ export class SessionHub {
       this.notify();
       return;
     }
+    const revision: number = this.hostRevision;
     const result: RpcResult = await this.conn.call(commandsListEndpoint(), payload);
+    if (revision !== this.hostRevision || this.selectedSessionId !== agentId) {
+      return;
+    }
     if (!result.ok) {
       const failure = result.error;
       const code: string = failure === undefined ? 'unknown' : failure.code;
@@ -2962,10 +3017,6 @@ export class SessionHub {
       return;
     }
     const list: CommandCandidate[] = projectCommands(result.value);
-    // 回包可能晚于一次切会话：只接受仍然对应当前会话的结果。
-    if (this.selectedSessionId !== agentId) {
-      return;
-    }
     this.commands = list;
     this.commandsFor = agentId;
     this.record(`commands ok ${list.length} 条`);
@@ -3941,12 +3992,8 @@ export class SessionHub {
     if (!this.unaryReady) {
       return noticeWith('offline', 'action', 'commands.execute');
     }
-    /*
-     * E219：这条端点要的是 **agentId**（权威契约：`commands/execute: agentId, line, submittedAttachments`），
-     * 不是会话 id。`commandsFor` 正是拉取命令目录时用的那个 agentId ⇒ 复用它。
-     * 没拉过目录就**不发请求**并如实说明（避免又拿一个 undefined 去撞上游的 TypeError）。
-     */
-    const agent: string = this.commandsFor;
+    // 与 commands/list 使用同一个目标。不能把上一次目录回包的作用域用在新会话上。
+    const agent: string = this.selectedSessionId;
     if (agent.length === 0) {
       return notice('command.not-loaded');
     }
@@ -4009,8 +4056,7 @@ export class SessionHub {
   /**
    * 读取**长期任务目标**（E242：官方 `ui-goal` 的目标栏）。
    *
-   * 【为什么用 `commandsFor` 当 agentId】契约里 `goals/get` 只要 `agentId`，而我们拉命令目录时
-   * 记下的 `commandsFor` 正是当前会话的 agentId（同族端点的作用域口径一致）。
+   * 与 commands/list 相同，agentId 取发起时选中的会话。
    * 【形状未确证】回复可能是 `{goal:{…}}`、`{goal:"…"}` 或直接含 `text/objective/title`
    * ⇒ 三种都试；都不中就把**真实顶层键**记账并如实告知，**不猜键名**。
    */
@@ -4020,7 +4066,7 @@ export class SessionHub {
       this.notify();
       return;
     }
-    const agent: string = this.commandsFor;
+    const agent: string = this.selectedSessionId;
     if (agent.length === 0) {
       this.goalText = '';
       this.goalNote = '目标取决于具体会话：请先选中一个会话。';
@@ -4035,7 +4081,11 @@ export class SessionHub {
       this.notify();
       return;
     }
+    const revision: number = this.hostRevision;
     const result: RpcResult = await this.conn.call(GOALS_GET_ENDPOINT, args);
+    if (revision !== this.hostRevision || agent !== this.selectedSessionId) {
+      return;
+    }
     if (!result.ok) {
       const f = result.error;
       const code: string = f === undefined ? 'unknown' : f.code;
@@ -4068,7 +4118,7 @@ export class SessionHub {
     if (!this.unaryReady) {
       return noticeWith('offline', 'action', 'goal.create');
     }
-    const agent: string = this.commandsFor.length > 0 ? this.commandsFor : this.selectedSessionId;
+    const agent: string = this.selectedSessionId;
     if (agent.length === 0) {
       return notice('goal.needs-session');
     }
@@ -4084,7 +4134,11 @@ export class SessionHub {
     if (args === undefined) {
       return noticeWith('contract.missing', 'endpoint', GOALS_CREATE_ENDPOINT);
     }
+    const revision: number = this.hostRevision;
     const result: RpcResult = await this.conn.call(GOALS_CREATE_ENDPOINT, args);
+    if (revision !== this.hostRevision || agent !== this.selectedSessionId) {
+      return notice('goal.needs-session');
+    }
     if (!result.ok) {
       const f = result.error;
       const code: string = f === undefined ? 'unknown' : f.code;
@@ -4520,7 +4574,8 @@ export class SessionHub {
    * @param bytes 精确字节数（仅用于界面展示）
    */
   async attachLocalFile(name: string, base64: string, bytes: number,
-    mediaType: string): Promise<AttachOutcome> {
+    mediaType: string, staged?: PendingAttachment[]): Promise<AttachOutcome> {
+    const revision: number = this.hostRevision;
     const agentId: string = this.selectedSessionId;
     if (agentId.length === 0) {
       return { ok: false, name: name, reason: '请先选择一个会话：附件回执绑定在会话作用域上。' };
@@ -4533,6 +4588,9 @@ export class SessionHub {
       return { ok: false, name: name, reason: '该 Host 不提供附件上传端点（兼容面上表里没有它）。' };
     }
     const result: RpcResult = await this.conn.call(fileUploadEndpoint(), payload);
+    if (revision !== this.hostRevision || agentId !== this.selectedSessionId) {
+      return { ok: false, name: name, reason: '请先选择一个会话再添加附件' };
+    }
     if (!result.ok) {
       const failure = result.error;
       const code: string = failure === undefined ? 'unknown' : failure.code;
@@ -4547,16 +4605,18 @@ export class SessionHub {
       this.record('upload ok 但缺 receiptId');
       return { ok: false, name: name, reason: '上传已返回，但没有回执 id（上游回复缺 receiptId）。' };
     }
-    const next: PendingAttachment[] = this.attachmentList.slice();
+    const next: PendingAttachment[] = staged ?? this.attachmentList.slice();
     next.push({
       receiptId: uploaded.receiptId,
       name: uploaded.file.name.length > 0 ? uploaded.file.name : name,
       bytes: uploaded.file.bytes > 0 ? uploaded.file.bytes : bytes,
       mediaType: mediaType
     });
-    this.attachmentList = next;
+    if (staged === undefined) {
+      this.attachmentList = next;
+      this.notify();
+    }
     this.record(`upload ok ${uploaded.file.name} ${uploaded.file.bytes}B`);
-    this.notify();
     return { ok: true, name: uploaded.file.name, reason: '' };
   }
 
@@ -4708,7 +4768,7 @@ export class SessionHub {
    * `requestId` 由客户端生成，用于把乐观回显与最终落盘消息对上（上游 `SessionPromptRequest`
    * 的 `requestId` 就是为这个用途存在的）。
    */
-  async sendPrompt(text: string, steerWhileBusy: boolean = false): Promise<boolean> {
+  async sendPrompt(text: string, steerWhileBusy: boolean = false, retryId: string = ''): Promise<boolean> {
     this.promptQueuedOffline = false;
     const sessionId: string = this.selectedSessionId;
     if (sessionId.length === 0) {
@@ -4720,7 +4780,7 @@ export class SessionHub {
     if (trimmed.trim().length === 0) {
       return false;
     }
-    const requestId: string = mintRequestId();
+    const requestId: string = retryId.length > 0 ? retryId : mintRequestId();
     if (!this.unaryReady) {
       // 【离线时**不**排队附件】回执是会话作用域的、且有生命周期
       // （进入某个 prompt 的收件箱后 Host 就回收它）。排队一条「等会儿再发」的
@@ -4745,13 +4805,27 @@ export class SessionHub {
     return this.promptQueuedOffline;
   }
 
+  newPromptId(): string {
+    return mintRequestId();
+  }
+
+  /** 首页重试沿用原会话和独立的附件清单，未送达时由首页保管，避免同时进离线队列。 */
+  async sendPreparedPrompt(sessionId: string, text: string, files: PendingAttachment[], requestId: string): Promise<boolean> {
+    if (!this.unaryReady || sessionId.length === 0 || this.selectedSessionId !== sessionId || text.trim().length === 0) {
+      return false;
+    }
+    return this.sendPromptNow(requestId, sessionId, text, PromptMode.QUEUE, files);
+  }
+
   private async sendPromptNow(requestId: string, sessionId: string, text: string,
-    mode: PromptMode = PromptMode.QUEUE): Promise<boolean> {
+    mode: PromptMode = PromptMode.QUEUE, staged?: PendingAttachment[]): Promise<boolean> {
+    const revision: number = this.hostRevision;
+    const files: PendingAttachment[] = staged ?? this.attachmentList;
     // 只把「属于本次会话」的附件带上：会话可能在入队后切换过，
     // 而回执绑定会话——带上别的会话的回执会被 Host 判为未知回执。
     const content: PromptContentPart[] = [textPart(text)];
-    for (let i = 0; i < this.attachmentList.length; i++) {
-      content.push(filePart(this.attachmentList[i].receiptId));
+    for (let i = 0; i < files.length; i++) {
+      content.push(filePart(files[i].receiptId));
     }
     const args: Object | undefined =
       promptPayload(requestId, sessionId, mode, content, '');
@@ -4761,13 +4835,19 @@ export class SessionHub {
       return false;
     }
     const result: RpcResult = await this.conn.call(SESSION_PROMPT_ENDPOINT, args);
-    if (result.ok && projectSessionPrompt(result.value).accepted) {
+    const accepted: boolean = result.ok && projectSessionPrompt(result.value).accepted;
+    if (revision !== this.hostRevision || sessionId !== this.selectedSessionId) {
+      return accepted;
+    }
+    if (accepted) {
       this.captureRunStart(text);
       this.running = true;
       this.startRunWatch();
       // 回执「成功进入收件箱」后即被 Host 回收，因此本地列表必须同时清空：
       // 留着它下次再发会被判为未知回执，而用户以为附件还在。
-      this.attachmentList = [];
+      if (staged === undefined) {
+        this.attachmentList = this.attachmentList.filter((item: PendingAttachment): boolean => files.indexOf(item) < 0);
+      }
       this.record(`prompt accepted ${requestId.substring(0, 8)}`);
       this.notify();
       return true;
@@ -4793,10 +4873,16 @@ export class SessionHub {
       return;
     }
     const queue: OutboxEntry[] = this.outboxList;
-    this.outboxList = [];
-    for (let i = 0; i < queue.length; i++) {
-      const entry: OutboxEntry = queue[i];
-      await this.sendPromptNow(entry.requestId, entry.sessionId, entry.text);
+    const revision: number = this.hostRevision;
+    while (queue.length > 0 && revision === this.hostRevision && this.unaryReady) {
+      const entry: OutboxEntry = queue[0];
+      const ok: boolean = await this.sendPromptNow(entry.requestId, entry.sessionId, entry.text, PromptMode.QUEUE, []);
+      if (!ok) {
+        break;
+      }
+      if (queue[0] === entry) {
+        queue.shift();
+      }
     }
     this.notify();
   }

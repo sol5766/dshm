@@ -361,7 +361,7 @@ export function joinConversationText(previous: string, next: string): string {
 }
 
 export function conversationEntryHash(entry: ConversationEntry): string {
-  let raw: string = entry.role + '|' + entry.body + '|' + entry.reasoning + '|' + entry.errors
+  let raw: string = entry.role + '|' + entry.model + '|' + entry.at + '|' + entry.body + '|' + entry.reasoning + '|' + entry.errors
     + '|' + (entry.streaming ? '1' : '0');
   for (let i = 0; i < entry.tools.length; i++) {
     const tool: TrajectoryItem = entry.tools[i];
@@ -493,10 +493,14 @@ export function greetingForHour(hour: number): string {
   return '晚上好';
 }
 
-export function homeComposerTopY(height: number): number {
-  const h: number = height > 0 ? height : 805.037;
-  const pad: number = Math.max(0, Math.min(110, (h - 491) * 0.35));
-  return Math.max(0, (h - 340 - pad) / 2);
+/** 紧凑模式下隐藏问候区，优先给输入卡与附件留出可滚动空间。 */
+export function compactHomeViewport(height: number, keyboardOpen: boolean): boolean {
+  return keyboardOpen || (height > 0 && height < 480);
+}
+
+/** 材质承载层上下各留 15vp 阴影，实际卡片对齐内容流中的占位。 */
+export function homeComposerTopY(placeholderTop: number): number {
+  return Math.max(0, placeholderTop - 15);
 }
 
 export function messageTime(at: number): string {

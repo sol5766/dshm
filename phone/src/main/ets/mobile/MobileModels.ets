@@ -87,6 +87,8 @@ export interface SessionGroup {
   cwd: string;
   label: string;
   sessions: SessionListItem[];
+  /** 分组下的可见行由 ListItemGroup 按需创建，数据源随同一分组复用。 */
+  rows: RowListDataSource<SessionListItem>;
 }
 
 /** 会话分组列表的懒加载数据源：分组重建时统一通知 LazyForEach 刷新。 */
@@ -157,9 +159,28 @@ export class ConversationRowDataSource implements IDataSource {
   }
 
   setData(items: ConversationRow[]): void {
+    const old: ConversationRow[] = this.items;
+    const common: number = Math.min(old.length, items.length);
+    let first: number = 0;
+    while (first < common && old[first].key === items[first].key &&
+      old[first].pending === items[first].pending) {
+      first++;
+    }
+    if (first === common && old.length === items.length) {
+      return;
+    }
     this.items = items;
     for (let i: number = 0; i < this.listeners.length; i++) {
-      this.listeners[i].onDataReloaded();
+      const listener: DataChangeListener = this.listeners[i];
+      if (first === old.length && items.length === old.length + 1) {
+        listener.onDataAdd(first);
+      } else if (first === items.length && old.length === items.length + 1) {
+        listener.onDataDelete(first);
+      } else if (first === old.length - 1 && old.length === items.length) {
+        listener.onDataChange(first);
+      } else {
+        listener.onDataReloaded();
+      }
     }
   }
 }

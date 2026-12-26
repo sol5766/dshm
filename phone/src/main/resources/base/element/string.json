@@ -1,6 +1,22 @@
 {
   "string": [
     {
+      "name": "mobile_task_other_active",
+      "value": "其他会话仍有任务执行中"
+    },
+    {
+      "name": "mobile_launch_local_required",
+      "value": "请切换到本机后重试"
+    },
+    {
+      "name": "mobile_send_failed",
+      "value": "发送失败，草稿已保留"
+    },
+    {
+      "name": "mobile_target_changed",
+      "value": "发送目标已切换，首页草稿已保留"
+    },
+    {
       "name": "perm_float_ball_reason",
       "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球"
     },

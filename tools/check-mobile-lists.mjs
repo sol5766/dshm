@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+/** 手机会话分组、搜索与首页紧凑布局。用实际 ArkTS 方法和可控时钟验证，不访问 Host。 */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
+
+const read = file => readFileSync(new URL('../phone/src/main/ets/mobile/' + file + '.ets', import.meta.url), 'utf8');
+const shell = read('MobileShell');
+const helpers = read('MobileHelpers');
+const models = read('MobileModels');
+
+function block(source, first, end) {
+  const i = source.indexOf(first);
+  const j = source.indexOf(end, i);
+  assert(i >= 0 && j > i, '找不到 ' + first);
+  return source.slice(i, j + end.length);
+}
+
+function checkView(page) {
+  const list = block(page, '  SessionsTab() {', '\n  }');
+  assert.match(list, /LazyForEach\(this\.sessionGroupSource,/);
+  assert.match(list, /ListItemGroup\(\{ header: this\.SessionGroupHeader\(group\) \}\)/);
+  assert.match(list, /if \(!this\.isGroupCollapsed\(group\)\)\s*\{\s*LazyForEach\(group\.rows,/);
+  assert.match(list, /\.swipeAction\(this\.sessionSwipeAction\(item\)\)/);
+  assert.match(list, /\.sticky\(StickyStyle\.Header\)/);
+  assert.match(list, /this\.sessionItemLazyKey\(item, index, group\.sessions\.length\)/);
+  assert.match(block(page, '  aboutToDisappear(): void {', '\n  }'), /this\.cancelSessionSearchTimers\(\)/);
+  assert.match(block(page, '  private onChromeLayoutChanged(', '\n  }'), /this\.cancelSessionSearchTimers\(\)/);
+  assert.match(page, /this\.sessionSearchOpen = false;\s*this\.cancelSessionSearchTimers\(\)/);
+  assert.match(page, /\.onSubmit\(\(\): void => \{ this\.onSessionQueryChanged\(true\); \}\)/);
+  assert.match(page, /if \(!this\.compactHome\(\)\) \{[\s\S]*?greetingForHour/);
+  assert.match(page, /homeComposerTopY\(Number\(newArea\.position\.y\)\)/);
+  assert.match(page, /\.barHeight\(this\.homeComposerBarHeight\(\)\)/);
+  assert.match(page, /\.height\(this\.compactHome\(\) \? 52 : 88\)/);
+}
+
+function checkLogic(page) {
+  const functions = ['pathKey', 'workspaceTail', 'isSubagentSession', 'sessionTitle', 'compactHomeViewport',
+    'homeComposerTopY'].map(name => block(helpers, 'function ' + name + '(', '\n}'));
+  const methods = ['workspaceTitleFor', 'findOrCreateGroup', 'rebuildGroups', 'sameSessionGroupRow',
+    'syncSessionGroupRows', 'sessionGroupLazyKey', 'sessionItemLazyKey', 'sessionGroupKey',
+    'isGroupCollapsed', 'toggleGroupCollapsed', 'setShowArchived', 'cancelSessionSearchTimers',
+    'applySessionQuery', 'onSessionQueryChanged', 'compactHome', 'homeComposerHasExtras',
+    'homeComposerBlockHeight', 'homeComposerBarHeight'].map(name => block(page, '  private ' + name + '(', '\n  }'));
+  const source = [...functions, block(models, 'class SessionGroupDataSource ', '\n}'),
+    block(models, 'class RowListDataSource<', '\n}'), 'class Shell {', ...methods, '}',
+    '({ shell: new Shell(), groups: new SessionGroupDataSource(), homeComposerTopY, compactHomeViewport })'];
+  const timers = new Map();
+  let serial = 0;
+  const clock = {
+    TAB_SESSIONS: 'sessions',
+    setTimeout(fn) { timers.set(++serial, fn); return serial; },
+    clearTimeout(id) { timers.delete(id); }
+  };
+  const { shell: state, groups, homeComposerTopY, compactHomeViewport } =
+    runInNewContext(stripTypeScriptTypes(source.join('\n')), clock);
+  const row = (id, cwd, title) => ({ id, cwd, title, origin: '', parentSessionId: '', updatedAt: 1 });
+  const sessions = [row('a', '/A', 'Alpha'), row('b', '/A/', 'Beta'), row('c', '/C', 'Gamma'),
+    { ...row('child', '/A', 'Gamma'), parentSessionId: 'b' }];
+  const workspaceRows = [{ path: '/A/', title: 'first' }, { path: '/A', title: 'duplicate' },
+    { path: '/empty', title: 'empty' }];
+  const archived = ['a', 'b'];
+  Object.assign(state, {
+    tab: 'sessions', detailOpen: false, sessionSearchOpen: true, sessionQueryTimer: -1, sessionFocusTimer: -1,
+    sessionQuery: '', appliedSessionQuery: '', groupsVersion: 0, sessionGroups: [], archivedGroups: [],
+    showArchived: false, collapsedGroupKeys: [], pendingArchivedIds: ['b'], pendingUnarchivedIds: ['a', 'b'],
+    sessionGroupSource: groups, snap: { workspaceRows, sessions, archivedSessionIds: archived },
+    shortHomeViewport: false, keyboardOpen: false, homeInput: { files: [], plan: false, goal: '' }
+  });
+  const refresh = () => state.rebuildGroups(state.snap.sessions, archived);
+  refresh();
+  assert.equal(groups.totalCount(), 3, '保留空工作区并合并重复路径');
+  assert.equal(groups.getData(0).label, 'first');
+  assert.equal(groups.getData(1).rows.totalCount(), 0);
+  assert.equal(groups.getData(2).rows.getData(0).id, 'c');
+  assert.equal(state.activeSessionCountValue, 2);
+  assert.equal(state.archivedSessionCountValue, 1);
+  const first = groups.getData(0);
+  const key = state.sessionGroupLazyKey(first);
+  const itemKey = state.sessionItemLazyKey(first.rows.getData(0), 0, 1);
+  let reloads = 0;
+  first.rows.registerDataChangeListener({ onDataReloaded() { reloads++; } });
+  state.snap.sessions = sessions.map(s => ({ ...s }));
+  refresh();
+  assert.equal(reloads, 0, '无关快照不能重建组内列表');
+  state.snap.sessions = [{ ...sessions[0], title: 'Alpha-2' }, ...sessions.slice(1)];
+  refresh();
+  assert.equal(groups.getData(0).rows, first.rows);
+  assert.equal(reloads, 1);
+  assert.equal(state.sessionGroupLazyKey(groups.getData(0)), key);
+  assert.notEqual(state.sessionItemLazyKey(first.rows.getData(0), 0, 1), itemKey);
+  state.toggleGroupCollapsed(first);
+  assert.notEqual(state.sessionGroupLazyKey(first), key);
+  state.setShowArchived(true);
+  assert.equal(groups.getData(0).rows.getData(0).id, 'b');
+  assert.equal(state.isGroupCollapsed(groups.getData(0)), false);
+  state.setShowArchived(false);
+  assert.equal(state.isGroupCollapsed(groups.getData(0)), true);
+
+  const type = query => { state.sessionQuery = query; state.onSessionQueryChanged(); };
+  type('G');
+  type('Ga');
+  type('  GAMMA ');
+  assert.equal(timers.size, 1, '连续输入仅保留最后一次筛选');
+  state.snap.sessions = state.snap.sessions.slice();
+  refresh();
+  assert.equal(groups.totalCount(), 3, '等待期间快照不得提前套用输入框的查询');
+  for (const [id, fn] of timers) { timers.delete(id); fn(); }
+  assert.equal(groups.totalCount(), 1);
+  assert.equal(groups.getData(0).rows.getData(0).id, 'c');
+  type('b');
+  type('');
+  assert.equal(timers.size, 0);
+  assert.equal(groups.totalCount(), 3, '清空即时恢复');
+  type('/A');
+  state.onSessionQueryChanged(true);
+  assert.equal(timers.size, 0);
+  assert.equal(groups.totalCount(), 1, '提交搜索立即生效');
+  type('c');
+  state.sessionFocusTimer = clock.setTimeout(() => assert.fail('退出后抢焦点'));
+  state.cancelSessionSearchTimers();
+  assert.equal(timers.size, 0);
+
+  type('');
+  state.snap.sessions = Array.from({ length: 5000 }, (_, i) => row(String(i), '/large', 'row ' + i));
+  refresh();
+  const large = groups.getData(2);
+  assert.equal(large.rows.totalCount(), 5000);
+  assert.equal(large.rows.getData(4999).id, '4999');
+  assert(state.sessionGroupLazyKey(large).length < 100, '外层键不得串接全部标题');
+  assert.equal(compactHomeViewport(360, false), true);
+  assert.equal(compactHomeViewport(805, false), false);
+  assert.equal(state.homeComposerBlockHeight(), 244);
+  state.keyboardOpen = true;
+  assert.equal(state.compactHome(), true);
+  assert.equal(state.homeComposerBlockHeight(), 198);
+  state.homeInput.plan = true;
+  assert.equal(state.homeComposerBlockHeight(), 244);
+  assert.equal(state.homeComposerBarHeight(), 274);
+  for (const top of [18, 193, 270]) assert.equal(homeComposerTopY(top) + 15, top);
+}
+
+checkView(shell);
+checkLogic(shell);
+if (process.argv.includes('--self-test')) {
+  const mutations = [
+    [checkView, 'LazyForEach(group.rows,', 'ForEach(group.sessions,'],
+    [checkView, '.sticky(StickyStyle.Header)', ''],
+    [checkView, 'Number(newArea.position.y)', '491'],
+    [checkLogic, 'archived.delete(this.pendingUnarchivedIds[i])', 'archived.add(this.pendingUnarchivedIds[i])'],
+    [checkLogic, 'query: string = this.appliedSessionQuery;', 'query: string = this.sessionQuery;'],
+    [checkLogic, 'this.shortHomeViewport || this.keyboardOpen', 'this.shortHomeViewport']
+  ];
+  for (const [check, before, after] of mutations) {
+    const mutant = shell.replace(before, after);
+    assert.notEqual(mutant, shell, '变异未生效 ' + before);
+    assert.throws(() => check(mutant), '未检出回归 ' + before);
+  }
+}
+console.log('通过手机会话搜索、归档与折叠、组内懒加载、紧凑输入卡检查');

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import path from 'node:path';
+// 这里模拟设备上的 /files 目录，Windows 宿主机也必须使用 POSIX 分隔符。
+import { posix as path } from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 

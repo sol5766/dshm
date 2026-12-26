@@ -83,7 +83,6 @@ import type {
   HubSubscriber,
   ModelOption,
   PendingAttachment,
-  PendingChoice,
   PendingItem,
   PermissionOption,
   SettingInputResult,
@@ -111,6 +110,7 @@ import {
   KEY_LOCAL_HOST_WORKSPACE,
   KEY_NATIVE_DARK,
   KEY_THEME_MODE,
+  localized,
   BackgroundTransfer,
   LocalPrefs,
   CachedPermissionOption,
@@ -142,6 +142,7 @@ import { MobileHostClient } from './MobileHostClient';
 import type { MobileHostInfo } from './MobileHostClient';
 import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
 import { MarkdownView } from './MarkdownView';
+import { MobileQuestionCard, questionDraftFor } from './MobileQuestionCard';
 import { AboutPanel } from '../view/AboutPanel';
 
 import {
@@ -211,6 +212,7 @@ import {
   greetingForHour,
   headsetVoiceEnabled,
   headsetVoiceText,
+  compactHomeViewport,
   homeComposerTopY,
   homeStagedMeta,
   hostIdValue,
@@ -240,6 +242,59 @@ import {
   workspaceTail
 } from './MobileHelpers';
 
+interface MobileSessionLaunch {
+  action: string;
+  sessionId: string;
+  hostId: string;
+  refreshing: boolean;
+}
+
+@Observed
+class MobileTextDraft {
+  text: string = '';
+  version: number = 0;
+  private requestId: string = '';
+  private requestFiles: string = '';
+
+  markEdited(): void {
+    this.version++;
+    this.requestId = '';
+  }
+
+  promptId(hub: SessionHub, files: string = ''): string {
+    if (!this.requestId || this.requestFiles !== files) {
+      this.requestId = hub.newPromptId();
+      this.requestFiles = files;
+    }
+    return this.requestId;
+  }
+
+  edit(next: string): void {
+    if (next !== this.text) {
+      this.markEdited();
+      this.text = next;
+    }
+  }
+
+  acknowledge(version: number): void {
+    if (this.version === version) {
+      this.edit('');
+    }
+  }
+}
+
+@Observed
+class MobileHomeDraft extends MobileTextDraft {
+  files: PickedFile[] = [];
+  goal: string = '';
+  plan: boolean = false;
+  retrySession: string = '';
+  workspace: string = '';
+  appliedGoal: string = '';
+  appliedPlan: boolean = false;
+  appliedPreset: string = '';
+}
+
 @Component
 export struct MobileShell {
   /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
@@ -251,7 +306,7 @@ export struct MobileShell {
   /** 底部系统避让高度（vp）；WebApp 已持有该读数，原生壳沿用同一安全区 */
   @Prop bottomInset: number = 0;
   /** 软键盘是否打开（由 WebApp 的 avoidAreaChange 同步）；打开时隐藏底部四页签 */
-  @Prop keyboardOpen: boolean = false;
+  @Prop @Watch('onComposerKeyboardChanged') keyboardOpen: boolean = false;
   /** 切换到另一套界面风格（由 WebApp 落盘并切换可见性） */
   onSwitchStyle: (style: string) => void = (_style: string): void => {};
   /** 通知宿主重新断言状态栏外观（明亮/暗黑主题切换后同步系统栏） */
@@ -278,6 +333,7 @@ export struct MobileShell {
   /** WebApp 转交的快捷方式动作（phone 原生界面不加载 Web DOM，改由本壳执行）。 */
   @StorageProp('dshNativeLaunchAction') @Watch('onNativeLaunchActionChanged')
   private nativeLaunchAction: string = '';
+  private pendingNativeLaunch: MobileSessionLaunch | undefined = undefined;
 
   @State private snap: HubSnapshot = SessionHub.shared().snapshot();
   /** API 26 沉浸光感可用（不可用时回退到渐变/模糊兜底样式） */
@@ -301,10 +357,17 @@ export struct MobileShell {
   @State private expandedTools: string[] = [];
   /** 会话详情是否停在底部；停在底部时新消息自动跟随，否则只提示有新内容。 */
   @State private detailAtBottom: boolean = true;
+  private detailScrolling: boolean = false;
   @State private detailHasNew: boolean = false;
   /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
   @State private streamDotPulse: number = 1;
-  @State private draft: string = '';
+  @State private sessionInput: MobileTextDraft = new MobileTextDraft();
+  @State private homeInput: MobileHomeDraft = new MobileHomeDraft();
+  private sessionDrafts: Map<string, MobileTextDraft> = new Map<string, MobileTextDraft>();
+  private homeDrafts: Map<string, MobileHomeDraft> = new Map<string, MobileHomeDraft>();
+  private composerKey: string = '';
+  private composerHost: string = '';
+  private composerSession: string = '';
   @State private sending: boolean = false;
   @State private notice: string = '';
   @State private sessionGroups: SessionGroup[] = [];
@@ -428,11 +491,8 @@ export struct MobileShell {
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
   /** 首页输入卡暂存的本地附件（发送时才创建会话并上传）。 */
-  @State private homeStagedFiles: PickedFile[] = [];
   @State private homeAttachBusy: boolean = false;
   /** 首页下一条新会话的会话指令：计划模式与长期目标。 */
-  @State private homePlanNext: boolean = false;
-  @State private homeGoalNext: string = '';
   @State private homeGoalDraft: string = '';
   /** 添加菜单逐项入场进度（0..6）。 */
   @State private composerRevealStep: number = 0;
@@ -611,6 +671,9 @@ export struct MobileShell {
   @State private modelFlowOffsetY: number = 0;
   @State private modelFlowFlipping: boolean = false;
   @State private sessionQuery: string = '';
+  @State private appliedSessionQuery: string = '';
+  private sessionQueryTimer: number = -1;
+  private sessionFocusTimer: number = -1;
   @State private sessionSearchOpen: boolean = false;
   @State private pendingArchivedIds: string[] = [];
   @State private pendingUnarchivedIds: string[] = [];
@@ -635,7 +698,7 @@ export struct MobileShell {
       this.snapshotDirty = true;
       return;
     }
-    // 合并短时间内的多次快照通知（事件流/流式帧），按约一帧的节奏批量刷新 UI。
+    // 合并 80ms 内的快照通知，批量刷新界面。
     this.pendingSnapshot = snapshot;
     if (this.snapshotFlushTimer >= 0) {
       return;
@@ -722,6 +785,8 @@ export struct MobileShell {
   private meScroller: Scroller = new Scroller();
   private detailScroller: Scroller = new Scroller();
   private detailScrollKey: string = '';
+  // 保存 Hub 发布的原始数组引用，避免把 ArkUI 的 @State 代理和原始值相比。
+  private previousSnapshot: HubSnapshot | undefined = undefined;
   private readAloud: ReadAloud = ReadAloud.sharedInstance();
   private readTimer: number = -1;
   private taskPollTimer: number = -1;
@@ -731,8 +796,8 @@ export struct MobileShell {
   /** 刚弹出的一小段时间内锁住浮层内容，避免连续点击的第二下落到正在滑入的页面控件上 */
   @State private sheetInputLocked: boolean = false;
   private sheetInputTimer: number = -1;
-  /** 首页输入浮层上一次布局高度（vp）：用于判断视口高度变化并驱动输入卡位置过渡。 */
-  private homeOverlayHeight: number = 0;
+  /** 仅在短视口分界变化时更新布局，键盘状态由 WebApp 提供。 */
+  @State private shortHomeViewport: boolean = false;
   /** 首页输入卡顶部位置（vp）：绝对定位，显式动画过渡，避免随窗口 RESIZE 的原生布局动画抖动。 */
   @State private homeComposerY: number = -1;
   /** 首页纵向滚动偏移：让输入卡材质承载层跟着内容一起滚动。 */
@@ -758,6 +823,7 @@ export struct MobileShell {
     this.materialSupported = immersiveMaterialSupported();
     BackgroundTransfer.init();
     this.backgroundTransferEnabled = BackgroundTransfer.enabled();
+    this.bindComposerHost();
     this.hub.subscribe(this.listener);
     this.applySnapshot(this.hub.snapshot());
     this.startTaskPoll();
@@ -786,6 +852,7 @@ export struct MobileShell {
     if (id.length === 0) {
       return;
     }
+    this.pendingNativeLaunch = undefined;
     AppStorage.setOrCreate<string>('dshNativeLaunchAction', '');
     if (id === 'new-session') {
       this.tab = TAB_HOME;
@@ -793,69 +860,104 @@ export struct MobileShell {
       this.notice = '';
       return;
     }
-    if (id === 'open-session') {
-      const sid: string = AppStorage.get<string>('dshNativeLaunchSessionId') ?? '';
-      AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', '');
-      let target: SessionListItem | undefined = undefined;
-      for (let i = 0; i < this.snap.sessions.length; i++) {
-        if (this.snap.sessions[i].id === sid) {
-          target = this.snap.sessions[i];
-          break;
-        }
-      }
-      if (target !== undefined) {
-        this.openSession(target);
-      } else {
-        this.notice = '找不到对应会话';
-      }
-      return;
-    }
-    if (id === 'open-last-session') {
-      let target: SessionListItem | undefined = undefined;
-      const activeSid: string = AppStorage.get<string>('dshActiveSessionId') ?? '';
-      let latestAt: number = -1;
-      for (let i = 0; i < this.snap.sessions.length; i++) {
-        const row: SessionListItem = this.snap.sessions[i];
-        if (row.origin === 'subagent') {
-          continue;
-        }
-        if (activeSid.length > 0 && row.id === activeSid) {
-          target = row;
-          break;
-        }
-        if (target === undefined || row.updatedAt > latestAt) {
-          target = row;
-          latestAt = row.updatedAt;
-        }
-      }
-      if (target !== undefined) {
-        this.openSession(target);
-      } else {
-        this.notice = '暂无最近会话';
-      }
-      return;
-    }
     if (id === 'open-task-status') {
       this.showNativeTaskStatus();
       return;
     }
+    if (id !== 'open-session' && id !== 'open-last-session' && id !== 'stop-task') {
+      return;
+    }
+    const sid: string = id === 'open-last-session'
+      ? (AppStorage.get<string>('dshActiveSessionId') ?? '')
+      : (AppStorage.get<string>('dshNativeLaunchSessionId') ?? '');
+    AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', '');
+    // 通知和桌面卡片来自本机 task-state / card-state，不可把它们的会话 ID 投向远端。
+    if (id !== 'open-last-session' && this.activeHostId.length > 0) {
+      this.notice = localized(getContext(this), $r('app.string.mobile_launch_local_required'));
+      return;
+    }
+    this.pendingNativeLaunch = {
+      action: id, sessionId: sid, hostId: this.activeHostId, refreshing: false
+    };
+    this.resolveNativeLaunch();
+  }
+
+  /** 首次连接先公布 LIVE，再加载列表。等待连接完成，缺项最多主动补拉一次。 */
+  private resolveNativeLaunch(afterRefresh: boolean = false): void {
+    const launch: MobileSessionLaunch | undefined = this.pendingNativeLaunch;
+    if (launch === undefined || !this.active || !this.appForegroundActive) {
+      return;
+    }
+    if (launch.hostId !== this.activeHostId) {
+      this.pendingNativeLaunch = undefined;
+      return;
+    }
+    if (this.connectBusy || this.launchUrl.length === 0 ||
+      this.connectedKey !== `${this.launchUrl}|${this.activeHostId}`) {
+      return;
+    }
+    // this.snap 可能还在等待合并刷新，必须以当前连接的最新快照为准。
+    const latest: HubSnapshot = this.hub.snapshot();
+    if (!latest.connected) {
+      return;
+    }
+    const id: string = launch.action;
     if (id === 'stop-task') {
-      const overrideSid: string = AppStorage.get<string>('dshNativeLaunchSessionId') ?? '';
-      AppStorage.setOrCreate<string>('dshNativeLaunchSessionId', '');
-      const sid: string = overrideSid.length > 0 ? overrideSid : this.snap.selectedSessionId;
+      this.pendingNativeLaunch = undefined;
+      const sid: string = launch.sessionId.length > 0 ? launch.sessionId : latest.selectedSessionId;
       if (sid.length === 0) {
         this.notice = '当前没有可停止的任务';
         return;
       }
       this.hub.cancelTurn(sid).then((ok: boolean): void => {
         if (!ok) {
-          const fresh = this.hub.snapshot();
+          const fresh: HubSnapshot = this.hub.snapshot();
           this.notice = fresh.lastError.length > 0 ? fresh.lastError : '停止任务失败';
         }
       }).catch((_err: Object): void => {
         this.notice = '停止任务失败';
       });
+      return;
     }
+    let target: SessionListItem | undefined = undefined;
+    for (let i = 0; i < latest.sessions.length; i++) {
+      const row: SessionListItem = latest.sessions[i];
+      if (id === 'open-last-session' && row.origin === 'subagent') {
+        continue;
+      }
+      if (launch.sessionId.length > 0 && row.id === launch.sessionId) {
+        target = row;
+        break;
+      }
+      if (id === 'open-last-session' && (target === undefined || row.updatedAt > target.updatedAt)) {
+        target = row;
+      }
+    }
+    if (target !== undefined) {
+      this.pendingNativeLaunch = undefined;
+      this.openSession(target);
+      return;
+    }
+    if (afterRefresh) {
+      this.pendingNativeLaunch = undefined;
+      this.notice = id === 'open-session' ? '找不到对应会话' : '暂无最近会话';
+      return;
+    }
+    if (launch.refreshing) {
+      return;
+    }
+    launch.refreshing = true;
+    this.hub.refreshSessions().then((): void => {
+      if (this.pendingNativeLaunch === launch) {
+        launch.refreshing = false;
+        this.resolveNativeLaunch(true);
+      }
+    }).catch((_err: Object): void => {
+      if (this.pendingNativeLaunch === launch) {
+        this.pendingNativeLaunch = undefined;
+        this.notice = this.hub.snapshot().lastError;
+      }
+    });
   }
 
   /** 读 task-state.json 并用系统 Toast + 页内提示告知任务状态。 */
@@ -870,6 +972,8 @@ export struct MobileShell {
           const title: string = String(rec.title ?? '').length > 0 ? String(rec.title) : 'DSHM 任务';
           const turn: number = Number(rec.turn);
           message = '任务执行中：' + title + (Number.isFinite(turn) && turn > 0 ? '（第 ' + turn + ' 轮）' : '');
+        } else if (rec.anyActive === true) {
+          message = localized(ctx, $r('app.string.mobile_task_other_active'));
         } else if (String(rec.state ?? '') === 'error') {
           message = '最近任务失败';
         } else if (String(rec.state ?? '') === 'done') {
@@ -884,7 +988,9 @@ export struct MobileShell {
   }
 
   aboutToDisappear(): void {
+    this.pendingNativeLaunch = undefined;
     this.hub.unsubscribe(this.listener);
+    this.cancelSessionSearchTimers();
     if (this.snapshotFlushTimer >= 0) {
       clearTimeout(this.snapshotFlushTimer);
       this.snapshotFlushTimer = -1;
@@ -974,12 +1080,8 @@ export struct MobileShell {
     if (this.tab === TAB_ME) {
       this.refreshAccountHeader();
     }
-    this.hub.resumeAfterForeground().then((): void => {
-      if (this.detailOpen) {
-        this.detailScrollKey = '';
-        this.scrollConversationToBottom();
-      }
-    }).catch((_err: Object) => {});
+    // 恢复后由 applySnapshot 根据实际可见内容和用户的贴底状态决定是否跟随。
+    this.hub.resumeAfterForeground().catch((_err: Object) => {});
   }
 
   private syncThemeModeLabel(): void {
@@ -2231,6 +2333,7 @@ export struct MobileShell {
 
   private onActiveChanged(): void {
     if (!this.active) {
+      this.pendingNativeLaunch = undefined;
       this.stopReadAloud();
       return;
     }
@@ -2279,6 +2382,11 @@ export struct MobileShell {
    * 等本帧 HDS 布局完成后再让宿主把明亮状态栏（深色图标）补回来。
    */
   private onChromeLayoutChanged(): void {
+    if (this.tab !== TAB_SESSIONS || this.detailOpen) {
+      this.cancelSessionSearchTimers();
+    } else if (this.sessionSearchOpen) {
+      this.onSessionQueryChanged(true);
+    }
     this.syncDetailTitleAnimation();
     setTimeout(() => {
       this.onNeedLightChrome();
@@ -2382,6 +2490,9 @@ export struct MobileShell {
   }
 
   private onLaunchUrlChanged(): void {
+    if (this.connectedKey.length > 0) {
+      this.pendingNativeLaunch = undefined;
+    }
     this.cachedLocalWorkspaceRead = false;
     if (this.launchUrl.length === 0) {
       return;
@@ -2394,6 +2505,8 @@ export struct MobileShell {
   }
 
   private onActiveHostStorageChanged(): void {
+    this.bindComposerHost();
+    this.pendingNativeLaunch = undefined;
     if (!this.active) {
       // 非激活期间主机变了：下次显示时按新主机重连
       this.connectedKey = '';
@@ -2404,18 +2517,44 @@ export struct MobileShell {
 
   private applySnapshot(snapshot: HubSnapshot): void {
     const selectionChanged: boolean = snapshot.selectedSessionId !== this.lastSelectedSession;
-    this.entriesReady = false;
-    this.pendingReady = false;
-    this.derivedReady = false;
-    this.modelGroupsReady = false;
+    const previous: HubSnapshot | undefined = this.previousSnapshot;
+    this.previousSnapshot = snapshot;
+    const historyChanged: boolean = selectionChanged || !previous || previous.trajectory !== snapshot.trajectory;
+    const pendingChanged: boolean = selectionChanged || !previous || previous.pending !== snapshot.pending;
+    const settingsChanged: boolean = !previous || previous.settings !== snapshot.settings;
+    const tasksChanged: boolean = historyChanged || !previous || previous.sessions !== snapshot.sessions ||
+      previous.running !== snapshot.running;
+    if (selectionChanged) {
+      this.cachedEntries = [];
+      this.cachedPending = [];
+    }
+    if (historyChanged) {
+      this.entriesReady = false;
+    }
+    if (pendingChanged) {
+      this.pendingReady = false;
+    }
+    if (tasksChanged || settingsChanged || !previous || previous.plugins !== snapshot.plugins) {
+      this.derivedReady = false;
+    }
+    if (!previous || previous.models !== snapshot.models) {
+      this.modelGroupsReady = false;
+    }
     this.snapshotVersion++;
     this.snap = snapshot;
-    this.syncChatTypography();
+    this.selectComposer(snapshot.selectedSessionId);
+    const oldBody: number = this.chatBodyFontSize;
+    const oldCode: number = this.chatCodeFontSize;
+    if (settingsChanged) {
+      this.syncChatTypography();
+      this.rebuildMeRows();
+      this.rebuildSettingRows();
+    }
     this.publishActiveSession(snapshot);
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
-    this.rebuildTaskRows();
-    this.rebuildMeRows();
-    this.rebuildSettingRows();
+    if (tasksChanged) {
+      this.rebuildTaskRows();
+    }
     if (selectionChanged) {
       this.lastSelectedSession = snapshot.selectedSessionId;
       this.optimisticSessionPermissionActive = false;
@@ -2453,9 +2592,24 @@ export struct MobileShell {
       this.hub.refreshPermissionCatalog().catch((_err: Object) => {});
       this.hub.refreshSettings().catch((_err: Object) => {});
     }
-    if (this.detailOpen) {
-      const key: string = `${snapshot.selectedSessionId}:${snapshot.trajectory.length}`;
-      if (key !== this.detailScrollKey) {
+    if (this.detailOpen && (historyChanged || pendingChanged ||
+      oldBody !== this.chatBodyFontSize || oldCode !== this.chatCodeFontSize)) {
+      this.rebuildConversationRows();
+      const entries: ConversationEntry[] = this.conversationEntries();
+      const pending: PendingItem[] = this.pendingForSelected();
+      const tail: string = entries.length > 0 ? entries[entries.length - 1].key : '';
+      const key: string = `${snapshot.selectedSessionId}:${entries.length}:${tail}`;
+      let added: boolean = false;
+      if (pendingChanged) {
+        for (let i = 0; i < pending.length; i++) {
+          const id: string = pending[i].id;
+          if (!previous || !previous.pending.some((item: PendingItem): boolean => item.id === id)) {
+            added = true;
+            break;
+          }
+        }
+      }
+      if (key !== this.detailScrollKey || added) {
         this.detailScrollKey = key;
         if (this.detailAtBottom) {
           this.scrollConversationToBottom();
@@ -2464,9 +2618,7 @@ export struct MobileShell {
         }
       }
     }
-    if (this.detailOpen) {
-      this.rebuildConversationRows();
-    }
+    this.resolveNativeLaunch();
   }
 
   private isReasoningExpanded(id: string): boolean {
@@ -2499,6 +2651,12 @@ export struct MobileShell {
     this.expandedTools = next;
   }
 
+  private onComposerKeyboardChanged(): void {
+    if (this.active && this.detailOpen && this.detailAtBottom) {
+      this.scrollConversationToBottom();
+    }
+  }
+
   private scrollConversationToBottomNow(): void {
     this.detailAtBottom = true;
     this.detailHasNew = false;
@@ -2516,9 +2674,10 @@ export struct MobileShell {
       clearTimeout(this.detailScrollTimer);
       this.detailScrollTimer = -1;
     }
+    const sessionId: string = this.snap.selectedSessionId;
     this.detailScrollTimer = setTimeout((): void => {
       this.detailScrollTimer = -1;
-      if (!this.detailOpen) {
+      if (!this.detailOpen || !this.detailAtBottom || sessionId !== this.snap.selectedSessionId) {
         return;
       }
       const total: number = this.conversationEntries().length + this.pendingForSelected().length;
@@ -2727,19 +2886,21 @@ export struct MobileShell {
     return tail.length > 0 ? tail : (path.length > 0 ? path : '未分组工作区');
   }
 
-  private findOrCreateGroup(groups: SessionGroup[], cwd: string, title: string): SessionGroup {
+  private findOrCreateGroup(groups: SessionGroup[], index: Map<string, SessionGroup>,
+    cwd: string, title: string): SessionGroup {
     const key: string = pathKey(cwd);
-    for (let i = 0; i < groups.length; i++) {
-      if (pathKey(groups[i].cwd) === key) {
-        return groups[i];
-      }
+    const found: SessionGroup | undefined = index.get(key);
+    if (found !== undefined) {
+      return found;
     }
     const created: SessionGroup = {
       cwd: cwd,
       label: title.length > 0 ? title : this.workspaceTitleFor(cwd),
-      sessions: []
+      sessions: [],
+      rows: new RowListDataSource<SessionListItem>()
     };
     groups.push(created);
+    index.set(key, created);
     return created;
   }
 
@@ -2748,7 +2909,7 @@ export struct MobileShell {
     const archivedKey: string = archivedIds.join('|');
     if (this.lastGroupsSessions === sessions && this.lastGroupsArchived === archivedIds
       && this.lastGroupsWorkspace === this.snap.workspaceRows
-      && this.lastGroupsQuery === this.sessionQuery
+      && this.lastGroupsQuery === this.appliedSessionQuery
       && this.lastGroupsOverride === overrideKey
       && this.lastGroupsArchivedKey === archivedKey) {
       return;
@@ -2756,86 +2917,62 @@ export struct MobileShell {
     this.lastGroupsSessions = sessions;
     this.lastGroupsArchived = archivedIds;
     this.lastGroupsWorkspace = this.snap.workspaceRows;
-    this.lastGroupsQuery = this.sessionQuery;
+    this.lastGroupsQuery = this.appliedSessionQuery;
     this.lastGroupsOverride = overrideKey;
     this.lastGroupsArchivedKey = archivedKey;
     const activeGroups: SessionGroup[] = [];
     const archivedGroups: SessionGroup[] = [];
-    const query: string = this.sessionQuery.trim().toLowerCase();
-    // 原生工作区注册表锚定分组：每个工作区目录一组，空工作区也如实显示 0 个会话
+    const query: string = this.appliedSessionQuery;
+    const activeIndex: Map<string, SessionGroup> = new Map<string, SessionGroup>();
+    const archiveIndex: Map<string, SessionGroup> = new Map<string, SessionGroup>();
+    // 保持工作区注册顺序及空工作区，搜索时仅建立命中的分组。
     if (query.length === 0) {
-      for (let i = 0; i < this.snap.workspaceRows.length; i++) {
+      for (let i: number = 0; i < this.snap.workspaceRows.length; i++) {
         const row: WorkspaceRow = this.snap.workspaceRows[i];
-        const existingKey: string = pathKey(row.path);
-        let exists: boolean = false;
-        for (let j = 0; j < activeGroups.length; j++) {
-          if (pathKey(activeGroups[j].cwd) === existingKey) {
-            exists = true;
-            break;
-          }
-        }
-        if (!exists) {
-          activeGroups.push({
-            cwd: row.path,
-            label: row.title.length > 0 ? row.title : this.workspaceTitleFor(row.path),
-            sessions: []
-          });
-        }
+        this.findOrCreateGroup(activeGroups, activeIndex, row.path, row.title);
       }
     }
-    for (let i = 0; i < sessions.length; i++) {
+    const archived: Set<string> = new Set<string>(archivedIds);
+    for (let i: number = 0; i < this.pendingUnarchivedIds.length; i++) {
+      archived.delete(this.pendingUnarchivedIds[i]);
+    }
+    for (let i: number = 0; i < this.pendingArchivedIds.length; i++) {
+      archived.add(this.pendingArchivedIds[i]);
+    }
+    let activeCount: number = 0;
+    let archivedCount: number = 0;
+    for (let i: number = 0; i < sessions.length; i++) {
       const item: SessionListItem = sessions[i];
-      // 子智能体会话归任务页，不作为工作区普通会话重复显示
       if (isSubagentSession(item)) {
         continue;
       }
-      const listedArchived: boolean = archivedIds.indexOf(item.id) >= 0;
-      const isArchived: boolean = this.pendingArchivedIds.indexOf(item.id) >= 0
-        ? true
-        : (this.pendingUnarchivedIds.indexOf(item.id) >= 0 ? false : listedArchived);
-      if (query.length > 0) {
-        const haystack: string = `${sessionTitle(item)} ${item.cwd}`.toLowerCase();
-        if (haystack.indexOf(query) < 0) {
-          continue;
-        }
+      if (query.length > 0 && `${sessionTitle(item)} ${item.cwd}`.toLowerCase().indexOf(query) < 0) {
+        continue;
       }
-      const groups: SessionGroup[] = isArchived ? archivedGroups : activeGroups;
-      const cwd: string = item.cwd.length > 0 ? item.cwd : '';
-      const group: SessionGroup = this.findOrCreateGroup(groups, cwd, '');
-      group.sessions.push(item);
-    }
-    if (query.length > 0) {
-      for (let i = activeGroups.length - 1; i >= 0; i--) {
-        if (activeGroups[i].sessions.length === 0) {
-          activeGroups.splice(i, 1);
-        }
-      }
-      for (let i = archivedGroups.length - 1; i >= 0; i--) {
-        if (archivedGroups[i].sessions.length === 0) {
-          archivedGroups.splice(i, 1);
-        }
+      if (archived.has(item.id)) {
+        this.findOrCreateGroup(archivedGroups, archiveIndex, item.cwd, '').sessions.push(item);
+        archivedCount++;
+      } else {
+        this.findOrCreateGroup(activeGroups, activeIndex, item.cwd, '').sessions.push(item);
+        activeCount++;
       }
     }
-    let activeCount: number = 0;
-    for (let i = 0; i < activeGroups.length; i++) {
-      activeCount += activeGroups[i].sessions.length;
-    }
-    let archivedCount: number = 0;
-    for (let i = 0; i < archivedGroups.length; i++) {
-      archivedCount += archivedGroups[i].sessions.length;
-    }
-    // 分组内容与现有完全一致时不重置数据源，避免流式输出等无关快照让整表重建。
-    if (activeCount === this.activeSessionCountValue && archivedCount === this.archivedSessionCountValue
-      && this.sameSessionGroups(activeGroups, this.sessionGroups)
-      && this.sameSessionGroups(archivedGroups, this.archivedGroups)) {
+    const activeChanged: boolean = this.syncSessionGroupRows(activeGroups, this.sessionGroups);
+    const archiveChanged: boolean = this.syncSessionGroupRows(archivedGroups, this.archivedGroups);
+    if (!activeChanged && !archiveChanged) {
       return;
     }
     this.activeSessionCountValue = activeCount;
     this.archivedSessionCountValue = archivedCount;
-    this.sessionGroups = activeGroups;
-    this.archivedGroups = archivedGroups;
-    // LazyForEach 只绑定单一数据源：按当前分段（会话/归档）同步可见分组，切换分段时由 setShowArchived 刷新。
-    this.sessionGroupSource.setData(this.showArchived ? archivedGroups : activeGroups);
+    if (activeChanged) {
+      this.sessionGroups = activeGroups;
+    }
+    if (archiveChanged) {
+      this.archivedGroups = archivedGroups;
+    }
+    if (this.showArchived ? archiveChanged : activeChanged) {
+      this.sessionGroupSource.setData(this.showArchived ? archivedGroups : activeGroups);
+    }
     this.groupsVersion++;
   }
 
@@ -2845,34 +2982,42 @@ export struct MobileShell {
       && a.parentSessionId === b.parentSessionId;
   }
 
-  private sameSessionGroups(next: SessionGroup[], prev: SessionGroup[]): boolean {
-    if (next.length !== prev.length) {
-      return false;
+  /** 仅在行发生变化时通知组内数据源，外层的吸顶分组不依赖全部标题拼接而成的长键。 */
+  private syncSessionGroupRows(next: SessionGroup[], prev: SessionGroup[]): boolean {
+    const previous: Map<string, SessionGroup> = new Map<string, SessionGroup>();
+    for (let i: number = 0; i < prev.length; i++) {
+      previous.set(prev[i].cwd, prev[i]);
     }
-    for (let i = 0; i < next.length; i++) {
-      const a: SessionGroup = next[i];
-      const b: SessionGroup = prev[i];
-      if (a.cwd !== b.cwd || a.label !== b.label || a.sessions.length !== b.sessions.length) {
-        return false;
+    let changed: boolean = next.length !== prev.length;
+    for (let i: number = 0; i < next.length; i++) {
+      const group: SessionGroup = next[i];
+      const old: SessionGroup | undefined = previous.get(group.cwd);
+      if (old === undefined || old.label !== group.label || old.sessions.length !== group.sessions.length) {
+        group.rows.setData(group.sessions);
+        changed = true;
+        continue;
       }
-      for (let j = 0; j < a.sessions.length; j++) {
-        if (!this.sameSessionGroupRow(a.sessions[j], b.sessions[j])) {
-          return false;
+      if (prev[i] !== old) {
+        changed = true;
+      }
+      group.rows = old.rows;
+      for (let j: number = 0; j < group.sessions.length; j++) {
+        if (!this.sameSessionGroupRow(group.sessions[j], old.sessions[j])) {
+          group.rows.setData(group.sessions);
+          changed = true;
+          break;
         }
       }
     }
-    return true;
+    return changed;
   }
 
-  /** 分组行的懒加载键：只随该分组标题、会话内容和折叠状态变化，未变化的分组不重建。 */
   private sessionGroupLazyKey(group: SessionGroup): string {
-    const scope: string = this.showArchived ? 'a' : 's';
-    let signature: string = '';
-    for (let i = 0; i < group.sessions.length; i++) {
-      const item: SessionListItem = group.sessions[i];
-      signature += `${item.id}:${item.updatedAt}:${item.title}:${item.blank ? '1' : '0'}:${item.running ? '1' : '0'};`;
-    }
-    return `${scope}|${group.cwd.length > 0 ? group.cwd : '__default__'}|${group.label}|${this.isGroupCollapsed(group) ? 'c' : 'o'}|${signature}`;
+    return `${this.sessionGroupKey(group)}|${group.label}|${group.sessions.length}|${this.isGroupCollapsed(group)}`;
+  }
+
+  private sessionItemLazyKey(item: SessionListItem, index: number, count: number): string {
+    return `${item.id}|${item.updatedAt}|${item.blank}|${item.running}|${index === 0}|${index === count - 1}|${item.title}`;
   }
 
   /** 同步任务页三个懒加载列表：按内容签名判断是否需要重建，避免流式快照触发整表刷新。 */
@@ -3119,12 +3264,44 @@ export struct MobileShell {
     this.rebuildSettingRows();
   }
 
-  private onSessionQueryChanged(): void {
-    this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+  private cancelSessionSearchTimers(): void {
+    if (this.sessionQueryTimer >= 0) {
+      clearTimeout(this.sessionQueryTimer);
+      this.sessionQueryTimer = -1;
+    }
+    if (this.sessionFocusTimer >= 0) {
+      clearTimeout(this.sessionFocusTimer);
+      this.sessionFocusTimer = -1;
+    }
+  }
+
+  private applySessionQuery(query: string): void {
+    if (this.appliedSessionQuery !== query) {
+      this.appliedSessionQuery = query;
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    }
+  }
+
+  private onSessionQueryChanged(immediate: boolean = false): void {
+    if (this.sessionQueryTimer >= 0) {
+      clearTimeout(this.sessionQueryTimer);
+      this.sessionQueryTimer = -1;
+    }
+    const query: string = this.sessionQuery.trim().toLowerCase();
+    if (immediate || query.length === 0) {
+      this.applySessionQuery(query);
+    } else if (query !== this.appliedSessionQuery) {
+      this.sessionQueryTimer = setTimeout((): void => {
+        this.sessionQueryTimer = -1;
+        if (this.sessionSearchOpen && this.tab === TAB_SESSIONS && !this.detailOpen) {
+          this.applySessionQuery(query);
+        }
+      }, 120);
+    }
   }
 
   private sessionSearching(): boolean {
-    return this.sessionQuery.trim().length > 0;
+    return this.appliedSessionQuery.length > 0;
   }
 
   private setShowArchived(value: boolean): void {
@@ -3257,6 +3434,7 @@ export struct MobileShell {
     if (generation !== this.connectGeneration) {
       return;
     }
+    hub.bindMobileHost(hostId);
     if (!hub.configure(url, this.hostNameOf(hostId))) {
       this.connectBusy = false;
       this.notice = 'Host 地址无法解析';
@@ -3276,6 +3454,7 @@ export struct MobileShell {
       }
       return;
     }
+    this.resolveNativeLaunch();
     this.refreshAccountHeader();
     const localWs: string = this.localWorkspacePath();
     if (this.activeHostId.length === 0 && localWs.length > 0
@@ -3456,10 +3635,14 @@ export struct MobileShell {
 
   /** 进入会话详情前的公共状态复位（普通会话与子智能体会话共用）。 */
   private beginDetailOpen(fromTasks: boolean): void {
+    this.pendingNativeLaunch = undefined;
     this.stopReadAloud();
     this.detailOpen = true;
+    this.detailScrolling = false;
     this.rebuildConversationRows();
-    this.detailScrollKey = '';
+    const entries: ConversationEntry[] = this.conversationEntries();
+    const tail: string = entries.length > 0 ? entries[entries.length - 1].key : '';
+    this.detailScrollKey = `${this.snap.selectedSessionId}:${entries.length}:${tail}`;
     this.detailAtBottom = true;
     this.detailHasNew = false;
     this.tab = fromTasks ? TAB_TASKS : TAB_SESSIONS;
@@ -3472,6 +3655,7 @@ export struct MobileShell {
   }
 
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
+    this.selectComposer(item.id);
     this.beginDetailOpen(fromTasks);
     this.hub.selectSession(item.id).then((): void => {
       // commandsFor 在 selectSession 内异步拉取命令目录后才有值，稍等再读目标
@@ -3494,6 +3678,7 @@ export struct MobileShell {
       this.openSubagentParentById(parentId);
       return;
     }
+    this.selectComposer(childId);
     this.beginDetailOpen(true);
     this.hub.selectSubagent(parentId, childId, row.subagentMode).then((): void => {
       setTimeout((): void => {
@@ -3895,8 +4080,9 @@ export struct MobileShell {
       }
       this.scheduleCreatedSessionPermission(id, pendingPreset);
       this.closeSheet();
-      this.tab = TAB_SESSIONS;
-      this.detailOpen = true;
+      this.flushSnapshotNow();
+      this.beginDetailOpen(false);
+      this.scrollConversationToBottomNow();
     } finally {
       this.creatingSession = false;
     }
@@ -4164,139 +4350,244 @@ export struct MobileShell {
     }
   }
 
-  private async sendDraft(): Promise<void> {
-    const text: string = this.draft.trim();
-    if (text.length === 0 || this.sending) {
-      return;
-    }
-    if (this.snap.selectedSessionId.length === 0) {
-      await this.newSession();
-      if (this.snap.selectedSessionId.length === 0) {
-        return;
-      }
-    }
-    this.sending = true;
-    this.notice = '';
-    const command: CommandCandidate | undefined = this.findCommandForText(text);
-    if (command !== undefined) {
-      const note: ActionNotice = await this.hub.executeCommand(text);
-      this.sending = false;
-      const err: string = actionError(note, ['command.executed']);
-      if (err.length > 0) {
-        this.notice = `命令执行失败：${err}`;
-      } else {
-        this.draft = '';
-      }
-      return;
-    }
-    const ok: boolean = await this.hub.sendPrompt(text, this.busySendSteers());
-    this.sending = false;
-    if (ok) {
-      this.draft = '';
-    } else if (this.hub.promptWasQueuedOffline()) {
-      // 已进入离线待发队列：清空草稿，避免再点发送重复入队
-      this.draft = '';
-      const fresh: HubSnapshot = this.hub.snapshot();
-      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '当前离线：已加入待发队列，连接恢复后自动发送';
-    } else {
-      const fresh: HubSnapshot = this.hub.snapshot();
-      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '发送失败';
+  private bindComposerHost(): void {
+    if (this.composerHost !== this.activeHostId) {
+      this.homeDrafts.set(this.composerHost, this.homeInput);
+      this.composerHost = this.activeHostId;
+      this.homeInput = this.homeDrafts.get(this.composerHost) ?? new MobileHomeDraft();
+      this.homeDrafts.delete(this.composerHost);
+      this.homeGoalDraft = '';
+      this.newPermissionPreset = '';
+      this.detailOpen = false;
+      this.selectComposer('');
     }
   }
 
-  private async quickSend(): Promise<void> {
-    const text: string = this.draft.trim();
-    const hasFiles: boolean = this.homeStagedFiles.length > 0;
-    if ((text.length === 0 && !hasFiles) || this.sending) {
+  private selectComposer(id: string): void {
+    const key: string = this.composerHost.length + ':' + this.composerHost + ':' + id;
+    if (this.composerKey === key) {
+      return;
+    }
+    if (this.composerKey.length > 0 && this.sessionInput.text.length > 0) {
+      this.sessionDrafts.set(this.composerKey, this.sessionInput);
+    }
+    this.composerKey = key;
+    this.composerSession = id;
+    this.sessionInput = this.sessionDrafts.get(key) ?? new MobileTextDraft();
+    this.sessionDrafts.delete(key);
+  }
+
+  private async sendDraft(): Promise<void> {
+    const input: MobileTextDraft = this.sessionInput;
+    const text: string = input.text.trim();
+    const version: number = input.version;
+    const sid: string = this.composerSession;
+    if (!text || !sid || this.sending || this.attachBusy || this.connectBusy ||
+      sid !== this.snap.selectedSessionId || sid !== this.hub.snapshot().selectedSessionId) {
       return;
     }
     this.sending = true;
     this.notice = '';
-    const workspaceReady: boolean = await this.prepareWorkspaceForNewSession();
-    if (!workspaceReady) {
+    try {
+      const command: CommandCandidate | undefined = this.findCommandForText(text);
+      if (command !== undefined) {
+        const note: ActionNotice = await this.hub.executeCommand(text);
+        const err: string = actionError(note, ['command.executed']);
+        if (err.length === 0) {
+          input.acknowledge(version);
+        } else if (this.sessionInput === input) {
+          this.notice = `命令执行失败：${err}`;
+        }
+        return;
+      }
+      const attachments: string = this.hub.snapshot().attachments.map((file: PendingAttachment): string => file.receiptId).join('|');
+      const ok: boolean = await this.hub.sendPrompt(text, this.busySendSteers(), input.promptId(this.hub, attachments));
+      if (ok || this.hub.promptWasQueuedOffline()) {
+        input.acknowledge(version);
+      }
+      if (!ok && this.sessionInput === input) {
+        this.showSendFailure();
+      }
+    } catch (err) {
+      if (this.sessionInput === input) {
+        this.showSendFailure();
+      }
+    } finally {
       this.sending = false;
+    }
+  }
+
+  private showSendFailure(): void {
+    const error: string = this.hub.snapshot().lastError;
+    this.notice = error.length > 0 ? error : localized(getContext(this), $r('app.string.mobile_send_failed'));
+  }
+
+  private stillSendingHome(input: MobileHomeDraft, generation: number, id: string): boolean {
+    if (this.active && generation === this.connectGeneration && input === this.homeInput &&
+      this.activeHostId === this.composerHost && this.hub.snapshot().selectedSessionId === id) {
+      return true;
+    }
+    if (input === this.homeInput) {
+      this.notice = localized(getContext(this), $r('app.string.mobile_target_changed'));
+    }
+    return false;
+  }
+
+  private async quickSend(): Promise<void> {
+    if (!this.homeCanSend()) {
       return;
     }
-    const pendingPreset: string = this.newPermissionPreset;
-    const id: string | undefined = await this.hub.createSession();
-    if (id === undefined) {
+    this.sending = true;
+    this.notice = '';
+    const input: MobileHomeDraft = this.homeInput;
+    try {
+      await this.submitHome(input, this.connectGeneration);
+    } catch (err) {
+      if (this.homeInput === input) {
+        this.showSendFailure();
+      }
+    } finally {
       this.sending = false;
-      const fresh: HubSnapshot = this.hub.snapshot();
-      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '新建会话失败';
-      return;
     }
-    if (pendingPreset.length > 0) {
-      this.newPermissionPreset = '';
+  }
+
+  private async submitHome(input: MobileHomeDraft, generation: number): Promise<void> {
+    const version: number = input.version;
+    const text: string = input.text.trim();
+    const files: PickedFile[] = input.files.slice();
+    const requestId: string = input.promptId(this.hub);
+    const preset: string = this.newPermissionPreset;
+    const provider: string = this.currentModelProvider;
+    const model: string = this.currentModelId;
+    const effort: string = this.currentModelEffort;
+    const initial: string = this.hub.snapshot().selectedSessionId;
+    const workspace: string = this.selectedWorkspacePath;
+    const goal: string = input.goal.trim();
+    const plan: boolean = input.plan;
+    // 同一个首页草稿的重试继续使用原会话。更换工作区或已生效的目标时重新创建。
+    let id: string = input.retrySession;
+    if (!id || id !== initial || input.workspace !== workspace || input.appliedGoal !== '' && input.appliedGoal !== goal ||
+      input.appliedPlan && !plan || input.appliedPreset !== '' && input.appliedPreset !== preset) {
+      if (!await this.prepareWorkspaceForNewSession() || !this.stillSendingHome(input, generation, initial)) {
+        return;
+      }
+      const created: string | undefined = await this.hub.createSession();
+      if (!created) {
+        if (this.homeInput === input) {
+          this.showSendFailure();
+        }
+        return;
+      }
+      id = created;
+      if (!this.stillSendingHome(input, generation, id)) {
+        return;
+      }
+      input.retrySession = id;
+      input.workspace = workspace;
+      input.appliedGoal = '';
+      input.appliedPlan = false;
+      input.appliedPreset = '';
     }
-    if (this.currentModelProvider.length > 0 && this.currentModelId.length > 0) {
-      await this.hub.selectSessionModel(this.currentModelProvider, this.currentModelId, this.currentModelEffort);
+    if (provider && model) {
+      const modelNote: ActionNotice = await this.hub.selectSessionModel(provider, model, effort);
+      if (!this.stillSendingHome(input, generation, id)) {
+        return;
+      }
+      const modelError: string = actionError(modelNote, ['model.selected']);
+      if (modelError.length > 0) {
+        this.notice = modelError;
+        return;
+      }
     }
-    if (pendingPreset.length > 0) {
-      // 直接把首页所选权限补给刚创建的会话，再发送首条消息，避免首轮沿用全局默认
-      const pNote: ActionNotice = await this.hub.setSessionPermission(pendingPreset);
+    if (preset && input.appliedPreset !== preset) {
+      const pNote: ActionNotice = await this.hub.setSessionPermission(preset);
+      if (!this.stillSendingHome(input, generation, id)) {
+        return;
+      }
       const pErr: string = actionError(pNote, ['permission.session.set']);
       if (pErr.length > 0) {
-        this.sending = false;
         this.notice = `设置新会话权限失败：${pErr}`;
         return;
       }
-      this.optimisticSessionPermissionPreset = pendingPreset;
+      input.appliedPreset = preset;
+      this.optimisticSessionPermissionPreset = preset;
       this.optimisticSessionPermissionActive = true;
     }
-    if (this.homeGoalNext.trim().length > 0) {
-      const goalText: string = this.homeGoalNext.trim();
-      const goalNote: ActionNotice = await this.hub.createGoal(goalText);
+    if (goal && input.appliedGoal !== goal) {
+      const goalNote: ActionNotice = await this.hub.createGoal(goal);
+      if (!this.stillSendingHome(input, generation, id)) {
+        return;
+      }
       let goalErr: string = actionError(goalNote, ['goal.created']);
       if (goalErr.length > 0) {
-        const cmdNote: ActionNotice = await this.hub.executeCommand(`/goal ${goalText}`);
+        const cmdNote: ActionNotice = await this.hub.executeCommand(`/goal ${goal}`);
+        if (!this.stillSendingHome(input, generation, id)) {
+          return;
+        }
         goalErr = actionError(cmdNote, ['command.executed']);
         if (goalErr.length === 0) {
           this.hub.refreshGoal().catch((_err: Object) => {});
         }
       }
       if (goalErr.length > 0) {
-        this.sending = false;
         this.notice = `设置目标失败：${goalErr}`;
         return;
       }
-      this.homeGoalNext = '';
+      input.appliedGoal = goal;
     }
-    if (this.homePlanNext) {
+    if (plan && !input.appliedPlan) {
       const planNote: ActionNotice = await this.hub.executeCommand('/plan');
+      if (!this.stillSendingHome(input, generation, id)) {
+        return;
+      }
       const planErr: string = actionError(planNote, ['command.executed']);
       if (planErr.length > 0) {
-        this.sending = false;
         this.notice = `开启计划模式失败：${planErr}`;
         return;
       }
-      this.homePlanNext = false;
+      input.appliedPlan = true;
     }
-    const remaining: PickedFile[] = this.homeStagedFiles.slice();
-    for (let i = 0; i < remaining.length; i++) {
-      const file: PickedFile = remaining[i];
+    // 回执只供本次提交使用。任一上传失败后仍保留完整文件，重试重新上传，避免引用过期回执。
+    const receipts: PendingAttachment[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file: PickedFile = files[i];
       const outcome: AttachOutcome = await this.hub.attachLocalFile(file.name, file.base64,
-        file.bytes, file.mediaType);
+        file.bytes, file.mediaType, receipts);
+      if (!this.stillSendingHome(input, generation, id)) {
+        return;
+      }
       if (!outcome.ok) {
-        this.homeStagedFiles = remaining.slice(i);
-        this.sending = false;
         this.notice = `附件「${file.name}」添加失败：${outcome.reason}`;
         return;
       }
-      this.homeStagedFiles = remaining.slice(i + 1);
     }
     const promptText: string = text.length > 0 ? text : '请查看附件';
-    const ok: boolean = await this.hub.sendPrompt(promptText);
-    this.sending = false;
-    if (ok) {
-      this.draft = '';
-      this.homeStagedFiles = [];
-      this.homeGoalNext = '';
-      this.homePlanNext = false;
-      this.tab = TAB_SESSIONS;
-      this.detailOpen = true;
-    } else {
-      const fresh: HubSnapshot = this.hub.snapshot();
-      this.notice = fresh.lastError.length > 0 ? fresh.lastError : '发送失败';
+    const ok: boolean = await this.hub.sendPreparedPrompt(id, promptText, receipts, requestId);
+    if (!ok) {
+      if (this.homeInput === input) {
+        this.showSendFailure();
+      }
+      return;
+    }
+    input.acknowledge(version);
+    input.files = input.files.filter((file: PickedFile): boolean => files.indexOf(file) < 0);
+    input.retrySession = '';
+    if (input.goal.trim() === goal) {
+      input.goal = '';
+    }
+    if (plan) {
+      input.plan = false;
+    }
+    if (input !== this.homeInput || generation !== this.connectGeneration) {
+      return;
+    }
+    if (this.newPermissionPreset === preset) {
+      this.newPermissionPreset = '';
+    }
+    if (this.hub.snapshot().selectedSessionId === id && this.tab === TAB_HOME && !this.detailOpen) {
+      this.flushSnapshotNow();
+      this.beginDetailOpen(false);
+      this.scrollConversationToBottomNow();
     }
   }
 
@@ -4308,11 +4599,6 @@ export struct MobileShell {
     if (item.kind === PendingKind.APPROVAL) {
       this.hub.decideApproval(item.id, allow, false).catch((_err: Object) => {});
     }
-  }
-
-  private answerPending(item: PendingItem, choiceId: string): void {
-    const selected: string[] = [choiceId];
-    this.hub.answerQuestion(item.id, selected, '').catch((_err: Object) => {});
   }
 
   // ───────────────────────── 会话内 DSH 原生能力 ─────────────────────────
@@ -6349,7 +6635,7 @@ export struct MobileShell {
 
   private chooseCommand(cmd: CommandCandidate): void {
     const hint: string = cmd.args.trim();
-    this.draft = `${cmd.name} `;
+    this.sessionInput.edit(`${cmd.name} `);
     this.closeSheet();
     this.notice = hint.length > 0
       ? `已填入 ${cmd.name}（参数：${hint}），补充后发送即可执行`
@@ -6461,36 +6747,47 @@ export struct MobileShell {
   }
 
   private homeComposerHasExtras(): boolean {
-    return this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0;
+    return this.homeInput.files.length > 0 || this.homeInput.plan || this.homeInput.goal.length > 0;
   }
 
-  /** 首页输入卡 + 元信息工具条的占位高度，供内容区保持原有排布。 */
+  private compactHome(): boolean {
+    return this.shortHomeViewport || this.keyboardOpen;
+  }
+
+  /** 紧凑布局减少 36vp 输入高度和 10vp 工具条间距，额外内容固定增加 46vp。 */
   private homeComposerBlockHeight(): number {
-    return this.homeComposerHasExtras() ? 290 : 244;
+    return (this.compactHome() ? 198 : 244) + (this.homeComposerHasExtras() ? 46 : 0);
+  }
+
+  private homeComposerBarHeight(): number {
+    return this.compactHome() ? this.homeComposerBlockHeight() + 30 : 340;
   }
 
   private homeCanSend(): boolean {
-    return (this.draft.trim().length > 0 || this.homeStagedFiles.length > 0)
+    return (this.homeInput.text.trim().length > 0 || this.homeInput.files.length > 0)
+      && !this.homeAttachBusy && !this.connectBusy && this.composerHost === this.activeHostId
       && !this.sending && this.snap.phase === HubPhase.LIVE;
   }
 
   private addHomeStaged(picked: PickedFile): void {
-    const next: PickedFile[] = this.homeStagedFiles.slice();
+    const next: PickedFile[] = this.homeInput.files.slice();
     next.push(picked);
     this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.86) }, (): void => {
-      this.homeStagedFiles = next;
+      this.homeInput.markEdited();
+      this.homeInput.files = next;
     });
     this.notice = `已添加「${picked.name}」`;
   }
 
   private removeHomeStaged(index: number): void {
-    if (index < 0 || index >= this.homeStagedFiles.length) {
+    if (index < 0 || index >= this.homeInput.files.length) {
       return;
     }
-    const next: PickedFile[] = this.homeStagedFiles.slice();
+    const next: PickedFile[] = this.homeInput.files.slice();
     next.splice(index, 1);
     this.getUIContext().animateTo({ duration: 240, curve: Curve.EaseOut }, (): void => {
-      this.homeStagedFiles = next;
+      this.homeInput.markEdited();
+      this.homeInput.files = next;
     });
   }
 
@@ -6499,6 +6796,7 @@ export struct MobileShell {
       return;
     }
     this.closeSheet();
+    const target: MobileHomeDraft = this.homeInput;
     this.homeAttachBusy = true;
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -6517,7 +6815,9 @@ export struct MobileShell {
         this.notice = picked.reason.length > 0 ? picked.reason : '选择失败';
         return;
       }
-      this.addHomeStaged(picked);
+      if (this.homeInput === target) {
+        this.addHomeStaged(picked);
+      }
     } catch (e) {
       this.notice = '添加内容失败';
     } finally {
@@ -6526,14 +6826,14 @@ export struct MobileShell {
   }
 
   private toggleHomePlanNext(): void {
-    const next: boolean = !this.homePlanNext;
-    this.homePlanNext = next;
+    const next: boolean = !this.homeInput.plan;
+    this.homeInput.plan = next;
     this.closeSheet();
     this.notice = next ? '已开启计划模式：新会话会先规划再执行' : '已关闭计划模式';
   }
 
   private openHomeGoalEditor(): void {
-    this.homeGoalDraft = this.homeGoalNext;
+    this.homeGoalDraft = this.homeInput.goal;
     this.sheet = 'goal';
   }
 
@@ -6542,14 +6842,14 @@ export struct MobileShell {
     if (text.length === 0) {
       return;
     }
-    this.homeGoalNext = text;
+    this.homeInput.goal = text;
     this.homeGoalDraft = '';
     this.closeSheet();
     this.notice = `已设定目标「${text}」，发送后生效`;
   }
 
   private clearHomeGoal(): void {
-    this.homeGoalNext = '';
+    this.homeInput.goal = '';
     this.homeGoalDraft = '';
   }
 
@@ -6566,13 +6866,15 @@ export struct MobileShell {
   }
 
   private async addAttachment(): Promise<void> {
-    if (this.attachBusy) {
+    if (this.attachBusy || this.sending || this.connectBusy) {
       return;
     }
     if (this.snap.selectedSessionId.length === 0) {
       this.notice = '请先选择一个会话再添加附件';
       return;
     }
+    const generation: number = this.connectGeneration;
+    const sid: string = this.snap.selectedSessionId;
     this.attachBusy = true;
     try {
       const picked: PickedFile = await pickDocument(getContext(this) as common.UIAbilityContext);
@@ -6581,6 +6883,9 @@ export struct MobileShell {
       }
       if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
         this.notice = picked.reason.length > 0 ? picked.reason : '选择文件失败';
+        return;
+      }
+      if (generation !== this.connectGeneration || sid !== this.hub.snapshot().selectedSessionId) {
         return;
       }
       const outcome: AttachOutcome = await this.hub.attachLocalFile(picked.name, picked.base64,
@@ -6597,13 +6902,15 @@ export struct MobileShell {
 
   /** 系统相机拍照入会话（F3，无需 CAMERA 权限）；与附件共用同一上传链路。 */
   private async addPhoto(): Promise<void> {
-    if (this.attachBusy) {
+    if (this.attachBusy || this.sending || this.connectBusy) {
       return;
     }
     if (this.snap.selectedSessionId.length === 0) {
       this.notice = '请先选择一个会话再拍照';
       return;
     }
+    const generation: number = this.connectGeneration;
+    const sid: string = this.snap.selectedSessionId;
     this.attachBusy = true;
     try {
       const picked: PickedFile = await takePhoto(getContext(this) as common.UIAbilityContext);
@@ -6612,6 +6919,9 @@ export struct MobileShell {
       }
       if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
         this.notice = picked.reason.length > 0 ? picked.reason : '拍照失败';
+        return;
+      }
+      if (generation !== this.connectGeneration || sid !== this.hub.snapshot().selectedSessionId) {
         return;
       }
       const outcome: AttachOutcome = await this.hub.attachLocalFile(picked.name, picked.base64,
@@ -6749,7 +7059,18 @@ export struct MobileShell {
       out.push(current);
     }
     for (let i = 0; i < out.length; i++) {
-      out[i].key = conversationEntryHash(out[i]);
+      // 同一轮尾部继续增长时，复用未变化的历史行及其摘要，工具输出变化仍会更新。
+      const prior: ConversationEntry | undefined = this.cachedEntries[i];
+      const next: ConversationEntry = out[i];
+      if (prior !== undefined && prior.id === next.id && prior.item === next.item &&
+        prior.body === next.body && prior.reasoning === next.reasoning && prior.errors === next.errors &&
+        prior.streaming === next.streaming && prior.model === next.model && prior.at === next.at &&
+        prior.tools.length === next.tools.length &&
+        next.tools.every((tool: TrajectoryItem, index: number): boolean => tool === prior.tools[index])) {
+        out[i] = prior;
+      } else {
+        next.key = conversationEntryHash(next);
+      }
     }
     this.cachedEntries = out;
     this.entriesReady = true;
@@ -7312,10 +7633,11 @@ export struct MobileShell {
   }
   @Builder
   HomeComposerBlock() {
-    Column({ space: 20 }) {
+    Column({ space: this.compactHome() ? 10 : 20 }) {
         // 悬浮输入卡
         Column({ space: 12 }) {
-          TextArea({ text: $$this.draft, placeholder: '描述你想完成的任务…' })
+          TextArea({ text: $$this.homeInput.text, placeholder: '描述你想完成的任务…' })
+            .onChange(() => { this.homeInput.markEdited(); })
             .accessibilityText('任务输入框')
             .fontSize(16)
             .lineHeight(24)
@@ -7324,13 +7646,13 @@ export struct MobileShell {
             .backgroundColor(Color.Transparent)
             .borderRadius(0)
             .padding({ left: 4, right: 4 })
-            .height(88)
+            .height(this.compactHome() ? 52 : 88)
             .width('100%')
 
-          if (this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0) {
+          if (this.homeInput.files.length > 0 || this.homeInput.plan || this.homeInput.goal.length > 0) {
             Scroll() {
               Row({ space: 8 }) {
-                ForEach(this.homeStagedFiles, (file: PickedFile, index: number) => {
+                ForEach(this.homeInput.files, (file: PickedFile, index: number) => {
                   Row({ space: 5 }) {
                     SymbolGlyph($r(isImageStaged(file) ? 'sys.symbol.picture' : 'sys.symbol.doc_text'))
                       .fontSize(13)
@@ -7362,7 +7684,7 @@ export struct MobileShell {
                     this.removeHomeStaged(index);
                   })
                 }, (file: PickedFile, index: number) => `staged:${index}:${file.name}:${file.bytes}`)
-                if (this.homePlanNext) {
+                if (this.homeInput.plan) {
                   Row({ space: 5 }) {
                     WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 13, color: Light.ACCENT, strokeWidth: 1.15 })
                     Text('计划模式')
@@ -7386,14 +7708,14 @@ export struct MobileShell {
                     })))
                   .onClick(() => {
                     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
-                      this.homePlanNext = false;
+                      this.homeInput.plan = false;
                     });
                   })
                 }
-                if (this.homeGoalNext.length > 0) {
+                if (this.homeInput.goal.length > 0) {
                   Row({ space: 5 }) {
                     WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 13, color: Light.ACCENT, strokeWidth: 1.15 })
-                    Text(`目标 · ${this.homeGoalNext}`)
+                    Text(`目标 · ${this.homeInput.goal}`)
                       .fontSize(12)
                       .fontWeight(600)
                       .fontColor(Light.ACCENT)
@@ -7446,7 +7768,7 @@ export struct MobileShell {
                 SymbolGlyph($r('sys.symbol.plus'))
                   .fontSize(18)
                   .fontWeight(600)
-                  .fontColor([this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
+                  .fontColor([this.homeInput.files.length > 0 || this.homeInput.plan || this.homeInput.goal.length > 0
                     ? Light.ACCENT : Light.ICON])
                   .rotate({ angle: this.featureSheetVisible && this.sheet === 'composer' && !this.sheetDismissing ? 45 : 0 })
                   .animation({ duration: 280, curve: curves.springMotion(0.34, 0.82) })
@@ -7454,7 +7776,7 @@ export struct MobileShell {
             }
             .width(40)
             .height(40)
-            .backgroundColor(this.homeStagedFiles.length > 0 || this.homePlanNext || this.homeGoalNext.length > 0
+            .backgroundColor(this.homeInput.files.length > 0 || this.homeInput.plan || this.homeInput.goal.length > 0
               ? Light.ACCENT_SOFT : Light.TILE_BG)
             .systemMaterial(tintedMaterial('thin', true,
               Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
@@ -7479,7 +7801,7 @@ export struct MobileShell {
                 .fontColor(Light.TEXT)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 170 })
+                .constraintSize({ maxWidth: Math.max(0, Math.min(170, this.shellWidth - 236)) })
               SymbolGlyph($r('sys.symbol.chevron_right'))
                 .fontSize(12)
                 .fontColor([Light.TEXT_TERTIARY])
@@ -7532,7 +7854,7 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .constraintSize({ minHeight: 310 })
+    .constraintSize({ minHeight: this.homeComposerBarHeight() - 30 })
     .alignItems(HorizontalAlign.Center)
   }
 
@@ -7552,7 +7874,7 @@ export struct MobileShell {
   /**
    * 沉浸光感材质仅对导航标题栏 / 横向 Tabs 底部 TabBar 生效。
    * 用一个单页签、透明背板的 HdsTabs 作为承载层，把输入卡放进底部 TabBar 区域；
-   * 外层按视口高度计算顶部 Y 并绝对定位，用显式动画过渡，避免窗口 RESIZE 的原生布局动画
+   * 外层对齐滚动内容中的实际占位，用显式动画过渡，避免窗口 RESIZE 的原生布局动画
    * 先把承载层下推再拉回造成的输入卡抖动。
    */
   @Builder
@@ -7566,18 +7888,18 @@ export struct MobileShell {
         }
         // 承载层铺满屏幕，给输入卡四周阴影留出绘制空间；卡片自身由 TabBar 内边距保持原宽度
         .width('100%')
-        .height(340)
+        .height(this.homeComposerBarHeight())
         .vertical(false)
         .scrollable(false)
         .barPosition(BarPosition.End)
-        .barHeight(340)
+        .barHeight(this.homeComposerBarHeight())
         .barBackgroundColor(Color.Transparent)
         .barBackgroundBlurStyle(BlurStyle.NONE)
       }
       .width('100%')
-      .height(340)
+      .height(this.homeComposerBarHeight())
       .justifyContent(FlexAlign.Center)
-      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : homeComposerTopY(805.037) })
+      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : homeComposerTopY(this.compactHome() ? 18 : 193) })
       .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
@@ -7586,15 +7908,10 @@ export struct MobileShell {
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
       const nextHeight: number = Number(newArea.height);
-      if (nextHeight > 0 && Math.abs(nextHeight - this.homeOverlayHeight) > 0.5) {
-        this.homeOverlayHeight = nextHeight;
-        const nextY: number = homeComposerTopY(nextHeight);
-        if (this.homeComposerY < 0) {
-          this.homeComposerY = nextY;
-        } else if (Math.abs(nextY - this.homeComposerY) > 0.1) {
-          this.getUIContext().animateTo({ duration: 280, curve: Curve.FastOutSlowIn }, (): void => {
-            this.homeComposerY = nextY;
-          });
+      if (nextHeight > 0) {
+        const shortViewport: boolean = compactHomeViewport(nextHeight, false);
+        if (this.shortHomeViewport !== shortViewport) {
+          this.shortHomeViewport = shortViewport;
         }
       }
     })
@@ -7753,26 +8070,39 @@ export struct MobileShell {
     Stack({ alignContent: Alignment.TopStart }) {
     Scroll(this.homeScroller) {
       Column({ space: 20 }) {
-        // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
-        Column({ space: 8 }) {
-          Text(`${greetingForHour(new Date().getHours())}，想完成什么？`)
-            .fontSize(27)
-            .fontWeight(600)
-            .letterSpacing(0.4)
-            .fontColor(Light.TEXT)
-          Text('对话、文件与任务，一个入口完成')
-            .fontSize(14)
-            .letterSpacing(0.3)
-            .fontColor(Light.TEXT_SECONDARY)
+        if (!this.compactHome()) {
+          // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
+          Column({ space: 8 }) {
+            Text(`${greetingForHour(new Date().getHours())}，想完成什么？`)
+              .fontSize(27)
+              .fontWeight(600)
+              .letterSpacing(0.4)
+              .fontColor(Light.TEXT)
+            Text('对话、文件与任务，一个入口完成')
+              .fontSize(14)
+              .letterSpacing(0.3)
+              .fontColor(Light.TEXT_SECONDARY)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+          .padding({ top: 100, bottom: 4 })
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-        .padding({ top: 100, bottom: 4 })
 
         // 输入区由横向页签底栏承载层渲染，保持原高度占位
         Column()
           .width('100%')
           .height(this.homeComposerBlockHeight())
+          .onAreaChange((_oldArea: Area, newArea: Area): void => {
+            // position 相对于滚动内容，滚动偏移仅由外层 translate 处理一次。
+            const nextY: number = homeComposerTopY(Number(newArea.position.y));
+            if (this.homeComposerY < 0) {
+              this.homeComposerY = nextY;
+            } else if (Math.abs(nextY - this.homeComposerY) > 0.5) {
+              this.getUIContext().animateTo({ duration: 240, curve: Curve.FastOutSlowIn }, (): void => {
+                this.homeComposerY = nextY;
+              });
+            }
+          })
 
         if (this.launchUrl.length === 0) {
           this.HomeBootStatusCard()
@@ -7932,6 +8262,7 @@ export struct MobileShell {
               this.sessionQuery = value;
               this.onSessionQueryChanged();
             })
+            .onSubmit((): void => { this.onSessionQueryChanged(true); })
           if (this.sessionQuery.length > 0) {
             Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph($r('sys.symbol.xmark'))
@@ -7988,6 +8319,7 @@ export struct MobileShell {
       .onClick(() => {
         if (this.sessionSearchOpen) {
           this.sessionSearchOpen = false;
+          this.cancelSessionSearchTimers();
           this.getUIContext().getFocusController().clearFocus();
           if (this.sessionQuery.length > 0) {
             this.sessionQuery = '';
@@ -7995,8 +8327,11 @@ export struct MobileShell {
           }
         } else {
           this.sessionSearchOpen = true;
-          setTimeout(() => {
-            focusControl.requestFocus('sessionSearchInput');
+          this.sessionFocusTimer = setTimeout((): void => {
+            this.sessionFocusTimer = -1;
+            if (this.sessionSearchOpen && this.tab === TAB_SESSIONS && !this.detailOpen) {
+              this.getUIContext().getFocusController().requestFocus('sessionSearchInput');
+            }
           }, 260);
         }
       })
@@ -8264,12 +8599,12 @@ export struct MobileShell {
         LazyForEach(this.sessionGroupSource, (group: SessionGroup) => {
           ListItemGroup({ header: this.SessionGroupHeader(group) }) {
             if (!this.isGroupCollapsed(group)) {
-              ForEach(group.sessions, (item: SessionListItem, index: number) => {
+              LazyForEach(group.rows, (item: SessionListItem, index: number) => {
                 ListItem() {
                   this.SessionCompactRow(item, index === 0, index === group.sessions.length - 1)
                 }
                 .swipeAction(this.sessionSwipeAction(item))
-              }, (item: SessionListItem) => `session:${item.id}`)
+              }, (item: SessionListItem, index: number) => this.sessionItemLazyKey(item, index, group.sessions.length))
             }
           }
         }, (group: SessionGroup) => this.sessionGroupLazyKey(group))
@@ -8332,8 +8667,6 @@ export struct MobileShell {
             .fontSize(14)
             .fontWeight(600)
             .fontColor(Light.TEXT)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
@@ -8346,8 +8679,6 @@ export struct MobileShell {
           .fontSize(12)
           .lineHeight(18)
           .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(4)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
       if (item.kind === PendingKind.APPROVAL) {
@@ -8377,22 +8708,15 @@ export struct MobileShell {
         }
         .width('100%')
       } else {
-        Row({ space: 8 }) {
-          ForEach(item.choices.slice(0, 3), (choice: PendingChoice) => {
-            Button(choice.label)
-              .fontSize(12)
-              .fontWeight(500)
-              .constraintSize({ minHeight: 44 })
-              .layoutWeight(1)
-              .backgroundColor(Light.ACCENT_SOFT)
-              .fontColor(Light.ACCENT)
-              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
-              .onClick(() => {
-                this.answerPending(item, choice.id);
-              })
-          }, (choice: PendingChoice) => choice.id)
-        }
-        .width('100%')
+        MobileQuestionCard({
+          draft: questionDraftFor(item),
+          choices: item.choices,
+          multiSelect: item.multiSelect,
+          allowFreeText: item.allowFreeText,
+          sendAnswer: (selected: string[], custom: string): Promise<boolean> => {
+            return this.hub.answerQuestion(item.id, selected, custom);
+          }
+        })
       }
     }
     .width('100%')
@@ -9134,7 +9458,8 @@ export struct MobileShell {
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
         Row({ space: 10 }) {
-          TextInput({ text: $$this.draft, placeholder: '给 DSH 发消息…' })
+          TextInput({ text: $$this.sessionInput.text, placeholder: '给 DSH 发消息…' })
+            .onChange(() => { this.sessionInput.markEdited(); })
             .accessibilityText('消息输入框')
             .fontSize(15)
             .fontColor(Light.TEXT)
@@ -9159,9 +9484,9 @@ export struct MobileShell {
           .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
           .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
           .accessibilityText('发送消息')
-          .enabled(this.draft.trim().length > 0 && !this.sending)
-          .opacity(this.draft.trim().length > 0 && !this.sending ? 1 : 0.35)
-          .scale({ x: this.draft.trim().length > 0 && !this.sending ? 1 : 0.92, y: this.draft.trim().length > 0 && !this.sending ? 1 : 0.92 })
+          .enabled(this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy)
+          .opacity(this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy ? 1 : 0.35)
+          .scale({ x: this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy ? 1 : 0.92, y: this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy ? 1 : 0.92 })
           .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
           .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
@@ -9201,7 +9526,7 @@ export struct MobileShell {
       // 消息页自持氛围背景，滑入时完整盖住原会话列表页（仿系统设置子页面切换）
       AmbientBackdrop()
       Stack({ alignContent: Alignment.TopStart }) {
-      if (this.snap.trajectory.length === 0) {
+      if (this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
         Column({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.doc_text'))
@@ -9250,11 +9575,27 @@ export struct MobileShell {
         .cachedCount(2)
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Off)
+        .onAreaChange((oldArea: Area, newArea: Area) => {
+          // RESIZE 会先缩短列表再通知键盘高度；仅手动滚动可以解除贴底。
+          if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) !== Number(newArea.height)) {
+            this.scrollConversationToBottom();
+          }
+        })
+        .onScrollStop(() => {
+          this.detailScrolling = false;
+        })
+        .onScrollStart(() => {
+          this.detailScrolling = true;
+          if (this.detailScrollTimer >= 0) {
+            clearTimeout(this.detailScrollTimer);
+            this.detailScrollTimer = -1;
+          }
+        })
         .onScrollIndex((_start: number, end: number, _center: number) => {
           const total: number = this.conversationEntries().length + this.pendingForSelected().length;
           // 末尾还有一项输入浮层留白占位（下标为 total）
           const atBottom: boolean = total <= 0 || end >= total;
-          if (atBottom !== this.detailAtBottom) {
+          if (atBottom !== this.detailAtBottom && (atBottom || this.detailScrolling)) {
             this.detailAtBottom = atBottom;
           }
           if (atBottom && this.detailHasNew) {
@@ -12202,9 +12543,9 @@ export struct MobileShell {
     Row({ space: 11 }) {
       Stack({ alignContent: Alignment.Center }) {
         if (kind === 'plan') {
-          WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 18, color: this.homePlanNext ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+          WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 18, color: this.homeInput.plan ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
         } else if (kind === 'goal') {
-          WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 18, color: this.homeGoalNext.length > 0 ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+          WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 18, color: this.homeInput.goal.length > 0 ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
         } else {
           SymbolGlyph($r('sys.symbol.code'))
             .fontSize(18)
@@ -12214,8 +12555,8 @@ export struct MobileShell {
       .width(40)
       .height(40)
       .borderRadius(RADIUS_PILL)
-      .backgroundColor(kind === 'plan' && this.homePlanNext
-        || kind === 'goal' && this.homeGoalNext.length > 0 ? Light.ACCENT_SOFT : Light.TILE_BG)
+      .backgroundColor(kind === 'plan' && this.homeInput.plan
+        || kind === 'goal' && this.homeInput.goal.length > 0 ? Light.ACCENT_SOFT : Light.TILE_BG)
       .animation({ duration: 240, curve: Curve.EaseOut })
 
       Column({ space: 2 }) {
@@ -12233,13 +12574,13 @@ export struct MobileShell {
       .layoutWeight(1)
 
       if (kind === 'plan') {
-        Text(this.homePlanNext ? '已开启' : '关闭')
+        Text(this.homeInput.plan ? '已开启' : '关闭')
           .fontSize(12)
           .fontWeight(600)
-          .fontColor(this.homePlanNext ? Light.ACCENT : Light.TEXT_TERTIARY)
+          .fontColor(this.homeInput.plan ? Light.ACCENT : Light.TEXT_TERTIARY)
           .padding({ left: 10, right: 10, top: 5, bottom: 5 })
           .borderRadius(12)
-          .backgroundColor(this.homePlanNext ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+          .backgroundColor(this.homeInput.plan ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
           .animation({ duration: 220, curve: Curve.EaseOut })
       } else {
         SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -12296,9 +12637,9 @@ export struct MobileShell {
         .margin({ top: 2 })
       Column({ space: 8 }) {
         this.ComposerActionRow(3, 'plan', '计划模式',
-          this.homePlanNext ? '新会话会先制定计划再执行' : '先规划步骤，再开始执行')
+          this.homeInput.plan ? '新会话会先制定计划再执行' : '先规划步骤，再开始执行')
         this.ComposerActionRow(4, 'goal', '目标',
-          this.homeGoalNext.length > 0 ? `已设定：${this.homeGoalNext}` : '设定新会话的长期目标')
+          this.homeInput.goal.length > 0 ? `已设定：${this.homeInput.goal}` : '设定新会话的长期目标')
         this.ComposerActionRow(5, 'commands', '斜杠命令', '选择 Host 提供的命令并填入输入框')
       }
       .width('100%')
