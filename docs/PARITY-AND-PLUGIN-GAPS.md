@@ -821,3 +821,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 设置标题、导航文字改用原版主文字色，通用设置的四个开关使用外偏 2 vp 焦点环。文件、目录和会话引用按 14 vp 画图标，保留 1 vp 描边和两侧各 4 vp 内距，指令选中底改为原版浅深色与 8 vp 圆角。设置导航有平板明暗截图，开关焦点环和输入标签经离线检查及绘制回放，尚未逐项真机取样。引用标签的逐段悬停仍待补齐。
 - 离线 Edge 以打包的 CSS 和按源码搭建的 DOM 复核插件页头 30 组状态，663 项断言通过。设置导航明暗色与中英文共 64 项通过。该基准验证静态样式，不代表全屏像素一致。见 `dist/acceptance/r296-plugin-stock-browser/results/summary.json` 与 `dist/acceptance/r301-nav-stock-browser/baseline.json`。
 - 共享核心重打后 tablet、default、phone 调试包构建通过，HAP 类型依次为 tablet、2in1、phone。795 项全量首跑 23 项失败，其中新增 3 项均为控件自检定位失效，修复后 54 项专项复跑通过。最终按钮材质调整后另复验相关 14 项通过。未重复运行全量，保留 20 项既有失败。R41 的 93 条诊断与基线相同。真机结果与门禁记录见 `dist/acceptance/r293-verify/`、`dist/acceptance/r321-verify/qa-final-pixels.json` 和 `dist/acceptance/r321-verify/summary.json`。
+
+**R323–R355、R358–R359 输入区悬停、设置焦点与插件页**
+
+- 指令、文件、目录和会话引用分别响应鼠标悬停。按编辑器中实际绘制的标签范围命中，选中指令优先保留选中色。编辑、撤销或移除标签时更新引用表，不在每次移动鼠标时重读整个富文本。引文只在标记图标和关闭图标之间切换，保留蓝色文字。深色平板使用临时合成草稿验收，四种标签各自出现 `#34415B` 底色，悬停引文改变 204 个像素，没有给引文加底，移出后与原图逐像素一致。没有读写真实草稿或发送消息。正式工作台与夹具使用相同的编辑器和会话面板源码。浅深色原版样式离线验证 36 项通过。见 `dist/acceptance/r340-stock-compact/reference-stock.json` 和 `dist/acceptance/r350-verify/fixture-pixels.json`。
+- 通用设置的开关焦点环沿胶囊外缘绘制。平板实测开启、关闭两种状态的外框均保持 83 × 53 个设备像素，顶部直线段从 71 缩短至 35。仅通过键盘移动焦点，未变更用户设置。安装弹窗同步输入框聚焦描边、引导和安装源的悬停文字色及图标色，给 7 个描边按钮补上边框自身的圆角。真机对照「安装源」与「填入示例」恢复圆角，位置和尺寸不变，其他 5 个按钮由变异测试覆盖。见 `dist/acceptance/r323-verify/switch-ring-measurements.json`、`dialog-guide-fill-window.png` 与 `dialog-guide-final-window.png`。
+- 第三方页签在同窗口、同宿主的面板重建后按完整 ID 核对目录，再恢复选择和可见位置。主动切页、换宿主或目标消失时清除待恢复选择。该选择不写入磁盘，不承诺插件内部表单状态跨重建保留。平板用同一个未改包的测试插件，窗口宽度从 2240 缩至 609 个设备像素，末尾页签和对应正文保持选中。窄窗改选另一个带冒号的 ID，放宽后仍显示新页签的正文。已停用、移除本轮夹具并恢复窗口。见 `dist/acceptance/r323-verify/narrow-after-state.json`、`changed-narrow-state.json` 和 `restored-wide-state.json`。窄窗正文仍有约 48 CSS px 的额外顶距，单独跟进嵌入页面的祖先样式。
+- 9 个 ArkTS 文件检查无错误，有警告。tablet 与 default 调试构建通过，签名 HAP 类型分别为 tablet 与 2in1。平板已覆盖安装无临时夹具页面的 tablet QA 包。两处旧断言随描边语义修正，按脚本和参数去重后 83 项专项检查及自检通过，另验插件路由对照 62/62。R41 的 13 个按钮只更新定位行号，93 条既有诊断无增减。记录见 `dist/acceptance/r323-ship/final-gates.json` 和 `dist/acceptance/r354-verify/`。本批仅改 entry，未重跑 phone 和全量回归，未做物理旋转、动效及 PC 发布 Profile 验收。

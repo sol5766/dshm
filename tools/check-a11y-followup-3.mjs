@@ -181,7 +181,7 @@ function judge(src, strings) {
 
   // ---- H. 小部件焦点环批次 ----
   need('H', count(src.noticeCard, focus) >= 2, 'AccountNoticeCard 焦点环不足 2 处');
-  need('H', count(src.recommendation, focus) >= 1, 'RecommendationPreference 缺焦点环');
+  need('H', /import \{ outlineFocusBox \} from '\.\/DesktopFocus';/.test(src.recommendation) && /\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/.test(src.recommendation), 'RecommendationPreference 缺焦点环');
   need('H', count(src.questionHistory, focus) >= 1, 'QuestionHistoryView 缺焦点环');
   need('H', /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(src.reorderHandle), 'PiAiReorderHandle 缺 desktopFocusBox 导入');
   need('H', count(src.reorderHandle, focus) >= 1, 'PiAiReorderHandle 缺焦点环');

@@ -4,8 +4,8 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { controlMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
-import { desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
-import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
+import { outlineFocusBox } from './DesktopFocus';
 
 const DETAILS_BUTTON_ID: string = 'desktopRecommendationsInfo';
 const DETAILS_POPUP_ID: string = 'desktopRecommendationsDetailsPopup';
@@ -217,10 +217,10 @@ export struct DesktopRecommendationPreference {
     // WebUI 信息钮为 Button size="sm"（Card.tsx:190-193；Button.module.css:28-33 radius-sm = 8）。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_file_search_info')).width(11).height(11).supportSvg2(true)
-        .draggable(false).accessibilityLevel('no')
+        .draggable(false).colorFilter($r('app.color.desktop_surface_label_caption')).accessibilityLevel('no')
     }.key(DETAILS_BUTTON_ID).id(DETAILS_BUTTON_ID).width(20).height(20).padding(0).borderRadius(Radius.S)
       .accessibilityText($r('app.string.desktop_recommendations_details_label')).accessibilitySelected(this.detailsOpen)
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      .focusBox(outlineFocusBox()).focusOnTouch(false)
       .backgroundColor(this.infoHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .onHover((hovered: boolean): void => {
         this.infoHovered = hovered;
@@ -254,6 +254,7 @@ export struct DesktopRecommendationPreference {
         ForEach([this.toggleEpoch], (_epoch: number): void => {
           Toggle({ type: ToggleType.Switch, isOn: this.checked }).systemMaterial(controlMaterial())
           .width(36).height(20).hoverEffect(HoverEffect.None)
+          .borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(this.checked))
             .key('desktopRecommendationsToggle').accessibilityText($r('app.string.desktop_recommendations_title'))
             .accessibilityDescription(this.toggleErrorDescription())

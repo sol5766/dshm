@@ -385,8 +385,22 @@ function checkDisplayGroupStructure(texts, problems) {
       'Show coding view 说明 12/18（DeveloperToolsRow.module.css:17）', problems);
     expectAbsent(codingRow, relGeneral, /desktop_settings_panel/,
       '独立面板底 desktop_settings_panel（Show coding view 应并入显示分组卡）', problems);
-    expectAbsent(codingRow, relGeneral, /borderRadius/,
-      '独立圆角（Show coding view 应并入显示分组卡）', problems);
+    // R333：仅放行唯一内嵌 Toggle 自身的 DESKTOP_GENERAL_SWITCH_RADIUS（键盘焦点外框跟随
+    // 36x20 胶囊）；行/外容器或同 Builder 其他控件的任何独立圆角仍判红。
+    expectExact(codingRow, relGeneral, /\.borderRadius\(/g, 1,
+      'Show coding view 行圆角仅一处（唯一内嵌 Toggle 自身）', problems);
+    expectExact(codingRow, relGeneral, /\.borderRadius\(DESKTOP_GENERAL_SWITCH_RADIUS\)/g, 1,
+      'Show coding view 行唯一圆角必须是 Toggle 的 DESKTOP_GENERAL_SWITCH_RADIUS', problems);
+    expectExact(codingRow, relGeneral, /\bToggle\s*\(/g, 1,
+      'Show coding view 行仅一个内嵌 Toggle', problems);
+    {
+      const toggleAt = codingRow.indexOf('Toggle(');
+      const keyAt = codingRow.indexOf(".key('desktopCodingToolsSwitch')");
+      const radiusAt = codingRow.indexOf('.borderRadius(');
+      if (toggleAt < 0 || keyAt < 0 || radiusAt < 0 || !(toggleAt < radiusAt && radiusAt < keyAt)) {
+        problems.push(`✗ ${relGeneral}：Show coding view 行的圆角必须挂在唯一 Toggle（desktopCodingToolsSwitch）链上，行/外容器不得有独立圆角`);
+      }
+    }
     expectMatch(codingRow, relGeneral, /\.key\('desktopCodingToolsRow'\)/, 'Show coding view 行键', problems);
     expectMatch(codingRow, relGeneral, /\.key\('desktopCodingToolsSwitch'\)/, 'Show coding view 开关键', problems);
     expectMatch(codingRow, relGeneral, /\.accessibilityText\(\$r\('app\.string\.desktop_coding_tools_title'\)\)/,
@@ -864,6 +878,26 @@ function selfTest(sourceRoot) {
       mutate: (text) => mutateWithin(text, 'private displayBlock()', 'private interactionBlock()',
         (b) => b.replace('DesktopTranscriptPreferences({ items: group.items, rowGutter: this.rowGutter, onPickChoice: this.onPickChoice })',
           'DesktopTranscriptPreferences({ items: [], onPickChoice: this.onPickChoice })')),
+    },
+    {
+      name: '（55） Show coding view 外容器 Row 加独立圆角（即便用同一常量也禁止）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private codingToolsRow()', 'diagnosticsEntry()',
+        (b) => b.replace("}.key('desktopCodingToolsRow').width('100%').padding({ top: 16, bottom: 16 })",
+          "}.key('desktopCodingToolsRow').width('100%').padding({ top: 16, bottom: 16 }).borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)")),
+    },
+    {
+      name: '（56） Show coding view 同行其他控件（标题 Column）加独立圆角',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private codingToolsRow()', 'diagnosticsEntry()',
+        (b) => b.replace('      }.layoutWeight(1).alignItems(HorizontalAlign.Start)\n      Toggle({ type: ToggleType.Switch, isOn: this.codingTools.enabled })',
+          '      }.layoutWeight(1).alignItems(HorizontalAlign.Start).borderRadius(Radius.S)\n      Toggle({ type: ToggleType.Switch, isOn: this.codingTools.enabled })')),
+    },
+    {
+      name: '（57） Show coding view Toggle 圆角半径改错（常量换成 Radius.S）',
+      fileKey: 'settingsGeneral',
+      mutate: (text) => mutateWithin(text, 'private codingToolsRow()', 'diagnosticsEntry()',
+        (b) => b.replace('.borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)', '.borderRadius(Radius.S)')),
     },
   ];
 

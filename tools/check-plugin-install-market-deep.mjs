@@ -139,7 +139,7 @@ const CHECKS = [
   },
   {
     id: 'install-idle-input',
-    message: '安装弹层：输入区无可见标签，aria 用 spec_label/github_package_label，placeholder 用 spec_placeholder，40 高 / radius-md / bg-layer-3 / 状态边框；下方模板提示与错误提示句',
+    message: '安装弹层：输入区无可见标签，aria 用 spec_label/github_package_label，placeholder 用 spec_placeholder，40 高 / radius-md / bg-layer-3 / 聚焦 1px 业务色、错误 0.5px 错误色、常态 0.5px hairline_l4 边框；下方模板提示与错误提示句',
     verify: (s) => {
       const input = block(s.install, 'private Input(');
       const feedback = block(s.install, 'private InputFeedback(');
@@ -148,7 +148,8 @@ const CHECKS = [
         '.width(\'100%\').height(40).padding({ left: 14, right: 14 })',
         '.borderRadius(Radius.M).backgroundColor($r(\'app.color.desktop_surface_layer3\'))',
         '.fontSize(Fs.COMPACT).fontColor($r(\'sys.color.font_primary\'))',
-        "border({ width: 0.5, color: this.installer.hasProblem() ?\n        $r('app.color.desktop_state_error_primary') :\n        this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })",
+        // 焦点态（无错误）描边 1px business-primary；错误态保持 0.5px error-primary。
+        "border({ width: this.inputFocused && !this.installer.hasProblem() ? 1 : 0.5,\n        color: this.installer.hasProblem() ?\n          $r('app.color.desktop_state_error_primary') :\n          this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })",
         "$r('app.string.desktop_plugin_install_spec_label'))"
       ]) && !input.includes("Text($r('app.string.desktop_plugin_install_spec_label'))") && hasAll(feedback, [
         "Text(this.inputProblemText()).key(this.errorKey('desktopPluginInstallInputError', this.inputProblemText()))",
@@ -157,7 +158,13 @@ const CHECKS = [
       ]) && s.install.includes("desktop_plugin_install_git_template_hint") &&
         s.install.includes("desktop_plugin_install_path_template_hint");
     },
-    file: 'install', from: "placeholder: $r('app.string.desktop_plugin_install_spec_placeholder')", to: "placeholder: $r('app.string.desktop_plugin_install_spec')"
+    file: 'install', from: "placeholder: $r('app.string.desktop_plugin_install_spec_placeholder')", to: "placeholder: $r('app.string.desktop_plugin_install_spec')",
+    mutants: [
+      { file: 'install', from: "placeholder: $r('app.string.desktop_plugin_install_spec_placeholder')", to: "placeholder: $r('app.string.desktop_plugin_install_spec')" },
+      { file: 'install', from: "this.inputFocused ? $r('app.color.desktop_state_business_primary')", to: "this.inputFocused ? $r('app.color.desktop_hairline_l3')" },
+      { file: 'install', from: "$r('app.color.desktop_state_error_primary') :\n          this.inputFocused ? $r('app.color.desktop_state_business_primary')", to: "$r('app.color.desktop_state_warn_primary') :\n          this.inputFocused ? $r('app.color.desktop_state_business_primary')" },
+      { file: 'install', from: 'width: this.inputFocused && !this.installer.hasProblem() ? 1 : 0.5,', to: 'width: 0.5,' }
+    ]
   },
   {
     id: 'install-idle-options',
@@ -536,27 +543,32 @@ if (process.argv.includes('--self-test')) {
     process.exit(1);
   }
   let failures = 0;
+  let arms = 0;
   for (const check of CHECKS) {
-    const mutant = { ...baseline };
-    const source = mutant[check.file];
-    const changed = check.all ? source.split(check.from).join(check.to) : source.replace(check.from, check.to);
-    if (changed === source) {
-      failures += 1;
-      console.log(`  ✗ 对照臂变异锚点不存在：${check.id}（${check.file} / ${check.from}）`);
-      continue;
-    }
-    mutant[check.file] = changed;
-    const hit = failuresFor(mutant).some((message) => message.startsWith(`[${check.id}]`));
-    if (!hit) {
-      failures += 1;
-      console.log(`  ✗ 对照臂没判红：${check.id}`);
+    const cases = check.mutants ?? [{ file: check.file, from: check.from, to: check.to }];
+    for (const arm of cases) {
+      arms += 1;
+      const mutant = { ...baseline };
+      const source = mutant[arm.file];
+      const changed = check.all ? source.split(arm.from).join(arm.to) : source.replace(arm.from, arm.to);
+      if (changed === source) {
+        failures += 1;
+        console.log(`  ✗ 对照臂变异锚点不存在：${check.id}（${arm.file} / ${arm.from}）`);
+        continue;
+      }
+      mutant[arm.file] = changed;
+      const hit = failuresFor(mutant).some((message) => message.startsWith(`[${check.id}]`));
+      if (!hit) {
+        failures += 1;
+        console.log(`  ✗ 对照臂没判红：${check.id}（${arm.from}）`);
+      }
     }
   }
   if (failures > 0) {
-    console.log(`# 对照臂 ${CHECKS.length - failures}/${CHECKS.length} 通过`);
+    console.log(`# 对照臂 ${arms - failures}/${arms} 通过`);
     process.exit(1);
   }
-  console.log(`插件安装/市场深度门禁 self-test 通过（${CHECKS.length} 条断言，${CHECKS.length} 个变异体均判红）。`);
+  console.log(`插件安装/市场深度门禁 self-test 通过（${CHECKS.length} 条断言，${arms} 个变异体均判红）。`);
   process.exit(0);
 }
 

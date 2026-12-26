@@ -1795,6 +1795,12 @@ struct DesktopWorkspace {
   private settingsClosingByUser: boolean = false;
   private settingsRestoreVersion: number = 0;
   private rememberedPlugin?: DesktopPluginLocation;
+  /**
+   * R339：同一工作台窗口内用户最近选中的第三方贡献页签 id 与所属宿主，只存在内存里供同宿主重建恢复；
+   * 绝不进入 rememberedPlugin / pluginLocation / rememberLocalPage 的落盘记录或 WebUI 协议。
+   */
+  private rememberedPluginTab: string = '';
+  private rememberedPluginTabHost?: DesktopHostActions;
   private rememberedSchedule?: DesktopScheduleLocation;
   private settingsOpeningPlugins: boolean = false;
   private settingsWebSection: string = '';
@@ -2727,7 +2733,10 @@ struct DesktopWorkspace {
       this.cordisPanelPlugin = '';
       this.sidebarPanelTarget = '';
     }
-    if (this.panel !== 'plugins') { this.rememberedPlugin = undefined; }
+    if (this.panel !== 'plugins') {
+      this.rememberedPlugin = undefined;
+      this.clearRememberedPluginTab();
+    }
     if (this.panel !== 'schedule') { this.rememberedSchedule = undefined; }
     this.rememberLocalPage();
     if (this.workspaceFolderErrorScope !== undefined && this.workspaceFolderErrorScope.panel !== this.panel) {
@@ -3914,6 +3923,8 @@ struct DesktopWorkspace {
   }
 
   private onHostChanged(): void {
+    // R339：换宿主 / 宿主失联后旧宿主的第三方页签意图不得在新宿主复活。
+    this.clearRememberedPluginTab();
     this.withdrawExternalDirectory();
     this.releaseShellInspector(false);
     // R28-1：换宿主 / 宿主失联：旧宿主的暖实例立即释放（宿主失配绝不把旧会话 / 旧目录串到新设置）。
@@ -13708,12 +13719,34 @@ struct DesktopWorkspace {
     this.panel = 'schedule';
   }
 
+  private clearRememberedPluginTab(): void {
+    this.rememberedPluginTab = '';
+    this.rememberedPluginTabHost = undefined;
+  }
+
+  /** 只接受当前工作台宿主上报的第三方页签意图；空目标即放弃恢复。 */
+  private setRememberedPluginTab(host: DesktopHostActions | undefined, target: string): void {
+    if (host === undefined || host !== this.data?.actions) { return; }
+    if (target.length === 0) {
+      this.clearRememberedPluginTab();
+      return;
+    }
+    this.rememberedPluginTab = target;
+    this.rememberedPluginTabHost = host;
+  }
+
+  private restoreRememberedPluginTab(host: DesktopHostActions | undefined): string {
+    return host !== undefined && host === this.rememberedPluginTabHost ? this.rememberedPluginTab : '';
+  }
+
   private openPlugins(name: string = '', title: string = '', description: string = '', location?: DesktopPluginLocation): void {
     this.pluginTitle = title;
     this.pluginDescription = description;
     this.pluginName = name;
     // R309：每次显式打开都清掉上次回报的旧位置，显式深链 / 列表 / 市场入口不被历史路由覆盖。
     this.rememberedPlugin = undefined;
+    // R339：显式打开其它页同时放弃第三方页签恢复意图。
+    this.clearRememberedPluginTab();
     this.pluginLocation = location ?? { kind: name ? 'package' : 'list', name: name, rowId: '' };
     this.panel = 'plugins';
   }
@@ -20248,6 +20281,12 @@ private WorkbenchContentColumn() {
                     requestedDescription: this.pluginDescription, codeFamily: this.typography.codeFamily,
                     // R309：面板重建时由 aboutToAppear 首次读取并恢复最近回报的位置；不放进 @Prop，避免等值重放。
                     restoreRoute: (): DesktopPluginLocation | undefined => this.rememberedPlugin,
+                    // R339：仅同窗口同宿主重建时把内存里的第三方页签 id 交给新面板，由真实目录核对后恢复。
+                    restoreContributedTab: (host: DesktopHostActions | undefined): string =>
+                      this.restoreRememberedPluginTab(host),
+                    onContributedTabChange: (host: DesktopHostActions | undefined, target: string): void => {
+                      this.setRememberedPluginTab(host, target);
+                    },
                     onRouteChange: (location: DesktopPluginLocation): void => {
                       this.rememberedPlugin = location;
                       this.rememberLocalPage();

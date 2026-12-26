@@ -63,6 +63,72 @@ function countOf(text, needle) {
   return text.split(needle).length - 1;
 }
 
+/** 取 `.key('...')` 所属组件在遇到下一个 `.key(` 之前出现的第一个 `.border(...)` 参数文本。 */
+function firstBorderArgAfterKey(text, key) {
+  const anchor = `.key('${key}')`;
+  const at = text.indexOf(anchor);
+  if (at < 0) { return null; }
+  const rest = text.slice(at + anchor.length);
+  const nextKey = rest.search(/\.key\(/);
+  const scope = nextKey < 0 ? rest : rest.slice(0, nextKey);
+  const borderAt = scope.indexOf('.border(');
+  if (borderAt < 0) { return null; }
+  let depth = 0;
+  for (let i = borderAt + '.border('.length - 1; i < scope.length; i += 1) {
+    const ch = scope[i];
+    if (ch === '(') { depth += 1; }
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) { return scope.slice(borderAt + '.border('.length, i); }
+    }
+  }
+  return null;
+}
+
+/**
+ * DesktopPluginInstallDialog 的 7 个 Button：后置 `.border({...})` 会覆盖前面声明的 borderRadius，
+ * 所以边框自身必须带 radius（只有 GuideFill 是 Radius.S，其余为 Radius.M）。文本框与外层容器不在范围内。
+ */
+const INSTALL_BUTTON_BORDER_RADII = {
+  RegistryOptions: 'Radius.M',
+  GuideFill: 'Radius.S',
+  GithubCancel: 'Radius.M',
+  CloseFooter: 'Radius.M',
+  Recover: 'Radius.M',
+  Cancel: 'Radius.M',
+  ChangeRegistry: 'Radius.M'
+};
+
+const installButtonRadiusChecks = Object.entries(INSTALL_BUTTON_BORDER_RADII).map(([name, expected]) => {
+  const key = `desktopPluginInstall${name}`;
+  return {
+    id: `install-button-border-radius-${name}`,
+    message: `DesktopPluginInstallDialog：${key} 后第一个 .border({...}) 必须带 radius: ${expected}（后置 .border 会清掉前面 borderRadius）`,
+    verify: (s) => {
+      const arg = firstBorderArgAfterKey(s.install, key);
+      if (arg === null || !arg.trimStart().startsWith('{')) { return false; }
+      const radii = [...arg.matchAll(/(?:^|[\s{,])radius:\s*([A-Za-z0-9_.]+)/g)].map((m) => m[1]);
+      return radii.length === 1 && radii[0] === expected;
+    },
+    file: 'install',
+    mutate: (sources) => {
+      const i = sources.install;
+      const anchor = `.key('${key}')`;
+      const at = i.indexOf(anchor);
+      if (at < 0) { return null; }
+      const b = i.indexOf('.border({', at + anchor.length);
+      const nextKey = i.indexOf('.key(', at + anchor.length);
+      if (b < 0 || (nextKey >= 0 && b > nextKey)) { return null; }
+      const end = i.indexOf('})', b);
+      if (end < 0) { return null; }
+      const seg = i.slice(b, end);
+      const stripped = seg.replace(/\s*radius:\s*Radius\.\w+,/, '');
+      if (stripped === seg) { return null; }
+      return { ...sources, install: i.slice(0, b) + stripped + i.slice(end) };
+    }
+  };
+});
+
 /** 每条断言：verify 通过返回 true；mutation 必须能让同一断言判红。 */
 const CHECKS = [
   // ── 共享事实行 `DesktopMarketFactRow`（WebUI `.facts div/dt/dd/code`）────────────────────
@@ -280,6 +346,71 @@ const CHECKS = [
     file: 'install', from: 'desktop_state_error_primary', to: 'workspace_status_error', all: true
   },
 
+  {
+    id: 'install-hover-app-tokens',
+    message: 'DesktopPluginInstallDialog: guide/registry hover uses app.color label tokens, gated by enabled, no default Auto overlay',
+    verify: (s) => {
+      const i = s.install;
+      const o = block(i, 'private OptionsRow()');
+      return o.length > 0 && hasAll(o, [
+        ".colorFilter(this.hoverKey === 'guideToggle' ?\n              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
+        ".onHover((isHover: boolean): void => { this.setHover('guideToggle', isHover); })",
+        "this.hoverKey === 'registryToggle' && this.installer.phase !== 'checking' ?",
+        ".onHover((isHover: boolean): void => { this.setHover('registryToggle', isHover); })"
+      ]) && !o.includes('HoverEffect.Auto') && !/hoverKey === '(guideToggle|registryToggle)'[\s\S]{0,90}sys\.color\.font_/.test(o);
+    },
+    file: 'install', from: ".colorFilter(this.hoverKey === 'guideToggle' ?\n              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))", to: ".colorFilter($r('app.color.desktop_surface_label_secondary'))"
+  },
+  {
+    id: 'install-guide-fill-layout',
+    message: 'DesktopPluginInstallDialog: guide fill hovers interactive-bg-hover only while idle, no Auto overlay, item button vertically centered, example label/code gap 0',
+    verify: (s) => {
+      const g = block(s.install, 'private GuidePanel()');
+      return g.length > 0 && hasAll(g, [
+        'Row({ space: 0 })',
+        ".backgroundColor(this.hoverKey === 'guideFill' && this.installer.phase === 'idle' ?\n            $r('app.color.desktop_surface_hover') : Color.Transparent)",
+        ".onClick((): void => { this.fillExample(); }).hoverEffect(HoverEffect.None)",
+        ".alignItems(VerticalAlign.Center).padding({ top: 8, bottom: 8 })"
+      ]) && !g.includes('HoverEffect.Auto');
+    },
+    file: 'install', from: '}.width(\'100%\').alignItems(VerticalAlign.Center).padding({ top: 8, bottom: 8 })', to: '}.width(\'100%\').alignItems(VerticalAlign.Top).padding({ top: 8, bottom: 8 })'
+  },
+  {
+    id: 'install-no-double-disabled-opacity',
+    message: 'DesktopPluginInstallDialog: disabled registry/guide-fill rely on enabled() only; no extra opacity stacked on disabled Button',
+    verify: (s) => {
+      const reg = block(s.install, 'private OptionsRow()');
+      const fill = block(s.install, 'private GuidePanel()');
+      return reg.includes('.enabled(this.installer.phase !== \'checking\')') && fill.includes('.enabled(this.installer.phase === \'idle\')') &&
+        !reg.includes('.opacity(') && !fill.includes('.opacity(');
+    },
+    file: 'install', from: ".enabled(this.installer.phase === 'idle')\n          .backgroundColor(this.hoverKey === 'guideFill'", to: ".enabled(this.installer.phase === 'idle').opacity(0.4)\n          .backgroundColor(this.hoverKey === 'guideFill'"
+  },
+  {
+    id: 'install-icon-desc-close-hover',
+    message: 'DesktopPluginInstallDialog: wizard icons keep existing primary tokens, subject description stays review-only, close hover uses app tokens',
+    verify: (s) => {
+      const i = s.install;
+      const head = block(i, 'private WizardHead(');
+      const hdr = block(i, 'private Header()');
+      return hasAll(i, [
+        ".colorFilter($r('app.color.desktop_state_success_primary'))",
+        ".colorFilter($r('app.color.desktop_state_warn_primary'))",
+        'this.installer.description && this.installer.phase === \'review\''
+      ]) && hasAll(head, [
+        ".colorFilter(this.hoverKey === 'wizardClose' ?\n            $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))",
+        ".backgroundColor(this.hoverKey === 'wizardClose' ? $r('app.color.desktop_surface_layer3') : Color.Transparent)",
+        'HoverEffect.None'
+      ]) && hasAll(hdr, [
+        ".colorFilter($r('app.color.desktop_surface_label_secondary'))",
+        ".backgroundColor(this.hoverKey === 'headerClose' ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
+        'HoverEffect.None'
+      ]);
+    },
+    file: 'install', from: "this.installer.description && this.installer.phase === 'review'", to: 'this.installer.description'
+  },
+  ...installButtonRadiusChecks,
+
   // ── 更新 / 卸载弹层 ─────────────────────────────────────────────────────────────────────
   {
     id: 'update-dialog-frame',
@@ -378,15 +509,25 @@ if (process.argv.includes('--self-test')) {
   }
   let failures = 0;
   for (const check of CHECKS) {
-    const mutant = { ...baseline };
-    const source = mutant[check.file];
-    const changed = check.all ? source.split(check.from).join(check.to) : source.replace(check.from, check.to);
-    if (changed === source) {
-      failures += 1;
-      console.log(`  ✗ 对照臂变异锚点不存在：${check.id}（${check.file} / ${check.from}）`);
-      continue;
+    let mutant;
+    if (typeof check.mutate === 'function') {
+      mutant = check.mutate(baseline);
+      if (mutant === null) {
+        failures += 1;
+        console.log(`  ✗ 对照臂变异锚点不存在：${check.id}`);
+        continue;
+      }
+    } else {
+      mutant = { ...baseline };
+      const source = mutant[check.file];
+      const changed = check.all ? source.split(check.from).join(check.to) : source.replace(check.from, check.to);
+      if (changed === source) {
+        failures += 1;
+        console.log(`  ✗ 对照臂变异锚点不存在：${check.id}（${check.file} / ${check.from}）`);
+        continue;
+      }
+      mutant[check.file] = changed;
     }
-    mutant[check.file] = changed;
     const hit = failuresFor(mutant).some((message) => message.startsWith(`[${check.id}]`));
     if (!hit) {
       failures += 1;

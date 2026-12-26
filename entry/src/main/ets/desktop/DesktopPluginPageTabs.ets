@@ -35,7 +35,7 @@ const PAGE_TAB_MIN_WIDTH_BREAKPOINT: number = 372; // token-exempt: PluginManage
 export struct DesktopPluginPageTabs {
   @Prop @Watch('tabsChanged') tabs: DesktopPluginPageTab[] = [];
   @Prop @Watch('selectedIdChanged') selectedId: string = '';
-  @Prop tabsEnabled: boolean = true;
+  @Prop @Watch('tabsEnabledChanged') tabsEnabled: boolean = true;
   @Prop hoverPointer: boolean = false;
   /** 调用方给出的页签视口可用宽（已扣除同行菜单与间距）。 */
   @Prop @Watch('trackWidthChanged') trackWidth: number = PAGE_TAB_MIN_WIDTH;
@@ -49,6 +49,11 @@ export struct DesktopPluginPageTabs {
 
   aboutToDisappear(): void {
     this.hoveredId = '';
+  }
+
+  /** 忙态 / 禁用切换时清掉可能残留的 hover（禁用期间指针移开不一定再派发 onHover(false)）。 */
+  private tabsEnabledChanged(): void {
+    if (!this.tabsEnabled && this.hoveredId.length > 0) { this.hoveredId = ''; }
   }
 
   private tabKey(id: string): string {
@@ -317,9 +322,15 @@ export struct DesktopPluginPageTabs {
         }
         .width(this.contentWidth() - PAGE_TAB_INSET * 2).height(PAGE_TAB_HEIGHT)
         .alignItems(VerticalAlign.Center)
+        .onSizeChange((previous: SizeOptions, size: SizeOptions): void => {
+          if (size.width !== previous.width) { this.scrollSelectedIntoView(); }
+        })
       }
       .width('100%').height('100%')
       .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
+      .onSizeChange((previous: SizeOptions, size: SizeOptions): void => {
+        if (size.width !== previous.width) { this.scrollSelectedIntoView(); }
+      })
       .onAppear((): void => { this.scrollSelectedIntoView(); })
     }
     .key('desktopPluginPageTabs').id('desktopPluginPageTabs')

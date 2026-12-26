@@ -59,7 +59,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS, DesktopNativePluginSurfa
   from '../desktop/DesktopNativePluginSurface';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
-import { desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from '../desktop/DesktopGeneralSwitch';
+import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from '../desktop/DesktopGeneralSwitch';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { ImmersiveCheckbox } from 'platform';
 
@@ -487,6 +487,7 @@ export struct SettingsGeneral {
       ForEach([this.uploadToggleEpoch], (_epoch: number): void => {
         Toggle({ type: ToggleType.Switch, isOn: getBoolean(this.uploadDocument?.value, 'enabled') === true }).systemMaterial(controlMaterial())
           .width(36).height(20).hoverEffect(HoverEffect.None)
+          .borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(getBoolean(this.uploadDocument?.value, 'enabled') === true))
           .key('desktopSessionLogUpload').accessibilityText($r('app.string.desktop_session_log_upload_title'))
           .enabled(this.writable && !this.uploadSaving).focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
@@ -1205,6 +1206,7 @@ export struct SettingsGeneral {
         Toggle({ type: ToggleType.Switch, isOn: getBoolean(this.previewDocument?.value, 'newFilePreview') === true })
           .systemMaterial(controlMaterial())
           .width(36).height(20).hoverEffect(HoverEffect.None)
+          .borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(getBoolean(this.previewDocument?.value, 'newFilePreview') === true))
           .key('desktopNewFilePreview').accessibilityText($r('app.string.desktop_general_preview_title'))
           .accessibilityDescription(this.previewErrorDescription())
@@ -1238,6 +1240,7 @@ export struct SettingsGeneral {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Toggle({ type: ToggleType.Switch, isOn: this.codingTools.enabled }).systemMaterial(controlMaterial())
           .width(36).height(20).hoverEffect(HoverEffect.None)
+          .borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(this.codingTools.enabled))
         .key('desktopCodingToolsSwitch').enabled(this.codingTools.writable && !this.codingTools.busy)
         .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)

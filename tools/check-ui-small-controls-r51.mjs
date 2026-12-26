@@ -5,7 +5,8 @@
  * 受检矩阵（只读三个受检 .ets + 共享 token 定义，不跨任务改文件）：
  *   F14  插件安装弹窗 GitHub 回退脚部取消钮对齐 WebUI Modal footer 默认 md：
  *        ButtonType.Normal + Normal 样式、h36、padding 0 14、radius-md Radius.M（与右侧主钮同圆角）、
- *        14/22 Regular、label-primary 字、0.5px border-l3 描边、透明底 + 受控 hover interactive-bg-hover
+ *        14/22 Regular、label-primary 字、0.5px border-l3 描边且描边自带 radius: Radius.M（避免真机直角）、
+ *        透明底 + 受控 hover interactive-bg-hover
  *        （desktop_surface_hover）、HoverEffect.None、focusBox(desktopFocusBox()) + focusOnTouch(false)、
  *        onClick(this.onClose) 保留；右侧 mirror 主钮 h36/R12/defaultFocus/primaryFill/onHover/onClick 保留。
  *   F15  聊天“回到底部”浮动钮对齐 ChatView.module.css `.toBottom`：
@@ -153,12 +154,14 @@ export function judge(data) {
     githubCancel.includes('.fontWeight(FontWeight.Regular)') &&
     githubCancel.includes(".fontColor($r('app.color.desktop_surface_label_primary'))"),
     '取消钮字号/字重/颜色回退：应为 14 / Regular / label-primary（Button.module.css md）');
-  need('F14', githubCancel.includes(".border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })") &&
+  need('F14', githubCancel.includes(".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })") &&
+    !githubCancel.includes(".border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })") &&
+    !/\.border\(\{[^}]*width:\s*(?!0\.5\b)[\d.]+/.test(githubCancel) &&
     githubCancel.includes(".backgroundColor(this.hoverKey === 'githubCancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)") &&
     githubCancel.includes(".onHover((isHover: boolean): void => { this.setHover('githubCancel', isHover); })") &&
     githubCancel.includes('.hoverEffect(HoverEffect.None)') &&
     !githubCancel.includes('HoverEffect.Auto'),
-    '取消钮 outline 描边/透明底/受控 hover 回退：应 0.5px border-l3 + surface_hover + HoverEffect.None');
+    '取消钮 outline 描边/透明底/受控 hover 回退：应 0.5px border-l3 且 radius: Radius.M（缺 radius 即真机直角回退）+ surface_hover + HoverEffect.None');
   need('F14', githubCancel.includes('.onClick(this.onClose)') &&
     githubCancel.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)'),
     '取消钮事件/焦点链回退：onClick(this.onClose) 与共享 focusBox/focusOnTouch 必须保留');
@@ -275,8 +278,16 @@ function selfTest(data) {
       expect: /\[F14\]/,
       mutate: (d) => ({ install: replaceInRegion(d.install,
         "Button($r('app.string.desktop_plugin_install_github_cancel'),", 'Button(this.installer.asksGithubMirror()',
-        '.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })',
-        '.border({ width: 1, color: $r(\'app.color.desktop_hairline_l3\') })', 'F14 border') }),
+        '.border({ width: 0.5, radius: Radius.M, color: $r(\'app.color.desktop_hairline_l3\') })',
+        '.border({ width: 1, radius: Radius.M, color: $r(\'app.color.desktop_hairline_l3\') })', 'F14 border') }),
+    },
+    {
+      name: 'F14 取消钮描边丢 radius（真机直角回退）',
+      expect: /\[F14\]/,
+      mutate: (d) => ({ install: replaceInRegion(d.install,
+        "Button($r('app.string.desktop_plugin_install_github_cancel'),", 'Button(this.installer.asksGithubMirror()',
+        '.border({ width: 0.5, radius: Radius.M, color: $r(\'app.color.desktop_hairline_l3\') })',
+        '.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })', 'F14 border radius') }),
     },
     {
       name: 'F14 mirror 主钮圆角回退 Radius.S',

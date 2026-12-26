@@ -311,9 +311,10 @@ export struct DesktopPluginInstallDialog {
       .key('desktopPluginInstallSpec').width('100%').height(40).padding({ left: 14, right: 14 })
       .borderRadius(Radius.M).backgroundColor($r('app.color.desktop_surface_layer3'))
       .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_primary'))
-      .border({ width: 0.5, color: this.installer.hasProblem() ?
-        $r('app.color.desktop_state_error_primary') :
-        this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
+      .border({ width: this.inputFocused && !this.installer.hasProblem() ? 1 : 0.5,
+        color: this.installer.hasProblem() ?
+          $r('app.color.desktop_state_error_primary') :
+          this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
       .enabled(this.installer.phase !== 'checking')
       .defaultFocus(this.installer.phase === 'idle' || this.installer.mirrorRecovery)
       .accessibilityText(this.installer.mirrorRecovery ?
@@ -358,35 +359,43 @@ export struct DesktopPluginInstallDialog {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 4 }) {
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-            .colorFilter($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+            .colorFilter(this.hoverKey === 'guideToggle' ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
+            .draggable(false).accessibilityLevel('no')
             .rotate({ angle: this.guideOpen ? 180 : 0 })
           Text(this.guideOpen ? $r('app.string.desktop_plugin_install_guide_hide') :
             $r('app.string.desktop_plugin_install_guide_toggle'))
             .fontSize(12.5) // token-exempt: WebUI .guideToggle 12.5
-            .fontColor($r('sys.color.font_secondary'))
+            .fontColor(this.hoverKey === 'guideToggle' ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }
       }.key('desktopPluginInstallGuideToggle').height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)
+        .margin({ top: 4 }) // WebUI .guideToggle margin-top:4px
         .accessibilityText(this.guideOpen ? $r('app.string.desktop_plugin_install_guide_hide') :
           $r('app.string.desktop_plugin_install_guide_toggle'))
         .accessibilitySelected(this.guideOpen)
-        .onClick((): void => { this.guideOpen = !this.guideOpen; }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.guideOpen = !this.guideOpen; }).hoverEffect(HoverEffect.None)
+        .onHover((isHover: boolean): void => { this.setHover('guideToggle', isHover); })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 6 }) {
           Text($r('app.string.desktop_plugin_registry_label')).fontSize(12.5) // token-exempt: WebUI .registryToggle 12.5
-            .fontColor($r('sys.color.font_secondary'))
+            .fontColor(this.hoverKey === 'registryToggle' && this.installer.phase !== 'checking' ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
           Text(this.installer.registryCustom ? $r('app.string.desktop_plugin_registry_custom') :
             this.registryLabel(this.installer.selectedRegistry())).fontSize(12.5) // token-exempt: WebUI .registryChosen 12.5
-            .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary')).maxLines(1)
+            .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 180 })
             .key('desktopPluginInstallSelectedRegistry')
           Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
-            .colorFilter($r('sys.color.font_secondary')).draggable(false).accessibilityLevel('no')
+            .colorFilter(this.hoverKey === 'registryToggle' && this.installer.phase !== 'checking' ?
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
+            .draggable(false).accessibilityLevel('no')
             .rotate({ angle: this.registryMenuOpen ? 180 : 0 })
         }
       }.key('desktopPluginInstallRegistryOptions').height(28).padding({ left: 10, right: 8 }).borderRadius(Radius.M)
         .backgroundColor(this.registryMenuOpen ? $r('app.color.desktop_surface_layer3') : $r('app.color.desktop_surface_layer2'))
-        .border({ width: 0.5, color: this.registryMenuOpen ? $r('app.color.desktop_hairline_l3') : $r('app.color.desktop_hairline_l4') })
+        .border({ width: 0.5, radius: Radius.M, color: this.registryMenuOpen ? $r('app.color.desktop_hairline_l3') : $r('app.color.desktop_hairline_l4') })
         .enabled(this.installer.phase !== 'checking')
         .accessibilityText($r('app.string.desktop_plugin_registry_label')).accessibilitySelected(this.registryMenuOpen)
         .onClick((): void => { this.registryMenuOpen = !this.registryMenuOpen; })
@@ -405,7 +414,8 @@ export struct DesktopPluginInstallDialog {
           systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
           popupColor: undefined,
           onStateChange: (event): void => { if (!event.isVisible) { this.registryMenuOpen = false; } }
-        }).hoverEffect(HoverEffect.Auto).fontSize(Fs.COMPACT)
+        }).hoverEffect(HoverEffect.None).fontSize(Fs.COMPACT)
+        .onHover((isHover: boolean): void => { this.setHover('registryToggle', isHover); })
     }.width('100%')
   }
 
@@ -496,7 +506,7 @@ export struct DesktopPluginInstallDialog {
           Text($r('app.string.desktop_plugin_install_guide_id_hint')).width('100%').margin({ top: 6 })
             .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY) // token-exempt: .guideHint 12/18
             .fontColor($r('sys.color.font_tertiary'))
-          Row({ space: 4 }) {
+          Row({ space: 0 }) {
             Text($r('app.string.desktop_plugin_install_guide_example_label')).fontSize(Fs.CAPTION)
               .lineHeight(20) // token-exempt: .guideExample 12/20
               .fontColor($r('sys.color.font_tertiary'))
@@ -509,12 +519,15 @@ export struct DesktopPluginInstallDialog {
           { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('desktopPluginInstallGuideFill').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary'))
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.S, color: $r('app.color.desktop_hairline_l3') })
           .enabled(this.installer.phase === 'idle')
+          .backgroundColor(this.hoverKey === 'guideFill' && this.installer.phase === 'idle' ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
           .accessibilityText($r('app.string.desktop_plugin_install_guide_fill_aria', this.exampleText()))
-          .onClick((): void => { this.fillExample(); }).hoverEffect(HoverEffect.Auto)
+          .onClick((): void => { this.fillExample(); }).hoverEffect(HoverEffect.None)
+          .onHover((isHover: boolean): void => { this.setHover('guideFill', isHover && this.installer.phase === 'idle'); })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-      }.width('100%').alignItems(VerticalAlign.Top).padding({ top: 8, bottom: 8 })
+      }.width('100%').alignItems(VerticalAlign.Center).padding({ top: 8, bottom: 8 })
     }.key('desktopPluginInstallGuide').width('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(Radius.L)
       .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
@@ -523,8 +536,10 @@ export struct DesktopPluginInstallDialog {
 
   @Builder
   private IdleBody() {
-    this.Input()
-    this.InputFeedback()
+    Column({ space: 8 }) {
+      this.Input()
+      this.InputFeedback()
+    }.width('100%').alignItems(HorizontalAlign.Start)
     this.OptionsRow()
     if (this.guideOpen) { this.GuidePanel() }
     if (this.installer.mirrorGuide) { this.MirrorPackageGuide() }
@@ -567,7 +582,7 @@ export struct DesktopPluginInstallDialog {
       Button($r('app.string.desktop_plugin_install_github_cancel'),
         { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
         .key('desktopPluginInstallGithubCancel').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
-        .fontWeight(FontWeight.Regular).fontColor($r('app.color.desktop_surface_label_primary')).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+        .fontWeight(FontWeight.Regular).fontColor($r('app.color.desktop_surface_label_primary')).border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
         .backgroundColor(this.hoverKey === 'githubCancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent).onHover((isHover: boolean): void => { this.setHover('githubCancel', isHover); }).onClick(this.onClose).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
       Button(this.installer.asksGithubMirror() ? $r('app.string.desktop_plugin_install_github_another_way') :
         $r('app.string.desktop_plugin_install_github_mirror'),
@@ -814,7 +829,7 @@ export struct DesktopPluginInstallDialog {
         $r('app.string.desktop_plugin_details_expanded') : $r('app.string.desktop_plugin_details_collapsed'))
       .onClick((): void => {
         this.installer.logDetailsOpen = !this.installer.logDetailsOpen;
-      }).hoverEffect(HoverEffect.Auto).focusBox(desktopFocusBox()).focusOnTouch(false)
+      }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
   }
 
   @Builder
@@ -1005,7 +1020,7 @@ export struct DesktopPluginInstallDialog {
         .key('desktopPluginInstallCloseFooter').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
         .backgroundColor(this.hoverKey === 'closeFooter' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+        .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
         .onHover((isHover: boolean): void => { this.setHover('closeFooter', isHover); })
         .onClick(this.onClose).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
       Button(this.installer.refused() ? $r('app.string.desktop_plugin_install_retry_action') :
@@ -1033,7 +1048,7 @@ export struct DesktopPluginInstallDialog {
           .key('desktopPluginInstallRecover').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) // token-exempt: Button.module.css sm 12/18
           .backgroundColor(this.hoverKey === 'recover' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .onHover((isHover: boolean): void => { this.setHover('recover', isHover); })
           .onClick((): void => { this.installer.recover(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
       }
@@ -1045,7 +1060,7 @@ export struct DesktopPluginInstallDialog {
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) // token-exempt: Button.module.css sm 12/18
           .backgroundColor(this.hoverKey === 'cancelRun' && this.installer.canCancel() ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)
           .onHover((isHover: boolean): void => { this.setHover('cancelRun', isHover && this.installer.canCancel()); })
           .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -1057,7 +1072,7 @@ export struct DesktopPluginInstallDialog {
           .key('desktopPluginInstallChangeRegistry').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })
           .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_primary')) // token-exempt: Button.module.css sm 12/18
           .backgroundColor(this.hoverKey === 'changeRegistry' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .onHover((isHover: boolean): void => { this.setHover('changeRegistry', isHover); })
           .onClick((): void => {
             this.openRegistryAfterEdit = true;
@@ -1132,18 +1147,22 @@ export struct DesktopPluginInstallDialog {
             if (this.wizardBackEnabled()) {
               if (this.installer.busy()) { this.installer.cancel(); } else { this.installer.edit(); }
             }
-          }).hoverEffect(HoverEffect.Auto).focusBox(desktopFocusBox()).focusOnTouch(false)
+          }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
       } else {
         Blank()
       }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
+          .colorFilter(this.hoverKey === 'wizardClose' ?
+            $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
           .draggable(false).accessibilityLevel('no')
       }.width(24).height(24).padding(0).borderRadius(Radius.S)
         .key('desktopPluginInstallClose')
+        .backgroundColor(this.hoverKey === 'wizardClose' ? $r('app.color.desktop_surface_layer3') : Color.Transparent)
+        .onHover((isHover: boolean): void => { this.setHover('wizardClose', isHover); })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.installer.canCancel() ? $r('app.string.desktop_plugin_install_close_cancels') :
-          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.None)
     }.width('100%').constraintSize({ minHeight: 24 }).justifyContent(FlexAlign.SpaceBetween)
       .alignItems(VerticalAlign.Center)
   }
@@ -1168,12 +1187,14 @@ export struct DesktopPluginInstallDialog {
       Blank()
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
-          .draggable(false).accessibilityLevel('no')
+          .colorFilter($r('app.color.desktop_surface_label_secondary')).draggable(false).accessibilityLevel('no')
       }.width(28).height(28).padding(0).borderRadius(Radius.S)
         .key('desktopPluginInstallClose')
+        .backgroundColor(this.hoverKey === 'headerClose' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .onHover((isHover: boolean): void => { this.setHover('headerClose', isHover); })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText(this.installer.canCancel() ? $r('app.string.desktop_plugin_install_close_cancels') :
-          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          $r('app.string.desktop_plugin_install_close')).onClick(this.onClose).hoverEffect(HoverEffect.None)
     }.width('100%').padding(this.headerPadding())
   }
 

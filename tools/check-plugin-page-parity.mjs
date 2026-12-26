@@ -538,6 +538,95 @@ function pluginRouteProblems({ workspace, pane }) {
   return problems;
 }
 
+/** R339：第三方页签意图只在同窗口同宿主、真实同代目录逐字匹配后恢复一次；不经过 busy、不落盘、不送 WebUI。 */
+function pluginContributedTabProblems({ workspace, pane }) {
+  const problems = [];
+  if (typeof workspace !== 'string' || !workspace || typeof pane !== 'string' || !pane) return ['R339：缺少 DesktopWorkspace.ets / DesktopPluginsPane.ets，无法核对第三方页签恢复'];
+  const about = methodBody(pane, 'aboutToAppear(): void').split('\n').map((line) => line.trim());
+  const routeAt = about.findIndex((line) => line.startsWith('this.applyRequestedLocation('));
+  const readAt = about.findIndex((line) => line.startsWith('this.reportedContributedTab = this.restoreContributedTab('));
+  if (routeAt < 0 || readAt <= routeAt) problems.push('R339：aboutToAppear 必须在 R309 路由还原后首次读取一次同宿主页签意图');
+  if ((pane.match(/this\.restoreContributedTab\(/g) ?? []).length !== 1) problems.push('R339：页签恢复回调只能读取一次');
+  if (/@Prop[^\n]*\b(?:restoreContributedTab|onContributedTabChange|pendingContributedTab)\b/.test(pane)) {
+    problems.push('R339：第三方页签恢复通道与待恢复意图不得作为 @Prop');
+  }
+  const publicBodies = methodBody(workspace, 'private rememberLocalPage(): void') +
+    methodBody(pane, 'private webPluginLocation(') + methodBody(pane, 'private reportRoute(): void');
+  if (/pendingContributedTab|reportedContributedTab|rememberedPluginTab/.test(publicBodies)) {
+    problems.push('R339：第三方页签 id 不得进入 WebUI 路由或页面落盘记录');
+  }
+  if (!methodBody(workspace, 'private openPlugins(').includes('this.clearRememberedPluginTab();')) problems.push('R339：openPlugins 显式打开其它页不得保留旧页签意图');
+  const panel = methodBody(workspace, 'private onPanelChanged(): void');
+  const host = methodBody(workspace, 'private onHostChanged(): void').slice(0, 160);
+  if (!/if \(this\.panel !== 'plugins'\) \{[\s\S]{0,120}this\.clearRememberedPluginTab\(\);/.test(panel) ||
+    !host.includes('this.clearRememberedPluginTab();')) problems.push('R339：离开插件面板或换宿主时必须清掉页签意图');
+  // 行为回放：直接编译真实方法体（只去掉类型标注），用极小宿主对象驱动核心路径。
+  const toJs = (body) => body.replace(/:\s*DesktopNativePluginManagerTab\[\]/g, '')
+    .replace(/:\s*DesktopNativePluginManagerTab/g, '').replace(/:\s*DesktopHostActions/g, '')
+    .replace(/:\s*boolean/g, '').replace(/:\s*number/g, '').replace(/:\s*string/g, '').replace(/:\s*void/g, '');
+  const bind = (target, name, args) => {
+    const body = methodBody(pane, 'private ' + name + '(');
+    if (body.length === 0) return false;
+    target[name] = vm.runInNewContext('(function (' + args.join(', ') + ') {\n' + toJs(body) + '\n})',
+      { MANAGER_TAB_PAGE_PREFIX: 'manager-tab:' });
+    return true;
+  };
+  const makePane = (pending) => {
+    const callbacks = [];
+    const p = { host: 'H', active: true, busy: false, slotPluginEpoch: 4, managerTabSession: 1, managerTabReadActive: false,
+      managerTabReadToken: 0, managerTabLedger: [], managerTabDirectoryEpoch: -1, managerTabTarget: '', tab: 'bundles',
+      moreOpen: false, detailName: '', settingsDetail: '', marketDetail: undefined, marketDetailSource: '',
+      pendingContributedTab: pending, reportedContributedTab: pending, callbacks,
+      bundles: [{ official: false, enabled: true, availability: 'available' }],
+      invalidateMarketDetailFocus() {}, scrollToTop() {}, maybeStartManagerTabRead() {}, stopManagerTabRead() {},
+      hasThirdPartyBundles() { return true; },
+      onContributedTabChange(targetHost, target) { if (targetHost === p.host) { p.reportedContributedTab = target; callbacks.push(target); } } };
+    const methods = [['managerTabReserved', ['id']], ['managerTabPageId', ['target']], ['cleanManagerTabs', ['tabs']],
+      ['ledgerHasTarget', ['tabs', 'target']], ['pluginPageSelectedId', []], ['managerTabTargetFromPageId', ['id']], ['onBundleList', []],
+      ['reportContributedTab', ['target']], ['showManagerTab', ['target']], ['selectPrimaryTab', ['id']], ['acceptManagerTabs', ['tabs', 'host', 'epoch', 'session', 'readToken']]];
+    for (const [name, args] of methods) {
+      if (!bind(p, name, args)) throw new Error('missing ' + name);
+    }
+    p.ready = (tabs, host = 'H', epoch = 4, session = 1, token = 0) => p.acceptManagerTabs(tabs, host, epoch, session, token);
+    return p;
+  };
+  const DIR_A = [{ id: 'team-a', label: 'Team A' }, { id: 'installed', label: 'Installed' }];
+  const DIR_B = [{ id: 'team-b', label: 'Team B' }];
+  try {
+    const busy = makePane('team-a');
+    busy.busy = true;
+    busy.ready(DIR_A, 'OTHER'); busy.ready(DIR_A, 'H', 9); busy.ready(DIR_A, 'H', 4, 2); busy.ready(DIR_A, 'H', 4, 1, 7);
+    if (busy.tab !== 'bundles' || busy.pendingContributedTab !== 'team-a') problems.push('R339：异 host/epoch/session/token 的目录不得恢复或吞掉意图');
+    busy.ready(DIR_A);
+    if (busy.tab !== 'contributed' || busy.managerTabTarget !== 'team-a' || busy.pendingContributedTab !== '' || busy.callbacks.length !== 0) {
+      problems.push('R339：同代合法目录应逐字匹配并在 busy 时也只恢复一次、不追加回调');
+    }
+    const missing = makePane('team-a');
+    missing.ready(DIR_B);
+    if (missing.tab !== 'bundles' || JSON.stringify(missing.callbacks) !== '[""]') {
+      problems.push('R339：目录缺精确 id 应只清一次意图，不得恢复或重复空回调');
+    }
+    missing.ready(DIR_A);
+    if (missing.tab !== 'bundles' || missing.callbacks.length !== 1) problems.push('R339：已撤销页签不得在目录重现后自动重开');
+    const user = makePane('team-a');
+    user.selectPrimaryTab('bundles');
+    user.ready(DIR_A);
+    if (user.tab !== 'bundles' || JSON.stringify(user.callbacks) !== '[""]') {
+      problems.push('R339：用户抢先选择应只清一次意图，迟到目录不得抢回旧页签');
+    }
+    const pick = makePane('');
+    pick.managerTabLedger = DIR_A;
+    pick.selectPrimaryTab('manager-tab:team-a');
+    pick.selectPrimaryTab('manager-tab:team-a');
+    if (pick.tab !== 'contributed' || pick.managerTabTarget !== 'team-a' || JSON.stringify(pick.callbacks) !== '["team-a"]') {
+      problems.push('R339：选择第三方页签应走共用入口并只回报一次目标');
+    }
+  } catch (error) {
+    problems.push('R339：行为回放异常 ' + error.message);
+  }
+  return problems;
+}
+
 export function collectProblems(input) {
   const problems = [];
   const texts = input.texts;
@@ -662,6 +751,7 @@ export function collectProblems(input) {
   const pane = normalize(texts.pane);
   problems.push(...webRouteProblems(texts.pane));
   problems.push(...pluginRouteProblems({ workspace: input.workspace, pane: texts.pane }));
+  problems.push(...pluginContributedTabProblems({ workspace: input.workspace, pane: texts.pane }));
 
   // ── D1：状态文案必须走已有资源，且插件文件没有中文字面量 ────────────────
   const mutateBody = normalize(methodBody(texts.pane, 'private async mutate('));
@@ -1062,7 +1152,8 @@ function main() {
         'restoreRoute: (): DesktopPluginLocation | undefined => this.rememberedPlugin,',
         'restoreRoute: (): DesktopPluginLocation | undefined => this.pluginLocation,'); } },
       { name: 'R309: openPlugins 不再清 rememberedPlugin', mutate: (v) => { v.workspace = v.workspace.replace(
-        '    this.rememberedPlugin = undefined;\n', ''); } },
+        '    this.rememberedPlugin = undefined;\n    // R339：显式打开其它页同时放弃第三方页签恢复意图。\n',
+        '    // R339：显式打开其它页同时放弃第三方页签恢复意图。\n'); } },
       { name: 'R309: aboutToAppear 不读 restoreRoute', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
         'this.applyRequestedLocation(this.restoreRoute() ?? this.requestedLocation);',
         'this.applyRequestedLocation(this.requestedLocation);'); } },
@@ -1071,6 +1162,18 @@ function main() {
         'this.applyRequestedLocation(this.restoreRoute() ?? this.requestedLocation);'); } },
       { name: 'R309: reportRoute 不剥离市场查询词', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
         'location.query = undefined;\n', ''); } },
+      { name: 'R339: 离开插件面板不清页签意图', mutate: (v) => { v.workspace = v.workspace.replace(
+        '    if (this.panel !== \'plugins\') {\n      this.rememberedPlugin = undefined;\n      this.clearRememberedPluginTab();\n    }',
+        '    if (this.panel !== \'plugins\') { this.rememberedPlugin = undefined; }'); } },
+      { name: 'R339: 恢复不核对目录精确 id', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
+        'if (this.onBundleList() && this.ledgerHasTarget(clean, restoreTarget)) {', 'if (this.onBundleList()) {'); } },
+      { name: 'R339: 用户抢先选择不清意图', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
+        "if (this.pendingContributedTab.length > 0) { this.reportContributedTab(''); }", 'if (false) { this.reportContributedTab(\'\'); }'); } },
+      { name: 'R339: 页签 id 写入页面落盘', mutate: (v) => { v.workspace = v.workspace.replace(
+        'page.plugin = this.rememberedPlugin ?? this.pluginLocation;',
+        'page.plugin = this.rememberedPlugin ?? { kind: \'list\', name: this.rememberedPluginTab, rowId: \'\' };'); } },
+      { name: 'R339: 空回调去重失效', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
+        'if (target === this.reportedContributedTab) { return; }', ''); } },
       {
         name: '等待状态退回 marketText（语言滞后）',
         mutate: (value) => { value.texts.pane = value.texts.pane.replace(

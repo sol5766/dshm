@@ -371,9 +371,16 @@ export function judge(src) {
   if ((pluginTabs.match(/ForEach\(/g) || []).length !== 1) {
     problems.push('F: DesktopPluginPageTabs 不应有重复 indicator / 按钮循环');
   }
-  if (!/@Prop tabsEnabled: boolean = true;/.test(pluginTabs) || /@Prop\s+enabled\b/.test(pluginTabs) ||
+  const enabledChangedAt = pluginTabs.indexOf('private tabsEnabledChanged(): void {');
+  const enabledChangedEnd = pluginTabs.indexOf('\n  }', Math.max(0, enabledChangedAt));
+  const enabledChangedBlock = enabledChangedAt >= 0 && enabledChangedEnd > enabledChangedAt ?
+    pluginTabs.slice(enabledChangedAt, enabledChangedEnd) : '';
+  if (!/@Prop @Watch\('tabsEnabledChanged'\) tabsEnabled: boolean = true;/.test(pluginTabs) || /@Prop\s+enabled\b/.test(pluginTabs) ||
     /^\s*enabled:\s*!this\.busy,/m.test(plugins)) {
     problems.push('F: DesktopPluginPageTabs 禁用属性必须为 tabsEnabled，避免与 ArkUI enabled 成员冲突');
+  }
+  if (!enabledChangedBlock.includes('if (!this.tabsEnabled') || !enabledChangedBlock.includes("this.hoveredId = '';")) {
+    problems.push('F: DesktopPluginPageTabs tabsEnabledChanged 必须在禁用时清掉 hoveredId，避免禁用期间指针移开后残留 hover 视觉');
   }
   if (pluginTabs.includes('this.tabScroller.scrollTo(0, 0, false)') ||
     pluginTabs.includes('this.tabScroller.scrollTo(offset, 0, false)') ||
@@ -401,6 +408,11 @@ export function judge(src) {
   }
   // R310 针对性：选中项按当前滚动偏移最小位移；已完整可见不跳动、仅被裁切时滚动、长标签贴齐起点、宽度变化后重对齐。
   const tabScrollOffset = loadTabScrollOffset(pluginTabs);
+  // 真实目录晚于初始布局到达时，首轮 @Watch 只看得到旧滚动范围。
+  const afterResize = /\.onSizeChange\([^{}]+\{\s*if \(size\.width !== previous\.width\) \{ this\.scrollSelectedIntoView\(\); \}/g;
+  if ((pluginTabs.match(afterResize) ?? []).length !== 2) {
+    problems.push('F: 页签滚动区和内容行都应在实际宽度变化后再次检查可见性');
+  }
   const scrollAt = pluginTabs.indexOf('private scrollSelectedIntoView(): void {');
   const scrollEnd = pluginTabs.indexOf('\n  @Builder', Math.max(0, scrollAt));
   const scrollBlock = scrollAt >= 0 && scrollEnd > scrollAt ? pluginTabs.slice(scrollAt, scrollEnd) : '';
@@ -535,9 +547,19 @@ export function judge(src) {
   const shownAt = plugins.indexOf('private pluginPageTabsShown(): boolean {');
   const shownEnd = plugins.indexOf('private pluginPageContentWidth(', Math.max(0, shownAt));
   const shownBlock = shownAt >= 0 && shownEnd > shownAt ? plugins.slice(shownAt, shownEnd) : '';
-  if (!shownBlock.includes('this.contributedPageTabs().length > 0') ||
+  if (!shownBlock.includes('return this.hasContributedPageTabs() ||') ||
     !shownBlock.includes("this.tab === 'entries'") || !shownBlock.includes("this.tab === 'settings'")) {
     problems.push('F: pluginPageTabsShown 必须在 contributions 为空时隐藏单段条，并仅在二级页（entries/settings）保留已安装入口');
+  }
+  const hasContribAt = plugins.indexOf('private hasContributedPageTabs(): boolean {');
+  const hasContribEnd = plugins.indexOf('private pluginPageContentWidth(', Math.max(0, hasContribAt));
+  const hasContribBlock = hasContribAt >= 0 && hasContribEnd > hasContribAt ?
+    plugins.slice(hasContribAt, hasContribEnd) : '';
+  if (!hasContribBlock ||
+    !hasContribBlock.includes('if (!this.hasThirdPartyBundles() || this.managerTabDirectoryEpoch < 0) { return true; }') ||
+    !hasContribBlock.includes('return this.managerTabLedger.length > 0;') ||
+    /this\.contributedPageTabs\(/.test(shownBlock) || /this\.contributedPageTabs\(/.test(hasContribBlock)) {
+    problems.push('F: hasContributedPageTabs/pluginPageTabsShown 必须无分配地按第三方包 / 目录 epoch / ledger 判定，不得每次重绘分配 contributedPageTabs()');
   }
   // R312：页签行只在 pluginPageTabsShown() 时渲染（单次判定，无重复嵌套）；无贡献页签时
   // PluginSecondaryMenu 只在页头 PageHeader 显示（entries/settings 仍保留「已安装」返回），页签行尾菜单仅在
@@ -776,11 +798,23 @@ if (process.argv.includes('--self-test')) {
       "      width: this.isSelected(tab.id) ? DESKTOP_HAIRLINE_BORDER : 0,",
       "      width: 0,"), /选中态 0\.5 hairline_l3 边框回退/],
     ['Plugins 单段条无条件显示', () => mutate(texts, 'plugins',
-      "    return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';",
+      "    return this.hasContributedPageTabs() || this.tab === 'entries' || this.tab === 'settings';",
       "    return true;"), /pluginPageTabsShown/],
     ['Plugins 二级页丢已安装返回入口', () => mutate(texts, 'plugins',
-      "    return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';",
-      "    return this.contributedPageTabs().length > 0;"), /pluginPageTabsShown/],
+      "    return this.hasContributedPageTabs() || this.tab === 'entries' || this.tab === 'settings';",
+      "    return this.hasContributedPageTabs();"), /pluginPageTabsShown/],
+    ['Plugins 页签显隐判定重复分配数组', () => mutate(texts, 'plugins',
+      "    return this.managerTabLedger.length > 0;",
+      "    return this.contributedPageTabs().length > 0;"), /无分配地/],
+    ['Plugins 无分配判定漏掉未拿到目录过渡', () => mutate(texts, 'plugins',
+      "    if (!this.hasThirdPartyBundles() || this.managerTabDirectoryEpoch < 0) { return true; }",
+      "    if (!this.hasThirdPartyBundles()) { return true; }"), /无分配地/],
+    ['Plugins 禁用页签不清残留 hover', () => mutate(texts, 'pluginTabs',
+      "    if (!this.tabsEnabled && this.hoveredId.length > 0) { this.hoveredId = ''; }",
+      "    if (false) { this.hoveredId = ''; }"), /tabsEnabledChanged/],
+    ['Plugins 禁用属性丢 Watch', () => mutate(texts, 'pluginTabs',
+      "@Prop @Watch('tabsEnabledChanged') tabsEnabled: boolean = true;",
+      "@Prop tabsEnabled: boolean = true;"), /tabsEnabled/],
     ['Plugins 页签行绕过单段隐藏条件', () => mutate(texts, 'plugins',
       "      if (this.pluginPageTabsShown()) {\n        Stack({ alignContent: Alignment.TopStart }) {",
       "      if (true) {\n        Stack({ alignContent: Alignment.TopStart }) {"), /PluginPageNavigation 必须/],

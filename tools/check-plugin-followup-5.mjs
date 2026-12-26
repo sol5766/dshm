@@ -308,13 +308,19 @@ export function verifyAll(s) {
     !/[\u3400-\u9fff]/.test(s.marketEn.desktop_plugin_market_detail_versions_label));
 
   // ---------- G-15 刷新图标 / 维护结果与回执 a11y / footer 按钮 ----------
-  const refreshStart = s.pane.indexOf('// WebUI `PluginManagerPage.tsx:1842-1849`');
-  const refreshEnd = refreshStart >= 0 ? s.pane.indexOf(".key('desktopPluginRefresh')", refreshStart) : -1;
-  const refreshBlock = refreshStart >= 0 && refreshEnd > refreshStart ? s.pane.slice(refreshStart, refreshEnd) : '';
+  const refreshKey = s.pane.indexOf(".key('desktopPluginRefresh')");
+  const refreshStart = refreshKey >= 0
+    ? s.pane.lastIndexOf('Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {', refreshKey)
+    : -1;
+  const refreshEnd = refreshKey >= 0
+    ? s.pane.indexOf('if (this.catalogBusy || this.versionScanState.scanning) {', refreshKey)
+    : -1;
+  const refreshBlock = refreshStart >= 0 && refreshEnd > refreshKey ? s.pane.slice(refreshStart, refreshEnd) : '';
   expect('G-15-pane-refresh-icon',
     has(refreshBlock, "Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)") &&
+    has(refreshBlock, ".colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')") &&
     has(refreshBlock, 'if (this.catalogBusy || this.versionScanState.scanning) {') &&
-    has(refreshBlock, "LoadingProgress().width(13).height(13).color($r('sys.color.font_secondary'))"));
+    has(refreshBlock, "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))"));
   need('G-15-maintenance-a11y', s.maintenanceDialog, [
     "Text(this.outcome().detail).key('desktopPluginMaintenanceResultDetail')",
     '.fontColor($r(\'app.color.desktop_surface_label_tertiary\')).width(\'100%\')',
@@ -512,7 +518,16 @@ function selfTest() {
     ['G-13-market-npm-sources', (s) => { s.marketDetail = s.marketDetail.replace("npmFileSources.push('npmmirror');", ''); }],
     ['G-14-versions-a11y', (s) => { s.marketDetail = s.marketDetail.replace(".accessibilityText($r('app.string.desktop_plugin_market_detail_versions_label', this.title()))", ''); }],
     ['G-14-strings', (s) => { s.marketEn.desktop_plugin_market_detail_versions_label = 'Versions'; }],
-    ['G-15-pane-refresh-icon', (s) => { s.pane = s.pane.replaceAll('// WebUI `PluginManagerPage.tsx:1842-1849`', ''); }],
+    ['G-15-pane-refresh-icon', (s) => {
+      s.pane = s.pane.replace(
+        "Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)\n                    .colorFilter($r('app.color.desktop_surface_label_primary'))",
+        "Image($r('app.media.dsh_browser_refresh_outline')).width(16).height(16).supportSvg2(true)\n                    .colorFilter($r('app.color.desktop_surface_label_secondary'))");
+    }],
+    ['G-15-pane-refresh-icon', (s) => {
+      s.pane = s.pane.replace(
+        "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))",
+        "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_primary'))");
+    }],
     ['G-15-maintenance-a11y', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".accessibilityGroup(true).accessibilityLevel('yes')", ''); }],
     ['G-15-maintenance-footer', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".key('desktopPluginMaintenanceConfirm').height(36)", ".key('desktopPluginMaintenanceConfirm').height(32)"); }],
     ['VIS-build-approval', (s) => { s.installDialog = s.installDialog.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('sys.color.font_secondary') })"); }],

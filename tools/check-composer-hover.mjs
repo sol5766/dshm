@@ -42,6 +42,34 @@ function windowAround(source, anchor, before = 900, after = 800) {
   return source.slice(Math.max(0, index - before), index + after);
 }
 
+/** 取 RichEditor 编辑器自身所在块（到引用删除钮之前），不含相邻控件的 onHover。 */
+function editorBlock(source) {
+  const start = source.indexOf('RichEditor({ controller: this.composer.controller })');
+  if (start < 0) { return ''; }
+  const end = source.indexOf('ForEach(this.composerQuoteMarkers', start);
+  return end < 0 ? '' : source.slice(start, end);
+}
+
+/** 只在编辑器块内做变异，避免误伤引用删除钮等相邻 onHover。 */
+function mutateEditorBlock(source, mutate) {
+  const start = source.indexOf('RichEditor({ controller: this.composer.controller })');
+  const end = start < 0 ? -1 : source.indexOf('ForEach(this.composerQuoteMarkers', start);
+  if (start < 0 || end < 0) { return source; }
+  const block = source.slice(start, end);
+  const mutated = mutate(block);
+  return mutated === block ? source : source.slice(0, start) + mutated + source.slice(end);
+}
+
+/** 只在 clearComposerHover() 方法体内做变异。 */
+function mutateClearComposerHover(source, mutate) {
+  const match = source.match(/(\n  private clearComposerHover\(\): void \{)([\s\S]*?)(\n  \})/);
+  if (match === null) { return source; }
+  const mutated = mutate(match[2]);
+  if (mutated === match[2]) { return source; }
+  return source.slice(0, match.index) + match[1] + mutated + match[3] +
+    source.slice(match.index + match[0].length);
+}
+
 /** 判定源文本；返回问题列表（空数组 = 通过）。 */
 export function verify(source) {
   const problems = [];
@@ -96,6 +124,28 @@ export function verify(source) {
     const hook = source.slice(hookStart, hookStart + 400);
     if (!hook.includes("this.hoveredControl = ''")) {
       problems.push("onHoverPointer 离开时没有清 hoveredControl（触屏接管会留 hover 底）");
+    }
+  }
+  // 编辑器自身的 onHover(false) 走 clearComposerHover()，且该清理方法必须同时收掉 composer hover 与引用文字悬停。
+  const editorHover = editorBlock(source)
+    .match(/\.onHover\(\(\w+: boolean\): void => \{([\s\S]*?)\}\)/);
+  const clearHoverMethod = source.match(/\n  private clearComposerHover\(\): void \{([\s\S]*?)\n  \}/);
+  if (editorHover === null) {
+    problems.push('找不到编辑器 onHover，无法确认 composer hover 清理');
+  } else {
+    const body = editorHover[1].replace(/\s+/g, ' ');
+    if (!/if \(!\w+\) \{[^}]*this\.clearComposerHover\(\);[^}]*\}/.test(body)) {
+      problems.push('编辑器 onHover(false) 未调用 this.clearComposerHover()（离开输入区仍留 hover 底）');
+    }
+  }
+  if (clearHoverMethod === null) {
+    problems.push('找不到 clearComposerHover()，无法确认 composer hover 清理链');
+  } else {
+    if (!clearHoverMethod[1].includes('this.composer.clearHover();')) {
+      problems.push('clearComposerHover() 未调用 this.composer.clearHover()（离开输入区仍留 hover 底）');
+    }
+    if (!/this\.hoveredComposerQuoteText\s*=\s*-1\s*;/.test(clearHoverMethod[1])) {
+      problems.push('clearComposerHover() 未清空 hoveredComposerQuoteText（引用文字悬停残留）');
     }
   }
   return problems;
@@ -302,8 +352,27 @@ function selfTest(source) {
     {
       name: 'onHoverPointer 不再清 hoveredControl',
       mutated: source.replace(
-        "      if (this.hoveredControl !== '') { this.hoveredControl = ''; }\n    }\n  };",
-        '    }\n  };'),
+        /^[ \t]*if \(this\.hoveredControl !== ''\) \{ this\.hoveredControl = ''; \}[ \t]*\r?\n/m,
+        ''),
+      expect: 'atLeastOne'
+    },
+    {
+      name: '编辑器 onHover(false) 不再调用 clearComposerHover',
+      mutated: mutateEditorBlock(source, block => block.replace(
+        /(\.onHover\(\(\w+: boolean\): void => \{\s*if \(!\w+\) \{)\s*this\.clearComposerHover\(\);(\s*\})/,
+        '$1$2')),
+      expect: 'atLeastOne'
+    },
+    {
+      name: 'clearComposerHover 遗漏 this.composer.clearHover()',
+      mutated: mutateClearComposerHover(source, body => body.replace('this.composer.clearHover();', '')),
+      expect: 'atLeastOne'
+    },
+    {
+      name: 'clearComposerHover 遗漏 hoveredComposerQuoteText 清理',
+      mutated: mutateClearComposerHover(source, body => body.replace(
+        /\s*if \(this\.hoveredComposerQuoteText !== -1\) \{ this\.hoveredComposerQuoteText = -1; \}/,
+        '')),
       expect: 'atLeastOne'
     }
   ];

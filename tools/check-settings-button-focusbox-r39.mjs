@@ -55,10 +55,14 @@ export function checkSettingsR307(sources) {
   need(sw.includes("import { desktopFocusBox } from './DesktopFocus';") && sw.includes("import { DESKTOP_FOCUS_RING_WIDTH } from './DesktopSurfaceTokens';"), 'SWITCH', '开关焦点环未复用共享 desktopFocusBox / DESKTOP_FOCUS_RING_WIDTH');
   need(/strokeWidth: shared\.strokeWidth,\s*strokeColor: shared\.strokeColor/.test(sw) && sw.includes('margin: LengthMetrics.vp(DESKTOP_FOCUS_RING_WIDTH)') && !/LengthMetrics\.vp\(-/.test(sw), 'SWITCH', '开关焦点环须复用共享环宽/取色且外扩 +2vp（非内缩）');
   need(sw.includes("pointColor: on ? $r('app.color.desktop_surface_label_primary_foreground') : $r('app.color.desktop_general_switch_thumb')") && sw.includes("unselectedColor: $r('app.color.desktop_hairline_l3')"), 'SWITCH', '开关语义色 point/unselected 回退');
-  for (const [file, key] of [[GENERAL, 'desktopSessionLogUpload'], [GENERAL, 'desktopNewFilePreview'], [GENERAL, 'desktopCodingToolsSwitch'], [REC, 'desktopRecommendationsToggle']]) {
+  need(/export const DESKTOP_GENERAL_SWITCH_RADIUS: number = 10;/.test(sw) && /trackBorderRadius: DESKTOP_GENERAL_SWITCH_RADIUS\b/.test(sw), 'SWITCH', '开关胶囊半径须导出 10vp 常量并由 trackBorderRadius 复用');
+  for (const [file, key, importPath] of [[GENERAL, 'desktopSessionLogUpload', '../desktop/DesktopGeneralSwitch'], [GENERAL, 'desktopNewFilePreview', '../desktop/DesktopGeneralSwitch'], [GENERAL, 'desktopCodingToolsSwitch', '../desktop/DesktopGeneralSwitch'], [REC, 'desktopRecommendationsToggle', './DesktopGeneralSwitch']]) {
     const text = sources[file] ?? '';
     const at = text.indexOf(`.key('${key}')`);
     const block = at < 0 ? '' : text.slice(Math.max(0, text.lastIndexOf('Toggle({ type: ToggleType.Switch', at)), text.indexOf('.onChange(', at) < 0 ? at : text.indexOf('.onChange(', at));
+    need(new RegExp(`import \\{[^}]*\\bDESKTOP_GENERAL_SWITCH_RADIUS\\b[^}]*\\} from '${importPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}';`).test(text), 'SWITCH', `${key} 未导入 DESKTOP_GENERAL_SWITCH_RADIUS`);
+    const radii = block.match(/\.borderRadius\([^()]*\)/g) ?? [];
+    need(radii.length === 1 && radii[0] === '.borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)', 'SWITCH', `${key} 须恰好 1 处 Toggle 胶囊圆角 borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)，让 focusBox 跟随轮廓`);
     need(block.includes(".selectedColor($r('app.color.desktop_action_fill'))") && block.includes('switchStyle(desktopGeneralSwitchStyle('), 'SWITCH', `${key} 语义色 selectedColor/switchStyle 回退`);
     need(/\.focusBox\(desktopGeneralSwitchFocusBox\(\)\)/.test(block) && block.includes('.focusOnTouch(false)') && !/\.focusOnTouch\(\s*true\s*\)/.test(block), 'SWITCH', `${key} 缺少外置 2vp 焦点环或未禁止触摸抢焦点`);
   }
@@ -838,6 +842,11 @@ function buildArms() {
     { name: 'R307 开关焦点环内缩负 margin', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, 'margin: LengthMetrics.vp(DESKTOP_FOCUS_RING_WIDTH)', 'margin: LengthMetrics.vp(-DESKTOP_FOCUS_RING_WIDTH)') },
     { name: 'R307 开关环取色本地复制', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, 'strokeColor: shared.strokeColor,', "strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary')),") },
     { name: 'R307 开关语义色回退', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, "unselectedColor: $r('app.color.desktop_hairline_l3')", "unselectedColor: $r('sys.color.background_secondary')") },
+    { name: 'R333 开关缺 Toggle 胶囊圆角', expect: 'SWITCH', mutate: (src) => mutateText(src, GENERAL, '.borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)\n          ', '') },
+    { name: 'R333 开关圆角被改小为 4vp', expect: 'SWITCH', mutate: (src) => mutateText(src, REC, '.borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)', '.borderRadius(4)') },
+    { name: 'R333 轨道半径未复用共享常量', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, 'trackBorderRadius: DESKTOP_GENERAL_SWITCH_RADIUS', 'trackBorderRadius: 10') },
+    { name: 'R333 共享胶囊半径常量被改值', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, 'DESKTOP_GENERAL_SWITCH_RADIUS: number = 10;', 'DESKTOP_GENERAL_SWITCH_RADIUS: number = 4;') },
+    { name: 'R333 开关缺共享半径导入', expect: 'SWITCH', mutate: (src) => mutateText(src, GENERAL, 'import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle }', 'import { desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle }') },
     { name: 'R307 导航文字回退 font_primary', expect: 'NAV', mutate: (src) => mutateText(src, NAV, ".fontColor($r('app.color.desktop_surface_label_primary'))\n          .maxLines(1)", ".fontColor($r('sys.color.font_primary'))\n          .maxLines(1)") },
     { name: 'R307 导航去掉 stateEffect(false)', expect: 'NAV', mutate: (src) => mutateText(src, NAV, '.stateEffect(false).hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.None)') },
     { name: 'R307 标题回退 font_primary', expect: 'TITLE', mutate: (src) => mutateText(src, INDEX, ".fontColor($r('app.color.desktop_surface_label_primary')).margin({ top: 22 })", ".fontColor($r('sys.color.font_primary')).margin({ top: 22 })") },

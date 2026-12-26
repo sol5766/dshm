@@ -1180,6 +1180,7 @@ export struct DesktopConversationPane {
       if (this.hoveredRow !== '') { this.hoveredRow = ''; }
       // 指针离开窗口时把受控铺底一并清掉，避免触屏接管后仍留一块 hover 底。
       if (this.hoveredControl !== '') { this.hoveredControl = ''; }
+      this.clearComposerHover();
     }
   };
   private transcriptSource?: DesktopTranscriptItem[];
@@ -1319,7 +1320,12 @@ export struct DesktopConversationPane {
   private readonly composer = new DesktopDraftEditor();
   private readonly composerFocusId: string = 'desktopComposerFocus-' + (++nextComposerFocusId);
   @State private composerQuoteMarkers: DesktopDraftQuoteMarker[] = [];
+  /** 指针悬停在 16×16 删除 overlay 上的 quote 偏移。 */
   @State private hoveredComposerQuote: number = -1;
+  /** 指针悬停在引用文字本体（同一 DraftReferenceSpan 命中）上的 quote 偏移。 */
+  @State private hoveredComposerQuoteText: number = -1;
+  /** 键盘焦点落在删除按钮（focus-within）上的 quote 偏移。 */
+  @State private focusedComposerQuote: number = -1;
   private composerQuoteLayoutTimer: number = -1;
   private composerQuoteLayoutVersion: number = 0;
   private composerEditorWidth: number = 0;
@@ -1543,12 +1549,15 @@ export struct DesktopConversationPane {
     clearTimeout(this.historyCommitTimer);
     clearTimeout(this.historyProbeTimer);
     this.composerReady = false;
+    this.composer.dispose();
     this.commandSearchLoading = false;
     clearTimeout(this.composerQuoteLayoutTimer);
     this.composerQuoteLayoutTimer = -1;
     this.composerQuoteLayoutVersion++;
     this.composerQuoteMarkers = [];
     this.hoveredComposerQuote = -1;
+    this.hoveredComposerQuoteText = -1;
+    this.focusedComposerQuote = -1;
     this.resetComposerVoiceActivity();
     this.teamActionVersion++;
     this.closeTeamDialog();
@@ -4017,6 +4026,39 @@ export struct DesktopConversationPane {
     this.replaceComposerRange(draft.text, quote.start, end, '', true);
   }
 
+  private composerHoverEnabled(): boolean {
+    return this.composerReady && this.composerSession === this.sessionId && this.draftSessionId === this.sessionId &&
+      this.snapshot?.sessionId === this.sessionId && this.composerControlsVisible() && !this.composerComposing();
+  }
+
+  private updateComposerHover(x: number, y: number): void {
+    // 无引用时快速过滤，避免每次鼠标移动都进 composing 守卫并查 preview text。
+    if (this.composerDraft.references.length === 0) {
+      this.clearComposerHover();
+      return;
+    }
+    if (!this.composerHoverEnabled()) {
+      this.clearComposerHover();
+      return;
+    }
+    const quote = this.composer.hoverAt(x, y, this.getUIContext());
+    if (this.hoveredComposerQuoteText !== quote) { this.hoveredComposerQuoteText = quote; }
+  }
+
+  private clearComposerHover(): void {
+    this.composer.clearHover();
+    if (this.hoveredComposerQuoteText !== -1) { this.hoveredComposerQuoteText = -1; }
+  }
+
+  private composerQuoteShowsClose(offset: number): boolean {
+    // QuotePreview.module.css:112-128：@media (hover: none) 常显叉号；有鼠标/触控板时 hover（整段 .quote）或
+    // focus-within 才把 quoteMark 与 closeMark 互斥切到叉号，二者只渲染其一。hoverPointer 由
+    // observeDesktopHoverPointer 按输入设备统一维护，不复用指针事件来源判断。
+    if (!this.hoverPointer) { return true; }
+    return this.hoveredComposerQuote === offset || this.hoveredComposerQuoteText === offset ||
+      this.focusedComposerQuote === offset;
+  }
+
   private removeComposerQuoteMarker(marker: DesktopDraftQuoteMarker): void {
     if (!this.composerReady || this.composerSession !== this.sessionId || this.busy) { return; }
     const offset = this.composer.quoteMarkerAt(marker.x + marker.width / 2, marker.y + marker.height / 2, this.getUIContext());
@@ -4042,6 +4084,8 @@ export struct DesktopConversationPane {
         return marker.offset === other.offset && marker.x === other.x && marker.y === other.y &&
           marker.width === other.width && marker.height === other.height;
       })) { return; }
+      // 滚动/回流/换行会移动 quote 的标记与文字框：按最新几何撤掉旧的整段文字悬停，避免停在旧偏移。
+      if (this.hoveredComposerQuoteText !== -1) { this.hoveredComposerQuoteText = -1; }
       this.composerQuoteMarkers = next;
     }, 0);
   }
@@ -4617,6 +4661,8 @@ export struct DesktopConversationPane {
     this.publishInputOverlayState();
     if (this.composerQuoteMarkers.length > 0) { this.composerQuoteMarkers = []; }
     if (this.hoveredComposerQuote >= 0) { this.hoveredComposerQuote = -1; }
+    if (this.hoveredComposerQuoteText !== -1) { this.hoveredComposerQuoteText = -1; }
+    if (this.focusedComposerQuote !== -1) { this.focusedComposerQuote = -1; }
     const version = ++this.composerQuoteLayoutVersion;
     const session = this.composerSession;
     this.composer.controller.setStyledString(this.composer.format(draft, this.getUIContext(), this.composerDark,
@@ -4674,6 +4720,8 @@ export struct DesktopConversationPane {
     this.syncComposer(true);
     this.composer.controller.onContentChanged({ onWillChange: (change: StyledStringChangeValue): boolean =>
       this.allowComposerChange(change), onDidChange: (): void => {
+      // 键入 / 删除 / 撤销都会移动或销毁标签：先撤掉悬停底，下面的 read() 会回填实时索引。
+      this.clearComposerHover();
       if (this.composerSession !== this.sessionId || this.draftSessionId !== this.sessionId ||
         this.snapshot?.sessionId !== this.sessionId) { return; }
       this.syncComposerArgumentPreedit();
@@ -7793,9 +7841,14 @@ export struct DesktopConversationPane {
         .onDragLeave((): void => { this.attachmentOver = false; })
         .onDrop((event: DragEvent): void => { this.dropAttachments(event); })
         .accessibilityDescription(this.composerReferenceDescription())
-        .onClick((): void => { this.inputOverlaySelectionGesture = true; this.selectComposerCommand(); })
+        .onClick((): void => {
+          this.clearComposerHover();
+          this.inputOverlaySelectionGesture = true;
+          this.selectComposerCommand();
+        })
         .onReady((): void => this.prepareComposer())
         .onAreaChange((previous: Area, area: Area): void => {
+          this.clearComposerHover();
           this.composerEditorWidth = Number(area.width);
           this.composerEditorHeight = Number(area.height);
           this.takeComposerSeatRect('conversation.input.placeholder', area);
@@ -7805,22 +7858,40 @@ export struct DesktopConversationPane {
         })
         .onSelectionChange((range: RichEditorRange): void => this.composerSelectionChanged(range))
         .onTouch((event: TouchEvent): void => {
-          if (event.type === TouchType.Down) { this.inputOverlaySelectionGesture = true; }
+          if (event.type === TouchType.Down) {
+            this.inputOverlaySelectionGesture = true;
+            this.clearComposerHover();
+          }
         })
         .onMouse((event: MouseEvent): void => {
-          if (event.action === MouseAction.Press) { this.inputOverlaySelectionGesture = true; }
+          if (event.action === MouseAction.Press) {
+            this.inputOverlaySelectionGesture = true;
+            this.clearComposerHover();
+          } else if (event.action === MouseAction.Move) {
+            this.updateComposerHover(event.x, event.y);
+          } else if (event.action === MouseAction.Release) {
+            this.clearComposerHover();
+          }
         })
+        .onHover((hovered: boolean): void => {
+          if (!hovered) { this.clearComposerHover(); }
+        })
+        .onAxisEvent((_event: AxisEvent): void => { this.clearComposerHover(); })
         .onCopy((event: CopyEvent): void => this.copyComposerSelection(event, false))
         .onCut((event: CutEvent): void => this.copyComposerSelection(event, true))
         .onPaste((event?: PasteEvent): void => this.composerPasted(event))
         .onKeyPreIme((event: KeyEvent): boolean => this.composerKey(event))
         .onKeyEvent((event: KeyEvent): boolean => {
-          if (event.type === KeyType.Down && this.composerFocused) { this.inputOverlaySelectionGesture = true; }
+          if (event.type === KeyType.Down) {
+            if (this.composerFocused) { this.inputOverlaySelectionGesture = true; }
+            this.clearComposerHover();
+          }
           this.releaseComposerEnter(event);
           return this.stopShortcutKey(event, 'composer');
         })
         .onFocus((): void => { this.composerFocusChanged(true); })
         .onBlur((): void => {
+          this.clearComposerHover();
           this.composerFocusChanged(false);
           this.stopSequence.reset();
           this.resetComposerEnter();
@@ -7838,21 +7909,29 @@ export struct DesktopConversationPane {
         this.ComposerArgumentHint()
         ForEach(this.composerQuoteMarkers, (marker: DesktopDraftQuoteMarker): void => {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-            if (this.hoveredComposerQuote === marker.offset) {
-              Image($r('app.media.dsh_dock_close')).width(12).height(12).supportSvg2(true).accessibilityLevel('no')
+            if (this.composerQuoteShowsClose(marker.offset)) {
+              // QuotePreview.tsx:83-97 + QuotePreview.module.css:96-128：同一 16×16 grid 单元内 quoteMark 与
+              // closeMark（12px IconCloseOutlineRegular）互斥显示；叉号继承 .quote 的 business primary。
+              Image($r('app.media.dsh_dock_close')).width(12).height(12).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_reference_text')).accessibilityLevel('no')
             } else {
-              Blank().width(1).height(1).accessibilityLevel('no')
+              Image($r('app.media.dsh_message_quote')).width(16).height(16).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_reference_text')).accessibilityLevel('no')
             }
           }.key('desktopDraftQuoteRemove-' + marker.offset).position({ x: marker.x, y: marker.y })
+            // `.remove` 是 16×16 圆形、border none、background transparent 的命中框（QuotePreview.module.css:83-94），
+            // 图标本身不接收指针；删除仍走原 removeComposerQuoteMarker 的命中校验与 removeComposerQuote。
             .width(marker.width).height(marker.height).padding(0).borderRadius(DESKTOP_RADIUS_PILL)
-            // WebUI 的引用删除钮是 16×16 圆形、透明底，hover 只让叉号淡入、不铺底色
-            // （QuotePreview.module.css:83-84、:94-100、:120-128）。此前是 4px 方块 + 实色 hover 底。
             .backgroundColor(Color.Transparent)
             .focusOnTouch(false).enabled(!this.busy).focusBox(desktopFocusBox())
             .accessibilityText($r('app.string.desktop_transcript_quote_remove'))
             .onHover((hovered: boolean): void => {
               if (hovered) { this.hoveredComposerQuote = marker.offset; }
               else if (this.hoveredComposerQuote === marker.offset) { this.hoveredComposerQuote = -1; }
+            })
+            .onFocus((): void => { this.focusedComposerQuote = marker.offset; })
+            .onBlur((): void => {
+              if (this.focusedComposerQuote === marker.offset) { this.focusedComposerQuote = -1; }
             })
             .onClick((): void => { this.removeComposerQuoteMarker(marker); })
         }, (marker: DesktopDraftQuoteMarker): string => [marker.offset, marker.x, marker.y, marker.width, marker.height].join(':'))

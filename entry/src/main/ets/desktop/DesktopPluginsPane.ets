@@ -427,6 +427,15 @@ export struct DesktopPluginsPane {
    * 也不会被写进页面恢复记录。
    */
   restoreRoute: () => DesktopPluginLocation | undefined = (): DesktopPluginLocation | undefined => undefined;
+  /**
+   * R339：仅供 aboutToAppear 首次读取的第三方页签恢复目标回调（同窗口同宿主重建）。
+   * 目标 id 只留在工作台内存里，不进入 requestedLocation / reportRoute / 页面落盘记录或 onWeb 协议。
+   */
+  restoreContributedTab: (host: DesktopHostActions | undefined) => string =
+    (_host: DesktopHostActions | undefined): string => '';
+  /** 用户选择变化时回报当前第三方页签目标；空串表示放弃恢复意图。 */
+  onContributedTabChange: (host: DesktopHostActions | undefined, target: string) => void =
+    (_host: DesktopHostActions | undefined, _target: string): void => {};
   private routeTimer: number = -1;
   onCreatePlugin: () => void = (): void => {};
   @State @Watch('reportRoute') private detailName: string = '';
@@ -690,6 +699,10 @@ export struct DesktopPluginsPane {
   private managerTabReadKey: string = '';
   private managerTabSession: number = 0;
   private managerTabHost?: DesktopHostActions = undefined;
+  /** R339：待恢复的第三方页签意图，仅 aboutToAppear 写入一次、由真实目录到达后消费一次；不落盘。 */
+  private pendingContributedTab: string = '';
+  /** R339：已上报/已知的工作台内存意图，用来避免重复空回调。 */
+  private reportedContributedTab: string = '';
   private readonly onHoverPointer: (hover: boolean) => void = (hover: boolean): void => {
     // 指针在面板内移动会反复上报同一布尔值；无变化不写 @State，避免整页依赖方被标脏。
     if (this.hoverPointer !== hover) { this.hoverPointer = hover; }
@@ -714,6 +727,9 @@ export struct DesktopPluginsPane {
     this.stopAccounts = this.connectorAccounts.watch((): void => { this.updateActivation(); });
     this.refresh();
     this.applyRequestedLocation(this.restoreRoute() ?? this.requestedLocation);
+    // R339：保留 R309 路由还原后，再首次读取一次同窗口同宿主的第三方页签意图，等真实目录到达再核对。
+    this.reportedContributedTab = this.restoreContributedTab(this.host);
+    this.pendingContributedTab = this.onBundleList() ? this.reportedContributedTab : '';
   }
 
   aboutToDisappear(): void {
@@ -724,6 +740,8 @@ export struct DesktopPluginsPane {
     this.hoveredMarketCard = '';
     this.hoveredBundleCard = '';
     this.pressedPluginCard = '';
+    this.pendingContributedTab = '';
+    this.reportedContributedTab = '';
     this.managerTabSession += 1;
     this.stopManagerTabRead();
     this.retireBundleCardReturn();
@@ -774,6 +792,8 @@ export struct DesktopPluginsPane {
   }
 
   private applyRequestedLocation(location: DesktopPluginLocation): void {
+    // R339：显式路由（含 aboutToAppear 后的首次装载，此时本地意图尚未读取）一律放弃待恢复的旧页签。
+    this.reportContributedTab('');
     this.invalidateSettingsDetailFocus();
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
@@ -945,6 +965,7 @@ export struct DesktopPluginsPane {
   }
 
   private openBundle(name: string, fromMarket: boolean = false): void {
+    this.reportContributedTab('');
     this.invalidateMarketDetailFocus();
     this.retireBundleCardReturn();
     // 离开列表页：原版的启用引导卡不再有承载位置，收回这次激活的贡献目标。
@@ -1267,9 +1288,16 @@ export struct DesktopPluginsPane {
    * 否则只留停用/缺失包时每条详情仍会挂 1vp 探针空转 45s（R23-1）。
    * 有贡献才挂探测面，页面报 empty 后可选贡献位自己收起（见 DesktopPluginManagerSlot）。
    */
+  private thirdPartyScanSource: DesktopPluginRow[] | undefined = undefined;
+  private thirdPartyScanResult: boolean = false;
+
   private hasThirdPartyBundles(): boolean {
-    return this.bundles.some((row: DesktopPluginRow): boolean => !row.official && row.enabled &&
+    if (this.thirdPartyScanSource === this.bundles) { return this.thirdPartyScanResult; }
+    const found = this.bundles.some((row: DesktopPluginRow): boolean => !row.official && row.enabled &&
       row.availability !== 'missing');
+    this.thirdPartyScanSource = this.bundles;
+    this.thirdPartyScanResult = found;
+    return found;
   }
 
   /**
@@ -1767,6 +1795,7 @@ export struct DesktopPluginsPane {
     this.bundles = [];
     this.plugins = [];
     this.slotCatalogSignature = '';
+    this.reportContributedTab('');
     this.managerTabSession += 1;
     this.resetManagerTabLedger();
     if (this.tab === 'contributed') {
@@ -2109,12 +2138,13 @@ export struct DesktopPluginsPane {
 
   /** 原版 contributions 为空时隐藏仅剩「已安装」的单段条；运行中 / 配置二级页保留它作为返回入口。 */
   private pluginPageTabsShown(): boolean {
-    return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';
+    return this.hasContributedPageTabs() || this.tab === 'entries' || this.tab === 'settings';
   }
 
-  /** 是否存在真实目录贡献页签；二级「…」菜单位置与页签行尾菜单只按它决定。 */
+  /** 是否存在真实目录贡献页签；二级「…」菜单位置与页签行尾菜单只按它决定。判定无数组分配，供每次重绘直接调用。 */
   private hasContributedPageTabs(): boolean {
-    return this.contributedPageTabs().length > 0;
+    if (!this.hasThirdPartyBundles() || this.managerTabDirectoryEpoch < 0) { return true; }
+    return this.managerTabLedger.length > 0;
   }
 
   /** 页签视口可用宽：内容列宽扣除同行幽灵更多菜单（及忙态 spinner）与间距；多页签内部自行横向滚动。 */
@@ -2164,12 +2194,24 @@ export struct DesktopPluginsPane {
   }
 
   private syncManagerTabsHostBinding(): void {
-    if (this.host === undefined || this.managerTabHost === this.host) { return; }
+    if (this.host === undefined) {
+      this.pendingContributedTab = '';
+      this.reportedContributedTab = '';
+      return;
+    }
+    if (this.managerTabHost === this.host) { return; }
     const hadHost = this.managerTabHost !== undefined;
     this.managerTabHost = this.host;
     this.managerTabSession += 1;
     this.resetManagerTabLedger();
-    if (hadHost && this.tab === 'contributed') { this.fallbackFromManagerTab(); }
+    if (hadHost) {
+      // R339：换宿主作废旧宿主的页签意图（首次绑定宿主不清本面板刚读取的恢复目标）。
+      const hadIntent = this.pendingContributedTab.length > 0 || this.reportedContributedTab.length > 0;
+      this.pendingContributedTab = '';
+      this.reportedContributedTab = '';
+      if (hadIntent) { this.onContributedTabChange(this.host, ''); }
+      if (this.tab === 'contributed') { this.fallbackFromManagerTab(); }
+    }
   }
 
   private resetManagerTabLedger(): void {
@@ -2187,6 +2229,8 @@ export struct DesktopPluginsPane {
   private syncManagerTabsForCatalog(): void {
     this.syncManagerTabsHostBinding();
     if (!this.hasThirdPartyBundles()) {
+      // R339：真实目录撤销 / 卸载后不留恢复意图，之后重现也不得自动重开旧页签。
+      this.reportContributedTab('');
       this.resetManagerTabLedger();
       if (this.tab === 'contributed') { this.fallbackFromManagerTab(); }
       return;
@@ -2258,6 +2302,17 @@ export struct DesktopPluginsPane {
     const clean = this.cleanManagerTabs(tabs);
     this.managerTabLedger = clean;
     this.managerTabDirectoryEpoch = epoch;
+    // R339：只在通过全部同代校验后的真实目录上，一次性核对并恢复第三方页签；不经过 busy 防误切。
+    const restoreTarget = this.pendingContributedTab;
+    this.pendingContributedTab = '';
+    if (restoreTarget.length > 0) {
+      if (this.onBundleList() && this.ledgerHasTarget(clean, restoreTarget)) {
+        this.showManagerTab(restoreTarget);
+        return;
+      }
+      this.reportedContributedTab = restoreTarget;
+      this.reportContributedTab('');
+    }
     if ((this.tab === 'contributed' && this.managerTabTarget.length > 0 &&
       !this.ledgerHasTarget(clean, this.managerTabTarget)) ||
       (this.tab === 'market' && !this.ledgerHasTarget(clean, 'discover'))) {
@@ -2266,6 +2321,7 @@ export struct DesktopPluginsPane {
   }
 
   private fallbackFromManagerTab(): void {
+    this.reportContributedTab('');
     this.marketDetail = undefined;
     this.marketDetailSource = '';
     this.invalidateMarketDetailFocus();
@@ -2282,14 +2338,20 @@ export struct DesktopPluginsPane {
    * 并让旧的详情回焦 generation 失效，避免迟到回调把焦点抢回已卸载的页面。
    */
   private selectPrimaryTab(id: string): void {
+    if (this.busy) { return; }
     const selectedId = this.tab === 'contributed' ? this.pluginPageSelectedId() : this.tab;
-    if (this.busy || id === selectedId) { return; }
+    if (id === selectedId) {
+      // 用户抢先点了当前已高亮的「已安装」：放弃尚未到达的目录恢复，迟到目录不得再抢回旧页签。
+      if (this.pendingContributedTab.length > 0) { this.reportContributedTab(''); }
+      return;
+    }
     if (id === 'market') {
       this.showMarket();
       this.scrollToTop();
       return;
     }
     if (id === 'bundles') {
+      this.reportContributedTab('');
       this.marketDetail = undefined;
       this.marketDetailSource = '';
       this.invalidateMarketDetailFocus();
@@ -2302,19 +2364,34 @@ export struct DesktopPluginsPane {
     }
     const target = this.managerTabTargetFromPageId(id);
     if (target.length === 0 || !this.ledgerHasTarget(this.managerTabLedger, target)) { return; }
+    this.showManagerTab(target);
+  }
+
+  /** R339：第三方贡献页签的共用切换入口；用户选择记意图，真实目录恢复也走这里但不被 busy 拦住。 */
+  private showManagerTab(target: string): void {
     this.marketDetail = undefined;
     this.marketDetailSource = '';
     this.invalidateMarketDetailFocus();
     this.settingsDetail = '';
     this.managerTabTarget = target;
     this.tab = 'contributed';
+    this.reportContributedTab(target);
     this.scrollToTop();
     this.maybeStartManagerTabRead();
+  }
+
+  /** 消费本面板待恢复目标并回报当前页签意图；目标未变化时不重复回调（含空回调）。 */
+  private reportContributedTab(target: string): void {
+    this.pendingContributedTab = '';
+    if (target === this.reportedContributedTab) { return; }
+    this.reportedContributedTab = target;
+    if (this.host !== undefined) { this.onContributedTabChange(this.host, target); }
   }
 
   /** 运行中的插件 / 插件配置：独立二级菜单入口（不伪装成顶层贡献页签）；从发现或市场详情离开时同口径清理。 */
   private selectSecondaryPage(tab: string): void {
     if (this.busy || (tab !== 'entries' && tab !== 'settings')) { return; }
+    this.reportContributedTab('');
     if (this.tab === tab) { this.scrollToTop(); return; }
     this.marketDetail = undefined;
     this.marketDetailSource = '';
@@ -2328,6 +2405,7 @@ export struct DesktopPluginsPane {
   }
 
   private showMarket(query?: string): void {
+    this.reportContributedTab('');
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
     // R41-2：首次进入市场后，有第三方时 discover 槽在本 Pane 生命周期内保活（切页签只隐藏 / 停表）。
