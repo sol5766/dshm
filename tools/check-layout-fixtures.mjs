@@ -1655,6 +1655,137 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   t.eq('段落：连续行合并（保留换行）', pg[0].text, '甲\n乙');
   t.eq('段落：空行分段', pg[1].text, '丙');
 
+  // ⑥b MarkdownText 段落采用 Chromium 的 white-space: normal。
+  //     普通软换行 + 两侧空白 → 一个空格（中文/拉丁/日韩一致）；硬换行（行尾 ≥2 空格、奇数反斜杠紧贴换行）保留 '\n'。
+  //     block.text 始终保留源文本；围栏代码、表格、空行分段、嵌套样式、流式共用同一行内解析。
+  const softCjk = parseMarkdown('第一行\n第二行');
+  t.eq('软换行：中文连续行折成一个空格', softCjk[0].spans.map((x) => x.text).join(''), '第一行 第二行');
+  t.eq('软换行：block.text 保留源文本换行', softCjk[0].text, '第一行\n第二行');
+  t.eq('软换行：纯文本投影（复制/降级）与显示一致', plainTextOf(softCjk), '第一行 第二行');
+  t.eq('软换行：拉丁行折成一个空格', parseInline('hello\nworld')[0].text, 'hello world');
+  t.eq('软换行：中文与拉丁相邻同样一个空格', parseInline('中文\nhello')[0].text, '中文 hello');
+  t.eq('软换行：换行两侧空白并入同一个空格', parseInline('中文 \n 中文')[0].text, '中文 中文');
+  t.eq('软换行：制表符与空格同折叠', parseInline('hello\t\n\tworld')[0].text, 'hello world');
+  t.eq('软换行：行尾空格与制表符混排也只折成一个空格', parseInline('a \t\nb')[0].text + '|' + parseInline('a\t \nb')[0].text, 'a b|a b');
+  t.eq('软换行：粗体内行尾制表符与空格混排', parseInline('**a \t\nb**')[0].text, 'a b');
+  t.eq('软换行：段首/段尾不产生多余空格', parseInline('\nhello\n')[0].text, 'hello');
+  t.eq('软换行：CRLF 与 LF 等价', parseInline('第一行\r\n第二行')[0].text, '第一行 第二行');
+  t.eq('硬换行：行尾两空格保留换行并去掉尾随空格', parseInline('abc  \ndef')[0].text, 'abc\ndef');
+  t.eq('硬换行：单个反斜杠紧贴换行保留换行并吃掉反斜杠', parseInline('abc\\\ndef')[0].text, 'abc\ndef');
+  t.eq('硬换行：CRLF 下的反斜杠硬换行', parseInline('abc\\\r\ndef')[0].text, 'abc\ndef');
+  t.eq('反斜杠奇偶：双反斜杠 + 换行是字面反斜杠 + 软换行', parseInline('abc\\\\\ndef')[0].text, 'abc\\ def');
+  t.eq('反斜杠奇偶：三反斜杠 + 换行是字面反斜杠 + 硬换行', parseInline('abc\\\\\\\ndef')[0].text, 'abc\\\ndef');
+  t.eq('软换行：换行后紧接强调不丢空格', parseInline('**粗**\n普通').map((x) => x.text).join(''), '粗 普通');
+  t.eq('软换行：换行后紧接转义仍先补空格', parseInline('a\n\\*b')[0].text, 'a *b');
+  const softCode = parseInline('`a\nb`');
+  t.eq('软换行：行内代码内换行折成空格', softCode[0].text + '|' + softCode[0].code, 'a b|true');
+  t.eq('软换行：行内代码内反斜杠是字面量（不吞换行）', parseInline('`a\\\nb`')[0].text, 'a\\ b');
+  t.eq('软换行：多反引号代码内换行也折叠', parseInline('``a\nb``')[0].text, 'a b');
+  const softBold = parseInline('**粗\n体**');
+  t.eq('软换行：粗体内换行折成空格且保留粗体', softBold.length + '|' + softBold[0].text + '|' + softBold[0].bold, '1|粗 体|true');
+  t.eq('软换行：删除线内换行折成空格', parseInline('~~删\n除~~')[0].text, '删 除');
+  const softLink = parseInline('[文\n字](https://x.y)');
+  t.eq('软换行：链接标签内换行折成空格并保留目标', softLink[0].text + '|' + softLink[0].href, '文 字|https://x.y');
+  t.eq('软换行：粗体内硬换行保留换行', parseInline('**a  \nb**')[0].text, 'a\nb');
+  const softQuote = parseMarkdown('> 引用甲\n> 引用乙');
+  t.eq('软换行：引用连续行折成一个空格', softQuote[0].spans.map((x) => x.text).join(''), '引用甲 引用乙');
+  t.eq('软换行：引用 block.text 保留源换行', softQuote[0].text, '引用甲\n引用乙');
+  const softQuoteChild = parseMarkdown('> 引用 $x$ 甲\n> 乙行')[0];
+  t.eq('软换行：含公式的引用子段落同样折叠', softQuoteChild.children[0].spans.map((x) => x.text).join(''), '引用 $x$ 甲 乙行');
+  const softTable = parseMarkdown('| 甲 | 乙 |\n| --- | --- |\n| a | b |');
+  t.eq('软换行：GFM 表格表头/单元格原样', softTable[0].table.header.map((cell) => cell.text).join('|') + '/' +
+    softTable[0].table.rows[0].map((cell) => cell.text).join('|'), '甲|乙/a|b');
+  const softFence = parseMarkdown('```\na\n\nb\\\nc\n```');
+  t.eq('软换行：围栏代码原样（空行/反斜杠/换行不动）',
+    softFence.length + '|' + softFence[0].text + '|' + softFence[0].spans.length, '1|a\n\nb\\\nc|0');
+  const softStream = new MS.MarkdownStreamParser();
+  t.eq('软换行：流式未定稿段落折叠', softStream.update('第一行\n第二').blocks[0].spans.map((x) => x.text).join(''),
+    '第一行 第二');
+  t.eq('软换行：流式补全后折叠且空行分段不变', softStream.update('第一行\n第二行\n\n第三行').blocks
+    .map((block) => block.spans.map((x) => x.text).join('')).join('|'), '第一行 第二行|第三行');
+  const softStreamQuote = MD.parseMarkdownStreamSlice('> 引用甲\n> 引用乙');
+  t.eq('软换行：流式切片引用兜底路径折叠', softStreamQuote.blocks[0].spans.map((x) => x.text).join(''), '引用甲 引用乙');
+
+  // ⑥c 软硬换行跨片段时，保留空格的链接归属和列表续行。
+  const adjacentLinks = parseInline('[x](https://a)\n[y](https://b)');
+  t.eq('两个链接间的软换行没有点击目标',
+    adjacentLinks.length === 3 && adjacentLinks[0].href === 'https://a' && adjacentLinks[0].linkStart &&
+    adjacentLinks[1].text === ' ' && adjacentLinks[1].href === '' && !adjacentLinks[1].linkStart &&
+    adjacentLinks[2].href === 'https://b' && adjacentLinks[2].linkStart, true);
+  const adjacentCode = parseInline('**a**\n[`b  c`](https://a)');
+  t.eq('代码链接前的软换行不属于该链接',
+    adjacentCode.length === 3 && adjacentCode[1].text === ' ' && adjacentCode[1].href === '' &&
+    adjacentCode[2].code && adjacentCode[2].text === 'b  c' && adjacentCode[2].linkStart, true);
+  const crossLink = parseInline('[**a**\nb](https://u)');
+  t.eq('单个链接内的软换行保留单一链接起点',
+    crossLink.every(x => x.href === 'https://u') && crossLink.filter(x => x.linkStart).length === 1, true);
+  t.eq('软换行：跨粗体/链接片段保留空格', crossLink.map((x) => x.text).join('') + '|' + crossLink[0].bold + '|' + crossLink[0].href + '|' + crossLink[crossLink.length - 1].href, 'a b|true|https://u|https://u');
+  t.eq('软换行：跨片段多类标记都不丢空格', [
+    parseInline('[a\n**b**](https://u)'), parseInline('[**a**\n**b**](https://u)'), parseInline('[x **a**\ny](https://u)'),
+    parseInline('[**a**\n`c`](https://u)'), parseInline('[`c`\n**b**](https://u)'), parseInline('[~~a~~\nb](https://u)'),
+    parseInline('[a\n~~b~~](https://u)'), parseInline('[*a*\nb](https://u)'), parseInline('[**a** \n b](https://u)'),
+  ].map((spans) => spans.map((x) => x.text).join('')).join('|'), 'a b|a b|x a y|a c|c b|a b|a b|a b|a b');
+  const linkHard = parseInline('[**a**  \n**b**](https://u)');
+  t.eq('硬换行：跨样式片段保留换行并都归属同一链接', linkHard.map((x) => x.text).join('') + '|' + linkHard.every((x) => x.href === 'https://u'), 'a\nb|true');
+  t.eq('硬换行：跨片段的两空格/反斜杠判定', [
+    parseInline('[a  \n**b**](https://u)'), parseInline('[**a**  \nb](https://u)'), parseInline('**a**  \nb'),
+    parseInline('a  \n**b**'), parseInline('x `c`  \ny'), parseInline('`c`  \ny'),
+  ].map((spans) => spans.map((x) => x.text).join('')).join('/'), 'a\nb/a\nb/a\nb/a\nb/x c\ny/c\ny');
+  t.eq('软换行：空格+Tab+换行混排只折一个空格', [
+    parseInline('a \t\nb'), parseInline('a\t \nb'), parseInline('a \t \nb'), parseInline('a  \t\nb'),
+    parseInline('[a\t \n**b**](https://u)'), parseInline('[**a** \t\nb](https://u)'),
+  ].map((spans) => spans.map((x) => x.text).join('')).join('|'), 'a b|a b|a b|a b|a b|a b');
+  t.eq('硬换行：反斜杠后下一行缩进被清除', [
+    parseInline('abc\\\n  def'), parseInline('abc\\\n\tdef'), parseInline('abc\\\n  def\n  ghi'), parseInline('**abc\\\n  def**'),
+  ].map((spans) => spans.map((x) => x.text).join('')).join('|'), 'abc\ndef|abc\ndef|abc\ndef ghi|abc\ndef');
+  t.eq('反斜杠奇偶：粗体/链接内双反斜杠+换行按转义解码', [
+    parseInline('**a\\\\\nb**'), parseInline('[a\\\\\nb](https://u)'),
+  ].map((spans) => spans.map((x) => x.text).join('')).join('|'), 'a\\ b|a\\ b');
+  t.eq('行内代码反斜杠+换行：链接片段不吞反斜杠并补空格', [
+    parseInline('[`a\\`\nb](https://u)'), parseInline('[**`a\\`**\nb](https://u)'), parseInline('[`a\\\\`\nb](https://u)'),
+    parseInline('[`a\\\nb`](https://u)'), parseInline('`a\\`\nb'),
+  ].map((spans) => spans.map((x) => x.text).join('')).join('|'), 'a\\ b|a\\ b|a\\\\ b|a\\ b|a\\ b');
+  t.eq('行内代码：多空格在单行快路径下保持原样', parseInline('`a  b`')[0].text, 'a  b');
+  const literalHard = String.fromCharCode(0xFDD0);
+  const literalSoft = String.fromCharCode(0xFDD1);
+  t.eq('字面非字符：无换行输入不当作换行标记', [
+    parseInline('a' + literalHard + 'b'), parseInline('alpha' + literalSoft + 'beta'),
+  ].map((spans) => spans.length + ':' + spans.map((x) => x.text).join('')).join('|'), '1:a' + literalHard + 'b|1:alpha' + literalSoft + 'beta');
+  t.eq('字面非字符：含换行块里也原样保留', parseInline('a' + literalHard + 'b\nc' + literalSoft + 'd').map((x) => x.text).join(''), 'a' + literalHard + 'b c' + literalSoft + 'd');
+  const paraCodeSpace = parseMarkdown('x\n`a  b`');
+  t.eq('行内代码：段落软换行旁代码 span 保留多空格', paraCodeSpace.length + '|' + paraCodeSpace[0].spans.map((x) => x.text).join('') + '|' + paraCodeSpace[0].spans.filter((x) => x.code).map((x) => x.text).join(''), '1|x a  b|a  b');
+  const paraCodeTab = parseMarkdown('x\n`a\tb`');
+  t.eq('行内代码：段落软换行旁代码 span 保留 Tab', paraCodeTab[0].spans.map((x) => x.text).join('') + '|' + paraCodeTab[0].spans.filter((x) => x.code).map((x) => x.text).join(''), 'x a\tb|a\tb');
+  const codeBreakAfter = parseInline('`a  b`\ny');
+  t.eq('行内代码：代码后软换行保留间距与代码空白', codeBreakAfter.map((x) => x.text).join('') + '|' + codeBreakAfter.filter((x) => x.code).map((x) => x.text).join(''), 'a  b y|a  b');
+  const codeTabBreakAfter = parseInline('`a\tb`\ny');
+  t.eq('行内代码：代码后软换行保留 Tab', codeTabBreakAfter.map((x) => x.text).join('') + '|' + codeTabBreakAfter.filter((x) => x.code).map((x) => x.text).join(''), 'a\tb y|a\tb');
+  const codeBreakInside = parseInline('x\n`a \n b`\ny');
+  t.eq('行内代码：内部换行只变空格，其它空格保留', codeBreakInside.filter((x) => x.code).map((x) => x.text).join('') + '|' + codeBreakInside.map((x) => x.text).join(''), 'a   b|x a   b y');
+  const linkCodeBreak = parseInline('x\n[`a  b`](https://u)');
+  t.eq('行内代码：链接内代码空白保留且补齐外部间距', linkCodeBreak.map((x) => x.text).join('') + '|' + linkCodeBreak.filter((x) => x.code).map((x) => x.text).join(''), 'x a  b|a  b');
+  const listCont = parseMarkdown('- 列表甲\n  列表乙');
+  t.eq('列表续行：合为同一列表项并保留 marker', listCont.length + '|' + listCont[0].kind + '|' + listCont[0].marker + '|' + listCont[0].spans.map((x) => x.text).join(''), '1|list-item|·|列表甲 列表乙');
+  t.eq('列表续行：block.text 保源换行并去掉项缩进', listCont[0].text, '列表甲\n列表乙');
+  const listOrderedCont = parseMarkdown('1. 第一项\n   第二行');
+  t.eq('列表续行：有序项保留原序号', listOrderedCont.length + '|' + listOrderedCont[0].ordered + '|' + listOrderedCont[0].marker + '|' + listOrderedCont[0].spans.map((x) => x.text).join(''), '1|true|1.|第一项 第二行');
+  const listContSeq = parseMarkdown('- 列表甲\n  列表乙\n- 第三项');
+  t.eq('列表续行：后续列表项独立成项', listContSeq.length + '|' + listContSeq.map((b) => b.marker + b.text).join('|'), '2|·列表甲\n列表乙|·第三项');
+  const listContPara = parseMarkdown('- 列表甲\n  列表乙\n\n后续段落');
+  t.eq('列表续行：空行后新段落仍独立', listContPara.length + '|' + listContPara[1].kind + '|' + listContPara[1].text, '2|paragraph|后续段落');
+  t.eq('列表续行：子列表保持原有扁平项', parseMarkdown('- a\n  - 子').map((b) => b.kind + b.text).join('|'), 'list-itema|list-item子');
+  const listLinkCont = parseMarkdown('- 列表甲\n  [链接](https://u)');
+  t.eq('列表续行：续行内链接仍折叠并保留目标', listLinkCont.length + '|' + listLinkCont[0].spans.map((x) => x.text).join('') + '|' + listLinkCont[0].spans[listLinkCont[0].spans.length - 1].href, '1|列表甲 链接|https://u');
+  const listStream = new MS.MarkdownStreamParser();
+  const listTyping = listStream.update('- 列表甲\n  列表乙');
+  t.eq('列表续行：流式打字时合为一项', listTyping.blocks.length + '|' + listTyping.blocks[0].marker + '|' + listTyping.blocks[0].text, '1|·|列表甲\n列表乙');
+  const listTypingMore = listStream.update('- 列表甲\n  列表乙\n  列');
+  t.eq('列表续行：续行未完成时继续折叠', listTypingMore.blocks[0].spans.map((x) => x.text).join(''), '列表甲 列表乙 列');
+  const listFrozen = listStream.update('- 列表甲\n  列表乙\n  列\n\n段落一\n\n段落二');
+  t.eq('列表续行：流式冻结保留列表项与 marker', listFrozen.frozenCount + '|' + listFrozen.blocks[0].marker + '|' + listFrozen.blocks[0].text, '1|·|列表甲\n列表乙\n列');
+  const listFrozenMore = listStream.update('- 列表甲\n  列表乙\n  列\n\n段落一\n\n段落二\n\n段落三');
+  t.eq('列表续行：冻结后的列表块跨 chunk 不重算', listFrozenMore.blocks[0] === listFrozen.blocks[0], true);
+
   // ⑦ 行内：粗/斜/代码/删除线/链接
   const sp = parseInline('普通 **粗** *斜* `码` ~~删~~ [官网](https://x.y)');
   const kinds = sp.map((x) => `${x.text}${x.bold ? 'B' : ''}${x.italic ? 'I' : ''}${x.code ? 'C' : ''}${x.strike ? 'S' : ''}${x.href.length > 0 ? 'L' : ''}`).join('|');

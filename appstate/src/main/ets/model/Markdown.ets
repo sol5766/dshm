@@ -380,7 +380,7 @@ function inlineImage(line: string, start: number, definitions?: Map<string, stri
  * （且回溯代价不可控）；逐字符扫描的规则只有"看到标记就找它的闭括号"这一条。
  */
 export function parseInline(line: string, href: string = '', allowImages: boolean = true): MdSpan[] {
-  return parseInlineMedia(line, href, allowImages);
+  return collapseInlineSpans(parseInlineMedia(line, href, allowImages), line);
 }
 
 function codeRunSize(line: string, start: number): number {
@@ -524,7 +524,7 @@ function styledLinkParts(line: string, start: number, end: number, events: MdLin
   let cursor = start;
   events.sort((left: MdLinkEvent, right: MdLinkEvent): number => left.start - right.start);
   for (const event of events) {
-    push(parts, spanOf(line.slice(cursor, event.start), styles[MdLinkStyle.BOLD] > 0,
+    push(parts, spanOf(normalizeRawBreakText(line.slice(cursor, event.start), false), styles[MdLinkStyle.BOLD] > 0,
       styles[MdLinkStyle.ITALIC] > 0, false, styles[MdLinkStyle.STRIKE] > 0, ''));
     if (event.style !== undefined) { styles[event.style] += event.opening === true ? 1 : -1; }
     else if (event.text !== undefined) {
@@ -533,7 +533,7 @@ function styledLinkParts(line: string, start: number, end: number, events: MdLin
     }
     cursor = event.end;
   }
-  push(parts, spanOf(line.slice(cursor, end), styles[MdLinkStyle.BOLD] > 0,
+  push(parts, spanOf(normalizeRawBreakText(line.slice(cursor, end), false), styles[MdLinkStyle.BOLD] > 0,
     styles[MdLinkStyle.ITALIC] > 0, false, styles[MdLinkStyle.STRIKE] > 0, ''));
   return parts;
 }
@@ -588,6 +588,141 @@ function directStyledLinkAt(line: string, start: number): MdStyledLink | undefin
   return undefined;
 }
 
+/** 行内代码内容：mdast 把代码 span 内的换行转成单个空格（render.tsx `inlineCode`），反斜杠仍是字面量。 */
+function inlineCodeDisplayText(raw: string): string {
+  if (raw.indexOf('\n') < 0 && raw.indexOf('\r') < 0) {
+    return raw;
+  }
+  return raw.replace(CODE_LINK_LINE_BREAK, ' ');
+}
+
+// 样式切片中先识别硬换行。链接切片的转义已单独解析，只需处理行尾空格。
+function normalizeRawBreakText(text: string, backslashBreaks: boolean): string {
+  if (text.indexOf('\n') < 0 && text.indexOf('\r') < 0) {
+    return text;
+  }
+  const lines: string[] = text.split(CODE_LINK_LINE_BREAK);
+  const tail: string = lines.pop() ?? '';
+  let out: string = '';
+  for (const line of lines) {
+    if (line.endsWith('  ')) {
+      let end: number = line.length - 2;
+      while (end > 0 && line.charAt(end - 1) === ' ') { end--; }
+      out += line.substring(0, end) + '\n';
+      continue;
+    }
+    if (backslashBreaks) {
+      let start: number = line.length;
+      while (start > 0 && line.charAt(start - 1) === '\\') { start--; }
+      const count: number = line.length - start;
+      if (count > 0) {
+        out += line.substring(0, start) + '\\'.repeat(Math.floor(count / 2)) + (count % 2 === 1 ? '\n' : ' ');
+        continue;
+      }
+    }
+    out += line + ' ';
+  }
+  return out + tail;
+}
+
+function spanWithText(raw: MdSpan, text: string): MdSpan {
+  const copy: MdSpan = spanOf(text, raw.bold, raw.italic, raw.code, raw.strike, raw.href);
+  if (raw.linkStart === true) { copy.linkStart = true; }
+  if (raw.linkContinue === true) { copy.linkContinue = true; }
+  return copy;
+}
+
+function isPlainInlineSpan(item: MdSpan): boolean {
+  return !item.bold && !item.italic && !item.code && !item.strike && item.href.length === 0 &&
+    item.image === undefined && item.footnote === undefined && item.footnoteReturn !== true && item.math === undefined;
+}
+
+function isInlineAtom(item: MdSpan): boolean {
+  return item.image !== undefined || item.footnote !== undefined || item.footnoteReturn === true || item.math !== undefined;
+}
+
+/** 冻结产生该空格的原始片段；linkStart 仅在原片段没有产出正文时转移。 */
+function spaceOrigin(raw: MdSpan, linkStart: boolean): MdSpan {
+  const origin: MdSpan = spanOf(' ', raw.bold, raw.italic, raw.code, raw.strike, raw.href);
+  if (linkStart) { origin.linkStart = true; }
+  if (!linkStart && raw.href.length > 0) { origin.linkContinue = true; }
+  return origin;
+}
+
+/** 软换行折为一个空格。空格仍归属原片段，避免扩大相邻链接的点击范围。 */
+function collapseInlineSpans(spans: MdSpan[], source: string): MdSpan[] {
+  if (source.indexOf('\n') < 0 && source.indexOf('\r') < 0) {
+    return spans;
+  }
+  const out: MdSpan[] = [];
+  let pendingSpace: MdSpan | undefined = undefined;
+  let atLineStart = true;
+  for (const raw of spans) {
+    if (isInlineAtom(raw) || raw.code) {
+      if (pendingSpace !== undefined && !atLineStart) {
+        push(out, pendingSpace);
+      }
+      pendingSpace = undefined;
+      atLineStart = false;
+      push(out, raw);
+      continue;
+    }
+    const src: string = raw.text;
+    let buf = '';
+    let i = 0;
+    while (i < src.length) {
+      const ch = src.charAt(i);
+      if (ch === ' ' || ch === '\t') {
+        if (atLineStart) {
+          if (raw.linkStart === true && raw.href.length > 0) {
+            atLineStart = false;
+            if (pendingSpace === undefined) { pendingSpace = raw; }
+          }
+          i++;
+          continue;
+        }
+        if (pendingSpace === undefined) { pendingSpace = raw; }
+        i++;
+        continue;
+      }
+      if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && i + 1 < src.length && src.charAt(i + 1) === '\n') { i++; }
+        i++;
+        pendingSpace = undefined;
+        buf += '\n';
+        atLineStart = true;
+        continue;
+      }
+      if (pendingSpace !== undefined) {
+        const origin: MdSpan = pendingSpace;
+        pendingSpace = undefined;
+        if (!atLineStart) {
+          if (buf.length > 0 || origin === raw ||
+            (isPlainInlineSpan(origin) && isPlainInlineSpan(raw))) {
+            buf += ' ';
+          } else {
+            push(out, origin);
+          }
+        }
+      }
+      atLineStart = false;
+      buf += ch;
+      i++;
+    }
+    if (buf.length > 0) {
+      push(out, spanWithText(raw, buf));
+    }
+    if (pendingSpace === raw) {
+      pendingSpace = spaceOrigin(raw,
+        buf.length === 0 && raw.linkStart === true && raw.href.length > 0);
+    }
+  }
+  if (out.length === 0) {
+    out.push(span(''));
+  }
+  return out;
+}
+
 function parseInlineMedia(line: string, href: string, allowImages: boolean, definitions?: Map<string, string>,
   footnotes?: MdFootnotes, renderMath: boolean = false): MdSpan[] {
   const out: MdSpan[] = [];
@@ -601,10 +736,27 @@ function parseInlineMedia(line: string, href: string, allowImages: boolean, defi
     }
   }
   let plain: string = '';
+  let lineHasContent: boolean = false;
   let i: number = 0;
   const n: number = line.length;
   while (i < n) {
     const c: string = line.charAt(i);
+    // 直接检查源串行尾，避免每次换行都复制已累积的正文。跨片段空白由 collapseInlineSpans 折叠。
+    if (c === '\n' || c === '\r') {
+      const crlf: boolean = c === '\r' && i + 1 < n && line.charAt(i + 1) === '\n';
+      const hard: boolean = lineHasContent && i >= 2 &&
+        line.charAt(i - 1) === ' ' && line.charAt(i - 2) === ' ';
+      if (hard) {
+        plain += '\n';
+      } else if (out.length > 0 || plain.length > 0) {
+        plain += ' ';
+      }
+      i += crlf ? 2 : 1;
+      while (i < n && (line.charAt(i) === ' ' || line.charAt(i) === '\t')) { i++; }
+      lineHasContent = false;
+      continue;
+    }
+    if (c !== ' ' && c !== '\t') { lineHasContent = true; }
     if (renderMath && (c === '$' || c === '\\')) {
       const math = markdownMathInlineAt(line, i);
       if (math !== undefined) {
@@ -618,9 +770,17 @@ function parseInlineMedia(line: string, href: string, allowImages: boolean, defi
         continue;
       }
     }
-    // 转义：`\*` ⇒ 字面 `*`（吃掉反斜杠）
+    // 转义：`\*` ⇒ 字面 `*`（吃掉反斜杠）；`\` 紧贴换行是硬换行（吃掉反斜杠、保留 '\n'）
     if (c === '\\' && i + 1 < n) {
-      plain += line.charAt(i + 1);
+      const next: string = line.charAt(i + 1);
+      if (next === '\n' || next === '\r') {
+        plain += '\n';
+        i += next === '\r' && i + 2 < n && line.charAt(i + 2) === '\n' ? 3 : 2;
+        while (i < n && (line.charAt(i) === ' ' || line.charAt(i) === '\t')) { i++; }
+        lineHasContent = false;
+        continue;
+      }
+      plain += next;
       i += 2;
       continue;
     }
@@ -631,7 +791,7 @@ function parseInlineMedia(line: string, href: string, allowImages: boolean, defi
       if (close > i) {
         push(out, span(plain));
         plain = '';
-        push(out, spanOf(line.substring(i + size, close), false, false, true, false, ''));
+        push(out, spanOf(inlineCodeDisplayText(line.substring(i + size, close)), false, false, true, false, ''));
         i = close + size;
         continue;
       }
@@ -770,7 +930,7 @@ function pushInlineStyled(out: MdSpan[], text: string, bold: boolean, italic: bo
       return;
     }
   }
-  const part = spanOf(text, bold, italic, false, strike, href);
+  const part = spanOf(normalizeRawBreakText(text, true), bold, italic, false, strike, href);
   if (startsLink) { part.linkStart = true; }
   push(out, part);
 }
@@ -1108,6 +1268,36 @@ function canBeLazyParagraphLine(line: string): boolean {
     !TABLE_HEADING.test(text) && !TABLE_FENCE.test(text) && !TABLE_HTML_BLOCK.test(text);
 }
 
+/** 列表项续行：仍属于同一段正文（不是子列表/标题/围栏/引用/表格/引用定义等新块）。 */
+function isPlainListItemContinuation(line: string): boolean {
+  if (TABLE_INDENT.test(line)) { return false; }
+  const text = line.replace(TABLE_SPACE, '');
+  if (text.length === 0) { return false; }
+  const first = text.charAt(0);
+  if (first === '>' || first === '|') { return false; }
+  if (first === '[' && (text.charAt(1) === '^' || text.indexOf(']:') > 0)) { return false; }
+  return listPrefixOf(text) === undefined && headingLevelOf(text) === 0 && fenceCharOf(text).length === 0 &&
+    !isRuleLine(text) && !TABLE_HTML_BLOCK.test(text) && !TABLE_HTML_TAG.test(text);
+}
+
+function hasPlainListContinuation(run: MdContainerRun): boolean {
+  if (run.lines.length < 2) { return false; }
+  for (let index = 1; index < run.lines.length; index++) {
+    if (!isPlainListItemContinuation(run.lines[index])) { return false; }
+  }
+  return true;
+}
+
+/** 把带纯文本续行的列表项合成一个块：保留 marker，text 是去掉项缩进后的源行（'\n' 保留），spans 统一折叠空白。 */
+function listContinuationBlock(list: MdListPrefix, run: MdContainerRun): MdBlock | undefined {
+  if (!hasPlainListContinuation(run)) { return undefined; }
+  const text = run.lines.join('\n');
+  return {
+    kind: MdBlockKind.LIST_ITEM, level: 0, ordered: list.ordered, marker: list.ordered ? list.marker : '·', lang: '',
+    closed: true, spans: parseInline(text), text: text,
+  };
+}
+
 /** Preserve unsupported HTML as literal text without recognizing table syntax inside the HTML block. */
 function htmlRunEnd(lines: string[], start: number, inParagraph: boolean, lazy?: Set<number>): number {
   const text = lines[start].replace(TABLE_SPACE, '');
@@ -1440,6 +1630,14 @@ function markdownBlocks(lines: string[], depth: number, lazy?: Set<number>, insp
           i = run.end;
           continue;
         }
+        // 无引用/公式/表格的简单列表项续行：同一列表项、保留 marker，文本去掉项缩进后保留源换行。
+        const continued = list === undefined ? undefined : listContinuationBlock(list, run);
+        if (continued !== undefined) {
+          flush();
+          emit(continued, start, run.end);
+          i = run.end;
+          continue;
+        }
       }
     }
     if (trimmedOf(line).charAt(0) === '>') {
@@ -1459,6 +1657,18 @@ function markdownBlocks(lines: string[], depth: number, lazy?: Set<number>, insp
     const item: MdBlock | undefined = listItemOf(line);
     if (item !== undefined) {
       flush();
+      const nextLine: string = i + 1 < lines.length ? lines[i + 1] : '';
+      const prefix = inspectContainers || depth >= MAX_CONTAINER_DEPTH || trimmedOf(nextLine).length === 0 ||
+        LIST_PREFIX.test(nextLine) ? undefined : listPrefixOf(line);
+      if (prefix !== undefined) {
+        const run = containerRunOf(lines, i, prefix.text, prefix.indent, depth, lazy, definitions, footnotes, renderMath);
+        const continued = listContinuationBlock(prefix, run);
+        if (continued !== undefined) {
+          emit(continued, start, run.end);
+          i = run.end;
+          continue;
+        }
+      }
       emit(item, start, i + 1);
       i++;
       continue;
@@ -1488,7 +1698,7 @@ function resolveMarkdownReferences(blocks: MdBlock[], definitions?: Map<string, 
       for (const row of table.rows) { resolveTableReferences(row, definitions, notes, renderMath); }
     } else if (block.kind !== MdBlockKind.CODE && block.kind !== MdBlockKind.MATH &&
       hasRichInlineSyntax(block.text, definitions, notes, renderMath) && !isLiteralHtmlText(block.text)) {
-      block.spans = parseInlineMedia(block.text, '', true, definitions, notes, renderMath);
+      block.spans = collapseInlineSpans(parseInlineMedia(block.text, '', true, definitions, notes, renderMath), block.text);
     }
   }
 }
@@ -1503,7 +1713,7 @@ function resolveTableReferences(cells: MdTableCell[], definitions?: Map<string, 
   renderMath: boolean = false): void {
   for (const cell of cells) {
     if (hasRichInlineSyntax(cell.text, definitions, notes, renderMath)) {
-      cell.spans = parseInlineMedia(cell.text, '', true, definitions, notes, renderMath);
+      cell.spans = collapseInlineSpans(parseInlineMedia(cell.text, '', true, definitions, notes, renderMath), cell.text);
     }
   }
 }
