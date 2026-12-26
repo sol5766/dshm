@@ -12546,6 +12546,11 @@ function createFileRowHost(ctx, expectedSessionId) {
 			|| fileRowUtf8Bytes(text) > FILE_ROW_MAX_PAYLOAD_BYTES) return false;
 		return fileRowPushText(text);
 	};
+	/** rows 信封已在 fitRows 按字节预算精确校验并预序列化，直接交给既有 compatPush 桥，避免二次 stringify/UTF-8 扫描。 */
+	const pushFittedRows = (fitted) => {
+		if (!alive || fitted === null || fitted.withinPayloadBudget !== true) return false;
+		return fileRowPushText(fitted.envelopeText);
+	};
 	/** ready 只在会话真正 adopt、actionsFor 就绪且 betterSidebar 服务可用后发一次。 */
 	const tryReady = () => {
 		if (!alive) return;
@@ -12609,25 +12614,32 @@ function createFileRowHost(ctx, expectedSessionId) {
 			retired.delete(oldest);
 		}
 	};
-	/** rows 信封按前缀收容：≤4 条、每条 ≤12 KiB、整信封 ≤64 KiB；超限停在当前前缀。 */
+	/**
+	 * rows 信封按前缀收容：≤4 条、每条 ≤12 KiB、整信封 ≤64 KiB；超限停在当前前缀。
+	 * 每行只序列化一次，信封/签名按最终行数组文本拼接，并按 UTF-8 字节预算增量累加。
+	 */
 	const fitRows = (leaseId, rows, error) => {
 		const sessionId = hostSession();
 		if (!fileRowSessionIdValid(sessionId) || !fileRowIdValid(leaseId)) return null;
 		const base = { kind: FILE_ROW_ENVELOPE_KIND, event: 'rows', sessionId, leaseId };
 		const clean = error ? fileRowErrorText(error, 'file-row-rejected') : '';
 		if (clean.length > 0) base.error = clean;
-		const fitted = [];
+		let head = '';
+		try { head = JSON.stringify({ ...base, rows: [] }).slice(0, -2); } catch (failure) { return null; }
+		const headChars = head.length, headBytes = fileRowUtf8Bytes(head);
+		const tailChars = 2, tailBytes = 2; // ']}'
+		const fitted = [], fittedTexts = [];
+		let rowsChars = 0, rowsBytes = 0;
 		const fitRow = candidate => {
-			let rowText = '', envelopeText = '';
-			try {
-				rowText = JSON.stringify(candidate);
-				if (!rowText || rowText.length > FILE_ROW_MAX_ROW_BYTES
-					|| fileRowUtf8Bytes(rowText) > FILE_ROW_MAX_ROW_BYTES) return null;
-				envelopeText = JSON.stringify({ ...base, rows: [...fitted, candidate] });
-			} catch (failure) { return null; }
-			if (!envelopeText || envelopeText.length > FILE_ROW_MAX_PAYLOAD_BYTES
-				|| fileRowUtf8Bytes(envelopeText) > FILE_ROW_MAX_PAYLOAD_BYTES) return null;
-			return candidate;
+			let rowText = '';
+			try { rowText = JSON.stringify(candidate); } catch (failure) { return null; }
+			if (!rowText || rowText.length > FILE_ROW_MAX_ROW_BYTES) return null;
+			const rowBytes = fileRowUtf8Bytes(rowText);
+			if (rowBytes > FILE_ROW_MAX_ROW_BYTES) return null;
+			const comma = fittedTexts.length > 0 ? 1 : 0;
+			if (headChars + rowsChars + comma + rowText.length + tailChars > FILE_ROW_MAX_PAYLOAD_BYTES) return null;
+			if (headBytes + rowsBytes + comma + rowBytes + tailBytes > FILE_ROW_MAX_PAYLOAD_BYTES) return null;
+			return { candidate, rowText, rowBytes, comma };
 		};
 		for (const row of rows) {
 			if (fitted.length >= FILE_ROW_MAX_ROWS) break;
@@ -12638,13 +12650,23 @@ function createFileRowHost(ctx, expectedSessionId) {
 				accepted = fitRow(idleOnly);
 			}
 			if (accepted === null) break;
-			fitted.push(accepted);
+			fitted.push(accepted.candidate);
+			fittedTexts.push(accepted.rowText);
+			rowsChars += accepted.comma + accepted.rowText.length;
+			rowsBytes += accepted.comma + accepted.rowBytes;
 		}
-		return { rows: fitted, envelope: { ...base, rows: fitted } };
+		const rowListText = fittedTexts.join(',');
+		return {
+			rows: fitted,
+			signature: '[' + rowListText + ']',
+			envelopeText: head + rowListText + ']}',
+			withinPayloadBudget: headChars + rowsChars + tailChars <= FILE_ROW_MAX_PAYLOAD_BYTES
+				&& headBytes + rowsBytes + tailBytes <= FILE_ROW_MAX_PAYLOAD_BYTES
+		};
 	};
 	const emitRows = (leaseId, rows, error) => {
 		const fitted = fitRows(leaseId, rows, error);
-		return fitted !== null && pushEnvelope(fitted.envelope);
+		return fitted !== null && pushFittedRows(fitted);
 	};
 	const rejectLease = (leaseId, error) => { emitRows(leaseId, [], error); return false; };
 	const ensureService = () => {
@@ -12731,10 +12753,10 @@ function createFileRowHost(ctx, expectedSessionId) {
 		if (fitted === null) return { ok: false, error: 'file-row-session-invalid' };
 		lease.visibleIds = new Set(fitted.rows.map(row => row.id));
 		lease.actionMap = state.map;
-		const signature = JSON.stringify(fitted.rows);
+		const signature = fitted.signature;
 		if (forceEmit === true || lease.signature !== signature) {
 			lease.signature = signature;
-			pushEnvelope(fitted.envelope);
+			pushFittedRows(fitted);
 		}
 		return { ok: true, rows: fitted.rows, state, target };
 	};

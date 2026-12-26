@@ -323,13 +323,14 @@ function main() {
         ".opacity(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')"));
     expectFail('旧 1vp：webFocusable 落入默认 return true',
       (s) => rep(s, 'surface',
-        '    if (this.hiddenProbeSurface) { return false; }\n' +
-        '    if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0; }',
-        '    if (this.shellBarMode()) { return !this.shellBarPaused && this.bodyReady && this.shellControls.length > 0; }'));
+        '    // R24：隐藏探针面（1vp 自举目录面）不占 Tab 序；加载与回调不依赖焦点，保持 enabled 不变。\n' +
+        '    if (this.hiddenProbeSurface) { return false; }',
+        '    // R24：隐藏探针面（1vp 自举目录面）不占 Tab 序；加载与回调不依赖焦点，保持 enabled 不变。'));
     expectFail('旧 1vp：webAccessible 未隐藏探针读屏',
       (s) => rep(s, 'surface',
-        '    if (this.hiddenProbeSurface) { return false; }\n    if (this.shellBarPaused) { return false; }',
-        '    if (this.shellBarPaused) { return false; }'));
+        '    // R24：隐藏探针面永不进入无障碍树（加载 / 回报链路不变）。\n' +
+        '    if (this.hiddenProbeSurface) { return false; }',
+        '    // R24：隐藏探针面永不进入无障碍树（加载 / 回报链路不变）。'));
     expectFail('旧 1vp：pageWeb 未设 tabIndex(-1)',
       (s) => rep(s, 'surface',
         '      .focusable(this.webFocusable())\n      .tabIndex(this.webFocusable() ? 0 : -1)',

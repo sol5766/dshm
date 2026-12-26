@@ -14409,7 +14409,11 @@ async function checkFileRowActionsBridge(source) {
     const sessionId = options.sessionId ?? SESSION;
     const vm = createFileActionPageVm();
     const pushes = [];
-    const sink = { compatPush(text) { pushes.push(typeof text === 'string' ? JSON.parse(text) : text); } };
+    const rawPushes = [];
+    const sink = { compatPush(text) {
+      if (typeof text === 'string') rawPushes.push(text);
+      pushes.push(typeof text === 'string' ? JSON.parse(text) : text);
+    } };
     let registry = [];
     const subscribers = new Set();
     const service = {
@@ -14443,19 +14447,42 @@ async function checkFileRowActionsBridge(source) {
       clearTimeout() {},
     };
     if (Object.hasOwn(options, 'host')) globals.__DSHM_NATIVE_FILE_ROW_HOST__ = options.host;
+    if (options.meter) {
+      // 只统计宿主 VM 内 client.js 的 JSON.stringify 调用与输出字符数（确定性成本口径，不用墙钟）。
+      const jsonMetered = {};
+      for (const key of Object.getOwnPropertyNames(JSON)) jsonMetered[key] = JSON[key];
+      jsonMetered.stringify = (value, replacer, space) => {
+        const text = JSON.stringify(value, replacer, space);
+        options.meter.calls += 1;
+        if (typeof text === 'string') options.meter.chars += text.length;
+        return text;
+      };
+      globals.JSON = jsonMetered;
+    }
     const state = boot(source, options.mode ?? 'conversation-node', {
       moduleRequire: vm.moduleRequire, globals, ctx, querySelectorAll: () => [],
     });
     return {
-      sessionId, vm, state, pushes, h: vm.h,
+      sessionId, vm, state, pushes, rawPushes, h: vm.h,
       register: (action) => { registry = [...registry, action]; emit(); },
       dispose: (id) => { registry = registry.filter((action) => action.id !== id); emit(); },
+      emit,
       cleanup: () => { for (const cleanup of state.cleanups) cleanup(); },
     };
   };
   const tagged = (rig) => rig.pushes.filter((message) => message && message.kind === TAG);
   const lastRows = (rig, leaseId) => tagged(rig).filter((message) => message.event === 'rows' && message.leaseId === leaseId).pop();
   const lastResult = (rig, requestId) => tagged(rig).filter((message) => message.event === 'result' && message.requestId === requestId).pop();
+  const rawRowsFor = (rig, leaseId) => {
+    let last = '';
+    for (const text of rig.rawPushes) {
+      try {
+        const message = JSON.parse(text);
+        if (message && message.kind === TAG && message.event === 'rows' && message.leaseId === leaseId) last = text;
+      } catch (error) { /* 非 JSON 负载不参与比对 */ }
+    }
+    return last;
+  };
   const leaseJson = ({ session, leaseId, path = ROW_PATH, root = ROOT, isDir = false }) =>
     JSON.stringify({ kind: 'lease', leaseId, sessionId: session, root, path, isDir });
   const cancelJson = ({ session, leaseId, path = ROW_PATH, root = ROOT, isDir = false }) =>
@@ -14481,6 +14508,8 @@ async function checkFileRowActionsBridge(source) {
     return rig.h('svg', { viewBox: '0 0 16 16' },
       rig.h('path', { d, fill: 'none', stroke }));
   };
+  const iconOfPaths = (rig, paths, stroke = 'currentColor') => () => rig.h('svg', { viewBox: '0 0 16 16' },
+    ...paths.map((d) => rig.h('path', { d, fill: 'none', stroke })));
 
   // 1. 显式开关 + 既有 conversation-node 限定；关闭/其它模式不得挂出这两个方法。
   for (const host of [undefined, false, 'true', 1]) {
@@ -14678,6 +14707,330 @@ async function checkFileRowActionsBridge(source) {
     ['qa.row.cap0', 'qa.row.cap1', 'qa.row.cap2', 'qa.row.cap3'],
     'rows must keep the exact first four eligible actions in order');
   cap.cleanup();
+
+  // 6. rows 信封热路径：单行只 stringify 一次、按 UTF-8 字节预算增量累加、签名复用行数组文本、最终信封预串行化。
+  //    每个场景都把实际推给 compatPush 的原始字符串与旧实现逐字符比对，并用 JSON.stringify 调用数/输出字符数计量（不用墙钟）。
+  const ROW_MAX = 12 * 1024;
+  const PAYLOAD_MAX = 64 * 1024;
+  const MAX_ROWS = 4;
+  const utf8Bytes = (text) => Buffer.byteLength(text, 'utf8');
+  const expectedIconData = (paths, color) => ICON_PREFIX + Buffer.from('<svg viewBox="0 0 16 16">'
+    + paths.map((d) => '<path d="' + d + '" fill="none" stroke="' + color + '"></path>').join('') + '</svg>', 'utf8').toString('base64');
+  const legacyErrorText = (error, fallback = 'file-row-rejected') => {
+    let text = '';
+    if (typeof error === 'string') text = error;
+    else if (error !== null && error !== undefined && typeof error === 'object' && typeof error.message === 'string') text = error.message;
+    else if (typeof error === 'number' || typeof error === 'boolean') text = String(error);
+    text = text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 2048);
+    return text.length > 0 ? text : (fallback || '');
+  };
+  const legacyFitRows = (sessionId, leaseId, rows, error, stats) => {
+    const stringify = (value) => {
+      const text = JSON.stringify(value);
+      stats.calls += 1;
+      if (typeof text === 'string') stats.chars += text.length;
+      return text;
+    };
+    const base = { kind: TAG, event: 'rows', sessionId, leaseId };
+    const clean = error ? legacyErrorText(error) : '';
+    if (clean.length > 0) base.error = clean;
+    const fitted = [];
+    const fitRow = (candidate) => {
+      let rowText = '', envelopeText = '';
+      try {
+        rowText = stringify(candidate);
+        if (!rowText || rowText.length > ROW_MAX || utf8Bytes(rowText) > ROW_MAX) return null;
+        envelopeText = stringify({ ...base, rows: [...fitted, candidate] });
+      } catch (failure) { return null; }
+      if (!envelopeText || envelopeText.length > PAYLOAD_MAX || utf8Bytes(envelopeText) > PAYLOAD_MAX) return null;
+      return candidate;
+    };
+    for (const row of rows) {
+      if (fitted.length >= MAX_ROWS) break;
+      let accepted = fitRow(row);
+      if (accepted === null && row && typeof row === 'object' && typeof row.hoverIconData === 'string') {
+        const idleOnly = { ...row };
+        delete idleOnly.hoverIconData;
+        accepted = fitRow(idleOnly);
+      }
+      if (accepted === null) break;
+      fitted.push(accepted);
+    }
+    return { rows: fitted, envelope: { ...base, rows: fitted } };
+  };
+  const legacyLease = ({ sessionId, leaseId, rows, error = '' }) => {
+    const stats = { calls: 0, chars: 0 };
+    const fitted = legacyFitRows(sessionId, leaseId, rows, error, stats);
+    const signature = JSON.stringify(fitted.rows);
+    stats.calls += 1; stats.chars += signature.length;
+    const payload = JSON.stringify(fitted.envelope);
+    stats.calls += 1; stats.chars += payload.length;
+    return { rows: fitted.rows, signature, payload, stats };
+  };
+  const legacyEmit = ({ sessionId, leaseId, rows, error = '' }) => {
+    const stats = { calls: 0, chars: 0 };
+    const fitted = legacyFitRows(sessionId, leaseId, rows, error, stats);
+    const payload = JSON.stringify(fitted.envelope);
+    stats.calls += 1; stats.chars += payload.length;
+    return { rows: fitted.rows, payload, stats };
+  };
+
+  // 6a. 4 x ~5.7KB ASCII 固定图标：payload 逐字符一致；stringify 从旧版 ~5.5x payload 降到 ~1x，调用 10 -> 5。
+  {
+    const meter = { calls: 0, chars: 0 };
+    const rig = createRig({ host: true, meter });
+    const bigPath = ('M0 0' + 'L1 1'.repeat(1000)).slice(0, 4096);
+    const tailPath = ('M0 0' + 'L2 2'.repeat(100)).slice(0, 130);
+    const expectedRows = [];
+    for (let index = 0; index < 4; index += 1) {
+      const id = 'qa.row.big' + index, label = 'Big ' + index;
+      rig.register({ id, label, order: index, row: true,
+        icon: iconOfPaths(rig, [bigPath, tailPath], '#112233'), run: () => {} });
+      expectedRows.push({ id, actionId: id, label,
+        iconData: expectedIconData([bigPath, tailPath], '#112233'), iconTone: 'fixed' });
+    }
+    const leaseId = 'lease-big';
+    meter.calls = 0; meter.chars = 0;
+    const result = rig.state.api.fileRowRequest(leaseJson({ session: rig.sessionId, leaseId, path: ROW_PATH }));
+    await flush();
+    assert.equal(result, true);
+    const raw = rawRowsFor(rig, leaseId);
+    assert.ok(typeof raw === 'string' && raw.length > 0, 'large ASCII lease must still push a rows envelope');
+    const legacy = legacyLease({ sessionId: rig.sessionId, leaseId, rows: expectedRows });
+    assert.equal(raw, legacy.payload, 'pre-serialized large ASCII rows envelope must equal legacy JSON.stringify byte-for-byte');
+    assert.deepEqual(JSON.parse(raw).rows, expectedRows);
+    assert.ok(raw.length > 23000 && raw.length < 24000, '4x~5.7KB ASCII fixture must produce the expected ~23KiB payload');
+    assert.equal(meter.calls, 5, '4 rows + one empty-rows head must be the only JSON.stringify calls');
+    assert.equal(meter.chars, raw.length - (expectedRows.length - 1),
+      'stringified chars must be head + 4 row texts only (signature and pushed envelope reused)');
+    assert.ok(meter.calls < legacy.stats.calls, 'legacy growing envelope + signature + push stringify must be reduced');
+    assert.ok(meter.chars * 5 <= legacy.stats.chars,
+      'large ASCII stringify character volume must drop from ~5.5x payload to ~1x payload');
+    const pushesAfterLease = rig.rawPushes.length;
+    meter.calls = 0; meter.chars = 0;
+    rig.emit();
+    await flush();
+    assert.equal(rig.rawPushes.length, pushesAfterLease, 'unchanged rows refresh must remain deduped');
+    assert.equal(meter.calls, 5, 'dedupe refresh still fits rows once without a signature/envelope stringify');
+    rig.cleanup();
+  }
+
+  // 6b. Unicode / 代理对 / 引号反斜杠 / U+2028：拼接不能改变 JSON 转义，结果必须与旧 stringify 逐字节一致。
+  {
+    const unicodeSession = '会话😀"\\\u2028\uD800-tail';
+    const unicodeLeaseId = '租约😀"\\\uD800-1';
+    const meter = { calls: 0, chars: 0 };
+    const rig = createRig({ host: true, sessionId: unicodeSession, meter });
+    const labelA = '打开 "A" \\ 😀\n\u2028\uD800-tail';
+    const labelB = 'Files\\A\t"二"\u007f\uD83D\uDE00';
+    rig.register({ id: 'qa.row.uni.a', label: labelA, order: 1, row: true,
+      icon: iconOf(rig, 'M1 1L2 2', undefined, '#112233'), run: () => {} });
+    rig.register({ id: 'qa.row.uni.b', label: labelB, order: 2, row: true,
+      icon: iconOf(rig, 'M3 3L4 4', undefined, '#112233'), run: () => {} });
+    const expectedRows = [
+      { id: 'qa.row.uni.a', actionId: 'qa.row.uni.a', label: labelA,
+        iconData: expectedIconData(['M1 1L2 2'], '#112233'), iconTone: 'fixed' },
+      { id: 'qa.row.uni.b', actionId: 'qa.row.uni.b', label: labelB,
+        iconData: expectedIconData(['M3 3L4 4'], '#112233'), iconTone: 'fixed' },
+    ];
+    meter.calls = 0; meter.chars = 0;
+    const result = rig.state.api.fileRowRequest(leaseJson({ session: unicodeSession, leaseId: unicodeLeaseId, path: ROW_PATH }));
+    await flush();
+    assert.equal(result, true);
+    const raw = rawRowsFor(rig, unicodeLeaseId);
+    const legacy = legacyLease({ sessionId: unicodeSession, leaseId: unicodeLeaseId, rows: expectedRows });
+    assert.equal(raw, legacy.payload, 'Unicode/surrogate/escape payload must equal legacy JSON.stringify byte-for-byte');
+    assert.ok(raw.includes('\\ud800') && raw.includes('😀') && raw.includes('\\n') && raw.includes('\\"'),
+      'JSON escaping of lone surrogates, valid pairs, newlines and quotes must stay intact');
+    assert.ok(raw.includes('\u2028'), 'literal U+2028 must survive without re-encoding');
+    assert.deepEqual(JSON.parse(raw).rows, expectedRows);
+    assert.equal(meter.calls, 3, 'Unicode rows must still stringify only head + 2 rows');
+    assert.ok(meter.chars < legacy.stats.chars);
+    rig.cleanup();
+  }
+
+  // 6c. 行/信封边界：ASCII 12288 接受、12289 拒绝并停前缀；UTF-8 字节 12288 接受、12289 拒绝（即使字符数未超）。
+  {
+    const fixedPath = 'M1 1L2 2';
+    const buildRow = (id, label) => ({ id, actionId: id, label,
+      iconData: expectedIconData([fixedPath], '#112233'), iconTone: 'fixed' });
+    const exactId = 'qa.row.bound';
+    const emptyRow = buildRow(exactId, '');
+    const exactLabel = 'A'.repeat(ROW_MAX - JSON.stringify(emptyRow).length);
+    const exactRow = buildRow(exactId, exactLabel);
+    assert.equal(JSON.stringify(exactRow).length, ROW_MAX);
+    const boundaryRig = createRig({ host: true });
+    boundaryRig.register({ id: exactId, label: exactLabel, order: 1, row: true,
+      icon: iconOf(boundaryRig, fixedPath, undefined, '#112233'), run: () => {} });
+    assert.equal(boundaryRig.state.api.fileRowRequest(leaseJson({ session: boundaryRig.sessionId, leaseId: 'lease-bound-exact', path: ROW_PATH })), true);
+    await flush();
+    const exactRaw = rawRowsFor(boundaryRig, 'lease-bound-exact');
+    const exactLegacy = legacyLease({ sessionId: boundaryRig.sessionId, leaseId: 'lease-bound-exact', rows: [exactRow] });
+    assert.equal(exactRaw, exactLegacy.payload, '12 KiB ASCII row boundary payload must match legacy byte-for-byte');
+    assert.deepEqual(JSON.parse(exactRaw).rows, [exactRow], 'row at exactly 12 KiB must be accepted');
+    boundaryRig.cleanup();
+
+    const overLabel = exactLabel + 'A';
+    const overRow = buildRow(exactId, overLabel);
+    assert.equal(JSON.stringify(overRow).length, ROW_MAX + 1);
+    const prefixRig = createRig({ host: true });
+    const smallId = 'qa.row.small', smallLabel = 'Small';
+    const beforeRow = buildRow('qa.row.before', 'Before');
+    const smallRow = buildRow(smallId, smallLabel);
+    prefixRig.register({ id: 'qa.row.before', label: 'Before', order: 0, row: true,
+      icon: iconOf(prefixRig, fixedPath, undefined, '#112233'), run: () => {} });
+    prefixRig.register({ id: exactId, label: overLabel, order: 1, row: true,
+      icon: iconOf(prefixRig, fixedPath, undefined, '#112233'), run: () => {} });
+    prefixRig.register({ id: smallId, label: smallLabel, order: 2, row: true,
+      icon: iconOf(prefixRig, fixedPath, undefined, '#112233'), run: () => {} });
+    assert.equal(prefixRig.state.api.fileRowRequest(leaseJson({ session: prefixRig.sessionId, leaseId: 'lease-prefix', path: ROW_PATH })), true);
+    await flush();
+    const prefixRaw = rawRowsFor(prefixRig, 'lease-prefix');
+    const prefixLegacy = legacyLease({ sessionId: prefixRig.sessionId, leaseId: 'lease-prefix', rows: [beforeRow, overRow, smallRow] });
+    assert.equal(prefixRaw, prefixLegacy.payload, 'over-budget row must keep the legacy prefix-stop payload byte-for-byte');
+    assert.deepEqual(JSON.parse(prefixRaw).rows, [beforeRow], '12 KiB+1 row must be skipped and stop later rows');
+    prefixRig.cleanup();
+
+    const utf8Id = 'qa.row.utf8';
+    const utf8Empty = buildRow(utf8Id, '');
+    const remaining = ROW_MAX - JSON.stringify(utf8Empty).length;
+    const cjkCount = Math.floor(remaining / 3), asciiPad = remaining - cjkCount * 3;
+    const utf8Label = '界'.repeat(cjkCount) + 'A'.repeat(asciiPad);
+    const utf8Row = buildRow(utf8Id, utf8Label);
+    assert.ok(JSON.stringify(utf8Row).length < ROW_MAX, 'UTF-8 boundary row must be under the char cap');
+    assert.equal(utf8Bytes(JSON.stringify(utf8Row)), ROW_MAX, 'UTF-8 boundary row must hit exactly 12 KiB bytes');
+    const utf8Rig = createRig({ host: true });
+    utf8Rig.register({ id: utf8Id, label: utf8Label, order: 1, row: true,
+      icon: iconOf(utf8Rig, fixedPath, undefined, '#112233'), run: () => {} });
+    assert.equal(utf8Rig.state.api.fileRowRequest(leaseJson({ session: utf8Rig.sessionId, leaseId: 'lease-utf8-exact', path: ROW_PATH })), true);
+    await flush();
+    const utf8Raw = rawRowsFor(utf8Rig, 'lease-utf8-exact');
+    const utf8Legacy = legacyLease({ sessionId: utf8Rig.sessionId, leaseId: 'lease-utf8-exact', rows: [utf8Row] });
+    assert.equal(utf8Raw, utf8Legacy.payload, 'UTF-8 boundary row payload must match legacy byte-for-byte');
+    assert.deepEqual(JSON.parse(utf8Raw).rows, [utf8Row], 'row at exactly 12 KiB UTF-8 bytes must be accepted');
+    utf8Rig.cleanup();
+
+    const utf8OverLabel = utf8Label + 'A';
+    const utf8OverRow = buildRow(utf8Id, utf8OverLabel);
+    assert.ok(JSON.stringify(utf8OverRow).length < ROW_MAX && utf8Bytes(JSON.stringify(utf8OverRow)) === ROW_MAX + 1);
+    const utf8OverRig = createRig({ host: true });
+    utf8OverRig.register({ id: utf8Id, label: utf8OverLabel, order: 1, row: true,
+      icon: iconOf(utf8OverRig, fixedPath, undefined, '#112233'), run: () => {} });
+    assert.equal(utf8OverRig.state.api.fileRowRequest(leaseJson({ session: utf8OverRig.sessionId, leaseId: 'lease-utf8-over', path: ROW_PATH })), true);
+    await flush();
+    const utf8OverRaw = rawRowsFor(utf8OverRig, 'lease-utf8-over');
+    const utf8OverLegacy = legacyLease({ sessionId: utf8OverRig.sessionId, leaseId: 'lease-utf8-over', rows: [utf8OverRow] });
+    assert.equal(utf8OverRaw, utf8OverLegacy.payload, 'UTF-8 over-budget payload must match legacy byte-for-byte');
+    assert.deepEqual(JSON.parse(utf8OverRaw).rows, [], 'row at 12 KiB+1 UTF-8 bytes must be rejected even under char cap');
+    utf8OverRig.cleanup();
+  }
+
+  // 6d. 超预算保留 icon 降级/跳过策略：先试去掉 hoverIconData 的空闲图标；仍超则跳过并停前缀。
+  {
+    const currentPath = ('M0 0' + 'L3 3'.repeat(1000)).slice(0, 4096);
+    const currentId = 'qa.row.hover';
+    const hoverLabel = 'H'.repeat(2000);
+    const resolvedIcon = expectedIconData([currentPath], '#112233');
+    const fullRow = { id: currentId, actionId: currentId, label: hoverLabel, iconData: resolvedIcon,
+      iconTone: 'currentColor', iconIdle: 'tertiary', iconHover: 'primary', hoverIconData: resolvedIcon };
+    const idleOnly = { id: currentId, actionId: currentId, label: hoverLabel, iconData: resolvedIcon,
+      iconTone: 'currentColor', iconIdle: 'tertiary', iconHover: 'primary' };
+    assert.ok(JSON.stringify(fullRow).length > ROW_MAX && JSON.stringify(idleOnly).length <= ROW_MAX,
+      'fixture must exceed 12 KiB only when hoverIconData is present');
+    const hoverRig = createRig({ host: true });
+    hoverRig.register({ id: currentId, label: hoverLabel, order: 1, row: true,
+      icon: iconOf(hoverRig, currentPath), run: () => {} });
+    assert.equal(hoverRig.state.api.fileRowRequest(leaseJson({ session: hoverRig.sessionId, leaseId: 'lease-hover', path: ROW_PATH })), true);
+    await flush();
+    const hoverRaw = rawRowsFor(hoverRig, 'lease-hover');
+    const hoverLegacy = legacyLease({ sessionId: hoverRig.sessionId, leaseId: 'lease-hover', rows: [fullRow] });
+    assert.equal(hoverRaw, hoverLegacy.payload, 'hoverIconData fallback payload must match legacy byte-for-byte');
+    assert.deepEqual(JSON.parse(hoverRaw).rows, [idleOnly], 'over-budget row must keep icon fallback by dropping hoverIconData');
+    assert.equal(JSON.parse(hoverRaw).rows[0].hoverIconData, undefined);
+    hoverRig.cleanup();
+
+    const bothLabel = 'H'.repeat(9000);
+    const bothFull = { ...fullRow, label: bothLabel };
+    const bothIdle = { ...idleOnly, label: bothLabel };
+    assert.ok(JSON.stringify(bothFull).length > ROW_MAX && JSON.stringify(bothIdle).length > ROW_MAX);
+    const skipRig = createRig({ host: true });
+    skipRig.register({ id: currentId, label: bothLabel, order: 1, row: true,
+      icon: iconOf(skipRig, currentPath), run: () => {} });
+    skipRig.register({ id: 'qa.row.after', label: 'After', order: 2, row: true,
+      icon: iconOf(skipRig, 'M1 1L2 2', undefined, '#112233'), run: () => {} });
+    assert.equal(skipRig.state.api.fileRowRequest(leaseJson({ session: skipRig.sessionId, leaseId: 'lease-hover-skip', path: ROW_PATH })), true);
+    await flush();
+    const skipRaw = rawRowsFor(skipRig, 'lease-hover-skip');
+    const afterRow = { id: 'qa.row.after', actionId: 'qa.row.after', label: 'After',
+      iconData: expectedIconData(['M1 1L2 2'], '#112233'), iconTone: 'fixed' };
+    const skipLegacy = legacyLease({ sessionId: skipRig.sessionId, leaseId: 'lease-hover-skip', rows: [bothFull, afterRow] });
+    assert.equal(skipRaw, skipLegacy.payload, 'unfittable hover row must keep legacy skip+prefix payload byte-for-byte');
+    assert.deepEqual(JSON.parse(skipRaw).rows, [], 'when hover fallback also exceeds budget, skip row and stop later rows');
+    skipRig.cleanup();
+  }
+
+  // 7. ready/result/cancel/error 事件信封与重复去重：仍走同一桥并保持逐字节一致。
+  {
+    const meter = { calls: 0, chars: 0 };
+    const rig = createRig({ host: true, meter });
+    const readyRaw = rig.rawPushes.find((text) => {
+      try { const message = JSON.parse(text); return message.kind === TAG && message.event === 'ready'; }
+      catch (error) { return false; }
+    });
+    assert.equal(readyRaw, JSON.stringify({ kind: TAG, event: 'ready', sessionId: rig.sessionId, leaseId: '' }),
+      'ready event envelope must stay unchanged');
+    const id = 'qa.row.det', label = 'Det';
+    rig.register({ id, label, order: 1, row: true, icon: iconOf(rig, 'M1 1L2 2', undefined, '#112233'), run: () => {} });
+    const row = { id, actionId: id, label, iconData: expectedIconData(['M1 1L2 2'], '#112233'), iconTone: 'fixed' };
+    const leaseId = 'lease-det';
+    meter.calls = 0; meter.chars = 0;
+    assert.equal(rig.state.api.fileRowRequest(leaseJson({ session: rig.sessionId, leaseId, path: ROW_PATH })), true);
+    await flush();
+    const firstRaw = rawRowsFor(rig, leaseId);
+    const firstLegacy = legacyLease({ sessionId: rig.sessionId, leaseId, rows: [row] });
+    assert.equal(firstRaw, firstLegacy.payload, 'first rows payload must match legacy byte-for-byte');
+    assert.equal(meter.calls, 2, 'head + one row must be the only stringify calls');
+    const beforeEmit = rig.rawPushes.length;
+    meter.calls = 0; meter.chars = 0;
+    rig.emit();
+    await flush();
+    assert.equal(rig.rawPushes.length, beforeEmit, 'identical rows refresh must remain deduped');
+    assert.equal(meter.calls, 2, 'dedupe refresh must reuse row serialization without a separate signature stringify');
+    const unsafe = rig.state.api.fileRowRequest(leaseJson({ session: 'other-session', leaseId: 'lease-err', path: ROW_PATH }));
+    await flush();
+    assert.equal(unsafe, false);
+    const errRaw = rawRowsFor(rig, 'lease-err');
+    const errLegacy = legacyEmit({ sessionId: rig.sessionId, leaseId: 'lease-err', rows: [], error: 'file-row-session-mismatch' });
+    assert.equal(errRaw, errLegacy.payload, 'rejectLease error rows envelope must match legacy byte-for-byte');
+    assert.equal(errRaw, JSON.stringify({ kind: TAG, event: 'rows', sessionId: rig.sessionId, leaseId: 'lease-err',
+      error: 'file-row-session-mismatch', rows: [] }));
+    const ok = await invoke(rig, { leaseId, requestId: 'req-raw-ok', actionId: id });
+    assert.equal(ok.result, true);
+    assert.equal(ok.resultEvent?.ok, true);
+    const resultPushes = () => rig.rawPushes.filter((text) => {
+      try {
+        const message = JSON.parse(text);
+        return message.kind === TAG && message.event === 'result' && message.requestId === 'req-raw-ok';
+      } catch (error) { return false; }
+    });
+    assert.equal(resultPushes().length, 1);
+    assert.equal(resultPushes()[0], JSON.stringify({ kind: TAG, event: 'result', sessionId: rig.sessionId, leaseId,
+      requestId: 'req-raw-ok', ok: true }));
+    const dup = await invoke(rig, { leaseId, requestId: 'req-raw-ok', actionId: id });
+    assert.equal(dup.result, false);
+    assert.equal(resultPushes().length, 1, 'duplicate requestId must not emit a second result envelope');
+    assert.equal(await cancel(rig, { leaseId, path: ROW_PATH }), true);
+    const cancelRaw = rawRowsFor(rig, leaseId);
+    const cancelLegacy = legacyEmit({ sessionId: rig.sessionId, leaseId, rows: [], error: '' });
+    assert.equal(cancelRaw, cancelLegacy.payload, 'cancel empty rows envelope must match legacy byte-for-byte');
+    assert.equal(cancelRaw, JSON.stringify({ kind: TAG, event: 'rows', sessionId: rig.sessionId, leaseId, rows: [] }));
+    const afterCancel = rig.rawPushes.length;
+    rig.register({ id: 'qa.row.after-cancel', label: 'After', order: 2, row: true,
+      icon: iconOf(rig, 'M3 3L4 4', undefined, '#112233'), run: () => {} });
+    await flush();
+    assert.equal(rig.rawPushes.length, afterCancel, 'cancelled lease must not receive late rows updates');
+    rig.cleanup();
+  }
 }
 
 const picker = 'const onboardingActive=useSessions(state=>{return true;}); onboardingActive';
