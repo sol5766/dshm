@@ -289,7 +289,7 @@ export struct DesktopPermissionDefault {
           Text(this.selectedLabel()).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)
             .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
-          Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true).accessibilityLevel('no')
+          Image($r('app.media.dsh_settings_selector_chevron')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
         }
       }.key('desktopDefaultPermission').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
         .systemMaterial(this.selectorMaterial).enabled(this.canChooseDefault())

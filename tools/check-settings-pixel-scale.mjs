@@ -355,9 +355,12 @@ function checkTranscriptRows(texts, problems) {
   expectMatch(text, rel, /fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/,
     '说明 12/18（`.desc`）', problems);
 
-  // D3. 选择器：36 高 / 左右 14 / radius-md(12) / bg-module-platform。
-  expectMatch(text, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
-    '选择器 36 高 / 14 内距 / radius-md=12（`.selector`）', problems);
+  // D3. 选择器：36 高 / 右内距 40（gap 12 + 14 箭头 + 右内距 14） / radius-md(12) / bg-module-platform。
+  expectMatch(text, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)\.borderRadius\(Radius\.M\)/,
+    '选择器 36 高 / 14·40 内距 / radius-md=12（`.selector`）', problems);
+  expectMatch(text, rel,
+    /Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(14\)\.height\(14\)\s*\n\s*\.margin\(\{ right: 14 \}\)\.supportSvg2\(true\)\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
+    '选择器箭头 14 / 右内距 14 / label-primary（WebUI 同路径 chevron）', problems);
   expectMatch(text, rel, /app\.color\.composer_selector_fill/,
     '选择器底色 `composer_selector_fill`（bg-module-platform 同值令牌）', problems);
 }
@@ -556,6 +559,23 @@ function selfTest(sourceRoot) {
       fileKey: 'settingsTranscript',
       mutate: (text) => text.replace(/\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)/,
         '.borderWidth({ bottom: 0.5 })'),
+    },
+    {
+      name: '㉔a 工作步骤箭头回退为 12',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace("dsh_queue_chevron_down_outline')).width(14).height(14)",
+        "dsh_queue_chevron_down_outline')).width(12).height(12)"),
+    },
+    {
+      name: '㉔b 工作步骤箭头回退为 tertiary',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace("supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_primary'))",
+        "supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary'))"),
+    },
+    {
+      name: '㉔c 工作步骤选择器右内距回 38',
+      fileKey: 'settingsTranscript',
+      mutate: (text) => text.replace('left: 14, right: 40', 'left: 14, right: 38'),
     },
     {
       name: '㉕ 提供方卡片底色回 settings_panel（WebUI `.rowCard` 是 settings-card-fill=layer2）',

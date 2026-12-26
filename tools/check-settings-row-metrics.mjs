@@ -476,8 +476,8 @@ function checkTranscriptRowsUnchanged(texts, problems) {
     '工作步骤标题 14/22', problems);
   expectMatch(text, rel, /\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)/,
     '工作步骤说明 12/18', problems);
-  expectMatch(text, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 38 \}\)\.borderRadius\(Radius\.M\)/,
-    '工作步骤选择器 36 / 14·38 / radius-md', problems);
+  expectMatch(text, rel, /\.height\(36\)\.padding\(\{ left: 14, right: 40 \}\)\.borderRadius\(Radius\.M\)/,
+    '工作步骤选择器 36 / 14·40 / radius-md', problems);
   expectMatch(text, rel, /\.borderWidth\(\{ bottom: this\.divider \? 0\.5 : 0 \}\)\.borderColor\(\$r\('app\.color\.desktop_hairline_l2'\)\)/,
     '工作步骤行条件底线 l2', problems);
 }
@@ -674,6 +674,10 @@ function selfTest(sourceRoot) {
     {
       name: '工作步骤窄屏沟槽过宽', fileKey: 'transcript',
       mutate: text => text.replace('right: this.rowGutter', 'right: 48')
+    },
+    {
+      name: '工作步骤选择器右内距回 38', fileKey: 'transcript',
+      mutate: text => replaceOnce(text, 'padding({ left: 14, right: 40 })', 'padding({ left: 14, right: 38 })')
     },
     {
       name: '㉑ 工作步骤行标题丢 22 行高',

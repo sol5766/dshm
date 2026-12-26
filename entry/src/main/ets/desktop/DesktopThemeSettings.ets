@@ -890,7 +890,7 @@ export struct DesktopThemeSettings {
   private AppearanceOption(value: string, icon: Resource) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Column({ space: 4 }) {
-        Image(icon).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        Image(icon).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
         Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI AppearanceRow 14/22
           .fontColor($r('sys.color.font_primary')).maxLines(1)
       }
