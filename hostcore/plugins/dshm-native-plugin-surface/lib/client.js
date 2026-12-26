@@ -5513,7 +5513,7 @@ function dockSnapshot(ctx) {
  *   · 命中 ⇒ 记选中、发起 `openTabIn`，返回 `true`（面板是否真上屏由 `ready` 表达）。
  * @param ctx - 客户端根上下文。
  */
-function makeDockBridge(ctx) {
+function makeDockBridge(ctx, onSelectInitiated) {
 	return {
 		snapshot: () => dockSnapshot(ctx),
 		openTabMenu: (sessionId, tabId) => openOriginalDockTabMenu(ctx, sessionId, tabId),
@@ -5522,7 +5522,8 @@ function makeDockBridge(ctx) {
 			if (target.length === 0) return false;
 			if (!dock.tabs.some((row) => row.id === target)) return false;
 			if (dock.selected !== target) dock.selected = target;
-			openDockTab(ctx, target);
+			const started = openDockTab(ctx, target);
+			if (started && typeof onSelectInitiated === 'function') onSelectInitiated();
 			notify();
 			return true;
 		}
@@ -13346,9 +13347,15 @@ function applyRightDockMode(ctx) {
 	dock.sessionId = readSessionId();
 
 	installStyles();
-	const bridge = makeDockBridge(ctx);
+	let onSelectInitiated = () => {};
+	const bridge = makeDockBridge(ctx, () => onSelectInitiated());
 
 	ctx.effect(() => {
+		let active = true;
+		let updating = false;
+		let initialOpenFailed = false;
+		let lastDirectory = new Map();
+		const failedDefinitions = new Map();
 		const root = typeof document !== 'undefined' && document !== null ? document.documentElement : null;
 		if (root !== null) root.setAttribute(MODE_ATTR, MODE_RIGHT_DOCK);
 		globalThis[SURFACE_GLOBAL] = bridge;
@@ -13367,8 +13374,24 @@ function applyRightDockMode(ctx) {
 		};
 
 		const refreshReady = () => {
-			const present = dock.bound === true && panelPresent(dock.sessionId);
-			if (dock.ready !== present) {
+			let present = dock.bound === true && panelPresent(dock.sessionId);
+			if (present && initialOpenFailed === true) {
+				try {
+					const openTabs = ctx.sidebarRight.tabsIn(dock.sessionId);
+					present = Array.isArray(openTabs) && openTabs.length > 0;
+				} catch (error) {
+					present = false;
+				}
+			}
+			let changed = dock.ready !== present;
+			if (present && initialOpenFailed === true) {
+				initialOpenFailed = false;
+				if (dock.error === 'tab-open-failed') {
+					dock.error = '';
+					changed = true;
+				}
+			}
+			if (changed) {
 				dock.ready = present;
 				if (present && dock.error === 'panel-not-visible') dock.error = '';
 				notify();
@@ -13395,7 +13418,67 @@ function applyRightDockMode(ctx) {
 			settleTimer = setTimeout(step, SETTLE_INTERVAL_MS);
 		};
 
+		const getDockDefinition = (kind) => {
+			try {
+				return ctx.sidebarRightTabs?.get?.(kind);
+			} catch (error) {
+				return undefined;
+			}
+		};
+		const directorySnapshot = () => new Map(dock.tabs.map((row) => [row.id, getDockDefinition(row.id)]));
+
+		const rememberFailedDefinition = (kind) => {
+			const definition = getDockDefinition(kind);
+			if (definition !== undefined && definition !== null) failedDefinitions.set(kind, definition);
+		};
+
+		const isDockMountValid = () => {
+			if (!active || globalThis[SURFACE_GLOBAL] !== bridge) return false;
+			if (dock.bound !== true || dock.sessionId.length === 0) return false;
+			if (readSessionId() !== dock.sessionId) return false;
+			const rightDock = ctx.sidebarRight;
+			if (rightDock === null || typeof rightDock !== 'object') return false;
+			if (dockActions(ctx, dock.sessionId) === undefined) return false;
+			const mounted = rightDock.mounted;
+			if (mounted !== null && mounted !== undefined && typeof mounted.getSnapshot === 'function') {
+				try {
+					if (mounted.getSnapshot() !== dock.sessionId) return false;
+				} catch (error) { return false; }
+			}
+			return true;
+		};
+
+		const recoverFromDirectoryChange = () => {
+			if (!initialOpenFailed || dock.ready === true || dock.error !== 'tab-open-failed' || !isDockMountValid()) return;
+			for (const row of dock.tabs) {
+				const id = row.id;
+				const definition = getDockDefinition(id);
+				if (definition === undefined || definition === null || failedDefinitions.get(id) === definition) continue;
+				if (!opensByKind(definition, id)) continue;
+				if (!openDockTab(ctx, id)) {
+					failedDefinitions.set(id, definition);
+					continue;
+				}
+				initialOpenFailed = false;
+				dock.error = '';
+				dock.selected = id;
+				failedDefinitions.clear();
+				notify();
+				settle();
+				return;
+			}
+		};
+
+		onSelectInitiated = () => {
+			if (!active || updating || !dock.bound || dock.ready === true) return;
+			initialOpenFailed = false;
+			failedDefinitions.clear();
+			if (dock.error === 'tab-open-failed') dock.error = '';
+			settle();
+		};
+
 		const bind = () => {
+			if (!active) return;
 			bindTimer = -1;
 			if (dock.sessionId.length === 0) {
 				dock.error = 'missing-session';
@@ -13410,8 +13493,15 @@ function applyRightDockMode(ctx) {
 				dock.bound = true;
 				dock.error = '';
 				syncDock(ctx);
-				if (openDockTab(ctx, dock.selected)) settle();
-				else dock.error = 'tab-open-failed';
+				if (openDockTab(ctx, dock.selected)) {
+					initialOpenFailed = false;
+					failedDefinitions.clear();
+					settle();
+				} else {
+					dock.error = 'tab-open-failed';
+					initialOpenFailed = true;
+					rememberFailedDefinition(dock.selected);
+				}
 				notify();
 				return;
 			}
@@ -13427,10 +13517,20 @@ function applyRightDockMode(ctx) {
 		try {
 			if (ctx.sidebarRightTabs && typeof ctx.sidebarRightTabs.subscribe === 'function') {
 				offTabs = ctx.sidebarRightTabs.subscribe(() => {
-					syncDock(ctx);
-					// 注册表变化（插件 `sync()` 重注册、接管者更替）不自动换页签：
-					// 原生只按 snapshot 里的目录重选，避免把用户的 kind 抢走。
-					refreshReady();
+					if (!active || updating) return;
+					updating = true;
+					try {
+						if (initialOpenFailed && !isDockMountValid()) return;
+						syncDock(ctx);
+						if (!active) return;
+						const nextDirectory = directorySnapshot();
+						const changed = nextDirectory.size !== lastDirectory.size || [...nextDirectory].some(([kind, definition]) => !lastDirectory.has(kind) || lastDirectory.get(kind) !== definition);
+						lastDirectory = nextDirectory;
+						refreshReady();
+						if (changed && active) recoverFromDirectoryChange();
+					} finally {
+						updating = false;
+					}
 				});
 			}
 		} catch (error) { /* 订阅失败：下面这次同步兜底 */ }
@@ -13438,14 +13538,33 @@ function applyRightDockMode(ctx) {
 		try {
 			// title 可能是 locale thunk（选项取自注册表定义，解析时机同设置模式）。
 			if (ctx.locale && typeof ctx.locale.subscribe === 'function') {
-				offLocale = ctx.locale.subscribe(() => { syncDock(ctx); });
+				offLocale = ctx.locale.subscribe(() => {
+					if (!active || updating) return;
+					updating = true;
+					try {
+						syncDock(ctx);
+					} finally {
+						updating = false;
+					}
+				});
 			}
 		} catch (error) { /* 同上 */ }
 
-		syncDock(ctx);
-		bind();
+		if (active) {
+			updating = true;
+			try {
+				syncDock(ctx);
+				bind();
+				lastDirectory = directorySnapshot();
+			} finally {
+				updating = false;
+			}
+		}
 
 		return () => {
+			active = false;
+			onSelectInitiated = () => {};
+			failedDefinitions.clear();
 			stopBind();
 			stopSettle();
 			offTabs();

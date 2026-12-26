@@ -1515,6 +1515,72 @@ function checkDock(source) {
   assert.equal(openedBoot.api.select('changes-review'), true);
 }
 
+function checkDockLateRegistration(source) {
+  const handle = dockFixture([]);
+  const { fixture, timers, calls } = handle;
+  const entries = [];
+  let listener;
+  let opened;
+  let opens = 0;
+  let mountedSession = 'fixture-session';
+  fixture.ctx.sidebarRight.mounted = { getSnapshot: () => mountedSession };
+  fixture.ctx.sidebarRightTabs = {
+    entries: () => entries.slice(),
+    get: (kind) => entries.find((entry) => entry.kind === kind),
+    subscribe: (run) => { listener = run; return () => { listener = undefined; }; },
+  };
+  // The real panel shell can exist before any usable tab declaration.
+  fixture.querySelector = (selector) => selector.includes('data-sidebar-right-session="fixture-session"') ? {} : null;
+  fixture.ctx.sidebarRight.tabsIn = (id) => id === 'fixture-session' && opened ? [opened] : [];
+  fixture.ctx.sidebarRight.openTabIn = (id, kind) => {
+    assert.equal(id, 'fixture-session');
+    assert.ok(entries.some((entry) => entry.kind === kind), 'Only a registered kind can open');
+    opens += 1;
+    opened = { id: 'late-files-record', kind };
+    handle.setActive(opened);
+  };
+  const { api } = boot(source, 'right-dock', fixture);
+  const drain = () => {
+    let steps = 0;
+    while (timers.length > 0) {
+      assert.ok(steps++ < 100, 'Right-dock settle must remain bounded');
+      timers.shift()();
+    }
+  };
+  drain();
+  const initial = api.snapshot();
+  assert.equal(initial.bound, true);
+  assert.equal(initial.ready, false, 'Mounted shell without a tab cannot satisfy cold readiness');
+  assert.equal(initial.error, 'tab-open-failed');
+  assert.equal(opens, 0);
+
+  mountedSession = 'other-session';
+  entries.push({ kind: 'files', title: () => 'Late files' });
+  assert.equal(typeof listener, 'function');
+  listener();
+  drain();
+  assert.equal(opens, 0, 'A registration must not open a tab in an inactive session');
+
+  mountedSession = 'fixture-session';
+  listener();
+  drain();
+  assert.equal(opens, 1, 'Returning to the valid mount should initiate exactly one open');
+  const recovered = api.snapshot();
+  assert.equal(recovered.ready, true);
+  assert.equal(recovered.error, '');
+  assert.equal(recovered.selected, 'files');
+  assert.equal(recovered.dockTabMenuId, 'late-files-record');
+  assert.equal(api.openTabMenu('fixture-session', recovered.dockTabMenuId), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].value.tab, opened);
+
+  entries.push({ kind: 'document', title: () => 'Other tab' });
+  listener();
+  drain();
+  assert.equal(opens, 1, 'Later registration cannot replace a ready tab');
+  assert.equal(api.snapshot().selected, 'files');
+}
+
 function checkDockTabMenuR260(surface = nativeSurface, page = workspacePage) {
   const rightDockMode = modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK;
   const Surface = runInNewContext(stripTypeScriptTypes(
@@ -15066,6 +15132,13 @@ checkUserBeforeAccessibility();
 await checkManagerCardsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
+checkDockLateRegistration(original);
+if (process.argv.includes('--self-test')) {
+  const dockRecoveryNeedle = 'if (changed && active) recoverFromDirectoryChange();';
+  assert.equal(original.split(dockRecoveryNeedle).length - 1, 1, 'candidate bridge must contain one dock recovery call');
+  const dockRecoveryMutant = original.replace(dockRecoveryNeedle, 'if (changed && active) void 0;');
+  assert.throws(() => checkDockLateRegistration(dockRecoveryMutant));
+}
 checkDockTabMenuR260(nativeSurface, workspacePage);
 checkMainPanel(original);
 checkNativePanelTarget(original, boot, workspacePage, nativeSurface);

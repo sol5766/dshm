@@ -754,3 +754,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 工作步骤展示和默认权限选择器沿用原版箭头字形，恢复 14 vp 并使用主文字色。工作步骤选择器补齐标签和箭头之间的间距。外观三张卡片图标使用与原版相同的主文字色，保留沉浸材质。
 - 平板深色通用设置页实测三张外观卡片和工作步骤箭头主色均为 RGB 249/250/251。默认权限先导包的禁用箭头比同一按钮文字更暗，改用深浅主题的主文字色 SVG 后，合成页在浅色和深色分别验证了可用、禁用共四种状态，箭头和标签的采样颜色逐通道相同。证据见 `dist/acceptance/r278-settings-selector-review/` 的 `tablet-settings-paint.json`、`tablet-permission-state-proof.json`。
 - tablet 和 default 调试包、设置专项门禁与相关变异自检通过。旧 R41 度量门禁保留原 93 项，逐条无新增。验收后已恢复普通平板 QA 包。原版页头「打开设置文档」来自 `settings.action`，原生「在 WebUI 打开」用于当前分区的兼容回退。物理旋转、PC 发布 Profile 和动效验收暂缓。
+
+**R279 右坞插件页签迟注册恢复**
+
+- 右坞首次绑定而目录尚未提供可打开的页签时，随后由现有注册表通知恢复。恢复仅作用于当前已挂载会话，沿用原有的有界就绪检查。已有真实页签时保留当前选择。
+- 隔离 QA 浏览器对旧桥和最终打包桥发出同一个目录揭示信号。旧桥仍报告 `tab-open-failed`。最终桥打开真实 Better Sidebar 文件页签，显示原版上下文菜单和 JSX 夹具行。迟注册时序由浏览器夹具控制，平板验收覆盖最终签名包启动和右坞入口。六项离线恢复场景及七项独立回放通过。
+- tablet、default、phone 调试构建通过，三者内嵌核心的 SHA-256 均为 `B7F45DBFADC5262D19C1F3E108FE965C34F70405E6D000F19361A88F868A78CA`。证据见 `dist/acceptance/r279-dock-preflight/` 下的 `browser-final-probe/`、`packed-valid-mount-replay.json`、`tablet-final-valid-mount-smoke.json` 和三种产品的包结构记录。
+- 全量门禁执行 795 项，775 项通过。之前的 24 项失败中，两处旧 UI 锚点及其自检共恢复 4 项，剩余 20 项为基线已有问题，无新增失败。详见 `dist/acceptance/r279-dock-preflight/valid-mount-full-gate-delta.json`。
