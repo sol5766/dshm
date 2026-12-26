@@ -736,6 +736,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-sidebar-session-row-contract.mjs --self-test
 
+      - name: 门禁 · R268 工作区行 HoverCard compact 落位（右顶/左顶/右底/左底/下/上/右下保持）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-hover-placement-r268.mjs
+
+      - name: 自检 · R268 工作区行 HoverCard compact 落位（候选顺序 / 外边距与锚点 / offset 变异体逐条判红）
+        if: ${{ !cancelled() }}
+        run: node tools/check-workspace-hover-placement-r268.mjs --self-test
+
       - name: 门禁 · 本机主窗口皮肤预览与插件生命周期
         if: ${{ !cancelled() }}
         run: node tools/check-native-skin-lifecycle.mjs --self-test

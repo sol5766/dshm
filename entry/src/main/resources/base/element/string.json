@@ -3641,6 +3641,10 @@
       "value": "%1$s年%2$s月%3$s日 %4$s"
     },
     {
+      "name": "desktop_workspace_hover_created",
+      "value": "创建于 %1$s"
+    },
+    {
       "name": "desktop_chat_running",
       "value": "深度求索中"
     },

@@ -3521,6 +3521,10 @@
       "value": "%1$s-%2$s-%3$s %4$s"
     },
     {
+      "name": "desktop_workspace_hover_created",
+      "value": "Created %1$s"
+    },
+    {
       "name": "desktop_chat_running",
       "value": "Deep diving"
     },

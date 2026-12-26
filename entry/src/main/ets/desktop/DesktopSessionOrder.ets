@@ -14,9 +14,43 @@ export enum DesktopSessionOrdering {
 export interface DesktopWorkspaceGroup {
   id: string;
   path: string;
+  /** Host-provided ISO creation timestamp; absent on seed / ungrouped buckets. */
+  createdAt?: string;
   title: ResourceStr;
   storedTitle?: string;
   sessions: SessionListItem[];
+}
+
+export interface DesktopWorkspaceCreatedAtParts {
+  year: string;
+  month: string;
+  day: string;
+  hourMinute: string;
+}
+
+export function desktopWorkspaceCreatedAtMs(createdAt: string | undefined): number {
+  if (createdAt === undefined || createdAt.length === 0) { return 0; }
+  const parsed: number = Date.parse(createdAt);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+/** Real grouped Workspace rows carry both a backing id and a valid creation time. */
+export function desktopWorkspaceHoverEligible(group: DesktopWorkspaceGroup): boolean {
+  return group.id.length > 0 && desktopWorkspaceCreatedAtMs(group.createdAt) > 0;
+}
+
+/** Local-time parts for the HoverCard creation label (matches WebUI `hover.created`). */
+export function desktopWorkspaceCreatedAtParts(createdAt: string | undefined): DesktopWorkspaceCreatedAtParts | undefined {
+  const parsed: number = desktopWorkspaceCreatedAtMs(createdAt);
+  if (parsed <= 0) { return undefined; }
+  const date: Date = new Date(parsed);
+  if (!Number.isFinite(date.getTime())) { return undefined; }
+  return {
+    year: String(date.getFullYear()),
+    month: String(date.getMonth() + 1),
+    day: String(date.getDate()),
+    hourMinute: String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0')
+  };
 }
 
 export interface DesktopSidebarSection {

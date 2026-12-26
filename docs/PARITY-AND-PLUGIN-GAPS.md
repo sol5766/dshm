@@ -50,7 +50,7 @@
 
 ## 执行顺序与优先级
 
-当前目标保持暂停。恢复后按下表推进。同一批先做离线复现和回归，再在单个 QA 构建上集中完成相关真机项。优先处理有明确复现、会中断交互的差异，其次处理画面差异和验收缺口；需要专用环境的两处回退并行准备前置条件。
+当前目标已恢复，按下表推进。同一批先做离线复现和回归，再在单个 QA 构建上集中完成相关真机项。优先处理有明确复现、会中断交互的差异，其次处理画面差异和验收缺口；需要专用环境的两处回退并行准备前置条件。
 
 | 顺序 | 执行项 | 验收与依赖 |
 | --- | --- | --- |
@@ -691,3 +691,22 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - R266 将原生与网页行内动作候选合入正式工作树（基点 4add88b5），tablet/default/phone 调试构建通过；平板初测行内按钮点击已到原版动作回执，但原版 Modal 未上屏、Tab 未进按钮，随后转入 R267 修正。进度记录见 `dist/acceptance/20261226-r265-file-row/`。
 - R267 修订键盘链路在同一合成夹具、未改 Better Sidebar 注册上全通过：右键 Esc 回原文件行，两个 Tab 依次进入两个原版插件动作，Enter 打开异步原版弹窗，点击关闭后回到触发行；Web 与 ArkUI 使用同一夹具。证据见 `dist/acceptance/20261226-r265-file-row/r267-revised-keyboard.json`。
 - 本轮全量 793 项（较基线新增 0、修复 29、已有 20）；最后一次全量早于 ArkTS 最终回焦改动，该改动后仅做针对门禁复验。tablet/default/phone 已构建。完整第三方与逐屏仍未验；物理旋转与 PC 发布 Profile 跳过。
+
+**R268 工作区行 HoverCard**
+
+- 浏览器 stock 基准（隔离 stock WebUI，复制用页面内 clipboard mock）：卡片宽 244 CSS px、圆角 16、与行间距 8、出卡延迟约 800ms（实测 829ms）、离开后约 200ms 收起（实测 209ms）；复制传入原始路径且与 mock 记录一致，“已复制”约 1s 后清除、高度不变、卡片保持打开且行不切换；移入卡片保持、切到另一行只保留一张卡、未分组桶不出卡均通过。见 `dist/acceptance/20261226-r268-workspace-hover/stock-workspace-hover.json`。
+- 平板宽态与浏览器使用同一隔离 Host 的同一对 workspace id（工作区 ID 见同目录 `stock-workspace-hover.json`）。最终宽态卡片外沿间距 14 物理像素、顶边差 -1 物理像素；出卡、移入卡片保持、换卡、离开后关闭四项通过。见同目录 `tablet-aligned-wide-result.json`。
+- 平板 QA 自由窗缩至 609 物理像素宽（约 320vp）后，同两条工作区的卡片均落在对应行下方，间距 14 物理像素。移入首张卡片后保持，离开后两张卡片均能收起。测试后原样恢复宽窗。见同目录 `tablet-aligned-narrow-confirmed.json`、`qa-wide-window-restored-result.json`。
+- 工作区菜单打开时卡片清除，Esc 后回焦原工作区行且卡片未自动重开。重新悬停后，Tab 能把焦点移到复制代理。平板未读写系统剪贴板，原始路径及复制反馈只在浏览器 mock 中验证。见同目录 `tablet-aligned-menu-keyboard-result.json`。
+
+**R269 右侧插件槽边界**
+
+- 原包离线合成夹具 38 项全部通过：`conversation.input.right` 只投影当前会话，切换 A/B 后旧投影与旧一次性令牌提交被真实代理拒绝，调用帧 URL 不匹配拒绝捕获，可信指针下点击→捕获→提交后原生草稿不变。见 `dist/acceptance/20261226-r269-composer-right/composer-head.log`；旧 R143 夹具直接跑当前 HEAD 因未提取 `rightSubmitPayloadValid` 不适用，属夹具陈旧（同目录 `r143-composer-head.log`）。
+- 打包核心隔离 Host 仅完成启动（识别 3 个 bundle，`SERVER-LISTENING`）；随后 token 换 cookie 与 `pluginManager/listBundles` 被豆包审批拦截，未继续浏览器加载与 UI 联测。浏览器与真机上的原包右槽均未验证，不得记作通过。见同目录 `REPORT.md`。
+
+**R270 文件行动作热点优化**
+
+- rows 信封热路径改为每行只序列化一次、按 UTF-8 字节预算增量累加、签名复用行数组文本并预序列化信封；4 × 约 5.7KB 固定图标夹具中 `JSON.stringify` 调用由 10 次降到 5 次，输出字符数由 128139 降到 23305，推送文本与旧实现逐字符一致（`tools/check-native-plugin-surface.mjs`）。
+- 重新打包前后容器条目均为 20951，内容仅桥 `client.js` 与 `dshm-core.json`（builtAt）变化；真实打包桥的 mock 异步弹窗回放通过（打开异步弹窗、点击关闭、拒绝取消后的旧动作）。见 `dist/acceptance/20261226-r270-file-row-perf/container-comparison.json`、`packed-async-modal-replay.json`、`packed-bridge-proof.json`。
+- 隔离树全量 793 项（基线既有失败 20 项）：本次失败 25 项 = 18 项既有失败 + 6 项因隔离树缺本机资产或构建上下文（在主树补跑通过）+ 1 项旧隐藏桥自检锚点（已随源码注释更新，主树自检 12 个变异体全红）。新增工作区定位门禁与其自检两项均通过，见 `dist/acceptance/20261226-r268-workspace-hover/new-gates/full-gates.json`。
+- 三端调试构建通过：default 与 tablet 构建日志及产物哈希见 `dist/acceptance/20261226-r268-workspace-hover/`（`aligned-default-build.log`、`aligned-tablet-build.log`、`aligned-default-package-proof.json`、`aligned-tablet-package-proof.json`），phone 构建日志见 `dist/acceptance/20261226-r270-file-row-perf/phone-build.log`；default、tablet、phone 的 HSP 内嵌核心哈希均与候选一致，见同目录 `default-hsp-proof.json`、`tablet-hsp-proof.json`、`phone-hsp-proof.json`。物理旋转与 PC 发布 Profile 跳过。

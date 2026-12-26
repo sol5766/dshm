@@ -237,6 +237,9 @@ import { SidebarRowHold } from '../desktop/DesktopSidebarHold';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from '../desktop/DesktopHoverPointer';
 import { desktopSidebarRowReveal, desktopWorkspaceRowActionsVisible } from '../desktop/DesktopSidebarRowReveal';
 import type { DesktopSidebarRowReveal } from '../desktop/DesktopSidebarRowReveal';
+import { DESKTOP_HOVER_CARD_WIDTH, desktopHoverCardCompactPlacement } from '../desktop/DesktopHoverCardPlacement';
+import type { DesktopHoverCardAnchorRect, DesktopHoverCardPlacementKind,
+  DesktopHoverCardPlacementResult } from '../desktop/DesktopHoverCardPlacement';
 import type { DesktopArchiveNotice, DesktopArchiveRequest } from '../desktop/DesktopSessionArchive';
 import { desktopConversationLiveSnapshot, desktopConversationStructureChanged,
   sameDesktopConversationLiveSnapshot } from '../desktop/DesktopConversation';
@@ -316,8 +319,11 @@ import { announceDesktopRemoteFeedback, DesktopRemoteFeedbackToast } from '../de
 import lazy { disposeOverlayContent } from '../common/DesktopWebPicker';
 import { DesktopSessionGrouping, DesktopSessionOrdering, desktopReorderSessions, desktopSessionAccount,
   desktopSessionOrder, desktopSessionOrdersEqual, desktopSessionRows, desktopSidebarSections,
+  desktopWorkspaceCreatedAtParts, desktopWorkspaceHoverEligible,
   desktopWorkspaceMove, desktopWorkspaceParents } from '../desktop/DesktopSessionOrder';
-import type { DesktopSessionInsertion, DesktopSidebarSection, DesktopWorkspaceGroup } from '../desktop/DesktopSessionOrder';
+import type { DesktopSessionInsertion, DesktopSidebarSection, DesktopWorkspaceCreatedAtParts,
+  DesktopWorkspaceGroup } from '../desktop/DesktopSessionOrder';
+import { desktopSessionDirectory } from '../desktop/DesktopSessionDirectory';
 import { readDesktopSidebarView, readDesktopSidebarWidth, saveDesktopSidebarView,
   saveDesktopSidebarWidth } from '../desktop/DesktopSidebarPreference';
 import { desktopRunningSidebarChildren, desktopSidebarAge, DesktopSidebarAgeUnit, DesktopSidebarPending,
@@ -358,6 +364,10 @@ const SIDEBAR_POPUP_POINT_INSET: number = 8;
 // 侧栏行内投影的宽容期：指针在「行 ↔ 投影卡」之间移动时会先丢一侧的悬停，
 // 320ms 足够跨过中间那一行的高度，又短到不会让卡无故赖着不走。
 const ROW_PROJECTION_HOLD_MS: number = 320;
+// WebUI HoverCard：首次展示 800ms dwell；行 ↔ 卡共享热区的离场宽限 200ms；复制成功反馈保留 1s。
+const SIDEBAR_HOVER_CARD_DELAY_MS: number = 800;
+const SIDEBAR_HOVER_CARD_GRACE_MS: number = 200;
+const SIDEBAR_HOVER_CARD_COPIED_MS: number = 1000;
 // 行内投影卡的几何约束：与桌面原生插件面的行投影上限同口径，卡不越出工作台。
 const ROW_PROJECTION_MAX_HEIGHT: number = 420;
 const ROW_PROJECTION_PROBE_HEIGHT: number = 48;
@@ -430,6 +440,11 @@ async function decodeKnockBytes(base64: string): Promise<ArrayBuffer> {
   const array: ArrayBuffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(array).set(bytes);
   return array;
+}
+
+interface DesktopHoverCardGeometry {
+  placement: Placement;
+  offset: Position;
 }
 
 interface DesktopLandingPresentation {
@@ -1917,10 +1932,29 @@ struct DesktopWorkspace {
   @State private chromeTipLabel: ResourceStr = '';
   private chromeTipTimer: number = -1;
   private chromeTipShortcut: string = '';
-  /** R243 会话行 HoverCard：800ms dwell 的挂起/可见会话 id（空串 = 无卡片）。 */
+  /** 侧栏行 HoverCard 单活动槽：会话 / 工作区共用同一 popup 状态、800ms dwell 与 200ms 宽限。 */
   @State private hoverCardSessionId: string = '';
+  @State private hoverCardWorkspaceId: string = '';
   @State private hoverCardVisible: boolean = false;
   private hoverCardTimer: number = -1;
+  private hoverCardLeaveTimer: number = -1;
+  /** 每次锚点切换/关闭/重开递增：用于丢弃迟到 popup 关闭回调与复制竞态。 */
+  private hoverCardEpoch: number = 0;
+  @State private hoverCardCopied: boolean = false;
+  private hoverCardCopyTimer: number = -1;
+  private hoverCardCopying: boolean = false;
+  /** 复制尝试序号：换卡 / 关闭即递增，迟到结果不能解锁或污染新卡。 */
+  private hoverCardCopySerial: number = 0;
+  /** 工作区 HoverCard 实测高度（vp）：真实卡高到达后重算落位。 */
+  @State private hoverCardWorkspaceHeight: number = 0;
+  private hoverCardWorkspaceHeightId: string = '';
+  /** 卡内复制动作的 Tab 焦点（由行内 1vp 代理节点承接，popup 本身仍 focusable:false）。 */
+  @State private hoverCardKeyboardFocus: boolean = false;
+  private hoverCardPointerInside: boolean = false;
+  private readonly hoverCardTextHeights: Map<string, number> = new Map<string, number>();
+  /** 工作区 HoverCard 纯几何缓存：锚点 / 视口 / 卡高未变时 bindPopup 内联属性复用上次落位。 */
+  private hoverCardGeometryKey: string = '';
+  private hoverCardGeometry: DesktopHoverCardGeometry = { placement: Placement.Right, offset: { x: 0, y: 0 } };
   @State private hoveredDockTabRow: string = '';
   @State private focusedDockTabButton: string = '';
   private dockTabFocusContinuation: number = 0;
@@ -1938,6 +1972,7 @@ struct DesktopWorkspace {
       if (this.hoveredWorkspaceRow) { this.hoveredWorkspaceRow = ''; }
       this.cancelChromeTip();
       this.releaseRowProjectionSoon();
+      this.cancelHoverCard();
     }
   };
   @State private sidebarRowContext?: DesktopSidebarRowContext = undefined;
@@ -7580,7 +7615,7 @@ struct DesktopWorkspace {
     this.groups = workspaces.map((row: DesktopWorkspaceRow, index: number): DesktopWorkspaceGroup => {
       if (row.id && !this.workspacePositions.has(row.id)) { this.workspacePositions.set(row.id, index); }
       const group: DesktopWorkspaceGroup = {
-        id: row.id, path: row.path, title: row.title || row.path, storedTitle: row.title, sessions: []
+        id: row.id, path: row.path, createdAt: row.createdAt, title: row.title || row.path, storedTitle: row.title, sessions: []
       };
       row.sessionIds.forEach((id: string): void => { if (!byMember.has(id)) { byMember.set(id, group); } });
       return group;
@@ -9025,9 +9060,11 @@ struct DesktopWorkspace {
       if (this.hoveredWorkspaceRow !== id) { this.hoveredWorkspaceRow = id; }
       this.requestSessionRowAccess();
       this.requestWorkspaceApplications();
+      this.armWorkspaceHoverCard(id, true);
     } else if (this.hoveredWorkspaceRow === id) {
       this.hoveredWorkspaceRow = '';
       if (this.pressedWorkspaceRow === id) { this.pressedWorkspaceRow = ''; }
+      this.armWorkspaceHoverCard(id, false);
     }
   }
 
@@ -9947,7 +9984,7 @@ struct DesktopWorkspace {
   private showSidebarRowContext(workspace: boolean, id: string, offset: Position, focus: boolean,
     anchor?: string): boolean {
     if (!this.sidebarRowAvailable(workspace, id)) { return false; }
-    if (!workspace) { this.cancelSessionHoverCard(); }
+    this.cancelHoverCard();
     this.requestSessionRowAccess();
     this.requestWorkspaceApplications();
     if (!workspace && this.data !== undefined) { this.requestWorkspaceApplicationIcons(this.data); }
@@ -10520,41 +10557,388 @@ struct DesktopWorkspace {
   /** 收起/展开切换即撤掉未收起的提示：对齐上游 `disabled={wide}` 中途变 true 时撤泡语义。 */
   private onSidebarCollapsedChanged(): void {
     this.cancelChromeTip();
-    this.cancelSessionHoverCard();
+    this.cancelHoverCard();
+  }
+
+  private cancelHoverCardLeave(): void {
+    if (this.hoverCardLeaveTimer !== -1) {
+      clearTimeout(this.hoverCardLeaveTimer);
+      this.hoverCardLeaveTimer = -1;
+    }
+  }
+
+  private clearHoverCardCopied(): void {
+    if (this.hoverCardCopyTimer !== -1) {
+      clearTimeout(this.hoverCardCopyTimer);
+      this.hoverCardCopyTimer = -1;
+    }
+    if (this.hoverCardCopied) { this.hoverCardCopied = false; }
+  }
+
+  /** 侧栏行 HoverCard 离场宽限（WebUI pointer-grace.ts）：200ms 内移到卡或另一行则续上同一热区。 */
+  private armHoverCardLeave(): void {
+    this.cancelHoverCardLeave();
+    // 键盘焦点停在行内复制代理上时，卡保持展开（与鼠标热区同等续期）。
+    if (this.hoverCardKeyboardFocus) { return; }
+    const epoch: number = this.hoverCardEpoch;
+    this.hoverCardLeaveTimer = setTimeout((): void => {
+      this.hoverCardLeaveTimer = -1;
+      if (epoch === this.hoverCardEpoch && this.hoverCardVisible && !this.hoverCardKeyboardFocus) {
+        this.cancelHoverCard();
+      }
+    }, SIDEBAR_HOVER_CARD_GRACE_MS);
+  }
+
+  /** 行内 1vp 复制代理获焦 / 失焦（popup focusable:false，焦点留在侧栏页面走焦链里）。 */
+  private hoverCardKeyboardFocusChanged(groupId: string, focused: boolean): void {
+    if (focused) {
+      if (!this.hoverCardVisible || this.hoverCardWorkspaceId !== groupId) { return; }
+      this.cancelHoverCardLeave();
+      if (!this.hoverCardKeyboardFocus) { this.hoverCardKeyboardFocus = true; }
+      return;
+    }
+    if (this.hoverCardKeyboardFocus) { this.hoverCardKeyboardFocus = false; }
+    if (this.hoverCardVisible && this.hoverCardWorkspaceId === groupId && !this.hoverCardPointerInside &&
+      this.hoveredWorkspaceRow !== groupId) {
+      this.armHoverCardLeave();
+    }
   }
 
   /**
-   * R243 会话行 HoverCard 最小切片（对齐上游 Rows.tsx / HoverCard.tsx）：
-   *   · 800ms dwell（openDelayMs=800）；仅鼠标 hover（`hoverPointer`），触屏不触发；
-   *   · blank / 菜单打开 / 拖拽中 / 侧栏收起 / 离开 / 卸载均清定时器与卡片；
-   *   · 单锚点（同一时刻仅一行可见），移入另一行先取消旧挂起再重新计时。
+   * R243/R268 侧栏行 HoverCard（对齐上游 Rows.tsx / HoverCardGroup.tsx / HoverCard.tsx）：
+   *   · 800ms dwell，仅鼠标 hover（hoverPointer），触屏不触发；
+   *   · 组内共享热区：任一卡已显示时移到另一条真实行立即换卡（单活动 popup 互斥）；
+   *   · 离行/离卡给 200ms 宽限，进入卡或另一行即取消；离开、菜单、收起、拖拽、卸载、关窗立即清掉；
+   *   · 每次切换递增 epoch：迟到的旧卡 onStateChange(false) 与旧复制结果都不能影响新卡。
    */
-  private armSessionHoverCard(session: SessionListItem, on: boolean): void {
-    if (!on) { this.releaseSessionHoverCard(session.id); return; }
-    if (!this.hoverPointer || this.sidebarCollapsed || session.blank || session.id.length === 0) { return; }
-    if (this.menuSessionRow === session.id || this.sessionDrag !== undefined) { return; }
-    if (this.hoverCardSessionId !== session.id) { this.cancelSessionHoverCard(); }
-    this.hoverCardSessionId = session.id;
-    if (this.hoverCardVisible || this.hoverCardTimer !== -1) { return; }
-    const pendingId: string = session.id;
+  private enterHoverCardAnchor(sessionId: string, workspaceId: string): void {
+    if (!this.hoverPointer || this.sidebarCollapsed || this.sidebarRowContext !== undefined) { return; }
+    if (this.sessionDrag !== undefined || this.workspaceDragId.length > 0) { return; }
+    if (sessionId.length === 0 && workspaceId.length === 0) { return; }
+    this.cancelHoverCardLeave();
+    const sameSession: boolean = sessionId.length > 0 && this.hoverCardSessionId === sessionId &&
+      this.hoverCardWorkspaceId.length === 0;
+    const sameWorkspace: boolean = workspaceId.length > 0 && this.hoverCardWorkspaceId === workspaceId &&
+      this.hoverCardSessionId.length === 0;
+    if (sameSession || sameWorkspace) {
+      if (this.hoverCardVisible || this.hoverCardTimer !== -1) { return; }
+    } else {
+      if (this.hoverCardTimer !== -1) {
+        clearTimeout(this.hoverCardTimer);
+        this.hoverCardTimer = -1;
+      }
+      const warm: boolean = this.hoverCardVisible;
+      this.clearHoverCardCopied();
+      this.resetHoverCardTransient();
+      this.hoverCardEpoch++;
+      this.hoverCardSessionId = sessionId;
+      this.hoverCardWorkspaceId = workspaceId;
+      if (warm) {
+        this.hoverCardVisible = true;
+        return;
+      }
+    }
+    const epoch: number = this.hoverCardEpoch;
     this.hoverCardTimer = setTimeout((): void => {
       this.hoverCardTimer = -1;
-      if (this.hoverCardSessionId === pendingId && this.hoverPointer && !this.sidebarCollapsed &&
-        this.menuSessionRow !== pendingId && this.sessionDrag === undefined) {
-        this.hoverCardVisible = true;
-      }
-    }, 800);
+      if (epoch !== this.hoverCardEpoch) { return; }
+      if (!this.hoverPointer || this.sidebarCollapsed || this.sidebarRowContext !== undefined ||
+        this.sessionDrag !== undefined || this.workspaceDragId.length > 0) { return; }
+      if (this.hoverCardAnchorAllowed(sessionId, workspaceId)) { this.hoverCardVisible = true; }
+    }, SIDEBAR_HOVER_CARD_DELAY_MS);
+  }
+
+  private leaveHoverCardAnchor(sessionId: string, workspaceId: string): void {
+    const active: boolean = sessionId.length > 0 ? this.hoverCardAnchorActive('session', sessionId) :
+      workspaceId.length > 0 && this.hoverCardAnchorActive('workspace', workspaceId);
+    if (!active) { return; }
+    if (this.hoverCardTimer !== -1) {
+      clearTimeout(this.hoverCardTimer);
+      this.hoverCardTimer = -1;
+    }
+    if (this.hoverCardVisible) {
+      this.armHoverCardLeave();
+      return;
+    }
+    // 尚未显示的挂起：离行立即撤销，不等宽限。
+    this.hoverCardEpoch++;
+    if (sessionId.length > 0 && this.hoverCardSessionId === sessionId) { this.hoverCardSessionId = ''; }
+    if (workspaceId.length > 0 && this.hoverCardWorkspaceId === workspaceId) { this.hoverCardWorkspaceId = ''; }
+  }
+
+  private hoverCardAnchorAllowed(sessionId: string, workspaceId: string): boolean {
+    if (workspaceId.length > 0) {
+      if (!this.ready || this.menuWorkspaceRow === workspaceId ||
+        this.sidebarRowContextMatches(true, workspaceId) || this.workspaceDragId === workspaceId) { return false; }
+      const group = this.visibleWorkspace(workspaceId);
+      return group !== undefined && desktopWorkspaceHoverEligible(group);
+    }
+    if (sessionId.length > 0) {
+      if (this.menuSessionRow === sessionId || this.sessionDrag !== undefined) { return false; }
+      const session = this.sessionSummaries.find((row: SessionListItem): boolean => row.id === sessionId);
+      return session !== undefined && !session.blank;
+    }
+    return false;
+  }
+
+  private hoverCardAnchorActive(kind: string, id: string): boolean {
+    if (kind === 'workspace') {
+      return this.hoverCardWorkspaceId === id && this.hoverCardSessionId.length === 0;
+    }
+    return this.hoverCardSessionId === id && this.hoverCardWorkspaceId.length === 0;
+  }
+
+  private onHoverCardClosed(kind: string, id: string, epoch: number): void {
+    if (epoch !== this.hoverCardEpoch || !this.hoverCardAnchorActive(kind, id)) { return; }
+    this.cancelHoverCard();
+  }
+
+  private armSessionHoverCard(session: SessionListItem, on: boolean): void {
+    if (!on) {
+      this.leaveHoverCardAnchor(session.id, '');
+      return;
+    }
+    if (!this.hoverPointer || this.sidebarCollapsed || session.blank || session.id.length === 0) { return; }
+    if (this.menuSessionRow === session.id || this.sessionDrag !== undefined ||
+      this.sidebarRowContext !== undefined) { return; }
+    this.enterHoverCardAnchor(session.id, '');
   }
 
   private releaseSessionHoverCard(id: string): void {
-    if (this.hoverCardSessionId !== id) { return; }
-    this.cancelSessionHoverCard();
+    if (this.hoverCardSessionId !== id || this.hoverCardWorkspaceId.length > 0) { return; }
+    this.cancelHoverCard();
   }
 
   private cancelSessionHoverCard(): void {
-    if (this.hoverCardTimer !== -1) { clearTimeout(this.hoverCardTimer); this.hoverCardTimer = -1; }
+    this.cancelHoverCard();
+  }
+
+  /** 清掉唯一活动的行 HoverCard，以及复制反馈与迟到的异步/关窗句柄。 */
+  private cancelHoverCard(): void {
+    if (this.hoverCardTimer !== -1) {
+      clearTimeout(this.hoverCardTimer);
+      this.hoverCardTimer = -1;
+    }
+    this.cancelHoverCardLeave();
+    this.clearHoverCardCopied();
+    this.resetHoverCardTransient();
+    this.hoverCardEpoch++;
     this.hoverCardVisible = false;
-    this.hoverCardSessionId = '';
+    if (this.hoverCardSessionId.length > 0) { this.hoverCardSessionId = ''; }
+    if (this.hoverCardWorkspaceId.length > 0) { this.hoverCardWorkspaceId = ''; }
+  }
+
+  /**
+   * 换卡 / 关闭共用：作废在途复制（序号递增，迟到的 then/catch 不再清锁或写 copied），
+   * 丢弃上一张卡的实测高度与键盘焦点态。
+   */
+  private resetHoverCardTransient(): void {
+    this.hoverCardCopySerial++;
+    if (this.hoverCardCopying) { this.hoverCardCopying = false; }
+    if (this.hoverCardKeyboardFocus) { this.hoverCardKeyboardFocus = false; }
+    this.hoverCardPointerInside = false;
+    if (this.hoverCardWorkspaceHeightId.length > 0) { this.hoverCardWorkspaceHeightId = ''; }
+    if (this.hoverCardWorkspaceHeight !== 0) { this.hoverCardWorkspaceHeight = 0; }
+  }
+
+  private workspaceHoverCardEligible(group: DesktopWorkspaceGroup): boolean {
+    return this.ready && desktopWorkspaceHoverEligible(group);
+  }
+
+  private armWorkspaceHoverCard(id: string, on: boolean): void {
+    if (!id) { return; }
+    if (!on) {
+      this.leaveHoverCardAnchor('', id);
+      return;
+    }
+    if (!this.hoverPointer || this.sidebarCollapsed || !this.ready) { return; }
+    if (this.menuWorkspaceRow === id || this.sidebarRowContextMatches(true, id) ||
+      this.sidebarRowContext !== undefined || this.workspaceDragId === id) { return; }
+    const group = this.visibleWorkspace(id);
+    if (group === undefined || !desktopWorkspaceHoverEligible(group)) { return; }
+    this.enterHoverCardAnchor('', id);
+  }
+
+  private releaseWorkspaceHoverCard(id: string): void {
+    if (this.hoverCardWorkspaceId !== id || this.hoverCardSessionId.length > 0) { return; }
+    this.cancelHoverCard();
+  }
+
+  private hoverCardPointerHover(kind: string, id: string, hovered: boolean): void {
+    if (!this.hoverCardVisible || !this.hoverCardAnchorActive(kind, id)) { return; }
+    this.hoverCardPointerInside = hovered;
+    if (hovered) {
+      this.cancelHoverCardLeave();
+    } else {
+      this.armHoverCardLeave();
+    }
+  }
+
+  private workspaceHoverDisplayPath(path: string): string {
+    const home: string = this.chat?.hostHome ?? '';
+    return desktopSessionDirectory(path, '', '', home).shown;
+  }
+
+  private workspaceHoverCreatedLabel(group: DesktopWorkspaceGroup): string {
+    const parts: DesktopWorkspaceCreatedAtParts | undefined = desktopWorkspaceCreatedAtParts(group.createdAt);
+    const resources = this.getUIContext().getHostContext()?.resourceManager;
+    if (parts === undefined || resources === undefined) { return ''; }
+    const date: string = resources.getStringSync($r('app.string.desktop_user_message_clock_ymd').id,
+      parts.year, parts.month, parts.day, parts.hourMinute);
+    return resources.getStringSync($r('app.string.desktop_workspace_hover_created').id, date);
+  }
+
+  private workspaceHoverCopyLabel(group: DesktopWorkspaceGroup): string {
+    return this.accessibilityLabel($r('app.string.desktop_reference_copy_path')) + ': ' + group.path;
+  }
+
+  /** 工作区 HoverCard 文本块实测高度（vp），测量失败时按字符数估算；用于卡显示前的首帧落位。 */
+  private workspaceHoverTextHeight(text: string, fontSize: number, lineHeight: number, maxLines: number,
+    wordBreak: WordBreak): number {
+    if (text.length === 0) { return 0; }
+    const contentWidth: number = DESKTOP_HOVER_CARD_WIDTH - 32;
+    const fallbackLines: number = Math.min(maxLines, Math.max(1, Math.ceil(text.length * fontSize * 0.62 / contentWidth)));
+    try {
+      const ui = this.getUIContext();
+      const size = ui.getMeasureUtils().measureTextSize({
+        textContent: text, fontSize: fontSize, fontFamily: this.typography.textFamily,
+        constraintWidth: contentWidth, maxLines: maxLines, lineHeight: lineHeight, wordBreak: wordBreak
+      });
+      const measured: number = ui.px2vp(Number(size.height ?? 0));
+      if (!Number.isFinite(measured) || measured <= 0) { return fallbackLines * lineHeight; }
+      return Math.min(maxLines * lineHeight + 0.5, Math.max(lineHeight, measured));
+    } catch (_) {
+      return fallbackLines * lineHeight;
+    }
+  }
+
+  /** 卡高：优先用 popup 内 onAreaChange 回来的真实卡高；到达前用与卡面同参数的文本测量。 */
+  private workspaceHoverCardHeight(group: DesktopWorkspaceGroup): number {
+    if (this.hoverCardWorkspaceHeightId === group.id && this.hoverCardWorkspaceHeight > 0) {
+      return this.hoverCardWorkspaceHeight;
+    }
+    const title: string = this.accessibilityLabel(group.title);
+    const path: string = this.workspaceHoverDisplayPath(group.path);
+    const created: string = this.workspaceHoverCreatedLabel(group);
+    const key: string = group.id + '\u0001' + title + '\u0001' + path + '\u0001' + created;
+    const cached: number | undefined = this.hoverCardTextHeights.get(key);
+    if (cached !== undefined && cached > 0) { return cached; }
+    let height: number = 24;
+    height += this.workspaceHoverTextHeight(title, 14, 20, 3, WordBreak.BREAK_WORD);
+    if (group.path.length > 0) {
+      height += 8 + this.workspaceHoverTextHeight(path, 12, 16, 3, WordBreak.BREAK_ALL);
+    }
+    if (created.length > 0) { height += 8 + 16; }
+    if (this.hoverCardTextHeights.size >= 96) { this.hoverCardTextHeights.clear(); }
+    this.hoverCardTextHeights.set(key, height);
+    return height;
+  }
+
+  /** compact 回退类型 → ArkUI 明确角对齐；held 用 RightBottom 再靠 offset 收到视口右下。 */
+  private workspaceHoverPlacement(kind: DesktopHoverCardPlacementKind): Placement {
+    switch (kind) {
+      case 'right-top':
+        return Placement.RightTop;
+      case 'left-top':
+        return Placement.LeftTop;
+      case 'right-bottom':
+        return Placement.RightBottom;
+      case 'left-bottom':
+        return Placement.LeftBottom;
+      case 'below':
+        return Placement.BottomLeft;
+      case 'above':
+        return Placement.TopLeft;
+      default:
+        return Placement.RightBottom;
+    }
+  }
+
+  /** 仅点击 / Enter / Space 显式触发；hover 仅展示卡，不写剪贴板。 */
+  private copyWorkspaceHoverPath(id: string, path: string): void {
+    if (this.hoverCardCopied || this.hoverCardCopying) { return; }
+    if (!this.pageActive || !this.pageVisible || !this.hoverCardVisible ||
+      !this.hoverCardAnchorActive('workspace', id) || path.length === 0) { return; }
+    this.hoverCardCopying = true;
+    const epoch: number = this.hoverCardEpoch;
+    const serial: number = ++this.hoverCardCopySerial;
+    copyText(path).then((accepted: boolean): void => {
+      // 换卡 / 关闭已作废本次尝试：既不能解锁新卡，也不能把结果写到新卡上。
+      if (serial !== this.hoverCardCopySerial) { return; }
+      this.hoverCardCopying = false;
+      // 关窗 / 换卡 / 离开页面后迟到的结果直接作废，不得把「已复制」写到新卡上。
+      if (!accepted || !this.pageActive || !this.pageVisible || epoch !== this.hoverCardEpoch ||
+        !this.hoverCardVisible || !this.hoverCardAnchorActive('workspace', id) || !this.ready) { return; }
+      this.hoverCardCopied = true;
+      if (this.hoverCardCopyTimer !== -1) { clearTimeout(this.hoverCardCopyTimer); }
+      this.hoverCardCopyTimer = setTimeout((): void => {
+        this.hoverCardCopyTimer = -1;
+        if (epoch === this.hoverCardEpoch && serial === this.hoverCardCopySerial) { this.hoverCardCopied = false; }
+      }, SIDEBAR_HOVER_CARD_COPIED_MS);
+    }).catch((): void => {
+      if (serial === this.hoverCardCopySerial) { this.hoverCardCopying = false; }
+    });
+  }
+
+  private workspaceHoverCardKey(event: KeyEvent, id: string, path: string): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    const code: number = event.keyCode;
+    if (code !== KeyCode.KEYCODE_ENTER && code !== KeyCode.KEYCODE_NUMPAD_ENTER && code !== KeyCode.KEYCODE_SPACE) {
+      return false;
+    }
+    if (!this.hoverCardVisible || !this.hoverCardAnchorActive('workspace', id)) { return false; }
+    this.copyWorkspaceHoverPath(id, path);
+    return true;
+  }
+
+  /**
+   * 捕获当前 epoch 的 popup 关闭回调：builder 必须直接内联在声明的 bindPopup 对象里由 ArkUI 延迟建树，
+   * 这里只返回 onStateChange 闭包，避免普通 helper 提前调用 @Builder。
+   */
+  private hoverCardStateListener(kind: string, id: string): (event: PopupStateChangeParam) => void {
+    const token: number = this.hoverCardEpoch;
+    return (event: PopupStateChangeParam): void => {
+      if (!event.isVisible) { this.onHoverCardClosed(kind, id, token); }
+    };
+  }
+
+  /**
+   * 工作区 HoverCard 纯几何 placement / offset：以工作台视口为坐标系套用 compact 回退顺序；
+   * 未激活、锚点未布局或视口无效时回退到 Placement.Right + 零偏移。
+   */
+  private workspaceHoverCardGeometry(group: DesktopWorkspaceGroup): DesktopHoverCardGeometry {
+    const idle: DesktopHoverCardGeometry = { placement: Placement.Right, offset: { x: 0, y: 0 } };
+    if (!this.hoverCardVisible || this.hoverCardWorkspaceId !== group.id) { return idle; }
+    const bounds: Area | undefined = this.workspaceHeaderBounds.get(group.id);
+    const origin: Area | undefined = this.workbenchBounds;
+    const vw: number = this.workbenchWidth;
+    const vh: number = this.workbenchHeight;
+    if (bounds === undefined || origin === undefined || vw <= 0 || vh <= 0) { return idle; }
+    const anchorRect: DesktopHoverCardAnchorRect = {
+      left: Number(bounds.globalPosition.x) - Number(origin.globalPosition.x),
+      top: Number(bounds.globalPosition.y) - Number(origin.globalPosition.y),
+      width: Number(bounds.width),
+      height: Number(bounds.height)
+    };
+    const cardHeight: number = this.workspaceHoverCardHeight(group);
+    const key: string = group.id + '\u0001' + anchorRect.left + '\u0001' + anchorRect.top + '\u0001' +
+      anchorRect.width + '\u0001' + anchorRect.height + '\u0001' + vw + '\u0001' + vh + '\u0001' + cardHeight;
+    if (key === this.hoverCardGeometryKey) { return this.hoverCardGeometry; }
+    const placed: DesktopHoverCardPlacementResult | undefined = desktopHoverCardCompactPlacement(
+      anchorRect, { width: vw, height: vh }, cardHeight);
+    const geometry: DesktopHoverCardGeometry = placed === undefined ? idle :
+      { placement: this.workspaceHoverPlacement(placed.kind), offset: { x: placed.offset.x, y: placed.offset.y } };
+    this.hoverCardGeometryKey = key;
+    this.hoverCardGeometry = geometry;
+    return geometry;
+  }
+
+  private workspaceHoverCardPlacement(group: DesktopWorkspaceGroup): Placement {
+    return this.workspaceHoverCardGeometry(group).placement;
+  }
+
+  private workspaceHoverCardOffset(group: DesktopWorkspaceGroup): Position {
+    return this.workspaceHoverCardGeometry(group).offset;
   }
 
   /**
@@ -10954,7 +11338,7 @@ struct DesktopWorkspace {
       });
       if (visible.length > 0 || (this.archiveFilter !== DesktopArchiveFilter.ONLY && group.id)) {
         const sessions = this.orderedSidebarSessions(visible, account, archived, true);
-        matches.push({ id: group.id, path: group.path, title: group.title, sessions: sessions });
+        matches.push({ id: group.id, path: group.path, createdAt: group.createdAt, title: group.title, sessions: sessions });
       }
     }
     this.visibleGroups = matches;
@@ -15642,6 +16026,7 @@ struct DesktopWorkspace {
 
   private beginWorkspaceDrag(event: GestureEvent, group: DesktopWorkspaceGroup): void {
     if (!this.canDragWorkspace(group.id)) { return; }
+    this.cancelHoverCard();
     this.suspendRowProjection();
     this.workspaceDropBands = this.workspaceTargets(group.id);
     this.workspaceDragTitle = this.accessibilityLabel(group.title);
@@ -15810,6 +16195,30 @@ struct DesktopWorkspace {
             .onBlur((): void => { this.workspaceRowFocus(group.id, false); })
         }
       }
+      // 卡打开期间在页面自身走焦链里挂一个 1vp 绝对定位代理节点（不占布局、不进命中测试）：
+      // ArkUI 的 popup 若 focusable:false 不会获焦，其子节点不在 Tab 走焦范围；这里让 Tab
+      // 能落到「复制路径」，Enter/Space 触发同一复制，且鼠标悬停永远不会抢焦点。
+      if (group.id && this.hoverCardVisible && this.hoverCardWorkspaceId === group.id &&
+        this.workspaceHoverCardEligible(group) && !this.sidebarCollapsed &&
+        this.menuWorkspaceRow !== group.id && !this.sidebarRowContextMatches(true, group.id) &&
+        this.workspaceDragId !== group.id) {
+        Text('')
+          .key('desktopWorkspaceHoverCopy-' + group.id)
+          .width(1).height(1).position({ x: 0, y: 0 })
+          .focusable(true).focusOnTouch(false).hitTestBehavior(HitTestMode.None)
+          .accessibilityText(this.workspaceHoverCopyLabel(group))
+          .accessibilityDescription(this.hoverCardCopied ?
+            this.accessibilityLabel($r('app.string.desktop_user_message_copied')) : '')
+          .onFocus((): void => {
+            this.workspaceRowFocus(group.id, true);
+            this.hoverCardKeyboardFocusChanged(group.id, true);
+          })
+          .onBlur((): void => {
+            this.hoverCardKeyboardFocusChanged(group.id, false);
+            this.workspaceRowFocus(group.id, false);
+          })
+          .onKeyEvent((event: KeyEvent): boolean => this.workspaceHoverCardKey(event, group.id, group.path))
+      }
     }
     // WebUI `.projectRow:hover / .menuOpen` 整行铺 interactive-bg-hover（desktop_surface_hover），且 border-inline 3px 内缩。
     // 底色放在父行而不是各按钮上，避免悬停时行被拆成三段。键盘焦点/按下沿用同一 wash，选中实底只留给会话行。
@@ -15837,6 +16246,17 @@ struct DesktopWorkspace {
       if (this.focusedWorkspaceRow === group.id) { this.focusedWorkspaceRow = ''; }
       if (this.menuWorkspaceRow === group.id) { this.menuWorkspaceRow = ''; }
       if (this.sidebarRowContextMatches(true, group.id)) { this.closeSidebarRowContext(); }
+      this.releaseWorkspaceHoverCard(group.id);
+    })
+    .bindPopup(this.hoverCardVisible && this.hoverCardWorkspaceId === group.id && this.workspaceHoverCardEligible(group) &&
+      !this.sidebarCollapsed && this.menuWorkspaceRow !== group.id && !this.sidebarRowContextMatches(true, group.id) &&
+      this.workspaceDragId !== group.id, {
+      builder: this.WorkspaceHoverCard(group),
+      placement: this.workspaceHoverCardPlacement(group), offset: this.workspaceHoverCardOffset(group),
+      targetSpace: 8, enableArrow: false,
+      focusable: false, mask: false, autoCancel: false, radius: DESKTOP_PANEL_RADIUS,
+      systemMaterial: desktopMenuOptions(Placement.Right, DESKTOP_PANEL_RADIUS).systemMaterial,
+      onStateChange: this.hoverCardStateListener('workspace', group.id)
     })
   }
 
@@ -16111,7 +16531,68 @@ struct DesktopWorkspace {
     .width(244).alignItems(HorizontalAlign.Start)
     .padding({ left: 16, right: 16, top: 12, bottom: 12 })
     .backgroundColor(Color.Transparent).borderRadius(DESKTOP_PANEL_RADIUS)
+    .hoverEffect(HoverEffect.None)
+    // 指针可从行移入卡：进卡取消 200ms 宽限，离卡重新计时。
+    .onHover((hovered: boolean): void => { this.hoverCardPointerHover('session', session.id, hovered); })
     .accessibilityLevel('no')
+  }
+
+  /**
+   * R268 工作区行 HoverCard 内容（Rows.module.css `.hoverContent` / `.hoverTitle` / `.hoverPath` / `.hoverTime`）：
+   * 244vp / padding 12×16 / r16 / gap 8 / 标题 14·20 / 路径与本地创建时间 12·16。
+   * 背景保持透明以沿用 popup 的既有 THICK systemMaterial；点击或 Enter/Space 才复制原始 path。
+   */
+  @Builder
+  private WorkspaceHoverCard(group: DesktopWorkspaceGroup) {
+    Stack({ alignContent: Alignment.Center }) {
+      Column({ space: 8 }) {
+        Text(group.title).fontSize(14).lineHeight(20).fontFamily(this.typography.textFamily)
+          .fontColor($r('app.color.desktop_surface_label_primary')).width('100%')
+          .wordBreak(WordBreak.BREAK_WORD).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (group.path.length > 0) {
+          Text(this.workspaceHoverDisplayPath(group.path)).fontSize(12).lineHeight(16)
+            .fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
+            .wordBreak(WordBreak.BREAK_ALL).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        if (this.workspaceHoverCreatedLabel(group).length > 0) {
+          Text(this.workspaceHoverCreatedLabel(group)).fontSize(12).lineHeight(16)
+            .fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+      }
+      .width('100%').alignItems(HorizontalAlign.Start)
+      .opacity(this.hoverCardCopied ? 0 : 1)
+      .accessibilityLevel('no')
+
+      if (this.hoverCardCopied) {
+        Text($r('app.string.desktop_user_message_copied')).fontSize(14).lineHeight(20)
+          .fontColor($r('app.color.desktop_surface_label_primary')).textAlign(TextAlign.Center)
+          .accessibilityLevel('no')
+      }
+    }
+    .width(DESKTOP_HOVER_CARD_WIDTH)
+    .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+    .backgroundColor(Color.Transparent).borderRadius(DESKTOP_PANEL_RADIUS)
+    .hoverEffect(HoverEffect.None)
+    // 卡体只承担指针命中（popup 保持 focusable:false，悬停不抢焦点）；键盘 Tab/Enter
+    // 由行内 1vp 代理节点走页面自身走焦链，聚焦时在这里画出与 WebUI :focus-visible 同色的环。
+    .outline(this.hoverCardKeyboardFocus ? { width: 2, color: $r('app.color.desktop_state_business_primary'),
+      radius: DESKTOP_PANEL_RADIUS, style: OutlineStyle.SOLID } : { width: 0 })
+    .accessibilityText(this.workspaceHoverCopyLabel(group))
+    .accessibilityDescription(this.hoverCardCopied ?
+      this.accessibilityLabel($r('app.string.desktop_user_message_copied')) : '')
+    .onHover((hovered: boolean): void => { this.hoverCardPointerHover('workspace', group.id, hovered); })
+    .onClick((): void => { this.copyWorkspaceHoverPath(group.id, group.path); })
+    // 真实卡高回填：首帧先用等参数文本测量落位，布局完成后的实测值再触发一次 options 重算。
+    .onAreaChange((_previous: Area, area: Area): void => {
+      const measured: number = Number(area.height);
+      if (!Number.isFinite(measured) || measured <= 0 || !this.hoverCardAnchorActive('workspace', group.id)) { return; }
+      if (this.hoverCardWorkspaceHeightId === group.id && Math.abs(this.hoverCardWorkspaceHeight - measured) < 0.5) {
+        return;
+      }
+      this.hoverCardWorkspaceHeightId = group.id;
+      this.hoverCardWorkspaceHeight = measured;
+    })
   }
 
   @Builder
@@ -16299,15 +16780,14 @@ struct DesktopWorkspace {
       if (this.sidebarRowContextMatches(false, session.id)) { this.closeSidebarRowContext(); }
       if (this.menuSessionRow === session.id) { this.menuSessionRow = ''; }
     })
-    .bindPopup(this.hoverCardVisible && this.hoverCardSessionId === session.id && !session.blank &&
+    .bindPopup(this.hoverCardVisible && this.hoverCardWorkspaceId.length === 0 &&
+      this.hoverCardSessionId === session.id && !session.blank &&
       !this.sidebarCollapsed && this.menuSessionRow !== session.id && this.sessionDrag === undefined, {
       builder: this.SessionHoverCard(session),
       placement: Placement.Right, targetSpace: 8, enableArrow: false,
       focusable: false, mask: false, autoCancel: false, radius: DESKTOP_PANEL_RADIUS,
       systemMaterial: desktopMenuOptions(Placement.Right, DESKTOP_PANEL_RADIUS).systemMaterial,
-      onStateChange: (event: PopupStateChangeParam): void => {
-        if (!event.isVisible) { this.releaseSessionHoverCard(session.id); }
-      }
+      onStateChange: this.hoverCardStateListener('session', session.id)
     })
   }
 
