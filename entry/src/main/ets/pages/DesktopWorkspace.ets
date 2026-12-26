@@ -344,6 +344,8 @@ const SIDEBAR_RAIL_FRAME_MS: number = 16;
 const SIDEBAR_MIN_WIDTH: number = 264;
 const SIDEBAR_MAX_WIDTH: number = 420;
 const SIDEBAR_HANDLE_WIDTH: number = 7;
+// ArkUI places the BottomLeft popup inward from the sidebar’s point anchor.
+const SIDEBAR_POPUP_POINT_INSET: number = 8;
 // 侧栏行内投影的宽容期：指针在「行 ↔ 投影卡」之间移动时会先丢一侧的悬停，
 // 320ms 足够跨过中间那一行的高度，又短到不会让卡无故赖着不走。
 const ROW_PROJECTION_HOLD_MS: number = 320;
@@ -1753,6 +1755,7 @@ struct DesktopWorkspace {
   @State private sidebarInlineMenuBranch: string = '';
   @State private sidebarPluginMenuCards: DesktopSidebarPluginMenuCard[] = [];
   private sidebarPluginMenuRoot?: DesktopSubmenuRect;
+  private sidebarMenuTextWidths: Map<string, number> = new Map<string, number>();
   @State private sidebarInlineMenuSerial: number = -1;
   private sidebarInlineHoverTimer: number = -1;
   private sidebarInlineHoverId: string = '';
@@ -6083,6 +6086,48 @@ struct DesktopWorkspace {
     } catch (_) { return undefined; }
   }
 
+  private sidebarMenuTextWidth(label: ResourceStr): number {
+    try {
+      const text: string = this.accessibilityLabel(label);
+      const cached = this.sidebarMenuTextWidths.get(text);
+      if (cached !== undefined) { return cached; }
+      const ui = this.getUIContext();
+      const width: number = ui.px2vp(ui.getMeasureUtils().measureText({ textContent: text, fontSize: Fs.COMPACT,
+        fontWeight: 400 }));
+      if (!Number.isFinite(width) || width < 0) { return 0; }
+      if (this.sidebarMenuTextWidths.size < 128) { this.sidebarMenuTextWidths.set(text, width); }
+      return width;
+    } catch (_) { return 0; }
+  }
+
+  private sidebarMenuRowWidth(label: ResourceStr, icon: boolean, trailing: boolean): number {
+    // MenuSurface: 4vp on both edges. MenuRow: 8vp on both edges, 14vp icons and 6vp gaps.
+    return 24 + this.sidebarMenuTextWidth(label) + (icon ? 20 : 0) + (trailing ? 20 : 0);
+  }
+
+  private sidebarRootMenuWidth(workspace: boolean, id: string, serial: number, rootOnly: boolean = false): number {
+    const maxWidth: number = Math.min(360, Math.max(1, this.workbenchWidth - 24));
+    const last = this.sidebarPluginMenuCards[this.sidebarPluginMenuCards.length - 1];
+    if (!rootOnly && last?.inline === true && !this.sidebarPluginSideOpen()) {
+      return Math.min(maxWidth, last.rect.width);
+    }
+    const root = this.sidebarPluginMenuRoot;
+    if (this.sidebarPluginSideOpen() && root !== undefined) {
+      return Math.min(maxWidth, root.width);
+    }
+    let width: number = 144;
+    for (const item of this.sidebarRowContextItems(workspace, id)) {
+      const application: boolean = item.openInApp !== undefined;
+      width = Math.max(width, this.sidebarMenuRowWidth(item.value, item.icon !== undefined || application,
+        !workspace && application));
+    }
+    for (const item of this.sidebarInlineMenuRowsFor(serial, '')) {
+      width = Math.max(width, this.sidebarMenuRowWidth(this.sidebarPluginMenuLabel(item),
+        this.sidebarInlineMenuIcon(item.iconKey) !== undefined, item.hasChildren || item.checked));
+    }
+    return Math.min(maxWidth, Math.ceil(width));
+  }
+
   private sidebarPluginMenuFrame(): DesktopSubmenuRect {
     const root: DesktopSubmenuRect = this.sidebarPluginMenuRoot ?? { x: 0, y: 0, width: 240, height: 1 };
     let left: number = root.x;
@@ -6135,8 +6180,11 @@ struct DesktopWorkspace {
         rect !== undefined && rect !== parent && placement.x < rect.x + rect.width && placement.x + width > rect.x &&
         placement.y < rect.y + rect.height && placement.y + height > rect.y);
     const inline = placement === undefined || placement.inline || overlapsAncestor;
+    // A page inside an existing flyout occupies that card's slot, not the rest of the viewport.
+    const inlineWidth: number = ancestors.some((card: DesktopSidebarPluginMenuCard): boolean => !card.inline) ?
+      (parent?.width ?? width) : Math.max(parent?.width ?? 0, width);
     const rect: DesktopSubmenuRect = inline ? { x: parent?.x ?? 0, y: parent?.y ?? 0,
-      width: parent?.width ?? width, height: Math.min(height + 41, Math.max(1, this.workbenchHeight - 24)) } :
+      width: inlineWidth, height: Math.min(height + 41, Math.max(1, this.workbenchHeight - 24)) } :
       { x: placement?.x ?? 0, y: placement?.y ?? 0, width: width, height: height };
     this.sidebarPluginMenuCards = [...ancestors, { branch: item.id, inline: inline, rect: rect }];
     this.sidebarInlineMenuBranch = item.id;
@@ -8573,7 +8621,8 @@ struct DesktopWorkspace {
     Column() {
       this.SidebarRowMenuBody(workspace, id, serial, rootOnly)
     }
-    .width(Math.min(240, Math.max(1, this.workbenchWidth - 24)))
+    .width(this.sidebarRootMenuWidth(workspace, id, serial, rootOnly))
+    .id(this.sidebarPluginCardId(rootOnly ? '' : this.sidebarInlineMenuBranch))
     .backgroundColor($r('app.color.desktop_surface_menu_fill'))
     .backdropBlur(DESKTOP_MENU_BLUR)
     .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
@@ -8639,8 +8688,7 @@ struct DesktopWorkspace {
       this.SidebarPluginMenuRows(serial, '')
       }
     }
-    .width(Math.min(240, Math.max(1, this.workbenchWidth - 24)))
-    .id(this.sidebarPluginCardId(rootOnly ? '' : this.sidebarInlineMenuBranch))
+    .width('100%')
     .backgroundColor(Color.Transparent)
     .borderRadius(DESKTOP_RADIUS_LG)
   }
@@ -8807,9 +8855,9 @@ struct DesktopWorkspace {
     if (target === undefined || origin === undefined) { return undefined; }
     const left = Number(target.globalPosition.x) - Number(origin.globalPosition.x);
     const bottom = Number(target.globalPosition.y) - Number(origin.globalPosition.y) + Number(target.height);
-    const menuWidth = Math.min(240, Math.max(1, this.workbenchWidth - 24));
     const isMore = anchor === this.sidebarRowMenuId(false, id);
-    const x = isMore ? left + Number(target.width) - menuWidth : left + Number(local.x);
+    // The More anchor keeps its right edge; subtract the live content width when placing the popup.
+    const x = isMore ? left + Number(target.width) : left + Number(local.x);
     const y = bottom + Number(local.y) - 1;
     if (!Number.isFinite(x) || !Number.isFinite(y)) { return undefined; }
     const mayReceiveInlineRows: boolean = this.pluginShellTarget.length === 0 && this.pluginShellLaunchable() &&
@@ -8820,14 +8868,13 @@ struct DesktopWorkspace {
     const reservedRows: number = nativeRows.length + 2 + (mayReceiveInlineRows ? 3 : 0);
     const reservedHeight: number = 16 + reservedRows * 48 + nativeRows.filter((item: DesktopMenuEntry): boolean =>
       item.separatorBefore === true).length * 6;
-    return this.clampSidebarSessionMenuOffset({ x: x, y: y }, reservedHeight);
+    return { x: x, y: this.clampSidebarSessionMenuOffset({ x: x, y: y }, reservedHeight, 144).y };
   }
 
-  private clampSidebarSessionMenuOffset(offset: Position, menuHeight: number): Position {
+  private clampSidebarSessionMenuOffset(offset: Position, menuHeight: number, menuWidth: number): Position {
     const origin = this.sidebarSessionMenuOrigin;
     const originX: number = origin === undefined ? 0 : Number(origin.globalPosition.x);
     const originY: number = origin === undefined ? 0 : Number(origin.globalPosition.y);
-    const menuWidth: number = Math.min(240, Math.max(1, this.workbenchWidth - 24));
     const maxX: number = Math.max(8, this.workbenchWidth - originX - menuWidth - 8);
     const maxY: number = Math.max(8, this.workbenchHeight - originY - menuHeight - 8);
     const requestedX: number = Number(offset.x);
@@ -8907,8 +8954,12 @@ struct DesktopWorkspace {
       }
     };
     if (open !== undefined && open.serial === serial && open.anchor === anchor) {
-      options.offset = workspace ? open.offset : this.clampSidebarSessionMenuOffset(open.offset,
-        this.sidebarSessionMenuEstimatedHeight(id, serial));
+      const width: number = this.sidebarRootMenuWidth(workspace, id, serial);
+      const rightAligned: boolean = !workspace && anchor === this.sidebarRowMenuId(false, id);
+      const offset: Position = { x: Number(open.offset.x) - (rightAligned ? width : 0), y: open.offset.y };
+      const clamped = workspace ? offset : this.clampSidebarSessionMenuOffset(offset,
+        this.sidebarSessionMenuEstimatedHeight(id, serial), width);
+      options.offset = rightAligned ? { x: Number(clamped.x) - SIDEBAR_POPUP_POINT_INSET, y: clamped.y } : clamped;
       const root = this.sidebarPluginMenuRoot;
       if (this.sidebarPluginSideOpen() && root !== undefined) {
         const frame = this.sidebarPluginMenuFrame();
@@ -9032,6 +9083,7 @@ struct DesktopWorkspace {
     this.cancelSidebarInlineHover();
     this.sidebarPluginMenuCards = [];
     this.sidebarPluginMenuRoot = undefined;
+    this.sidebarMenuTextWidths.clear();
     this.sidebarRowContextSerial++;
     this.sidebarRowContext = undefined;
     this.sidebarApplicationBranch = -1;

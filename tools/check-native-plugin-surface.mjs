@@ -13440,8 +13440,64 @@ function checkSidebarPluginFlyouts(source) {
   assert.equal(narrow.menu.sidebarPluginSideOpen(), false);
   assert.equal(narrow.menu.sidebarPluginMenuCards[0].rect.x, 70);
   assert.deepEqual(narrow.focus, ['root'], 'inline replacement must focus the visible child list');
+
+  const constrained = prepare(150, 670);
+  constrained.menu.showSidebarPluginChildren(1, root, false);
+  constrained.menu.getUIContext = () => ({ px2vp: n => n, getMeasureUtils: () => ({ measureText: () => 450 }) });
+  constrained.menu.showSidebarPluginChildren(1, branch, true);
+  assert.equal(constrained.menu.sidebarPluginMenuCards[1].inline, true);
+  assert.equal(constrained.menu.sidebarPluginMenuCards[1].rect.width,
+    constrained.menu.sidebarPluginMenuCards[0].rect.width, 'an inline grandchild stays inside its side card');
+
 }
 
+function checkSidebarRootMenuWidth(source) {
+  const methods = projectionMethods(source, ['sidebarMenuTextWidth', 'sidebarMenuRowWidth', 'sidebarRootMenuWidth']);
+  const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'),
+    { Fs: { COMPACT: 13 } });
+  const menu = new Workspace();
+  const textWidths = new Map([['Pinned', 36], ['Plugin action', 121.5], ['Long title', 390]]);
+  let measured = 0;
+  Object.assign(menu, {
+    workbenchWidth: 1100,
+    sidebarPluginMenuCards: [],
+    sidebarMenuTextWidths: new Map(),
+    sidebarRowContextItems: () => [{ value: { id: 1 }, icon: 'pin' }],
+    sidebarInlineMenuRowsFor: () => [],
+    sidebarPluginMenuLabel: item => item.label,
+    sidebarInlineMenuIcon: key => key || undefined,
+    sidebarPluginSideOpen: () => menu.sidebarPluginMenuCards.some(card => !card.inline),
+    accessibilityLabel: label => label.id === 1 ? 'Pinned' : label,
+    getUIContext: () => ({ px2vp: px => px / 2, getMeasureUtils: () => ({ measureText: ({ textContent }) => {
+      measured++;
+      return (textWidths.get(textContent) ?? 0) * 2;
+    } }) }),
+  });
+
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 144);
+  menu.sidebarInlineMenuRowsFor = () => [{ label: 'Plugin action', iconKey: 'icon', hasChildren: true }];
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 186, 'arriving plugin rows expand to their measured content');
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 186);
+  assert.equal(measured, 2, 'unchanged labels must not be measured again during popup relayout');
+  menu.sidebarInlineMenuRowsFor = () => [{ label: 'Long title', iconKey: '', hasChildren: false }];
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 360);
+  menu.workbenchWidth = 320;
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 296);
+  menu.sidebarPluginMenuCards = [{ inline: true, rect: { width: 209 } }];
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 209, 'inline page keeps its computed width');
+  menu.sidebarPluginMenuRoot = { width: 186 };
+  menu.sidebarPluginMenuCards = [{ inline: false, rect: { width: 163 } }];
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1, true), 186, 'an open side chain pins the root width');
+}
+
+checkSidebarRootMenuWidth(workspacePage);
+if (process.argv.includes('--self-test')) {
+  const fixedRoot = replaceInMethod(workspacePage,
+    'private sidebarRootMenuWidth(workspace: boolean, id: string, serial: number, rootOnly: boolean = false): number {',
+    'let width: number = 144;', 'let width: number = 240;');
+  assert.notEqual(fixedRoot, workspacePage);
+  assert.throws(() => checkSidebarRootMenuWidth(fixedRoot));
+}
 checkSidebarPluginFlyouts(workspacePage);
 if (process.argv.includes('--self-test')) {
   const alwaysInline = replaceInMethod(workspacePage,
