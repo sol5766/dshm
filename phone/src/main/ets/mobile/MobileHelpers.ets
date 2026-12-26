@@ -26,6 +26,19 @@ import {
   TAB_TASKS
 } from './MobileModels';
 import type { ConversationEntry } from './MobileModels';
+import {
+  busyEnterSteers as pureBusyEnterSteers,
+  conversationBodyFontSize as pureConversationBodyFontSize,
+  conversationCodeFontSize as pureConversationCodeFontSize,
+  generalChoiceText as pureGeneralChoiceText,
+  generalGroupIconKind as pureGeneralGroupIconKind,
+  generalGroupLabel as pureGeneralGroupLabel,
+  generalGroupSummary as pureGeneralGroupSummary,
+  generalItemHint as pureGeneralItemHint,
+  generalItemLabel as pureGeneralItemLabel,
+  generalSettingValueText as pureGeneralSettingValueText,
+  generalSettingVisible as pureGeneralSettingVisible
+} from './MobileSettingsCopy';
 
 export function tabBarIconColor(selected: boolean, dark: boolean): string {
   if (selected) {
@@ -244,124 +257,43 @@ export function tabTimeHaptic(): void {
 }
 
 export function generalSettingVisible(key: string): boolean {
-  if (key === 'ui-theme.preference' || key === 'ui-settings.enabled') {
-    return false;
-  }
-  return !key.startsWith('agent-default-model.') && !key.startsWith('permission.')
-    && !key.startsWith('ui-settings-account.') && !key.startsWith('ui-onboarding.');
+  return pureGeneralSettingVisible(key);
 }
 
 export function generalGroupIconKind(title: string): string {
-  if (title === 'ui-theme') {
-    return 'general:ui-theme';
-  }
-  if (title === 'locale') {
-    return 'general:locale';
-  }
-  if (title === 'ui-conversation') {
-    return 'general:ui-conversation';
-  }
-  if (title === 'ui-chat') {
-    return 'general:ui-chat';
-  }
-  return 'general';
+  return pureGeneralGroupIconKind(title);
 }
 
 export function generalGroupLabel(title: string): string {
-  if (title === 'ui-theme') {
-    return '字体与显示';
-  }
-  if (title === 'locale') {
-    return '区域格式';
-  }
-  if (title === 'ui-conversation') {
-    return '会话交互';
-  }
-  if (title === 'ui-chat') {
-    return '聊天显示';
-  }
-  return title;
+  return pureGeneralGroupLabel(title);
 }
 
 export function generalGroupSummary(title: string): string {
-  if (title === 'ui-theme') {
-    return '字号、代码与终端字体';
-  }
-  if (title === 'locale') {
-    return '区域与语言偏好';
-  }
-  if (title === 'ui-conversation') {
-    return '忙碌发送与上传并发';
-  }
-  if (title === 'ui-chat') {
-    return '消息展示、折叠与链接打开';
-  }
-  if (title === '其他已修改项') {
-    return '用户改过的其它 Host 设置';
-  }
-  return 'Host 通用设置分组';
+  return pureGeneralGroupSummary(title);
+}
+
+export function generalChoiceText(key: string, value: string, fallback: string): string {
+  return pureGeneralChoiceText(key, value, fallback);
+}
+
+export function conversationBodyFontSize(settingText: string): number {
+  return pureConversationBodyFontSize(settingText);
+}
+
+export function conversationCodeFontSize(settingText: string): number {
+  return pureConversationCodeFontSize(settingText);
+}
+
+export function busyEnterSteers(settingText: string): boolean {
+  return pureBusyEnterSteers(settingText);
 }
 
 export function generalItemLabel(item: SettingItem): string {
-  if (item.key === 'ui-theme.fontSize') {
-    return '界面字号';
-  }
-  if (item.key === 'ui-theme.codeFontSize') {
-    return '代码字号';
-  }
-  if (item.key === 'ui-theme.terminalFontSize') {
-    return '终端字号';
-  }
-  if (item.key === 'ui-theme.textFontFamily') {
-    return '正文字体';
-  }
-  if (item.key === 'ui-theme.codeFontFamily') {
-    return '代码字体';
-  }
-  if (item.key === 'ui-theme.terminalFontFamily') {
-    return '终端字体';
-  }
-  if (item.key === 'locale.preference') {
-    return '区域偏好';
-  }
-  if (item.key === 'ui-conversation.busyEnter') {
-    return '忙碌时发送方式';
-  }
-  if (item.key === 'ui-conversation.maxConcurrentFileUploads') {
-    return '并发上传文件数';
-  }
-  if (item.key === 'ui-chat.transcriptView') {
-    return '对话显示密度';
-  }
-  if (item.key === 'ui-chat.collapseTiming') {
-    return '自动折叠工具输出';
-  }
-  if (item.key === 'ui-chat.foldedReplies') {
-    return '回复折叠方式';
-  }
-  if (item.key === 'ui-chat.performanceUsage') {
-    return '运行用量显示';
-  }
-  if (item.key === 'ui-chat.linkOpening') {
-    return '链接打开方式';
-  }
-  return item.label;
+  return pureGeneralItemLabel(item.key, item.label);
 }
 
 export function generalItemHint(item: SettingItem): string {
-  if (item.key === 'locale.preference') {
-    return '语言区域代码，例如 zh-CN';
-  }
-  let hint: string = item.hint.replace(`Host 设置项 ${item.key}`, '').trim();
-  while (hint.length > 0) {
-    const tail: string = hint.substring(hint.length - 1);
-    if (tail === ';' || tail === '；' || tail === ',' || tail === '，' || tail === ' ') {
-      hint = hint.substring(0, hint.length - 1).trim();
-    } else {
-      break;
-    }
-  }
-  return hint;
+  return pureGeneralItemHint(item.key, item.hint);
 }
 
 export function generalItemSummary(item: SettingItem): string {
@@ -372,17 +304,19 @@ export function generalItemSummary(item: SettingItem): string {
     for (let i = 0; i < item.choices.length; i++) {
       const choice: SettingChoice = item.choices[i];
       if (choice.value === item.textValue) {
-        return choice.label.length > 0 ? choice.label : choice.value;
+        return pureGeneralChoiceText(item.key, choice.value, choice.label);
       }
     }
     for (let i = 0; i < item.options.length; i++) {
       if (item.options[i] === item.textValue) {
-        return item.options[i];
+        return pureGeneralChoiceText(item.key, item.options[i], item.options[i]);
       }
     }
-    return item.textValue.length > 0 ? item.textValue : '未设置';
+    return item.textValue.length > 0
+      ? pureGeneralChoiceText(item.key, item.textValue, item.textValue) : '未设置';
   }
-  return item.textValue.length > 0 ? item.textValue : '未设置';
+  return item.textValue.length > 0
+    ? pureGeneralSettingValueText(item.key, item.textValue) : '未设置';
 }
 
 export function homeStagedMeta(file: PickedFile): string {

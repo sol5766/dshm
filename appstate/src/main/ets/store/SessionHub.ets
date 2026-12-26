@@ -4708,7 +4708,7 @@ export class SessionHub {
    * `requestId` 由客户端生成，用于把乐观回显与最终落盘消息对上（上游 `SessionPromptRequest`
    * 的 `requestId` 就是为这个用途存在的）。
    */
-  async sendPrompt(text: string): Promise<boolean> {
+  async sendPrompt(text: string, steerWhileBusy: boolean = false): Promise<boolean> {
     this.promptQueuedOffline = false;
     const sessionId: string = this.selectedSessionId;
     if (sessionId.length === 0) {
@@ -4736,7 +4736,8 @@ export class SessionHub {
       this.notify();
       return false;
     }
-    return await this.sendPromptNow(requestId, sessionId, trimmed);
+    const mode: PromptMode = steerWhileBusy && this.running ? PromptMode.STEER : PromptMode.QUEUE;
+    return await this.sendPromptNow(requestId, sessionId, trimmed, mode);
   }
 
   /** 最近一次 sendPrompt 是否进了离线待发队列。 */
@@ -4744,7 +4745,8 @@ export class SessionHub {
     return this.promptQueuedOffline;
   }
 
-  private async sendPromptNow(requestId: string, sessionId: string, text: string): Promise<boolean> {
+  private async sendPromptNow(requestId: string, sessionId: string, text: string,
+    mode: PromptMode = PromptMode.QUEUE): Promise<boolean> {
     // 只把「属于本次会话」的附件带上：会话可能在入队后切换过，
     // 而回执绑定会话——带上别的会话的回执会被 Host 判为未知回执。
     const content: PromptContentPart[] = [textPart(text)];
@@ -4752,7 +4754,7 @@ export class SessionHub {
       content.push(filePart(this.attachmentList[i].receiptId));
     }
     const args: Object | undefined =
-      promptPayload(requestId, sessionId, PromptMode.QUEUE, content, '');
+      promptPayload(requestId, sessionId, mode, content, '');
     if (args === undefined) {
       this.lastError = '兼容面缺少提示词端点的参数契约';
       this.notify();

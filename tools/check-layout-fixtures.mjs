@@ -82,7 +82,9 @@ const PURE_FILES = [
   'dshcompat/src/main/ets/EventShape.ets',
   'appstate/src/main/ets/model/Present.ets',
   // 任务页子智能体花名册（纯函数）：用测试数据验证状态/排序/嵌套/时长，不依赖模型输出
-  'appstate/src/main/ets/model/SubagentRoster.ets'
+  'appstate/src/main/ets/model/SubagentRoster.ets',
+  // 手机端通用设置过滤、中文文案与原生字号换算（纯函数，零依赖）
+  'phone/src/main/ets/mobile/MobileSettingsCopy.ets'
 ];
 
 /** ArkUI 全局的声明补丁：Tokens.ets 用它取系统资源色/符号 */
@@ -292,6 +294,7 @@ const WP = require2('./WebPermission.js');
 const SP = require2('./SpeechPcm.js');
 const CP = require2('./CoreProjection.js');
 const SR = require2('./SubagentRoster.js');
+const MSC = require2('./MobileSettingsCopy.js');
 const t = makeAsserter(selfTest);
 
 console.log('# 布局 fixture 门禁（四形态 + 断点边界 + 让步链）\n');
@@ -2368,6 +2371,83 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   // 无数据：空花名册不生成任何行
   const empty = buildSubagentRoster([], [], 10000);
   t.eq('花名册：空输入 ⇒ 空结果', [empty.rows.length, empty.runningCount, empty.historyCount], [0, 0, 0]);
+}
+
+
+// ══════════════════════════════════════════════════════════════════════════
+// 手机端通用设置：ArkUI 适用性过滤、WebUI 中文文案与原生字号换算
+// ══════════════════════════════════════════════════════════════════════════
+{
+  console.log('\n# 手机端通用设置过滤与中文文案\n');
+  const {
+    generalSettingVisible, generalGroupLabel, generalGroupSummary, generalGroupIconKind,
+    generalItemLabel, generalItemHint, generalChoiceText, generalSettingValueText,
+    conversationBodyFontSize, conversationCodeFontSize, busyEnterSteers
+  } = MSC;
+
+  // 仅保留 ArkUI 原生可生效的三项
+  t.eq('可见：ui-theme.fontSize 保留', generalSettingVisible('ui-theme.fontSize'), true);
+  t.eq('可见：ui-theme.codeFontSize 保留', generalSettingVisible('ui-theme.codeFontSize'), true);
+  t.eq('可见：ui-conversation.busyEnter 保留', generalSettingVisible('ui-conversation.busyEnter'), true);
+  t.eq('隐藏：ui-theme.preference（外观行另有入口）', generalSettingVisible('ui-theme.preference'), false);
+  t.eq('隐藏：终端字号（仅 WebUI 侧栏终端）', generalSettingVisible('ui-theme.terminalFontSize'), false);
+  t.eq('隐藏：正文字体（CSS 字体栈）', generalSettingVisible('ui-theme.textFontFamily'), false);
+  t.eq('隐藏：代码字体（CSS 字体栈）', generalSettingVisible('ui-theme.codeFontFamily'), false);
+  t.eq('隐藏：终端字体（仅 WebUI 侧栏终端）', generalSettingVisible('ui-theme.terminalFontFamily'), false);
+  t.eq('隐藏：区域偏好（仅 WebUI 界面语言）', generalSettingVisible('locale.preference'), false);
+  t.eq('隐藏：并发上传文件数（WebUI 内部配置）', generalSettingVisible('ui-conversation.maxConcurrentFileUploads'), false);
+  t.eq('隐藏：对话显示密度（仅 WebUI 回合折叠）', generalSettingVisible('ui-chat.transcriptView'), false);
+  t.eq('隐藏：工作步骤收起时机', generalSettingVisible('ui-chat.collapseTiming'), false);
+  t.eq('隐藏：收起后显示的回复', generalSettingVisible('ui-chat.foldedReplies'), false);
+  t.eq('隐藏：性能与用量（仅 WebUI 统计条）', generalSettingVisible('ui-chat.performanceUsage'), false);
+  t.eq('隐藏：网页链接默认打开方式（无桌侧栏）', generalSettingVisible('ui-chat.linkOpening'), false);
+  t.eq('隐藏：onboarding 内部状态', generalSettingVisible('ui-onboarding.welcomeNoticeVersion'), false);
+  t.eq('隐藏：默认模型命名空间', generalSettingVisible('agent-default-model.model'), false);
+  t.eq('隐藏：权限命名空间', generalSettingVisible('permission.defaultPreset'), false);
+  t.eq('保留：用户改过的其它 Host 设置仍可显示', generalSettingVisible('agent-loop.maxParallelToolCalls'), true);
+
+  // 分组标题与摘要
+  t.eq('分组：ui-theme 中文标题', generalGroupLabel('ui-theme'), '字体与显示');
+  t.eq('分组：ui-theme 摘要不再提终端', generalGroupSummary('ui-theme'), '会话内容与代码字号');
+  t.eq('分组：ui-conversation 中文标题', generalGroupLabel('ui-conversation'), '会话交互');
+  t.eq('分组：ui-conversation 摘要', generalGroupSummary('ui-conversation'), '繁忙时的发送行为');
+  t.eq('分组：未知标题原样返回', generalGroupLabel('custom-ns'), 'custom-ns');
+  t.eq('分组图标：ui-theme', generalGroupIconKind('ui-theme'), 'general:ui-theme');
+  t.eq('分组图标：ui-conversation', generalGroupIconKind('ui-conversation'), 'general:ui-conversation');
+  t.eq('分组图标：未知回退 general', generalGroupIconKind('ui-chat'), 'general');
+
+  // 文案取自 WebUI zh 字典
+  t.eq('标签：字号大小', generalItemLabel('ui-theme.fontSize', 'Font size'), '字号大小');
+  t.eq('标签：代码字号', generalItemLabel('ui-theme.codeFontSize', 'Code font size'), '代码字号');
+  t.eq('标签：繁忙时的发送行为', generalItemLabel('ui-conversation.busyEnter', 'Busy enter'), '繁忙时的发送行为');
+  t.eq('标签：未知项回退 Host 文案', generalItemLabel('agent-loop.maxParallelToolCalls', 'Max parallel tool calls'), 'Max parallel tool calls');
+  t.eq('说明：字号大小', generalItemHint('ui-theme.fontSize', 'Font size; Host 设置项 ui-theme.fontSize'), '仅影响会话内容的字号');
+  t.eq('说明：代码字号', generalItemHint('ui-theme.codeFontSize', ''), '用于代码块、行内代码与工具输出');
+  t.eq('说明：繁忙时的发送行为', generalItemHint('ui-conversation.busyEnter', ''),
+    '智能体运行时 Enter 键和发送按钮的行为；Cmd/Ctrl+Enter 使用另一行为');
+  t.eq('说明：未知项仍剥离 Host 设置项尾注', generalItemHint('agent-loop.maxParallelToolCalls', '并行工具调用数；Host 设置项 agent-loop.maxParallelToolCalls'),
+    '并行工具调用数');
+  t.eq('选项：queue 排队发送', generalChoiceText('ui-conversation.busyEnter', 'queue', 'queue'), '排队发送');
+  t.eq('选项：steer 插话发送', generalChoiceText('ui-conversation.busyEnter', 'steer', 'steer'), '插话发送');
+  t.eq('选项：未知键回退原显示名', generalChoiceText('custom.choice', 'x', '显示名'), '显示名');
+  t.eq('选项：无显示名回退原值', generalChoiceText('custom.choice', 'x', ''), 'x');
+  t.eq('当前值：字号带 px', generalSettingValueText('ui-theme.fontSize', '14'), '14 px');
+  t.eq('当前值：代码字号带 px', generalSettingValueText('ui-theme.codeFontSize', '11'), '11 px');
+  t.eq('当前值：未知项原样返回', generalSettingValueText('custom.value', 'raw'), 'raw');
+
+  // 原生会话字号换算（Host 默认 14 / 11 → 原生默认 15 / 13）
+  t.eq('字号换算：默认 14 → 15', conversationBodyFontSize('14'), 15);
+  t.eq('字号换算：最大 22 → 23', conversationBodyFontSize('22'), 23);
+  t.eq('字号换算：最小 10 → 11', conversationBodyFontSize('10'), 11);
+  t.eq('字号换算：缺省值回退 15', conversationBodyFontSize(''), 15);
+  t.eq('字号换算：非法文本回退 15', conversationBodyFontSize('abc'), 15);
+  t.eq('代码字号换算：默认 11 → 13', conversationCodeFontSize('11'), 13);
+  t.eq('代码字号换算：最大 16 → 18', conversationCodeFontSize('16'), 18);
+  t.eq('代码字号换算：最小 10 → 12', conversationCodeFontSize('10'), 12);
+  t.eq('代码字号换算：缺省值回退 13', conversationCodeFontSize(''), 13);
+  t.eq('繁忙发送：steer 插话', busyEnterSteers('steer'), true);
+  t.eq('繁忙发送：queue 排队', busyEnterSteers('queue'), false);
+  t.eq('繁忙发送：空值回落排队', busyEnterSteers(''), false);
 }
 
 t.done();

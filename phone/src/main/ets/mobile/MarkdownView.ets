@@ -19,6 +19,10 @@ export struct MarkdownView {
   @Prop codeBackground: string = '#F4F6F9';
   @Prop dividerColor: string = '#E4E7EC';
   @Prop muted: boolean = false;
+  /** 会话正文基准字号（由 Host「字号大小」换算，默认 15） */
+  @Prop bodySize: number = 15;
+  /** 代码块字号（由 Host「代码字号」换算，默认 13） */
+  @Prop codeSize: number = 13;
 
   @State private blocks: MdBlock[] = [];
 
@@ -32,12 +36,27 @@ export struct MarkdownView {
 
   private headingSize(level: number): number {
     if (level <= 1) {
-      return 20;
+      return this.bodySize + 5;
     }
     if (level === 2) {
-      return 18;
+      return this.bodySize + 3;
     }
-    return 16;
+    return this.bodySize + 1;
+  }
+
+  private quoteSize(): number {
+    const size: number = this.bodySize - 2;
+    return size < 11 ? 11 : size;
+  }
+
+  private inlineCodeSize(blockSize: number): number {
+    const base: number = this.codeSize + 1;
+    const relative: number = blockSize - 2;
+    return base > relative ? base : relative;
+  }
+
+  private codeLineHeight(): number {
+    return Math.round(this.codeSize * 1.55);
   }
 
   private bodyColor(): string {
@@ -48,7 +67,8 @@ export struct MarkdownView {
   private blockKey(block: MdBlock, index: number): string {
     let hash: number = 2166136261;
     const raw: string = block.kind + '|' + block.level + '|' + block.ordered + '|' + block.marker
-      + '|' + block.lang + '|' + (block.closed ? '1' : '0') + '|' + block.text;
+      + '|' + block.lang + '|' + (block.closed ? '1' : '0') + '|' + block.text
+      + '|' + this.bodySize + '|' + this.codeSize;
     for (let i = 0; i < raw.length; i++) {
       hash ^= raw.charCodeAt(i);
       hash = (hash * 16777619) >>> 0;
@@ -82,7 +102,7 @@ export struct MarkdownView {
         .strokeWidth(0.5)
         .width('100%')
     } else {
-      this.inlineText(block, 15, FontWeight.Normal, this.bodyColor())
+      this.inlineText(block, this.bodySize, FontWeight.Normal, this.bodyColor())
     }
   }
 
@@ -91,7 +111,7 @@ export struct MarkdownView {
     Text() {
       ForEach(block.spans, (sp: MdSpan) => {
         Span(sp.text)
-          .fontSize(size)
+          .fontSize(sp.code ? this.inlineCodeSize(size) : size)
           .fontWeight(sp.bold ? FontWeight.Bold : weight)
           .fontStyle(sp.italic ? FontStyle.Italic : FontStyle.Normal)
           .fontColor(sp.code ? this.accentColor
@@ -125,8 +145,8 @@ export struct MarkdownView {
           .fontColor(this.secondaryColor)
       }
       Text(block.closed ? block.text : block.text + ' ▌')
-        .fontSize(13)
-        .lineHeight(20)
+        .fontSize(this.codeSize)
+        .lineHeight(this.codeLineHeight())
         .fontFamily('monospace')
         .fontColor(this.bodyColor())
         .width('100%')
@@ -145,12 +165,12 @@ export struct MarkdownView {
   listRow(block: MdBlock) {
     Row({ space: 8 }) {
       Text(block.marker)
-        .fontSize(15)
+        .fontSize(this.bodySize)
         .fontColor(this.accentColor)
         .textAlign(TextAlign.End)
         .width(24)
       Column() {
-        this.inlineText(block, 15, FontWeight.Normal, this.bodyColor())
+        this.inlineText(block, this.bodySize, FontWeight.Normal, this.bodyColor())
       }
       .layoutWeight(1)
     }
@@ -161,7 +181,7 @@ export struct MarkdownView {
   @Builder
   quoteBlock(block: MdBlock) {
     Column() {
-      this.inlineText(block, 13, FontWeight.Normal, this.secondaryColor)
+      this.inlineText(block, this.quoteSize(), FontWeight.Normal, this.secondaryColor)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

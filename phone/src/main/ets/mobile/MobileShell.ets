@@ -188,13 +188,17 @@ import {
 import {
   actionError,
   bottomActionTransition,
+  busyEnterSteers,
   cachedPermissionOptionsForDisk,
   clockLabel,
+  conversationBodyFontSize,
+  conversationCodeFontSize,
   conversationEntryHash,
   conversationEntryHasContent,
   effortDisplayName,
   effortTimeHaptic,
   experimentalPluginModules,
+  generalChoiceText,
   generalGroupIconKind,
   generalGroupLabel,
   generalGroupSummary,
@@ -442,6 +446,9 @@ export struct MobileShell {
   @State private generalItemKey: string = '';
   @State private generalItemDraft: string = '';
   @State private generalItemSwitch: boolean = false;
+  /** 原生会话字号：由 Host 通用设置「字号大小」「代码字号」换算，仅作用于会话内容。 */
+  @State private chatBodyFontSize: number = 15;
+  @State private chatCodeFontSize: number = 13;
   @State private generalRefreshing: boolean = false;
   /** 诊断与日志子页标识：'' = 首页，status = 连接状态，events = 未识别事件，logs = 运行日志。 */
   @State private diagnosticsPage: string = '';
@@ -1135,6 +1142,46 @@ export struct MobileShell {
       }
     }
     return undefined;
+  }
+
+  private settingTextValue(key: string): string {
+    const item: SettingItem | undefined = this.findSettingItem(key);
+    return item === undefined ? '' : item.textValue;
+  }
+
+  /** 从 Host 通用设置派生原生会话字号；设置在缺省或非法时回落到原生默认字号。 */
+  private syncChatTypography(): void {
+    const body: number = conversationBodyFontSize(this.settingTextValue('ui-theme.fontSize'));
+    const code: number = conversationCodeFontSize(this.settingTextValue('ui-theme.codeFontSize'));
+    if (body !== this.chatBodyFontSize) {
+      this.chatBodyFontSize = body;
+    }
+    if (code !== this.chatCodeFontSize) {
+      this.chatCodeFontSize = code;
+    }
+  }
+
+  /** 繁忙时发送是否采用插话（ui-conversation.busyEnter = steer）。 */
+  private busySendSteers(): boolean {
+    return busyEnterSteers(this.settingTextValue('ui-conversation.busyEnter'));
+  }
+
+  private reasoningFontSize(): number {
+    const size: number = this.chatBodyFontSize - 3;
+    return size < 11 ? 11 : size;
+  }
+
+  private reasoningLineHeight(): number {
+    return this.reasoningFontSize() + 6;
+  }
+
+  private toolTextFontSize(): number {
+    const size: number = this.chatCodeFontSize - 1;
+    return size < 11 ? 11 : size;
+  }
+
+  private toolTextLineHeight(): number {
+    return this.toolTextFontSize() + 4;
   }
 
   // ───────────────────────── 功能面板：模型 / 插件 / 会话模式 / 主机 / 设备 / 鸿蒙特性 ─────────────────────────
@@ -2352,6 +2399,7 @@ export struct MobileShell {
     this.modelGroupsReady = false;
     this.snapshotVersion++;
     this.snap = snapshot;
+    this.syncChatTypography();
     this.publishActiveSession(snapshot);
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     this.rebuildTaskRows();
@@ -4126,7 +4174,7 @@ export struct MobileShell {
       }
       return;
     }
-    const ok: boolean = await this.hub.sendPrompt(text);
+    const ok: boolean = await this.hub.sendPrompt(text, this.busySendSteers());
     this.sending = false;
     if (ok) {
       this.draft = '';
@@ -6692,7 +6740,7 @@ export struct MobileShell {
     for (let i = 0; i < entries.length; i++) {
       const entry: ConversationEntry = entries[i];
       const row: ConversationRow = {
-        key: `entry:${this.conversationEntryKey(entry)}`,
+        key: `entry:${this.conversationEntryKey(entry)}:${this.chatBodyFontSize}:${this.chatCodeFontSize}`,
         entry: entry,
         pending: undefined
       };
@@ -8331,8 +8379,8 @@ export struct MobileShell {
           // 气泡样式直接挂在 Text 上：避免 Column 限宽 + 子 Text width 100% 造成宽度反算、
           // 文本溢出气泡左侧（真机旧版出现过白字「1+1」飘在蓝色气泡外）。
           Text(item.body)
-            .fontSize(15)
-            .lineHeight(22)
+            .fontSize(this.chatBodyFontSize)
+            .lineHeight(this.chatBodyFontSize + 7)
             .fontColor('#FFFFFF')
             .padding({ left: 14, right: 14, top: 11, bottom: 11 })
             .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
@@ -8403,8 +8451,8 @@ export struct MobileShell {
                 .borderRadius(10)
                 }
                 Text(item.reasoning)
-                  .fontSize(12)
-                  .lineHeight(18)
+                  .fontSize(this.reasoningFontSize())
+                  .lineHeight(this.reasoningLineHeight())
                   .fontColor(Light.TEXT_SECONDARY)
                   .maxLines(this.isReasoningExpanded(item.id) ? 200 : 3)
                   .textOverflow({ overflow: this.isReasoningExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
@@ -8424,7 +8472,9 @@ export struct MobileShell {
                 secondaryColor: Light.TEXT_SECONDARY,
                 accentColor: Light.ACCENT,
                 codeBackground: Light.SURFACE_ALT,
-                dividerColor: Light.DIVIDER
+                dividerColor: Light.DIVIDER,
+                bodySize: this.chatBodyFontSize,
+                codeSize: this.chatCodeFontSize
               })
             } else if (item.reasoning.length === 0) {
               Text(item.streaming ? '正在思考…' : '（空消息）')
@@ -8479,15 +8529,15 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
           if (item.toolOutput.length > 0) {
             Text(item.toolOutput)
-              .fontSize(12)
-              .lineHeight(18)
+              .fontSize(this.toolTextFontSize())
+              .lineHeight(this.toolTextLineHeight())
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(5)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
           } else if (item.toolArgs.length > 0) {
             Text(item.toolArgs)
-              .fontSize(12)
+              .fontSize(this.toolTextFontSize())
               .fontColor(Light.TEXT_TERTIARY)
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -8515,8 +8565,8 @@ export struct MobileShell {
         }
         .alignItems(VerticalAlign.Center)
         Text(item.body)
-          .fontSize(12)
-          .lineHeight(18)
+          .fontSize(this.reasoningFontSize())
+          .lineHeight(this.reasoningLineHeight())
           .fontColor(Light.TEXT_SECONDARY)
           .maxLines(4)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -8623,8 +8673,8 @@ export struct MobileShell {
         .alignItems(VerticalAlign.Center)
         if (item.toolOutput.length > 0) {
           Text(item.toolOutput)
-            .fontSize(12)
-            .lineHeight(16)
+            .fontSize(this.toolTextFontSize())
+            .lineHeight(this.toolTextLineHeight())
             .fontColor(Light.TEXT_SECONDARY)
             .maxLines(this.isToolExpanded(item.id) ? 200 : 3)
             .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
@@ -8632,7 +8682,7 @@ export struct MobileShell {
             .copyOption(CopyOptions.LocalDevice)
         } else if (item.toolArgs.length > 0) {
           Text(item.toolArgs)
-            .fontSize(12)
+            .fontSize(this.toolTextFontSize())
             .fontColor(Light.TEXT_TERTIARY)
             .maxLines(this.isToolExpanded(item.id) ? 200 : 2)
             .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
@@ -8718,8 +8768,8 @@ export struct MobileShell {
             .borderRadius(10)
             }
             Text(entry.reasoning)
-              .fontSize(12)
-              .lineHeight(18)
+              .fontSize(this.reasoningFontSize())
+              .lineHeight(this.reasoningLineHeight())
               .fontColor(Light.TEXT_SECONDARY)
               .maxLines(this.isReasoningExpanded(entry.id) ? 200 : 4)
               .textOverflow({ overflow: this.isReasoningExpanded(entry.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
@@ -8749,7 +8799,9 @@ export struct MobileShell {
             secondaryColor: Light.TEXT_SECONDARY,
             accentColor: Light.ACCENT,
             codeBackground: Light.SURFACE_ALT,
-            dividerColor: Light.DIVIDER
+            dividerColor: Light.DIVIDER,
+            bodySize: this.chatBodyFontSize,
+            codeSize: this.chatCodeFontSize
           })
         } else if (entry.tools.length === 0 && entry.errors.length === 0) {
           Text(entry.streaming ? '正在思考…' : '（无文本回复）')
@@ -13406,23 +13458,12 @@ export struct MobileShell {
   GeneralSettingRow(item: SettingItem) {
     Row({ space: 8 }) {
       Column({ space: 2 }) {
-        Row({ space: 6 }) {
-          Text(generalItemLabel(item))
-            .fontSize(15)
-            .fontWeight(500)
-            .fontColor(Light.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (item.userSet) {
-            Text('已修改')
-              .fontSize(12)
-              .fontColor(Light.WARNING)
-              .padding({ left: 5, right: 5, top: 1, bottom: 1 })
-              .borderRadius(6)
-              .backgroundColor(Light.WARNING_SOFT)
-          }
-        }
-        .alignItems(VerticalAlign.Center)
+        Text(generalItemLabel(item))
+          .fontSize(15)
+          .fontWeight(500)
+          .fontColor(Light.TEXT)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -13525,25 +13566,17 @@ export struct MobileShell {
               .fontColor(Light.TEXT_SECONDARY)
               .width('100%')
           }
-          if (item.userSet) {
-            Row() {
-              Text('已修改')
-                .fontSize(12)
-                .fontColor(Light.WARNING)
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                .borderRadius(7)
-                .backgroundColor(Light.WARNING_SOFT)
-              Blank()
-              Text(`当前值 ${generalItemSummary(item)}`)
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 170 })
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
+          Row() {
+            Blank()
+            Text(`当前值 ${generalItemSummary(item)}`)
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 170 })
           }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
 
           if (item.kind === SettingKind.TEXT) {
             TextInput({
@@ -13578,17 +13611,12 @@ export struct MobileShell {
               ForEach(item.choices, (choice: SettingChoice, index: number) => {
                 Row({ space: 12 }) {
                   Column({ space: 2 }) {
-                    Text(choice.label.length > 0 ? choice.label : choice.value)
+                    Text(generalChoiceText(item.key, choice.value, choice.label))
                       .fontSize(15)
                       .fontWeight(500)
                       .fontColor(Light.TEXT)
                       .maxLines(2)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    if (choice.label.length > 0 && choice.label !== choice.value) {
-                      Text(choice.value)
-                        .fontSize(12)
-                        .fontColor(Light.TEXT_TERTIARY)
-                    }
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
