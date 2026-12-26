@@ -4538,7 +4538,7 @@
     },
     {
       "name": "desktop_chat_usage_reasoning",
-      "value": "%s tok（其中推理 %s tok）"
+      "value": "（其中推理 %s tok）"
     },
     {
       "name": "desktop_chat_usage_session_title",

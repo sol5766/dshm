@@ -2,7 +2,7 @@
 /**
  * R57-3 门禁（R54-3 §2 R2-07 残余 / R2-15 旧令牌）：UI 残余对齐 WebUI。
  *
- * 受检文件（仅这 6 个）：
+ * 受检文件（6 个 ets + 2 个用量文案资源）：
  *   goalBar    entry/src/main/ets/view/GoalBar.ets
  *   aboutPanel entry/src/main/ets/view/AboutPanel.ets
  *   piAiSheet  entry/src/main/ets/view/PiAiProviderSheet.ets
@@ -47,6 +47,8 @@ const FILES = {
   noticeCard: 'entry/src/main/ets/desktop/DesktopAccountNoticeCard.ets',
   chatUsage: 'entry/src/main/ets/desktop/DesktopChatUsage.ets',
   structEd: 'entry/src/main/ets/view/PluginStructEditor.ets',
+  usageStringsZh: 'entry/src/main/resources/base/element/string.json',
+  usageStringsEn: 'entry/src/main/resources/en_US/element/string.json',
 };
 
 function load() {
@@ -109,6 +111,9 @@ const GOAL_STYLE_END = '\n  }\n}';
 // DesktopChatUsage 锚点
 const USAGE_TITLE = "}.width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 8 })";
 const USAGE_DETAIL = 'Column({ space: 6 }) {';
+const USAGE_PANEL_START = '  private Panel() {';
+const USAGE_PANEL_END = '    }.key(this.popupKey)';
+const USAGE_TOKEN_ROWS_END = '/** Trigger-anchored';
 
 // DesktopAccountNoticeCard 锚点
 const NOTICE_STACK_START = 'if (this.behind >= 2) {';
@@ -125,6 +130,16 @@ const ABOUT_BUILD_START = '\n  build() {\n    if (this.embedded) {';
 
 const DIVIDER_L2 = "Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))";
 
+function stringValue(raw, name) {
+  try {
+    const list = JSON.parse(raw).string;
+    const hit = Array.isArray(list) ? list.find((item) => item && item.name === name) : undefined;
+    return typeof hit?.value === 'string' ? hit.value : '';
+  } catch {
+    return '';
+  }
+}
+
 export function judge(data) {
   const structEd = String(data?.structEd ?? '');
   const goalBar = String(data?.goalBar ?? '');
@@ -132,6 +147,8 @@ export function judge(data) {
   const noticeCard = String(data?.noticeCard ?? '');
   const piAiSheet = String(data?.piAiSheet ?? '');
   const aboutPanel = String(data?.aboutPanel ?? '');
+  const usageStringsZh = String(data?.usageStringsZh ?? '');
+  const usageStringsEn = String(data?.usageStringsEn ?? '');
   const fails = [];
   const need = (area, ok, msg) => { if (!ok) fails.push(`[${area}] ${msg}`); };
 
@@ -216,6 +233,24 @@ export function judge(data) {
     && chatUsage.includes('.onKeyEvent((event: KeyEvent): boolean => this.handleKey(event))')
     && chatUsage.includes('.accessibilityText(this.title)'),
   'ChatUsage 焦点/键盘/滚动边缘/a11y 回退');
+  const usagePanel = sliceBetween(chatUsage, USAGE_PANEL_START, [USAGE_PANEL_END]);
+  need('R2-15', usagePanel.length > 0, '找不到 DesktopChatUsage Panel 区间');
+  need('R2-15', usagePanel.includes('Row({ space: 16 }) {') && usagePanel.includes('this.TitleGlyph()')
+    && chatUsage.includes('private TitleGlyph() {\n    Image(this.glyph).width(14).height(14)'),
+  'ChatUsage 弹层标题应为 gap 16、标题图标 14（stat-dialog.module.css .title gap:16 / .titleLabel svg 14）');
+  need('R2-15', usagePanel.includes('.fontSize(Fs.CAPTION).lineHeight(18).fontWeight(FontWeight.Medium)'),
+    'ChatUsage 弹层标题应继承面板 line-height 18（stat-dialog.module.css .panel）');
+  need('R2-15', chatUsage.includes('reasoning?: Resource;')
+    && chatUsage.includes("private detailReasoning(id: string): ResourceStr {\n    return this.detailRows.find((row: ChatUsageDetail): boolean => row.id === id)?.reasoning ?? '';\n  }")
+    && usagePanel.includes('Span(this.detailValue(row.id))')
+    && usagePanel.includes("Span(this.detailReasoning(row.id)).fontColor($r('sys.color.font_tertiary'))")
+    && !usagePanel.includes('row.reasoning')
+    && sliceBetween(chatUsage, 'function tokenRows', [USAGE_TOKEN_ROWS_END])
+      .includes("reasoning: $r('app.string.desktop_chat_usage_reasoning', desktopChatExactTokens(reasoning))"),
+  'ChatUsage 输出行推理后缀应按 id 取最新 detailRows（显隐/数值随用量刷新）并独立为 tertiary Span（stat-dialog.module.css .reasoning）');
+  need('R2-15', stringValue(usageStringsZh, 'desktop_chat_usage_reasoning') === '（其中推理 %s tok）'
+    && stringValue(usageStringsEn, 'desktop_chat_usage_reasoning') === ' (%s tok reasoning)',
+  'ChatUsage 推理后缀文案应为独立后缀（原版 message.turnUsage.reasoning）');
 
   // ── R2-15：DesktopAccountNoticeCard 前景材质不可用回退 input-major → layer2 ─────────────────
   need('R2-15', noticeCard.includes(".backgroundColor(controlMaterial() === undefined ? $r('app.color.desktop_surface_layer2') : undefined)"),
@@ -355,6 +390,31 @@ function selfTest(data) {
       mutate: (d) => ({
         chatUsage: d.chatUsage.replace(/this\.turn \? 4 : 6/g, '6'),
       }),
+    },
+    {
+      name: 'R2-15 ChatUsage 标题图标回退 15',
+      expect: /\[R2-15\]/,
+      mutate: (d) => ({ chatUsage: d.chatUsage.replace(
+        'Image(this.glyph).width(14).height(14)', 'Image(this.glyph).width(this.iconSize).height(this.iconSize)') }),
+    },
+    {
+      name: 'R2-15 ChatUsage 推理后缀回退 secondary 同色',
+      expect: /\[R2-15\]/,
+      mutate: (d) => ({ chatUsage: d.chatUsage.replace(
+        "Span(this.detailReasoning(row.id)).fontColor($r('sys.color.font_tertiary'))",
+        'Span(this.detailReasoning(row.id))') }),
+    },
+    {
+      name: 'R2-15 ChatUsage 推理后缀退回旧 row 直读（显隐/变更不刷新）',
+      expect: /\[R2-15\]/,
+      mutate: (d) => ({ chatUsage: d.chatUsage.replace(
+        "Span(this.detailReasoning(row.id)).fontColor($r('sys.color.font_tertiary'))",
+        "if (row.reasoning !== undefined) Span(row.reasoning).fontColor($r('sys.color.font_tertiary'))") }),
+    },
+    {
+      name: 'R2-15 ChatUsage 推理后缀文案回退合并 %s tok',
+      expect: /\[R2-15\]/,
+      mutate: (d) => ({ usageStringsZh: d.usageStringsZh.replace('（其中推理 %s tok）', '%s tok（其中推理 %s tok）') }),
     },
     {
       name: 'R2-15 AccountNoticeCard 回退底回退 workspace_panel',

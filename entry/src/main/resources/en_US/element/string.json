@@ -4418,7 +4418,7 @@
     },
     {
       "name": "desktop_chat_usage_reasoning",
-      "value": "%s tok (%s tok reasoning)"
+      "value": " (%s tok reasoning)"
     },
     {
       "name": "desktop_chat_usage_session_title",

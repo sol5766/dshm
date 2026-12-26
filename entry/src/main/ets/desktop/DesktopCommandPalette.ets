@@ -12,6 +12,7 @@ import { desktopFocusBox } from './DesktopFocus';
 const PALETTE_FONT_BADGE: number = 8;
 const PALETTE_LINE_BADGE: number = 10;
 const PALETTE_LINE_SKILL_GROUP: number = 15;
+const PALETTE_LINE_POPUP_MICRO: number = 15;
 const PALETTE_LINE_MICRO: number = 16;
 const PALETTE_LINE_COMPACT: number = 20;
 const PALETTE_LINE_CAPTION: number = 18;
@@ -143,6 +144,72 @@ export struct DesktopCommandPalette {
     return this.rowFocusKey(0);
   }
 
+  /** 模型 / 权限子页承载 PopupSelectView；其余视图保留原弹层与警告条口径。 */
+  private popupSelectView(): boolean {
+    return this.viewMode === 'model' || this.viewMode === 'permission';
+  }
+
+  /** R420 实测：PopupSelectView 11 号文案实际行盒 15，旧视图仍为 16。 */
+  private microLineHeight(): number {
+    return this.popupSelectView() ? PALETTE_LINE_POPUP_MICRO : PALETTE_LINE_MICRO;
+  }
+
+  private errorStripPadding(): Padding {
+    if (this.popupSelectView()) {
+      const popupPadding: Padding = { left: 7, right: 7, top: 5, bottom: 5 };
+      return popupPadding;
+    }
+    const warningPadding: Padding = { left: 7, right: 7, top: 6, bottom: 6 };
+    return warningPadding;
+  }
+
+  private errorStripRadius(): number {
+    return this.popupSelectView() ? 0 : Radius.M;
+  }
+
+  private errorStripFill(): ResourceColor {
+    return this.popupSelectView() ? Color.Transparent : $r('app.color.desktop_surface_hover_danger');
+  }
+
+  private retryHeight(): Length {
+    return this.popupSelectView() ? 21 : 'auto';
+  }
+
+  private retryPadding(): Padding {
+    if (this.popupSelectView()) {
+      const popupPadding: Padding = { left: 7, right: 7, top: 2, bottom: 2 };
+      return popupPadding;
+    }
+    const legacyPadding: Padding = { left: 0, right: 0, top: 0, bottom: 0 };
+    return legacyPadding;
+  }
+
+  private retryFontWeight(): number {
+    return this.popupSelectView() ? 400 : 600;
+  }
+
+  private retryFontColor(): ResourceColor {
+    return this.popupSelectView() ? $r('app.color.desktop_surface_label_primary') :
+      $r('app.color.desktop_state_error_primary');
+  }
+
+  private retryRadius(): number {
+    return this.popupSelectView() ? Radius.S : Radius.M;
+  }
+
+  private retryBorder(): BorderOptions {
+    if (this.popupSelectView()) {
+      const popupBorder: BorderOptions = { width: 0.5, color: $r('app.color.desktop_hairline_l1') };
+      return popupBorder;
+    }
+    const legacyBorder: BorderOptions = { width: 0 };
+    return legacyBorder;
+  }
+
+  private retryHoverEffect(): HoverEffect {
+    return this.popupSelectView() ? HoverEffect.None : HoverEffect.Auto;
+  }
+
   /**
    * 子菜单滚动区可用高度：MenuView(400) / PopupSelectView(320) 的卡片上限包含 4vp 内边距与
    * 搜索、面包屑、加载 / 错误等不可滚动头部，列表只拿剩余高度，总卡高不再越过设计上限。
@@ -153,7 +220,7 @@ export struct DesktopCommandPalette {
     if (this.viewMode === 'model' || this.viewMode === 'permission') { used += 31; }
     if (this.viewMode === 'reference' && this.crumbs.length > 0) { used += 30; }
     if (this.loading) { used += 28; }
-    if (this.error || this.skillError) { used += 28; }
+    if (this.error || this.skillError) { used += this.popupSelectView() ? 31 : 28; }
     return Math.max(160, cap - used);
   }
 
@@ -649,7 +716,7 @@ export struct DesktopCommandPalette {
               }
             }.flexShrink(1).alignItems(VerticalAlign.Center)
             if (this.detailVisible(row)) {
-              Text(row.detail).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
+              Text(row.detail).fontSize(Fs.MICRO).lineHeight(this.microLineHeight())
                 .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).textAlign(TextAlign.Start)
             }
@@ -786,19 +853,22 @@ export struct DesktopCommandPalette {
             .width(20).height(20).margin(4).color($r('sys.color.font_tertiary'))
         }
         if (this.error || this.skillError) {
-          // WebUI ModelSelect.module.css `.error/.warning`：padding 6px 7px、radius 12、
-          // 危险底、state-error-primary、11/16；`.retry` 无描边、600。
+          // 模型/权限对齐 PopupSelectView `.error/.retry`（R420：外盒 31、5/7 无底无圆角、文案 15 行盒、
+          // retry 21 高 2/7、0.5 l1 描边、radius 8、primary/400、无 hover wash）；其余视图保留原警告条。
           Row({ space: 6 }) {
             Text(this.error || $r('app.string.desktop_skills_failed'))
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogError' : 'desktopSlashLoadError')
-              .fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+              .fontSize(Fs.MICRO).lineHeight(this.microLineHeight())
+              .fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
             Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')
-              .fontSize(Fs.MICRO).fontWeight(600).fontColor($r('app.color.desktop_state_error_primary'))
+              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())
               .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick(this.onRetry).padding(0).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
-          }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
-          .backgroundColor($r('app.color.desktop_surface_hover_danger'))
+              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())
+              .hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())
+              .backgroundColor(Color.Transparent)
+          }.width('100%').padding(this.errorStripPadding()).borderRadius(this.errorStripRadius())
+          .backgroundColor(this.errorStripFill())
         } else if (!this.loading && this.rows.length === 0) {
           if (this.viewMode === 'model' && this.visibleModelFailures().length > 0) {
             this.ModelFailureList()

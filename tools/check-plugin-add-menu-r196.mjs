@@ -89,6 +89,14 @@ export function judge(sources) {
     '✗ 关闭后未把焦点还给触发器 desktopPluginAddMore');
   need(addMenu.includes('KeyCode.KEYCODE_ESCAPE') && addMenu.includes('private popupKey(event: KeyEvent): boolean {'),
     '✗ 添加菜单 Esc 关闭路径丢失');
+  // R418：物理 Esc / 方向键在部分设备只走 onKeyEvent、另一些只走 pre-IME（同 DesktopNativePluginSurface.commandCloseRow）。
+  need(addMenu.includes('.onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))') &&
+    addMenu.includes('.onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))'),
+    '✗ 添加菜单弹层按键未同时接住 onKeyPreIme 与 onKeyEvent');
+  need(addMenu.includes('private moveNativeRowFocus(step: number): boolean {') &&
+    addMenu.includes('private moveNativeRowFocusEdge(toLast: boolean): boolean {') &&
+    addMenu.includes('private contributionsPresent(): boolean {'),
+    '✗ 添加菜单键盘边界（原生行 / 贡献区 / ArkWeb 持焦）逻辑丢失');
 
   // P0.2 限高链路 + 内部滚动（宽度公式保持 R193 不变）
   need(addMenu.includes('@Prop viewportHeight: number = 0;'), '✗ 添加菜单缺少 viewportHeight prop');
@@ -347,6 +355,10 @@ function selfTestMutations(sources) {
   push('R193 宽度公式被改动', (src) => src.replace(
     'Math.max(1, Math.min(320, this.viewportWidth - 48))',
     'Math.max(1, Math.min(360, this.viewportWidth - 32))'));
+
+  // ⑤ 弹层丢掉 onKeyEvent 路径（只剩 pre-IME）：静态契约判红
+  push('添加菜单弹层去掉 onKeyEvent 按键路径', (src) => src.replace(
+    '      .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))\n', ''));
 
   const results = [];
   for (const mutation of mutations) {

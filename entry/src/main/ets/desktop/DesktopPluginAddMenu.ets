@@ -372,6 +372,8 @@ export struct DesktopPluginAddMenu {
         this.scheduleMenuFocus();
       })
       .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
+      // 物理 Esc / 方向键在部分设备只走 onKeyEvent 或只走 pre-IME（同 DesktopNativePluginSurface.commandCloseRow），两条路径都接住。
+      .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))
   }
 
   build() {

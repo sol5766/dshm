@@ -851,3 +851,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 合成 QA 临时页复用实际会话组件，断开发送与上传，带一项合成附件。加号弹层距输入卡 8 个设备像素。「文件 file」与「模型 model」均显示图标，指令标签不带斜杠，鼠标与方向键切换始终单项选中。
 - 原版用真实打包 React PopupSelectView 实测模型与权限，搜索框 26 CSS px、空态 30，原生对齐。平板只验模型，搜索框 50 个设备像素、空态 56 个设备像素，输入 `388` 后按 ↓ 仍保留搜索焦点。已恢复普通 QA 工作台。另改会话头、附件重试与翻页、消息操作及重命名与移除弹窗，未逐项真机实测。tablet 与 default 调试构建验包通过，86 项专项检查通过。
 - R41 主检与自检仍失败，8 处仅迁移行号，原 91 条无增减。未重跑全量和 phone，跳过动效、物理旋转与 PC 发布 Profile。证据为 `dist/acceptance/r388-verify/fixture/acceptance.json`、`dist/acceptance/r411-verify/add-menu-contrast.json`、`dist/acceptance/r414-add-geometry/result.json` 与 `dist/acceptance/r402-popup-real/evidence.json`。
+
+**R418–R430 模型错误提示、用量浮层与混合菜单**
+
+- 在 Edge 离线模型场景下，真实打包的 PopupSelectView 依次经历失败、重试、加载、成功。原生模型和权限错误单行高 31 vp，重试按钮高 21 vp，说明行高 15 vp，保留其他视图的样式。
+- 用量浮层标题间距 16 vp，图标 14 vp。推理计数使用次要色，并随最新数据更新。插件添加菜单补接常规键盘事件，覆盖未经过输入法预处理的按键。
+- tablet/default 调试构建、验包和 24 项专项检查通过。R41 重试按钮改为专门检查，6 个负例通过。基线 91 条旧诊断仍失败，无新增。本轮未做真机验收、phone 构建或全量回归，跳过动效、物理旋转和 PC 发布 Profile。
+- 独立发现真实打包 Menu 与合成第三方混排时，隐藏原版按钮会干扰键盘环绕，且首次挂载自动聚焦落空。r423+r428 仅是离线候选、未合入，待核验 ArkWeb 是否会抢原生首焦。证据见 `dist/acceptance/r420-real-failure/evidence.json` 和 `dist/acceptance/r428-early/r428-result.json`。

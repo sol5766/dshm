@@ -16,6 +16,7 @@ interface ChatUsageDetail {
   id: string;
   label: Resource;
   value: ResourceStr;
+  reasoning?: Resource;
 }
 
 function exactTokens(value: number): Resource {
@@ -68,9 +69,12 @@ function tokenRows(input: number, output: number, hit: string, read?: number, wr
   if (write !== undefined) {
     rows.push({ id: 'write', label: $r('app.string.desktop_trace_cache_write'), value: exactTokens(write) });
   }
-  rows.push({ id: 'output', label: $r('app.string.desktop_trace_output_tokens'),
-    value: reasoning === undefined ? exactTokens(output) :
-      $r('app.string.desktop_chat_usage_reasoning', desktopChatExactTokens(output), desktopChatExactTokens(reasoning)) });
+  if (reasoning === undefined) {
+    rows.push({ id: 'output', label: $r('app.string.desktop_trace_output_tokens'), value: exactTokens(output) });
+  } else {
+    rows.push({ id: 'output', label: $r('app.string.desktop_trace_output_tokens'), value: exactTokens(output),
+      reasoning: $r('app.string.desktop_chat_usage_reasoning', desktopChatExactTokens(reasoning)) });
+  }
   return rows;
 }
 
@@ -272,9 +276,19 @@ struct DesktopChatUsagePill {
     return this.detailRows.find((row: ChatUsageDetail): boolean => row.id === id)?.value ?? '';
   }
 
+  private detailReasoning(id: string): ResourceStr {
+    return this.detailRows.find((row: ChatUsageDetail): boolean => row.id === id)?.reasoning ?? '';
+  }
+
   @Builder
   private Glyph() {
     Image(this.glyph).width(this.iconSize).height(this.iconSize).supportSvg2(true).draggable(false)
+      .accessibilityLevel('no')
+  }
+
+  @Builder
+  private TitleGlyph() {
+    Image(this.glyph).width(14).height(14).supportSvg2(true).draggable(false)
       .accessibilityLevel('no')
   }
 
@@ -299,13 +313,13 @@ struct DesktopChatUsagePill {
     Scroll() {
       // stat-dialog.module.css:44-57：标题下 8 → 标题分隔线 0.5 → 分隔线下 10，正文 12/18。
       Column() {
-        Row({ space: 10 }) {
+        Row({ space: 16 }) {
           Row({ space: 6 }) {
-            this.Glyph()
-            Text(this.title).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
+            this.TitleGlyph()
+            Text(this.title).fontSize(Fs.CAPTION).lineHeight(18).fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary')).flexShrink(1)
           }.layoutWeight(1)
-          Text(this.titleValue).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
+          Text(this.titleValue).fontSize(Fs.CAPTION).lineHeight(18).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
         }.width('100%').alignItems(VerticalAlign.Top).margin({ bottom: 8 })
         Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
@@ -314,7 +328,10 @@ struct DesktopChatUsagePill {
             Row({ space: 16 }) {
               Text(row.label).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
                 .layoutWeight(1).maxLines(2)
-              Text(this.detailValue(row.id)).key(this.popupKey + '-' + row.id)
+              Text() {
+                Span(this.detailValue(row.id))
+                Span(this.detailReasoning(row.id)).fontColor($r('sys.color.font_tertiary'))
+              }.key(this.popupKey + '-' + row.id)
                 .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary')).textAlign(TextAlign.End)
                 .constraintSize({ maxWidth: Math.max(100, Math.min(220, this.availableWidth * 0.56)) })
                 .wordBreak(WordBreak.BREAK_WORD)

@@ -23,6 +23,8 @@
  *   C9 行集 / 面包屑 / drill / 卸载清理 drillHovered；保留既有 scheduleRestoreFocus 父行焦点恢复。
  *   C10 模型/权限子页搜索框 26 高 / 透明 / 12 号 / label-primary / padding 5 7 / margin 2 3 / radius 12，
  *      搜索开销 31；空态 12/16 tertiary 上下 7（外盒 30），仅限 model/permission，不波及 commands/reference。
+ *   C11 R420：模型/权限错误条 5/7 无底无圆角、开销 31，文案与说明 11 号 15 行盒；唯一原重试 Button
+ *      条件复用为高 21 / 2 7 / 0.5 l1 / radius 8 / primary 400 / 无 hover，并保留旧视图样式与动作/焦点。
  *
  * 退出码：0 通过；1 契约失败；3 前置源码缺失。
  * 用法：
@@ -463,6 +465,66 @@ function judge(sources) {
       statusBlock.includes(statusPadding),
     '空态提示未按 R402 对齐：仅模型/权限子页 12/16 tertiary（外盒 30），其余视图保持原样');
 
+  // ── C11 R420 真实打包实测：模型/权限错误条、唯一重试按钮与说明行高（其余视图保留旧样式）──
+  const errorStart = palette.indexOf('if (this.error || this.skillError) {');
+  const errorStop = errorStart < 0 ? -1 : palette.indexOf('} else if (!this.loading && this.rows.length === 0) {', errorStart);
+  const errorBlock = errorStart < 0 || errorStop < 0 ? '' : palette.slice(errorStart, errorStop);
+  const retryButton = errorBlock.slice(errorBlock.indexOf('Button($r(\'app.string.desktop_common_retry\')'));
+  const detailBlock = palette.slice(
+    palette.indexOf('Text(row.detail).fontSize(Fs.MICRO).lineHeight(this.microLineHeight())'),
+    palette.indexOf('Text(row.detail).fontSize(Fs.MICRO).lineHeight(this.microLineHeight())') + 90);
+  need(problems, 'C11',
+    sliceMethod(palette, 'private popupSelectView(): boolean').includes(
+      "return this.viewMode === 'model' || this.viewMode === 'permission';") &&
+      sliceMethod(palette, 'private microLineHeight(): number').includes(
+        'return this.popupSelectView() ? PALETTE_LINE_POPUP_MICRO : PALETTE_LINE_MICRO;') &&
+      palette.includes('const PALETTE_LINE_POPUP_MICRO: number = 15;') &&
+      errorBlock.includes('Row({ space: 6 })') &&
+      errorBlock.includes('.fontSize(Fs.MICRO).lineHeight(this.microLineHeight())') &&
+      errorBlock.includes(".fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)") &&
+      detailBlock.includes('.lineHeight(this.microLineHeight())'),
+    '模型/权限错误文案与说明未按 R420 实测 11 号 15 行盒 / 错误色 / gap 6，或未保留旧视图 16 行高');
+  need(problems, 'C11',
+    sliceMethod(palette, 'private errorStripPadding(): Padding').includes(
+      '{ left: 7, right: 7, top: 5, bottom: 5 }') &&
+      sliceMethod(palette, 'private errorStripPadding(): Padding').includes(
+        '{ left: 7, right: 7, top: 6, bottom: 6 }') &&
+      sliceMethod(palette, 'private errorStripRadius(): number').includes('? 0 : Radius.M') &&
+      sliceMethod(palette, 'private errorStripFill(): ResourceColor').includes(
+        "Color.Transparent : $r('app.color.desktop_surface_hover_danger')") &&
+      errorBlock.includes('.padding(this.errorStripPadding()).borderRadius(this.errorStripRadius())') &&
+      errorBlock.includes('.backgroundColor(this.errorStripFill())') &&
+      sliceMethod(palette, 'private listMaxHeight(): number').includes(
+        'used += this.popupSelectView() ? 31 : 28;'),
+    '错误条未对齐 R420：PopupSelectView 5/7 无底无圆角开销 31；或旧视图 6/7 危险底圆角 12 被破坏');
+  need(problems, 'C11',
+    (errorBlock.match(/Button\(\$r\('app\.string\.desktop_common_retry'/g) || []).length === 1 &&
+      retryButton.includes('.key(this.viewMode === \'permission\' ? \'desktopPermissionCatalogRetry\' : \'desktopSlashRetry\')') &&
+      retryButton.includes('.fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())') &&
+      retryButton.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)') &&
+      retryButton.includes('.onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())') &&
+      retryButton.includes('.hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())') &&
+      retryButton.includes('.backgroundColor(Color.Transparent)'),
+    '重试按钮必须保持唯一原 Button（R41 未声明高度旧记录不得重复），保留 key / 动作 / 焦点环与条件属性复用');
+  need(problems, 'C11',
+    sliceMethod(palette, 'private retryHeight(): Length').includes("? 21 : 'auto'") &&
+      sliceMethod(palette, 'private retryPadding(): Padding').includes(
+        '{ left: 7, right: 7, top: 2, bottom: 2 }') &&
+      sliceMethod(palette, 'private retryPadding(): Padding').includes(
+        'const legacyPadding: Padding = { left: 0, right: 0, top: 0, bottom: 0 };') &&
+      sliceMethod(palette, 'private retryFontWeight(): number').includes('? 400 : 600') &&
+      sliceMethod(palette, 'private retryFontColor(): ResourceColor').includes(
+        "$r('app.color.desktop_surface_label_primary') :\n      $r('app.color.desktop_state_error_primary')") &&
+      sliceMethod(palette, 'private retryRadius(): number').includes('? Radius.S : Radius.M') &&
+      sliceMethod(palette, 'private retryHoverEffect(): HoverEffect').includes('? HoverEffect.None : HoverEffect.Auto'),
+    '重试按钮未对齐 R420 实测：高 21、2/7、11 号 primary 400、radius 8、无 hover；或旧视图 600/错误色/Auto 被破坏');
+  need(problems, 'C11',
+    sliceMethod(palette, 'private retryBorder(): BorderOptions').includes(
+      "const popupBorder: BorderOptions = { width: 0.5, color: $r('app.color.desktop_hairline_l1') };") &&
+      sliceMethod(palette, 'private retryBorder(): BorderOptions').includes(
+        'const legacyBorder: BorderOptions = { width: 0 };'),
+    '重试按钮描边未区分：PopupSelectView 0.5 l1、旧视图无描边');
+
   problems.push(...replayBehavior(palette));
 
   return problems;
@@ -549,6 +611,44 @@ function selfTestMutations(sources) {
   push('空态行高颜色回退 12/18', (src) => src.replace(
     ".lineHeight(this.viewMode === 'model' || this.viewMode === 'permission' ? PALETTE_LINE_MICRO : PALETTE_LINE_CAPTION)\n              .fontColor(this.viewMode === 'model' || this.viewMode === 'permission' ?\n                $r('app.color.desktop_surface_label_tertiary') : $r('sys.color.font_tertiary'))",
     ".lineHeight(PALETTE_LINE_CAPTION)\n              .fontColor($r('sys.color.font_tertiary'))"));
+
+  // ⑰ R420 文案 / 说明行盒退回 16：C11 判红。
+  push('11 号文案行盒退回 16', (src) => src.replace(
+    'return this.popupSelectView() ? PALETTE_LINE_POPUP_MICRO : PALETTE_LINE_MICRO;',
+    'return this.popupSelectView() ? PALETTE_LINE_MICRO : PALETTE_LINE_MICRO;'));
+
+  // ⑱ 错误条退回危险底 / 圆角：C11 判红。
+  push('错误条退回危险底与圆角', (src) => src.replace(
+    "return this.popupSelectView() ? 0 : Radius.M;", 'return Radius.M;').replace(
+    "return this.popupSelectView() ? Color.Transparent : $r('app.color.desktop_surface_hover_danger');",
+    "return $r('app.color.desktop_surface_hover_danger');"));
+
+  // ⑲ 错误条开销退回 28：C11 判红。
+  push('错误条开销退回 28', (src) => src.replace(
+    'used += this.popupSelectView() ? 31 : 28;', 'used += 28;'));
+
+  // ⑳ 重试按钮拆成两个 Button（R41 重复风险）：C11 判红。
+  push('重试按钮拆分为重复声明', (src) => src.replace(
+    "Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')\n              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())\n              .hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())\n              .backgroundColor(Color.Transparent)",
+    "Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')\n              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())\n              .hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())\n              .backgroundColor(Color.Transparent)\n            Button($r('app.string.desktop_common_retry'))"));
+
+  // ㉑ 重试高度 / 内距 / 描边回退：C11 判红。
+  push('重试按钮高度内距描边回退', (src) => src.replace("? 21 : 'auto'", "? 20 : 'auto'").replace(
+    '{ left: 7, right: 7, top: 2, bottom: 2 }', '{ left: 7, right: 7, top: 3, bottom: 3 }').replace(
+    "const popupBorder: BorderOptions = { width: 0.5, color: $r('app.color.desktop_hairline_l1') };",
+    'const popupBorder: BorderOptions = { width: 0 };'));
+
+  // ㉒ 重试字重 / 颜色 / 圆角 / hover 回退，或旧视图语义被改：C11 判红。
+  push('重试按钮样式与旧视图语义回退', (src) => src.replace('? 400 : 600', '? 600 : 600').replace(
+    "? $r('app.color.desktop_surface_label_primary') :\n      $r('app.color.desktop_state_error_primary')",
+    "? $r('app.color.desktop_state_error_primary') :\n      $r('app.color.desktop_state_error_primary')").replace(
+    '? Radius.S : Radius.M', '? Radius.M : Radius.M').replace(
+    '? HoverEffect.None : HoverEffect.Auto', '? HoverEffect.Auto : HoverEffect.Auto'));
+
+  // ㉓ 重试动作 / 焦点环丢失：C11 判红。
+  push('重试动作或焦点环丢失', (src) => src.replace(
+    '.focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight())',
+    '.focusBox(desktopFocusBox()).height(this.retryHeight())'));
 
   const results = [];
   for (const mutation of mutations) {
