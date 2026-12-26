@@ -25,13 +25,42 @@ export struct MarkdownView {
   @Prop codeSize: number = 13;
 
   @State private blocks: MdBlock[] = [];
+  private blockVersions: number[] = [];
+  private textVersion: number = 0;
 
   aboutToAppear(): void {
-    this.blocks = parseMarkdown(this.text);
+    this.updateBlocks();
   }
 
   onTextChanged(): void {
-    this.blocks = parseMarkdown(this.text);
+    this.updateBlocks();
+  }
+
+  // 解析器由块原文确定行内样式。只保存当前视图每块的版本号，不留历史正文。
+  private updateBlocks(): void {
+    const next: MdBlock[] = parseMarkdown(this.text);
+    const previous: MdBlock[] = this.blocks;
+    const versions: number[] = [];
+    this.textVersion++;
+    for (let i = 0; i < next.length; i++) {
+      const unchanged: boolean = i < previous.length && this.sameBlock(previous[i], next[i]);
+      versions.push(unchanged ? this.blockVersions[i] : this.textVersion);
+    }
+    this.blockVersions = versions;
+    this.blocks = next;
+  }
+
+  private sameBlock(a: MdBlock, b: MdBlock): boolean {
+    return a.kind === b.kind && a.level === b.level && a.ordered === b.ordered
+      && a.marker === b.marker && a.lang === b.lang && a.closed === b.closed && a.text === b.text;
+  }
+
+  private isPlainText(block: MdBlock): boolean {
+    if (block.spans.length !== 1) {
+      return false;
+    }
+    const span: MdSpan = block.spans[0];
+    return !span.bold && !span.italic && !span.code && !span.strike && span.href.length === 0;
   }
 
   private headingSize(level: number): number {
@@ -63,24 +92,16 @@ export struct MarkdownView {
     return this.muted ? this.secondaryColor : this.textColor;
   }
 
-  /** 块键：内容变化时键变化，ArkUI 才会重建对应块的样式（流式追加场景）。 */
-  private blockKey(block: MdBlock, index: number): string {
-    let hash: number = 2166136261;
-    const raw: string = block.kind + '|' + block.level + '|' + block.ordered + '|' + block.marker
-      + '|' + block.lang + '|' + (block.closed ? '1' : '0') + '|' + block.text
-      + '|' + this.bodySize + '|' + this.codeSize;
-    for (let i = 0; i < raw.length; i++) {
-      hash ^= raw.charCodeAt(i);
-      hash = (hash * 16777619) >>> 0;
-    }
-    return `${index}:${block.kind}:${hash.toString(16)}`;
+  /** ForEach 枚举键时不再拼接、逐字扫描正文，追加时保留未变块。 */
+  private blockKey(index: number): string {
+    return `${index}:${this.blockVersions[index]}:${this.bodySize}:${this.codeSize}`;
   }
 
   build() {
     Column({ space: 8 }) {
-      ForEach(this.blocks, (block: MdBlock, index: number) => {
+      ForEach(this.blocks, (block: MdBlock) => {
         this.blockView(block)
-      }, (block: MdBlock, index: number) => this.blockKey(block, index))
+      }, (_block: MdBlock, index: number) => this.blockKey(index))
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -108,6 +129,23 @@ export struct MarkdownView {
 
   @Builder
   inlineText(block: MdBlock, size: number, weight: FontWeight, color: string) {
+    if (this.isPlainText(block)) {
+      // 使用已处理转义的片段；普通文字无需额外的 Span、ForEach 和点击回调。
+      Text(block.spans[0].text)
+        .fontSize(size)
+        .fontWeight(weight)
+        .fontColor(color)
+        .lineHeight(size * 1.55)
+        .width('100%')
+        .textAlign(TextAlign.Start)
+        .copyOption(CopyOptions.LocalDevice)
+    } else {
+      this.richTextBlock(block, size, weight, color)
+    }
+  }
+
+  @Builder
+  richTextBlock(block: MdBlock, size: number, weight: FontWeight, color: string) {
     Text() {
       ForEach(block.spans, (sp: MdSpan) => {
         Span(sp.text)

@@ -20,9 +20,21 @@ function checkView(page, component) {
   assert.match(pending, /multiSelect: item\.multiSelect,/);
   assert.match(pending, /allowFreeText: item\.allowFreeText,/);
   assert.match(pending, /return this\.hub\.answerQuestion\(item\.id, selected, custom\)/);
-  const conversation = page.slice(page.indexOf('  ConversationView() {'));
-  assert.match(conversation, /if \(this\.snap\.trajectory\.length === 0 && this\.pendingForSelected\(\)\.length === 0\)/,
-    '空轨迹有待答时必须保留会话列表');
+  const conversation = page.match(/^  ConversationView\(\) \{[\s\S]*?^  \}/m)?.[0] ?? '';
+  // 取出实际分支条件。加载中和空态均不能覆盖已有审批或提问。
+  const branches = conversation.match(/if\s*\(([^\n]+)\)\s*\{\s*LoadingProgress\(\)[\s\S]*?\}\s*else if\s*\(([^\n]+)\)\s*\{\s*Column\([\s\S]*?\}\s*else\s*\{\s*List\([\s\S]*?LazyForEach\(this\.conversationRowSource,/);
+  assert(branches, '详情需区分历史加载、空态和会话列表');
+  const visible = runInNewContext('(function () { if (' + branches[1] + ') return "loading"; if (' +
+    branches[2] + ') return "empty"; return "list"; })');
+  for (const historyLoading of [true, false, undefined]) {
+    for (const trajectory of [[], [{}]]) {
+      for (const waiting of [[], [{ kind: 'approval' }], [{ kind: 'question' }]]) {
+        const expected = waiting.length || trajectory.length ? 'list' : historyLoading ? 'loading' : 'empty';
+        assert.equal(visible.call({ snap: { historyLoading, trajectory }, pendingForSelected: () => waiting }),
+          expected, '有轨迹或待处理卡时直接展示列表，仅空会话区分加载和空态');
+      }
+    }
+  }
   assert.match(component, /ForEach\(this\.choices,/, '全部选项可见');
   assert.match(component, /this\.draft\.toggle\(choice\.id, this\.multiSelect\)/);
   assert.match(component, /if \(this\.allowFreeText\) \{\s+TextArea\(/);
@@ -96,7 +108,13 @@ await checkDraft(card);
 if (process.argv.includes('--self-test')) {
   assert.throws(() => checkView(shell, card.replace('ForEach(this.choices,', 'ForEach(this.choices.slice(0, 3),')));
   assert.throws(() => checkView(shell, card.replace('TextArea(', 'Text(')));
-  assert.throws(() => checkView(shell.replace(' && this.pendingForSelected().length === 0', ''), card));
+  for (const guard of ['if (this.snap.historyLoading === true && ', 'else if (']) {
+    const prefix = guard + 'this.snap.trajectory.length === 0';
+    const mutant = shell.replace(prefix + ' && this.pendingForSelected().length === 0)', prefix + ')');
+    assert.notEqual(mutant, shell, '未命中待答保护条件');
+    assert.throws(() => checkView(mutant, card), assert.AssertionError);
+  }
+  assert.throws(() => checkView(shell.replace('this.snap.historyLoading === true', 'false'), card), assert.AssertionError);
   await assert.rejects(checkDraft(card.replace('multi ?', 'false ?')), assert.AssertionError);
   await assert.rejects(checkDraft(card.replace('!this.submitting &&', '')), assert.AssertionError);
   await assert.rejects(checkDraft(card.replace('this.failed = true;', "this.custom = ''; this.failed = true;")), assert.AssertionError);

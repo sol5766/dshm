@@ -327,6 +327,8 @@ export interface HubSnapshot {
   sessions: SessionListItem[];
   pending: PendingItem[];
   trajectory: TrajectoryItem[];
+  /** 新会话首批历史尚未返回。空快照表示已加载的空会话。 */
+  historyLoading?: boolean;
   selectedSessionId: string;
   selectedTitle: string;
   running: boolean;
@@ -508,6 +510,7 @@ const SETTINGS_REFRESH_THROTTLE_MS: number = 1200;
  */
 const PAGE_FALLBACK_INTERVAL_MS: number = 3000;
 const PAGE_MAX_MESSAGES: number = 200;
+const FOLLOW_MAX_MESSAGES: number = 60;
 
 export class SessionHub {
   private static instance: SessionHub | undefined;
@@ -612,6 +615,7 @@ export class SessionHub {
     this.parkedOutboxes.delete(id);
     this.stopRunWatch();
     this.followEpoch++;
+    this.historyLoading = false;
     this.selectedSessionId = '';
     this.selectedSubagentParentId = '';
     this.selectedSubagentMode = '';
@@ -818,6 +822,9 @@ export class SessionHub {
   private followLastSeq: number = -1;
   private followAwaitingSnapshot: boolean = true;
   private followResyncs: number = 0;
+  private historyLoading: boolean = false;
+  private historyTimer: number = -1;
+  private historyPageRequest: number = 0;
   /** 最近一次 sendPrompt 是否因离线进了待发队列（供 UI 决定是否清空草稿）。 */
   private promptQueuedOffline: boolean = false;
   private controlCancel: (() => void) | undefined;
@@ -1080,7 +1087,8 @@ export class SessionHub {
   }
 
   /** 断开并释放所有流（仅一个窗口会调用；其他窗口只订阅快照） */
-  async disconnect(): Promise<void> {    this.cancelFollow();
+  async disconnect(): Promise<void> {
+    this.cancelFollow();
     this.cancelControl();
     this.controlRetries = 0;
     await this.conn.stop();
@@ -1094,6 +1102,9 @@ export class SessionHub {
   }
 
   private cancelFollow(): void {
+    // 先让旧流及其并发 page 失效，取消可能同步触发 onEnd。
+    this.followEpoch++;
+    this.finishHistoryLoading();
     const cancel: (() => void) | undefined = this.followCancel;
     this.followCancel = undefined;
     if (cancel !== undefined) {
@@ -1161,6 +1172,7 @@ export class SessionHub {
       sessions: this.sessions,
       pending: this.pendingList,
       trajectory: this.trajectoryList,
+      historyLoading: this.historyLoading,
       selectedSessionId: this.selectedSessionId,
       selectedTitle: this.titleOf(this.selectedSessionId),
       running: this.running,
@@ -2294,6 +2306,8 @@ export class SessionHub {
    * 清完立即 notify，界面读到的就是"清空后的真实状态"。
    */
   clearLocalCache(): void {
+    this.historyPageRequest++;
+    this.finishHistoryLoading();
     this.traceLines = [];
     this.unknownTypes = [];
     this.trajectoryList = [];
@@ -2726,6 +2740,14 @@ export class SessionHub {
     this.selectSession(this.selectedSessionId);
   }
 
+  private finishHistoryLoading(): void {
+    this.historyLoading = false;
+    if (this.historyTimer >= 0) {
+      clearTimeout(this.historyTimer);
+      this.historyTimer = -1;
+    }
+  }
+
   private async openFollowSession(sessionId: string, subagentAddress: FollowSubagentAddress | undefined): Promise<void> {
     /**
      * 【守卫为什么要看 `followCancel`】只比 id 会让"重连后重开流"无处落脚：
@@ -2740,13 +2762,10 @@ export class SessionHub {
     // 重连重开流时清空会把用户刚加好的附件悄悄丢掉。
     const changed: boolean = this.selectedSessionId !== sessionId;
     this.cancelFollow();
-    // 新世代：上一世代迟到的 event 一律丢弃（见 followEpoch 注释）。
-    this.followEpoch += 1;
+    const epoch: number = this.followEpoch;
     this.followLastSeq = -1;
-    this.followResyncs = 0;
     this.followAwaitingSnapshot = true;
     this.selectedSessionId = sessionId;
-    this.trajectoryList = [];
     this.running = false;
     this.turnSettling = false;
     this.runAnchor = '';
@@ -2754,6 +2773,8 @@ export class SessionHub {
     this.runWatchTicks = 0;
     this.stopRunWatch();
     if (changed) {
+      this.followResyncs = 0;
+      this.trajectoryList = [];
       this.commands = [];
       this.commandsFor = '';
       this.goalText = '';
@@ -2766,6 +2787,16 @@ export class SessionHub {
       this.queuedItems = [];
       // 后台任务同样是**每个会话各自**的注册表：切会话后不清空会把 A 会话的任务显示在 B 上
       this.jobs = [];
+    }
+    // 同会话断线重开时保留已有正文。无游标且流无响应时也要结束首屏等待。
+    if (sessionId.length > 0 && this.trajectoryList.length === 0) {
+      this.historyLoading = true;
+      this.historyTimer = setTimeout((): void => {
+        if (epoch === this.followEpoch && this.historyLoading) {
+          this.finishHistoryLoading();
+          this.notify();
+        }
+      }, PAGE_FALLBACK_INTERVAL_MS);
     }
     this.notify();
     if (sessionId.length === 0) {
@@ -2786,7 +2817,7 @@ export class SessionHub {
       address['sessionId'] = sessionId;
       request['address'] = address as Object;
     }
-    request['maxMessages'] = 60;
+    request['maxMessages'] = FOLLOW_MAX_MESSAGES;
     // assistantStream:true 让 Host 额外推送「正在进行中的助手输出」，
     // 这样流式光标与逐字输出才有数据（否则只能等整条消息落盘）。
     request['assistantStream'] = true;
@@ -2796,13 +2827,13 @@ export class SessionHub {
     // —— 这正是用户看到的「轨迹流失败」。
     const args: Object | undefined = argsFor(SESSION_FOLLOW_ENDPOINT, request as Object);
     if (args === undefined) {
+      this.finishHistoryLoading();
       this.lastError = '兼容面缺少轨迹流端点的参数契约';
       this.notify();
       return;
     }
 
     // 把开流那一刻的世代号钉进闭包：旧世代迟到的帧到这里就被挡住，不会写脏新轨迹。
-    const epoch: number = this.followEpoch;
     const sink: StreamSink = {
       onItem: (value: Object) => {
         if (epoch !== this.followEpoch) {
@@ -2812,6 +2843,10 @@ export class SessionHub {
         this.handleFollowFrame(value);
       },
       onError: (code: string, message: string) => {
+        if (epoch !== this.followEpoch) {
+          return;
+        }
+        this.finishHistoryLoading();
         this.followCancel = undefined;
         this.lastError = `轨迹流失败：${code} ${message}`;
         this.record(`follow error ${code}`);
@@ -2820,6 +2855,10 @@ export class SessionHub {
         this.notify();
       },
       onEnd: () => {
+        if (epoch !== this.followEpoch) {
+          return;
+        }
+        this.finishHistoryLoading();
         // 正常结束（上游会显式发 `end` 帧）：不是错误，不触发重连
         this.followCancel = undefined;
         this.record('follow end');
@@ -2833,6 +2872,7 @@ export class SessionHub {
       // 流开不起来 ⇒ 交给一元兜底（否则会话页会永远空白）
       this.ensurePageFallback();
       this.notify();
+      this.refreshTrajectoryByPage();
       return;
     }
     this.followCancel = cancel;
@@ -2894,42 +2934,56 @@ export class SessionHub {
    */
   async refreshTrajectoryByPage(): Promise<boolean> {
     const sessionId: string = this.selectedSessionId;
-    if (!this.unaryReady || sessionId.length === 0) {
-      return false;
-    }
     // 游标从**已有的会话列表**里取（`projections.asOfSeq`），不额外打一次 list：
     // 列表本来就在快照里；而没有真实游标时 `session/page` 只会读回空页（见 D2 §8.7.23）。
-    const cursor: number = this.cursorOfSession(sessionId);
-    if (cursor < 0) {
+    const ready: boolean = this.unaryReady && sessionId.length > 0;
+    const cursor: number = ready ? this.cursorOfSession(sessionId) : -1;
+    if (ready && cursor < 0) {
       this.record('page skip：取不到游标（projections.asOfSeq）');
-      return false;
     }
-    const payload: Object | undefined = sessionPagePayload(sessionId, cursor, PAGE_MAX_MESSAGES);
+    const payload: Object | undefined = cursor < 0 ? undefined : sessionPagePayload(sessionId, cursor, PAGE_MAX_MESSAGES);
     if (payload === undefined) {
+      if (this.historyLoading && this.followCancel === undefined) {
+        this.finishHistoryLoading();
+        this.notify();
+      }
       return false;
     }
-    const result: RpcResult = await this.conn.call(sessionPageEndpoint(), payload);
-    if (!result.ok) {
-      const code: string = result.error === undefined ? 'unknown' : result.error.code;
+    const epoch: number = this.followEpoch;
+    const request: number = ++this.historyPageRequest;
+    const baseline: TrajectoryItem[] = this.trajectoryList;
+    let result: RpcResult | undefined = undefined;
+    try {
+      result = await this.conn.call(sessionPageEndpoint(), payload);
+    } catch (e) {
+      this.record('page call failed');
+    }
+    // 先丢弃旧请求，再做记录投影。只比较 sessionId 会漏掉 A→B→A 和跨主机重名。
+    if (epoch !== this.followEpoch || request !== this.historyPageRequest || sessionId !== this.selectedSessionId) {
+      return false;
+    }
+    const wasLoading: boolean = this.historyLoading;
+    this.finishHistoryLoading();
+    if (result === undefined || !result.ok) {
+      const code: string = result === undefined || result.error === undefined ? 'unknown' : result.error.code;
       this.record(`page fail ${code}`);
+      if (wasLoading) {
+        this.notify();
+      }
       return false;
     }
     const page: SessionPageValue = projectSessionPage(result.value);
-    // 用这一页**整体替换**轨迹：它是"到 cursor 为止的完整历史"，
-    // 追加会与流式通路已写入的内容重复（用户会看到每条消息两遍）。
-    const items: TrajectoryItem[] = [];
-    for (let i = 0; i < page.records.length; i++) {
-      // E112：一条记录可能展开成多条（消息 + 它夹带的工具调用）
-      const projected: TrajectoryItem[] = projectWireRecords(page.records[i]);
-      for (let j = 0; j < projected.length; j++) {
-        appendOrMerge(items, projected[j]);
+    const items: TrajectoryItem[] = projectHistory(page.records);
+    // 请求发出后流已推进，旧页只可补齐快照之前的历史，不能覆盖流里的最新正文。
+    if (baseline !== this.trajectoryList || cursor < this.followLastSeq) {
+      const extended: TrajectoryItem[] = historyWithPrefix(items, this.trajectoryList);
+      if (extended === this.trajectoryList) {
+        return false;
       }
+      this.trajectoryList = extended;
+    } else {
+      this.trajectoryList = items;
     }
-    // 期间用户切走了会话：这批记录不属于当前视图，丢弃（否则会把别人的内容显示在他的会话里）
-    if (this.selectedSessionId !== sessionId) {
-      return false;
-    }
-    this.trajectoryList = items;
     this.record(`page ok ${items.length} 条（cursor=${cursor}）`);
     this.notify();
     return items.length > 0;
@@ -3299,15 +3353,11 @@ export class SessionHub {
     const sessionId: string = this.selectedSessionId;
     this.record(`follow resync #${this.followResyncs}：${reason}`);
     this.cancelFollow();
-    // 主动重开：先把 selectedSessionId 清掉，否则 selectSession 的同 id 守卫会直接 return。
-    this.selectedSessionId = '';
+    // cancelFollow 已解除同 ID 守卫。保留当前会话与内容，用户切走后旧重试失效。
+    const epoch: number = this.followEpoch;
     setTimeout(() => {
-      if (this.selectedSessionId.length === 0 && sessionId.length > 0) {
-        if (this.selectedSubagentParentId.length > 0) {
-          this.selectSubagent(this.selectedSubagentParentId, sessionId, this.selectedSubagentMode);
-        } else {
-          this.selectSession(sessionId);
-        }
+      if (epoch === this.followEpoch && this.selectedSessionId === sessionId) {
+        this.reopenSelectedFollow();
       }
     }, 300);
   }
@@ -3317,17 +3367,12 @@ export class SessionHub {
     const type: string = getString(value, 'type') ?? '';
     if (type === 'snapshot') {
       this.followAwaitingSnapshot = false;
+      this.finishHistoryLoading();
       const records: Object[] | undefined = getArray(value, 'records');
-      const items: TrajectoryItem[] = [];
-      if (records !== undefined) {
-        for (let i = 0; i < records.length; i++) {
-          const projected: TrajectoryItem[] = projectWireRecords(records[i]);
-          for (let j = 0; j < projected.length; j++) {
-            appendOrMerge(items, projected[j]);
-          }
-        }
-      }
-      this.trajectoryList = items;
+      const items: TrajectoryItem[] = projectHistory(records);
+      // 先到的 page 最多 200 条，后到的 follow 窗口仅 60 条，保留同序重叠前的历史。
+      this.trajectoryList = records !== undefined && records.length >= FOLLOW_MAX_MESSAGES
+        ? historyWithPrefix(this.trajectoryList, items) : items;
       this.applySessionProjections(value);
       this.followLastSeq = maxSeqOfRecords(records);
       this.followResyncs = 0;
@@ -5783,6 +5828,46 @@ function maxSeqOfRecords(records: Object[] | undefined): number {
     }
   }
   return max;
+}
+
+/** 整页投影按 ID 合并工具调用和结果，避免为每一条记录反复扫描历史。 */
+function projectHistory(records: Object[] | undefined): TrajectoryItem[] {
+  const items: TrajectoryItem[] = [];
+  if (records === undefined) {
+    return items;
+  }
+  const positions: Map<string, number> = new Map<string, number>();
+  for (let i = 0; i < records.length; i++) {
+    const projected: TrajectoryItem[] = projectWireRecords(records[i]);
+    for (let j = 0; j < projected.length; j++) {
+      const item: TrajectoryItem = projected[j];
+      const at: number | undefined = positions.get(item.id);
+      if (at === undefined) {
+        positions.set(item.id, items.length);
+        items.push(item);
+      } else {
+        items[at] = mergeTrajectoryItem(items[at], item);
+      }
+    }
+  }
+  return items;
+}
+
+/** 两个窗口只有在旧尾与新头的 ID 逐条对齐时才能拼接。重叠部分一律采用实时内容。 */
+function historyWithPrefix(older: TrajectoryItem[], live: TrajectoryItem[]): TrajectoryItem[] {
+  if (live.length === 0 || older.length === 0) {
+    return live;
+  }
+  const start: number = indexOfItem(older, live[0].id);
+  if (start <= 0 || start + live.length < older.length) {
+    return live;
+  }
+  for (let i: number = start; i < older.length; i++) {
+    if (older[i].id !== live[i - start].id) {
+      return live;
+    }
+  }
+  return older.slice(0, start).concat(live);
 }
 
 function appendOrMerge(items: TrajectoryItem[], incoming: TrajectoryItem): void {

@@ -35,7 +35,7 @@ function fixture(shell, data) {
   for (const name of ['conversationBodyFontSize', 'conversationCodeFontSize']) {
     util.push(block(settings, 'function ' + name + '(', '\n}'));
   }
-  const source = [...util, block(data, 'class ConversationRowDataSource ', '\n}'),
+  const source = [...util, block(shell, 'class ConversationFrame extends FrameCallback', '\n}'), block(data, 'class ConversationRowDataSource ', '\n}'),
     'const hash = conversationEntryHash;',
     'conversationEntryHash = (entry) => { counts.hash++; return hash(entry); };',
     'class Detail {', ...logic, '}', '({ state: new Detail(), rows: new ConversationRowDataSource() })'];
@@ -43,34 +43,37 @@ function fixture(shell, data) {
   const timers = new Map();
   let serial = 0;
   const { state, rows } = runInNewContext(stripTypeScriptTypes(source.join('\n')), {
-    counts, TAB_ME: 'me', HubPhase: { LIVE: 'live' }, ScrollAlign: { END: 'end' },
+    DataOperationType: { ADD: 'add', DELETE: 'delete', CHANGE: 'change', RELOAD: 'reload' },
+    FrameCallback: class {}, counts, TAB_ME: 'me', HubPhase: { LIVE: 'live' }, ScrollAlign: { END: 'end' },
     TrajectoryKind: { MESSAGE: 'message', TOOL: 'tool', REASONING: 'reasoning', ERROR: 'error' },
     Speaker: { USER: 'user' },
-    setTimeout(fn) { timers.set(++serial, fn); return serial; },
-    clearTimeout(id) { timers.delete(id); }
+    setTimeout() { throw Error('贴底不能用固定延时'); }
   });
   const events = [];
   const scrolls = [];
   const listener = {
-    onDataReloaded: () => events.push('reload'),
-    onDataChange: i => events.push('change:' + i),
-    onDataAdd: i => events.push('add:' + i),
-    onDataDelete: i => events.push('delete:' + i)
+    onDatasetChange(operations) {
+      assert.equal(operations.length, 1);
+      const { type, index, count } = operations[0];
+      events.push(type === 'reload' ? type : [type, index, ...(count > 1 ? [count] : [])].join(':'));
+    }
   };
   rows.registerDataChangeListener(listener);
   rows.registerDataChangeListener(listener);
   const publish = rows.setData.bind(rows);
   rows.setData = list => { counts.setData++; publish(list); };
   Object.assign(state, {
-    detailOpen: true, detailAtBottom: true, detailHasNew: false, detailScrollTimer: -1, detailScrollKey: '',
+    detailOpen: true, detailAtBottom: true, detailHasNew: false, detailScrollFrame: undefined, detailScrollKey: '',
     lastSelectedSession: '', pendingCreatedSessionPermissionId: '', snapshotVersion: 0,
     chatBodyFontSize: 15, chatCodeFontSize: 13, permissionBootRefreshed: true,
     active: true, tab: 'sessions', launchUrl: 'fixture', conversationRowSource: rows,
+    getUIContext: () => ({ postFrameCallback(frame) { timers.set(++serial, () => frame.onFrame(0)); } }),
     detailScroller: { scrollToIndex(index, smooth, align) { scrolls.push([index, smooth, align]); } },
     hub: { async resumeAfterForeground() { counts.resume++; } },
     rebuildTaskRows() { counts.taskUpdates++; }
   });
-  for (const name of ['selectComposer', 'rebuildMeRows', 'rebuildSettingRows', 'publishActiveSession',
+  state.phoneGeneralGroups = groups => groups;
+  for (const name of ['refreshVisiblePlugins', 'selectComposer', 'rebuildMeRows', 'rebuildSettingRows', 'publishActiveSession',
     'rebuildGroups', 'reconcileCachedPermission', 'cachePermissionCatalogFromSnapshot', 'syncPermissionChipLabel',
     'reconcileCachedWorkspace', 'reconcileThemeFromHostSnapshot', 'resolveNativeLaunch']) {
     state[name] = () => {};
@@ -111,6 +114,12 @@ async function run(shell, data) {
   assert.equal(counts.setData - before.setData, 0, '运行态不得反复提交相同列表');
   expectEvents();
   assert.equal(scrolls.length, 0);
+
+  const oldFirst = rows.getData(0);
+  apply({ trajectory: trajectory.map(item => ({ ...item })) });
+  assert.equal(counts.hash, before.hash, '等价的新历史对象不应让全部消息重新计算摘要');
+  assert.equal(rows.getData(0), oldFirst);
+  expectEvents();
 
   const tail = { ...trajectory[199], body: 'new'.padEnd(1024, 'x'), streaming: true };
   apply({ trajectory: [...trajectory.slice(0, -1), tail] });
@@ -157,11 +166,18 @@ async function run(shell, data) {
   assert.equal(state.detailAtBottom, true, '布局缩短不能作为用户离底');
   state.onAreaChange({ height: 800 }, { height: 460 });
   assert.equal(timers.size, 1);
+  const firstFrame = state.detailScrollFrame;
   state.onComposerKeyboardChanged();
+  state.scrollConversationToBottom();
+  assert.equal(state.detailScrollFrame, firstFrame, '同帧多次请求不得推迟原回调');
   assert.equal(timers.size, 1, '贴底时键盘改变应重新定位浮层上方');
   state.onScrollStart();
   state.onScrollIndex(10, 18, 14);
   state.onScrollStop();
+  state.detailAtBottom = true;
+  tick();
+  assert.equal(scrolls.length, 0, '过期帧即使回到底部也不得执行');
+  state.detailAtBottom = false;
   state.onAreaChange({ height: 460 }, { height: 800 });
   tick();
   assert.equal(state.detailAtBottom, false);
@@ -198,18 +214,92 @@ async function run(shell, data) {
   state.detailOpen = false;
   tick();
   assert.equal(scrolls.length, 0, '关闭后取消迟到的滚动');
+  const prefixed = fixture(shell, data);
+  const short = trajectory.slice(140);
+  const snapshot = { ...state.snap, trajectory: short, pending: [], selectedSessionId: 'B' };
+  prefixed.state.applySnapshot(snapshot);
+  prefixed.tick();
+  const firstLoaded = prefixed.rows.getData(0).entry;
+  prefixed.state.onScrollStart();
+  prefixed.state.onScrollIndex(2, 6, 4);
+  prefixed.state.onScrollStop();
+  prefixed.state.applySnapshot({ ...snapshot, trajectory });
+  prefixed.tick();
+  assert.equal(prefixed.rows.getData(140).entry, firstLoaded);
+  assert.deepEqual(prefixed.events, ['reload', 'add:0:140'], '补历史只通知头部插入');
+  assert.equal(prefixed.counts.hash, 200);
+  assert.deepEqual(prefixed.scrolls, [[60, false, 'end']]);
+  assert.equal(prefixed.state.detailHasNew, false, '前插历史不能显示有新回复');
   rows.unregisterDataChangeListener(listener);
   rows.setData([]);
   expectEvents();
 }
 
+async function verifyNavigation(shell) {
+  const funcs = ['onChromeLayoutChanged', 'showSelectedConversation', 'beginDetailOpen',
+    'openSession', 'openSubagentSession', 'closeDetail', 'flushSnapshotNow',
+    'onShellBackTick'].map(n => block(shell, '  private ' + n + '(', '\n  }'));
+  const log = [];
+  const state = runInNewContext(stripTypeScriptTypes('new class {\n' + funcs.join('\n') + '\n}'), {
+    TAB_SESSIONS: 'sessions', TAB_TASKS: 'tasks', clearTimeout() {},
+    setTimeout() { throw new Error('系统转场不应依赖固定毫秒数'); }
+  });
+  let id = 'A', depth = 0;
+  const snap = () => ({ selectedSessionId: id, selectedTitle: 'title-' + id });
+  const select = async target => { id = target; };
+  Object.assign(state, {
+    snap: snap(), pendingSnapshot: snap(), snapshotFlushTimer: 77, active: true,
+    tab: 'sessions', detailOpen: false, sheet: '', hostPickerOpen: false, featureSheetVisible: false,
+    cancelSessionSearchTimers() {}, stopReadAloud() {}, resetSheetState() {}, onNeedLightChrome() {},
+    hub: {snapshot: snap, selectSession: select, selectSubagent: (parent, child) => select(child), async refreshGoal() {}},
+    applySnapshot(snapshot) { this.snap = snapshot; },
+    rebuildConversationRows() { log.push('draw:' + this.snap.selectedSessionId); },
+    conversationEntries() { return [{key: id}]; },
+    scrollConversationToBottom() { log.push('follow:' + this.snap.selectedSessionId); },
+    hdsStack: {size: () => depth, pushPathByName(route, sid, animated) {
+      assert.equal(route, 'conversation');
+      assert.equal(animated, true);
+      log.push('push:' + sid);
+      depth++;
+    }, pop(animated) {
+      assert.equal(animated, true);
+      log.push('pop');
+      depth--;
+    }}
+  });
+  state.openSession({id:'B'});
+  state.onChromeLayoutChanged();
+  state.onChromeLayoutChanged();
+  assert.deepEqual(log, ['draw:B','push:B'], '首帧不得绘制旧会话，也不能延迟跳底');
+  assert.equal(state.pendingSnapshot, undefined);
+  state.openSubagentSession({subagentId:'C',parentId:'B',subagentMode:'continuable'});
+  state.onChromeLayoutChanged();
+  assert.deepEqual(log.slice(2), ['draw:C','follow:C']);
+  assert.equal(depth, 1, '切换通知目标不能重复压栈');
+  state.onShellBackTick();
+  state.onChromeLayoutChanged();
+  assert.equal(depth, 0);
+  state.openSession({id:'C'});
+  state.onChromeLayoutChanged();
+  assert.deepEqual(log.slice(-3), ['pop','draw:C','push:C']);
+  assert.equal(state.detailAtBottom, true);
+  state.closeDetail();
+  state.onChromeLayoutChanged();
+  await Promise.resolve();
+}
+
+await verifyNavigation(page);
 await run(page, models);
 if (process.argv.includes('--self-test')) {
+  await assert.rejects(verifyNavigation(page.replace('    this.flushSnapshotNow();\n    if (this.snap.selectedSessionId === id)', '    if (this.snap.selectedSessionId === id)')), {code:'ERR_ASSERTION'});
+  await assert.rejects(verifyNavigation(page.replace('this.hdsStack.size() === 0', 'true')), {code:'ERR_ASSERTION'});
   const mutations = [
+    [page, 'if (this.detailScrollFrame !== frame) {', 'if (false) {'],
     [page, 'if (historyChanged) {', 'if (tasksChanged) {'],
     [page, 'this.detailOpen && (historyChanged || pendingChanged', 'this.detailOpen && (tasksChanged || pendingChanged'],
-    [models, 'listener.onDataChange(first);', 'listener.onDataReloaded();'],
-    [models, 'old[first].pending === items[first].pending', 'true'],
+    [models, 'type: DataOperationType.CHANGE', 'type: DataOperationType.RELOAD'],
+    [models, 'count: added', 'count: 1'],
+    [models, 'a.pending === b.pending', 'true'],
     [page, 'oldCode !== this.chatCodeFontSize', 'false'],
     [page, 'this.hub.resumeAfterForeground()', 'this.scrollConversationToBottomNow(); this.hub.resumeAfterForeground()'],
     [page, 'this.detailHasNew = true;', 'this.detailHasNew = false;']

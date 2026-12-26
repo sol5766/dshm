@@ -15,10 +15,13 @@ import { webview } from '@kit.ArkWeb';
 import fs from '@ohos.file.fs';
 import { vibrator } from '@kit.SensorServiceKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
-import { LengthMetrics, SymbolGlyphModifier, uiMaterial, curves } from '@kit.ArkUI';
+import { FrameCallback, LengthMetrics, SymbolGlyphModifier, uiMaterial, curves } from '@kit.ArkUI';
 import {
   HdsNavigation,
   HdsNavigationTitleMode,
+  HdsNavDestination,
+  HdsNavDestinationTitleMode,
+  HdsNavigationMenuItemOptions,
   HdsTabs,
   HdsTabsController,
   hdsMaterial,
@@ -242,6 +245,19 @@ import {
   workspaceTail
 } from './MobileHelpers';
 
+class ConversationFrame extends FrameCallback {
+  private readonly run: () => void;
+
+  constructor(run: () => void) {
+    super();
+    this.run = run;
+  }
+
+  onFrame(_frameTime: number): void {
+    this.run();
+  }
+}
+
 interface MobileSessionLaunch {
   action: string;
   sessionId: string;
@@ -295,6 +311,72 @@ class MobileHomeDraft extends MobileTextDraft {
   appliedPreset: string = '';
 }
 
+/** 按键只影响输入行。按钮材质与弹簧动画仅在可发送状态变化时更新。 */
+@Component
+struct ConversationSendButton {
+  @Prop ready: boolean = false;
+  @Prop tint: string = '';
+  submit: () => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph($r('sys.symbol.arrow_up'))
+        .fontSize(18)
+        .fontWeight(600)
+        .fontColor([Color.White])
+    }
+    .width(40)
+    .height(40)
+    .backgroundColor($r('sys.color.brand'))
+    .systemMaterial(tintedMaterial('thick', true, this.tint, true))
+    .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
+    .accessibilityText('发送消息')
+    .enabled(this.ready)
+    .opacity(this.ready ? 1 : 0.35)
+    .scale({ x: this.ready ? 1 : 0.92, y: this.ready ? 1 : 0.92 })
+    .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+    .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
+    .onClick(() => {
+      this.submit();
+    })
+  }
+}
+
+@Component
+struct ConversationInputLine {
+  @ObjectLink sessionInput: MobileTextDraft;
+  @Prop busy: boolean = false;
+  @Prop tint: string = '';
+  submit: () => void = (): void => {};
+
+  build() {
+    Row({ space: 10 }) {
+      TextInput({ text: $$this.sessionInput.text, placeholder: '给 DSH 发消息…' })
+        .onChange(() => { this.sessionInput.markEdited(); })
+        .accessibilityText('消息输入框')
+        .fontSize(15)
+        .fontColor(Light.TEXT)
+        .placeholderColor(Light.TEXT_TERTIARY)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(RADIUS_CARD)
+        .height(44)
+        .padding({ left: 4, right: 4 })
+        .layoutWeight(1)
+        .onSubmit(() => {
+          this.submit();
+        })
+      ConversationSendButton({
+        ready: !this.busy && this.sessionInput.text.trim().length > 0,
+        tint: this.tint,
+        submit: this.submit
+      })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+}
+
 @Component
 export struct MobileShell {
   /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
@@ -340,23 +422,12 @@ export struct MobileShell {
   @State private materialSupported: boolean = false;
   @State @Watch('onChromeLayoutChanged') private tab: string = TAB_HOME;
   @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
-  /** 消息页容器横向位移：0 为完全展开，shellWidth 为位于屏幕右侧外；正文内部再反向一半形成画幕揭示视差。 */
-  @State private detailShift: number = 440;
-  /** 标题栏与消息页在进入/退出动画期间保持挂载，滑出完成后才卸载。 */
-  @State private detailTitleVisible: boolean = false;
-  /** 标题与副标题透明度：独立淡入淡出，不随位移动画抖动。 */
-  @State private detailTitleIn: boolean = false;
-  /** 返回按钮延迟到页面快到位时再快速淡入，关闭时最先淡出。 */
-  @State private detailBackIn: boolean = false;
   @State private shellWidth: number = 440;
-  private detailTitleAtOpen: boolean = false;
-  private detailTitleEnterPending: boolean = false;
-  private detailTitleEnterToken: number = 0;
   /** 展开/收起的思考与工具行（按条目/工具 id 记录）。 */
   @State private expandedReasons: string[] = [];
   @State private expandedTools: string[] = [];
   /** 会话详情是否停在底部；停在底部时新消息自动跟随，否则只提示有新内容。 */
-  @State private detailAtBottom: boolean = true;
+  private detailAtBottom: boolean = true;
   private detailScrolling: boolean = false;
   @State private detailHasNew: boolean = false;
   /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
@@ -727,10 +798,11 @@ export struct MobileShell {
   private snapshotDirty: boolean = false;
   /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
   private cachedEntries: ConversationEntry[] = [];
+  private rowStyle: string = '';
   private entriesReady: boolean = false;
   private cachedPending: PendingItem[] = [];
   private pendingReady: boolean = false;
-  private detailScrollTimer: number = -1;
+  private detailScrollFrame: ConversationFrame | undefined = undefined;
   /** 派生列表（运行中会话/插件/设置分组等）每次快照只计算一次。 */
   private snapshotVersion: number = 0;
   private groupsVersion: number = 0;
@@ -996,10 +1068,7 @@ export struct MobileShell {
       this.snapshotFlushTimer = -1;
     }
     this.pendingSnapshot = undefined;
-    if (this.detailScrollTimer >= 0) {
-      clearTimeout(this.detailScrollTimer);
-      this.detailScrollTimer = -1;
-    }
+    this.detailScrollFrame = undefined;
     if (this.taskPollTimer >= 0) {
       clearInterval(this.taskPollTimer);
       this.taskPollTimer = -1;
@@ -2377,116 +2446,24 @@ export struct MobileShell {
     this.applySnapshot(this.hub.snapshot());
   }
 
-  /**
-   * HDS 在页签切换 / 进出详情后会按系统外观重写状态栏图标（系统深色时变白）；
-   * 等本帧 HDS 布局完成后再让宿主把明亮状态栏（深色图标）补回来。
-   */
+  /** 一个会话目的页。通知在详情内切换目标时复用导航栈，由列表重新定位。 */
   private onChromeLayoutChanged(): void {
     if (this.tab !== TAB_SESSIONS || this.detailOpen) {
       this.cancelSessionSearchTimers();
     } else if (this.sessionSearchOpen) {
       this.onSessionQueryChanged(true);
     }
-    this.syncDetailTitleAnimation();
-    setTimeout(() => {
-      this.onNeedLightChrome();
-    }, 120);
-    setTimeout(() => {
-      this.onNeedLightChrome();
-    }, 450);
-  }
-
-  /**
-   * 仿系统设置子页面转场：
-   * - 消息页容器从右向左滑入（位移 C），旧页同弹簧进度向左让位（最大约 0.2W）；
-   * - 消息页正文在容器内部反向平移 -C/2 并被容器左边缘裁剪，滑入初期先露出页面中部，随容器展开回正；
-   * - 标题栏随消息页容器一起位移，标题与副标题独立做透明度淡入淡出（与系统设置子页一致，无回弹）；
-   *   返回与右侧按钮延迟到页面快到位时快速淡入，关闭时最先淡出。
-   */
-  private syncDetailTitleAnimation(): void {
-    if (!this.detailOpen) {
-      this.onDetailTitleClosed();
-      return;
-    }
-    if (this.detailTitleVisible && (this.detailTitleAtOpen || this.detailTitleEnterPending)) {
-      return;
-    }
-    const token: number = ++this.detailTitleEnterToken;
-    this.detailTitleVisible = true;
-    this.detailTitleEnterPending = true;
-    this.detailTitleAtOpen = false;
-    this.detailTitleIn = false;
-    this.detailBackIn = false;
-    this.detailShift = this.shellWidth;
-    setTimeout(() => {
-      if (token !== this.detailTitleEnterToken || !this.detailOpen) {
-        return;
+    if (this.detailOpen) {
+      if (this.hdsStack.size() === 0) {
+        this.hdsStack.pushPathByName('conversation', this.snap.selectedSessionId, true);
       }
-      this.detailTitleEnterPending = false;
-      this.detailTitleAtOpen = true;
-      this.getUIContext().animateTo({ duration: 340, curve: curves.springMotion(0.34, 1) }, (): void => {
-        this.detailShift = 0;
-      });
-      this.detailTitleIn = true;
-      setTimeout((): void => {
-        if (token !== this.detailTitleEnterToken || !this.detailOpen) {
-          return;
-        }
-        this.detailBackIn = true;
-      }, 220);
-    }, 16);
-  }
-
-  private onDetailTitleClosed(): void {
-    this.detailTitleEnterPending = false;
-    this.detailTitleIn = false;
-    this.detailBackIn = false;
-    if (!this.detailTitleVisible) {
-      this.detailTitleAtOpen = false;
-      this.detailShift = this.shellWidth;
-      return;
-    }
-    const token: number = ++this.detailTitleEnterToken;
-    this.detailTitleAtOpen = false;
-    if (this.detailShift !== this.shellWidth) {
-      this.getUIContext().animateTo({
-        duration: 340,
-        curve: curves.springMotion(0.34, 1),
-        onFinish: (): void => {
-          if (token !== this.detailTitleEnterToken || this.detailOpen) {
-            return;
-          }
-          this.detailTitleVisible = false;
-        }
-      }, (): void => {
-        this.detailShift = this.shellWidth;
-      });
     } else {
-      this.detailTitleVisible = false;
+      this.detailScrollFrame = undefined;
+      if (this.hdsStack.size() > 0) {
+        this.hdsStack.pop(true);
+      }
+      this.onNeedLightChrome();
     }
-  }
-
-  /** 位移统一钳制在静止位右侧，避免任何曲线过冲把页面/标题栏带回弹。 */
-  private detailSlideOffset(): number {
-    return Math.max(0, this.detailShift);
-  }
-
-  private detailTitleOffset(): number {
-    return this.detailSlideOffset();
-  }
-
-  private detailProgress(): number {
-    const width: number = Math.max(1, this.shellWidth);
-    return Math.max(0, Math.min(1, 1 - this.detailSlideOffset() / width));
-  }
-
-  private detailBackOpacity(): number {
-    return this.detailBackIn ? 1 : 0;
-  }
-
-  /** 旧页与消息页共用同一条弹簧进度，避免两条动画曲线不同步造成复位发顿。 */
-  private detailRootOffset(): number {
-    return -this.shellWidth * 0.2 * this.detailProgress();
   }
 
   private onLaunchUrlChanged(): void {
@@ -2534,7 +2511,7 @@ export struct MobileShell {
     if (pendingChanged) {
       this.pendingReady = false;
     }
-    if (tasksChanged || settingsChanged || !previous || previous.plugins !== snapshot.plugins) {
+    if (tasksChanged) {
       this.derivedReady = false;
     }
     if (!previous || previous.models !== snapshot.models) {
@@ -2545,7 +2522,11 @@ export struct MobileShell {
     this.selectComposer(snapshot.selectedSessionId);
     const oldBody: number = this.chatBodyFontSize;
     const oldCode: number = this.chatCodeFontSize;
+    if (!previous || previous.plugins !== snapshot.plugins) {
+      this.refreshVisiblePlugins();
+    }
     if (settingsChanged) {
+      this.derivedGeneralGroups = this.phoneGeneralGroups(snapshot.settings);
       this.syncChatTypography();
       this.rebuildMeRows();
       this.rebuildSettingRows();
@@ -2598,7 +2579,8 @@ export struct MobileShell {
       const entries: ConversationEntry[] = this.conversationEntries();
       const pending: PendingItem[] = this.pendingForSelected();
       const tail: string = entries.length > 0 ? entries[entries.length - 1].key : '';
-      const key: string = `${snapshot.selectedSessionId}:${entries.length}:${tail}`;
+      // 前插旧记录时总行数会变，但末行没有变化，不应打断阅读。
+      const key: string = `${snapshot.selectedSessionId}:${tail}`;
       let added: boolean = false;
       if (pendingChanged) {
         for (let i = 0; i < pending.length; i++) {
@@ -2663,32 +2645,39 @@ export struct MobileShell {
     this.scrollConversationToBottom();
   }
 
-  /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
-  private detailComposerContentHeight(): number {
-    return Math.max(0, this.detailComposerHeight - COMPOSER_SHADOW_TOP_ROOM);
+  private conversationBottomInset(): number {
+    return this.keyboardOpen ? 0 : this.bottomInset;
   }
 
-  /** 打开会话与收到新消息时滚动到最新一条（历史记录从旧到新，打开即见当前进度）。 */
+  /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
+  private detailComposerContentHeight(): number {
+    return this.detailComposerHeight > 0 ? Math.max(0, this.detailComposerHeight - COMPOSER_SHADOW_TOP_ROOM)
+      : 108 + 8 + 6 + this.conversationBottomInset();
+  }
+
+  /** 首帧由 initialIndex 定位。后续布局变化每帧至多跟随一次，手势开始立即作废。 */
   private scrollConversationToBottom(): void {
-    if (this.detailScrollTimer >= 0) {
-      clearTimeout(this.detailScrollTimer);
-      this.detailScrollTimer = -1;
+    if (!this.detailOpen || !this.detailAtBottom || this.detailScrollFrame !== undefined) {
+      return;
     }
     const sessionId: string = this.snap.selectedSessionId;
-    this.detailScrollTimer = setTimeout((): void => {
-      this.detailScrollTimer = -1;
+    const frame: ConversationFrame = new ConversationFrame((): void => {
+      if (this.detailScrollFrame !== frame) {
+        return;
+      }
+      this.detailScrollFrame = undefined;
       if (!this.detailOpen || !this.detailAtBottom || sessionId !== this.snap.selectedSessionId) {
         return;
       }
-      const total: number = this.conversationEntries().length + this.pendingForSelected().length;
-      if (total <= 0) {
-        return;
+      const total: number = this.conversationRowSource.totalCount();
+      if (total > 0) {
+        try {
+          this.detailScroller.scrollToIndex(total, false, ScrollAlign.END);
+        } catch (err) { /* 导航切换时列表可能已卸载 */ }
       }
-      try {
-        // total 是尾部留白占位项的下标：滚到占位项底部，最新消息才会完整停在输入浮层上方
-        this.detailScroller.scrollToIndex(total, false, ScrollAlign.END);
-      } catch (e) { /* 列表尚未挂载时忽略，下一次快照会再试 */ }
-    }, 160);
+    });
+    this.detailScrollFrame = frame;
+    this.getUIContext().postFrameCallback(frame);
   }
 
   private syncDefaultModel(snapshot: HubSnapshot): void {
@@ -3637,15 +3626,24 @@ export struct MobileShell {
   private beginDetailOpen(fromTasks: boolean): void {
     this.pendingNativeLaunch = undefined;
     this.stopReadAloud();
-    this.detailOpen = true;
+    const replacing: boolean = this.detailOpen;
+    this.detailScrollFrame = undefined;
+    if (!replacing) {
+      this.detailGoalHeight = 0;
+      this.detailComposerHeight = 0;
+    }
     this.detailScrolling = false;
     this.rebuildConversationRows();
     const entries: ConversationEntry[] = this.conversationEntries();
     const tail: string = entries.length > 0 ? entries[entries.length - 1].key : '';
-    this.detailScrollKey = `${this.snap.selectedSessionId}:${entries.length}:${tail}`;
+    this.detailScrollKey = `${this.snap.selectedSessionId}:${tail}`;
     this.detailAtBottom = true;
     this.detailHasNew = false;
     this.tab = fromTasks ? TAB_TASKS : TAB_SESSIONS;
+    this.detailOpen = true;
+    if (replacing) {
+      this.scrollConversationToBottom();
+    }
     this.notice = '';
     if (this.featureSheetVisible) {
       this.sheetDismissing = true;
@@ -3655,15 +3653,20 @@ export struct MobileShell {
   }
 
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
-    this.selectComposer(item.id);
-    this.beginDetailOpen(fromTasks);
-    this.hub.selectSession(item.id).then((): void => {
-      // commandsFor 在 selectSession 内异步拉取命令目录后才有值，稍等再读目标
-      setTimeout((): void => {
-        if (this.snap.selectedSessionId === item.id) {
-          this.hub.refreshGoal().catch((_err: Object) => {});
-        }
-      }, 700);
+    const selected: Promise<void> = this.hub.selectSession(item.id);
+    this.showSelectedConversation(item.id, fromTasks, selected);
+  }
+
+  private showSelectedConversation(id: string, fromTasks: boolean, selected: Promise<void>): void {
+    // Hub 在首次 await 前发布目标会话。取消尚未合并的旧快照，首帧不绘制上一个会话。
+    this.flushSnapshotNow();
+    if (this.snap.selectedSessionId === id) {
+      this.beginDetailOpen(fromTasks);
+    }
+    selected.then((): void => {
+      if (this.detailOpen && this.hub.snapshot().selectedSessionId === id) {
+        this.hub.refreshGoal().catch((_err: Object) => {});
+      }
     }).catch((_err: Object) => {});
   }
 
@@ -3678,15 +3681,8 @@ export struct MobileShell {
       this.openSubagentParentById(parentId);
       return;
     }
-    this.selectComposer(childId);
-    this.beginDetailOpen(true);
-    this.hub.selectSubagent(parentId, childId, row.subagentMode).then((): void => {
-      setTimeout((): void => {
-        if (this.snap.selectedSessionId === childId) {
-          this.hub.refreshGoal().catch((_err: Object) => {});
-        }
-      }, 700);
-    }).catch((_err: Object) => {});
+    const selected: Promise<void> = this.hub.selectSubagent(parentId, childId, row.subagentMode);
+    this.showSelectedConversation(childId, true, selected);
   }
 
   private async newSession(): Promise<void> {
@@ -4082,7 +4078,6 @@ export struct MobileShell {
       this.closeSheet();
       this.flushSnapshotNow();
       this.beginDetailOpen(false);
-      this.scrollConversationToBottomNow();
     } finally {
       this.creatingSession = false;
     }
@@ -4587,7 +4582,6 @@ export struct MobileShell {
     if (this.hub.snapshot().selectedSessionId === id && this.tab === TAB_HOME && !this.detailOpen) {
       this.flushSnapshotNow();
       this.beginDetailOpen(false);
-      this.scrollConversationToBottomNow();
     }
   }
 
@@ -6441,7 +6435,6 @@ export struct MobileShell {
   }
 
   private generalGroups(): SettingGroup[] {
-    this.ensureDerived();
     return this.derivedGeneralGroups;
   }
 
@@ -7058,11 +7051,14 @@ export struct MobileShell {
     if (current !== undefined && conversationEntryHasContent(current)) {
       out.push(current);
     }
+    const extra: number = out.length - this.cachedEntries.length;
+    const prefix: number = extra > 0 && this.cachedEntries.length > 0 &&
+      out[extra].id === this.cachedEntries[0].id ? extra : 0;
     for (let i = 0; i < out.length; i++) {
-      // 同一轮尾部继续增长时，复用未变化的历史行及其摘要，工具输出变化仍会更新。
-      const prior: ConversationEntry | undefined = this.cachedEntries[i];
+      // 整页重投影时普通消息对象会换引用，按实际显示字段复用。独立事件和工具仍逐项核对。
+      const prior: ConversationEntry | undefined = i < prefix ? undefined : this.cachedEntries[i - prefix];
       const next: ConversationEntry = out[i];
-      if (prior !== undefined && prior.id === next.id && prior.item === next.item &&
+      if (prior !== undefined && prior.id === next.id && prior.role === next.role && (prior.item === next.item || next.role !== 'item') &&
         prior.body === next.body && prior.reasoning === next.reasoning && prior.errors === next.errors &&
         prior.streaming === next.streaming && prior.model === next.model && prior.at === next.at &&
         prior.tools.length === next.tools.length &&
@@ -7082,10 +7078,21 @@ export struct MobileShell {
     const entries: ConversationEntry[] = this.conversationEntries();
     const pending: PendingItem[] = this.pendingForSelected();
     const rows: ConversationRow[] = [];
+    const style: string = `${this.chatBodyFontSize}:${this.chatCodeFontSize}`;
+    const reuse: boolean = style === this.rowStyle;
+    this.rowStyle = style;
+    const oldCount: number = this.conversationRowSource.totalCount();
     for (let i = 0; i < entries.length; i++) {
       const entry: ConversationEntry = entries[i];
+      if (reuse && i < oldCount) {
+        const old: ConversationRow = this.conversationRowSource.getData(i);
+        if (old.entry === entry) {
+          rows.push(old);
+          continue;
+        }
+      }
       const row: ConversationRow = {
-        key: `entry:${this.conversationEntryKey(entry)}:${this.chatBodyFontSize}:${this.chatCodeFontSize}`,
+        key: `entry:${this.conversationEntryKey(entry)}:${style}`,
         entry: entry,
         pending: undefined
       };
@@ -7839,7 +7846,7 @@ export struct MobileShell {
       .borderRadius(28)
       .backgroundColor(Light.CARD)
       .border({ width: 0.5, color: Light.CARD_BORDER })
-      .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
+      .shadow({ radius: 18, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 6 })
       .systemMaterial(tintedMaterial('thick', false,
         Light.GLASS_THICK, true))
 
@@ -9075,14 +9082,14 @@ export struct MobileShell {
       .borderRadius(15)
       .backgroundColor(Light.HERO_INNER)
       .border({ width: 0.5, color: Light.BORDER })
-      .shadow({ radius: 4, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 1 })
 
-      Column({ space: 7 }) {
+      Column({ space: 8 }) {
         Row({ space: 6 }) {
           if (entry.model.length > 0) {
             Text(entry.model)
               .fontSize(12)
-              .fontColor(Light.TEXT_TERTIARY)
+              .fontWeight(500)
+              .fontColor(Light.TEXT_SECONDARY)
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .constraintSize({ maxWidth: 150 })
@@ -9222,9 +9229,8 @@ export struct MobileShell {
                 .fontColor(this.readingEntryId === entry.id ? Light.ACCENT : Light.TEXT_SECONDARY)
             }
             .constraintSize({ minHeight: 44 })
-            .padding({ left: 9, right: 10 })
+            .padding({ left: 5, right: 8 })
             .borderRadius(RADIUS_PILL)
-            .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => {
@@ -9239,9 +9245,8 @@ export struct MobileShell {
                 .fontColor(Light.TEXT_SECONDARY)
             }
             .constraintSize({ minHeight: 44 })
-            .padding({ left: 9, right: 10 })
+            .padding({ left: 5, right: 8 })
             .borderRadius(RADIUS_PILL)
-            .backgroundColor(Light.SURFACE_ALT)
             .alignItems(VerticalAlign.Center)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => {
@@ -9252,11 +9257,10 @@ export struct MobileShell {
         }
       }
       .alignItems(HorizontalAlign.Start)
-      .padding({ left: 13, right: 13, top: 11, bottom: 12 })
-      .borderRadius({ topLeft: 4, topRight: 18, bottomLeft: 18, bottomRight: 18 })
+      .padding({ left: 15, right: 15, top: 12, bottom: 7 })
+      .borderRadius({ topLeft: 6, topRight: 20, bottomLeft: 20, bottomRight: 20 })
       .backgroundColor(Light.SURFACE)
       .border({ width: 0.5, color: Light.BORDER })
-      .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
       .layoutWeight(1)
     }
     .width('100%')
@@ -9272,10 +9276,9 @@ export struct MobileShell {
           .lineHeight(this.chatBodyFontSize + 7)
           .fontColor('#FFFFFF')
           .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-          .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
+          .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
           .backgroundColor(Light.BUBBLE)
           .constraintSize({ maxWidth: '80%' })
-          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
       }
       .width('100%')
       .justifyContent(FlexAlign.End)
@@ -9286,112 +9289,32 @@ export struct MobileShell {
     }
   }
 
-  /** 会话页标题栏内容：自定义 stackBuilder 承载标题行，使返回/标题/操作整体随页面滑入滑出。 */
+  /** 标题、返回键和菜单交给目的页，分别参与系统导航转场。 */
   private detailTitleBarContent(): TitleBarContentOptions {
+    const items: HdsNavigationMenuItemOptions[] = [];
+    if (this.snap.running) {
+      items.push({
+        content: {
+          icon: new SymbolGlyphModifier($r('sys.symbol.stop_circle')).fontColor([Light.DANGER]),
+          label: $r('app.string.mobile_stop_turn'),
+          action: (): void => { this.stopTurn().catch((_err: Object): void => {}); }
+        }
+      });
+    }
+    items.push({
+      content: {
+        icon: new SymbolGlyphModifier($r('sys.symbol.archivebox')).fontColor([Light.ICON]),
+        label: $r('app.string.mobile_archive_session'),
+        action: (): void => { this.archiveCurrentSession().catch((_err: Object): void => {}); }
+      }
+    });
     return {
       title: {
-        mainTitle: '',
-        subTitle: ''
+        mainTitle: this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : $r('app.string.mobile_conversation'),
+        subTitle: this.composerHint()
       },
-      stackBuilder: (): void => {
-        this.ConversationTitleBar()
-      }
+      menu: { value: items, maxCount: 2 }
     };
-  }
-
-  @Builder
-  ConversationTitleBar() {
-    Row() {
-      Row({ space: 10 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.chevron_left'))
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor([Light.ICON])
-      }
-      .width(38)
-      .height(38)
-      .padding(0)
-      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
-        topControlLightColor(this.nativeDark)))
-      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
-      .opacity(this.detailBackOpacity())
-      .animation({ duration: 110, curve: Curve.FastOutSlowIn })
-      .responseRegion({ x: -6, y: -6, width: 50, height: 50 })
-      .accessibilityText('返回')
-      .onClick((): void => {
-        this.closeDetail();
-      })
-
-      Column({ space: 1 }) {
-        Text(this.snap.selectedTitle.length > 0 ? this.snap.selectedTitle : '会话')
-          .fontSize(19)
-          .fontWeight(600)
-          .fontColor(Light.TEXT)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.composerHint())
-          .fontSize(12)
-          .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      .opacity(this.detailTitleIn ? 1 : 0)
-      .animation({ duration: 340, curve: Curve.FastOutSlowIn })
-
-      if (this.snap.running) {
-        Button({ type: ButtonType.Capsule }) {
-          Text('停止')
-            .fontSize(13)
-            .fontWeight(500)
-            .fontColor(Light.TEXT)
-        }
-        .height(38)
-        .padding({ left: 14, right: 14 })
-        .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-        .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
-          topControlLightColor(this.nativeDark)))
-        .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
-        .opacity(this.detailBackOpacity())
-        .animation({ duration: 110, curve: Curve.FastOutSlowIn })
-        .accessibilityText('停止')
-        .onClick((): void => {
-          this.stopTurn().catch((_err: Object): void => {});
-        })
-      }
-
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph($r('sys.symbol.archivebox'))
-          .fontSize(18)
-          .fontWeight(FontWeight.Bold)
-          .fontColor([Light.ICON])
-      }
-      .width(38)
-      .height(38)
-      .borderRadius(RADIUS_PILL)
-      .backgroundColor(this.materialSupported ? Color.Transparent : Light.TILE_BG)
-      .systemMaterial(tintedMaterial('thick', true, Light.GLASS_BORDER, true,
-        topControlLightColor(this.nativeDark)))
-      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.TILE_BORDER })
-      .opacity(this.detailBackOpacity())
-      .animation({ duration: 110, curve: Curve.FastOutSlowIn })
-      .responseRegion({ x: -6, y: -6, width: 50, height: 50 })
-      .accessibilityText('归档')
-      .onClick((): void => {
-        this.archiveCurrentSession().catch((_err: Object): void => {});
-      })
-    }
-    .width('100%')
-      .height(56)
-      .padding({ left: 16, right: 16 })
-      .alignItems(VerticalAlign.Center)
-    }
-    .width('100%')
-    .height(56)
-    .translate({ x: this.detailTitleOffset() })
   }
 
   @Builder
@@ -9457,45 +9380,12 @@ export struct MobileShell {
         .scrollable(ScrollDirection.Horizontal)
         .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
         .scrollBar(BarState.Off)
-        Row({ space: 10 }) {
-          TextInput({ text: $$this.sessionInput.text, placeholder: '给 DSH 发消息…' })
-            .onChange(() => { this.sessionInput.markEdited(); })
-            .accessibilityText('消息输入框')
-            .fontSize(15)
-            .fontColor(Light.TEXT)
-            .placeholderColor(Light.TEXT_TERTIARY)
-            .backgroundColor(Color.Transparent)
-            .borderRadius(RADIUS_CARD)
-            .height(44)
-            .padding({ left: 4, right: 4 })
-            .layoutWeight(1)
-            .onSubmit(() => {
-              this.sendDraft().catch((_err: Object) => {});
-            })
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_up'))
-              .fontSize(18)
-              .fontWeight(600)
-              .fontColor([Color.White])
-          }
-          .width(40)
-          .height(40)
-          .backgroundColor($r('sys.color.brand'))
-          .systemMaterial(tintedMaterial('thick', true, this.systemAccentTint(), true))
-          .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
-          .accessibilityText('发送消息')
-          .enabled(this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy)
-          .opacity(this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy ? 1 : 0.35)
-          .scale({ x: this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy ? 1 : 0.92, y: this.sessionInput.text.trim().length > 0 && !this.sending && !this.attachBusy && !this.connectBusy ? 1 : 0.92 })
-          .animation({ duration: 240, curve: curves.springMotion(0.34, 0.78) })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
-          .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
-          .onClick(() => {
-            this.sendDraft().catch((_err: Object) => {});
-          })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
+        ConversationInputLine({
+          sessionInput: this.sessionInput,
+          busy: this.sending || this.attachBusy || this.connectBusy,
+          tint: this.systemAccentTint(),
+          submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
+        })
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 10, bottom: 10 })
@@ -9508,7 +9398,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.bottomInset })
+    .padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })
     .justifyContent(FlexAlign.Center)
   }
   @Builder
@@ -9521,12 +9411,73 @@ export struct MobileShell {
   }
 
   @Builder
+  ConversationDestination(_name: string, _params: Object) {
+    HdsNavDestination() {
+      this.ConversationView()
+    }
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .bindToScrollable([this.detailScroller])
+    .titleBar({
+      content: this.detailTitleBarContent(),
+      style: {
+        scrollEffectOpts: {
+          enableScrollEffect: true,
+          scrollEffectType: ScrollEffectType.IMMERSIVE_GRADIENT_BLUR,
+          blurEffectiveStartOffset: LengthMetrics.vp(0),
+          blurEffectiveEndOffset: LengthMetrics.vp(24)
+        },
+        blurStrategy: BlurStrategy.ENABLE,
+        /*
+         * 明亮版统一沉浸：顶部原始态完全透明；上滑后由浅色玻璃 + 模糊接管，
+         * maskExtraHeight 归零去掉系统深色模式在状态栏交界处留下的黑色渐变阴影。
+         */
+        originalStyle: {
+          backgroundStyle: {
+            backgroundColor: isNativeDark() ? '#00000000' : '#00FFFFFF',
+            maskExtraHeight: 0,
+            blurRadius: 0
+          }
+        },
+        scrollEffectStyle: {
+          backgroundStyle: {
+            backgroundColor: isNativeDark() ? '#CC000000' : '#D9FFFFFF',
+            maskExtraHeight: 0,
+            blurRadius: 24
+          }
+        },
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: hdsMaterial.MaterialLevel.GENTLE
+        }
+      }
+    })
+    .systemTransition(NavigationSystemTransitionType.DEFAULT)
+    .onShown((): void => { this.onNeedLightChrome(); })
+    .onBackPressed((): boolean => {
+      this.onShellBackTick();
+      return true;
+    })
+    .onWillDisappear((): void => {
+      if (this.detailOpen && this.hdsStack.size() === 0) {
+        this.closeDetail();
+      }
+    })
+  }
+
+  @Builder
   ConversationView() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // 消息页自持氛围背景，滑入时完整盖住原会话列表页（仿系统设置子页面切换）
+      // 目的页使用独立实色底，转场期间不透出上一页内容。
       AmbientBackdrop()
       Stack({ alignContent: Alignment.TopStart }) {
-      if (this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
+      if (this.snap.historyLoading === true && this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
+        LoadingProgress()
+          .width(26)
+          .height(26)
+          .color(Light.TEXT_TERTIARY)
+          .position({ x: '50%', y: '45%' })
+          .markAnchor({ x: '50%', y: '50%' })
+      } else if (this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
         Column({ space: 12 }) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.doc_text'))
@@ -9551,7 +9502,7 @@ export struct MobileShell {
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
       } else {
-        List({ space: 12, scroller: this.detailScroller }) {
+        List({ space: 14, scroller: this.detailScroller, initialIndex: this.conversationRowSource.totalCount() }) {
           LazyForEach(this.conversationRowSource, (row: ConversationRow) => {
             ListItem() {
               this.ConversationRowItem(row)
@@ -9572,12 +9523,12 @@ export struct MobileShell {
           top: this.snap.goalText.length > 0 && this.detailGoalHeight > 0
             ? this.detailGoalHeight + 8 : 68
         })
-        .cachedCount(2)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
-        .scrollBar(BarState.Off)
+        .cachedCount(4)
+        .maintainVisibleContentPosition(true)
+        .scrollBar(BarState.Auto)
         .onAreaChange((oldArea: Area, newArea: Area) => {
           // RESIZE 会先缩短列表再通知键盘高度；仅手动滚动可以解除贴底。
-          if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) !== Number(newArea.height)) {
+          if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) > 0 && Number(oldArea.height) !== Number(newArea.height)) {
             this.scrollConversationToBottom();
           }
         })
@@ -9586,13 +9537,10 @@ export struct MobileShell {
         })
         .onScrollStart(() => {
           this.detailScrolling = true;
-          if (this.detailScrollTimer >= 0) {
-            clearTimeout(this.detailScrollTimer);
-            this.detailScrollTimer = -1;
-          }
+          this.detailScrollFrame = undefined;
         })
         .onScrollIndex((_start: number, end: number, _center: number) => {
-          const total: number = this.conversationEntries().length + this.pendingForSelected().length;
+          const total: number = this.conversationRowSource.totalCount();
           // 末尾还有一项输入浮层留白占位（下标为 total）
           const atBottom: boolean = total <= 0 || end >= total;
           if (atBottom !== this.detailAtBottom && (atBottom || this.detailScrolling)) {
@@ -9602,16 +9550,13 @@ export struct MobileShell {
             this.detailHasNew = false;
           }
         })
-        .onAppear(() => {
-          this.scrollConversationToBottom();
-        })
+
       }
 
       this.ConversationGoalBanner()
       }
       .width('100%')
       .height('100%')
-      .translate({ x: -this.detailSlideOffset() * 0.5 })
 
       // 底部输入浮层：覆盖在列表上方，让消息内容延伸到输入卡下方
       Column() {
@@ -9748,11 +9693,11 @@ export struct MobileShell {
         }
         // 承载层铺满屏幕宽度并向下延伸到屏幕底部，给卡片四周阴影留出完整绘制空间
         .width('100%')
-        .height(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.bottomInset)
+        .height(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset())
         .vertical(false)
         .scrollable(false)
         .barPosition(BarPosition.End)
-        .barHeight(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.bottomInset)
+        .barHeight(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset())
         .barBackgroundColor(Color.Transparent)
         .barBackgroundBlurStyle(BlurStyle.NONE)
       }
@@ -9763,7 +9708,11 @@ export struct MobileShell {
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         const next: number = Number(newArea.height);
         if (next > 0 && Math.abs(next - this.detailComposerHeight) > 0.5) {
+          const before: number = this.detailComposerContentHeight();
           this.detailComposerHeight = next;
+          if (this.detailAtBottom && !this.detailScrolling && Math.abs(before - this.detailComposerContentHeight()) > 0.5) {
+            this.scrollConversationToBottom();
+          }
         }
       })
     }
@@ -9771,23 +9720,11 @@ export struct MobileShell {
     .height('100%')
     .justifyContent(FlexAlign.End)
     .alignItems(HorizontalAlign.Center)
-    .translate({ x: -this.detailSlideOffset() * 0.5 })
     .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
-    .layoutWeight(1)
-    .backgroundColor(Color.Transparent)
-    .translate({ x: this.detailSlideOffset() })
-    .clip(true)
-    .hitTestBehavior(this.detailOpen ? HitTestMode.Default : HitTestMode.None)
-    .gesture(
-      PanGesture({ direction: PanDirection.Right, distance: 90 })
-        .onActionEnd(() => {
-          if (this.detailOpen) {
-            this.closeDetail();
-          }
-        })
-    )
+    .height('100%')
+    .backgroundColor(Light.BG)
   }
 
   /** 朗读文本预处理：剥离 Markdown 标记与代码块，避免读出符号。 */
@@ -9908,24 +9845,12 @@ export struct MobileShell {
         }
       }
     }
-    const experimental: string[] = experimentalPluginModules();
-    const plugins: PluginItem[] = [];
-    for (let i = 0; i < this.snap.plugins.length; i++) {
-      const item: PluginItem = this.snap.plugins[i];
-      const isExperimental: boolean = experimental.indexOf(item.moduleName) >= 0;
-      const isCustom: boolean = item.moduleName.indexOf('@deepseek-ai/dshm-') === 0 || !item.firstParty;
-      if (isExperimental || isCustom) {
-        plugins.push(item);
-      }
-    }
     this.derivedRunningSessions = running;
     this.derivedMainRunning = mainRunning;
     this.derivedSubagentRoster = roster.rows;
     this.derivedSubagentRunningCount = roster.runningCount;
     this.derivedSubagentHistoryCount = roster.historyCount;
     this.derivedSubagentTrajectory = subTrajectory;
-    this.derivedVisiblePlugins = plugins;
-    this.derivedGeneralGroups = this.phoneGeneralGroups(this.snap.settings);
     this.derivedReady = true;
   }
 
@@ -13449,8 +13374,21 @@ export struct MobileShell {
   }
 
   /** 仅展示官方实验性插件与用户自行安装的插件 */
+  private refreshVisiblePlugins(): void {
+    const experimental: string[] = experimentalPluginModules();
+    const plugins: PluginItem[] = [];
+    for (let i = 0; i < this.snap.plugins.length; i++) {
+      const item: PluginItem = this.snap.plugins[i];
+      const isExperimental: boolean = experimental.indexOf(item.moduleName) >= 0;
+      const isCustom: boolean = item.moduleName.indexOf('@deepseek-ai/dshm-') === 0 || !item.firstParty;
+      if (isExperimental || isCustom) {
+        plugins.push(item);
+      }
+    }
+    this.derivedVisiblePlugins = plugins;
+  }
+
   private visiblePlugins(): PluginItem[] {
-    this.ensureDerived();
     return this.derivedVisiblePlugins;
   }
 
@@ -18098,8 +18036,8 @@ export struct MobileShell {
     .barOverlap(true)
     .vertical(false)
     .barPosition(BarPosition.End)
-    .barHeight(this.keyboardOpen ? 0 : 56)
-    .barFloatingStyle(this.keyboardOpen ? undefined : {
+    .barHeight(!this.detailOpen && this.keyboardOpen ? 0 : 56)
+    .barFloatingStyle(!this.detailOpen && this.keyboardOpen ? undefined : {
       barBottomMargin: 14,
       adaptToHandedness: true,
       lightColor: dark ? '#808080' : '#FFFFFF',
@@ -18122,7 +18060,7 @@ export struct MobileShell {
         this.tabScrubHaptic();
       }
     })
-    if (!this.keyboardOpen) {
+    if (this.detailOpen || !this.keyboardOpen) {
       Row()
         .width('100%')
         .height(110)
@@ -18152,31 +18090,12 @@ export struct MobileShell {
       AmbientBackdrop()
 
       Column() {
-        /*
-         * 沉浸光感采用官方 Demo 的 HDS 组件轨道（API 23+）：
-         *   · 标题栏材质写在 HdsNavigation titleBar.style.systemMaterialEffect；
-         *   · 底部悬浮页签走 HdsTabs 的 barOverlap + vertical(false) + barPosition(End)
-         *     + barFloatingStyle.systemMaterialEffect；
-         *   · 普通内容区不挂 systemMaterial（官方明确不在生效范围内）；
-         *   · 会话页顶部搜索框、按钮与归档滑块放进标题栏 stackBuilder / bottomBuilder 内再挂材质。
-         */
-        HdsNavigation() {
+        HdsNavigation(this.hdsStack) {
           Stack() {
-            // 原页面常驻垫底：进入时线性左移让位，退出时反向回位，同时保留列表滚动位置
-            Stack() {
-              /* HdsTabs 会缓存底栏样式与材质；用 ForEach 主题 key 强制销毁重建页签树，避免复用旧节点。 */
-              ForEach(this.rootTabsThemes(), (dark: boolean) => {
-                this.RootTabsStack(dark)
-              }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
-            }
-            .width('100%')
-            .height('100%')
-            .translate({ x: this.detailRootOffset() })
-            .hitTestBehavior(this.detailOpen ? HitTestMode.None : HitTestMode.Default)
-
-            if (this.detailOpen || this.detailTitleVisible) {
-              this.ConversationView()
-            }
+            // 仅主题切换时重建 HdsTabs；进出会话由导航栈保留列表及滚动位置。
+            ForEach(this.rootTabsThemes(), (dark: boolean) => {
+              this.RootTabsStack(dark)
+            }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
           }
           .width('100%')
           .height('100%')
@@ -18185,45 +18104,10 @@ export struct MobileShell {
         .height('100%')
         .mode(NavigationMode.Stack)
         .hideBackButton(true)
-        .hideTitleBar(!this.detailTitleVisible, false)
+        .hideTitleBar(true, false)
         .titleMode(HdsNavigationTitleMode.MINI)
-        .bindToScrollable(this.detailOpen
-          ? [this.detailScroller]
-          : [this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
-        .titleBar({
-          content: this.detailTitleBarContent(),
-          style: {
-            scrollEffectOpts: {
-              enableScrollEffect: true,
-              scrollEffectType: ScrollEffectType.IMMERSIVE_GRADIENT_BLUR,
-              blurEffectiveStartOffset: LengthMetrics.vp(0),
-              blurEffectiveEndOffset: LengthMetrics.vp(24)
-            },
-            blurStrategy: BlurStrategy.ENABLE,
-            /*
-             * 明亮版统一沉浸：顶部原始态完全透明；上滑后由浅色玻璃 + 模糊接管，
-             * maskExtraHeight 归零去掉系统深色模式在状态栏交界处留下的黑色渐变阴影。
-             */
-            originalStyle: {
-              backgroundStyle: {
-                backgroundColor: isNativeDark() ? '#00000000' : '#00FFFFFF',
-                maskExtraHeight: 0,
-                blurRadius: 0
-              }
-            },
-            scrollEffectStyle: {
-              backgroundStyle: {
-                backgroundColor: isNativeDark() ? '#CC000000' : '#D9FFFFFF',
-                maskExtraHeight: 0,
-                blurRadius: 24
-              }
-            },
-            systemMaterialEffect: {
-              materialType: hdsMaterial.MaterialType.IMMERSIVE,
-              materialLevel: hdsMaterial.MaterialLevel.GENTLE
-            }
-          }
-        })
+        .bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
+        .navDestination(this.ConversationDestination)
       }
       .width('100%')
       .height('100%')

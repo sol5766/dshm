@@ -158,29 +158,43 @@ export class ConversationRowDataSource implements IDataSource {
     }
   }
 
+  private sameRow(a: ConversationRow, b: ConversationRow): boolean {
+    return a === b || (a.key === b.key && a.pending === b.pending);
+  }
+
   setData(items: ConversationRow[]): void {
     const old: ConversationRow[] = this.items;
     const common: number = Math.min(old.length, items.length);
     let first: number = 0;
-    while (first < common && old[first].key === items[first].key &&
-      old[first].pending === items[first].pending) {
+    while (first < common && this.sameRow(old[first], items[first])) {
       first++;
     }
     if (first === common && old.length === items.length) {
       return;
     }
+
+    // follow 的短窗口先显示，page 再补旧消息。按共同后缀确定插入区间，
+    // 让 List 保留正在阅读的可见行，也适用于待答卡前新增消息。
+    let suffix: number = 0;
+    while (first + suffix < common &&
+      this.sameRow(old[old.length - 1 - suffix], items[items.length - 1 - suffix])) {
+      suffix++;
+    }
+    const removed: number = old.length - first - suffix;
+    const added: number = items.length - first - suffix;
+    let operation: DataOperation;
+    if (removed === 0 && old.length > 0) {
+      operation = { type: DataOperationType.ADD, index: first, count: added };
+    } else if (added === 0 && items.length > 0) {
+      operation = { type: DataOperationType.DELETE, index: first, count: removed };
+    } else if (removed === 1 && added === 1) {
+      operation = { type: DataOperationType.CHANGE, index: first };
+    } else {
+      operation = { type: DataOperationType.RELOAD };
+    }
     this.items = items;
     for (let i: number = 0; i < this.listeners.length; i++) {
-      const listener: DataChangeListener = this.listeners[i];
-      if (first === old.length && items.length === old.length + 1) {
-        listener.onDataAdd(first);
-      } else if (first === items.length && old.length === items.length + 1) {
-        listener.onDataDelete(first);
-      } else if (first === old.length - 1 && old.length === items.length) {
-        listener.onDataChange(first);
-      } else {
-        listener.onDataReloaded();
-      }
+      this.listeners[i].onDatasetChange([operation]);
     }
   }
 }

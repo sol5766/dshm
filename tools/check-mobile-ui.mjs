@@ -4,7 +4,7 @@
  *
  * 覆盖：界面风格偏好与默认策略、原生壳共享 SessionHub / 主机切换 / 会话与输入区、
  * WebApp 热切换与账号菜单入口、远端代理路径前缀与 Origin 兼容。
- * 用法：node tools/check-mobile-ui.mjs
+ * 用法：node tools/check-mobile-ui.mjs [--self-test]
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -54,11 +54,91 @@ must(has(shell, "startsWith('<system-reminder>')"), '会话区过滤系统注入
 must(has(shell, 'conversationEntries()') && has(shell, 'AssistantTurnCard') && has(shell, 'InlineToolRow'), '同轮助手多段输出合并到一张卡并收纳工具与思考');
 must(!has(shell, "Text('DSH 助手')"), '助手回答卡片不再显示「DSH 助手」角标');
 must(has(shell, 'conversationEntryHasContent') && has(shell, 'current.tools.push(item)') && has(shell, "if (item.reasoning.length > 0)"), '空内容助手消息不单独成卡，工具并入同轮卡片');
-must(has(shell, 'this.detailScroller.scrollToIndex(total, false, ScrollAlign.END)')
-  && has(shell, 'this.conversationEntries().length + this.pendingForSelected().length')
-  && /LazyForEach\(this\.conversationRowSource,[\s\S]*?ListItem\(\)\s*\{\s*Column\(\)\s*\.width\('100%'\)\s*\.height\(this\.detailComposerContentHeight\(\) \+ 12\)/.test(shell)
-  && has(shell, 'this.scrollConversationToBottom()') && has(shell, '!this.detailAtBottom'),
-  '会话按对话和待答行总数滚至输入浮层留白项，阅读历史时保留位置');
+// 限定在挂载的根页、详情目标页和对应列表中检查，避免其他控件或旧注释掩盖接线回归。
+function conversationChecks(page) {
+  const methods = new Map();
+  for (const [body, name] of page.matchAll(/^  (?:private )?(\w+)\([^\n]*\)[^{}\n]*\{[\s\S]*?^  \}/gm)) {
+    methods.set(name, body.replace(/^\s*\/\/[^\n]*|\/\*[\s\S]*?\*\//gm, '').replace(/\s+/g, ''));
+  }
+  const get = name => methods.get(name) ?? '';
+  const root = get('build');
+  const tabs = get('RootTabsStack');
+  const route = get('onChromeLayoutChanged');
+  const destination = get('ConversationDestination');
+  const view = get('ConversationView');
+  const title = get('detailTitleBarContent');
+  const scroll = get('scrollConversationToBottom');
+  return [
+    [root.includes('HdsNavigation(this.hdsStack){') && root.includes('.mode(NavigationMode.Stack)')
+      && root.includes('.navDestination(this.ConversationDestination)') && root.includes('.hideTitleBar(true,false)')
+      && root.includes('this.RootTabsStack(') && !root.includes('this.ConversationView()')
+      && destination.includes('HdsNavDestination(){this.ConversationView()'),
+    '四个主页隐藏根标题栏，详情通过 HDS 导航栈独立进出'],
+    [/@Watch\('onChromeLayoutChanged'\)\s+private detailOpen:/.test(page)
+      && /if\(this\.detailOpen\)\{if\(this\.hdsStack\.size\(\)===0\)\{this\.hdsStack\.pushPathByName\('conversation',this\.snap\.selectedSessionId,true\)/.test(route)
+      && /else\{[^{}]*if\(this\.hdsStack\.size\(\)>0\)\{this\.hdsStack\.pop\(true\)/.test(route)
+      && destination.includes('.onBackPressed(():boolean=>{this.onShellBackTick();returntrue;})'),
+    '详情栈只进一层，系统返回沿用浮层优先的返回链'],
+    [tabs.includes('.barHeight(!this.detailOpen&&this.keyboardOpen?0:56)')
+      && tabs.includes('.barFloatingStyle(!this.detailOpen&&this.keyboardOpen?undefined:{')
+      && tabs.includes('systemMaterialEffect:{materialType:hdsMaterial.MaterialType.IMMERSIVE'),
+    '根页键盘展开时隐藏悬浮页签，详情输入不改变根页布局'],
+    [root.includes('.bindToScrollable([this.homeScroller,this.sessionsScroller,this.tasksScroller,this.meScroller])')
+      && destination.includes('.bindToScrollable([this.detailScroller])'),
+    '根页和详情标题各自绑定滚动容器'],
+    [destination.includes('.titleMode(HdsNavDestinationTitleMode.MINI)')
+      && destination.includes('.titleBar({') && destination.includes('content:this.detailTitleBarContent()')
+      && destination.includes('MaterialType.IMMERSIVE') && destination.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
+      && destination.includes('maskExtraHeight:0') && destination.includes('BlurStrategy.ENABLE'),
+    '详情使用 HDS 小标题、沉浸材质和无黑边的滚动渐变模糊'],
+    [title.includes('mainTitle:this.snap.selectedTitle') && title.includes('subTitle:this.composerHint()')
+      && title.includes('menu:{value:items') && title.includes('if(this.snap.running){items.push(')
+      && title.includes('this.stopTurn()') && title.includes('this.archiveCurrentSession()')
+      && !title.includes('stackBuilder:') && !title.includes('bottomBuilder:'),
+    '详情标题、副标题和操作菜单由系统标题栏承载'],
+    [destination.includes('.systemTransition(NavigationSystemTransitionType.DEFAULT)')
+      && !/\.custom(?:NavContent)?Transition\(/.test(root + destination)
+      && !/\.translate\(\{x:/.test(root + destination + view)
+      && !/setTimeout\(|\.animateTo\(/.test(route + destination + title)
+      && !/\b(?:detailShift|detailSlideOffset|detailTitleIn|detailBackIn|syncDetailTitleAnimation|detailTitleEnterToken)\b/.test(page),
+    '标题与内容使用同一系统转场，移除手写分层位移和延时淡入'],
+    [/List\(\{[^}]*initialIndex:this\.conversationRowSource\.totalCount\(\)/.test(view)
+      && view.includes('scroller:this.detailScroller')
+      && /LazyForEach\(this\.conversationRowSource,[\s\S]*?ListItem\(\)\{Column\(\)\.width\('100%'\)\.height\(this\.detailComposerContentHeight\(\)\+12\)/.test(view),
+    '会话从末尾输入浮层留白项开始排版，避免首屏先出现历史顶部'],
+    [scroll.includes('this.detailScrollFrame=frame;this.getUIContext().postFrameCallback(frame)')
+      && scroll.includes('this.detailScrollFrame!==undefined') && scroll.includes('this.detailScrollFrame!==frame')
+      && scroll.includes('!this.detailAtBottom') && scroll.includes('sessionId!==this.snap.selectedSessionId')
+      && scroll.includes('this.conversationRowSource.totalCount()')
+      && scroll.includes('this.detailScroller.scrollToIndex(total,false,ScrollAlign.END)')
+      && /\.onScrollStart\(\(\)=>\{[^{}]*this\.detailScrollFrame=undefined;/.test(view)
+      && !scroll.includes('setTimeout(') && !view.includes('.onAppear(()=>{this.scrollConversationToBottom()'),
+    '按帧合并滚动，贴底时跟随至对话及待答项尾部，阅读历史时保留位置']
+  ];
+}
+for (const [condition, message] of conversationChecks(shell)) must(condition, message);
+if (process.argv.includes('--self-test')) {
+  const regressions = [
+    ['HdsNavigation(this.hdsStack)', 'HdsNavigation()'],
+    ['.navDestination(this.ConversationDestination)', ''],
+    ['this.hdsStack.pop(true)', 'this.hdsStack.pop(false)'],
+    ['.barHeight(!this.detailOpen && this.keyboardOpen', '.barHeight(this.keyboardOpen'],
+    ['.bindToScrollable([this.detailScroller])', ''],
+    ['HdsNavDestinationTitleMode.MINI', 'HdsNavDestinationTitleMode.FULL'],
+    ['subTitle: this.composerHint()', "subTitle: ''"],
+    ['menu: { value: items', 'menu: { value: []'],
+    ['NavigationSystemTransitionType.DEFAULT', 'NavigationSystemTransitionType.NONE'],
+    ['  ConversationView() {', '  ConversationView() {\n    Row().translate({ x: 200 })'],
+    ['  private onChromeLayoutChanged(): void {', '  private onChromeLayoutChanged(): void {\n    setTimeout(() => {}, 16);'],
+    ['initialIndex: this.conversationRowSource.totalCount()', 'initialIndex: 0'],
+    ['this.detailScrollFrame !== undefined', 'false'],
+    ['.postFrameCallback(', '.postDelayedFrameCallback(']
+  ];
+  for (const [before, after] of regressions) {
+    const mutant = shell.replace(before, after);
+    must(mutant !== shell && conversationChecks(mutant).some(([ok]) => !ok), '检出会话导航或滚动回归 ' + before);
+  }
+}
 must(has(shell, "from '@kit.UIDesignKit'"), '原生壳使用 HDS / ArkUI API 26 能力');
 must(has(shell, '@Watch(\'onAppForeground\')') && has(shell, 'resumeAfterForeground()'), '回前台补拉当前会话历史与运行态（补齐后台期间完成的消息）');
 must(has(shell, 'bottomInset') && has(shell, 'align(Alignment.TopStart)'), '首期布局处理底部安全区与顶对齐');
@@ -83,14 +163,9 @@ const materialKit = read('platform/src/main/ets/ui/ImmersiveMaterialKit.ets');
 must(has(materialKit, 'export function tintedMaterial') && has(materialKit, 'uiMaterial.isImmersiveMaterialSupported'), '平台层提供 API 26 沉浸光感材质工厂与兼容保护');
 must(has(shell, "from '@kit.UIDesignKit'") && has(shell, 'HdsNavigation') && has(shell, 'HdsTabs') && has(shell, 'hdsMaterial'), '移动原生壳采用官方 Demo 的 HDS 沉浸光感轨道');
 must(has(shell, 'barOverlap(true)') && has(shell, 'vertical(false)') && has(shell, 'barPosition(BarPosition.End)'), '底部悬浮页签满足 HDS 材质生效三条件');
-must(has(shell, '.barFloatingStyle(') && has(shell, 'systemMaterialEffect:') && has(shell, 'MaterialType.IMMERSIVE') && has(shell, 'barHeight(this.keyboardOpen ? 0 : 56)'), '底部页签配置 HDS 沉浸材质 systemMaterialEffect 且键盘打开时隐藏四页签');
 const phoneWebForShim = read('phone/src/main/ets/pages/WebApp.ets');
 const tabletWebForShim = read('tablet/src/main/ets/pages/WebApp.ets');
 must(phoneWebForShim.includes('dshm-extra-actions') && tabletWebForShim.includes('dshm-extra-actions') && phoneWebForShim.includes('shellKeyboardOpen'), 'DSH 原生 UI 的新增动作按钮统一收进输入卡片第二行（不挤占模型选择/第一行）');
-must(has(shell, '.titleBar({') && has(shell, 'MaterialType.IMMERSIVE') && has(shell, 'HdsNavigationTitleMode.MINI'), 'HDS 标题栏配置沉浸材质与小标题模式');
-must(/\.bindToScrollable\(this\.detailOpen\s*\?\s*\[this\.detailScroller\]\s*:\s*\[this\.homeScroller, this\.sessionsScroller, this\.tasksScroller, this\.meScroller\]\)/.test(shell),
-  '标题栏在会话详情和四页滚动容器之间切换');
-must(has(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR') && has(shell, 'maskExtraHeight: 0') && has(shell, 'BlurStrategy.ENABLE'), '四页滚动统一为无黑边浅色沉浸模糊标题栏');
 must(has(shell, 'pickFolder') && has(shell, 'refreshWorkspaceRegistry') && has(shell, 'WorkspaceSheetContent'), '原生工作空间支持选择/创建并刷新注册表');
 must(has(shell, 'permissionTarget') && has(shell, 'choosePermission') && has(shell, 'applyPermission') && has(shell, 'permissionNeedsConfirm') && has(shell, 'permissionConfirmOpen'), '权限弹层支持新会话默认权限选择与风险确认');
 must(has(shell, 'this.mainRunningSessions()') && has(shell, 'buildSubagentRoster(mainRunning, this.snap.sessions,')
@@ -100,11 +175,9 @@ must(has(shell, 'this.mainRunningSessions()') && has(shell, 'buildSubagentRoster
   '任务页展示运行中会话、子智能体名册与轨迹');
 must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
 const header = shell.slice(shell.indexOf('  SessionsHeaderRow() {'), shell.indexOf('  SessionsHeaderTabBar() {'));
-must(has(shell, '.hideTitleBar(!this.detailTitleVisible, false)') && has(shell, 'content: this.detailTitleBarContent()')
-  && has(shell, 'stackBuilder:') && has(shell, 'this.ConversationTitleBar()') && !has(shell, 'bottomBuilder:')
-  && has(shell, '.tabBar(this.SessionsHeaderTabBar())') && has(shell, 'this.SessionsHeaderRow()')
+must(has(shell, '.tabBar(this.SessionsHeaderTabBar())') && has(shell, 'this.SessionsHeaderRow()')
   && has(header, 'TextInput({ text: this.sessionQuery') && has(header, 'SessionAddButton({')
-  && has(shell, "Image($r('app.media.logo_dark'))"), '四个主页面隐藏系统标题栏，会话页独立承载搜索和新建控件，详情使用导航标题栏');
+  && has(shell, "Image($r('app.media.logo_dark'))"), '会话页独立承载搜索和新建控件');
 const invalidMaterialUses = shell.split('\n').filter((line) => line.includes('.systemMaterial(this.')
   && !line.includes('modelDefaultDone') && !line.includes('permissionDone'));
 must(invalidMaterialUses.length === 0, '内容区普通组件不再误挂无效 systemMaterial（仅 Sheet 主按钮条件材质例外）');

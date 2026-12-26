@@ -1,6 +1,18 @@
 {
   "string": [
     {
+      "name": "mobile_conversation",
+      "value": "会话"
+    },
+    {
+      "name": "mobile_stop_turn",
+      "value": "停止"
+    },
+    {
+      "name": "mobile_archive_session",
+      "value": "归档"
+    },
+    {
       "name": "mobile_task_other_active",
       "value": "其他会话仍有任务执行中"
     },
