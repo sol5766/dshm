@@ -133,6 +133,23 @@ function stripComments(code) {
   return code.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 }
 
+// R261：只认实际快照消费方法 consume 内部：READY 收敛语句必须先于唯一的
+// syncCompatShadowSubscription 调用，且两句间不得跨块 / 跨 return（允许插入 helper 调用）。
+// 不从全文件匹配，避免被其它方法里拼出的相同片段顶替。
+function snapshotReadyConvergesBeforeCompatSync(surface) {
+  const consume = extractMethod(surface, 'private consume(');
+  if (!consume) { return false; }
+  const ready = 'if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }';
+  const sync = 'this.syncCompatShadowSubscription?.();';
+  const syncAt = consume.indexOf(sync);
+  if (syncAt < 0 || consume.indexOf(sync, syncAt + sync.length) >= 0) { return false; }
+  const readyAt = consume.lastIndexOf(ready, syncAt);
+  if (readyAt < 0) { return false; }
+  const between = consume.slice(readyAt + ready.length, syncAt)
+    .replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  return !/[{}]/.test(between) && !/\breturn\b/.test(between);
+}
+
 // ───────────────────────────── ArkTS 核心装载（协调器 + 协议） ─────────────────────────────
 
 function makeConnection() {
@@ -402,7 +419,7 @@ function staticChecks(src) {
   check(activate.includes('this.syncCompatShadowSubscription?.();') && activate.includes('this.readyDoc = true;') &&
     activate.indexOf('this.readyDoc = true;') < activate.indexOf('this.syncCompatShadowSubscription?.();'),
   '[LOADPATH]', 'activateSurfaceDocument 就绪后未收敛兼容订阅');
-  check(surface.includes('if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }\n    this.syncCompatShadowSubscription?.();'),
+  check(snapshotReadyConvergesBeforeCompatSync(surface),
     '[LOADPATH]', '快照 ready 收敛订阅锚点被改');
   const pageBegin = extractMethod(surface, '.onPageBegin(');
   check(pageBegin.includes('this.releaseCompatShadow?.();') && pageBegin.indexOf('about:blank') < pageBegin.indexOf('this.releaseCompatShadow?.();'),
@@ -628,6 +645,23 @@ const SELF_TEST_ARMS = [
     s.surface = s.surface.replace(
       '    // R53-2：未挂载前（@Watch 早于 aboutToAppear / 已清退）compat 订阅收敛完全 no-op。\n    if (!this.alive) { return; }\n',
       '');
+  }],
+  ['snapshot-ready-sync-dropped', '[LOADPATH]', (s) => {
+    const mark = 'this.syncCompatShadowSubscription?.();';
+    const at = s.surface.indexOf('private consume(');
+    const sync = s.surface.indexOf(mark, at);
+    s.surface = s.surface.slice(0, sync) + s.surface.slice(sync + mark.length);
+  }],
+  ['snapshot-ready-sync-other-method', '[LOADPATH]', (s) => {
+    const mark = 'this.syncCompatShadowSubscription?.();';
+    const at = s.surface.indexOf('private consume(');
+    const sync = s.surface.indexOf(mark, at);
+    s.surface = s.surface.slice(0, sync) + s.surface.slice(sync + mark.length);
+    const helper = s.surface.indexOf('private syncDockTabMenuDelegate(): void {');
+    const brace = s.surface.indexOf('{', helper) + 1;
+    s.surface = s.surface.slice(0, brace) +
+      '\n    if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }\n    ' + mark +
+      s.surface.slice(brace);
   }]
 ];
 

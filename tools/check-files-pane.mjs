@@ -295,6 +295,39 @@ export function judge(files) {
     /this\.OriginalFileMenuItem\(entry\.item, this\.originalFileMenuSerial, entry\.reserveIcon,\s*index === 0 \|\| entry\.item\.separatorBefore\)/,
     '原版组 separatorBefore 应为首行或行自带标记');
 
+  // 十、R261 原版文件动作相对位置：仅真有插件项的非预览树/工作区菜单重排为
+  //     opening + transfer → 原版插件组 → copy path → addToChat；预览/无插件保持原顺序。
+  const originalOrderFn = sliceRegion(pane, 'private fileContextOriginalMenuOrder()', 'private fileContextOpeningItems()');
+  const openingItemsFn = sliceRegion(pane, 'private fileContextOpeningItems()', 'private fileContextCopyPathItems()');
+  const copyPathItemsFn = sliceRegion(pane, 'private fileContextCopyPathItems()', 'private FileContextMenu()');
+  if (originalOrderFn === '') problems.push('✗ 找不到 fileContextOriginalMenuOrder 判定区');
+  if (openingItemsFn === '') problems.push('✗ 找不到 fileContextOpeningItems 构建区');
+  if (copyPathItemsFn === '') problems.push('✗ 找不到 fileContextCopyPathItems 构建区');
+  expect(problems, 'fileContextOriginalMenuOrder', originalOrderFn,
+    /return this\.originalFileMenuAttached\(\) && this\.fileMenu\?\.target\.key !== 'preview';/,
+    '只有真挂到原版插件行且非预览头部的菜单才重排（有插件/无插件分支守卫）');
+  expect(problems, 'fileContextOpeningItems', openingItemsFn,
+    /return this\.pathFileItems\(\)\.filter\(\(item: DesktopFileContextItem\): boolean =>\s*item\.action !== DesktopFileContextAction\.COPY_PATH\);/,
+    'opening 行应复用 pathFileItems 并只排除 COPY_PATH');
+  expect(problems, 'fileContextCopyPathItems', copyPathItemsFn,
+    /return this\.pathFileItems\(\)\.filter\(\(item: DesktopFileContextItem\): boolean =>\s*item\.action === DesktopFileContextAction\.COPY_PATH\);/,
+    'copy path 行应只取 pathFileItems 的 COPY_PATH（沿用同一启用判定）');
+  expect(problems, 'FileContextMenu', fileMenuRegions.fileContextMenu,
+    /if \(this\.fileContextOriginalMenuOrder\(\)\) \{[\s\S]{0,240}?this\.FileContextOpeningRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{ this\.FileContextTransferRows\(\) \}\s*this\.FileContextOriginalRows\(\)\s*this\.FileContextCopyPathRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{ this\.FileContextAddToChatRow\(\) \}\s*\} else \{/,
+    '有插件项的树/工作区菜单行序应为 opening → transfer → 原版插件组 → copy path → addToChat（目录不渲染 transfer/addToChat）');
+  expect(problems, 'FileContextMenu', fileMenuRegions.fileContextMenu,
+    /\} else \{[\s\S]{0,240}?this\.FileContextPathRows\(\)\s*if \(this\.fileMenu\?\.target\.directory !== true\) \{\s*this\.FileContextTransferRows\(\)\s*this\.FileContextAddToChatRow\(\)\s*\}\s*this\.FileContextOriginalRows\(\)\s*\}\s*\}\.width\(216\)/,
+    '预览头部/无插件菜单应保持 path → transfer → addToChat → 原版插件组原顺序');
+  expect(problems, 'FileContextOriginalRows', fileMenuRegions.fileContextMenu,
+    /private FileContextOriginalRows\(\) \{\s*if \(this\.originalFileMenuAttached\(\)\) \{/,
+    '原版插件组仍应以 originalFileMenuAttached() 为渲染守卫');
+  expect(problems, 'FileContextOpeningRows', fileMenuRegions.fileContextMenu,
+    /ForEach\(this\.fileContextOpeningItems\(\), \(item: DesktopFileContextItem\): void => \{\s*this\.FileContextItem\(item\.action, item\.enabled, this\.fileMenu\?\.serial \?\? -1,\s*item\.action === DesktopFileContextAction\.OPEN \? this\.menuFileDefault\(this\.fileMenu\)\?\.id \?\? '' : '', false\)/,
+    'opening 行应渲染 fileContextOpeningItems 并保留 OPEN 应用参数与无首行分隔');
+  expect(problems, 'FileContextCopyPathRows', fileMenuRegions.fileContextMenu,
+    /ForEach\(this\.fileContextCopyPathItems\(\), \(item: DesktopFileContextItem\): void => \{\s*this\.FileContextItem\(item\.action, item\.enabled, this\.fileMenu\?\.serial \?\? -1, '', false\)/,
+    'copy path 行应渲染 fileContextCopyPathItems 且无首行分隔');
+
   return problems;
 }
 
@@ -371,6 +404,9 @@ const MUTANTS = [
   ['焦点环：关闭面板按钮丢 focusBox',
     (t) => t.replace("}.width(32).padding(0)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))",
       "}.width(32).padding(0)\n          .accessibilityText($r('app.string.desktop_files_close_panel'))")],
+  ['原版文件动作行序退化：插件菜单把 copy path 排回原版插件组之前',
+    (t) => t.replace("this.FileContextOriginalRows()\n        this.FileContextCopyPathRows()",
+      "this.FileContextCopyPathRows()\n        this.FileContextOriginalRows()")],
 ];
 
 export function selfTest(files) {

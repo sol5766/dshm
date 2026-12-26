@@ -72,6 +72,7 @@ import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
 import { patchWebCancellation } from './lib/web-cancellation.mjs';
+import { ensureLegacySessionSurfaceShim } from './lib/session-surface-shim.mjs';
 import { patchCreationSnapshotStaging as applyCreationSnapshotStagingText } from './lib/creation-snapshot-staging.mjs';
 /*
  * 【语法检查子进程的启动标志（2026-10-31，2026-11-30 复核）】检测用的 `node --check`
@@ -6883,6 +6884,18 @@ patchSettingsNoDocumentAction(STAGE);
    必须排在 settings-handoff 的整文件哈希复核与 no-doc 之后，否则会打乱上游哈希。 */
 patchNativePluginGeneralExtensions(STAGE, log);
 patchWebCancellation(STAGE);
+/*
+ * R261 旧子路径兼容：外部插件（Better Sidebar 0.33.0）仍从
+ * `@deepseek-ai/dsh-session/surface` 导入 `{ foldSurface, isSurfaceEligibleType }`，
+ * 而 0.3.0-rc.4 已移除该 exports 项（两项仍是 dsh-session / dsh-session-store 根公开导出）。
+ * 只给打包 stage 的 dsh-session 补精确 ./surface -> 包内小 ESM shim；缺失/不安全 stage
+ * 直接失败，重复打包幂等，不碰外部插件、权限或运行期解析钩子。
+ */
+const sessionSurfaceShim = ensureLegacySessionSurfaceShim(STAGE);
+log(sessionSurfaceShim.changed
+  ? `[pack-core]   dsh-session ./surface 兼容 shim：已写入 ${sessionSurfaceShim.target}（复用真实公共导出）`
+  : `[pack-core]   dsh-session ./surface 兼容 shim：${
+    sessionSurfaceShim.reason === 'official-subpath-present' ? '上游已有 ./surface，保持原样' : '已存在（幂等跳过）'}`);
 /* 命令弹层过滤只读能力（R157）：必须在 zip/自签名之前落到最终物化的 commands client.js；
    不碰 manifest inject 顺序与依赖图。 */
 patchPopupSelectFilterProjection();

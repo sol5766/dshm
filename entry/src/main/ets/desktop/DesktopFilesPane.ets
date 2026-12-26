@@ -2067,31 +2067,97 @@ export struct DesktopFilesPane {
     })
   }
 
+  /**
+   * 未改 Better Sidebar 0.33.0 原版文件树 Menu 的受支持动作相对位置：
+   * open / reveal / 直接打开与 download（目录先上传 / 新建）→ 独立分隔 + 外部文件动作（原版插件组）→ copy / mutation。
+   * 仅对有原版文件动作的树行 / 工作区根菜单按此重排；预览头部（target.key === 'preview'）与无插件行保持既有行顺序。
+   */
+  private fileContextOriginalMenuOrder(): boolean {
+    return this.originalFileMenuAttached() && this.fileMenu?.target.key !== 'preview';
+  }
+
+  /** 原生 opening 行：沿用 pathFileItems 的启用守卫，只把末尾的 copy path 留给原版插件组之后。 */
+  private fileContextOpeningItems(): DesktopFileContextItem[] {
+    return this.pathFileItems().filter((item: DesktopFileContextItem): boolean =>
+      item.action !== DesktopFileContextAction.COPY_PATH);
+  }
+
+  /** 原生 copy path 行：复用 pathFileItems 的同一枚启用判定（canCopyPath），不另起权限口径。 */
+  private fileContextCopyPathItems(): DesktopFileContextItem[] {
+    return this.pathFileItems().filter((item: DesktopFileContextItem): boolean =>
+      item.action === DesktopFileContextAction.COPY_PATH);
+  }
+
   @Builder
   private FileContextMenu() {
     Menu() {
-      ForEach(this.pathFileItems(), (item: DesktopFileContextItem): void => {
-        this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1,
-          item.action === DesktopFileContextAction.OPEN ? this.menuFileDefault(this.fileMenu)?.id ?? '' : '', false)
-      }, (item: DesktopFileContextItem): string => item.action + this.fileContextTitle(item.action) + (item.enabled ? 1 : 0))
-      if (this.fileMenu?.target.directory !== true) {
-        ForEach(this.fileTransferItems(), (item: DesktopFileContextItem, index: number): void => {
-          this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1, '', index === 0)
-        }, (item: DesktopFileContextItem): string => item.action + (item.enabled ? 1 : 0))
-        this.FileContextItem(DesktopFileContextAction.ADD_TO_CHAT,
-          this.canReferenceWorkspaceFile && !!this.fileMenu?.copyPath,
-          this.fileMenu?.serial ?? -1, '', true)
-      }
-      if (this.originalFileMenuAttached()) {
-        ForEach(this.originalFileMenuProjection(), (entry: OriginalFileMenuProjection, index: number): void => {
-          this.OriginalFileMenuItem(entry.item, this.originalFileMenuSerial, entry.reserveIcon,
-            index === 0 || entry.item.separatorBefore)
-        }, (entry: OriginalFileMenuProjection): string =>
-          this.originalFileMenuSerial + ':' + entry.item.id + ':' + entry.item.label + ':' + entry.item.disabled + ':' +
-          entry.item.danger + ':' + entry.item.separatorBefore + ':' + entry.item.hasChildren + ':' +
-          entry.item.iconKey + ':' + (entry.reserveIcon ? 1 : 0))
+      if (this.fileContextOriginalMenuOrder()) {
+        // 原版文件树菜单相对位置：原生 opening → 既有 transfer → 原版插件组（带已有首行分隔）→ copy path → addToChat。
+        this.FileContextOpeningRows()
+        if (this.fileMenu?.target.directory !== true) { this.FileContextTransferRows() }
+        this.FileContextOriginalRows()
+        this.FileContextCopyPathRows()
+        if (this.fileMenu?.target.directory !== true) { this.FileContextAddToChatRow() }
+      } else {
+        // 无原版插件行或预览头部：保持原生既有行顺序（path → transfer → addToChat → 原版插件组）。
+        this.FileContextPathRows()
+        if (this.fileMenu?.target.directory !== true) {
+          this.FileContextTransferRows()
+          this.FileContextAddToChatRow()
+        }
+        this.FileContextOriginalRows()
       }
     }.width(216)
+  }
+
+  @Builder
+  private FileContextPathRows() {
+    ForEach(this.pathFileItems(), (item: DesktopFileContextItem): void => {
+      this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1,
+        item.action === DesktopFileContextAction.OPEN ? this.menuFileDefault(this.fileMenu)?.id ?? '' : '', false)
+    }, (item: DesktopFileContextItem): string => item.action + this.fileContextTitle(item.action) + (item.enabled ? 1 : 0))
+  }
+
+  @Builder
+  private FileContextOpeningRows() {
+    ForEach(this.fileContextOpeningItems(), (item: DesktopFileContextItem): void => {
+      this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1,
+        item.action === DesktopFileContextAction.OPEN ? this.menuFileDefault(this.fileMenu)?.id ?? '' : '', false)
+    }, (item: DesktopFileContextItem): string => item.action + this.fileContextTitle(item.action) + (item.enabled ? 1 : 0))
+  }
+
+  @Builder
+  private FileContextCopyPathRows() {
+    ForEach(this.fileContextCopyPathItems(), (item: DesktopFileContextItem): void => {
+      this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1, '', false)
+    }, (item: DesktopFileContextItem): string => item.action + (item.enabled ? 1 : 0))
+  }
+
+  @Builder
+  private FileContextTransferRows() {
+    ForEach(this.fileTransferItems(), (item: DesktopFileContextItem, index: number): void => {
+      this.FileContextItem(item.action, item.enabled, this.fileMenu?.serial ?? -1, '', index === 0)
+    }, (item: DesktopFileContextItem): string => item.action + (item.enabled ? 1 : 0))
+  }
+
+  @Builder
+  private FileContextAddToChatRow() {
+    this.FileContextItem(DesktopFileContextAction.ADD_TO_CHAT,
+      this.canReferenceWorkspaceFile && !!this.fileMenu?.copyPath,
+      this.fileMenu?.serial ?? -1, '', true)
+  }
+
+  @Builder
+  private FileContextOriginalRows() {
+    if (this.originalFileMenuAttached()) {
+      ForEach(this.originalFileMenuProjection(), (entry: OriginalFileMenuProjection, index: number): void => {
+        this.OriginalFileMenuItem(entry.item, this.originalFileMenuSerial, entry.reserveIcon,
+          index === 0 || entry.item.separatorBefore)
+      }, (entry: OriginalFileMenuProjection): string =>
+        this.originalFileMenuSerial + ':' + entry.item.id + ':' + entry.item.label + ':' + entry.item.disabled + ':' +
+        entry.item.danger + ':' + entry.item.separatorBefore + ':' + entry.item.hasChildren + ':' +
+        entry.item.iconKey + ':' + (entry.reserveIcon ? 1 : 0))
+    }
   }
 
   @Builder

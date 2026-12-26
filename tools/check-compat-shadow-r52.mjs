@@ -113,6 +113,23 @@ function countOf(src, needle) {
   }
 }
 
+// R261：只认实际快照消费方法 consume 内部：READY 收敛语句必须先于唯一的
+// syncCompatShadowSubscription 调用，且两句间不得跨块 / 跨 return（允许插入 helper 调用）。
+// 不从全文件匹配，避免被其它方法里拼出的相同片段顶替。
+function snapshotReadyConvergesBeforeCompatSync(surface) {
+  const consume = extractMethod(surface, 'private consume(');
+  if (!consume) { return false; }
+  const ready = 'if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }';
+  const sync = 'this.syncCompatShadowSubscription?.();';
+  const syncAt = consume.indexOf(sync);
+  if (syncAt < 0 || consume.indexOf(sync, syncAt + sync.length) >= 0) { return false; }
+  const readyAt = consume.lastIndexOf(ready, syncAt);
+  if (readyAt < 0) { return false; }
+  const between = consume.slice(readyAt + ready.length, syncAt)
+    .replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  return !/[{}]/.test(between) && !/\breturn\b/.test(between);
+}
+
 function removeModuleSyntax(code) {
   const lines = code.split('\n');
   const out = [];
@@ -452,7 +469,7 @@ async function validate(src) {
   '[LIFECYCLE]', '45s 暖池停放切换未释放 / 重订阅兼容影子');
   check(surface.includes('if (this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS) { this.releaseCompatShadow?.(); }'),
     '[LIFECYCLE]', '快照未就绪（!snapshot.ready）未释放兼容影子');
-  check(surface.includes('if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }\n    this.syncCompatShadowSubscription?.();'),
+  check(snapshotReadyConvergesBeforeCompatSync(surface),
     '[LIFECYCLE]', '快照就绪（ready）未收敛兼容订阅');
   check(extractMethod(surface, 'private activateSurfaceDocument(').includes('this.syncCompatShadowSubscription?.();'),
     '[LIFECYCLE]', 'activateSurfaceDocument 未收敛兼容订阅');
@@ -1233,6 +1250,23 @@ const SELF_TEST_ARMS = [
   ['covering-no-generation-check', '[MOUNT]', (s) => {
     s.surface = s.surface.replace(
       'if (this.compatShadowTree.generation !== this.compatShadowGeneration) { return false; }\n', '');
+  }],
+  ['snapshot-ready-sync-dropped', '[LIFECYCLE]', (s) => {
+    const mark = 'this.syncCompatShadowSubscription?.();';
+    const at = s.surface.indexOf('private consume(');
+    const sync = s.surface.indexOf(mark, at);
+    s.surface = s.surface.slice(0, sync) + s.surface.slice(sync + mark.length);
+  }],
+  ['snapshot-ready-sync-other-method', '[LIFECYCLE]', (s) => {
+    const mark = 'this.syncCompatShadowSubscription?.();';
+    const at = s.surface.indexOf('private consume(');
+    const sync = s.surface.indexOf(mark, at);
+    s.surface = s.surface.slice(0, sync) + s.surface.slice(sync + mark.length);
+    const helper = s.surface.indexOf('private syncDockTabMenuDelegate(): void {');
+    const brace = s.surface.indexOf('{', helper) + 1;
+    s.surface = s.surface.slice(0, brace) +
+      '\n    if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }\n    ' + mark +
+      s.surface.slice(brace);
   }]
 ];
 

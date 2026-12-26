@@ -660,3 +660,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 原生 right-dock 面就绪且报告实际活跃原版页签时，活动插件页签的右键与更多菜单提供「当前页签菜单」：先收起原生菜单，经委托对象身份、session、host、窗口面与文档复核，在既有原版 WebView 打开原版结构化菜单与合成插件 JSX 行；不新建 WebView，原入口保留。
 - 平板同一 right-dock 面合成插件 JSX 行可见，点按后控件内出现反馈；切到普通原生文件页签后右键仍为 5 条原生行，无原版入口与 JSX 行。隔离浏览器点击原版菜单的 JSX 行后读到其本地反馈。
 - 双栏与浮动宿主、迟注册与切换原版页签的可见性、宽窄窗定位仍待取证。tablet/default 调试构建通过，平板只覆盖安装入口 HAP。物理旋转与 PC 发布 Profile 按例跳过。证据见 `dist/acceptance/20261226-r260-original-dock-menu/REPORT.md`。
+
+**R261 原包文件动作绑定**
+
+- 已确认并修复 Better Sidebar 0.33.0 原包无法激活的根因：该包导入 `@deepseek-ai/dsh-session/surface`，当前核心移除了该 exports。核心打包只补这一旧子路径，从现行公开入口转发 `isSurfaceEligibleType`（`@deepseek-ai/dsh-session`）与 `foldSurface`（`@deepseek-ai/dsh-session-store`），透传真实实现并保留已有官方出口；原包 manifest、patch、Host 与 Web 入口哈希一致。正式重包 SHA-256 为 `126ccbc79b563988e836f94c57035d96c6bf4c333d72ee0c9d670f09bf5532b0`，其中原包 549 文件逐一比对无改动。
+- 隔离普通浏览器启用同一未改包后，同一打开菜单中合成迟注册动作出现且注销后消失；真实 WebUI 使用同一正式产物的旧出口和原版 provider 也通过动态注册/注销。最终 tablet QA 目标菜单实测：下载 y824 → 插件动作 y900 → 复制路径 y976；动作消失后七行原生菜单仍开且原普通顺序恢复。静态守住目录、预览和无插件场景；目录、预览单独真机仍待取证。
+- tablet/default/phone 调试构建通过。双层试验、实际产物与最终证据见原报告 `dist/acceptance/20261226-r261-file-action-binding/REPORT.md`（全量回放数字以该报告为准）。物理旋转与 PC 发布 Profile 按例跳过。

@@ -630,6 +630,14 @@ function navigationReplay(src) {
   };
   const emptyNodeWakeCleanup = methodObject(src.surface, ['clearNodeInvalidatedPending', 'resetNodeInvalidatedState']);
   const emptyCommandSearchCleanup = methodObject(src.surface, ['cancelCommandSearchInitialFocus', 'resetCommandMenuSearchLocal']);
+  const dockTabMenuDelegate = methodObject(src.surface, ['syncDockTabMenuDelegate']);
+  const modeConstants = Object.fromEntries(
+    [...src.surface.matchAll(/^export const (DESKTOP_NATIVE_PLUGIN_MODE_[A-Z0-9_]+): string = '([^']+)';$/gm)]
+      .map((m) => [m[1], m[2]]));
+  const modeFn = methodSource(src.surface, 'export function desktopNativePluginSurfaceMode(');
+  if (!modeFn) throw Error('missing desktopNativePluginSurfaceMode');
+  const normalizeSurfaceMode = vm.runInNewContext(stripTypeScriptTypes(
+    '(' + modeFn.replace(/^export\s+/, '') + ')'), { ...modeConstants });
   const origin = 'http://127.0.0.1:8080';
   const route = '/__dshm/settings-lite';
   for (const lane of ['surface', 'slot']) {
@@ -648,6 +656,9 @@ function navigationReplay(src) {
         const mark = name => () => events.push(name);
         const context = {
           ...emptyNodeWakeCleanup, ...emptyCommandSearchCleanup,
+          ...dockTabMenuDelegate, ...modeConstants, desktopNativePluginSurfaceMode: normalizeSurfaceMode,
+          mode: 'lifecycle', controllerAttached: true, dockTabMenuId: '', dockTabMenuDelegate: undefined,
+          onDockTabMenuDelegate: mark('delegate'), STATE_READY: 'ready',
           alive: true, readyDoc: true, documentReady: true, documentEpoch: 5, origin: failed ? '' : origin, launchUrl: origin + '/',
           surfaceState: failed ? 'failed' : 'loading', slotState: failed ? 'failed' : 'loading',
           surfaceKey: () => 'current', acceptDocument: () => true,
