@@ -3085,7 +3085,7 @@ export struct MobileShell {
     for (let i = 0; i < items.length; i++) {
       const item: SettingItem = items[i];
       const row: SettingRow = {
-        key: `setting:${item.key}`,
+        key: `setting:${item.key}:${generalItemSummary(item)}:${item.userSet ? '1' : '0'}`,
         item: item,
         first: i === 0,
         last: i === items.length - 1
