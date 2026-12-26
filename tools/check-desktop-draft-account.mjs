@@ -143,8 +143,12 @@ function verifyDraftWriter(source) {
   const dataOwnerSource = source.slice(dataOwnerStart, dataOwnerEnd);
   const selectionStart = source.indexOf('  private cancelLandingDirectory(): void {');
   const selectionEnd = source.indexOf('  private addLandingWorkspace(', selectionStart);
-  assert.ok(selectionStart >= 0 && selectionEnd > selectionStart, 'selection invalidation must remain extractable');
-  const sessionLifecycleSource = source.slice(selectionStart, selectionEnd) + source.slice(clearSessionStart, clearSessionEnd) +
+  const restoreStart = source.indexOf('  private cancelDockTabContextRestore(): void {');
+  const restoreEnd = source.indexOf('\n  private requestDockTabFocus(', restoreStart);
+  assert.ok(selectionStart >= 0 && selectionEnd > selectionStart && restoreStart >= 0 && restoreEnd > restoreStart,
+    'selection invalidation and dock tab context restore cancellation must remain extractable');
+  const sessionLifecycleSource = source.slice(selectionStart, selectionEnd) + source.slice(restoreStart, restoreEnd) +
+    source.slice(clearSessionStart, clearSessionEnd) +
     source.slice(pickWorkspaceStart, pickWorkspaceEnd) + source.slice(selectSessionStart, selectSessionEnd) +
     source.slice(pendingOpenStart, pendingOpenEnd);
   const leaseStart = source.indexOf('  private clearColdDraftPromotion(): void {');
@@ -216,6 +220,8 @@ function verifyDraftWriter(source) {
     page.pressedDockShortcuts = new Set();
     page.docks = new Map();
     page.rightDock = {};
+    page.dockTabContext = undefined;
+    page.dockTabContextRestore = undefined;
     page.getUIContext = () => ({ getHostContext: () => ({}) });
     if (page.data !== undefined) {
       page.data.conversation = { open: () => {} };

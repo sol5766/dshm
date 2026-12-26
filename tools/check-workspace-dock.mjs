@@ -434,6 +434,75 @@ export function judge(sources) {
     problems.push('dockTabMenuShortcutLabel 未按 shortcutBindings 的 disabled/occupiedBy 取关闭行尾标');
   }
 
+  // 12c. 受控右坞页签菜单：onAppear 首次聚焦首个启用行；Esc 是唯一回焦入口，
+  //      按 occurrence/session/host/pane 守卫后还原原 chrome 焦点；外点/消失只取消租约不夺焦。
+  if (!/private dockTabContextRestore\?: DesktopDockTabContext = undefined;/.test(workspace)) { problems.push('缺少 dockTabContextRestore 回焦租约状态'); }
+  const menuFocus = sliceUntil(workspace,
+    'private focusDockTabMenuItem(menu: DesktopDockTabContext, attempt: number): void {', ['\n  }']);
+  if (menuFocus.length === 0 || !/postFrameCallback\(new StartupFrameCallback\(/.test(menuFocus) ||
+    !/this\.dockTabContext\?\.serial !== menu\.serial/.test(menuFocus) ||
+    !/this\.dockTabContextRestore !== undefined/.test(menuFocus) ||
+    !/this\.dockTabContextLivePane\(menu\) === undefined/.test(menuFocus) ||
+    !/if \(tab === undefined\) \{ return; \}/.test(menuFocus) ||
+    !/const rows = this\.dockTabMenuRows\(menu\.pane, tab\);/.test(menuFocus) ||
+    /dockTabMenuRows\(menu\.pane, menu\.tab\)/.test(menuFocus) ||
+    !/row\.item\.enabled !== false/.test(menuFocus) ||
+    !/desktopDockTabMenuItem-' \+ menu\.pane \+ '-' \+ menu\.tab \+ '-' \+ position/.test(menuFocus) ||
+    !/requestDockTabFocus\(focusId\)/.test(menuFocus)) {
+    problems.push('focusDockTabMenuItem 未在 after-layout 守卫菜单身份后聚焦首个已启用菜单行（含失败补帧）');
+  }
+  if (!/options\.onAppear = \(\): void => \{ this\.focusDockTabMenuItem\(menu, 0\); \};/.test(dockTabOptions)) { problems.push('dockTabContextOptions 未在 onAppear 触发菜单初次焦点'); }
+  const livePane = sliceUntil(workspace,
+    'private dockTabContextLivePane(menu: DesktopDockTabContext): DesktopDockPane | undefined {', ['\n  }']);
+  if (livePane.length === 0 || !/this\.dockTabContextSerial !== menu\.serial/.test(livePane) ||
+    !/this\.sessionId !== menu\.session/.test(livePane) || !/this\.hostUrl !== menu\.host/.test(livePane) ||
+    !/pane\.id !== menu\.paneId/.test(livePane) || !/pane\.tabs\.some\(/.test(livePane) ||
+    !/return pane;/.test(livePane)) {
+    problems.push('dockTabContextLivePane 未校验菜单 occurrence/session/host/pane.id 与页签存在');
+  }
+  if (!/onKeyRow: \(event: KeyEvent\): boolean => this\.dockTabMenuKey\(event, index, tab\.id\)/.test(dockTabMenu)) { problems.push('dockTabMenu 未把菜单行 onKeyRow 接到 dockTabMenuKey（Esc 单次归还入口）'); }
+  const menuKey = sliceUntil(workspace,
+    'private dockTabMenuKey(event: KeyEvent, pane: number, tab: string): boolean {', ['\n  }']);
+  if (menuKey.length === 0 || !/event\.keyCode !== KeyCode\.KEYCODE_ESCAPE/.test(menuKey) ||
+    !/if \(!this\.dismissDockTabContextByEscape\(\)\) \{ return false; \}/.test(menuKey) ||
+    !/event\.stopPropagation\(\)/.test(menuKey)) {
+    problems.push('dockTabMenuKey 未只消费菜单行 Esc 并单次调用 dismissDockTabContextByEscape');
+  }
+  const escDismiss = sliceUntil(workspace,
+    'private dismissDockTabContextByEscape(): boolean {', ['\n  }']);
+  if (escDismiss.length === 0 || !/if \(menu === undefined\) \{ return false; \}/.test(escDismiss) ||
+    !/this\.dockTabContextRestore = menu;/.test(escDismiss) ||
+    !/this\.dockTabContext = undefined;/.test(escDismiss) ||
+    !/this\.restoreDockTabContextFocus\(menu, 0\);/.test(escDismiss)) {
+    problems.push('dismissDockTabContextByEscape 未只在活动菜单存在时建立一次回焦租约并调度归还');
+  }
+  if (!/this\.dockTabContext !== undefined[\s\S]{0,180}?KEYCODE_ESCAPE[\s\S]{0,80}?this\.dismissDockTabContextByEscape\(\)/.test(workspace)) { problems.push('页面级 Esc 未单次调用 dismissDockTabContextByEscape'); }
+  const escRestore = sliceUntil(workspace,
+    'private restoreDockTabContextFocus(menu: DesktopDockTabContext, attempt: number): void {', ['\n  }']);
+  if (escRestore.length === 0 || !/postFrameCallback\(new StartupFrameCallback\(/.test(escRestore) ||
+    !/this\.dockTabContextRestore !== menu/.test(escRestore) ||
+    !/this\.dockTabContextLivePane\(menu\)/.test(escRestore) ||
+    !/this\.dockTabChromeFocusKey\(menu\.chromeFocus\)/.test(escRestore) ||
+    !/requestDockTabFocus\(original\)/.test(escRestore) || !/requestDockTabFocus\(titleKey\)/.test(escRestore) ||
+    !/attempt < 2/.test(escRestore) || !/this\.cancelDockTabContextRestore\(\)/.test(escRestore)) {
+    problems.push('Esc 归还未在 after-layout 按租约与菜单身份还原原 chrome 焦点，缺失则回退触发页签标题');
+  }
+  const disappear = sliceUntil(dockTabOptions, 'options.onDisappear = (): void => {', ['\n    };']);
+  const pointerModality = sliceUntil(workspace, 'private notePointerModality(): void {', ['\n  }']);
+  const setDock = sliceUntil(workspace, 'private setDock(layout: DesktopDockLayout): void {', ['\n  }']);
+  const restoreCalls = workspace.match(/this\.restoreDockTabContextFocus\(/g) || [];
+  const leaseWrites = workspace.match(/this\.dockTabContextRestore\s*=\s*menu;/g) || [];
+  if (disappear.length === 0 || !/this\.cancelDockTabContextRestore\(\)/.test(disappear) ||
+    /requestDockTabFocus|restoreDockTabContextFocus/.test(disappear) ||
+    pointerModality.length === 0 || !/this\.cancelDockTabContextRestore\(\)/.test(pointerModality) ||
+    /requestDockTabFocus|restoreDockTabContextFocus/.test(pointerModality) ||
+    setDock.length === 0 || !/this\.cancelDockTabContextRestore\(\)/.test(setDock) ||
+    /requestDockTabFocus|restoreDockTabContextFocus/.test(setDock) ||
+    restoreCalls.length !== 2 || leaseWrites.length !== 1 ||
+    !/this\.restoreDockTabContextFocus\(menu, attempt \+ 1\);/.test(escRestore)) {
+    problems.push('外点消失/按下/布局提交未取消回焦租约或 Esc 之外出现归还入口');
+  }
+
   // 10. 分栏上限保持 2：偏好恢复 / 模型拆分 / 宿主渲染三处一致（MAX_DOCK_PANES=4 需嵌套 split 树，原生为单 fraction 两分栏）。
   if (!/if \(rows\.length > 2\) \{ return layout; \}/.test(preference) ||
     !/fraction: panes\.length === 2 \? layout\.fraction : 0\.5/.test(preference)) {
@@ -738,6 +807,15 @@ function selfTest(sources) {
       assert.ok(body.includes(from), '找不到 dockTabMenuShortcutLabel 占用判断');
       return mutate(sources, 'workspace', body, body.replace(from, 'binding.id === item.shortcutId'));
     }],
+    ['DockTab 菜单丢 onAppear 初次焦点', () => mutate(sources, 'workspace',
+      'options.onAppear = (): void => { this.focusDockTabMenuItem(menu, 0); };',
+      'options.onAppear = undefined;')],
+    ['DockTab 菜单 Esc 归还丢 serial/host 守卫', () => mutate(sources, 'workspace',
+      'if (this.dockTabContextSerial !== menu.serial || this.sessionId !== menu.session ||\n      this.dockSessionId !== this.sessionId || this.hostUrl !== menu.host ||',
+      'if (this.sessionId !== menu.session ||\n      this.dockSessionId !== this.sessionId ||')],
+    ['DockTab 菜单外点消失触发夺焦', () => mutate(sources, 'workspace',
+      'this.dockTabContext = undefined;\n        this.cancelDockTabContextRestore();\n      }\n    };',
+      'this.dockTabContext = undefined;\n        this.restoreDockTabContextFocus(menu, 0);\n      }\n    };')],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

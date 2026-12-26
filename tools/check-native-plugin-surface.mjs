@@ -13603,6 +13603,224 @@ function checkForgeReviewEntry(source, nativeSource, page) {
     'the Forge panel must only open through the registration gate');
 }
 
+/**
+ * R258 file-actions 注册表响应小回归：
+ *   · 打开时先空菜单，open + adopt 后才在同一模式下订阅 betterSidebar；
+ *   · 打开后迟到注册的行由订阅立即补上，注销后排立即消失；
+ *   · select 执行前按当前注册表与 when 复核，陈旧行不执行并被移出菜单；
+ *   · 选中执行 / 菜单结束（离开会话）/ 卸载都要退掉订阅且不重复退订；
+ *   · 保留原有快照形状、禁用态、选中失败反馈与清理语义。
+ */
+async function checkFileActionsReactive(source) {
+  const makeRig = () => {
+    const sessionId = 'file-actions-session';
+    const row = { path: '/work/README.md', root: '/work', isDir: false };
+    const rootAttributes = new Map();
+    const root = {
+      setAttribute: (name, value) => rootAttributes.set(name, value),
+      removeAttribute: (name) => rootAttributes.delete(name),
+      getAttribute: (name) => (rootAttributes.has(name) ? rootAttributes.get(name) : null),
+    };
+    const styles = [];
+    const head = {
+      appendChild: (node) => { styles.push(node); node.parentNode = head; },
+      removeChild: (node) => { if (node !== null && node.parentNode === head) node.parentNode = null; },
+    };
+    const document = {
+      documentElement: root,
+      head,
+      body: null,
+      createElement: (tag) => ({
+        tagName: String(tag).toUpperCase(),
+        textContent: '',
+        parentNode: null,
+        removed: 0,
+        remove() {
+          this.removed++;
+          if (this.parentNode !== null) this.parentNode.removeChild(this);
+        },
+      }),
+      querySelector: (selector) => {
+        if (selector === '[role="dialog"][aria-modal="true"]') return null;
+        if (selector === '[role="alert"][style*="--dsh-toast-hold"]') return null;
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    let registry = [];
+    let mounted = sessionId;
+    const subscribers = new Set();
+    const spies = { openCalls: [], offCalls: 0, subscribeCalls: 0, readCalls: 0, subscribers };
+    const service = {
+      getFileActions: () => {
+        spies.readCalls++;
+        return registry.slice().sort((left, right) => (left.order ?? 0) - (right.order ?? 0));
+      },
+      subscribe: (listener) => {
+        spies.subscribeCalls++;
+        const token = { listener };
+        subscribers.add(token);
+        return () => {
+          spies.offCalls++;
+          subscribers.delete(token);
+        };
+      },
+    };
+    const emit = () => {
+      for (const token of [...subscribers]) token.listener();
+    };
+    const ctx = {
+      sidebarRight: {
+        mounted: { getSnapshot: () => mounted },
+        actionsFor: (id) => (id === sessionId ? {} : undefined),
+      },
+      get: (name) => (name === 'betterSidebar' ? service : undefined),
+    };
+    const fixture = {
+      globals: {
+        document,
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: sessionId,
+        __DSHM_NATIVE_PLUGIN_FILE_ACTION_TARGET__: row,
+        __DSHM_OPEN_WORKSPACE_SESSION__: (id) => { spies.openCalls.push(id); return true; },
+      },
+      ctx,
+    };
+    return {
+      sessionId, row, document, styles, spies, fixture,
+      register: (action) => { registry = [...registry, action]; emit(); },
+      dispose: (id) => { registry = registry.filter((action) => action.id !== id); emit(); },
+      removeSilently: (id) => { registry = registry.filter((action) => action.id !== id); },
+      setMounted: (id) => { mounted = id; },
+    };
+  };
+  const rowsOf = (items) => Array.from(items, (item) => ({ ...item }));
+
+  const rig = makeRig();
+  const state = boot(source, 'file-actions', rig.fixture);
+  assert.ok(state.api !== undefined, 'file-actions mode must install its snapshot bridge');
+  assert.equal(state.api.mode, 'file-actions');
+  let snapshot = state.api.snapshot();
+  assert.equal(snapshot.mode, 'file-actions');
+  assert.equal(snapshot.ready, true, 'an empty registry must still finish the initial bind');
+  assert.equal(snapshot.selected, rig.row.path);
+  assert.equal(snapshot.sessionId, rig.sessionId);
+  assert.equal(snapshot.menuOpen, true);
+  assert.deepEqual(rowsOf(snapshot.menuItems), [], 'the menu must start empty when no action is registered');
+  assert.equal(snapshot.overlayVisible, false);
+  assert.equal(snapshot.overlayInteractive, false);
+  assert.equal(snapshot.error, '');
+  assert.equal(snapshot.closeRequested, false);
+  assert.deepEqual(rig.spies.openCalls, [rig.sessionId], 'open must target the injected session once');
+  assert.equal(rig.spies.subscribeCalls, 1, 'opening the menu must subscribe to the live file-action registry');
+  assert.equal(rig.spies.subscribers.size, 1);
+
+  let allow = true;
+  const runCalls = [];
+  const guardAction = {
+    id: 'qa.guard', label: 'QA Guard', order: 20,
+    when: () => allow,
+    run: (target) => { runCalls.push(target); },
+  };
+  rig.register(guardAction);
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), [{ id: 'qa.guard', label: 'QA Guard' }],
+    'an action registered after open must become visible without reopening the menu');
+  rig.dispose('qa.guard');
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), [],
+    'disposing a registered action must remove its row immediately');
+  assert.equal(snapshot.menuOpen, true);
+
+  rig.register(guardAction);
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), [{ id: 'qa.guard', label: 'QA Guard' }]);
+  allow = false;
+  const readsBeforeStale = rig.spies.readCalls;
+  assert.equal(state.api.select('qa.guard'), false,
+    'select must re-check a stale menu row before executing it');
+  assert.ok(rig.spies.readCalls > readsBeforeStale,
+    'select must re-read the current registry instead of trusting the snapshot');
+  assert.equal(runCalls.length, 0, 'a row whose predicate turned false must not execute');
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), [], 'a rejected stale row must leave the refreshed menu');
+  assert.equal(snapshot.menuOpen, true);
+
+  rig.dispose('qa.guard');
+  allow = true;
+  rig.register(guardAction);
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), [{ id: 'qa.guard', label: 'QA Guard' }]);
+  rig.removeSilently('qa.guard');
+  assert.equal(state.api.select('qa.guard'), false,
+    'select must re-read the registry before executing a row that vanished without a notification');
+  assert.equal(runCalls.length, 0);
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), []);
+
+  let runTarget;
+  const runAction = {
+    id: 'qa.run', label: () => 'Run QA', order: 10,
+    run: (target) => {
+      runTarget = target;
+      runCalls.push(target);
+      target.fail('disk\tfull');
+    },
+  };
+  rig.register(runAction);
+  snapshot = state.api.snapshot();
+  assert.deepEqual(rowsOf(snapshot.menuItems), [{ id: 'qa.run', label: 'Run QA' }]);
+  const readsBeforeRun = rig.spies.readCalls;
+  assert.equal(state.api.select('qa.run'), true, 'a live action must still execute');
+  assert.ok(rig.spies.readCalls > readsBeforeRun, 'executing an action must re-read the registry first');
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.menuOpen, true);
+  assert.deepEqual(rowsOf(snapshot.menuItems), [{ id: 'qa.run', label: 'Run QA', disabled: true }],
+    'the chosen row must stay visible and disabled while its action runs');
+  assert.equal(runCalls.length, 1);
+  assert.equal(runTarget.path, rig.row.path);
+  assert.equal(runTarget.root, rig.row.root);
+  assert.equal(runTarget.sessionId, rig.sessionId);
+  assert.equal(runTarget.isDir, false);
+  assert.equal(typeof runTarget.fail, 'function');
+  assert.equal(rig.spies.subscribers.size, 0, 'choosing an action must stop watching the menu registry');
+  await new Promise((resolve) => setImmediate(resolve));
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.error, 'file-action:disk full',
+    'action failure feedback must keep the original sanitized file-action error shape');
+  assert.deepEqual(rowsOf(snapshot.menuItems), []);
+  assert.equal(snapshot.selected, rig.row.path);
+  state.cleanups.forEach((cleanup) => cleanup());
+  assert.equal(rig.spies.offCalls, 1, 'cleanup after selection must not unsubscribe twice');
+
+  const endRig = makeRig();
+  const endState = boot(source, 'file-actions', endRig.fixture);
+  let endSnapshot = endState.api.snapshot();
+  assert.equal(endRig.spies.subscribers.size, 1);
+  assert.equal(endSnapshot.closeRequested, false);
+  endRig.setMounted('another-session');
+  endSnapshot = endState.api.snapshot();
+  assert.equal(endSnapshot.closeRequested, true, 'leaving the target session must finish the menu');
+  assert.equal(endSnapshot.menuOpen, false);
+  assert.equal(endRig.spies.subscribers.size, 0, 'finishing the menu must release its registry subscription');
+  assert.equal(endRig.spies.offCalls, 1);
+  endState.cleanups.forEach((cleanup) => cleanup());
+  assert.equal(endRig.spies.offCalls, 1, 'cleanup after the menu ended must not unsubscribe twice');
+
+  const unloadRig = makeRig();
+  const unloadState = boot(source, 'file-actions', unloadRig.fixture);
+  unloadState.api.snapshot();
+  assert.equal(unloadRig.spies.subscribers.size, 1);
+  unloadState.cleanups.forEach((cleanup) => cleanup());
+  assert.equal(unloadRig.spies.subscribers.size, 0, 'unloading the mode must release its registry subscription');
+  assert.equal(unloadRig.spies.offCalls, 1);
+  assert.equal(unloadRig.document.documentElement.getAttribute('data-dshm-native-plugin-surface'), null);
+  assert.equal(unloadState.sandbox.__DSHM_NATIVE_PLUGIN_SURFACE__, undefined);
+  assert.equal(unloadRig.styles.length, 1);
+  assert.equal(unloadRig.styles[0].removed, 1);
+}
+
 const picker = 'const onboardingActive=useSessions(state=>{return true;}); onboardingActive';
 const adapted = settingsEmbedOnboardingSource(picker);
 assert.equal(settingsEmbedOnboardingSource(adapted), adapted);
@@ -13968,6 +14186,35 @@ if (process.argv.includes('--self-test')) {
 checkNativeMenu(original);
 checkNativeMenuOwners(original);
 checkNativeMenuSidebarPlacement(original);
+await checkFileActionsReactive(original);
+if (process.argv.includes('--self-test')) {
+  // R258 旧实现只读一次注册表：去掉打开完成后的订阅，迟到注册/注销与退订回归必须判红。
+  const fileActionsReadOnce = original.replace(
+    "\t\t\tfill();\n\t\t\tphase = 'menu';\n\t\t\twatchFileActions();",
+    "\t\t\tfill();\n\t\t\tphase = 'menu';");
+  assert.notEqual(fileActionsReadOnce, original,
+    'expected file-actions watch mutation anchor was not found');
+  await assert.rejects(() => checkFileActionsReactive(fileActionsReadOnce));
+  // 去掉执行前按现注册表 / when 复核的闸门 ⇒ 陈旧行执行或残留必须判红。
+  const fileActionsNoRecheck = original.replace(
+    "\t\t\t\tconst action = service.getFileActions().find(entry => entry.id === id);\n"
+    + "\t\t\t\tif (!fileActionApplies(action, row)) {\n"
+    + "\t\t\t\t\tfill();\n"
+    + "\t\t\t\t\treturn false;\n"
+    + "\t\t\t\t}",
+    "\t\t\t\tconst action = service.getFileActions().find(entry => entry.id === id);\n"
+    + "\t\t\t\tif (!action) return false;");
+  assert.notEqual(fileActionsNoRecheck, original,
+    'expected file-actions recheck mutation anchor was not found');
+  await assert.rejects(() => checkFileActionsReactive(fileActionsNoRecheck));
+  // 菜单结束 / 卸载漏退订 ⇒ 订阅泄漏必须判红。
+  const fileActionsLeakWatch = original
+    .replace("\t\t\t\tif (phase === 'done') stopFileActionsWatch();\n", '')
+    .replace("\t\t\talive = false;\n\t\t\tstopFileActionsWatch();\n", "\t\t\talive = false;\n");
+  assert.notEqual(fileActionsLeakWatch, original,
+    'expected file-actions unsubscribe mutation anchor was not found');
+  await assert.rejects(() => checkFileActionsReactive(fileActionsLeakWatch));
+}
 checkSidebarMenuOrder();
 checkSidebarMergedKeyboardOrder(workspacePage);
 checkNativeMenuErrors(original);

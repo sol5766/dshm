@@ -12013,6 +12013,7 @@ function applyFileActionsMode(ctx) {
 		let service;
 		let items = [];
 		let runningItem;
+		let offFileActions = null;
 		let phase = 'loading';
 		let failure = '';
 		let settledAt = 0;
@@ -12027,6 +12028,26 @@ function applyFileActionsMode(ctx) {
 				.map(action => ({ id: action.id, label: fileActionLabel(action) }));
 		};
 
+		const stopFileActionsWatch = () => {
+			if (offFileActions === null) return;
+			const off = offFileActions;
+			offFileActions = null;
+			try { off(); } catch (error) { /* 退订失败不阻断关闭、选择或卸载 */ }
+		};
+
+		const watchFileActions = () => {
+			if (offFileActions !== null || typeof service?.subscribe !== 'function') return;
+			try {
+				const off = service.subscribe(() => {
+					try {
+						if (!alive || phase !== 'menu' || !adopted()) return;
+						fill();
+					} catch (error) { /* 单次刷新失败保留现有列表 */ }
+				});
+				offFileActions = typeof off === 'function' ? off : null;
+			} catch (error) { offFileActions = null; }
+		};
+
 		const bind = () => {
 			if (phase !== 'loading') return;
 			if (row === null || Date.now() >= deadline) {
@@ -12039,6 +12060,7 @@ function applyFileActionsMode(ctx) {
 			if (typeof service?.getFileActions !== 'function') return;
 			fill();
 			phase = 'menu';
+			watchFileActions();
 		};
 
 		const fail = message => {
@@ -12065,6 +12087,7 @@ function applyFileActionsMode(ctx) {
 					&& (seenEffect ? Date.now() - effectGoneAt >= CLOSE_GRACE_MS : Date.now() - settledAt >= MENU_SELECT_GRACE_MS)) phase = 'done';
 				if (phase !== 'loading' && opened && row !== null
 					&& ctx.sidebarRight?.mounted.getSnapshot() !== row.sessionId) phase = 'done';
+				if (phase === 'done') stopFileActionsWatch();
 				return {
 					mode: MODE_FILE_ACTIONS,
 					ready: phase !== 'loading',
@@ -12088,6 +12111,7 @@ function applyFileActionsMode(ctx) {
 					return false;
 				}
 				runningItem = { ...item, disabled: true };
+				stopFileActionsWatch();
 				phase = 'running';
 				try {
 					Promise.resolve(action.run({ ...row, fail })).then(settle, error => {
@@ -12105,6 +12129,7 @@ function applyFileActionsMode(ctx) {
 
 		return () => {
 			alive = false;
+			stopFileActionsWatch();
 			if (globalThis[SURFACE_GLOBAL] === bridge) delete globalThis[SURFACE_GLOBAL];
 			if (root.getAttribute(MODE_ATTR) === MODE_FILE_ACTIONS) root.removeAttribute(MODE_ATTR);
 			style.remove();

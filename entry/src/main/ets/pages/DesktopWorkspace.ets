@@ -481,6 +481,15 @@ interface DesktopDockPrimaryPress extends DesktopDockTabTarget {
 interface DesktopDockTabContext extends DesktopDockTabTarget {
   serial: number;
   offset: Position;
+  /** 打开时的稳定身份：pane.id / 宿主 / 布局 / 触发页签 / 原 dock chrome 焦点。 */
+  paneId: number;
+  host: string;
+  owner: DesktopWorkspaceData | undefined;
+  actions: DesktopHostActions | undefined;
+  layout: DesktopDockLayout;
+  title: string;
+  terminalId: string;
+  chromeFocus: string;
 }
 
 interface DesktopDockTabMenuRow {
@@ -2104,6 +2113,7 @@ struct DesktopWorkspace {
   @State private terminalRename?: DesktopTerminalRenameTarget = undefined;
   private dockTabContextSerial: number = 0;
   @State private dockTabContext?: DesktopDockTabContext = undefined;
+  private dockTabContextRestore?: DesktopDockTabContext = undefined;
   private readonly agentTerminals = new DesktopAgentTerminalInventory();
   private agentTerminalSession: string = '';
   private stopAgentTerminals?: () => void;
@@ -2495,6 +2505,7 @@ struct DesktopWorkspace {
     this.dismissArchiveNotice();
     this.terminalRename = undefined;
     this.dockTabContext = undefined;
+    this.cancelDockTabContextRestore();
     this.clearAgentTerminalWatch();
     this.cordisRestore = undefined;
     this.scheduleRestore = undefined;
@@ -2556,6 +2567,7 @@ struct DesktopWorkspace {
     this.dropSkinPublication();
     this.previewSkin = undefined;
     this.cancelSidebarRowRestore();
+    this.cancelDockTabContextRestore();
     this.dropSidebarRowActivation();
     this.pressedFontSizeKeys.clear();
     this.resetShortcutChord();
@@ -2618,6 +2630,7 @@ struct DesktopWorkspace {
       this.resetSessionFeedbackNotices();
       this.terminalRename = undefined;
       this.dockTabContext = undefined;
+      this.cancelDockTabContextRestore();
     }
     this.syncReading();
     this.syncAgentTerminalWatch();
@@ -3875,6 +3888,7 @@ struct DesktopWorkspace {
       }
     }
     this.dockTabContext = undefined;
+    this.cancelDockTabContextRestore();
     this.sidebarRowHold = undefined;
     this.sidebarRowClick = undefined;
     if (host && host !== this.selectionHost) {
@@ -8575,6 +8589,7 @@ struct DesktopWorkspace {
     this.keyboardModality = false;
     // A real press supersedes any pending Back restore, even on the same anchor.
     this.cancelSidebarRowRestore();
+    this.cancelDockTabContextRestore();
   }
 
   private sessionRowHover(id: string, hovered: boolean): void {
@@ -10614,6 +10629,7 @@ struct DesktopWorkspace {
     if (this.dockSessionId !== session.id) {
       this.dockSessionId = session.id;
       this.dockTabContext = undefined;
+      this.cancelDockTabContextRestore();
       this.clearDockGesture();
       this.rightDock = this.docks.get(session.id) ??
         readDesktopDock(this.getUIContext().getHostContext(), this.selectionHost, session.id);
@@ -10810,6 +10826,7 @@ struct DesktopWorkspace {
     this.selectedSubagent = undefined;
     this.terminalCreateRequest = undefined;
     this.dockTabContext = undefined;
+    this.cancelDockTabContextRestore();
     this.dockSessionId = '';
     this.clearDockGesture();
     this.rightDock = emptyDesktopDock();
@@ -11801,6 +11818,7 @@ struct DesktopWorkspace {
 
   private setDock(layout: DesktopDockLayout): void {
     if (!this.sessionId || layout === this.rightDock) { return; }
+    this.cancelDockTabContextRestore();
     const previous = this.rightDock;
     this.dockMiddlePress = undefined;
     this.dockPrimaryPress = undefined;
@@ -17090,6 +17108,7 @@ struct DesktopWorkspace {
         session !== this.sessionId || data !== this.data || current === undefined ||
         current.terminalId !== anchor.terminalId) { return; }
       if (this.isDockTabContext(index, tab.id)) { this.dockTabContext = undefined; }
+      this.cancelDockTabContextRestore();
       action();
     };
     const items: DesktopMenuEntry[] = [];
@@ -17146,7 +17165,8 @@ struct DesktopWorkspace {
           rowEnabled: row.item.enabled !== false,
           shortcutLabel: this.dockTabMenuShortcutLabel(row.item),
           rowId: 'desktopDockTabMenuItem-' + index + '-' + tab.id + '-' + position,
-          onChoose: (): void => { row.item.action(); }
+          onChoose: (): void => { row.item.action(); },
+          onKeyRow: (event: KeyEvent): boolean => this.dockTabMenuKey(event, index, tab.id)
         })
       }, (row: DesktopDockTabMenuRow, position: number): string => position + ':' +
         this.accessibilityLabel(row.item.value) + ':' + (row.item.enabled !== false ? 1 : 0) + ':' +
@@ -17211,13 +17231,128 @@ struct DesktopWorkspace {
   }
 
   private showDockTabContext(pane: number, tab: string, offset: Position): boolean {
+    const anchor = this.dockStoredTab(pane, tab);
+    const paneState = this.rightDock.panes[pane];
     if (!this.pageActive || this.panel !== 'session' || !this.rightDock.expanded ||
-      this.dockStoredTab(pane, tab) === undefined) { return false; }
+      anchor === undefined || paneState === undefined) { return false; }
     if (!this.isDockTabContext(pane, tab)) {
+      const owner = this.data;
+      this.cancelDockTabContextRestore();
       this.dockTabContext = { session: this.sessionId, pane: pane, tab: tab,
-        serial: ++this.dockTabContextSerial, offset: offset };
+        serial: ++this.dockTabContextSerial, offset: offset, paneId: paneState.id,
+        host: this.hostUrl, owner: owner, actions: owner?.actions, layout: this.rightDock,
+        title: anchor.title, terminalId: anchor.terminalId ?? '', chromeFocus: this.focusedDockTabButton };
     }
     return true;
+  }
+
+  private cancelDockTabContextRestore(): void {
+    this.dockTabContextRestore = undefined;
+  }
+
+  private requestDockTabFocus(key: string): boolean {
+    if (key.length === 0) { return false; }
+    try {
+      this.getUIContext().getFocusController().requestFocus(key);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** 原 dock chrome 焦点 id（dockTab-/dockClose-/dockMore-）→ 对应控件 key。 */
+  private dockTabChromeFocusKey(id: string): string {
+    if (id.startsWith('dockTab-')) { return 'desktopDockTab-' + id.slice('dockTab-'.length); }
+    if (id.startsWith('dockClose-')) { return 'desktopDockClose-' + id.slice('dockClose-'.length); }
+    if (id.startsWith('dockMore-')) { return 'desktopDockTabMenu-' + id.slice('dockMore-'.length); }
+    return '';
+  }
+
+  /** 菜单 occurrence 仍属于当前页面/宿主/会话/已展开右坞的同一稳定 pane，且页签真实存在。 */
+  private dockTabContextLivePane(menu: DesktopDockTabContext): DesktopDockPane | undefined {
+    if (!this.pageActive || !this.pageVisible || this.panel !== 'session' || this.settingsOpen ||
+      this.switching || !this.readingFocused) { return undefined; }
+    if (this.dockTabContextSerial !== menu.serial || this.sessionId !== menu.session ||
+      this.dockSessionId !== this.sessionId || this.hostUrl !== menu.host ||
+      this.data !== menu.owner || this.data?.actions !== menu.actions) { return undefined; }
+    const layout = this.rightDock;
+    if (layout !== menu.layout || !layout.expanded || layout.focusedFloat.length > 0) { return undefined; }
+    const pane = layout.panes[menu.pane];
+    if (pane === undefined || pane.id !== menu.paneId) { return undefined; }
+    if (!pane.tabs.some((tab: DesktopDockTab): boolean => tab.id === menu.tab)) { return undefined; }
+    return pane;
+  }
+
+  /** 受控 bindMenu 弹出后首次聚焦第一个已启用菜单行；失败最多再补两帧。 */
+  private focusDockTabMenuItem(menu: DesktopDockTabContext, attempt: number): void {
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (this.dockTabContext?.serial !== menu.serial || !this.isDockTabContext(menu.pane, menu.tab) ||
+        this.dockTabContextRestore !== undefined || this.dockTabContextLivePane(menu) === undefined) { return; }
+      const tab = this.dockStoredTab(menu.pane, menu.tab);
+      if (tab === undefined) { return; }
+      const rows = this.dockTabMenuRows(menu.pane, tab);
+      let focusId: string = '';
+      for (let position = 0; position < rows.length; position++) {
+        const row = rows[position];
+        if (row !== undefined && row.item.enabled !== false) {
+          focusId = 'desktopDockTabMenuItem-' + menu.pane + '-' + menu.tab + '-' + position;
+          break;
+        }
+      }
+      if (focusId.length === 0) { return; }
+      if (!this.requestDockTabFocus(focusId) && attempt < 2) {
+        this.focusDockTabMenuItem(menu, attempt + 1);
+      }
+    }));
+  }
+
+  private dockTabMenuKey(event: KeyEvent, pane: number, tab: string): boolean {
+    if (event.type !== KeyType.Down || event.metaKey === 1 ||
+      event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true ||
+      event.keyCode !== KeyCode.KEYCODE_ESCAPE || !this.isDockTabContext(pane, tab)) { return false; }
+    this.noteKeyboardModality(event);
+    this.keyboardModality = true;
+    if (!this.dismissDockTabContextByEscape()) { return false; }
+    event.stopPropagation();
+    return true;
+  }
+
+  /** 只有菜单行 Esc 会建立回焦租约；外点、动作选择与生命周期清理直接取消。 */
+  private dismissDockTabContextByEscape(): boolean {
+    const menu = this.dockTabContext;
+    if (menu === undefined) { return false; }
+    this.dockTabContextRestore = menu;
+    this.dockTabContext = undefined;
+    this.restoreDockTabContextFocus(menu, 0);
+    return true;
+  }
+
+  /** 下一帧身份仍有效才回原 dock chrome 焦点；原控件不在则回触发页签已存在的标题钮。 */
+  private restoreDockTabContextFocus(menu: DesktopDockTabContext, attempt: number): void {
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (this.dockTabContextRestore !== menu) { return; }
+      const pane = this.dockTabContext === undefined ? this.dockTabContextLivePane(menu) : undefined;
+      if (pane === undefined) {
+        this.cancelDockTabContextRestore();
+        return;
+      }
+      const tab = pane.tabs.find((item: DesktopDockTab): boolean => item.id === menu.tab);
+      if (tab === undefined || tab.title !== menu.title || (tab.terminalId ?? '') !== menu.terminalId ||
+        this.terminalRename !== undefined) {
+        this.cancelDockTabContextRestore();
+        return;
+      }
+      this.keyboardModality = true;
+      const original = this.dockTabChromeFocusKey(menu.chromeFocus);
+      const titleKey = 'desktopDockTab-' + menu.pane + '-' + menu.tab;
+      let focused: boolean = original.length > 0 ? this.requestDockTabFocus(original) : false;
+      if (!focused && original !== titleKey) { focused = this.requestDockTabFocus(titleKey); }
+      if (!focused && attempt < 2) {
+        this.restoreDockTabContextFocus(menu, attempt + 1);
+        return;
+      }
+      this.cancelDockTabContextRestore();
+    }));
   }
 
   private selectDockTab(pane: number, tab: string): void {
@@ -17330,8 +17465,12 @@ struct DesktopWorkspace {
     const menu = this.dockTabContext;
     if (menu === undefined || !this.isDockTabContext(pane, tab)) { return options; }
     options.offset = menu.offset;
+    options.onAppear = (): void => { this.focusDockTabMenuItem(menu, 0); };
     options.onDisappear = (): void => {
-      if (this.dockTabContext?.serial === menu.serial) { this.dockTabContext = undefined; }
+      if (this.dockTabContext?.serial === menu.serial) {
+        this.dockTabContext = undefined;
+        this.cancelDockTabContextRestore();
+      }
     };
     return options;
   }
@@ -19814,6 +19953,11 @@ private SidebarDrawerScrim() {
           return true;
         }
         this.closePluginShellOverlay();
+        event.stopPropagation();
+        return true;
+      }
+      if (this.dockTabContext !== undefined && event.type === KeyType.Down &&
+        event.keyCode === KeyCode.KEYCODE_ESCAPE && this.dismissDockTabContextByEscape()) {
         event.stopPropagation();
         return true;
       }
