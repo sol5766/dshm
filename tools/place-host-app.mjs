@@ -147,6 +147,11 @@ FILES.push('dshm-device-control.cjs');
 FILES.push('dshm-computer-control.cjs');
 // 语音/屏幕伴随模式（2026-12-22）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag，伴随模式静默不可用。
 FILES.push('dshm-companion.cjs');
+// 实时屏幕视觉（2026-12-25）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag，
+// 悬浮条「视觉」开关永远 404 / 状态不可用（静默白修），必须进清单。
+FILES.push('dshm-live-vision.cjs');
+// P2-1 Fast Pilot（2026-12-26）：main.js 顶层 require；漏掉被吞成 diag，简单指令快车道静默不可用。
+FILES.push('dshm-fast-pilot.cjs');
 // 耳机语音助手（2026-12-23）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag。
 FILES.push('dshm-headset.cjs');
 FILES.push('dshm-floating.cjs');

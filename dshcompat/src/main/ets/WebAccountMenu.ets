@@ -106,7 +106,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
   }
 
   /*
-   * PC/2in1 语音伴随入口：只有 entry 壳提供 openCompanion 时才追加（phone/tablet 没有该方法）。
+   * PC/2in1 MOSS入口：只有 entry 壳提供 openCompanion 时才追加（phone/tablet 没有该方法）。
    */
   function addCompanion(trigger, menu) {
     var b = window.__DSHM_BRIDGES__;
@@ -120,7 +120,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
     var label = document.createElement('span');
     var lastLabel = last.querySelector('span[class*="itemLabel"]') || last.querySelector('span');
     if (lastLabel) { label.className = lastLabel.className; }
-    label.textContent = '语音伴随';
+    label.textContent = 'MOSS';
     var sourceIcon = menu.items[0].querySelector('svg');
     if (sourceIcon) {
       var icon = sourceIcon.cloneNode(true);

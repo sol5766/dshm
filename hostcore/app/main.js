@@ -10047,14 +10047,57 @@ async function start() {
     }
   }
   /*
+   * P2-1 Fast Pilot（仅 entry/2in1）：执行模式下的简单短指令快车道。
+   * 注册期零副作用；由伴随在 drive 模式下按需调用，失败/歧义回退 DSH Agent。
+   */
+  let computerControlBridge = null;
+  let fastPilotBridge = null;
+  try {
+    fastPilotBridge = require('./dshm-fast-pilot.cjs').registerFastPilot(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      diag,
+      callTool: (toolName, args) => {
+        if (computerControlBridge === null || typeof computerControlBridge.callTool !== 'function') {
+          const error = new Error('电脑控制服务尚未就绪');
+          error.code = 'not_ready';
+          return Promise.reject(error);
+        }
+        return computerControlBridge.callTool(toolName, args);
+      },
+    });
+  } catch (e) {
+    diag('Fast Pilot：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  /*
    * 语音/屏幕伴随（2026-12-22，仅 entry 2in1）：先注册，把只读门禁交给 CUA；
    * 未武装/普通会话时门禁恒放行，不改变既有电脑控制行为。
    */
   let companionBridge = null;
   try {
-    companionBridge = companion.registerCompanion(ctx, { home: HOME_DIR, workspace: WORKSPACE_DIR, diag });
+    companionBridge = companion.registerCompanion(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      diag,
+      fastPilot: fastPilotBridge,
+    });
   } catch (e) {
-    diag('语音伴随：注册异常 ' + String(e && e.message ? e.message : e));
+    diag('MOSS：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  /*
+   * 实时屏幕视觉（2026-12-25，仅 entry/2in1）：在伴随注册之后接线。
+   * 模块内部自行判定形态是否支持；默认关闭——注册期零副作用（不采样、不读 host-ready、
+   * 不发模型请求），只有悬浮条显式 start 后才启动录制。异常只 diag，不影响启动。
+   */
+  let liveVisionBridge = null;
+  try {
+    liveVisionBridge = require('./dshm-live-vision.cjs').registerLiveVision(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      diag,
+    });
+  } catch (e) {
+    diag('实时视觉：注册异常 ' + String(e && e.message ? e.message : e));
   }
   /* 耳机语音助手（2026-12-23，三端）：/dshm-headset/status|control。 */
   try {
@@ -10075,11 +10118,17 @@ async function start() {
   }
   /* 电脑控制 CUA（2026-12-16，仅 2in1）：/dshm-computer-control/{status,settings,tool}。 */
   try {
-    computerControl.registerComputerControl(ctx, {
+    computerControlBridge = computerControl.registerComputerControl(ctx, {
       home: HOME_DIR,
       diag,
       companionGate: companionBridge && typeof companionBridge.toolGate === 'function'
         ? companionBridge.toolGate : undefined,
+      onToolCall: liveVisionBridge && typeof liveVisionBridge.noteCuaToolCall === 'function'
+        ? (toolName, args) => liveVisionBridge.noteCuaToolCall(toolName, args)
+        : undefined,
+      liveFrameProvider: liveVisionBridge && typeof liveVisionBridge.latestConfirmedFrame === 'function'
+        ? () => liveVisionBridge.latestConfirmedFrame()
+        : undefined,
     });
   } catch (e) {
     diag('电脑控制：注册异常 ' + String(e && e.message ? e.message : e));

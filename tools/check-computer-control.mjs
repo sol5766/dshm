@@ -255,6 +255,16 @@ function evaluate(f) {
   need(f.host.includes("toolName === 'computer_journal'") && f.host.includes('readAuditTail')
     && f.plugin.includes("add('computer_journal'") && f.skill.includes('computer_journal({limit:20})'),
   'H13 只读操作日志 computer_journal 缺失');
+  need(f.host.includes('checkShotFreshness') && f.host.includes('stale_frame') && f.host.includes('shot_seq')
+    && f.host.includes('createCommandCache') && f.host.includes('duplicate: true')
+    && f.plugin.includes('FRESHNESS_OPTIONS') && f.plugin.includes('shot_seq: {')
+    && f.plugin.includes('command_id: {') && f.skill.includes('shot_seq') && f.skill.includes('command_id'),
+  'H14 P0-1 动作新鲜度/命令幂等协议缺失（shot_seq/stale_frame/command_id）');
+  need(f.host.includes('clearShotState') && f.host.includes('computer_actions')
+    && f.host.includes('shot_seq: outerFresh.shot_seq'),
+  'H15 批量动作/停止后的新鲜度状态接线缺失');
+  need(f.host.includes('function aliveToken()') && f.host.includes('status.bridgeAlive === false')
+    && f.host.includes('if (aliveToken().length === 0)'), 'H16 :cua 残留 token/bridgeAlive=false 时必须重新拉起 helper');
   return fails;
 }
 
@@ -315,6 +325,32 @@ function runtimeTests() {
   assert.equal(matches.length, 1);
   assert.deepEqual(matches[0].target, { x: 140, y: 55 });
   assert.equal(cua.scoreOcrCandidates(raw, '不存在的按钮', 0.7, 5).length, 0, '找不到必须返回空，不猜坐标');
+
+  /* P0-1：动作新鲜度 + 命令幂等缓存。 */
+  const freshSettings = cua.normalizeSettings({});
+  const shot = { width: 1280, height: 720, seq: 2, captured_at: 100000 };
+  assert.equal(cua.checkShotFreshness(shot, {}, freshSettings, 105000).age_ms, 5000);
+  assert.throws(() => cua.checkShotFreshness(null, {}, freshSettings, 105000),
+    (e) => e.code === 'screenshot_required', '没有截图必须拒绝动作');
+  assert.throws(() => cua.checkShotFreshness(shot, { shot_seq: 1 }, freshSettings, 105000),
+    (e) => e.code === 'stale_frame', '旧 shot_seq 必须拒绝');
+  assert.throws(() => cua.checkShotFreshness(shot, {}, freshSettings, 120001),
+    (e) => e.code === 'stale_frame', '截图超龄必须拒绝');
+  assert.equal(cua.checkShotFreshness(shot, { shot_seq: 2, max_age_ms: 60000 }, freshSettings, 120001).age_ms, 20001,
+    '显式 max_age_ms 可覆盖默认鲜度窗口');
+  let cmdNow = 1000;
+  const cache = cua.createCommandCache({ ttlMs: 1000, max: 2, now: () => cmdNow });
+  cache.put('a', { ok: true });
+  assert.equal(cache.get('a')?.value.ok, true);
+  cache.put('b', { ok: true });
+  cache.put('c', { ok: true });
+  assert.equal(cache.get('a'), null, '有界缓存淘汰最旧项');
+  cmdNow += 1001;
+  assert.equal(cache.get('b'), null, 'TTL 过期后不再命中');
+  cache.put('d', { ok: false });
+  assert.equal(cache.get('d')?.value.ok, false);
+  cache.clear();
+  assert.equal(cache.get('d'), null);
   const os = require('node:os');
   const pth = require('node:path');
   const fs = require('node:fs');
@@ -377,6 +413,8 @@ if (SELF_TEST) {
     ['M27 去掉敏感类别', (f) => ({ ...f, host: f.host.replaceAll('sensitiveCategoryOf', 'noSensitiveCheck') })],
     ['M28 去掉批量动作', (f) => ({ ...f, host: f.host.replace("case 'computer_actions'", "case 'computer_removed'") })],
     ['M29 去掉操作日志', (f) => ({ ...f, host: f.host.replace("toolName === 'computer_journal'", "toolName === 'computer_removed'") })],
+    ['M30 去掉动作新鲜度校验', (f) => ({ ...f, host: f.host.replaceAll('checkShotFreshness', 'noFreshnessCheck') })],
+    ['M31 去掉命令幂等缓存', (f) => ({ ...f, host: f.host.replaceAll('createCommandCache', 'createNoCommandCache') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

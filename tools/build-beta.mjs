@@ -39,6 +39,9 @@ if (APP_VERSION.length === 0 || APP_VERSION_CODE.length === 0) {
 const PROD_BUNDLE = 'com.dshm.dshclient';
 const BETA_BUNDLE = 'com.dshm.dshmbeta';
 const BETA_APP_ID = '6918745051729970584';
+/** AGC 当前 DSHM Beta 应用 ID（com.dshm.dshmbeta，项目 101653523864823442）；Push client_id 用这个。 */
+const BETA_PUSH_CLIENT_ID = '6917619917870725140';
+const PROD_APP_ID = '6917614360926110054';
 /*
  * 品牌显示名（与 AppScope/entry/phone 的 string.json 同源）。
  * 正式名统一为「DSHM」，中英文一致；Beta 只替换当前正式名，不再为旧品牌保留
@@ -182,6 +185,7 @@ const TEXT_EDITS = [
   'build-profile.json5',
   'phone/src/main/resources/base/profile/agent_config.json',
   'phone/src/main/resources/base/profile/shortcuts_config.json',
+  'phone/src/main/module.json5',
   'phone/src/main/resources/base/element/string.json',
   'phone/src/main/resources/en_US/element/string.json',
   'entry/src/main/ets/entryability/EntryAbility.ets',
@@ -574,6 +578,10 @@ try {
     if (rel.endsWith('/element/string.json')) {
       text = text.replaceAll(`"value": "${PROD_LABEL}"`, `"value": "${BETA_LABEL}"`);
     }
+    if (rel === 'phone/src/main/module.json5' || rel === 'tablet/src/main/module.json5') {
+      /* Push Kit client_id 必须与包对应的 AGC App ID 一致，否则 getToken 报 1000900010。 */
+      text = text.replaceAll(PROD_APP_ID, BETA_PUSH_CLIENT_ID);
+    }
     write(rel, text);
   }
   {
@@ -651,6 +659,14 @@ try {
   }
   assertShortcutSurface(hapSrc, 'phone', true);
   assertShortcutSurface(entrySrc, 'entry', false);
+  for (const [label, path] of [['phone', hapSrc], ['tablet', tabletSrc]]) {
+    const parsed = JSON.parse(zipText(path, 'module.json'));
+    const metadata = Array.isArray(parsed?.module?.metadata) ? parsed.module.metadata : [];
+    const clientId = metadata.find((item) => item && item.name === 'client_id');
+    if (!clientId || clientId.value !== BETA_PUSH_CLIENT_ID) {
+      throw new Error(`${label} beta HAP 的 Push Kit client_id 必须是 beta App ID ${BETA_PUSH_CLIENT_ID}，实际 ${JSON.stringify(clientId)}`);
+    }
+  }
   for (const hap of [entrySrc, hapSrc]) {
     const resources = spawnSync('unzip', ['-p', hap, 'resources.index'], {
       cwd: ROOT,

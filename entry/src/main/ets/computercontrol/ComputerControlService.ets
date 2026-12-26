@@ -118,6 +118,10 @@ interface RecordSession {
   startedAt: number;
   timer: number;
   capturing: boolean;
+  // 实时视觉变化门控：开启时每帧额外写内容区低分辨率灰度指纹 sidecar（默认关闭）。
+  digest: boolean;
+  // 首帧缩放后把实际像素尺寸与整屏显示尺寸写入 meta.json，供实时视觉共享坐标换算。
+  metaWritten: boolean;
 }
 
 interface RecordResult {
@@ -855,6 +859,8 @@ export class ComputerControlService {
       ? Math.min(RECORD_FPS_MAX, Math.max(RECORD_FPS_MIN, Math.round(fpsArg))) : 2;
     const maxFrames = typeof maxArg === 'number'
       ? Math.max(1, Math.round(maxArg)) : RECORD_MAX_FRAMES_DEFAULT;
+    // digest 默认 false：不写 sidecar、不多算，既有录制行为完全不变。
+    const digest = args?.['digest'] === true;
     const id = `rec-${Date.now()}`;
     const dir = `${this.bridgeDir}/${RECORDINGS_DIR_NAME}/${id}`;
     try {
@@ -863,7 +869,8 @@ export class ComputerControlService {
       throw fail(999999, `cannot create recording dir: ${JSON.stringify(err)}`);
     }
     const session: RecordSession = {
-      id, dir, fps, maxFrames, frames: 0, bytes: 0, startedAt: Date.now(), timer: -1, capturing: false,
+      id, dir, fps, maxFrames, frames: 0, bytes: 0, startedAt: Date.now(), timer: -1, capturing: false, digest,
+      metaWritten: false,
     };
     session.timer = setInterval((): void => {
       void this.captureRecordFrame(session);
@@ -882,11 +889,43 @@ export class ComputerControlService {
     let pixelMap: image.PixelMap | undefined;
     try {
       pixelMap = await screenshot.capture({ displayId: 0 });
+      const sourceInfo = await pixelMap.getImageInfo();
+      const displayWidth: number = sourceInfo.size.width;
+      const displayHeight: number = sourceInfo.size.height;
+      /* 录制帧与单张截图一致缩到最宽 1280：降低实时视觉的模型图片 token 与传输延迟。 */
+      if (displayWidth > SCREENSHOT_MAX_WIDTH) {
+        const shotScale: number = SCREENSHOT_MAX_WIDTH / displayWidth;
+        await pixelMap.scale(shotScale, shotScale);
+      }
+      const frameInfo = await pixelMap.getImageInfo();
+      if (!session.metaWritten) {
+        try {
+          const metaPath = `${session.dir}/meta.json`;
+          const metaFile = fs.openSync(metaPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+          try {
+            fs.writeSync(metaFile.fd, JSON.stringify({
+              width: frameInfo.size.width,
+              height: frameInfo.size.height,
+              display_width: displayWidth,
+              display_height: displayHeight,
+              max_width: SCREENSHOT_MAX_WIDTH,
+              quality: SCREENSHOT_JPEG_QUALITY,
+            }));
+          } finally {
+            fs.closeSync(metaFile);
+          }
+          session.metaWritten = true;
+        } catch (metaErr) {
+          hilog.warn(0x0000, TAG, 'record frame meta failed: %{public}s', JSON.stringify(metaErr));
+        }
+      }
       const packer: image.ImagePacker = image.createImagePacker();
       const buffer: ArrayBuffer = await packer.packing(pixelMap, {
         format: 'image/jpeg', quality: SCREENSHOT_JPEG_QUALITY,
       });
-      const framePath = `${session.dir}/frame-${String(session.frames).padStart(4, '0')}.jpeg`;
+      const frameSeq: number = session.frames;
+      const frameName: string = `frame-${String(frameSeq).padStart(4, '0')}`;
+      const framePath = `${session.dir}/${frameName}.jpeg`;
       const file = fs.openSync(framePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
         fs.writeSync(file.fd, buffer);
@@ -895,6 +934,23 @@ export class ComputerControlService {
       }
       session.frames += 1;
       session.bytes += buffer.byteLength;
+      // digest=true 时写内容区低分辨率灰度指纹 sidecar（frame-0000.digest），供宿主变化门控。
+      if (session.digest) {
+        try {
+          const digest: string = await this.recordFrameDigest(pixelMap);
+          if (digest.length > 0) {
+            const digestPath = `${session.dir}/${frameName}.digest`;
+            const digestFile = fs.openSync(digestPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+            try {
+              fs.writeSync(digestFile.fd, digest);
+            } finally {
+              fs.closeSync(digestFile);
+            }
+          }
+        } catch (digestErr) {
+          hilog.warn(0x0000, TAG, 'record frame digest failed: %{public}s', JSON.stringify(digestErr));
+        }
+      }
     } catch (err) {
       hilog.warn(0x0000, TAG, 'record frame failed: %{public}s', JSON.stringify(err));
     } finally {
@@ -907,6 +963,69 @@ export class ComputerControlService {
         }
       }
     }
+  }
+
+  /**
+   * 计算帧的内容区低分辨率灰度指纹：忽略顶部 1.5%、底部 0.5%（状态栏/标题栏/手势条），
+   * 把内容区切成 32×32 网格逐格取灰度均值后哈希。低分辨率天然忽略时钟跳秒、光标闪烁等
+   * 高频噪声，供宿主判定"画面是否实质变化"（US2 静止不烧 token）。
+   */
+  private async recordFrameDigest(pixelMap: image.PixelMap): Promise<string> {
+    const info = await pixelMap.getImageInfo();
+    const width: number = info.size.width;
+    const height: number = info.size.height;
+    if (!(width > 0) || !(height > 0)) {
+      return '';
+    }
+    const byteCount: number = pixelMap.getPixelBytesNumber();
+    const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
+    await pixelMap.readPixelsToBuffer(buffer);
+    const bytes: Uint8Array = new Uint8Array(buffer);
+    const rowBytes: number = height > 0 ? Math.floor(byteCount / height) : width * 4;
+    const top: number = Math.min(height - 1, Math.max(0, Math.floor(height * 0.015)));
+    const bottom: number = Math.max(top + 1, Math.min(height, Math.floor(height * 0.995)));
+    const gridW: number = 32;
+    const gridH: number = 32;
+    const cellW: number = Math.max(1, Math.floor(width / gridW));
+    const cellH: number = Math.max(1, Math.floor((bottom - top) / gridH));
+    let h1: number = 0x811c9dc5;
+    let h2: number = 0x9e3779b9;
+    let cells: number = 0;
+    for (let gy: number = 0; gy < gridH; gy++) {
+      const y0: number = top + gy * cellH;
+      if (y0 >= bottom) {
+        break;
+      }
+      const y1: number = Math.min(bottom, y0 + cellH);
+      const yStep: number = Math.max(1, Math.floor((y1 - y0) / 5));
+      for (let gx: number = 0; gx < gridW; gx++) {
+        const x0: number = gx * cellW;
+        if (x0 >= width) {
+          break;
+        }
+        const x1: number = Math.min(width, x0 + cellW);
+        const xStep: number = Math.max(1, Math.floor((x1 - x0) / 5));
+        let sum: number = 0;
+        let count: number = 0;
+        for (let y: number = y0; y < y1; y += yStep) {
+          const rowBase: number = y * rowBytes;
+          for (let x: number = x0; x < x1; x += xStep) {
+            const idx: number = rowBase + x * 4;
+            if (idx + 2 >= bytes.length) {
+              continue;
+            }
+            const gray: number = Math.floor((bytes[idx] * 3 + bytes[idx + 1] * 6 + bytes[idx + 2]) / 10);
+            sum += gray;
+            count++;
+          }
+        }
+        const avg: number = count > 0 ? Math.floor(sum / count) : 0;
+        h1 = Math.imul(h1 ^ avg, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ (avg << 1), 16777619) >>> 0;
+        cells++;
+      }
+    }
+    return `${this.hex32(h1)}${this.hex32(h2)}-${cells.toString()}`;
   }
 
   private stopRecording(): Object {

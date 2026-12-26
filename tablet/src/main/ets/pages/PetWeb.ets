@@ -513,9 +513,34 @@ struct PetWeb {
     this.bridge.controller = this.controller;
   }
 
+  /**
+   * 2026-12-26 桌宠默认尺寸裁剪 / 锚点空白窗修复（与 entry 同源）。
+   *
+   * PC 上 ArkWeb `controller.zoom(0.78)` 未生效（innerWidth 仍是未缩放值），探针页却按
+   * query scale=density*0.78 计算窗口 → 渲染比窗口大 1/0.78、宠物底部被裁，且 #root 偏移
+   * 错位会把 70×70 白色锚点主窗从透明区露出（表现为多一个空白窗口）。改为页面脚本前注入
+   * CSS `html{zoom:0.78}` 与 devicePixelRatio getter(= density*0.78)，让二者同源对齐。
+   */
+  private dprScripts(): ScriptItem[] {
+    const d: display.Display = display.getDefaultDisplaySync();
+    const density: number = d.densityPixels > 0 ? d.densityPixels : 1;
+    const scale: number = density * PET_VIEW_SCALE;
+    const script: string = '(function(){try{window.__dshmOrigDpr=window.devicePixelRatio;'
+      + 'Object.defineProperty(window,"devicePixelRatio",{configurable:true,get:function(){return '
+      + scale.toString() + ';}});'
+      + 'function z(){try{var s=document.createElement("style");s.id="dshm-pet-zoom";'
+      + 's.textContent="html{zoom:' + PET_VIEW_SCALE.toString() + ';}";'
+      + '(document.head||document.documentElement).appendChild(s);}catch(e){window.__dshmZoomErr=String(e);}}'
+      + 'if(document.documentElement){z();}else{document.addEventListener("readystatechange",z,{once:true});}'
+      + '}catch(e){window.__dshmDprErr=String(e);}})();';
+    const item: ScriptItem = { script: script, scriptRules: ['*'] };
+    return [item];
+  }
+
   build() {
     Stack() {
       Web({ src: this.url, controller: this.controller })
+        .javaScriptOnDocumentStart(this.dprScripts())
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .zoomAccess(true)
@@ -537,16 +562,8 @@ struct PetWeb {
             this.bridge.noteNativePointer(e.changedTouches[0].displayX, e.changedTouches[0].displayY);
           }
         })
-        .onControllerAttached((): void => {
-          try {
-            this.controller.zoom(PET_VIEW_SCALE);
-          } catch (_e) { /* 旧版 ArkWeb 不支持页面缩放时保持原尺寸 */ }
-        })
         .onPageEnd((): void => {
-          try {
-            this.controller.zoom(PET_VIEW_SCALE);
-            this.controller.runJavaScript('window.dispatchEvent(new Event("resize"))').catch((): void => {});
-          } catch (_e) { /* 旧版 ArkWeb 不支持页面缩放时保持原尺寸 */ }
+          this.controller.runJavaScript('window.dispatchEvent(new Event("resize"))').catch((): void => {});
           this.bridge.deliverDisplays();
           this.bridge.refreshTouchableAreas();
         })

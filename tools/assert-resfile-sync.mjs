@@ -21,6 +21,10 @@ const FILES = [
   'dshm-device-control.cjs',
   'dshm-computer-control.cjs',
   'dshm-companion.cjs',
+  // 实时屏幕视觉（2026-12-25）：main.js 顶层 require；漏掉它悬浮条「视觉」永远不可用，
+  // 且被启动链 try/catch 吞成一行 diag（静默白修），必须一起进清单。
+  'dshm-live-vision.cjs',
+  'dshm-fast-pilot.cjs',
   'dshm-headset.cjs',
   'dshm-cli-bridge.cjs',
   'dshm-recovery.cjs',

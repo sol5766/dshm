@@ -36,6 +36,11 @@
       {
         "name": "ohos.arkui.UIMaterial.state",
         "value": "enable"
+      },
+      /* Push Kit / Live View 调试：AGC 应用 App ID（正式包）；build-beta 构建期替换为 Beta App ID。 */
+      {
+        "name": "client_id",
+        "value": "6917614360926110054"
       }
     ],
     "requestPermissions": [

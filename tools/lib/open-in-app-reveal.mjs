@@ -17,6 +17,10 @@ const VERSIONS = {
   '0.2.3-alpha.2': A2_PAIR,
   '0.2.3-alpha.3': A3_PAIR,
   // rc.4 与 rc.2 的上游 client.js 逐字节相同。
+  '0.3.0-rc.5': {
+    original: 'f6560387ffe09f02fad9a516fa5dbaa710d1a90edc43650a9ec7002a1fd5a78f',
+    patched: 'd5c6b74cd16bee29d93a50cbfc748c2c9fe3386d76377177187f9bd743e5fa1a',
+  },
   '0.3.0-rc.4': {
     original: 'f6560387ffe09f02fad9a516fa5dbaa710d1a90edc43650a9ec7002a1fd5a78f',
     patched: 'd5c6b74cd16bee29d93a50cbfc748c2c9fe3386d76377177187f9bd743e5fa1a',

@@ -172,8 +172,12 @@ export interface VersionCheck {
  *   0.3.0-rc.4 —— 328 个端点、44 个流式；新增 userQuestions/holdTimeout 与
  *                 userQuestions/watchTimeout（已挂入 approvals 可选能力），其余调用契约零漂移。
  *                 证据：.research/protocol/contracts-0.3.0-rc.4.json（compat-drift 零漂移）。
+ *   0.3.0-rc.5 —— **协议零漂移**：328 个端点、44 个流式，参数形状/流式标记/可取消性与
+ *                 rc.4 逐条一致；仅随上游同步版本并重生成上表。
+ *                 证据：.research/protocol/contracts-0.3.0-rc.5.json（compat-drift 零漂移）。
  */
 const SUPPORTED_VERSIONS: string[] = [
+  '0.3.0-rc.5', // 328 个端点、44 个流式，与 rc.4 协议零漂移
   '0.3.0-rc.4', // 328 个端点、44 个流式，新增 userQuestions 超时端点
   '0.3.0-rc.2', // 326 个端点、43 个流式，与 rc.1 调用契约逐条一致
   '0.3.0-rc.1', // 326 个端点、43 个流式，已离线核对调用契约

@@ -9089,7 +9089,7 @@ struct WebApp {
       });
       // 原菜单的三个索引始终由网页处理。关于只关闭原菜单，不触发登录或退出。
       items.push({
-        label: '语音伴随',
+        label: 'MOSS',
         startIcon: this.accountMenuCompanionIcon(),
         run: (): void => {
           this.selectWebAccountMenuItem(id, -1);
@@ -9161,7 +9161,7 @@ struct WebApp {
     return this.themeMode === 'dark' ? $r('app.media.dsh_account_info_dark') : $r('app.media.dsh_account_info_light');
   }
 
-  /** 语音伴随图标：与账号菜单其它项同风格 1px 描边麦克风。 */
+  /** MOSS图标：与账号菜单其它项同风格 1px 描边麦克风。 */
   private accountMenuCompanionIcon(): Resource {
     return this.themeMode === 'dark' ? $r('app.media.dsh_account_mic_dark') : $r('app.media.dsh_account_mic_light');
   }
@@ -9174,7 +9174,7 @@ struct WebApp {
     return this.launchCompanion() ? 'ok' : '';
   }
 
-  /** 拉起语音伴随悬浮条（CompanionAbility）；失败返回 false 并记日志。 */
+  /** 拉起MOSS悬浮条（CompanionAbility）；失败返回 false 并记日志。 */
   private launchCompanion(): boolean {
     try {
       const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -9187,11 +9187,11 @@ struct WebApp {
         moduleName: ctx.abilityInfo.moduleName
       };
       ctx.startAbility(want).catch((err: BusinessError): void => {
-        hilog.warn(DOMAIN, TAG, '启动语音伴随失败 code=%{public}d %{public}s', err.code, err.message);
+        hilog.warn(DOMAIN, TAG, '启动MOSS失败 code=%{public}d %{public}s', err.code, err.message);
       });
       return true;
     } catch (e) {
-      hilog.warn(DOMAIN, TAG, '启动语音伴随异常：%{public}s', (e as BusinessError).message ?? String(e));
+      hilog.warn(DOMAIN, TAG, '启动MOSS异常：%{public}s', (e as BusinessError).message ?? String(e));
       return false;
     }
   }

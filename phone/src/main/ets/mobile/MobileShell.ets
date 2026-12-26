@@ -120,6 +120,7 @@ import {
   isOpenableUrl,
   openExternalUrl,
   tintedMaterial,
+  LiveViewDebugPanel,
   UiStyle
 } from 'platform';
 import type { PickedFile, PickedFolder } from 'platform';
@@ -12585,6 +12586,8 @@ this.ComposerChip('camera', '拍照', false)
         .borderRadius(18)
         .backgroundColor(Light.SURFACE)
         .border({ width: 0.5, color: Light.BORDER })
+
+        LiveViewDebugPanel()
 
         this.SectionTitle('未识别事件', `${this.snap.unknownEventTypes.length}`)
         Text(this.snap.unknownEventTypes.length > 0

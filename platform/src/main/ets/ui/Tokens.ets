@@ -21,6 +21,10 @@ export class Radius {
   static readonly S: number = 8;
   static readonly M: number = 12;
   static readonly L: number = 16;
+  /** 悬浮窗 / 大面板 / 气泡（HarmonyOS 浮层常用 24vp 圆角） */
+  static readonly XL: number = 24;
+  /** 完整胶囊 / 圆形（悬浮条、圆形图标按钮） */
+  static readonly PILL: number = 999;
 }
 
 /**

@@ -27,6 +27,10 @@ export { gripHandednessSupported, watchGripHandedness } from './system/GripHande
 export type { GripSide } from './system/GripHandedness';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
+// 实况窗（Live View Kit）调试接入：进度类型卡片的创建 / 更新 / 结束，仅 Phone / Tablet 生效
+export { LiveViewDebug } from './notify/LiveViewDebug';
+export type { LiveViewDebugFacts } from './notify/LiveViewDebug';
+export { LiveViewDebugPanel } from './view/LiveViewDebugPanel';
 
 // ── 系统能力 ──
 export { clearClipboard, copyText, readText } from './system/Clipboard';

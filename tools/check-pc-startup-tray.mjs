@@ -344,6 +344,21 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     assert.ok(at('sub.setRelativePositionToParentWindowEnabled') >= 0,
       label + ': relative positioning is enabled on the sub window');
   }
+
+  /*
+   * A3. 桌宠默认尺寸裁剪 / 锚点空白窗：ArkWeb controller.zoom 在 PC 上实测未生效，
+   * 必须由 PetWeb 在页面脚本前注入 CSS zoom 与 devicePixelRatio，使探针页的 scale
+   * (=density*PET_VIEW_SCALE) 与真实 CSS 物理比例一致，避免宠物底部被裁以及 70×70
+   * 白色锚点主窗（DSHM beta 空白窗口）从透明区露出。
+   */
+  const petWebPath = label === 'entry'
+    ? 'entry/src/main/ets/pages/PetWeb.ets'
+    : 'tablet/src/main/ets/pages/PetWeb.ets';
+  const petWeb = read(petWebPath);
+  assert.ok(petWeb.includes('.javaScriptOnDocumentStart(this.dprScripts())')
+    && petWeb.includes('dprScripts(): ScriptItem[]')
+    && petWeb.includes('dshm-pet-zoom') && petWeb.includes('html{zoom:')
+    && petWeb.includes('devicePixelRatio'), label + ': PetWeb must inject CSS zoom + dpr fix');
 }
 
 const sources = SHELLS.map(([label, abilityRel, petRel, moduleName]) =>

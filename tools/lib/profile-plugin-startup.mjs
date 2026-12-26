@@ -83,6 +83,11 @@ function hash(source) {
  * 复核方式：deferOtelHttpClient + useOtelLogTransformers + 区切分，逐字节核对输出哈希。
  */
 const OTEL_LAYOUTS = {
+  '0.3.0-rc.5': {
+    original: 'eb897f7eff443da9e5301c1a030b62d86ee5280c3d196e818edd7b5193324c39',
+    reporters: 'a3323bb830d08c74888769fa2f854e1b05a31f488a3d5c3b266bac4139bcca20',
+    reportersLegacy: 'e4e309027c8b7dc3aab0b8123e8dba3edf6f5169ac3d2f4003ca30545a240246',
+  },
   '0.3.0-rc.4': {
     original: 'eb897f7eff443da9e5301c1a030b62d86ee5280c3d196e818edd7b5193324c39',
     reporters: 'a3323bb830d08c74888769fa2f854e1b05a31f488a3d5c3b266bac4139bcca20',

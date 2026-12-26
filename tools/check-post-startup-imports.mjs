@@ -10,7 +10,7 @@ const stageIndex = process.argv.indexOf('--stage');
 const stage = stageIndex < 0 ? '' : process.argv[stageIndex + 1];
 if (!stage) throw new Error('Usage: node --jitless tools/check-post-startup-imports.mjs --stage <core-tree> [--self-test]');
 const version = coreVersionOfStage(stage);
-if (!['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4'].includes(version)) {
+if (!['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(version)) {
   throw new Error('No post-startup import checker layout registered for core version ' + version);
 }
 // 两个版本布局共享 4 个懒加载文件；cordis 目录的位置不同：

@@ -17,6 +17,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
+import { LiveViewDebugPanel } from 'platform';
 
 @Component
 export struct DiagnosticsPane {
@@ -95,6 +96,7 @@ export struct DiagnosticsPane {
           this.compatCard()
           this.traceCard()
           this.actionsCard()
+          LiveViewDebugPanel()
         }
         .width('100%')
         .padding(Sp.M)
