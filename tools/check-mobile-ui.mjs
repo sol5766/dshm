@@ -68,6 +68,9 @@ function conversationChecks(page) {
   const view = get('ConversationView');
   const title = get('detailTitleBarContent');
   const scroll = get('scrollConversationToBottom');
+  const composer = get('ConversationComposer');
+  const tools = get('conversationTools');
+  const answer = get('AssistantTurnCard');
   return [
     [root.includes('HdsNavigation(this.hdsStack){') && root.includes('.mode(NavigationMode.Stack)')
       && root.includes('.navDestination(this.ConversationDestination)') && root.includes('.hideTitleBar(true,false)')
@@ -91,6 +94,18 @@ function conversationChecks(page) {
       && destination.includes('MaterialType.IMMERSIVE') && destination.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
       && destination.includes('maskExtraHeight:0') && destination.includes('BlurStrategy.ENABLE'),
     '详情使用 HDS 小标题、沉浸材质和无黑边的滚动渐变模糊'],
+    [view.includes('.contentStartOffset(this.snap.goalText.length>0?0:68)') &&
+      view.includes('this.detailGoalHeight+8') && destination.includes('thermoCtrl:true') &&
+      destination.includes('materialLevel:hdsMaterial.MaterialLevel.ADAPTIVE') && !view.includes('.backdropBlur('),
+    '消息可滚到标题下方，目标卡单独避让，系统自适应材质只模糊一次'],
+    [view.includes('this.ConversationComposer()') && !view.includes('HdsTabs()') &&
+      composer.includes('ConversationInputLine({') && composer.includes('.bindMenu(this.conversationTools()') &&
+      ['model', 'permission'].every(k => composer.includes("this.onComposerChip('" + k + "')")) &&
+      ['attach', 'camera', 'files', 'commands', 'plan'].every(k => tools.includes("this.onComposerChip('" + k + "')")),
+    '消息输入栏保留模型和权限，系统菜单提供五项工具'],
+    [answer.includes('this.toggleReadAloud(entry)') && answer.includes('this.shareAssistantText(entry)') &&
+      ['chat_read', 'chat_read_stop', 'chat_share'].every(id => answer.includes('app.string.' + id)),
+    '精简消息卡保留朗读、停止和分享及读屏标签'],
     [title.includes('mainTitle:this.snap.selectedTitle') && title.includes('subTitle:this.composerHint()')
       && title.includes('menu:{value:items') && title.includes('if(this.snap.running){items.push(')
       && title.includes('this.stopTurn()') && title.includes('this.archiveCurrentSession()')
@@ -124,6 +139,11 @@ if (process.argv.includes('--self-test')) {
     ['this.hdsStack.pop(true)', 'this.hdsStack.pop(false)'],
     ['.barHeight(!this.detailOpen && this.keyboardOpen', '.barHeight(this.keyboardOpen'],
     ['.bindToScrollable([this.detailScroller])', ''],
+    ['.contentStartOffset(this.snap.goalText.length > 0 ? 0 : 68)', '.contentStartOffset(0)'],
+    ['thermoCtrl: true', 'thermoCtrl: false'],
+    ['this.conversationTools(),', '[],'],
+    ["this.onComposerChip('camera')", ''],
+    ['app.string.chat_read_stop', 'app.string.chat_read'],
     ['HdsNavDestinationTitleMode.MINI', 'HdsNavDestinationTitleMode.FULL'],
     ['subTitle: this.composerHint()', "subTitle: ''"],
     ['menu: { value: items', 'menu: { value: []'],
@@ -150,7 +170,7 @@ must(has(shell, 'pickDocument') && has(shell, 'attachLocalFile') && has(shell, '
 must(has(shell, 'steerQueuedItem') && has(shell, 'removeQueuedItem') && has(shell, 'queued.slice(0, 2)'), '原生会话支持排队项插话与移除');
 must(has(shell, 'refreshGoal') && has(shell, 'goalText'), '原生会话读取并展示当前目标');
 must(has(shell, 'togglePlan') && has(shell, 'planActive'), '原生会话支持计划模式切换');
-must(has(shell, 'ComposerChip') && has(shell, 'FeatureSheetLayer'), '原生输入区工具条与功能 Sheet 已接入');
+must(has(shell, 'onComposerChip') && has(shell, 'FeatureSheetLayer'), '原生输入区工具条与功能 Sheet 已接入');
 must(has(shell, 'SettingsSheetContent') && has(shell, 'SettingsModelsContent') && has(shell, 'SettingsCredentialsContent'), '原生设置中心含模型与凭据分区');
 must(has(shell, 'SettingsPluginsContent') && has(shell, 'SettingsSkillsContent') && has(shell, 'SettingsPresetsContent'), '原生设置中心含插件、技能与预设分区');
 must(has(shell, 'setDefaultModel') && has(shell, 'setCredential') && has(shell, 'unsetCredential') && has(shell, 'deleteAgentPreset'), '设置中心提供默认模型、凭据读写与预设删除');

@@ -198,7 +198,6 @@ import {
   clockLabel,
   conversationBodyFontSize,
   conversationCodeFontSize,
-  conversationEntryHash,
   conversationEntryHasContent,
   effortDisplayName,
   effortTimeHaptic,
@@ -228,6 +227,7 @@ import {
   newConversationEntry,
   pathKey,
   permissionOptionsFromCache,
+  sameConversationEntry,
   samePermissionOptionList,
   sessionCwdLabel,
   sessionTitle,
@@ -292,10 +292,12 @@ class MobileTextDraft {
     }
   }
 
-  acknowledge(version: number): void {
+  acknowledge(version: number): boolean {
     if (this.version === version) {
       this.edit('');
+      return true;
     }
+    return false;
   }
 }
 
@@ -329,7 +331,6 @@ struct ConversationSendButton {
     .height(40)
     .backgroundColor($r('sys.color.brand'))
     .systemMaterial(tintedMaterial('thick', true, this.tint, true))
-    .shadow({ radius: 12, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
     .accessibilityText('发送消息')
     .enabled(this.ready)
     .opacity(this.ready ? 1 : 0.35)
@@ -345,15 +346,18 @@ struct ConversationSendButton {
 
 @Component
 struct ConversationInputLine {
-  @ObjectLink sessionInput: MobileTextDraft;
-  @Prop busy: boolean = false;
+  // 只有外部替换草稿（切换会话、填入命令或确认发送）才让原生输入框重新取值。
+  @Prop revision: number = 0;
+  @Prop ready: boolean = false;
+  readText: (revision: number) => string = (_revision: number): string => '';
+  editText: (text: string) => void = (_text: string): void => {};
   @Prop tint: string = '';
   submit: () => void = (): void => {};
 
   build() {
     Row({ space: 10 }) {
-      TextInput({ text: $$this.sessionInput.text, placeholder: '给 DSH 发消息…' })
-        .onChange(() => { this.sessionInput.markEdited(); })
+      TextInput({ text: this.readText(this.revision), placeholder: '给 DSH 发消息…' })
+        .onChange((text: string): void => { this.editText(text); })
         .accessibilityText('消息输入框')
         .fontSize(15)
         .fontColor(Light.TEXT)
@@ -367,7 +371,7 @@ struct ConversationInputLine {
           this.submit();
         })
       ConversationSendButton({
-        ready: !this.busy && this.sessionInput.text.trim().length > 0,
+        ready: this.ready,
         tint: this.tint,
         submit: this.submit
       })
@@ -432,7 +436,10 @@ export struct MobileShell {
   @State private detailHasNew: boolean = false;
   /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
   @State private streamDotPulse: number = 1;
-  @State private sessionInput: MobileTextDraft = new MobileTextDraft();
+  // IME 已经持有编辑中的正文。逐键只写草稿，避免把文本再送回 TextInput 触发第二次布局。
+  private sessionInput: MobileTextDraft = new MobileTextDraft();
+  @State private editorRevision: number = 0;
+  @State private sessionHasText: boolean = false;
   @State private homeInput: MobileHomeDraft = new MobileHomeDraft();
   private sessionDrafts: Map<string, MobileTextDraft> = new Map<string, MobileTextDraft>();
   private homeDrafts: Map<string, MobileHomeDraft> = new Map<string, MobileHomeDraft>();
@@ -798,6 +805,8 @@ export struct MobileShell {
   private snapshotDirty: boolean = false;
   /** 对话条目/待处理项派生缓存：每次快照刷新只计算一次。 */
   private cachedEntries: ConversationEntry[] = [];
+  /** 实例内单调递增。切换会话时不重置，避免不同会话中同 ID 的节点复用旧内容。 */
+  private conversationRevision: number = 0;
   private rowStyle: string = '';
   private entriesReady: boolean = false;
   private cachedPending: PendingItem[] = [];
@@ -2649,10 +2658,14 @@ export struct MobileShell {
     return this.keyboardOpen ? 0 : this.bottomInset;
   }
 
+  private conversationBarHeight(): number {
+    return 104 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();
+  }
+
   /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
   private detailComposerContentHeight(): number {
     return this.detailComposerHeight > 0 ? Math.max(0, this.detailComposerHeight - COMPOSER_SHADOW_TOP_ROOM)
-      : 108 + 8 + 6 + this.conversationBottomInset();
+      : this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM + 6;
   }
 
   /** 首帧由 initialIndex 定位。后续布局变化每帧至多跟随一次，手势开始立即作废。 */
@@ -4370,6 +4383,26 @@ export struct MobileShell {
     this.composerSession = id;
     this.sessionInput = this.sessionDrafts.get(key) ?? new MobileTextDraft();
     this.sessionDrafts.delete(key);
+    this.syncEditor();
+  }
+
+  private syncEditor(): void {
+    this.sessionHasText = this.sessionInput.text.trim().length > 0;
+    this.editorRevision++;
+  }
+
+  private editSessionInput(text: string): void {
+    this.sessionInput.edit(text);
+    const ready: boolean = text.trim().length > 0;
+    if (this.sessionHasText !== ready) {
+      this.sessionHasText = ready;
+    }
+  }
+
+  private acknowledgeSessionInput(input: MobileTextDraft, version: number): void {
+    if (input.acknowledge(version) && input === this.sessionInput) {
+      this.syncEditor();
+    }
   }
 
   private async sendDraft(): Promise<void> {
@@ -4389,7 +4422,7 @@ export struct MobileShell {
         const note: ActionNotice = await this.hub.executeCommand(text);
         const err: string = actionError(note, ['command.executed']);
         if (err.length === 0) {
-          input.acknowledge(version);
+          this.acknowledgeSessionInput(input, version);
         } else if (this.sessionInput === input) {
           this.notice = `命令执行失败：${err}`;
         }
@@ -4398,7 +4431,7 @@ export struct MobileShell {
       const attachments: string = this.hub.snapshot().attachments.map((file: PendingAttachment): string => file.receiptId).join('|');
       const ok: boolean = await this.hub.sendPrompt(text, this.busySendSteers(), input.promptId(this.hub, attachments));
       if (ok || this.hub.promptWasQueuedOffline()) {
-        input.acknowledge(version);
+        this.acknowledgeSessionInput(input, version);
       }
       if (!ok && this.sessionInput === input) {
         this.showSendFailure();
@@ -6629,6 +6662,7 @@ export struct MobileShell {
   private chooseCommand(cmd: CommandCandidate): void {
     const hint: string = cmd.args.trim();
     this.sessionInput.edit(`${cmd.name} `);
+    this.syncEditor();
     this.closeSheet();
     this.notice = hint.length > 0
       ? `已填入 ${cmd.name}（参数：${hint}），补充后发送即可执行`
@@ -6966,15 +7000,6 @@ export struct MobileShell {
   }
 
   /**
-   * ForEach 键：同一轮助手卡 id 固定（assistant:<首条记录 id>），新增工具结果或最终回答时
-   * 只有条目内容变化而 id 不变；若键只看 id，ArkUI 会复用旧节点导致界面停在“运行中”。
-   * 把可变的正文/思考/错误/流式状态与工具状态一起纳入哈希，内容推进时键随之变化。
-   */
-  private conversationEntryKey(entry: ConversationEntry): string {
-    return entry.key.length > 0 ? entry.key : conversationEntryHash(entry);
-  }
-
-  /**
    * 对话视图条目：同一用户消息之后、下一条用户消息之前的助手消息 / 思考 / 工具 / 错误
    * 合并到一张助手卡，避免 Host 分步落盘的大模型输出显示成很多段。
    * 空内容助手事件（只有 tool-call 块）不单独成卡；对应工具卡直接并入同一轮。
@@ -7051,21 +7076,27 @@ export struct MobileShell {
     if (current !== undefined && conversationEntryHasContent(current)) {
       out.push(current);
     }
-    const extra: number = out.length - this.cachedEntries.length;
-    const prefix: number = extra > 0 && this.cachedEntries.length > 0 &&
-      out[extra].id === this.cachedEntries[0].id ? extra : 0;
+    // 同位置和追加直接比较；前插、移除或重排时才索引剩余历史，保证未变条目的键稳定。
+    let shifted: Map<string, ConversationEntry> | undefined = undefined;
     for (let i = 0; i < out.length; i++) {
-      // 整页重投影时普通消息对象会换引用，按实际显示字段复用。独立事件和工具仍逐项核对。
-      const prior: ConversationEntry | undefined = i < prefix ? undefined : this.cachedEntries[i - prefix];
       const next: ConversationEntry = out[i];
-      if (prior !== undefined && prior.id === next.id && prior.role === next.role && (prior.item === next.item || next.role !== 'item') &&
-        prior.body === next.body && prior.reasoning === next.reasoning && prior.errors === next.errors &&
-        prior.streaming === next.streaming && prior.model === next.model && prior.at === next.at &&
-        prior.tools.length === next.tools.length &&
-        next.tools.every((tool: TrajectoryItem, index: number): boolean => tool === prior.tools[index])) {
+      let prior: ConversationEntry | undefined = this.cachedEntries[i];
+      if (shifted === undefined && prior !== undefined && prior.id !== next.id) {
+        shifted = new Map<string, ConversationEntry>();
+        for (let j = i; j < this.cachedEntries.length; j++) {
+          const old: ConversationEntry = this.cachedEntries[j];
+          shifted.set(old.id, old);
+        }
+      }
+      if (shifted !== undefined) {
+        prior = shifted.get(next.id);
+      }
+      if (prior !== undefined && sameConversationEntry(prior, next)) {
         out[i] = prior;
       } else {
-        next.key = conversationEntryHash(next);
+        // 助手卡收到新工具结果或正文时 ID 不变，必须换键；无需再拼接和哈希整段内容。
+        this.conversationRevision++;
+        next.key = `${next.id}#${this.conversationRevision}`;
       }
     }
     this.cachedEntries = out;
@@ -7092,7 +7123,7 @@ export struct MobileShell {
         }
       }
       const row: ConversationRow = {
-        key: `entry:${this.conversationEntryKey(entry)}:${style}`,
+        key: `entry:${entry.key}:${style}`,
         entry: entry,
         pending: undefined
       };
@@ -8987,7 +9018,7 @@ export struct MobileShell {
   private composerHint(): string {
     const current: string = this.sessionPermissionValue();
     if (current.length > 0) {
-      return `${this.activeHostLabel()} · 权限 ${this.permissionLabelForTarget(current, 'session')}`;
+      return `${this.activeHostLabel()} · ${this.permissionLabelForTarget(current, 'session')}`;
     }
     return `${this.activeHostLabel()} · ${this.phaseLabel()}`;
   }
@@ -9070,201 +9101,171 @@ export struct MobileShell {
 
   @Builder
   AssistantTurnCard(entry: ConversationEntry) {
-    Row({ space: 8 }) {
-      Stack({ alignContent: Alignment.Center }) {
+    Column({ space: 7 }) {
+      Row({ space: 7 }) {
         Image($r('app.media.logo_dark'))
-          .width(19)
-          .height(19)
+          .width(18)
+          .height(18)
           .objectFit(ImageFit.Contain)
+        if (entry.model.length > 0) {
+          Text(entry.model)
+            .fontSize(12)
+            .fontWeight(500)
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ maxWidth: '65%' })
+        }
+        if (entry.at > 0) {
+          Text(messageTime(entry.at))
+            .fontSize(11)
+            .fontColor(Light.TEXT_TERTIARY)
+            .maxLines(1)
+        }
       }
-      .width(30)
-      .height(30)
-      .borderRadius(15)
-      .backgroundColor(Light.HERO_INNER)
-      .border({ width: 0.5, color: Light.BORDER })
+      .alignItems(VerticalAlign.Center)
 
-      Column({ space: 8 }) {
-        Row({ space: 6 }) {
-          if (entry.model.length > 0) {
-            Text(entry.model)
+      if (entry.reasoning.length > 0) {
+        Column({ space: 3 }) {
+          PressSurface({
+            radius: 10,
+            baseColor: '#00000000',
+            weight: 0,
+            onTap: () => {
+              this.toggleReasoning(entry.id);
+            }
+          }) {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.lightbulb'))
+              .fontSize(12)
+              .fontColor([Light.TEXT_TERTIARY])
+            Text('思考过程')
               .fontSize(12)
               .fontWeight(500)
               .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 150 })
-          }
-          if (entry.at > 0) {
-            Text(messageTime(entry.at))
+            Blank()
+            Text(this.isReasoningExpanded(entry.id) ? '收起' : '展开')
               .fontSize(12)
-              .fontColor(Light.TEXT_TERTIARY)
+              .fontColor(Light.ACCENT)
           }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
+          .borderRadius(10)
+          }
+          Text(entry.reasoning)
+            .fontSize(this.reasoningFontSize())
+            .lineHeight(this.reasoningLineHeight())
+            .fontColor(Light.TEXT_SECONDARY)
+            .maxLines(this.isReasoningExpanded(entry.id) ? 200 : 4)
+            .textOverflow({ overflow: this.isReasoningExpanded(entry.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .width('100%')
+        .padding({ left: 9, right: 9, top: 7, bottom: 8 })
+        .borderRadius(12)
+        .backgroundColor(Light.SURFACE_ALT)
+        .alignItems(HorizontalAlign.Start)
+      }
+
+      if (entry.tools.length > 0) {
+        Column({ space: 6 }) {
+          ForEach(entry.tools, (tool: TrajectoryItem) => {
+            this.InlineToolRow(tool)
+          }, (tool: TrajectoryItem) => tool.id)
+        }
+        .width('100%')
+      }
+
+      if (entry.body.length > 0) {
+        MarkdownView({
+          text: entry.body,
+          textColor: Light.TEXT,
+          secondaryColor: Light.TEXT_SECONDARY,
+          accentColor: Light.ACCENT,
+          codeBackground: Light.SURFACE_ALT,
+          dividerColor: Light.DIVIDER,
+          bodySize: this.chatBodyFontSize,
+          codeSize: this.chatCodeFontSize
+        })
+      } else if (entry.tools.length === 0 && entry.errors.length === 0) {
+        Text(entry.streaming ? '正在思考…' : '（无文本回复）')
+          .fontSize(13)
+          .fontColor(Light.TEXT_TERTIARY)
+      }
+
+      if (entry.errors.length > 0) {
+        Row({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
+            .fontSize(14)
+            .fontColor([Light.DANGER])
+          Text(entry.errors)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor(Light.DANGER)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 9, right: 9, top: 8, bottom: 8 })
+        .borderRadius(12)
+        .backgroundColor(Light.DANGER_SOFT)
+        .alignItems(VerticalAlign.Top)
+      }
+
+      if (entry.streaming) {
+        Row({ space: 6 }) {
+          Circle({ width: 6, height: 6 })
+            .fill(Light.ACCENT)
+            .opacity(this.streamDotPulse)
+            .scale({ x: 0.75 + 0.35 * this.streamDotPulse, y: 0.75 + 0.35 * this.streamDotPulse })
+          Text('正在输出…')
+            .fontSize(12)
+            .fontColor(Light.TEXT_TERTIARY)
+            .opacity(0.55 + 0.45 * this.streamDotPulse)
         }
         .alignItems(VerticalAlign.Center)
-
-        if (entry.reasoning.length > 0) {
-          Column({ space: 3 }) {
-            PressSurface({
-              radius: 10,
-              baseColor: '#00000000',
-              weight: 0,
-              onTap: () => {
-                this.toggleReasoning(entry.id);
-              }
-            }) {
-            Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.lightbulb'))
-                .fontSize(12)
-                .fontColor([Light.TEXT_TERTIARY])
-              Text('思考过程')
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(Light.TEXT_SECONDARY)
-              Blank()
-              Text(this.isReasoningExpanded(entry.id) ? '收起' : '展开')
-                .fontSize(12)
-                .fontColor(Light.ACCENT)
-            }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
-            .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
-            .borderRadius(10)
-            }
-            Text(entry.reasoning)
-              .fontSize(this.reasoningFontSize())
-              .lineHeight(this.reasoningLineHeight())
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(this.isReasoningExpanded(entry.id) ? 200 : 4)
-              .textOverflow({ overflow: this.isReasoningExpanded(entry.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
-              .width('100%')
-              .copyOption(CopyOptions.LocalDevice)
-          }
-          .width('100%')
-          .padding({ left: 9, right: 9, top: 7, bottom: 8 })
-          .borderRadius(12)
-          .backgroundColor(Light.SURFACE_ALT)
-          .alignItems(HorizontalAlign.Start)
-        }
-
-        if (entry.tools.length > 0) {
-          Column({ space: 6 }) {
-            ForEach(entry.tools, (tool: TrajectoryItem) => {
-              this.InlineToolRow(tool)
-            }, (tool: TrajectoryItem) => tool.id)
-          }
-          .width('100%')
-        }
-
-        if (entry.body.length > 0) {
-          MarkdownView({
-            text: entry.body,
-            textColor: Light.TEXT,
-            secondaryColor: Light.TEXT_SECONDARY,
-            accentColor: Light.ACCENT,
-            codeBackground: Light.SURFACE_ALT,
-            dividerColor: Light.DIVIDER,
-            bodySize: this.chatBodyFontSize,
-            codeSize: this.chatCodeFontSize
-          })
-        } else if (entry.tools.length === 0 && entry.errors.length === 0) {
-          Text(entry.streaming ? '正在思考…' : '（无文本回复）')
-            .fontSize(13)
-            .fontColor(Light.TEXT_TERTIARY)
-        }
-
-        if (entry.errors.length > 0) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-              .fontSize(14)
-              .fontColor([Light.DANGER])
-            Text(entry.errors)
-              .fontSize(12)
-              .lineHeight(18)
-              .fontColor(Light.DANGER)
-              .layoutWeight(1)
-          }
-          .width('100%')
-          .padding({ left: 9, right: 9, top: 8, bottom: 8 })
-          .borderRadius(12)
-          .backgroundColor(Light.DANGER_SOFT)
-          .alignItems(VerticalAlign.Top)
-        }
-
-        if (entry.streaming) {
-          Row({ space: 6 }) {
-            Circle({ width: 6, height: 6 })
-              .fill(Light.ACCENT)
-              .opacity(this.streamDotPulse)
-              .scale({ x: 0.75 + 0.35 * this.streamDotPulse, y: 0.75 + 0.35 * this.streamDotPulse })
-            Text('正在输出…')
-              .fontSize(12)
-              .fontColor(Light.TEXT_TERTIARY)
-              .opacity(0.55 + 0.45 * this.streamDotPulse)
-          }
-          .alignItems(VerticalAlign.Center)
-          .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
-            .combine(TransitionEffect.translate({ y: 6 }).animation({ duration: 220, curve: Curve.EaseOut })))
-          .onAppear(() => {
-            this.getUIContext().keyframeAnimateTo({ delay: -400, iterations: -1 }, [
-              { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 0.28; } },
-              { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 1; } }
-            ]);
-          })
-        }
-
-        if (!entry.streaming && entry.body.trim().length > 0) {
-          Row({ space: 8 }) {
-            Row({ space: 4 }) {
-              if (this.readingEntryId === entry.id) {
-                SymbolGlyph($r('sys.symbol.speaker_wave_3'))
-                  .fontSize(13)
-                  .fontColor([Light.ACCENT])
-              } else {
-                SymbolGlyph($r('sys.symbol.speaker_wave_2'))
-                  .fontSize(13)
-                  .fontColor([Light.TEXT_SECONDARY])
-              }
-              Text(this.readingEntryId === entry.id ? '停止朗读' : '朗读')
-                .fontSize(12)
-                .fontColor(this.readingEntryId === entry.id ? Light.ACCENT : Light.TEXT_SECONDARY)
-            }
-            .constraintSize({ minHeight: 44 })
-            .padding({ left: 5, right: 8 })
-            .borderRadius(RADIUS_PILL)
-            .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-            .onClick(() => {
-              this.toggleReadAloud(entry);
-            })
-            Row({ space: 4 }) {
-              SymbolGlyph($r('sys.symbol.share'))
-                .fontSize(13)
-                .fontColor([Light.TEXT_SECONDARY])
-              Text('分享')
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .constraintSize({ minHeight: 44 })
-            .padding({ left: 5, right: 8 })
-            .borderRadius(RADIUS_PILL)
-            .alignItems(VerticalAlign.Center)
-            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-            .onClick(() => {
-              this.shareAssistantText(entry);
-            })
-          }
-          .alignItems(VerticalAlign.Center)
-        }
+        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
+          .combine(TransitionEffect.translate({ y: 6 }).animation({ duration: 220, curve: Curve.EaseOut })))
+        .onAppear(() => {
+          this.getUIContext().keyframeAnimateTo({ delay: -400, iterations: -1 }, [
+            { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 0.28; } },
+            { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 1; } }
+          ]);
+        })
       }
-      .alignItems(HorizontalAlign.Start)
-      .padding({ left: 15, right: 15, top: 12, bottom: 7 })
-      .borderRadius({ topLeft: 6, topRight: 20, bottomLeft: 20, bottomRight: 20 })
-      .backgroundColor(Light.SURFACE)
-      .border({ width: 0.5, color: Light.BORDER })
-      .layoutWeight(1)
+
+      if (!entry.streaming && entry.body.trim().length > 0) {
+        Row({ space: 4 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(this.readingEntryId === entry.id ? $r('sys.symbol.speaker_wave_3') : $r('sys.symbol.speaker_wave_2'))
+              .fontSize(17)
+              .fontColor([this.readingEntryId === entry.id ? Light.ACCENT : Light.TEXT_SECONDARY])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor(Color.Transparent)
+          .responseRegion({ x: -4, y: -4, width: 40, height: 44 })
+          .accessibilityText(this.readingEntryId === entry.id ? $r('app.string.chat_read_stop') : $r('app.string.chat_read'))
+          .onClick(() => { this.toggleReadAloud(entry); })
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.share'))
+              .fontSize(16)
+              .fontColor([Light.TEXT_SECONDARY])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor(Color.Transparent)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .accessibilityText($r('app.string.chat_share'))
+          .onClick(() => { this.shareAssistantText(entry); })
+        }
+        .margin({ left: -7 })
+      }
     }
+    .alignItems(HorizontalAlign.Start)
+    .padding({ left: 4, right: 4 })
     .width('100%')
-    .alignItems(VerticalAlign.Top)
   }
 
   @Builder
@@ -9358,49 +9359,90 @@ export struct MobileShell {
   }
 
   @Builder
-  ConversationComposerTabBar() {
+  ConversationComposer() {
     Column() {
-      Column({ space: 8 }) {
-        Scroll() {
-          Row({ space: 8 }) {
-            this.ComposerChip('model', this.modelLabel(), false)
-            this.ComposerChip('permission', this.permissionLabel(), false)
-            this.ComposerChip('commands', '命令', false)
-            this.ComposerChip('files', '文件', false)
-            this.ComposerChip('attach',
-              this.attachBusy ? '上传中…' : (this.snap.attachments.length > 0 ? `${this.snap.attachments.length} 个附件` : '附件'),
-              this.snap.attachments.length > 0)
-            this.ComposerChip('camera', '拍照', false)
-            this.ComposerChip('plan',
-              this.snap.planActive ? '计划中' : '计划', this.snap.planActive)
-          }
-        }
-        .width('100%')
-        .height(36)
-        .scrollable(ScrollDirection.Horizontal)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })
-        .scrollBar(BarState.Off)
+      Column({ space: 2 }) {
         ConversationInputLine({
-          sessionInput: this.sessionInput,
-          busy: this.sending || this.attachBusy || this.connectBusy,
+          revision: this.editorRevision,
+          readText: (_revision: number): string => this.sessionInput.text,
+          editText: (text: string): void => { this.editSessionInput(text); },
+          ready: this.sessionHasText && !this.sending && !this.attachBusy && !this.connectBusy,
           tint: this.systemAccentTint(),
           submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
         })
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(18)
+              .fontWeight(500)
+              .fontColor([this.snap.planActive || this.attachBusy ? Light.ACCENT : Light.TEXT])
+          }
+          .width(34)
+          .height(34)
+          .backgroundColor(this.snap.planActive || this.attachBusy ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
+          .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+          .accessibilityText($r('app.string.chat_tools'))
+          .bindMenu(this.conversationTools(), { placement: Placement.TopLeft })
+
+          Row({ space: 4 }) {
+            Text(this.modelLabel())
+              .fontSize(13)
+              .fontWeight(500)
+              .fontColor(Light.TEXT)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: '88%' })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(11)
+              .fontColor([Light.TEXT_TERTIARY])
+          }
+          .layoutWeight(1)
+          .height(44)
+          .padding({ left: 3, right: 4 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+          .onClick(() => { this.onComposerChip('model'); })
+
+          if (this.snap.planActive) {
+            Text($r('app.string.chat_plan_on'))
+              .fontSize(12)
+              .fontColor(Light.ACCENT)
+              .maxLines(1)
+              .height(44)
+              .onClick(() => { this.onComposerChip('plan'); })
+          }
+          Row({ space: 4 }) {
+            WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 15, color: Light.TEXT_SECONDARY, strokeWidth: 1.25 })
+            Text(this.permissionLabel())
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 90 })
+          }
+          .height(44)
+          .padding({ left: 3, right: 4 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+          .onClick(() => { this.onComposerChip('permission'); })
+        }
+        .width('100%')
+        .height(44)
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-      .borderRadius(RADIUS_CARD)
-      .backgroundColor(Light.CARD)
-      .border({ width: 0.5, color: Light.CARD_BORDER })
-      .shadow({ radius: 26, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 12 })
-      .systemMaterial(tintedMaterial('thick', false,
-        Light.GLASS_THICK, true))
+      .padding({ left: 12, right: 12, top: 9, bottom: 5 })
+      .borderRadius(26)
+      .backgroundColor(this.nativeDark ? '#A61B1D24' : '#ADFFFFFF')
+      .backgroundBlurStyle(BlurStyle.COMPONENT_REGULAR, {
+        colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+      })
+      .border({ width: 0.5, color: this.nativeDark ? '#40FFFFFF' : '#D9FFFFFF' })
+      .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
     }
     .width('100%')
-    .height('100%')
+    .height(this.conversationBarHeight())
     .padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })
     .justifyContent(FlexAlign.Center)
   }
+
   @Builder
   ConversationRowItem(row: ConversationRow) {
     if (row.entry !== undefined) {
@@ -9427,27 +9469,24 @@ export struct MobileShell {
           blurEffectiveEndOffset: LengthMetrics.vp(24)
         },
         blurStrategy: BlurStrategy.ENABLE,
-        /*
-         * 明亮版统一沉浸：顶部原始态完全透明；上滑后由浅色玻璃 + 模糊接管，
-         * maskExtraHeight 归零去掉系统深色模式在状态栏交界处留下的黑色渐变阴影。
-         */
+        thermoCtrl: true,
         originalStyle: {
           backgroundStyle: {
-            backgroundColor: isNativeDark() ? '#00000000' : '#00FFFFFF',
+            backgroundColor: Color.Transparent,
             maskExtraHeight: 0,
             blurRadius: 0
           }
         },
         scrollEffectStyle: {
           backgroundStyle: {
-            backgroundColor: isNativeDark() ? '#CC000000' : '#D9FFFFFF',
+            backgroundColor: this.nativeDark ? '#99080A10' : '#ADFFFFFF',
             maskExtraHeight: 0,
             blurRadius: 24
           }
         },
         systemMaterialEffect: {
           materialType: hdsMaterial.MaterialType.IMMERSIVE,
-          materialLevel: hdsMaterial.MaterialLevel.GENTLE
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
         }
       }
     })
@@ -9517,12 +9556,10 @@ export struct MobileShell {
         }
         .width('100%')
         .height('100%')
-        .padding({
-          left: 16,
-          right: 16,
-          top: this.snap.goalText.length > 0 && this.detailGoalHeight > 0
-            ? this.detailGoalHeight + 8 : 68
-        })
+        // 无目标时把顶间距放进滚动内容，给 HDS 标题栏提供真实的背后像素。
+        // 目标条固定时保留独立的布局避让，不让被遮挡的按钮接收点击。
+        .padding({ left: 16, right: 16, top: this.snap.goalText.length > 0 ? Math.max(68, this.detailGoalHeight + 8) : 0 })
+        .contentStartOffset(this.snap.goalText.length > 0 ? 0 : 68)
         .cachedCount(4)
         .maintainVisibleContentPosition(true)
         .scrollBar(BarState.Auto)
@@ -9553,6 +9590,21 @@ export struct MobileShell {
 
       }
 
+      // 背后有高对比正文时只压低亮度，不再叠加第二层实时模糊。
+      if (this.snap.goalText.length === 0) {
+        Column()
+          .width('100%')
+          .height(80)
+          .linearGradient({
+            angle: 180,
+            colors: [
+              [this.nativeDark ? '#AA090B11' : '#C7F6F8FF', 0],
+              [this.nativeDark ? '#BF090B11' : '#CCF6F8FF', 0.63],
+              [this.nativeDark ? '#00090B11' : '#00F6F8FF', 1]
+            ]
+          })
+          .hitTestBehavior(HitTestMode.None)
+      }
       this.ConversationGoalBanner()
       }
       .width('100%')
@@ -9584,7 +9636,7 @@ export struct MobileShell {
         })
       }
 
-      // 输入区（含 DSH 原生工具条、附件、排队项）：主卡片由 HdsTabs 底栏承载系统沉浸光感
+      // 输入区自身承载材质，不让每次编辑穿过额外的 Tabs 布局。
       Column({ space: 8 }) {
         if (this.notice.length > 0 || this.snap.queued.length > 0 || this.snap.attachments.length > 0) {
           Column({ space: 8 }) {
@@ -9686,20 +9738,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ left: 12, right: 12 })
         }
-        HdsTabs() {
-          TabContent() {
-          }
-          .tabBar(this.ConversationComposerTabBar())
-        }
-        // 承载层铺满屏幕宽度并向下延伸到屏幕底部，给卡片四周阴影留出完整绘制空间
-        .width('100%')
-        .height(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset())
-        .vertical(false)
-        .scrollable(false)
-        .barPosition(BarPosition.End)
-        .barHeight(108 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset())
-        .barBackgroundColor(Color.Transparent)
-        .barBackgroundBlurStyle(BlurStyle.NONE)
+        this.ConversationComposer()
       }
       .width('100%')
       .padding({ left: 0, right: 0, top: 6, bottom: 0 })
@@ -11390,52 +11429,37 @@ export struct MobileShell {
     .height('100%')
   }
 
-  @Builder
-  ComposerChip(kind: string, label: string, active: boolean) {
-    Row({ space: 5 }) {
-      if (kind === 'model') {
-        WebUiIcon({ glyph: WebUiGlyph.MODEL, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
-      } else if (kind === 'permission') {
-        WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
-      } else if (kind === 'commands') {
-        SymbolGlyph($r('sys.symbol.code'))
-          .fontSize(14)
-          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
-      } else if (kind === 'files') {
-        SymbolGlyph($r('sys.symbol.folder'))
-          .fontSize(14)
-          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
-      } else if (kind === 'attach') {
-        SymbolGlyph($r('sys.symbol.paperclip'))
-          .fontSize(14)
-          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
-      } else if (kind === 'camera') {
-        SymbolGlyph($r('sys.symbol.picture'))
-          .fontSize(14)
-          .fontColor([active ? Light.ACCENT : Light.TEXT_SECONDARY])
-      } else if (kind === 'plan') {
-        WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
-      } else if (kind === 'goal') {
-        WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: active ? Light.ACCENT : Light.TEXT_SECONDARY, strokeWidth: 1.15 })
+  /** 模型与权限常驻，其他工具按需从系统菜单打开，避免横向工具条争抢滑动。 */
+  private conversationTools(): MenuElement[] {
+    return [
+      {
+        value: this.attachBusy ? $r('app.string.chat_uploading') : $r('app.string.chat_attach'),
+        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.paperclip')),
+        enabled: !this.attachBusy && !this.sending,
+        action: (): void => { this.onComposerChip('attach'); }
+      },
+      {
+        value: $r('app.string.chat_camera'),
+        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.picture')),
+        enabled: !this.attachBusy && !this.sending,
+        action: (): void => { this.onComposerChip('camera'); }
+      },
+      {
+        value: $r('app.string.chat_files'),
+        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.folder')),
+        action: (): void => { this.onComposerChip('files'); }
+      },
+      {
+        value: $r('app.string.chat_commands'),
+        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.code')),
+        action: (): void => { this.onComposerChip('commands'); }
+      },
+      {
+        value: this.snap.planActive ? $r('app.string.chat_plan_stop') : $r('app.string.chat_plan_start'),
+        symbolIcon: new SymbolGlyphModifier($r('sys.symbol.list_bullet')),
+        action: (): void => { this.onComposerChip('plan'); }
       }
-      Text(kind === 'permission' ? this.permissionLabel()
-        : (kind === 'model' ? this.modelLabel() : label))
-        .fontSize(12)
-        .fontWeight(active ? 600 : 400)
-        .fontColor(active ? Light.ACCENT : Light.TEXT_SECONDARY)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: 130 })
-    }
-    .constraintSize({ minHeight: 44 })
-    .padding({ left: 10, right: 12 })
-    .borderRadius(17)
-    .backgroundColor(active ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-    .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false))
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-    .onClick(() => {
-      this.onComposerChip(kind);
-    })
+    ];
   }
 
   /** Codex 风格思考强度滑块：顶部档位标签 + 模型名，下方宽轨道；最高档淡入蓝紫渐变与流动星尘。 */

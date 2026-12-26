@@ -360,22 +360,32 @@ export function joinConversationText(previous: string, next: string): string {
   return previous + '\n\n' + next;
 }
 
-export function conversationEntryHash(entry: ConversationEntry): string {
-  let raw: string = entry.role + '|' + entry.model + '|' + entry.at + '|' + entry.body + '|' + entry.reasoning + '|' + entry.errors
-    + '|' + (entry.streaming ? '1' : '0');
-  for (let i = 0; i < entry.tools.length; i++) {
-    const tool: TrajectoryItem = entry.tools[i];
-    raw += '|' + tool.id + ':' + tool.toolState + ':' + tool.toolArgs + ':' + tool.toolOutput;
+/** 轨迹全量重投影会替换对象，工具和独立事件只有实际字段变化才需要更新。 */
+function sameConversationItem(a: TrajectoryItem, b: TrajectoryItem): boolean {
+  return a === b || (a.id === b.id && a.kind === b.kind && a.at === b.at && a.speaker === b.speaker
+    && a.model === b.model && a.elapsedMs === b.elapsedMs && a.streaming === b.streaming
+    && a.internal === b.internal && a.expanded === b.expanded && a.callId === b.callId
+    && a.toolName === b.toolName && a.toolState === b.toolState && a.subagentName === b.subagentName
+    && a.fileName === b.fileName && a.fileSize === b.fileSize && a.title === b.title
+    && a.progress === b.progress && a.percent === b.percent && a.body === b.body
+    && a.reasoning === b.reasoning && a.toolArgs === b.toolArgs && a.toolOutput === b.toolOutput);
+}
+
+export function sameConversationEntry(a: ConversationEntry, b: ConversationEntry): boolean {
+  if (a.id !== b.id || a.role !== b.role || a.at !== b.at || a.model !== b.model
+    || a.streaming !== b.streaming || a.tools.length !== b.tools.length
+    || a.body !== b.body || a.reasoning !== b.reasoning || a.errors !== b.errors) {
+    return false;
   }
-  if (entry.item !== undefined) {
-    raw += '|' + entry.item.id + ':' + entry.item.title + ':' + entry.item.progress + ':' + entry.item.body;
+  if (a.role === 'item') {
+    return sameConversationItem(a.item, b.item);
   }
-  let hash: number = 2166136261;
-  for (let i = 0; i < raw.length; i++) {
-    hash ^= raw.charCodeAt(i);
-    hash = (hash * 16777619) >>> 0;
+  for (let i = 0; i < a.tools.length; i++) {
+    if (!sameConversationItem(a.tools[i], b.tools[i])) {
+      return false;
+    }
   }
-  return entry.id + '#' + hash.toString(16);
+  return true;
 }
 
 export function conversationEntryHasContent(entry: ConversationEntry): boolean {

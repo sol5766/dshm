@@ -18,8 +18,8 @@ function block(source, start, end) {
   return source.slice(lo, hi + end.length);
 }
 
-function fixture(shell, data) {
-  const logic = ['applySnapshot', 'conversationEntries', 'conversationEntryKey', 'pendingForSelected',
+function fixture(shell, data, helperSource = helpers) {
+  const logic = ['applySnapshot', 'conversationEntries', 'pendingForSelected',
     'rebuildConversationRows', 'findSettingItem', 'settingTextValue', 'syncChatTypography', 'onAppForeground',
     'onComposerKeyboardChanged', 'scrollConversationToBottomNow', 'scrollConversationToBottom']
     .map(name => block(shell, '  private ' + name + '(', '\n  }'));
@@ -30,16 +30,18 @@ function fixture(shell, data) {
     const callback = block(view, '.' + handler + '(', '\n        })');
     logic.push(handler + ' = ' + callback.slice(handler.length + 2, -1) + ';');
   }
-  const util = ['newConversationEntry', 'joinConversationText', 'conversationEntryHash', 'conversationEntryHasContent']
-    .map(name => block(helpers, 'function ' + name + '(', '\n}'));
+  const util = ['newConversationEntry', 'joinConversationText', 'sameConversationItem', 'sameConversationEntry',
+    'conversationEntryHasContent'].map(name => block(helperSource, 'function ' + name + '(', '\n}'));
   for (const name of ['conversationBodyFontSize', 'conversationCodeFontSize']) {
     util.push(block(settings, 'function ' + name + '(', '\n}'));
   }
   const source = [...util, block(shell, 'class ConversationFrame extends FrameCallback', '\n}'), block(data, 'class ConversationRowDataSource ', '\n}'),
-    'const hash = conversationEntryHash;',
-    'conversationEntryHash = (entry) => { counts.hash++; return hash(entry); };',
-    'class Detail {', ...logic, '}', '({ state: new Detail(), rows: new ConversationRowDataSource() })'];
-  const counts = { hash: 0, setData: 0, resume: 0, taskUpdates: 0 };
+    // 只对独立 VM 计数，确保新行不再逐字扫描正文生成摘要。
+    'const codeAt = String.prototype.charCodeAt;',
+    'String.prototype.charCodeAt = function(i) { counts.charReads++; return codeAt.call(this, i); };',
+    'class Detail {', block(shell, '  private conversationRevision:', ';'), ...logic, '}',
+    '({ state: new Detail(), rows: new ConversationRowDataSource() })'];
+  const counts = { charReads: 0, setData: 0, resume: 0, taskUpdates: 0 };
   const timers = new Map();
   let serial = 0;
   const { state, rows } = runInNewContext(stripTypeScriptTypes(source.join('\n')), {
@@ -86,7 +88,8 @@ function fixture(shell, data) {
 
 const message = i => ({
   id: String(i), at: i, kind: 'message', speaker: i % 2 ? 'assistant' : 'user',
-  body: String(i).padEnd(1024, 'x'), reasoning: '', model: '', streaming: false, title: '', progress: ''
+  body: String(i).padEnd(1024, 'x'), reasoning: '', model: '', streaming: false, title: '', progress: '',
+  toolName: '', toolArgs: '', toolOutput: '', toolState: 'pending', callId: ''
 });
 
 async function run(shell, data) {
@@ -98,7 +101,9 @@ async function run(shell, data) {
     settings: [], plugins: [], models: [], archivedSessionIds: [] });
   tick();
   assert.equal(rows.totalCount(), 200);
-  assert.equal(counts.hash, 200, '首次展示应实际执行正文摘要计算');
+  assert.equal(state.conversationRevision, 200, '首次展示为各行分配独立版本');
+  assert.equal(counts.charReads, 0, '首次展示不逐字哈希正文');
+  const firstRevision = state.conversationRevision;
   expectEvents('reload');
   assert.deepEqual(scrolls.splice(0), [[200, false, 'end']]);
 
@@ -110,27 +115,27 @@ async function run(shell, data) {
     tick();
   }
   assert.equal(counts.taskUpdates - before.taskUpdates, 10, '任务状态仍须更新');
-  assert.equal(counts.hash - before.hash, 0, '运行态不重复计算摘要');
+  assert.equal(state.conversationRevision, firstRevision, '运行态不更新行键');
   assert.equal(counts.setData - before.setData, 0, '运行态不得反复提交相同列表');
   expectEvents();
   assert.equal(scrolls.length, 0);
 
   const oldFirst = rows.getData(0);
   apply({ trajectory: trajectory.map(item => ({ ...item })) });
-  assert.equal(counts.hash, before.hash, '等价的新历史对象不应让全部消息重新计算摘要');
+  assert.equal(state.conversationRevision, firstRevision, '等价的新历史对象不应更新行键');
   assert.equal(rows.getData(0), oldFirst);
   expectEvents();
 
   const tail = { ...trajectory[199], body: 'new'.padEnd(1024, 'x'), streaming: true };
   apply({ trajectory: [...trajectory.slice(0, -1), tail] });
   assert.equal(rows.getData(199).entry.body, tail.body);
-  assert.equal(counts.hash - before.hash, 1, '仅末行变化时只应计算一次摘要');
+  assert.equal(state.conversationRevision - firstRevision, 1, '仅末行变化时只应分配一个新版本');
   expectEvents('change:199');
   tick();
   assert.deepEqual(scrolls.splice(0), [[200, false, 'end']]);
   apply({ trajectory: state.snap.trajectory.slice() });
   expectEvents();
-  const historyHashes = counts.hash;
+  const historyRevision = state.conversationRevision;
   let key = rows.getData(0).key;
   for (const font of ['fontSize', 'codeFontSize']) {
     const items = state.snap.settings.flatMap(group => group.items);
@@ -140,7 +145,7 @@ async function run(shell, data) {
     key = rows.getData(0).key;
     expectEvents('reload');
   }
-  assert.equal(counts.hash, historyHashes, '仅字号变化复用正文摘要');
+  assert.equal(state.conversationRevision, historyRevision, '仅字号变化复用正文版本');
   assert.equal(timers.size, 0);
 
   const approval = { id: 'approve', sessionId: 'A', kind: 'approval', title: 'check' };
@@ -158,7 +163,7 @@ async function run(shell, data) {
   assert.equal(rows.getData(200).pending, replacement);
   apply({ pending: [other] });
   expectEvents('delete:200');
-  assert.equal(counts.hash, historyHashes, '仅审批变化复用正文摘要');
+  assert.equal(state.conversationRevision, historyRevision, '仅审批变化复用正文版本');
   assert.equal(timers.size, 0);
 
   // 在待执行的贴底操作前开始手动滚动，迟到的回调不能把用户拉回底部。
@@ -227,12 +232,66 @@ async function run(shell, data) {
   prefixed.tick();
   assert.equal(prefixed.rows.getData(140).entry, firstLoaded);
   assert.deepEqual(prefixed.events, ['reload', 'add:0:140'], '补历史只通知头部插入');
-  assert.equal(prefixed.counts.hash, 200);
+  assert.equal(prefixed.state.conversationRevision, 200);
+  assert.equal(prefixed.counts.charReads, 0);
   assert.deepEqual(prefixed.scrolls, [[60, false, 'end']]);
   assert.equal(prefixed.state.detailHasNew, false, '前插历史不能显示有新回复');
   rows.unregisterDataChangeListener(listener);
   rows.setData([]);
   expectEvents();
+}
+
+function verifyComplexRows(shell, helperSource) {
+  const { state, rows, counts, events, tick } = fixture(shell, models, helperSource);
+  const apply = (trajectory, selectedSessionId = 'A') => {
+    state.applySnapshot({ phase: 'live', selectedSessionId, trajectory, pending: [], running: false,
+      sessions: [], settings: [], plugins: [], models: [], archivedSessionIds: [] });
+    tick();
+    return events.splice(0);
+  };
+  const trajectory = [
+    message(0), { ...message(1), body: '甲乙', at: 8, reasoning: '思考', model: 'M1' },
+    { ...message(2), kind: 'tool', body: '', toolName: 'read', toolState: 'running',
+      toolArgs: 'a', toolOutput: '1'.repeat(65536), callId: 'call' },
+    { ...message(3), kind: 'goal', title: '目标', progress: '进度', percent: 12 },
+    message(4), message(5)
+  ];
+  const clone = () => trajectory.map(item => ({ ...item }));
+  assert.deepEqual(apply(trajectory), ['reload']);
+  assert.equal(rows.totalCount(), 5);
+  const initial = Array.from({ length: 5 }, (_, i) => rows.getData(i));
+  assert.deepEqual(apply(clone()), [], '等价重投影的工具和独立事件也应复用');
+  initial.forEach((row, i) => assert.equal(rows.getData(i), row));
+
+  const inserted = clone();
+  inserted.splice(3, 0, { ...message(77), kind: 'job', title: '中间插入' });
+  assert.deepEqual(apply(inserted), ['add:2']);
+  assert.equal(rows.getData(4).entry, initial[3].entry);
+  assert.deepEqual(apply(clone()), ['delete:2']);
+  assert.equal(state.conversationRevision, 6, '只为插入的记录分配版本');
+
+  for (const [index, fields] of [
+    [1, { body: '乙甲', at: 9, model: 'M2', reasoning: '完成', streaming: true }],
+    [2, { toolName: 'list', toolState: 'success', toolArgs: 'b', toolOutput: '1'.repeat(65535) + '2' }],
+    [3, { kind: 'job', title: '更新', progress: '结束', percent: 95, body: '新正文' }]
+  ]) {
+    const row = index === 3 ? 2 : 1;
+    for (const [field, value] of Object.entries(fields)) {
+      const next = clone();
+      next[index][field] = value;
+      const previous = rows.getData(row).key;
+      assert.deepEqual(apply(next), ['change:' + row], '实际字段变更必须更新 ' + field);
+      assert.notEqual(rows.getData(row).key, previous);
+      const { entry } = rows.getData(row);
+      const rendered = index === 3 ? entry.item : index === 2 ? entry.tools[0] : entry;
+      assert.equal(rendered[field], value);
+      assert.deepEqual(apply(clone()), ['change:' + row]);
+    }
+  }
+  const oldKey = rows.getData(0).key;
+  assert.deepEqual(apply(clone(), 'B'), ['reload']);
+  assert.notEqual(rows.getData(0).key, oldKey, '不同会话即使记录 ID 相同也不能串用节点');
+  assert.equal(counts.charReads, 0);
 }
 
 async function verifyNavigation(shell) {
@@ -290,7 +349,23 @@ async function verifyNavigation(shell) {
 
 await verifyNavigation(page);
 await run(page, models);
+verifyComplexRows(page, helpers);
 if (process.argv.includes('--self-test')) {
+  for (const [from, to] of [
+    ['a.toolName === b.toolName', 'true'],
+    ['a.toolOutput === b.toolOutput', 'a.toolOutput.length === b.toolOutput.length'],
+    ['a.percent === b.percent', 'true'],
+    ['a.body !== b.body', 'a.body.length !== b.body.length'],
+    ['return a === b || (a.id', 'return a === b && (a.id']
+  ]) {
+    const mutant = helpers.replace(from, to);
+    assert.notEqual(mutant, helpers);
+    assert.throws(() => verifyComplexRows(page, mutant), assert.AssertionError, '未检出错误比较 ' + from);
+  }
+  assert.throws(() => verifyComplexRows(page.replace('shifted.get(next.id)', 'undefined'), helpers),
+    assert.AssertionError, '错位时不能丢弃未变记录');
+  assert.throws(() => verifyComplexRows(page.replace('this.conversationRevision++;',
+    'next.body.charCodeAt(0); this.conversationRevision++;'), helpers), assert.AssertionError, '未检出逐字扫描');
   await assert.rejects(verifyNavigation(page.replace('    this.flushSnapshotNow();\n    if (this.snap.selectedSessionId === id)', '    if (this.snap.selectedSessionId === id)')), {code:'ERR_ASSERTION'});
   await assert.rejects(verifyNavigation(page.replace('this.hdsStack.size() === 0', 'true')), {code:'ERR_ASSERTION'});
   const mutations = [
@@ -311,4 +386,4 @@ if (process.argv.includes('--self-test')) {
       { code: 'ERR_ASSERTION' }, '未检出回归 ' + oldText);
   }
 }
-console.log('通过手机会话检查，200 条 × 1024 字符，运行态切换 10 次，新增摘要计算 0 次，列表重载 0 次。');
+console.log('通过手机会话检查，200 条 × 1024 字符，首屏行键逐字扫描 0 次，运行态切换 10 次，列表重载 0 次。');

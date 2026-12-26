@@ -24,7 +24,7 @@ export interface ConversationEntry {
   tools: TrajectoryItem[];
   errors: string;
   item: TrajectoryItem;
-  /** ForEach 键（含内容摘要；构建条目时算一次，避免每次渲染重复哈希全文） */
+  /** 按行内容变化分配的实例内版本键。 */
   key: string;
 }
 

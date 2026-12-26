@@ -21,7 +21,7 @@ function compile(shellSource, hubSource) {
   const home = shellSource.match(/^class MobileHomeDraft [\s\S]*?^\}/m)?.[0];
   const actionError = helpers.match(/^export (function actionError\([\s\S]*?^\})/m)?.[1];
   assert.ok(text && home && actionError, 'missing draft classes or actionError');
-  const shellMethods = ['bindComposerHost', 'selectComposer', 'sendDraft', 'showSendFailure',
+  const shellMethods = ['bindComposerHost', 'selectComposer', 'syncEditor', 'editSessionInput', 'acknowledgeSessionInput', 'sendDraft', 'showSendFailure',
     'homeCanSend', 'stillSendingHome', 'quickSend', 'submitHome'].map(n => method(shellSource, n));
   const hubMethods = ['bindMobileHost', 'createSession', 'refreshSessions', 'attachLocalFile',
     'refreshCommands', 'executeCommand', 'refreshGoal', 'createGoal', 'newPromptId',
@@ -110,7 +110,7 @@ function fixture(classes) {
     hub: api, active: true, tab: 'home', sending: false, snap: { phase: 'live' }, connectGeneration: 1,
     activeHostId: '', composerHost: '', composerKey: '', notice: '', newPermissionPreset: '',
     sessionDrafts: new Map(), homeDrafts: new Map(), selectedWorkspacePath: 'workspace',
-    sessionInput: new classes.MobileTextDraft(), homeInput: new classes.MobileHomeDraft(),
+    editorRevision: 0, sessionHasText: false, sessionInput: new classes.MobileTextDraft(), homeInput: new classes.MobileHomeDraft(),
     currentModelProvider: 'provider', currentModelId: 'model', currentModelEffort: '',
     busySendSteers: () => false, findCommandForText: t => t.startsWith('/') ? {} : undefined,
     prepareWorkspaceForNewSession: () => true, flushSnapshotNow() {}, scrollConversationToBottomNow() {},
@@ -126,6 +126,33 @@ async function verify(shellSource, hubSource) {
   assert.match(method(shellSource, 'onActiveHostStorageChanged'), /this\.bindComposerHost\(\)/);
   const classes = compile(shellSource, hubSource);
   const make = () => fixture(classes);
+
+  {
+    const { ui, select, pause } = make();
+    const revision = ui.editorRevision;
+    ui.editSessionInput(' ');
+    assert.equal(ui.sessionHasText, false);
+    for (const text of ['a', 'ab', 'abc', 'ab', 'a', 'abc']) ui.editSessionInput(text);
+    assert.equal(ui.sessionHasText, true);
+    assert.equal(ui.editorRevision, revision, 'IME input must not be rebound on each key');
+    select('B');
+    assert.equal(ui.sessionInput.text, '');
+    assert.equal(ui.sessionHasText, false);
+    select('A');
+    assert.equal(ui.sessionInput.text, 'abc');
+    assert.equal(ui.sessionHasText, true);
+    const confirm = pause('prompt');
+    const sending = ui.sendDraft();
+    await nextTurn();
+    ui.editSessionInput('abcd');
+    confirm();
+    await sending;
+    assert.equal(ui.editorRevision, revision + 2, 'draft version changed: stale acknowledgement must not reset IME');
+    assert.equal(ui.sessionInput.text, 'abcd');
+    await ui.sendDraft();
+    assert.equal(ui.editorRevision, revision + 3, 'current acknowledgement must clear IME');
+    assert.equal(ui.sessionHasText, false);
+  }
 
   {
     // The previous command catalog remains cached until B's commands/list resolves.
