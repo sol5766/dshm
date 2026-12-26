@@ -116,10 +116,10 @@ import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mi
   FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration,
   StartupPhase, startupMarks } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems, DESKTOP_PANEL_RADIUS } from '../desktop/DesktopMenuOptions';
-import { DesktopMenuRow, DesktopMenuSeparator } from '../desktop/DesktopMenuList';
+import { desktopMenuIconColumns, DesktopMenuRow, DesktopMenuSeparator } from '../desktop/DesktopMenuList';
 import { placeDesktopSubmenu } from '../desktop/DesktopSubmenuLayout';
 import type { DesktopSubmenuRect } from '../desktop/DesktopSubmenuLayout';
-import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
+import type { DesktopMenuEntry, DesktopMenuIconColumnRow } from '../desktop/DesktopMenuList';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
 import lazy { DesktopPluginsPane } from '../desktop/DesktopPluginsPane';
@@ -483,6 +483,12 @@ interface DesktopDockTabContext extends DesktopDockTabTarget {
 interface DesktopSidebarMenuItem extends DesktopMenuEntry {
   openInApp?: DesktopOpenInAppMenu;
   shortcutLabel?: string;
+  reserveIcon?: boolean;
+}
+
+interface DesktopSidebarPluginMenuRow {
+  item: DesktopNativePluginMenuItem;
+  reserveIcon: boolean;
 }
 
 interface DesktopSidebarPluginMenuCard {
@@ -6102,6 +6108,34 @@ struct DesktopWorkspace {
     } catch (_) { return 0; }
   }
 
+  private sidebarMenuIconColumns(nativeRows: DesktopSidebarMenuItem[], pluginRows: DesktopNativePluginMenuItem[]): boolean[] {
+    const rows: DesktopMenuIconColumnRow[] = nativeRows.map((item: DesktopSidebarMenuItem): DesktopMenuIconColumnRow => ({
+      hasIcon: item.icon !== undefined || item.openInApp !== undefined, separatorBefore: item.separatorBefore
+    }));
+    for (const item of pluginRows) {
+      rows.push({ hasIcon: this.sidebarInlineMenuIcon(item.iconKey) !== undefined, separatorBefore: item.separatorBefore });
+    }
+    return desktopMenuIconColumns(rows);
+  }
+
+  private sidebarRootMenuPresentation(workspace: boolean, id: string, serial: number): DesktopSidebarMenuItem[] {
+    const rows = this.sidebarRowContextItems(workspace, id);
+    const columns = this.sidebarMenuIconColumns(rows, this.sidebarInlineMenuRowsFor(serial, ''));
+    rows.forEach((item: DesktopSidebarMenuItem, index: number): void => { item.reserveIcon = columns[index]; });
+    return rows;
+  }
+
+  private sidebarPluginMenuPresentation(serial: number, branch: string): DesktopSidebarPluginMenuRow[] {
+    const rows = this.sidebarInlineMenuRowsFor(serial, branch);
+    const context = this.sidebarRowContext;
+    const nativeRows: DesktopSidebarMenuItem[] = branch.length === 0 && context?.serial === serial ?
+      this.sidebarRowContextItems(context.workspace, context.id) : [];
+    const columns = this.sidebarMenuIconColumns(nativeRows, rows);
+    return rows.map((item: DesktopNativePluginMenuItem, index: number): DesktopSidebarPluginMenuRow => ({
+      item: item, reserveIcon: columns[nativeRows.length + index] === true
+    }));
+  }
+
   private sidebarMenuRowWidth(label: ResourceStr, icon: boolean, trailing: boolean, shortcut: string = ''): number {
     // MenuSurface: 4vp on both edges. MenuRow: 8vp on both edges, 14vp icons and 6vp gaps.
     const caption: number = shortcut.length > 0 ? 6 + this.sidebarMenuTextWidth(shortcut, Fs.MICRO) : 0;
@@ -6119,15 +6153,17 @@ struct DesktopWorkspace {
       return Math.min(maxWidth, root.width);
     }
     let width: number = 144;
-    for (const item of this.sidebarRowContextItems(workspace, id)) {
-      const application: boolean = item.openInApp !== undefined;
-      width = Math.max(width, this.sidebarMenuRowWidth(item.value, item.icon !== undefined || application,
-        !workspace && application, item.shortcutLabel ?? ''));
-    }
-    for (const item of this.sidebarInlineMenuRowsFor(serial, '')) {
-      width = Math.max(width, this.sidebarMenuRowWidth(this.sidebarPluginMenuLabel(item),
-        this.sidebarInlineMenuIcon(item.iconKey) !== undefined, item.hasChildren || item.checked));
-    }
+    const nativeRows = this.sidebarRowContextItems(workspace, id);
+    const pluginRows = this.sidebarInlineMenuRowsFor(serial, '');
+    const columns = this.sidebarMenuIconColumns(nativeRows, pluginRows);
+    nativeRows.forEach((item: DesktopSidebarMenuItem, index: number): void => {
+      width = Math.max(width, this.sidebarMenuRowWidth(item.value, columns[index],
+        !workspace && item.openInApp !== undefined, item.shortcutLabel ?? ''));
+    });
+    pluginRows.forEach((item: DesktopNativePluginMenuItem, index: number): void => {
+      width = Math.max(width, this.sidebarMenuRowWidth(this.sidebarPluginMenuLabel(item), columns[nativeRows.length + index],
+        item.hasChildren || item.checked, this.sidebarPluginMenuShortcut(item)));
+    });
     return Math.min(maxWidth, Math.ceil(width));
   }
 
@@ -6159,17 +6195,14 @@ struct DesktopWorkspace {
       this.sidebarPluginMenuCards[parentIndex]?.rect ?? this.sidebarPluginMenuRoot;
     const trigger = this.sidebarPluginMenuRect('desktopSidebarInlineMenu-' + serial + '-' + item.id);
     const children = this.sidebarInlineMenuRowsFor(serial, item.id);
-    const ui = this.getUIContext();
+    const columns = this.sidebarMenuIconColumns([], children);
     let width: number = 163;
     let rowHeight: number = 8;
-    for (const row of children) {
-      const label = this.sidebarPluginMenuLabel(row);
-      try {
-        width = Math.max(width, 56 + ui.px2vp(ui.getMeasureUtils().measureText({ textContent: label,
-          fontSize: Fs.COMPACT })));
-      } catch (_) {}
+    children.forEach((row: DesktopNativePluginMenuItem, index: number): void => {
+      width = Math.max(width, this.sidebarMenuRowWidth(this.sidebarPluginMenuLabel(row), columns[index],
+        row.hasChildren || row.checked, this.sidebarPluginMenuShortcut(row)));
       rowHeight += 34 + (row.separatorBefore ? 7 : 0);
-    }
+    });
     width = Math.min(width, 360, Math.max(1, this.workbenchWidth - 24));
     const height: number = Math.min(rowHeight, Math.max(1, this.workbenchHeight - 24));
     const offset: number = parent !== undefined && trigger !== undefined ? Math.max(0, trigger.y - parent.y) : 0;
@@ -6195,8 +6228,11 @@ struct DesktopWorkspace {
   }
 
   private sidebarPluginMenuLabel(row: DesktopNativePluginMenuItem): string {
-    return row.label + (row.detail.length > 0 ? ' · ' + row.detail : '') +
-      (row.shortcutLabel.length > 0 ? '    ' + row.shortcutLabel : '');
+    return row.label + (row.detail.length > 0 ? ' · ' + row.detail : '');
+  }
+
+  private sidebarPluginMenuShortcut(row: DesktopNativePluginMenuItem): string {
+    return this.hoverPointer || this.keyboardModality || this.sidebarMenuKeyboard ? row.shortcutLabel : '';
   }
 
   private chooseSidebarInlineMenuItem(serial: number, item: DesktopNativePluginMenuItem, focusChild: boolean = true): void {
@@ -8557,25 +8593,27 @@ struct DesktopWorkspace {
 
   @Builder
   private SidebarPluginMenuRows(serial: number, branch: string) {
-    ForEach(this.sidebarInlineMenuRowsFor(serial, branch), (item: DesktopNativePluginMenuItem): void => {
+    ForEach(this.sidebarPluginMenuPresentation(serial, branch), (row: DesktopSidebarPluginMenuRow): void => {
       DesktopMenuRow({
-        label: this.sidebarPluginMenuLabel(item),
-        icon: this.sidebarInlineMenuIcon(item.iconKey),
-        endIcon: item.hasChildren ? $r('app.media.dsh_browser_chevron_right_outline') :
-          (item.checked ? $r('app.media.dsh_dock_check') : undefined),
-        rowEnabled: !item.disabled,
-        danger: item.danger,
-        separatorBefore: item.separatorBefore,
+        label: this.sidebarPluginMenuLabel(row.item),
+        shortcutLabel: this.sidebarPluginMenuShortcut(row.item),
+        reserveIcon: row.reserveIcon,
+        icon: this.sidebarInlineMenuIcon(row.item.iconKey),
+        endIcon: row.item.hasChildren ? $r('app.media.dsh_browser_chevron_right_outline') :
+          (row.item.checked ? $r('app.media.dsh_dock_check') : undefined),
+        rowEnabled: !row.item.disabled,
+        danger: row.item.danger,
+        separatorBefore: row.item.separatorBefore,
         focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
-        rowId: 'desktopSidebarInlineMenu-' + serial + '-' + item.id,
-        onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, item); },
-        onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, item, hovered),
-        onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, item)
+        rowId: 'desktopSidebarInlineMenu-' + serial + '-' + row.item.id,
+        onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, row.item); },
+        onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, row.item, hovered),
+        onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, row.item)
       })
-    }, (item: DesktopNativePluginMenuItem): string => item.id + ':' + item.parentId + ':' +
-      item.label + ':' + item.shortcutLabel + ':' + item.commandId + ':' + item.detail + ':' +
-      item.hasChildren + ':' + item.disabled + ':' + item.checked + ':' + item.danger + ':' +
-      item.separatorBefore + ':' + item.iconKey)
+    }, (row: DesktopSidebarPluginMenuRow): string => row.item.id + ':' + row.item.parentId + ':' +
+      row.item.label + ':' + row.item.shortcutLabel + ':' + row.item.commandId + ':' + row.item.detail + ':' +
+      row.item.hasChildren + ':' + row.item.disabled + ':' + row.item.checked + ':' + row.item.danger + ':' +
+      row.item.separatorBefore + ':' + row.item.iconKey + ':' + row.reserveIcon)
   }
 
   @Builder
@@ -8656,12 +8694,13 @@ struct DesktopWorkspace {
         DesktopMenuSeparator()
         this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch)
       } else {
-      ForEach(this.sidebarRowContextItems(workspace, id), (item: DesktopSidebarMenuItem, index: number): void => {
+      ForEach(this.sidebarRootMenuPresentation(workspace, id, serial), (item: DesktopSidebarMenuItem, index: number): void => {
         // WebUI primitives Menu 行（Menu.module.css:205-220、:284-298、:348-360、:377-381）：
         // 34/6-8/13-20、图标 14、danger、separatorBefore 都由 DesktopMenuRow 统一。
         DesktopMenuRow({
           label: item.value,
           shortcutLabel: item.shortcutLabel ?? '',
+          reserveIcon: item.reserveIcon === true,
           icon: item.openInApp !== undefined ? $r('app.media.dsh_reference_menu_right_up') : item.icon,
           dangerIcon: item.dangerIcon,
           endIcon: !workspace && item.openInApp !== undefined ? $r('app.media.dsh_browser_chevron_right_outline') : undefined,

@@ -19,6 +19,28 @@ import type { DesktopShortcut } from './DesktopShortcuts';
 
 const MENU_SHORTCUT_LINE_HEIGHT: number = 16;
 
+export interface DesktopMenuIconColumnRow {
+  hasIcon: boolean;
+  separatorBefore?: boolean;
+}
+
+/** A separator starts a new icon group, including when attached to the next data row. */
+export function desktopMenuIconColumns(rows: DesktopMenuIconColumnRow[]): boolean[] {
+  const columns: boolean[] = [];
+  let end: number = rows.length;
+  let hasIcon: boolean = false;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    hasIcon = hasIcon || row.hasIcon;
+    if (index === 0 || row.separatorBefore === true) {
+      for (let slot = index; slot < end; slot++) { columns[slot] = hasIcon; }
+      end = index;
+      hasIcon = false;
+    }
+  }
+  return columns;
+}
+
 export interface DesktopMenuEntry extends MenuElement {
   shortcutId?: DesktopShortcut;
   /** Destructive row: the label and its icon use the error token. */
@@ -50,7 +72,8 @@ export function DesktopMenuHeading(text: ResourceStr) {
 @Component
 export struct DesktopMenuRow {
   label: ResourceStr = '';
-  shortcutLabel: string = '';
+  @Prop shortcutLabel: string = '';
+  @Prop reserveIcon: boolean = false;
   icon: ResourceStr | undefined = undefined;
   dangerIcon: ResourceStr | undefined = undefined;
   endIcon: ResourceStr | undefined = undefined;
@@ -87,6 +110,8 @@ export struct DesktopMenuRow {
             Image(this.icon).width(14).height(14).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
           }
+        } else if (this.reserveIcon) {
+          Row().width(14).height(14).accessibilityLevel('no')
         }
         Text(this.label).layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontSize(Fs.COMPACT).lineHeight(20).fontWeight(400)

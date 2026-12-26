@@ -13388,16 +13388,26 @@ function checkSubmenuAncestorAnchors(source) {
   assert.equal(menu.menuSideCardPlacement(1).inline, true);
 }
 
+function loadMenuIconColumns() {
+  const source = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopMenuList.ets', import.meta.url), 'utf8');
+  const start = source.indexOf('export interface DesktopMenuIconColumnRow');
+  const end = source.indexOf('export interface DesktopMenuEntry', start);
+  assert.ok(start >= 0 && end > start, 'shared menu icon column model missing');
+  return runInNewContext(stripTypeScriptTypes(source.slice(start, end).replace(/^export /gm, '')) +
+    '\ndesktopMenuIconColumns');
+}
+
 function checkSidebarPluginFlyouts(source) {
   const layout = readFileSync(
     new URL('../entry/src/main/ets/desktop/DesktopSubmenuLayout.ets', import.meta.url), 'utf8',
   ).replace(/^export /gm, '');
   const methods = projectionMethods(source, [
     'sidebarPluginSideOpen', 'sidebarPluginCardId', 'sidebarPluginMenuFrame',
-    'showSidebarPluginChildren', 'sidebarPluginMenuLabel',
+    'showSidebarPluginChildren', 'sidebarPluginMenuLabel', 'sidebarPluginMenuShortcut',
+    'sidebarMenuIconColumns', 'sidebarMenuTextWidth', 'sidebarMenuRowWidth',
   ]);
   const Menu = runInNewContext(stripTypeScriptTypes(layout + '\nclass Menu {\n' + methods + '\n} Menu'),
-    { Fs: { COMPACT: 13 } });
+    { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns() });
   const root = { branch: 'root', parentId: '', id: 'root' };
   const branch = { parentId: 'root', id: 'branch', label: 'Child', detail: '', shortcutLabel: '' };
   const leaf = { parentId: 'branch', id: 'leaf', label: 'Leaf', detail: '', shortcutLabel: '' };
@@ -13415,6 +13425,7 @@ function checkSidebarPluginFlyouts(source) {
       },
       getUIContext: () => ({ px2vp: n => n, getMeasureUtils: () => ({ measureText: () => 72 }) }),
       sidebarInlineMenuRowsFor: (_, branchId) => branchId === 'root' ? [branch] : [leaf],
+      sidebarInlineMenuIcon: () => undefined, accessibilityLabel: value => value, sidebarMenuTextWidths: new Map(),
       focusSidebarInlineBranch: (_, id) => focus.push(id),
     });
     return { menu, focus };
@@ -13452,9 +13463,10 @@ function checkSidebarPluginFlyouts(source) {
 }
 
 function checkSidebarRootMenuWidth(source) {
-  const methods = projectionMethods(source, ['sidebarMenuTextWidth', 'sidebarMenuRowWidth', 'sidebarRootMenuWidth']);
+  const methods = projectionMethods(source, ['sidebarMenuTextWidth', 'sidebarMenuRowWidth', 'sidebarRootMenuWidth',
+    'sidebarMenuIconColumns', 'sidebarPluginMenuPresentation']);
   const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'),
-    { Fs: { COMPACT: 13 } });
+    { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns() });
   const menu = new Workspace();
   const textWidths = new Map([['Pinned', 36], ['Plugin action', 121.5], ['Long title', 390]]);
   let measured = 0;
@@ -13465,6 +13477,7 @@ function checkSidebarRootMenuWidth(source) {
     sidebarRowContextItems: () => [{ value: { id: 1 }, icon: 'pin' }],
     sidebarInlineMenuRowsFor: () => [],
     sidebarPluginMenuLabel: item => item.label,
+    sidebarPluginMenuShortcut: item => item.shortcutLabel ?? '',
     sidebarInlineMenuIcon: key => key || undefined,
     sidebarPluginSideOpen: () => menu.sidebarPluginMenuCards.some(card => !card.inline),
     accessibilityLabel: label => label.id === 1 ? 'Pinned' : label,
@@ -13475,10 +13488,25 @@ function checkSidebarRootMenuWidth(source) {
   });
 
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 144);
+  menu.sidebarRowContext = { serial: 1, workspace: false, id: 'session' };
+  assert.equal(menu.sidebarPluginMenuPresentation(1, '').length, 0);
+  menu.sidebarInlineMenuRowsFor = () => [{ label: 'Arriving plugin', iconKey: '' }];
+  assert.equal(menu.sidebarPluginMenuPresentation(1, '')[0].reserveIcon, true,
+    'an asynchronously arriving iconless root row must arrive together with its inherited slot');
+  assert.equal(menu.sidebarPluginMenuPresentation(1, 'subtree')[0].reserveIcon, false,
+    'an iconless child card must not inherit the root slot');
   menu.sidebarInlineMenuRowsFor = () => [{ label: 'Plugin action', iconKey: 'icon', hasChildren: true }];
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 186, 'arriving plugin rows expand to their measured content');
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 186);
   assert.equal(measured, 2, 'unchanged labels must not be measured again during popup relayout');
+  menu.sidebarInlineMenuRowsFor = () => [{ label: 'Plugin action', iconKey: '', hasChildren: true, shortcutLabel: 'Ctrl + X' }];
+  textWidths.set('Ctrl + X', 38);
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 230,
+    'an iconless plugin row uses the native group icon slot and the separately measured shortcut');
+  menu.sidebarInlineMenuRowsFor = () => [{ label: 'Plugin action', iconKey: '', hasChildren: true,
+    shortcutLabel: 'Ctrl + X', separatorBefore: true }];
+  assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 210,
+    'a separator removes the inherited icon slot when the new group has no icon');
   menu.sidebarInlineMenuRowsFor = () => [{ label: 'Long title', iconKey: '', hasChildren: false }];
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 360);
   menu.workbenchWidth = 320;
