@@ -17079,12 +17079,18 @@ struct DesktopWorkspace {
           ListItem() {
             Button(this.sidebarOverflowLabel(this.sidebarSectionGroup(section)),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .key('desktopSidebarOverflow-' + section.group.id).width('100%').height(30)
-              .padding({ left: 24 + Math.min(7, section.depth) * 12, right: 8 }).align(Alignment.Start)
-              .fontSize(12).fontColor($r('sys.color.font_secondary')).focusOnTouch(false).focusBox(desktopFocusBox())
+              .key('desktopSidebarOverflow-' + section.group.id).width('100%').height(28)
+              .padding({ left: 34 + Math.min(7, section.depth) * 12, right: 12 }).align(Alignment.Start)
+              .fontSize(12)
+              .fontColor(this.hoveredChromeButton === 'desktopSidebarOverflow-' + section.group.id
+                ? $r('app.color.desktop_surface_label_secondary')
+                : $r('app.color.desktop_surface_label_tertiary'))
+              .backgroundColor(Color.Transparent).focusOnTouch(false).focusBox(desktopFocusBox())
               .onClick((): void => { this.toggleSidebarOverflow(this.sidebarSectionGroup(section)); })
               .onAreaChange((_, area: Area): void => { this.sidebarOverflowBounds.set(section.group.id, area); })
-              .onDisAppear((): void => { this.sidebarOverflowBounds.delete(section.group.id); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              .onDisAppear((): void => { this.sidebarOverflowBounds.delete(section.group.id); })
+              .onHover((hovered: boolean): void => { this.chromeHover('desktopSidebarOverflow-' + section.group.id, hovered); })
+              .hoverEffect(HoverEffect.None).borderRadius(Radius.S)
           }
         }
       }

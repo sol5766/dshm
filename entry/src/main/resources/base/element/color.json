@@ -285,6 +285,10 @@
       "value": "#4176E6"
     },
     {
+      "name": "desktop_file_search_check_mark",
+      "value": "#FFFFFF"
+    },
+    {
       "name": "desktop_state_business_background",
       "value": "#1A4176E6"
     },

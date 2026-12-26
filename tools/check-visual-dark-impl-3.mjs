@@ -75,10 +75,15 @@ function judge(t) {
     if (t[key].includes(needle)) problems.push(`\u2717 ${key}: ${label}`);
   };
 
-  // ── A. 资源边界：未改颜色表，既有令牌值保持 ────────────────────────────────────
+  // ── A. 资源边界与主题配色 ─────────────────────────────────────────────────────
   {
     for (const tier of ['base', 'dark']) {
       const col = t[tier];
+      const checkMark = JSON.parse(col).color.find(item => item.name === 'desktop_file_search_check_mark');
+      const expectedMark = tier === 'dark' ? '#3B3B3B' : '#FFFFFF';
+      if (checkMark?.value !== expectedMark) {
+        problems.push(`✗ A: ${tier} desktop_file_search_check_mark 应为 ${expectedMark}`);
+      }
       for (const name of ['desktop_state_error_background_strong', 'desktop_state_success_primary',
         'desktop_state_warn_primary', 'desktop_state_warn_label', 'desktop_state_business_primary',
         'desktop_state_business_background', 'desktop_state_success_background',
@@ -310,9 +315,14 @@ function judge(t) {
     absent('subagents', 'sys.color.brand', 'SubagentsControl 不得残留 sys.color.brand');
     absent('subagents', 'sys.color.warning', 'SubagentsControl 不得残留 sys.color.warning');
 
-    need('fileSearch', ".mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })", '文件搜索复选框勾选随主题前景');
-    need('fileSearch', ".shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('app.color.desktop_approval_primary_fill'))",
-      '文件搜索复选框选中底 black/white 主按钮色');
+    // FilesBody.module.css .ruleCheck 与原版 Chromium 深浅主题采样。
+    needRe('fileSearch', /Checkbox\(\{ name: checkKey \}\)\.key\(checkKey\)\.width\(14\)\.height\(14\)\.padding\(0\)\s*\.margin\(0\)/,
+      '文件搜索复选框 14×14 且边距归零');
+    need('fileSearch', '.width(16).height(16).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)',
+      '文件搜索复选框 16×16 居中占位');
+    need('fileSearch', ".shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('app.color.desktop_state_business_primary'))",
+      '文件搜索复选框选中底 business-primary');
+    need('fileSearch', ".mark({ strokeColor: $r('app.color.desktop_file_search_check_mark') })", '文件搜索复选框勾选色随主题');
     // R55-5 B-07（WebUI FilesBody.module.css:435-444 `.rule` / .addRule）：输入框未聚焦描边为 border-l3（desktop_hairline_l3）。
     need('fileSearch', ".borderColor(this.inputFocused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l3'))",
       '文件搜索聚焦边 business-primary，未聚焦 hairline-l3');
@@ -419,7 +429,13 @@ if (process.argv.includes('--self-test')) {
     ['prep', (t) => t.replace("$r('app.color.desktop_state_business_primary')", "$r('sys.color.brand')"), /下载进度 business-primary/],
     ['jobs', (t) => t.replace("if (state === JobDot.WARNING) { return $r('app.color.desktop_state_warn_primary'); }", "if (state === JobDot.WARNING) { return $r('sys.color.warning'); }"), /任务警告点/],
     ['subagents', (t) => t.replace("Circle().width(7).height(7).fill($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", "Circle().width(7).height(7).fill($r('sys.color.warning')).accessibilityLevel('no')"), /团队失败点/],
-    ['fileSearch', (t) => t.replace(".mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })", ''), /文件搜索复选框勾选/],
+    ['fileSearch', (t) => t.replace(".selectedColor($r('app.color.desktop_state_business_primary'))",
+      ".selectedColor($r('app.color.desktop_approval_primary_fill'))"), /文件搜索复选框选中底/],
+    ['fileSearch', (t) => t.replace('desktop_file_search_check_mark', 'desktop_surface_label_primary_foreground'), /文件搜索复选框勾选/],
+    ['fileSearch', (t) => t.replace('.width(16).height(16).justifyContent(FlexAlign.Center)',
+      '.width(14).height(14).justifyContent(FlexAlign.Center)'), /文件搜索复选框 16×16/],
+    ['fileSearch', (t) => t.replace('.margin(0)', ''), /文件搜索复选框 14×14/],
+    ['dark', (t) => t.replace('#3B3B3B', '#FFFFFF'), /desktop_file_search_check_mark/],
     ['fileSearch', (t) => t.replace("$r('app.color.desktop_hairline_l3'))\n      if (this.invalid.length", "$r('sys.color.comp_divider'))\n      if (this.invalid.length"), /文件搜索聚焦边|不得残留系统 comp_divider/],
     ['terminal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))", "fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))"), /D8-03 终端关闭确认|不得回退白字压红底|不得残留 workspace_status_error/],
     ['mic', (t) => t.replace("Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))", "Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))"), /设备不可用提示|不得残留 workspace_status_error/],

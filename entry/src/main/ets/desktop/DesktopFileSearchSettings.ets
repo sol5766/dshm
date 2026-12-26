@@ -22,7 +22,7 @@ struct DesktopFileSearchSettingsTool {
   onPanelKey: (event: KeyEvent) => boolean = () => false;
 
   @State private tipVisible: boolean = false;
-  private hovered: boolean = false;
+  @State private hovered: boolean = false;
   private focused: boolean = false;
   private tipTimer: number = -1;
 
@@ -57,10 +57,13 @@ struct DesktopFileSearchSettingsTool {
   }
 
   build() {
-    // WebUI 预览工具钮 `.tool` 为 radius-sm = 8（TextPreview.module.css:334-348），不是 radius-xs。
+    // FilesBody.module.css .tool 使用 28 vp 热区和 15 vp 图标。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(this.icon).width(15).height(15).supportSvg2(true).draggable(false).accessibilityLevel('no')
+        .colorFilter(this.hovered ? $r('app.color.desktop_surface_label_primary') :
+          $r('app.color.desktop_surface_label_secondary'))
     }.key(this.toolKey).width(28).height(28).padding(0).borderRadius(Radius.S)
+      .backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.label)
       .onFocus((): void => { this.focused = true; this.onPanelFocus(); this.syncTip(); })
       .onBlur((): void => { this.focused = false; this.onPanelBlur(); this.syncTip(); })
@@ -185,14 +188,17 @@ export struct DesktopFileSearchSettings {
 
   @Builder
   private CheckBox(checkKey: string, value: boolean, label: Resource, change: (value: boolean) => void) {
-    Checkbox({ name: checkKey }).key(checkKey).width(14).height(14).padding(0)
-      .shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('app.color.desktop_approval_primary_fill')).select(value)
-      .mark({ strokeColor: $r('app.color.desktop_surface_label_primary_foreground') })
-      .accessibilityText(label).focusOnTouch(false)
-      .onFocus((): void => { this.focusWithin(); })
-      .onBlur((): void => { this.checkFocusExit(); })
-      .onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event))
-      .onChange(change)
+    Row() {
+      Checkbox({ name: checkKey }).key(checkKey).width(14).height(14).padding(0)
+        .margin(0)
+        .shape(CheckBoxShape.ROUNDED_SQUARE).selectedColor($r('app.color.desktop_state_business_primary')).select(value)
+        .mark({ strokeColor: $r('app.color.desktop_file_search_check_mark') })
+        .accessibilityText(label).focusOnTouch(false)
+        .onFocus((): void => { this.focusWithin(); })
+        .onBlur((): void => { this.checkFocusExit(); })
+        .onKeyEvent((event: KeyEvent): boolean => this.dismissFromKeyboard(event))
+        .onChange(change)
+    }.width(16).height(16).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -205,7 +211,7 @@ export struct DesktopFileSearchSettings {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Text(rule.path).fontSize(Fs.COMPACT).width('100%').textAlign(TextAlign.Start)
           .padding({ top: 6, bottom: 6 }).wordBreak(WordBreak.BREAK_ALL)
-          .fontColor(rule.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+          .fontColor(rule.enabled ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
           .accessibilityLevel('no')
       }.layoutWeight(1).height(LayoutPolicy.wrapContent).constraintSize({ minHeight: 28 })
         .padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
@@ -226,7 +232,7 @@ export struct DesktopFileSearchSettings {
     Column() {
       Row({ space: 2 }) {
         Text($r('app.string.desktop_file_search_settings_title')).key('desktopFileSearchSettingsTitle')
-          .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+          .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
           .layoutWeight(1)
         if (!isDefaultDesktopFileSearchRules(this.rules)) {
           this.Tool('desktopFileSearchRestore', $r('app.media.dsh_browser_refresh_outline'),
@@ -242,13 +248,14 @@ export struct DesktopFileSearchSettings {
           })
       }.width('100%')
       Text($r('app.string.desktop_file_search_settings_description')).width('100%')
-        .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).margin({ bottom: 4, right: 6 })
+        .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ bottom: 4, right: 6 })
       Row({ space: 6 }) {
         this.CheckBox('desktopFileSearchGitignore', this.respectGitignore,
           $r('app.string.desktop_file_search_settings_gitignore'), this.onRespectGitignore)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.desktop_file_search_settings_gitignore')).fontSize(Fs.COMPACT).width('100%')
             .textAlign(TextAlign.Start).padding({ top: 6, bottom: 6, right: 6 }).accessibilityLevel('no')
+            .fontColor($r('app.color.desktop_surface_label_primary'))
         }.layoutWeight(1).height(LayoutPolicy.wrapContent).constraintSize({ minHeight: 28 })
           .padding({ left: 0, right: 0 }).borderRadius(Radius.S).hoverEffect(HoverEffect.None)
           .accessibilityText($r('app.string.desktop_file_search_settings_gitignore')).focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -256,9 +263,12 @@ export struct DesktopFileSearchSettings {
       }.constraintSize({ minHeight: 32 }).width('100%').padding({ left: 2 })
       Row({ space: 6 }) {
         Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14)
+          .colorFilter($r('app.color.desktop_surface_label_tertiary'))
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
         TextInput({ text: this.draft, placeholder: $r('app.string.desktop_file_search_settings_add') })
           .key(this.inputKey).fontSize(Fs.COMPACT).height(31).padding(0).layoutWeight(1)
+          .fontColor($r('app.color.desktop_surface_label_primary'))
+          .placeholderColor($r('app.color.desktop_rename_input_dimmed'))
           .backgroundColor(Color.Transparent).defaultFocus(true).enterKeyType(EnterKeyType.Done)
           .accessibilityText($r('app.string.desktop_file_search_settings_add'))
           .accessibilityDescription(this.invalid.length > 0 ? this.errorLabel() :
