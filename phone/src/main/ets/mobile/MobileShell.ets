@@ -10192,7 +10192,7 @@ export struct MobileShell {
               .fontSize(18)
               .fontColor([Light.ICON])
           } else if (iconKind === 'general:ui-theme') {
-            SymbolGlyph($r('sys.symbol.sun_max'))
+            SymbolGlyph($r('sys.symbol.textformat'))
               .fontSize(18)
               .fontColor([Light.ICON])
           } else if (iconKind === 'general:locale') {
@@ -10200,7 +10200,7 @@ export struct MobileShell {
               .fontSize(18)
               .fontColor([Light.ICON])
           } else if (iconKind === 'general:ui-conversation') {
-            SymbolGlyph($r('sys.symbol.message_fill'))
+            SymbolGlyph($r('sys.symbol.message'))
               .fontSize(18)
               .fontColor([Light.ICON])
           } else if (iconKind === 'general:ui-chat') {
@@ -13566,17 +13566,19 @@ export struct MobileShell {
               .fontColor(Light.TEXT_SECONDARY)
               .width('100%')
           }
-          Row() {
-            Blank()
-            Text(`当前值 ${generalItemSummary(item)}`)
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 170 })
+          if (item.kind !== SettingKind.TEXT && item.kind !== SettingKind.CHOICE) {
+            Row() {
+              Blank()
+              Text(`当前值 ${generalItemSummary(item)}`)
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 170 })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
           }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
 
           if (item.kind === SettingKind.TEXT) {
             TextInput({

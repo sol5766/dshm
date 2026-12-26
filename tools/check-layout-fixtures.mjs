@@ -2424,7 +2424,7 @@ console.log('\n## P0 页面框架：面板注册表 + 导航状态（页面 ≠ 
   t.eq('说明：字号大小', generalItemHint('ui-theme.fontSize', 'Font size; Host 设置项 ui-theme.fontSize'), '仅影响会话内容的字号');
   t.eq('说明：代码字号', generalItemHint('ui-theme.codeFontSize', ''), '用于代码块、行内代码与工具输出');
   t.eq('说明：繁忙时的发送行为', generalItemHint('ui-conversation.busyEnter', ''),
-    '智能体运行时 Enter 键和发送按钮的行为；Cmd/Ctrl+Enter 使用另一行为');
+    '智能体运行时发送新消息的处理方式');
   t.eq('说明：未知项仍剥离 Host 设置项尾注', generalItemHint('agent-loop.maxParallelToolCalls', '并行工具调用数；Host 设置项 agent-loop.maxParallelToolCalls'),
     '并行工具调用数');
   t.eq('选项：queue 排队发送', generalChoiceText('ui-conversation.busyEnter', 'queue', 'queue'), '排队发送');

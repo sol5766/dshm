@@ -83,7 +83,7 @@ export function generalItemHint(key: string, rawHint: string): string {
     return '用于代码块、行内代码与工具输出';
   }
   if (key === 'ui-conversation.busyEnter') {
-    return '智能体运行时 Enter 键和发送按钮的行为；Cmd/Ctrl+Enter 使用另一行为';
+    return '智能体运行时发送新消息的处理方式';
   }
   let hint: string = rawHint.replace(`Host 设置项 ${key}`, '').trim();
   while (hint.length > 0) {
