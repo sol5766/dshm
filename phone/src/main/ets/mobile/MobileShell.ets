@@ -4435,12 +4435,11 @@ export struct MobileShell {
     return this.sheetMaterial;
   }
 
-  /** 关于浮层：与 Web 壳同源的底部半模态，中/大两档停靠，材质交给系统决定强度。 */
+  /** 关于浮层：与其他原生浮窗一致的固定高度底部半模态（不设 detents，不可拖动拉大），边距沿用内容 16vp。 */
   private aboutSheetOptions(): SheetOptions {
     return {
       preferType: SheetType.BOTTOM,
-      height: 560,
-      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      height: 600,
       dragBar: false,
       showClose: false,
       systemMaterial: this.sheetSystemMaterial(),

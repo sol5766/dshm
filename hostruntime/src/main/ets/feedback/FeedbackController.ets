@@ -201,16 +201,29 @@ export class FeedbackController implements FeedbackControllerApi {
     }
     const request = http.createHttp();
     try {
+      const body: string = JSON.stringify(payload);
+      const header: Record<string, string> = { 'content-type': 'application/json', 'x-dshm-token': token };
+      // 与 connection/HttpClient 同源约束（E74）：ArkTS 的 extraData 可能以 chunked 发送，
+      // dsh 的 web 层会在进入路由前直接回空体 400。纯 ASCII 请求体显式声明字节数。
+      if (/^[\x00-\x7F]*$/.test(body)) {
+        header['content-length'] = String(body.length);
+      }
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.POST,
-        header: { 'content-type': 'application/json', 'x-dshm-token': token },
-        extraData: JSON.stringify(payload),
+        header: header,
+        extraData: body,
         expectDataType: http.HttpDataType.STRING,
         connectTimeout: 2000,
-        readTimeout: timeoutMs
+        readTimeout: timeoutMs,
+        usingCache: false
       };
       const response: http.HttpResponse = await request.request(origin + '/dshm-feedback/prepare', options);
-      return typeof response.result === 'string' ? response.result : String(response.result);
+      const text: string = typeof response.result === 'string' ? response.result : String(response.result);
+      const code: number = Number(response.responseCode);
+      if (code !== 200 || text.length === 0) {
+        hilog.warn(DOMAIN, TAG, '宿主反馈接口异常：HTTP %{public}d 响应长度 %{public}d', code, text.length);
+      }
+      return text;
     } catch (e) {
       hilog.warn(DOMAIN, TAG, '宿主反馈接口不可用：%{public}s', String(e));
       return '';

@@ -7,7 +7,9 @@
  */
 import { common } from '@kit.AbilityKit';
 import { LengthMetrics } from '@kit.ArkUI';
+import { HdsTabs } from '@kit.UIDesignKit';
 import { Fs, Radius, Sp, Sz } from '../ui/Tokens';
+import { actionButtonMaterial, immersiveMaterialSupported, tintedMaterial } from '../ui/ImmersiveMaterialKit';
 import { copyText } from '../system/Clipboard';
 import { openExternalUrl } from '../system/OpenLink';
 import {
@@ -114,7 +116,7 @@ export struct FeedbackView {
     if (this.preview.ok) {
       return `已抓取：${this.preview.name}（${this.formatSize(this.preview.sizeBytes)}）`;
     }
-    return this.preview.message.length > 0 ? this.preview.message : '尚未抓取本地日志';
+    return this.preview.message.length > 0 ? '本地日志尚未生成' : '尚未抓取本地日志';
   }
 
   private cardBg(): string {
@@ -141,6 +143,25 @@ export struct FeedbackView {
     return this.themeDark ? '#FFFFFF' : '#1F2937';
   }
 
+  /** 底部主操作按钮的沉浸光感着色：与手机原生其他浮窗同一套系统强调蓝。 */
+  private accentTint(): string {
+    return this.themeDark ? '#B8317AF7' : '#B80A59F7';
+  }
+
+  /** 材质不可用时的强调色实底兜底。 */
+  private accentSolid(): string {
+    return this.themeDark ? '#317AF7' : '#0A59F7';
+  }
+
+  /** 关闭按钮沉浸材质的高光底色与触点光感，对齐「关于 / 通用设置」等浮窗。 */
+  private glassTint(): string {
+    return this.themeDark ? '#33FFFFFF' : '#66FFFFFF';
+  }
+
+  private glassLight(): string {
+    return this.themeDark ? '#808080' : '#FFFFFF';
+  }
+
   @Builder
   private sheetHeader() {
     Row({ space: Sp.S }) {
@@ -152,7 +173,7 @@ export struct FeedbackView {
           .fontColor($r('sys.color.font_primary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text('抓取本地日志 · 打开飞书表单自行填写')
+        Text('抓取本地日志 · 打开飞书表单填写')
           .fontSize(12)
           .lineHeight(17)
           .fontColor($r('sys.color.font_secondary'))
@@ -162,26 +183,76 @@ export struct FeedbackView {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
       if (this.showClose) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.xmark'))
-            .fontSize(14)
-            .fontColor([$r('sys.color.font_primary')])
+        if (this.dragHandle && immersiveMaterialSupported()) {
+          // 底部半模态：沉浸光感关闭钮必须由 HdsTabs 页签底栏承载（普通组件区域不渲染原生材质）
+          Stack({ alignContent: Alignment.Center }) {
+            HdsTabs() {
+              TabContent() {
+              }
+              .tabBar(this.SheetCloseTabBar())
+            }
+            .width(84)
+            .height(88)
+            .position({ x: -16, y: -18 })
+            .vertical(false)
+            .scrollable(false)
+            .barPosition(BarPosition.End)
+            .barHeight(88)
+            .barBackgroundColor(Color.Transparent)
+            .barBackgroundBlurStyle(BlurStyle.NONE)
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+          .width(52)
+          .height(52)
+        } else {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(14)
+              .fontColor([$r('sys.color.font_primary')])
+          }
+          .width(34)
+          .constraintSize({ minHeight: 44 })
+          .backgroundColor(this.tileBg())
+          .border({ width: 0.5, color: this.cardBorder() })
+          .accessibilityText('关闭')
+          .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
+          .onClick((): void => {
+            this.onClose();
+          })
         }
-        .width(34)
-        .constraintSize({ minHeight: 44 })
-        .backgroundColor(this.tileBg())
-        .border({ width: 0.5, color: this.cardBorder() })
-        .accessibilityText('关闭')
-        .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-        .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.94 })
-        .onClick((): void => {
-          this.onClose();
-        })
       }
     }
     .width('100%')
     .padding({ left: 18, right: 18, top: this.dragHandle ? 0 : Sp.M })
     .alignItems(VerticalAlign.Center)
+  }
+
+  /** 关闭按钮沉浸光感（由 HdsTabs 页签底栏承载原生材质与光感反馈）。 */
+  @Builder
+  private SheetCloseTabBar() {
+    Column() {
+      Button({ type: ButtonType.Circle }) {
+        SymbolGlyph($r('sys.symbol.xmark'))
+          .fontSize(16)
+          .fontWeight(FontWeight.Bold)
+          .fontColor([$r('sys.color.font_primary')])
+      }
+      .width(40)
+      .height(40)
+      .backgroundColor(immersiveMaterialSupported() ? Color.Transparent : this.tileBg())
+      .systemMaterial(tintedMaterial('thick', true, this.glassTint(), true, this.glassLight()))
+      .border({ width: immersiveMaterialSupported() ? 0 : 0.5, color: this.cardBorder() })
+      .accessibilityText('关闭')
+      .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+      .onClick((): void => {
+        this.onClose();
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
   }
 
   @Builder
@@ -213,9 +284,10 @@ export struct FeedbackView {
     .alignItems(VerticalAlign.Top)
   }
 
+  /** 次要操作按钮：直接读取状态，避免按值传参的 Builder 在状态变化后不刷新文案与可用态。 */
   @Builder
-  private webButton(label: string, enabled: boolean, onTap: () => void) {
-    Button(label)
+  private captureButton() {
+    Button(this.capturing ? '抓取中…' : (this.preview.ok ? '重新抓取日志' : '抓取日志'))
       .height(36)
       .padding({ left: 14, right: 14 })
       .fontSize(Fs.SECONDARY)
@@ -223,27 +295,47 @@ export struct FeedbackView {
       .fontColor('#FFFFFF')
       .backgroundColor('#1F2329')
       .borderRadius(12)
-      .enabled(enabled)
-      .opacity(enabled ? 1 : 0.4)
+      .enabled(!this.capturing && this.controller !== undefined)
+      .opacity(!this.capturing && this.controller !== undefined ? 1 : 0.4)
       .margin({ right: 8, bottom: 4 })
       .onClick((): void => {
-        onTap();
+        void this.captureLogs();
       })
   }
 
   @Builder
-  private primaryActionBar() {
-    Row() {
-      Button() {
-        Text('打开飞书反馈表单')
-          .fontSize(Fs.SECONDARY)
-          .fontWeight(FontWeight.Normal)
-          .fontColor('#FFFFFF')
-      }
+  private copyPathButton() {
+    Button('复制日志路径')
       .height(36)
       .padding({ left: 14, right: 14 })
+      .fontSize(Fs.SECONDARY)
+      .fontWeight(FontWeight.Normal)
+      .fontColor('#FFFFFF')
       .backgroundColor('#1F2329')
       .borderRadius(12)
+      .enabled(this.preview.ok && this.preview.localPath.length > 0 && !this.capturing)
+      .opacity(this.preview.ok && this.preview.localPath.length > 0 && !this.capturing ? 1 : 0.4)
+      .margin({ right: 8, bottom: 4 })
+      .onClick((): void => {
+        void this.copyPath();
+      })
+  }
+
+  /** 底部主操作：沉浸光感强调按钮，由 HdsTabs 页签底栏承载原生材质与光感反馈。 */
+  @Builder
+  private BottomActionTabBar() {
+    Column() {
+      Button() {
+        Text('打开飞书反馈表单')
+          .fontSize(15)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+      }
+      .width('100%')
+      .height(50)
+      .padding(0)
+      .backgroundColor(Color.Transparent)
+      .systemMaterial(actionButtonMaterial(this.accentTint()))
       .enabled(this.controller !== undefined)
       .opacity(this.controller !== undefined ? 1 : 0.4)
       .onClick((): void => {
@@ -251,8 +343,48 @@ export struct FeedbackView {
       })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 12 })
-    .justifyContent(FlexAlign.Start)
+    .height('100%')
+    .padding({ left: 16, right: 16, top: 8, bottom: 6 })
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  private primaryActionBar() {
+    if (immersiveMaterialSupported()) {
+      HdsTabs() {
+        TabContent() {
+        }
+        .tabBar(this.BottomActionTabBar())
+      }
+      .width('100%')
+      .height(72)
+      .vertical(false)
+      .scrollable(false)
+      .barPosition(BarPosition.End)
+      .barHeight(72)
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+    } else {
+      Row() {
+        Button() {
+          Text('打开飞书反馈表单')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+        }
+        .width('100%')
+        .height(48)
+        .padding(0)
+        .backgroundColor(this.accentSolid())
+        .enabled(this.controller !== undefined)
+        .opacity(this.controller !== undefined ? 1 : 0.4)
+        .onClick((): void => {
+          void this.openForm();
+        })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 8, bottom: 12 })
+    }
   }
 
   build() {
@@ -279,13 +411,21 @@ export struct FeedbackView {
         Column({ space: Sp.S }) {
           this.sectionTitle('本地日志')
           Column({ space: Sp.S }) {
-            Text(this.previewStateText())
-              .fontSize(Fs.BODY)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.preview.ok ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
-              .width('100%')
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.doc_text'))
+                .fontSize(17)
+                .fontColor([this.preview.ok ? $r('sys.color.brand') : $r('sys.color.font_tertiary')])
+              Text(this.previewStateText())
+                .fontSize(Fs.BODY)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.preview.ok ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+                .layoutWeight(1)
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
             Text(`包含内容：${this.sectionsText()}`)
               .fontSize(Fs.CAPTION)
+              .lineHeight(18)
               .fontColor($r('sys.color.font_tertiary'))
               .width('100%')
             if (this.preview.ok && this.preview.localPath.length > 0) {
@@ -293,29 +433,20 @@ export struct FeedbackView {
                 .fontSize(Fs.CAPTION_XS)
                 .lineHeight(15)
                 .fontColor($r('sys.color.font_tertiary'))
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .width('100%')
             }
             Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-              this.webButton(this.capturing ? '抓取中…' : (this.preview.ok ? '重新抓取日志' : '抓取日志'),
-                !this.capturing && this.controller !== undefined,
-                (): void => { void this.captureLogs(); })
-              this.webButton('复制日志路径',
-                this.preview.ok && this.preview.localPath.length > 0 && !this.capturing,
-                (): void => { void this.copyPath(); })
+              this.captureButton()
+              this.copyPathButton()
             }
             .width('100%')
-            Column() {
-              Text('日志已做脱敏处理：不含 token、cookie、密码、设备密钥与会话消息正文；只包含版本、系统信息、环境与工具、插件情况以及最近运行日志尾部。')
-                .fontSize(Fs.CAPTION_XS)
-                .lineHeight(16)
-                .fontColor($r('sys.color.font_tertiary'))
-                .width('100%')
-            }
-            .width('100%')
-            .padding(Sp.M)
-            .borderRadius(16)
-            .backgroundColor(this.softBg())
-            .alignItems(HorizontalAlign.Start)
+            Text('日志已脱敏：不含 token、cookie、密码、设备密钥与消息正文。')
+              .fontSize(Fs.CAPTION_XS)
+              .lineHeight(16)
+              .fontColor($r('sys.color.font_tertiary'))
+              .width('100%')
           }
           .width('100%')
           .padding(16)
@@ -324,25 +455,12 @@ export struct FeedbackView {
           .border({ width: 0.5, color: this.cardBorder() })
           .alignItems(HorizontalAlign.Start)
 
-          this.sectionTitle('反馈表单')
-          Column({ space: Sp.S }) {
-            Text('打开飞书反馈表单')
-              .fontSize(Fs.BODY)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary'))
-              .width('100%')
-            Text('在飞书表单中自行填写问题描述、设备机型、系统版本，并上传上一步抓取的本地日志文件。')
-              .fontSize(Fs.CAPTION)
-              .lineHeight(19)
-              .fontColor($r('sys.color.font_secondary'))
-              .width('100%')
-          }
-          .width('100%')
-          .padding(16)
-          .borderRadius(20)
-          .backgroundColor(this.cardBg())
-          .border({ width: 0.5, color: this.cardBorder() })
-          .alignItems(HorizontalAlign.Start)
+          Text('打开飞书表单后，填写问题描述、设备机型与系统版本，并上传本地日志文件。')
+            .fontSize(Fs.CAPTION)
+            .lineHeight(19)
+            .fontColor($r('sys.color.font_secondary'))
+            .width('100%')
+            .padding({ left: Sp.XS, right: Sp.XS })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: Sp.S, bottom: 16 })

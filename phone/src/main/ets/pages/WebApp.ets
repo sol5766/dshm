@@ -8828,15 +8828,11 @@ struct WebApp {
   /**
    * 关于面板的 sheet 参数（随窗口宽度、应用外观重算，故读 @State windowWidthVp / themeMode）。
    *
-   * 形态由框架按窗口宽度裁定，preferType 说了不算：窗口 <600vp（手机）只有底部样式，居中样式
-   * 要 ≥600vp（折叠展开）才成立。两种形态各取所需：
-   * - 底部样式：**不传 width**，sheet 默认铺满窗口宽。此前恒传 360vp，手机上左右各留一条边
-   *   （2026-12-21 真机：sheet 页 [53..1268] / 1320px）。此形态下 height 无效、高度由 detents 定：
-   *   两档停靠 —— 中档约等于原先的 448vp，大档留给开源声明的长清单（原先固定 448vp，几百行
-   *   只能在小半屏里滚）。系统拖拽条关掉：它建在系统主题作用域里，底色跟**系统**深浅色，
-   *   系统深色 + 应用浅色时浅色面板顶上横一条深色带（同次真机复现）；指示条改由 AboutPanel
-   *   自画（dragHandle，随应用外观取色）。
-   * - 居中样式：保留 360×448 的紧凑弹窗（此形态下 MEDIUM / LARGE 档位无效，height 生效）。
+   * 手机（窗口 <600vp）改为与其他原生浮窗一致的固定高度底部半模态：不设 detents，因此
+   * 不能拖动改变高度/拉大；不传 width，铺满窗口宽，内容左右边距与其他浮窗一致（16vp）。
+   * 此前用 MEDIUM/LARGE 两档停靠，用户可上拉把面板拉成全屏样式，与设置/主机选择等浮窗不一致。
+   * 系统拖拽条关掉（它建在系统主题作用域里，底色跟系统深浅色），指示条由 AboutPanel 自画
+   * （dragHandle，随应用外观取色）。窗口 ≥600vp（折叠展开）保留 360×448 居中紧凑弹窗。
    *
    * 材质：沉浸光感（系统自适应档位）——不写死档位，让系统按沉浸光感配置决定强度；
    * 仅用低透明度底色小幅提高浮层实心度，保留材质滤镜/折射/高光；高不透明度会盖掉光感
@@ -8845,14 +8841,15 @@ struct WebApp {
    * 不再用赋色去硬掰应用外观；材质不可用（API<26 等）时 AboutPanel 退回实底兜底。
    */
   private aboutSheetOptions(): SheetOptions {
+    const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
     const opts: SheetOptions = {
-      preferType: SheetType.CENTER, height: 448,
-      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
+      height: wide ? 448 : 600,
       showClose: false, dragBar: false,
       systemMaterial: this.aboutSheetMaterial(),
       onDisappear: (): void => { this.aboutOpen = false; }
     };
-    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+    if (wide) {
       opts.width = 360;
     }
     return opts;
@@ -8901,15 +8898,17 @@ struct WebApp {
     }
   }
 
+  /** 问题反馈 sheet：与原生设置/主机选择浮窗一致，手机为固定高度底部半模态（不设 detents，不可拖动拉大）。 */
   private feedbackSheetOptions(): SheetOptions {
+    const wide: boolean = this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP;
     const opts: SheetOptions = {
-      preferType: SheetType.CENTER, height: 620,
-      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      preferType: wide ? SheetType.CENTER : SheetType.BOTTOM,
+      height: wide ? 620 : 600,
       showClose: false, dragBar: false,
       systemMaterial: this.aboutSheetMaterial(),
       onDisappear: (): void => { this.feedbackOpen = false; }
     };
-    if (this.windowWidthVp >= SHEET_CENTER_MIN_WINDOW_VP) {
+    if (wide) {
       opts.width = 360;
     }
     return opts;
