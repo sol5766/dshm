@@ -145,7 +145,7 @@ export struct DesktopCommandPalette {
   private listMaxHeight(): number {
     const cap: number = this.viewMode === 'commands' || this.viewMode === 'reference' ? 400 : 320;
     let used: number = 8;
-    if (this.viewMode === 'model' || this.viewMode === 'permission') { used += 32; }
+    if (this.viewMode === 'model' || this.viewMode === 'permission') { used += 29; }
     if (this.viewMode === 'reference' && this.crumbs.length > 0) { used += 30; }
     if (this.loading) { used += 28; }
     if (this.error || this.skillError) { used += 28; }
@@ -374,9 +374,9 @@ export struct DesktopCommandPalette {
     }
   }
 
-  /** MenuView.module.css `.item`：命令行 34 高 / 6 8 内距；PopupSelectView.module.css `.row`：子菜单行 28 高 / 5 7 内距。 */
+  /** MenuView.module.css `.item`：命令行 34 高 / 6 8 内距；PopupSelectView.module.css `.row`：子菜单行 26 高 / 5 7 内距。 */
   private optionHeight(): number {
-    return this.viewMode === 'commands' ? 34 : 28;
+    return this.viewMode === 'commands' ? 34 : this.viewMode === 'model' || this.viewMode === 'permission' ? 26 : 28;
   }
 
   private optionPadding(): Padding {
@@ -419,7 +419,7 @@ export struct DesktopCommandPalette {
     } else {
       // MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
       // 11/16/500 label-tertiary；非首组 margin-top 3。
-      Text(this.sectionText(section)).constraintSize({ minHeight: 23 }).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
+      Text(this.sectionText(section)).constraintSize({ minHeight: this.viewMode === 'commands' ? 30 : 23 }).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
         .fontWeight(500).width('100%').fontColor($r('app.color.desktop_surface_label_tertiary'))
         .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
     }
@@ -588,7 +588,8 @@ export struct DesktopCommandPalette {
           } else {
             // PopupSelectView.module.css `.row`：12 标签 + 徽标成组（`.label` gap 4）+ 11 说明（紧随标签、左对齐）+ 尾随 check。
             Row({ space: 4 }) {
-              Text(row.title).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
+              Text(row.title).fontSize(Fs.CAPTION)
+                .lineHeight(this.viewMode === 'model' || this.viewMode === 'permission' ? PALETTE_LINE_MICRO : PALETTE_LINE_CAPTION)
                 .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
               if (row.badge !== undefined) {
@@ -707,21 +708,17 @@ export struct DesktopCommandPalette {
           .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
         }
         if (this.viewMode === 'model' || this.viewMode === 'permission') {
-          // WebUI PopupSelectView.module.css `.search`：无底色、无描边、12 号；
-          // 5/7 padding 与 17 字身合出 27 的输入框高度，前置 14 搜索图标。
-          Row({ space: 6 }) {
-            Image($r('app.media.dsh_workspace_search_outline')).width(14).height(14).supportSvg2(true).draggable(false)
-              .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
-            TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
-              .layoutWeight(1).height(17).fontSize(Fs.CAPTION).key('desktopSlashSearch')
-              .backgroundColor(Color.Transparent).borderWidth(0).padding(0)
-              .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
-                $r('app.string.desktop_palette_search_permission'))
-              .onChange((value: string, preview?: PreviewText): void => {
-                this.onSearchChange(value, preview);
-              }).onKeyPreIme((event: KeyEvent): boolean => this.onSearchKey(event))
-          }.width('100%').height(27).padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
-            .alignItems(VerticalAlign.Center)
+          // WebUI PopupSelectView.module.css `.search`：单个全宽输入框、无底色、无描边、12 号；
+          // 24 总高 / 5 7 padding / 12 输入圆角 / margin 顶 2 底 3，搜索开销 29。
+          TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
+            .width('100%').height(24).fontSize(Fs.CAPTION).key('desktopSlashSearch')
+            .backgroundColor(Color.Transparent).borderWidth(0).borderRadius(Radius.M)
+            .padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
+            .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
+              $r('app.string.desktop_palette_search_permission'))
+            .onChange((value: string, preview?: PreviewText): void => {
+              this.onSearchChange(value, preview);
+            }).onKeyPreIme((event: KeyEvent): boolean => this.onSearchKey(event))
         }
         if (this.loading) {
           LoadingProgress().key(this.viewMode === 'permission' ? 'desktopPermissionCatalogLoading' : 'desktopSlashLoading')

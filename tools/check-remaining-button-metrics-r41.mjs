@@ -197,14 +197,14 @@ export function evaluate(opts = {}) {
     }
   }
 
-  // ── 2.6 命令面板行高：命令/选择项共用 optionHeight()（commands 34，其他 28）──
+  // ── 2.6 命令面板行高：命令/选择项共用 optionHeight()（commands 34，model/permission 26，其他 28）──
   {
     const paletteSrc = readSrc(PALETTE_FILE);
     if (paletteSrc === null) bad('FILE_MISSING', `${PALETTE_FILE} 文件缺失或不可读`);
     else {
       const flat = norm(stripComments(paletteSrc));
-      if (!flat.includes("privateoptionHeight():number{returnthis.viewMode==='commands'?34:28;}")) {
-        bad('OPTION_HEIGHT_METHOD', `${PALETTE_FILE} optionHeight() 应为 commands 34 / 其他 28`);
+      if (!flat.includes("privateoptionHeight():number{returnthis.viewMode==='commands'?34:this.viewMode==='model'||this.viewMode==='permission'?26:28;}")) {
+        bad('OPTION_HEIGHT_METHOD', `${PALETTE_FILE} optionHeight() 应为 commands 34 / model、permission 26 / 其他 28`);
       }
       if (!flat.includes('.height(this.optionHeight())')) {
         bad('OPTION_HEIGHT_APPLIED', `${PALETTE_FILE} 命令/选择项行未使用 .height(this.optionHeight())`);
@@ -333,7 +333,7 @@ export function selfTest() {
   expectRed('old-shared-metric-padding', 'SHARED_BUTTON_METRIC', { overrides: new Map([[DIALOG_BUTTON_FILE, badPad]]) });
   // 13/14. optionHeight 分支 34→32 / OptionRow 行高退回 34
   const paletteOrig = readFileSync(join(ROOT, PALETTE_FILE), 'utf8').replace(/\r\n/g, '\n');
-  const badOptionHeight = paletteOrig.replace("this.viewMode === 'commands' ? 34 : 28", "this.viewMode === 'commands' ? 32 : 28");
+  const badOptionHeight = paletteOrig.replace("this.viewMode === 'commands' ? 34 : this.viewMode === 'model'", "this.viewMode === 'commands' ? 32 : this.viewMode === 'model'");
   const badOptionApply = paletteOrig.replace(".width('100%').height(this.optionHeight())", ".width('100%').height(34)");
   if (badOptionHeight === paletteOrig || badOptionApply === paletteOrig) throw new Error('self-test: 找不到 optionHeight 分支/应用');
   expectRed('option-height-method', 'OPTION_HEIGHT_METHOD', { overrides: new Map([[PALETTE_FILE, badOptionHeight]]) });

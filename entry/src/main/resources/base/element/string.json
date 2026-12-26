@@ -4938,11 +4938,11 @@
     },
     {
       "name": "desktop_palette_search_model",
-      "value": "搜索模型"
+      "value": "搜索模型…"
     },
     {
       "name": "desktop_palette_search_permission",
-      "value": "搜索权限模式"
+      "value": "搜索…"
     },
     {
       "name": "desktop_palette_no_reference",
@@ -6422,7 +6422,7 @@
     },
     {
       "name": "desktop_command_model_detail",
-      "value": "切换当前会话的模型"
+      "value": "选择本会话使用的模型"
     },
     {
       "name": "desktop_a11y_dock_enter_fullscreen",

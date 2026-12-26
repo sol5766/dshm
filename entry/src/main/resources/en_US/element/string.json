@@ -4818,11 +4818,11 @@
     },
     {
       "name": "desktop_palette_search_model",
-      "value": "Search models"
+      "value": "Search models…"
     },
     {
       "name": "desktop_palette_search_permission",
-      "value": "Search permission modes"
+      "value": "Search…"
     },
     {
       "name": "desktop_palette_no_reference",
@@ -6434,7 +6434,7 @@
     },
     {
       "name": "desktop_command_model_detail",
-      "value": "Switch the session model"
+      "value": "Select the model for this conversation"
     },
     {
       "name": "desktop_a11y_dock_enter_fullscreen",
