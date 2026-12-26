@@ -2,10 +2,12 @@
 /**
  * 门禁：右坞 / 工作台 1:1 残差（任务 B / 任务 J 第二轮）。
  *
- * 真源（dsh-core-0.3.0-rc.2+dshm.40）：
+ * 真源（dsh-core-0.3.0-rc.4+dshm.51）：
  *   · dsh-client-ui-dockkit/src/client/components/dockkit.module.css
  *       :239-250 `.tabStrip`（38 = 10 上内外 + 28 带；左 10 / 右 6；不画底部发丝线）
  *       :290-315 `.stripTabs`（--dsh-dockkit-strip-fade: 24px）
+ *       :366-391 `.slot` / `.slot::before`（固定 10×28 槽；仅当相邻两项均非活动时显示居中 0.5×14
+ *                `var(--dsw-alias-border-l4)` 发丝线；`.slotHide` 只匹配 `.tabActive`，`.tab:hover` 只改 chip 底色）
  *       :403-420 `.tab`（max-width 170 / min-width 80 内容盒 + 左右 10 padding；secondary 13px；radius-sm 8；
  *                @media (hover:hover) `.tab:hover` 以 0,2,0 覆盖 `.tabActive` 0,1,0 的底色）
  *       :428-437 `.tabTitle`（gap 5px；mask-image：末端 16px 渐隐）；:443-452 激活/悬停加宽到 30/14（关闭钮压在标题末端 14px 上）
@@ -19,6 +21,7 @@
  *       :108-123 `chipToFocus`：水平页签条 Left/Right 环绕、Home/End 跳两端（手动激活，只用焦点移动）；
  *       :285-288 `quiet = !closable && pane.tabs.length === 1`
  *       :289-294 `onKeyDown`：Ctrl/Alt/Meta/Shift 组合不拦截，单页签仍消费导航键，空窗格无 chip 不消费。
+ *       :295-303 每个 index>0 的 chip 前插入 `.slot`（相邻页签之间 N-1 个槽）。
  *   · dsh-client-ui-sidebar-right/src/client/stores.ts
  *       :68-72 `canCloseTab`：唯一 GUIDE 且为单窗格唯一停靠页签时不可关闭
  *   · dsh-client-ui-theme/src/styles/design-platform.css
@@ -49,6 +52,8 @@ export const FILES = {
   preference: 'entry/src/main/ets/desktop/DesktopRightDockPreference.ets',
   baseline: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
   darkTokens: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
+  lightColors: 'entry/src/main/resources/base/element/color.json',
+  darkColors: 'entry/src/main/resources/dark/element/color.json',
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
 };
 
@@ -65,7 +70,7 @@ function sliceUntil(text, anchor, stopAnchors) {
 
 export function judge(sources) {
   const problems = [];
-  const { workspace, dock, preference, baseline, darkTokens, surface } = sources;
+  const { workspace, dock, preference, baseline, darkTokens, lightColors, darkColors, surface } = sources;
 
   // 1. chip 最大宽 = WebUI 170 内容盒 + 20 padding；最小宽 = 80 内容盒 + 20 padding。
   if (!/const DOCK_TAB_TITLE_MAX_WIDTH: number = 190;/.test(workspace)) {
@@ -563,6 +568,58 @@ export function judge(sources) {
     problems.push('页签键盘未按 TabPanel.tsx:108-123,289-294 保持手动激活/组合键放过/单页签消费与菜单键行为');
   }
 
+  // 14. R279-DOCK-01 / R280：右坞每个 pane 的相邻页签间补官方 10vp 分隔槽（dockkit TabPanel.tsx:295-303 /
+  //     dockkit.module.css:366-391）。所有槽固定占位 10×28；只有相邻两项均非活动时画居中 0.5×14
+  //     `desktop_hairline_l4` 发丝线。内层 Row 间距交给槽，外层加号工具行保留 4vp；2vp DropCue 不动。
+  if (!/const DOCK_TAB_SLOT_WIDTH: number = 10;/.test(workspace) ||
+    !/const DOCK_TAB_SLOT_RULE_WIDTH: number = 0\.5;/.test(workspace) ||
+    !/const DOCK_TAB_SLOT_RULE_HEIGHT: number = 14;/.test(workspace)) {
+    problems.push('R280 页签分隔槽常量不是 10 宽 / 0.5 × 14 发丝线');
+  }
+  if (tokenValue(lightColors, 'desktop_hairline_l4') !== '#29000000' ||
+    tokenValue(darkColors, 'desktop_hairline_l4') !== '#33FFFFFF') {
+    problems.push('desktop_hairline_l4 亮暗值偏离 border-l4（亮 #29000000 / 暗 #33FFFFFF）');
+  }
+  const pane = sliceUntil(workspace, 'private DockPane(index: number) {', ['\n  @Builder']);
+  if (pane.length === 0 || !pane.includes('Column() {\n      Row({ space: 4 }) {')) {
+    problems.push('DockPane 外层加号工具行不再保留 4vp 间距');
+  }
+  const stripRow = sliceUntil(pane, 'Scroll(this.dockTabScrollers[index]) {',
+    ["}.key('desktopDockTabStrip-' + index)"]);
+  const stripCode = stripRow.replace(/\/\/[^\n]*/g, '');
+  if (stripCode.length === 0 || /Row\(\{ space:/.test(stripCode) ||
+    !/Scroll\(this\.dockTabScrollers\[index\]\) \{\s*Row\(\) \{\s*ForEach\(this\.rightDock\.panes\[index\]\?\.tabs \?\? \[\], \(tab: DesktopDockTab\): void => \{\s*if \(this\.dockTabPosition\(index, tab\.id\) > 0\) \{\s*this\.DockTabSlot\(index, tab\)\s*\}\s*this\.DockTab\(index, tab\)\s*\}, \(tab: DesktopDockTab\): string => this\.sessionId \+ ':' \+ tab\.id \+ ':' \+ tab\.title\)\s*\}\s*$/.test(stripCode)) {
+    problems.push('Dock 页签内 Row 未把间距交给每个非首项前的 10vp 槽（或页签 ForEach 稳定键被改）');
+  }
+  const slotPosition = sliceUntil(workspace, 'private dockTabPosition(index: number, tabId: string): number {', ['\n  }']);
+  if (slotPosition.length === 0 ||
+    !/const pane: DesktopDockPane \| undefined = this\.rightDock\.panes\[index\];\s*if \(pane === undefined\) \{ return -1; \}/.test(slotPosition) ||
+    !/return pane\.tabs\.findIndex\(\(tab: DesktopDockTab\): boolean => tab\.id === tabId\);/.test(slotPosition)) {
+    problems.push('dockTabPosition 未按稳定 tabId 查找当前位置并在空 pane 安全返回');
+  }
+  const slotRule = sliceUntil(workspace, 'private dockTabSlotRule(index: number, tabId: string): boolean {', ['\n  }']);
+  if (slotRule.length === 0 ||
+    !/const pane: DesktopDockPane \| undefined = this\.rightDock\.panes\[index\];\s*if \(pane === undefined\) \{ return false; \}/.test(slotRule) ||
+    !/const position: number = this\.dockTabPosition\(index, tabId\);\s*if \(position <= 0\) \{ return false; \}/.test(slotRule) ||
+    !/const current: DesktopDockTab \| undefined = pane\.tabs\[position\];\s*const previous: DesktopDockTab \| undefined = pane\.tabs\[position - 1\];/.test(slotRule) ||
+    !/if \(current === undefined \|\| previous === undefined \|\| current\.id !== tabId\) \{ return false; \}/.test(slotRule) ||
+    !/return previous\.id !== pane\.active && current\.id !== pane\.active;/.test(slotRule) ||
+    /hover/i.test(slotRule)) {
+    problems.push('dockTabSlotRule 未安全读取前一项、按稳定 tabId 校验，或叠加 hover 规则/未要求相邻两项均非活动');
+  }
+  const slot = sliceUntil(workspace, 'private DockTabSlot(index: number, tab: DesktopDockTab) {', ['\n  @Builder']);
+  if (slot.length === 0 ||
+    !/Stack\(\{ alignContent: Alignment\.Center \}\) \{/.test(slot) ||
+    !/if \(this\.dockTabSlotRule\(index, tab\.id\)\) \{\s*Row\(\)\s*\.width\(DOCK_TAB_SLOT_RULE_WIDTH\)\s*\.height\(DOCK_TAB_SLOT_RULE_HEIGHT\)\s*\.backgroundColor\(\$r\('app\.color\.desktop_hairline_l4'\)\)\s*\}/.test(slot) ||
+    !/\.key\('desktopDockTabSlot-' \+ index \+ '-' \+ tab\.id\)\s*\.width\(DOCK_TAB_SLOT_WIDTH\)\.height\(DOCK_TAB_TITLE_HEIGHT\)\s*\.hitTestBehavior\(HitTestMode\.None\)\.accessibilityLevel\('no'\)/.test(slot) ||
+    /(?:\.animation\(|\.transition\(|animateTo\(|\.onClick\(|\.onTouch\(|\.onHover\(|\.gesture\(|\.bindMenu\()/.test(slot)) {
+    problems.push('DockTabSlot 未保持 10×28 固定占位/居中 0.5×14 hairline_l4，或会拦截命中/带动效');
+  }
+  if (!/const DOCK_TAB_START_BORDER: number = 2;/.test(workspace) ||
+    !/\.border\(\{ width: \{ left: DOCK_TAB_START_BORDER \}, color: this\.dockDropCue === tab\.id \?\s*\$r\('app\.color\.desktop_state_business_primary'\) : Color\.Transparent \}\)/.test(workspace)) {
+    problems.push('DockTab 2vp 拖放落点提示被改动');
+  }
+
   return problems;
 }
 
@@ -573,6 +630,8 @@ export function loadSources(root = ROOT) {
     preference: readFileSync(join(root, FILES.preference), 'utf8'),
     baseline: readFileSync(join(root, FILES.baseline), 'utf8'),
     darkTokens: readFileSync(join(root, FILES.darkTokens), 'utf8'),
+    lightColors: readFileSync(join(root, FILES.lightColors), 'utf8'),
+    darkColors: readFileSync(join(root, FILES.darkColors), 'utf8'),
     surface: readFileSync(join(root, FILES.surface), 'utf8'),
   };
 }
@@ -816,6 +875,31 @@ function selfTest(sources) {
     ['DockTab 菜单外点消失触发夺焦', () => mutate(sources, 'workspace',
       'this.dockTabContext = undefined;\n        this.cancelDockTabContextRestore();\n      }\n    };',
       'this.dockTabContext = undefined;\n        this.restoreDockTabContextFocus(menu, 0);\n      }\n    };')],
+    ['R280 删除页签间分隔槽', () => mutate(sources, 'workspace',
+      'if (this.dockTabPosition(index, tab.id) > 0) {\n                this.DockTabSlot(index, tab)\n              }\n              this.DockTab(index, tab)',
+      'this.DockTab(index, tab)')],
+    ['R280 分隔槽宽回 4vp', () => mutate(sources, 'workspace',
+      'const DOCK_TAB_SLOT_WIDTH: number = 10;', 'const DOCK_TAB_SLOT_WIDTH: number = 4;')],
+    ['R280 发丝线换错令牌', () => mutate(sources, 'workspace',
+      "          .backgroundColor($r('app.color.desktop_hairline_l4'))\n      }\n    }.key('desktopDockTabSlot-",
+      "          .backgroundColor($r('app.color.desktop_surface_hover'))\n      }\n    }.key('desktopDockTabSlot-")],
+    ['R280 相邻活动仍画发丝线', () => mutate(sources, 'workspace',
+      'return previous.id !== pane.active && current.id !== pane.active;',
+      'return previous.id !== pane.active;')],
+    ['R280 停靠内 Row 回 4vp 间距', () => mutate(sources, 'workspace',
+      'Scroll(this.dockTabScrollers[index]) {\n          Row() {',
+      'Scroll(this.dockTabScrollers[index]) {\n          Row({ space: 4 }) {')],
+    ['R280 槽发丝线拦截命中', () => mutate(sources, 'workspace',
+      ".key('desktopDockTabSlot-' + index + '-' + tab.id)\n      .width(DOCK_TAB_SLOT_WIDTH).height(DOCK_TAB_TITLE_HEIGHT)\n      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')",
+      ".key('desktopDockTabSlot-' + index + '-' + tab.id)\n      .width(DOCK_TAB_SLOT_WIDTH).height(DOCK_TAB_TITLE_HEIGHT)\n      .hitTestBehavior(HitTestMode.Default).accessibilityLevel('no')")],
+    ['R280 前一项读取丢下标守卫', () => mutate(sources, 'workspace',
+      'if (position <= 0) { return false; }', 'if (false) { return false; }')],
+    ['R280 槽叠加 hover 同态规则', () => mutate(sources, 'workspace',
+      'return previous.id !== pane.active && current.id !== pane.active;',
+      'return previous.id !== pane.active && current.id !== pane.active && !this.dockTabHovered(index, tabId);')],
+    ['R280 暗档 hairline_l4 错值', () => mutate(sources, 'darkColors',
+      '{ "name": "desktop_hairline_l4", "value": "#33FFFFFF" }',
+      '{ "name": "desktop_hairline_l4", "value": "#33FFFFFE" }')],
   ];
   let bad = 0;
   for (const [name, run] of arms) {
@@ -833,5 +917,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   for (const problem of problems) { console.error('失败：' + problem); }
   const bad = process.argv.includes('--self-test') ? selfTest(sources) : 0;
   if (problems.length || bad) { process.exit(1); }
-  console.log('通过：chip 尺寸/最小宽/圆角/标题间距与字色/激活与悬停底/关闭钮显隐与配色/末端渐隐、页签条内距与渐隐、分栏份额与两栏一致性、浮板最小尺寸、plugin-config 包名壳均已对齐。');
+  console.log('通过：chip 尺寸/最小宽/圆角/标题间距与字色/激活与悬停底/关闭钮显隐与配色/末端渐隐、页签分隔槽、页签条内距与渐隐、分栏份额与两栏一致性、浮板最小尺寸、plugin-config 包名壳均已对齐。');
 }

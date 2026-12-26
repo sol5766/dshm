@@ -761,3 +761,8 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 隔离 QA 浏览器对旧桥和最终打包桥发出同一个目录揭示信号。旧桥仍报告 `tab-open-failed`。最终桥打开真实 Better Sidebar 文件页签，显示原版上下文菜单和 JSX 夹具行。迟注册时序由浏览器夹具控制，平板验收覆盖最终签名包启动和右坞入口。六项离线恢复场景及七项独立回放通过。
 - tablet、default、phone 调试构建通过，三者内嵌核心的 SHA-256 均为 `B7F45DBFADC5262D19C1F3E108FE965C34F70405E6D000F19361A88F868A78CA`。证据见 `dist/acceptance/r279-dock-preflight/` 下的 `browser-final-probe/`、`packed-valid-mount-replay.json`、`tablet-final-valid-mount-smoke.json` 和三种产品的包结构记录。
 - 全量门禁执行 795 项，775 项通过。之前的 24 项失败中，两处旧 UI 锚点及其自检共恢复 4 项，剩余 20 项为基线已有问题，无新增失败。详见 `dist/acceptance/r279-dock-preflight/valid-mount-full-gate-delta.json`。
+
+**R280 右坞页签静态分隔**
+
+- 停靠页签之间按打包版 Dockkit 留 10 × 28 vp 的固定槽。相邻两项均未选中时显示居中 0.5 × 14 vp 分隔线，使用原版对应的浅色、深色边线色。保留外层工具行、页签稳定标识和沉浸材质。
+- tablet、default 调试构建通过。在已核实为 tablet 的 QA 签名包上，三个页签之间的两个槽均实测为 19 × 53 个设备像素。选中首项时，仅两个未选中页签之间显示一条 1 × 27 像素的线。选中中项时，两条线均隐藏，槽尺寸保持。见 `dist/acceptance/r280-dock-separators/tablet-slot-pixel-proof.json`。平板截图验收覆盖深色和两种选中位置，浅色由资源门禁覆盖。

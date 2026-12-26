@@ -386,6 +386,13 @@ const DOCK_MAX_WIDTH_RATIO: number = 0.7;
 const DOCK_SPLIT_MIN_WIDTH: number = 540;
 const DOCK_TAB_TITLE_HEIGHT: number = 28;
 /**
+ * R279-DOCK-01：dockkit `.slot` 固定占位 10 × 28vp（高度复用 DOCK_TAB_TITLE_HEIGHT），
+ * 内部居中 0.5 × 14vp 发丝线，颜色取 `border-l4`（`app.color.desktop_hairline_l4`）。
+ */
+const DOCK_TAB_SLOT_WIDTH: number = 10;
+const DOCK_TAB_SLOT_RULE_WIDTH: number = 0.5;
+const DOCK_TAB_SLOT_RULE_HEIGHT: number = 14;
+/**
  * WebUI dockkit `.tab` 的 `max-width: 170px` 是内容盒，左右 padding 各 10（`.tab { padding: 0 10px }`），
  * 这里约束的是整颗 chip 的外宽，所以取 170 + 20 = 190。
  */
@@ -19320,6 +19327,49 @@ struct DesktopWorkspace {
     }.width(DOCK_TAB_TITLE_FADE).height('100%').hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
   }
 
+  /** 返回 tabId 在当前 pane 页签数组中的当前位置；空 pane / 已移除页签返回 -1。 */
+  private dockTabPosition(index: number, tabId: string): number {
+    const pane: DesktopDockPane | undefined = this.rightDock.panes[index];
+    if (pane === undefined) { return -1; }
+    return pane.tabs.findIndex((tab: DesktopDockTab): boolean => tab.id === tabId);
+  }
+
+  /**
+   * R279-DOCK-01：只有相邻两项均非活动时才画槽内发丝线。按稳定 tabId 重新定位当前项，
+   * 避免 ForEach 复用项捕获旧下标，在页签换位/跨栏后读错前一项；数组越界或前一项缺失一律不画。
+   * 真实 dockkit.module.css 的槽隐藏只匹配 `.tabActive`（`:hover` 只改 chip 底色，不改槽线），
+   * 因此不叠加紧邻 hover 变色的同态规则，也不新增动效。
+   */
+  private dockTabSlotRule(index: number, tabId: string): boolean {
+    const pane: DesktopDockPane | undefined = this.rightDock.panes[index];
+    if (pane === undefined) { return false; }
+    const position: number = this.dockTabPosition(index, tabId);
+    if (position <= 0) { return false; }
+    const current: DesktopDockTab | undefined = pane.tabs[position];
+    const previous: DesktopDockTab | undefined = pane.tabs[position - 1];
+    if (current === undefined || previous === undefined || current.id !== tabId) { return false; }
+    return previous.id !== pane.active && current.id !== pane.active;
+  }
+
+  /**
+   * dockkit `.slot`（TabPanel.tsx:295-303 / dockkit.module.css:366-391）：
+   * 相邻页签间固定占位 10 × 28vp，内部居中绘制 0.5 × 14vp `border-l4` 发丝线。
+   * 槽不接手势/焦点/读屏，命中穿透给父 Row 与 Scroll，不改变跨栏拖拽或横滑命中区。
+   */
+  @Builder
+  private DockTabSlot(index: number, tab: DesktopDockTab) {
+    Stack({ alignContent: Alignment.Center }) {
+      if (this.dockTabSlotRule(index, tab.id)) {
+        Row()
+          .width(DOCK_TAB_SLOT_RULE_WIDTH)
+          .height(DOCK_TAB_SLOT_RULE_HEIGHT)
+          .backgroundColor($r('app.color.desktop_hairline_l4'))
+      }
+    }.key('desktopDockTabSlot-' + index + '-' + tab.id)
+      .width(DOCK_TAB_SLOT_WIDTH).height(DOCK_TAB_TITLE_HEIGHT)
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
+  }
+
   @Builder
   private DockTab(index: number, tab: DesktopDockTab) {
     Row({ space: DOCK_TAB_ACTION_GAP }) {
@@ -19534,8 +19584,12 @@ struct DesktopWorkspace {
         // 全屏坞隐藏侧栏，只有第一个窗格需要补回页脚的设置和账号菜单。
         if (this.dockWindowMenuVisible(index)) { this.WindowMenuButton() }
         Scroll(this.dockTabScrollers[index]) {
-          Row({ space: 4 }) {
+          Row() {
             ForEach(this.rightDock.panes[index]?.tabs ?? [], (tab: DesktopDockTab): void => {
+              // 真实 TabPanel 在每个非首个 chip 前插入 `.slot`：槽固定占位，间距交给槽而非 Row.space。
+              if (this.dockTabPosition(index, tab.id) > 0) {
+                this.DockTabSlot(index, tab)
+              }
               this.DockTab(index, tab)
             }, (tab: DesktopDockTab): string => this.sessionId + ':' + tab.id + ':' + tab.title)
           }
