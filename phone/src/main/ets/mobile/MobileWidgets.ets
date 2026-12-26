@@ -2,7 +2,7 @@
  * 手机原生界面通用构建器：空态卡、分组标题、默认头像和氛围背景。
  * 从 MobileShell.ets 拆出，均为不依赖页面状态的纯展示块。
  */
-import { Light, RADIUS_CARD, RADIUS_TILE } from './MobileTheme';
+import { isNativeDark, Light, RADIUS_CARD, RADIUS_TILE } from './MobileTheme';
 import { WebUiGlyph, WebUiIcon } from './WebUiIcon';
 
 @Builder
@@ -89,15 +89,12 @@ export function WebEmptyCard(glyph: WebUiGlyph, title: string, desc: string) {
 
 @Builder
 export function DefaultAccountAvatar(size: number) {
-  Stack({ alignContent: Alignment.Center }) {
-    SymbolGlyph($r('sys.symbol.person_fill'))
-      .fontSize(size * 0.56)
-      .fontColor([Light.AVATAR_FG])
-  }
-  .width(size)
-  .height(size)
-  .borderRadius(size / 2)
-  .backgroundColor(Light.AVATAR_BG)
+  Image(isNativeDark() ? $r('app.media.ic_user_portrait_dark') : $r('app.media.ic_user_portrait'))
+    .width(size)
+    .height(size)
+    .objectFit(ImageFit.Cover)
+    .borderRadius(size / 2)
+    .clip(true)
 }
 
 /** 应用氛围背景：根页与消息页各自持有一份，消息页滑入时可完整盖住原页面，保持视觉连续。 */

@@ -9634,8 +9634,8 @@ export struct MobileShell {
     Stack({ alignContent: Alignment.TopStart }) {
     if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
       Column({ space: 14 }) {
-        SymbolGlyph($r('sys.symbol.doc_text_fill'))
-          .fontSize(60)
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(72)
           .fontColor([Light.TEXT_TERTIARY])
         Text('无运行中会话、子智能体')
           .fontSize(14)
