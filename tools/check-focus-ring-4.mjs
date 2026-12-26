@@ -168,7 +168,7 @@ export function judge(src) {
   for (const [needle, label] of [
     [".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)\n        .focusBox(desktopFocusBox())", '附件缩略图钮（保留 clip(true).focusOnTouch(false) 相邻链）'],
     ['.enabled(!this.busy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.removeLabel)', '草稿移除钮'],
-    ['.focusOnTouch(false).focusBox(desktopFocusBox()).hoverEffect(HoverEffect.None)\n      .onHover((active: boolean): void => { this.hoverDirection = active ? direction : 0; })', '草稿轨翻页钮'],
+    ['.focusOnTouch(false).focusBox(desktopFocusBox()).hoverEffect(HoverEffect.None)\n      .onHover((active: boolean): void => {\n        if (direction < 0) { this.hoverLeft = active; } else { this.hoverRight = active; }\n      })', '草稿轨翻页钮'],
     ["desktopImageZoomOut').accessibilityText($r('app.string.desktop_image_zoom_out')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom > 1)\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '查看器缩小钮'],
     [".key('desktopImageZoomReset').accessibilityText($r('app.string.desktop_image_zoom_reset'))\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '查看器缩放复位钮'],
     ["desktopImageZoomIn').accessibilityText($r('app.string.desktop_image_zoom_in')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom < 4)\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '查看器放大钮'],

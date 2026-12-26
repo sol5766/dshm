@@ -245,11 +245,11 @@ export struct DesktopReplyActions {
 
   /** WebUI `.action` 前景 label-tertiary，悬停升到 label-secondary；已选评分 `[data-active]` 保持 tertiary。 */
   private iconColor(actionId: string, active: boolean): ResourceColor {
+    if (actionId === 'read' && this.reading && !this.actionHovered(actionId)) { return $r('app.color.desktop_state_business_primary'); }
     if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }
     return $r('app.color.desktop_surface_label_tertiary');
   }
 
-  /** WebUI 的 .action 前景 label-tertiary，悬停升到 label-secondary（MessageIconActions.module.css:63-68 / 90-93）。 */
   /** 图标改为 SVG Image 后，hover 动画会让整排按钮逐帧重建并反复解码，直接切换状态。 */
   private noteActionHover(id: string, hovered: boolean): void {
     if (hovered) {
@@ -430,15 +430,19 @@ export struct DesktopReplyActions {
           }).hoverEffect(HoverEffect.None)
       }
       if (!this.compactUsage && this.turnUsage !== undefined) {
-        DesktopChatUsageTurn({ usage: this.turnUsage, compact: this.compactUsage,
-          ownerKey: this.scopeId + ':' + this.messageId, availableWidth: this.availableWidth,
-          narrow: this.availableWidth <= 480,
-          onTriggerFocus: (focused: boolean): void => { this.usageFocused = focused; } })
+        // WebUI `.endInfo`（margin-left:8 + gap:8）把 usage 与时钟包成一组：前项到 usage 16、usage 到时钟 8。
+        Row() {
+          DesktopChatUsageTurn({ usage: this.turnUsage, compact: this.compactUsage,
+            ownerKey: this.scopeId + ':' + this.messageId, availableWidth: this.availableWidth,
+            narrow: this.availableWidth <= 480,
+            onTriggerFocus: (focused: boolean): void => { this.usageFocused = focused; } })
+        }.margin({ left: 8 })
       }
       if (this.clock() !== '') {
         Text(this.clock()).key('desktopReplyTime-' + this.messageId)
           .fontSize(desktopSecondaryFontSize(this.bodySize) - 1).lineHeight(24 + desktopContentFontDelta(this.bodySize))
-          .fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ left: 8 }).maxLines(1)
+          .fontColor($r('app.color.desktop_surface_label_tertiary'))
+          .margin({ left: !this.compactUsage && this.turnUsage !== undefined ? 0 : 8 }).maxLines(1)
       }
     }.opacity(this.revealed() ? 1 : 0)
       .animation({ duration: this.revealOnHover ? motionDuration(80, this.getUIContext().getHostContext()) : 0,

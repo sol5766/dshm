@@ -37,7 +37,7 @@ export interface DesktopPaletteRow {
 export struct DesktopCommandPalette {
   @Prop @Watch('onPaletteRowsChanged') rows: DesktopPaletteRow[] = [];
   @Prop modelFailures: DesktopModelFailure[] = [];
-  @Prop highlight: number = 0;
+  @Prop @Watch('onHighlightChanged') highlight: number = 0;
   /** 加号 launcher 模式标记；加号与斜杠输入已共用同一命令行，保留属性兼容外部调用。 */
   @Prop launcher: boolean = false;
   @Prop viewMode: string = '';
@@ -74,6 +74,8 @@ export struct DesktopCommandPalette {
   /** 面板挂载后首轮焦点调度定时器与轮次守卫：过期轮次的延时回调不得覆盖新一轮焦点。 */
   private focusTimer: number = -1;
   private focusRevision: number = 0;
+  /** 方向键已交给父层，等待父层真正下发新的 highlight 后再移动焦点环。 */
+  private keyboardFollowPending: boolean = false;
   /** 已钻取进入的父行 id 栈：左方向键 / Esc 返回时把焦点还原到实际打开的父行。 */
   private drillStack: string[] = [];
   private pendingRestoreRowId: string = '';
@@ -83,6 +85,7 @@ export struct DesktopCommandPalette {
 
   /** TextInput 的 previewText 表示 IME 正在组字；非空时保护候选键不被弹层消费。 */
   private onSearchChange(value: string, preview?: PreviewText): void {
+    this.clearKeyboardFollow();
     const pending: string = preview !== undefined ? preview.value : '';
     this.searchPreview = pending;
     // 组字期间 value 含未定稿候选，此时回写外部 filter 会让受控 TextInput 重置文本。
@@ -147,7 +150,7 @@ export struct DesktopCommandPalette {
   private listMaxHeight(): number {
     const cap: number = this.viewMode === 'commands' || this.viewMode === 'reference' ? 400 : 320;
     let used: number = 8;
-    if (this.viewMode === 'model' || this.viewMode === 'permission') { used += 29; }
+    if (this.viewMode === 'model' || this.viewMode === 'permission') { used += 31; }
     if (this.viewMode === 'reference' && this.crumbs.length > 0) { used += 30; }
     if (this.loading) { used += 28; }
     if (this.error || this.skillError) { used += 28; }
@@ -168,12 +171,16 @@ export struct DesktopCommandPalette {
     this.clearFocusTimer();
     this.clearRestoreTimer();
     this.pendingRestoreRowId = '';
+    this.clearKeyboardFollow();
     this.crumbHovered = -1;
+    this.drillHovered = -1;
   }
 
   /** 面包屑路径变化（含上级点击）后清掉悬停项，避免旧下标高亮新级。 */
   onCrumbsChanged(): void {
+    this.clearKeyboardFollow();
     this.crumbHovered = -1;
+    this.drillHovered = -1;
   }
 
   /** 桌面指针（鼠标 / 触控板）才允许的行悬停高亮；触摸只走点按选择。 */
@@ -192,7 +199,9 @@ export struct DesktopCommandPalette {
   private drillRow(row: DesktopPaletteRow): void {
     if (row.disabled === true || row.drill !== true) { return; }
     this.clearRestoreTimer();
+    this.clearKeyboardFollow();
     this.pendingRestoreRowId = '';
+    this.drillHovered = -1;
     this.drillStack.push(row.id);
     this.onDrill(row.id);
   }
@@ -234,6 +243,8 @@ export struct DesktopCommandPalette {
   }
 
   private onPaletteRowsChanged(): void {
+    this.clearKeyboardFollow();
+    this.drillHovered = -1;
     if (this.pendingRestoreRowId.length === 0) { return; }
     this.scheduleRestoreFocus();
   }
@@ -251,6 +262,7 @@ export struct DesktopCommandPalette {
    */
   private schedulePanelFocus(): void {
     this.clearFocusTimer();
+    this.clearKeyboardFollow();
     this.pointerTouch = false;
     const revision: number = ++this.focusRevision;
     if (!this.riskPreset && this.viewMode !== 'model' && this.viewMode !== 'permission') { return; }
@@ -265,9 +277,27 @@ export struct DesktopCommandPalette {
     this.focusTimer = timerId;
   }
 
-  /** 键盘导航后把焦点环跟随高亮行；弹层已关闭 / 行不可用时静默落空。 */
+  private clearKeyboardFollow(): void {
+    this.keyboardFollowPending = false;
+  }
+
+  /**
+   * 父层确认新的高亮后才移动焦点环；不在组件内按旧 highlight 推算目标。
+   * 悬停、过滤、行集变化与外部聚焦会先清掉待定标记，避免把焦点抢到别处。
+   */
+  private onHighlightChanged(): void {
+    if (!this.keyboardFollowPending) { return; }
+    this.keyboardFollowPending = false;
+    this.focusHighlightedRow();
+  }
+
+  /** 键盘导航后把焦点环跟随父层下发的高亮行；行不存在 / 禁用 / 非行导航视图时落空。 */
   private focusHighlightedRow(): void {
-    const target: string = this.rowFocusKey(this.highlight);
+    if (this.viewMode === 'model' || this.viewMode === 'permission') { return; }
+    const index: number = this.highlight;
+    if (index < 0 || index >= this.rows.length) { return; }
+    if (this.rows[index].disabled === true) { return; }
+    const target: string = this.rowFocusKey(index);
     if (target.length === 0) { return; }
     try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
   }
@@ -291,6 +321,9 @@ export struct DesktopCommandPalette {
       const enterKey: boolean = event.keyCode === KeyCode.KEYCODE_ENTER ||
         event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER;
       const rightKey: boolean = event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT;
+      const forwardTabKey: boolean = event.keyCode === KeyCode.KEYCODE_TAB &&
+        event.getModifierKeyState?.(['Shift']) !== true;
+      if (row !== undefined && row.disabled === true && (enterKey || forwardTabKey)) { return true; }
       if (row !== undefined && row.disabled !== true) {
         // 原版参考菜单：Enter 定稿（目录按整个文件夹引用插入）；进入目录只走 Tab / 行尾箭头 / 右方向键。
         if (enterKey) {
@@ -303,15 +336,16 @@ export struct DesktopCommandPalette {
         }
       }
     }
+    const followArrow: boolean = event.type === KeyType.Down &&
+      (event.keyCode === KeyCode.KEYCODE_DPAD_UP || event.keyCode === KeyCode.KEYCODE_DPAD_DOWN) &&
+      (this.viewMode === 'commands' || this.viewMode === 'reference');
+    if (followArrow) { this.keyboardFollowPending = true; }
     const consumed: boolean = this.onKey(event);
-    if (!consumed || event.type !== KeyType.Down) { return consumed; }
-    const navigated: boolean = event.keyCode === KeyCode.KEYCODE_DPAD_UP ||
-      event.keyCode === KeyCode.KEYCODE_DPAD_DOWN || event.keyCode === KeyCode.KEYCODE_DPAD_LEFT ||
-      event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT || event.keyCode === KeyCode.KEYCODE_ENTER ||
-      event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER || event.keyCode === KeyCode.KEYCODE_TAB;
-    if (!navigated) { return consumed; }
-    this.focusHighlightedRow();
-    return consumed;
+    if (!consumed) {
+      if (followArrow) { this.clearKeyboardFollow(); }
+      return false;
+    }
+    return true;
   }
 
   private modelFailureName(failure: DesktopModelFailure): ResourceStr {
@@ -461,7 +495,7 @@ export struct DesktopCommandPalette {
               Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
                 .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
             }
-            if (row.drill === true && this.highlight === index) {
+            if (row.drill === true && this.highlight === index && row.disabled !== true) {
               // MenuView.module.css `.trailing/.drillHintText/.drillHint`：激活行才显示 Tab 提示。
               if (!this.detailVisible(row)) { Blank() }
               Row({ space: 3 }) {
@@ -476,14 +510,19 @@ export struct DesktopCommandPalette {
           }.width('100%')
         }.key('desktopPaletteChoice-' + index).layoutWeight(1).height(34)
           .padding({ left: 8, right: row.drill === true ? 0 : 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
-          .focusOnTouch(false).focusable(true).focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)
+          .focusOnTouch(false).focusable(true).focusBox(desktopFocusBox())
+          .accessibilitySelected(this.highlight === index && row.disabled !== true)
           .hoverEffect(HoverEffect.None)
           .onHover((hovered: boolean): void => {
-            if (hovered && this.hoverHighlightAllowed() && this.highlight !== index) { this.onHighlight(index); }
+            if (hovered) { this.clearKeyboardFollow(); }
+            if (hovered && this.hoverHighlightAllowed() && this.highlight !== index && row.disabled !== true) {
+              this.onHighlight(index);
+            }
           })
           // 真实焦点落到某行（Tab / 点击）时高亮跟随该行，Enter 只激活当前焦点所在行，不误伤旧高亮。
           .onFocus((): void => {
-            if (this.highlight !== index) { this.onHighlight(index); }
+            this.clearKeyboardFollow();
+            if (this.highlight !== index && row.disabled !== true) { this.onHighlight(index); }
           })
           .onClick((): void => { this.onPick(row.id); }).fontSize(Fs.SECONDARY)
         if (row.drill === true) {
@@ -499,6 +538,7 @@ export struct DesktopCommandPalette {
             .hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => {
               if (hovered) {
+                this.clearKeyboardFollow();
                 if (this.hoverHighlightAllowed()) {
                   this.drillHovered = index;
                   if (this.highlight !== index) { this.onHighlight(index); }
@@ -510,7 +550,8 @@ export struct DesktopCommandPalette {
             .onClick((): void => { this.drillRow(row); })
         }
       }.width('100%').height(34).borderRadius(Radius.M)
-        .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .backgroundColor(this.highlight === index && row.disabled !== true ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
     }.width('100%')
   }
 
@@ -624,16 +665,19 @@ export struct DesktopCommandPalette {
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .enabled(row.disabled !== true).focusable(row.disabled !== true)
         .opacity(row.disabled === true ? 0.4 : 1)
-        .accessibilitySelected(this.highlight === index)
-        .backgroundColor(this.highlight === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+        .accessibilitySelected(this.highlight === index && row.disabled !== true)
+        .backgroundColor(this.highlight === index && row.disabled !== true ?
+          $r('app.color.desktop_surface_hover') : Color.Transparent)
         .hoverEffect(HoverEffect.None)
         .onHover((hovered: boolean): void => {
+          if (hovered) { this.clearKeyboardFollow(); }
           if (hovered && this.hoverHighlightAllowed() && this.highlight !== index && row.disabled !== true) {
             this.onHighlight(index);
           }
         })
         // 真实焦点落到某行（Tab / 点击）时高亮跟随该行，Enter 只激活当前焦点所在行。
         .onFocus((): void => {
+          this.clearKeyboardFollow();
           if (this.highlight !== index && row.disabled !== true) { this.onHighlight(index); }
         })
         .onClick((): void => {
@@ -724,10 +768,11 @@ export struct DesktopCommandPalette {
           .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
         }
         if (this.viewMode === 'model' || this.viewMode === 'permission') {
-          // WebUI PopupSelectView.module.css `.search`：单个全宽输入框、无底色、无描边、12 号；
-          // 24 总高 / 5 7 padding / 12 输入圆角 / margin 顶 2 底 3，搜索开销 29。
+          // WebUI PopupSelectView.module.css `.search`：单个全宽输入框、无底色、无描边、12 号 label-primary；
+          // R402 实测 26 总高 / 5 7 padding / 12 输入圆角 / margin 顶 2 底 3，搜索开销 31。
           TextInput({ text: this.filter, placeholder: this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') : $r('app.string.desktop_palette_search_permission') })
-            .width('100%').height(24).fontSize(Fs.CAPTION).key('desktopSlashSearch')
+            .width('100%').height(26).fontSize(Fs.CAPTION).key('desktopSlashSearch')
+            .fontColor($r('app.color.desktop_surface_label_primary'))
             .backgroundColor(Color.Transparent).borderWidth(0).borderRadius(Radius.M)
             .padding({ left: 7, right: 7, top: 5, bottom: 5 }).margin({ top: 2, bottom: 3 })
             .accessibilityText(this.viewMode === 'model' ? $r('app.string.desktop_palette_search_model') :
@@ -763,11 +808,15 @@ export struct DesktopCommandPalette {
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onModelsSettings).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           } else if (!(this.viewMode === 'model' && this.visibleModelFailures().length > 0)) {
-            // PopupSelectView.module.css `.status`：7/8 内距、12/18 tertiary；模型搜索无结果用上游 search.empty 文案。
+            // PopupSelectView.module.css `.status`：7/8 内距、12 号 tertiary；模型/权限子页行高 16（外盒 30），
+            // 其余视图维持 12/18。模型搜索无结果用上游 search.empty 文案。
             Text(this.viewMode === 'reference' ? $r('app.string.desktop_palette_no_reference') :
               this.viewMode === 'model' && this.filter.trim().length > 0 ? $r('app.string.desktop_chat_model_search_empty') :
-                $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION).lineHeight(PALETTE_LINE_CAPTION)
-              .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8, top: 7, bottom: 7 })
+                $r('app.string.desktop_palette_no_option')).fontSize(Fs.CAPTION)
+              .lineHeight(this.viewMode === 'model' || this.viewMode === 'permission' ? PALETTE_LINE_MICRO : PALETTE_LINE_CAPTION)
+              .fontColor(this.viewMode === 'model' || this.viewMode === 'permission' ?
+                $r('app.color.desktop_surface_label_tertiary') : $r('sys.color.font_tertiary'))
+              .padding({ left: 8, right: 8, top: 7, bottom: 7 })
           }
         }
         if (this.rows.length > 0 && this.viewMode === 'reference') {

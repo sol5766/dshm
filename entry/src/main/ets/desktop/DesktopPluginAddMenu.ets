@@ -1,4 +1,5 @@
 import { KeyCode } from '@kit.InputKit';
+import { LengthMetrics } from '@kit.ArkUI';
 import { desktopCreatorAvailability } from './DesktopAgentPresetPicker';
 import { desktopFocusBox } from './DesktopFocus';
 import type { DesktopHostActions } from './DesktopHostActions';
@@ -58,12 +59,16 @@ export struct DesktopPluginAddMenu {
   @State private moreHovered: boolean = false;
   /** R21-2：弹层行（WebUI `Menu.module.css` `.item:hover`）自绘 hover 的归属行 key。 */
   @State private hoverRow: string = '';
-  /** 键盘焦点行与 hover 共用同一层 `desktop_surface_hover` wash。 */
+  /** 键盘焦点行（仅键盘模态可见，对齐 WebUI `.item:focus-visible`）与 hover 共用同一层 `desktop_surface_hover` wash。 */
   @State private focusRow: string = '';
+  /** 真实测到的第三方贡献内容高度 > 0：决定方向键边界是环绕还是在原生行与贡献区之间放行。 */
+  @State private hasContributions: boolean = false;
   @State private creator: DesktopPluginCreatorState = DesktopPluginCreatorState.CHECKING;
   private revision: number = 0;
   private focusTimer: number = -1;
   private keyboard: boolean = false;
+  /** 当前持有焦点的行；鼠标打开时弹层自动聚焦不显示焦点 wash，按下任意键后才转为键盘可见。 */
+  private focusedRowKey: string = '';
   /** 贡献项内部滚动容器：长列表在限高内滚动，焦点移入 / 移出时由容器保持可见。 */
   private addMenuScroller: Scroller = new Scroller();
   /** 系统材质会覆盖按钮底色。两段分别缓存常态和悬停材质。 */
@@ -89,21 +94,122 @@ export struct DesktopPluginAddMenu {
     this.revision++;
     this.hoverRow = '';
     this.focusRow = '';
+    this.focusedRowKey = '';
+    this.hasContributions = false;
     this.keyboard = false;
   }
 
-  /** 打开菜单后延迟把焦点落到首行；过期轮次/已关闭/非键盘打开不得覆盖新轮。 */
+  /** 弹层内任意按键按下即进入键盘模态：若焦点已在某行，补亮该行的键盘焦点 wash。 */
+  private noteKeyboardNavigation(): void {
+    if (this.keyboard) { return; }
+    this.keyboard = true;
+    if (this.focusedRowKey !== '') { this.focusRow = this.focusedRowKey; }
+  }
+
+  /** 行获得焦点：仅键盘模态显示焦点 wash（WebUI `.item:focus-visible`）；鼠标打开时弹层自动聚焦不点亮。 */
+  private focusRowEnter(id: string, enabled: boolean): void {
+    if (!enabled) { return; }
+    this.focusedRowKey = id;
+    if (this.keyboard) { this.focusRow = id; }
+  }
+
+  private focusRowLeave(id: string): void {
+    if (this.focusedRowKey === id) { this.focusedRowKey = ''; }
+    if (this.focusRow === id) { this.focusRow = ''; }
+  }
+
+  /** 当前可聚焦的原生行（按菜单顺序；禁用的创作者行跳过；第三方贡献行由系统焦点链承接）。 */
+  private nativeRowIds(): string[] {
+    const ids: string[] = [];
+    if (!this.canAdd) { return ids; }
+    ids.push('desktopPluginAddInstall');
+    if (this.creator === DesktopPluginCreatorState.AVAILABLE) { ids.push('desktopPluginAddCreator'); }
+    return ids;
+  }
+
+  private requestRowFocus(id: string): boolean {
+    try {
+      this.getUIContext().getFocusController().requestFocus(id);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** 当前是否真有可聚焦的第三方贡献内容（开关打开且已测得内容高度 > 0）。 */
+  private contributionsPresent(): boolean {
+    return this.contributionsEnabled && this.hasContributions;
+  }
+
+  /**
+   * 方向键在原生行间移动（WebUI Menu 键盘语义）：弹层空焦点 ↓ 进首项 / ↑ 进末项，行间上下移动并跳过禁用项。
+   * 没有有效第三方贡献时在原生行首尾环绕；有贡献时到达边界 / 焦点已在 ArkWeb 内不消费，放行系统焦点链。
+   */
+  private moveNativeRowFocus(step: number): boolean {
+    if (!this.open || !this.canAdd) { return false; }
+    const ids: string[] = this.nativeRowIds();
+    if (ids.length === 0) { return false; }
+    this.noteKeyboardNavigation();
+    const contributed: boolean = this.contributionsPresent();
+    const current: number = ids.indexOf(this.focusedRowKey);
+    if (current < 0) {
+      // 焦点不在原生行：有贡献时可能已在 ArkWeb 内，不抢方向键；否则进入首 / 末行。
+      if (contributed) { return false; }
+      this.requestRowFocus(step > 0 ? ids[0] : ids[ids.length - 1]);
+      return true;
+    }
+    const next: number = current + step;
+    if (next < 0 || next >= ids.length) {
+      if (contributed) { return false; }
+      this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);
+      return true;
+    }
+    this.requestRowFocus(ids[next]);
+    return true;
+  }
+
+  /** Home / End 到首 / 末个可用原生行；焦点已在第三方贡献区时不抢占。 */
+  private moveNativeRowFocusEdge(toLast: boolean): boolean {
+    if (!this.open || !this.canAdd) { return false; }
+    const ids: string[] = this.nativeRowIds();
+    if (ids.length === 0) { return false; }
+    this.noteKeyboardNavigation();
+    if (this.focusedRowKey === '' && this.contributionsPresent()) { return false; }
+    this.requestRowFocus(toLast ? ids[ids.length - 1] : ids[0]);
+    return true;
+  }
+
+  /** 弹层按键（IME 之前）：ESC 关闭回焦；方向键 / Home / End 移动原生行焦点；Tab 等未消费事件原样放行。 */
+  private popupKey(event: KeyEvent): boolean {
+    if (!this.open || event.type !== KeyType.Down) { return false; }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      this.close();
+      this.refocusTrigger(this.revision);
+      return true;
+    }
+    this.noteKeyboardNavigation();
+    if (key === KeyCode.KEYCODE_DPAD_UP || key === KeyCode.KEYCODE_DPAD_DOWN) {
+      return this.moveNativeRowFocus(key === KeyCode.KEYCODE_DPAD_UP ? -1 : 1);
+    }
+    if (key === KeyCode.KEYCODE_MOVE_HOME || key === KeyCode.KEYCODE_MOVE_END) {
+      return this.moveNativeRowFocusEdge(key === KeyCode.KEYCODE_MOVE_END);
+    }
+    return false;
+  }
+
+  /** 打开菜单后延迟把焦点落到首行（指针/键盘打开都聚焦首项；指针模态不点亮键盘 wash）；过期轮次/已关闭不得覆盖新轮。 */
   private scheduleMenuFocus(): void {
-    if (!this.open || !this.keyboard || !this.canAdd) { return; }
+    if (!this.open || !this.canAdd) { return; }
     if (this.focusTimer !== -1) { clearTimeout(this.focusTimer); this.focusTimer = -1; }
     const revision = this.revision;
     let timerId = -1;
     timerId = setTimeout((): void => {
-      if (this.focusTimer !== timerId || !this.open || !this.keyboard || !this.canAdd ||
+      if (this.focusTimer !== timerId || !this.open || !this.canAdd ||
         this.revision !== revision) { return; }
       this.focusTimer = -1;
       try { this.getUIContext().getFocusController().requestFocus('desktopPluginAddInstall'); } catch (_) {}
-    }, 0);
+    }, 30);
     this.focusTimer = timerId;
   }
 
@@ -186,17 +292,20 @@ export struct DesktopPluginAddMenu {
       }.width('100%')
     }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .enabled(this.rowEnabled(creatorRow))
-      // WebUI `Menu.module.css` `.item:hover/:focus`：hover 与键盘焦点共用同一层 desktop_surface_hover；
+      // WebUI `Menu.module.css:282-286` `.item:disabled{opacity:.4}`：禁用行整行（图标/标题/说明）半透明。
+      .opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)
+      // WebUI `Menu.module.css` `.item:hover/:focus-visible`：hover 与键盘焦点共用同一层 desktop_surface_hover；
       // 关闭系统 hover 灰底（HoverEffect.None），禁用行不亮。
       .backgroundColor((this.hoverRow === id || this.focusRow === id) && this.rowEnabled(creatorRow) ?
         $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))
-      .focusBox(desktopFocusBox()).focusOnTouch(false)
+      // R400：WebUI `:focus-visible` 行无任何 outline/蓝环，仅用 hover/focus 填充表示焦点；去掉系统焦点环。
+      .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)
       .onFocus((): void => {
-        if (this.rowEnabled(creatorRow)) { this.focusRow = id; }
+        this.focusRowEnter(id, this.rowEnabled(creatorRow));
       })
       .onBlur((): void => {
-        if (this.focusRow === id) { this.focusRow = ''; }
+        this.focusRowLeave(id);
       })
       .onClick((): void => {
         if (creatorRow) { this.create(); }
@@ -251,7 +360,10 @@ export struct DesktopPluginAddMenu {
             optional: true,
             onManagerSlotClose: (): void => { this.dismissFromContribution(); }
           })
-        }.width('100%')
+        }.width('100%').onAreaChange((_old: Area, area: Area): void => {
+          const occupied: boolean = Number(area.height) > 0;
+          if (this.hasContributions !== occupied) { this.hasContributions = occupied; }
+        })
       }.width('100%').constraintSize({ maxHeight: this.contributionMaxHeight() })
         .scrollBar(BarState.Auto).fadingEdge(true)
     }.key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)
@@ -259,11 +371,7 @@ export struct DesktopPluginAddMenu {
       .onAppear((): void => {
         this.scheduleMenuFocus();
       })
-      .onKeyEvent((event: KeyEvent): boolean => {
-        if (event.type !== KeyType.Down || event.keyCode !== KeyCode.KEYCODE_ESCAPE) { return false; }
-        this.close();
-        return true;
-      })
+      .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
   }
 
   build() {
@@ -297,6 +405,8 @@ export struct DesktopPluginAddMenu {
         .onHover((isHover: boolean): void => { this.hovered = isHover; })
         .systemMaterial(this.hovered && this.canAdd ? this.addHoverMaterial : this.addMaterial)
         .enabled(this.canAdd)
+        // WebUI `Button.module.css:18-21` `.button:disabled{opacity:.4}`。
+        .opacity(this.canAdd ? 1 : 0.4)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_install_add'))
         .onClick((): void => { this.install(); })
@@ -318,6 +428,8 @@ export struct DesktopPluginAddMenu {
         .onHover((isHover: boolean): void => { this.moreHovered = isHover; })
         .systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)
         .enabled(this.canAdd)
+        // WebUI `Button.module.css:18-21` `.button:disabled{opacity:.4}`。
+        .opacity(this.canAdd ? 1 : 0.4)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)
         // WebUI `PluginManagerPage.tsx:93`：aria-haspopup="menu" + aria-expanded={open}。

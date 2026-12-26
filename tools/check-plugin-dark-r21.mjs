@@ -29,6 +29,7 @@ const FILES = {
   cordis: 'entry/src/main/ets/desktop/DesktopCordisControl.ets',
   schedule: 'entry/src/main/ets/desktop/DesktopSchedulePane.ets',
   pane: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets',
+  menuOptions: 'entry/src/main/ets/desktop/DesktopMenuOptions.ets',
 };
 
 function slice(text, start, ends) {
@@ -119,10 +120,158 @@ function replayAddMenuFocus(source) {
       '重开后旧 timer 不得抢焦点、新 timer 应请求 desktopPluginAddInstall');
     timers = []; calls = [];
     make(false, true, (key) => calls.push(key)).scheduleMenuFocus(); run(timers.slice());
+    need(calls.length === 1 && calls[0] === 'desktopPluginAddInstall',
+      '指针打开也应聚焦首项一次（R412：初始 activeElement 为首行，仅不点亮键盘 wash）');
+    timers = []; calls = [];
     make(true, false, (key) => calls.push(key)).scheduleMenuFocus(); run(timers.slice());
-    need(calls.length === 0, '非键盘或 canAdd=false 不应请求焦点');
+    need(calls.length === 0, 'canAdd=false 不应请求焦点');
   } catch (error) {
     need(false, '回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+
+/** 方向键 / Home / End：无有效第三方贡献时首尾环绕并跳过禁用；有贡献时边界与 ArkWeb 内方向键放行，不抢焦点。 */
+function replayAddMenuArrowNavigation(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ addMenu 离线回放：' + msg); };
+  const names = ['nativeRowIds', 'contributionsPresent', 'requestRowFocus', 'noteKeyboardNavigation',
+    'moveNativeRowFocus', 'moveNativeRowFocusEdge'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) return ['✗ addMenu 离线回放：无法提取方向键行走方法'];
+  let Fixture;
+  try {
+    const src = ['const DesktopPluginCreatorState = { CHECKING: 0, AVAILABLE: 1, UNAVAILABLE: 2, MISSING: 3 };', 'class F {',
+      "  open = true; canAdd = true; keyboard = false; revision = 0; focusTimer = -1; hoverRow = ''; focusRow = ''; focusedRowKey = '';",
+      '  contributionsEnabled = true; hasContributions = false; creator = 1; calls = [];',
+      '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => this.calls.push(id) }) }; }',
+      ...methods, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), { clearTimeout: () => {}, setTimeout: () => 0 });
+  } catch (error) {
+    return ['✗ addMenu 离线回放：方向键装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  try {
+    const empty = new Fixture();
+    need(empty.moveNativeRowFocus(1) === true && empty.keyboard === true &&
+      empty.calls.join(',') === 'desktopPluginAddInstall', '无贡献时 ↓ 空焦点应进首项并转键盘模态');
+    const firstUp = new Fixture(); firstUp.focusedRowKey = 'desktopPluginAddInstall';
+    need(firstUp.moveNativeRowFocus(-1) === true && firstUp.calls.join(',') === 'desktopPluginAddCreator',
+      '无贡献时首项 ↑ 应环绕到末行');
+    const lastDown = new Fixture(); lastDown.focusedRowKey = 'desktopPluginAddCreator';
+    need(lastDown.moveNativeRowFocus(1) === true && lastDown.calls.join(',') === 'desktopPluginAddInstall',
+      '无贡献时末行 ↓ 应环绕到首行');
+    const skipDisabled = new Fixture(); skipDisabled.creator = 0; skipDisabled.focusedRowKey = 'desktopPluginAddInstall';
+    need(skipDisabled.moveNativeRowFocus(1) === true && skipDisabled.calls.join(',') === 'desktopPluginAddInstall',
+      '禁用创作者行应跳过并环绕回首项');
+    const inArkWeb = new Fixture(); inArkWeb.hasContributions = true;
+    need(inArkWeb.moveNativeRowFocus(1) === false && inArkWeb.calls.length === 0,
+      '有贡献且焦点不在原生行（已在 ArkWeb 内）不得抢方向键');
+    const lastEdge = new Fixture(); lastEdge.hasContributions = true; lastEdge.focusedRowKey = 'desktopPluginAddCreator';
+    need(lastEdge.moveNativeRowFocus(1) === false && lastEdge.calls.length === 0,
+      '有贡献时末行 ↓ 不得锁死，应放行系统焦点链');
+    const mid = new Fixture(); mid.hasContributions = true; mid.focusedRowKey = 'desktopPluginAddInstall';
+    need(mid.moveNativeRowFocus(1) === true && mid.calls.join(',') === 'desktopPluginAddCreator',
+      '有贡献时原生行之间仍正常移动');
+    const off = new Fixture(); off.hasContributions = true; off.contributionsEnabled = false;
+    off.focusedRowKey = 'desktopPluginAddCreator';
+    need(off.moveNativeRowFocus(1) === true && off.calls.join(',') === 'desktopPluginAddInstall',
+      '贡献开关关闭时应环绕，不因残留高度放行');
+    const edges = new Fixture(); edges.focusedRowKey = 'desktopPluginAddInstall';
+    need(edges.moveNativeRowFocusEdge(true) === true && edges.calls.join(',') === 'desktopPluginAddCreator',
+      'End 应到末个可用原生行');
+    edges.calls = []; edges.focusedRowKey = 'desktopPluginAddCreator';
+    need(edges.moveNativeRowFocusEdge(false) === true && edges.calls.join(',') === 'desktopPluginAddInstall',
+      'Home 应到首个可用原生行');
+    const edgeArk = new Fixture(); edgeArk.hasContributions = true; edgeArk.focusedRowKey = '';
+    need(edgeArk.moveNativeRowFocusEdge(false) === false && edgeArk.calls.length === 0,
+      '有贡献且焦点不在原生行时 Home/End 不得抢焦点');
+  } catch (error) {
+    need(false, '方向键回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+
+/** pane 二级菜单离线回放：真实选中态尾勾选条件与点击动作必须按当前 tab 分发到对应二级页。 */
+function replayPluginSecondaryMenu(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ pane 二级菜单离线回放：' + msg); };
+  const method = structMethod(source, 'pluginSecondaryMenuItems');
+  if (method.length === 0) return ['✗ pane 二级菜单离线回放：无法提取 pluginSecondaryMenuItems'];
+  let Fixture;
+  try {
+    const src = ['class F {',
+      '  tab = "entries"; calls = [];',
+      '  selectSecondaryPage(tab) { this.calls.push(tab); }',
+      method, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), {
+      $r: (name) => name,
+    });
+  } catch (error) {
+    return ['✗ pane 二级菜单离线回放：装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  try {
+    for (const tab of ['entries', 'settings']) {
+      const f = new Fixture(); f.tab = tab;
+      const list = f.pluginSecondaryMenuItems();
+      need(Array.isArray(list) && list.length === 2, tab + '：应返回两项');
+      if (!Array.isArray(list) || list.length !== 2) continue;
+      const [first, second] = list;
+      need(first.key === 'desktopPluginSecondaryEntries' && second.key === 'desktopPluginSecondarySettings' &&
+        first.label === 'app.string.desktop_plugin_list_running' &&
+        second.label === 'app.string.desktop_plugin_settings_plugin_configuration',
+        tab + '：两项 key/label 接线不符');
+      need(first.selected === (tab === 'entries') && second.selected === (tab === 'settings'),
+        tab + '：选中态应落在当前二级页对应项（尾勾选条件）');
+      need(typeof first.action === 'function' && typeof second.action === 'function',
+        tab + '：两项应提供点击处理函数');
+      if (typeof first.action === 'function' && typeof second.action === 'function') {
+        first.action(); second.action();
+        need(f.calls.join(',') === 'entries,settings', tab + '：处理函数应分别切到 entries/settings');
+      }
+    }
+  } catch (error) {
+    need(false, '回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+
+/** 键鼠混合：鼠标打开自动聚焦不亮焦点 wash，按键后转为键盘可见焦点；禁用行不亮；close 清状态。 */
+function replayAddMenuFocusModality(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ addMenu 离线回放：' + msg); };
+  const names = ['noteKeyboardNavigation', 'focusRowEnter', 'focusRowLeave', 'close'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) return ['✗ addMenu 离线回放：无法提取键盘/指针模态方法'];
+  let Fixture;
+  try {
+    const src = ['class F {',
+      "  open = true; keyboard = false; canAdd = true; revision = 0; focusTimer = -1; hoverRow = ''; focusRow = ''; focusedRowKey = '';",
+      ...methods, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), { clearTimeout: () => {} });
+  } catch (error) {
+    return ['✗ addMenu 离线回放：模态装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  try {
+    const mouse = new Fixture();
+    mouse.focusRowEnter('rowA', true);
+    need(mouse.focusRow === '' && mouse.focusedRowKey === 'rowA',
+      '鼠标打开时弹层自动聚焦不应点亮键盘焦点 wash');
+    mouse.noteKeyboardNavigation();
+    need(mouse.keyboard === true && mouse.focusRow === 'rowA', '按键后已聚焦行应转为键盘可见焦点');
+    mouse.focusRowEnter('rowB', true);
+    need(mouse.focusRow === 'rowB' && mouse.focusRowLeave('rowA') === undefined && mouse.focusRow === 'rowB',
+      '键盘导航到新行后焦点 wash 应跟到新行，旧行失焦不得清掉新行');
+    mouse.focusRowLeave('rowB');
+    need(mouse.focusRow === '' && mouse.focusedRowKey === '', '失焦应清空当前焦点 wash 与焦点归属');
+    mouse.focusRowEnter('rowDisabled', false);
+    need(mouse.focusRow === '' && mouse.focusedRowKey === '', '禁用行聚焦不得点亮 wash 或记入焦点归属');
+    const kb = new Fixture(); kb.keyboard = true; kb.hoverRow = 'rowA'; kb.focusRowEnter('rowA', true);
+    need(kb.focusRow === 'rowA', '键盘打开聚焦首行应点亮对应行 wash');
+    kb.close();
+    need(kb.keyboard === false && kb.focusRow === '' && kb.focusedRowKey === '' && kb.hoverRow === '',
+      'close() 应复位键盘模态、焦点 wash、焦点归属与 hover');
+  } catch (error) {
+    need(false, '模态回放异常：' + (error instanceof Error ? error.message : String(error)));
   }
   return problems;
 }
@@ -217,13 +366,30 @@ export function judge(t) {
         'addMenu 弹层行：键盘 focus 缺少 onFocus/onBlur 接线');
       need(row.includes('.hoverEffect(HoverEffect.None)') && !row.includes('hoverEffect(HoverEffect.Auto)'),
         'addMenu 弹层行：须 HoverEffect.None（关闭系统灰底）');
-      need(row.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)'),
-        'addMenu 弹层行：焦点环回退');
+      need(row.includes('.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)'),
+        'addMenu 弹层行：R400 无蓝环，焦点环必须零描边（仅用填充表示键盘焦点）');
+      need(row.includes('.opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)'),
+        'addMenu 弹层行：禁用行应整行 opacity 0.4（Menu.module.css .item:disabled）');
+      need(row.includes('this.focusRowEnter(id, this.rowEnabled(creatorRow))') && row.includes('this.focusRowLeave(id)'),
+        'addMenu 弹层行：键盘焦点 wash 须走模态门控 helper');
+      need(s.includes('private noteKeyboardNavigation(): void {') && s.includes('private popupKey(event: KeyEvent): boolean {') &&
+        /\.onKeyPreIme\([\s\S]{0,120}this\.popupKey\(event\)/.test(s) &&
+        /popupKey\([\s\S]{0,700}noteKeyboardNavigation\(\)/.test(s) &&
+        /popupKey\([\s\S]{0,900}KEYCODE_DPAD_UP[\s\S]{0,200}KEYCODE_DPAD_DOWN/.test(s),
+        'addMenu 弹层：Popup onKeyPreIme 应切到键盘模态并捕获方向键');
+      need(s.includes('private moveNativeRowFocus(step: number): boolean {') &&
+        s.includes('private moveNativeRowFocusEdge(') && s.includes('private contributionsPresent(): boolean {') &&
+        s.includes('Number(area.height) > 0') && s.includes('KEYCODE_MOVE_HOME') && s.includes('KEYCODE_MOVE_END'),
+        'addMenu 弹层：方向键 / Home / End 须按真实贡献内容高度决定环绕或放行，不锁死不抢 ArkWeb');
+      const splitOpacity = (s.match(/\.opacity\(this\.canAdd \? 1 : 0\.4\)/g) ?? []).length;
+      need(splitOpacity === 2, 'addMenu：split 两段禁用时各应 opacity 0.4（Button.module.css .button:disabled）');
       need(row.includes('.accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))') &&
         row.includes('if (creatorRow) { this.create(); }') && row.includes('this.install();'),
         'addMenu 弹层行：读屏/点击动作回退');
     }
     problems.push(...replayAddMenuFocus(s));
+    problems.push(...replayAddMenuFocusModality(s));
+    problems.push(...replayAddMenuArrowNavigation(s));
     // split group 语义保留（R20 focus-roles）
     need(s.includes(".accessibilityGroup(false).accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_install_add'))"),
       'addMenu：split 分组语义回退');
@@ -318,6 +484,45 @@ export function judge(t) {
     }
   }
 
+  // ── 7. DesktopPluginsPane：标题二级菜单（运行中 / 插件配置） ───────────────────
+  {
+    const s = t.pane ?? '';
+    const mo = t.menuOptions ?? '';
+    const items = slice(s, 'private pluginSecondaryMenuItems(): DesktopSettingsChoiceItem[] {', ['\n  }']) ?? '';
+    need(items.length > 0, 'pane：找不到 pluginSecondaryMenuItems');
+    if (items.length > 0) {
+      need(items.includes("key: 'desktopPluginSecondaryEntries'") && items.includes("key: 'desktopPluginSecondarySettings'") &&
+        items.includes("label: $r('app.string.desktop_plugin_list_running')") &&
+        items.includes("label: $r('app.string.desktop_plugin_settings_plugin_configuration')") &&
+        !/^\s*(?:end)?[iI]con:/m.test(items) && !items.includes('MenuElement'),
+        'pane 标题二级菜单：须返回 DesktopSettingsChoiceItem（key/label/selected/action），不得手写 MenuElement 或 icon/endIcon');
+      need(items.includes("selected: this.tab === 'entries'") && items.includes("selected: this.tab === 'settings'") &&
+        items.includes("action: (): void => { this.selectSecondaryPage('entries'); }") &&
+        items.includes("action: (): void => { this.selectSecondaryPage('settings'); }"),
+        'pane 标题二级菜单：选中条件与处理函数须分别接线 entries/settings');
+    }
+    const trigger = slice(s, 'private PluginSecondaryMenu() {', ['\n  /** 无搭车槽时']) ?? '';
+    need(trigger.length > 0, 'pane：找不到 PluginSecondaryMenu');
+    if (trigger.length > 0) {
+      need(trigger.includes('.bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))'),
+        'pane 标题二级菜单：须经 desktopSettingsChoiceMenu 真实 MenuItem 尾勾选接线，保留 .bindMenu 锚点');
+      need(/import\s*\{[^}]*\bdesktopSettingsChoiceMenu\b[^}]*\}\s*from\s*'\.\/DesktopMenuOptions'/.test(s) &&
+        /import\s+type\s*\{[^}]*\bDesktopSettingsChoiceItem\b[^}]*\}\s*from\s*'\.\/DesktopMenuOptions'/.test(s),
+        'pane 标题二级菜单：缺少 DesktopMenuOptions 的 desktopSettingsChoiceMenu / DesktopSettingsChoiceItem import');
+      need(trigger.includes('.height(30).padding(0).borderRadius(Radius.M)'),
+        'pane 标题二级菜单：网格/圆角应为 h30 / r12 回退');
+      need(trigger.includes('.opacity(this.busy ? 0.5 : 1)'),
+        'pane 标题二级菜单：忙态禁用应 opacity 0.5（PluginManagerPage.module.css .iconButton:disabled）');
+    }
+    need(mo.includes('export function desktopSettingsChoiceMenu(') &&
+      mo.includes('MenuItem({ content: item.label,') &&
+      mo.includes('endIcon: item.selected ? $r(\'app.media.dsh_dock_check\') : undefined') &&
+      mo.includes('.accessibilitySelected(item.selected)') &&
+      mo.includes('.onChange((): void => { item.action(); })'),
+      'pane 标题二级菜单：desktopSettingsChoiceMenu 须为真实 MenuItem 尾随 endIcon 且 onChange 调用 item.action');
+    problems.push(...replayPluginSecondaryMenu(s));
+  }
+
   return problems;
 }
 
@@ -386,6 +591,12 @@ if (process.argv.includes('--self-test')) {
       /\.padding\(\{[^}]*\}\)/, '.padding({ left: 12, right: 12 })')), /弹层行/],
     ['AddMenu 焦点请求目标错', A, (t) => t.replaceAll(
       "requestFocus('desktopPluginAddInstall')", "requestFocus('desktopPluginAddWrong')"), /离线回放/],
+    ['AddMenu 指针打开延时不聚焦', A, (t) => t.replace(
+      'if (this.focusTimer !== timerId || !this.open || !this.canAdd ||\n        this.revision !== revision) { return; }',
+      'if (this.focusTimer !== timerId || !this.open || !this.keyboard || !this.canAdd ||\n        this.revision !== revision) { return; }'), /离线回放/],
+    ['AddMenu 方向键边界回锁死不环绕', A, (t) => t.replace(
+      '      if (contributed) { return false; }\n      this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);\n      return true;',
+      '      return !this.contributionsEnabled;'), /离线回放/],
     ['Cordis 入口图标丢着色', C, (t) => t.replace(
       "            .colorFilter($r('sys.color.font_primary'))\n            .draggable(false).accessibilityLevel('no')",
       "            .draggable(false).accessibilityLevel('no')"), /折叠入口/],
@@ -405,6 +616,30 @@ if (process.argv.includes('--self-test')) {
       'desktop_surface_label_primary', 'desktop_surface_label_secondary')), /标题色/],
     ['pane 基础设置卡行间距回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(
       'Column({ space: 2 })', 'Column({ space: 8 })')), /行间距/],
+    ['AddMenu 禁用行丢透明度', A, (t) => mutateMenuRow(t, (r) => r.replace(
+      '.opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)', '')), /禁用行/],
+    ['AddMenu 焦点 wash 不看键盘模态', A, (t) => mutateMenuRow(t, (r) => r.replace(
+      'this.focusRowEnter(id, this.rowEnabled(creatorRow))', 'this.focusRow = id;')), /模态门控/],
+    ['AddMenu 按键不切键盘模态', A, (t) => t.replaceAll('this.noteKeyboardNavigation();', '').replaceAll('this.noteKeyboardNavigation(); ', ''), /键盘模态/],
+    ['AddMenu split 丢禁用透明度', A, (t) => t.replaceAll('.opacity(this.canAdd ? 1 : 0.4)', ''), /split/],
+    ['AddMenu 焦点模态回放变异', A, (t) => t.replace(
+      'this.focusedRowKey = id;\n    if (this.keyboard) { this.focusRow = id; }',
+      'this.focusedRowKey = id;\n    this.focusRow = id;'), /离线回放：.*键盘/],
+    ['pane 二级菜单绕过尾勾选菜单', PANE, (t) => t.replace(
+      '.bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))',
+      '.bindMenu(this.pluginSecondaryMenuItems(), desktopMenuOptions(Placement.BottomRight))'), /尾勾选/],
+    ['pane 二级菜单选中条件回退', PANE, (t) => t.replace(
+      "selected: this.tab === 'entries'", 'selected: false'), /选中条件/],
+    ['pane 二级菜单处理函数派错页', PANE, (t) => t.replace(
+      "action: (): void => { this.selectSecondaryPage('entries'); }",
+      "action: (): void => { this.selectSecondaryPage('settings'); }"), /离线回放|处理函数/],
+    ['pane 二级菜单忙态丢透明度', PANE, (t) => t.replace(
+      '.opacity(this.busy ? 0.5 : 1)', ''), /忙态禁用/],
+    ['尾勾选助手回行首 icon', 'menuOptions', (t) => t.replace(
+      "endIcon: item.selected ? $r('app.media.dsh_dock_check') : undefined",
+      "icon: item.selected ? $r('app.media.dsh_dock_check') : undefined"), /desktopSettingsChoiceMenu/],
+    ['尾勾选助手丢处理函数', 'menuOptions', (t) => t.replace(
+      '.onChange((): void => { item.action(); })', ''), /desktopSettingsChoiceMenu/],
   ];
   let missed = 0;
   for (const [name, key, mutate, expect] of mutations) {

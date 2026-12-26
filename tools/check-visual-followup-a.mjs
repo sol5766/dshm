@@ -105,6 +105,12 @@ function replayReplyStates(source) {
   if (view.revealed()) return false;
   view.reading = true;
   if (!view.revealed()) return false;
+  // ReadAloud.module.css: `.action[data-read-aloud='playing']` 用 business-primary；hover 时 secondary 优先。
+  view.hoveredAction = '';
+  if (view.iconColor('read', false) !== 'app.color.desktop_state_business_primary') return false;
+  view.hoveredAction = 'read';
+  if (view.iconColor('read', false) !== 'app.color.desktop_surface_label_secondary') return false;
+  view.hoveredAction = '';
   view.reading = false;
   for (const [id, flag] of [['fork', 'forking'], ['share', 'sharing'], ['desktopReplyLike', 'ratingPending'],
     ['desktopReplyDislike', 'choosing'], ['read', 'mediaTextAvailable']]) {
@@ -248,6 +254,11 @@ export function judge(texts) {
     reply.includes('Image(resource).width(this.bodySize + 2).height(this.bodySize + 2)') &&
     reply.includes('desktopSecondaryFontSize(this.bodySize) - 1') && reply.includes('24 + desktopContentFontDelta(this.bodySize)'),
     'DesktopReplyActions：助手尾栏按钮、图标与时钟应跟随正文字号');
+  need('E6', reply.includes("if (actionId === 'read' && this.reading && !this.actionHovered(actionId)) { return $r('app.color.desktop_state_business_primary'); }"),
+    'DesktopReplyActions：朗读中图标应为 state-business-primary（ReadAloud playing），hover 时才切 secondary');
+  need('E7', reply.includes("        }.margin({ left: 8 })\n      }\n      if (this.clock() !== '')")
+    && reply.includes(".margin({ left: !this.compactUsage && this.turnUsage !== undefined ? 0 : 8 }).maxLines(1)"),
+    'DesktopReplyActions：usage 与时钟按 .endInfo 成组（usage margin-left 8，组内 gap 8，时钟不再叠 8）');
 
   // ---------- F. DesktopPlanModeChip ----------
   const chip = texts.chip;
@@ -315,6 +326,9 @@ if (isMain) {
       ['reply', (t) => t.replace('.padding({ left: 4 })', '.padding({ left: 0 })'), /\[E1\]/],
       ['reply', (t) => t.replace("if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }", ''), /\[E2\]/],
       ['reply', (t) => t.replace('.opacity(this.rateEnabled() ? 1 : 0.4)', ''), /\[E3\]/],
+      ['reply', (t) => t.replace("if (actionId === 'read' && this.reading && !this.actionHovered(actionId)) { return $r('app.color.desktop_state_business_primary'); }\n", ''), /\[E6\]/],
+      ['reply', (t) => t.replace('        }.margin({ left: 8 })\n', '        }\n'), /\[E7\]/],
+      ['reply', (t) => t.replace('.margin({ left: !this.compactUsage && this.turnUsage !== undefined ? 0 : 8 })', '.margin({ left: 8 })'), /\[E7\]/],
       ['chip', (t) => t.replace(".fontColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')", ".fontColor($r('sys.color.brand')).accessibilityLevel('no')"), /\[F1\]/],
       ['chip', (t) => t.replace(".colorFilter($r('app.color.desktop_state_business_primary'))", ''), /\[F2\]/],
     ];

@@ -135,7 +135,9 @@ export struct DesktopMenuRow {
   separatorBefore: boolean = false;
   /** Opt-in file-tree profile（stock `.compactList`）；默认 false 时保持普通菜单行度量。 */
   fileProfile: boolean = false;
-  /** 文件树菜单的键盘焦点可见性（WebUI :focus-visible）；指针打开时为 false，不点亮首行。 */
+  /** 普通菜单的键盘焦点可见性（WebUI :focus-visible）；仅由调用方按键盘模态传入，指针/触摸打开或回焦为 false。 */
+  @Prop focusVisible: boolean = false;
+  /** 文件树旧调用名的键盘焦点可见性；与 focusVisible 同为显式键盘模态，不再限定 fileProfile。 */
   @Prop fileFocusVisible: boolean = false;
   rowId: string = 'desktopMenuRow';
   @State private hovered: boolean = false;
@@ -173,14 +175,14 @@ export struct DesktopMenuRow {
   }
 
   private rowBackground(): ResourceColor {
-    const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));
+    const active: boolean = this.rowEnabled && (this.hovered || (this.focused && (this.focusVisible || this.fileFocusVisible)));
     return active ?
       (this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')) :
       Color.Transparent;
   }
 
   private focusContent(): void {
-    if (this.fileProfile && !this.focused) { this.focused = true; }
+    if (!this.focused) { this.focused = true; }
   }
 
   private blurContent(): void {
@@ -235,8 +237,9 @@ export struct DesktopMenuRow {
           }
         }.layoutWeight(1).alignItems(VerticalAlign.Center)
         if (this.shortcutLabel.length > 0) {
+          // WebUI Menu.module.css:323-327 `.shortcut .shortcutKeys { color: label-caption }`。
           Text(this.shortcutLabel).fontSize(Fs.MICRO).lineHeight(MENU_SHORTCUT_LINE_HEIGHT).maxLines(1)
-            .fontColor($r('app.color.desktop_surface_label_tertiary'))
+            .fontColor($r('app.color.desktop_surface_label_caption'))
         }
         if (this.checked === true) {
           Image($r('app.media.dsh_dock_check')).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)

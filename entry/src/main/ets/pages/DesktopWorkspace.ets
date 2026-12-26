@@ -6945,6 +6945,12 @@ struct DesktopWorkspace {
     }));
   }
 
+  private sidebarInlineMenuBackKey(event: KeyEvent, serial: number): boolean {
+    const item: DesktopNativePluginMenuItem = { id: '', parentId: '', label: '', shortcutLabel: '', commandId: '',
+      detail: '', disabled: true, checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' };
+    return this.sidebarInlineMenuKey(event, serial, item);
+  }
+
   private sidebarInlineMenuKey(event: KeyEvent, serial: number, item: DesktopNativePluginMenuItem): boolean {
     if (event.type !== KeyType.Down || event.metaKey === 1 ||
       event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true ||
@@ -9271,7 +9277,8 @@ struct DesktopWorkspace {
         rowEnabled: !row.item.disabled,
         danger: row.item.danger,
         separatorBefore: row.item.separatorBefore,
-        focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+        focusRing: false,
+        focusVisible: this.sidebarMenuKeyboard,
         rowId: 'desktopSidebarInlineMenu-' + serial + '-' + row.item.id,
         onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, row.item); },
         onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, row.item, hovered),
@@ -9299,8 +9306,10 @@ struct DesktopWorkspace {
                   label: $r('app.string.desktop_workspace_r14_menu_back'),
                   icon: $r('app.media.dsh_browser_chevron_left_outline'),
                   rowId: 'desktopSidebarInlineMenuBack-' + serial,
-                  focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
-                  onChoose: (): void => { this.backSidebarInlineMenu(serial); }
+                  focusRing: false,
+                  focusVisible: this.sidebarMenuKeyboard,
+                  onChoose: (): void => { this.backSidebarInlineMenu(serial); },
+                  onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuBackKey(event, serial)
                 })
                 DesktopMenuSeparator()
               }
@@ -9348,11 +9357,10 @@ struct DesktopWorkspace {
           label: $r('app.string.desktop_workspace_r14_menu_back'),
           icon: $r('app.media.dsh_browser_chevron_left_outline'),
           rowId: 'desktopSidebarInlineMenuBack-' + serial,
-          focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+          focusRing: false,
+          focusVisible: this.sidebarMenuKeyboard,
           onChoose: (): void => { this.backSidebarInlineMenu(serial); },
-          onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial,
-            { id: '', parentId: '', label: '', shortcutLabel: '', commandId: '', detail: '', disabled: true,
-              checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' })
+          onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuBackKey(event, serial)
         })
         DesktopMenuSeparator()
         this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch)
@@ -9371,7 +9379,8 @@ struct DesktopWorkspace {
             rowEnabled: slot.item.enabled !== false,
             danger: slot.item.danger === true,
             separatorBefore: slot.item.separatorBefore === true,
-            focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+            focusRing: false,
+            focusVisible: this.sidebarMenuKeyboard,
             rowId: !workspace && slot.item.openInApp !== undefined ? 'desktopSidebarSessionOpenInApp' :
               this.sidebarRowMenuItemId(slot.index),
             onChoose: (): void => {
@@ -9415,7 +9424,8 @@ struct DesktopWorkspace {
             rowEnabled: !slot.plugin.disabled,
             danger: slot.plugin.danger,
             separatorBefore: slot.plugin.separatorBefore,
-            focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+            focusRing: false,
+            focusVisible: this.sidebarMenuKeyboard,
             rowId: 'desktopSidebarInlineMenu-' + serial + '-' + slot.plugin.id,
             onChoose: (): void => {
               const current = slot.plugin;
@@ -9738,7 +9748,7 @@ struct DesktopWorkspace {
     return options;
   }
 
-  private toggleSidebarRowMenu(workspace: boolean, id: string): void {
+  private toggleSidebarRowMenu(workspace: boolean, id: string, keyboard: boolean = false): void {
     // Seed rows have no host actions; their menu would be empty.
     if (!this.ready) { return; }
     const anchor = this.sidebarRowMenuId(workspace, id);
@@ -9747,7 +9757,7 @@ struct DesktopWorkspace {
       if (!workspace) { this.releaseRowProjectionSoon(); }
       return;
     }
-    this.showSidebarRowContext(workspace, id, { x: 0, y: 0 }, false, anchor);
+    this.showSidebarRowContext(workspace, id, { x: 0, y: 0 }, false, anchor, keyboard);
   }
 
   private sidebarSessionMenuCommand(id: DesktopShortcut): boolean {
@@ -9913,6 +9923,7 @@ struct DesktopWorkspace {
     this.sidebarMenuTextWidths.clear();
     this.sidebarRowContextSerial++;
     this.sidebarRowContext = undefined;
+    this.sidebarMenuKeyboard = false;
     this.sidebarApplicationBranch = -1;
     this.sidebarApplicationBranchTop = 0;
   }
@@ -10000,7 +10011,7 @@ struct DesktopWorkspace {
   }
 
   private showSidebarRowContext(workspace: boolean, id: string, offset: Position, focus: boolean,
-    anchor?: string): boolean {
+    anchor?: string, keyboard: boolean = false): boolean {
     if (!this.sidebarRowAvailable(workspace, id)) { return false; }
     this.cancelHoverCard();
     this.requestSessionRowAccess();
@@ -10018,7 +10029,7 @@ struct DesktopWorkspace {
     this.cancelSidebarRowRestore();
     // 行菜单展开期间禁止给本行投影；收回本行锚点与实测高度，别让菜单和卡叠在一起。
     if (!workspace) { this.suppressRowProjectionForMenu(id); }
-    this.sidebarMenuKeyboard = this.keyboardModality;
+    this.sidebarMenuKeyboard = keyboard;
     if (focus) { this.requestSidebarRowFocus(this.sidebarRowBodyId(workspace, id)); }
     this.sidebarRowContext = { workspace: workspace, id: id,
       serial: ++this.sidebarRowContextSerial, offset: menuOffset, anchor: target, owner: this.data };
@@ -10114,7 +10125,7 @@ struct DesktopWorkspace {
       event.getModifierKeyState?.(['Ctrl']) === true || !(event.keyCode === KeyCode.KEYCODE_MENU ||
         (event.keyCode === KeyCode.KEYCODE_F10 && event.getModifierKeyState?.(['Shift']) === true))) { return false; }
     if (!this.sidebarContextKeys.has(event.keyCode)) {
-      if (!this.showSidebarRowContext(workspace, id, { x: 0, y: 0 }, false)) { return false; }
+      if (!this.showSidebarRowContext(workspace, id, { x: 0, y: 0 }, false, undefined, true)) { return false; }
       this.sidebarContextKeys.add(event.keyCode);
     }
     event.stopPropagation();
@@ -16770,7 +16781,9 @@ struct DesktopWorkspace {
         .onHover((hovered: boolean): void => {
           this.chromeHover('desktopSessionMenu-' + session.id, hovered);
         })
-        .onClick((): void => { this.toggleSidebarRowMenu(false, session.id); })
+        .onClick((event: ClickEvent): void => {
+          this.toggleSidebarRowMenu(false, session.id, event.source === SourceType.KEY);
+        })
         .onAreaChange((_previous: Area, area: Area): void => {
           if (Number(area.width) > 0) { this.sidebarSessionMenuAnchors.set(this.sidebarRowMenuId(false, session.id), area); }
         })

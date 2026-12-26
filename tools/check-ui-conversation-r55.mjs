@@ -215,6 +215,9 @@ export function judge(src) {
       && pill.includes('.accessibilityGroup(true).accessibilityText(this.title)')
       && pill.includes(".accessibilityRole(AccessibilityRoleType.BUTTON).focusBox(desktopFocusBox()).focusOnTouch(false)"),
       '用量胶囊 trigger 尺寸 / 内边距 / 焦点 / a11y 旧回归被改动');
+    need('B10', pill.includes("this.popupVisible || this.hovering ? $r('app.color.desktop_surface_hover') : Color.Transparent")
+      && !pill.includes('workspace_selection'),
+      '用量胶囊 hover/展开底应为 --dsw-alias-interactive-bg-hover（desktop_surface_hover），不是 workspace_selection 实色');
   }
 
   return problems;
@@ -292,7 +295,10 @@ const MUTANTS = [
     "triggerMaxWidth: this.pillMaxWidth() })\n      }\n      if (this.showsUsage())",
     "triggerMaxWidth: this.pillMaxWidth(), turn: true })\n      }\n      if (this.showsUsage())") })],
   ['B10', 'trigger 焦点环/a11y 退化', (s) => ({ ...s, usage: s.usage.replace(
-    '.accessibilityGroup(true).accessibilityText(this.title)', '.accessibilityGroup(true)') })]
+    '.accessibilityGroup(true).accessibilityText(this.title)', '.accessibilityGroup(true)') })],
+  ['B10', 'trigger hover 底退回 workspace_selection 实色', (s) => ({ ...s, usage: s.usage.replace(
+    "this.popupVisible || this.hovering ? $r('app.color.desktop_surface_hover') : Color.Transparent",
+    "this.popupVisible || this.hovering ? $r('app.color.workspace_selection') : Color.Transparent") })]
 ];
 
 export function selfTest(src) {

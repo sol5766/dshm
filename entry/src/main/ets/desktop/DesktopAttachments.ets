@@ -386,10 +386,10 @@ export struct DesktopAttachmentThumbnail {
     }
   }
 
-  /** ComposerAttachments.module.css:46 — .failureGlyph centres the error glyph over the dimmed picture. */
+  /** ComposerAttachments.module.css:46 + ComposerAttachments.tsx:107 — .failureGlyph centres the 16vp retry glyph over the dimmed picture. */
   @Builder
   private FailureGlyph() {
-    Image($r('app.media.dsh_action_card_warning')).key(this.nodeKey + '-failed').width(20).height(20)
+    Image($r('app.media.dsh_browser_refresh_outline')).key(this.nodeKey + '-failed').width(16).height(16)
       .supportSvg2(true).colorFilter($r('app.color.desktop_state_error_primary'))
       .draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
   }
@@ -536,6 +536,7 @@ function draftRailPage(width: number): number {
 @Component
 export struct DesktopDraftAttachmentRail {
   @Prop count: number = 0;
+  @Prop dark: boolean = false;
   @Prop @Watch('resetOwner') sessionId: string = '';
   @BuilderParam content: () => void = this.empty;
   private readonly scroll: Scroller = new Scroller();
@@ -544,7 +545,8 @@ export struct DesktopDraftAttachmentRail {
   private lastCount: number = 0;
   @State private left: boolean = false;
   @State private right: boolean = false;
-  @State private hoverDirection: number = 0;
+  @State private hoverLeft: boolean = false;
+  @State private hoverRight: boolean = false;
 
   @Builder
   empty() {}
@@ -581,17 +583,24 @@ export struct DesktopDraftAttachmentRail {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image(direction < 0 ? $r('app.media.dsh_browser_chevron_left_outline') :
         $r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14).supportSvg2(true)
-        .draggable(false).accessibilityLevel('no')
+        .colorFilter($r('app.color.desktop_surface_label_secondary')).draggable(false).accessibilityLevel('no')
     }.key(direction < 0 ? 'desktopDraftRailLeft' : 'desktopDraftRailRight')
-      .width(24).height(24).padding(0).borderRadius(Radius.PILL)
-      .backgroundColor(this.hoverDirection === direction ? $r('app.color.desktop_surface_hover_solid') :
+      .width(24).height(24).padding(0)
+      // AttachmentRail.module.css:88 + gradient-shadow-text.css:33-35：--dsw-elevation-panel 的 0.5px 环取
+      // border-l2-darkmode-thin（暗 desktop_hairline_l1、亮 desktop_hairline_l2），须在 borderRadius(PILL) 之前，否则真机直角。
+      .border({ width: DESKTOP_HAIRLINE_BORDER,
+        color: this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2') })
+      .borderRadius(Radius.PILL)
+      .backgroundColor((direction < 0 ? this.hoverLeft : this.hoverRight) ? $r('app.color.desktop_surface_hover_solid') :
         $r('app.color.desktop_surface_layer2'))
       .shadow({ radius: DESKTOP_ELEVATION_PANEL_RADIUS, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
         color: $r('app.color.desktop_surface_shadow_panel') })
       .accessibilityText(direction < 0 ? $r('app.string.desktop_pdf_previous_page') :
         $r('app.string.desktop_pdf_next_page'))
       .focusOnTouch(false).focusBox(desktopFocusBox()).hoverEffect(HoverEffect.None)
-      .onHover((active: boolean): void => { this.hoverDirection = active ? direction : 0; })
+      .onHover((active: boolean): void => {
+        if (direction < 0) { this.hoverLeft = active; } else { this.hoverRight = active; }
+      })
       .onClick((): void => { this.scroll.scrollBy(direction * draftRailPage(this.viewport), 0); })
   }
 

@@ -27,6 +27,7 @@ function contract(input, body) {
   assert.match(input, /\.height\(this.composerDockExtent\(\)\)\s*\.margin\(\{ top: 12 \}\)/);
   assert.ok(input.includes('.systemMaterial(inTabBar ? this.composerSystemMaterial : undefined)'));
   assert.ok(input.includes("this.sessionId + ':' + item.receiptId"));
+  assert.ok(input.includes('dark: this.sessionPanelDark()'), 'rail receives appearance for its elevation ring');
   for (const marker of [
     '.width(240).height(64).padding({ left: 12, right: 12 })',
     '.width(28).height(28)', 'Row({ space: 10 })', 'DESKTOP_RADIUS_LG',
@@ -44,8 +45,8 @@ function contract(input, body) {
 function contractThumbnail(input) {
   assert.ok(!input.includes('Text(this.thumbnailStatus()'), 'failed and pending states drop the text label');
   const glyph = input.slice(input.indexOf('private FailureGlyph('), input.indexOf('\n  }', input.indexOf('private FailureGlyph(')));
-  assert.match(glyph, /Image\(\$r\('app\.media\.dsh_action_card_warning'\)\)/);
-  assert.match(glyph, /\.width\(20\)\.height\(20\)/);
+  assert.match(glyph, /Image\(\$r\('app\.media\.dsh_browser_refresh_outline'\)\)/);
+  assert.match(glyph, /\.width\(16\)\.height\(16\)/);
   assert.match(glyph, /\.colorFilter\(\$r\('app\.color\.desktop_state_error_primary'\)\)/);
   assert.match(glyph, /\.accessibilityLevel\('no'\)/);
   assert.ok(input.includes('.opacity(this.thumbnailFailed ? 0.4 : 1)'), 'the failed picture dims to 0.4');
@@ -59,6 +60,31 @@ function contractThumbnail(input) {
     'image frame background is interactive-bg-hover in both composer and messages');
   assert.ok(input.includes('if (this.thumbnailFailed) {'), 'the failure glyph is stacked over the picture');
   assert.match(input, /if \(this\.thumbnailFailed\) \{\s*this\.FailureGlyph\(\)/, 'the glyph only mounts when the load failed');
+}
+
+// AttachmentRail.module.css:74-97 — arrows take label-secondary, a 0.5px border-l2-darkmode-thin ring and
+// independent per-direction hover so leaving one arrow cannot clear the other.
+function contractRail(input) {
+  const rail = input.slice(input.indexOf('export struct DesktopDraftAttachmentRail'),
+    input.indexOf('export struct DesktopAttachmentViewer'));
+  assert.ok(rail.includes('@Prop dark: boolean = false;'), 'rail tracks appearance for the darkmode-thin ring');
+  assert.ok(rail.includes('@State private hoverLeft: boolean = false;'), 'left arrow owns its hover slot');
+  assert.ok(rail.includes('@State private hoverRight: boolean = false;'), 'right arrow owns its hover slot');
+  assert.ok(!rail.includes('hoverDirection'), 'arrows never share a single hover slot');
+  const arrow = rail.slice(rail.indexOf('private PageButton('), rail.indexOf('\n  build()'));
+  assert.ok(arrow.includes(".width(14).height(14).supportSvg2(true)\n        .colorFilter($r('app.color.desktop_surface_label_secondary'))"),
+    'arrow glyph uses label-secondary (AttachmentRail.module.css .arrow color)');
+  assert.ok(arrow.includes(".backgroundColor((direction < 0 ? this.hoverLeft : this.hoverRight) ? $r('app.color.desktop_surface_hover_solid') :\n        $r('app.color.desktop_surface_layer2'))"),
+    'arrow background is input-major with hover-solid');
+  const ring = arrow.indexOf(".border({ width: DESKTOP_HAIRLINE_BORDER,\n        color: this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2') })");
+  assert.ok(ring >= 0, 'arrow keeps the elevation-panel 0.5px ring (border-l2-darkmode-thin: dark l1 / light l2)');
+  const pill = arrow.indexOf('.borderRadius(Radius.PILL)');
+  assert.ok(pill >= 0 && ring < pill, 'arrow border precedes borderRadius(PILL), otherwise ArkUI renders square corners');
+  assert.ok(arrow.indexOf('.borderRadius(') === pill && arrow.indexOf('.borderRadius(', pill + 1) < 0,
+    'arrow declares a single pill radius (no double radius)');
+  assert.ok(arrow.indexOf('.border(', ring + 1) < 0 && !arrow.includes('.borderWidth('), 'arrow has one border declaration');
+  assert.match(arrow, /\.onHover\(\(active: boolean\): void => \{\s*if \(direction < 0\) \{ this\.hoverLeft = active; \} else \{ this\.hoverRight = active; \}\s*\}\)/,
+    'each arrow only writes its own hover slot');
 }
 
 // ComposerAttachments.module.css:54-73 — pending = 2vp track inset 8/8/6 with a 35% brand bar.
@@ -658,6 +684,7 @@ contract(composer, card);
 composerChipBehavior(draftEditor);
 composerQuoteHoverBehavior();
 contractThumbnail(thumbnail);
+contractRail(cards);
 contractPending(thumbnail, cards);
 geometry();
 recallComposerPromptBehavior();
@@ -670,6 +697,7 @@ if (process.argv.includes('--self-test')) {
   for (const [before, after] of [
     ['bottom: 6', 'bottom: 12'], ['.margin({ bottom: 12 })', ''], ['.margin({ top: 12 })', ''],
     ['.width(240)', '.width(138)'], ['.width(28)', '.width(16)'], ['!this.focused', 'true'],
+    ['dark: this.sessionPanelDark()', ''],
     ["'conversation.input.attachments', area", "'wrong', area"]
   ]) assert.throws(() => contract(composer.replace(before, after), card.replace(before, after)), assert.AssertionError);
   for (const [before, after] of [
@@ -680,7 +708,8 @@ if (process.argv.includes('--self-test')) {
     [".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)",
       ".backgroundColor($r('app.color.workspace_panel')).clip(true).focusOnTouch(false)"],
     ['.opacity(this.thumbnailFailed ? 0.4 : 1)', '.opacity(1)'],
-    ['app.media.dsh_action_card_warning', 'app.media.dsh_dock_close_fill'],
+    ['app.media.dsh_browser_refresh_outline', 'app.media.dsh_dock_close_fill'],
+    ['.width(16).height(16)', '.width(20).height(20)'],
     [".colorFilter($r('app.color.desktop_state_error_primary'))", '.colorFilter($r(\'app.color.workspace_border\'))'],
     ["draggable(false).accessibilityLevel('no').hitTestBehavior(HitTestMode.None)",
       'draggable(false).hitTestBehavior(HitTestMode.None)'],
@@ -742,6 +771,27 @@ if (process.argv.includes('--self-test')) {
     assert.ok(mutated !== pane && assert.throws(() => composerQuoteHoverBehavior(mutated, true), assert.AssertionError, name) === undefined, 'mutation anchor: ' + name);
   }
   console.log('PASS ' + quoteMutations.length + ' quote preview hover/overlay mutations');
+  const railMutations = [
+    ['arrow colour', ".colorFilter($r('app.color.desktop_surface_label_secondary')).draggable(false).accessibilityLevel('no')",
+      ".draggable(false).accessibilityLevel('no')"],
+    ['arrow ring', 'color: this.dark ? $r(\'app.color.desktop_hairline_l1\') : $r(\'app.color.desktop_hairline_l2\') })',
+      "color: $r('app.color.desktop_hairline_l2') })"],
+    ['arrow hover slot', 'if (direction < 0) { this.hoverLeft = active; } else { this.hoverRight = active; }',
+      'this.hoverLeft = active; this.hoverRight = active;'],
+    ['arrow shared slot', '@State private hoverLeft: boolean = false;\n  @State private hoverRight: boolean = false;',
+      '@State private hoverDirection: number = 0;'],
+    ['arrow border after radius',
+      "      .border({ width: DESKTOP_HAIRLINE_BORDER,\n        color: this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2') })\n      .borderRadius(Radius.PILL)",
+      "      .borderRadius(Radius.PILL)\n      .border({ width: DESKTOP_HAIRLINE_BORDER,\n        color: this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2') })"],
+    ['arrow double radius', '      .borderRadius(Radius.PILL)\n      .backgroundColor((direction < 0',
+      '      .borderRadius(Radius.PILL).borderRadius(Radius.PILL)\n      .backgroundColor((direction < 0']
+  ];
+  for (const [name, before, after] of railMutations) {
+    const mutated = cards.replace(before, after);
+    assert.ok(mutated !== cards && assert.throws(() => contractRail(mutated), assert.AssertionError, name) === undefined,
+      'rail mutation anchor: ' + name);
+  }
+  console.log('PASS ' + railMutations.length + ' attachment rail arrow mutations');
   console.log('PASS seven attachment layout and interaction mutations');
   console.log('PASS eight attachment failure-state mutations');
   console.log('PASS eight attachment pending-state mutations');

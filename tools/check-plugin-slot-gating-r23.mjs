@@ -143,8 +143,42 @@ export function judge(t) {
       '✗ addMenu：R17/20 split 右段锚点回退');
     need(addMenu.includes(".accessibilityGroup(false).accessibilityLevel('yes')"),
       '✗ addMenu：R20 添加分组读屏语义回退');
-    need(countOf(addMenu, '.focusBox(desktopFocusBox()).focusOnTouch(false)') >= 3,
-      '✗ addMenu：焦点环（split 两段按钮 + 弹层菜单行）回退');
+    // R400/R411/R413：split 两段按钮各自保留 desktopFocusBox + focusOnTouch(false)；
+    // 弹层菜单行去蓝环（strokeWidth 0）但必须保留 hover / 仅键盘模态的焦点填色。
+    need(countOf(addMenu, '.focusBox(desktopFocusBox()).focusOnTouch(false)') === 2,
+      '✗ addMenu：split 两段按钮应恰好各保留一处 desktopFocusBox + focusOnTouch(false)（共 2 处）');
+    const splitLeft = slice(addMenu, ".key('desktopPluginOpenInstall')", [".key('desktopPluginAddMore')"]);
+    need(splitLeft !== undefined, '✗ addMenu：找不到 split 左段按钮');
+    if (splitLeft !== undefined) {
+      need(countOf(splitLeft, '.focusBox(desktopFocusBox()).focusOnTouch(false)') === 1,
+        '✗ addMenu：split 左段按钮丢失 desktopFocusBox 焦点环 + focusOnTouch(false)');
+      need(!splitLeft.includes('strokeWidth: LengthMetrics.vp(0)'),
+        '✗ addMenu：split 左段按钮焦点环被去掉（strokeWidth 0）');
+    }
+    const splitRight = slice(addMenu, ".key('desktopPluginAddMore')", ['.bindPopup(this.open,']);
+    need(splitRight !== undefined, '✗ addMenu：找不到 split 右段按钮');
+    if (splitRight !== undefined) {
+      need(countOf(splitRight, '.focusBox(desktopFocusBox()).focusOnTouch(false)') === 1,
+        '✗ addMenu：split 右段按钮丢失 desktopFocusBox 焦点环 + focusOnTouch(false)');
+      need(!splitRight.includes('strokeWidth: LengthMetrics.vp(0)'),
+        '✗ addMenu：split 右段按钮焦点环被去掉（strokeWidth 0）');
+    }
+    const menuRow = slice(addMenu, 'private MenuRow(', ['private popupWidth()']);
+    need(menuRow !== undefined, '✗ addMenu：找不到 MenuRow 弹层行构建器');
+    if (menuRow !== undefined) {
+      need(countOf(menuRow, '.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)') === 1,
+        '✗ addMenu：弹层菜单行必须使用 focusBox strokeWidth 0 + focusOnTouch(false)（无蓝环）');
+      need(!menuRow.includes('desktopFocusBox()'),
+        '✗ addMenu：弹层菜单行回退到 desktopFocusBox 焦点环（蓝环）');
+      need(squash(menuRow).includes(
+        "(this.hoverRow === id || this.focusRow === id) && this.rowEnabled(creatorRow) ? $r('app.color.desktop_surface_hover') : Color.Transparent"),
+        '✗ addMenu：弹层菜单行丢失 hover / 键盘焦点 desktop_surface_hover 填色');
+    }
+    need(addMenu.includes('private noteKeyboardNavigation(): void {') &&
+      squash(addMenu).includes("if (this.focusedRowKey !== '') { this.focusRow = this.focusedRowKey; }"),
+      '✗ addMenu：弹层键盘模态入口回退（noteKeyboardNavigation 未补亮 focusRow）');
+    need(addMenu.includes('if (this.keyboard) { this.focusRow = id; }'),
+      '✗ addMenu：弹层行焦点填色回退（仅键盘模态点亮 focusRow）');
     need(addMenu.includes('.bindPopup(this.open,'),
       '✗ addMenu：弹层绑定回退');
   }
@@ -263,7 +297,31 @@ function main() {
 
     const noFocus = clone();
     noFocus.addMenu = rep(noFocus.addMenu, '.focusBox(desktopFocusBox()).focusOnTouch(false)', '');
-    expectFail('R17/20 回退：AddMenu 焦点环丢失', noFocus);
+    expectFail('R17/20 回退：AddMenu split 焦点环全部丢失', noFocus);
+
+    const noLeftRing = clone();
+    noLeftRing.addMenu = rep(noLeftRing.addMenu,
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n        .accessibilityText($r('app.string.desktop_plugin_install_add'))",
+      ".accessibilityText($r('app.string.desktop_plugin_install_add'))");
+    expectFail('R411/R413 回退：split 左段按钮 desktopFocusBox 焦点环丢失', noLeftRing);
+
+    const noRightRing = clone();
+    noRightRing.addMenu = rep(noRightRing.addMenu,
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n        .accessibilityText($r('app.string.desktop_plugin_add_method'))",
+      ".accessibilityText($r('app.string.desktop_plugin_add_method'))");
+    expectFail('R411/R413 回退：split 右段按钮 desktopFocusBox 焦点环丢失', noRightRing);
+
+    const popupBlueRing = clone();
+    popupBlueRing.addMenu = rep(popupBlueRing.addMenu,
+      '.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)',
+      '.focusBox(desktopFocusBox()).focusOnTouch(false)');
+    expectFail('R400/R411/R413 回退：弹层菜单行回退为 desktopFocusBox 蓝环', popupBlueRing);
+
+    const popupNoKeyboardFill = clone();
+    popupNoKeyboardFill.addMenu = rep(popupNoKeyboardFill.addMenu,
+      '(this.hoverRow === id || this.focusRow === id) && this.rowEnabled(creatorRow)',
+      'this.hoverRow === id && this.rowEnabled(creatorRow)');
+    expectFail('R400 回退：弹层菜单行丢失键盘焦点填色', popupNoKeyboardFill);
 
     const noSplit = clone();
     noSplit.addMenu = rep(noSplit.addMenu, ".key('desktopPluginAddMore').id('desktopPluginAddMore')", '');
@@ -273,7 +331,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log(`自检通过：${mutationCount} 个变异体全部判红（旧无门控 / 旧 hasThirdParty / 缓存失效 / 旧无 epoch / R17·20·21 回退）`);
+    console.log(`自检通过：${mutationCount} 个变异体全部判红（旧无门控 / 旧 hasThirdParty / 缓存失效 / 旧无 epoch / R17·20·21 回退 / R400·411·413 焦点环与键盘填色回退）`);
     return;
   }
 

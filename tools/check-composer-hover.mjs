@@ -116,6 +116,7 @@ export function verify(source) {
   }
   try { checkEditorAndPermission(source); } catch (error) { problems.push(error.message); }
   try { checkSubmitStates(source); } catch (error) { problems.push(error.message); }
+  try { checkHeaderToolbar(source); } catch (error) { problems.push(error.message); }
   // 离开窗口/触屏接管必须清状态。
   const hookStart = source.indexOf('private readonly onHoverPointer');
   if (hookStart < 0) {
@@ -149,6 +150,67 @@ export function verify(source) {
     }
   }
   return problems;
+}
+
+// 会话标题行 / 工具钮 / 更多 / 环境开关 / 定时任务 / 右坞开关：圆角、色值、hover/focus/禁用与间距。
+// 基线：ConversationRoot.module.css:143-190/200-206、Button.module.css:18-48、ContextMenu Button.module.css:36-48、
+// SessionPanelToggle.module.css:17-37、ScheduleCatalogAction.module.css:10-39、ExpandButton.module.css:1-12。
+function headerMethod(source, name) {
+  const start = source.indexOf('  private ' + name + '(');
+  assert.ok(start >= 0, '找不到 header 方法 ' + name);
+  return source.slice(start, source.indexOf('\n  }', start) + 4);
+}
+
+function checkHeaderToolbar(source) {
+  const titleAt = source.indexOf(".key('desktopConversationTitleMenu')");
+  assert.ok(titleAt > 0, '找不到会话标题锚点');
+  assert.ok(source.slice(titleAt - 160, titleAt).includes('.constraintSize({ maxWidth: 220 })'),
+    '标题 crumb 缺少 max-width 220（ConversationRoot.module.css:143-157）');
+  const marginFrom = '.margin({ left: this.showAgentPreset() ? 20 - (this.compactHeader ? 8 : 10) :\n          (this.compactHeader ? 8 : 10) + 20 })';
+  assert.ok(source.includes(marginFrom), '标题簇→工具组间距未按 CSS 盒模型换算（空 headerActions 仍占一个 gap，headerUtilities margin-left 20）');
+  for (const preset of [false, true]) for (const compact of [false, true]) {
+    const gap = compact ? 8 : 10;
+    const left = preset ? 20 - gap : gap + 20;
+    assert.equal(gap + left, preset ? 20 : 2 * gap + 20, '标题簇间距 preset=' + preset + ' compact=' + compact);
+  }
+  const moreAt = source.indexOf(".key('desktopSessionMore')");
+  assert.ok(moreAt > 0, '找不到更多菜单锚点');
+  const more = source.slice(moreAt - 500, source.indexOf('.bindMenu(this.sessionMenu()', moreAt));
+  for (const fragment of ['.borderRadius(DESKTOP_RADIUS_SM)', '.hoverEffect(HoverEffect.None)',
+    ".colorFilter($r('app.color.desktop_surface_label_secondary'))", ".controlHover('headerMore', hovered)",
+    "this.headerUtilityHovered('headerMore', this.snapshot?.loading === false)", '.opacity(this.snapshot?.loading === false ? 1 : 0.4)']) {
+    assert.ok(more.includes(fragment), '更多菜单按钮（sm ghost）：' + fragment);
+  }
+  const panelAt = source.indexOf('.key(SESSION_PANEL_TOGGLE_ID)');
+  const panel = source.slice(panelAt, source.indexOf('.onClick((): void => { this.toggleSessionPanel(); })', panelAt));
+  for (const fragment of ['.borderRadius(DESKTOP_RADIUS_SM)', '.hoverEffect(HoverEffect.None)', '.backgroundColor(this.sessionPanelToggleFill())',
+    ".controlHover('headerPanel', hovered)", '.opacity(this.canShowSessionPanel() ? 1 : 0.4)', '.enabled(this.canShowSessionPanel())']) {
+    assert.ok(panel.includes(fragment), '环境面板开关：' + fragment);
+  }
+  const scheduleAt = source.indexOf(".key('desktopSessionScheduleChip')");
+  const schedule = source.slice(scheduleAt, source.indexOf('.accessibilityText(this.scheduleChipLabel())', scheduleAt));
+  for (const fragment of ['.borderRadius(28)', '.hoverEffect(HoverEffect.None)', ".controlHover('headerSchedule', hovered)", '.onFocus(', '.onBlur(']) {
+    assert.ok(schedule.includes(fragment), '定时任务 chip：' + fragment);
+  }
+  const glyphStart = source.indexOf('  private SessionPanelGlyph()');
+  assert.ok(source.slice(glyphStart, glyphStart + 900).includes(".colorFilter(this.sessionPanelShown() ? $r('app.color.desktop_surface_label_primary') :"),
+    '环境面板图标未按展开态升到 label-primary / 收起态 label-secondary');
+  // 行为回放：hover 判定与展开/收起/禁用/悬停的铺底档位。
+  const hoverFn = new (runInNewContext(stripTypeScriptTypes('(class Header { ' + headerMethod(source, 'headerUtilityHovered') + ' })')))();
+  assert.equal(hoverFn.headerUtilityHovered.call({ hoverPointer: true, hoveredControl: 'headerMore' }, 'headerMore', true), true);
+  assert.equal(hoverFn.headerUtilityHovered.call({ hoverPointer: true, hoveredControl: 'headerMore' }, 'headerMore', false), false, '禁用态不得铺 hover');
+  assert.equal(hoverFn.headerUtilityHovered.call({ hoverPointer: false, hoveredControl: 'headerMore' }, 'headerMore', true), false);
+  assert.equal(hoverFn.headerUtilityHovered.call({ hoverPointer: true, hoveredControl: 'other' }, 'headerMore', true), false);
+  const fill = new (runInNewContext(stripTypeScriptTypes('(class Header { ' + headerMethod(source, 'sessionPanelToggleFill') + ' })'), {
+    Color: { Transparent: 'transparent' }, $r: key => key.split('.').pop()
+  }))();
+  for (const [available, shown, hovered, token] of [
+    [false, false, true, 'transparent'], [true, false, false, 'transparent'], [true, false, true, 'desktop_surface_hover'],
+    [true, true, false, 'desktop_surface_hover'], [true, true, true, 'desktop_surface_active']
+  ]) {
+    const state = { canShowSessionPanel: () => available, sessionPanelShown: () => shown, headerUtilityHovered: () => hovered };
+    assert.equal(fill.sessionPanelToggleFill.call(state), token, '环境开关铺底 available=' + available + ' shown=' + shown + ' hovered=' + hovered);
+  }
 }
 
 // 直接回放 ArkTS 的条件和属性值，避免把相邻按钮的同名样式当作发送钮行为。
@@ -284,6 +346,27 @@ function selfTest(source) {
         'return !this.blankHeaderChrome()') },
     { name: '右侧栏展开按钮缺悬停状态', expect: 'atLeastOne',
       mutated: source.replace("this.controlHover('headerDock', hovered)", '') },
+    { name: '右侧栏展开按钮丢失圆角', expect: 'atLeastOne',
+      mutated: source.replace('.margin({ right: -16 }).borderRadius(DESKTOP_RADIUS_SM)', '.margin({ right: -16 })') },
+    { name: '更多按钮丢失 hover 接线', expect: 'atLeastOne',
+      mutated: source.replace(".onHover((hovered: boolean): void => { this.controlHover('headerMore', hovered); })", '') },
+    { name: '更多按钮禁用不淡化', expect: 'atLeastOne',
+      mutated: source.replace('.opacity(this.snapshot?.loading === false ? 1 : 0.4)', '') },
+    { name: '环境开关禁用不淡化', expect: 'atLeastOne',
+      mutated: source.replace('.opacity(this.canShowSessionPanel() ? 1 : 0.4)', '') },
+    { name: '环境开关展开悬停退回 hover 档', expect: 'atLeastOne',
+      mutated: source.replace("hovered ? $r('app.color.desktop_surface_active') : $r('app.color.desktop_surface_hover')",
+        "hovered ? $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_hover')") },
+    { name: '环境开关禁用仍铺 hover 底', expect: 'atLeastOne',
+      mutated: source.replace('if (!this.canShowSessionPanel()) { return Color.Transparent; }', '') },
+    { name: '标题 crumb 丢失 220 上限', expect: 'atLeastOne',
+      mutated: source.replace('            .constraintSize({ maxWidth: 220 })\n', '') },
+    { name: '标题簇间距回退 margin-left 10', expect: 'atLeastOne',
+      mutated: source.replace(".margin({ left: this.showAgentPreset() ? 20 - (this.compactHeader ? 8 : 10) :\n          (this.compactHeader ? 8 : 10) + 20 })",
+        '.margin({ left: 10 })') },
+    { name: '定时任务 chip 退回直角', expect: 'atLeastOne',
+      mutated: source.replace(".key('desktopSessionScheduleChip').width(28).height(28).padding(0).margin({ left: 4 }).focusOnTouch(false)\n    .borderRadius(28)",
+        ".key('desktopSessionScheduleChip').width(28).height(28).padding(0).margin({ left: 4 }).focusOnTouch(false)") },
     { name: '禁用发送按钮再次淡化', expect: 'atLeastOne',
       mutated: source.replace(".enabled(!this.primaryDisabled())", ".opacity(0.4).enabled(!this.primaryDisabled())") },
     { name: '工作区限制提示在窄栏消失', expect: 'atLeastOne',

@@ -373,7 +373,7 @@ struct DesktopChatUsagePill {
             this.Content()
           }.height(this.triggerHeight).padding(0).borderRadius(Radius.S).flexShrink(1).focusBox(desktopFocusBox()).focusOnTouch(false)
             .accessibilityGroup(true).accessibilityText(this.title)
-            .backgroundColor(this.popupVisible || this.hovering ? $r('app.color.workspace_selection') : Color.Transparent)
+            .backgroundColor(this.popupVisible || this.hovering ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .onFocus((): void => { this.focusChanged(true); })
             .onBlur((): void => { this.focusChanged(false); })
             .onClick((): void => { this.toggleDetails(); })

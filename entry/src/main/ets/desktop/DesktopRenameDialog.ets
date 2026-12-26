@@ -140,10 +140,11 @@ export struct DesktopRenameDialog {
     Column({ space: 20 }) {
       Row({ space: 8 }) {
         Text(this.dialogTitle()).key(this.titleKey)
-          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium).layoutWeight(1)
+          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-            .colorFilter($r('sys.color.font_secondary'))
+            .colorFilter($r('app.color.desktop_surface_label_secondary'))
         }.width(28).height(28).padding(0).borderRadius(Radius.S).enabled(!this.pending)
           .backgroundColor(this.closeHovered && !this.pending ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .focusBox(desktopFocusBox()).focusOnTouch(false)

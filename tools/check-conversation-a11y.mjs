@@ -55,6 +55,16 @@ function controlChain(text, anchor, limit = 1600) {
   return text.slice(start, end);
 }
 
+/** 精确截出会话头标题行：从标题簇 Row 起点到 `.headerBlank` 分支注释之前（不按定长截断）。 */
+function headerBlock(text) {
+  const startAnchor = 'Row({ space: this.compactHeader ? 8 : 10 }) {';
+  const endAnchor = '// 空白会话走 .headerBlank';
+  const start = text.indexOf(startAnchor);
+  const end = text.indexOf(endAnchor, start + startAnchor.length);
+  if (start < 0 || end < 0 || end <= start) { return ''; }
+  return text.slice(start, end);
+}
+
 /** 取方法体：从 `signature` 起，到下一个 2 空格缩进的 `}` 结束（仓库门禁 sliceMethod 同款约定）。 */
 function methodBody(text, prefix) {
   const start = text.indexOf(prefix);
@@ -378,8 +388,12 @@ export function judge(src) {
   need('HEAD', /top: 10, bottom: this\.blankHeaderChrome\(\) \? 0 : 10,[\s\S]{0,220}left: 20, right: 28/.test(text) &&
     !text.includes('left: this.compactHeader ? 8 : 20'),
     '会话头内距回退（WebUI .header 固定 left 20 / right 28，禁止窄宽压到 8）');
-  need('HEAD', text.includes('        .margin({ left: 10 })\n      }\n      // 空白会话走 .headerBlank') &&
-    !text.includes('this.compactHeader ? 16 : 10'),
+  // WebUI .titleCluster gap 10（≤460 为 8），.headerUtilities margin-left 20；原生共用外层 Row gap：
+  // 有预设时补 20 - gap，无预设时保留空 headerActions 的 gap 再补 20（R391）。
+  const header = headerBlock(text);
+  need('HEAD', header.length > 0, '会话头标题行锚点缺失，无法校验工具组 margin-left');
+  need('HEAD', header.includes('        .margin({ left: this.showAgentPreset() ? 20 - (this.compactHeader ? 8 : 10) :\n          (this.compactHeader ? 8 : 10) + 20 })') &&
+    !header.includes('.margin({ left: 10 })') && !header.includes('this.compactHeader ? 16 : 10'),
     '会话头工具组 margin-left 回退（WebUI headerUtilities margin-left 20 = gap 10 + 10，禁止窄宽改成 16）');
   need('HEAD', text.includes(".key('desktopConversationTabs').height(25).width('100%').padding({ left: 28 })") &&
     !text.includes('this.compactHeader ? 8 : 28'),
@@ -695,8 +709,8 @@ function main() {
     },
     {
       name: 'R7-5 #15 工具组 margin 回退 16',
-      mutate: s => s.replace('        .margin({ left: 10 })\n      }\n      // 空白会话走 .headerBlank',
-        '        .margin({ left: this.compactHeader ? 16 : 10 })\n      }\n      // 空白会话走 .headerBlank'),
+      mutate: s => s.replace('        .margin({ left: this.showAgentPreset() ? 20 - (this.compactHeader ? 8 : 10) :\n          (this.compactHeader ? 8 : 10) + 20 })',
+        '        .margin({ left: this.compactHeader ? 16 : 10 })'),
       expect: /margin-left 回退/
     },
     {

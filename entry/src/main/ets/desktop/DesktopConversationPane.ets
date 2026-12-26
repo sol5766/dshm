@@ -1167,6 +1167,7 @@ export struct DesktopConversationPane {
    * 所以与侧栏 chrome 同一套受控铺底（`hoverPointer` 过滤触屏，见 :499 的 onHoverPointer）。
    */
   @State private hoveredControl: string = '';
+  @State private scheduleChipFocused: boolean = false;
   @State private touchedActionRow: string = '';
   @State private planCardHover: string = '';
   private revealedRows?: DesktopTranscriptRow[];
@@ -2767,6 +2768,16 @@ export struct DesktopConversationPane {
     }
   }
 
+  /** WebUI SessionPanelToggle.module.css:17-37：展开静置 interactive-bg-hover、悬停 interactive-bg-active；收起悬停 hover；禁用不铺底。 */
+  private sessionPanelToggleFill(): ResourceColor {
+    if (!this.canShowSessionPanel()) { return Color.Transparent; }
+    const hovered: boolean = this.headerUtilityHovered('headerPanel', true);
+    if (this.sessionPanelShown()) {
+      return hovered ? $r('app.color.desktop_surface_active') : $r('app.color.desktop_surface_hover');
+    }
+    return hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
   private sessionPanelRunningDescription(): string {
     if (this.sessionPanelShown()) { return ''; }
     const subagents = this.sessionPanelCountLabel($r('app.string.desktop_subagent_panel_running'), this.sessionPanelSubagentCounts.active);
@@ -2781,6 +2792,8 @@ export struct DesktopConversationPane {
       // （SessionPanelToggle.module.css:9-16）。
       Image($r('app.media.dsh_session_environment_outline')).width(16).height(16)
         .supportSvg2(true).accessibilityLevel('no')
+        .colorFilter(this.sessionPanelShown() ? $r('app.color.desktop_surface_label_primary') :
+          $r('app.color.desktop_surface_label_secondary'))
       if (!this.sessionPanelShown() && (this.sessionPanelJobCount > 0 || this.sessionPanelSubagentCounts.active > 0)) {
         // 角标 6px 落在 28 按钮的 (5,5)：28 钮里居中一个 24 盒，盒内偏移 = 5 - 2 = 3
         // （SessionPanelToggle.module.css:51-60）。
@@ -7797,7 +7810,8 @@ export struct DesktopConversationPane {
     Column() {
       if (this.attachments.length > 0) {
         Column() {
-          DesktopDraftAttachmentRail({ sessionId: this.sessionId, count: this.attachments.length }) {
+          DesktopDraftAttachmentRail({ sessionId: this.sessionId, count: this.attachments.length,
+            dark: this.sessionPanelDark() }) {
             ForEach(this.attachments, (item: DesktopDraftAttachment) => {
               DesktopDraftAttachmentCard({
                 receiptId: item.receiptId, filename: item.name, sizeText: item.picture ? '' : desktopQueueFileSize(item.bytes),
@@ -8181,13 +8195,29 @@ export struct DesktopConversationPane {
    * 28×28 图标钮、16 的时钟 glyph、margin-left 4；语义只走 accessibilityText（带条数），
    * 0 条不挂载、不占位。点击聚焦「下次运行最早」的那条任务详情。
    */
+  private headerUtilityHovered(key: string, enabled: boolean): boolean {
+    return enabled && this.hoverPointer && this.hoveredControl === key;
+  }
+
+  private scheduleChipEmphasized(): boolean {
+    return this.headerUtilityHovered('headerSchedule', true) || this.scheduleChipFocused;
+  }
+
   @Builder
   private SessionScheduleChip() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      // WebUI ScheduleCatalogAction.module.css:10-39 `.trigger`：28 圆钮、label-tertiary；hover / focus-visible 铺 hover 底并升 label-secondary。
       Image($r('app.media.dsh_clock_outline')).width(16).height(16).supportSvg2(true)
+        .colorFilter(this.scheduleChipEmphasized() ? $r('app.color.desktop_surface_label_secondary') :
+          $r('app.color.desktop_surface_label_tertiary'))
         .accessibilityLevel('no')
     }
     .key('desktopSessionScheduleChip').width(28).height(28).padding(0).margin({ left: 4 }).focusOnTouch(false)
+    .borderRadius(28).hoverEffect(HoverEffect.None)
+    .backgroundColor(this.scheduleChipEmphasized() ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+    .onHover((hovered: boolean): void => { this.controlHover('headerSchedule', hovered); })
+    .onFocus((): void => { if (!this.scheduleChipFocused) { this.scheduleChipFocused = true; } })
+    .onBlur((): void => { if (this.scheduleChipFocused) { this.scheduleChipFocused = false; } })
     .focusBox(desktopFocusBox())
     .accessibilityText(this.scheduleChipLabel())
     .onClick((): void => {
@@ -8231,6 +8261,8 @@ export struct DesktopConversationPane {
           Text(this.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(20)
             .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.M)
+            // WebUI ConversationRoot.module.css:143-157 `.crumb{max-width:220px}`。
+            .constraintSize({ maxWidth: 220 })
             .visibility(this.blankHeaderChrome() ? Visibility.Hidden : Visibility.Visible)
             .key('desktopConversationTitleMenu').id(this.composerFocusId + '-title')
             // Visibility.Hidden 仍可能被纳入 Tab 序列（见 DesktopBrowserPane Go 钮）：空白会话标题必须不可聚焦。
@@ -8276,7 +8308,10 @@ export struct DesktopConversationPane {
                   this.SessionPanelGlyph()
                 }.key(SESSION_PANEL_TOGGLE_ID).id(SESSION_PANEL_TOGGLE_ID).width(28).height(28).padding(0).focusOnTouch(false)
                   .focusBox(desktopFocusBox())
-                  .backgroundColor(this.sessionPanelShown() ? $r('app.color.workspace_selection') : Color.Transparent)
+                  .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+                  .backgroundColor(this.sessionPanelToggleFill())
+                  .onHover((hovered: boolean): void => { this.controlHover('headerPanel', hovered); })
+                  .opacity(this.canShowSessionPanel() ? 1 : 0.4)
                   .enabled(this.canShowSessionPanel()).accessibilitySelected(this.sessionPanelShown())
                   .accessibilityDescription(this.sessionPanelRunningDescription())
                   .accessibilityText(!this.canShowSessionPanel() ? $r('app.string.desktop_session_environment_unavailable') :
@@ -8287,22 +8322,36 @@ export struct DesktopConversationPane {
               }
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Image($r('app.media.dsh_file_folder')).width(18).height(18).supportSvg2(true)
+                  .colorFilter($r('app.color.desktop_surface_label_secondary'))
               }
                 .key('desktopWorkspaceFiles').width(28).height(28).padding(0).focusOnTouch(false)
                 .focusBox(desktopFocusBox())
+                .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+                .backgroundColor(this.headerUtilityHovered('headerFiles', true) ?
+                  $r('app.color.desktop_surface_hover') : Color.Transparent)
+                .onHover((hovered: boolean): void => { this.controlHover('headerFiles', hovered); })
                 .accessibilityText(this.conversationCopy.workspaceFiles).accessibilitySelected(this.filesOpen).onClick(this.onFiles)
               if (this.snapshot?.timeline !== undefined) {
                 Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                   Image($r('app.media.dsh_timeline_icon')).width(16).height(16)
                     .supportSvg2(true).accessibilityLevel('no')
+                    .colorFilter($r('app.color.desktop_surface_label_secondary'))
                 }.key('desktopConversationTimeline').width(28).height(28).padding(0).focusOnTouch(false)
                   .focusBox(desktopFocusBox())
+                  .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+                  .backgroundColor(this.headerUtilityHovered('headerTimeline', true) ?
+                    $r('app.color.desktop_surface_hover') : Color.Transparent)
+                  .onHover((hovered: boolean): void => { this.controlHover('headerTimeline', hovered); })
                   .accessibilityText($r('app.string.desktop_timeline_title')).accessibilitySelected(this.timelineOpen)
                   .onClick(this.onTimeline)
               }
               Button(this.conversationCopy.terminal, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                 .constraintSize({ minWidth: 40, maxWidth: 96 }).height(28).padding({ left: 4, right: 4 }).focusOnTouch(false)
                 .focusBox(desktopFocusBox())
+                .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+                .backgroundColor(this.headerUtilityHovered('headerTerminal', true) ?
+                  $r('app.color.desktop_surface_hover') : Color.Transparent)
+                .onHover((hovered: boolean): void => { this.controlHover('headerTerminal', hovered); })
                 .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
                 .accessibilitySelected(this.terminalOpen)
                 .onClick(this.onTerminal)
@@ -8311,9 +8360,14 @@ export struct DesktopConversationPane {
                 Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                   Image($r('app.media.dsh_cordis_plugin_outline')).width(16).height(16).supportSvg2(true)
                     .accessibilityLevel('no')
+                    .colorFilter($r('app.color.desktop_surface_label_secondary'))
                 }.key('desktopSessionPluginTools').width(28).height(28).padding(0).focusOnTouch(false)
                   .focusBox(desktopFocusBox())
-                  .backgroundColor(this.pluginToolsOpen ? $r('app.color.workspace_selection') : Color.Transparent)
+                  .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+                  .backgroundColor(this.pluginToolsOpen ? $r('app.color.desktop_surface_active') :
+                    this.headerUtilityHovered('headerPluginTools', true) ?
+                      $r('app.color.desktop_surface_hover') : Color.Transparent)
+                  .onHover((hovered: boolean): void => { this.controlHover('headerPluginTools', hovered); })
                   .accessibilitySelected(this.pluginToolsOpen)
                   .accessibilityText($r('app.string.desktop_native_plugin_session_title'))
                   .onClick((): void => { this.togglePluginTools(); })
@@ -8324,8 +8378,13 @@ export struct DesktopConversationPane {
               // 改成图标按钮后标题拿回整段宽度，语义仍由 accessibilityText 提供。
               Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
                 Image($r('app.media.dsh_browser_link_outline')).width(16).height(16).supportSvg2(true)
+                  .colorFilter($r('app.color.desktop_surface_label_secondary'))
               }.key('desktopOpenCompatSession').width(28).height(28).padding(0).focusOnTouch(false)
                 .focusBox(desktopFocusBox())
+                .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+                .backgroundColor(this.headerUtilityHovered('headerWeb', true) ?
+                  $r('app.color.desktop_surface_hover') : Color.Transparent)
+                .onHover((hovered: boolean): void => { this.controlHover('headerWeb', hovered); })
                 .accessibilityText($r('app.string.desktop_experiment_open_web')).onClick(this.onWeb)
             }
             if (!this.embedded && !this.blankHeaderChrome() && this.scheduleTaskIds.length > 0) {
@@ -8333,10 +8392,17 @@ export struct DesktopConversationPane {
             }
             // WebUI 的 .headerMenuButton svg 是 15×15（ConversationRoot.module.css:203-206），钮 28。
             Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              // WebUI context-menu/Button.module.css:38-48 + primitives/Button.module.css:28-48 `.toolbar`：sm ghost 钮，28×28、radius-sm 8、label-secondary；
+              // 禁用 opacity 0.4 且不铺 hover（:18-21 / :46-48）。
               Image($r('app.media.dsh_session_ellipsis')).width(15).height(15).supportSvg2(true).draggable(false)
-                .accessibilityLevel('no')
+                .colorFilter($r('app.color.desktop_surface_label_secondary')).accessibilityLevel('no')
             }.key('desktopSessionMore').width(28).height(28).padding(0).focusOnTouch(false)
               .focusBox(desktopFocusBox())
+              .borderRadius(DESKTOP_RADIUS_SM).hoverEffect(HoverEffect.None)
+              .backgroundColor(this.headerUtilityHovered('headerMore', this.snapshot?.loading === false) ?
+                $r('app.color.desktop_surface_hover') : Color.Transparent)
+              .onHover((hovered: boolean): void => { this.controlHover('headerMore', hovered); })
+              .opacity(this.snapshot?.loading === false ? 1 : 0.4)
               .accessibilityText($r('app.string.a11y_more_session_actions')).enabled(this.snapshot?.loading === false)
               .bindMenu(this.sessionMenu(), desktopMenuOptions(Placement.BottomRight))
           }
@@ -8357,9 +8423,10 @@ export struct DesktopConversationPane {
               .accessibilitySelected(this.rightDockOpen).onClick(this.onRightDock)
           }
         }
-        // 外层 Row 的 gap 固定 10（≤460 时 8，对应 .headerActions gap），这里补齐到 WebUI
-        // .headerUtilities 的 margin-left 20（ConversationRoot.module.css:184-190），组内统一 8。
-        .margin({ left: 10 })
+        // WebUI ConversationRoot.module.css:91-102/171-190：titleCluster gap 10（≤460 时 8），其内 headerActions
+        // 即使为空仍是 flex 项占一个 gap；headerUtilities 另有 margin-left 20。组内统一 8。
+        .margin({ left: this.showAgentPreset() ? 20 - (this.compactHeader ? 8 : 10) :
+          (this.compactHeader ? 8 : 10) + 20 })
       }
       // 空白会话走 .headerBlank：10 内边距 + 30 标题行 = 40，且不补下内边距、不画分隔线（同文件:38-45）。
       .width('100%').height(this.blankHeaderChrome() ? 40 : 50)

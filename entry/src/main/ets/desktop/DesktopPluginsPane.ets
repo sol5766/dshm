@@ -11,7 +11,8 @@ import { DesktopHostActions, desktopHostItems, desktopLocalizedText } from './De
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox } from './DesktopGeneralSwitch';
 import type { DesktopPluginDetailImageLoader } from './DesktopHostActions';
-import { desktopMenuOptions } from './DesktopMenuOptions';
+import { desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
+import type { DesktopSettingsChoiceItem } from './DesktopMenuOptions';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
 import { DesktopMenuRows } from './DesktopMenuList';
 import type { DesktopMenuEntry } from './DesktopMenuList';
@@ -7543,13 +7544,15 @@ export struct DesktopPluginsPane {
     .padding({ left: 0, right: this.pageInset(), top: 4, bottom: 4 })
   }
 
-  private pluginSecondaryMenuItems(): MenuElement[] {
+  private pluginSecondaryMenuItems(): DesktopSettingsChoiceItem[] {
+    // WebUI `MenuRow.tsx:48-51` / `Menu.module.css:335-338`：选中勾选是尾随 `.check`（label-primary），
+    // 复用 desktopSettingsChoiceMenu 的真实 MenuItem.endIcon 尾标，不放行首 icon。
     return [
-      { value: $r('app.string.desktop_plugin_list_running'),
-        icon: this.tab === 'entries' ? $r('app.media.dsh_dock_check') : undefined,
+      { key: 'desktopPluginSecondaryEntries', label: $r('app.string.desktop_plugin_list_running'),
+        selected: this.tab === 'entries',
         action: (): void => { this.selectSecondaryPage('entries'); } },
-      { value: $r('app.string.desktop_plugin_settings_plugin_configuration'),
-        icon: this.tab === 'settings' ? $r('app.media.dsh_dock_check') : undefined,
+      { key: 'desktopPluginSecondarySettings', label: $r('app.string.desktop_plugin_settings_plugin_configuration'),
+        selected: this.tab === 'settings',
         action: (): void => { this.selectSecondaryPage('settings'); } }
     ];
   }
@@ -7574,10 +7577,12 @@ export struct DesktopPluginsPane {
     .backgroundColor(this.hoverPointer && !this.busy && this.primaryHover === 'pluginPageMenu' ?
       $r('app.color.desktop_surface_hover') : Color.Transparent)
     .enabled(!this.busy).focusable(!this.busy)
+    // WebUI `PluginManagerPage.module.css:669-672` `.iconButton:disabled{opacity:.5}`。
+    .opacity(this.busy ? 0.5 : 1)
     .focusBox(desktopFocusBox()).focusOnTouch(false)
     .stateEffect(false).hoverEffect(HoverEffect.None)
     .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))
-    .bindMenu(this.pluginSecondaryMenuItems(), desktopMenuOptions(Placement.BottomRight))
+    .bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))
     .onHover((isHover: boolean): void => {
       if (isHover && !this.busy) { this.primaryHover = 'pluginPageMenu'; }
       else if (this.primaryHover === 'pluginPageMenu') { this.primaryHover = ''; }

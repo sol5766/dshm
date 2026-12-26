@@ -33,6 +33,8 @@ const EXPECTED_TOKENS = [
     'design-platform.css:294,449 menu-icon（Menu.module.css:288-296 .itemIcon）'],
   ['desktop_surface_label_primary', '#0F1115', '#F9FAFB',
     'design-platform.css:202,357 label-primary（Menu.module.css:335-338 .check）'],
+  ['desktop_surface_label_caption', '#ADB2B8', '#81858C',
+    'design-platform.css label-caption（Menu.module.css:323-327 .shortcut .shortcutKeys）'],
 ];
 
 function read(rel) {
@@ -216,8 +218,9 @@ function judge(texts) {
   if (!rowBackground) {
     problems.push('✗ 未找到 rowBackground（hover/focus wash 判定）');
   } else {
-    if (!rowBackground.includes('const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));')) {
-      problems.push('✗ 行 hover/focus wash 未并入 rowEnabled 与 fileProfile 键盘可见态（Menu.module.css :hover/:focus-visible 排除 disabled）');
+    const rowBackgroundNorm = rowBackground.replace(/\s+/g, ' ');
+    if (!rowBackgroundNorm.includes('const active: boolean = this.rowEnabled && (this.hovered || (this.focused && (this.focusVisible || this.fileFocusVisible)));')) {
+      problems.push('✗ 行 hover/focus wash 必须由 rowEnabled、独立 hovered 与显式 focus-visible 开关（focusVisible/fileFocusVisible）共同表达，未并入 rowEnabled 或绕过键盘可见态（Menu.module.css :226-238/:278-282）');
     }
     if (!rowBackground.includes("this.danger ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover')")) {
       problems.push('✗ 行 hover/focus wash 回退：危险/普通行底令牌缺失');
@@ -289,9 +292,14 @@ function judge(texts) {
   if (!content.includes("if (this.fileProfile) {\n            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: MENU_FILE_ICON, allowFallback: false })\n          } else {\n            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })\n          }")) {
     problems.push('✗ leadingArtwork 应随 fileProfile 切 12vp，普通菜单仍 14vp 且 allowFallback=false');
   }
-  if (!menu.includes('@Prop fileFocusVisible: boolean = false;') ||
-      !menu.includes('const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));')) {
-    problems.push('✗ 文件树 profile 的 focus-visible 填充必须受 rowEnabled/fileProfile/focused/fileFocusVisible 共同约束');
+  if (!menu.includes('@Prop focusVisible: boolean = false;') ||
+      !menu.includes('@Prop fileFocusVisible: boolean = false;')) {
+    problems.push('✗ DesktopMenuRow 必须保留显式键盘焦点可见态 focusVisible/fileFocusVisible（不得仅因 onFocus 高亮）');
+  }
+  const focusContent = sliceOf(menu, 'private focusContent(): void {', '\n  }');
+  if (!focusContent || !focusContent.includes('if (!this.focused) { this.focused = true; }') ||
+      focusContent.includes('this.fileProfile')) {
+    problems.push('✗ onFocus 只记录 focused，不得按 fileProfile 分流；是否显示 focus-visible 填充只由显式键盘模态决定');
   }
   const tokens = texts.tokens || '';
   for (const [pattern, label] of [
@@ -370,6 +378,12 @@ function judge(texts) {
   if (!/const MENU_FONT_BADGE: number = 8;/.test(menu) ||
       !/const MENU_LINE_BADGE: number = 10;/.test(menu)) {
     problems.push('✗ Auto badge 的局部字体令牌不是 8/10');
+  }
+  const shortcut = sliceOf(content, 'if (this.shortcutLabel.length > 0) {', 'if (this.checked === true) {');
+  if (!shortcut ||
+      !shortcut.includes(".fontColor($r('app.color.desktop_surface_label_caption'))") ||
+      shortcut.includes('desktop_surface_label_tertiary') || shortcut.includes('desktop_surface_label_primary')) {
+    problems.push('✗ shortcut 文字色必须取 desktop_surface_label_caption（Menu.module.css:323-327 .shortcut .shortcutKeys；不是 label-tertiary/primary）');
   }
   if (!content.includes('}.layoutWeight(1).alignItems(VerticalAlign.Center)')) {
     problems.push('✗ 未传 badge 的普通行 label 分组丢失原 layoutWeight(1) 行度量');
@@ -497,13 +511,23 @@ if (process.argv.includes('--self-test')) {
     ['menu', (t) => t.replace('      .opacity(this.rowEnabled ? 1 : 0.4)\n', ''), /禁用透明度/],
     ['menu', (t) => t.replace('this.rowEnabled ? 1 : 0.4', 'this.rowEnabled ? 1 : 0.45'), /禁用透明度/],
     ['menu', (t) => t.replace(
-      'const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));',
-      'const active: boolean = (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));'),
+      'const active: boolean = this.rowEnabled && (this.hovered || (this.focused && (this.focusVisible || this.fileFocusVisible)));',
+      'const active: boolean = (this.hovered || (this.focused && (this.focusVisible || this.fileFocusVisible)));'),
       /未并入 rowEnabled|绕过 rowEnabled/],
     ['menu', (t) => t.replace(
-      'const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused && this.fileFocusVisible));',
-      'const active: boolean = this.rowEnabled && (this.hovered ? true : (this.fileProfile && this.focused));'),
-      /键盘可见态|focus-visible 填充/],
+      'const active: boolean = this.rowEnabled && (this.hovered || (this.focused && (this.focusVisible || this.fileFocusVisible)));',
+      'const active: boolean = this.rowEnabled && (this.hovered || this.focused);'),
+      /focus-visible|键盘可见态/],
+    ['menu', (t) => t.replace(
+      'if (!this.focused) { this.focused = true; }',
+      'if (this.fileProfile && !this.focused) { this.focused = true; }'), /onFocus/],
+    ['menu', (t) => t.replace(
+      ".fontColor($r('app.color.desktop_surface_label_caption'))",
+      ".fontColor($r('app.color.desktop_surface_label_tertiary'))"), /shortcut/],
+    ['menu', (t) => t.replace(
+      ".fontColor($r('app.color.desktop_surface_label_caption'))", ''), /shortcut/],
+    ['baseColor', (t) => setColor(t, 'desktop_surface_label_caption', '#000000'), /base desktop_surface_label_caption/],
+    ['darkColor', (t) => setColor(t, 'desktop_surface_label_caption', '#FFFFFF'), /dark desktop_surface_label_caption/],
     ['menu', (t) => t.replace('MENU_FILE_GAP: number = 5;', 'MENU_FILE_GAP: number = 6;'), /MENU_FILE_GAP/],
     ['menu', (t) => t.replace('MENU_FILE_PAD_X: number = 6;', 'MENU_FILE_PAD_X: number = 5;'), /MENU_FILE_PAD_X/],
     ['menu', (t) => t.replace('MENU_FILE_PAD_Y: number = 2;', 'MENU_FILE_PAD_Y: number = 3;'), /MENU_FILE_PAD_Y/],

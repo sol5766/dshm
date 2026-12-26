@@ -15592,6 +15592,94 @@ function checkSidebarMergedKeyboardOrder(source) {
   assert.equal(stopped.length, 4, 'all cross-row arrow moves must consume the key event');
 }
 
+function checkSidebarSessionMenuFocusVisible(source) {
+  const builders = [
+    ['SidebarPluginMenuRows', '  private SidebarPluginMenuRows(serial: number, branch: string) {'],
+    ['SidebarPluginSideCards', '  private SidebarPluginSideCards(workspace: boolean, id: string, serial: number, frame: DesktopSubmenuRect) {'],
+    ['SidebarRowMenuBody', '  private SidebarRowMenuBody(workspace: boolean, id: string, serial: number, rootOnly: boolean) {'],
+  ];
+  let rows = 0;
+  for (const [name, signature] of builders) {
+    const body = methodBodyOf(source, signature);
+    assert.ok(body.length > 0, name + ' builder must stay extractable');
+    const calls = body.split('DesktopMenuRow({').length - 1;
+    const ring = body.split('focusRing: false,').length - 1;
+    const visible = body.split('focusVisible: this.sidebarMenuKeyboard,').length - 1;
+    const keys = body.split('onKeyRow:').length - 1;
+    assert.ok(calls > 0, name + ' must render DesktopMenuRow');
+    assert.equal(visible, calls, name + ' rows must bind focusVisible to menu-local keyboard modality');
+    assert.equal(ring, calls, name + ' rows must keep focusRing off (fill only, no rebuilt MenuItem)');
+    assert.ok(!/focusVisible:\s*this\.keyboardModality/.test(body) && !/focusVisible:.*\|\|/.test(body),
+      name + ' focusVisible must not inherit global keyboardModality');
+    assert.equal(keys, calls, name + ' rows (including Back) must route key-down into menu keyboard modality');
+    rows += calls;
+  }
+  assert.equal(rows, 5, 'sidebar session menu keeps five DesktopMenuRow call sites');
+  assert.match(source, /toggleSidebarRowMenu\(false, session\.id, event\.source === SourceType\.KEY\)/,
+    'session ellipsis click must forward keyboard activation source');
+
+  const methods = projectionMethods(source, ['showSidebarRowContext', 'toggleSidebarRowMenu',
+    'detachSidebarRowContext', 'sidebarInlineMenuBackKey', 'sidebarInlineMenuKey', 'sidebarRowMenuBoundaryKey']);
+  const KeyCode = { KEYCODE_ESCAPE: 1, KEYCODE_DPAD_DOWN: 3, KEYCODE_DPAD_UP: 4, KEYCODE_DPAD_LEFT: 5,
+    KEYCODE_DPAD_RIGHT: 6, KEYCODE_MOVE_HOME: 7, KEYCODE_MOVE_END: 8, KEYCODE_ENTER: 9, KEYCODE_SPACE: 10 };
+  const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'), {
+    KeyCode, KeyType: { Down: 1, Up: 2 },
+  });
+  const menu = new Workspace();
+  Object.assign(menu, {
+    keyboardModality: true, sidebarMenuKeyboard: true, sidebarRowContext: undefined,
+    sidebarPluginShellTarget: undefined, pluginShellTarget: [], sidebarRowAvailable: () => true,
+    sidebarSessionMenuOffset: () => ({ x: 0, y: 0 }), cancelHoverCard: () => {}, requestSessionRowAccess: () => {},
+    requestWorkspaceApplications: () => {}, requestWorkspaceApplicationIcons: () => {},
+    cancelSidebarRowRestore: () => {}, suppressRowProjectionForMenu: () => {}, closeSidebarRowContext: () => {},
+    cancelSidebarInlineHover: () => {}, pluginShellLaunchable: () => false, sidebarRowBodyId: () => 'body',
+    sidebarRowContextSerial: 0, sidebarApplicationBranch: 99, sidebarApplicationBranchTop: 7,
+    sidebarPluginMenuCards: [{}], sidebarPluginMenuRoot: {}, sidebarMenuTextWidths: new Map(),
+    sidebarRowContextItems: () => [], sidebarRowRawItems: () => [], data: undefined,
+    ready: true, sidebarRowMenuShown: () => false, releaseRowProjectionSoon: () => {},
+    sidebarRowMenuId: (workspace, id) => (workspace ? 'desktopWorkspaceMenu-' : 'desktopSessionMenu-') + id,
+  });
+  assert.equal(menu.showSidebarRowContext(false, 'session', { x: 0, y: 0 }, false), true);
+  assert.equal(menu.sidebarMenuKeyboard, false,
+    'pointer/touch opening must clear menu keyboard state even with leftover global keyboardModality');
+  assert.equal(menu.keyboardModality, true, 'opening must not rewrite global keyboard modality');
+  menu.sidebarMenuKeyboard = true;
+  menu.sidebarRowContext = undefined;
+  menu.toggleSidebarRowMenu(false, 'session');
+  assert.equal(menu.sidebarMenuKeyboard, false, 'pointer ellipsis toggle must clear previous menu keyboard state');
+  menu.sidebarRowContext = undefined;
+  menu.toggleSidebarRowMenu(false, 'session', true);
+  assert.equal(menu.sidebarMenuKeyboard, true, 'keyboard Enter/Space ellipsis open must keep menu keyboard state');
+  assert.equal(menu.keyboardModality, true, 'keyboard menu open must not rewrite global keyboardModality');
+
+  const key = (keyCode, type = 1) => ({ type, keyCode, metaKey: 0, getModifierKeyState: () => false,
+    stopPropagation: () => {} });
+  assert.equal(menu.sidebarRowMenuBoundaryKey(key(KeyCode.KEYCODE_DPAD_DOWN), false, 'session', 1, 0, 'Mark'), false);
+  assert.equal(menu.sidebarMenuKeyboard, true, 'any key-down on a native menu row enables focus-visible');
+  menu.sidebarMenuKeyboard = false;
+  menu.sidebarRowContext = { serial: 1, workspace: false, id: 'session', owner: menu.data, anchor: 'more' };
+  menu.sidebarInlineMenuSerial = 1;
+  menu.sidebarInlineMenuBranch = '';
+  assert.equal(menu.sidebarInlineMenuKey(key(KeyCode.KEYCODE_DPAD_DOWN), 1, { id: '', parentId: '', hasChildren: false,
+    disabled: false }), false);
+  assert.equal(menu.sidebarMenuKeyboard, true, 'any key-down on a plugin row enables focus-visible');
+  menu.sidebarMenuKeyboard = false;
+  assert.equal(menu.sidebarInlineMenuBackKey(key(KeyCode.KEYCODE_DPAD_DOWN), 1), false);
+  assert.equal(menu.sidebarMenuKeyboard, true, 'any key-down on the Back row enables focus-visible');
+  menu.sidebarMenuKeyboard = false;
+  menu.sidebarInlineMenuBranch = 'parent';
+  let popped = 0;
+  menu.backSidebarInlineMenu = () => { popped++; };
+  assert.equal(menu.sidebarInlineMenuBackKey(key(KeyCode.KEYCODE_DPAD_LEFT), 1), true);
+  assert.equal(popped, 1, 'Back row Esc/Left still pops exactly one submenu level');
+  assert.equal(menu.sidebarMenuKeyboard, true);
+
+  menu.sidebarMenuKeyboard = true;
+  menu.detachSidebarRowContext();
+  assert.equal(menu.sidebarMenuKeyboard, false, 'dismiss / session switch resets menu-local keyboard modality');
+  assert.equal(menu.sidebarRowContext, undefined);
+}
+
 function checkSidebarSessionShortcutScope(source) {
   const methods = projectionMethods(source, [
     'sidebarSessionMenuShortcutLabel', 'sidebarSessionMenuShortcutAction', 'chooseSidebarRowMenuItem',
@@ -15718,6 +15806,39 @@ if (process.argv.includes('--self-test')) {
 }
 checkSidebarMenuOrder();
 checkSidebarMergedKeyboardOrder(workspacePage);
+checkSidebarSessionMenuFocusVisible(workspacePage);
+if (process.argv.includes('--self-test')) {
+  const inheritedModality = replaceInMethod(workspacePage,
+    'private showSidebarRowContext(workspace: boolean, id: string, offset: Position, focus: boolean,\n    anchor?: string, keyboard: boolean = false): boolean {',
+    'this.sidebarMenuKeyboard = keyboard;', 'this.sidebarMenuKeyboard = keyboard || this.keyboardModality;');
+  assert.notEqual(inheritedModality, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(inheritedModality));
+  const droppedKeyboard = replaceInMethod(workspacePage,
+    'private showSidebarRowContext(workspace: boolean, id: string, offset: Position, focus: boolean,\n    anchor?: string, keyboard: boolean = false): boolean {',
+    'this.sidebarMenuKeyboard = keyboard;', 'this.sidebarMenuKeyboard = false;');
+  assert.notEqual(droppedKeyboard, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(droppedKeyboard));
+  const droppedSource = workspacePage.replace('toggleSidebarRowMenu(false, session.id, event.source === SourceType.KEY)',
+    'toggleSidebarRowMenu(false, session.id)');
+  assert.notEqual(droppedSource, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(droppedSource));
+  const ringBranch = workspacePage.replace('focusRing: false,', 'focusRing: this.sidebarMenuKeyboard,');
+  assert.notEqual(ringBranch, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(ringBranch));
+  const staleDetach = replaceInMethod(workspacePage,
+    'private detachSidebarRowContext(): void {', 'this.sidebarMenuKeyboard = false;', '');
+  assert.notEqual(staleDetach, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(staleDetach));
+  const missingBackKey = replaceInMethod(workspacePage,
+    'private SidebarPluginSideCards(workspace: boolean, id: string, serial: number, frame: DesktopSubmenuRect) {',
+    'onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuBackKey(event, serial)', '');
+  assert.notEqual(missingBackKey, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(missingBackKey));
+  const globalFill = workspacePage.replaceAll('focusVisible: this.sidebarMenuKeyboard,',
+    'focusVisible: this.sidebarMenuKeyboard || this.keyboardModality,');
+  assert.notEqual(globalFill, workspacePage);
+  assert.throws(() => checkSidebarSessionMenuFocusVisible(globalFill));
+}
 checkNativeMenuErrors(original);
 checkCommandMenu(original);
 checkCommandPopupOptionReplay(original);

@@ -8,6 +8,7 @@
  *   transfer  entry/src/main/ets/desktop/DesktopTimelineTransferDialog.ets
  *   remove    entry/src/main/ets/desktop/DesktopTimelineRemoveDialog.ets
  *   workspace entry/src/main/ets/pages/DesktopWorkspace.ets（仅 4 处 openCustomDialog 选项）
+ *   removal   entry/src/main/ets/desktop/DesktopWorkspaceRemovalDialog.ets（R397 移除弹窗头部/正文/footer）
  *
  * 标签：
  *   [B-03]   RenameDialog 根 Column space 20（撤 13）；输入框 0.5 描边 desktop_hairline_l4；
@@ -38,6 +39,7 @@ const FILES = {
   transfer: 'entry/src/main/ets/desktop/DesktopTimelineTransferDialog.ets',
   remove: 'entry/src/main/ets/desktop/DesktopTimelineRemoveDialog.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
+  removal: 'entry/src/main/ets/desktop/DesktopWorkspaceRemovalDialog.ets',
 };
 
 function load() {
@@ -82,6 +84,7 @@ export function judge(data) {
   const transfer = String(data?.transfer ?? '');
   const remove = String(data?.remove ?? '');
   const workspace = String(data?.workspace ?? '');
+  const removal = String(data?.removal ?? '');
   const fails = [];
   const need = (area, ok, msg) => { if (!ok) fails.push(`[${area}] ${msg}`); };
 
@@ -201,6 +204,24 @@ export function judge(data) {
     remove.includes('.focusable(true).onKeyEvent((event: KeyEvent): boolean => this.dialogEscape(event))'),
     'TimelineRemoveDialog 业务 / key / 角色 / Escape 回退');
 
+  // ── R397：重命名/移除弹窗标题色 + 移除弹窗间距/状态字级对齐 WebUI Modal ─────────────────
+  need('R397', rename.includes("Text(this.dialogTitle()).key(this.titleKey)\n          .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)\n          .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)"),
+    'RenameDialog 标题未取 desktop_surface_label_primary');
+  const removalTop = sliceBetween(removal, 'Column({ space: 12 }) {', ['Column() {']);
+  need('R397', removalTop.length > 0 &&
+    removalTop.includes("Text(this.menuLabels().deleteWorkspace).key('desktopWorkspaceRemovalTitle')") &&
+    removalTop.includes(".fontWeight(FontWeight.Medium)\n            .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)") &&
+    removalTop.includes("Text(desktopWorkspaceActionName(this.labels().removeDescription, this.title))") &&
+    removalTop.includes(".fontColor($r('app.color.desktop_surface_label_primary')).width('100%')"),
+    'RemovalDialog 标题/描述未取 label-primary（头部与描述 gap 12）');
+  need('R397', removal.includes("Text(this.labels().removePending).key('desktopWorkspaceRemovalPending')\n              .fontSize(Fs.CAPTION).lineHeight(18)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))") &&
+    removal.includes("Text(this.problem).key('desktopWorkspaceRemovalProblem')\n            .fontSize(Fs.CAPTION).lineHeight(18)\n            .fontColor($r('app.color.desktop_state_error_primary')).width('100%').margin({ top: 8 })") &&
+    !removal.includes('Fs.COMPACT'),
+    'RemovalDialog 等待/失败文字未对齐 12/18（label-secondary / error + 8 margin-top）');
+  need('R397', removal.includes("}.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 20 })") &&
+    removal.includes("}.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })"),
+    'RemovalDialog description→body→footer 未保持 20/20（空 body 占位、footer 再隔 20）');
+
   return fails;
 }
 
@@ -307,6 +328,46 @@ export function selfTest(data) {
       name: 'REGRESS Transfer onImport 调用被删',
       expect: /\[REGRESS\]/,
       mutate: (d) => ({ transfer: replaceOnce(d.transfer, 'const error = await this.onImport(request);', 'const error = "";', 'transfer onImport') }),
+    },
+    {
+      name: 'R397 Rename 标题丢 label-primary',
+      expect: /\[R397\]/,
+      mutate: (d) => ({ rename: replaceOnce(d.rename,
+        ".fontWeight(FontWeight.Medium)\n          .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)",
+        '.fontWeight(FontWeight.Medium).layoutWeight(1)', 'rename title color') }),
+    },
+    {
+      name: 'R397 Removal 标题丢 label-primary',
+      expect: /\[R397\]/,
+      mutate: (d) => ({ removal: replaceOnce(d.removal,
+        ".fontWeight(FontWeight.Medium)\n            .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)",
+        '.fontWeight(FontWeight.Medium).layoutWeight(1)', 'removal title color') }),
+    },
+    {
+      name: 'R397 Removal 头部 gap 回退 20',
+      expect: /\[R397\]/,
+      mutate: (d) => ({ removal: replaceOnce(d.removal, 'Column({ space: 12 }) {', 'Column({ space: 20 }) {', 'removal head gap') }),
+    },
+    {
+      name: 'R397 Removal 等待字级回退 Fs.COMPACT',
+      expect: /\[R397\]/,
+      mutate: (d) => ({ removal: replaceOnce(d.removal,
+        ".fontSize(Fs.CAPTION).lineHeight(18)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))",
+        ".fontSize(Fs.COMPACT).lineHeight(18)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))", 'removal pending size') }),
+    },
+    {
+      name: 'R397 Removal 错误文字丢 margin-top 8',
+      expect: /\[R397\]/,
+      mutate: (d) => ({ removal: replaceOnce(d.removal,
+        ".fontColor($r('app.color.desktop_state_error_primary')).width('100%').margin({ top: 8 })",
+        ".fontColor($r('app.color.desktop_state_error_primary')).width('100%')", 'removal error margin') }),
+    },
+    {
+      name: 'R397 Removal footer 丢 margin-top 20',
+      expect: /\[R397\]/,
+      mutate: (d) => ({ removal: replaceOnce(d.removal,
+        "}.width('100%').justifyContent(FlexAlign.End).margin({ top: 20 })",
+        "}.width('100%').justifyContent(FlexAlign.End)", 'removal footer margin') }),
     },
     {
       name: 'REGRESS Remove onRemove/onExport 分支被改',

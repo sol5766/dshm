@@ -87,7 +87,7 @@ export function judge(sources) {
   need(addMenu.includes('private dismissFromContribution(): void {'), '✗ 添加菜单缺少 dismissFromContribution');
   need(addMenu.includes("requestFocus('desktopPluginAddMore')"),
     '✗ 关闭后未把焦点还给触发器 desktopPluginAddMore');
-  need(addMenu.includes('event.keyCode !== KeyCode.KEYCODE_ESCAPE'),
+  need(addMenu.includes('KeyCode.KEYCODE_ESCAPE') && addMenu.includes('private popupKey(event: KeyEvent): boolean {'),
     '✗ 添加菜单 Esc 关闭路径丢失');
 
   // P0.2 限高链路 + 内部滚动（宽度公式保持 R193 不变）
