@@ -47,7 +47,7 @@
 import { Fs, Lh, MarkdownStreamParser, MdBlock, MdBlockKind, MdSpan, Radius, SemanticColor, Sp,
   parseMarkdown, plainTextOf } from 'appstate';
 import type { MdTable, MdTableAlignment, MdTableCell } from 'appstate';
-import { LengthMetrics, Theme } from '@kit.ArkUI';
+import { ColorMetrics, LengthMetrics, Theme } from '@kit.ArkUI';
 import lazy { SelectionContainer, SelectionContainerController, SelectionContainerEditMenuOptions,
   SelectionContainerOptions, SelectionContainerAttribute } from '@kit.ArkUI'; // dead-exempt: ArkUI 链式属性类型，编译器生成代码引用（check arkts 报 Cannot find name）
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -531,6 +531,40 @@ struct MarkdownBlockView {
         color: this.hrefOf(span).length > 0 ? $r('app.color.desktop_reference_text') : this.textColor })
       .fontFamily(this.textFamily)
       .onClick((): void => { if (this.hrefOf(span).length > 0) { this.onOpenLink(this.hrefOf(span)); } })
+  }
+}
+
+@Component
+struct MarkdownCodeActionButton {
+  @Prop icon: Resource = $r('app.media.dsh_session_copy');
+  @Prop label: Resource = $r('app.string.desktop_markdown_code_copy');
+  @Prop tip: Resource = $r('app.string.desktop_markdown_code_copy');
+  @Prop selected: boolean = false;
+  @Prop actionKey: string = '';
+  onAction: () => void = (): void => {};
+
+  @State private hovered: boolean = false;
+
+  build() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Image(this.icon).width(14).height(14)
+        .colorFilter($r('app.color.desktop_surface_label_secondary'))
+        .supportSvg2(true).accessibilityLevel('no')
+    // 按钮 24×24、圆角 sm 8（CodeCard.module.css:56-64 .action width/height/border-radius）。
+    }.key(this.actionKey).width(CODE_ACTION_SIZE).height(CODE_ACTION_SIZE).padding(0)
+      .borderRadius(Radius.S)
+      .backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .hoverEffect(HoverEffect.None).stateEffect(false)
+      .focusBox({
+        margin: LengthMetrics.vp(2),
+        strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary')),
+        strokeWidth: LengthMetrics.vp(1)
+      })
+      .accessibilityText(this.label).accessibilitySelected(this.selected)
+      .focusOnTouch(false)
+      .bindTips(this.tip, { appearingTime: 480, enableArrow: false, systemMaterial: dialogMaterial() })
+      .onHover((isHover: boolean): void => { this.hovered = isHover; })
+      .onClick((): void => { this.onAction(); })
   }
 }
 
@@ -3197,25 +3231,23 @@ export struct MarkdownRenderer {
         .lineHeight(CODE_HEADER_LINE_HEIGHT + this.codeDelta())
         .fontFamily(this.typography?.codeFamily ?? this.codeFamily).fontColor(SemanticColor.TEXT_TERTIARY).copyOption(CopyOptions.None)
         .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Image(this.unwrappedCode.has(index) ? $r('app.media.dsh_file_preview_wrap') :
-          $r('app.media.dsh_file_preview_nowrap')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-      // 按钮 24×24、圆角 sm 8（CodeCard.module.css:56-64 .action width/height/border-radius）。
-      }.key('desktopMarkdownCodeWrap-' + index).width(CODE_ACTION_SIZE).height(CODE_ACTION_SIZE).padding(0)
-        .borderRadius(Radius.S)
-        .accessibilityText($r('app.string.desktop_markdown_code_wrap')).accessibilitySelected(!this.unwrappedCode.has(index))
-        .focusOnTouch(false).bindTips(this.unwrappedCode.has(index) ? $r('app.string.desktop_markdown_code_wrap') :
+      MarkdownCodeActionButton({
+        icon: this.unwrappedCode.has(index) ? $r('app.media.dsh_file_preview_wrap') :
+          $r('app.media.dsh_file_preview_nowrap'),
+        label: $r('app.string.desktop_markdown_code_wrap'),
+        tip: this.unwrappedCode.has(index) ? $r('app.string.desktop_markdown_code_wrap') :
           $r('app.string.desktop_markdown_code_unwrap'),
-          { appearingTime: 480, enableArrow: false, systemMaterial: dialogMaterial() })
-        .onClick((): void => { this.toggleCodeWrap(index); })
-      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Image(this.copiedCode.has(index) ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
-          .width(14).height(14).supportSvg2(true).accessibilityLevel('no')
-      }.key('desktopMarkdownCodeCopy-' + index).width(CODE_ACTION_SIZE).height(CODE_ACTION_SIZE).padding(0)
-        .borderRadius(Radius.S)
-        .accessibilityText(this.copyCodeLabel(index)).focusOnTouch(false)
-        .bindTips(this.copyCodeLabel(index), { appearingTime: 480, enableArrow: false, systemMaterial: dialogMaterial() })
-        .onClick((): void => { this.copyCode(block, index); })
+        selected: !this.unwrappedCode.has(index),
+        actionKey: 'desktopMarkdownCodeWrap-' + index,
+        onAction: (): void => { this.toggleCodeWrap(index); }
+      })
+      MarkdownCodeActionButton({
+        icon: this.copiedCode.has(index) ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'),
+        label: this.copyCodeLabel(index),
+        tip: this.copyCodeLabel(index),
+        actionKey: 'desktopMarkdownCodeCopy-' + index,
+        onAction: (): void => { this.copyCode(block, index); }
+      })
     }.width('100%')
     // 头部贴边自持内距 10/18/8/22（CodeCard.module.css:15 .header padding）；diff 围栏沿用 16 以包住 diff 行内距。
     .padding({ top: CODE_HEADER_PAD_TOP, bottom: CODE_HEADER_PAD_BOTTOM,

@@ -736,3 +736,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 加号菜单与由它打开的模型和权限面板改为锚定输入卡外框，按原版保留 4 vp 顶部间距。平板同一 QA 会话中，根菜单和权限子页改前分别覆盖输入卡 98、99 个设备像素。宽窗和 993 设备像素的窄窗复验中，两侧均齐平，顶距为 8、7 设备像素，面板完整留在窗口内。证据见 `dist/acceptance/r274-plus-anchor/tablet-candidate-geometry.json`。
 - 使用 R251 同一合成菜单拓扑，在 390×734 CSS px 的离线浏览器实际渲染打包原版 Menu。两侧均放不下时显示单卡及「返回」行，点击返回恢复根卡。34 项断言通过。见 `dist/acceptance/20261226-r252-sidebar-flyouts/web-narrow-followup/` 的 `menu-card-390.png` 和 `geometry.json`。
 - 平板侧栏的根菜单内联页和深层侧卡内联页均采用原版「返回」文案，实测与 34 vp 行高一致。深层 Esc 回焦实际二级父项，验收后恢复原窗宽。证据见 `dist/acceptance/r274-plus-anchor/sidebar-back-caption-tablet.json`。tablet 与 default 调试构建及相关门禁通过。物理旋转、PC 发布 Profile 和动效验收暂缓。
+
+**R275 Markdown 代码块工具栏**
+
+- 代码块的换行和复制按钮复用同一动作组件。图标使用 WebUI 的次级文字色，按钮保留 24 vp 尺寸、8 vp 圆角和 14 vp 图标。悬停状态由单枚按钮持有，使用原版对应的浅、深主题填色；键盘焦点环宽 1 vp，外移 2 vp。
+- 平板同一合成 Python 代码块中，两个主题的复制图标均采到目标色。暗色复制按钮悬停底由 RGB 27/27/28 变为 45/45/46，浅色换行按钮由 249/250/251 变为 237/238/240。两种主题按 Tab 聚焦复制按钮后，在控件顶缘外 5 个设备像素采到各自的品牌焦点色。证据见 `dist/acceptance/r275-markdown-toolbar-review/` 的 `tablet-toolbar-measurements.json` 和 `tablet-toolbar-focus-edges.json`。
+- 正文样式门禁与 17 个变异自检通过。旧 R41 台账的 93 项既有失败逐条一致，未新增违规。tablet、default 调试包构建通过，验收夹具退出后已恢复普通平板 QA 包。物理旋转、PC 发布 Profile 和动效验收暂缓。
