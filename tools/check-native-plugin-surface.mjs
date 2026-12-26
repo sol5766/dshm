@@ -13352,6 +13352,50 @@ checkSessionHeader(original);
 checkSessionHeaderMissing(original);
 checkShellOverlay(original);
 checkShellOverlayErrors(original);
+function checkSubmenuAncestorAnchors(source) {
+  const layoutSource = readFileSync(
+    new URL('../entry/src/main/ets/desktop/DesktopSubmenuLayout.ets', import.meta.url), 'utf8',
+  ).replace(/^export /gm, '');
+  const methods = projectionMethods(source, ['menuSideCardPlacement', 'showMenuChildren']);
+  const menu = runInNewContext(stripTypeScriptTypes(
+    layoutSource + '\nclass Menu {\n' + methods + '\n} new Menu()',
+  ));
+  const offsets = { parent: 72, child: 44, sibling: 60 };
+  Object.assign(menu, {
+    menuCardWidth: () => 240,
+    menuRootCardX: () => 748,
+    menuLevelHeight: () => 180,
+    menuViewportWidth: 1000,
+    menuViewportHeight: 700,
+    menuPath: [],
+    menuSubmenuRowOffsets: [],
+    menuPathForItem: (item) => item.path,
+    menuRowOffset: (id) => offsets[id],
+  });
+
+  menu.showMenuChildren({ id: 'parent', path: ['parent'] });
+  assert.equal(menu.menuSideCardPlacement(1).y, 128);
+  menu.showMenuChildren({ id: 'child', path: ['parent', 'child'] });
+  assert.equal(menu.menuSideCardPlacement(1).y, 128, 'opening a grandchild must keep its parent in place');
+  assert.equal(menu.menuSideCardPlacement(2).y, 172);
+  menu.showMenuChildren({ id: 'sibling', path: ['parent', 'sibling'] });
+  assert.equal(menu.menuSideCardPlacement(1).y, 128);
+  assert.equal(menu.menuSideCardPlacement(2).y, 188);
+  menu.menuPath = menu.menuPath.slice(0, 1);
+  assert.equal(menu.menuSideCardPlacement(1).y, 128, 'back must preserve the surviving parent anchor');
+  menu.menuViewportWidth = 500;
+  menu.menuRootCardX = () => 130;
+  assert.equal(menu.menuSideCardPlacement(1).inline, true);
+}
+
+checkSubmenuAncestorAnchors(nativeSurface);
+if (process.argv.includes('--self-test')) {
+  const lastLevelOnly = replaceInMethod(nativeSurface, 'private menuSideCardPlacement(level: number): DesktopSubmenuPlacement {',
+    'this.menuSubmenuRowOffsets[k - 1] ?? 0',
+    'k === this.menuPath.length ? (this.menuSubmenuRowOffsets[k - 1] ?? 0) : 0');
+  assert.notEqual(lastLevelOnly, nativeSurface);
+  assert.throws(() => checkSubmenuAncestorAnchors(lastLevelOnly), /keep its parent in place/);
+}
 checkNativeMenu(original);
 checkNativeMenuOwners(original);
 checkNativeMenuErrors(original);

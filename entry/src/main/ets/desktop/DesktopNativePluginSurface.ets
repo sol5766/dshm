@@ -2989,8 +2989,8 @@ export struct DesktopNativePluginSurface {
   private menuHoverTimer: number = -1;
   private menuHoverPendingId: string = '';
   private menuPointerTouch: boolean = false;
-  /** 打开当前子菜单的父行在父卡片内的纵向偏移（vp）：子卡片顶部对齐该行，未测到时为 0。 */
-  private menuSubmenuRowOffset: number = 0;
+  /** 每级子菜单保留自己的父行偏移（vp），深层打开时祖先卡片保持原位。 */
+  private menuSubmenuRowOffsets: number[] = [];
   /** 页面给出 `menu-empty` 时只自动退回原版菜单一次，避免重启循环。 */
   private originalFallbackOnce: boolean = false;
   private shellUrl: string = 'about:blank';
@@ -5000,7 +5000,7 @@ export struct DesktopNativePluginSurface {
     this.menuHover = '';
     this.cancelMenuHoverOpen();
     this.menuLevelHeights = [];
-    this.menuSubmenuRowOffset = 0;
+    this.menuSubmenuRowOffsets = [];
     this.originalFallbackOnce = false;
     // 重启即整轮作废：侧槽动作令牌不能跨文档重放，预留宽度归零，父级收回原生空位。
     this.inputOverlayRightCaptureToken = '';
@@ -9112,7 +9112,7 @@ export struct DesktopNativePluginSurface {
       this.menuPath = [];
       this.menuFocus = '';
       this.menuLevelHeights = [];
-      this.menuSubmenuRowOffset = 0;
+      this.menuSubmenuRowOffsets = [];
       this.cancelMenuHoverOpen();
       this.menuPointerTouch = false;
       this.scheduleMenuFocus();
@@ -9121,7 +9121,7 @@ export struct DesktopNativePluginSurface {
       this.menuFocus = '';
       this.menuHover = '';
       this.menuLevelHeights = [];
-      this.menuSubmenuRowOffset = 0;
+      this.menuSubmenuRowOffsets = [];
       this.cancelMenuHoverOpen();
     }
     this.applyCommandSearchSnapshot(snapshot);
@@ -9928,7 +9928,7 @@ export struct DesktopNativePluginSurface {
     this.menuHover = '';
     this.cancelMenuHoverOpen();
     this.menuLevelHeights = [];
-    this.menuSubmenuRowOffset = 0;
+    this.menuSubmenuRowOffsets = [];
     this.originalFallbackOnce = false;
     this.resetCommandMenuSearchLocal();
     this.surfaceState = STATE_FAILED;
@@ -10083,7 +10083,7 @@ export struct DesktopNativePluginSurface {
       const parentRect: DesktopSubmenuRect = { x: x, y: y, width: cardWidth, height: this.menuLevelHeight(k - 1) };
       const placement: DesktopSubmenuPlacement = placeDesktopSubmenu(parentRect, this.menuViewportWidth,
         this.menuViewportHeight, cardWidth, this.menuLevelHeight(k),
-        k === this.menuPath.length ? this.menuSubmenuRowOffset : 0);
+        this.menuSubmenuRowOffsets[k - 1] ?? 0);
       if (placement.inline) {
         return { inline: true, side: DESKTOP_SUBMENU_SIDE_INLINE, x: x, y: y };
       }
@@ -10163,7 +10163,7 @@ export struct DesktopNativePluginSurface {
    * 记下打开子菜单的父行在父卡片内的纵向偏移：子卡片顶部对齐该行（Menu `.submenu` 的
    * row-offset 锚点），行超出视口底部时由 placeDesktopSubmenu 夹取。量不到时退回 0（卡片顶部）。
    */
-  private captureMenuRowOffset(rowId: string, parentLevel: number): void {
+  private menuRowOffset(rowId: string, parentLevel: number): number {
     try {
       const ui = this.getUIContext();
       const components = ui.getComponentUtils();
@@ -10172,10 +10172,21 @@ export struct DesktopNativePluginSurface {
       const card = components.getRectangleById(cardId);
       const row = components.getRectangleById(this.menuRowId(rowId));
       const offset: number = ui.px2vp(Number(row.windowOffset.y) - Number(card.windowOffset.y));
-      this.menuSubmenuRowOffset = offset > 0 ? offset : 0;
+      return Math.max(0, offset);
     } catch (_) {
-      this.menuSubmenuRowOffset = 0;
+      return 0;
     }
+  }
+
+  private showMenuChildren(item: DesktopNativePluginMenuItem): void {
+    const path: string[] = this.menuPathForItem(item);
+    const depth: number = path.length - 1;
+    const offset: number = this.menuRowOffset(item.id, Math.min(this.menuPath.length, depth));
+    this.menuSubmenuRowOffsets = path.map((id: string, index: number): number => {
+      if (index === depth) { return offset; }
+      return this.menuPath[index] === id ? (this.menuSubmenuRowOffsets[index] ?? 0) : 0;
+    });
+    this.menuPath = path;
   }
 
   private scheduleMenuHoverOpen(id: string): void {
@@ -10201,8 +10212,7 @@ export struct DesktopNativePluginSurface {
       if (this.commandMenuMode() && !this.commandMenuSearchSynced()) {
         return;
       }
-      this.captureMenuRowOffset(live.id, Math.min(this.menuPath.length, this.menuLevelOfItem(live)));
-      this.menuPath = this.menuPathForItem(live);
+      this.showMenuChildren(live);
     }, 160);
   }
 
@@ -10293,8 +10303,7 @@ export struct DesktopNativePluginSurface {
       return;
     }
     this.cancelMenuHoverOpen();
-    this.captureMenuRowOffset(item.id, Math.min(this.menuPath.length, this.menuLevelOfItem(item)));
-    this.menuPath = this.menuPathForItem(item);
+    this.showMenuChildren(item);
     this.menuFocus = '';
     this.menuHover = '';
     this.scheduleMenuFocus();
