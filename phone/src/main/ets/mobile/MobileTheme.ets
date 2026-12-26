@@ -76,8 +76,8 @@ export class Light {
   static get TILE_BG(): string { return nativeDarkValue ? '#1E2028' : '#F2F4F8'; }
   static get PILL_BG(): string { return nativeDarkValue ? '#2A2D37' : '#FFFFFF'; }
   static get TILE_BORDER(): string { return nativeDarkValue ? '#2B2E3A' : '#E7EBF2'; }
-  static get AVATAR_BG(): string { return nativeDarkValue ? '#2A2D35' : '#E9EBEF'; }
-  static get AVATAR_FG(): string { return nativeDarkValue ? '#A0A6B2' : '#7B8391'; }
+  static get AVATAR_BG(): string { return nativeDarkValue ? '#4A4D55' : '#CCCCCC'; }
+  static get AVATAR_FG(): string { return '#FFFFFF'; }
   static get ICON(): string { return nativeDarkValue ? '#C3C9D4' : '#4E5766'; }
   static get BRAND_GRAD_1(): string { return nativeDarkValue ? '#1B1E26' : '#FFFFFF'; }
   static get BRAND_GRAD_2(): string { return nativeDarkValue ? '#0F1116' : '#F1F6FF'; }

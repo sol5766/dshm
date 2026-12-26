@@ -91,14 +91,13 @@ export function WebEmptyCard(glyph: WebUiGlyph, title: string, desc: string) {
 export function DefaultAccountAvatar(size: number) {
   Stack({ alignContent: Alignment.Center }) {
     SymbolGlyph($r('sys.symbol.person_fill'))
-      .fontSize(size * 0.52)
+      .fontSize(size * 0.56)
       .fontColor([Light.AVATAR_FG])
   }
   .width(size)
   .height(size)
   .borderRadius(size / 2)
   .backgroundColor(Light.AVATAR_BG)
-  .border({ width: 0.5, color: Light.TILE_BORDER })
 }
 
 /** 应用氛围背景：根页与消息页各自持有一份，消息页滑入时可完整盖住原页面，保持视觉连续。 */
