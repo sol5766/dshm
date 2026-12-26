@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { controlMaterial } from 'platform';
-import { desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
+import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
 
 export function desktopActivateOnEnter(event: KeyEvent, activate: () => void): boolean {
   const key = event.keyCode;
@@ -75,6 +75,7 @@ export struct DesktopPluginEntrySwitch {
     // rc.4 `Switch.module.css`：36x20、thumb 16、圆角 10/8；未选中轨道 `border-l3`（desktop_hairline_l3），
     // 选中轨道 `brand-primary`（desktop_action_fill）；thumb 选中 `label-primary-foreground`、未选中 `switch-thumb`。
     Toggle({ type: ToggleType.Switch, isOn: $$this.checked }).systemMaterial(controlMaterial()).width(36).height(20)
+      .borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS).hoverEffect(HoverEffect.None)
       .selectedColor($r('app.color.desktop_action_fill'))
       .switchStyle(desktopGeneralSwitchStyle(this.checked))
       .key(this.controlId)
@@ -85,7 +86,8 @@ export struct DesktopPluginEntrySwitch {
       .accessibilityText($r('app.string.desktop_plugin_component_toggle', this.title))
       .accessibilityDescription(this.lockedReason)
       .enabled(this.togglable && this.lockedReason === '')
-      .opacity(this.busy || this.inFlight ? 0.5 : 1)
+      .opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)
+      .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
       .onChange((enabled: boolean): void => { this.submit(enabled); })
       .onKeyEvent((event: KeyEvent): boolean =>
         desktopActivateOnEnter(event, (): void => { this.submit(!this.hostEnabled); }))

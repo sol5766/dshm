@@ -19181,15 +19181,32 @@ struct DesktopWorkspace {
       } })
   }
 
+  /**
+   * 页签 chip 的 currentColor 墨色（单色图标与标题共用）：静止 `--dsw-alias-label-secondary`，
+   * `.tabActive` / `.tab.tabQuiet` 为 `--dsw-alias-label-primary`（dockkit.module.css:412,527-537；
+   * TabTitle.tsx:9-11）。原生 SVG 资源把 light 的 secondary 写死成 `#61666B`，深色档与激活/quiet 态
+   * 需按状态回填；多色 FileTypeIcon（files / preview / plan / compaction）自带配色，不走这里。
+   */
+  private dockTabInkColor(index: number, tabId: string): ResourceColor {
+    return this.rightDock.panes[index]?.active === tabId || this.dockTabQuiet(index, tabId) ?
+      $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary');
+  }
+
+  /**
+   * @param ink 页签 chip 当前墨色（`currentColor` 图标用）；guide 罗盘在 GuideTitle/GuideBody 里
+   * 被 `.titleIcon { color: var(--dsw-alias-label-tertiary) }` 固定为 tertiary，不跟随 chip 墨色。
+   */
   @Builder
-  private DockTitleIcon(kind: DesktopDockKind, key: string, title: string) {
+  private DockTitleIcon(kind: DesktopDockKind, key: string, title: string, ink: ResourceColor) {
     if (kind === DesktopDockKind.GUIDE) {
       Image($r('app.media.dsh_right_guide_compass')).key(key).width(16).height(16).supportSvg2(true)
+        .colorFilter($r('app.color.desktop_surface_label_tertiary'))
         .draggable(false).accessibilityLevel('no')
     } else if (kind === DesktopDockKind.FILES) {
       Image($r('app.media.dsh_file_folder')).key(key).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
     } else if (kind === DesktopDockKind.BROWSER) {
-      Image($r('app.media.dsh_browser_globe_outline')).key(key).width(14).height(14).accessibilityLevel('no')
+      Image($r('app.media.dsh_browser_globe_outline')).key(key).width(14).height(14).supportSvg2(true)
+        .colorFilter(ink).accessibilityLevel('no')
     } else if (kind === DesktopDockKind.PLAN) {
       Image($r('app.media.dsh_file_type_other')).key(key).width(16).height(16).supportSvg2(true)
         .draggable(false).accessibilityLevel('no')
@@ -19200,7 +19217,7 @@ struct DesktopWorkspace {
         .draggable(false).accessibilityLevel('no')
     } else if (kind === DesktopDockKind.PLUGIN) {
       Image($r('app.media.dsh_plugin_pinwheel_outline')).key(key).width(16).height(16).supportSvg2(true)
-        .draggable(false).accessibilityLevel('no')
+        .colorFilter(ink).draggable(false).accessibilityLevel('no')
     }
   }
 
@@ -19430,15 +19447,13 @@ struct DesktopWorkspace {
             this.DockTerminalHeading(index, tab, true)
           } else {
             Row({ space: DOCK_TAB_TITLE_GAP }) {
-              this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title)
+              this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title,
+                this.dockTabInkColor(index, tab.id))
               Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN ?
                 this.dockStoredTab(index, tab.id) ?? tab : tab))
-                // 页签字号取正文下一档 secondary（dockkit.module.css:413 `--dsh-content-font-size-secondary`，13px 基线）。
-                // 字色静止取 `--dsw-alias-label-secondary`（:412 `.tab`），活动态取
-                // `--dsw-alias-label-primary`（:527-530 `.tabActive`）；quiet 页签恒取 label-primary（:535-537 `.tab.tabQuiet`）。
+                // 页签字号取正文下一档 secondary（dockkit.module.css:413，13px 基线）；字色与图标共用 currentColor helper。
                 .fontSize(desktopSecondaryFontSize(this.typography.textSize)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                .fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?
-                  $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
+                .fontColor(this.dockTabInkColor(index, tab.id))
             }.overlay(this.DockTabTitleFade(index, tab.id), { align: Alignment.End })
           }
         // WebUI ConversationRoot.module.css:254-261：参考注释明示 chip 的水平内边距是 10px。
@@ -19648,6 +19663,10 @@ struct DesktopWorkspace {
         if (!this.rightDock.panes[index]?.tabs.some((tab: DesktopDockTab): boolean => tab.kind === DesktopDockKind.GUIDE)) {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14).supportSvg2(true)
+              // dockkit.module.css:494-514 `.addTab` color 静止 label-secondary，
+              // `@media (hover:hover) .addTab:hover` 换 label-primary + interactive-bg-hover；图标是 currentColor。
+              .colorFilter(this.hoveredChromeButton === 'dockAdd-' + index ?
+                $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
           }.key('desktopDockAdd-' + index)
             // WebUI dockkit `IconPlusOutlineRegular size={14}`：产品描边加号，28px 方靶 + hover 填充。
             .height(28).width(28).padding(0).borderRadius(8).accessibilityText($r('app.string.desktop_dock_guide_add_tab'))
@@ -19759,7 +19778,8 @@ struct DesktopWorkspace {
                 this.DockTerminalHeading(-1, panel.tab, false)
               } else {
                 Row({ space: 4 }) {
-                  this.DockTitleIcon(panel.tab.kind, 'desktopDockFloatIcon-' + panel.tab.id, panel.tab.title)
+                  this.DockTitleIcon(panel.tab.kind, 'desktopDockFloatIcon-' + panel.tab.id, panel.tab.title,
+                    $r('app.color.desktop_surface_label_primary'))
                   Text(this.dockTabTitle(panel.tab.kind === DesktopDockKind.PLAN ?
                     this.dockStoredTab(-1, panel.tab.id) ?? panel.tab : panel.tab))
                     .fontSize(13).fontWeight(FontWeight.Medium).maxLines(1)
@@ -20172,7 +20192,9 @@ struct DesktopWorkspace {
               this.ShellLeading()
             }.width('100%').hitTestBehavior(HitTestMode.Transparent)
           }
-          if (this.tabletNarrowDrawer()) {
+          if (this.tabletWorkbench) {
+            // 普通平板始终由同一棵 SideBarContainer 承载；宽窄切换只改侧栏归属与显隐，
+            // 内容列父链与序位不变，避免重建 DesktopPluginsPane 及其 ArkWeb。
             this.SidebarDrawerContainer()
           } else {
             Row() {
@@ -20407,16 +20429,33 @@ private WorkbenchContentColumn() {
 @Builder
 private SidebarDrawerContainer() {
   SideBarContainer(SideBarContainerType.Overlay) {
-    this.Sidebar()
+    // 第一个子节点结构稳定：仅窄窗挂载抽屉侧栏；宽窗保持空容器并强制收起，
+    // 不在其中藏第二套 Sidebar（宽窗常驻侧栏在下方 Row 内按原条件挂载）。
+    Column() {
+      if (this.tabletNarrowDrawer()) {
+        this.Sidebar()
+      }
+    }
+    .width('100%').height('100%')
+    // 第二个子节点始终是同一个 Stack > Row > WorkbenchContentColumn，宽窄仅切 Row 内侧栏。
     Stack({ alignContent: Alignment.TopStart }) {
-      this.WorkbenchContentColumn()
+      Row() {
+        if (!this.tabletNarrowDrawer() && (this.panel !== 'session' || !this.dockFullscreen())) {
+          this.Sidebar()
+          this.SidebarResizeHandle()
+        }
+        this.WorkbenchContentColumn()
+      }
+      .width('100%').height('100%')
+      .backgroundColor($r('app.color.workspace_sidebar'))
       if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {
         this.SidebarDrawerScrim()
       }
     }
     .width('100%').height('100%')
   }
-  .showSideBar(this.sidebarDrawerOpen)
+  .width('100%').layoutWeight(1)
+  .showSideBar(this.tabletNarrowDrawer() && this.sidebarDrawerOpen)
   .onChange((open: boolean): void => { this.sidebarDrawerOpen = open; })
   .sideBarWidth(this.sidebarWidth)
   .minSideBarWidth(SIDEBAR_MIN_WIDTH)

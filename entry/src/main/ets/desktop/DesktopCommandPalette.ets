@@ -41,7 +41,7 @@ export struct DesktopCommandPalette {
   /** 加号 launcher 模式标记；加号与斜杠输入已共用同一命令行，保留属性兼容外部调用。 */
   @Prop launcher: boolean = false;
   @Prop viewMode: string = '';
-  @Prop crumbs: DesktopReferenceCrumb[] = [];
+  @Prop @Watch('onCrumbsChanged') crumbs: DesktopReferenceCrumb[] = [];
   @Prop filter: string = '';
   @Prop loading: boolean = false;
   @Prop @Watch('syncErrorAnnouncement') error: string = '';
@@ -51,6 +51,8 @@ export struct DesktopCommandPalette {
   @State private riskCancelHovered: boolean = false;
   @State private riskConfirmHovered: boolean = false;
   @State private drillHovered: number = -1;
+  /** 引用面包屑悬停项；原版 .crumb:hover 同时换交互底与主文字色，当前级除外。 */
+  @State private crumbHovered: number = -1;
   /**
    * 宿主实测的输入卡正文宽度。ArkUI 弹层里的百分比按窗口约束解析，`width('100%')`
    * 会撑满窗口而不是贴合输入卡，所以宽度由宿主按 RichEditor 的 onAreaChange 结果传入。
@@ -166,6 +168,12 @@ export struct DesktopCommandPalette {
     this.clearFocusTimer();
     this.clearRestoreTimer();
     this.pendingRestoreRowId = '';
+    this.crumbHovered = -1;
+  }
+
+  /** 面包屑路径变化（含上级点击）后清掉悬停项，避免旧下标高亮新级。 */
+  onCrumbsChanged(): void {
+    this.crumbHovered = -1;
   }
 
   /** 桌面指针（鼠标 / 触控板）才允许的行悬停高亮；触摸只走点按选择。 */
@@ -417,9 +425,9 @@ export struct DesktopCommandPalette {
         .fontColor($r('app.color.desktop_surface_label_tertiary'))
         .padding({ left: 8, right: 8, top: 6, bottom: 6 })
     } else {
-      // MenuView.module.css `.sectionTitle`：min-height 23、padding 5px 8px 2px、
-      // 11/16/500 label-tertiary；非首组 margin-top 3。
-      Text(this.sectionText(section)).constraintSize({ minHeight: this.viewMode === 'commands' ? 30 : 23 }).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
+      // MenuView.module.css `.sectionTitle`：div 默认 content-box，min-height 23 + padding 5/2
+      // 外盒实高 30（Edge 实测 rect 30）；11/16/500 label-tertiary；非首组 margin-top 3。
+      Text(this.sectionText(section)).constraintSize({ minHeight: 30 }).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_MICRO)
         .fontWeight(500).width('100%').fontColor($r('app.color.desktop_surface_label_tertiary'))
         .padding({ left: 8, right: 8, top: 5, bottom: 2 }).margin({ top: index === 0 ? 0 : 3 })
     }
@@ -484,7 +492,7 @@ export struct DesktopCommandPalette {
             Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true)
               .colorFilter(this.drillHovered === index ? $r('app.color.desktop_surface_label_primary') :
                 $r('app.color.desktop_menu_icon')).accessibilityLevel('no')
-          }.key('desktopReferenceDrill-' + index).width(18).height(18).padding(0).margin({ left: 6, right: 8 })
+          }.key('desktopReferenceDrill-' + index).width(18).height(18).padding(0).margin({ left: 3, right: 8 })
             .borderRadius(DESKTOP_RADIUS_XS).focusOnTouch(false).focusBox(desktopFocusBox())
             .accessibilityText($r('app.string.desktop_palette_open_folder', this.textValue(row.title)))
             .backgroundColor(this.drillHovered === index ? $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -695,11 +703,19 @@ export struct DesktopCommandPalette {
                 }
                 Button(crumb.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20)
                   .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S)
+                  .backgroundColor(this.crumbHovered === index && index < this.crumbs.length - 1 ?
+                    $r('app.color.desktop_surface_hover') : Color.Transparent)
                   .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(index < this.crumbs.length - 1)
-                  .onClick((): void => { this.onCrumb(crumb.text); }).hoverEffect(HoverEffect.Auto)
-                  // MenuView.module.css `.crumb`：上级 tertiary，当前级 label-primary 且不可点。
-                  .fontColor(index < this.crumbs.length - 1 ? $r('app.color.desktop_surface_label_tertiary') :
-                    $r('app.color.desktop_surface_label_primary'))
+                  .hoverEffect(HoverEffect.None)
+                  .onHover((hovered: boolean): void => {
+                    if (hovered && index < this.crumbs.length - 1) { this.crumbHovered = index; }
+                    else if (this.crumbHovered === index) { this.crumbHovered = -1; }
+                  })
+                  .onClick((): void => { this.crumbHovered = -1; this.onCrumb(crumb.text); })
+                  // MenuView.module.css `.crumb`：上级 tertiary，当前级 label-primary 且不可点；上级 hover 换主文字色。
+                  .fontColor(index < this.crumbs.length - 1 ?
+                    (this.crumbHovered === index ? $r('app.color.desktop_surface_label_primary') :
+                    $r('app.color.desktop_surface_label_tertiary')) : $r('app.color.desktop_surface_label_primary'))
               }, (crumb: DesktopReferenceCrumb): string => crumb.text)
             }
           }.width('100%').padding({ left: 3, right: 3, top: 3, bottom: 5 }).margin({ bottom: 2 })

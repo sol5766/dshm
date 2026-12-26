@@ -77,8 +77,8 @@ export function judge(text) {
   }
 
   // 2. 可见性受控：showSideBar + onChange 双向同步
-  if (!text.includes('.showSideBar(this.sidebarDrawerOpen)')) {
-    problems.push('entry: 抽屉可见性未由 sidebarDrawerOpen 受控（缺 showSideBar）');
+  if (!text.includes('.showSideBar(this.tabletNarrowDrawer() && this.sidebarDrawerOpen)')) {
+    problems.push('entry: 抽屉可见性未同时受 tabletNarrowDrawer() 与 sidebarDrawerOpen 门控（缺 showSideBar）');
   }
   if (!/\.onChange\(\(open: boolean\): void => \{ this\.sidebarDrawerOpen = open; \}\)/.test(text)) {
     problems.push('entry: 抽屉开合未通过 onChange 回写状态（遮罩/把手收起不同步）');
@@ -230,6 +230,65 @@ export function judge(text) {
     problems.push('entry: tabletNarrowDrawer 档位判定未绑定 tabletWorkbench（PC/2in1 可能被抽屉误伤）');
   }
 
+  // 7b. R378 平板统一稳定父结构：SideBarContainer 与宽度门控解耦。
+  const wbBody = braceBody(text, 'private WorkbenchContent() {');
+  const drawer = braceBody(text, 'private SidebarDrawerContainer() {');
+  if (wbBody === null || drawer === null) {
+    problems.push('entry: 缺 WorkbenchContent / SidebarDrawerContainer 构建体（无法核对平板统一抽屉父结构）');
+  } else {
+    const wb = wbBody.body;
+    const tabletBranch = braceBody(wb, 'if (this.tabletWorkbench) {');
+    if (tabletBranch === null || !/if \(this\.tabletWorkbench\) \{\s*(?:\/\/[^\n]*\n\s*)*this\.SidebarDrawerContainer\(\)/.test(tabletBranch.body)) {
+      problems.push('entry: 平板统一抽屉未挂在 if (this.tabletWorkbench) 分支（按宽度切分支会重建正文）');
+    } else {
+      const elseBranch = braceBody(wb.slice(tabletBranch.next), 'else {');
+      if (elseBranch === null) {
+        problems.push('entry: WorkbenchContent 缺 tabletWorkbench 之外的独立分支（PC / 2in1 正文路径丢失）');
+      } else {
+        if (elseBranch.body.includes('tabletNarrowDrawer')) {
+          problems.push('entry: tabletWorkbench 外分支混入 tabletNarrowDrawer 门控（PC/窄宽切换被抽屉连坐）');
+        }
+        if (!elseBranch.body.includes('this.WorkbenchContentColumn()')) {
+          problems.push('entry: tabletWorkbench 外分支缺正文 WorkbenchContentColumn');
+        }
+      }
+    }
+    const container = drawer.body;
+    const first = braceBody(container, 'Column() {');
+    const stack = braceBody(container, 'Alignment.TopStart }) {');
+    const row = stack === null ? null : braceBody(stack.body, 'Row() {');
+    if (first === null || stack === null || row === null) {
+      problems.push('entry: SideBarContainer 缺稳定 Column / Stack > Row 父链（宽窄切换会重建正文）');
+    } else {
+      const narrowSide = /if \(this\.tabletNarrowDrawer\(\)\) \{\s*this\.Sidebar\(\)\s*\}/.test(first.body) &&
+        !first.body.includes('SidebarResizeHandle') && !first.body.includes('!this.tabletNarrowDrawer()');
+      if (!narrowSide) {
+        problems.push('entry: 第一子节点仅在 if (this.tabletNarrowDrawer()) 内挂一次 Sidebar（宽窗空、无手柄）');
+      }
+      const rb = row.body;
+      const colCalls = rb.split('this.WorkbenchContentColumn()').length - 1;
+      let colGuarded = false;
+      for (let from = 0; colCalls === 1;) {
+        const cond = braceBody(rb, 'if (', from);
+        if (cond === null) break;
+        if (cond.body.includes('WorkbenchContentColumn')) { colGuarded = true; break; }
+        from = cond.next;
+      }
+      const colDirect = rb.split('\n').filter((line) => line.trim() === 'this.WorkbenchContentColumn()').length === 1;
+      if (colCalls !== 1 || colGuarded || !colDirect) {
+        problems.push('entry: Row 内 WorkbenchContentColumn 必须唯一且直属（不能进条件分支或重复挂载）');
+      }
+      const wideGate = /if \(!this\.tabletNarrowDrawer\(\) && \(this\.panel !== 'session' \|\| !this\.dockFullscreen\(\)\)\) \{\s*this\.Sidebar\(\)\s*this\.SidebarResizeHandle\(\)\s*\}/.test(rb);
+      if (rb.split('this.Sidebar()').length - 1 !== 1 || !wideGate) {
+        problems.push('entry: Row 内宽窗 Sidebar 与 SidebarResizeHandle 须由同一 !tabletNarrowDrawer() 条件互斥挂载一次（窄窗不得双挂载）');
+      }
+      const scrimGate = /if \(this\.sidebarDrawerOpen && this\.tabletNarrowDrawer\(\)\) \{\s*this\.SidebarDrawerScrim\(\)\s*\}/.test(stack.body);
+      if (!scrimGate || container.split('this.SidebarDrawerScrim()').length - 1 !== 1) {
+        problems.push('entry: 遮罩须在 Stack 内唯一且受 sidebarDrawerOpen && tabletNarrowDrawer() 控制');
+      }
+    }
+  }
+
   return problems;
 }
 
@@ -264,7 +323,10 @@ const arms = [
   ['去掉官方 SideBarContainer', () => mutate(entry,
     'SideBarContainer(SideBarContainerType.Overlay)', 'Stack()')],
   ['去掉 showSideBar 受控', () => mutate(entry,
-    '.showSideBar(this.sidebarDrawerOpen)', '.showSideBar(true)')],
+    '.showSideBar(this.tabletNarrowDrawer() && this.sidebarDrawerOpen)', '.showSideBar(true)')],
+  ['showSideBar 去掉 tabletNarrowDrawer 门控', () => mutate(entry,
+    '.showSideBar(this.tabletNarrowDrawer() && this.sidebarDrawerOpen)',
+    '.showSideBar(this.sidebarDrawerOpen)')],
   ['去掉 onChange 回写', () => mutate(entry,
     '.onChange((open: boolean): void => { this.sidebarDrawerOpen = open; })', '')],
   ['去掉 onBackPress 收抽屉', () => mutate(entry,
@@ -332,6 +394,36 @@ const arms = [
     "    .accessibilityText(this.sidebarDrawerOpen ? $r('app.string.desktop_experiment_collapse_sidebar') :\n" +
     "      $r('app.string.desktop_experiment_expand_sidebar'))\n",
     "    .accessibilityText($r('app.string.desktop_experiment_expand_sidebar'))\n")],
+  // ---- R378 平板统一稳定父结构负例 ----
+  ['平板统一抽屉回退为按 tabletNarrowDrawer 挂载', () => mutate(entry,
+    'if (this.tabletWorkbench) {\n            // 普通平板始终', 'if (this.tabletNarrowDrawer()) {\n            // 普通平板始终')],
+  ['tabletWorkbench 外分支混入 tabletNarrowDrawer 门控', () => mutate(entry,
+    "if (this.panel !== 'session' || !this.dockFullscreen()) {\n              this.Sidebar()",
+    "if (this.tabletNarrowDrawer() && (this.panel !== 'session' || !this.dockFullscreen())) {\n              this.Sidebar()")],
+  ['WorkbenchContentColumn 移入宽度条件', () => mutate(entry,
+    '        this.WorkbenchContentColumn()\n      }\n      .width(\'100%\').height(\'100%\')',
+    '        if (!this.tabletNarrowDrawer()) { this.WorkbenchContentColumn() }\n      }\n      .width(\'100%\').height(\'100%\')')],
+  ['Row 内重复挂载 WorkbenchContentColumn', () => mutate(entry,
+    '        this.WorkbenchContentColumn()\n      }\n      .width(\'100%\').height(\'100%\')',
+    '        this.WorkbenchContentColumn()\n        this.WorkbenchContentColumn()\n      }\n      .width(\'100%\').height(\'100%\')')],
+  ['第一子节点无条件挂 Sidebar', () => mutate(entry,
+    '      if (this.tabletNarrowDrawer()) {\n        this.Sidebar()\n      }',
+    '      this.Sidebar()')],
+  ['第一子节点侧栏误加常驻手柄', () => mutate(entry,
+    '      if (this.tabletNarrowDrawer()) {\n        this.Sidebar()\n      }',
+    '      if (this.tabletNarrowDrawer()) {\n        this.Sidebar()\n        this.SidebarResizeHandle()\n      }')],
+  ['Row 内宽窗侧栏去掉 !tabletNarrowDrawer 门控', () => mutate(entry,
+    "if (!this.tabletNarrowDrawer() && (this.panel !== 'session' || !this.dockFullscreen())) {",
+    "if (this.panel !== 'session' || !this.dockFullscreen()) {")],
+  ['Row 内漏挂 SidebarResizeHandle', () => mutate(entry,
+    '          this.Sidebar()\n          this.SidebarResizeHandle()\n',
+    '          this.Sidebar()\n')],
+  ['遮罩去掉 tabletNarrowDrawer 门控', () => mutate(entry,
+    'if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {',
+    'if (this.sidebarDrawerOpen) {')],
+  ['遮罩去掉 sidebarDrawerOpen 门控', () => mutate(entry,
+    'if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {',
+    'if (this.tabletNarrowDrawer()) {')],
 ];
 
 let failures = 0;

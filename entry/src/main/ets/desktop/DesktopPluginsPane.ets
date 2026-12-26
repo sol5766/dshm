@@ -9,6 +9,7 @@ import { PLUGIN_INVENTORY_ENDPOINT, SETTINGS_DESCRIBE_ENDPOINT } from 'dshcompat
 import { actionButtonMaterial, controlMaterial, dialogMaterial } from 'platform';
 import { DesktopHostActions, desktopHostItems, desktopLocalizedText } from './DesktopHostActions';
 import { desktopFocusBox } from './DesktopFocus';
+import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox } from './DesktopGeneralSwitch';
 import type { DesktopPluginDetailImageLoader } from './DesktopHostActions';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
@@ -4183,11 +4184,14 @@ export struct DesktopPluginsPane {
       }.width(14).height(14).justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center)
         .accessibilityLevel('no')
       Toggle({ type: ToggleType.Switch, isOn: row.enabled }).systemMaterial(controlMaterial()).width(36).height(20)
+        .borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS).hoverEffect(HoverEffect.None)
         .key(this.bundleToggleId(row.id, detail))
         .id(this.bundleToggleId(row.id, detail))
         .accessibilityText($r('app.string.desktop_plugin_list_toggle', row.title))
         .accessibilityDescription(this.bundleSwitchDescription(row))
         .enabled(this.bundleSwitchEnabled(row))
+        .opacity(this.bundleSwitchEnabled(row) ? 1 : 0.5)
+        .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
         .onFocus((): void => { this.bundleToggleFocusId = this.bundleToggleId(row.id, detail); })
         .onBlur((): void => {
           if (this.bundleToggleFocusId === this.bundleToggleId(row.id, detail)) { this.bundleToggleFocusId = ''; }
@@ -4250,7 +4254,7 @@ export struct DesktopPluginsPane {
               DesktopPluginArtwork({ icon: row.artwork, packageName: row.id })
             }.width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)
               .key('desktopPluginBundleArtwork-' + row.id)
-              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              .border({ width: 0.5, radius: Radius.L, color: $r('app.color.desktop_hairline_l3') })
             Column({ space: 4 }) {
               // WebUI PluginManagerPage.module.css:495-501 `.titleRow{gap:8px;flex-wrap:wrap}`；原版窄宽时标签换行。
               Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
@@ -4586,15 +4590,15 @@ export struct DesktopPluginsPane {
         // 原版配置是 WebUI outline 按钮（Button.module.css:56-66）：透明常态 + 0.5 细描边 +
         // 文字主色；hover 用原生按钮反馈（desktop_surface_hover），保留 28 高 / key / 无障碍。
         Button($r('app.string.desktop_plugin_detail_stock_config'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .key('desktopPluginStockConfig-' + row.id).height(28).fontSize(Fs.COMPACT).borderRadius(Radius.S)
-          .fontColor($r('sys.color.font_primary'))
+          .key('desktopPluginStockConfig-' + row.id).height(28).padding({ left: 10, right: 10 }).fontSize(Fs.COMPACT).borderRadius(Radius.S)
+          .opacity(this.busy ? 0.4 : 1).fontColor($r('sys.color.font_primary'))
           .backgroundColor(this.primaryHover === 'stockConfig-' + row.id && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.S, color: $r('app.color.desktop_hairline_l3') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy)
           .accessibilityText($r('app.string.desktop_plugin_detail_stock_config'))
-          .onHover((isHover: boolean): void => { this.setPrimaryHover('stockConfig-' + row.id, isHover && !this.busy); })
+          .onHover((isHover: boolean): void => { this.setPrimaryHover('stockConfig-' + row.id, isHover && this.hoverPointer && !this.busy); })
           .onClick((): void => { this.onStockConfig(row.id); }).hoverEffect(HoverEffect.None)
       }
       this.PluginManageMenu(row)
@@ -4602,24 +4606,25 @@ export struct DesktopPluginsPane {
         // WebUI `PluginManagerPage.tsx:849-854`：outline sm（透明底 + 0.5 hairline-l3 描边 + 13px 刷新图标，
         // hover 走 desktop_surface_hover），28 高、Radius.S。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
-          Row({ space: 5 }) {
+          Row({ space: 4 }) {
             Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
               .colorFilter($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
             Text($r('app.string.desktop_plugin_maintenance_update_action')).fontSize(Fs.COMPACT)
               .fontColor($r('sys.color.font_primary'))
           }
-        }.key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S)
+        }.border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .key('desktopPluginCatalogUpdate-' + row.id).height(28).borderRadius(Radius.S)
+          .padding({ left: 10, right: 10 })
           .backgroundColor(this.primaryHover === 'catalogUpdate-' + row.id &&
             !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
           .accessibilityText($r('app.string.desktop_plugin_maintenance_update_action'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
           .opacity(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
           .onHover((isHover: boolean): void => {
             this.setPrimaryHover('catalogUpdate-' + row.id, isHover && !this.busy && !this.installer.busy() &&
-              this.maintenance.phase !== 'running');
+              this.maintenance.phase !== 'running' && this.hoverPointer);
           })
           .onClick((): void => { this.offerCatalogUpdate(row); }).hoverEffect(HoverEffect.None)
       }
@@ -4634,22 +4639,23 @@ export struct DesktopPluginsPane {
       }
       if (row.installed || row.removable) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL, role: ButtonRole.ERROR }) {
-          Row({ space: 5 }) {
+          Row({ space: 4 }) {
             Image($r('app.media.dsh_dock_trash_danger')).width(13).height(13).supportSvg2(true).draggable(false)
               .accessibilityLevel('no')
             Text($r('app.string.desktop_plugin_maintenance_remove_action')).fontSize(Fs.COMPACT)
               .fontColor($r('app.color.desktop_state_error_primary'))
           }
-        }.key('desktopPluginRemove-' + row.id).height(28).borderRadius(Radius.S)
+        }.key('desktopPluginRemove-' + row.id).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
+          .opacity(row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
           .backgroundColor(this.primaryHover === 'remove-' + row.id &&
             row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ?
             $r('app.color.desktop_plugin_remove_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_plugin_remove_border') })
+          .border({ width: 0.5, radius: Radius.S, color: $r('app.color.desktop_plugin_remove_border') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_plugin_remove_label', row.title))
           .enabled(row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
           .onHover((isHover: boolean): void => {
-            this.setPrimaryHover('remove-' + row.id, isHover && row.removable && !this.busy &&
+            this.setPrimaryHover('remove-' + row.id, isHover && this.hoverPointer && row.removable && !this.busy &&
               !this.installer.busy() && this.maintenance.phase !== 'running');
           })
           .onClick((): void => { this.offerRemove(row); }).hoverEffect(HoverEffect.None)
@@ -5958,7 +5964,7 @@ export struct DesktopPluginsPane {
             Button($r('app.string.desktop_plugin_document_retry'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopPluginBundleDocumentRetry').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-              .fontSize(Fs.CAPTION).border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+              .fontSize(Fs.CAPTION).border({ width: 0.5, radius: Radius.S, color: $r('app.color.desktop_hairline_l3') })
               .focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
                 if (this.active && this.host === this.bundleDetailHost) { this.bundleDetails?.retry(); }
               }).hoverEffect(HoverEffect.Auto)
@@ -5988,7 +5994,7 @@ export struct DesktopPluginsPane {
           // WebUI 的卡片图标是 48×48 + radius-lg(16)（PluginManagerPage.module.css 的 .cardIcon）；
           // 详情头此前是 12，与列表卡片头（已 16）不是同一个圆角。
           .width(48).height(48).justifyContent(FlexAlign.Center).borderRadius(Radius.L)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).key('desktopPluginDetailArtwork-' + this.detailName)
+          .border({ width: 0.5, radius: Radius.L, color: $r('app.color.desktop_hairline_l3') }).key('desktopPluginDetailArtwork-' + this.detailName)
         if (row !== undefined) { this.BundleDetailActions(row) }
       }.key('desktopPluginDetailHead').width('100%')
       // 详情头的第三方动作：stock 动作行里混有更新 / 卸载 / 开关，这里只放行该槽出口。

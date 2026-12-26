@@ -277,8 +277,11 @@ export struct DesktopPluginMaintenanceDialog {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopPluginRemoveClose').width(28).height(28).padding(0).borderRadius(Radius.S)
+          // WebUI Modal.module.css:117-121 .close:hover = interactive-bg-hover；系统 Auto 会叠加 20% 白。
+          .backgroundColor(this.hoverFooter === 'close' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((isHover: boolean): void => { this.setHover('close', isHover); })
           .accessibilityText($r('app.string.a11y_close_plugin_maintenance')).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick(this.onClose).hoverEffect(HoverEffect.Auto)
+          .onClick(this.onClose).hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Text($r('app.string.desktop_plugin_remove_description')).key('desktopPluginRemoveDescription')
         .width('100%').fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: Modal .description 14/22
@@ -293,7 +296,7 @@ export struct DesktopPluginMaintenanceDialog {
           .key('desktopPluginRemoveCancel').defaultFocus(true).height(36).padding({ left: 14, right: 14 })
           .borderRadius(Radius.M).fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
           .backgroundColor(this.hoverFooter === 'removeCancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((isHover: boolean): void => { this.setHover('removeCancel', isHover); })
           .onClick(this.onClose).hoverEffect(HoverEffect.None)

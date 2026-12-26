@@ -73,6 +73,8 @@ function judge(t) {
       'PermissionDefault 按钮未改 NORMAL');
     need(s.includes('.constraintSize({ minWidth: 72 })') && s.includes('.constraintSize({ minWidth: 136 })'),
       'PermissionDefault 丢失 minWidth 72/136');
+    need(s.includes('.border({ width: 0.5, radius: Radius.M, color: $r(\'app.color.desktop_hairline_l3\') })'),
+      'PermissionDefault 取消钮 outline border 缺少 radius（后置 border 会清掉 borderRadius）');
     need(s.includes('this.cancelHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent')
       && s.includes('$r(\'app.color.desktop_approval_primary_hover\') : $r(\'app.color.desktop_action_fill\')')
       && s.includes('.opacity(this.acknowledged && this.writable && !this.saving ? 1 : 0.4)'),
@@ -205,6 +207,7 @@ if (process.argv.includes('--self-test')) {
     ['Interaction 跳过钮回 h28', rep('interaction', ".key('desktopQuestionSkip').height(36)", ".key('desktopQuestionSkip').height(28)"), /InteractionPane 跳过钮/],
     ['PermissionDefault 回 EMPHASIZED', rep('permission', "Button($r('app.string.desktop_default_permission_confirm_enable'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })", "Button($r('app.string.desktop_default_permission_confirm_enable'), { buttonStyle: ButtonStyleMode.EMPHASIZED })"), /PermissionDefault/],
     ['PermissionDefault 丢 minWidth 136', rep('permission', ".constraintSize({ minWidth: 136 })", ''), /minWidth 72\/136/],
+    ['PermissionDefault 取消钮后置 border 清圆角', rep('permission', ".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })", ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })"), /取消钮 outline border/],
     ['CommandPalette 风险确认丢 hover', rep('palette', "$r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))", "$r('app.color.desktop_surface_hover') : $r('app.color.desktop_action_fill'))"), /CommandPalette/],
     ['AccountPane Outlined 丢 hover', rep('account', "this.outlinedHovered === id && enabled() ? $r('app.color.desktop_surface_hover') : Color.Transparent", "Color.Transparent"), /Outlined/],
     ['Feedback 提交钮回系统高亮', rep('feedback', 'this.submitHovered = hovered; }).hoverEffect(HoverEffect.None)', 'this.submitHovered = hovered; }).hoverEffect(HoverEffect.Auto)'), /FeedbackDialog/],

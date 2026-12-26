@@ -235,7 +235,7 @@ export struct DesktopPermissionDefault {
           .key('desktopDefaultPermissionRiskCancel').defaultFocus(true).height(36).borderRadius(Radius.M)
           .padding({ left: 14, right: 14, top: 0, bottom: 0 })
           .backgroundColor(this.cancelHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .constraintSize({ minWidth: 72 })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.cancelHovered = hovered; })

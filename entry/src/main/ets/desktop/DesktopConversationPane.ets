@@ -5958,7 +5958,7 @@ export struct DesktopConversationPane {
           .height(36).padding({ left: 14, right: 14, top: 0, bottom: 0 }).borderRadius(Radius.M)
           .backgroundColor(this.teamCancelHover && !this.teamSaving ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .enabled(!this.teamSaving).opacity(this.teamSaving ? 0.4 : 1)
           .hoverEffect(HoverEffect.None).onHover((active: boolean): void => { this.teamCancelHover = active; })
           .focusOnTouch(false).focusBox(desktopFocusBox())

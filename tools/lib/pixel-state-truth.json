@@ -183,10 +183,11 @@
       "file": "entry/src/main/ets/pages/DesktopWorkspace.ets",
       "why": "右坞页签字色是 label-secondary，不是主墨色",
       "must": [
-        { "pattern": "Text\\(this\\.dockTabTitle\\(tab\\.kind === DesktopDockKind\\.PLAN[\\s\\S]{0,700}?app\\.color\\.desktop_surface_label_secondary", "min": 1 }
+        { "pattern": "Text\\(this\\.dockTabTitle\\(tab\\.kind === DesktopDockKind\\.PLAN[\\s\\S]{0,400}?\\.fontColor\\(this\\.dockTabInkColor\\(index, tab\\.id\\)\\)", "min": 1 },
+        { "pattern": "private dockTabInkColor\\(index: number, tabId: string\\): ResourceColor \\{[\\s\\S]{0,200}?app\\.color\\.desktop_surface_label_secondary", "min": 1 }
       ],
       "forbid": [
-        { "pattern": "Text\\(this\\.dockTabTitle\\(tab\\.kind === DesktopDockKind\\.PLAN[\\s\\S]{0,700}?sys\\.color\\.font_primary", "max": 0 }
+        { "pattern": "Text\\(this\\.dockTabTitle\\(tab\\.kind === DesktopDockKind\\.PLAN[\\s\\S]{0,400}?(?:sys\\.color\\.font_primary|app\\.color\\.desktop_surface_label_primary)", "max": 0 }
       ]
     },
     {

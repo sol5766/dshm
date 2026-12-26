@@ -29,6 +29,10 @@ const EXPECTED_TOKENS = [
     'design-platform.css:245,400 interactive-bg-hover（Menu.module.css 行 hover）'],
   ['desktop_surface_hover_danger', '#0DEC1313', '#26F25A5A',
     'design-platform.css:243,398 interactive-bg-hover-danger（Menu.module.css:360-364）'],
+  ['desktop_menu_icon', '#353638', '#EBEEF2',
+    'design-platform.css:294,449 menu-icon（Menu.module.css:288-296 .itemIcon）'],
+  ['desktop_surface_label_primary', '#0F1115', '#F9FAFB',
+    'design-platform.css:202,357 label-primary（Menu.module.css:335-338 .check）'],
 ];
 
 function read(rel) {
@@ -168,6 +172,17 @@ function judge(texts) {
     if (dangerIcon.includes('.fillColor(')) {
       problems.push('✗ 描线危险图标不得用 fillColor（会涂成实心剪影）');
     }
+  }
+  // 常规行 `.itemIcon` 取 menu-icon（Menu.module.css:288-296）；旧烘焙 SVG 色暗档偏灰，
+  // 与原生仓库其它菜单（DesktopPluginAddMenu / DesktopCommandPalette）统一走 colorFilter。
+  const normalIcon = sliceOf(menu, 'Image(this.icon).width(this.iconPx())', '} else if (this.leadingArtwork.length > 0) {');
+  if (!normalIcon ||
+      !normalIcon.includes(".colorFilter($r('app.color.desktop_menu_icon'))") ||
+      !normalIcon.includes(".accessibilityLevel('no')")) {
+    problems.push('✗ 常规行图标未用 colorFilter 取 desktop_menu_icon（Menu.module.css:288-296 .itemIcon）');
+  }
+  if (normalIcon.includes('.fillColor(')) {
+    problems.push('✗ 描线常规图标不得用 fillColor（会涂成实心剪影）');
   }
 
   // ---- 禁用行：自绘内容 Row 显式 0.4，hover/focus wash 只在启用行挂（Menu.module.css:278-282）----
@@ -318,6 +333,14 @@ function judge(texts) {
       !checkedIcon.includes(".accessibilityLevel('no')")) {
     problems.push('✗ checked=true 未沿用 14vp 默认 / 12vp compact 勾图标与 label-primary 语义色');
   }
+  // WebUI MenuRow.tsx:47 的右箭头与勾选共用 `.check { color: label-primary }`（Menu.module.css:335-338）。
+  const endIcon = sliceOf(content, '} else if (this.endIcon !== undefined) {', '\n        }\n      }');
+  if (!endIcon ||
+      !endIcon.includes('Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)') ||
+      !endIcon.includes(".colorFilter($r('app.color.desktop_surface_label_primary'))") ||
+      !endIcon.includes(".accessibilityLevel('no')")) {
+    problems.push('✗ endIcon 未沿用 14vp 默认 / 12vp compact 尾标与 label-primary 语义色（Menu.module.css:335-338 .check）');
+  }
   if (content.split('Text(this.label)').length - 1 !== 1) {
     problems.push('✗ label 必须保持单份统一排版（badge 不得复制第二份 label 分支）');
   }
@@ -438,6 +461,17 @@ if (process.argv.includes('--self-test')) {
       ".colorFilter($r('app.color.desktop_state_error_primary'))",
       ".fillColor($r('app.color.desktop_state_error_primary'))"), /危险行图标/],
     ['menu', (t) => t.replace(
+      "\n              .colorFilter($r('app.color.desktop_menu_icon'))", ''), /常规行图标/],
+    ['menu', (t) => t.replace(
+      ".colorFilter($r('app.color.desktop_menu_icon'))",
+      ".fillColor($r('app.color.desktop_menu_icon'))"), /常规行图标/],
+    ['menu', (t) => t.replace(
+      "Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))",
+      "Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)"), /endIcon/],
+    ['menu', (t) => t.replace(
+      "Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))",
+      "Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)\n            .colorFilter($r('app.color.desktop_surface_label_tertiary'))"), /endIcon/],
+    ['menu', (t) => t.replace(
       ".colorFilter($r('app.color.desktop_state_error_primary'))", ''), /危险行图标/],
     ['menu', (t) => t.replace(
       "Image(this.dangerIcon !== undefined ? this.dangerIcon : this.icon)",
@@ -525,6 +559,10 @@ if (process.argv.includes('--self-test')) {
     ['darkColor', (t) => setColor(t, 'desktop_hairline_l2', '#0FFFFFFF'), /dark desktop_hairline_l2/],
     ['baseSurface', (t) => setColor(t, 'desktop_surface_hover_danger', '#0F263148'), /base desktop_surface_hover_danger/],
     ['darkSurface', (t) => setColor(t, 'desktop_surface_hover_danger', '#14FFFFFF'), /dark desktop_surface_hover_danger/],
+    ['baseSurface', (t) => setColor(t, 'desktop_menu_icon', '#000000'), /base desktop_menu_icon/],
+    ['darkSurface', (t) => setColor(t, 'desktop_menu_icon', '#FFFFFF'), /dark desktop_menu_icon/],
+    ['baseSurface', (t) => setColor(t, 'desktop_surface_label_primary', '#000000'), /base desktop_surface_label_primary/],
+    ['darkSurface', (t) => setColor(t, 'desktop_surface_label_primary', '#FFFFFF'), /dark desktop_surface_label_primary/],
     ['darkColor', (t) => dropColor(t, 'desktop_state_error_primary'), /dark desktop_state_error_primary.*缺失/],
     ['darkSurface', (t) => dropColor(t, 'desktop_surface_hover'), /dark desktop_surface_hover /],
   ];

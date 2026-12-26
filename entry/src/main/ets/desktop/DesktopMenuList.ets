@@ -201,8 +201,10 @@ export struct DesktopMenuRow {
         if (this.icon !== undefined) {
           // 描线图标不能用 fillColor：它会覆盖 SVG 根 fill，把线条图标整块涂成实心剪影
           // （2026-12-07 `82bd3a2` / `7e5ab89` 已按同一口径清理过其它调用点）。
-          // 危险行 `.danger .itemIcon` 取 state-error-primary；预着色 media 也统一用整图
-          // colorFilter 着色到语义令牌（同侧栏工作区图标先例），避免烘焙旧错误色。
+          // 危险行 `.danger .itemIcon` 取 state-error-primary；普通行 `.itemIcon` 取
+          // `--dsw-alias-menu-icon`（Menu.module.css:288-296 ↔ desktop_menu_icon，明暗随主题），
+          // 与仓库其它菜单（DesktopPluginAddMenu / DesktopCommandPalette）同用整图 colorFilter，
+          // 避免烘焙 SVG 旧色在暗档偏灰。
           if (this.danger) {
             Image(this.dangerIcon !== undefined ? this.dangerIcon : this.icon)
               .width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
@@ -210,6 +212,7 @@ export struct DesktopMenuRow {
               .accessibilityLevel('no')
           } else {
             Image(this.icon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
+              .colorFilter($r('app.color.desktop_menu_icon'))
               .accessibilityLevel('no')
           }
         } else if (this.leadingArtwork.length > 0) {
@@ -240,7 +243,10 @@ export struct DesktopMenuRow {
             .colorFilter($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no')
         } else if (this.endIcon !== undefined) {
+          // WebUI MenuRow.tsx:47 的子菜单箭头 / 勾选共用 `.check { color: label-primary }`
+          // （Menu.module.css:335-338）；右箭头与内联返回的左箭头都按该语义色着色。
           Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
+            .colorFilter($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no')
         }
       }

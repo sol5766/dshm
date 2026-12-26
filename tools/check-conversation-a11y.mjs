@@ -348,7 +348,7 @@ export function judge(src) {
     'TeamDisableDialog 取消/确认应均为 ButtonType.Normal + ButtonStyleMode.NORMAL（对齐 WebUI outline/primary）');
   need('PF17', (teamDialog.match(/\.height\(36\)\.padding\(\{ left: 14, right: 14, top: 0, bottom: 0 \}\)\.borderRadius\(Radius\.M\)/g) || []).length === 2,
     'TeamDisableDialog 两按钮应显式高 36、r12、左右内距 14（Button.module.css .md/.button）');
-  need('PF17', teamDialog.includes('.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })'),
+  need('PF17', teamDialog.includes('.border({ width: 0.5, radius: Radius.M, color: $r(\'app.color.desktop_hairline_l3\') })'),
     'TeamDisableDialog 取消钮缺 outline 0.5px border-l3 内描边');
   need('PF17', teamDialog.includes('.backgroundColor(this.teamConfirmHover && !this.teamSaving ?\n            $r(\'app.color.desktop_approval_primary_hover\') : $r(\'app.color.desktop_surface_label_primary\'))'),
     'TeamDisableDialog 确认钮缺 primary 填充/primary-hover（button-primary-fill/hover）');
@@ -642,8 +642,14 @@ function main() {
     },
     {
       name: 'PF-17 取消钮缺 outline 描边',
-      mutate: s => s.replace("$r('app.color.desktop_surface_hover') : Color.Transparent)\n          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })",
+      mutate: s => s.replace("$r('app.color.desktop_surface_hover') : Color.Transparent)\n          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })",
         "$r('app.color.desktop_surface_hover') : Color.Transparent)"),
+      expect: /取消钮缺 outline/
+    },
+    {
+      name: 'PF-17 取消钮后置 border 清掉圆角',
+      mutate: s => s.replace(".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })",
+        ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })"),
       expect: /取消钮缺 outline/
     },
     {

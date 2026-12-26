@@ -354,7 +354,9 @@ export function judge(sources) {
     !/return \$r\('app\.color\.start_window_background'\);/.test(fadeFill)) {
     problems.push('标题渐隐层底色没有跟随 chip 实际底色（markdown-tag / hover wash / 拖拽提示 / 坞底）');
   }
-  if (!/\.fontColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(tab)) {
+  const tabInk = sliceUntil(workspace, 'private dockTabInkColor(index: number, tabId: string): ResourceColor {', ['\n  }']);
+  if (!/\.fontColor\(this\.dockTabInkColor\(index, tab\.id\)\)/.test(tab) || tabInk.length === 0 ||
+    !/return this\.rightDock\.panes\[index\]\?\.active === tabId \|\| this\.dockTabQuiet\(index, tabId\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_secondary'\);/.test(tabInk)) {
     problems.push('chip 字色没有随激活态/quiet 切到 label-primary（dockkit `.tabActive`/`.tab.tabQuiet`）');
   }
 
@@ -620,6 +622,49 @@ export function judge(sources) {
     problems.push('DockTab 2vp 拖放落点提示被改动');
   }
 
+  // 15. R373-DOCK-UI：页签标题里的 currentColor 单色图标（浏览器 globe / 插件 pinwheel / guide 罗盘）
+  //     与 addTab 加号必须按原版取墨色，不能停在资源里写死的 light secondary `#61666B`。
+  //     · dockkit.module.css:412 `.tab` color label-secondary；:528 `.tabActive` / :536 `.tab.tabQuiet`
+  //       label-primary；TabTitle.tsx:9-11 图标为 currentColor；BrowserTitle.tsx / PluginsPanelIcon 传入。
+  //     · GuideBody.module.css `.titleIcon { color: var(--dsw-alias-label-tertiary) }` 固定 tertiary。
+  //     · FilesTitle.tsx 用多色 FileTypeIcon(folder,16)（#f7ad31），不得套 colorFilter。
+  //     · :494-514 `.addTab` color label-secondary，hover 换 label-primary + interactive-bg-hover。
+  const ink = sliceUntil(workspace, 'private dockTabInkColor(index: number, tabId: string): ResourceColor {', ['\n  }']);
+  if (ink.length === 0 ||
+    !/return this\.rightDock\.panes\[index\]\?\.active === tabId \|\| this\.dockTabQuiet\(index, tabId\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_secondary'\);/.test(ink)) {
+    problems.push('R373 dockTabInkColor 未按 激活|quiet→label_primary、其余→label_secondary 取 currentColor 墨色');
+  }
+  const icon = sliceUntil(workspace, 'private DockTitleIcon(kind: DesktopDockKind, key: string, title: string, ink: ResourceColor) {', ['\n  }\n']);
+  const guideIcon = sliceUntil(icon, "if (kind === DesktopDockKind.GUIDE) {", ['} else if (kind === DesktopDockKind.FILES)']);
+  const filesIcon = sliceUntil(icon, "} else if (kind === DesktopDockKind.FILES) {", ['} else if (kind === DesktopDockKind.BROWSER)']);
+  const browserIcon = sliceUntil(icon, "} else if (kind === DesktopDockKind.BROWSER) {", ['} else if (kind === DesktopDockKind.PLAN)']);
+  const pluginIcon = sliceUntil(icon, "} else if (kind === DesktopDockKind.PLUGIN) {", ['\n    }']);
+  if (icon.length === 0 ||
+    !/dsh_right_guide_compass/.test(guideIcon) || !/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(guideIcon) ||
+    !/dsh_file_folder/.test(filesIcon) || /colorFilter/.test(filesIcon) ||
+    !/dsh_browser_globe_outline/.test(browserIcon) || !/\.width\(14\)\.height\(14\)\.supportSvg2\(true\)\s*\.colorFilter\(ink\)/.test(browserIcon) ||
+    !/dsh_plugin_pinwheel_outline/.test(pluginIcon) || !/\.colorFilter\(ink\)/.test(pluginIcon)) {
+    problems.push('R373 DockTitleIcon 未给 currentColor 图标（guide=tertiary、browser/plugin=chip 墨色）着色，或误染多色文件图标');
+  }
+  if (!/this\.DockTitleIcon\(tab\.kind, 'desktopDockTabIcon-' \+ index \+ '-' \+ tab\.id, tab\.title,\s*this\.dockTabInkColor\(index, tab\.id\)\)/.test(workspace)) {
+    problems.push('R373 DockTab 标题图标未传入当前页签墨色');
+  }
+  const titleInk = sliceUntil(tab, 'Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN',
+    ['}.overlay(this.DockTabTitleFade(']);
+  if (titleInk.length === 0 || !/\.fontColor\(this\.dockTabInkColor\(index, tab\.id\)\)/.test(titleInk)) {
+    problems.push('R373 DockTab 标题字色未与 currentColor 图标共用 dockTabInkColor');
+  }
+  if (!/this\.DockTitleIcon\(panel\.tab\.kind, 'desktopDockFloatIcon-' \+ panel\.tab\.id, panel\.tab\.title,\s*\$r\('app\.color\.desktop_surface_label_primary'\)\)/.test(workspace)) {
+    problems.push('R373 浮板标题图标未保持 label_primary（.floatTitle）');
+  }
+  const addTab = sliceUntil(workspace, 'Image($r(\'app.media.dsh_reference_menu_plus\')).width(14).height(14).supportSvg2(true)',
+    ["}.key('desktopDockAdd-' + index)"]);
+  if (addTab.length === 0 ||
+    !/\.colorFilter\(this\.hoveredChromeButton === 'dockAdd-' \+ index \?\s*\$r\('app\.color\.desktop_surface_label_primary'\) : \$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(addTab) ||
+    /#61666B/i.test(addTab)) {
+    problems.push('R373 新增页签加号未按 addTab / addTab:hover 切换 label_secondary→label_primary 墨色');
+  }
+
   return problems;
 }
 
@@ -703,13 +748,9 @@ function selfTest(sources) {
     ['标题渐隐层活动态底色回退', () => mutate(sources, 'workspace',
       "if (this.rightDock.panes[index]?.active === tabId && !this.dockTabHovered(index, tabId)) {\n      return $r('app.color.desktop_dock_tab_active');\n    }",
       "if (this.rightDock.panes[index]?.active === tabId && !this.dockTabHovered(index, tabId)) {\n      return $r('app.color.start_window_background');\n    }")],
-    ['激活 chip 字色回退 secondary', () => {
-      const title = sliceUntil(sources.workspace, 'Text(this.dockTabTitle(tab.kind === DesktopDockKind.PLAN',
-        ['}.overlay(this.DockTabTitleFade(']);
-      const changed = title.replace('app.color.desktop_surface_label_primary', 'app.color.desktop_surface_label_secondary');
-      assert.notEqual(changed, title, '找不到 DockTab 标题激活色');
-      return mutate(sources, 'workspace', title, changed);
-    }],
+    ['激活 chip 字色回退 secondary', () => mutate(sources, 'workspace',
+      "      $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary');",
+      "      $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_secondary');")],
     ['偏好恢复放行超过两栏', () => mutate(sources, 'preference',
       'if (rows.length > 2) { return layout; }', 'if (rows.length > 4) { return layout; }')],
     ['分栏模型放行超过两栏', () => mutate(sources, 'dock',
@@ -733,8 +774,8 @@ function selfTest(sources) {
       'this.dockTabQuiet(index, tab.id) ? Color.Transparent :\n        this.dockTabHovered(index, tab.id) ? $r(\'app.color.desktop_surface_hover\') :',
       'this.dockTabHovered(index, tab.id) ? $r(\'app.color.desktop_surface_hover\') :')],
     ['quiet 页签字色回退 secondary', () => mutate(sources, 'workspace',
-      '.fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?',
-      '.fontColor(this.rightDock.panes[index]?.active === tab.id ?')],
+      '.fontColor(this.dockTabInkColor(index, tab.id))',
+      ".fontColor($r('app.color.desktop_surface_label_secondary'))")],
     ['quiet 渐隐底色回激活底', () => mutate(sources, 'workspace',
       "if (this.dockTabQuiet(index, tabId)) {\n      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :\n        $r('app.color.start_window_background');\n    }",
       "if (this.dockTabQuiet(index, tabId)) {\n      return this.dockDropCue === 'pane-' + index ? $r('app.color.workspace_selection') :\n        $r('app.color.desktop_dock_tab_active');\n    }")],
@@ -900,6 +941,30 @@ function selfTest(sources) {
     ['R280 暗档 hairline_l4 错值', () => mutate(sources, 'darkColors',
       '{ "name": "desktop_hairline_l4", "value": "#33FFFFFF" }',
       '{ "name": "desktop_hairline_l4", "value": "#33FFFFFE" }')],
+    ['R373 guide 罗盘丢 tertiary 滤镜', () => mutate(sources, 'workspace',
+      "dsh_right_guide_compass')).key(key).width(16).height(16).supportSvg2(true)\n        .colorFilter($r('app.color.desktop_surface_label_tertiary'))",
+      "dsh_right_guide_compass')).key(key).width(16).height(16).supportSvg2(true)\n        .colorFilter(ink)")],
+    ['R373 浏览器图标丢墨色滤镜', () => mutate(sources, 'workspace',
+      "dsh_browser_globe_outline')).key(key).width(14).height(14).supportSvg2(true)\n        .colorFilter(ink).accessibilityLevel('no')",
+      "dsh_browser_globe_outline')).key(key).width(14).height(14).supportSvg2(true).accessibilityLevel('no')")],
+    ['R373 插件风车丢墨色滤镜', () => mutate(sources, 'workspace',
+      ".colorFilter(ink).draggable(false).accessibilityLevel('no')",
+      ".draggable(false).accessibilityLevel('no')")],
+    ['R373 多色文件图标被误加滤镜', () => mutate(sources, 'workspace',
+      "Image($r('app.media.dsh_file_folder')).key(key).width(16).height(16).supportSvg2(true).accessibilityLevel('no')",
+      "Image($r('app.media.dsh_file_folder')).key(key).width(16).height(16).supportSvg2(true).colorFilter(ink).accessibilityLevel('no')")],
+    ['R373 页签墨色忽略 quiet', () => mutate(sources, 'workspace',
+      'return this.rightDock.panes[index]?.active === tabId || this.dockTabQuiet(index, tabId) ?',
+      'return this.rightDock.panes[index]?.active === tabId ?')],
+    ['R373 DockTab 图标传固定 secondary', () => mutate(sources, 'workspace',
+      "this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title,\n                this.dockTabInkColor(index, tab.id))",
+      "this.DockTitleIcon(tab.kind, 'desktopDockTabIcon-' + index + '-' + tab.id, tab.title,\n                $r('app.color.desktop_surface_label_secondary'))")],
+    ['R373 浮板标题图标误用页签墨色', () => mutate(sources, 'workspace',
+      "this.DockTitleIcon(panel.tab.kind, 'desktopDockFloatIcon-' + panel.tab.id, panel.tab.title,\n                    $r('app.color.desktop_surface_label_primary'))",
+      "this.DockTitleIcon(panel.tab.kind, 'desktopDockFloatIcon-' + panel.tab.id, panel.tab.title,\n                    $r('app.color.desktop_surface_label_secondary'))")],
+    ['R373 加号 hover 不变墨色', () => mutate(sources, 'workspace',
+      ".colorFilter(this.hoveredChromeButton === 'dockAdd-' + index ?\n                $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
+      ".colorFilter($r('app.color.desktop_surface_label_secondary'))")],
   ];
   let bad = 0;
   for (const [name, run] of arms) {

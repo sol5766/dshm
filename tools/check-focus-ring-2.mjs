@@ -113,7 +113,9 @@ export function judge(src) {
         !/this\.dockTabKey\(event, index, tab\.id\)/.test(chip)) {
         problems.push('B: Dock 页签 chip 丢失激活态/切页/键盘语义');
       }
-      if (!/\.fontColor\(this\.rightDock\.panes\[index\]\?\.active === tab\.id \|\| this\.dockTabQuiet\(index, tab\.id\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\)\s*:\s*\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(chip)) {
+      const dockInk = slice(ws, 'private dockTabInkColor(index: number, tabId: string): ResourceColor {', ['\n  }']);
+      if (!/this\.rightDock\.panes\[index\]\?\.active === tabId \|\| this\.dockTabQuiet\(index, tabId\) \?\s*\$r\('app\.color\.desktop_surface_label_primary'\)\s*:\s*\$r\('app\.color\.desktop_surface_label_secondary'\)/.test(dockInk) ||
+        !/\.fontColor\(this\.dockTabInkColor\(index, tab\.id\)\)/.test(chip)) {
         problems.push('B: Dock 页签 chip 激活/安静标签字色回退');
       }
       if (!/\.onFocus\(\(\): void => \{ this\.dockTabFocus\('dockTab-' \+ index \+ '-' \+ tab\.id, true\); \}\)/.test(chip) ||
@@ -658,8 +660,11 @@ if (process.argv.includes('--self-test')) {
       ".hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
       ".hitTestBehavior(this.dockTabCloseShown(index, tab.id) ? HitTestMode.Default : HitTestMode.None)\n            .focusOnTouch(false)"), /Dock 关闭按钮.*focusBox/],
     ['Dock chip 激活/安静标签字色回退', () => mutate(texts, 'workspace',
-      "                .fontColor(this.rightDock.panes[index]?.active === tab.id || this.dockTabQuiet(index, tab.id) ?\n                  $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))",
-      "                .fontColor($r('app.color.desktop_surface_label_secondary'))"), /激活\/安静标签字色/],
+      '.fontColor(this.dockTabInkColor(index, tab.id))',
+      ".fontColor($r('app.color.desktop_surface_label_secondary'))"), /激活\/安静标签字色/],
+    ['Dock 墨色 helper 丢 quiet', () => mutate(texts, 'workspace',
+      'return this.rightDock.panes[index]?.active === tabId || this.dockTabQuiet(index, tabId) ?',
+      'return this.rightDock.panes[index]?.active === tabId ?'), /激活\/安静标签字色/],
     ['Dock 外层 Row 受控 wash 回退', () => mutate(texts, 'workspace',
       "      .backgroundColor(this.dockTabQuiet(index, tab.id) ? Color.Transparent :\n        this.dockTabHovered(index, tab.id) ? $r('app.color.desktop_surface_hover') :\n        this.rightDock.panes[index]?.active === tab.id ? $r('app.color.desktop_dock_tab_active') : Color.Transparent)",
       "      .backgroundColor(Color.Transparent)"), /外层 Row 受控 wash/],

@@ -89,10 +89,13 @@ export function verifyAll(s) {
     has(s.pane, "this.marketText(this.bundleReadOnlyLabel(live.readOnlyReason)) : '' };") &&
     has(s.entrySwitch, "if (this.inFlight || this.busy || this.lockedReason !== '' || !this.togglable || enabled === this.hostEnabled) {") &&
     has(s.entrySwitch, ".enabled(this.togglable && this.lockedReason === '')") &&
-    has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.5 : 1)') &&
+    has(s.entrySwitch, ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)") &&
+    !has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.5 : 1)') &&
     !has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.6 : 1)') &&
     has(s.entrySwitch, '.width(36).height(20)') &&
     has(s.entrySwitch, '.switchStyle(desktopGeneralSwitchStyle(this.checked))') &&
+    has(s.entrySwitch, '.focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)') &&
+    !has(s.entrySwitch, '.focusBox(desktopFocusBox())') &&
     !has(s.entrySwitch, '.enabled(this.togglable && !this.busy)'));
 
   // ---------- R13-PL-02 维护 operation-error 回退 ----------
@@ -169,7 +172,7 @@ export function verifyAll(s) {
   expect('V06-install-confirm-buttons',
     has(s.marketConfirm, '@State private hoverFooter: string = \'\';') &&
     has(s.marketConfirm, ".backgroundColor(this.hoverFooter === 'cancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)") &&
-    has(s.marketConfirm, '.border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })') &&
+    has(s.marketConfirm, '.border({ width: 0.5, radius: Radius.M, color: $r(\'app.color.desktop_hairline_l3\') })') &&
     has(s.marketConfirm, ".backgroundColor(this.hoverFooter === 'confirm' ? $r('app.color.desktop_approval_primary_hover') :") &&
     has(s.marketConfirm, '.key(\'desktopMarketInstallConfirmCancel\').onClick(this.onCancel)') &&
     has(s.marketConfirm, '.key(\'desktopMarketInstallConfirmApply\').defaultFocus(true).onClick(this.onConfirm)'));
@@ -286,8 +289,15 @@ function selfTest() {
   const rep = (s, key, from, to) => { s[key] = s[key].replace(from, to); };
   const mutations = [
     ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.enabled(this.togglable && this.lockedReason === \'\')', '.enabled(this.togglable)')],
-    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.opacity(this.busy || this.inFlight ? 0.5 : 1)', '.opacity(1)')],
-    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.opacity(this.busy || this.inFlight ? 0.5 : 1)', '.opacity(this.busy || this.inFlight ? 0.6 : 1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", '.opacity(1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", '.opacity(this.busy || this.inFlight ? 0.6 : 1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", '.opacity(this.busy || this.inFlight ? 0.5 : 1)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", ".opacity(this.busy || this.inFlight || !this.togglable ? 0.5 : 1)")],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", ".opacity(this.busy || this.inFlight || this.lockedReason !== '' ? 0.5 : 1)")],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 1 : 0.5)")],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)', '.focusBox(desktopGeneralSwitchFocusBox())')],
+    ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')],
     ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.width(36).height(20)', '.width(40).height(22)')],
     ['PL01-entry-switch', (s) => rep(s, 'entrySwitch', '.switchStyle(desktopGeneralSwitchStyle(this.checked))', '')],
     ['PL01-entry-switch', (s) => rep(s, 'pane', 'showToggle: bundle.enabled,', "showToggle: bundle.enabled && entryId.length > 0 && live !== undefined,")],
@@ -311,6 +321,7 @@ function selfTest() {
     ['PL08-worktree-copy', (s) => rep(s, 'settings', "Text($r('app.string.desktop_worktree_unavailable_r14'))", "Text('')")],
     ['V04-save-buttons', (s) => rep(s, 'settings', '.height(32).padding({ left: 14, right: 14, top: 5, bottom: 5 }).borderRadius(Radius.M)', '.height(30).borderRadius(Radius.M)')],
     ['V06-install-confirm-buttons', (s) => rep(s, 'marketConfirm', "this.hoverFooter === 'confirm' ? $r('app.color.desktop_approval_primary_hover') :", "false ? $r('app.color.desktop_approval_primary_hover') :")],
+    ['V06-install-confirm-buttons', (s) => rep(s, 'marketConfirm', '.border({ width: 0.5, radius: Radius.M, color:', '.border({ width: 0.5, color:')],
     ['A11Y-dialog-role-title', (s) => rep(s, 'installDialog', '.accessibilityRole(AccessibilityRoleType.ALERT_DIALOG).accessibilityText(this.dialogTitle())', '')],
     ['A11Y-alert-announce', (s) => rep(s, 'installDialog', ".accessibilityDescription(this.inputProblemDescription())", '')],
     ['A11Y-hidden-settings-tab', (s) => rep(s, 'pane', ".enabled(this.tab === 'settings')", '')],

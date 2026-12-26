@@ -783,9 +783,12 @@ function selfTest(truth, state) {
     } },
     { name: 'dock tab back to primary ink', apply: (next) => {
       const file = 'entry/src/main/ets/pages/DesktopWorkspace.ets';
-      next.files.set(file, (next.files.get(file) ?? '').replace(
-        /(Text\(this\.dockTabTitle\(tab\.kind === DesktopDockKind\.PLAN[\s\S]{0,700}?)app\.color\.desktop_surface_label_secondary/,
-        '$1sys.color.font_primary'));
+      const text = next.files.get(file) ?? '';
+      const mutated = text.replace(
+        /(private dockTabInkColor\(index: number, tabId: string\): ResourceColor \{[\s\S]{0,200}?)\$r\('app\.color\.desktop_surface_label_secondary'\)/,
+        '$1$r(\'app.color.desktop_surface_label_primary\')');
+      if (mutated === text) throw new Error('self-test mutation anchor not found: dockTabInkColor');
+      next.files.set(file, mutated);
     } },
     { name: 'settings title back to TITLE_S', apply: (next) => {
       const file = 'entry/src/main/ets/desktop/DesktopPluginSettings.ets';

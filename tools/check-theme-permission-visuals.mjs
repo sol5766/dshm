@@ -225,6 +225,27 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family, /TextInput\(\{ text: \$\$this\.draft, placeholder: this\.placeholder \}\)/, 'TextInput 双向绑定契约不得变');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /\.key\('desktopThemeField-' \+ this\.field\)/, '字体族输入框 key 不得丢失');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /this\.submit\(event\)/, '字体族提交行为不得丢失');
+      // 输入框静态外观：复用既有 focused 改 @State 驱动 focus-within 描边；32 高保持 border-box；placeholder 取官方 label-tertiary。
+      // 真源：Input.module.css:1-14,36-38；design-platform.css label-tertiary 亮 neutral-bluish-600 #81858C / 暗 neutral-bluish-400 #ADB2B8。
+      expect(problems, FILES.theme + ' FontFamilyRow', family,
+        /@State private focused: boolean = false;/, '字体族输入框焦点态应为 @State focused（驱动 focus-within 描边）');
+      if (/\bfieldFocused\b/.test(family)) {
+        problems.push(`✗ ${FILES.theme} FontFamilyRow：不得新增重复焦点状态 fieldFocused（复用 @State focused）`);
+      }
+      expect(problems, FILES.theme + ' FontFamilyRow', family,
+        /\.height\(32\)\.padding\(\{ left: 8, right: 8 \}\)/, '字体族输入框应保持 32 高（border-box 含 0.5 描边与左右 8 内距）');
+      expect(problems, FILES.theme + ' FontFamilyRow', family,
+        /\.border\(\{ width: 0\.5, color: this\.focused \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.workspace_border'\) \}\)/,
+        '输入框 focus-within 描边应切 state-business-primary（Input.module.css:12-14）');
+      expect(problems, FILES.theme + ' FontFamilyRow', family,
+        /\.placeholderColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
+        'placeholder 应取官方 label-tertiary（Input.module.css:36-38）');
+      const field = slice(family, 'TextInput({ text:', '.onChange(');
+      if (!field) {
+        problems.push(`✗ ${FILES.theme} FontFamilyRow：找不到 TextInput 输入框链`);
+      } else if (/sys\.color\.font_tertiary/.test(field)) {
+        problems.push(`✗ ${FILES.theme} FontFamilyRow：placeholder 不得用系统 font_tertiary 代替官方 label-tertiary`);
+      }
       if (/\.focusBox\(/.test(family)) {
         problems.push(`✗ ${FILES.theme} FontFamilyRow：TextInput 不得强加 focusBox（保持文本输入焦点/光标）`);
       }
@@ -391,6 +412,12 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /字号步进箭头键控焦点环/],
     ['theme', (t) => t.replace("import { desktopFocusBox } from './DesktopFocus';", ''), /主题设置应导入共享 desktopFocusBox/],
     ['theme', (t) => t.replace('.fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)', '.fontSize(Fs.SECONDARY).focusBox(desktopFocusBox()).enabled(!this.locked).accessibilityText(this.label)'), /TextInput 不得强加 focusBox/],
+    ['theme', (t) => t.replace('@State private focused: boolean = false;', 'private focused: boolean = false;'), /@State focused/],
+    ['theme', (t) => t.replace('@State private focused: boolean = false;', '@State private focused: boolean = false;\n  @State private fieldFocused: boolean = false;'), /fieldFocused/],
+    ['theme', (t) => t.replace("color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.workspace_border')", "color: $r('app.color.workspace_border')"), /state-business-primary/],
+    ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary'))", ''), /placeholder 应取官方 label-tertiary/],
+    ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary'))", ".placeholderColor($r('sys.color.font_tertiary'))"), /系统 font_tertiary/],
+    ['theme', (t) => t.replace('.height(32).padding({ left: 8, right: 8 })', '.height(36).padding({ left: 8, right: 8 })'), /保持 32 高/],
     ['permission', (t) => t.replace(".focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onClick((): void => { if (this.canChooseDefault())", ".onClick((): void => { if (this.canChooseDefault())"), /默认权限选择器键控焦点环/],
     ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
   ];

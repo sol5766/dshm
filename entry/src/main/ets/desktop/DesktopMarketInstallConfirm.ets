@@ -60,8 +60,11 @@ export struct DesktopMarketInstallConfirm {
           Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
             .draggable(false).accessibilityLevel('no')
         }.key('desktopMarketInstallConfirmClose').width(28).height(28).padding(0).borderRadius(Radius.S)
+          // WebUI Modal.module.css:117-121 .close:hover = interactive-bg-hover；系统 Auto 会叠加 20% 白。
+          .backgroundColor(this.hoverFooter === 'close' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((isHover: boolean): void => { this.setHover('close', isHover); })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .accessibilityText($r('app.string.a11y_close_market_install')).onClick(this.onCancel).hoverEffect(HoverEffect.Auto)
+          .accessibilityText($r('app.string.a11y_close_market_install')).onClick(this.onCancel).hoverEffect(HoverEffect.None)
       }.width('100%').padding({ left: 24, right: 24, top: 22, bottom: 12 })
       Column({ space: 12 }) {
         Row({ space: 14 }) {
@@ -107,7 +110,7 @@ export struct DesktopMarketInstallConfirm {
           .height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
           .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))
           .backgroundColor(this.hoverFooter === 'cancel' ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
+          .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
           .onHover((isHover: boolean): void => { this.setHover('cancel', isHover); })
           .key('desktopMarketInstallConfirmCancel').onClick(this.onCancel)
           .focusBox(desktopFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None)

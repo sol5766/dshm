@@ -79,6 +79,7 @@ export struct DesktopDialogButton {
     .backgroundColor(this.fillColor())
     .border({
       width: this.bordered() ? 0.5 : 0,
+      radius: Radius.M,
       color: $r('app.color.desktop_hairline_l3')
     })
     .enabled(!this.isDisabled)

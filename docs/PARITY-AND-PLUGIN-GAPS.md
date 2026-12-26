@@ -833,5 +833,13 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 - 收窄原生插件管理内嵌页的边距规则。原版窄窗抽屉会为顶部操作预留 48 CSS px，页面正文底部另留 48 CSS px。原生外框已经留出间距，WebView 又按目标本身高度显示，导致内容被下推和裁切。现在只在 `plugin-manager-slot` 模式、当前目标的祖先链上清除主面板顶距和插件管理页直接子级正文的上下内距。保留第三方内容、普通 WebUI、横向缩进及原生页签到正文的 32 vp 间距。使用打包样式的离线浏览器检查 16/16，通过未标记节点、同名后代及普通 WebUI 等反例。见 `dist/acceptance/r363-narrow-selector/probe-results.json`。
 - 平板 tablet QA 核对了应用实际加载的客户端脚本和原包夹具四个文件的哈希。窗口宽 2240 → 609 → 2240 个设备像素，末尾页签始终选中。滚动区顶部到同一正文标记的距离，窄窗从 164 降至 72 个设备像素，宽窗保持 72。窄窗底部按钮已完整上屏，点击后计数从 0 到 1。已停用并移除临时插件，恢复窗口。见 `dist/acceptance/r356-verify/tablet-spacing-verified.json`、`wide-verified-window.png`、`narrow-verified-window.png`。
-- [ ] **第三方页签组件状态跨重建保留。** 同一次真机验收中，窄窗点击后再放宽，页签 ID 与正文正确，插件内部计数从 1 重置为 0。需进一步核对原版在相同尺寸切换下的组件生命周期。未验证其他第三方插件的表单状态，未覆盖所有市场、详情页布局。
+- [x] **普通平板缩放导致第三方页签状态重置，已在 R367–R387 复验修复。** R356 在窄窗点击后再放宽，插件内部计数从 1 重置为 0。下文记录相同原包在原版与修复后的平板窗口往返结果。其他插件的任意表单状态仍需分别验收。
 - 共享核心 21,977 个成员逐项比较，只有 `dshm-native-plugin-surface/lib/client.js` 改变。单容器及 58 项资源同步通过，tablet、default、phone 调试包构建和验包通过。795 项全量回放首跑 24 项失败，新增 4 项来自两组测试及其自检。补齐会话面板销毁回放中的编辑器清理桩，按完整函数体核验第三方包筛选和缓存失效。相关 7 项复跑通过，含这 4 项，保留基线 20 项失败。未再次全量运行。见 `dist/acceptance/r364-replay/candidate-gate-delta.json` 及 `dist/acceptance/r356-ship/gate-review.json`。动效、物理旋转及 PC 发布 Profile 继续暂缓。
+
+**R367–R387 平板工作台正文、菜单、右坞与插件控件**
+
+- [x] **普通平板切换宽窄布局时保留同一第三方页签的局部状态。** 同一份三页签原包夹具，在离线 Edge 中装入打包的 React、AppFrame、SlotRegistry 和 PluginManagerPage。视口 1177 → 320 → 1177 CSS px 时，原版计数和目标 DOM 节点保持不变，继续点击从 2 到 3。该回放使用离线服务桩，未启动完整 Host。见 `dist/acceptance/r367-web-lifecycle/evidence.json`。
+- 原生端原先跨越 1024 vp 会在两棵独立布局之间切换。普通平板现在让正文始终留在同一官方抽屉容器的内容区，仅切换侧栏所在位置。宽窗仍为常驻侧栏和拖动手柄，PC 沿用原布局。未新增隐藏 WebView，也不读写第三方组件私有状态。tablet QA 同一夹具窗口 2240 → 609 → 2240 个设备像素，计数均为 2，窄窗打开抽屉后点击遮罩收起，放宽后点击计数变为 3。正文标记离滚动区顶部始终为 72 个设备像素。已停用并移除临时插件、恢复原窗口。见 `dist/acceptance/r367-ship/viewport.json` 和 `dist/acceptance/r367-verify/` 的 `wide-window.png`、`narrow-window.png`、`restored-window.png`。不涵盖换宿主、切换目标或重启后的状态恢复。
+- 菜单行首图标、尾部勾选和箭头按主题取色，危险项和第三方自带图像保留各自路径。右坞浏览器、插件单色图标与标题共用激活或静止文字色，指南图标采用三级文字色，新增按钮在悬停时切到主文字色。原版加号菜单分区标题在浏览器实测为 30 CSS px（23 内容高度加上下 5 和 2 的内距），保留一级菜单高度，引用页同类标题同步。引用路径的上级悬停时显示主文字色与交互底，钻取提示与箭头相距 3 vp。原版关键状态见 `dist/acceptance/r376-plus-stock/webui-hover-focus.json` 与 `dist/acceptance/r383-menu-geometry/evidence/browser-verify.json`。
+- 设置字体输入框复用已有焦点状态绘制业务色描边。插件列表、详情和组件开关沿用胶囊轮廓与外扩焦点环，详情操作按钮补齐内距和描边圆角。确认框关闭按钮使用明确的悬停底，次要按钮保持圆角。平板实测卸载悬停和取消按钮见 `dist/acceptance/r367-verify/detail-window.png` 与 `remove-window.png`。通用设置原版浅深色离线样式检查 54 项通过。未逐屏逐态实测右坞、设置与所有菜单，不能据此判定全局像素一致。
+- 11 个 ArkTS 文件检查无错误，有警告。tablet、default 调试包构建与签名包结构核对通过。98 项专项检查及自检通过，见 `dist/acceptance/r367-verify/grouped-gates.json`。另验 R41 主检和自检仍失败，9 个按钮随源文件移动更新行号，另根据历史版本找回 1 个重试按钮，原有诊断从 93 条减少至 91 条，无新增。未重跑全量回归和 phone 构建。物理旋转、动效与 PC 发布 Profile 继续暂缓。

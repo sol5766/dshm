@@ -65,8 +65,12 @@ struct DesktopFontFamilyRow {
    * 迟到的回调仍然带着旧世代号，父组件可以拒绝；只有本世代重新编辑才会换成新号。
    */
   private editGeneration: number = -1;
-  /** 输入框当前是否持有焦点；Focus/Blur 是"用户真正开始输入"的握手信号。 */
-  private focused: boolean = false;
+  /**
+   * 输入框当前是否持有焦点；Focus/Blur 是"用户真正开始输入"的握手信号。
+   * 同时驱动输入框 focus-within 描边（Input.module.css:12-14），改为 @State 触发重绘；
+   * focusEpoch / armedGeneration / 保存语义不变，不新增重复焦点状态。
+   */
+  @State private focused: boolean = false;
   /**
    * 单调递增的焦点会话序号。每次 focus / blur / 组件移除都加一。
    * 延期清焦必须只清"调度时那次焦点事件"；blur 后重新 focus 同一字段
@@ -342,13 +346,18 @@ struct DesktopFontFamilyRow {
       }.width(this.textWidth()).alignItems(HorizontalAlign.Start).padding({ right: this.wide() ? 48 : 0 })
       TextInput({ text: $$this.draft, placeholder: this.placeholder })
         // E2 D-M14：输入框 32 高 / 0 8 内距 / r12 / 0.5 描边 / layer-1 底（Input.module.css:1-10 .wrap）。
+        // .wrap 为 border-box 的 32px（含 0.5 描边与左右 8 内距）；ArkUI .height(32) 同样含描边/内距，保持 32 不扣减。
         // 底色取报告 §0 的 layer-1 对应位 workspace_canvas（深色比 layer-1 深一档，原生无更近的 token）；
         // 单档 workspace_border ≈ border-l4 的下限，属报告「不建议改」的全局 token 缺口。
         .key('desktopThemeField-' + this.field).width(this.wide() ? 240 : '100%').height(32).padding({ left: 8, right: 8 })
         .margin(this.wide() ? { left: 8 } : { top: 8 })
-        .borderRadius(Radius.M).border({ width: 0.5, color: $r('app.color.workspace_border') })
+        .borderRadius(Radius.M)
+        // Input.module.css:12-14 `.wrap:focus-within{border-color: state-business-primary}`：聚焦时描边切 desktop_state_business_primary。
+        .border({ width: 0.5, color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.workspace_border') })
         .backgroundColor($r('app.color.workspace_canvas')).maxLength(200)
+        // Input.module.css:36-38 `.input::placeholder{color: label-tertiary}`：app.color.desktop_surface_label_tertiary（亮 #81858C / 暗 #ADB2B8）。
         .fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)
+        .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
         .onChange((value: string, preview?: PreviewText): void => { this.changeDraft(value, preview); })
         .onFocus((): void => { this.onFontInputFocus(); })
         .onBlur((): void => { this.onFontInputBlur(); })
