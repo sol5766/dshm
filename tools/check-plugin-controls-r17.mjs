@@ -118,21 +118,21 @@ export function judge(input) {
       const block = pane.slice(Math.max(0, rKey - 2200), rEnd);
       const must = [
         ['Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {', 'refresh 须用 TEXTUAL 显式着色（不得继承系统蓝）'],
-        [".key('desktopPluginRefresh').height(32).padding({ left: 12, right: 12 }).borderRadius(Radius.M)", 'refresh 几何须 h32 / pad 0 12 / r12'],
+        [".key('desktopPluginRefresh').height(32).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).borderRadius(Radius.M)", 'refresh 几何须 h32 / pad 0 12 / r12'],
         ['.backgroundColor(this.refreshHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)', 'refresh 透明底 + hover surface_hover'],
         [".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })", 'refresh outline 0.5px hairline-l3 圆角 12 边框'],
-        [".fontColor($r('sys.color.font_primary'))", 'refresh 显式 label-primary 前景'],
+        [".focusBox(desktopFocusBox()).focusOnTouch(false)\n            .fontColor($r('app.color.desktop_surface_label_primary'))", 'refresh 显式 label-primary 前景（按钮链 fontColor 须精确为 app.color.desktop_surface_label_primary）'],
         ['.fontSize(Fs.COMPACT).lineHeight(20)', 'refresh 字 13/20（.addButton 覆写）'],
         ['dsh_browser_refresh_outline', 'refresh 13px 图标保留'],
-        ['.colorFilter($r(\'sys.color.font_primary\'))', 'refresh 图标 colorFilter label-primary'],
+        ["Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)\n                    .colorFilter($r('app.color.desktop_surface_label_primary'))", 'refresh 图标 colorFilter label-primary（须精确为 app.color.desktop_surface_label_primary）'],
         ['.focusBox(desktopFocusBox()).focusOnTouch(false)', 'refresh 焦点环保留'],
         ['.enabled(this.refreshEnabled())', 'refresh 禁用态保留'],
       ];
       for (const [needle, label] of must) {
         if (!block.includes(needle)) problems.push('✗ refresh：' + label);
       }
-      if (!/\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)[^\n]*\n\s*\.fontColor\(\$r\('sys\.color\.font_primary'\)\)/.test(block)) {
-        problems.push('✗ refresh：文字须 13/20 + 显式 label-primary 前景（不得继承系统蓝）');
+      if (!/\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)[^\n]*\n\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/.test(block)) {
+        problems.push('✗ refresh：文字须 13/20 + 显式 label-primary 前景（须精确为 app.color.desktop_surface_label_primary，不得继承系统蓝）');
       }
       if (block.includes('ButtonStyleMode.NORMAL')) problems.push('✗ refresh：不得回退 ButtonStyleMode.NORMAL（系统蓝）');
       if (block.includes('height(28)')) problems.push('✗ refresh：不得回退 h28（WebUI .addButton 覆写为 32）');
@@ -142,7 +142,7 @@ export function judge(input) {
         problems.push('✗ refresh：刷新图标须 colorFilter（fillColor 会把描边圆变实心圆）');
       }
     }
-    const taskAnchor = '.height(32).borderRadius(Radius.M).padding({ left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)';
+    const taskAnchor = '.height(32).borderRadius(Radius.M).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)';
     if (!pane.includes(taskAnchor)) {
       problems.push('✗ 页头安装任务主钮：WebUI .addButton 同样覆写为 h32/pad 12/radius 12');
     }
@@ -157,14 +157,14 @@ export function judge(input) {
     const body = buildAt >= 0 ? addMenu.slice(buildAt) : addMenu;
     const must = [
       ["Row({ space: 0 }) {", 'split 组容器 Row 存在'],
-      [".key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 12 })\n        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })",
+      [".key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding(this.compact ? 0 : { left: 12, right: 12 })\n        .constraintSize(this.compact ? { minWidth: 32, maxWidth: 32 } : { minWidth: 0 })\n        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })",
         '左主钮：h32 / pad 0 12 / 外角(左上+左下) 12、右内角 0'],
       [".key('desktopPluginAddMore').id('desktopPluginAddMore').width(32).height(32).padding(0)\n        .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: Radius.M, bottomRight: Radius.M })",
         '右箭头钮：宽 32 高 32 / pad 0 / 左内角 0、右外角(右上+右下) 12'],
       ["Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))\n            .opacity(0.3).accessibilityLevel('no')",
         '0.5px 30% label-primary-foreground 左分隔线（token + opacity 合成）'],
-      ['.systemMaterial(this.addMaterial)', '左主钮沉浸材质保留'],
-      ['.systemMaterial(this.moreMaterial)', '右箭头钮沉浸材质（视觉一致）'],
+      ['.systemMaterial(this.hovered && this.canAdd ? this.addHoverMaterial : this.addMaterial)', '左主钮沉浸材质保留'],
+      ['.systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)', '右箭头钮沉浸材质（视觉一致）'],
       ['.onClick((): void => { this.install(); })', '左主钮点击直接安装'],
       ['.onClick((): void => { this.toggle(); })', '右箭头钮点击开添加方式弹层'],
       [".accessibilityText($r('app.string.desktop_plugin_install_add'))", '左主钮读屏文案保留'],
@@ -264,19 +264,25 @@ function selfTest(base) {
   const addKey = FILES.addMenu;
   const mutations = [
     ['refresh 回退 h28/r8/pad10', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
-      ".key('desktopPluginRefresh').height(32).padding({ left: 12, right: 12 }).borderRadius(Radius.M)",
+      ".key('desktopPluginRefresh').height(32).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).borderRadius(Radius.M)",
       ".key('desktopPluginRefresh').height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)") } }), /refresh：.*(h32|Radius\.S|padding 10|r12)/],
     ['refresh 回退系统蓝前景', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
-      ".fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20\n            .fontColor($r('sys.color.font_primary'))",
-      '.fontSize(Fs.CAPTION).lineHeight(18)') } }), /refresh：/],
+      ".fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20\n                  .fontColor($r('app.color.desktop_surface_label_primary'))",
+      ".fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20\n                  .fontColor($r('sys.color.font_primary'))") } }), /refresh：.*文字/],
+    ['refresh 图标回退系统蓝', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
+      "Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)\n                    .colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')",
+      "Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)\n                    .colorFilter($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')") } }), /refresh：.*图标/],
+    ['refresh 按钮链回退系统蓝', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
+      ".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })\n            .focusBox(desktopFocusBox()).focusOnTouch(false)\n            .fontColor($r('app.color.desktop_surface_label_primary'))",
+      ".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })\n            .focusBox(desktopFocusBox()).focusOnTouch(false)\n            .fontColor($r('sys.color.font_primary'))") } }), /refresh：.*前景/],
     ['refresh 回退 NORMAL', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
-      "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Row({ space: 5 }) {\n          // WebUI `PluginManagerPage.tsx:1842-1849`",
-      "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {\n        Row({ space: 5 }) {\n          // WebUI `PluginManagerPage.tsx:1842-1849`") } }), /NORMAL|系统蓝/],
+      "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n            Row({ space: 4 }) {\n              // WebUI `PluginManagerPage.tsx:1842-1849`：目录读取/版本检查期间",
+      "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {\n            Row({ space: 4 }) {\n              // WebUI `PluginManagerPage.tsx:1842-1849`：目录读取/版本检查期间") } }), /NORMAL|系统蓝/],
     ['refresh 边框丢圆角', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
       ".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })",
       ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })") } }), /refresh：.*outline/],
     ['安装任务主钮回退 h28/r8', (s) => ({ ...s, sources: { ...s.sources, [paneKey]: rep(s.sources[paneKey],
-      '.height(32).borderRadius(Radius.M).padding({ left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)',
+      '.height(32).borderRadius(Radius.M).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)',
       '.height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)') } }), /安装任务主钮/],
     ['add 回退单颗按钮 hack', (s) => ({ ...s, sources: { ...s.sources, [addKey]: s.sources[addKey] + '\n  @State private buttonWidth: number = 0;\n' } }), /单颗按钮/],
     ['add 缺右箭头段（仍单颗胶囊）', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
@@ -292,13 +298,13 @@ function selfTest(base) {
       "Row().width(0.5).height(32).backgroundColor($r('app.color.desktop_surface_label_primary_foreground'))\n            .opacity(0.3).accessibilityLevel('no')",
       '') } }), /add split：.*分隔线/],
     ['add 加号回退 fillColor', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
-      "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))",
-      "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .fillColor($r('app.color.desktop_surface_label_primary_foreground'))") } }), /fillColor|加号/],
+      "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))",
+      "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n              .fillColor($r('app.color.desktop_surface_label_primary_foreground'))") } }), /fillColor|加号/],
     ['add chevron 丢 colorFilter', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
       "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))",
       "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)") } }), /add split：.*chevron|fillColor/],
     ['add 沉浸材质丢失', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
-      '.systemMaterial(this.moreMaterial)', '') } }), /add split：.*沉浸材质/],
+      '.systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)', '') } }), /add split：.*沉浸材质/],
     ['add 弹层缺 radius DESKTOP_RADIUS_LG', (s) => ({ ...s, sources: { ...s.sources, [addKey]: repRe(s.sources[addKey],
       /\bradius\s*:\s*DESKTOP_RADIUS_LG\s*,?/, '') } }), /add split：.*radius/],
     ['add 弹层丢 systemMaterial 接线', (s) => ({ ...s, sources: { ...s.sources, [addKey]: repRe(s.sources[addKey],

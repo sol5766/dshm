@@ -254,19 +254,19 @@ export function judge(t) {
     const header = slice(pane, 'private PageHeader() {', ['private detailBarTitle(): string {']);
     need(header !== undefined, '✗ pane：找不到 PageHeader()');
     if (header !== undefined) {
-      need(header.includes(".accessibilityText(this.versionScanState.scanning ?\n          this.refreshDescription() : $r('app.string.desktop_plugin_updates_refresh'))"),
+      need(header.includes(".accessibilityText(this.versionScanState.scanning ?\n              this.refreshDescription() : $r('app.string.desktop_plugin_updates_refresh'))"),
         '✗ pane：刷新钮 accessibilityText 门控被改动');
-      need(header.includes(".accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?\n          this.resourceText(this.refreshDescription()) : '')"),
+      need(header.includes(".accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?\n              this.resourceText(this.refreshDescription()) : '')"),
         '✗ pane：刷新钮空闲态仍带描述（旧实现标签与描述都读“刷新”，读屏重复）');
-      need(header.includes(".key('desktopPluginRefresh').height(32).padding({ left: 12, right: 12 }).borderRadius(Radius.M)"),
+      need(header.includes(".key('desktopPluginRefresh').height(32).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).borderRadius(Radius.M)"),
         '✗ pane：刷新钮 R17 几何（h32 / pad 12 / r12）回退');
       need(header.includes(".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })"),
         '✗ pane：刷新钮 R17 描边（0.5 / r12 / hairline-l3）回退');
-      need(header.includes(".fontColor($r('sys.color.font_primary'))"),
-        '✗ pane：刷新钮 R17 显式 label-primary 前景回退');
+      need(header.includes(".fontColor($r('app.color.desktop_surface_label_primary'))\n            .accessibilityText(this.versionScanState.scanning ?"),
+        '✗ pane：刷新钮显式 label-primary 前景回退');
       need(header.includes("dsh_browser_refresh_outline") &&
-        header.includes(".colorFilter($r('sys.color.font_primary'))"),
-        '✗ pane：刷新图标 R17 colorFilter 回退');
+        header.includes(".colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')"),
+        '✗ pane：刷新图标 colorFilter 回退');
       need(header.includes(".focusBox(desktopFocusBox()).focusOnTouch(false)") &&
         header.includes(".enabled(this.refreshEnabled())") &&
         header.includes(".opacity(this.refreshEnabled() ? 1 : 0.4)"),
@@ -446,9 +446,27 @@ function main() {
 
     const duplicateIdle = clone();
     duplicateIdle.pane = duplicateIdle.pane.replace(
-      ".accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?\n          this.resourceText(this.refreshDescription()) : '')",
+      ".accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?\n              this.resourceText(this.refreshDescription()) : '')",
       '.accessibilityDescription(this.refreshDescription())');
     expectFail('旧重复：空闲态标签与描述都读“刷新”', duplicateIdle);
+
+    const ariaTextCondition = clone();
+    ariaTextCondition.pane = ariaTextCondition.pane.replace(
+      '.accessibilityText(this.versionScanState.scanning ?\n              this.refreshDescription()',
+      '.accessibilityText(!this.versionScanState.scanning ?\n              this.refreshDescription()');
+    expectFail('无障碍：刷新钮 accessibilityText 扫描态门控反转', ariaTextCondition);
+
+    const oldFontToken = clone();
+    oldFontToken.pane = oldFontToken.pane.replace(
+      ".fontColor($r('app.color.desktop_surface_label_primary'))\n            .accessibilityText(this.versionScanState.scanning ?",
+      ".fontColor($r('sys.color.font_primary'))\n            .accessibilityText(this.versionScanState.scanning ?");
+    expectFail('旧颜色：刷新钮前景仍用 sys.color.font_primary', oldFontToken);
+
+    const oldIconFilter = clone();
+    oldIconFilter.pane = oldIconFilter.pane.replace(
+      ".colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')",
+      ".colorFilter($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')");
+    expectFail('旧颜色：刷新图标仍用 sys.color.font_primary', oldIconFilter);
 
     const oldRefreshDesc = clone();
     oldRefreshDesc.pane = oldRefreshDesc.pane.replace(

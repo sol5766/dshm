@@ -11,6 +11,7 @@ const base = 'entry/src/main/ets/desktop/';
 const pane = read(base + 'DesktopConversationPane.ets');
 const cards = read(base + 'DesktopAttachments.ets');
 const queue = read(base + 'DesktopPromptQueue.ets');
+const draftEditor = read(base + 'DesktopDraftEditor.ets');
 const version = JSON.parse(read('hostcore/core-recipe.json')).coreVersion;
 const core = 'dist/core/work/dsh-core-' + version + '/node_modules/@deepseek-ai/dsh-client-ui-';
 const composer = pane.slice(pane.indexOf('  private Composer(inTabBar:'), pane.indexOf('    .clip(inTabBar)', pane.indexOf('  private Composer(inTabBar:')));
@@ -256,7 +257,52 @@ function compareUpstream() {
   console.log('PASS composer, file, thumbnail and rail CSS plus byte sizes against ' + version);
 }
 
+function composerChipBehavior(source) {
+  const at = source.indexOf('class DraftReferenceSpan extends CustomSpan {');
+  const end = source.indexOf('\nexport class DesktopDraftEditor', at);
+  const decl = /const REFERENCE_ICON_VIEWBOX[^\n]*\n/.exec(source)?.[0];
+  const viewBox = Number(/=\s*(\d+)/.exec(decl ?? '')?.[1]);
+  assert.ok(at >= 0 && end > at && viewBox > 0, 'DraftReferenceSpan and viewBox must be extractable');
+  const density = 2, labelWidth = 20 * density, ops = []; let brush;
+  const label = { layoutSync(w) { this.width = w; }, getMaxIntrinsicWidth() { return labelWidth; }, getAlphabeticBaseline() { return 3; }, paint(_canvas, x, y) { ops.push(['label', x, y]); } };
+  const Paint = class { setAntiAlias() {} setColor(color) { this.color = color; } };
+  const drawing = { Brush: Paint, Pen: class extends Paint { setStrokeWidth(w) { this.width = w; } }, Path: class {},
+    RoundRect: class { constructor(rect, rx, ry) { Object.assign(this, { rect, rx, ry }); } } };
+  const text = { FontCollection: { getGlobalInstance: () => ({}) }, WordBreak: { BREAK_ALL: 0 }, ParagraphBuilder: class { pushStyle() {} addText(v) { this.value = v; } build() { return label; } } };
+  const Span = runInNewContext(stripTypeScriptTypes(decl + source.slice(at, end) + '\nDraftReferenceSpan'), { CustomSpan: class { invalidate() {} }, drawing, text }, { timeout: 1000 });
+  const render = (kind, iconCount, dark, selected = false) => {
+    const paths = Array.from({ length: iconCount }, (_, i) => ({ filled: i === 0, shape: i }));
+    const span = new Span('wire', { kind, label: kind === 'command' ? '/goal' : 'chip' }, paths, density, 28, '', { alpha: 255, red: 1, green: 2, blue: 3 }, dark, () => {});
+    ops.length = 0; const metrics = span.onMeasure({ maxWidth: 500 });
+    if (selected) span.selectCommand(true);
+    const canvas = { save() {}, restore() {}, attachPen() {}, detachPen() {}, drawPath() {},
+      translate(x, y) { ops.push(['translate', x, y]); }, scale(x, y) { ops.push(['scale', x, y]); },
+      attachBrush(value) { brush = value; }, detachBrush() { brush = undefined; },
+      drawRoundRect(rect) { const c = brush.color; ops.push(['round', rect.rx / density, rect.ry / density, c.alpha, c.red, c.green, c.blue]); } };
+    span.onDraw({ canvas }, { x: 10, lineTop: 10, lineBottom: 30, baseline: 22 });
+    const find = tag => ops.find(op => op[0] === tag), labelX = find('label')[1];
+    return { metrics, scale: find('scale')?.slice(1), translates: ops.filter(op => op[0] === 'translate'), round: find('round'),
+      left: (labelX - 10) / density, right: metrics.width - (labelX - 10) / density - labelWidth / density };
+  };
+  const file = render('file', 2, false);
+  assert.equal(file.scale[0] * viewBox / density, 14, 'reference icon must render at 14vp, not 16vp');
+  assert.ok(file.scale[0] === file.scale[1] && Math.abs(file.translates[0][1] - (10 + 4 * density)) < 1e-9,
+    'reference icon must scale proportionally with a 4vp left inset');
+  assert.deepEqual([file.left, file.right], [21, 4], 'reference chip must keep 4vp left/right padding');
+  const quotes = [false, true].map(dark => render('quote', 2, dark)), quote = quotes[1];
+  assert.deepEqual(quotes.map(item => item.round.slice(1)),
+    [[5, 5, 255, 236, 237, 240], [5, 5, 255, 51, 52, 58]]);
+  assert.deepEqual([quote.left, quote.right, quote.translates[1]], [20, 5, ['translate', 4, 4.8]],
+    'quote geometry and spacing must stay unchanged');
+  const idle = render('command', 0, false);
+  assert.equal(idle.round, undefined, 'command background must only paint while selected');
+  assert.deepEqual([idle.left, idle.right], [4, 4], 'command chip must keep 4vp left/right padding');
+  const command = [false, true].map(dark => render('command', 0, dark, true).round.slice(1));
+  assert.deepEqual(command, [[8, 8, 255, 228, 237, 253], [8, 8, 255, 52, 65, 91]]);
+}
+
 contract(composer, card);
+composerChipBehavior(draftEditor);
 contractThumbnail(thumbnail);
 contractPending(thumbnail, cards);
 geometry();
@@ -297,6 +343,20 @@ if (process.argv.includes('--self-test')) {
     ['ATTACHMENT_PROGRESS_RADIUS: number = 1;', 'ATTACHMENT_PROGRESS_RADIUS: number = 2;']
   ]) assert.throws(() => contractPending(thumbnail.replaceAll(before, after), cards.replaceAll(before, after)),
     assert.AssertionError);
+  const chipMutations = [
+    ['16vp icon', 'const scale = this.iconSize / REFERENCE_ICON_VIEWBOX;', 'const scale = this.density;'],
+    ['14vp→16vp', 'isQuote ? REFERENCE_ICON_VIEWBOX : 14', 'isQuote ? REFERENCE_ICON_VIEWBOX : REFERENCE_ICON_VIEWBOX'],
+    ['left 4vp', 'this.quoteFill !== undefined ? 0 : 4 * this.density', 'this.quoteFill !== undefined ? 0 : 0'],
+    ['right 4vp', '(this.commandFill !== undefined || this.icon.length > 0 ? 4 : 0)', '(this.commandFill !== undefined ? 4 : 0)'],
+    ['command 8vp', 'const radius = 8 * this.density;', 'const radius = 6 * this.density;'],
+    ['command colors', 'red: 52, green: 65, blue: 91 } :\n        { alpha: 255, red: 228, green: 237, blue: 253 }', 'red: 41, green: 60, blue: 91 } :\n        { alpha: 255, red: 223, green: 233, blue: 255 }'],
+    ['quote colors', 'red: 51, green: 52, blue: 58 } :\n        { alpha: 255, red: 236, green: 237, blue: 240 }', 'red: 41, green: 60, blue: 91 } :\n        { alpha: 255, red: 223, green: 233, blue: 255 }']
+  ];
+  for (const [name, before, after] of chipMutations) {
+    const mutated = draftEditor.replace(before, after);
+    assert.ok(mutated !== draftEditor && assert.throws(() => composerChipBehavior(mutated), assert.AssertionError, name) === undefined, 'mutation anchor: ' + name);
+  }
+  console.log('PASS seven composer chip geometry/color mutations');
   console.log('PASS seven attachment layout and interaction mutations');
   console.log('PASS eight attachment failure-state mutations');
   console.log('PASS eight attachment pending-state mutations');

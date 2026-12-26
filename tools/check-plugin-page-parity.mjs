@@ -37,8 +37,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const WORKSPACE_FILE = 'entry/src/main/ets/pages/DesktopWorkspace.ets';
 
 const FILES = {
   listModel: 'entry/src/main/ets/desktop/DesktopPluginListModel.ets',
@@ -300,7 +302,8 @@ function readAll() {
     const source = readFileSync(join(ROOT, path), 'utf8');
     if (source.includes('desktopHostProblem(')) others[path] = source;
   }
-  return { texts, core: readFileSync(corePath, 'utf8'), resources: readResources(), others };
+  return { texts, core: readFileSync(corePath, 'utf8'), resources: readResources(), others,
+    workspace: readFileSync(join(ROOT, WORKSPACE_FILE), 'utf8') };
 }
 
 /** 取 `name(` 调用点的实参列表（跳过 function 声明本身）。 */
@@ -485,6 +488,56 @@ function webRouteProblems(source) {
   return problems;
 }
 
+/** R309：回放 aboutToAppear 恢复调用与 @Watch，并核对工作台接线、重置与市场查询词剥离。 */
+function pluginRouteProblems({ workspace, pane }) {
+  if (typeof workspace !== 'string' || workspace.length === 0) {
+    return ['DesktopWorkspace.ets 未加载，无法核对插件页路由恢复'];
+  }
+  const problems = []; const about = methodBody(pane, 'aboutToAppear(): void');
+  const lines = about.split('\n').map((line) => line.trim());
+  const firstCall = lines.filter((line) => line.startsWith('this.applyRequestedLocation(')).pop() ?? '';
+  const watchBody = methodBody(pane, 'private requestedLocationChanged(): void');
+  const applyWith = (body, remembered, requestedLocation) => {
+    const applied = [];
+    let restoreReads = 0;
+    const scope = { requestedLocation, applied,
+      restoreRoute: () => { restoreReads += 1; return remembered; },
+      applyRequestedLocation: (location) => applied.push(location) };
+    vm.runInNewContext(`(function () {\n${body}\n})`, {}).call(scope);
+    return { applied, restoreReads };
+  };
+  const remembered = { kind: 'list', name: '', rowId: '' };
+  const explicit = { kind: 'package', name: 'sample', rowId: '' };
+  const restored = applyWith(firstCall, remembered, explicit);
+  const fallback = applyWith(firstCall, undefined, explicit);
+  const watchCall = normalize(watchBody).trim() === 'this.applyRequestedLocation(this.requestedLocation);';
+  const watched = watchCall ? applyWith(watchBody, remembered, explicit) : { applied: [], restoreReads: 0 };
+  if (firstCall.length === 0) problems.push('R309：aboutToAppear 缺少 applyRequestedLocation() 恢复调用');
+  if (restored.applied[0] !== remembered) problems.push('R309：aboutToAppear 应优先恢复 rememberedPlugin');
+  if (fallback.applied[0] !== explicit) problems.push('R309：无 rememberedPlugin 时应回落到 requestedLocation');
+  if (watched.applied[0] !== explicit || watched.restoreReads !== 0) {
+    problems.push('R309：@Watch 只按显式 requestedLocation 路由');
+  }
+  const prop = /requestedBundle: this\.pluginName, requestedLocation: ([^,]+), requestedTitle/.exec(workspace);
+  const restore = /restoreRoute: \(\): DesktopPluginLocation \| undefined => ([^,]+),/.exec(workspace);
+  const routeBody = methodBody(workspace, 'onRouteChange: (location: DesktopPluginLocation): void =>');
+  if (prop?.[1].trim() !== 'this.pluginLocation') problems.push('R309：requestedLocation @Prop 只能传显式 pluginLocation');
+  if (restore?.[1].trim() !== 'this.rememberedPlugin') problems.push('R309：restoreRoute 回调应读取 rememberedPlugin');
+  if (!normalize(routeBody).includes('this.rememberedPlugin = location; this.rememberLocalPage();')) {
+    problems.push('R309：onRouteChange 应记录 rememberedPlugin 并落盘');
+  }
+  if (/@Prop[^\n]*\brestoreRoute\b/.test(pane)) problems.push('R309：恢复回调不得作为 @Prop 传入');
+  const open = normalize(methodBody(workspace, 'private openPlugins('));
+  const reset = open.indexOf('this.rememberedPlugin = undefined;');
+  if (reset < 0 || reset > open.indexOf('this.pluginLocation = ')) problems.push('R309：openPlugins 应重置 rememberedPlugin');
+  const report = normalize(methodBody(pane, 'private reportRoute(): void'));
+  if (!report.includes('location.query = undefined;')) problems.push('R309：reportRoute 应剥离市场查询词');
+  const save = /if \(this\.panel === 'plugins'\) \{[^}]+\}/.exec(workspace)?.[0] ?? '';
+  if (!save.includes('page.plugin = this.rememberedPlugin ?? this.pluginLocation;'))
+    problems.push('R309：页面落盘应使用已剥离查询词的 rememberedPlugin');
+  return problems;
+}
+
 export function collectProblems(input) {
   const problems = [];
   const texts = input.texts;
@@ -608,6 +661,7 @@ export function collectProblems(input) {
 
   const pane = normalize(texts.pane);
   problems.push(...webRouteProblems(texts.pane));
+  problems.push(...pluginRouteProblems({ workspace: input.workspace, pane: texts.pane }));
 
   // ── D1：状态文案必须走已有资源，且插件文件没有中文字面量 ────────────────
   const mutateBody = normalize(methodBody(texts.pane, 'private async mutate('));
@@ -1002,6 +1056,21 @@ function main() {
           'beta: bundle && desktopPluginExperimental(id),', 'beta: desktopPluginExperimental(id),'); },
       },
       ...WEB_ROUTE_MUTATIONS,
+      { name: 'R309: @Prop 带入 rememberedPlugin', mutate: (v) => { v.workspace = v.workspace.replace(
+        'requestedLocation: this.pluginLocation', 'requestedLocation: this.rememberedPlugin ?? this.pluginLocation'); } },
+      { name: 'R309: restoreRoute 改读显式 pluginLocation', mutate: (v) => { v.workspace = v.workspace.replace(
+        'restoreRoute: (): DesktopPluginLocation | undefined => this.rememberedPlugin,',
+        'restoreRoute: (): DesktopPluginLocation | undefined => this.pluginLocation,'); } },
+      { name: 'R309: openPlugins 不再清 rememberedPlugin', mutate: (v) => { v.workspace = v.workspace.replace(
+        '    this.rememberedPlugin = undefined;\n', ''); } },
+      { name: 'R309: aboutToAppear 不读 restoreRoute', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
+        'this.applyRequestedLocation(this.restoreRoute() ?? this.requestedLocation);',
+        'this.applyRequestedLocation(this.requestedLocation);'); } },
+      { name: 'R309: @Watch 复用 restoreRoute', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
+        'this.applyRequestedLocation(this.requestedLocation);',
+        'this.applyRequestedLocation(this.restoreRoute() ?? this.requestedLocation);'); } },
+      { name: 'R309: reportRoute 不剥离市场查询词', mutate: (v) => { v.texts.pane = v.texts.pane.replace(
+        'location.query = undefined;\n', ''); } },
       {
         name: '等待状态退回 marketText（语言滞后）',
         mutate: (value) => { value.texts.pane = value.texts.pane.replace(

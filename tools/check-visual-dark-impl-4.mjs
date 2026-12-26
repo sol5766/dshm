@@ -257,7 +257,7 @@ if (process.argv.includes('--self-test')) {
     ['dark', (t) => setColor(t, 'desktop_timeline_report_level2_border', '#547235D9'), /dark desktop_timeline_report_level2_border/],
     ['dark', (t) => dropColor(t, 'desktop_timeline_priority_secondary_background'), /dark desktop_timeline_priority_secondary_background.*缺失/],
     ['base', (t) => setColor(t, 'desktop_action_fill', '#E60A59F7'), /desktop_action_fill 应取 primary/],
-    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n            .fontColor(HarmonyColor.ON_BRAND_TEXT)"), /插件加号按钮/],
+    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n              .fontColor(HarmonyColor.ON_BRAND_TEXT)"), /插件加号按钮/],
     ['pane', (t) => t.replace("if (status === 'done') { return $r('app.color.desktop_timeline_done_status'); }", "if (status === 'done') { return $r('sys.color.brand'); }"), /done 点|不得残留 sys\.color\.brand/],
     ['pane', (t) => t.replace("return $r('app.color.desktop_timeline_priority_business_background');", "return $r('app.color.desktop_state_business_primary');"), /P2 8% 底/],
     ['pane', (t) => t.replace(".backgroundColor(this.taskPriorityBackground(task.priority))", ''), /优先级 8% currentColor 底/],

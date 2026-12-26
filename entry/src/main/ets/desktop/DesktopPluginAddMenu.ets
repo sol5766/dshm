@@ -48,6 +48,8 @@ export struct DesktopPluginAddMenu {
   @Prop viewportWidth: number = 0;
   /** 工作台根区高度（vp），用于弹层限高；0 或无效值沿用 ADD_MENU_MAX_HEIGHT_FALLBACK。 */
   @Prop viewportHeight: number = 0;
+  /** 可用宽度不足 600 vp 时，添加按钮和下拉按钮都用 32 vp 的图标。 */
+  @Prop compact: boolean = false;
   @Prop @Watch('availabilityChanged') canAdd: boolean = false;
   onInstall: () => void = (): void => {};
   onCreate: () => void = (): void => {};
@@ -64,13 +66,17 @@ export struct DesktopPluginAddMenu {
   private keyboard: boolean = false;
   /** 贡献项内部滚动容器：长列表在限高内滚动，焦点移入 / 移出时由容器保持可见。 */
   private addMenuScroller: Scroller = new Scroller();
-  /** 与自动化任务「新建」同款的沉浸材质（按压挤压形变 + 点光源）；split 两段各自挂一份、视觉一致。 */
+  /** 系统材质会覆盖按钮底色。两段分别缓存常态和悬停材质。 */
   private addMaterial?: SystemUiMaterial = undefined;
   private moreMaterial?: SystemUiMaterial = undefined;
+  private addHoverMaterial?: SystemUiMaterial = undefined;
+  private moreHoverMaterial?: SystemUiMaterial = undefined;
 
   aboutToAppear(): void {
     this.addMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
     this.moreMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
+    this.addHoverMaterial = actionButtonMaterial($r('app.color.desktop_approval_primary_hover'));
+    this.moreHoverMaterial = actionButtonMaterial($r('app.color.desktop_approval_primary_hover'));
   }
 
   aboutToDisappear(): void {
@@ -171,9 +177,10 @@ export struct DesktopPluginAddMenu {
         Image(icon).width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
           .colorFilter($r('app.color.desktop_menu_icon'))
         Column({ space: 2 }) {
-          Text(title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary'))
+          Text(title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_surface_label_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.actionDescription(creatorRow, this.creator)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_secondary'))
+          Text(this.actionDescription(creatorRow, this.creator)).fontSize(Fs.CAPTION).lineHeight(18)
+            .fontColor($r('app.color.desktop_surface_label_secondary'))
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')
@@ -268,21 +275,27 @@ export struct DesktopPluginAddMenu {
     // 点击分区由两段 Button 自然承担：左段直接安装，右段开「添加方式」弹层；两段各自保留沉浸材质。
     Row({ space: 0 }) {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 6 }) {
-          Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
-            .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
-            .draggable(false).accessibilityLevel('no')
-          Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)
-            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-        }
-      }.key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 12 })
+        // WebUI Button.module.css：icon 在 16×16 槽内居中、按钮 gap 4；窄版（compact）隐藏文字标签只剩 13 加号。
+        Row({ space: 4 }) {
+          Stack() {
+            Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
+              .draggable(false).accessibilityLevel('no')
+          }.width(16).height(16).alignContent(Alignment.Center)
+          if (!this.compact) {
+            Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)
+              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+          }
+        }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
+      }.key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding(this.compact ? 0 : { left: 12, right: 12 })
+        .constraintSize(this.compact ? { minWidth: 32, maxWidth: 32 } : { minWidth: 0 })
         .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })
         // WebUI primary（Button.module.css:36-39）：亮 #0F1115/#FFFFFF/悬停 #43454A，暗 #F9FAFB/#0F1115/悬停 #EBEEF2。
         // 底色兜底 + 沉浸材质（材质只在 Navigation 标题栏这类系统表面出层）。
         .backgroundColor(this.hovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')
           : $r('app.color.desktop_action_fill'))
         .onHover((isHover: boolean): void => { this.hovered = isHover; })
-        .systemMaterial(this.addMaterial)
+        .systemMaterial(this.hovered && this.canAdd ? this.addHoverMaterial : this.addMaterial)
         .enabled(this.canAdd)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_install_add'))
@@ -303,7 +316,7 @@ export struct DesktopPluginAddMenu {
         .backgroundColor(this.moreHovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')
           : $r('app.color.desktop_action_fill'))
         .onHover((isHover: boolean): void => { this.moreHovered = isHover; })
-        .systemMaterial(this.moreMaterial)
+        .systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)
         .enabled(this.canAdd)
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)
@@ -324,11 +337,12 @@ export struct DesktopPluginAddMenu {
           }
           return false;
         })
-        .bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight,
+        .bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight, targetSpace: 4,
           focusable: true, mask: false, enableArrow: false, radius: DESKTOP_RADIUS_LG,
           systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
           onStateChange: (event): void => { if (!event.isVisible && this.open) { this.close(); } } })
     }.alignItems(VerticalAlign.Center)
+      .constraintSize(this.compact ? { minWidth: 64, maxWidth: 64 } : { minWidth: 0 })
       // WebUI `PluginManagerPage.tsx:83`：`.addGroup role="group" aria-label={t('addPlugin')}`。
       // ArkUI 无 GROUP role；沿用 DesktopFeedbackDialog 先例：accessibilityGroup(false)（不合并左右两段，
       // 子按钮仍各自可聚焦）+ accessibilityLevel('yes') + accessibilityText，容器自身作为带名分组节点播报。

@@ -39,8 +39,8 @@ export struct DesktopPluginPageTabs {
   @Prop hoverPointer: boolean = false;
   /** 调用方给出的页签视口可用宽（已扣除同行菜单与间距）。 */
   @Prop @Watch('trackWidthChanged') trackWidth: number = PAGE_TAB_MIN_WIDTH;
-  /** 原版 `plugin-page-bar` 容器宽，只用于 372px 的 min-width 断点。 */
-  @Prop containerWidth: number = PAGE_TAB_MIN_WIDTH_BREAKPOINT;
+  /** 原版 `plugin-page-bar` 容器宽，只用于 372px 的 min-width 断点；变化会改变轨道内容宽，需要重对齐。 */
+  @Prop @Watch('containerWidthChanged') containerWidth: number = PAGE_TAB_MIN_WIDTH_BREAKPOINT;
   onSelect: (id: string) => void = (_id: string): void => {};
   @State private hoveredId: string = '';
   private readonly tabScroller: Scroller = new Scroller();
@@ -195,6 +195,10 @@ export struct DesktopPluginPageTabs {
     this.scrollSelectedIntoView();
   }
 
+  private containerWidthChanged(): void {
+    this.scrollSelectedIntoView();
+  }
+
   private tabItemKey(tab: DesktopPluginPageTab): string {
     // ForEach 只在 key 变化时重建项：把已解析标签并入 key，目录改名 / 语言切换才会刷新文字。
     const label = this.labelText(tab.label);
@@ -223,16 +227,47 @@ export struct DesktopPluginPageTabs {
     this.scrollSelectedIntoView();
   }
 
-  /** 选中项变化时无动效对齐到可见区，窄窗向左滚动到该页签起点。 */
+  private currentScrollX(): number {
+    try {
+      const x: number = this.tabScroller.currentOffset().xOffset;
+      if (Number.isFinite(x)) { return Math.max(0, x); }
+    } catch (_) {}
+    return 0;
+  }
+
+  /**
+   * 单个页签槽位的无动效对齐目标（纯几何，门禁直接抽取回放）：
+   * 已完整可见时保持当前偏移；被裁切时只做最小位移——偏左贴齐页签起点，偏右贴齐页签终点；
+   * 页签比视口宽（长标签）时贴齐起点，其余部分仍可由轨道横向滚动到达；结果夹在 [0, maxOffset]。
+   */
+  private tabScrollOffset(index: number, count: number, content: number, viewport: number, current: number): number {
+    const maxOffset = Math.max(0, content - viewport);
+    const kept = Math.max(0, Math.min(maxOffset, current));
+    if (count <= 0 || index < 0 || index >= count) { return kept; }
+    const slot = content / count;
+    const start = index * slot;
+    const end = start + slot;
+    let target = current;
+    if (end - start >= viewport || start < current) {
+      target = start;
+    } else if (end > current + viewport) {
+      target = end - viewport;
+    }
+    return Math.max(0, Math.min(maxOffset, target));
+  }
+
+  /** 选中 / 宽度 / 首次出现时无动效对齐：已完整可见不跳动，被裁切才最小位移。 */
   private scrollSelectedIntoView(): void {
     const count = this.tabs.length;
     if (count <= 0) { return; }
     const index = this.indexOfTab(this.selectedId);
     if (index < 0) { return; }
-    const content = this.contentWidth() - PAGE_TAB_INSET * 2;
-    const viewport = Math.max(1, this.viewportWidth() - PAGE_TAB_INSET * 2);
-    const maxOffset = Math.max(0, content - viewport);
-    const offset = Math.max(0, Math.min(maxOffset, index * (content / count)));
+    const contentFull = this.contentWidth();
+    const content = contentFull - PAGE_TAB_INSET * 2;
+    const viewport = Math.max(1, Math.min(this.trackWidth, contentFull) - PAGE_TAB_INSET * 2);
+    const current = this.currentScrollX();
+    const offset = this.tabScrollOffset(index, count, content, viewport, current);
+    if (Math.abs(offset - current) < 0.5) { return; }
     try {
       this.tabScroller.scrollTo({ xOffset: offset, yOffset: 0, animation: false });
     } catch (_) {}
@@ -285,6 +320,7 @@ export struct DesktopPluginPageTabs {
       }
       .width('100%').height('100%')
       .scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)
+      .onAppear((): void => { this.scrollSelectedIntoView(); })
     }
     .key('desktopPluginPageTabs').id('desktopPluginPageTabs')
     .width(this.viewportWidth()).height(PAGE_TAB_TRACK_HEIGHT).padding(PAGE_TAB_INSET)

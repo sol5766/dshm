@@ -2276,7 +2276,9 @@ export struct SettingsPane {
           Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
             .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
         }
-        Text(this.sectionLabel(id)).fontSize(14).lineHeight(22).fontColor($r('sys.color.font_primary'))
+        // 与同排 SVG 图标共用原版 .navCell 主文字色。
+        Text(this.sectionLabel(id)).fontSize(14).lineHeight(22)
+          .fontColor($r('app.color.desktop_surface_label_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
       }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%')
     }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)
@@ -2284,8 +2286,8 @@ export struct SettingsPane {
       .padding({ left: this.settingsCompact ? 14 : 12, right: this.settingsCompact ? 14 : 16 }).borderRadius(12)
       // WebUI `SettingsRoot.module.css:193` `.navCell:hover{background-color:var(--dsw-alias-interactive-bg-hover)}`。
       // 底色走精确 wash（`desktop_surface_hover` = 亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)），
-      // 并关掉 ArkUI 自带的 20% 系统灰高亮——两档取值都对不上 WebUI。
-      .hoverEffect(HoverEffect.None)
+      // 并关掉 ArkUI 自带的 20% 系统灰高亮与按压态缩放——两档取值都对不上 WebUI。
+      .stateEffect(false).hoverEffect(HoverEffect.None)
       // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环；指针点击不触发焦点。
       .focusBox(desktopFocusBox())
       .focusOnTouch(false)

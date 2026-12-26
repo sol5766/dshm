@@ -4,6 +4,8 @@ import { common2D, drawing, text } from '@kit.ArkGraphics2D';
 import { resourceManager } from '@kit.LocalizationKit';
 import type { DesktopComposerDraft, DesktopDraftReference } from './DesktopDraftReferences';
 
+const REFERENCE_ICON_VIEWBOX: number = 16;
+
 export interface DesktopDraftQuoteMarker {
   offset: number;
   x: number;
@@ -49,16 +51,19 @@ class DraftReferenceSpan extends CustomSpan {
     this.quoteChanged = quoteChanged;
     this.icon = icon;
     this.density = density;
-    this.iconSize = 16 * density;
     const isQuote = reference.kind === 'quote';
     const isCommand = reference.kind === 'command';
-    this.labelStart = (isQuote ? 20 : (isCommand ? 4 : (icon.length > 0 ? 19 : 0))) * density;
+    const iconSize = isQuote ? REFERENCE_ICON_VIEWBOX : 14;
+    this.iconSize = iconSize * density;
+    // 原版 ReferenceChip 为 4px 内边距 + 14px 图标 + 3px 间隔；CommandChip 无图标，仅 4px 内边距。
+    this.labelStart = (isQuote ? 20 : (isCommand ? 4 : (icon.length > 0 ? 21 : 0))) * density;
     this.contentHeight = Math.max(16, Math.ceil(fontSize / density));
     this.brush.setAntiAlias(true);
     this.brush.setColor(color);
     this.pen.setAntiAlias(true);
     this.pen.setColor(color);
-    this.pen.setStrokeWidth(1);
+    // 资源 SVG viewBox 为 16；引用图标缩到 14 后描边仍须保持原版 non-scaling-stroke 的 1vp。
+    this.pen.setStrokeWidth(REFERENCE_ICON_VIEWBOX / iconSize);
     if (isQuote) {
       this.quoteFill = new drawing.Brush();
       this.quoteFill.setAntiAlias(true);
@@ -68,8 +73,8 @@ class DraftReferenceSpan extends CustomSpan {
     if (isCommand) {
       this.commandFill = new drawing.Brush();
       this.commandFill.setAntiAlias(true);
-      this.commandFill.setColor(dark ? { alpha: 255, red: 41, green: 60, blue: 91 } :
-        { alpha: 255, red: 223, green: 233, blue: 255 });
+      this.commandFill.setColor(dark ? { alpha: 255, red: 52, green: 65, blue: 91 } :
+        { alpha: 255, red: 228, green: 237, blue: 253 });
     }
     const style: text.TextStyle = { fontSize: fontSize, color: color, ellipsis: '…',
       fontFamilies: fontFamily ? fontFamily.split(',').map((name: string): string => name.trim()) : undefined };
@@ -82,7 +87,8 @@ class DraftReferenceSpan extends CustomSpan {
 
   onMeasure(info: CustomSpanMeasureInfo): CustomSpanMetrics {
     const limit = Math.min(info.maxWidth ?? Infinity, 240 * this.density);
-    const padding = (this.quoteFill !== undefined ? 5 : (this.commandFill !== undefined ? 4 : 0)) * this.density;
+    const padding = (this.quoteFill !== undefined ? 5 :
+      (this.commandFill !== undefined || this.icon.length > 0 ? 4 : 0)) * this.density;
     if (limit !== this.layoutWidth) {
       this.layoutWidth = limit;
       this.label.layoutSync(Math.max(0, limit - this.labelStart - padding));
@@ -96,7 +102,7 @@ class DraftReferenceSpan extends CustomSpan {
     const canvas = context.canvas;
     if (this.commandSelected && this.commandFill !== undefined) {
       const rect: common2D.Rect = { left: info.x, top: info.lineTop, right: info.x + this.measuredWidth, bottom: info.lineBottom };
-      const radius = 6 * this.density;
+      const radius = 8 * this.density;
       canvas.attachBrush(this.commandFill);
       canvas.drawRoundRect(new drawing.RoundRect(rect, radius, radius));
       canvas.detachBrush();
@@ -115,9 +121,11 @@ class DraftReferenceSpan extends CustomSpan {
       }
     }
     if (this.icon.length > 0) {
+      const scale = this.iconSize / REFERENCE_ICON_VIEWBOX;
       canvas.save();
-      canvas.translate(info.x, (info.lineTop + info.lineBottom - this.iconSize) / 2);
-      canvas.scale(this.density, this.density);
+      canvas.translate(info.x + (this.quoteFill !== undefined ? 0 : 4 * this.density),
+        (info.lineTop + info.lineBottom - this.iconSize) / 2);
+      canvas.scale(scale, scale);
       if (this.quoteFill !== undefined) { canvas.translate(4, 4.8); }
       for (const path of this.icon) {
         if (path.filled) { canvas.attachBrush(this.brush); }

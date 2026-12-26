@@ -87,6 +87,38 @@ function placeholders(value) {
 
 const CJK = /[\u4e00-\u9fff]/;
 
+/** R316：页头「已安装」工具栏可见性（WebUI PluginManagerPage.tsx:1705,1840 + module.css:1803 toolbar[hidden]{display:none}）。 */
+const TOOLBAR_GATE = 'if (this.installedToolbarShown()) {';
+const TOOLBAR_GATE_END = '\n        }\n        this.WebCompatibilityAction()';
+const TOOLBAR_MENU_GATE = 'if (!this.hasContributedPageTabs()) {';
+const TOOLBAR_HELPER = 'private installedToolbarShown(): boolean {\n    return this.tab !== \'market\' && this.tab !== \'contributed\';\n  }';
+const TOOLBAR_NOTE_GUARD = 'this.installedToolbarShown() && this.onBundleList()';
+
+function toolbarVisibilityProblems(pane) {
+  const problems = [];
+  const header = block(pane, 'private PageHeader() {', 'private detailBarTitle(): string {');
+  const note = block(pane, 'private VersionScanNote() {', '@Builder\n  private PageHeader() {');
+  if (!header || !note) { return ['missing-header']; }
+  if (!pane.includes(TOOLBAR_HELPER)) { problems.push('helper'); }
+  if (!header.includes(TOOLBAR_GATE)) { problems.push('gate'); }
+  const gate = header.indexOf(TOOLBAR_GATE);
+  const end = header.indexOf(TOOLBAR_GATE_END);
+  if (gate < 0 || end < 0 || end <= gate) {
+    problems.push('gate-range');
+  } else {
+    for (const needle of [".key('desktopPluginRefresh')", ".key('desktopPluginRefreshProgress')",
+      '.key(INSTALL_TRIGGER_ID)', 'DesktopPluginAddMenu({']) {
+      const at = header.indexOf(needle, gate);
+      if (at < 0 || at > end) { problems.push('control:' + needle); }
+    }
+  }
+  const web = header.indexOf('this.WebCompatibilityAction()');
+  const menu = header.indexOf(TOOLBAR_MENU_GATE);
+  if (end < 0 || web <= end || menu <= web) { problems.push('web-or-menu'); }
+  if (!note.includes(TOOLBAR_NOTE_GUARD)) { problems.push('version-note'); }
+  return problems;
+}
+
 const CHECKS = [
   {
     id: 'strings-required',
@@ -273,6 +305,30 @@ const CHECKS = [
     to: 'desktopPluginOldPageInfo'
   },
   {
+    id: 'header-toolbar-installed-only',
+    message: 'R316 页头工具栏：只在已安装上下文（bundles/entries/settings）渲染，market/contributed 不渲染且不占位',
+    file: 'pane',
+    verify: (s) => toolbarVisibilityProblems(s.pane).length === 0,
+    from: "return this.tab !== 'market' && this.tab !== 'contributed';",
+    to: 'return true;'
+  },
+  {
+    id: 'version-note-installed-only',
+    message: 'R316 版本检查提示（宽版工具栏内 / 窄版说明下方共用 VersionScanNote）同受已安装工具栏门控',
+    file: 'pane',
+    verify: (s) => toolbarVisibilityProblems(s.pane).length === 0,
+    from: TOOLBAR_NOTE_GUARD,
+    to: 'this.onBundleList()'
+  },
+  {
+    id: 'toolbar-keeps-web-action-and-menu',
+    message: 'R316 工具栏门控不吞 WebCompatibilityAction 与二级菜单：门控块在两者之前闭合',
+    file: 'pane',
+    verify: (s) => toolbarVisibilityProblems(s.pane).length === 0,
+    from: TOOLBAR_GATE_END,
+    to: '\n        this.WebCompatibilityAction()\n        }'
+  },
+  {
     id: 'settings-provider-failure',
     message: '插件设置：Provider 失败行 error 主色 + outline 小号重试（enabled !saving）',
     file: 'settings',
@@ -291,7 +347,7 @@ const CHECKS = [
 function readAll() {
   const sources = {};
   for (const [key, file] of Object.entries(FILES)) {
-    sources[key] = readFileSync(file, 'utf8');
+    sources[key] = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
   }
   return sources;
 }

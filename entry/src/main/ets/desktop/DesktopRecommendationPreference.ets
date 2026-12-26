@@ -4,7 +4,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { controlMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
-import { desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
+import { desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
 import { desktopFocusBox } from './DesktopFocus';
 
 const DETAILS_BUTTON_ID: string = 'desktopRecommendationsInfo';
@@ -257,7 +257,8 @@ export struct DesktopRecommendationPreference {
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(this.checked))
             .key('desktopRecommendationsToggle').accessibilityText($r('app.string.desktop_recommendations_title'))
             .accessibilityDescription(this.toggleErrorDescription())
-            .enabled(this.controlAvailable).onChange((enabled: boolean): void => { this.onChoose(enabled); })
+            .enabled(this.controlAvailable).focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
+            .onChange((enabled: boolean): void => { this.onChoose(enabled); })
         }, (epoch: number): string => epoch.toString())
       }.width('100%').padding({ top: 16, bottom: 16 })
     }.key('desktopRecommendations').width('100%').alignItems(HorizontalAlign.Start)

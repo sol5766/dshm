@@ -59,7 +59,7 @@ import { DESKTOP_NATIVE_PLUGIN_MODE_GENERAL_EXTENSIONS, DesktopNativePluginSurfa
   from '../desktop/DesktopNativePluginSurface';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
-import { desktopGeneralSwitchStyle } from '../desktop/DesktopGeneralSwitch';
+import { desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle } from '../desktop/DesktopGeneralSwitch';
 import { desktopFocusBox } from '../desktop/DesktopFocus';
 import { ImmersiveCheckbox } from 'platform';
 
@@ -489,7 +489,8 @@ export struct SettingsGeneral {
           .width(36).height(20).hoverEffect(HoverEffect.None)
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(getBoolean(this.uploadDocument?.value, 'enabled') === true))
           .key('desktopSessionLogUpload').accessibilityText($r('app.string.desktop_session_log_upload_title'))
-          .enabled(this.writable && !this.uploadSaving).onChange((enabled: boolean): void => { this.saveUpload(enabled); })
+          .enabled(this.writable && !this.uploadSaving).focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
+          .onChange((enabled: boolean): void => { this.saveUpload(enabled); })
       }, (epoch: number): string => epoch.toString())
     }.width('100%').padding({ top: 16, bottom: 16 })
     // 单行组自成一张卡片（见 build），卡片即外壳；末行不再画底层 0.5 分隔线（W:GeneralSection.module.css:52 末行 no border）。
@@ -1208,6 +1209,7 @@ export struct SettingsGeneral {
           .key('desktopNewFilePreview').accessibilityText($r('app.string.desktop_general_preview_title'))
           .accessibilityDescription(this.previewErrorDescription())
           .enabled(this.writable && !this.previewSaving && !this.pluginPoolParked)
+          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
           .onChange((enabled: boolean): void => {
             if (epoch === this.previewToggleEpoch) { this.savePreview(enabled); }
           })
@@ -1238,6 +1240,7 @@ export struct SettingsGeneral {
           .width(36).height(20).hoverEffect(HoverEffect.None)
           .selectedColor($r('app.color.desktop_action_fill')).switchStyle(desktopGeneralSwitchStyle(this.codingTools.enabled))
         .key('desktopCodingToolsSwitch').enabled(this.codingTools.writable && !this.codingTools.busy)
+        .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_coding_tools_title'))
         .accessibilityDescription($r('app.string.desktop_coding_tools_description'))
         .onChange((enabled: boolean): void => {

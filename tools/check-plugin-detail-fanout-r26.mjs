@@ -270,10 +270,21 @@ export function judge(files, options = {}) {
     directoryRead.includes('}.width(1).height(1).hitTestBehavior(HitTestMode.None)') &&
     directoryRead.includes(".accessibilityLevel('no-hide-descendants').focusable(false)"),
     '✗ pane：一次性只读目录槽必须是 1vp、非焦点、不拦截命中的探针面');
+  // R312：一次性只读目录槽改挂根 Column 的 overlay（TopStart），不占布局且不随无页签时隐藏的导航卸载；
+  // 仍必须全文件唯一调用，且不得退回 PluginPageNavigation / 隐藏分支内。
   const pluginNavigation = blockFrom(pane, 'private PluginPageNavigation() {');
-  need(pluginNavigation !== undefined && countOf(pane, 'this.ManagerTabDirectoryRead()') === 1 &&
-    pluginNavigation.includes('this.ManagerTabDirectoryRead()'),
-    '✗ pane：一次性只读目录槽只能在 PluginPageNavigation 唯一挂载');
+  const buildAt = pane.lastIndexOf('\n  build() {');
+  const buildEnd = buildAt < 0 ? -1 : pane.indexOf('\n  }\n}', buildAt);
+  const buildBody = buildAt >= 0 && buildEnd > buildAt ? pane.slice(buildAt, buildEnd) : undefined;
+  const directoryOverlayNeedle = '.overlay(this.ManagerTabDirectoryRead(), { align: Alignment.TopStart })';
+  const rootDirectoryOverlay = new RegExp(
+    "\\.height\\('100%'\\)\\.layoutWeight\\(1\\)\\.alignItems\\(HorizontalAlign\\.Center\\)\\s*(?://[^\\n]*\\n\\s*)*" +
+    '\\.overlay\\(this\\.ManagerTabDirectoryRead\\(\\), \\{ align: Alignment\\.TopStart \\}\\)');
+  need(pluginNavigation !== undefined && !pluginNavigation.includes('this.ManagerTabDirectoryRead()'),
+    '✗ pane：一次性只读目录槽不得挂在 PluginPageNavigation（无页签隐藏时会一起卸载）');
+  need(buildBody !== undefined && countOf(pane, 'this.ManagerTabDirectoryRead()') === 1 &&
+    countOf(buildBody, directoryOverlayNeedle) === 1 && rootDirectoryOverlay.test(buildBody),
+    '✗ pane：一次性只读目录槽只能在根 Column 的 .overlay(this.ManagerTabDirectoryRead(), { align: Alignment.TopStart }) 唯一挂载');
   const startRead = slice(pane, 'private startManagerTabRead(): void {', ['private maybeStartManagerTabRead()']);
   need(pane.includes('const MANAGER_TAB_READ_TIMEOUT_MS: number = ') &&
     startRead !== undefined &&
@@ -663,6 +674,33 @@ function main() {
     });
     expectFail('R289 只读目录：额外复制第二条 probeOnly 探针', (m) => {
       m.pane = rep(m.pane, 'private BundleOverview() {', 'private BundleOverview() {\n    // 多余探针 probeOnly: true');
+    });
+
+    // R312：一次性只读目录槽唯一挂载点必须精确是根 Column 的 overlay，多挂 / 删除 / 回旧位置 / 错位都判红。
+    const overlayLine = /[ \t]*\.overlay\(this\.ManagerTabDirectoryRead\(\), \{ align: Alignment\.TopStart \}\)\n/;
+    expectFail('R312 只读目录：删除根 Column overlay 调用', (m) => {
+      m.pane = m.pane.replace(overlayLine, '');
+    });
+    expectFail('R312 只读目录：多余第二处调用（多挂）', (m) => {
+      m.pane = m.pane.replace(overlayLine, (line) => line + line);
+    });
+    expectFail('R312 只读目录：在 PluginPageNavigation 额外多挂一处', (m) => {
+      m.pane = rep(m.pane, '      this.PluginPageNavigation()\n',
+        '      this.ManagerTabDirectoryRead()\n      this.PluginPageNavigation()\n');
+    });
+    expectFail('R312 只读目录：退回旧位置 PluginPageNavigation（隐藏导航下）', (m) => {
+      m.pane = m.pane.replace(overlayLine, '');
+      m.pane = rep(m.pane, '        Stack({ alignContent: Alignment.TopStart }) {\n          Row({ space: PLUGIN_PAGE_MENU_GAP }) {',
+        '        Stack({ alignContent: Alignment.TopStart }) {\n          this.ManagerTabDirectoryRead()\n          Row({ space: PLUGIN_PAGE_MENU_GAP }) {');
+    });
+    expectFail('R312 只读目录：overlay 挂到根 Column 之前的非根节点', (m) => {
+      m.pane = m.pane.replace(overlayLine, '');
+      m.pane = rep(m.pane, '      this.PluginPageNavigation()\n',
+        '      this.PluginPageNavigation()\n        .overlay(this.ManagerTabDirectoryRead(), { align: Alignment.TopStart })\n');
+    });
+    expectFail('R312 只读目录：overlay 对齐漂移非 TopStart', (m) => {
+      m.pane = rep(m.pane, '.overlay(this.ManagerTabDirectoryRead(), { align: Alignment.TopStart })',
+        '.overlay(this.ManagerTabDirectoryRead(), { align: Alignment.Center })');
     });
 
     if (failures.length > 0) {

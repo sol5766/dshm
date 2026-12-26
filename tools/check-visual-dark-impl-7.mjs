@@ -231,11 +231,14 @@ function judge(t) {
     else {
       for (const [needle, label] of [
         [".backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", 'hover 底 surface_hover'],
-        [".enabled(this.refreshEnabled())\n        .opacity(this.refreshEnabled() ? 1 : 0.4)", '禁用 0.4'],
         [".onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", '受控 hover'],
         [".hoverEffect(HoverEffect.None)", '关系统 hover']
       ]) {
         if (!btn.includes(needle)) problems.push(`✗ plugins: 刷新钮 ${label}（#11）`);
+      }
+      // 禁用 0.4：enabled 与 opacity 同一按钮链上相邻，缩进随嵌套层级变动，只允许空白字符分隔。
+      if (!/\.enabled\(this\.refreshEnabled\(\)\)\s*\.opacity\(this\.refreshEnabled\(\) \? 1 : 0\.4\)/.test(btn)) {
+        problems.push('✗ plugins: 刷新钮 禁用 0.4（#11）');
       }
     }
   }
@@ -444,7 +447,8 @@ function selfTest() {
     ['install', (t) => t.replace(".borderRadius(Radius.M)\n        .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))", ".borderRadius(Radius.S)\n        .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))"), /关闭钮 md outline/],
     ['install', (t) => t.replace(".enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)", ".enabled(this.installer.canCancel())"), /cancel 禁用 0\.4/],
     ['plugins', (t) => t.replace(".onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", ""), /刷新钮 受控 hover/],
-    ['plugins', (t) => t.replace(".enabled(this.refreshEnabled())\n        .opacity(this.refreshEnabled() ? 1 : 0.4)", ".enabled(this.refreshEnabled())"), /刷新钮 禁用 0\.4/],
+    ['plugins', (t) => t.replace(".opacity(this.refreshEnabled() ? 1 : 0.4)", ""), /刷新钮 禁用 0\.4/],
+    ['plugins', (t) => t.replace(".opacity(this.refreshEnabled() ? 1 : 0.4)", ".opacity(this.refreshEnabled() ? 1 : 0.5)"), /刷新钮 禁用 0\.4/],
     ['cot', (t) => t.replace('{ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }).key(\'desktopCotTranslationSave\')', '{ buttonStyle: ButtonStyleMode.EMPHASIZED }).key(\'desktopCotTranslationSave\')'), /Cot 保存钮不得再用 EMPHASIZED/],
     ['cot', (t) => t.replace(".enabled(this.canSave()).opacity(this.canSave() ? 1 : 0.4)", ".enabled(this.canSave())"), /cot: 禁用 0\.4/],
     ['connector', (t) => t.replace("Button(action.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })", "Button(action.label, { buttonStyle: action.variant === 'primary' ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })"), /Connector 主操作不得再用 EMPHASIZED/],

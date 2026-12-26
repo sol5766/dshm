@@ -107,7 +107,7 @@ const FALLBACK_BIND_END = '})';
 const SKEL_START = 'if (this.catalogBusy && !this.catalogLoaded) {';
 const SKEL_END = '} else if (this.catalogUnavailable) {';
 const INFO_START = ".key('desktopPluginPageInfo')";
-const INFO_END = '.hoverEffect(HoverEffect.Auto)';
+const INFO_END = '}).hoverEffect(HoverEffect.None)';
 const EMPTY_START = 'if (this.credentials.length === 0) {';
 const EMPTY_END = '} else {';
 const CRED_START = 'ForEach(this.orphanCredentials(), (c: CredentialItem) => {';

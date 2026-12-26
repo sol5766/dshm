@@ -35,10 +35,46 @@ const PLUGIN_FIELDS = 'entry/src/main/ets/view/SettingsPluginFields.ets';
 const FOLDER_PICKER = 'entry/src/main/ets/view/FolderPicker.ets';
 const ABOUT = 'entry/src/main/ets/view/AboutPanel.ets';
 const CONNECT = 'entry/src/main/ets/view/ConnectPane.ets';
+const GENERAL = 'entry/src/main/ets/view/SettingsGeneral.ets';
+const REC = 'entry/src/main/ets/desktop/DesktopRecommendationPreference.ets';
+const SWITCH = 'entry/src/main/ets/desktop/DesktopGeneralSwitch.ets';
+const NAV = 'entry/src/main/ets/view/SettingsPane.ets';
+const INDEX = 'entry/src/main/ets/pages/IndexContent.ets';
+const R307_FILES = [GENERAL, REC, SWITCH, NAV, INDEX];
 
 /** R39-4 任务指定 4 个受检文件（权威清单）。 */
 export const TASK_FILES = [PLUGIN_FIELDS, FOLDER_PICKER, ABOUT, CONNECT];
 export const CHECKED_FILES = [...TASK_FILES];
+
+/** R307：合并 R297/R300 设置视觉小项（通用设置 4 开关语义色 + 2vp 外环；侧导航/标题 label-primary + stateEffect(false)）。 */
+export function checkSettingsR307(sources) {
+  const fails = [];
+  const need = (ok, code, msg) => { if (!ok) fails.push(`[${code}] ${msg}`); };
+  const sw = sources[SWITCH] ?? '';
+  need(/export function desktopGeneralSwitchFocusBox\(\): FocusBoxStyle/.test(sw), 'SWITCH', 'DesktopGeneralSwitch 未导出 desktopGeneralSwitchFocusBox()');
+  need(sw.includes("import { desktopFocusBox } from './DesktopFocus';") && sw.includes("import { DESKTOP_FOCUS_RING_WIDTH } from './DesktopSurfaceTokens';"), 'SWITCH', '开关焦点环未复用共享 desktopFocusBox / DESKTOP_FOCUS_RING_WIDTH');
+  need(/strokeWidth: shared\.strokeWidth,\s*strokeColor: shared\.strokeColor/.test(sw) && sw.includes('margin: LengthMetrics.vp(DESKTOP_FOCUS_RING_WIDTH)') && !/LengthMetrics\.vp\(-/.test(sw), 'SWITCH', '开关焦点环须复用共享环宽/取色且外扩 +2vp（非内缩）');
+  need(sw.includes("pointColor: on ? $r('app.color.desktop_surface_label_primary_foreground') : $r('app.color.desktop_general_switch_thumb')") && sw.includes("unselectedColor: $r('app.color.desktop_hairline_l3')"), 'SWITCH', '开关语义色 point/unselected 回退');
+  for (const [file, key] of [[GENERAL, 'desktopSessionLogUpload'], [GENERAL, 'desktopNewFilePreview'], [GENERAL, 'desktopCodingToolsSwitch'], [REC, 'desktopRecommendationsToggle']]) {
+    const text = sources[file] ?? '';
+    const at = text.indexOf(`.key('${key}')`);
+    const block = at < 0 ? '' : text.slice(Math.max(0, text.lastIndexOf('Toggle({ type: ToggleType.Switch', at)), text.indexOf('.onChange(', at) < 0 ? at : text.indexOf('.onChange(', at));
+    need(block.includes(".selectedColor($r('app.color.desktop_action_fill'))") && block.includes('switchStyle(desktopGeneralSwitchStyle('), 'SWITCH', `${key} 语义色 selectedColor/switchStyle 回退`);
+    need(/\.focusBox\(desktopGeneralSwitchFocusBox\(\)\)/.test(block) && block.includes('.focusOnTouch(false)') && !/\.focusOnTouch\(\s*true\s*\)/.test(block), 'SWITCH', `${key} 缺少外置 2vp 焦点环或未禁止触摸抢焦点`);
+  }
+  const nav = sources[NAV] ?? '';
+  const navAt = nav.indexOf('private desktopNavCell(');
+  const navCell = navAt < 0 ? '' : nav.slice(navAt, nav.indexOf('.onHover(', navAt));
+  const labelAt = navCell.indexOf('Text(this.sectionLabel(id))');
+  const label = labelAt < 0 ? '' : navCell.slice(labelAt, navCell.indexOf('.maxLines(1)', labelAt));
+  need(label.includes(".fontColor($r('app.color.desktop_surface_label_primary'))") && !label.includes('sys.color.font_primary'), 'NAV', '侧导航文字须用 label-primary，不得回退 90% 系统前景');
+  need(navCell.includes('.stateEffect(false).hoverEffect(HoverEffect.None)'), 'NAV', '侧导航须 stateEffect(false) 关按压态并保留 hoverEffect(None)');
+  const idx = sources[INDEX] ?? '';
+  const tAt = idx.indexOf("Text($r('app.string.desktop_workspace_settings'))");
+  const title = tAt < 0 ? '' : idx.slice(tAt, idx.indexOf('.constraintSize({ minWidth: 0 })', tAt));
+  need(title.includes(".fontColor($r('app.color.desktop_surface_label_primary'))") && !title.includes('sys.color.font_primary'), 'TITLE', '设置标题须用 label-primary，不得回退 90% 系统前景');
+  return fails;
+}
 
 export const IMPORT_LINE = "import { desktopFocusBox } from '../desktop/DesktopFocus';";
 const FOCUS_BOX_CALL = '.focusBox(desktopFocusBox())';
@@ -650,12 +686,13 @@ export function evaluate(sources, checkedFiles = CHECKED_FILES) {
       fails.push(`[EXEMPT] ${exemption.file} 豁免 ${exemption.id}（${exemption.why}）应命中且仅命中 1 处，实际 ${hits}`);
     }
   }
+  fails.push(...checkSettingsR307(sources));
   return fails;
 }
 
 export function loadSources() {
   const sources = {};
-  for (const file of TASK_FILES) {
+  for (const file of [...TASK_FILES, ...R307_FILES]) {
     const full = resolve(ROOT, file);
     if (existsSync(full)) sources[file] = readFileSync(full, 'utf8').replace(/\r\n/g, '\n');
   }
@@ -794,6 +831,17 @@ function buildArms() {
       `.accessibilityText($r('app.string.a11y_go_back')).borderRadius(Radius.M)`,
     ),
   });
+  // 4) R307：开关外环/语义色、侧导航与标题 label-primary / stateEffect(false) 变异臂
+  arms.push(
+    { name: 'R307 开关去掉 focusOnTouch(false)', expect: 'SWITCH', mutate: (src) => mutateText(src, GENERAL, '.focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)\n          .onChange((enabled: boolean): void => { this.saveUpload', '\n          .onChange((enabled: boolean): void => { this.saveUpload') },
+    { name: 'R307 推荐开关去掉 focusBox', expect: 'SWITCH', mutate: (src) => mutateText(src, REC, '.focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)\n            .onChange', '\n            .onChange') },
+    { name: 'R307 开关焦点环内缩负 margin', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, 'margin: LengthMetrics.vp(DESKTOP_FOCUS_RING_WIDTH)', 'margin: LengthMetrics.vp(-DESKTOP_FOCUS_RING_WIDTH)') },
+    { name: 'R307 开关环取色本地复制', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, 'strokeColor: shared.strokeColor,', "strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary')),") },
+    { name: 'R307 开关语义色回退', expect: 'SWITCH', mutate: (src) => mutateText(src, SWITCH, "unselectedColor: $r('app.color.desktop_hairline_l3')", "unselectedColor: $r('sys.color.background_secondary')") },
+    { name: 'R307 导航文字回退 font_primary', expect: 'NAV', mutate: (src) => mutateText(src, NAV, ".fontColor($r('app.color.desktop_surface_label_primary'))\n          .maxLines(1)", ".fontColor($r('sys.color.font_primary'))\n          .maxLines(1)") },
+    { name: 'R307 导航去掉 stateEffect(false)', expect: 'NAV', mutate: (src) => mutateText(src, NAV, '.stateEffect(false).hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.None)') },
+    { name: 'R307 标题回退 font_primary', expect: 'TITLE', mutate: (src) => mutateText(src, INDEX, ".fontColor($r('app.color.desktop_surface_label_primary')).margin({ top: 22 })", ".fontColor($r('sys.color.font_primary')).margin({ top: 22 })") },
+  );
   return arms;
 }
 

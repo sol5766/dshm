@@ -8,11 +8,12 @@
 //   dsh-client-ui-plugin-market/src/client/DiscoverSection.tsx:730-732 busy = StateDot ongoing；
 //   PluginManagerPage.tsx:1285 checking = StateDot ongoing（位于 primary 钮内，前景 label-primary-foreground）；
 //   dsh-client-ui-cot / SettingsForm loading spinner = ongoing）：
-//   - DesktopPluginsPane 4 处 LoadingProgress 全部着色：
-//       :3737 版本检查 14px = font_secondary（既有约定，保留）；
-//       :5293 市场刷新/重载 13px = font_tertiary（D12D-07 本任务新增）；
-//       :5797 页头刷新/版本扫描 13px = font_secondary（既有约定，保留）；
-//       :5984 插件页忙态 24px = font_tertiary（D12D-07 本任务新增）。
+//   - DesktopPluginsPane 5 处 LoadingProgress 全部着色：
+//       :4829 版本检查 14px = font_secondary（既有约定，保留）；
+//       :6720 市场刷新/重载 13px = font_tertiary（D12D-07 本任务新增）；
+//       :7318 页头刷新/版本扫描 13px = desktop_surface_label_secondary（刷新钮内，a11y no 保留）；
+//       :7401 页头工具栏无贡献页签忙态 24px = font_tertiary（无贡献页签分支）；
+//       :7549 页签行尾有贡献页签忙态 24px = desktop_surface_label_tertiary（有贡献页签分支）。
 //   - DesktopPluginInstallDialog 2 处 LoadingProgress 全部着色：
 //       :578 向导 loading 28px = font_secondary（既有约定，保留）；
 //       :915 checking 14px = desktop_surface_label_primary_foreground（位于 primary 实底钮内，按 WebUI
@@ -36,7 +37,7 @@ const FILES = {
 
 // 每个文件的 LoadingProgress 总数（锁定，防止新增漏色 spinner 不触发）。
 const SPINNER_TOTAL = [
-  ['plugins', 4],
+  ['plugins', 5],
   ['install', 2],
   ['cot', 1],
   ['pluginSettings', 1],
@@ -44,6 +45,8 @@ const SPINNER_TOTAL = [
 
 const TERTIARY = ".color($r('sys.color.font_tertiary'))";
 const SECONDARY = ".color($r('sys.color.font_secondary'))";
+const APP_SECONDARY = ".color($r('app.color.desktop_surface_label_secondary'))";
+const APP_TERTIARY = ".color($r('app.color.desktop_surface_label_tertiary'))";
 const PRIMARY_INK = ".color($r('app.color.desktop_surface_label_primary_foreground'))";
 
 // 精确着色锚点（亮暗统一由语义资源分档，不写死 hex）。
@@ -53,10 +56,13 @@ const SPINNER_ANCHORS = [
   ['plugins',
     "LoadingProgress().width(13).height(13)\n            // WebUI `PluginManagerPage.tsx:1845` / `DiscoverSection.tsx:732` busy = StateDot ongoing → StateDot.module.css:53-57 label-tertiary。\n            .color($r('sys.color.font_tertiary'))\n            .focusable(false).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')",
     '市场刷新/重载 13px spinner label-tertiary（a11y no 保留）'],
-  ['plugins', "LoadingProgress().width(13).height(13).color($r('sys.color.font_secondary'))",
-    '页头刷新/版本扫描 13px spinner 保留 font_secondary'],
+  ['plugins',
+    "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))\n                    .draggable(false).accessibilityLevel('no')",
+    '页头刷新/版本扫描 13px spinner desktop_surface_label_secondary（a11y no 保留）'],
   ['plugins', "LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))",
-    '插件页列表忙态 24px spinner label-tertiary'],
+    '页头工具栏无贡献页签忙态 24px spinner label-tertiary'],
+  ['plugins', "LoadingProgress().width(24).height(24).color($r('app.color.desktop_surface_label_tertiary'))",
+    '页签行尾有贡献页签忙态 24px spinner label-tertiary'],
   ['install', "LoadingProgress().width(28).height(28).color($r('sys.color.font_secondary')).accessibilityLevel('no')",
     '向导 loading 28px spinner 保留 font_secondary'],
   ['install',
@@ -70,7 +76,7 @@ const SPINNER_ANCHORS = [
 
 // 每个文件的合法 spinner 着色 token（全部 spinner 链必须命中其一）。
 const ALLOWED_TOKENS = {
-  plugins: [TERTIARY, SECONDARY],
+  plugins: [TERTIARY, SECONDARY, APP_SECONDARY, APP_TERTIARY],
   install: [SECONDARY, PRIMARY_INK],
   cot: [TERTIARY],
   pluginSettings: [TERTIARY],
@@ -117,7 +123,8 @@ function judge(t) {
     const allowed = ALLOWED_TOKENS[key];
     let at = 0;
     while ((at = text.indexOf('LoadingProgress()', at)) !== -1) {
-      const chain = text.slice(at, at + 240);
+      const nextAt = text.indexOf('LoadingProgress()', at + 'LoadingProgress()'.length);
+      const chain = text.slice(at, Math.min(at + 240, nextAt === -1 ? text.length : nextAt));
       if (!allowed.some((token) => chain.includes(token))) {
         problems.push(`✗ ${key}: 存在未设 label-tertiary 的 LoadingProgress（偏移 ${at}）`);
       }
@@ -150,13 +157,19 @@ function judge(t) {
         problems.push('✗ plugins: 市场刷新 busy spinner 命中/无障属性回退');
       }
     }
-    const busy = t.plugins.indexOf('if (this.busy) {\n            // WebUI 插件页忙态 ongoing spinner');
-    if (busy < 0) problems.push('✗ plugins: 页头列表忙态 24px spinner 分支丢失');
-    else {
-      const block = t.plugins.slice(busy, busy + 220);
-      if (!block.includes("LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))")) {
-        problems.push('✗ plugins: 列表忙态 24px spinner 未取 label-tertiary');
-      }
+    const busy = t.plugins.indexOf(
+      "if (!this.hasContributedPageTabs()) {\n          this.PluginSecondaryMenu()\n          if (this.busy) {\n            // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。\n            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))\n          }\n        }");
+    if (busy < 0) problems.push('✗ plugins: 页头工具栏无贡献页签忙态 24px spinner 分支丢失或着色回退');
+    const tabBusy = t.plugins.indexOf(
+      "if (this.hasContributedPageTabs()) {\n              this.PluginSecondaryMenu()\n              if (this.busy) {\n                // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。\n                LoadingProgress().width(24).height(24).color($r('app.color.desktop_surface_label_tertiary'))\n              }\n            }");
+    if (tabBusy < 0) problems.push('✗ plugins: 页签行尾有贡献页签忙态 24px spinner 分支丢失或着色回退');
+    const refreshKey = t.plugins.indexOf(".key('desktopPluginRefresh')");
+    const refreshOpen = refreshKey < 0 ? -1 : t.plugins.lastIndexOf(
+      "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n            Row({ space: 4 }) {", refreshKey);
+    const refreshSpinner = refreshOpen < 0 ? -1 : t.plugins.indexOf(
+      "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))", refreshOpen);
+    if (refreshOpen < 0 || refreshSpinner < 0 || refreshSpinner > refreshKey) {
+      problems.push('✗ plugins: 页头刷新 13px spinner 不在刷新钮控件内或着色回退');
     }
   }
 
@@ -179,8 +192,8 @@ function judge(t) {
     }
     for (const [needle, label] of [
       ["private refreshEnabled(): boolean {", '插件页刷新可用性 helper'],
-      [".key('desktopPluginRefresh').height(32).padding({ left: 12, right: 12 }).borderRadius(Radius.M)\n        .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '插件页头刷新 hover surface_hover 与 addButton h32/r12/pad 12'],
-      [".enabled(this.refreshEnabled())\n        .opacity(this.refreshEnabled() ? 1 : 0.4)", '插件页头刷新禁用 0.4'],
+      [".key('desktopPluginRefresh').height(32).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).borderRadius(Radius.M)\n            .constraintSize(this.headerCompact() ? { minWidth: PLUGIN_HEADER_ICON_BUTTON, maxWidth: PLUGIN_HEADER_ICON_BUTTON } :\n              { minWidth: 0, maxWidth: PLUGIN_CONTENT_MAX_WIDTH })\n            .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '插件页头刷新 hover surface_hover 与 addButton h32/r12/pad 12'],
+      [".enabled(this.refreshEnabled())\n          .opacity(this.refreshEnabled() ? 1 : 0.4)", '插件页头刷新禁用 0.4'],
       [".onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", '插件页头刷新受控 hover'],
     ]) {
       if (!t.plugins.includes(needle)) problems.push(`✗ plugins: ${label}（R12-7 #11）`);
@@ -208,7 +221,7 @@ if (problems.length) {
   for (const p of problems) console.error(p);
   process.exit(1);
 }
-console.log('PASS R12-4 插件/Cot 深色 spinner：3 文件 7 处 LoadingProgress 全部着色（D12D-07 2 处 + D12D-08 1 处新增 label-tertiary），R12-10/R12-7 锚点不回退');
+console.log('PASS R12-4 插件/Cot 深色 spinner：4 文件 9 处 LoadingProgress 全部着色（刷新 13px label-secondary / 忙态 24px label-tertiary 按控件位置与边界锁定），R12-10/R12-7 锚点不回退');
 
 if (process.argv.includes('--self-test')) {
   const rep = (value, from, to) => {
@@ -217,19 +230,37 @@ if (process.argv.includes('--self-test')) {
   };
   const marketAnchor = "LoadingProgress().width(13).height(13)\n            // WebUI `PluginManagerPage.tsx:1845` / `DiscoverSection.tsx:732` busy = StateDot ongoing → StateDot.module.css:53-57 label-tertiary。\n            .color($r('sys.color.font_tertiary'))";
   const cotAnchor = "LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')";
-  const listAnchor = "LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))";
+  const refreshAnchor = "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))";
+  const headerBusyAnchor = "LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))";
+  const listAnchor = "LoadingProgress().width(24).height(24).color($r('app.color.desktop_surface_label_tertiary'))";
   const mutations = [
     ['市场刷新 13px spinner 漏色', (s) => ({ ...s, plugins: rep(s.plugins,
       marketAnchor, 'LoadingProgress().width(13).height(13)') }), /未设 label-tertiary|市场刷新|font_tertiary/],
     ['市场刷新 13px spinner 退回系统 brand', (s) => ({ ...s, plugins: rep(s.plugins,
       marketAnchor,
       "LoadingProgress().width(13).height(13)\n            // WebUI `PluginManagerPage.tsx:1845` / `DiscoverSection.tsx:732` busy = StateDot ongoing → StateDot.module.css:53-57 label-tertiary。\n            .color($r('sys.color.brand'))") }), /未设 label-tertiary|品牌|font_tertiary/],
-    ['插件页列表 24px spinner 漏色', (s) => ({ ...s, plugins: rep(s.plugins,
-      listAnchor, 'LoadingProgress().width(24).height(24)') }), /未设 label-tertiary|列表忙态|font_tertiary/],
-    ['插件页列表 24px spinner 改硬编码 hex', (s) => ({ ...s, plugins: rep(s.plugins,
-      listAnchor, "LoadingProgress().width(24).height(24).color('#81858C')") }), /硬编码 hex|未设 label-tertiary/],
-    ['插件页列表 24px spinner 手写亮暗分支', (s) => ({ ...s, plugins: rep(s.plugins,
-      listAnchor, "LoadingProgress().width(24).height(24).color(this.dark() ? '#ADB2B8' : '#81858C')") }), /硬编码 hex|未设 label-tertiary|亮暗分支/],
+    ['页头刷新 13px spinner 漏色', (s) => ({ ...s, plugins: rep(s.plugins,
+      refreshAnchor, 'LoadingProgress().width(13).height(13)') }), /未设 label-tertiary|页头刷新/],
+    ['页头刷新 13px spinner 退回 sys font_secondary', (s) => ({ ...s, plugins: rep(s.plugins,
+      refreshAnchor, "LoadingProgress().width(13).height(13).color($r('sys.color.font_secondary'))") }), /页头刷新\/版本扫描 13px spinner desktop_surface_label_secondary|页头刷新 13px spinner 不在刷新钮控件内/],
+    ['页头刷新 13px spinner 尺寸改为 14', (s) => ({ ...s, plugins: rep(s.plugins,
+      refreshAnchor, "LoadingProgress().width(14).height(14).color($r('app.color.desktop_surface_label_secondary'))") }), /页头刷新\/版本扫描 13px spinner desktop_surface_label_secondary|页头刷新 13px spinner 不在刷新钮控件内/],
+    ['页头刷新 spinner 移出刷新钮边界', (s) => ({ ...s, plugins: rep(s.plugins,
+      ".key('desktopPluginRefresh')", ".key('desktopPluginRefreshMoved')") }), /页头刷新 13px spinner 不在刷新钮控件内/],
+    ['页头工具栏无贡献页签 24px spinner 漏色', (s) => ({ ...s, plugins: rep(s.plugins,
+      headerBusyAnchor, 'LoadingProgress().width(24).height(24)') }), /未设 label-tertiary|页头工具栏无贡献页签忙态/],
+    ['页头工具栏无贡献页签 24px spinner 尺寸改为 20', (s) => ({ ...s, plugins: rep(s.plugins,
+      headerBusyAnchor, "LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary'))") }), /页头工具栏无贡献页签忙态/],
+    ['页头工具栏无贡献页签 24px spinner 换错 token', (s) => ({ ...s, plugins: rep(s.plugins,
+      headerBusyAnchor, "LoadingProgress().width(24).height(24).color($r('app.color.desktop_surface_label_tertiary'))") }), /页头工具栏无贡献页签忙态/],
+    ['页签行尾有贡献页签 24px spinner 漏色', (s) => ({ ...s, plugins: rep(s.plugins,
+      listAnchor, 'LoadingProgress().width(24).height(24)') }), /未设 label-tertiary|页签行尾有贡献页签忙态/],
+    ['页签行尾有贡献页签 24px spinner 尺寸改为 28', (s) => ({ ...s, plugins: rep(s.plugins,
+      listAnchor, "LoadingProgress().width(28).height(28).color($r('app.color.desktop_surface_label_tertiary'))") }), /页签行尾有贡献页签忙态/],
+    ['页签行尾有贡献页签 24px spinner 改硬编码 hex', (s) => ({ ...s, plugins: rep(s.plugins,
+      listAnchor, "LoadingProgress().width(24).height(24).color('#81858C')") }), /硬编码 hex|页签行尾有贡献页签忙态/],
+    ['页签行尾有贡献页签 24px spinner 手写亮暗分支', (s) => ({ ...s, plugins: rep(s.plugins,
+      listAnchor, "LoadingProgress().width(24).height(24).color(this.dark() ? '#ADB2B8' : '#81858C')") }), /硬编码 hex|未设 label-tertiary|亮暗分支|页签行尾有贡献页签忙态/],
     ['Cot 读取中 16px spinner 漏色', (s) => ({ ...s, cot: rep(s.cot,
       cotAnchor, "LoadingProgress().width(16).height(16).accessibilityLevel('no')") }), /未设 label-tertiary|font_tertiary/],
     ['Cot 读取中 spinner 丢 a11y no', (s) => ({ ...s, cot: rep(s.cot,
@@ -241,7 +272,7 @@ if (process.argv.includes('--self-test')) {
       "LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary'))",
       'LoadingProgress().width(20).height(20)') }), /未设 label-tertiary|R12-10/],
     ['插件页新增漏色 spinner', (s) => ({ ...s, plugins: rep(s.plugins,
-      listAnchor, listAnchor + "\n            LoadingProgress().width(10).height(10)") }), /LoadingProgress 应 4 处|未设 label-tertiary/],
+      listAnchor, listAnchor + "\n            LoadingProgress().width(10).height(10)") }), /LoadingProgress 应 5 处|未设 label-tertiary/],
     ['安装弹窗新增漏色 spinner', (s) => ({ ...s, install: rep(s.install,
       "LoadingProgress().width(28).height(28).color($r('sys.color.font_secondary')).accessibilityLevel('no')",
       "LoadingProgress().width(28).height(28).color($r('sys.color.font_secondary')).accessibilityLevel('no')\n          LoadingProgress().width(10).height(10)") }), /LoadingProgress 应 2 处|未设 label-tertiary/],

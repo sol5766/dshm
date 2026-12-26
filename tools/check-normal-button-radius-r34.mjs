@@ -423,9 +423,9 @@ const DATA = {
       "line": 747,
       "anchor": ".key(DESKTOP_PLUGIN_WEB_ACTION_ID)",
       "radius": [
-        "chain:Radius.L"
+        "chain:Radius.M"
       ],
-      "text": "Button($r('app.string.desktop_settings_open_web_label'), { type: ButtonType.Normal, button"
+      "text": "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) { Stack() { Image($r('app.media.dsh_browser_globe_outline'))"
     },
     {
       "file": "entry/src/main/ets/desktop/DesktopPluginsPane.ets",

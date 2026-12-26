@@ -115,6 +115,10 @@ const MARKET_SEARCH_GAP: number = 6;
 const MARKET_SEARCH_ICON: number = 16;
 const MARKET_SEARCH_FONT_LINE: number = 22;
 const PLUGIN_HEADER_STACK_WIDTH: number = 390;
+// WebUI `PluginManagerPage.module.css:1872-1913` `@container plugin-page-bar (width < 600px)`：
+// 页头两枚主钮（刷新 / 添加插件）收成 32×32 纯图标，文字标签隐藏；副箭头保持 32，`.addGroup` 合计 64vp。
+const PLUGIN_HEADER_COMPACT_WIDTH: number = 600;
+const PLUGIN_HEADER_ICON_BUTTON: number = 32;
 // WebUI 的 .page > * / .pageBody > * 都是 width:100% + max-width:960px，页面列本身居中（PluginManagerPage.module.css:38-42/87-91）。
 const PLUGIN_CONTENT_MAX_WIDTH: number = 960;
 // 详情列里原生节点之间的 12vp：stock 的 `Column({ space: 12 })` 在同一对相邻节点间就是这个值，
@@ -417,6 +421,12 @@ export struct DesktopPluginsPane {
   /** 「原版配置」：把该包交给原版插件管理器自己的 `plugins.bundle.config` 区块渲染。 */
   onStockConfig: (name: string) => void = (_name: string): void => {};
   onRouteChange: (location: DesktopPluginLocation) => void = (_location: DesktopPluginLocation): void => {};
+  /**
+   * R309：仅供 aboutToAppear 首次读取的恢复回调（窄窗 / 宽窗重建时取工作台最近一次回报的位置）。
+   * 之后的显式路由只走 requestedLocation @Prop @Watch；回报位置在 reportRoute 里已剥掉市场查询词，
+   * 也不会被写进页面恢复记录。
+   */
+  restoreRoute: () => DesktopPluginLocation | undefined = (): DesktopPluginLocation | undefined => undefined;
   private routeTimer: number = -1;
   onCreatePlugin: () => void = (): void => {};
   @State @Watch('reportRoute') private detailName: string = '';
@@ -575,6 +585,9 @@ export struct DesktopPluginsPane {
   @State private applyingBundle: string = '';
   @State private primaryHover: string = '';
   @State private refreshHovered: boolean = false;
+  @State private webActionHovered: boolean = false;
+  @State private webActionTip: boolean = false;
+  @State private infoHovered: boolean = false;
   @State private versionOwner: string = '';
   @State private versionChecking: boolean = false;
   @State private versions: DesktopPluginVersionEntry[] = [];
@@ -700,7 +713,7 @@ export struct DesktopPluginsPane {
     });
     this.stopAccounts = this.connectorAccounts.watch((): void => { this.updateActivation(); });
     this.refresh();
-    this.requestedLocationChanged();
+    this.applyRequestedLocation(this.restoreRoute() ?? this.requestedLocation);
   }
 
   aboutToDisappear(): void {
@@ -755,11 +768,15 @@ export struct DesktopPluginsPane {
     this.worktreeVisited = false;
   }
 
+  /** @Watch('requestedLocation')：后续显式路由始终按本次请求原样执行，不做“看起来已在当前页”的跳过。 */
   private requestedLocationChanged(): void {
+    this.applyRequestedLocation(this.requestedLocation);
+  }
+
+  private applyRequestedLocation(location: DesktopPluginLocation): void {
     this.invalidateSettingsDetailFocus();
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
-    const location = this.requestedLocation;
     this.pendingMarketHandoffQuery = undefined;
     if (location.kind === 'package' || location.kind === 'row') {
       this.moreOpen = false;
@@ -809,13 +826,47 @@ export struct DesktopPluginsPane {
    * 任意未改动的第三方包都走同一个出口，原生不再按包名猜测有没有前端半区。
    */
   @Builder
+  private WebActionTip() {
+    Text($r('app.string.desktop_settings_open_web_label')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
+      .fontColor($r('sys.color.font_primary')).padding({ left: 8, right: 8, top: 4, bottom: 4 })
+      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+      .borderRadius(Radius.S)
+  }
+
+  @Builder
   private WebCompatibilityAction() {
-    Button($r('app.string.desktop_settings_open_web_label'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-      .key(DESKTOP_PLUGIN_WEB_ACTION_ID).focusBox(desktopFocusBox()).focusOnTouch(false)
-      .height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.L)
+    // 原版之外的兼容动作：原位 32vp 真实图标钮（16 图标居中、圆角 md），不再占文字宽度挤掉刷新 / 添加。
+    // 深浅主题用已有语义 token，hover / focus-visible 共用 surface_hover，focusBox 共享焦点环；
+    // 标签移入无障碍名与 hover/focus 提示气泡，点击仍把当前位置原样交给 onWeb。
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Stack() {
+        Image($r('app.media.dsh_browser_globe_outline')).width(16).height(16).supportSvg2(true)
+          .colorFilter(this.webActionHovered && !this.busy ? $r('app.color.desktop_surface_label_primary') :
+            $r('app.color.desktop_surface_label_secondary'))
+          .draggable(false).accessibilityLevel('no')
+      }.width(PLUGIN_HEADER_ICON_BUTTON).height(PLUGIN_HEADER_ICON_BUTTON).alignContent(Alignment.Center)
+    }
+      .key(DESKTOP_PLUGIN_WEB_ACTION_ID).id(DESKTOP_PLUGIN_WEB_ACTION_ID)
+      .width(PLUGIN_HEADER_ICON_BUTTON).height(PLUGIN_HEADER_ICON_BUTTON).padding(0).borderRadius(Radius.M)
+      .backgroundColor(this.webActionHovered && !this.busy ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+      .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_settings_open_web_label'))
       .enabled(!this.busy)
-      .onClick((): void => { this.onWeb(this.webPluginLocation()); }).hoverEffect(HoverEffect.Auto)
+      .onHover((isHover: boolean): void => {
+        this.webActionHovered = isHover && !this.busy;
+        this.webActionTip = isHover && !this.busy;
+      })
+      .onFocus((): void => { this.webActionTip = true; })
+      .onBlur((): void => { this.webActionTip = false; })
+      .bindPopup(this.webActionTip && !this.busy, {
+        builder: (): void => { this.WebActionTip() }, placement: Placement.Bottom, enableArrow: true, focusable: false, mask: false,
+        autoCancel: true, radius: Radius.S, popupColor: $r('app.color.desktop_surface_layer2'),
+        systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
+        onStateChange: (event: PopupStateChangeParam): void => {
+          if (!event.isVisible) { this.webActionTip = false; }
+        }
+      })
+      .onClick((): void => { this.onWeb(this.webPluginLocation()); }).hoverEffect(HoverEffect.None)
   }
 
   private reportRoute(): void {
@@ -2059,6 +2110,11 @@ export struct DesktopPluginsPane {
   /** 原版 contributions 为空时隐藏仅剩「已安装」的单段条；运行中 / 配置二级页保留它作为返回入口。 */
   private pluginPageTabsShown(): boolean {
     return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';
+  }
+
+  /** 是否存在真实目录贡献页签；二级「…」菜单位置与页签行尾菜单只按它决定。 */
+  private hasContributedPageTabs(): boolean {
+    return this.contributedPageTabs().length > 0;
   }
 
   /** 页签视口可用宽：内容列宽扣除同行幽灵更多菜单（及忙态 spinner）与间距；多页签内部自行横向滚动。 */
@@ -7200,104 +7256,156 @@ export struct DesktopPluginsPane {
     return !this.busy && !this.catalogBusy && !this.catalogUnavailable && !this.versionScanState.scanning;
   }
 
+  /** WebUI `@container plugin-page-bar (width < 600px)`：页头进入紧凑模式（两枚主钮 32×32 纯图标）。 */
+  private headerCompact(): boolean {
+    // 原版 .pageBar 容器断点按内容列宽（plugin-page-bar inline-size）计，不是整块面板宽。
+    return this.pluginPageContentWidth() < PLUGIN_HEADER_COMPACT_WIDTH;
+  }
+
+  /**
+   * WebUI `PluginManagerPage.tsx:1705,1840` + `PluginManagerPage.module.css:1803`：`.toolbar` 只在「已安装」
+   * 上下文显示（hidden={!onInstalled} 为 display:none）；市场 / 贡献页签整组不渲染，不占位、不留焦点与读屏。
+   * 原生「运行中 / 插件配置」是已安装下的二级入口，仍归已安装上下文。
+   */
+  private installedToolbarShown(): boolean {
+    return this.tab !== 'market' && this.tab !== 'contributed';
+  }
+
+  /** WebUI `.updatesNote`：版本检查提示；宽版在工具栏内，窄版独占说明下方一行，不挤占主控。 */
+  @Builder
+  private VersionScanNote() {
+    if (this.installedToolbarShown() && this.onBundleList() && this.versionScanState.finished &&
+      !this.versionScanState.scanning && !this.catalogBusy && this.hasRegistryUpdateTargets()) {
+      // WebUI `PluginManagerPage.tsx:571-584` + `.updatesNote[data-tone]`：没有任何 registry 来源插件时不显示；
+      // 有更新为 info（business-primary），有被拒检查为 error，全部最新为无 tone 的次要文字色。
+      Text(this.versionScanState.available > 0 ?
+        $r('app.string.desktop_plugin_updates_available', String(this.versionScanState.available)) :
+        (this.versionScanState.refused > 0 ? $r('app.string.desktop_plugin_updates_failed') :
+          $r('app.string.desktop_plugin_updates_current')))
+        .key('desktopPluginVersionScanStatus').fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI .updatesNote 12/18
+        .fontColor(this.versionScanState.available > 0 ? $r('app.color.desktop_state_business_primary') :
+          (this.versionScanState.refused > 0 ? $r('app.color.desktop_state_error_primary') :
+            $r('app.color.desktop_surface_label_secondary')))
+        .maxLines(this.headerCompact() ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+  }
+
   @Builder
   private PageHeader() {
-    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
-      space: { main: LengthMetrics.vp(16), cross: LengthMetrics.vp(8) } }) {
+    // WebUI `.pageHead` + `@container (width < 600px)`：44vp 标题栏只放单行内容（标题 + 工具栏），
+    // 不再 Flex 换行导致溢出裁切；说明行在标题栏外紧贴，视觉间距 4vp。
+    Row({ space: 8 }) {
       // WebUI 的 PluginManagerPage.module.css：.pageTitle 为 20/28、字重 500。
       Text($r('app.string.desktop_plugin_detail_crumb')).key('desktopPluginPageTitle')
         .fontSize(Fs.TITLE_L).lineHeight(28).fontWeight(FontWeight.Medium)
-        .width(this.paneWidth < PLUGIN_HEADER_STACK_WIDTH ? '100%' : 'auto')
-        .flexGrow(this.paneWidth < PLUGIN_HEADER_STACK_WIDTH ? 0 : 1).flexShrink(0)
-      if (this.onBundleList() && this.versionScanState.finished && !this.versionScanState.scanning && !this.catalogBusy &&
-        this.hasRegistryUpdateTargets()) {
-        // WebUI `PluginManagerPage.tsx:571-584` + `.updatesNote[data-tone]`：没有任何 registry 来源插件时不显示；
-        // 有更新为 info（business-primary），有被拒检查为 error，全部最新为无 tone 的次要文字色。
-        Text(this.versionScanState.available > 0 ?
-          $r('app.string.desktop_plugin_updates_available', String(this.versionScanState.available)) :
-          (this.versionScanState.refused > 0 ? $r('app.string.desktop_plugin_updates_failed') :
-            $r('app.string.desktop_plugin_updates_current')))
-          .key('desktopPluginVersionScanStatus').fontSize(Fs.CAPTION)
-          .fontColor(this.versionScanState.available > 0 ? $r('app.color.desktop_state_business_primary') :
-            (this.versionScanState.refused > 0 ? $r('app.color.desktop_state_error_primary') :
-              $r('sys.color.font_secondary')))
-      }
-      // WebUI `PluginManagerPage.tsx:1842-1849` + `PluginManagerPage.module.css:674-683`：outline sm 按钮被
-      // `.addButton` 覆写为 32 高 / padding 0 12 / 13 字 20 行高 / radius-md(12)；outline 配色仍按
-      // Button.module.css 用 label-primary 字（sys.color.font_primary）、透明底 + 0.5px hairline-l3 边框。
-      Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 5 }) {
-          // WebUI `PluginManagerPage.tsx:1842-1849`：目录读取/版本检查期间（refreshing）切 13px 进行中圆点；
-          // 空闲时为 13px refresh 图标。文字只在 registry 检查阶段（有 total）显示 `{current}/{total}`。
-          if (this.catalogBusy || this.versionScanState.scanning) {
-            LoadingProgress().width(13).height(13).color($r('sys.color.font_secondary'))
-              .draggable(false).accessibilityLevel('no')
-          } else {
-            Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
-              .colorFilter($r('sys.color.font_primary')).draggable(false).accessibilityLevel('no')
-          }
-          Text(this.versionScanState.scanning && this.versionScanState.total > 0 ?
-            $r('app.string.desktop_plugin_refresh_count', String(this.versionScanState.completed),
-              String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))
-            .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20
-            .fontColor($r('sys.color.font_primary'))
+        .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+      Row({ space: 16 }) {
+        if (!this.headerCompact()) {
+          this.VersionScanNote()
         }
-      }.key('desktopPluginRefresh').height(32).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
-        .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
-        .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
-        .fontColor($r('sys.color.font_primary'))
-        .accessibilityText(this.versionScanState.scanning ?
-          this.refreshDescription() : $r('app.string.desktop_plugin_updates_refresh'))
-        // R20-A：空闲时不设描述（旧实现文本与描述都是“刷新”，读屏重复）；仅读取插件阶段补进度描述。
-        .accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?
-          this.resourceText(this.refreshDescription()) : '')
-        .focusBox(desktopFocusBox()).focusOnTouch(false)
-        .enabled(this.refreshEnabled())
-        .opacity(this.refreshEnabled() ? 1 : 0.4)
-        .onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })
-        .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.None)
-      if (this.catalogBusy || this.versionScanState.scanning) {
-        // WebUI `PluginManagerPage.tsx:571-584,1841` role=status 进度播报：刷新期间可被读屏实时读到。
-        Text(this.versionScanState.scanning ?
-          $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
-            String(this.versionScanState.total)) : $r('app.string.desktop_plugin_loading_plugins'))
-          .key('desktopPluginRefreshProgress').fontSize(1).width(1).height(1).opacity(0.01)
-          .accessibilityLevel('yes')
-      }
-      // WebUI 的 PluginManagerPage.module.css：添加插件属于页头 .headerActions，与标题同一行。
-      if (this.canManageCatalog() && this.installer.phase !== 'idle') {
-        // WebUI `:1857-1862` primary sm + plus 图标；显式 label-primary / _foreground + hover + 禁用 0.4。
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
-          Row({ space: 5 }) {
-            Image($r('app.media.dsh_reference_menu_plus')).width(13).height(13).supportSvg2(true)
-              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
-              .draggable(false).accessibilityLevel('no')
-            Text($r('app.string.desktop_plugin_install_task')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20
-              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+        // WebUI `PluginManagerPage.tsx:1705,1840` + CSS:1803：工具栏（版本提示 / 刷新 / 进度 / 安装任务）只在已安装上下文渲染；
+        // 市场 / 贡献页签整组不渲染（非 1vp 隐藏），不占位、不留焦点与读屏。
+        if (this.installedToolbarShown()) {
+          // WebUI `PluginManagerPage.tsx:1842-1849` + `PluginManagerPage.module.css:674-683,1894-1899`：
+          // 宽版 outline 32 高 / padding 0 12 / 13 字 20 行高 / radius-md(12)；<600 收成 32×32 纯图标。
+          Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            Row({ space: 4 }) {
+              // WebUI `PluginManagerPage.tsx:1842-1849`：目录读取/版本检查期间（refreshing）切 13px 进行中圆点；
+              // 空闲时为 13px refresh 图标（13 居中于 16 槽）。文字只在宽版 registry 检查阶段显示 `{current}/{total}`。
+              Stack() {
+                if (this.catalogBusy || this.versionScanState.scanning) {
+                  LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))
+                    .draggable(false).accessibilityLevel('no')
+                } else {
+                  Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)
+                    .colorFilter($r('app.color.desktop_surface_label_primary')).draggable(false).accessibilityLevel('no')
+                }
+              }.width(16).height(16).alignContent(Alignment.Center)
+              if (!this.headerCompact()) {
+                Text(this.versionScanState.scanning && this.versionScanState.total > 0 ?
+                  $r('app.string.desktop_plugin_refresh_count', String(this.versionScanState.completed),
+                    String(this.versionScanState.total)) : $r('app.string.desktop_plugin_updates_refresh'))
+                  .fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20
+                  .fontColor($r('app.color.desktop_surface_label_primary'))
+              }
+            }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
+          }.key('desktopPluginRefresh').height(32).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).borderRadius(Radius.M)
+            .constraintSize(this.headerCompact() ? { minWidth: PLUGIN_HEADER_ICON_BUTTON, maxWidth: PLUGIN_HEADER_ICON_BUTTON } :
+              { minWidth: 0, maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
+            .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
+            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .fontColor($r('app.color.desktop_surface_label_primary'))
+            .accessibilityText(this.versionScanState.scanning ?
+              this.refreshDescription() : $r('app.string.desktop_plugin_updates_refresh'))
+            // R20-A：空闲时不设描述（旧实现文本与描述都是“刷新”，读屏重复）；仅读取插件阶段补进度描述。
+            .accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?
+              this.resourceText(this.refreshDescription()) : '')
+            .enabled(this.refreshEnabled())
+          .opacity(this.refreshEnabled() ? 1 : 0.4)
+            .onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })
+            .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.None)
+          if (this.catalogBusy || this.versionScanState.scanning) {
+            // WebUI `PluginManagerPage.tsx:571-584,1841` role=status 进度播报：刷新期间可被读屏实时读到。
+            Text(this.versionScanState.scanning ?
+              $r('app.string.desktop_plugin_updates_progress', String(this.versionScanState.completed),
+                String(this.versionScanState.total)) : $r('app.string.desktop_plugin_loading_plugins'))
+              .key('desktopPluginRefreshProgress').fontSize(1).width(1).height(1).opacity(0.01)
+              .accessibilityLevel('yes')
           }
-        }.height(32).borderRadius(Radius.M).padding({ left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)
-          .backgroundColor(this.primaryFill('installTask', !this.catalogBusy || this.catalogLoaded))
-          .accessibilityText($r('app.string.desktop_plugin_install_task'))
-          .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .enabled(!this.catalogBusy || this.catalogLoaded)
-          .opacity(!this.catalogBusy || this.catalogLoaded ? 1 : 0.4)
-          .onHover((isHover: boolean): void => {
-            this.setPrimaryHover('installTask', isHover && (!this.catalogBusy || this.catalogLoaded));
-          })
-          .onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.None)
-      } else if (this.canManageCatalog() && this.tab === 'bundles') {
-        DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
-          viewportWidth: this.viewportWidth,
-          viewportHeight: this.viewportHeight,
-          catalogEpoch: this.slotPluginEpoch,
-          contributionsEnabled: this.hasThirdPartyBundles(),
-          canAdd: !this.catalogBusy || this.catalogLoaded,
-          onInstall: (): void => { this.openInstall(); }, onCreate: (): void => { this.onCreatePlugin(); } })
-      }
-      this.WebCompatibilityAction()
+          // WebUI 的 PluginManagerPage.module.css：添加插件属于页头 .headerActions，与标题同一行。
+          if (this.canManageCatalog() && this.installer.phase !== 'idle') {
+            // WebUI `:1857-1862` primary sm + plus 图标；显式 label-primary / _foreground + hover + 禁用 0.4。
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
+              Row({ space: 4 }) {
+                Stack() {
+                  Image($r('app.media.dsh_reference_menu_plus')).width(13).height(13).supportSvg2(true)
+                    .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))
+                    .draggable(false).accessibilityLevel('no')
+                }.width(16).height(16).alignContent(Alignment.Center)
+                if (!this.headerCompact()) {
+                  Text($r('app.string.desktop_plugin_install_task')).fontSize(Fs.COMPACT).lineHeight(20) // token-exempt: WebUI .addButton 13/20
+                    .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
+                }
+              }.alignItems(VerticalAlign.Center).justifyContent(FlexAlign.Center)
+            }.height(32).borderRadius(Radius.M).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)
+              .constraintSize(this.headerCompact() ? { minWidth: PLUGIN_HEADER_ICON_BUTTON, maxWidth: PLUGIN_HEADER_ICON_BUTTON } :
+                { minWidth: 0, maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
+              .backgroundColor(this.primaryFill('installTask', !this.catalogBusy || this.catalogLoaded))
+              .accessibilityText($r('app.string.desktop_plugin_install_task'))
+              .focusBox(desktopFocusBox()).focusOnTouch(false)
+              .enabled(!this.catalogBusy || this.catalogLoaded)
+              .opacity(!this.catalogBusy || this.catalogLoaded ? 1 : 0.4)
+              .onHover((isHover: boolean): void => {
+                this.setPrimaryHover('installTask', isHover && (!this.catalogBusy || this.catalogLoaded));
+              })
+              .onClick((): void => { this.openInstall(); }).hoverEffect(HoverEffect.None)
+          } else if (this.canManageCatalog() && this.tab === 'bundles') {
+            DesktopPluginAddMenu({ host: this.host, surfaceUrl: this.surfaceUrl,
+              viewportWidth: this.viewportWidth,
+              viewportHeight: this.viewportHeight,
+              catalogEpoch: this.slotPluginEpoch,
+              contributionsEnabled: this.hasThirdPartyBundles(),
+              compact: this.headerCompact(),
+              canAdd: !this.catalogBusy || this.catalogLoaded,
+              onInstall: (): void => { this.openInstall(); }, onCreate: (): void => { this.onCreatePlugin(); } })
+          }
+        }
+        this.WebCompatibilityAction()
+        // 无贡献页签（含 entries/settings 仅保留「已安装」返回时）二级「…」菜单只在页头工具栏显示，页签行不再重复渲染。
+        if (!this.hasContributedPageTabs()) {
+          this.PluginSecondaryMenu()
+          if (this.busy) {
+            // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
+            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
+          }
+        }
+      }.alignItems(VerticalAlign.Center).flexShrink(0)
     }
     .width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
-    .padding({ left: 0, right: this.pageInset(), top: 4, bottom: 4 })
+    .height(44).alignItems(VerticalAlign.Center)
+    .padding({ left: 0, right: this.pageInset() })
   }
 
   /** 二级详情页导航栏的标题：Host 指定名优先，其次插件列表里的标题，最后退回 id。 */
@@ -7419,9 +7527,11 @@ export struct DesktopPluginsPane {
   @Builder
   private PluginPageNavigation() {
     if (this.pluginPageTabsVisible()) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        Row({ space: PLUGIN_PAGE_MENU_GAP }) {
-          if (this.pluginPageTabsShown()) {
+      // 仅在需要页签行时渲染：有贡献页签，或 entries/settings 二级页保留「已安装」返回入口。
+      // 无贡献页签时二级「…」菜单只在页头 PageHeader 显示，这里整行不渲染，不留空行也不产生 14vp 间距。
+      if (this.pluginPageTabsShown()) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Row({ space: PLUGIN_PAGE_MENU_GAP }) {
             DesktopPluginPageTabs({
               tabs: this.pluginPageTabs(),
               selectedId: this.pluginPageSelectedId(),
@@ -7431,16 +7541,18 @@ export struct DesktopPluginsPane {
               containerWidth: this.pluginPageContentWidth(),
               onSelect: (id: string): void => { this.selectPrimaryTab(id); }
             })
-          }
-          this.PluginSecondaryMenu()
-          if (this.busy) {
-            // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
-            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
-          }
-        }.width('100%').alignItems(VerticalAlign.Center)
-        this.ManagerTabDirectoryRead()
+            // 有贡献页签时二级菜单放在页签行尾；无贡献时由页头工具栏承载，不重复渲染。
+            if (this.hasContributedPageTabs()) {
+              this.PluginSecondaryMenu()
+              if (this.busy) {
+                // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
+                LoadingProgress().width(24).height(24).color($r('app.color.desktop_surface_label_tertiary'))
+              }
+            }
+          }.width('100%').alignItems(VerticalAlign.Center)
+        }
+        .width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
       }
-      .width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
     }
   }
 
@@ -7469,43 +7581,54 @@ export struct DesktopPluginsPane {
         // 进入某个插件的详情 / 组件配置 / 市场条目后，详情页自带返回钮与标题，
         // 这一条页头（含「插件」文字、刷新、添加插件）就整条收起，不再压在详情上方。
         if (!this.detailName && !this.settingsDetail && this.marketDetail === undefined) {
-          Navigation() {
-            Column() {}
-          }
-          .title(this.PageHeader())
-          .titleMode(NavigationTitleMode.Mini)
-          .hideBackButton(true)
-          .hideTitleBar(false)
-          .mode(NavigationMode.Stack)
-          .width('100%').height(44)
-          // WebUI 的 .pageIntro：13/20 次级文字色，与标题间距 4（.pageIntro 的 margin-top）+ ghost sm info 钮。
-          Row({ space: 2 }) {
-            Text($r('app.string.desktop_plugin_page_intro')).key('desktopPluginPageIntro')
-              .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).flexShrink(1) // token-exempt: WebUI parity lineHeight
-            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-              Image($r('app.media.dsh_settings_info')).width(11).height(11).supportSvg2(true)
-                .colorFilter($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
-            }.key('desktopPluginPageInfo').width(20).height(20).padding(0).borderRadius(Radius.S)
-              // WebUI Button variant=ghost size=sm（PluginManagerPage.tsx:1832 `.infoButton` 不覆写圆角）→ Button.module.css:28-33 radius-sm 8px。
-              .focusBox(desktopFocusBox()).focusOnTouch(false)
-              .accessibilityText($r('app.string.desktop_plugin_info_label'))
-              .onClick((): void => { this.pageInfoOpen = !this.pageInfoOpen; })
-              .bindPopup(this.pageInfoOpen, {
-                builder: (): void => {
-                  // R56-3（R2-14）：气泡底走 popupColor=layer2 回退 + 菜单材质，0.5 hairline_l4 描边（去旧 workspace_panel）。
-                  Text($r('app.string.desktop_plugin_info_description')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
-                    .fontColor($r('sys.color.font_primary')).padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                    .constraintSize({ maxWidth: 300 })
-                    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
-                    .borderRadius(Radius.M)
-                }, placement: Placement.Bottom, enableArrow: true, focusable: false, mask: false,
-                autoCancel: true, radius: Radius.M, popupColor: $r('app.color.desktop_surface_layer2'),
-                systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-                onStateChange: (event: PopupStateChangeParam): void => {
-                  if (!event.isVisible) { this.pageInfoOpen = false; }
-                }
-              }).hoverEffect(HoverEffect.Auto)
-          }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 4 })
+          // 标题栏与说明行放进同一个零间距 Column：外层 Column 的 14vp 间距不再叠加进标题与说明之间。
+          Column() {
+            Navigation() {
+              Column() {}
+            }
+            .title(this.PageHeader())
+            .titleMode(NavigationTitleMode.Mini)
+            .hideBackButton(true)
+            .hideTitleBar(false)
+            .mode(NavigationMode.Stack)
+            .width('100%').height(44)
+            // WebUI 的 .pageIntro：13/20 次级文字色，与标题间距 4（.pageIntro 的 margin-top），说明与 info 间距 4；
+            // 标题 28 行高在 44vp 标题栏内上下各余 8vp，说明行上提 4vp 后视觉间距恰为 4vp。
+            Row({ space: 4 }) {
+              Text($r('app.string.desktop_plugin_page_intro')).key('desktopPluginPageIntro')
+                .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_surface_label_secondary')).flexShrink(1) // token-exempt: WebUI parity lineHeight
+              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                Image($r('app.media.dsh_settings_info')).width(11).height(11).supportSvg2(true)
+                  .colorFilter($r('app.color.desktop_surface_label_caption')).draggable(false).accessibilityLevel('no')
+              }.key('desktopPluginPageInfo').width(20).height(20).padding(0).borderRadius(Radius.S)
+                // WebUI Button variant=ghost size=sm（PluginManagerPage.tsx:1832 `.infoButton` 不覆写圆角）→ Button.module.css:28-33 radius-sm 8px。
+                // hover 只叠 interactive-bg-hover（desktop_surface_hover），由自身状态控制，不再叠系统默认按钮反馈。
+                .backgroundColor(this.infoHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+                .onHover((isHover: boolean): void => { this.infoHovered = isHover; })
+                .focusBox(desktopFocusBox()).focusOnTouch(false)
+                .accessibilityText($r('app.string.desktop_plugin_info_label'))
+                .onClick((): void => { this.pageInfoOpen = !this.pageInfoOpen; })
+                .bindPopup(this.pageInfoOpen, {
+                  builder: (): void => {
+                    // R56-3（R2-14）：气泡底走 popupColor=layer2 回退 + 菜单材质，0.5 hairline_l4 描边（去旧 workspace_panel）。
+                    Text($r('app.string.desktop_plugin_info_description')).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: WebUI parity lineHeight
+                      .fontColor($r('sys.color.font_primary')).padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                      .constraintSize({ maxWidth: 300 })
+                      .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+                      .borderRadius(Radius.M)
+                  }, placement: Placement.Bottom, enableArrow: true, focusable: false, mask: false,
+                  autoCancel: true, radius: Radius.M, popupColor: $r('app.color.desktop_surface_layer2'),
+                  systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
+                  onStateChange: (event: PopupStateChangeParam): void => {
+                    if (!event.isVisible) { this.pageInfoOpen = false; }
+                  }
+                }).hoverEffect(HoverEffect.None)
+            }.width('100%').alignItems(VerticalAlign.Center).margin({ top: -4 })
+            if (this.headerCompact()) {
+              // 窄版版本检查提示独占说明下方一行，最多两行，不挤占标题栏主控。
+              this.VersionScanNote()
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start)
         }
       }
       this.PluginPageNavigation()
@@ -7600,6 +7723,8 @@ export struct DesktopPluginsPane {
     // 底 48（.pageBody padding-bottom），标题行 gap 16（.pageHead）。*
     .padding({ left: this.pageInset(), right: this.pageInset(), top: 28, bottom: 48 })
     .height('100%').layoutWeight(1).alignItems(HorizontalAlign.Center)
+    // 一次性只读目录承载挂在根布局 overlay：不占布局高度/间距，也不因无贡献页签隐藏页签行而卸载。
+    .overlay(this.ManagerTabDirectoryRead(), { align: Alignment.TopStart })
     .onAreaChange((_previous: Area, current: Area): void => {
       const width = Number(current.width);
       if (width !== this.paneWidth) { this.paneWidth = width; }

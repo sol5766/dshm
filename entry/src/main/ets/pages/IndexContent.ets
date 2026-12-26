@@ -2892,7 +2892,7 @@ export struct IndexContent {
         if (this.desktopSettingsEntry) {
           Row() {
             Text($r('app.string.desktop_workspace_settings')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary')).margin({ top: 22 }).maxLines(1)
+              .fontColor($r('app.color.desktop_surface_label_primary')).margin({ top: 22 }).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1).constraintSize({ minWidth: 0 })
             if (this.desktopSettingsVisible && this.stackPage === StackPage.MAIN &&
               desktopPluginSectionId(this.nav.settingsSection).length > 0) {

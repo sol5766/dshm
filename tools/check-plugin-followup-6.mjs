@@ -188,8 +188,11 @@ export function verifyAll(s) {
     s.r11En.desktop_plugin_install_cancel_short === 'Cancel');
 
   // ---------- G-09 / G-10 刷新钮 StateDot / 进度播报 / 开关应用态 ----------
+  // 刷新钮圆点：目录读取/版本扫描时显示 13px secondary 色 LoadingProgress，否则切回 13px primary 色刷新图标；
+  // 颜色采用精确 WebUI token，仅容忍换行/缩进（R305 后位于 Row/Stack 内）。
+  expect('G-09-refresh-dot',
+    /if \(this\.catalogBusy \|\| this\.versionScanState\.scanning\) \{\s*LoadingProgress\(\)\.width\(13\)\.height\(13\)\.color\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)\s*\.draggable\(false\)\.accessibilityLevel\('no'\)\s*\}\s*else \{\s*Image\(\$r\('app\.media\.dsh_browser_refresh_outline'\)\)\.width\(13\)\.height\(13\)\.supportSvg2\(true\)\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\s*\.draggable\(false\)\.accessibilityLevel\('no'\)\s*\}/.test(s.pane));
   need('G-09-refresh-dot', s.pane, [
-    'if (this.catalogBusy || this.versionScanState.scanning) {\n            LoadingProgress().width(13).height(13).color($r(\'sys.color.font_secondary\'))',
     'this.versionScanState.scanning && this.versionScanState.total > 0 ?',
     'private refreshDescription(): Resource {',
     "'desktopPluginRefreshProgress'",
@@ -444,6 +447,9 @@ function selfTest() {
     ['G-08-install-confirmed', (s) => { s.install = s.install.replace('return this.catalogSelection;', 'return false;'); }],
     ['G-08-wizard-back', (s) => { s.installDialog = s.installDialog.replace('if (this.wizardBackVisible()) {', 'if (true) {'); }],
     ['G-09-refresh-dot', (s) => { s.pane = s.pane.replace("key('desktopPluginRefreshProgress')", "key('x')"); }],
+    ['G-09-refresh-dot', (s) => { s.pane = s.pane.replace(/if \(this\.catalogBusy \|\| this\.versionScanState\.scanning\) (\{\s*LoadingProgress\(\)\.width\(13\))/, 'if (this.catalogBusy) $1'); }],
+    ['G-09-refresh-dot', (s) => { s.pane = s.pane.replace("LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_secondary'))", "LoadingProgress().width(13).height(13).color($r('sys.color.font_secondary'))"); }],
+    ['G-09-refresh-dot', (s) => { s.pane = s.pane.replace("Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)\n                    .colorFilter($r('app.color.desktop_surface_label_primary'))", "Image($r('app.media.dsh_browser_refresh_outline')).width(13).height(13).supportSvg2(true)\n                    .colorFilter($r('app.color.desktop_surface_label_secondary'))"); }],
     ['G-10-applying-dot', (s) => { s.pane = s.pane.replace("key('desktopPluginApplyingDot-' + row.id)", "key('x')"); }],
     ['G-11-subagent-off-hint', (s) => { s.settings = s.settings.replace('if (!this.subagentAuthorization().enabled) { this.CatalogFeedback() }', ''); }],
     ['G-12-unavailable-ui', (s) => { s.settings = s.settings.replace("Text(group.unavailable ? $r('app.string.desktop_plugin_settings_subagent_unavailable_group') : group.title)", 'Text(group.title)'); }],

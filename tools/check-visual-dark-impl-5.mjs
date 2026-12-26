@@ -120,6 +120,9 @@ function judge(t) {
   const need = (key, needle, label) => {
     if (!t[key].includes(needle)) problems.push(`✗ ${key}: ${label}`);
   };
+  const needPattern = (key, pattern, label) => {
+    if (!pattern.test(t[key])) problems.push(`✗ ${key}: ${label}`);
+  };
   const absent = (key, needle, label) => {
     if (t[key].includes(needle)) problems.push(`✗ ${key}: ${label}`);
   };
@@ -170,9 +173,12 @@ function judge(t) {
   // ── B. DesktopPluginAddMenu：primary 前景/图标/hover + 保留材质/菜单/键盘/无障碍 ──
   {
     need('pluginAdd', "actionButtonMaterial($r('app.color.desktop_action_fill'))", '沉浸材质仍取 primary fill');
-    need('pluginAdd', "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))",
+    // 仅容忍链式换行与缩进变化（R305 后图标/文字位于 Row/Stack 内）；仍要求同一控件紧邻的 colorFilter/fontColor 精确取反色前景 token。
+    needPattern('pluginAdd',
+      /Image\(\$r\('app\.media\.dsh_reference_menu_plus_inverse'\)\)\.width\(13\)\.height\(13\)\.supportSvg2\(true\)\s*\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary_foreground'\)\)/,
       '加号图标取反色前景（colorFilter 保留描边）');
-    need('pluginAdd', "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))",
+    needPattern('pluginAdd',
+      /Text\(\$r\('app\.string\.desktop_plugin_install_add'\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(20\)\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary_foreground'\)\)/,
       '按钮文字取反色前景');
     need('pluginAdd', "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))",
       '下箭头取反色前景（colorFilter 保留描边）');
@@ -181,12 +187,14 @@ function judge(t) {
       '主按钮 fill/hover 黑/白（禁用臂不回 hover）');
     need('pluginAdd', '.onHover((isHover: boolean): void => { this.hovered = isHover; })', 'hover 接线');
     // 结构与交互保留
-    need('pluginAdd', ".key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding({ left: 12, right: 12 })\n        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })",
+    need('pluginAdd', ".key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32).padding(this.compact ? 0 : { left: 12, right: 12 })\n        .constraintSize(this.compact ? { minWidth: 32, maxWidth: 32 } : { minWidth: 0 })\n        .borderRadius({ topLeft: Radius.M, bottomLeft: Radius.M, topRight: 0, bottomRight: 0 })",
       '主按钮 split 左段几何/key/id（外角 12、右内角 0）');
     need('pluginAdd', ".key('desktopPluginAddMore').id('desktopPluginAddMore').width(32).height(32).padding(0)\n        .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: Radius.M, bottomRight: Radius.M })",
       'split 右箭头段几何（宽 32、左内角 0、右外角 12）');
-    need('pluginAdd', ".systemMaterial(this.addMaterial)", '沉浸材质挂点保持');
-    need('pluginAdd', ".systemMaterial(this.moreMaterial)", 'split 右段沉浸材质挂点');
+    need('pluginAdd', "this.addHoverMaterial = actionButtonMaterial($r('app.color.desktop_approval_primary_hover'))", 'addHover 沉浸材质初始化');
+    need('pluginAdd', "this.moreHoverMaterial = actionButtonMaterial($r('app.color.desktop_approval_primary_hover'))", 'moreHover 沉浸材质初始化');
+    need('pluginAdd', ".systemMaterial(this.hovered && this.canAdd ? this.addHoverMaterial : this.addMaterial)", '沉浸材质挂点保持');
+    need('pluginAdd', ".systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)", 'split 右段沉浸材质挂点');
     need('pluginAdd', '.enabled(this.canAdd)', 'enabled 保持');
     need('pluginAdd', ".accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)", '右段无障碍锚点（选择添加方式 + 展开态）');
     need('pluginAdd', '.bindPopup(this.open, { builder: this.Popup(), placement: Placement.BottomRight', '添加方式弹层保持');
@@ -295,15 +303,20 @@ if (process.argv.includes('--self-test')) {
     ['darkColor', (t) => setColor(t, OLD, '#FF9794'), /dark workspace_status_error/],
     ['baseColor', (t) => setColor(t, 'desktop_state_warn_label', '#DD862A'), /base desktop_state_warn_label/],
     ['darkSurface', (t) => setColor(t, 'desktop_surface_warn_tertiary', '#27241E'), /dark desktop_surface_warn_tertiary/],
-    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n            .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20).fontColor(HarmonyColor.ON_BRAND_TEXT)"), /pluginAdd: 按钮文字取反色前景|不得残留品牌白字/],
-    ['pluginAdd', (t) => t.replace("Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n            .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))", "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)"), /pluginAdd: 加号图标/],
+    ['pluginAdd', (t) => t.replace("Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20)\n              .fontColor($r('app.color.desktop_surface_label_primary_foreground'))", "Text($r('app.string.desktop_plugin_install_add')).fontSize(Fs.COMPACT).lineHeight(20).fontColor(HarmonyColor.ON_BRAND_TEXT)"), /pluginAdd: 按钮文字取反色前景|不得残留品牌白字/],
+    ['pluginAdd', (t) => t.replace("Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))", "Image($r('app.media.dsh_reference_menu_plus_inverse')).width(13).height(13).supportSvg2(true)"), /pluginAdd: 加号图标/],
+    ['pluginAdd', (t) => t.replace(".colorFilter($r('app.color.desktop_surface_label_primary_foreground'))", ".colorFilter($r('app.color.desktop_surface_label_primary'))"), /pluginAdd: 加号图标/],
     ['pluginAdd', (t) => t.replace("Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)\n              .colorFilter($r('app.color.desktop_surface_label_primary_foreground'))", "Image($r('app.media.dsh_queue_chevron_down_outline_inverse')).width(12).height(12).supportSvg2(true)"), /pluginAdd: 下箭头/],
     ['pluginAdd', (t) => t.replace(".backgroundColor(this.hovered && this.canAdd ? $r('app.color.desktop_approval_primary_hover')\n          : $r('app.color.desktop_action_fill'))", ".backgroundColor($r('app.color.desktop_action_fill'))"), /pluginAdd: 主按钮 fill\/hover/],
     ['pluginAdd', (t) => t.replace('.onHover((isHover: boolean): void => { this.hovered = isHover; })', ''), /pluginAdd: hover 接线/],
     ['pluginAdd', (t) => t.replace(".key('desktopPluginAddPopup').width(this.popupWidth()).padding(4)", ".key('desktopPluginAddPopup').width(320).padding(4)"), /pluginAdd: 弹层几何/],
     ['pluginAdd', (t) => t.replace('Math.max(1, Math.min(320, this.viewportWidth - 48))', 'Math.min(320, this.viewportWidth)'), /pluginAdd: 弹层宽度纯函数/],
     ['pluginAdd', (t) => t.split("actionButtonMaterial($r('app.color.desktop_action_fill'))").join("actionButtonMaterial($r('app.color.desktop_surface_label_primary'))"), /pluginAdd: 沉浸材质/],
-    ['pluginAdd', (t) => t.replace('.systemMaterial(this.addMaterial)', ''), /pluginAdd: 沉浸材质挂点/],
+    ['pluginAdd', (t) => t.replace('.systemMaterial(this.hovered && this.canAdd ? this.addHoverMaterial : this.addMaterial)', ''), /pluginAdd: 沉浸材质挂点/],
+    ['pluginAdd', (t) => t.replace('.systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)', ''), /pluginAdd: split 右段沉浸材质挂点/],
+    ['pluginAdd', (t) => t.replace('this.hovered && this.canAdd ? this.addHoverMaterial', 'this.hovered ? this.addHoverMaterial'), /pluginAdd: 沉浸材质挂点/],
+    ['pluginAdd', (t) => t.replace('this.moreHovered && this.canAdd ? this.moreHoverMaterial', 'this.moreHovered ? this.moreHoverMaterial'), /pluginAdd: split 右段沉浸材质挂点/],
+    ['pluginAdd', (t) => t.split("actionButtonMaterial($r('app.color.desktop_approval_primary_hover'))").join("actionButtonMaterial($r('app.color.desktop_action_fill'))"), /pluginAdd: .*沉浸材质/],
     ['terminal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_foreground'))\n          .backgroundColor(this.confirmHovered ? $r('app.color.desktop_approval_primary_hover')\n            : $r('app.color.desktop_action_fill'))", ".fontColor(Color.White).backgroundColor($r('app.color.workspace_status_error'))"), /terminal: 关闭确认 primary/],
     ['terminal', (t) => t.replace('.onHover((isHover: boolean): void => { this.confirmHovered = isHover; })', ''), /terminal: 关闭确认 hover/],
     ['terminal', (t) => t.replace('type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL\n        }).key(\'desktopTerminalCloseConfirm\')', 'type: ButtonType.Normal, buttonStyle: ButtonStyleMode.EMPHASIZED\n        }).key(\'desktopTerminalCloseConfirm\')'), /terminal: 关闭确认/],

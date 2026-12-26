@@ -13712,6 +13712,8 @@ struct DesktopWorkspace {
     this.pluginTitle = title;
     this.pluginDescription = description;
     this.pluginName = name;
+    // R309：每次显式打开都清掉上次回报的旧位置，显式深链 / 列表 / 市场入口不被历史路由覆盖。
+    this.rememberedPlugin = undefined;
     this.pluginLocation = location ?? { kind: name ? 'package' : 'list', name: name, rowId: '' };
     this.panel = 'plugins';
   }
@@ -20244,6 +20246,8 @@ private WorkbenchContentColumn() {
                     connectorAccounts: this.data.connectorAccounts, localePreference: this.data.accountLanguagePreference(),
                     requestedBundle: this.pluginName, requestedLocation: this.pluginLocation, requestedTitle: this.pluginTitle,
                     requestedDescription: this.pluginDescription, codeFamily: this.typography.codeFamily,
+                    // R309：面板重建时由 aboutToAppear 首次读取并恢复最近回报的位置；不放进 @Prop，避免等值重放。
+                    restoreRoute: (): DesktopPluginLocation | undefined => this.rememberedPlugin,
                     onRouteChange: (location: DesktopPluginLocation): void => {
                       this.rememberedPlugin = location;
                       this.rememberLocalPage();
