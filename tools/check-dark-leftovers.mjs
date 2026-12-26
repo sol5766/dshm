@@ -193,7 +193,10 @@ function judge(input) {
       count(running, ".fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)") !== 1) {
       problems.push('✗ DesktopChatRunningStatus 运行文字未保持 desktop_chat_running_label 基色');
     }
-    if (running.includes("fontColor($r('app.color.desktop_chat_running_shimmer'))")) {
+    const runningBaseLabelStart = running.indexOf("Text(this.label()).key('desktopChatRunningLabel')");
+    const runningShimmerOverlayStart = running.indexOf('if (this.shimmerOverlayActive())', runningBaseLabelStart);
+    if (runningBaseLabelStart < 0 || runningShimmerOverlayStart < 0 ||
+      running.slice(runningBaseLabelStart, runningShimmerOverlayStart).includes("fontColor($r('app.color.desktop_chat_running_shimmer'))")) {
       problems.push('✗ DesktopChatRunningStatus 不得把 desktop_chat_running_shimmer 当作纯色基色');
     }
     if (!running.includes("Image($r('app.media.dsh_chat_running_whale_still'))") ||

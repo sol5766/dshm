@@ -191,9 +191,9 @@ function judge(t) {
     need('workspace', 'private localizedArg(key: Resource, argument: string): string {', 'LOC-15 占位符格式化 helper');
     need('workspace', "this.localized($r('app.string.desktop_dock_chat_unavailable'))", 'LOC-15 复用既有 chat unavailable 资源');
     need('workspace', "this.localized($r('app.string.desktop_dock_chat_feedback_unavailable'))", 'LOC-15 复用既有 feedback unavailable 资源');
-    need('workspace', "DesktopMenuRow({\n                  label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>\n                    item.id === card.branch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),",
+    need('workspace', "DesktopMenuRow({\n                  label: $r('app.string.desktop_workspace_r14_menu_back'),",
       'LOC-22 菜单返回资源化（插件侧卡）');
-    need('workspace', "DesktopMenuRow({\n          label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>\n            item.id === this.sidebarInlineMenuBranch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),",
+    need('workspace', "DesktopMenuRow({\n          label: $r('app.string.desktop_workspace_r14_menu_back'),",
       'LOC-22 菜单返回资源化（根菜单）');
     need('workspace', 'private chatRefused(result: string): boolean {', 'LOC-15 聊天拒绝哨兵兼容 helper');
     need('workspace', 'private sendUnconfirmed(result: string): boolean {', 'LOC-15 未确认发送哨兵兼容 helper');
@@ -397,8 +397,8 @@ if (process.argv.includes('--self-test')) {
     ['workspace', (t) => t.replace('const DESKTOP_RESUME_TRAILING_SLASH = /[/\\\\]+$/;', 'const DESKTOP_RESUME_TRAILING_SLASH = /x/;'), /P-10 尾斜杠/],
     ['workspace', (t) => t.replace('if (snapshot !== this.lastSavedResumeSnapshot) {\n      saveDesktopLocalWorkspaceResume(context, snapshot);\n      this.lastSavedResumeSnapshot = snapshot;\n    }', 'saveDesktopLocalWorkspaceResume(context, snapshot);'), /P-10 未变快照/],
     ['workspace', (t) => t.replace("return this.localized($r('app.string.desktop_workspace_r14_chat_failed'));", "return '当前会话操作失败';"), /LOC-15\/22 残留硬编码|LOC-15 聊天失败/],
-    ['workspace', (t) => t.replace("item.id === card.branch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back')", "item.id === card.branch)?.label ?? '‹  返回'"), /LOC-22 菜单返回资源化（插件侧卡）/],
-    ['workspace', (t) => t.replace("item.id === this.sidebarInlineMenuBranch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back')", "item.id === this.sidebarInlineMenuBranch)?.label ?? '‹  返回'"), /LOC-22 菜单返回资源化（根菜单）/],
+    ['workspace', (t) => t.replace("\n                  label: $r('app.string.desktop_workspace_r14_menu_back')", "\n                  label: '‹  返回'"), /LOC-22 菜单返回资源化（插件侧卡）/],
+    ['workspace', (t) => t.replace("\n          label: $r('app.string.desktop_workspace_r14_menu_back')", "\n          label: '‹  返回'"), /LOC-22 菜单返回资源化（根菜单）/],
     ['r14En', (t) => t.replace('"The session action failed"', '"The session action failed 中"'), /en_US desktop_workspace_r14_chat_failed|en_US .*含中文/],
     ['r14Base', (t) => t.replace('desktop_workspace_r14_menu_back', 'desktop_workspace_r14_menu_back_x'), /菜单返回资源化|资源未被 DesktopWorkspace 引用|base 缺少/],
     ['r12Base', (t) => t.replace('报告 · 层级 %1$d', '报告 · 第 %1$d 级'), /LOC-23 rollup/],
