@@ -317,6 +317,8 @@ export struct MobileShell {
   @State private taskHistoryCount: number = 0;
   @State private taskHistoryExpanded: boolean = false;
   private meGeneralSource: RowListDataSource<MeRow> = new RowListDataSource<MeRow>();
+  /** 我的页通用设置分组是否有行：显式 @State 才能在派生缓存命中时仍被 ArkUI 订阅重绘 */
+  @State private meGeneralVisible: boolean = false;
   private settingRowSource: RowListDataSource<SettingRow> = new RowListDataSource<SettingRow>();
   private taskRunSig: string = '';
   private taskSubSig: string = '';
@@ -3069,6 +3071,10 @@ export struct MobileShell {
       };
       rows.push(row);
       sig += `${row.key}|${row.title}|${row.iconKind}|${row.action}|${row.first ? '1' : '0'}|${row.last ? '1' : '0'}|${row.gapAfter};`;
+    }
+    const visible: boolean = rows.length > 0;
+    if (this.meGeneralVisible !== visible) {
+      this.meGeneralVisible = visible;
     }
     if (sig === this.meGeneralSig) {
       return;
@@ -10957,7 +10963,7 @@ export struct MobileShell {
           .width('100%')
           .padding({ bottom: 16 })
         }
-        if (this.generalGroups().length > 0) {
+        if (this.meGeneralVisible) {
           ListItem() {
             Column() {
               SectionTitle('通用设置', '')
