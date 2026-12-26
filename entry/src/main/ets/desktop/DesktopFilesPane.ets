@@ -353,6 +353,7 @@ export struct DesktopFilesPane {
   @State @Watch('previewProblemChanged') private previewError: string = '';
   @State @Watch('previewProblemChanged') private previewUnreachable: boolean = false;
   @State @Watch('previewProblemChanged') private previewTextFailure: DesktopFilePreviewFailure | undefined = undefined;
+  @State private previewRetryHovered: boolean = false;
   /** 最近一次已播报的预览失败文案：单次播报、同一文案不重播。 */
   private announcedPreviewProblem: string = '';
   @State private previewUnpreviewable: boolean = false;
@@ -2774,6 +2775,14 @@ export struct DesktopFilesPane {
     .width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))
   }
 
+  /** 纯文本正文：.textDocument 左右 8 + .line 左右 10、上下 8；Markdown 预览保持原 12。 */
+  private previewBodyPadding(): Padding {
+    if (this.preview?.kind === PreviewKind.MARKDOWN && !this.rawMarkdown) {
+      return { left: 12, right: 12, top: 12, bottom: 12 };
+    }
+    return { left: 18, right: 18, top: 8, bottom: 8 };
+  }
+
   @Builder
   private PreviewBody() {
     if (this.previewLoading) {
@@ -2785,21 +2794,49 @@ export struct DesktopFilesPane {
       }.margin(16)
     } else if (this.previewError !== '' || this.previewUnreachable) {
       if (this.previewTextFailure !== undefined) {
-        Column({ space: 8 }) {
-          Text(desktopFilePreviewFailureText(this.previewTextFailure, this.fileOpenLocale))
-            .id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
-          if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
-            Button(desktopFilePreviewRetryLabel(this.fileOpenLocale), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-              .id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => { this.reloadPreview(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
-          }
-        }.id('desktopFilePreviewEmptyFailure').width('100%').alignItems(HorizontalAlign.Start).padding(12)
+        Scroll() {
+          Column({ space: 16 }) {
+            Image(desktopFileTypeIcon(this.selected?.name ?? ''))
+              .key('desktopFilePreviewFailureIcon').width(36).height(36).supportSvg2(true)
+              .opacity(0.6).grayscale(1).objectFit(ImageFit.Contain).draggable(false).accessibilityLevel('no')
+            Text(desktopFilePreviewFailureText(this.previewTextFailure, this.fileOpenLocale))
+              .id('desktopFilePreviewError').fontSize(desktopSecondaryFontSize(this.typography.textSize))
+              .fontColor($r('app.color.desktop_surface_label_secondary')).textAlign(TextAlign.Center)
+              .lineHeight(desktopSecondaryFontSize(this.typography.textSize) * 1.6)
+            if (this.previewUnpreviewable && this.fileOpen !== undefined) {
+              DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
+            }
+            if (desktopFilePreviewFailureRecourse(this.previewTextFailure?.code) === 'retry') {
+              Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+                Row({ space: 6 }) {
+                  Image($r('app.media.dsh_browser_refresh_outline'))
+                    .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
+                    .colorFilter($r('app.color.desktop_surface_label_primary'))
+                  Text(desktopFilePreviewRetryLabel(this.fileOpenLocale))
+                    .fontSize(desktopSecondaryFontSize(this.typography.textSize))
+                    .fontColor($r('app.color.desktop_surface_label_primary'))
+                }.alignItems(VerticalAlign.Center)
+              }.id('desktopFilePreviewRetry').focusBox(desktopFocusBox()).focusOnTouch(false)
+                .accessibilityText(desktopFilePreviewRetryLabel(this.fileOpenLocale))
+                .onClick((): void => { this.reloadPreview(); })
+                .onHover((hovered: boolean): void => { this.previewRetryHovered = hovered; })
+                .onDisAppear((): void => { this.previewRetryHovered = false; })
+                .hoverEffect(HoverEffect.None)
+                .backgroundColor(this.previewRetryHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
+                .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+                .borderRadius(Radius.M).height(32).padding({ left: 12, right: 14 })
+                .fontSize(desktopSecondaryFontSize(this.typography.textSize))
+            }
+          }.width('100%').alignItems(HorizontalAlign.Center).padding({ left: 24, right: 24 })
+        }.id('desktopFilePreviewEmptyFailure').width('100%').layoutWeight(1)
+          .align(Alignment.Center).scrollBar(BarState.Auto)
       } else if (this.previewUnreachable) {
         Text($r('app.string.desktop_files_preview_unreachable'))
           .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
       } else {
         Text(this.previewError).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)
       }
-      if (this.previewUnpreviewable && this.fileOpen !== undefined) {
+      if (this.previewTextFailure === undefined && this.previewUnpreviewable && this.fileOpen !== undefined) {
         DesktopDirectoryOpenButton({ target: this.previewFileOpenTarget(), scope: this.focusScope + '-empty', prominent: true })
       }
     } else if (desktopWorkbookFormat(this.selected?.name ?? '')) {
@@ -2885,17 +2922,17 @@ export struct DesktopFilesPane {
                 keyboardLinkScope: this.markdownPreviewLinkScope(), codeFamily: this.codeFamily,
                 typography: this.typography })
             } else if (this.previewWrap) {
-              Text(this.preview.text).fontSize(desktopSecondaryFontSize(this.typography.textSize))
-                .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
+              Text(this.preview.text).fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 8)
+                .fontColor($r('app.color.desktop_surface_label_primary')).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
                 .key('desktopFilePreviewWrapped').width('100%')
             } else {
               Scroll() {
-                Text(this.preview.text).fontSize(desktopSecondaryFontSize(this.typography.textSize))
-                  .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
+                Text(this.preview.text).fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 8)
+                  .fontColor($r('app.color.desktop_surface_label_primary')).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)
               }.key('desktopFilePreviewUnwrapped').width('100%').scrollable(ScrollDirection.Horizontal)
                 .align(Alignment.TopStart).scrollBar(BarState.Auto)
             }
-          }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
+          }.alignItems(HorizontalAlign.Start).padding(this.previewBodyPadding()).width('100%')
         }.align(Alignment.TopStart).width('100%').layoutWeight(1)
         .fadingEdge(true)
       }

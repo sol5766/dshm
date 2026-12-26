@@ -140,7 +140,8 @@ export function judge(data) {
     '规则标签聚焦/无障碍或删除行为（焦点归还 + removeDesktopFileSearchRule）回退');
   need('B-07-REG', addRow.includes("TextInput({ text: this.draft, placeholder: $r('app.string.desktop_file_search_settings_add') })") &&
     addRow.includes('.key(this.inputKey)') &&
-    addRow.includes('Image($r(\'app.media.dsh_reference_menu_plus\')).width(14).height(14)') &&
+    addRow.includes('Image($r(\'app.media.dsh_reference_menu_plus\')).width(16).height(16)') &&
+    addRow.includes('.colorFilter($r(\'app.color.desktop_surface_label_tertiary\'))') &&
     addRow.includes('.onChange((text: string): void => { this.draft = text; this.invalid = \'\'; })') &&
     addRow.includes('.onSubmit((_key: EnterKeyType, event: SubmitEvent): void => {') &&
     addRow.includes('event.keepEditableState();') &&
@@ -302,6 +303,18 @@ export function selfTest(data) {
       expect: /\[B-07-REG\]/,
       mutate: (d) => ({ settings: replaceInRegion(d.settings, ADD_START, ADD_END,
         'this.submit();', '// submit removed', 'add submit') }),
+    },
+    {
+      name: 'B-07 新增行加号回退 14px',
+      expect: /\[B-07-REG\]/,
+      mutate: (d) => ({ settings: replaceInRegion(d.settings, ADD_START, ADD_END,
+        '.width(16).height(16)', '.width(14).height(14)', 'plus size') }),
+    },
+    {
+      name: 'B-07 新增行加号回退 secondary 着色',
+      expect: /\[B-07-REG\]/,
+      mutate: (d) => ({ settings: replaceInRegion(d.settings, ADD_START, ADD_END,
+        "$r('app.color.desktop_surface_label_tertiary')", "$r('app.color.desktop_surface_label_secondary')", 'plus ink') }),
     },
     {
       name: 'B-15 Heading 说明色回退 sys.color.font_secondary',

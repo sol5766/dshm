@@ -334,7 +334,8 @@ function judge(t) {
       '分隔预览提示 warn-label');
     need('files', ".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
       '分隔/工作簿问题块 warning 底');
-    need('files', ".id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))", '预览错误 secondary');
+    need('files', ".id('desktopFilePreviewError').fontSize(desktopSecondaryFontSize(this.typography.textSize))", '预览错误 secondary 字号');
+    need('files', ".fontColor($r('app.color.desktop_surface_label_secondary')).textAlign(TextAlign.Center)", '预览错误 secondary 居中');
     absent('files', 'sys.color.warning', 'DesktopFilesPane 不得残留 sys.color.warning');
 
     need('schedule', ".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))",

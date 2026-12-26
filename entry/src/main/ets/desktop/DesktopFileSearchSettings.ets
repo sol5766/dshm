@@ -262,7 +262,7 @@ export struct DesktopFileSearchSettings {
           .onClick((): void => { this.onRespectGitignore(!this.respectGitignore); })
       }.constraintSize({ minHeight: 32 }).width('100%').padding({ left: 2 })
       Row({ space: 6 }) {
-        Image($r('app.media.dsh_reference_menu_plus')).width(14).height(14)
+        Image($r('app.media.dsh_reference_menu_plus')).width(16).height(16)
           .colorFilter($r('app.color.desktop_surface_label_tertiary'))
           .supportSvg2(true).draggable(false).accessibilityLevel('no')
         TextInput({ text: this.draft, placeholder: $r('app.string.desktop_file_search_settings_add') })

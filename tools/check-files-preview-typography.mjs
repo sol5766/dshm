@@ -2,9 +2,13 @@
 /**
  * 门禁：文件面板预览字号三档 / 搜索栏工具钮交互态 / Workspace 快捷键面板宽度与成功态令牌。
  *
- * 真源（随包核心 0.3.0-rc.2+dshm.40）：
+ * 真源（随包核心 0.3.0-rc.4+dshm.51）：
  * - dsh-client-ui-sidebar-documentpreview/src/client/TextPreview.module.css:126
  *     `.body { font-size: var(--dsh-content-font-size-secondary, 13px) }`
+ *     正文 pre.page 由 --dsw-font-markdown-code-block 指定代码字号和行高（gradient-shadow-text.css:170）。
+ * - R282 纯文本正文盒模型（TextPreview.module.css:155-172 + text/TextBody.tsx）：
+ *     `.textDocument { padding: 8px }` + `.line { padding: 0 10px }` → 左右 18 / 上下 8；
+ *     渲染态 Markdown 保持 12。
  * - dsh-client-ui-sidebar-documentpreview/src/client/excel/ExcelBody.module.css:80
  *     同变量；`--dsh-content-font-size-secondary: min(body−1, max(13px, body−2))`
  *     （dsh-client-ui-theme/src/styles/gradient-shadow-text.css:58），与 DesktopTheme.desktopSecondaryFontSize 一致。
@@ -422,19 +426,24 @@ export function judge(sources) {
     '缺少 @Prop typography 默认值（保留旧调用点兼容）');
 
   const previewBody = sliceRegion(pane, 'private PreviewBody()', 'private FileNavigatorContents()');
+  const previewPadding = sliceRegion(pane, 'private previewBodyPadding()', 'private PreviewBody()');
   if (!previewBody) {
     problems.push('✗ 找不到 DesktopFilesPane.PreviewBody');
   } else {
-    expect(problems, 'DesktopFilesPane PreviewBody', previewBody,
-      /Text\(this\.preview\.text\)\.fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)\s*\n?\s*\.fontFamily\(this\.codeFamily\)\.copyOption\(CopyOptions\.LocalDevice\)\s*\n?\s*\.key\('desktopFilePreviewWrapped'\)/,
-      '换行纯文本预览字号应取 desktopSecondaryFontSize(typography.textSize)（TextPreview.module.css:126）');
-    expect(problems, 'DesktopFilesPane PreviewBody', previewBody,
-      /Text\(this\.preview\.text\)\.fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)\s*\n?\s*\.fontFamily\(this\.codeFamily\)\.copyOption\(CopyOptions\.LocalDevice\)\s*\n?\s*\}\.key\('desktopFilePreviewUnwrapped'\)/,
-      '不换行纯文本预览字号应取 desktopSecondaryFontSize(typography.textSize)（TextPreview.module.css:126）');
-    const plainSizes = (previewBody.match(/fontSize\(desktopSecondaryFontSize\(this\.typography\.textSize\)\)/g) ?? []).length;
-    if (plainSizes < 2) {
-      problems.push(`✗ DesktopFilesPane 纯文本预览字号仅 ${plainSizes} 处取 secondary（应至少 2 处换行/不换行）`);
+    expect(problems, 'DesktopFilesPane PreviewBody padding', previewBody,
+      /\.alignItems\(HorizontalAlign\.Start\)\.padding\(this\.previewBodyPadding\(\)\)\.width\('100%'\)/,
+      '纯文本预览容器应走 previewBodyPadding()，不能四边统一 12（TextPreview.module.css:155-172）');
+    if (/\.padding\(12\)\.width\('100%'\)/.test(previewBody)) {
+      problems.push('✗ DesktopFilesPane 纯文本预览正文仍硬编码四边 12');
     }
+    const plainCodeLine =
+      /Text\(this\.preview\.text\)\.fontSize\(this\.typography\.codeSize\)\.lineHeight\(this\.typography\.codeSize\s*\+\s*8\)\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\.fontFamily\(this\.codeFamily\)\.copyOption\(CopyOptions\.LocalDevice\)/;
+    expect(problems, 'DesktopFilesPane PreviewBody', previewBody,
+      new RegExp(`${plainCodeLine.source}\\s*\\.key\\('desktopFilePreviewWrapped'\\)`),
+      '换行纯文本预览应使用代码字号、代码字体、主文字色及对应行高');
+    expect(problems, 'DesktopFilesPane PreviewBody', previewBody,
+      new RegExp(`${plainCodeLine.source}\\s*\\}\\.key\\('desktopFilePreviewUnwrapped'\\)`),
+      '不换行纯文本预览应使用代码字号、代码字体、主文字色及对应行高');
     if (/Text\(this\.preview\.text\)\.fontSize\(Fs\.COMPACT\)/.test(previewBody)) {
       problems.push('✗ DesktopFilesPane 纯文本预览仍硬编码 Fs.COMPACT');
     }
@@ -444,6 +453,13 @@ export function judge(sources) {
     expect(problems, 'DesktopFilesPane PreviewBody', previewBody,
       /DesktopDelimitedPreview\(\{[^}]*typography: this\.typography \}\)/,
       '调用 DesktopDelimitedPreview 未透传 typography');
+  }
+  if (!previewPadding) {
+    problems.push('✗ 找不到 DesktopFilesPane.previewBodyPadding');
+  } else {
+    expect(problems, 'DesktopFilesPane previewBodyPadding', previewPadding,
+      /if \(this\.preview\?\.kind === PreviewKind\.MARKDOWN && !this\.rawMarkdown\) \{\s*return \{ left: 12, right: 12, top: 12, bottom: 12 \};\s*\}\s*return \{ left: 18, right: 18, top: 8, bottom: 8 \};/,
+      '纯文本正文应为左右 18 / 上下 8（.textDocument 8 + .line 10），Markdown 预览保持 12');
   }
 
   expect(problems, 'DesktopDocumentMarkdown import', markdown,
@@ -688,11 +704,17 @@ export function selfTest(sources) {
       '  @Prop typography: DesktopTypography = DEFAULT_DESKTOP_TYPOGRAPHY;\n  bindPreviewRefresh?',
       '  bindPreviewRefresh?')],
     ['换行纯文本预览回退 Fs.COMPACT', () => mutate(sources, 'filesPane',
-      "Text(this.preview.text).fontSize(desktopSecondaryFontSize(this.typography.textSize))\n                .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n                .key('desktopFilePreviewWrapped')",
-      "Text(this.preview.text).fontSize(Fs.COMPACT)\n                .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n                .key('desktopFilePreviewWrapped')")],
+      "Text(this.preview.text).fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 8)\n                .fontColor($r('app.color.desktop_surface_label_primary')).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n                .key('desktopFilePreviewWrapped')",
+      "Text(this.preview.text).fontSize(Fs.COMPACT).lineHeight(this.typography.codeSize + 8)\n                .fontColor($r('app.color.desktop_surface_label_primary')).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n                .key('desktopFilePreviewWrapped')")],
     ['不换行纯文本预览回退 Fs.COMPACT', () => mutate(sources, 'filesPane',
-      "Text(this.preview.text).fontSize(desktopSecondaryFontSize(this.typography.textSize))\n                  .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n              }.key('desktopFilePreviewUnwrapped')",
-      "Text(this.preview.text).fontSize(Fs.COMPACT)\n                  .fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n              }.key('desktopFilePreviewUnwrapped')")],
+      "Text(this.preview.text).fontSize(this.typography.codeSize).lineHeight(this.typography.codeSize + 8)\n                  .fontColor($r('app.color.desktop_surface_label_primary')).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n              }.key('desktopFilePreviewUnwrapped')",
+      "Text(this.preview.text).fontSize(Fs.COMPACT).lineHeight(this.typography.codeSize + 8)\n                  .fontColor($r('app.color.desktop_surface_label_primary')).fontFamily(this.codeFamily).copyOption(CopyOptions.LocalDevice)\n              }.key('desktopFilePreviewUnwrapped')")],
+    ['纯文本预览正文恢复四边 12 内距', () => mutate(sources, 'filesPane',
+      ".padding(this.previewBodyPadding()).width('100%')",
+      ".padding(12).width('100%')")],
+    ['纯文本预览丢掉 .line 左右 10 内距', () => mutate(sources, 'filesPane',
+      'return { left: 18, right: 18, top: 8, bottom: 8 };',
+      'return { left: 8, right: 8, top: 8, bottom: 8 };')],
     ['DesktopFilesPane 停传 Markdown typography', () => mutate(sources, 'filesPane',
       'keyboardLinkScope: this.markdownPreviewLinkScope(), codeFamily: this.codeFamily,\n                typography: this.typography })',
       'keyboardLinkScope: this.markdownPreviewLinkScope(), codeFamily: this.codeFamily })')],

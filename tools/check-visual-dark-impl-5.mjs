@@ -252,7 +252,8 @@ function judge(t) {
       '分隔/工作簿问题提示取 warn-label');
     need('files', ".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
       '问题块底取 state-warn-tertiary（Excel .notice）');
-    need('files', ".id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))", '预览错误 secondary');
+    need('files', ".id('desktopFilePreviewError').fontSize(desktopSecondaryFontSize(this.typography.textSize))", '预览错误 secondary 字号');
+    need('files', ".fontColor($r('app.color.desktop_surface_label_secondary')).textAlign(TextAlign.Center)", '预览错误 secondary 居中');
     need('files', "Text($r('app.string.desktop_files_preview_unreachable'))\n          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)", '预览不可达 secondary');
     need('files', "Text(this.previewError).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(12)", '预览失败 secondary');
     need('files', "Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')\n          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(16)", 'HTML 预览失败 secondary');
@@ -313,7 +314,10 @@ if (process.argv.includes('--self-test')) {
     ['files', (t) => t.replace(".fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))", ".fontColor(row.note === 'failed' ? $r('sys.color.font_secondary') : $r('sys.color.font_secondary'))"), /files: 树注释 failed/],
     ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /files: 问题块底/],
     ['files', (t) => t.replace("Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')", "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')"), /files: 分隔\/工作簿问题提示/],
-    ['files', (t) => t.replace(".id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))", ".id('desktopFilePreviewError').fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))"), /files: 预览错误 secondary/],
+    ['files', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_secondary')).textAlign(TextAlign.Center)",
+      ".fontColor($r('app.color.desktop_surface_label_tertiary')).textAlign(TextAlign.Center)"), /files: 预览错误 secondary/],
+    ['files', (t) => t.replace(".id('desktopFilePreviewError').fontSize(desktopSecondaryFontSize(this.typography.textSize))",
+      ".id('desktopFilePreviewError').fontSize(Fs.COMPACT)"), /files: 预览错误 secondary 字号/],
     ['files', (t) => t.replace("Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')\n          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary')).padding(16)", "Text($r('app.string.desktop_html_preview_failed')).key('desktopHtmlPreviewProblem')\n          .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary')).padding(16)"), /files: HTML 预览失败 secondary/],
   ];
   let missed = 0;
