@@ -48,6 +48,7 @@ export const RADIUS_XS_USAGE = {
   'entry/src/main/ets/desktop/DesktopPluginsPane.ets': 6,
   'entry/src/main/ets/desktop/DesktopPluginMarketDetail.ets': 2,
   'entry/src/main/ets/desktop/DesktopReasoningHeader.ets': 1,
+  'entry/src/main/ets/desktop/DesktopShortcutDialog.ets': 1,
   'entry/src/main/ets/desktop/DesktopSkillToolRow.ets': 1,
   'entry/src/main/ets/desktop/DesktopTranscriptDisclosureRow.ets': 1,
   'entry/src/main/ets/desktop/DesktopUserMessageActions.ets': 1,

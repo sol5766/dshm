@@ -912,7 +912,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/desktop/DesktopShortcutDialog.ets",
     "label": "R34-1 形状类型小改保留 #31",
-    "snippet": "Button(this.text('reset'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION) .fontColor($r('sys.color.font_tertiary')) .enabled(!this.busy && !this.needsReview && this.readable && row.modified"
+    "snippet": "Button(this.text('reset'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.CAPTION) .fontColor($r('app.color.desktop_surface_label_tertiary')) .enabled(!this.busy && !this.needsReview && this.readable && row.modified)"
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopTimelinePane.ets",

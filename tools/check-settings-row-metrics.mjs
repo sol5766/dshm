@@ -384,14 +384,17 @@ function checkShortcutRow(texts, problems) {
     '快捷键文本列 gap 4 + 右 48 沟槽（W:Reference.module.css:13-20 `.settingText`）', problems);
   expectMatch(row, rel, /Text\(desktopShortcutText\(this\.locale, 'settings'\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
     '快捷键标题 14/22（W:Reference.module.css:21-25 `.settingTitle`）', problems);
-  expectMatch(row, rel, /Text\(desktopShortcutText\(this\.locale, 'description'\)\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)[\s\S]{0,80}?\.fontColor\(\$r\('sys\.color\.font_tertiary'\)\)/,
+  expectMatch(row, rel, /Text\(desktopShortcutText\(this\.locale, 'description'\)\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)[\s\S]{0,80}?\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
     '快捷键说明 12/18 tertiary（W:Reference.module.css:26-31）', problems);
   expectMatch(row, rel, /Button\(\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\) \{\s*\n\s*Text\(desktopShortcutText\(this\.locale, 'view'\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/,
     '快捷键按钮文字 14/22（W:Reference.module.css:32-50 `.button`）', problems);
   expectMatch(row, rel, /\.key\('desktopSettingsEditShortcuts'\)\.height\(36\)\.constraintSize\(\{ minWidth: 90, maxWidth: 280 \}\)\.padding\(\{ left: 14, right: 14 \}\)/,
     '快捷键按钮 36 / minW90 / maxW280 / 0 14（W:Reference.module.css:32-50）', problems);
-  expectMatch(row, rel, /\.borderRadius\(Radius\.M\)\.backgroundColor\(\$r\('app\.color\.composer_selector_fill'\)\)/,
-    '快捷键按钮 radius-md + bg-module-platform', problems);
+  expectMatch(row, rel,
+    /\.borderRadius\(Radius\.M\)\s*\.backgroundColor\(this\.hovered \? \$r\('app\.color\.desktop_surface_hover'\) : \$r\('app\.color\.composer_selector_fill'\)\)/,
+    '快捷键按钮使用 radius-md、模块背景和原版悬停色', problems);
+  expectMatch(row, rel, /\.hoverEffect\(HoverEffect\.None\)\s*\.onHover\(\(hovered: boolean\): void => \{ this\.hovered = hovered; \}\)/,
+    '快捷键按钮悬停底色应由组件控制', problems);
   expectMatch(row, rel, /\.accessibilityText\(desktopShortcutText\(this\.locale, 'view'\)\)/,
     '快捷键按钮无障碍文本保留', problems);
   expectMatch(row, rel, /\.onClick\(this\.onOpen\)/,
@@ -636,6 +639,13 @@ function selfTest(sourceRoot) {
       mutate: (text) => replaceOnce(text,
         ".constraintSize({ minWidth: 90, maxWidth: 280 })",
         ".constraintSize({ minWidth: 90 })"),
+    },
+    {
+      name: '快捷键入口恢复常驻底色',
+      fileKey: 'shortcut',
+      mutate: (text) => replaceOnce(text,
+        "this.hovered ? $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill')",
+        "$r('app.color.composer_selector_fill')"),
     },
     {
       name: '⑰ 快捷键按钮文字丢 22 行高',

@@ -1151,7 +1151,7 @@ const DATA = {
       "count": 1,
       "kind": "icon",
       "radius": [
-        "chain:Radius.M"
+        "chain:Radius.S"
       ]
     },
     {

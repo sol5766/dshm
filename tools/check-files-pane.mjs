@@ -246,12 +246,31 @@ export function judge(files) {
   }
   const pathLabel = sliceRegion(pane, 'private PreviewPathLabel()', 'private PreviewPathHint()');
   expect(problems, 'PreviewPathLabel', pathLabel,
-    /\.key\('desktopFilePreviewPathLabel'\)\.layoutWeight\(1\)\.fontSize\(Fs\.CAPTION\)\.margin\(\{ right: 12 \}\)\.maxLines\(1\)/,
-    '路径栏使用单行 12 vp 文字，右内距与工具行间距合计 16 vp');
+    /\.key\('desktopFilePreviewPathLabel'\)\s*\.width\(this\.previewPathTextWidth\(\)\)\s*\.fontSize\(Fs\.CAPTION\)\.maxLines\(1\)\s*\.textOverflow\(\{ overflow: TextOverflow\.Clip \}\)/,
+    '路径栏按实测自然宽度单行排版并用 Clip 真实裁剪');
+  if (/Ellipsis|ellipsisMode/.test(pathLabel)) problems.push('✗ 路径标签不得使用省略号，需真实裁剪保留右端');
   expect(problems, 'PreviewPathLabel', pathLabel,
     /desktop_surface_label_tertiary[\s\S]+desktop_surface_label_primary/,
     '目录使用三级文字色，文件名使用主文字色');
   if (pathLabel.includes('FontWeight.Medium')) problems.push('✗ 文件名应使用原版常规字重');
+  expect(problems, 'PreviewPathLabel', pathLabel,
+    /Stack\(\{ alignContent: this\.previewPathClipped\(\) \? Alignment\.End : Alignment\.Start \}\)/,
+    '短路径左对齐，长路径右对齐切掉真实左端');
+  expect(problems, 'PreviewPathLabel', pathLabel,
+    /\.layoutWeight\(1\)\.margin\(\{ right: 12 \}\)\s*\.clip\(true\)\s*\.renderGroup\(this\.previewPathClipped\(\)\)\s*\.onAreaChange\(/,
+    '定宽父盒保持 12 vp 右距，裁剪并跟随溢出状态与盒宽变化');
+  expect(problems, 'PreviewPathLabel', pathLabel,
+    /\.linearGradient\(\{ direction: GradientDirection\.Right, colors: this\.previewPathMaskStops\(\) \}\)\s*\.blendMode\(BlendMode\.DST_IN, BlendApplyType\.OFFSCREEN\)/,
+    '仅溢出时在隔离层内以 28 vp 透明到黑 alpha 遮罩淡出左缘');
+  expect(problems, 'DesktopFilesPane', pane,
+    /const PREVIEW_PATH_FADE_WIDTH: number = 28;/,
+    '路径左缘渐隐宽度固定为 28 vp（对齐 PathLabel.module.css）');
+  expect(problems, 'DesktopFilesPane', pane,
+    /private previewPathNaturalWidth\(\): number \{[\s\S]{0,700}?measureTextSize\(\{[\s\S]{0,200}?textContent: label, fontSize: Fs\.CAPTION, fontWeight: FontWeight\.Normal, maxLines: 1/,
+    '路径标签按完整路径实测自然排版宽度');
+  expect(problems, 'DesktopFilesPane', pane,
+    /private previewPathMaskStops\(\): Array<\[ResourceColor, number\]> \{[\s\S]{0,220}?Math\.min\(1, PREVIEW_PATH_FADE_WIDTH \/ Math\.max\(1, this\.previewPathBoxWidth\)\)/,
+    '遮罩 28 vp 按盒宽换算为 [0,1] stop 并在窄盒处夹到右缘');
   const closeFocusAt = pane.indexOf('desktop_files_close_panel');
   if (closeFocusAt < 0 || !pane.slice(Math.max(0, closeFocusAt - 350), closeFocusAt + 80).includes('.focusBox(desktopFocusBox())')) {
     problems.push('✗ 关闭面板按钮未接 focusBox');
@@ -423,7 +442,23 @@ function runMain() {
 /* 变异体：每个都必须让 judge 判红（缺项 / 错误值 / 旧实现）。 */
 const MUTANTS = [
   ['路径标签右侧间距回退',
-    (t) => t.replace(".fontSize(Fs.CAPTION).margin({ right: 12 }).maxLines(1)", ".fontSize(Fs.CAPTION).maxLines(1)")],
+    (t) => t.replace(".layoutWeight(1).margin({ right: 12 })", ".layoutWeight(1)")],
+  ['路径标签恢复省略号',
+    (t) => t.replace(".textOverflow({ overflow: TextOverflow.Clip })",
+      ".textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.START)")],
+  ['路径标签自然宽度退化为满宽',
+    (t) => t.replace(".width(this.previewPathTextWidth())", ".width('100%')")],
+  ['路径标签长路径退化为左对齐',
+    (t) => t.replace("this.previewPathClipped() ? Alignment.End : Alignment.Start", "Alignment.Start")],
+  ['路径标签父盒裁剪丢失',
+    (t) => t.replace(".layoutWeight(1).margin({ right: 12 })\n    .clip(true)",
+      ".layoutWeight(1).margin({ right: 12 })")],
+  ['路径标签离屏隔离丢失',
+    (t) => t.replace(".renderGroup(this.previewPathClipped())", ".renderGroup(false)")],
+  ['路径标签左缘遮罩混合回退',
+    (t) => t.replace(".blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)", "")],
+  ['路径标签左缘渐隐宽度回退',
+    (t) => t.replace("const PREVIEW_PATH_FADE_WIDTH: number = 28;", "const PREVIEW_PATH_FADE_WIDTH: number = 24;")],
   ['目录色误用主文字色',
     (t) => t.replace("Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_tertiary'))",
       "Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_primary'))")],

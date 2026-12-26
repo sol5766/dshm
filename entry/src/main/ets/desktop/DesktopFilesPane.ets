@@ -187,6 +187,7 @@ const PREVIEW_LINES: number = 400;
 const FILE_ROW_HEIGHT: number = 30;
 const FILE_HEADER_HEIGHT: number = 38;
 const FILE_PATH_TOOLTIP_DELAY_MS: number = 350;
+const PREVIEW_PATH_FADE_WIDTH: number = 28;
 const FILE_PREVIEW_TOOL_TIPS: TipsOptions = { appearingTime: 500, disappearingTime: 0, enableArrow: false,
   systemMaterial: dialogMaterial() };
 const FILE_PATH_CONTROL = new RegExp('[\\x00-\\x1f\\x7f]');
@@ -340,6 +341,11 @@ export struct DesktopFilesPane {
   private previewPathHintTimer: number = -1;
   private previewPathHovered: boolean = false;
   private previewPathFocused: boolean = false;
+  /** WebUI PathLabel：路径标签盒实测宽度（vp），仅由预览路径标签自身 onAreaChange 回报。 */
+  @State private previewPathBoxWidth: number = 0;
+  /** 单一当前路径的自然排版宽度缓存，随路径变化覆盖，离开页面清空。 */
+  private previewPathMeasureLabel: string = '';
+  private previewPathMeasureWidth: number = 0;
   @State private preview?: FilePreview = undefined;
   @State private htmlFile?: DesktopHtmlFile = undefined;
   @State private delimitedTable?: DesktopDelimitedTable = undefined;
@@ -437,6 +443,9 @@ export struct DesktopFilesPane {
 
   aboutToDisappear(): void {
     this.hoveredHeaderTool = '';
+    this.previewPathBoxWidth = 0;
+    this.previewPathMeasureLabel = '';
+    this.previewPathMeasureWidth = 0;
     this.releasePreviewRefresh?.();
     this.releasePreviewRefresh = undefined;
     this.resetFileRowActions();
@@ -1682,6 +1691,43 @@ export struct DesktopFilesPane {
     return label.slice(previewPathLeafStart(label));
   }
 
+  /** WebUI PathLabel：按完整路径量自然排版宽（单行 12fp Normal），只缓存当前路径这一项。 */
+  private previewPathNaturalWidth(): number {
+    const label = this.previewHeadingLabel();
+    if (label === this.previewPathMeasureLabel) { return this.previewPathMeasureWidth; }
+    this.previewPathMeasureLabel = label;
+    this.previewPathMeasureWidth = 0;
+    if (label.length === 0) { return 0; }
+    try {
+      const ui = this.getUIContext();
+      const measured = ui.getMeasureUtils().measureTextSize({
+        textContent: label, fontSize: Fs.CAPTION, fontWeight: FontWeight.Normal, maxLines: 1
+      });
+      const widthVp = ui.px2vp(Number(measured.width ?? 0));
+      if (Number.isFinite(widthVp) && widthVp > 0) {
+        this.previewPathMeasureWidth = Math.ceil(widthVp * 1000) / 1000;
+      }
+    } catch (_) {}
+    return this.previewPathMeasureWidth;
+  }
+
+  private previewPathTextWidth(): Length {
+    const width = this.previewPathNaturalWidth();
+    return width > 0 ? width : '100%';
+  }
+
+  /** WebUI：inner.offsetWidth > outer.clientWidth 才启用右对齐切尾与左缘 28vp 遮罩。 */
+  private previewPathClipped(): boolean {
+    const width = this.previewPathNaturalWidth();
+    return width > 0 && this.previewPathBoxWidth > 0 && width > this.previewPathBoxWidth;
+  }
+
+  /** CSS mask-image: linear-gradient(90deg, transparent, black 28px)；盒宽小于 28vp 时夹到右缘。 */
+  private previewPathMaskStops(): Array<[ResourceColor, number]> {
+    return [[Color.Transparent, 0],
+      [Color.Black, Math.min(1, PREVIEW_PATH_FADE_WIDTH / Math.max(1, this.previewPathBoxWidth))]];
+  }
+
   private fileHeadingAccessibilityText(): string {
     const label = this.previewHeadingLabel() || (this.selected === undefined ? this.headerFileTarget().name : '');
     return label || (this.getUIContext().getHostContext()?.resourceManager
@@ -2404,13 +2450,33 @@ export struct DesktopFilesPane {
 
   @Builder
   private PreviewPathLabel() {
-    Text() {
-      if (this.previewHeadingDirectory()) {
-        Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_tertiary'))
+    Stack({ alignContent: this.previewPathClipped() ? Alignment.End : Alignment.Start }) {
+      Text() {
+        if (this.previewHeadingDirectory()) {
+          Span(this.previewHeadingDirectory()).fontColor($r('app.color.desktop_surface_label_tertiary'))
+        }
+        Span(this.previewHeadingName()).fontColor($r('app.color.desktop_surface_label_primary'))
+      }.key('desktopFilePreviewPathLabel')
+        .width(this.previewPathTextWidth())
+        .fontSize(Fs.CAPTION).maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Clip })
+      if (this.previewPathClipped()) {
+        Row()
+          .width('100%').height('100%')
+          .linearGradient({ direction: GradientDirection.Right, colors: this.previewPathMaskStops() })
+          .blendMode(BlendMode.DST_IN, BlendApplyType.OFFSCREEN)
+          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
       }
-      Span(this.previewHeadingName()).fontColor($r('app.color.desktop_surface_label_primary'))
-    }.key('desktopFilePreviewPathLabel').layoutWeight(1).fontSize(Fs.CAPTION).margin({ right: 12 }).maxLines(1)
-      .textOverflow({ overflow: TextOverflow.Ellipsis }).ellipsisMode(EllipsisMode.START)
+    }
+    .layoutWeight(1).margin({ right: 12 })
+    .clip(true)
+    .renderGroup(this.previewPathClipped())
+    .onAreaChange((_previous: Area, area: Area): void => {
+      const width = Number(area.width);
+      if (Number.isFinite(width) && width > 0 && width !== this.previewPathBoxWidth) {
+        this.previewPathBoxWidth = width;
+      }
+    })
   }
 
   @Builder

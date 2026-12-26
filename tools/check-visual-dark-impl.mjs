@@ -187,8 +187,25 @@ function judge(s) {
   check(sc.includes("color: $r('app.color.desktop_hairline_l4') })") &&
     countOf(sc, 'desktop_hairline_l2') >= 3 && !sc.includes("$r('app.color.workspace_border')"),
     'DesktopShortcutDialog：recorder l4、搜索/底栏 l2、无旧 workspace_border');
-  const editBtn = sc.slice(sc.indexOf('dsh_shortcut_edit'));
-  check(editBtn.includes("colorFilter($r('sys.color.font_tertiary'))"), 'DesktopShortcutDialog：编辑图标应为 tertiary');
+  const editable = sc.slice(sc.indexOf('private EditableRow('), sc.indexOf('private FixedEntry('));
+  const editAt = editable.indexOf('dsh_shortcut_edit');
+  check(editAt >= 0 && editAt < editable.indexOf('this.Keys(') &&
+    editable.slice(editAt).includes("colorFilter($r('app.color.desktop_surface_label_tertiary'))") &&
+    editable.includes('.width(20).height(26).padding(0)'),
+    '快捷键编辑按钮应在键帽前，占 20×26，使用三级文字色');
+  check(editable.includes('!this.hoverCapable || this.hoveredEditableRowId === row.id || this.focusedEditRowId === row.id') &&
+    editable.includes("this.setEditableRowHover(row.id, hovered)") && editable.includes("app.color.desktop_surface_hover"),
+    '快捷键编辑入口需响应触控、行悬停与键盘焦点');
+  const keyGroup = sc.slice(sc.indexOf('private Keys('), sc.indexOf('private previewText('));
+  check(keyGroup.includes('padding(capsule ? { left: 12, right: 12 } : 0)') &&
+    keyGroup.includes("backgroundColor(capsule ? $r('app.color.composer_selector_fill') : Color.Transparent)") &&
+    sc.includes('this.Keys(entry.keys, entry.combine, entry.pair, false)'),
+    '仅可编辑的快捷键使用键帽底色和内距');
+  check(sc.includes(".key('desktopShortcutClearSearch').width(16).height(16)") &&
+    sc.includes(".margin({ top: 20, right: 14 })") && sc.includes(".height(46)"),
+    '快捷键速查标题、关闭位置与清空搜索按钮尺寸');
+  check(sc.includes('.scrollBar(BarState.Auto).align(Alignment.TopStart)'),
+    '快捷键搜索结果应从列表顶端开始显示');
 
   // ── 5) 时间线页签 ────────────────────────────────────────────────────────────────
   const tab = block(s.timeline, 'private Tab(label: Resource, id: string, key: string, count?: number) {');
@@ -261,6 +278,11 @@ if (process.argv.includes('--self-test')) {
     ['终端徽标回旧 running_label', 'terminal', (t) => t.replace("this.agentControlled ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_secondary')", "this.agentControlled ? $r('app.color.desktop_chat_running_label') : $r('sys.color.font_secondary')")],
     ['缩放控件回 r12/layer3', 'zoom', (t) => t.replace("radius: 16", "radius: 12")],
     ['快捷弹层丢高度钳制', 'shortcuts', (t) => t.replace('height: this.dialogHeight()', 'height: 600')],
+    ['固定快捷键回退为键帽', 'shortcuts', (t) => t.replace('entry.combine, entry.pair, false)', 'entry.combine, entry.pair)')],
+    ['编辑图标占位回退', 'shortcuts', (t) => t.replace('.width(20).height(26).padding(0)', '.width(30).height(30).padding(0)')],
+    ['快捷键编辑行丢失键盘显现', 'shortcuts', (t) => t.replace(' || this.focusedEditRowId === row.id', '')],
+    ['快捷键标题回退到 50', 'shortcuts', (t) => t.replace('.height(46)', '.height(50)')],
+    ['快捷键列表恢复垂直居中', 'shortcuts', (t) => t.replace('.align(Alignment.TopStart)', '')],
     ['快捷弹层 recorder 回 l2', 'shortcuts', (t) => t.replace("border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })\n              .defaultFocus(true)", "border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })\n              .defaultFocus(true)")],
     ['时间线页签丢底线', 'timeline', (t) => t.replace("border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l1') })", '')],
     ['workspace SVG 亮档回二级', 'svg_workspace_0', (t) => t.replace(/#81858C/g, '#61666B')],
