@@ -8918,8 +8918,8 @@ export struct MobileShell {
     if (entry.role === 'user') {
       Row() {
         Text(entry.body)
-          .fontSize(15)
-          .lineHeight(22)
+          .fontSize(this.chatBodyFontSize)
+          .lineHeight(this.chatBodyFontSize + 7)
           .fontColor('#FFFFFF')
           .padding({ left: 14, right: 14, top: 11, bottom: 11 })
           .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
