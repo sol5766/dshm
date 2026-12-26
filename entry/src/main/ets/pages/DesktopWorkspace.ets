@@ -129,8 +129,8 @@ import type { DesktopSidebarMenuNativeAnchor, DesktopSidebarMenuOrderEntry,
 import { placeDesktopSubmenu } from '../desktop/DesktopSubmenuLayout';
 import type { DesktopSubmenuRect } from '../desktop/DesktopSubmenuLayout';
 import type { DesktopMenuEntry, DesktopMenuIconColumnRow } from '../desktop/DesktopMenuList';
-import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
-  from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL,
+  DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';
 import lazy { DesktopPluginsPane } from '../desktop/DesktopPluginsPane';
 import lazy { DesktopSchedulePane } from '../desktop/DesktopSchedulePane';
 import type { DesktopScheduleTargetSessionChoice, DesktopScheduleTargetWorkspaceChoice }
@@ -368,6 +368,8 @@ const ROW_PROJECTION_HOLD_MS: number = 320;
 const SIDEBAR_HOVER_CARD_DELAY_MS: number = 800;
 const SIDEBAR_HOVER_CARD_GRACE_MS: number = 200;
 const SIDEBAR_HOVER_CARD_COPIED_MS: number = 1000;
+// WebUI Rows.module.css `.hoverPath` / `.hoverTime` 的 12/16 行高；共享令牌没有 16 档，收口于此。
+const SIDEBAR_HOVER_CARD_META_LINE: number = 16;
 // 行内投影卡的几何约束：与桌面原生插件面的行投影上限同口径，卡不越出工作台。
 const ROW_PROJECTION_MAX_HEIGHT: number = 420;
 const ROW_PROJECTION_PROBE_HEIGHT: number = 48;
@@ -16546,16 +16548,16 @@ struct DesktopWorkspace {
   private WorkspaceHoverCard(group: DesktopWorkspaceGroup) {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 8 }) {
-        Text(group.title).fontSize(14).lineHeight(20).fontFamily(this.typography.textFamily)
+        Text(group.title).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontFamily(this.typography.textFamily)
           .fontColor($r('app.color.desktop_surface_label_primary')).width('100%')
           .wordBreak(WordBreak.BREAK_WORD).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
         if (group.path.length > 0) {
-          Text(this.workspaceHoverDisplayPath(group.path)).fontSize(12).lineHeight(16)
+          Text(this.workspaceHoverDisplayPath(group.path)).fontSize(Fs.CAPTION).lineHeight(SIDEBAR_HOVER_CARD_META_LINE)
             .fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
             .wordBreak(WordBreak.BREAK_ALL).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         if (this.workspaceHoverCreatedLabel(group).length > 0) {
-          Text(this.workspaceHoverCreatedLabel(group)).fontSize(12).lineHeight(16)
+          Text(this.workspaceHoverCreatedLabel(group)).fontSize(Fs.CAPTION).lineHeight(SIDEBAR_HOVER_CARD_META_LINE)
             .fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         }
@@ -16565,7 +16567,7 @@ struct DesktopWorkspace {
       .accessibilityLevel('no')
 
       if (this.hoverCardCopied) {
-        Text($r('app.string.desktop_user_message_copied')).fontSize(14).lineHeight(20)
+        Text($r('app.string.desktop_user_message_copied')).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)
           .fontColor($r('app.color.desktop_surface_label_primary')).textAlign(TextAlign.Center)
           .accessibilityLevel('no')
       }
