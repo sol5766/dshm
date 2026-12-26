@@ -90,8 +90,10 @@ function conversationChecks(page) {
       && /else\{[^{}]*if\(this\.hdsStack\.size\(\)>0\)\{this\.hdsStack\.pop\(true\)/.test(route)
       && destination.includes('.onBackPressed(():boolean=>{this.onShellBackTick();returntrue;})'),
     '详情栈只进一层，系统返回沿用浮层优先的返回链'],
-    [tabs.includes('.barHeight(!this.detailOpen&&this.keyboardOpen?0:56)')
-      && tabs.includes('.barFloatingStyle(!this.detailOpen&&this.keyboardOpen?undefined:{')
+    [route.includes('this.rootKeyboardOpen=!this.detailOpen&&this.keyboardOpen;')
+      && get('onComposerKeyboardChanged').includes('this.rootKeyboardOpen=!this.detailOpen&&this.keyboardOpen;')
+      && tabs.includes('.barHeight(this.rootKeyboardOpen?0:56)')
+      && tabs.includes('.barFloatingStyle(this.rootKeyboardOpen?undefined:{')
       && tabs.includes('systemMaterialEffect:{materialType:hdsMaterial.MaterialType.IMMERSIVE'),
     '根页键盘展开时隐藏悬浮页签，详情输入不改变根页布局'],
     [root.includes('.bindToScrollable([this.homeScroller,this.sessionsScroller,this.tasksScroller,this.meScroller])')
@@ -189,7 +191,7 @@ if (process.argv.includes('--self-test')) {
     ['HdsNavigation(this.hdsStack)', 'HdsNavigation()'],
     ['.navDestination(this.ConversationDestination)', ''],
     ['this.hdsStack.pop(true)', 'this.hdsStack.pop(false)'],
-    ['.barHeight(!this.detailOpen && this.keyboardOpen', '.barHeight(this.keyboardOpen'],
+    ['.barHeight(this.rootKeyboardOpen', '.barHeight(this.keyboardOpen'],
     ['.bindToScrollable([this.detailScroller])', ''],
     ['.contentStartOffset(68)', '.contentStartOffset(0)'],
     ['this.ConversationGoalBanner()', ''],

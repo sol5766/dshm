@@ -392,6 +392,8 @@ export struct MobileShell {
   @State private materialSupported: boolean = false;
   @State @Watch('onChromeLayoutChanged') private tab: string = TAB_HOME;
   @State @Watch('onChromeLayoutChanged') private detailOpen: boolean = false;
+  // 根页签仅在自身需要避让时更新。进出详情不重新配置整条悬浮栏。
+  @State private rootKeyboardOpen: boolean = false;
   @State private shellWidth: number = 440;
   /** 展开/收起的思考与工具行（按条目/工具 id 记录）。 */
   @State private expandedReasons: string[] = [];
@@ -740,13 +742,21 @@ export struct MobileShell {
       this.snapshotDirty = true;
       return;
     }
-    // 合并 80ms 内的快照通知，批量刷新界面。
+    // 首批历史不排在流式合并窗口后面。仍在下一轮事件循环消费最新快照，
+    // 避免在 Hub.notify 内重入，切会话、退后台时沿用同一取消路径。
+    const firstHistory: boolean = this.detailOpen && this.snap.historyLoading === true &&
+      this.snap.selectedSessionId === snapshot.selectedSessionId && snapshot.historyLoading === false;
     this.pendingSnapshot = snapshot;
     if (this.snapshotFlushTimer >= 0) {
-      return;
+      if (!firstHistory || this.historyFlushQueued) {
+        return;
+      }
+      clearTimeout(this.snapshotFlushTimer);
     }
+    this.historyFlushQueued = firstHistory;
     this.snapshotFlushTimer = setTimeout((): void => {
       this.snapshotFlushTimer = -1;
+      this.historyFlushQueued = false;
       const next: HubSnapshot | undefined = this.pendingSnapshot;
       this.pendingSnapshot = undefined;
       if (next === undefined) {
@@ -757,8 +767,9 @@ export struct MobileShell {
         return;
       }
       this.applySnapshot(next);
-    }, 80);
+    }, firstHistory ? 0 : 80);
   };
+  private historyFlushQueued: boolean = false;
   private pendingSnapshot: HubSnapshot | undefined = undefined;
   private snapshotFlushTimer: number = -1;
   private bottomFlipTimer: number = -1;
@@ -867,6 +878,7 @@ export struct MobileShell {
     this.materialSupported = immersiveMaterialSupported();
     BackgroundTransfer.init();
     this.backgroundTransferEnabled = BackgroundTransfer.enabled();
+    this.rootKeyboardOpen = !this.detailOpen && this.keyboardOpen;
     this.bindComposerHost();
     this.hub.subscribe(this.listener);
     this.applySnapshot(this.hub.snapshot());
@@ -1039,6 +1051,7 @@ export struct MobileShell {
       clearTimeout(this.snapshotFlushTimer);
       this.snapshotFlushTimer = -1;
     }
+    this.historyFlushQueued = false;
     this.pendingSnapshot = undefined;
     this.detailScrollFrame = undefined;
     if (this.taskPollTimer >= 0) {
@@ -2138,7 +2151,7 @@ export struct MobileShell {
   private publishActiveSession(snapshot: HubSnapshot): void {
     try {
       const sid: string = snapshot.selectedSessionId;
-      const item: SessionListItem | undefined = this.selectedSession();
+      const item: SessionListItem | undefined = snapshot.sessions.find((row: SessionListItem): boolean => row.id === sid);
       const title: string = item !== undefined ? sessionTitle(item) : '';
       if (AppStorage.get<string>('dshActiveSessionId') !== sid) {
         AppStorage.setOrCreate<string>('dshActiveSessionId', sid);
@@ -2397,6 +2410,7 @@ export struct MobileShell {
         clearTimeout(this.snapshotFlushTimer);
         this.snapshotFlushTimer = -1;
       }
+      this.historyFlushQueued = false;
       this.pendingSnapshot = undefined;
       this.snapshotDirty = true;
       return;
@@ -2413,6 +2427,7 @@ export struct MobileShell {
       clearTimeout(this.snapshotFlushTimer);
       this.snapshotFlushTimer = -1;
     }
+    this.historyFlushQueued = false;
     this.pendingSnapshot = undefined;
     this.snapshotDirty = false;
     this.applySnapshot(this.hub.snapshot());
@@ -2420,6 +2435,7 @@ export struct MobileShell {
 
   /** 一个会话目的页。通知在详情内切换目标时复用导航栈，由列表重新定位。 */
   private onChromeLayoutChanged(): void {
+    this.rootKeyboardOpen = !this.detailOpen && this.keyboardOpen;
     if (this.tab !== TAB_SESSIONS || this.detailOpen) {
       this.cancelSessionSearchTimers();
     } else if (this.sessionSearchOpen) {
@@ -2471,8 +2487,9 @@ export struct MobileShell {
     const historyChanged: boolean = selectionChanged || !previous || previous.trajectory !== snapshot.trajectory;
     const pendingChanged: boolean = selectionChanged || !previous || previous.pending !== snapshot.pending;
     const settingsChanged: boolean = !previous || previous.settings !== snapshot.settings;
-    const tasksChanged: boolean = historyChanged || !previous || previous.sessions !== snapshot.sessions ||
-      previous.running !== snapshot.running;
+    // 只有运行中的会话使用轨迹补齐子任务。阅读已完成的历史不必重新遍历所有工作区。
+    const tasksChanged: boolean = !previous || previous.sessions !== snapshot.sessions ||
+      previous.running !== snapshot.running || (snapshot.running && historyChanged);
     if (selectionChanged) {
       this.cachedEntries = [];
       this.cachedPending = [];
@@ -2503,7 +2520,9 @@ export struct MobileShell {
       this.rebuildMeRows();
       this.rebuildSettingRows();
     }
-    this.publishActiveSession(snapshot);
+    if (selectionChanged || !previous || previous.sessions !== snapshot.sessions) {
+      this.publishActiveSession(snapshot);
+    }
     this.rebuildGroups(snapshot.sessions, snapshot.archivedSessionIds);
     if (tasksChanged) {
       this.rebuildTaskRows();
@@ -2606,6 +2625,7 @@ export struct MobileShell {
   }
 
   private onComposerKeyboardChanged(): void {
+    this.rootKeyboardOpen = !this.detailOpen && this.keyboardOpen;
     if (this.active && this.detailOpen && this.detailAtBottom) {
       this.scrollConversationToBottom();
     }
@@ -3601,14 +3621,19 @@ export struct MobileShell {
   /** 进入会话详情前的公共状态复位（普通会话与子智能体会话共用）。 */
   private beginDetailOpen(fromTasks: boolean): void {
     this.pendingNativeLaunch = undefined;
-    this.stopReadAloud();
+    if (this.readingEntryId.length > 0 || this.readTimer >= 0) {
+      this.stopReadAloud();
+    }
     const replacing: boolean = this.detailOpen;
     this.detailScrollFrame = undefined;
     if (!replacing) {
       this.detailComposerHeight = 0;
     }
     this.detailScrolling = false;
-    this.rebuildConversationRows();
+    // 已挂载时 applySnapshot 已同步行，只有新挂载才需要初始化数据源。
+    if (!replacing) {
+      this.rebuildConversationRows();
+    }
     const entries: ConversationEntry[] = this.conversationEntries();
     const tail: string = entries.length > 0 ? entries[entries.length - 1].key : '';
     this.detailScrollKey = `${this.snap.selectedSessionId}:${tail}`;
@@ -3620,11 +3645,13 @@ export struct MobileShell {
       this.scrollConversationToBottom();
     }
     this.notice = '';
-    if (this.featureSheetVisible) {
-      this.sheetDismissing = true;
+    if (this.featureSheetVisible || this.sheet.length > 0) {
+      if (this.featureSheetVisible) {
+        this.sheetDismissing = true;
+      }
+      this.featureSheetVisible = false;
+      this.resetSheetState();
     }
-    this.featureSheetVisible = false;
-    this.resetSheetState();
   }
 
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
@@ -4341,8 +4368,12 @@ export struct MobileShell {
     if (this.composerKey.length > 0 && this.sessionInput.text.length > 0) {
       this.sessionDrafts.set(this.composerKey, this.sessionInput);
     }
-    this.expandedReasons = [];
-    this.expandedTools = [];
+    if (this.expandedReasons.length > 0) {
+      this.expandedReasons = [];
+    }
+    if (this.expandedTools.length > 0) {
+      this.expandedTools = [];
+    }
     this.composerKey = key;
     this.composerSession = id;
     this.sessionInput = this.sessionDrafts.get(key) ?? new MobileTextDraft();
@@ -6974,8 +7005,9 @@ export struct MobileShell {
     }
     const out: ConversationEntry[] = [];
     let current: ConversationEntry | undefined = undefined;
-    for (let i = 0; i < this.snap.trajectory.length; i++) {
-      const item: TrajectoryItem = this.snap.trajectory[i];
+    const trajectory: TrajectoryItem[] = this.snap.trajectory;
+    for (let i = 0; i < trajectory.length; i++) {
+      const item: TrajectoryItem = trajectory[i];
       if (item.internal) {
         continue;
       }
@@ -9525,11 +9557,18 @@ export struct MobileShell {
       .width('100%')
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         const next: number = Number(newArea.height);
-        if (next > 0 && Math.abs(next - this.detailComposerHeight) > 0.5) {
+        if (next > 0) {
           const before: number = this.detailComposerContentHeight();
-          this.detailComposerHeight = next;
-          if (this.detailAtBottom && !this.detailScrolling && Math.abs(before - this.detailComposerContentHeight()) > 0.5) {
-            this.scrollConversationToBottom();
+          const current: number = this.detailComposerHeight > 0
+            ? Math.max(0, this.detailComposerHeight - COMPOSER_SHADOW_TOP_ROOM)
+            : before;
+          const measured: number = Math.max(0, next - COMPOSER_SHADOW_TOP_ROOM);
+          // 实测高度与当前生效占位一致时不再写状态，避免首帧后多一次整页重绘。
+          if (Math.abs(measured - current) > 0.5) {
+            this.detailComposerHeight = next;
+            if (this.detailAtBottom && !this.detailScrolling && Math.abs(before - this.detailComposerContentHeight()) > 0.5) {
+              this.scrollConversationToBottom();
+            }
           }
         }
       })
@@ -17839,8 +17878,8 @@ export struct MobileShell {
     .barOverlap(true)
     .vertical(false)
     .barPosition(BarPosition.End)
-    .barHeight(!this.detailOpen && this.keyboardOpen ? 0 : 56)
-    .barFloatingStyle(!this.detailOpen && this.keyboardOpen ? undefined : {
+    .barHeight(this.rootKeyboardOpen ? 0 : 56)
+    .barFloatingStyle(this.rootKeyboardOpen ? undefined : {
       barBottomMargin: 14,
       adaptToHandedness: true,
       lightColor: dark ? '#808080' : '#FFFFFF',
@@ -17863,7 +17902,7 @@ export struct MobileShell {
         this.tabScrubHaptic();
       }
     })
-    if (this.detailOpen || !this.keyboardOpen) {
+    if (!this.rootKeyboardOpen) {
       Row()
         .width('100%')
         .height(110)

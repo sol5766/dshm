@@ -62,11 +62,31 @@ function mmiTiming(moves, start, end, origin) {
   return { maxMmiMoveGapMs: round(maxInterval), maxMmiToIelMs: round(maxDelivery), mmiMoves: samples };
 }
 
+const PHASE_KEYS = ['dispatch', 'waitForUI', 'build', 'layout', 'toPush', 'toMarshal', 'toRS', 'toFence', 'toPresent'];
+const span = (a, b) => Number.isFinite(a) && Number.isFinite(b) && b >= a ? round(b - a) : null;
+// Keep only monotonic boundaries inside [touch-up, presented]. A missing or
+// out-of-order marker yields null phases instead of overlapping intervals, so
+// non-null phases never double-count and telescope to upToPresentMs when complete.
+function phaseDurations(marks) {
+  const first = marks[0], last = marks.at(-1);
+  const lo = Number.isFinite(first) ? first : -Infinity;
+  const hi = Number.isFinite(last) ? last : Infinity;
+  let floor = lo;
+  const clean = marks.map(m => {
+    if (!Number.isFinite(m) || m < floor || m > hi) return undefined;
+    floor = m;
+    return m;
+  });
+  return Object.fromEntries(PHASE_KEYS.map((key, i) =>
+    [key, clean[i] !== undefined && clean[i + 1] !== undefined ? round(clean[i + 1] - clean[i]) : null]));
+}
+
 function analyze(text, app, surface) {
   const frames = new Map(), transactions = new Map(), fences = new Map(), presents = new Map();
   const compFence = new Map(), waits = new Map(), active = new Map();
   const inserts = [], pushes = [], drags = [], ui = new Map(), layouts = [], builds = [];
   const scenes = new Map(), spans = [], refreshRates = [];
+  const tapWork = [], processed = new Map(), recorded = new Map();
   const mainStack = [], edits = [], uiTimes = [], appRenders = [];
   const submissions = new Map(), ielMoves = [], dispatchedMoves = [], skips = [], delays = [], requests = [];
   const mmiStarts = new Map();
@@ -99,6 +119,9 @@ function analyze(text, app, surface) {
         const begin = mainStack.pop();
         if (begin) {
           const ms = t - begin.t;
+          if (/^DispatchTouchEvent .*type=1$/.test(begin.name) || begin.name === 'FlushLayoutTask') {
+            tapWork.push({ start: begin.t, end: t, name: begin.name });
+          }
           if (begin.name.startsWith('CustomNodeUpdate name:ConversationInputLine,')) edits.push({ t, ms });
           if (begin.name.startsWith('UIVsyncTask[') && begin.name.includes('[instanceID:')) uiTimes.push({ t, start: begin.t, ms });
           if (begin.name.startsWith('FrameNode[TextInput][')) appRenders.push({ t, ms });
@@ -122,6 +145,7 @@ function analyze(text, app, surface) {
       }
       if (name === 'Navigation page push transition start') {
         push = { start: t, up: lastUp };
+        lastUp = undefined;
         pushes.push(push);
       }
       if (name === 'Navigation page push transition end' && push) push.end = t;
@@ -189,6 +213,7 @@ function analyze(text, app, surface) {
       for (const [, origin, seq] of name.matchAll(/\[(\d+),(\d+)\]/g)) {
         if (origin === app) {
           transactions.set(seq, frame);
+          processed.set(seq, t);
           const submit = submissions.get(seq);
           if (submit <= t) frame.submit = Math.max(frame.submit ?? 0, submit);
         }
@@ -199,6 +224,7 @@ function analyze(text, app, surface) {
     const record = name.match(/^RecordPresentFd vsyncId:(\d+),/)?.[1];
     if (record && compFence.has(tid)) {
       fences.set(record, compFence.get(tid));
+      recorded.set(record, t);
       compFence.delete(tid);
     }
   }
@@ -256,8 +282,34 @@ function analyze(text, app, surface) {
     // transaction reaches RS. Unmatched submissions must stay unmeasured.
     const first = transactions.get(p.transaction);
     const presented = first?.present >= p.submit && first.t < p.end ? first.present : undefined;
-    navigation.push({ ...stage(rs.start, rs.end), upToStartMs: round(p.start - p.up),
-      upToPresentMs: round(presented - p.up), initialLayout: stats(layouts.filter(between(p.up, rs.start)).map(x => x.ms)) });
+    // All stage boundaries use the ftrace clock, never the embedded monotonic clock.
+    // Match the closest completed markers before this push, not the first in a
+    // batch of earlier enter/exit cycles.
+    let dispatch;
+    for (const x of tapWork) {
+      if (x.start !== p.up || !x.name.startsWith('DispatchTouchEvent')
+        || x.end < x.start || x.end > p.start) continue;
+      if (!dispatch || x.end > dispatch.end) dispatch = x;
+    }
+    let frame;
+    for (const x of uiTimes) {
+      if (x.start < p.up || x.start > p.start || x.t < p.start || x.t < x.start) continue;
+      if (!frame || x.start > frame.start || (x.start === frame.start && x.t < frame.t)) frame = x;
+    }
+    let layout;
+    if (frame) {
+      for (const x of tapWork) {
+        if (x.name !== 'FlushLayoutTask' || x.start < frame.start
+          || x.end < x.start || x.end > p.start) continue;
+        if (!layout || x.end > layout.end || (x.end === layout.end && x.start > layout.start)) layout = x;
+      }
+    }
+    // Keep the RS transaction and its fence together even when commands are batched.
+    const marks = [p.up, dispatch?.end, frame?.start, layout?.start, layout?.end,
+      p.start, p.submit, processed.get(p.transaction), recorded.get(first?.id), presented];
+    navigation.push({ ...stage(rs.start, rs.end), phasesMs: phaseDurations(marks),
+      upToStartMs: span(p.up, p.start), upToPresentMs: span(p.up, presented),
+      initialLayout: stats(layouts.filter(between(p.up, rs.start)).map(x => x.ms)) });
   }
   const keyboard = spans.filter(s => s.label === 'SHOW_INPUT_METHOD_ANIMATION').map(s => stage(s.start, s.end));
   // No idle gap is interpreted as a dropped frame during typing. Only count a
@@ -317,14 +369,22 @@ if (values['self-test']) {
     Number(x.match(/(\d+\.\d+):/)[1]) - Number(y.match(/(\d+\.\d+):/)[1])).join('\n');
   const nav = timeline(
     event(2, 'DispatchTouchEvent id:0, pointX=11 pointY=1 type=1'),
-    event(4, 'Navigation page push transition start'),
+    event(2.5, '', 11, 'E'),
+    event(3, 'UIVsyncTask[timestamp:1][vsyncID:1][instanceID:1]'),
+    event(3.2, 'FlushLayoutTask'), event(3.7, '', 11, 'E'),
+    event(4, 'Navigation page push transition start'), event(4.2, '', 11, 'E'),
     event(6, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'S'),
     event(8, 'MarshRSTransactionData transactionFlag:[11,7]'),
     event(9, 'MarshRSTransactionData transactionFlag:[11,8]'),
+    event(9.5, '', 11, 'E'), event(9.6, '', 11, 'E'), event(9.7, '', 11, 'E'),
     event(10.5, 'RSMainThread::ProcessCommandUni [12,7] [11,8]', 30),
     event(20.5, 'RSMainThread::ProcessCommandUni [11,7]', 30),
     event(35, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'F'),
     event(40, 'Navigation page push transition end'));
+  const phases = analyze(nav, '11', 'demo0').navigation[0].phasesMs;
+  assert.deepEqual(phases, {dispatch: .5, waitForUI: .5, build: .2, layout: .5,
+    toPush: .3, toMarshal: 4, toRS: 12.5, toFence: 2.5, toPresent: 2});
+  assert.equal(analyze(nav.replace('FlushLayoutTask', 'other'), '11', 'demo0').navigation[0].phasesMs.layout, null);
   const latency = trace => analyze(trace, '11', 'demo0').navigation[0].upToPresentMs;
   assert.equal(latency(nav), 23, 'ignore an unrelated earlier dirty frame');
   assert.equal(latency(nav.replace('ProcessCommandUni [11,7]', 'ProcessCommandUni [11,99]')), null);
@@ -361,7 +421,121 @@ if (values['self-test']) {
   const skipped = withService(mmi(9, 1), mmi(22, 2), mmi(39, 4), event(41, 'IEL:PointerEvent id:4 action:3'));
   assert.equal(skipped.mmiMoves.at(-1).mmiMoveGapMs, null, 'nonconsecutive event IDs');
   assert.equal(skipped.maxMmiMoveGapMs, 13);
-  console.log('PASS target window, navigation transaction, typing, MMI pairing, MOVE timing and frame gaps');
+  const rawEvent = (t, thread, pid, name, type = 'B') =>
+    `demo-${thread} ( ${pid}) [002] .... ${(t / 1000).toFixed(6)}: tracing_mark_write: ${type}|${pid}|H:${name}|I39`;
+  const waitLine = (t, name, type = 'B') =>
+    `PresentFence_0-60 ( 30) [002] .... ${(t / 1000).toFixed(6)}: tracing_mark_write: ${type}|30|H:${name}|I39`;
+  let batchVsync = 100, batchFence = 100, batchSeq = 20;
+  function navBatchCycle(t, opts = {}) {
+    const vsync = ++batchVsync, fence = ++batchFence, seq = ++batchSeq;
+    const app = (ms, name = '', type = 'B') => event(ms, name, 11, type);
+    const rs = (ms, name, type = 'B') => rawEvent(ms, 30, 30, name, type);
+    const ev = [];
+    if (!opts.noTouch) {
+      ev.push(app(t - 2, 'DispatchTouchEvent id:0, pointX=11 pointY=5 type=0'));
+      ev.push(app(t - 1.5, '', 'E'));
+      ev.push(app(t, 'DispatchTouchEvent id:0, pointX=11 pointY=5 type=1'));
+      ev.push(app(t + 0.5, '', 'E'));
+    }
+    ev.push(app(t + 1, 'UIVsyncTask[timestamp:1][vsyncID:' + vsync + '][instanceID:1]'));
+    if (opts.earlyLayout) {
+      ev.push(app(t + 1.1, 'FlushLayoutTask'));
+      ev.push(app(t + 1.3, '', 'E'));
+    }
+    if (!opts.noLayout) {
+      ev.push(app(t + 1.4, 'FlushLayoutTask'));
+      ev.push(app(t + 1.7, '', 'E'));
+    }
+    ev.push(app(t + 2, 'Navigation page push transition start'));
+    ev.push(app(t + 2.2, '', 'E'));
+    ev.push(event(t + 3, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'S'));
+    if (!opts.noTx) {
+      const submit = t + (opts.submitAt ?? 2.5);
+      ev.push(app(submit, 'MarshRSTransactionData transactionFlag:[11,' + seq + ']'));
+      ev.push(app(submit + .1, '', 'E'));
+    }
+    ev.push(app(t + 3.8, '', 'E'));
+    ev.push(app(t + 5, 'Navigation page push transition end'));
+    ev.push(app(t + 5.1, '', 'E'));
+    ev.push(event(t + 6, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'F'));
+    ev.push(rs(t + 4, 'ReceiveVsync name:rs dataCount:24 vsyncId:' + vsync));
+    ev.push(rs(t + 4.1, 'RSUniRender::QuickPrepare:[demo0] pid[11] subTreeDirty[1]'));
+    if (!opts.noProcess) {
+      ev.push(rs(t + (opts.processAt ?? 4.2), 'RSMainThread::ProcessCommandUni [11,' + seq + ']'));
+    }
+    ev.push(rawEvent(t + (opts.fenceAt ?? 4.3), 41, 30, 'PresentFence_0 ' + fence));
+    if (!opts.noRecord) {
+      ev.push(rawEvent(t + (opts.recordAt ?? 4.6), 41, 30,
+        'RecordPresentFd vsyncId:' + vsync + ', presentFd:1'));
+    }
+    ev.push(waitLine(t + (opts.waitAt ?? 4.7), 'Waiting for PresentFence_0 ' + fence));
+    ev.push(waitLine(t + (opts.presentAt ?? 4.9), '', 'E'));
+    return ev;
+  }
+  const phaseSum = phases => Object.values(phases).reduce((s, x) => s + (x ?? 0), 0);
+  const expectedPhases = { dispatch: .5, waitForUI: .5, build: .4, layout: .3, toPush: .3,
+    toMarshal: .5, toRS: 1.7, toFence: .4, toPresent: .3 };
+  const batchNav = analyze(timeline(...navBatchCycle(200, { earlyLayout: true }),
+    ...navBatchCycle(400)), '11', 'demo0').navigation;
+  assert.equal(batchNav.length, 2);
+  for (const item of batchNav) {
+    assert.deepEqual(item.phasesMs, expectedPhases, 'batch cycles must match their own closest markers');
+    assert.equal(item.upToPresentMs, 4.9);
+    assert.ok(Math.abs(phaseSum(item.phasesMs) - item.upToPresentMs) <= .02);
+  }
+  assert.equal(analyze(timeline(...navBatchCycle(600), ...navBatchCycle(800, { noTouch: true })),
+    '11', 'demo0').navigation.length, 1, 'missing touch-up must not reuse the previous tap');
+  const partialNav = analyze(timeline(...navBatchCycle(1000), ...navBatchCycle(1200, { noLayout: true })),
+    '11', 'demo0').navigation;
+  assert.equal(partialNav.length, 2);
+  assert.deepEqual(partialNav[0].phasesMs, expectedPhases);
+  assert.equal(partialNav[1].phasesMs.build, null);
+  assert.equal(partialNav[1].phasesMs.layout, null);
+  assert.equal(partialNav[1].phasesMs.toPush, null);
+  assert.equal(partialNav[1].phasesMs.toRS, 1.7);
+  assert.ok(phaseSum(partialNav[1].phasesMs) < partialNav[1].upToPresentMs, 'missing marks must not be imputed');
+  const noTx = analyze(timeline(...navBatchCycle(1400, { noTx: true })), '11', 'demo0').navigation[0];
+  assert.equal(noTx.upToPresentMs, null);
+  assert.equal(noTx.phasesMs.layout, .3);
+  assert.equal(noTx.phasesMs.toMarshal, null);
+  assert.equal(noTx.phasesMs.toPresent, null);
+  const noProc = analyze(timeline(...navBatchCycle(1600, { noProcess: true })),
+    '11', 'demo0').navigation[0];
+  assert.equal(noProc.upToPresentMs, null);
+  assert.equal(noProc.phasesMs.toMarshal, .5);
+  assert.equal(noProc.phasesMs.toRS, null);
+  assert.equal(noProc.phasesMs.toFence, null);
+  assert.equal(noProc.phasesMs.toPresent, null);
+  const noRec = analyze(timeline(...navBatchCycle(1800, { noRecord: true })),
+    '11', 'demo0').navigation[0];
+  assert.equal(noRec.upToPresentMs, null);
+  assert.equal(noRec.phasesMs.toRS, 1.7);
+  assert.equal(noRec.phasesMs.toFence, null);
+  assert.equal(noRec.phasesMs.toPresent, null);
+  const reorderedRecord = analyze(timeline(...navBatchCycle(2000,
+    { fenceAt: 3.9, recordAt: 4.05, processAt: 4.2, waitAt: 4.5, presentAt: 4.9 })),
+    '11', 'demo0').navigation[0];
+  assert.equal(reorderedRecord.upToPresentMs, 4.9);
+  assert.equal(reorderedRecord.phasesMs.toRS, 1.7);
+  assert.equal(reorderedRecord.phasesMs.toFence, null);
+  assert.equal(reorderedRecord.phasesMs.toPresent, null, 'out-of-order record must not extend past processed');
+  assert.equal(phaseSum(reorderedRecord.phasesMs), 4.2);
+  const reorderedSubmit = analyze(timeline(...navBatchCycle(2200, { submitAt: 4.4 })),
+    '11', 'demo0').navigation[0];
+  assert.equal(reorderedSubmit.upToPresentMs, 4.9);
+  assert.equal(reorderedSubmit.phasesMs.toMarshal, 2.4);
+  assert.equal(reorderedSubmit.phasesMs.toRS, null);
+  assert.equal(reorderedSubmit.phasesMs.toFence, null);
+  assert.ok(phaseSum(reorderedSubmit.phasesMs) <= reorderedSubmit.upToPresentMs + .02,
+    'out-of-order submit must not double-count the tail');
+  const mixed = analyze(timeline(...navBatchCycle(2400, { noRecord: true }),
+    ...navBatchCycle(2600, { earlyLayout: true }), ...navBatchCycle(2800)),
+    '11', 'demo0').navigation;
+  assert.equal(mixed.length, 3);
+  assert.equal(mixed[0].phasesMs.toPresent, null);
+  assert.deepEqual(mixed[1].phasesMs, expectedPhases);
+  assert.deepEqual(mixed[2].phasesMs, expectedPhases);
+  console.log('PASS target window, navigation transaction, phases, batch isolation, missing/out-of-order marks, typing, MMI pairing, MOVE timing and frame gaps');
 } else {
   if (!/^\d+$/.test(values.pid ?? '') || !values.window || !positionals.length)
     throw Error('Usage: node tools/measure-mobile-frames.mjs --pid PID --window WINDOW TRACE[.gz] ...');

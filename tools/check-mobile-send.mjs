@@ -109,7 +109,7 @@ function fixture(classes) {
   Object.assign(ui, {
     hub: api, active: true, tab: 'home', sending: false, snap: { phase: 'live' }, connectGeneration: 1,
     activeHostId: '', composerHost: '', composerKey: '', notice: '', newPermissionPreset: '',
-    sessionDrafts: new Map(), homeDrafts: new Map(), selectedWorkspacePath: 'workspace',
+    expandedReasons: [], expandedTools: [], sessionDrafts: new Map(), homeDrafts: new Map(), selectedWorkspacePath: 'workspace',
     editorRevision: 0, sessionHasText: false, sessionInput: new classes.MobileTextDraft(), homeInput: new classes.MobileHomeDraft(),
     currentModelProvider: 'provider', currentModelId: 'model', currentModelEffort: '',
     busySendSteers: () => false, findCommandForText: t => t.startsWith('/') ? {} : undefined,

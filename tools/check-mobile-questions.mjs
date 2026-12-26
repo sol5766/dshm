@@ -119,7 +119,7 @@ if (process.argv.includes('--self-test')) {
     assert.notEqual(mutant, shell, '未命中待答保护条件');
     assert.throws(() => checkView(mutant, card), assert.AssertionError);
   }
-  assert.throws(() => checkView(shell.replace('this.snap.historyLoading === true', 'false'), card), assert.AssertionError);
+  assert.throws(() => checkView(shell.replace('if (this.snap.historyLoading === true && this.snap.trajectory', 'if (false && this.snap.trajectory'), card), assert.AssertionError);
   await assert.rejects(checkDraft(card.replace('multi ?', 'false ?')), assert.AssertionError);
   await assert.rejects(checkDraft(card.replace('!this.submitting &&', '')), assert.AssertionError);
   await assert.rejects(checkDraft(card.replace('this.failed = true;', "this.custom = ''; this.failed = true;")), assert.AssertionError);

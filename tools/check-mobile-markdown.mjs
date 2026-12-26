@@ -98,6 +98,23 @@ function verify(view) {
     assert.match(part, /\.layoutWeight\(block\.kind === MdBlockKind\.LIST_ITEM \? 1 : 0\)/);
     assert.match(part, /\.copyOption\(CopyOptions\.LocalDevice\)/);
   }
+  const branches = rich.split(/}\s*else\s*{/);
+  assert.equal(branches.length, 2, '富文本片段区分链接与普通样式');
+  assert.match(branches[0], /if \(sp\.href\.length > 0\)/);
+  const linkedSpan = branches[0].slice(branches[0].indexOf('Span(sp.text)'));
+  const styledSpan = branches[1].slice(branches[1].indexOf('Span(sp.text)'), branches[1].indexOf(', (sp: MdSpan'));
+  assert.match(linkedSpan, /\.onClick\(\(\) => \{\s*this\.openLink\(sp\.href\);\s*\}\)/);
+  assert.doesNotMatch(styledSpan, /\.onClick\(|openLink\(/, '普通样式片段不注册点击回调');
+  for (const attr of ['.fontSize(sp.code ? this.inlineCodeSize(size) : size)',
+    '.fontWeight(sp.bold ? FontWeight.Bold : weight)', '.fontStyle(sp.italic ? FontStyle.Italic : FontStyle.Normal)',
+    ".fontFamily(sp.code ? 'monospace' : '')"]) {
+    assert.ok(linkedSpan.includes(attr), '链接片段保留 ' + attr);
+    assert.ok(styledSpan.includes(attr), '普通样式片段保留 ' + attr);
+  }
+  assert.match(linkedSpan, /\.fontColor\(this\.accentColor\)/);
+  assert.match(linkedSpan, /\.decoration\(\{\s*type: sp\.strike \? TextDecorationType\.LineThrough : TextDecorationType\.Underline,\s*color: this\.accentColor\s*\}\)/);
+  assert.match(styledSpan, /\.fontColor\(sp\.code \? this\.accentColor : color\)/);
+  assert.match(styledSpan, /\.decoration\(\{\s*type: sp\.strike \? TextDecorationType\.LineThrough : TextDecorationType\.None,\s*color: color\s*\}\)/);
   update('- 普通\n- [链接](https://example.test)');
   assert.equal(state.blocks[0].kind, MdBlockKind.LIST_ITEM);
   assert.ok(state.isPlainText(state.blocks[0]));
@@ -122,11 +139,15 @@ if (process.argv.includes('--self-test')) {
     ['this.blocks.length > 0', 'true'],
     ['this.blocksFor(this.text)', 'this.blocks'],
     ['.width(24)', '.width(24)\n      Column()'],
-    ['.layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)', '']
+    ['.layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)', ''],
+    [".fontFamily(sp.code ? 'monospace' : '')\n            .onClick(() => {\n              this.openLink(sp.href);\n            })",
+      ".fontFamily(sp.code ? 'monospace' : '')"],
+    [".fontFamily(sp.code ? 'monospace' : '')\n        }\n      }, (sp: MdSpan",
+      ".fontFamily(sp.code ? 'monospace' : '')\n            .onClick(() => {})\n        }\n      }, (sp: MdSpan"]
   ]) {
     const mutant = source.replace(from, to);
     assert.notEqual(mutant, source, '变异未生效 ' + from);
     assert.throws(() => verify(mutant), assert.AssertionError, '未检出回归 ' + from);
   }
 }
-console.log('PASS 手机 Markdown 实例缓存、块键复用、等长替换、字号、配色、围栏、链接、列表和复制');
+console.log('PASS 手机 Markdown 实例缓存、块键复用、等长替换、字号、配色、围栏、链接、仅链接片段点击、列表和复制');

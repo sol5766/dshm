@@ -149,23 +149,33 @@ export struct MarkdownView {
   richTextBlock(block: MdBlock, size: number, weight: FontWeight, color: string) {
     Text() {
       ForEach(block.spans, (sp: MdSpan) => {
-        Span(sp.text)
-          .fontSize(sp.code ? this.inlineCodeSize(size) : size)
-          .fontWeight(sp.bold ? FontWeight.Bold : weight)
-          .fontStyle(sp.italic ? FontStyle.Italic : FontStyle.Normal)
-          .fontColor(sp.code ? this.accentColor
-            : (sp.href.length > 0 ? this.accentColor : color))
-          .decoration({
-            type: sp.strike ? TextDecorationType.LineThrough
-              : (sp.href.length > 0 ? TextDecorationType.Underline : TextDecorationType.None),
-            color: sp.href.length > 0 ? this.accentColor : color
-          })
-          .fontFamily(sp.code ? 'monospace' : '')
-          .onClick(() => {
-            if (sp.href.length > 0) {
+        if (sp.href.length > 0) {
+          // 仅链接片段注册点击和手势命中，普通样式片段不挂空回调。
+          Span(sp.text)
+            .fontSize(sp.code ? this.inlineCodeSize(size) : size)
+            .fontWeight(sp.bold ? FontWeight.Bold : weight)
+            .fontStyle(sp.italic ? FontStyle.Italic : FontStyle.Normal)
+            .fontColor(this.accentColor)
+            .decoration({
+              type: sp.strike ? TextDecorationType.LineThrough : TextDecorationType.Underline,
+              color: this.accentColor
+            })
+            .fontFamily(sp.code ? 'monospace' : '')
+            .onClick(() => {
               this.openLink(sp.href);
-            }
-          })
+            })
+        } else {
+          Span(sp.text)
+            .fontSize(sp.code ? this.inlineCodeSize(size) : size)
+            .fontWeight(sp.bold ? FontWeight.Bold : weight)
+            .fontStyle(sp.italic ? FontStyle.Italic : FontStyle.Normal)
+            .fontColor(sp.code ? this.accentColor : color)
+            .decoration({
+              type: sp.strike ? TextDecorationType.LineThrough : TextDecorationType.None,
+              color: color
+            })
+            .fontFamily(sp.code ? 'monospace' : '')
+        }
       }, (sp: MdSpan, index: number) => `${index}|${sp.text.length}|${sp.href.length}`)
     }
     .fontSize(size)

@@ -121,9 +121,11 @@ async function run(shell, data) {
   assert.equal(scrolls.length, 0);
 
   const oldFirst = rows.getData(0);
+  const updatesBeforeHistory = counts.taskUpdates;
   apply({ trajectory: trajectory.map(item => ({ ...item })) });
   assert.equal(state.conversationRevision, firstRevision, '等价的新历史对象不应更新行键');
   assert.equal(rows.getData(0), oldFirst);
+  assert.equal(counts.taskUpdates, updatesBeforeHistory, '已完成会话的历史更新不应重算任务');
   expectEvents();
 
   const tail = { ...trajectory[199], body: 'new'.padEnd(1024, 'x'), streaming: true };
@@ -353,11 +355,12 @@ async function verifyNavigation(shell) {
   const snap = () => ({ selectedSessionId: id, selectedTitle: 'title-' + id });
   const select = async target => { id = target; };
   Object.assign(state, {
+    readingEntryId: '', readTimer: -1, keyboardOpen: false,
     snap: snap(), pendingSnapshot: snap(), snapshotFlushTimer: 77, active: true,
     tab: 'sessions', detailOpen: false, sheet: '', hostPickerOpen: false, featureSheetVisible: false,
-    cancelSessionSearchTimers() {}, stopReadAloud() {}, resetSheetState() {}, onNeedLightChrome() {},
+    cancelSessionSearchTimers() {}, stopReadAloud() {}, resetSheetState() { this.sheet = ''; this.resets = (this.resets ?? 0) + 1; }, onNeedLightChrome() {},
     hub: {snapshot: snap, selectSession: select, selectSubagent: (parent, child) => select(child), async refreshGoal() {}},
-    applySnapshot(snapshot) { this.snap = snapshot; },
+    applySnapshot(snapshot) { this.snap = snapshot; if (this.detailOpen) this.rebuildConversationRows(); },
     rebuildConversationRows() { log.push('draw:' + this.snap.selectedSessionId); },
     conversationEntries() { return [{key: id}]; },
     scrollConversationToBottom() { log.push('follow:' + this.snap.selectedSessionId); },
@@ -384,7 +387,12 @@ async function verifyNavigation(shell) {
   state.onShellBackTick();
   state.onChromeLayoutChanged();
   assert.equal(depth, 0);
+  assert.equal(state.resets, undefined, '无弹层时不重置页面');
+  state.featureSheetVisible = true;
+  state.sheet = 'group';
   state.openSession({id:'C'});
+  assert.equal(state.resets, 1);
+  assert.equal(state.featureSheetVisible, false);
   state.onChromeLayoutChanged();
   assert.deepEqual(log.slice(-3), ['pop','draw:C','push:C']);
   assert.equal(state.detailAtBottom, true);
@@ -393,6 +401,124 @@ async function verifyNavigation(shell) {
   await Promise.resolve();
 }
 
+function verifyFirstHistory(shell) {
+  const listener = block(shell, '  private listener: HubSubscriber', '\n  };');
+  const flush = block(shell, '  private flushSnapshotNow(', '\n  }');
+  const foreground = block(shell, '  private onForegroundActiveChanged(', '\n  }');
+  const timers = new Map();
+  let serial = 0;
+  const hub = { snap: undefined };
+  const state = runInNewContext(stripTypeScriptTypes('new class {\n' + listener + '\n' + flush + '\n' + foreground + '\n}'), {
+    setTimeout(fn, delay) {
+      const id = ++serial;
+      timers.set(id, { delay, fn() { timers.delete(id); fn(); } });
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); }
+  });
+  const loading = { selectedSessionId: 'A', historyLoading: true };
+  const ready = { ...loading, historyLoading: false };
+  hub.snap = loading;
+  Object.assign(state, { active: true, detailOpen: true, appForegroundActive: true,
+    snapshotFlushTimer: -1, snap: loading,
+    hub: { snapshot() { return hub.snap; } },
+    applySnapshot(snapshot) { this.snap = snapshot; } });
+  state.listener(loading);
+  assert.equal(timers.get(1).delay, 80);
+  state.listener(ready);
+  assert.equal(timers.size, 1);
+  assert.equal(timers.get(2)?.delay, 0, '首批历史应提前消费');
+  const latest = { ...ready, running: true };
+  state.listener(latest);
+  assert.equal(serial, 2, '重复通知不能推迟首批历史');
+  timers.get(2).fn();
+  assert.equal(state.snap, latest);
+  assert.equal(state.historyFlushQueued, false, '首批历史消费后应清除排队标记');
+  state.listener(ready);
+  assert.equal(timers.get(3).delay, 80, '后续快照保留合并窗口');
+  state.appForegroundActive = false;
+  timers.get(3).fn();
+  assert.equal(state.snap, latest);
+  assert.equal(state.historyFlushQueued, false, '后台丢弃快照后应清除排队标记');
+
+  // 第二批历史同样立即消费，不因上一轮标记残留继续排在 80ms 窗口后。
+  const loadingB = { selectedSessionId: 'B', historyLoading: true };
+  const readyB = { ...loadingB, historyLoading: false };
+  state.appForegroundActive = true;
+  state.snap = loadingB;
+  state.listener(loadingB);
+  assert.equal(timers.get(4).delay, 80);
+  state.listener(readyB);
+  assert.equal(timers.size, 1);
+  assert.equal(timers.get(5)?.delay, 0, '第二批历史也应提前消费');
+  timers.get(5).fn();
+  assert.equal(state.snap, readyB);
+  assert.equal(state.historyFlushQueued, false);
+
+  // 立即刷新与退后台取消定时器后都应清除排队标记，后续首批历史仍走 0ms。
+  const loadingC = { selectedSessionId: 'C', historyLoading: true };
+  const readyC = { ...loadingC, historyLoading: false };
+  state.snap = loadingC;
+  hub.snap = loadingC;
+  state.listener(readyC);
+  assert.equal(timers.get(6)?.delay, 0);
+  assert.equal(state.historyFlushQueued, true);
+  state.flushSnapshotNow();
+  assert.equal(timers.size, 0);
+  assert.equal(state.snap, loadingC);
+  assert.equal(state.historyFlushQueued, false, '立即刷新后应清除排队标记');
+
+  state.listener(readyC);
+  assert.equal(timers.get(7)?.delay, 0, '立即刷新后首批历史仍应提前消费');
+  assert.equal(state.historyFlushQueued, true);
+  state.appForegroundActive = false;
+  state.onForegroundActiveChanged();
+  assert.equal(timers.size, 0);
+  assert.equal(state.pendingSnapshot, undefined);
+  assert.equal(state.snapshotDirty, true);
+  assert.equal(state.historyFlushQueued, false, '退后台取消后应清除排队标记');
+}
+
+function verifyComposerHeight(shell) {
+  const view = block(shell, '  ConversationView() {', '\n  }');
+  const arrow = block(view, '.onAreaChange((_oldArea: Area, newArea: Area) => {', '\n      })')
+    .slice('.onAreaChange('.length, -1);
+  const method = arrow.replace(') => {', ') {');
+  assert.notEqual(method, arrow);
+  const ROOM = 10;
+  const state = runInNewContext(stripTypeScriptTypes('new class { onAreaChange' + method + ' }'), {
+    COMPOSER_SHADOW_TOP_ROOM: ROOM
+  });
+  let fallback = 80;
+  let scrolls = 0;
+  Object.assign(state, {
+    detailComposerHeight: 0, detailAtBottom: true, detailScrolling: false,
+    detailComposerContentHeight() {
+      return this.detailComposerHeight > 0 ? Math.max(0, this.detailComposerHeight - ROOM) : fallback;
+    },
+    scrollConversationToBottom() { scrolls++; }
+  });
+  state.onAreaChange({ height: 0 }, { height: fallback + ROOM });
+  assert.equal(state.detailComposerHeight, 0, '占位高度未变时不应写状态');
+  assert.equal(scrolls, 0);
+  state.onAreaChange({ height: 0 }, { height: fallback + ROOM + 30 });
+  assert.equal(state.detailComposerHeight, fallback + ROOM + 30);
+  assert.equal(scrolls, 1, '状态条出现应同步占位并贴底');
+  state.onAreaChange({ height: 0 }, { height: fallback + ROOM + 30 });
+  assert.equal(scrolls, 1, '重复相同测量不应再次滚动');
+  state.onAreaChange({ height: 0 }, { height: fallback + ROOM });
+  assert.equal(state.detailComposerHeight, fallback + ROOM);
+  assert.equal(scrolls, 2, '状态条消失应恢复占位并贴底');
+  state.detailAtBottom = false;
+  state.detailComposerHeight = 0;
+  fallback = 120;
+  state.onAreaChange({ height: 0 }, { height: fallback + ROOM });
+  assert.equal(state.detailComposerHeight, 0, '动态栏高变化不应重复写实测高度');
+  assert.equal(scrolls, 2);
+}
+
+verifyFirstHistory(page);
+verifyComposerHeight(page);
 await verifyNavigation(page);
 await run(page, models);
 verifyComplexRows(page, helpers);
@@ -421,6 +547,13 @@ if (process.argv.includes('--self-test')) {
     assert.AssertionError, '错位时不能丢弃未变记录');
   assert.throws(() => verifyComplexRows(page.replace('this.conversationRevision++;',
     'next.body.charCodeAt(0); this.conversationRevision++;'), helpers), assert.AssertionError, '未检出逐字扫描');
+  assert.throws(() => verifyFirstHistory(page.replace('firstHistory ? 0 : 80', '80')), /首批历史/);
+  assert.throws(() => verifyFirstHistory(page.replace(
+    '      this.snapshotFlushTimer = -1;\n      this.historyFlushQueued = false;\n      const next: HubSnapshot',
+    '      this.snapshotFlushTimer = -1;\n      const next: HubSnapshot')), /清除排队标记/);
+  assert.throws(() => verifyComposerHeight(page.replace(
+    'if (Math.abs(measured - current) > 0.5) {',
+    'if (Math.abs(next - this.detailComposerHeight) > 0.5) {')), /不应写状态/);
   await assert.rejects(verifyNavigation(page.replace('    this.flushSnapshotNow();\n    if (this.snap.selectedSessionId === id)', '    if (this.snap.selectedSessionId === id)')), {code:'ERR_ASSERTION'});
   await assert.rejects(verifyNavigation(page.replace('this.hdsStack.size() === 0', 'true')), {code:'ERR_ASSERTION'});
   const mutations = [
@@ -432,7 +565,7 @@ if (process.argv.includes('--self-test')) {
     [models, 'a.pending === b.pending', 'true'],
     [page, 'oldCode !== this.chatCodeFontSize', 'false'],
     [page, 'this.hub.resumeAfterForeground()', 'this.scrollConversationToBottomNow(); this.hub.resumeAfterForeground()'],
-    [page, 'this.detailHasNew = true;', 'this.detailHasNew = false;']
+    [page, 'this.detailHasNew = true;', 'this.detailHasNew = false;'],
   ];
   for (const [source, oldText, replacement] of mutations) {
     const mutant = source.replace(oldText, replacement);
