@@ -23,6 +23,6 @@
     { "name": "desktop_workspace_r14_save_file_failed", "value": "无法保存文件" },
     { "name": "desktop_workspace_r14_copy_image_failed", "value": "无法复制图片" },
     { "name": "desktop_workspace_r14_add_file_failed", "value": "无法添加文件" },
-    { "name": "desktop_workspace_r14_menu_back", "value": "‹  返回" }
+    { "name": "desktop_workspace_r14_menu_back", "value": "返回" }
   ]
 }

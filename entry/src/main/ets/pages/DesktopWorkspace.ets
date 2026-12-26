@@ -116,7 +116,7 @@ import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mi
   FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration,
   StartupPhase, startupMarks } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems, DESKTOP_PANEL_RADIUS } from '../desktop/DesktopMenuOptions';
-import { DesktopMenuRow } from '../desktop/DesktopMenuList';
+import { DesktopMenuRow, DesktopMenuSeparator } from '../desktop/DesktopMenuList';
 import type { DesktopMenuEntry } from '../desktop/DesktopMenuList';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_PANEL, DESKTOP_TYPE_TABLE_LINE }
   from '../desktop/DesktopSurfaceTokens';
@@ -1744,6 +1744,8 @@ struct DesktopWorkspace {
   @State private sidebarInlineMenuRows: DesktopNativePluginMenuItem[] = [];
   @State private sidebarInlineMenuBranch: string = '';
   @State private sidebarInlineMenuSerial: number = -1;
+  private sidebarInlineHoverTimer: number = -1;
+  private sidebarInlineHoverId: string = '';
   @State private sidebarInlineLegacySerial: number = -1;
   @State private sidebarInlineSelectedSerial: number = -1;
   @State private sidebarInlineMenuAction: string = '';
@@ -6057,9 +6059,10 @@ struct DesktopWorkspace {
     if (context === undefined || context.serial !== serial || context.owner !== this.data ||
       this.sidebarInlineMenuSerial !== serial || this.sidebarInlineLegacySerial === serial ||
       !this.sidebarRowAvailable(context.workspace, context.id) || item.disabled) { return; }
+    this.cancelSidebarInlineHover();
     if (item.hasChildren) {
       this.sidebarInlineMenuBranch = item.id;
-      this.focusSidebarInlineBranch(serial, item.id, item.id);
+      this.focusSidebarInlineBranch(serial, item.id);
       return;
     }
     // Keep the inline host alive while the selected plugin action presents its Toast/Modal.
@@ -6068,16 +6071,51 @@ struct DesktopWorkspace {
     this.closeSidebarRowContext();
   }
 
-  private focusSidebarInlineBranch(serial: number, branch: string, parentId: string): void {
+  private cancelSidebarInlineHover(): void {
+    if (this.sidebarInlineHoverTimer >= 0) { clearTimeout(this.sidebarInlineHoverTimer); }
+    this.sidebarInlineHoverTimer = -1;
+    this.sidebarInlineHoverId = '';
+  }
+
+  private sidebarInlineMenuHover(serial: number, item: DesktopNativePluginMenuItem, hovered: boolean): void {
+    if (!hovered) {
+      if (this.sidebarInlineHoverId === item.id) { this.cancelSidebarInlineHover(); }
+      return;
+    }
+    if (!item.hasChildren || item.disabled || this.sidebarMenuKeyboard || this.keyboardModality ||
+      this.sidebarInlineHoverId === item.id) { return; }
+    this.cancelSidebarInlineHover();
+    const branch: string = this.sidebarInlineMenuBranch;
+    this.sidebarInlineHoverId = item.id;
+    this.sidebarInlineHoverTimer = setTimeout((): void => {
+      this.cancelSidebarInlineHover();
+      if (this.sidebarMenuKeyboard || this.keyboardModality || this.sidebarInlineMenuBranch !== branch) { return; }
+      const live = this.sidebarInlineMenuRowsFor(serial).find((row: DesktopNativePluginMenuItem): boolean =>
+        row.id === item.id && row.hasChildren && !row.disabled);
+      if (live !== undefined) { this.chooseSidebarInlineMenuItem(serial, live); }
+    }, 160);
+  }
+
+  private backSidebarInlineMenu(serial: number): void {
+    const branch: string = this.sidebarInlineMenuBranch;
+    if (branch.length === 0 || this.sidebarRowContext?.serial !== serial ||
+      this.sidebarInlineMenuSerial !== serial) { return; }
+    this.cancelSidebarInlineHover();
+    const parent = this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean => item.id === branch);
+    this.sidebarInlineMenuBranch = parent?.parentId ?? '';
+    this.focusSidebarInlineBranch(serial, this.sidebarInlineMenuBranch, branch);
+  }
+
+  private focusSidebarInlineBranch(serial: number, branch: string, preferredId: string = ''): void {
     this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
       if (this.sidebarRowContext?.serial !== serial || this.sidebarInlineMenuSerial !== serial ||
         this.sidebarInlineMenuBranch !== branch) { return; }
-      const first = this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
-        item.parentId === branch && !item.disabled);
-      if (first !== undefined) {
-        this.requestSidebarRowFocus('desktopSidebarInlineMenu-' + serial + '-' + first.id);
-      } else if (parentId.length > 0) {
-        this.requestSidebarRowFocus('desktopSidebarInlineMenu-' + serial + '-' + parentId);
+      const rows = this.sidebarInlineMenuRowsFor(serial);
+      const preferred = rows.find((item: DesktopNativePluginMenuItem): boolean =>
+        item.id === preferredId && !item.disabled);
+      const target = preferred ?? rows.find((item: DesktopNativePluginMenuItem): boolean => !item.disabled);
+      if (target !== undefined) {
+        this.requestSidebarRowFocus('desktopSidebarInlineMenu-' + serial + '-' + target.id);
       }
     }));
   }
@@ -6086,24 +6124,19 @@ struct DesktopWorkspace {
     if (event.type !== KeyType.Down || event.metaKey === 1 ||
       event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true ||
       this.sidebarRowContext?.serial !== serial || this.sidebarInlineMenuSerial !== serial) { return false; }
-    if (event.keyCode === KeyCode.KEYCODE_ESCAPE || event.keyCode === KeyCode.KEYCODE_DPAD_LEFT) {
-      if (this.sidebarInlineMenuBranch.length > 0) {
-        const branch = this.sidebarInlineMenuBranch;
-        const parent = this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
-          item.id === branch);
-        this.sidebarInlineMenuBranch = parent?.parentId ?? '';
-        this.focusSidebarInlineBranch(serial, this.sidebarInlineMenuBranch, branch);
-        this.requestSidebarRowFocus('desktopSidebarInlineMenu-' + serial + '-' + branch);
-        event.stopPropagation();
-        return true;
-      }
+    if ((event.keyCode === KeyCode.KEYCODE_ESCAPE || event.keyCode === KeyCode.KEYCODE_DPAD_LEFT) &&
+      this.sidebarInlineMenuBranch.length > 0) {
+      this.sidebarMenuKeyboard = true;
+      this.backSidebarInlineMenu(serial);
+      event.stopPropagation();
+      return true;
     }
     if ((event.keyCode === KeyCode.KEYCODE_DPAD_RIGHT || event.keyCode === KeyCode.KEYCODE_ENTER) &&
       item.hasChildren && !item.disabled) {
-        this.sidebarInlineMenuBranch = item.id;
-        this.focusSidebarInlineBranch(serial, item.id, item.id);
-        event.stopPropagation();
-        return true;
+      this.sidebarMenuKeyboard = true;
+      this.chooseSidebarInlineMenuItem(serial, item);
+      event.stopPropagation();
+      return true;
     }
     return false;
   }
@@ -8372,15 +8405,18 @@ struct DesktopWorkspace {
   private SidebarRowMenuBody(workspace: boolean, id: string, serial: number) {
     Menu() {
       if (this.sidebarInlineMenuSerial === serial && this.sidebarInlineMenuBranch.length > 0) {
-        MenuItem({ content: $r('app.string.desktop_workspace_r14_menu_back') }).id('desktopSidebarInlineMenuBack-' + serial)
-          .onKeyPreIme((event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial,
+        DesktopMenuRow({
+          label: this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean =>
+            item.id === this.sidebarInlineMenuBranch)?.label ?? $r('app.string.desktop_workspace_r14_menu_back'),
+          icon: $r('app.media.dsh_browser_chevron_left_outline'),
+          rowId: 'desktopSidebarInlineMenuBack-' + serial,
+          focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
+          onChoose: (): void => { this.backSidebarInlineMenu(serial); },
+          onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial,
             { id: '', parentId: '', label: '', shortcutLabel: '', commandId: '', detail: '', disabled: true,
-              checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' }))
-          .onChange((): void => {
-            const branch = this.sidebarInlineMenuBranch;
-            const parent = this.sidebarInlineMenuRows.find((item: DesktopNativePluginMenuItem): boolean => item.id === branch);
-            this.sidebarInlineMenuBranch = parent?.parentId ?? '';
-          })
+              checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' })
+        })
+        DesktopMenuSeparator()
         ForEach(this.sidebarInlineMenuRowsFor(serial), (pluginItem: DesktopNativePluginMenuItem): void => {
           DesktopMenuRow({
             label: (pluginItem.checked ? '✓  ' : '') + pluginItem.label +
@@ -8394,6 +8430,7 @@ struct DesktopWorkspace {
             focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
             rowId: 'desktopSidebarInlineMenu-' + serial + '-' + pluginItem.id,
             onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, pluginItem); },
+            onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, pluginItem, hovered),
             onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, pluginItem)
           })
         }, (pluginItem: DesktopNativePluginMenuItem): string => pluginItem.id + ':' + pluginItem.parentId + ':' +
@@ -8449,6 +8486,7 @@ struct DesktopWorkspace {
           focusRing: this.sidebarMenuKeyboard || this.keyboardModality,
           rowId: 'desktopSidebarInlineMenu-' + serial + '-' + pluginItem.id,
           onChoose: (): void => { this.chooseSidebarInlineMenuItem(serial, pluginItem); },
+          onHoverRow: (hovered: boolean): void => this.sidebarInlineMenuHover(serial, pluginItem, hovered),
           onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, pluginItem)
         })
       }, (pluginItem: DesktopNativePluginMenuItem): string => pluginItem.id + ':' + pluginItem.parentId + ':' +
@@ -8677,6 +8715,7 @@ struct DesktopWorkspace {
     let separatorCount: number = 0;
     if (branch.length > 0) {
       rowCount = 1 + pluginRows.length; // Back row plus the current nested page.
+      separatorCount = 1;
     } else {
       const baseItems: DesktopMenuEntry[] = this.sidebarRowRawItems(false, id);
       const hasLiveSessionDetails: boolean = this.pluginShellLaunchable() && this.pluginShellRowLive(false, id);
@@ -8839,6 +8878,7 @@ struct DesktopWorkspace {
   }
 
   private detachSidebarRowContext(): void {
+    this.cancelSidebarInlineHover();
     this.sidebarRowContextSerial++;
     this.sidebarRowContext = undefined;
     this.sidebarApplicationBranch = -1;

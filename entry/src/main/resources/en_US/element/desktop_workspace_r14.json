@@ -23,6 +23,6 @@
     { "name": "desktop_workspace_r14_save_file_failed", "value": "Could not save the file" },
     { "name": "desktop_workspace_r14_copy_image_failed", "value": "Could not copy the image" },
     { "name": "desktop_workspace_r14_add_file_failed", "value": "Could not add the file" },
-    { "name": "desktop_workspace_r14_menu_back", "value": "‹  Back" }
+    { "name": "desktop_workspace_r14_menu_back", "value": "Back" }
   ]
 }
