@@ -41,6 +41,7 @@ const sync = read('tools/assert-resfile-sync.mjs');
 const platformTypes = read('platform/src/main/ets/feedback/FeedbackTypes.ets');
 const controller = read('hostruntime/src/main/ets/feedback/FeedbackController.ets');
 const view = read('platform/src/main/ets/view/FeedbackView.ets');
+const aboutPanel = read('phone/src/main/ets/view/AboutPanel.ets');
 const shim = read('dshcompat/src/main/ets/WebAccountMenu.ets');
 const platformIndex = read('platform/src/main/ets/Index.ets');
 const hostIndex = read('hostruntime/src/main/ets/Index.ets');
@@ -158,6 +159,19 @@ check('FeedbackView 关闭按钮与底部主操作改用沉浸光感材质（Hds
   && view.includes('private SheetCloseTabBar()') && view.includes('private BottomActionTabBar()')
   && view.includes('private primaryActionBar()') && view.includes("Text('打开飞书反馈表单')")
   && view.includes('dragHandle: boolean') && view.includes("Text('问题反馈')"));
+check('问题反馈/关于 DSHM 标题行距浮窗顶部对齐其他浮窗（拖拽条后留 10vp）',
+  aboutPanel.includes('.margin({ top: 8, bottom: 10 })')
+  && view.includes('.margin({ top: Sp.S, bottom: 10 })')
+  && mobileShell.includes('Column({ space: 10 })'));
+check('FeedbackView 内嵌飞书表单并在附件选择时自动附带本地日志',
+  view.includes("import { webview } from '@kit.ArkWeb'")
+  && view.includes("import { uriFromPath } from '../system/FilePreview'")
+  && view.includes('Web({ src: this.webUrl, controller: this.webController })')
+  && view.includes('.javaScriptAccess(true)') && view.includes('.domStorageAccess(true)')
+  && view.includes('onShowFileSelector') && view.includes('event.result.handleFileList([uri])')
+  && view.includes('FEISHU_AUTO_ATTACH_JS') && view.includes('runJavaScript(FEISHU_AUTO_ATTACH_JS)')
+  && view.includes('private logFileUri()') && view.includes('uriFromPath(this.preview.localPath)')
+  && view.includes('private async openFormExternal()') && view.includes("Button('浏览器打开')"));
 
 // ── 纯函数与路由功能测试 ────────────────────────────────────────────────
 const fb = require(join(ROOT, 'hostcore/app/dshm-feedback.cjs'));

@@ -925,7 +925,8 @@ export struct AboutPanel {
         .borderRadius(2)
         .backgroundColor(this.txtFaint())
         .opacity(0.45)
-        .margin({ top: 8 })
+        /* 对齐其他浮窗（FeatureSheet/HostPicker 的 Column({ space: 10 })）：拖拽条到标题行留 10vp。 */
+        .margin({ top: 8, bottom: 10 })
     }
     this.Header()
     if (this.loadError.length > 0) {
