@@ -61,8 +61,16 @@ const NON_JA_LOCALES = PHONE_LOCALES.filter((l) => l !== 'ja_JP');
 const JA_BRAND_KEYS = new Set(['module_desc', 'EntryAbility_desc', 'EntryAbility_label']);
 const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
 const FULLWIDTH = /[\u3000-\u303f\uff00-\uffef]/;
-// 对应 entry 独有的 CONTROL_DEVICE、ACCESS_USER_FULL_DISK 和 CUSTOM_SCREEN_CAPTURE。
-const ENTRY_ONLY_PERM = new Set(['perm_computer_control_reason', 'perm_full_disk_reason', 'perm_screen_capture_reason']);
+// 对应 entry 独有的 CONTROL_DEVICE、ACCESS_USER_FULL_DISK、CUSTOM_SCREEN_CAPTURE，
+// 以及 permission-surface.mjs 中 entryOnlyDevDebug 的 ALLOW_USE_BM / LOCAL_DEBUG_OTHER_APPS
+//（R248-19：仅 entry/2in1 声明，tablet/phone 出现即判红）。
+const ENTRY_ONLY_PERM = new Set([
+  'perm_computer_control_reason',
+  'perm_full_disk_reason',
+  'perm_screen_capture_reason',
+  'perm_allow_use_bm_reason',
+  'perm_local_debug_other_apps_reason'
+]);
 const DESKTOP_ONLY_PERM = new Set([
   'perm_custom_sandbox_reason',
   'perm_desktop_directory_reason',
@@ -641,6 +649,33 @@ function selfTest(data) {
     for (const loc of ['base', 'en_US']) {
       c.tablet[loc] = c.tablet[loc].filter((x) => x.name !== 'perm_microphone_reason');
     }
+  }));
+  /* R248-19：ALLOW_USE_BM / LOCAL_DEBUG_OTHER_APPS 为 entry 专属，缺项或越界到 tablet/phone 均须判红。 */
+  add('R ALLOW_USE_BM 理由越界出现在 tablet', mutPerm((c) => {
+    for (const loc of ['base', 'en_US']) {
+      c.tablet[loc].push({ name: 'perm_allow_use_bm_reason', value: 'test' });
+    }
+  }));
+  add('R ALLOW_USE_BM 理由越界出现在 phone', mutPerm((c) => {
+    for (const loc of ['base', 'en_US']) {
+      c.phone[loc].push({ name: 'perm_allow_use_bm_reason', value: 'test' });
+    }
+  }));
+  add('R ALLOW_USE_BM 理由 entry 缺少英文', mutPerm((c) => {
+    c.entry.en_US = c.entry.en_US.filter((x) => x.name !== 'perm_allow_use_bm_reason');
+  }));
+  add('R LOCAL_DEBUG_OTHER_APPS 理由越界出现在 tablet', mutPerm((c) => {
+    for (const loc of ['base', 'en_US']) {
+      c.tablet[loc].push({ name: 'perm_local_debug_other_apps_reason', value: 'test' });
+    }
+  }));
+  add('R LOCAL_DEBUG_OTHER_APPS 理由越界出现在 phone', mutPerm((c) => {
+    for (const loc of ['base', 'en_US']) {
+      c.phone[loc].push({ name: 'perm_local_debug_other_apps_reason', value: 'test' });
+    }
+  }));
+  add('R LOCAL_DEBUG_OTHER_APPS 理由 entry 缺 base', mutPerm((c) => {
+    c.entry.base = c.entry.base.filter((x) => x.name !== 'perm_local_debug_other_apps_reason');
   }));
 
   let bad = 0;

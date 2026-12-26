@@ -42,6 +42,7 @@ const DEFAULT_ROOT = resolve(SCRIPT_DIR, '..');
 
 const FILES = {
   plugins: 'entry/src/main/ets/view/SettingsPlugins.ets',
+  controls: 'platform/src/main/ets/ui/ImmersiveControls.ets',
   usage: 'entry/src/main/ets/view/SettingsUsage.ets',
   pane: 'entry/src/main/ets/view/SettingsPane.ets',
   deepSeek: 'entry/src/main/ets/view/DesktopDeepSeekProvider.ets',
@@ -97,6 +98,14 @@ function expectCount(text, rel, regex, min, label, problems) {
   return true;
 }
 
+/** 取 `startMarker` 到 `endMarker` 之间的源码；任一缺失返回空串。 */
+function sliceBetween(text, startMarker, endMarker) {
+  const start = text.indexOf(startMarker);
+  if (start < 0) return '';
+  const end = text.indexOf(endMarker, start + startMarker.length);
+  return end < 0 ? text.slice(start) : text.slice(start, end);
+}
+
 /** 判断源码中某 @Watch('name') 是否挂到目标状态字段上。 */
 function watched(text, watcher, fieldPattern) {
   const re = new RegExp(`@Watch\\('${watcher}'\\)[^\\n]*${fieldPattern.source}`);
@@ -121,9 +130,11 @@ function judge(root) {
       expectMatch(t, rel,
         /TextInput\(\{ text: this\.compatPkgInput[\s\S]{0,420}?\.accessibilityText\(\$r\('app\.string\.desktop_settings_compat_title'\)\)/,
         '兼容豁免输入可访问名（复用豁免标题 key）', problems);
+      expectMatch(t, rel, /import \{ ImmersiveSwitch \} from 'platform';/,
+        '风险确认共享开关导入', problems);
       expectMatch(t, rel,
-        /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.compatAcceptRisk \}\)[\s\S]{0,260}?\.accessibilityText\(\$r\('app\.string\.desktop_settings_compat_risk_confirm'\)\)/,
-        '风险确认 Toggle 可访问名（复用风险确认 key）', problems);
+        /ImmersiveSwitch\(\{\s*isOn: this\.compatAcceptRisk,\s*accessibilityLabel: this\.resText\(\$r\('app\.string\.desktop_settings_compat_risk_confirm'\)\),\s*focusBoxStyle: desktopFocusBox\(\),\s*onChange: \(isOn: boolean\): void => \{\s*this\.compatAcceptRisk = isOn;\s*\}\s*\}\)/,
+        '风险确认使用共享 ImmersiveSwitch（复用风险确认 key 解析可访问名 / 焦点环 / 回调）', problems);
       expectCount(t, rel, /\.focusBox\(desktopFocusBox\(\)\)/g, 3,
         '安装/授予/撤销按钮共享 focusBox', problems);
       expectMatch(t, rel, /private announceMessage\(message: string\): void \{[\s\S]{0,520}?announceForAccessibilityNotInterrupt/,
@@ -140,6 +151,60 @@ function judge(root) {
       expectMatch(t, rel,
         /private compatMessageChanged\(\): void \{[\s\S]{0,320}?this\.compatMsg === this\.lastCompatAnnounced[\s\S]{0,160}?this\.announceMessage\(this\.compatMsg\)/,
         'compatMsg 单次去重播报', problems);
+    }
+  }
+
+  /* ── 1b. 共享沉浸光感开关：渲染节点的可访问名 / 开合态 / 焦点 / 键盘 ── */
+  {
+    const t = texts.controls;
+    const rel = FILES.controls;
+    if (t.length > 0) {
+      expectMatch(t, rel, /@Prop accessibilityLabel: string = '';/, '共享开关可访问名使用已解析 string', problems);
+      const enhanced = sliceBetween(t, 'if (this.accessibleFocus()) {', '} else {');
+      if (enhanced.length === 0) {
+        problems.push(`✗ ${rel}：缺带可访问名开关的渲染分支`);
+      } else {
+        expectMatch(enhanced, rel, /\.systemMaterial\(toggleMaterial\(this\.checked, this\.isDark\(\)\)\)/,
+          '渲染开关走共享 toggleMaterial（开厚/关薄）', problems);
+        expectMatch(enhanced, rel, /\.opacity\(this\.isEnabled \? 1 : 0\.45\)\s*\n\s*\.enabled\(this\.isEnabled\)/,
+          '渲染开关禁用态绑定 isEnabled', problems);
+        expectMatch(enhanced, rel, /\.accessibilityRole\(AccessibilityRoleType\.SWITCH\)/,
+          '渲染开关 SWITCH 角色', problems);
+        expectMatch(enhanced, rel, /\.accessibilityText\(this\.accessibilityLabel\)/,
+          '渲染开关把可访问名落到实际节点', problems);
+        expectMatch(enhanced, rel, /\.accessibilityChecked\(this\.checked\)/,
+          '渲染开关暴露开/关状态', problems);
+        expectMatch(enhanced, rel, /\.focusable\(this\.isEnabled\)\s*\n\s*\.tabIndex\(this\.isEnabled \? 0 : -1\)\s*\n\s*\.focusBox\(this\.focusBoxStyle !== undefined \? this\.focusBoxStyle : defaultSwitchFocusBox\(\)\)\s*\n\s*\.focusOnTouch\(false\)/,
+          '渲染开关键盘焦点链（focusable / tabIndex / 焦点环）', problems);
+        expectMatch(enhanced, rel, /\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.handleSwitchKey\(event\)\)/,
+          '渲染开关接入键盘激活', problems);
+        expectMatch(enhanced, rel,
+          /\.onClick\(\(event: ClickEvent\): void => \{\s*\n\s*if \(event\.source === SourceType\.KEY\) \{ return; \}\s*\n\s*this\.toggle\(\);\s*\n\s*\}\)/,
+          '渲染开关点击不重复触发键盘激活', problems);
+      }
+      const keyBlock = sliceBetween(t, 'private handleSwitchKey(event: KeyEvent): boolean {', 'private accentSolid()');
+      if (keyBlock.length === 0) {
+        problems.push(`✗ ${rel}：缺键盘激活处理`);
+      } else {
+        expectMatch(keyBlock, rel, /if \(!this\.isEnabled \|\| event\.type !== KeyType\.Down\) \{ return false; \}/,
+          '键盘仅 Down 且禁用不触发', problems);
+        expectMatch(keyBlock, rel, /KeyCode\.KEYCODE_SPACE[\s\S]{0,80}?KeyCode\.KEYCODE_ENTER[\s\S]{0,80}?KeyCode\.KEYCODE_NUMPAD_ENTER/,
+          'Space / Enter / 小键盘 Enter 激活', problems);
+        expectMatch(keyBlock, rel, /event\.stopPropagation\(\);\s*\n\s*this\.toggle\(\);\s*\n\s*return true;/,
+          '键盘激活消费事件且返回已处理', problems);
+        const calls = (keyBlock.match(/this\.toggle\(\);/g) ?? []).length;
+        if (calls !== 1) {
+          problems.push(`✗ ${rel}：键盘激活应只切换一次（实际 this.toggle() ${calls} 次）`);
+        }
+      }
+      const toggleBlock = sliceBetween(t, 'private toggle(): void {', 'private handleSwitchKey(');
+      expectMatch(toggleBlock, rel, /if \(!this\.isEnabled\) \{ return; \}\s*\n\s*this\.checked = !this\.checked;\s*\n\s*this\.onChange\(this\.checked\);/,
+        '统一激活入口（禁用守卫 + onChange 回调）', problems);
+      const legacy = sliceBetween(t, '} else {', '\n  }\n}\n\n/** 沉浸光感勾选框');
+      expectMatch(legacy, rel, /\.systemMaterial\(toggleMaterial\(this\.checked, this\.isDark\(\)\)\)/,
+        '默认开关呼叫方仍走共享材质', problems);
+      expectMatch(legacy, rel, /\.onClick\(\(\) => \{\s*\n\s*this\.toggle\(\);\s*\n\s*\}\)/,
+        '默认开关呼叫方点击仍走统一入口', problems);
     }
   }
 
@@ -433,9 +498,44 @@ function selfTest(sourceRoot) {
       mutate: (s) => s.replace(".accessibilityText($r('app.string.desktop_settings_plugins_install_title'))\n", ''),
     },
     {
-      name: 'SettingsPlugins 风险确认 Toggle 丢标签',
+      name: '共享开关可访问名回退 ResourceStr 联合类型',
+      fileKey: 'controls',
+      mutate: (s) => s.replace("@Prop accessibilityLabel: string = '';", "@Prop accessibilityLabel: ResourceStr = '';"),
+    },
+    {
+      name: 'SettingsPlugins 风险确认开关丢可访问名',
       fileKey: 'plugins',
-      mutate: (s) => s.replace(".accessibilityText($r('app.string.desktop_settings_compat_risk_confirm'))\n", ''),
+      mutate: (s) => s.replace("accessibilityLabel: this.resText($r('app.string.desktop_settings_compat_risk_confirm')),\n", ''),
+    },
+    {
+      name: '共享开关未把可访问名落到渲染节点',
+      fileKey: 'controls',
+      mutate: (s) => s.replace('.accessibilityText(this.accessibilityLabel)\n', ''),
+    },
+    {
+      name: '共享开关开/关状态失真',
+      fileKey: 'controls',
+      mutate: (s) => s.replace('.accessibilityChecked(this.checked)', '.accessibilityChecked(!this.checked)'),
+    },
+    {
+      name: '共享开关焦点环丢失',
+      fileKey: 'controls',
+      mutate: (s) => s.replace('.focusBox(this.focusBoxStyle !== undefined ? this.focusBoxStyle : defaultSwitchFocusBox())\n      .focusOnTouch(false)', '.focusOnTouch(false)'),
+    },
+    {
+      name: '共享开关键盘激活重复切换',
+      fileKey: 'controls',
+      mutate: (s) => s.replace('event.stopPropagation();\n    this.toggle();\n    return true;', 'event.stopPropagation();\n    this.toggle();\n    this.toggle();\n    return true;'),
+    },
+    {
+      name: '共享开关点击未屏蔽键盘源（重复激活）',
+      fileKey: 'controls',
+      mutate: (s) => s.replace('if (event.source === SourceType.KEY) { return; }\n        this.toggle();', 'this.toggle();'),
+    },
+    {
+      name: '共享开关禁用态失效',
+      fileKey: 'controls',
+      mutate: (s) => s.replace('.opacity(this.isEnabled ? 1 : 0.45)\n      .enabled(this.isEnabled)', '.opacity(this.isEnabled ? 1 : 0.45)\n      .enabled(true)'),
     },
     {
       name: 'SettingsPlugins installMsg 丢 @Watch 播报',

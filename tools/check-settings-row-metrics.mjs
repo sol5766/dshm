@@ -61,6 +61,7 @@ const FILES = {
   shortcut: 'entry/src/main/ets/desktop/DesktopShortcutDialog.ets',
   language: 'entry/src/main/ets/desktop/DesktopLanguagePreference.ets',
   transcript: 'entry/src/main/ets/desktop/DesktopTranscriptPreferences.ets',
+  controls: 'platform/src/main/ets/ui/ImmersiveControls.ets',
 };
 
 function loadSources(root) {
@@ -267,8 +268,20 @@ function checkGeneralSettingMetrics(texts, problems) {
     '行底分隔按 divider + l2（W:PreferenceRow.module.css:6-9）', problems);
 
   // fields 兜底行控件能力保留（不得因收口装饰而删掉）。
-  expectMatch(block, rel, /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.item\.boolValue \}\)\.systemMaterial\(this\.rowMaterial\)/,
-    'fields TOGGLE 开关保留', problems);
+  expectMatch(block, rel, /ImmersiveSwitch\(\{\s*isOn: this\.item\.boolValue,\s*isEnabled: !this\.item\.readOnly,\s*accessibilityLabel: this\.labelOf\(this\.item\),\s*focusBoxStyle: desktopFocusBox\(\),\s*onChange: \(on: boolean\): void => \{[\s\S]{0,180}?if \(on === this\.item\.boolValue\) \{ return; \}[\s\S]{0,90}?this\.onToggleSetting\(this\.item\.key, on\);/,
+    'fields TOGGLE 使用共享 ImmersiveSwitch（isOn / isEnabled / 可访问名 / 焦点环 / 同值跳过回调）', problems);
+  expectMatch(text, rel, /import \{ controlMaterial, ImmersiveSwitch \} from 'platform';/,
+    'fields TOGGLE 共享开关导入', problems);
+  // 共享开关本体：开厚/关薄系统材质、禁用态与唯一激活入口（默认分支保持旧呼叫方兼容）。
+  const controlsRel = FILES.controls;
+  const switchEnhanced = sliceBetween(texts.controls, 'if (this.accessibleFocus()) {', '} else {');
+  expectMatch(switchEnhanced, controlsRel, /\.systemMaterial\(toggleMaterial\(this\.checked, this\.isDark\(\)\)\)/,
+    '共享开关统一走 toggleMaterial（开厚/关薄）', problems);
+  expectMatch(switchEnhanced, controlsRel, /\.opacity\(this\.isEnabled \? 1 : 0\.45\)\s*\n\s*\.enabled\(this\.isEnabled\)/,
+    '共享开关禁用态绑定 isEnabled（透明度 + enabled）', problems);
+  const switchToggle = sliceBetween(texts.controls, 'private toggle(): void {', 'private handleSwitchKey(');
+  expectMatch(switchToggle, controlsRel, /if \(!this\.isEnabled\) \{ return; \}\s*\n\s*this\.checked = !this\.checked;\s*\n\s*this\.onChange\(this\.checked\);/,
+    '共享开关统一激活入口（禁用守卫 + onChange 回调）', problems);
   expectMatch(block, rel, /\.constraintSize\(\{ minWidth: 96, maxWidth: 240, minHeight: 34 \}\)[\s\S]{0,280}?\.padding\(\{ left: 12, right: 12 \}\)[\s\S]{0,200}?\.borderRadius\(Radius\.M\)/,
     'fields CHOICE 34 高 / 0 12 / radius-md 盒保留（W:fields.module.css:115-125）', problems);
   expectMatch(block, rel, /\.constraintSize\(\{ maxWidth: 216, minHeight: 34 \}\)[\s\S]{0,240}?\.padding\(\{ left: 12, right: 12 \}\)/,
@@ -675,6 +688,36 @@ function selfTest(sourceRoot) {
       mutate: (text) => replaceOnce(text,
         "app.color.desktop_hairline_l2",
         'sys.color.comp_divider'),
+    },
+    {
+      name: '㉓ fields TOGGLE 丢掉禁用态绑定',
+      fileKey: 'row',
+      mutate: (text) => replaceOnce(text, 'isEnabled: !this.item.readOnly,', 'isEnabled: true,'),
+    },
+    {
+      name: '㉔ fields TOGGLE 丢可访问名',
+      fileKey: 'row',
+      mutate: (text) => replaceOnce(text, 'accessibilityLabel: this.labelOf(this.item),', "accessibilityLabel: '',"),
+    },
+    {
+      name: '㉕ fields TOGGLE 丢同值回显守卫',
+      fileKey: 'row',
+      mutate: (text) => replaceOnce(text, 'if (on === this.item.boolValue) { return; }', 'if (false) { return; }'),
+    },
+    {
+      name: '㉖ 共享开关材质态失真（固定关档）',
+      fileKey: 'controls',
+      mutate: (text) => replaceOnce(text, 'toggleMaterial(this.checked, this.isDark())', 'toggleMaterial(false, this.isDark())'),
+    },
+    {
+      name: '㉗ 共享开关禁用态失效',
+      fileKey: 'controls',
+      mutate: (text) => replaceOnce(text, '.enabled(this.isEnabled)', '.enabled(true)'),
+    },
+    {
+      name: '㉘ 共享开关回调绕过禁用守卫',
+      fileKey: 'controls',
+      mutate: (text) => replaceOnce(text, 'if (!this.isEnabled) { return; }', ''),
     },
   ];
 

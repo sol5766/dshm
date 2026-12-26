@@ -12,10 +12,13 @@ import { HostStore, installScopedWebDownloadDelegate, openExternalUrl } from 'pl
 import { desktopWorkspaceSkinStorageSignalScript, DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT,
   DESKTOP_WORKSPACE_SKIN_STORAGE_SIGNAL_PREFIX } from './DesktopWorkspaceSkinScript';
 import { DesktopShortcutRow, desktopShortcutLabels } from './DesktopShortcuts';
-import { Fs, Radius } from 'appstate';
+import { Fs, Lh, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
+import { DESKTOP_SUBMENU_SIDE_RIGHT, DESKTOP_SUBMENU_SIDE_INLINE, DESKTOP_SUBMENU_VIEWPORT_EDGE,
+  DesktopSubmenuPlacement, DesktopSubmenuRect, placeDesktopSubmenu } from './DesktopSubmenuLayout';
+import { desktopLauncherIcon } from './DesktopLauncherIcons';
 import { DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS, DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
   DESKTOP_SETTINGS_LITE_TIMING_BUDGET, desktopSettingsLiteAuthCookieUrl,
   desktopSettingsLiteAuthExchangeUrl, desktopSettingsLiteEnabled, desktopSettingsLocaleRouteUrl, desktopSettingsLiteReason,
@@ -2978,6 +2981,16 @@ export struct DesktopNativePluginSurface {
   /** 原生菜单的焦点 / 悬停行，用于高亮与键盘导航。 */
   @State private menuFocus: string = '';
   @State private menuHover: string = '';
+  /** 子菜单侧向落位所需的浮层视口尺寸与每层卡片实测高度（未测到前退回内联钻取）。 */
+  @State private menuViewportWidth: number = 0;
+  @State private menuViewportHeight: number = 0;
+  @State private menuLevelHeights: number[] = [];
+  /** 指针悬停展开子菜单的定时器与目标行；触摸输入只认点按，不触发悬停展开。 */
+  private menuHoverTimer: number = -1;
+  private menuHoverPendingId: string = '';
+  private menuPointerTouch: boolean = false;
+  /** 打开当前子菜单的父行在父卡片内的纵向偏移（vp）：子卡片顶部对齐该行，未测到时为 0。 */
+  private menuSubmenuRowOffset: number = 0;
   /** 页面给出 `menu-empty` 时只自动退回原版菜单一次，避免重启循环。 */
   private originalFallbackOnce: boolean = false;
   private shellUrl: string = 'about:blank';
@@ -3196,6 +3209,7 @@ export struct DesktopNativePluginSurface {
     this.resetCommandMenuSearchLocal();
     this.cancelSurfaceHandshake();
     this.clearLiteSettingsDeadline();
+    this.cancelMenuHoverOpen();
     // R59-1：销毁时撤销 cookie 预置硬超时并取消在途请求，避免迟到回调触碰已销毁组件。
     this.clearLiteAuthDeadline();
     this.abortLiteAuthRequest();
@@ -4865,6 +4879,7 @@ export struct DesktopNativePluginSurface {
 
   private restart(): void {
     this.resetCommandMenuSearchLocal();
+    this.cancelMenuHoverOpen();
     // R51-4：每轮重启先撤销 lite 期限与「正在尝试」标记；`liteSettingsExhausted` 保留
     // （回退后的重启直接走原地址，不循环；换 launchUrl / lite 地址变化才复位）。
     this.clearLiteSettingsDeadline();
@@ -4983,6 +4998,9 @@ export struct DesktopNativePluginSurface {
     this.menuPath = [];
     this.menuFocus = '';
     this.menuHover = '';
+    this.cancelMenuHoverOpen();
+    this.menuLevelHeights = [];
+    this.menuSubmenuRowOffset = 0;
     this.originalFallbackOnce = false;
     // 重启即整轮作废：侧槽动作令牌不能跨文档重放，预留宽度归零，父级收回原生空位。
     this.inputOverlayRightCaptureToken = '';
@@ -9093,10 +9111,18 @@ export struct DesktopNativePluginSurface {
     if (nowVisible && !wasVisible) {
       this.menuPath = [];
       this.menuFocus = '';
+      this.menuLevelHeights = [];
+      this.menuSubmenuRowOffset = 0;
+      this.cancelMenuHoverOpen();
+      this.menuPointerTouch = false;
       this.scheduleMenuFocus();
     } else if (!nowVisible && this.menuPath.length > 0) {
       this.menuPath = [];
       this.menuFocus = '';
+      this.menuHover = '';
+      this.menuLevelHeights = [];
+      this.menuSubmenuRowOffset = 0;
+      this.cancelMenuHoverOpen();
     }
     this.applyCommandSearchSnapshot(snapshot);
     if (snapshot.closeRequested) {
@@ -9900,6 +9926,9 @@ export struct DesktopNativePluginSurface {
     this.menuPath = [];
     this.menuFocus = '';
     this.menuHover = '';
+    this.cancelMenuHoverOpen();
+    this.menuLevelHeights = [];
+    this.menuSubmenuRowOffset = 0;
     this.originalFallbackOnce = false;
     this.resetCommandMenuSearchLocal();
     this.surfaceState = STATE_FAILED;
@@ -9978,6 +10007,254 @@ export struct DesktopNativePluginSurface {
     return rows;
   }
 
+  /** 子菜单卡片宽度：与原生菜单卡片同宽（紧凑 208 / 常规 232）。 */
+  private menuCardWidth(): number {
+    return this.compact ? 208 : 232;
+  }
+
+  /** 指定父级下的可见行（与 currentMenuItems 同一套孤儿行口径；不改动既有投影入口）。 */
+  private menuItemsForParent(parent: string): DesktopNativePluginMenuItem[] {
+    const known: Set<string> = new Set<string>();
+    for (let i = 0; i < this.menuItems.length; i++) {
+      known.add(this.menuItems[i].id);
+    }
+    const rows: DesktopNativePluginMenuItem[] = [];
+    for (let i = 0; i < this.menuItems.length; i++) {
+      const item: DesktopNativePluginMenuItem = this.menuItems[i];
+      const orphan: boolean = item.parentId.length === 0 || !known.has(item.parentId);
+      if (parent.length === 0 ? orphan : item.parentId === parent) {
+        rows.push(item);
+      }
+    }
+    return rows;
+  }
+
+  /** 第 level 张菜单卡片（0 = 顶层，n = menuPath[n-1] 的子级）对应的父 id。 */
+  private menuLevelParent(level: number): string {
+    if (level <= 0 || this.menuPath.length === 0) {
+      return '';
+    }
+    const index: number = level - 1 < this.menuPath.length ? level - 1 : this.menuPath.length - 1;
+    return this.menuPath[index];
+  }
+
+  /** 第 level 张卡片渲染的行；侧向链路与内联钻取共用同一套 parentId 过滤。 */
+  private menuLevelRows(level: number): DesktopNativePluginMenuItem[] {
+    return this.menuItemsForParent(this.menuLevelParent(level));
+  }
+
+  private menuLevelHeight(level: number): number {
+    return level >= 0 && level < this.menuLevelHeights.length ? this.menuLevelHeights[level] : 0;
+  }
+
+  private syncMenuLevelHeight(level: number, height: number): void {
+    if (level < 0 || height <= 0) {
+      return;
+    }
+    const next: number[] = this.menuLevelHeights.slice();
+    while (next.length <= level) {
+      next.push(0);
+    }
+    if (Math.abs(next[level] - height) < 0.5) {
+      return;
+    }
+    next[level] = height;
+    this.menuLevelHeights = next;
+  }
+
+  /** 顶层菜单卡片在浮层视口内的 x：沿用既有的右上角 12vp 边距。 */
+  private menuRootCardX(): number {
+    if (this.menuViewportWidth <= 0) {
+      return 0;
+    }
+    const edge: number = DESKTOP_SUBMENU_VIEWPORT_EDGE;
+    return Math.max(edge, this.menuViewportWidth - edge - this.menuCardWidth());
+  }
+
+  /** 逐层计算每张卡片的落位：一侧放不下时换更宽裕的一侧，两侧都窄则整条链路退回内联钻取。 */
+  private menuSideCardPlacement(level: number): DesktopSubmenuPlacement {
+    const cardWidth: number = this.menuCardWidth();
+    let x: number = this.menuRootCardX();
+    let y: number = 56;
+    if (level <= 0) {
+      return { inline: false, side: '', x: x, y: y };
+    }
+    for (let k = 1; k <= level; k++) {
+      const parentRect: DesktopSubmenuRect = { x: x, y: y, width: cardWidth, height: this.menuLevelHeight(k - 1) };
+      const placement: DesktopSubmenuPlacement = placeDesktopSubmenu(parentRect, this.menuViewportWidth,
+        this.menuViewportHeight, cardWidth, this.menuLevelHeight(k),
+        k === this.menuPath.length ? this.menuSubmenuRowOffset : 0);
+      if (placement.inline) {
+        return { inline: true, side: DESKTOP_SUBMENU_SIDE_INLINE, x: x, y: y };
+      }
+      x = placement.x;
+      y = placement.y;
+    }
+    return { inline: false, side: DESKTOP_SUBMENU_SIDE_RIGHT, x: x, y: y };
+  }
+
+  private menuSideCardX(level: number): number {
+    return this.menuSideCardPlacement(level).x;
+  }
+
+  private menuSideCardY(level: number): number {
+    return this.menuSideCardPlacement(level).y;
+  }
+
+  private menuSideLevels(): number[] {
+    const levels: number[] = [];
+    for (let i = 0; i <= this.menuPath.length; i++) {
+      levels.push(i);
+    }
+    return levels;
+  }
+
+  /** 侧向子菜单是否可用：视口已测量，且链路每层都能在左侧或右侧完整放下整张卡片。 */
+  private menuSideFlyoutActive(): boolean {
+    if (this.menuPath.length === 0 || this.menuViewportWidth <= 0 || this.menuViewportHeight <= 0) {
+      return false;
+    }
+    return !this.menuSideCardPlacement(this.menuPath.length).inline;
+  }
+
+  /** 行所在层级（顶层 = 0）；按 parentId 逐级回算，避免把子菜单行误当顶层。 */
+  private menuLevelOfItem(item: DesktopNativePluginMenuItem): number {
+    let level: number = 0;
+    let current: DesktopNativePluginMenuItem | undefined = item;
+    let guard: number = 0;
+    while (current !== undefined && current.parentId.length > 0 && guard < this.menuItems.length) {
+      const parent: DesktopNativePluginMenuItem | undefined = this.menuItemById(current.parentId);
+      if (parent === undefined) {
+        break;
+      }
+      level++;
+      current = parent;
+      guard++;
+    }
+    return level;
+  }
+
+  /** 从顶层到该父行的完整展开路径；父行本身也可从子级进入（保留祖先链）。 */
+  private menuPathForItem(item: DesktopNativePluginMenuItem): string[] {
+    const chain: string[] = [item.id];
+    let current: DesktopNativePluginMenuItem | undefined = item;
+    let guard: number = 0;
+    while (current !== undefined && current.parentId.length > 0 && guard < this.menuItems.length) {
+      const parent: DesktopNativePluginMenuItem | undefined = this.menuItemById(current.parentId);
+      if (parent === undefined || chain.indexOf(parent.id) >= 0) {
+        break;
+      }
+      chain.unshift(parent.id);
+      current = parent;
+      guard++;
+    }
+    return chain;
+  }
+
+  private cancelMenuHoverOpen(): void {
+    if (this.menuHoverTimer !== -1) {
+      clearTimeout(this.menuHoverTimer);
+      this.menuHoverTimer = -1;
+    }
+    this.menuHoverPendingId = '';
+  }
+
+  /**
+   * 记下打开子菜单的父行在父卡片内的纵向偏移：子卡片顶部对齐该行（Menu `.submenu` 的
+   * row-offset 锚点），行超出视口底部时由 placeDesktopSubmenu 夹取。量不到时退回 0（卡片顶部）。
+   */
+  private captureMenuRowOffset(rowId: string, parentLevel: number): void {
+    try {
+      const ui = this.getUIContext();
+      const components = ui.getComponentUtils();
+      const cardId: string = this.menuSideFlyoutActive() ?
+        'desktopNativePluginMenuSide-' + parentLevel : 'desktopNativePluginMenuRoot';
+      const card = components.getRectangleById(cardId);
+      const row = components.getRectangleById(this.menuRowId(rowId));
+      const offset: number = ui.px2vp(Number(row.windowOffset.y) - Number(card.windowOffset.y));
+      this.menuSubmenuRowOffset = offset > 0 ? offset : 0;
+    } catch (_) {
+      this.menuSubmenuRowOffset = 0;
+    }
+  }
+
+  private scheduleMenuHoverOpen(id: string): void {
+    if (this.menuHoverPendingId === id && this.menuHoverTimer !== -1) {
+      return;
+    }
+    this.cancelMenuHoverOpen();
+    this.menuHoverPendingId = id;
+    this.menuHoverTimer = setTimeout((): void => {
+      this.menuHoverTimer = -1;
+      const pending: string = this.menuHoverPendingId;
+      this.menuHoverPendingId = '';
+      if (!this.alive || pending !== id || this.menuPointerTouch) {
+        return;
+      }
+      const live: DesktopNativePluginMenuItem | undefined = this.menuItemById(id);
+      if (live === undefined || live.disabled || !live.hasChildren) {
+        return;
+      }
+      if (this.commandMenuSearchVisible() && this.commandSearchFocused) {
+        return;
+      }
+      if (this.commandMenuMode() && !this.commandMenuSearchSynced()) {
+        return;
+      }
+      this.captureMenuRowOffset(live.id, Math.min(this.menuPath.length, this.menuLevelOfItem(live)));
+      this.menuPath = this.menuPathForItem(live);
+    }, 160);
+  }
+
+  /**
+   * 子菜单悬停展开：仅桌面指针（鼠标 / 触控板）触发；触摸输入只认点按，
+   * 避免触摸抬起后的 hover 事件误展开。搜索框聚焦时沿用既有高亮同步，不抢层层级。
+   */
+  private onNativeMenuRowHover(item: DesktopNativePluginMenuItem, hovered: boolean): void {
+    if (!hovered) {
+      if (this.menuHoverPendingId === item.id) {
+        this.cancelMenuHoverOpen();
+      }
+      return;
+    }
+    if (item.disabled) {
+      return;
+    }
+    if (this.commandMenuSearchVisible() && this.commandSearchFocused) {
+      this.cancelMenuHoverOpen();
+      return;
+    }
+    const level: number = this.menuLevelOfItem(item);
+    if (item.hasChildren) {
+      if (this.menuPath.length > level && this.menuPath[level] === item.id) {
+        this.cancelMenuHoverOpen();
+        return;
+      }
+      this.scheduleMenuHoverOpen(item.id);
+      return;
+    }
+    this.cancelMenuHoverOpen();
+    if (this.menuPointerTouch) {
+      return;
+    }
+    if (this.menuPath.length > level) {
+      this.menuPath = this.menuPath.slice(0, level);
+      this.menuFocus = '';
+    }
+  }
+
+  private noteMenuTouchDown(): void {
+    this.menuPointerTouch = true;
+    this.cancelMenuHoverOpen();
+  }
+
+  private noteMenuMouseEvent(event: MouseEvent): void {
+    if (event.action === MouseAction.Move && (event.source === SourceType.Mouse ||
+      event.sourceTool === SourceTool.MOUSE || event.sourceTool === SourceTool.TOUCHPAD)) {
+      this.menuPointerTouch = false;
+    }
+  }
+
   /** 菜单模型换新后，丢掉已经消失的父级，避免停在空层级。 */
   private pruneMenuPath(): void {
     if (this.menuPath.length === 0) {
@@ -10015,7 +10292,9 @@ export struct DesktopNativePluginSurface {
     if (item.disabled || !item.hasChildren) {
       return;
     }
-    this.menuPath = this.menuPath.concat([item.id]);
+    this.cancelMenuHoverOpen();
+    this.captureMenuRowOffset(item.id, Math.min(this.menuPath.length, this.menuLevelOfItem(item)));
+    this.menuPath = this.menuPathForItem(item);
     this.menuFocus = '';
     this.menuHover = '';
     this.scheduleMenuFocus();
@@ -10025,10 +10304,37 @@ export struct DesktopNativePluginSurface {
     if (this.menuPath.length === 0) {
       return;
     }
+    this.cancelMenuHoverOpen();
+    const parentId: string = this.menuPath[this.menuPath.length - 1];
     this.menuPath = this.menuPath.slice(0, this.menuPath.length - 1);
+    this.menuLevelHeights = this.menuLevelHeights.slice(0, this.menuPath.length + 1);
     this.menuFocus = '';
     this.menuHover = '';
-    this.scheduleMenuFocus();
+    this.scheduleMenuFocusRow(parentId);
+  }
+
+  /** 子菜单返回后把焦点落回真正打开它的父行；父行已消失 / 禁用再退回既有首行兜底。 */
+  private scheduleMenuFocusRow(rowId: string): void {
+    if (this.inlineActionMenuMode()) {
+      return;
+    }
+    setTimeout((): void => {
+      if (!this.alive || (this.overlayVisible && this.overlayInteractive) ||
+        (!this.menuRowsVisible() && !this.commandMenuMode())) {
+        return;
+      }
+      if (this.commandSearchInitialFocusPending) {
+        return;
+      }
+      if (this.commandSearchFocused && this.commandMenuSearchVisible()) {
+        return;
+      }
+      const item: DesktopNativePluginMenuItem | undefined = this.menuItemById(rowId);
+      if (item !== undefined && !item.disabled && this.requestMenuFocus(this.menuRowId(rowId))) {
+        return;
+      }
+      this.scheduleMenuFocus();
+    }, 80);
   }
 
   private requestMenuFocus(id: string): boolean {
@@ -10242,18 +10548,30 @@ export struct DesktopNativePluginSurface {
       return false;
     }
     const key: number = event.keyCode;
+    // 行闭包可能来自上一份快照：键盘动作一律按 id 取实时行，禁用 / 子菜单标记都以最新模型为准。
+    const live: DesktopNativePluginMenuItem = this.menuItemById(item.id) ?? item;
     if (key === KeyCode.KEYCODE_ENTER || key === KeyCode.KEYCODE_NUMPAD_ENTER ||
       key === KeyCode.KEYCODE_SPACE) {
-      this.activateMenuRow(item);
+      this.activateMenuRow(live);
       event.stopPropagation();
       return true;
     }
-    if (key === KeyCode.KEYCODE_DPAD_RIGHT && item.hasChildren) {
-      this.enterMenu(item);
+    if (key === KeyCode.KEYCODE_DPAD_RIGHT && live.hasChildren) {
+      this.enterMenu(live);
       event.stopPropagation();
       return true;
     }
     if (key === KeyCode.KEYCODE_ESCAPE || key === KeyCode.KEYCODE_DPAD_LEFT) {
+      const sideActive: boolean = this.menuSideFlyoutActive();
+      const level: number = sideActive ? this.menuLevelOfItem(live) : this.menuPath.length;
+      if (sideActive && this.menuPath.length > level) {
+        // 当前卡片仍有更深子菜单（侧向链路）：只收起更深层级，焦点留在实际所在行。
+        this.cancelMenuHoverOpen();
+        this.menuPath = this.menuPath.slice(0, level);
+        this.menuFocus = live.id;
+        event.stopPropagation();
+        return true;
+      }
       if (this.menuPath.length > 0) {
         this.backMenu();
         event.stopPropagation();
@@ -10271,8 +10589,9 @@ export struct DesktopNativePluginSurface {
       key !== KeyCode.KEYCODE_MOVE_HOME && key !== KeyCode.KEYCODE_MOVE_END) {
       return false;
     }
-    const rows: DesktopNativePluginMenuItem[] = this.currentMenuItems();
-    if (rows[index] === undefined || rows[index].id !== item.id || item.disabled) {
+    const rows: DesktopNativePluginMenuItem[] = this.menuSideFlyoutActive() ?
+      this.menuLevelRows(this.menuLevelOfItem(live)) : this.currentMenuItems();
+    if (rows[index] === undefined || rows[index].id !== live.id || live.disabled) {
       return false;
     }
     const enabled: number[] = [];
@@ -11500,7 +11819,29 @@ export struct DesktopNativePluginSurface {
       case 'session-log-download.feedback':
         return $r('app.media.dsh_feedback_paper_plane_outline');
       default:
-        return undefined;
+        // 已知内置图标键复用加号菜单的原生图标映射；未知键 / 空键仍返回 undefined（保持无图标）。
+        return desktopLauncherIcon(key);
+    }
+  }
+
+  /** 仅单色描线模板图标叠加原生菜单着色；非模板或未知键保持原色 / 无图标。 */
+  private menuIconTemplate(key: string): boolean {
+    switch (key) {
+      case 'workspace.copy':
+      case 'session-log-download.copy':
+      case 'session-log-download.download':
+      case 'session-log-download.feedback':
+      case 'file':
+      case 'goal':
+      case 'plan':
+      case 'feedback':
+      case 'compact':
+      case 'permission':
+      case 'model':
+      case 'export':
+        return true;
+      default:
+        return false;
     }
   }
 
@@ -11519,6 +11860,10 @@ export struct DesktopNativePluginSurface {
           // WebUI `Menu.module.css:335-338` `.check`：check 符用 label-primary，不用品牌蓝。
           Text('✓').width(14).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no')
+        } else if (this.menuIcon(item.iconKey) !== undefined && this.menuIconTemplate(item.iconKey)) {
+          Image(this.menuIcon(item.iconKey)).width(14).height(14)
+            .supportSvg2(true).draggable(false)
+            .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
         } else if (this.menuIcon(item.iconKey) !== undefined) {
           Image(this.menuIcon(item.iconKey)).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
@@ -11551,8 +11896,10 @@ export struct DesktopNativePluginSurface {
             .key('desktopNativePluginMenuShortcut-' + item.id)
         }
         if (item.hasChildren) {
+          // WebUI `MenuRow.tsx` 尾随 chevron 与勾共用 `.check`（14px、label-primary），不是菜单图标灰。
           Image($r('app.media.dsh_browser_chevron_right_outline')).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_surface_label_primary'))
         }
       }
       .width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
@@ -11583,12 +11930,17 @@ export struct DesktopNativePluginSurface {
         this.menuHover = '';
       }
       this.onCommandMenuRowHover(item, hovered);
+      this.onNativeMenuRowHover(item, hovered);
     })
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) { this.noteMenuTouchDown(); }
+    })
+    .onMouse((event: MouseEvent): void => { this.noteMenuMouseEvent(event); })
     .onFocus((): void => { this.menuFocus = item.id; })
     .onBlur((): void => {
       if (this.menuFocus === item.id) { this.menuFocus = ''; }
     })
-    .onClick((): void => { this.activateMenuRow(item); })
+    .onClick((): void => { this.activateMenuRow(this.menuItemById(item.id) ?? item); })
     .onKeyEvent((event: KeyEvent): boolean => this.menuKey(event, item, index))
   }
 
@@ -11596,8 +11948,10 @@ export struct DesktopNativePluginSurface {
   @Builder
   private nativeMenuBackRow() {
     Row({ space: 6 }) {
+      // WebUI SubmenuPanel 返回行的领先 chevron 走 `.check`（14px、label-primary）。
       Image($r('app.media.dsh_browser_chevron_left_outline')).width(14).height(14)
         .supportSvg2(true).draggable(false).accessibilityLevel('no')
+        .colorFilter($r('app.color.desktop_surface_label_primary'))
       Text($r('app.string.desktop_native_plugin_menu_back'))
         .layoutWeight(1).maxLines(1).fontSize(Fs.COMPACT).lineHeight(20)
         .fontColor($r('sys.color.font_primary'))
@@ -11782,6 +12136,7 @@ export struct DesktopNativePluginSurface {
       }
     }
     .width(this.compact ? 208 : 232)
+    .id('desktopNativePluginMenuRoot')
     // WebUI 的 `.list` 是 `padding: 4px` + `border: 0.5px solid border-l1`
     // （Menu.module.css:7-11,15），外沿那圈 l4 描边由 prominent elevation 的 stroke
     // 承担——ArkUI 只能画一层描边，这里保留内沿 l1，外沿记作平台限制。
@@ -11796,6 +12151,73 @@ export struct DesktopNativePluginSurface {
       $r('app.string.desktop_native_plugin_commands_title') : $r('app.string.desktop_native_plugin_shell_title'))
   }
 
+  /**
+   * 侧向子菜单卡片：行 / 材质 / 圆角 / 阴影与主卡片完全同源，仅落位改由 DesktopSubmenuLayout 计算。
+   * 最深层卡片承接提示、分割线与关闭 / 原版菜单兜底行，保证这些控件全屏只有一份、焦点 id 不重复。
+   */
+  @Builder
+  private nativeMenuSideCard(level: number) {
+    Column({ space: 2 }) {
+      if (level === 0 && this.commandMenuSearchVisible()) {
+        this.commandMenuSearchRow()
+      }
+      if (this.menuRowsVisible() && (!this.fileActionsMode() || this.menuItems.length > 0)) {
+        Scroll() {
+          Column({ space: 0 }) {
+            ForEach(this.menuLevelRows(level), (item: DesktopNativePluginMenuItem, index: number): void => {
+              this.nativeMenuRow(this.menuItemById(item.id) ?? item, index)
+            }, (item: DesktopNativePluginMenuItem): string => item.id)
+          }.width('100%')
+        }
+        .width('100%').constraintSize({ maxHeight: 360 })
+        .scrollBar(BarState.Off)
+        if (level === this.menuPath.length && this.notice.length > 0) {
+          Text(this.notice).width('100%').fontSize(Fs.MICRO)
+            .fontColor($r('app.color.desktop_state_error_primary'))
+            .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+        }
+        if (level === this.menuPath.length) {
+          Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
+            .margin({ left: 8, right: 8, top: 3, bottom: 3 })
+        }
+      } else if (level === this.menuPath.length &&
+        (this.commandMenuMode() || this.thirdPartyMenuOnly) && this.surfaceState === STATE_READY) {
+        Text(this.fileActionsMode() && this.notice.length > 0 ? this.notice : this.emptyRes()).width('100%').fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
+          .fontColor($r('sys.color.font_tertiary')).padding({ left: 8, right: 8, top: 8, bottom: 8 })
+      }
+      if (level === this.menuPath.length) {
+        if (this.commandMenuMode() || (this.nativeMenuMode() && this.thirdPartyMenuOnly)) {
+          this.commandMenuCloseRow()
+        }
+        if (!this.commandMenuMode() && !this.thirdPartyMenuOnly) {
+          this.nativeMenuFallbackRow()
+        }
+      }
+    }
+    .width(this.menuCardWidth())
+    .id('desktopNativePluginMenuSide-' + level)
+    .padding(4)
+    .backgroundColor($r('app.color.desktop_surface_menu_fill'))
+    .backdropBlur(DESKTOP_MENU_BLUR)
+    .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l1') })
+    .borderRadius(DESKTOP_RADIUS_LG)
+    .shadow({ radius: 20, offsetX: 0, offsetY: DESKTOP_ELEVATION_PANEL_OFFSET_Y,
+      color: $r('app.color.desktop_surface_shadow_prominent') })
+    .position({ x: this.menuSideCardX(level), y: this.menuSideCardY(level) })
+    .onAreaChange((_previous: Area, area: Area): void => {
+      this.syncMenuLevelHeight(level, Number(area.height));
+    })
+    .accessibilityDescription(this.commandMenuMode() && !this.fileActionsMode() ?
+      $r('app.string.desktop_native_plugin_commands_title') : $r('app.string.desktop_native_plugin_shell_title'))
+  }
+
+  @Builder
+  private nativeMenuSideCards() {
+    ForEach(this.menuSideLevels(), (level: number): void => {
+      this.nativeMenuSideCard(level)
+    }, (level: number): string => 'desktopNativePluginMenuSide-' + level)
+  }
+
   /** 原生菜单 / 命令投影共用浮层的可见性：两者各自沿用既有的可见性判定。 */
   private menuOverlayVisible(): boolean {
     return this.nativeMenuMode() ? this.nativeMenuVisible() : this.commandMenuVisible();
@@ -11804,25 +12226,38 @@ export struct DesktopNativePluginSurface {
   /**
    * 原生菜单 / 命令投影共用浮层：卡片外按下即关闭且不会落到下层，卡片内的原生行仍照常响应。
    * 本层绘制在原版 Web 之下，页面提示 / 弹窗可交互时继续由 webHitTest 交给页面接管。
+   * 有余量时子菜单沿父卡片侧向展开；两侧都放不下时退回 nativeMenuCard 的内联钻取视图。
    */
   @Builder
   private menuOverlay() {
     if (this.menuOverlayVisible()) {
-      Stack({ alignContent: Alignment.TopEnd }) {
+      Stack({ alignContent: Alignment.TopStart }) {
         Column()
           .width('100%').height('100%')
           .accessibilityLevel('no')
           .onClick((): void => {
             this.onClose();
           })
-        Stack({ alignContent: Alignment.TopEnd }) {
-          this.nativeMenuCard()
+        if (this.menuSideFlyoutActive()) {
+          this.nativeMenuSideCards()
+        } else {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            this.nativeMenuCard()
+          }
+          .width('100%').height('100%')
+          .padding({ top: 56, right: 12, bottom: 12 })
+          .hitTestBehavior(HitTestMode.Transparent)
         }
-        .width('100%').height('100%')
-        .padding({ top: 56, right: 12, bottom: 12 })
-        .hitTestBehavior(HitTestMode.Transparent)
       }
       .width('100%').height('100%')
+      .onAreaChange((_previous: Area, area: Area): void => {
+        const width: number = Number(area.width);
+        const height: number = Number(area.height);
+        if (width > 0 && height > 0 && (this.menuViewportWidth !== width || this.menuViewportHeight !== height)) {
+          this.menuViewportWidth = width;
+          this.menuViewportHeight = height;
+        }
+      })
     }
   }
 

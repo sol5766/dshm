@@ -543,6 +543,9 @@ const PLUGIN_COMPAT_JS: string = `(function () {
     platformActiveHost: ['platformActiveHost', 0, '按本机处理'],
     platformActiveHostName: ['platformActiveHostName', 0, '活动主机名留空'],
     platformSetActiveHost: ['platformSetActiveHost', 0, '不切换活动主机'],
+    openCompanion: ['openCompanion', 0, '不提供语音伴随悬浮条入口'],
+    headsetVoiceState: ['headsetVoiceState', 0, '不展示耳机语音状态'],
+    headsetVoiceToggle: ['headsetVoiceToggle', 0, '不提供耳机语音开关'],
     setHorizontalGesture: ['setHorizontalGesture', 0, '不接管横向内容手势']
   };
   function entryOf(name) {
@@ -4805,47 +4808,79 @@ const SCAN_SHIM_JS: string = `
     return extra;
   }
 
+  /* 当前根归属判定：按钮仍挂在当前输入区根（额外动作行或加号所在行）上，O(1) 不扫 DOM。 */
+  function ownsPlus(root, plus) {
+    if (!root || !plus) { return false; }
+    if (plus.parentElement === root) { return true; }
+    try {
+      if (root.closest && plus.closest) {
+        var card = root.closest('[data-composer-card]');
+        return card !== null && card !== undefined && plus.closest('[data-composer-card]') === card;
+      }
+    } catch (e) { /* 结构变化时回落完整扫描 */ }
+    return false;
+  }
+  /* 已在场按钮仍归属当前根时，O(1) 只刷语言与禁用态；不执行任何 DOM 扫描。 */
+  function refreshExisting(existingDoc, existingSheet, titles, mirrorPlus) {
+    var docParent = existingDoc.parentElement || existingDoc.parentNode || null;
+    var sheetParent = existingSheet.parentElement || existingSheet.parentNode || null;
+    var root = docParent;
+    if (root !== null && root === sheetParent && ownsPlus(root, mirrorPlus)) {
+      applyLang(existingDoc, titles.doc);
+      applyLang(existingSheet, titles.sheet);
+      syncDisabled(existingDoc, mirrorPlus);
+      syncDisabled(existingSheet, mirrorPlus);
+      return true;
+    }
+    return false;
+  }
+  var lastPlus = null;
   /*
    * 【持续守护】新窗口 / 切换会话会导致网页 SPA 重新渲染，之前插入的按钮被清掉。
    * 新增动作统一追加到 #dshm-extra-actions 第二行，不再挤占官方第一行（避免模型选择被挤到下一行）；
-   * 按钮文案走 scanTitles/applyLang 多语言，禁用态镜像官方加号。
+   * 按钮在场且仍归属当前根时走 O(1) 语言/禁用态刷新，否则按加号重挂并同步文案与禁用态。
    */
   function ensureButtons() {
     var titles = scanTitles();
+    var existingDoc = document.getElementById('dshm-scan-doc');
+    var existingSheet = document.getElementById('dshm-scan-sheet');
+    var mirrorPlus = lastPlus;
+    /*
+     * 已在场且连着：O(1) 只刷语言与禁用态，不扫 DOM（N10 性能关键路径）。
+     */
+    if (existingDoc && existingDoc.isConnected && existingSheet && existingSheet.isConnected) {
+      if (refreshExisting(existingDoc, existingSheet, titles, mirrorPlus)) { return; }
+    }
     var plus = findPlus();
     if (!plus || !plus.parentElement) {
-      removeStale(document.getElementById('dshm-scan-doc'));
-      removeStale(document.getElementById('dshm-scan-sheet'));
+      removeStale(existingDoc);
+      removeStale(existingSheet);
+      lastPlus = null;
       return;
     }
+    lastPlus = plus;
     var extra = ensureExtraRow(plus);
+    var docBtn = existingDoc;
+    var sheetBtn = existingSheet;
     if (extra === null) {
       /* 官方 DOM 结构变化时的回退：保持旧行为，至少保留入口。 */
       var host = plus.parentElement;
-      if (!document.getElementById('dshm-scan-sheet')) {
-        host.insertBefore(makeButton('dshm-scan-sheet', titles.sheet, 1), plus.nextSibling);
-      }
-      if (!document.getElementById('dshm-scan-doc')) {
-        host.insertBefore(makeButton('dshm-scan-doc', titles.doc, 0), plus.nextSibling);
-      }
-      return;
+      if (!sheetBtn) { sheetBtn = makeButton('dshm-scan-sheet', titles.sheet, 1); }
+      if (!docBtn) { docBtn = makeButton('dshm-scan-doc', titles.doc, 0); }
+      removeStale(docBtn);
+      removeStale(sheetBtn);
+      host.insertBefore(sheetBtn, plus.nextSibling);
+      host.insertBefore(docBtn, plus.nextSibling);
+    } else {
+      if (!sheetBtn) { sheetBtn = makeButton('dshm-scan-sheet', titles.sheet, 1); }
+      if (!docBtn) { docBtn = makeButton('dshm-scan-doc', titles.doc, 0); }
+      if (docBtn.parentElement !== extra) { extra.appendChild(docBtn); }
+      if (sheetBtn.parentElement !== extra) { extra.appendChild(sheetBtn); }
     }
-    var docBtn = document.getElementById('dshm-scan-doc');
-    var sheetBtn = document.getElementById('dshm-scan-sheet');
-    if (docBtn && docBtn.parentElement !== extra) { extra.appendChild(docBtn); }
-    if (sheetBtn && sheetBtn.parentElement !== extra) { extra.appendChild(sheetBtn); }
-    if (!document.getElementById('dshm-scan-sheet')) {
-      extra.appendChild(makeButton('dshm-scan-sheet', titles.sheet, 1));
-    }
-    if (!document.getElementById('dshm-scan-doc')) {
-      extra.appendChild(makeButton('dshm-scan-doc', titles.doc, 0));
-    }
-    var liveDoc = document.getElementById('dshm-scan-doc');
-    var liveSheet = document.getElementById('dshm-scan-sheet');
-    applyLang(liveDoc, titles.doc);
-    applyLang(liveSheet, titles.sheet);
-    syncDisabled(liveDoc, plus);
-    syncDisabled(liveSheet, plus);
+    applyLang(docBtn, titles.doc);
+    applyLang(sheetBtn, titles.sheet);
+    syncDisabled(docBtn, plus);
+    syncDisabled(sheetBtn, plus);
   }
   /*
    * 【第 11 轮 N10：给流式 DOM 减负】按钮不在场时按 300ms 节流（并发变更合并），
@@ -6222,10 +6257,10 @@ struct WebApp {
           Text('当前')
             .fontSize(Fs.CAPTION)
             .fontWeight(600)
-            .fontColor($r('sys.color.brand'))
+            .fontColor($r('app.color.desktop_state_business_primary'))
             .padding({ left: Sp.S, right: Sp.S, top: 2, bottom: 2 })
             .borderRadius(Radius.S)
-            .backgroundColor($r('sys.color.background_primary'))
+            .backgroundColor(SemanticColor.BG)
         }
       }
       .width('100%')
@@ -6240,10 +6275,10 @@ struct WebApp {
     .alignItems(HorizontalAlign.Start)
     .padding({ left: Sp.L, right: Sp.L, top: Sp.M, bottom: Sp.M })
     .borderRadius(Radius.L)
-    .backgroundColor($r('sys.color.background_secondary'))
+    .backgroundColor(SemanticColor.BG_SECONDARY)
     .border({
       width: this.uiStyle === style ? 1.5 : 1,
-      color: this.uiStyle === style ? $r('sys.color.brand') : $r('sys.color.comp_divider')
+      color: this.uiStyle === style ? $r('app.color.desktop_state_business_primary') : $r('sys.color.comp_divider')
     })
     .onClick(() => { this.applyUiStyle(style); })
   }
@@ -6281,7 +6316,7 @@ struct WebApp {
           }
           .width(36)
           .height(36)
-          .backgroundColor($r('sys.color.background_secondary'))
+          .backgroundColor(SemanticColor.BG_SECONDARY)
           .onClick(() => { this.styleSheetOpen = false; })
         }
         .width('100%')
@@ -9065,7 +9100,9 @@ struct WebApp {
       if (this.pageBgKey) {
         AppStorage.setOrCreate<string>(this.pageBgKey, '');
       }
-      this.samplePageBackground();
+      setTimeout((): void => {
+        this.samplePageBackground();
+      }, 0);
       this.schedulePageBackgroundResample();
     }
     // 取色只有一份真源（平台侧 windowChromeFor）：能力层在切后台时的"再收敛一次"用同一份，

@@ -219,6 +219,7 @@ export struct SettingRow {
         ImmersiveSwitch({
           isOn: this.item.boolValue,
           isEnabled: !this.item.readOnly,
+          accessibilityLabel: this.labelOf(this.item),
           onChange: (on: boolean): void => {
             this.onToggleSetting(this.item.key, on);
           }

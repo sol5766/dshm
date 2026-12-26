@@ -9,7 +9,7 @@ import { screenshot, uiMaterial } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { util } from '@kit.ArkTS';
 import { ReadAloud, LocalPrefs, tintedMaterial } from 'platform';
-import { Fs, HarmonyColor, Lh, Radius, Sp } from 'appstate';
+import { Fs, HarmonyColor, HarmonyIconSize, Lh, Radius, Sp } from 'appstate';
 import { SystemSpeechRecognizer } from '../speech/SystemSpeechRecognizer';
 import type { SystemSpeechEvents } from '../speech/SystemSpeechRecognizer';
 import { CompanionWindowHolder } from './CompanionWindowHolder';
@@ -1315,25 +1315,25 @@ struct CompanionOverlay {
           .position({ x: 0, y: 0 })
           .width('100%')
           .height(this.selTop)
-          .backgroundColor('#55000000')
+          .backgroundColor($r('app.color.desktop_companion_selection_scrim'))
           .hitTestBehavior(HitTestMode.None)
         Row()
           .position({ x: 0, y: this.selTop + this.selHeight })
           .width('100%')
           .height(Math.max(0, this.viewportH() - this.selTop - this.selHeight))
-          .backgroundColor('#55000000')
+          .backgroundColor($r('app.color.desktop_companion_selection_scrim'))
           .hitTestBehavior(HitTestMode.None)
         Row()
           .position({ x: 0, y: this.selTop })
           .width(this.selLeft)
           .height(this.selHeight)
-          .backgroundColor('#55000000')
+          .backgroundColor($r('app.color.desktop_companion_selection_scrim'))
           .hitTestBehavior(HitTestMode.None)
         Row()
           .position({ x: this.selLeft + this.selWidth, y: this.selTop })
           .width(Math.max(0, this.viewportW() - this.selLeft - this.selWidth))
           .height(this.selHeight)
-          .backgroundColor('#55000000')
+          .backgroundColor($r('app.color.desktop_companion_selection_scrim'))
           .hitTestBehavior(HitTestMode.None)
         Row()
           .position({ x: this.selLeft, y: this.selTop })
@@ -1346,16 +1346,16 @@ struct CompanionOverlay {
         Row()
           .width('100%')
           .height('100%')
-          .backgroundColor('#55000000')
+          .backgroundColor($r('app.color.desktop_companion_selection_scrim'))
           .hitTestBehavior(HitTestMode.None)
       }
       Row() {
         Text('拖动框选屏幕区域，松手确认')
           .fontSize(Fs.CAPTION)
-          .fontColor('#FFFFFF')
+          .fontColor($r('app.color.desktop_toast_label'))
           .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
           .borderRadius(Radius.M)
-          .backgroundColor('#99000000')
+          .backgroundColor($r('app.color.desktop_back_native_scrim'))
       }
       .width('100%')
       .justifyContent(FlexAlign.Center)
@@ -1364,10 +1364,10 @@ struct CompanionOverlay {
       Row() {
         Text('取消')
           .fontSize(Fs.CAPTION)
-          .fontColor('#FFFFFF')
+          .fontColor($r('app.color.desktop_toast_label'))
           .padding({ left: Sp.M, right: Sp.M, top: Sp.S, bottom: Sp.S })
           .borderRadius(Radius.M)
-          .backgroundColor('#99000000')
+          .backgroundColor($r('app.color.desktop_back_native_scrim'))
       }
       .width(72)
       .justifyContent(FlexAlign.Center)
@@ -1388,12 +1388,12 @@ struct CompanionOverlay {
       Row({ space: Sp.S }) {
         Stack() {
           SymbolGlyph($r('sys.symbol.mic_fill'))
-            .fontSize(15)
+            .fontSize(Fs.SUBHEAD)
             .fontColor([HarmonyColor.ON_BRAND_ICON])
         }
         .width(28)
         .height(28)
-        .borderRadius(14)
+        .borderRadius(Radius.PILL)
         .backgroundColor(HarmonyColor.BRAND)
         .systemMaterial(this.badgeMaterial)
 
@@ -1446,17 +1446,17 @@ struct CompanionOverlay {
       Stack() {
         if (this.speakEnabled) {
           SymbolGlyph($r('sys.symbol.speaker_wave_3'))
-            .fontSize(14)
+            .fontSize(HarmonyIconSize.INLINE)
             .fontColor([HarmonyColor.BRAND])
         } else {
           SymbolGlyph($r('sys.symbol.speaker_slash'))
-            .fontSize(14)
+            .fontSize(HarmonyIconSize.INLINE)
             .fontColor([HarmonyColor.TEXT_TERTIARY])
         }
       }
       .width(28)
       .height(28)
-      .borderRadius(14)
+      .borderRadius(Radius.PILL)
       .backgroundColor(HarmonyColor.SURFACE_TERTIARY)
       .onClick((): void => {
         void this.toggleSpeak();
@@ -1464,12 +1464,12 @@ struct CompanionOverlay {
 
       Stack() {
         SymbolGlyph(this.pinned ? $r('sys.symbol.pin_fill') : $r('sys.symbol.pin'))
-          .fontSize(14)
+          .fontSize(HarmonyIconSize.INLINE)
           .fontColor([this.pinned ? HarmonyColor.BRAND : HarmonyColor.TEXT_SECONDARY])
       }
       .width(28)
       .height(28)
-      .borderRadius(14)
+      .borderRadius(Radius.PILL)
       .backgroundColor(HarmonyColor.SURFACE_TERTIARY)
       .onClick((): void => {
         void this.togglePin();
@@ -1477,12 +1477,12 @@ struct CompanionOverlay {
 
       Stack() {
         SymbolGlyph($r('sys.symbol.xmark'))
-          .fontSize(14)
+          .fontSize(HarmonyIconSize.INLINE)
           .fontColor([HarmonyColor.TEXT_SECONDARY])
       }
       .width(28)
       .height(28)
-      .borderRadius(14)
+      .borderRadius(Radius.PILL)
       .backgroundColor(HarmonyColor.SURFACE_TERTIARY)
       .onClick((): void => {
         void this.closeOverlay();
@@ -1519,7 +1519,7 @@ struct CompanionOverlay {
 
       Row({ space: 2 }) {
         SymbolGlyph($r('sys.symbol.speaker_wave_3'))
-          .fontSize(12)
+          .fontSize(Fs.CAPTION)
           .fontColor([HarmonyColor.TEXT_SECONDARY])
           .padding({ left: 4 })
         ForEach(VOICE_KEYS, (voice: string): void => {
@@ -1622,7 +1622,7 @@ struct CompanionOverlay {
     Row({ space: Sp.S }) {
       Row({ space: 5 }) {
         SymbolGlyph(this.listening ? $r('sys.symbol.square_fill') : $r('sys.symbol.mic_fill'))
-          .fontSize(14)
+          .fontSize(HarmonyIconSize.INLINE)
           .fontColor([HarmonyColor.ON_BRAND_TEXT])
         Text(this.talkLabel())
           .fontSize(Fs.CAPTION)
@@ -1660,7 +1660,7 @@ struct CompanionOverlay {
 
       Row({ space: 4 }) {
         SymbolGlyph($r('sys.symbol.stop_circle_fill'))
-          .fontSize(14)
+          .fontSize(HarmonyIconSize.INLINE)
           .fontColor([HarmonyColor.TEXT_PRIMARY])
         Text('停止')
           .fontSize(Fs.CAPTION)
@@ -1693,7 +1693,7 @@ struct CompanionOverlay {
           Row()
             .width('100%')
             .height('100%')
-            .borderRadius(20)
+            .borderRadius(Radius.XL)
             .backgroundColor(HarmonyColor.SURFACE_RAISED)
             .border({ width: 1, color: HarmonyColor.DIVIDER })
             .shadow({ radius: 16, color: '#26000000', offsetX: 0, offsetY: 6 })
@@ -1721,12 +1721,12 @@ struct CompanionOverlay {
           /* 右下角缩放手柄：拖动改变窗口宽高。 */
           Stack() {
             SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
-              .fontSize(12)
+              .fontSize(Fs.CAPTION)
               .fontColor([HarmonyColor.TEXT_TERTIARY])
           }
           .width(24)
           .height(24)
-          .borderRadius(12)
+          .borderRadius(Radius.PILL)
           .gesture(
             PanGesture({ direction: PanDirection.All, distance: 2 })
               .onActionStart((): void => {

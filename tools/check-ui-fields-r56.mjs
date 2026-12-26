@@ -29,6 +29,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
   settingRow: 'entry/src/main/ets/view/SettingRow.ets',
   structEditor: 'entry/src/main/ets/view/PluginStructEditor.ets',
+  controls: 'platform/src/main/ets/ui/ImmersiveControls.ets',
 };
 
 function load() {
@@ -86,6 +87,7 @@ const LAYER3_FALLBACK =
 export function judge(data) {
   const settingRow = String(data?.settingRow ?? '');
   const editor = String(data?.structEditor ?? '');
+  const controls = String(data?.controls ?? '');
   const fails = [];
   const need = (area, ok, msg) => { if (!ok) fails.push(`[${area}] ${msg}`); };
 
@@ -154,9 +156,18 @@ export function judge(data) {
   need('REGRESS', settingRow.length > 0 && !settingRow.includes('workspace_border') &&
     !settingRow.includes('desktop_surface_hover_danger') && settingRow.includes('import { desktopFocusBox }'),
     'SettingRow 残留旧 workspace_border 或焦点导入回退');
-  need('REGRESS', settingRow.includes("Toggle({ type: ToggleType.Switch, isOn: this.item.boolValue }).systemMaterial(this.rowMaterial)") &&
+  need('REGRESS', settingRow.includes("import { controlMaterial, ImmersiveSwitch } from 'platform';") &&
+    /ImmersiveSwitch\(\{\s*isOn: this\.item\.boolValue,\s*isEnabled: !this\.item\.readOnly,\s*accessibilityLabel: this\.labelOf\(this\.item\),\s*focusBoxStyle: desktopFocusBox\(\),\s*onChange: \(on: boolean\): void => \{[\s\S]{0,180}?if \(on === this\.item\.boolValue\) \{ return; \}[\s\S]{0,90}?this\.onToggleSetting\(this\.item\.key, on\);/ .test(settingRow) &&
     settingRow.includes(".systemMaterial(this.rowMaterial)\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .accessibilityText(this.labelOf(this.item))\n              .accessibilityDescription(this.valueLabelOf(this.item))\n              .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))"),
-    'SettingRow Toggle / 性能/用量选择器与材质路径被误改');
+    'SettingRow TOGGLE 共享开关合约 / 性能用量选择器与材质路径被误改');
+  const swStart = controls.indexOf('if (this.accessibleFocus()) {');
+  const swEnd = controls.indexOf('} else {', swStart);
+  const swEnhanced = swStart >= 0 && swEnd > swStart ? controls.slice(swStart, swEnd) : '';
+  need('REGRESS', /\.systemMaterial\(toggleMaterial\(this\.checked, this\.isDark\(\)\)\)/.test(swEnhanced) &&
+    /\.accessibilityText\(this\.accessibilityLabel\)/.test(swEnhanced) &&
+    /\.accessibilityChecked\(this\.checked\)/.test(swEnhanced) &&
+    /if \(event\.source === SourceType\.KEY\) \{ return; \}/.test(swEnhanced),
+    '共享 ImmersiveSwitch 材质/可访问名/开合态/防重复激活被误改');
 
   // ── R2-07：PluginStructEditor 头钮 / enum / 文本钮 / ScalarControl ──────────────────────────
   const header = sliceBetween(editor, ED_HEADER_START, [ED_BUILDER_END]);
@@ -378,6 +389,26 @@ export function selfTest(data) {
       expect: /\[REGRESS\]/,
       mutate: (d) => ({ structEditor: replaceInside(d.structEditor, ED_SCALAR_START, ED_BUILDER_END,
         '.onChange((value: string) => {\n            this.editingText = value;\n          })', '', 'scalar onChange') }),
+    },
+    {
+      name: 'REGRESS SettingRow TOGGLE 丢禁用态',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: d.settingRow.replace('isEnabled: !this.item.readOnly,', 'isEnabled: true,') }),
+    },
+    {
+      name: 'REGRESS SettingRow TOGGLE 丢同值回显守卫',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: d.settingRow.replace('if (on === this.item.boolValue) { return; }', 'if (false) { return; }') }),
+    },
+    {
+      name: 'REGRESS 共享开关材质误改',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ controls: d.controls.replace('toggleMaterial(this.checked, this.isDark())', 'toggleMaterial(false, this.isDark())') }),
+    },
+    {
+      name: 'REGRESS 共享开关开合态误改',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ controls: d.controls.replace('.accessibilityChecked(this.checked)', '.accessibilityChecked(!this.checked)') }),
     },
   ];
 

@@ -685,6 +685,8 @@ export struct SettingRow {
         ImmersiveSwitch({
           isOn: this.item.boolValue,
           isEnabled: !this.item.readOnly,
+          accessibilityLabel: this.labelOf(this.item),
+          focusBoxStyle: desktopFocusBox(),
           onChange: (on: boolean): void => {
             // 同值回调来自宿主回显，跳过它以免复位后再写入用户覆盖。
             if (on === this.item.boolValue) { return; }

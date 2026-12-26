@@ -369,8 +369,9 @@ export struct CorePane {
           .height(28)
           .backgroundColor($r('sys.color.background_secondary'))
           .fontColor($r('sys.color.font_secondary'))
+          .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText($r('app.string.core_reset_plugins'))
-          .focusBox(desktopFocusBox()).focusOnTouch(false)
+          .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)
           .onClick(() => {
             this.onResetPluginRows();
           }).borderRadius(Radius.S)
@@ -408,6 +409,8 @@ export struct CorePane {
               if (p.id.length > 0) {
                 ImmersiveSwitch({
                   isOn: !p.disabled,
+                  accessibilityLabel: this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.core_plugin_toggle_name').id, p.id.length > 0 ? p.id : p.name) ?? '',
+                  focusBoxStyle: desktopFocusBox(),
                   onChange: (isOn: boolean): void => {
                     this.onTogglePlugin(p.id, !isOn);
                   }

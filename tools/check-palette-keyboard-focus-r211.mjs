@@ -132,9 +132,12 @@ function selfTestMutations(sources) {
     'focusable: this.paletteChoiceFocusable(),'));
 
   // ⑥ 首轮焦点调度不再 requestFocus：C2 判红。
-  push('schedulePanelFocus 去掉 requestFocus', (src) => src.replace(
-    'try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}',
-    'try { this.getUIContext().getFocusController(); } catch (_) {}'));
+  push('schedulePanelFocus 去掉 requestFocus', (src) => {
+    const method = sliceMethod(src, 'private schedulePanelFocus(): void');
+    if (!method) return src;
+    const withoutFocus = method.replace('.requestFocus(target)', '');
+    return src.replace(method, () => withoutFocus);
+  });
 
   const results = [];
   for (const mutation of mutations) {

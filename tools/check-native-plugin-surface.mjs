@@ -260,7 +260,7 @@ function surfaceHandshakeFixture(source) {
       'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection',
-      'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus']) + '\n} Host';
+      'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus', 'cancelMenuHoverOpen']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';

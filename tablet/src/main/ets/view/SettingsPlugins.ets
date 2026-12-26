@@ -219,6 +219,7 @@ export struct SettingsPlugins {
         Row({ space: Sp.S }) {
           ImmersiveSwitch({
             isOn: this.compatAcceptRisk,
+            accessibilityLabel: '我了解：不兼容的插件可能导致崩溃或数据丢失',
             onChange: (isOn: boolean): void => {
               this.compatAcceptRisk = isOn;
             }

@@ -17,6 +17,10 @@
       "value": "#99000000"
     },
     {
+      "name": "desktop_companion_selection_scrim",
+      "value": "#55000000"
+    },
+    {
       "name": "workspace_timeline_flow_clear",
       "value": "#00FFFFFF"
     },

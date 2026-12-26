@@ -645,6 +645,9 @@ const PLUGIN_COMPAT_JS: string = `(function () {
     platformActiveHost: ['platformActiveHost', 0, '按本机处理'],
     platformActiveHostName: ['platformActiveHostName', 0, '活动主机名留空'],
     platformSetActiveHost: ['platformSetActiveHost', 0, '不切换活动主机'],
+    openCompanion: ['openCompanion', 0, '不提供语音伴随悬浮条入口'],
+    headsetVoiceState: ['headsetVoiceState', 0, '不展示耳机语音状态'],
+    headsetVoiceToggle: ['headsetVoiceToggle', 0, '不提供耳机语音开关'],
     setHorizontalGesture: ['setHorizontalGesture', 0, '不接管横向内容手势']
   };
   function entryOf(name) {

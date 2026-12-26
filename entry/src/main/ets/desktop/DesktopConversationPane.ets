@@ -3772,7 +3772,7 @@ export struct DesktopConversationPane {
     const face = desktopCommandFace(this.sessionLocale, row.kind);
     if (face !== undefined) { return face.description; }
     switch (row.kind) {
-      case 'file': return $r('app.string.desktop_command_file_detail');
+      case 'file': return '';
       case 'model': return $r('app.string.desktop_command_model_detail');
       default: return row.description;
     }
@@ -3789,6 +3789,25 @@ export struct DesktopConversationPane {
   /** 合法 Host 命令名的面板 token 一律用 canonical name；name 不合规时退回 alias 保留中文输入兼容。 */
   private commandToken(row: DesktopCommand): string {
     return new RegExp('^[a-z][a-z0-9_-]*$').test(row.name) ? `/${row.name}` : `/${row.alias}`;
+  }
+
+  /**
+   * 写入输入框的可见 token：Goal / Plan 跟随当前会话语言显示本地化别名（带前导斜杠），
+   * 例如 zh「/目标」「/计划」；英文等与 canonical name 同词的语言仍用规范小写 /goal、/plan。
+   * 发送与提示解析由 DesktopCommands.findDesktopCommand 归一为 canonical wire 命令。
+   */
+  private commandEditorToken(row: DesktopCommand): string {
+    if (row.kind === 'goal' || row.kind === 'plan') {
+      const face = desktopCommandFace(this.sessionLocale, row.kind);
+      if (face !== undefined) {
+        const visible: string = face.label.trim();
+        if (visible.length > 0 && !new RegExp('\\s').test(visible)) {
+          if (visible.toLowerCase() === row.name.toLowerCase()) { return `/${row.name}`; }
+          return `/${visible}`;
+        }
+      }
+    }
+    return this.commandToken(row);
   }
 
   /**
@@ -4924,7 +4943,7 @@ export struct DesktopConversationPane {
         }
         return;
       } else if (row.hint !== undefined) {
-        const label = this.commandToken(row);
+        const label = this.commandEditorToken(row);
         if (token.start === 0) {
           const chip: DesktopDraftReference = { start: 0, end: label.length, kind: 'command', label: label };
           this.replaceComposerRange(original, token.start, token.end, label + ' ', true, false, chip);

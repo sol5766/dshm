@@ -104,8 +104,10 @@ export function commandInvocation(text: string): DesktopCommandInvocation | unde
 // 内置/原生命令的斜杠别名 → kind。kind 在 desktopCommandCatalog 中只按 definitionId 判定，
 // 因此第三方普通命令（kind 为 host）不会因自身 name/alias 被当成内置命令解析。
 const COMMAND_ALIAS_KINDS: Record<string, string> = {
-  'goal': 'goal', '目标': 'goal',
-  'plan': 'plan', '计划': 'plan',
+  'goal': 'goal', '目标': 'goal', '目標': 'goal', 'Objetivo': 'goal', 'Objectif': 'goal',
+  'Ziel': 'goal', 'Цель': 'goal',
+  'plan': 'plan', '计划': 'plan', '計画': 'plan', 'Planificar': 'plan', 'Planifier': 'plan',
+  'Planen': 'plan', 'План': 'plan', 'Plano': 'plan',
   'feedback': 'feedback', '反馈': 'feedback',
   'compact': 'compact', '压缩': 'compact',
   'permission': 'permission', '权限': 'permission',

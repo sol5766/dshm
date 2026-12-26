@@ -72,6 +72,7 @@ import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
 import { patchWebCancellation } from './lib/web-cancellation.mjs';
+import { patchCreationSnapshotStaging as applyCreationSnapshotStagingText } from './lib/creation-snapshot-staging.mjs';
 /*
  * 【语法检查子进程的启动标志（2026-10-31，2026-11-30 复核）】检测用的 `node --check`
  * 是**子进程**，不继承父进程的标志。纯解析不需要 JIT，固定带 `--jitless` 的结果与带
@@ -4295,6 +4296,49 @@ function dshmNormalizeInstallSpec(raw) {
 }
 
 /**
+ * 创建侧已校验快照落位（R248）：
+ *   上游 `dsh-creation-recommendations` 在 profile 的 `created-plugins/<id>` 保留拷贝里校验生成包后，
+ *   直接 `pluginManager.installBundle(<profile 内目录>)`；端侧安装器本地导入门禁
+ *   （`hostcore/app/dshm-installer.js` 的 `stageLocalPackage`）只接受 `<app>/plugin-imports`
+ *   下独立、真实、非符号链接的顶层目录，且不得位于 profile 内 ⇒ 必被拒收。
+ *   这里不放宽安装器任何一条信任/路径/拷贝/链接/清单规则，只在创建/恢复侧把同一份已校验
+ *   拷贝 staging 到安装器既有的规范根 `<app>/plugin-imports/<id>`，对快照再次执行
+ *   `validateGeneratedBundle` 后调用原有 `installBundle(snapshot)`；profile 内保留拷贝继续作为
+ *   restore 的后备。规范根以并发安全的 mkdir EEXIST 重查初始化；快照以独占 mkdir 与
+ *   所有者标记文件 claim，未拥有的同路径目录一律按冲突保留；失败/undo 只回收标记校验
+ *   通过且确认未安装/无引用/状态明确的本次快照，绝不删除 installed 或不确定状态快照。
+ *   规则与离线行为测试见 `tools/lib/creation-snapshot-staging.mjs` / `.test.mjs`。
+ */
+function patchCreationSnapshotStaging() {
+  const target = join(
+    STAGE, 'node_modules', '@deepseek-ai', 'dsh-creation-recommendations', 'lib', 'index.js',
+  );
+  if (!existsSync(target)) {
+    die(`创建快照落位补丁：找不到 ${target}`);
+  }
+  const original = readFileSync(target, 'utf8');
+  let patched;
+  try {
+    patched = applyCreationSnapshotStagingText(original);
+  } catch (error) {
+    die(`创建快照落位补丁：${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (patched === original) {
+    log('[pack-core]   创建快照落位补丁已存在（跳过）：dsh-creation-recommendations/lib/index.js');
+    return;
+  }
+  writeFileSync(target, patched, 'utf8');
+  const syntax = spawnSync(process.execPath, [...SYNTAX_CHECK_FLAGS, '--check', target], { encoding: 'utf8' });
+  if (syntax.status !== 0) {
+    writeFileSync(target, original, 'utf8');
+    die('创建快照落位补丁：注入后语法不通过 —— '
+      + String(syntax.stderr || '').split('\n').slice(0, 4).join(' '));
+  }
+  log('[pack-core]   创建快照落位：dsh-creation-recommendations/lib/index.js 已注入'
+    + '（创建/恢复走 plugin-imports 已验证快照，安装器门禁不变）');
+}
+
+/**
  * `dsh-fs-local` 的**硬链接禁令**包容（P1，2026-09-26）。
  *
  * 【上游行为】`writeFileAtomic(createIfAbsent=…)` 用 `link(2)` 做 no-clobber 发布
@@ -6492,6 +6536,7 @@ patchProfilePnpmBridge();
 patchPluginManagerInspectBridge();
 patchManagerCatalogContract(STAGE);
 patchInstallSpecNormalize();
+patchCreationSnapshotStaging();
 patchAgentPresetWorkflow();
 {
   const file = join(STAGE, 'node_modules/@deepseek-ai/dsh-agent-preset-registry/lib/index.js');

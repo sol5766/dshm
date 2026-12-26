@@ -38,6 +38,7 @@ const DEVICE_ONLY = {
   platformBackgroundTransfer: { sides: ['phone', 'tablet'], reason: '后台传输授权与手持保活由手机/平板壳管理（main 1.2.0 tablet 亦注册）' },
   probeOfficePreview: { sides: ['phone', 'tablet'], reason: '手持端由 OfficeSheet 探测可用性，桌面端直接使用系统预览' },
   openWebAccountMenu: { sides: ['tablet'], reason: '平板壳保留账号菜单，桌面壳使用统一动作菜单' },
+  openCompanion: { sides: ['entry'], reason: '语音伴随悬浮条入口只在桌面壳（仅 entry 声明 CompanionAbility，手机/平板无此承载）' },
   startScan: { sides: ['phone'], reason: '扫码入口只在手机壳（相机扫码）；平板/PC 用系统文件或文本粘贴' },
   platformSingleScreen: { sides: ['phone'], reason: '折叠屏单屏判定只与手机壳相关；entry 侧 tablet/PC 恒为多屏口径' },
   openWebPicker: { sides: ['entry'], reason: '桌面壳的原生目录选择面板；手机壳没有对应面板，WebUI 走自身控件' },
@@ -190,6 +191,13 @@ function selfTest() {
   const caughtExtra = parity({ entry, phone: extra, tablet }).problems.some((problem) => problem.includes('fakePhoneOnly'));
   if (!caughtExtra) {
     console.error('自检失败：未声明的单端能力没有判红');
+    return 1;
+  }
+  const expanded = { ...phone, list: [...phone.list, 'openCompanion'] };
+  expanded.set = new Set(expanded.list);
+  const caughtExpanded = parity({ entry, phone: expanded, tablet }).problems.some((problem) => problem.includes('openCompanion'));
+  if (!caughtExpanded) {
+    console.error('自检失败：entry-only 的 openCompanion 在手机壳多注册后矩阵没有判红');
     return 1;
   }
   const dropCompat = { ...tablet, list: tablet.list.filter((name) => name !== 'openCloudSync') };

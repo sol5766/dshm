@@ -303,6 +303,8 @@ export struct SettingsPlugins {
         Row({ space: Sp.S }) {
           ImmersiveSwitch({
             isOn: this.compatAcceptRisk,
+            accessibilityLabel: this.resText($r('app.string.desktop_settings_compat_risk_confirm')),
+            focusBoxStyle: desktopFocusBox(),
             onChange: (isOn: boolean): void => {
               this.compatAcceptRisk = isOn;
             }

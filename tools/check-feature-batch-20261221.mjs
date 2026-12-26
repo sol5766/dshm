@@ -110,13 +110,35 @@ ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes('$this.draft'),
   'phone 原生壳输入框使用双向绑定（降低删除卡顿）');
 
 // Web 垫片输入性能：插入按钮观察器必须防抖，AI 标识扫描不得每个 DOM 变更立即全树扫描
+const AI_SHIM_MARK = 'const AI_DISCLOSURE_SHIM_JS: string = `';
+function readAiDisclosureShim(source) {
+  const start = source.indexOf(AI_SHIM_MARK);
+  if (start < 0) return '';
+  const from = start + AI_SHIM_MARK.length;
+  let end = from;
+  while (end < source.length) {
+    if (source[end] === '\\') { end += 2; continue; }
+    if (source[end] === '`') break;
+    end += 1;
+  }
+  return end >= source.length ? '' : source.slice(from, end);
+}
 for (const mod of mods) {
   const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
   ok(!web.includes('new MutationObserver(function () { ensureButtons(); })')
     && web.includes('pending = setTimeout(function () { pending = 0; ensureButtons(); }, 200)'),
     `${mod} 拍照/扫描按钮观察器已防抖（避免输入删除触发全 DOM 查询）`);
-  ok(web.includes('pending = 0; tick(); }, 250)'),
-    `${mod} AI 标识扫描已节流到 250ms`);
+  const aiShim = readAiDisclosureShim(web);
+  ok(aiShim.length > 0
+    && aiShim.includes('var MIN_GAP_MS = 150;')
+    && aiShim.includes('var lastPlaceAt = 0;')
+    && aiShim.includes('var wait = MIN_GAP_MS - (Date.now() - lastPlaceAt);')
+    && aiShim.includes('if (wait < 0) { wait = 0; }')
+    && aiShim.includes('pending = setTimeout(function () { pending = 0; tick(); }, wait);')
+    && !aiShim.includes('pending = setTimeout(function () { pending = 0; tick(); }, 0);')
+    && aiShim.includes('var TICK_MS = 1000;')
+    && aiShim.includes('setInterval(schedule, TICK_MS)'),
+    `${mod} AI 标识扫描已节流（AI_DISCLOSURE_SHIM_JS：150ms 最小间隔合并 + 1s 兜底，见 R22 观察器门禁）`);
 }
 
 // 闪控球回归：恢复最初版本（系统 floatingBall 模板，不拉起自绘 Ability）

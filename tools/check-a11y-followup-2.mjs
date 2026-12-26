@@ -33,6 +33,7 @@ const FILES = {
   voice: D + 'DesktopVoiceInput.ets',
   core: V + 'CorePane.ets',
   settingsCore: V + 'SettingsCore.ets',
+  controls: 'platform/src/main/ets/ui/ImmersiveControls.ets',
   piai: V + 'PiAiProviderSheet.ets',
   feedback: D + 'DesktopFeedbackDialog.ets',
   rename: D + 'DesktopRenameDialog.ets',
@@ -114,22 +115,58 @@ function judge(src, strings) {
   need('B', /this\.onActivityChanged\(this\.sessionId, this\.phase !== 'idle'\)/.test(src.voice), '语音活动通知回退');
 
   // ---- C. Core ----
-  need('C', count(src.core, 'accessibilityRole(AccessibilityRoleType.BUTTON)') >= 2, 'Core 动作/版本切换缺 BUTTON 角色');
+  need('C', count(src.core, 'accessibilityRole(AccessibilityRoleType.BUTTON)') >= 3, 'Core 动作/版本切换/恢复默认缺 BUTTON 角色');
   need('C', count(src.core, '.focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)') >= 2,
     'Core 伪按钮缺可聚焦/焦点环');
   need('C', /private activateKey\(event: KeyEvent\): boolean/.test(src.core), 'Core 伪按钮缺键盘激活判定');
   need('C', count(src.core, 'if (!this.activateKey(event)) { return false; }') >= 2, 'Core 伪按钮未接键盘激活');
   need('C', /private reasonText\(a: CoreActionSpec\): string/.test(src.core), 'Core 禁用原因描述缺失');
   need('C', /\.accessibilityDescription\(this\.reasonText\(a\)\)/.test(src.core), 'Core 禁用原因未关联到动作');
-  need('C', /\.accessibilityText\(\$r\('app\.string\.core_plugin_toggle_name', p\.id\.length > 0 \? p\.id : p\.name\)\)/.test(src.core),
-    'Core 插件开关未命名');
+  need('C', /ImmersiveSwitch\(\{\s*isOn: !p\.disabled,\s*accessibilityLabel: this\.getUIContext\(\)\.getHostContext\(\)\?\.resourceManager\.getStringSync\(\$r\('app\.string\.core_plugin_toggle_name'\)\.id, p\.id\.length > 0 \? p\.id : p\.name\) \?\? '',\s*focusBoxStyle: desktopFocusBox\(\),\s*onChange: \(isOn: boolean\): void => \{\s*this\.onTogglePlugin\(p\.id, !isOn\);\s*\}\s*\}\)/
+    .test(src.core), 'Core 插件开关未用共享 ImmersiveSwitch 传输参本地化名/焦点/回调');
   need('C', /@Prop @Watch\('pluginNoticeChanged'\) pluginNotice: string/.test(src.core), 'Core 插件提示未挂播报');
   need('C', /private pluginNoticeChanged\(\): void[\s\S]{0,500}?this\.announce\(this\.pluginNotice\);/.test(src.core),
     'Core 插件提示未播报');
   need('C', /private announce\(message: ResourceStr\): void[\s\S]{0,700}?sendAccessibilityEvent/.test(src.core), 'Core 播报送达缺失');
-  need('C', count(src.core, 'focusBox(desktopFocusBox())') >= 4, 'Core 恢复默认/开关缺焦点环');
-  need('C', /\.key\('desktopCoreResetPlugins'\)|core_reset_plugins'\)\)[\s\S]{0,400}?\.focusBox\(desktopFocusBox\(\)\)/.test(src.core),
-    'Core 恢复默认按钮缺焦点环');
+  need('C', /\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\s*\n\s*\.accessibilityText\(\$r\('app\.string\.core_reset_plugins'\)\)\s*\n\s*\.focusable\(true\)\.tabIndex\(0\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/
+    .test(src.core), 'Core 恢复默认按钮缺 BUTTON 角色 / 本地化名 / 可聚焦焦点环');
+  need('C', count(src.core, '.focusBox(desktopFocusBox())') >= 3 && /focusBoxStyle: desktopFocusBox\(\)/.test(src.core),
+    'Core 假按钮或插件开关焦点环接线缺失');
+  // 共享沉浸光感开关（带可访问名分支）：渲染节点的可访问名 / 开合态 / 禁用 / 焦点 / 键盘单次激活。
+  const controls = src.controls;
+  const enhStart = controls.indexOf('if (this.accessibleFocus()) {');
+  const enhEnd = controls.indexOf('} else {', enhStart);
+  const enhanced = enhStart >= 0 && enhEnd > enhStart ? controls.slice(enhStart, enhEnd) : '';
+  const legacy = enhEnd >= 0 ? controls.slice(enhEnd, controls.indexOf('/** 沉浸光感勾选框', enhEnd)) : '';
+  need('C', /\.systemMaterial\(toggleMaterial\(this\.checked, this\.isDark\(\)\)\)/.test(enhanced),
+    '共享开关材质未走 toggleMaterial（开厚/关薄）');
+  need('C', /\.opacity\(this\.isEnabled \? 1 : 0\.45\)\s*\n\s*\.enabled\(this\.isEnabled\)/.test(enhanced),
+    '共享开关禁用态绑定 isEnabled');
+  need('C', /\.accessibilityRole\(AccessibilityRoleType\.SWITCH\)/.test(enhanced), '共享开关缺 SWITCH 角色');
+  need('C', /\.accessibilityText\(this\.accessibilityLabel\)/.test(enhanced), '共享开关未把可访问名落到渲染节点');
+  need('C', /\.accessibilityChecked\(this\.checked\)/.test(enhanced), '共享开关未暴露开/关状态');
+  need('C', /\.focusable\(this\.isEnabled\)\s*\n\s*\.tabIndex\(this\.isEnabled \? 0 : -1\)\s*\n\s*\.focusBox\(this\.focusBoxStyle !== undefined \? this\.focusBoxStyle : defaultSwitchFocusBox\(\)\)\s*\n\s*\.focusOnTouch\(false\)/.test(enhanced),
+    '共享开关键盘焦点链缺失');
+  need('C', /\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.handleSwitchKey\(event\)\)/.test(enhanced),
+    '共享开关未接键盘激活');
+  need('C', /\.onClick\(\(event: ClickEvent\): void => \{\s*\n\s*if \(event\.source === SourceType\.KEY\) \{ return; \}\s*\n\s*this\.toggle\(\);\s*\n\s*\}\)/.test(enhanced),
+    '共享开关点击未屏蔽键盘源（可能重复激活）');
+  need('C', /\.systemMaterial\(toggleMaterial\(this\.checked, this\.isDark\(\)\)\)/.test(legacy) && /this\.toggle\(\);/.test(legacy),
+    '默认开关呼叫方共享材质/统一激活入口回退');
+  const keyAt = controls.indexOf('private handleSwitchKey(event: KeyEvent): boolean {');
+  const keyEnd = controls.indexOf('private accentSolid()', keyAt);
+  const keyBlock = keyAt >= 0 && keyEnd > keyAt ? controls.slice(keyAt, keyEnd) : '';
+  need('C', /if \(!this\.isEnabled \|\| event\.type !== KeyType\.Down\) \{ return false; \}/.test(keyBlock),
+    '共享开关键盘未限制禁用/仅 Down');
+  need('C', /KeyCode\.KEYCODE_SPACE[\s\S]{0,80}?KeyCode\.KEYCODE_ENTER[\s\S]{0,80}?KeyCode\.KEYCODE_NUMPAD_ENTER/.test(keyBlock),
+    '共享开关键盘缺 Space/Enter 判定');
+  need('C', /event\.stopPropagation\(\);\s*\n\s*this\.toggle\(\);\s*\n\s*return true;/.test(keyBlock) && count(keyBlock, 'this.toggle();') === 1,
+    '共享开关键盘激活未消费或存在重复切换');
+  const toggleAt = controls.indexOf('private toggle(): void {');
+  const toggleEnd = controls.indexOf('private handleSwitchKey(', toggleAt);
+  const toggleBlock = toggleAt >= 0 && toggleEnd > toggleAt ? controls.slice(toggleAt, toggleEnd) : '';
+  need('C', /if \(!this\.isEnabled\) \{ return; \}\s*\n\s*this\.checked = !this\.checked;\s*\n\s*this\.onChange\(this\.checked\);/.test(toggleBlock),
+    '共享开关统一激活入口/禁用守卫/回调缺失');
   need('C', /@Prop @Watch\('noticeChanged'\) notice: string = '';/.test(src.settingsCore), 'Core 设置提示未挂播报');
   need('C', /private noticeChanged\(\): void[\s\S]{0,500}?this\.announce\(this\.notice\);/.test(src.settingsCore), 'Core 设置提示未播报');
   need('C', /private announce\(message: ResourceStr\): void[\s\S]{0,700}?sendAccessibilityEvent/.test(src.settingsCore), 'Core 设置播报送达缺失');
@@ -310,7 +347,7 @@ function judge(src, strings) {
 
   // ---- S. 文案资源 ----
   const mustHave = [
-    'core_plugin_toggle_name', 'desktop_a11y_workspace_row_expanded', 'desktop_a11y_workspace_row_collapsed',
+    'core_plugin_toggle_name', 'core_reset_plugins', 'desktop_a11y_workspace_row_expanded', 'desktop_a11y_workspace_row_collapsed',
     'desktop_account_copy_failed', 'desktop_timeline_discussion_add', 'desktop_timeline_discussion_saved',
     'desktop_timeline_discussion_notify_unknown', 'settings_provider_display_name_optional',
     'desktop_schedule_rule_rrule', 'desktop_schedule_search_failed', 'desktop_plan_preview_loading',
@@ -358,7 +395,16 @@ if (process.argv.includes('--self-test')) {
     ['语音按钮丢焦点环', (s) => ({ ...s, voice: s.voice.replace('.width(32).height(32).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)', '.width(32).height(32).padding(0).focusOnTouch(false)') }), /\[B\]/],
     ['Core 动作丢 BUTTON 角色', (s) => ({ ...s, core: s.core.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onKeyEvent', '.focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onKeyEvent').replace('.accessibilityRole(AccessibilityRoleType.BUTTON)\n        .accessibilityText(this.textOf(a.label))', '.accessibilityText(this.textOf(a.label))') }), /\[C\]/],
     ['Core 禁用原因不关联', (s) => ({ ...s, core: s.core.replace('.accessibilityDescription(this.reasonText(a))', '') }), /\[C\]/],
-    ['Core 插件开关不命名', (s) => ({ ...s, core: s.core.replace(".accessibilityText($r('app.string.core_plugin_toggle_name', p.id.length > 0 ? p.id : p.name))\n                  ", '') }), /\[C\]/],
+    ['Core 插件开关不命名', (s) => ({ ...s, core: s.core.replace("accessibilityLabel: this.getUIContext().getHostContext()?.resourceManager.getStringSync($r('app.string.core_plugin_toggle_name').id, p.id.length > 0 ? p.id : p.name) ?? '',\n", '') }), /\[C\]/],
+    ['Core 插件开关丢回调', (s) => ({ ...s, core: s.core.replace('this.onTogglePlugin(p.id, !isOn);', '') }), /\[C\]/],
+    ['Core 恢复默认丢可聚焦焦点链', (s) => ({ ...s, core: s.core.replace(".accessibilityRole(AccessibilityRoleType.BUTTON)\n          .accessibilityText($r('app.string.core_reset_plugins'))\n          .focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)", ".accessibilityText($r('app.string.core_reset_plugins'))") }), /\[C\]/],
+    ['共享开关材质态失真', (s) => ({ ...s, controls: s.controls.replace('toggleMaterial(this.checked, this.isDark())', 'toggleMaterial(false, this.isDark())') }), /\[C\]/],
+    ['共享开关可访问名未落地', (s) => ({ ...s, controls: s.controls.replace('.accessibilityText(this.accessibilityLabel)\n', '') }), /\[C\]/],
+    ['共享开关开/关状态失真', (s) => ({ ...s, controls: s.controls.replace('.accessibilityChecked(this.checked)', '.accessibilityChecked(!this.checked)') }), /\[C\]/],
+    ['共享开关焦点环丢失', (s) => ({ ...s, controls: s.controls.replace('.focusBox(this.focusBoxStyle !== undefined ? this.focusBoxStyle : defaultSwitchFocusBox())\n      .focusOnTouch(false)', '.focusOnTouch(false)') }), /\[C\]/],
+    ['共享开关键盘激活重复切换', (s) => ({ ...s, controls: s.controls.replace('event.stopPropagation();\n    this.toggle();\n    return true;', 'event.stopPropagation();\n    this.toggle();\n    this.toggle();\n    return true;') }), /\[C\]/],
+    ['共享开关点击未屏蔽键盘源', (s) => ({ ...s, controls: s.controls.replace('if (event.source === SourceType.KEY) { return; }\n        this.toggle();', 'this.toggle();') }), /\[C\]/],
+    ['共享开关禁用态失效', (s) => ({ ...s, controls: s.controls.replace('.opacity(this.isEnabled ? 1 : 0.45)\n      .enabled(this.isEnabled)', '.opacity(this.isEnabled ? 1 : 0.45)\n      .enabled(true)') }), /\[C\]/],
     ['Core 设置提示不播报', (s) => ({ ...s, settingsCore: s.settingsCore.replace("@Prop @Watch('noticeChanged') notice: string = '';", "@Prop notice: string = '';") }), /\[C\]/],
     ['提供方 ID 字段失去读屏名', (s) => ({ ...s, piai: s.piai.replace(".accessibilityText('Provider ID')\n          ", '') }), /\[D\]/],
     ['提供方错误不关联端点', (s) => ({ ...s, piai: s.piai.replace('        .accessibilityDescription(this.baseURLDescription())\n', '') }), /\[D\]/],

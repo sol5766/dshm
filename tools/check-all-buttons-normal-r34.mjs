@@ -1130,7 +1130,7 @@ export const ENABLED_FALSE_BASELINE = {
   "entry/src/main/ets/desktop/DesktopTerminalChrome.ets": 3
 };
 
-/** 既有显式 ButtonType.Circle 的圆形图标钮白名单（18 处，含关于页的返回与关闭，非缺省胶囊，保留设计）。 */
+/** 既有显式 ButtonType.Circle 的圆形图标钮白名单（26 处，含关于页的返回与关闭，非缺省胶囊，保留设计）。 */
 export const CIRCLE_ALLOWLIST = [
   {
     "file": "phone/src/main/ets/view/AboutPanel.ets",
@@ -1242,9 +1242,15 @@ export const CIRCLE_ALLOWLIST = [
   },
   {
     "file": "phone/src/main/ets/mobile/MobileShell.ets",
-    "anchor": "this.openNewSessionSheet()",
-    "why": "手机壳首页 36×36 圆形新建会话图标钮（plus_circle），非缺省胶囊",
-    "id": "phone-MobileShell-circle-new-session"
+    "anchor": ".accessibilityText('添加内容或指令')",
+    "why": "手机壳首页 40×40 圆形添加内容/指令图标钮（plus，展开时旋转 45°），非缺省胶囊",
+    "id": "phone-MobileShell-circle-home-composer"
+  },
+  {
+    "file": "phone/src/main/ets/mobile/MobileShell.ets",
+    "anchor": ".accessibilityText(this.sessionSearchOpen ? '关闭搜索' : '搜索会话')",
+    "why": "手机壳会话列表 44×44 圆形搜索/关闭搜索图标钮（magnifyingglass/xmark），非缺省胶囊",
+    "id": "phone-MobileShell-circle-session-search"
   },
   {
     "file": "phone/src/main/ets/mobile/MobileShell.ets",
@@ -1275,6 +1281,12 @@ export const CIRCLE_ALLOWLIST = [
     "anchor": "this.sendDraft()",
     "why": "手机壳输入区 44×44 圆形发送图标钮（arrow_up），品牌底，非缺省胶囊",
     "id": "phone-MobileShell-circle-send-draft"
+  },
+  {
+    "file": "phone/src/main/ets/pages/WebApp.ets",
+    "anchor": ".onClick(() => { this.styleSheetOpen = false; })",
+    "why": "手机壳界面风格面板 36×36 圆形关闭图标钮（xmark），非缺省胶囊",
+    "id": "phone-WebApp-circle-style-close"
   }
 ];
 
@@ -1783,6 +1795,46 @@ export function selfTest(base) {
       }),
     },
     {
+      name: 'allowlist 锚点漂移：MobileShell 首页添加内容圆形钮可读名改动',
+      expect: /\[CIRCLE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'phone/src/main/ets/mobile/MobileShell.ets', (s) => replaceOnce(s,
+          ".accessibilityText('添加内容或指令')",
+          ".accessibilityText('添加内容')")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: 'allowlist 锚点漂移：MobileShell 会话搜索圆形钮可读名改动',
+      expect: /\[CIRCLE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'phone/src/main/ets/mobile/MobileShell.ets', (s) => replaceOnce(s,
+          "this.sessionSearchOpen ? '关闭搜索' : '搜索会话'",
+          "this.sessionSearchOpen ? '关闭' : '搜索'")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: 'allowlist 锚点漂移：WebApp 界面风格关闭圆形钮 onClick 改动',
+      expect: /\[CIRCLE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'phone/src/main/ets/pages/WebApp.ets', (s) => replaceOnce(s,
+          ".onClick(() => { this.styleSheetOpen = false; })",
+          ".onClick(() => { this.styleSheetOpen = true; })")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: 'allowlist 圆形钮退化：WebApp 风格关闭钮改成 ButtonType.Capsule',
+      expect: /\[CAPSULE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'phone/src/main/ets/pages/WebApp.ets', (s) => replaceOnce(s,
+          "Button({ type: ButtonType.Circle })",
+          "Button({ type: ButtonType.Capsule })")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
       name: '业务样式改动：引导「跳过」高度 40 被改成 36',
       expect: /\[STATE\]/,
       mutate: (d) => ({
@@ -1868,7 +1920,7 @@ if (isMain) {
   const base = load();
   if (process.argv.includes('--self-test')) {
     const ok = selfTest(base);
-    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 16 条注入用例）`);
+    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 20 条注入用例）`);
     process.exitCode = ok ? 0 : 1;
   } else {
     const { fails, stats } = evaluate(base.sources, base.checkedFiles);

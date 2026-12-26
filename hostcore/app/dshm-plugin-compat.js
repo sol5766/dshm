@@ -151,7 +151,13 @@ const PLUGIN_BRIDGE_CAPABILITIES = {
   platformSetActiveHost: { bridge: 'platformSetActiveHost', shells: ['phone'], minApi: 0,
     fallback: '不切换活动主机', note: '活动主机标识只在手机壳' },
   setHorizontalGesture: { bridge: 'setHorizontalGesture', shells: ['phone'], minApi: 0,
-    fallback: '不接管横向内容手势', note: '横向手势阻塞标记只在手机壳' }
+    fallback: '不接管横向内容手势', note: '横向手势阻塞标记只在手机壳' },
+  openCompanion: { bridge: 'openCompanion', shells: ['entry'], minApi: 0,
+    fallback: '不提供语音伴随悬浮条入口', note: '语音伴随（CompanionAbility）只在桌面壳声明' },
+  headsetVoiceState: { bridge: 'headsetVoiceState', shells: ['entry', 'phone', 'tablet'], minApi: 0,
+    fallback: '不展示耳机语音状态' },
+  headsetVoiceToggle: { bridge: 'headsetVoiceToggle', shells: ['entry', 'phone', 'tablet'], minApi: 0,
+    fallback: '不提供耳机语音开关' }
 };
 
 /** 调用失败原因（插件侧可据此决定 UI 文案，不必自己解析字符串）。 */

@@ -14497,12 +14497,16 @@ struct DesktopWorkspace {
 
   /**
    * 切换普通平板窄窗侧栏抽屉：收起时展开、展开时收起；非抽屉档位直接忽略。
-   * opener 点击走 toggle；`openSidebarDrawer` / `closeSidebarDrawer` 保留供 BACK / ESC /
-   * 遮罩点击 / 选定会话收口等既有路径调用，语义不变。
+   * opener 点击走 toggle（收起态委托 openSidebarDrawer，展开态委托 closeSidebarDrawer）；
+   * BACK / ESC / 遮罩点击 / 选定会话收口等既有路径继续直接走 closeSidebarDrawer，语义不变。
    */
   private toggleSidebarDrawer(): void {
     if (!this.tabletNarrowDrawer()) { return; }
-    this.sidebarDrawerOpen = !this.sidebarDrawerOpen;
+    if (this.sidebarDrawerOpen) {
+      this.closeSidebarDrawer();
+    } else {
+      this.openSidebarDrawer();
+    }
   }
 
   /**

@@ -277,10 +277,13 @@ function evaluate(src) {
   }
   need('AR-14', /\.accessibilityText\(p\.name\)/.test(cloud), '插件复选框缺可读名');
   need('AR-14', /\.accessibilityLevel\('no'\)/.test(cloud), '遮罩未移出无障碍焦点树');
-  /* 原有功能不回退 */
-  need('AR-14', /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.engineState\.enabled \}\)/.test(cloud)
-    && /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.pluginSyncOn \}\)/.test(cloud)
-    && /Checkbox\(\)/.test(cloud), '云同步控件被改动/删除');
+  /* 原有功能不回退（开关/复选框统一为 API 26 沉浸光感控件，保留绑定与可读名） */
+  need('AR-14', /import \{ ImmersiveCheckbox, ImmersiveSwitch \} from '\.\.\/ui\/ImmersiveControls'/.test(cloud),
+    '云同步开关/复选框未走沉浸光感控件');
+  need('AR-14', /ImmersiveSwitch\(\{\s*isOn: this\.engineState\.enabled,/.test(cloud)
+    && /ImmersiveSwitch\(\{\s*isOn: this\.pluginSyncOn,/.test(cloud)
+    && /ImmersiveCheckbox\(\{\s*checked: this\.pluginPicked\.has\(p\.name\),/.test(cloud),
+    '云同步控件被改动/删除');
 
   /* ---------- 不回退 ---------- */
   need('KEEP', /dialogMaterial\(\)/.test(web), 'dialogMaterial() 被改动');
@@ -802,6 +805,10 @@ function selfTest(src) {
   mutate('AR-14', (s) => { s.cloud = s.cloud.replace('                    .accessibilityText(this.syncA11yEnable)\n', ''); });
   mutate('AR-14', (s) => { s.cloud = s.cloud.replace('this.noticeSeq += 1;', ''); });
   mutate('AR-14', (s) => { s.cloud = s.cloud.replace("        .accessibilityLevel('no')\n", ''); });
+  mutate('AR-14', (s) => { s.cloud = s.cloud.replace('isOn: this.engineState.enabled,', 'isOn: false,'); });
+  mutate('AR-14', (s) => { s.cloud = s.cloud.replace('isOn: this.pluginSyncOn,', 'isOn: false,'); });
+  mutate('AR-14', (s) => { s.cloud = s.cloud.replace('checked: this.pluginPicked.has(p.name),', 'checked: false,'); });
+  mutate('AR-14', (s) => { s.cloud = s.cloud.replace('ImmersiveSwitch({', 'Toggle({ type: ToggleType.Switch,'); });
   mutate('AR-15', (s) => { s.web = s.web.replace('                .accessibilitySelected(index === this.workspaceBrowserRootIndex)\n', ''); });
   mutate('AR-15', (s) => { s.web = s.web.replace("                .accessibilityRole(AccessibilityRoleType.BUTTON)\n                .accessibilityText(name)\n", ''); });
 

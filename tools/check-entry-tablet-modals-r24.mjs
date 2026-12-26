@@ -249,13 +249,18 @@ function judgeCloud(src, fails) {
   }
   need('cloud-anchors', (src.match(/\.onFocus\(/g) || []).length >= 8, '控件焦点跟踪回调不足')
 
-  /* 既有 AR-14 / AR-15 读屏语义不回退 */
+  /* 既有 AR-14 / AR-15 读屏语义不回退（开关/复选框已统一为 API 26 沉浸光感控件） */
   need('cloud-keep', /\.accessibilityLevel\('no'\)/.test(src), '遮罩未移出无障碍焦点树')
   need('cloud-keep', /@State @Watch\('onNoticeChanged'\) private noticeSeq: number = 0/.test(src), '提示播报序号丢失')
   need('cloud-keep', /announceForAccessibility' : 'announceForAccessibilityNotInterrupt'/.test(src), '播报语气丢失')
-  need('cloud-keep', /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.engineState\.enabled \}\)/.test(src)
-    && /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.pluginSyncOn \}\)/.test(src)
-    && /Checkbox\(\)/.test(src) && /\.accessibilityText\(p\.name\)/.test(src), '云同步控件或可读名丢失')
+  need('cloud-keep', /import \{ ImmersiveCheckbox, ImmersiveSwitch \} from '\.\.\/ui\/ImmersiveControls'/.test(src),
+    '云同步开关/复选框未走沉浸光感控件')
+  need('cloud-keep', /ImmersiveSwitch\(\{\s*isOn: this\.engineState\.enabled,\s*isEnabled: !this\.busy,\s*onChange: \(on: boolean\): void => \{\s*this\.toggleSync\(on\);/.test(src)
+    && /\.accessibilityText\(this\.syncA11yEnable\)/.test(src), '开启云同步开关或可读名丢失')
+  need('cloud-keep', /ImmersiveSwitch\(\{\s*isOn: this\.pluginSyncOn,\s*isEnabled: !this\.busy && this\.engineState\.pluginCount > 0,\s*onChange: \(on: boolean\): void => \{\s*this\.pluginSyncOn = on;/.test(src)
+    && /\.accessibilityText\(this\.syncA11yPlugins\)/.test(src), '同步已装插件开关或可读名丢失')
+  need('cloud-keep', /ImmersiveCheckbox\(\{\s*checked: this\.pluginPicked\.has\(p\.name\),\s*onChange: \(checked: boolean\): void => \{/.test(src)
+    && /\.accessibilityText\(p\.name\)/.test(src), '插件复选框或可读名丢失')
   need('cloud-keep', /private confirmSignIn\(\): void \{[\s\S]{0,600}?showAlertDialog/.test(src), '登录确认框丢失')
 }
 
@@ -379,6 +384,24 @@ function selfTest(base) {
   })
   arm('旧 CloudSync 控件无焦点 id', (s) => {
     s.cloud = replaceOnce(s.cloud, "            .id('cloudSyncBack')\n", '', 'CloudSync back id')
+  })
+  arm('CloudSync 开启云同步开关绑定丢失', (s) => {
+    s.cloud = replaceOnce(s.cloud, 'isOn: this.engineState.enabled,', 'isOn: false,', 'CloudSync enabled binding')
+  })
+  arm('CloudSync 插件同步开关绑定丢失', (s) => {
+    s.cloud = replaceOnce(s.cloud, 'isOn: this.pluginSyncOn,', 'isOn: false,', 'CloudSync plugins binding')
+  })
+  arm('CloudSync 插件复选框绑定丢失', (s) => {
+    s.cloud = replaceOnce(s.cloud, 'checked: this.pluginPicked.has(p.name),', 'checked: false,', 'CloudSync checkbox binding')
+  })
+  arm('CloudSync 开启云同步开关丢可读名', (s) => {
+    s.cloud = replaceOnce(s.cloud, "                    .accessibilityText(this.syncA11yEnable)\n", '', 'CloudSync enabled a11y')
+  })
+  arm('CloudSync 插件复选框丢可读名', (s) => {
+    s.cloud = replaceOnce(s.cloud, "                        .accessibilityText(p.name)\n", '', 'CloudSync checkbox a11y')
+  })
+  arm('CloudSync 开关回暖为原生 Toggle', (s) => {
+    s.cloud = replaceOnce(s.cloud, 'ImmersiveSwitch({', 'Toggle({ type: ToggleType.Switch,', 'CloudSync immersive switch')
   })
   arm('旧 entry 云同步关闭不还焦', (s) => {
     s.entry = replaceOnce(s.entry,

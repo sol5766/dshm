@@ -112,8 +112,10 @@ export function judge(text) {
     problems.push('entry: 找不到 SidebarDrawerOpener 构建体（无法核对 toggle / 读屏文案）');
   } else {
     const toggleBody = braceBody(text, 'private toggleSidebarDrawer(): void {');
-    if (toggleBody === null || !toggleBody.body.includes('this.sidebarDrawerOpen = !this.sidebarDrawerOpen')) {
-      problems.push('entry: 缺 toggleSidebarDrawer() 翻转方法（opener 仍是 open-only，二次点击不收起）');
+    const toggleBranches = toggleBody !== null &&
+      /if \(this\.sidebarDrawerOpen\) \{\s*this\.closeSidebarDrawer\(\);\s*\} else \{\s*this\.openSidebarDrawer\(\);\s*\}/.test(toggleBody.body);
+    if (!toggleBranches) {
+      problems.push('entry: 缺 toggleSidebarDrawer() 双向翻转（展开态走 closeSidebarDrawer、收起态走 openSidebarDrawer；open-only 会二次点击不收起）');
     }
     if (!/this\.toggleSidebarDrawer\(\)/.test(openerBody.body)) {
       problems.push('entry: opener 点击未走 toggle（toggleSidebarDrawer / sidebarDrawerOpen 分支），仍是 open-only');
@@ -309,6 +311,9 @@ const arms = [
   ['opener 回退 open-only（二次点击不收起）', () => mutate(entry,
     '.onClick((): void => { this.toggleSidebarDrawer(); }).hoverEffect(HoverEffect.None)',
     '.onClick((): void => { this.openSidebarDrawer(); }).hoverEffect(HoverEffect.None)')],
+  ['toggle 退化为 open-only（展开态不再收起）', () => mutate(entry,
+    "    if (this.sidebarDrawerOpen) {\n      this.closeSidebarDrawer();\n    } else {\n      this.openSidebarDrawer();\n    }",
+    "    this.openSidebarDrawer();")],
   ['去掉遮罩命中层（不挂 SidebarDrawerScrim）', () => mutate(entry,
     "      if (this.sidebarDrawerOpen && this.tabletNarrowDrawer()) {\n" +
     "        this.SidebarDrawerScrim()\n" +
