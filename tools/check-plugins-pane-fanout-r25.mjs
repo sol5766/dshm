@@ -175,6 +175,28 @@ export function ungatedSlots(paneText) {
       gated = probeInner !== undefined && probeInner.includes('DesktopPluginManagerSlot({') &&
         probeInner.includes('slotEnabled: this.hasThirdPartyBundles(),') &&
         probeInner.includes('probeOnly: true');
+    } else if (builder === 'ContributedManagerTab') {
+      const fn = blockFrom(pane, 'private ContributedManagerTab() {');
+      const inner = fn === undefined ? undefined : blockFrom(fn,
+        'if (this.hasThirdPartyBundles() && this.canManageCatalog() && this.managerTabTarget.length > 0) {');
+      gated = inner !== undefined && inner.includes('DesktopPluginManagerSlot({') &&
+        inner.includes('slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,') &&
+        inner.includes('target: this.managerTabTarget,') &&
+        inner.includes('slotEnabled: this.hasThirdPartyBundles() && this.canManageCatalog(),') &&
+        inner.includes('onManagerTabs: this.managerTabsSink()');
+    } else if (builder === 'ManagerTabDirectoryRead') {
+      // R286 动态目录的受控一次性只读槽：仅在 active/有第三方/可管理且读取态为真时短暂挂载。
+      const fn = blockFrom(pane, 'private ManagerTabDirectoryRead() {');
+      const inner = fn === undefined ? undefined : blockFrom(fn,
+        'if (this.managerTabReadActive && this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {');
+      gated = inner !== undefined && inner.includes('DesktopPluginManagerSlot({') &&
+        inner.includes('slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,') &&
+        inner.includes("target: '',") &&
+        inner.includes('slotEnabled: this.hasThirdPartyBundles() && this.canManageCatalog() && this.surfaceUrl.length > 0,') &&
+        inner.includes('managerTabsOnly: true,') &&
+        inner.includes('probeOnly: true,') &&
+        inner.includes('optional: true,') &&
+        inner.includes('onManagerTabs: this.managerTabsReadSink()');
     } else if (builder === 'ConfigRowDetail') {
       const fn = blockFrom(pane, 'private ConfigRowDetail() {');
       const callGuard = bundleDetail !== undefined &&
@@ -320,8 +342,14 @@ export function judge(t) {
 
   // ── 6. 探针仅用于尚未知贡献；确认后卸载；真实槽只在确认后挂载 ──────────────────
   {
-    need(countOf(pane, 'probeOnly: true') === 2,
-      `✗ pane：probeOnly 合并探针应仅剩 item / bundle 两条（实际 ${countOf(pane, 'probeOnly: true')} 处）`);
+    need(countOf(pane, 'probeOnly: true') === 3,
+      `✗ pane：probeOnly 探针应为 item / bundle 两条 + 一次性只读目录槽一条（实际 ${countOf(pane, 'probeOnly: true')} 处）`);
+    const directoryReadBlock = blockFrom(pane, 'private ManagerTabDirectoryRead() {');
+    need(directoryReadBlock !== undefined && directoryReadBlock.includes('managerTabsOnly: true,') &&
+      directoryReadBlock.includes("target: '',") && directoryReadBlock.includes('probeOnly: true,') &&
+      directoryReadBlock.includes('optional: true,') &&
+      directoryReadBlock.includes('if (this.managerTabReadActive && this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {'),
+      '✗ pane：一次性只读目录槽必须由 managerTabReadActive / hasThirdPartyBundles 门控且保持 tabsOnly 空 target');
     need(pane.includes('if (!this.itemHasContribution(request.scope)) {'),
       '✗ pane：item 合并探针确认有贡献后仍常驻（真实槽 + 探针重复整页）');
     need(pane.includes('if (!this.bundleHasContribution(request.scope)) {'),
@@ -547,6 +575,19 @@ function main() {
       "            this.ItemOfficialHead(scope)\n            this.ItemOfficialBody(scope)",
       "            this.ItemOfficialBody(scope)");
     expectFail('嵌套徽标：ItemOfficialHead 调用不在 itemHasContribution(scope) 分支内', badgeHeadOutside);
+
+    // R286 动态目录：贡献页正文槽去掉零第三方/目标门控，或一次性目录槽去掉读取态门控（变常驻探针）
+    const contributedUngated = clone();
+    contributedUngated.pane = rep(contributedUngated.pane,
+      'if (this.hasThirdPartyBundles() && this.canManageCatalog() && this.managerTabTarget.length > 0) {',
+      'if (true) {');
+    expectFail('R286：ContributedManagerTab 去掉 hasThirdPartyBundles / target 门控', contributedUngated);
+
+    const directoryReadPermanent = clone();
+    directoryReadPermanent.pane = rep(directoryReadPermanent.pane,
+      'if (this.managerTabReadActive && this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {',
+      'if (this.hasThirdPartyBundles() && this.canManageCatalog()) {');
+    expectFail('R286：一次性目录槽去掉 managerTabReadActive 门控（零第三方仍常驻）', directoryReadPermanent);
 
     // 旧实现 7：切换 item 详情不复位旧贡献结论（旧 target 槽位不卸载）
     const staleItem = clone();

@@ -74,7 +74,15 @@
     },
     {
       "name": "desktop_plugin_list_market",
-      "value": "Plugin market"
+      "value": "Discover"
+    },
+    {
+      "name": "desktop_plugin_tabs_label",
+      "value": "Plugin views"
+    },
+    {
+      "name": "desktop_plugin_page_more_menu",
+      "value": "More plugin views"
     },
     {
       "name": "desktop_plugin_list_no_plugins",

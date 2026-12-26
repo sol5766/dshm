@@ -33,6 +33,9 @@ import { DesktopPluginInstall } from './DesktopPluginInstall';
 import type { DesktopPluginCatalogTarget } from './DesktopPluginInstall';
 import { DesktopPluginInstallDialog } from './DesktopPluginInstallDialog';
 import { DesktopPluginAddMenu } from './DesktopPluginAddMenu';
+import { DesktopPluginPageTabs } from './DesktopPluginPageTabs';
+import type { DesktopPluginPageTab } from './DesktopPluginPageTabs';
+import type { DesktopNativePluginManagerTab } from './DesktopNativePluginSurface';
 import { desktopPluginCompatibility, desktopPluginCompatibilityError,
   DesktopPluginCompatibilityNotice } from './DesktopPluginCompatibility';
 import type { DesktopPluginCompatibilityProblem } from './DesktopPluginCompatibility';
@@ -83,7 +86,13 @@ import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LI
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
 const MARKET_TEXT_DELAY_MS: number = 250;
-const MARKET_VIEW_ID: string = 'desktopPluginsView';
+// 动态贡献页签映射键：所有本地页签仍用 bundles/market/entries/settings/contributed，贡献 target 加前缀隔离。
+const MANAGER_TAB_PAGE_PREFIX: string = 'manager-tab:';
+const PLUGIN_PAGE_MENU_ID: string = 'desktopPluginPageMenu';
+const PLUGIN_PAGE_MENU_WIDTH: number = 32;
+const PLUGIN_PAGE_MENU_GAP: number = 8;
+// 一次性目录读取槽最长存活；超时后卸载且同一 session+epoch 不再自动重试，避免变成常驻探针。
+const MANAGER_TAB_READ_TIMEOUT_MS: number = 8000;
 const MARKET_SOURCE_BUTTON_ID: string = 'desktopPluginDiscoverSource';
 const INSTALL_TRIGGER_ID: string = 'desktopPluginOpenInstall';
 const MARKET_SEARCH_ID: string = 'desktopPluginDiscoverSearch';
@@ -391,7 +400,7 @@ struct DesktopRuntimePluginRow {
 export struct DesktopPluginsPane {
   host?: DesktopHostActions;
   /** Host 同源页地址：`plugins.*` 槽位的原版贡献面挂在这份页面上（空 = 宿主未就绪）。 */
-  @Prop surfaceUrl: string = '';
+  @Prop @Watch('managerSurfaceChanged') surfaceUrl: string = '';
   @Prop viewportWidth: number = 0;
   /** 工作台根区高度（vp），透传给添加菜单做限高；0 或无效值由 AddMenu 回退。 */
   @Prop viewportHeight: number = 0;
@@ -652,6 +661,22 @@ export struct DesktopPluginsPane {
   @State private hoveredRuntimeRow: string = '';
   @State private hoveredSettingsCard: string = '';
   @State private hoveredMarketCard: string = '';
+  /**
+   * R289 plugins.tab 目录状态（桥只上提同代完成态，含首次空数组）：
+   * - `managerTabDirectoryEpoch < 0`：本会话尚未收到完成态目录（过渡仅暂显内置 Discover）；
+   * - `>= 0`：已收到该 epoch 的完成态权威目录；`managerTabLedger` 为空即权威空目录。
+   */
+  @State private managerTabLedger: DesktopNativePluginManagerTab[] = [];
+  @State private managerTabDirectoryEpoch: number = -1;
+  /** 当前贡献页的原始 target id（映射页签键加 MANAGER_TAB_PAGE_PREFIX，避免与本地页签 id 冲突）。 */
+  @State private managerTabTarget: string = '';
+  /** 仅在没有可搭车 manager 槽时短暂挂载的一次性只读目录槽。 */
+  @State private managerTabReadActive: boolean = false;
+  private managerTabReadToken: number = 0;
+  private managerTabReadTimer: number = -1;
+  private managerTabReadKey: string = '';
+  private managerTabSession: number = 0;
+  private managerTabHost?: DesktopHostActions = undefined;
   private readonly onHoverPointer: (hover: boolean) => void = (hover: boolean): void => {
     // 指针在面板内移动会反复上报同一布尔值；无变化不写 @State，避免整页依赖方被标脏。
     if (this.hoverPointer !== hover) { this.hoverPointer = hover; }
@@ -686,6 +711,8 @@ export struct DesktopPluginsPane {
     this.hoveredMarketCard = '';
     this.hoveredBundleCard = '';
     this.pressedPluginCard = '';
+    this.managerTabSession += 1;
+    this.stopManagerTabRead();
     this.retireBundleCardReturn();
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
@@ -752,6 +779,7 @@ export struct DesktopPluginsPane {
       return;
     }
     this.tab = 'bundles';
+    this.managerTabTarget = '';
     this.settingsDetail = location.kind === 'item' && PLUGIN_SETTINGS_SCOPES.includes(location.name) ? location.name : '';
   }
 
@@ -1507,6 +1535,7 @@ export struct DesktopPluginsPane {
     const next: string = this.catalogSlotSignature();
     if (this.slotCatalogSignature.length > 0 && next !== this.slotCatalogSignature) {
       this.slotPluginEpoch += 1;
+      this.invalidateManagerTabEpoch();
       this.invalidateContributionProbes();
     }
     this.slotCatalogSignature = next;
@@ -1687,6 +1716,12 @@ export struct DesktopPluginsPane {
     this.bundles = [];
     this.plugins = [];
     this.slotCatalogSignature = '';
+    this.managerTabSession += 1;
+    this.resetManagerTabLedger();
+    if (this.tab === 'contributed') {
+      this.managerTabTarget = '';
+      this.tab = 'bundles';
+    }
     this.bundleById = new Map<string, DesktopPluginRow>();
     this.failedEntryIds = new Set<string>();
     this.clearBundleConfigRows();
@@ -1711,6 +1746,7 @@ export struct DesktopPluginsPane {
     this.bundles = pluginRows(bundles, true, locale);
     this.plugins = pluginRows(plugins, false, locale);
     this.syncSlotPluginEpoch();
+    this.syncManagerTabsForCatalog();
     if (this.activeConfigRowId.length > 0) {
       const activeBundle = this.bundles.find((row: DesktopPluginRow): boolean => row.id === this.detailName);
       if (activeBundle === undefined || !this.bundleConfigRowConfigurable(activeBundle, this.activeConfigRowId)) {
@@ -1934,12 +1970,315 @@ export struct DesktopPluginsPane {
     this.marketTextTimer = -1;
   }
 
+  /** 顶部页签条显示范围：主页 / 运行中 / 配置 / 发现（含市场条目详情）/ 贡献页；更多页、包详情、设置子详情仍用各自导航。 */
+  private pluginPageTabsVisible(): boolean {
+    return !this.showingMore() && !this.detailName && !this.settingsDetail;
+  }
+
+  private managerTabPageId(target: string): string {
+    return MANAGER_TAB_PAGE_PREFIX + target;
+  }
+
+  private managerTabTargetFromPageId(id: string): string {
+    if (!id.startsWith(MANAGER_TAB_PAGE_PREFIX)) { return ''; }
+    return id.substring(MANAGER_TAB_PAGE_PREFIX.length);
+  }
+
+  /**
+   * 只兜底原版本地路由字 `installed` 与畸形 id；`market` / `bundles` / `entries` / `settings`
+   * 都是合法贡献 id，必须放行并走 `manager-tab:` 映射命名空间，不能拿本地旧页签名误伤。
+   */
+  private managerTabReserved(id: string): boolean {
+    return id.length === 0 || id !== id.trim() || id === 'installed';
+  }
+
+  private cleanManagerTabs(tabs: DesktopNativePluginManagerTab[]): DesktopNativePluginManagerTab[] {
+    const result: DesktopNativePluginManagerTab[] = [];
+    for (let index = 0; index < tabs.length && result.length < 32; index++) {
+      const entry = tabs[index];
+      if (entry === undefined) { continue; }
+      const id: string = entry.id;
+      if (this.managerTabReserved(id)) { continue; }
+      if (result.some((row: DesktopNativePluginManagerTab): boolean => row.id === id)) { continue; }
+      const label: string = entry.label.length > 0 ? entry.label : id;
+      result.push({ id: id, label: label });
+    }
+    return result;
+  }
+
+  private ledgerHasTarget(tabs: DesktopNativePluginManagerTab[], target: string): boolean {
+    for (let index = 0; index < tabs.length; index++) {
+      if (tabs[index].id === target) { return true; }
+    }
+    return false;
+  }
+
+  /** 顶部分段页签的选中项：运行中 / 配置是「已安装」下的二级入口，不占原版顶层页签名额。 */
+  private pluginPageSelectedId(): string {
+    if (this.tab === 'market') { return 'market'; }
+    if (this.tab === 'contributed' && this.managerTabTarget.length > 0 &&
+      this.ledgerHasTarget(this.managerTabLedger, this.managerTabTarget)) {
+      return this.managerTabPageId(this.managerTabTarget);
+    }
+    return 'bundles';
+  }
+
+  /**
+   * 真实 contributions：
+   * - 零第三方或本会话尚未拿到权威目录（初始过渡）：暂显内置 Discover（仅此原生入口用资源字）；
+   * - 已拿到权威空目录：只留「已安装」，不再用资源字兜出一个已被注销的 Discover；
+   * - 非空真实目录：严格按注册顺序，只有原版 id `discover` 映射本机发现；其余（含 market /
+   *   bundles / entries / settings）原样走 manager-tab: 前缀与 Slot，标题只用回调里的真实 label。
+   */
+  private contributedPageTabs(): DesktopPluginPageTab[] {
+    const tabs: DesktopPluginPageTab[] = [];
+    if (!this.hasThirdPartyBundles() || this.managerTabDirectoryEpoch < 0) {
+      tabs.push({ id: 'market', label: $r('app.string.desktop_plugin_list_market') });
+      return tabs;
+    }
+    for (let index = 0; index < this.managerTabLedger.length; index++) {
+      const entry = this.managerTabLedger[index];
+      if (entry.id === 'discover') {
+        if (!tabs.some((tab: DesktopPluginPageTab): boolean => tab.id === 'market')) {
+          tabs.push({ id: 'market', label: entry.label });
+        }
+      } else {
+        tabs.push({ id: this.managerTabPageId(entry.id), label: entry.label });
+      }
+    }
+    return tabs;
+  }
+
+  private pluginPageTabs(): DesktopPluginPageTab[] {
+    const tabs: DesktopPluginPageTab[] = [{ id: 'bundles', label: $r('app.string.desktop_plugin_list_tab') }];
+    const contributed = this.contributedPageTabs();
+    for (let index = 0; index < contributed.length; index++) { tabs.push(contributed[index]); }
+    return tabs;
+  }
+
+  /** 原版 contributions 为空时隐藏仅剩「已安装」的单段条；运行中 / 配置二级页保留它作为返回入口。 */
+  private pluginPageTabsShown(): boolean {
+    return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';
+  }
+
+  /** 页签视口可用宽：内容列宽扣除同行幽灵更多菜单（及忙态 spinner）与间距；多页签内部自行横向滚动。 */
+  private pluginPageContentWidth(): number {
+    return Math.max(1, Math.min(PLUGIN_CONTENT_MAX_WIDTH, this.paneWidth - this.pageInset() * 2));
+  }
+
+  private pluginTabTrackWidth(): number {
+    const contentWidth = this.pluginPageContentWidth();
+    const busyWidth = this.busy ? 24 + PLUGIN_PAGE_MENU_GAP : 0;
+    return Math.max(1, contentWidth - PLUGIN_PAGE_MENU_WIDTH - PLUGIN_PAGE_MENU_GAP - busyWidth);
+  }
+
+  /** 复用槽位时回调本身不会重建。保留挂载时的宿主和会话，目录代号由通过本轮校验的槽位提供。 */
+  private managerTabsSink(): (tabs: DesktopNativePluginManagerTab[], epoch: number) => void {
+    const host = this.host;
+    const session = this.managerTabSession;
+    return (tabs: DesktopNativePluginManagerTab[], epoch: number): void => {
+      this.acceptManagerTabs(tabs, host, epoch, session, 0);
+    };
+  }
+
+  private managerTabsReadSink(): (tabs: DesktopNativePluginManagerTab[]) => void {
+    const host = this.host;
+    const epoch = this.slotPluginEpoch;
+    const session = this.managerTabSession;
+    const token = this.managerTabReadToken;
+    return (tabs: DesktopNativePluginManagerTab[]): void => {
+      this.acceptManagerTabs(tabs, host, epoch, session, token);
+    };
+  }
+
+  /** 当前页是否已有真实 manager 槽可顺带上提目录（不新增 WebView）。 */
+  private managerTabsPiggybackActive(): boolean {
+    if (!this.active || !this.hasThirdPartyBundles() || !this.canManageCatalog() ||
+      this.surfaceUrl.length === 0 || !this.pluginPageTabsVisible()) { return false; }
+    if (this.tab === 'bundles') {
+      return this.catalogLoaded && desktopPluginTextEmpty(this.catalogError) && !this.busy;
+    }
+    if (this.tab === 'market') {
+      return this.marketSlotKeepAlive() && this.marketDiscoverActive();
+    }
+    if (this.tab === 'contributed') {
+      return this.managerTabTarget.length > 0;
+    }
+    return false;
+  }
+
+  private syncManagerTabsHostBinding(): void {
+    if (this.host === undefined || this.managerTabHost === this.host) { return; }
+    const hadHost = this.managerTabHost !== undefined;
+    this.managerTabHost = this.host;
+    this.managerTabSession += 1;
+    this.resetManagerTabLedger();
+    if (hadHost && this.tab === 'contributed') { this.fallbackFromManagerTab(); }
+  }
+
+  private resetManagerTabLedger(): void {
+    this.stopManagerTabRead();
+    this.managerTabLedger = [];
+    this.managerTabDirectoryEpoch = -1;
+    this.managerTabReadKey = '';
+  }
+
+  private invalidateManagerTabEpoch(): void {
+    this.stopManagerTabRead();
+    this.managerTabReadKey = '';
+  }
+
+  private syncManagerTabsForCatalog(): void {
+    this.syncManagerTabsHostBinding();
+    if (!this.hasThirdPartyBundles()) {
+      this.resetManagerTabLedger();
+      if (this.tab === 'contributed') { this.fallbackFromManagerTab(); }
+      return;
+    }
+    this.maybeStartManagerTabRead();
+  }
+
+  private stopManagerTabRead(): void {
+    if (this.managerTabReadTimer !== -1) {
+      clearTimeout(this.managerTabReadTimer);
+      this.managerTabReadTimer = -1;
+    }
+    this.managerTabReadToken += 1;
+    if (this.managerTabReadActive) { this.managerTabReadActive = false; }
+  }
+
+  private startManagerTabRead(): void {
+    this.stopManagerTabRead();
+    const token = this.managerTabReadToken;
+    this.managerTabReadActive = true;
+    this.managerTabReadTimer = setTimeout((): void => {
+      this.managerTabReadTimer = -1;
+      if (!this.managerTabReadActive || token !== this.managerTabReadToken) { return; }
+      // 超时只卸一次性槽并作废迟到回调；同一 session+epoch 不再重试，避免常驻探针。
+      this.managerTabReadToken += 1;
+      this.managerTabReadActive = false;
+    }, MANAGER_TAB_READ_TIMEOUT_MS);
+  }
+
+  private maybeStartManagerTabRead(): void {
+    if (!this.active || !this.hasThirdPartyBundles() || !this.canManageCatalog() ||
+      this.surfaceUrl.length === 0 || !this.pluginPageTabsVisible()) {
+      if (this.managerTabReadActive) { this.stopManagerTabRead(); }
+      return;
+    }
+    if (this.managerTabDirectoryEpoch === this.slotPluginEpoch) {
+      if (this.managerTabReadActive) { this.stopManagerTabRead(); }
+      return;
+    }
+    // bundles 页由既有 CONTROL/cards 槽搭车回报；加载/忙碌/错误期间不复用额外 WebView。
+    if (this.tab === 'bundles') {
+      if (this.managerTabReadActive) { this.stopManagerTabRead(); }
+      return;
+    }
+    if (this.managerTabReadActive) {
+      if (this.managerTabsPiggybackActive()) { this.stopManagerTabRead(); }
+      return;
+    }
+    if (this.managerTabsPiggybackActive()) { return; }
+    const key = this.managerTabSession + ':' + this.slotPluginEpoch;
+    if (this.managerTabReadKey === key) { return; }
+    this.managerTabReadKey = key;
+    this.startManagerTabRead();
+  }
+
+  private managerSurfaceChanged(): void {
+    if (!this.active) { return; }
+    this.maybeStartManagerTabRead();
+  }
+
+  /** 桥只上提同代完成态目录（含首次空数组）：校验通过后立即替换，同一 epoch 直接刷新/清理。 */
+  private acceptManagerTabs(tabs: DesktopNativePluginManagerTab[], host: DesktopHostActions | undefined,
+    epoch: number, session: number, readToken: number): void {
+    if (!this.active || host === undefined || this.host !== host || session !== this.managerTabSession ||
+      epoch !== this.slotPluginEpoch) { return; }
+    if (readToken !== 0 && (!this.managerTabReadActive || readToken !== this.managerTabReadToken)) { return; }
+    if (readToken !== 0) { this.stopManagerTabRead(); }
+    if (!this.hasThirdPartyBundles()) { return; }
+    const clean = this.cleanManagerTabs(tabs);
+    this.managerTabLedger = clean;
+    this.managerTabDirectoryEpoch = epoch;
+    if ((this.tab === 'contributed' && this.managerTabTarget.length > 0 &&
+      !this.ledgerHasTarget(clean, this.managerTabTarget)) ||
+      (this.tab === 'market' && !this.ledgerHasTarget(clean, 'discover'))) {
+      this.fallbackFromManagerTab();
+    }
+  }
+
+  private fallbackFromManagerTab(): void {
+    this.marketDetail = undefined;
+    this.marketDetailSource = '';
+    this.invalidateMarketDetailFocus();
+    this.settingsDetail = '';
+    this.managerTabTarget = '';
+    this.moreOpen = false;
+    this.tab = 'bundles';
+    this.scrollToTop();
+    this.maybeStartManagerTabRead();
+  }
+
+  /**
+   * 顶部分段页签切换。忙态沿用旧页签下拉的防误切；切离发现（含市场条目详情）时清掉详情，
+   * 并让旧的详情回焦 generation 失效，避免迟到回调把焦点抢回已卸载的页面。
+   */
+  private selectPrimaryTab(id: string): void {
+    const selectedId = this.tab === 'contributed' ? this.pluginPageSelectedId() : this.tab;
+    if (this.busy || id === selectedId) { return; }
+    if (id === 'market') {
+      this.showMarket();
+      this.scrollToTop();
+      return;
+    }
+    if (id === 'bundles') {
+      this.marketDetail = undefined;
+      this.marketDetailSource = '';
+      this.invalidateMarketDetailFocus();
+      this.settingsDetail = '';
+      this.managerTabTarget = '';
+      this.tab = 'bundles';
+      this.scrollToTop();
+      this.maybeStartManagerTabRead();
+      return;
+    }
+    const target = this.managerTabTargetFromPageId(id);
+    if (target.length === 0 || !this.ledgerHasTarget(this.managerTabLedger, target)) { return; }
+    this.marketDetail = undefined;
+    this.marketDetailSource = '';
+    this.invalidateMarketDetailFocus();
+    this.settingsDetail = '';
+    this.managerTabTarget = target;
+    this.tab = 'contributed';
+    this.scrollToTop();
+    this.maybeStartManagerTabRead();
+  }
+
+  /** 运行中的插件 / 插件配置：独立二级菜单入口（不伪装成顶层贡献页签）；从发现或市场详情离开时同口径清理。 */
+  private selectSecondaryPage(tab: string): void {
+    if (this.busy || (tab !== 'entries' && tab !== 'settings')) { return; }
+    if (this.tab === tab) { this.scrollToTop(); return; }
+    this.marketDetail = undefined;
+    this.marketDetailSource = '';
+    this.invalidateMarketDetailFocus();
+    this.settingsDetail = '';
+    this.managerTabTarget = '';
+    if (tab === 'settings') { this.settingsVisited = true; }
+    this.tab = tab;
+    this.scrollToTop();
+    this.maybeStartManagerTabRead();
+  }
+
   private showMarket(query?: string): void {
     this.invalidateMoreReturn();
     this.invalidateMarketDetailFocus();
     // R41-2：首次进入市场后，有第三方时 discover 槽在本 Pane 生命周期内保活（切页签只隐藏 / 停表）。
     this.marketSlotVisited = true;
     this.tab = 'market';
+    this.managerTabTarget = '';
+    this.maybeStartManagerTabRead();
     if (query !== undefined) {
       if (!this.source) {
         this.pendingMarketHandoffQuery = query;
@@ -3885,7 +4224,8 @@ export struct DesktopPluginsPane {
             optional: true,
             // 异步注册或卡片与详情交接时可能短暂为空，继续等待同一页面的高度回报。
             fallbackOnEmpty: false,
-            spacingBelow: 12
+            spacingBelow: 12,
+            onManagerTabs: this.managerTabsSink()
           })
         }
       }
@@ -6165,7 +6505,6 @@ export struct DesktopPluginsPane {
       this.showingMore() || (this.settingsDetail && this.canManageCatalog())) {
       return order;
     }
-    if (!this.busy && !this.settingsDetail) { order.push(MARKET_VIEW_ID); }
     if (!this.busy && this.sources.length > 0) { order.push(MARKET_SOURCE_BUTTON_ID); }
     if (this.source.length > 0) { order.push(MARKET_SEARCH_ID); }
     if (!this.busy && this.marketDeclarations.labels.length > 0) { order.push(MARKET_LABELS_ID); }
@@ -6542,6 +6881,25 @@ export struct DesktopPluginsPane {
       .accessibilityLevel('yes').accessibilityText(label)
   }
 
+  /** 真实第三贡献页签正文：原 id 逐字作为 plugins.tab target，沿用同一 manager 槽与失败卡语义。 */
+  @Builder
+  private ContributedManagerTab() {
+    if (this.hasThirdPartyBundles() && this.canManageCatalog() && this.managerTabTarget.length > 0) {
+      Column() {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
+          target: this.managerTabTarget,
+          launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
+          compact: this.paneWidth < 640,
+          slotEnabled: this.hasThirdPartyBundles() && this.canManageCatalog(),
+          slotVisible: this.active && this.tab === 'contributed' && this.pluginPageTabsVisible(),
+          onManagerTabs: this.managerTabsSink()
+        })
+      }.width('100%')
+    }
+  }
+
   @Builder
   private StockDiscover() {
     Column() {
@@ -6560,7 +6918,8 @@ export struct DesktopPluginsPane {
           // 官方市场即时可用：探测期先显示原生 Discover，stock 面板量到后再原位替换。
           fallbackWhileProbing: true,
           // R41-2：仅当前真正显示市场主视图时为可见；隐藏保活期只停表 / 摘焦点读屏，不卸载。
-          slotVisible: this.marketDiscoverActive()
+          slotVisible: this.marketDiscoverActive(),
+          onManagerTabs: this.managerTabsSink()
         }) {
           this.Discover()
         }
@@ -6992,6 +7351,99 @@ export struct DesktopPluginsPane {
     .padding({ left: 0, right: this.pageInset(), top: 4, bottom: 4 })
   }
 
+  private pluginSecondaryMenuItems(): MenuElement[] {
+    return [
+      { value: $r('app.string.desktop_plugin_list_running'),
+        icon: this.tab === 'entries' ? $r('app.media.dsh_dock_check') : undefined,
+        action: (): void => { this.selectSecondaryPage('entries'); } },
+      { value: $r('app.string.desktop_plugin_settings_plugin_configuration'),
+        icon: this.tab === 'settings' ? $r('app.media.dsh_dock_check') : undefined,
+        action: (): void => { this.selectSecondaryPage('settings'); } }
+    ];
+  }
+
+  private pluginMenuInk(): ResourceColor {
+    const active = this.tab === 'entries' || this.tab === 'settings';
+    const hovered = this.hoverPointer && !this.busy && this.primaryHover === 'pluginPageMenu';
+    return active || hovered ? $r('app.color.desktop_surface_label_primary') :
+      $r('app.color.desktop_surface_label_secondary');
+  }
+
+  /** 原版之外的运行中 / 插件配置二级入口：收拢为页签行尾幽灵菜单按钮，避免显眼文字钮混进原版分段条。 */
+  @Builder
+  private PluginSecondaryMenu() {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
+        .colorFilter(this.pluginMenuInk()).accessibilityLevel('no')
+    }
+    .key(PLUGIN_PAGE_MENU_ID).id(PLUGIN_PAGE_MENU_ID)
+    .width(PLUGIN_PAGE_MENU_WIDTH).height(30).padding(0).borderRadius(Radius.M)
+    // token-exempt: 页签同行幽灵图标钮高 30（对齐 sm 分段条内钮）、宽 32；圆角 12 对齐原版控件。
+    .backgroundColor(this.hoverPointer && !this.busy && this.primaryHover === 'pluginPageMenu' ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent)
+    .enabled(!this.busy).focusable(!this.busy)
+    .focusBox(desktopFocusBox()).focusOnTouch(false)
+    .stateEffect(false).hoverEffect(HoverEffect.None)
+    .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))
+    .bindMenu(this.pluginSecondaryMenuItems(), desktopMenuOptions(Placement.BottomRight))
+    .onHover((isHover: boolean): void => {
+      if (isHover && !this.busy) { this.primaryHover = 'pluginPageMenu'; }
+      else if (this.primaryHover === 'pluginPageMenu') { this.primaryHover = ''; }
+    })
+  }
+
+  /** 无搭车槽时的一次性只读目录承载：1vp 覆盖在页签行内，回调/超时/离开页面即卸载。 */
+  @Builder
+  private ManagerTabDirectoryRead() {
+    if (this.managerTabReadActive && this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        DesktopPluginManagerSlot({
+          slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,
+          target: '',
+          launchUrl: this.surfaceUrl,
+          pluginEpoch: this.slotPluginEpoch,
+          compact: this.paneWidth < 640,
+          slotEnabled: this.hasThirdPartyBundles() && this.canManageCatalog() && this.surfaceUrl.length > 0,
+          slotVisible: this.active && this.managerTabReadActive && this.pluginPageTabsVisible(),
+          managerTabsOnly: true,
+          probeOnly: true,
+          optional: true,
+          onManagerTabs: this.managerTabsReadSink()
+        })
+      }.width(1).height(1).hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no-hide-descendants').focusable(false)
+    }
+  }
+
+  /** 插件页顶栏：原版语义的分段页签（已安装 + 真实目录贡献项）+ 幽灵二级菜单；市场详情期间仍保留在顶部可切走。 */
+  @Builder
+  private PluginPageNavigation() {
+    if (this.pluginPageTabsVisible()) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Row({ space: PLUGIN_PAGE_MENU_GAP }) {
+          if (this.pluginPageTabsShown()) {
+            DesktopPluginPageTabs({
+              tabs: this.pluginPageTabs(),
+              selectedId: this.pluginPageSelectedId(),
+              tabsEnabled: !this.busy,
+              hoverPointer: this.hoverPointer,
+              trackWidth: this.pluginTabTrackWidth(),
+              containerWidth: this.pluginPageContentWidth(),
+              onSelect: (id: string): void => { this.selectPrimaryTab(id); }
+            })
+          }
+          this.PluginSecondaryMenu()
+          if (this.busy) {
+            // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
+            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
+          }
+        }.width('100%').alignItems(VerticalAlign.Center)
+        this.ManagerTabDirectoryRead()
+      }
+      .width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
+    }
+  }
+
   build() {
     Column({ space: 14 }) {
       if (this.showingMore()) { this.MoreHeader() }
@@ -7056,31 +7508,7 @@ export struct DesktopPluginsPane {
           }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 4 })
         }
       }
-      if (!this.showingMore() && !this.detailName && !this.settingsDetail && this.marketDetail === undefined) {
-        // WebUI PluginManagerPage.module.css:1737-1741 `.pageTabs{display:flex;flex:1 1 100%}` +
-        // :1795-1798 `.pageTabList{width:fit-content;min-width:240px}` 是四段 tab 条。
-        // 原生这里是设置二级页的窄分栏（<640 时左右只留 20），240 的 tab 条会挤掉标题行；
-        // 故刻意降级为下拉菜单（报告 P10：若为窄栏降级需在此写明，不列为必改）。
-        Row({ space: 8 }) {
-          Button(this.tab === 'bundles' ? $r('app.string.desktop_plugin_list_tab') : this.tab === 'entries' ?
-            $r('app.string.desktop_plugin_list_running') : this.tab === 'settings' ?
-            $r('app.string.desktop_plugin_component_configure') : $r('app.string.desktop_plugin_list_market'),
-            { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-            .key(MARKET_VIEW_ID).id(MARKET_VIEW_ID).nextFocus(this.marketToolbarFocus(MARKET_VIEW_ID)).enabled(!this.busy)
-            .focusBox(desktopFocusBox()).focusOnTouch(false)
-            .bindMenu([
-              { value: $r('app.string.desktop_plugin_list_tab'), action: (): void => { this.tab = 'bundles'; } },
-              { value: $r('app.string.desktop_plugin_list_running'), action: (): void => { this.tab = 'entries'; } },
-              { value: $r('app.string.desktop_plugin_component_configure'), action: (): void => { this.settingsVisited = true; this.tab = 'settings'; } },
-              { value: $r('app.string.desktop_plugin_list_market'), action: (): void => { this.showMarket(); } }
-            ], desktopMenuOptions(Placement.BottomLeft)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
-          Blank()
-          if (this.busy) {
-            // WebUI 插件页忙态 ongoing spinner = label-tertiary（StateDot.module.css:53-57；design-platform.css:265,420）。
-            LoadingProgress().width(24).height(24).color($r('sys.color.font_tertiary'))
-          }
-        }.width('100%').constraintSize({ maxWidth: PLUGIN_CONTENT_MAX_WIDTH })
-      }
+      this.PluginPageNavigation()
       if (this.operationCompatibility !== undefined) {
         DesktopPluginCompatibilityNotice({ problem: this.operationCompatibility })
       } else if (!desktopPluginTextEmpty(this.status)) {
@@ -7147,13 +7575,15 @@ export struct DesktopPluginsPane {
                 if (!this.marketSlotKeepAlive()) {
                   this.StockDiscover()
                 }
+              } else if (this.tab === 'contributed') {
+                this.ContributedManagerTab()
               } else if (this.tab === 'bundles') {
                 this.InstalledBundleGroups()
               } else if (this.tab === 'entries') {
                 this.RuntimeRows()
               }
             }
-            if (this.tab !== 'market') { this.CatalogState() }
+            if (this.tab !== 'market' && this.tab !== 'contributed') { this.CatalogState() }
           }
         }
         .width('100%').alignItems(HorizontalAlign.Start)

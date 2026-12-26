@@ -74,7 +74,15 @@
     },
     {
       "name": "desktop_plugin_list_market",
-      "value": "插件市场"
+      "value": "发现"
+    },
+    {
+      "name": "desktop_plugin_tabs_label",
+      "value": "插件视图"
+    },
+    {
+      "name": "desktop_plugin_page_more_menu",
+      "value": "更多插件入口"
     },
     {
       "name": "desktop_plugin_list_no_plugins",

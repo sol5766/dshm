@@ -383,8 +383,9 @@ function main() {
 
     const oldTimeoutRuns = clone();
     oldTimeoutRuns.slot = rep(oldTimeoutRuns.slot,
-      'if (!this.slotEnabled || !this.slotVisible || this.launchUrl.length === 0 || this.target.length === 0 ||',
-      'if (!this.slotEnabled || this.launchUrl.length === 0 || this.target.length === 0 ||');
+      'if (!this.slotEnabled || !this.slotVisible || this.launchUrl.length === 0 ||',
+      'if (!this.slotEnabled || this.launchUrl.length === 0 ||');
+    if (oldTimeoutRuns.slot === clone().slot) failures.push('变异体未生效：armTimeout 守卫漏 slotVisible 替换目标未命中');
     expectFail('旧隐藏超时表仍计时：armTimeout 守卫漏 slotVisible', oldTimeoutRuns);
 
     const oldVisibleNoClear = clone();

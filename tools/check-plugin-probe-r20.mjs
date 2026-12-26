@@ -11,7 +11,10 @@
  *    · item 详情探针确认后卸载（`if (!this.itemHasContribution(request.scope))`），无第三方不挂；
  *    · bundle 详情改为单条合并探针（`BundleContributionProbe`），确认后卸载探针，
  *      三处真实贡献位（actions / badge / section）只在 `bundleHasContribution` 后挂载；
- *    · 切换/关闭详情时 epoch 自增，迟到回报作废。
+ *    · 切换/关闭详情时 epoch 自增，迟到回报作废；
+ *    · R289 仅新增第三条受控一次性只读目录槽（ManagerTabDirectoryRead）：managerTabsOnly +
+ *      probeOnly、空 target、1vp 非焦点、读取态 / 超时 / token 单次门控，单独精确校验，
+ *      item / bundle 两条原有探针与 probeOnly 总数（恰为 3）不得放宽。
  * 3. 刷新钮读屏：
  *    · 扫描进度 / 最终结果通过既有 `announceForAccessibilityNotInterrupt` 单次播报；
  *    · 空闲态 accessibilityText 与 accessibilityDescription 不得重复读“刷新”；
@@ -149,8 +152,69 @@ export function judge(t) {
       '✗ pane：切换 / 关闭 bundle 详情时未推进 bundleContributionEpoch');
     need(countOf(pane, 'this.itemContributionEpoch += 1;') >= 4,
       '✗ pane：切换 item / bundle 详情时未推进 itemContributionEpoch');
-    need(countOf(pane, 'probeOnly: true') === 2,
-      `✗ pane：probeOnly 探针应仅剩 item / bundle 两条合并探针（实际 ${countOf(pane, 'probeOnly: true')} 处）`);
+
+    // R289：仅允许第三条受控一次性只读目录槽（managerTabsOnly + probeOnly）；
+    // item / bundle 两条原有探针仍逐块精确校验，且全文件总数必须恰为 3。
+    const directoryRead = slice(pane, 'private ManagerTabDirectoryRead() {', ['  private PluginPageNavigation() {']);
+    need(directoryRead !== undefined, '✗ pane：缺少 R289 一次性只读目录槽 ManagerTabDirectoryRead()');
+    if (directoryRead !== undefined) {
+      need(countOf(directoryRead, 'DesktopPluginManagerSlot({') === 1 &&
+        countOf(directoryRead, 'probeOnly: true') === 1 && countOf(directoryRead, 'managerTabsOnly: true') === 1,
+        '✗ pane：一次性只读目录槽必须恰有一条 managerTabsOnly + probeOnly 槽位');
+      need(directoryRead.includes('if (this.managerTabReadActive && this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {'),
+        '✗ pane：一次性只读目录槽必须由 managerTabReadActive / active / hasThirdPartyBundles / canManageCatalog 门控');
+      need(directoryRead.includes('slot: DESKTOP_PLUGIN_MANAGER_SLOT_TAB,') &&
+        directoryRead.includes("target: '',") &&
+        directoryRead.includes('managerTabsOnly: true,') &&
+        directoryRead.includes('probeOnly: true,') &&
+        directoryRead.includes('optional: true,'),
+        '✗ pane：一次性只读目录槽必须钉到空 target 的 managerTabsOnly + probeOnly + optional 形态');
+      need(directoryRead.includes('slotEnabled: this.hasThirdPartyBundles() && this.canManageCatalog() && this.surfaceUrl.length > 0,'),
+        '✗ pane：一次性只读目录槽 slotEnabled 未由第三方 / 可管理 / 有效页面地址复合门控');
+      need(directoryRead.includes('slotVisible: this.active && this.managerTabReadActive && this.pluginPageTabsVisible(),'),
+        '✗ pane：一次性只读目录槽 slotVisible 未跟随读取态 / 页面可见性（会常驻隐藏 WebView）');
+      need(directoryRead.includes('onManagerTabs: this.managerTabsReadSink()'),
+        '✗ pane：一次性只读目录槽未走带 token 的 managerTabsReadSink 回调');
+      need(directoryRead.includes('.width(1).height(1).hitTestBehavior(HitTestMode.None)') &&
+        directoryRead.includes(".accessibilityLevel('no-hide-descendants').focusable(false)"),
+        '✗ pane：一次性只读目录槽必须是 1vp / 不拦截命中 / 退出读屏与焦点树');
+    }
+    need(countOf(pane, 'this.ManagerTabDirectoryRead()') === 1,
+      '✗ pane：ManagerTabDirectoryRead 必须且只能在页签导航内挂载一次');
+    need(countOf(pane, 'managerTabsOnly: true') === 1,
+      `✗ pane：managerTabsOnly 只允许出现在唯一一次性只读目录槽（实际 ${countOf(pane, 'managerTabsOnly: true')} 处）`);
+    need(/const MANAGER_TAB_READ_TIMEOUT_MS: number = [1-9]\d*;/.test(pane),
+      '✗ pane：一次性只读目录槽缺少有界超时常量 MANAGER_TAB_READ_TIMEOUT_MS');
+    const readStop = slice(pane, 'private stopManagerTabRead(): void {', ['private startManagerTabRead(): void {']);
+    need(readStop !== undefined && readStop.includes('clearTimeout(this.managerTabReadTimer);') &&
+      readStop.includes('this.managerTabReadToken += 1;') &&
+      readStop.includes('this.managerTabReadActive = false;'),
+      '✗ pane：stopManagerTabRead 未清超时 / 推进 token / 卸载一次性目录槽');
+    const readStart = slice(pane, 'private startManagerTabRead(): void {', ['private maybeStartManagerTabRead(): void {']);
+    need(readStart !== undefined && readStart.includes('this.stopManagerTabRead();') &&
+      readStart.includes('const token = this.managerTabReadToken;') &&
+      readStart.includes('this.managerTabReadActive = true;') &&
+      readStart.includes('this.managerTabReadTimer = setTimeout(') &&
+      readStart.includes('if (!this.managerTabReadActive || token !== this.managerTabReadToken) { return; }') &&
+      readStart.includes('this.managerTabReadToken += 1;') &&
+      readStart.includes('this.managerTabReadActive = false;') &&
+      readStart.includes('}, MANAGER_TAB_READ_TIMEOUT_MS);'),
+      '✗ pane：一次性只读目录槽超时未卸载并作废迟到 token');
+    const readSink = slice(pane, 'private managerTabsReadSink():', ['/** 当前页是否已有真实 manager 槽可顺带上提目录']);
+    need(readSink !== undefined && readSink.includes('const token = this.managerTabReadToken;') &&
+      readSink.includes('this.acceptManagerTabs(tabs, host, epoch, session, token);'),
+      '✗ pane：managerTabsReadSink 未捕获并透传一次性读取 token');
+    const acceptTabs = slice(pane, 'private acceptManagerTabs(', ['private fallbackFromManagerTab(']);
+    need(acceptTabs !== undefined &&
+      acceptTabs.includes('if (readToken !== 0 && (!this.managerTabReadActive || readToken !== this.managerTabReadToken)) { return; }'),
+      '✗ pane：acceptManagerTabs 未校验一次性读取 token（迟到目录会被误采纳）');
+    need(pane.includes("const key = this.managerTabSession + ':' + this.slotPluginEpoch;") &&
+      pane.includes('if (this.managerTabReadKey === key) { return; }'),
+      '✗ pane：一次性只读目录槽缺少同 session+epoch 不重复触发门控（会退化为常驻探针）');
+
+    const probeOnlyTotal = countOf(pane, 'probeOnly: true');
+    need(probeOnlyTotal === 3,
+      `✗ pane：probeOnly 探针应恰为 item / bundle 两条合并探针 + 一条一次性只读目录槽（实际 ${probeOnlyTotal} 处）`);
     need(countOf(pane, 'slotEnabled: this.hasThirdPartyBundles()') >= 5,
       `✗ pane：item/bundle 探针与三处 bundle 贡献位都应按 hasThirdPartyBundles 收起（实际 ${countOf(pane, 'slotEnabled: this.hasThirdPartyBundles()')}/5）`);
   }
@@ -331,6 +395,41 @@ function main() {
       'slotVisible: this.bundleDetailVisible(request.scope),',
       'slotVisible: this.bundleDetailVisible(this.detailName),');
     expectFail('bundle 探针可见性未钉到请求 scope', bundleProbeWrongScope);
+
+    // R289：一次性只读目录槽的受控约束逐项变异；第三条 probeOnly 不是“搭车放宽”的口子
+    const directoryNotTabsOnly = clone();
+    directoryNotTabsOnly.pane = rep(directoryNotTabsOnly.pane, 'managerTabsOnly: true,', 'managerTabsOnly: false,');
+    expectFail('R289：一次性只读目录槽缺少 managerTabsOnly', directoryNotTabsOnly);
+
+    const directoryNonEmptyTarget = clone();
+    directoryNonEmptyTarget.pane = directoryNonEmptyTarget.pane.replace("          target: '',\n          launchUrl: this.surfaceUrl,", "          target: 'market',\n          launchUrl: this.surfaceUrl,");
+    expectFail('R289：一次性只读目录槽不是空 target', directoryNonEmptyTarget);
+
+    const directoryExposed = clone();
+    directoryExposed.pane = directoryExposed.pane.replace(
+      ".width(1).height(1).hitTestBehavior(HitTestMode.None)\n        .accessibilityLevel('no-hide-descendants').focusable(false)",
+      ".width(1).height(1).hitTestBehavior(HitTestMode.None)");
+    expectFail('R289：一次性只读目录槽留在读屏 / 焦点树', directoryExposed);
+
+    const directoryNoTimeout = clone();
+    directoryNoTimeout.pane = rep(directoryNoTimeout.pane, '}, MANAGER_TAB_READ_TIMEOUT_MS);', '}, 0);');
+    expectFail('R289：一次性只读目录槽缺少超时卸载', directoryNoTimeout);
+
+    const directoryNoToken = clone();
+    directoryNoToken.pane = rep(directoryNoToken.pane,
+      'if (readToken !== 0 && (!this.managerTabReadActive || readToken !== this.managerTabReadToken)) { return; }\n    ', '');
+    expectFail('R289：一次性只读目录槽缺少 token 校验', directoryNoToken);
+
+    const directoryUngated = clone();
+    directoryUngated.pane = rep(directoryUngated.pane,
+      'if (this.managerTabReadActive && this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {',
+      'if (this.active && this.hasThirdPartyBundles() && this.canManageCatalog()) {');
+    expectFail('R289：一次性只读目录槽去掉 managerTabReadActive 单次门控', directoryUngated);
+
+    const extraProbeOnly = clone();
+    extraProbeOnly.pane = extraProbeOnly.pane.replace('            probeOnly: true,\n            fallbackOnEmpty: true,',
+      '            probeOnly: true,\n            probeOnly: true,\n            fallbackOnEmpty: true,');
+    expectFail('R289：新增额外 probeOnly 探针超出精确计数', extraProbeOnly);
 
     // 旧无播报 / 重复
     const noWatch = clone();

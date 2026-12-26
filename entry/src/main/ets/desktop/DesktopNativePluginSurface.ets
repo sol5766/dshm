@@ -151,6 +151,11 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG: string = 'plugin-config';
 export const DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT: string = 'plugin-manager-slot';
 /** R196-P0.1：添加菜单槽位 id（与 DesktopPluginManagerSlot 常量同值，避免循环引用）。 */
 const MANAGER_SLOT_ADD_ACTIONS: string = 'plugins.add.actions';
+/** R289：`plugins.tab` 目录只读协议的上限与保留 id（宿主 client.js 同口径）。 */
+const MANAGER_SLOT_TAB: string = 'plugins.tab';
+const MAX_MANAGER_TABS: number = 32;
+const MAX_MANAGER_TAB_ID_CHARS: number = 256;
+const MAX_MANAGER_TAB_LABEL_CHARS: number = 120;
 /**
  * 会话视图：当前会话的原版会话视图页，与 `main-panel` 共用同一套原生外壳
  * （标题 / 分区选择器 / 原生返回 / 失败与重试），正文按页面 `snapshot()` 的
@@ -1030,9 +1035,19 @@ export interface DesktopDockTabMenuDelegate {
   readonly open: () => boolean;
 }
 
+/** R289：`plugins.tab` 已注册贡献页签的投影（只读目录，不用于拼接 DOM 选择器）。 */
+export interface DesktopNativePluginManagerTab {
+  id: string;
+  label: string;
+}
+
 /** `snapshot()` 的归一化结果（字段缺失时一律按"未就绪"处理）。 */
 export interface DesktopNativePluginSnapshot {
   ready: boolean;
+  /** R289：管理页贡献页签目录；缺失 / 非法项一律归一化为空或过滤，旧快照为 []。 */
+  managerTabs: DesktopNativePluginManagerTab[];
+  /** R289：本次 managerTabs 是否来自已声明槽位的当前成功读取；仅 true 时空目录可用于确认撤销。 */
+  managerTabsReady: boolean;
   sections: DesktopNativePluginSection[];
   selected: string;
   closeRequested: boolean;
@@ -1242,6 +1257,7 @@ export interface DesktopNativeSeatSnapshot {
 
 export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot {
   return { ready: false, sections: [], selected: '', closeRequested: false,
+    managerTabs: [], managerTabsReady: false,
     details: false, fold: false,
     menuOpen: false, menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false,
     overlayCloseRequested: false, fileRowReady: false, overlayActionRegions: [], error: '',
@@ -1478,6 +1494,59 @@ export function safeDesktopNativePluginLabel(label: string, fallback: string): s
   }
   const trimmed: string = out.trim();
   return trimmed.length > 0 ? trimmed : fallback;
+}
+
+/** R289：`plugins.tab` 动态 id 的禁用字符（空白 / 控制 / 零宽 / 双向控制），宿主同口径。 */
+function managerTabIdCharForbidden(code: number): boolean {
+  if (code <= 0x20 || code === 0x7f || code === 0xa0 || code === 0x1680) { return true; }
+  if (code >= 0x2000 && code <= 0x200a) { return true; }
+  if (code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000) { return true; }
+  if (code >= 0x200b && code <= 0x200f) { return true; }
+  if (code >= 0x202a && code <= 0x202e) { return true; }
+  if (code >= 0x2060 && code <= 0x206f) { return true; }
+  return code === 0xfeff;
+}
+
+function managerTabLabelCharSkipped(code: number): boolean {
+  if (code < 0x20 || code === 0x7f) { return true; }
+  if (code >= 0x200b && code <= 0x200f) { return true; }
+  if (code >= 0x202a && code <= 0x202e) { return true; }
+  if (code >= 0x2060 && code <= 0x206f) { return true; }
+  return code === 0xfeff;
+}
+
+/** 动态页签 id 归一化：空 / 超长 / 含禁用字符 / 保留 id 一律拒绝；不按包名形态限制。 */
+export function managerTabId(raw: string): string {
+  if (raw.length === 0 || raw.length > MAX_MANAGER_TAB_ID_CHARS || raw.trim() !== raw) { return ''; }
+  for (let i = 0; i < raw.length; i++) {
+    if (managerTabIdCharForbidden(raw.charCodeAt(i))) { return ''; }
+  }
+  // 只有内置 installed 不可注册为贡献；market/settings/bundles/entries 等词由 UI 页签命名空间隔离，允许作为动态 id。
+  if (raw === 'installed') { return ''; }
+  return raw;
+}
+
+/** 页签标题净化：去控制 / 零宽 / 双向控制字符，trim 后限长；空则退回 id。 */
+function managerTabLabel(raw: string, fallback: string): string {
+  let out: string = '';
+  for (let i = 0; i < raw.length && out.length < MAX_MANAGER_TAB_LABEL_CHARS; i++) {
+    if (managerTabLabelCharSkipped(raw.charCodeAt(i))) { continue; }
+    out += raw.charAt(i);
+  }
+  const trimmed: string = out.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function parseDesktopNativePluginManagerTabs(root: Object): DesktopNativePluginManagerTab[] {
+  const tabs: DesktopNativePluginManagerTab[] = [];
+  const rows: Object[] = getArray(root, 'managerTabs') ?? [];
+  for (let i = 0; i < rows.length && tabs.length < MAX_MANAGER_TABS; i++) {
+    const row: Object = rows[i];
+    const id: string = managerTabId(getString(row, 'id') ?? '');
+    if (id.length === 0 || tabs.some((entry: DesktopNativePluginManagerTab): boolean => entry.id === id)) { continue; }
+    tabs.push({ id: id, label: managerTabLabel(getString(row, 'label') ?? '', id) });
+  }
+  return tabs;
 }
 
 /**
@@ -2079,6 +2148,9 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     rawContributionMask > 0 && rawContributionMask <= 15 ? rawContributionMask : 0;
   const rawManagerConfigRows: string = getString(root, 'managerConfigRows') ?? '';
   const managerConfigRows: string = rawManagerConfigRows.length <= 8192 ? rawManagerConfigRows : '';
+  const rawManagerTabs: Object[] | undefined = getArray(root, 'managerTabs');
+  const managerTabs: DesktopNativePluginManagerTab[] = parseDesktopNativePluginManagerTabs(root);
+  const managerTabsReady: boolean = rawManagerTabs !== undefined && getBoolean(root, 'managerTabsReady') === true;
   const rawInputTriggerRevision: number = getNumber(root, 'revision') ?? -1;
   const inputTriggerRevision: number = Number.isSafeInteger(rawInputTriggerRevision) && rawInputTriggerRevision >= 0 ?
     rawInputTriggerRevision : -1;
@@ -2343,6 +2415,8 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
     sessionId: sessionId, sidebarAction: sidebarAction, sidebarPrompt: sidebarPrompt,
     dockTabMenuId: dockTabMenuId, contentHeight: contentHeight, contributionMask: contributionMask,
     managerConfigRows: managerConfigRows,
+    managerTabs: managerTabs,
+    managerTabsReady: managerTabsReady,
     inputTriggerRevision: inputTriggerRevision, inputTriggerInsertText: inputTriggerInsertText,
     inputTriggerInsertStart: inputTriggerInsertStart, inputTriggerInsertEnd: inputTriggerInsertEnd,
     inputOverlayRegions: parseInputOverlayRegions(root),
@@ -2706,8 +2780,15 @@ export struct DesktopNativePluginSurface {
    * 而不是只看请求里那一个槽。仅在 `probeOnly` 探针面打开，展示面保持单槽精确切出。
    */
   @Prop @Watch('managerSlotRequestChanged') managerSlotProbe: boolean = false;
+  /**
+   * R289：只读页签目录请求。仅 `managerSlot === 'plugins.tab'` 且 target 为空时生效；
+   * 不点任何页签、不选择插件主面板，只经既有快照回 `managerTabs`。
+   */
+  @Prop @Watch('managerSlotRequestChanged') managerSlotTabsOnly: boolean = false;
   /** 贡献区块实测高度（0 = 未就绪 / 不可隔离，宿主据此退兜底或保留探测条）。 */
   onManagerSlotHeight: (height: number) => void = (_height: number): void => {};
+  /** R289：已注册贡献页签目录（仅变化时回调，且不依赖面板 ready）。 */
+  onManagerTabs: (tabs: DesktopNativePluginManagerTab[]) => void = (_tabs: DesktopNativePluginManagerTab[]): void => {};
   /**
    * R26-2：探针页回传的逐出口贡献掩码（仅 `managerSlotProbe === true` 且量到贡献时回调）。
    * 在 `onManagerSlotHeight(>0)` **之前**回调，宿主可一次渲染就只挂实际有贡献的槽位。
@@ -2899,6 +2980,8 @@ export struct DesktopNativePluginSurface {
   /** R196-P0.1：外层菜单关闭请求是否已消费（同一挂载轮只回调一次，旧 epoch 重复请求不重放）。 */
   private managerSlotCloseFired: boolean = false;
   private managerConfigRowsLast: string = '';
+  /** R289：最近一次上提的目录指纹（只在目录内容变化时回调）。 */
+  private managerTabsLast: string = '';
   /** 最近确认配置行清单的 bundle 目标；`''` 未确认与 `'[]'` 已确认空列表分开，只清同目标旧入口。 */
   private managerConfigRowsTarget: string = '';
   /** 槽位面加载途中插件清单又变了：文档就绪后按新清单整轮重载一次（防旧注册留屏）。 */
@@ -5443,6 +5526,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotReloadPending = false;
     this.managerSlotMaskLast = 0;
     this.managerConfigRowsLast = '';
+    this.managerTabsLast = '';
     this.managerConfigRowsTarget = '';
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
@@ -6510,6 +6594,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotMaskLast = 0;
     this.managerSlotCloseFired = false;
     this.managerConfigRowsLast = '';
+    this.managerTabsLast = '';
     this.managerConfigRowsTarget = '';
     this.onManagerSlotHeight(0);
     this.revision++;
@@ -6529,7 +6614,36 @@ export struct DesktopNativePluginSurface {
    * R23-13：探针的 empty 同样回调宿主（宿主经有界宽限静默收起并卸载 1vp 探针 WebView，
    * 不是失败态）；pending / detail-missing 仍是加载中软态，不回调失败，继续等页面结论。
    */
+  /** R289：唯一允许读取并上提页签目录的管理槽：plugins.tab 目录/展示，以及既有 CONTROL/cards 搭车槽。 */
+  private managerSlotTabLedgerReadable(): boolean {
+    if (this.mode !== 'plugin-manager-slot') { return false; }
+    const slot: string = this.managerSlot.trim();
+    const target: string = this.managerSlotTarget.trim();
+    if (slot === 'plugins.tab') {
+      if (this.managerSlotTabsOnly === true) { return target.length === 0; }
+      return target.length > 0 && this.managerSlotProbe !== true;
+    }
+    return slot === 'plugins.item.control' && target === 'cards' &&
+      this.managerSlotTabsOnly !== true && this.managerSlotProbe !== true;
+  }
+
   private applyManagerSlotSnapshot(snapshot: DesktopNativePluginSnapshot): void {
+    // R289：目录只允许 plugins.tab（目录 / 展示）与既有 CONTROL/cards 搭车槽读取并上提。
+    // 仅本次读取已确认（managerTabsReady）才生效：未就绪 / 异常帧不发回调、不清旧目录。
+    // 首帧确认空目录也必须上提一次 []（上层可能仍保留旧目录，新 Surface 自身无历史）；
+    // '' 表示尚未读取，'[]' 是已清空签名，后续相同结果按签名去重。
+    if (this.managerSlotTabLedgerReadable()) {
+      const tabs = snapshot.managerTabs;
+      if (snapshot.managerTabsReady === true) {
+        const managerTabsSignature: string = JSON.stringify(tabs);
+        if (managerTabsSignature !== this.managerTabsLast) {
+          this.managerTabsLast = managerTabsSignature;
+          if (this.onManagerTabs) { this.onManagerTabs(tabs); }
+        }
+      }
+    } else if (typeof this.managerTabsLast === 'string' && this.managerTabsLast.length > 0) {
+      this.managerTabsLast = '';
+    }
     // R196-P0.1：只认 `plugins.add.actions` 这一轮的明确关闭请求；同一挂载轮消费一次，
     // 旧 epoch / 重复 closeRequested / 空槽 / 失败都不再重放。
     if (snapshot.closeRequested && this.managerSlot === MANAGER_SLOT_ADD_ACTIONS &&
@@ -7267,10 +7381,13 @@ export struct DesktopNativePluginSurface {
     // 插件管理器槽位：槽位 id 与目标键成对写入；任一缺失时不写，页面据此报错退兜底。
     const managerSlot: string = this.managerSlot.trim();
     const managerSlotTarget: string = this.managerSlotTarget.trim();
+    const managerTabsOnlyRequest: boolean = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT &&
+      managerSlot === MANAGER_SLOT_TAB && this.managerSlotTabsOnly === true && managerSlotTarget.length === 0;
     const managerSlotAssignment: string = hostMode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT &&
-      managerSlot.length > 0 && managerSlotTarget.length > 0 ?
+      managerSlot.length > 0 && (managerSlotTarget.length > 0 || managerTabsOnlyRequest) ?
       `globalThis.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__ = { slot: ${JSON.stringify(managerSlot)}, target: ` +
-        `${JSON.stringify(managerSlotTarget)}, probe: ${this.managerSlotProbe ? 'true' : 'false'} };` : '';
+        `${JSON.stringify(managerSlotTarget)}, probe: ${this.managerSlotProbe && !managerTabsOnlyRequest ? 'true' : 'false'}, ` +
+        `tabsOnly: ${managerTabsOnlyRequest ? 'true' : 'false'} };` : '';
     // 设置模式：宿主指定的原版分区 id（第三方 `settings.section`）。
     // 文档开始就写给页面，页面在首次渲染前就能选中它，不会"先落第一条再被切"。
     // R36：`@first` 哨兵不能写进页面全局——目录尚未到达，等 onSections 到达后再由 applyPresetSection 解析下发。
@@ -7386,6 +7503,8 @@ export struct DesktopNativePluginSurface {
     }
     const earlySettings: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS && this.readyDoc === false;
     const manager: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT;
+    const managerTabsOnlyRequest: boolean = manager && this.managerSlotTabsOnly === true &&
+      this.managerSlot.trim() === 'plugins.tab' && this.managerSlotTarget.trim().length === 0;
     const nodeMode: string = this.conversationNodeMode() ? this.mode : '';
     const panelMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SESSION_PANEL;
     const sidebarMode: boolean = this.mode === DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS ||
@@ -7464,11 +7583,15 @@ export struct DesktopNativePluginSurface {
           var slotRequest = globalThis.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__;
           var requestSlot = ${JSON.stringify(manager ? this.managerSlot : '')};
           var requestTarget = ${JSON.stringify(manager ? this.managerSlotTarget : '')};
-          var requestProbe = ${manager && this.managerSlotProbe === true};
+          var requestProbe = ${manager && this.managerSlotProbe === true && !managerTabsOnlyRequest};
+          var requestTabsOnly = ${manager && this.managerSlotTabsOnly === true ? 'true' : 'false'};
           if (window !== window.top || globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ !== 'plugin-manager-slot' ||
-              !slotRequest || !requestSlot || !requestTarget || requestTarget.length > 256 ||
+              !slotRequest || !requestSlot ||
+              (requestTabsOnly ? (requestSlot !== 'plugins.tab' || requestTarget.length !== 0)
+                : (requestTarget.length === 0 || requestTarget.length > 256)) ||
               slotRequest.slot !== requestSlot || slotRequest.target !== requestTarget || slotRequest.probe !== requestProbe ||
-              (requestSlot === 'plugins.item.control' && (requestTarget !== 'cards' || requestProbe))) {
+              (slotRequest.tabsOnly === true) !== requestTabsOnly ||
+              (requestSlot === 'plugins.item.control' && (requestTarget !== 'cards' || requestProbe || requestTabsOnly))) {
             return ${JSON.stringify(empty)};
           }
         }
@@ -7499,7 +7622,8 @@ export struct DesktopNativePluginSurface {
           return ${JSON.stringify(empty)};
         }
         if (manager && (value.mode !== 'plugin-manager-slot' || value.slot !== requestSlot ||
-            value.target !== requestTarget || value.probe !== requestProbe)) return ${JSON.stringify(empty)};
+            value.target !== requestTarget || value.probe !== requestProbe ||
+            (value.tabsOnly === true) !== requestTabsOnly)) return ${JSON.stringify(empty)};
         if (manager && value.mode === 'plugin-manager-slot' && value.ready !== true &&
             (value.error === '' || value.error === 'plugin-manager-slot-pending' ||
              value.error === 'plugin-manager-slot-empty' || value.error === 'plugin-manager-slot-detail-missing')) {
@@ -7946,6 +8070,47 @@ export struct DesktopNativePluginSurface {
             sidebarSlots.push(sidebarSlot);
           }
         }${fileRowModalProbeScript}
+        var managerTabsProjection = (function () {
+          if (!manager || requestProbe || !(requestSlot === "plugins.tab" ||
+              (requestSlot === "plugins.item.control" && requestTarget === "cards")) ||
+              value.managerTabsReady !== true || !Array.isArray(value.managerTabs)) {
+            return { tabs: [], ready: false };
+          }
+          var rows = value.managerTabs;
+          var tabsOut = [];
+          var seenIds = [];
+          var reservedIds = ["installed"];
+          for (var ti = 0; ti < rows.length && tabsOut.length < ${MAX_MANAGER_TABS}; ti++) {
+            var row = rows[ti];
+            if (!row || typeof row !== "object" || typeof row.id !== "string") continue;
+            var tabId = row.id;
+            if (tabId.length === 0 || tabId.length > ${MAX_MANAGER_TAB_ID_CHARS} || tabId.trim() !== tabId) continue;
+            var badId = false;
+            for (var ci = 0; ci < tabId.length; ci++) {
+              var idCode = tabId.charCodeAt(ci);
+              if (idCode <= 0x20 || idCode === 0x7f || idCode === 0xa0 || idCode === 0x1680 ||
+                  (idCode >= 0x2000 && idCode <= 0x200a) ||
+                  idCode === 0x2028 || idCode === 0x2029 || idCode === 0x202f || idCode === 0x205f || idCode === 0x3000 ||
+                  (idCode >= 0x200b && idCode <= 0x200f) || (idCode >= 0x202a && idCode <= 0x202e) ||
+                  (idCode >= 0x2060 && idCode <= 0x206f) || idCode === 0xfeff) { badId = true; break; }
+            }
+            if (badId || reservedIds.indexOf(tabId) >= 0 || seenIds.indexOf(tabId) >= 0) continue;
+            seenIds.push(tabId);
+            var rawLabel = typeof row.label === "string" ? row.label : "";
+            var cleanLabel = "";
+            for (var li = 0; li < rawLabel.length && cleanLabel.length < ${MAX_MANAGER_TAB_LABEL_CHARS}; li++) {
+              var labelCode = rawLabel.charCodeAt(li);
+              if (labelCode < 0x20 || labelCode === 0x7f || (labelCode >= 0x200b && labelCode <= 0x200f) ||
+                  (labelCode >= 0x202a && labelCode <= 0x202e) || (labelCode >= 0x2060 && labelCode <= 0x206f) ||
+                  labelCode === 0xfeff) continue;
+              cleanLabel += rawLabel.charAt(li);
+            }
+            cleanLabel = cleanLabel.trim();
+            if (cleanLabel.length === 0) cleanLabel = tabId;
+            tabsOut.push({ id: tabId, label: cleanLabel });
+          }
+          return { tabs: tabsOut, ready: true };
+        })();
         return JSON.stringify({
           ready: value.ready === true,
           controls: Array.isArray(value.controls) ? value.controls.slice(0, 32) : [],
@@ -8007,6 +8172,8 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
           contentHeight: contentHeight,
           contributionMask: contributionMask,
           managerConfigRows: managerConfigRows,
+          managerTabs: managerTabsProjection.tabs,
+          managerTabsReady: managerTabsProjection.ready,
           revision: Number.isSafeInteger(value.revision) ? value.revision : -1,
           insertText: typeof value.insertText === "string" ? value.insertText : "",
           insertStart: Number.isSafeInteger(value.insertStart) ? value.insertStart : -1,

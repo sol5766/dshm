@@ -1,5 +1,6 @@
 import {
-  DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT, DesktopNativePluginSurface
+  DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT, DesktopNativePluginManagerTab, DesktopNativePluginSurface,
+  managerTabId
 } from './DesktopNativePluginSurface';
 import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
@@ -139,7 +140,9 @@ export function desktopPluginManagerSlotTarget(slot: string, raw: string): strin
   if (value.length === 0 || value.length > MAX_PLUGIN_MANAGER_SLOT_TARGET_CHARS) { return ''; }
   if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS) { return value === 'add' ? value : ''; }
   if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_TAB) {
-    return plainName(value, MAX_PLUGIN_MANAGER_SLOT_NAME_CHARS);
+    // R289：贡献页签 id 是 list-slot 动态 key，不再按 npm 包名形态限制；
+    // 仍挡空 / 超长 / 空白 / 控制 / 零宽 / 双向字符以及原生保留 id。
+    return managerTabId(value);
   }
   if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_CONTROL) { return value === 'cards' ? value : ''; }
   if (slot === DESKTOP_PLUGIN_MANAGER_SLOT_ITEM) {
@@ -228,6 +231,11 @@ export struct DesktopPluginManagerSlot {
   @Prop @Watch('requestChanged') slot: string = '';
   /** 归一化后的目标键（见 `desktopPluginManagerSlotTarget`）。 */
   @Prop @Watch('requestChanged') target: string = '';
+  /**
+   * R289：只读 `plugins.tab` 目录。仅当 `slot === 'plugins.tab'` 且 `target === ''` 时有效；
+   * 不点页签、不计高度 / 超时，只经既有快照回调 `onManagerTabs`。建议配合 `probeOnly: true`。
+   */
+  @Prop @Watch('requestChanged') managerTabsOnly: boolean = false;
   /** Host 同源页面地址（空 = 宿主还没就绪，先不挂）。 */
   @Prop @Watch('requestChanged') launchUrl: string = '';
   @Prop compact: boolean = false;
@@ -281,6 +289,9 @@ export struct DesktopPluginManagerSlot {
   onContributionMask: (mask: number) => void = (_mask: number): void => {};
   /** 详情分区探针快照同拍带回的配置行（仅 bundle 详情分区、非探针面不回调）。 */
   onConfigRows: (rows: string) => void = (_rows: string): void => {};
+  /** R289：已注册 `plugins.tab` 贡献目录（仅 spec 变化时回调；权限 / epoch 失效的迟到回调被拒）。 */
+  onManagerTabs: (tabs: DesktopNativePluginManagerTab[], epoch: number) => void =
+    (_tabs: DesktopNativePluginManagerTab[], _epoch: number): void => {};
   /**
    * R196-P0.1：添加菜单明确关闭（快照 `closeRequested`）时回调宿主；只在当前 epoch 挂载内生效。
    * 宿主据此关闭外层弹层并把焦点还给触发器。
@@ -399,8 +410,8 @@ export struct DesktopPluginManagerSlot {
 
   private armTimeout(): void {
     this.clearTimeout();
-    if (!this.slotEnabled || !this.slotVisible || this.launchUrl.length === 0 || this.target.length === 0 ||
-      desktopPluginManagerSlotTarget(this.slot, this.target) !== this.target) {
+    if (!this.slotEnabled || !this.slotVisible || this.launchUrl.length === 0 ||
+      !this.requestTargetValid() || this.tabsOnlyRequestValid()) {
       return;
     }
     const epoch: number = this.epoch;
@@ -453,11 +464,21 @@ export struct DesktopPluginManagerSlot {
     this.probeSettleTimer = timer;
   }
 
+  /** R289：只读目录请求只允许 `plugins.tab + 空 target`；不产生 DOM 目标，也不启动高度超时。 */
+  private tabsOnlyRequestValid(): boolean {
+    return this.managerTabsOnly === true && this.slot === DESKTOP_PLUGIN_MANAGER_SLOT_TAB && this.target.length === 0;
+  }
+
+  /** 普通请求必须是非空、归一化后逐字不变的受控 target；tabsOnly 走独立只读分支。 */
+  private requestTargetValid(): boolean {
+    if (this.managerTabsOnly === true) { return this.tabsOnlyRequestValid(); }
+    return this.target.length > 0 && desktopPluginManagerSlotTarget(this.slot, this.target) === this.target;
+  }
+
   /** 除探针收起态外的挂载条件（供 mounted 与空探针恢复重探共用）。 */
   private mountConditionsMet(): boolean {
     return this.slotEnabled && desktopPluginManagerSlotKnown(this.slot) &&
-      this.target.length > 0 && desktopPluginManagerSlotTarget(this.slot, this.target) === this.target &&
-      this.launchUrl.length > 0 && this.error.length === 0;
+      this.requestTargetValid() && this.launchUrl.length > 0 && this.error.length === 0;
   }
 
   /** 槽位 / 目标 / 地址都合法且探针未静默收起才挂原版页；否则整层退兜底。 */
@@ -584,21 +605,26 @@ export struct DesktopPluginManagerSlot {
         managerSlotTarget: this.target,
         // 探针面按当前详情四个贡献槽合并判定；展示面保持单槽精确切出。
         managerSlotProbe: this.probeOnly,
+        managerSlotTabsOnly: this.managerTabsOnly,
         pluginEpoch: this.pluginEpoch,
         compact: this.compact,
         // R41-2：隐藏保活期间只摘交互 / 焦点 / 读屏并停表，不卸载、不写 enabled(false)。
         hiddenProbeSurface: !this.slotVisible,
         poolParked: !this.slotVisible,
         onManagerSlotHeight: (height: number): void => {
-          if (!this.slotCallbackCurrent(epoch)) { return; }
+          if (!this.slotCallbackCurrent(epoch) || this.tabsOnlyRequestValid()) { return; }
           this.acceptHeight(height);
         },
-        onManagerSlotMask: (mask: number): void => {
+        onManagerTabs: (tabs: DesktopNativePluginManagerTab[]): void => {
           if (!this.slotCallbackCurrent(epoch)) { return; }
+          if (this.onManagerTabs) { this.onManagerTabs(tabs, this.pluginEpoch); }
+        },
+        onManagerSlotMask: (mask: number): void => {
+          if (!this.slotCallbackCurrent(epoch) || this.tabsOnlyRequestValid()) { return; }
           this.reportContributionMask(mask);
         },
         onManagerSlotFailure: (reason: string): void => {
-          if (!this.slotCallbackCurrent(epoch)) { return; }
+          if (!this.slotCallbackCurrent(epoch) || this.tabsOnlyRequestValid()) { return; }
           this.acceptFailure(reason);
         },
         onManagerConfigRows: (rows: string): void => {

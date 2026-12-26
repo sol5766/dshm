@@ -261,7 +261,7 @@ function surfaceHandshakeFixture(source) {
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection',
       'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus', 'cancelMenuHoverOpen',
-      'syncDockTabMenuDelegate']) + '\n} Host';
+      'managerSlotTabLedgerReadable', 'syncDockTabMenuDelegate']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';
@@ -837,17 +837,20 @@ async function checkManagerCardsHandshake(source = nativeSurface) {
     const { page, host } = test;
     const heights = [];
     const errors = [];
-    const card = { ...binding, height: 187, ready: true, error: '' };
+    const tabsEvents = [];
+    const card = { ...binding, height: binding.tabsOnly === true ? 0 : 187, ready: true, error: '' };
     page.__DSHM_NATIVE_PLUGIN_SURFACE_MODE__ = mode;
     page.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__ = { ...binding };
     page.__DSHM_NATIVE_PLUGIN_SURFACE__ = { mode, snapshot: () => ({ ...snapshot(card), ...options.patch }) };
     Object.assign(host, {
       mode, managerSlot: binding.slot, managerSlotTarget: binding.target,
+      managerSlotTabsOnly: binding.tabsOnly === true,
       managerSlotProbe: binding.probe, managerSlotHeight: 0,
       managerSlotLastError: '', presetSection: '', hostVisible: false, bodyReady: false, pluginEpoch: 7,
       onManagerSlotHeight: height => heights.push(height), onManagerSlotFailure: reason => errors.push(reason),
+      onManagerTabs: tabs => tabsEvents.push(JSON.parse(JSON.stringify(tabs))),
     });
-    return { ...test, heights, errors, card };
+    return { ...test, heights, errors, tabsEvents, card };
   };
   const unopened = (test, reason) => {
     waiting(test, reason);
@@ -951,6 +954,112 @@ async function checkManagerCardsHandshake(source = nativeSurface) {
     await host.poll();
     assert.equal(host.bodyReady, false, 'a stale manager page must not occupy space');
     assert.deepEqual(heights, [187, 4000, 0]);
+  }
+  // R289：tabsOnly 只读目录请求——只允许 plugins.tab + 空 target，只回传清洗后的目录，不产生高度 / 失败。
+  const tabsBinding = { slot: 'plugins.tab', target: '', probe: false, tabsOnly: true };
+  const tabsTest = mount({ patch: { tabsOnly: true, managerTabs: [
+    { id: 'team:alpha', label: 'Alpha' },
+    { id: 'team:alpha', label: 'Duplicate' },
+    { id: 'installed', label: 'Reserved' },
+    { id: 'bad id', label: 'Space' },
+    { id: '__custom', label: ' Custom ' },
+  ], managerTabsReady: true } }, tabsBinding);
+  tabsTest.host.hostVisible = true;
+  tabsTest.host.onPageBegin({ url: href });
+  tabsTest.host.onPageEnd({ url: href });
+  await flush();
+  assert.equal(tabsTest.log.starts, 1, 'tabsOnly must reuse the single surface document');
+  assert.ok(tabsTest.log.polls <= 1, 'tabsOnly must reuse one snapshot flush, not a dedicated poll loop');
+  assert.ok(tabsTest.timers.size <= 1, 'tabsOnly must not leave extra timers behind');
+  assert.equal(tabsTest.host.bodyReady, false, 'tabsOnly must not claim a measurable body');
+  assert.deepEqual(tabsTest.errors, [], 'tabsOnly must not report a failure');
+  assert.deepEqual(tabsTest.tabsEvents.at(-1), [
+    { id: 'team:alpha', label: 'Alpha' }, { id: '__custom', label: 'Custom' },
+  ], 'tabsOnly must forward sanitized managerTabs from the existing snapshot');
+  for (const badBinding of [{ slot: 'plugins.item', target: '', probe: false, tabsOnly: true },
+    { slot: 'plugins.tab', target: 'discover', probe: false, tabsOnly: true }]) {
+    const badTabs = mount({}, badBinding);
+    badTabs.host.onPageBegin({ url: href });
+    badTabs.host.onPageEnd({ url: href });
+    await flush();
+    assert.equal(badTabs.host.bodyReady, false, 'tabsOnly must reject ' + JSON.stringify(badBinding));
+    assert.ok(badTabs.tabsEvents.every(list => list.length === 0), 'rejected tabsOnly must not emit managerTabs');
+  }
+  const pendingTabs = mount({}, tabsBinding);
+  const pendingBefore = pendingTabs.tabsEvents.length;
+  pendingTabs.host.applyManagerSlotSnapshot({
+    closeRequested: false, managerTabs: [{ id: 'team:beta', label: 'Beta' }], managerTabsReady: true,
+    ready: false, error: 'plugin-manager-slot-pending', contentHeight: 0, contributionMask: 0,
+  });
+  assert.deepEqual(pendingTabs.tabsEvents.at(-1), [{ id: 'team:beta', label: 'Beta' }],
+    'managerTabs must be lifted when directory read is confirmed even if layout snapshot is not ready');
+  pendingTabs.host.applyManagerSlotSnapshot({
+    closeRequested: false, managerTabs: [{ id: 'team:beta', label: 'Beta' }], managerTabsReady: true,
+    ready: false, error: 'plugin-manager-slot-pending', contentHeight: 0, contributionMask: 0,
+  });
+  assert.equal(pendingTabs.tabsEvents.length, pendingBefore + 1, 'unchanged managerTabs must be de-duplicated');
+  // 未确认 / 异常 / 旧快照空帧不得清旧目录；确认空目录只上提一次 []，之后可恢复并再次确认撤销。
+  const confirmed = (managerTabs, managerTabsReady = true) => ({
+    closeRequested: false, managerTabs, managerTabsReady,
+    ready: false, error: 'plugin-manager-slot-pending', contentHeight: 0, contributionMask: 0,
+  });
+  const alphaBeta = [{ id: 'team:alpha', label: 'Alpha' }, { id: '__custom', label: 'Custom' }];
+  let tabsAfterNonEmpty = tabsTest.tabsEvents.length;
+  tabsTest.host.applyManagerSlotSnapshot(confirmed([], false));
+  assert.equal(tabsTest.tabsEvents.length, tabsAfterNonEmpty, 'unconfirmed empty frame must not clear managerTabs');
+  tabsTest.host.applyManagerSlotSnapshot(confirmed([]));
+  assert.equal(tabsTest.tabsEvents.length, tabsAfterNonEmpty + 1, 'confirmed empty catalog must be lifted once');
+  assert.deepEqual(tabsTest.tabsEvents.at(-1), [], 'confirmed empty catalog must clear all contributions');
+  tabsTest.host.applyManagerSlotSnapshot(confirmed([]));
+  assert.equal(tabsTest.tabsEvents.length, tabsAfterNonEmpty + 1, 'repeated confirmed empty catalog must not re-emit');
+  tabsTest.host.applyManagerSlotSnapshot(confirmed([], false));
+  assert.equal(tabsTest.tabsEvents.length, tabsAfterNonEmpty + 1, 'error frame after empty clear must not re-emit');
+  tabsTest.host.applyManagerSlotSnapshot(confirmed(alphaBeta));
+  assert.deepEqual(tabsTest.tabsEvents.at(-1), alphaBeta, 'catalog must recover after empty / error frames');
+  tabsTest.host.applyManagerSlotSnapshot(confirmed([], false));
+  assert.equal(tabsTest.tabsEvents.length, tabsAfterNonEmpty + 2, 'error frame must not clear recovered catalog');
+  tabsTest.host.applyManagerSlotSnapshot(confirmed([]));
+  assert.equal(tabsTest.tabsEvents.length, tabsAfterNonEmpty + 3, 'confirmed revocation after recovery must emit again');
+  assert.deepEqual(tabsTest.tabsEvents.at(-1), [], 'recovered catalog must be revocable to empty');
+  const emptyTabs = mount({ patch: { tabsOnly: true, managerTabs: [], managerTabsReady: true } }, tabsBinding);
+  emptyTabs.host.hostVisible = true;
+  emptyTabs.host.onPageBegin({ url: href });
+  emptyTabs.host.onPageEnd({ url: href });
+  await flush();
+  assert.equal(emptyTabs.tabsEvents.length, 1, 'first confirmed empty catalog frame must emit exactly once');
+  assert.deepEqual(emptyTabs.tabsEvents[0], [], 'first confirmed empty catalog frame must clear any directory retained above a rebuilt Surface');
+  emptyTabs.host.applyManagerSlotSnapshot(confirmed([]));
+  assert.equal(emptyTabs.tabsEvents.length, 1, 'repeated confirmed empty catalog must be de-duplicated');
+  const unreadyEmptyTabs = mount({ patch: { tabsOnly: true, managerTabs: [], managerTabsReady: false } }, tabsBinding);
+  unreadyEmptyTabs.host.hostVisible = true;
+  unreadyEmptyTabs.host.onPageBegin({ url: href });
+  unreadyEmptyTabs.host.onPageEnd({ url: href });
+  await flush();
+  assert.equal(unreadyEmptyTabs.tabsEvents.length, 0, 'unconfirmed initial empty frame must not emit');
+  emptyTabs.host.applyManagerSlotSnapshot(confirmed([{ id: 'team:after', label: 'After' }]));
+  assert.deepEqual(emptyTabs.tabsEvents.at(-1), [{ id: 'team:after', label: 'After' }],
+    'confirmed empty catalog can be followed by a new catalog');
+  // 既有 CONTROL/cards 搭车槽允许读并上提；其它槽及探针不可上提，即使快照夹带 managerTabs + ready。
+  const controlTabs = mount({}, { slot: 'plugins.item.control', target: 'cards', probe: false });
+  controlTabs.host.applyManagerSlotSnapshot({
+    closeRequested: false, managerTabs: [{ id: 'team:cards', label: 'Cards' }], managerTabsReady: true,
+    ready: false, error: 'plugin-manager-slot-pending', contentHeight: 0, contributionMask: 0,
+  });
+  assert.deepEqual(controlTabs.tabsEvents.at(-1), [{ id: 'team:cards', label: 'Cards' }],
+    'CONTROL/cards piggyback must lift confirmed managerTabs');
+  for (const disallowed of [
+    { slot: 'plugins.item', target: 'item:x', probe: false },
+    { slot: 'plugins.item.control', target: 'other', probe: false },
+    { slot: 'plugins.tab', target: 'discover', probe: true },
+    { slot: 'plugins.tab', target: 'discover', probe: false, tabsOnly: true },
+    { slot: 'plugins.item.control', target: 'cards', probe: true },
+  ]) {
+    const blocked = mount({}, disallowed);
+    blocked.host.applyManagerSlotSnapshot({
+      closeRequested: false, managerTabs: [{ id: 'leak:tab', label: 'Leak' }], managerTabsReady: true,
+      ready: false, error: 'plugin-manager-slot-pending', contentHeight: 0, contributionMask: 0,
+    });
+    assert.equal(blocked.tabsEvents.length, 0, 'managerTabs must not be lifted for ' + JSON.stringify(disallowed));
   }
   for (const stop of app.cleanups) stop();
 }
@@ -10501,6 +10610,8 @@ function nodeSnapshotParsers(source, bounds) {
   const whitelist = source.slice(source.indexOf('const SEAT_KINDS:'), source.indexOf('const MAX_SEAT_NODES:'));
   const parser = [whitelist, ...['desktopSidebarPanelId', 'safeDesktopNativePluginLabel', 'menuTargetId',
     'sidebarPromptText', 'commandConsumeName', 'commandDraftClaim', 'parseCommandSearch', 'fileActionIconData',
+    'managerTabIdCharForbidden', 'managerTabLabelCharSkipped', 'managerTabId', 'managerTabLabel',
+    'parseDesktopNativePluginManagerTabs',
     'parseDesktopNativePluginSnapshot', 'parseDesktopNativeNodeGeometry', 'emptyDesktopNativePluginSnapshot'].map(fn),
     '({ parseDesktopNativePluginSnapshot, parseDesktopNativeNodeGeometry })'].join('\n');
   const field = type => (row, key) => typeof row?.[key] === type ? row[key] : undefined;
@@ -10534,12 +10645,16 @@ function nodeSnapshotParsers(source, bounds) {
 
 function checkNodeBridgeSnapshots(source, surface, bounds) {
   const { parseDesktopNativePluginSnapshot: parse } = nodeSnapshotParsers(source, bounds);
-  const read = (mode, payload, api = { mode, sessionId: 's', snapshot: () => payload }, actionDocument) => {
+  const read = (mode, payload, api = { mode, sessionId: 's', snapshot: () => payload }, actionDocument, managerRequest) => {
     surface.mode = mode;
     surface.sessionId = 's';
+    const windowObject = { location: { origin: surface.origin } };
+    windowObject.top = windowObject;
+    const globalObject = { __DSHM_NATIVE_PLUGIN_SURFACE__: api, __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode };
+    if (managerRequest) globalObject.__DSHM_NATIVE_PLUGIN_MANAGER_SLOT__ = managerRequest;
     const raw = runInNewContext(surface.snapshotScript(), {
-      window: { location: { origin: surface.origin } },
-      globalThis: { __DSHM_NATIVE_PLUGIN_SURFACE__: api, __DSHM_NATIVE_PLUGIN_SURFACE_MODE__: mode },
+      window: windowObject,
+      globalThis: globalObject,
       document: actionDocument ?? { querySelectorAll: () => [], querySelector: () => null },
     }, { timeout: 1000 });
     assert.equal(typeof raw, 'string');
@@ -10549,6 +10664,87 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
   };
   // 命令菜单草稿解析：consume 必须是合法规范命令名 + 自然关闭（closeRequested 且菜单已关、
   // 无浮层/错误/附件、continue=false）才公开；claim/text 既有解析原样保留。
+  // R289：plugins.tab 动态目录解析（与宿主同口径：保留顺序、清洗标题、过滤保留 / 重复 / 畸形项、限长）。
+  const parseManagerTabs = (managerTabs, extra = {}) => JSON.parse(JSON.stringify(parse(JSON.stringify({
+    mode: 'plugin-manager-slot', slot: 'plugins.tab', target: '', probe: false, tabsOnly: true,
+    managerTabs, ...extra,
+  }))));
+  const longLabel = 'L'.repeat(200);
+  const parsedTabs = parseManagerTabs([
+    { id: 'team:alpha', label: '  Alpha\u0007  ' },
+    { id: 'team:alpha', label: 'Duplicate' },
+    { id: 'installed', label: 'Reserved' },
+    { id: 'market', label: ' Market ' },
+    { id: 'settings', label: 'Settings' },
+    { id: 'bundles', label: 'Bundles' },
+    { id: 'entries', label: 'Entries' },
+    { id: 'team-installed', label: 'Team Installed' },
+    { id: 'bad id', label: 'Space' },
+    { id: ' leading', label: 'Leading' },
+    { id: 'x\u200by', label: 'ZeroWidth' },
+    { id: 'ctrl\u0000x', label: 'Control' },
+    { id: 'a'.repeat(257), label: 'TooLongId' },
+    { id: '__custom', label: '' },
+    { id: '@scope/tab', label: 'A\u200bB\u202eC' },
+    { id: 'long:label', label: longLabel },
+    { id: 'a'.repeat(256), label: 'MaxId' },
+    null,
+    {},
+  ]);
+  assert.deepEqual(parsedTabs.managerTabs, [
+    { id: 'team:alpha', label: 'Alpha' },
+    { id: 'market', label: 'Market' },
+    { id: 'settings', label: 'Settings' },
+    { id: 'bundles', label: 'Bundles' },
+    { id: 'entries', label: 'Entries' },
+    { id: 'team-installed', label: 'Team Installed' },
+    { id: '__custom', label: '__custom' },
+    { id: '@scope/tab', label: 'ABC' },
+    { id: 'long:label', label: 'L'.repeat(120) },
+    { id: 'a'.repeat(256), label: 'MaxId' },
+  ], 'managerTabs must preserve order, allow local aliases, and filter only installed / invalid / duplicate / oversized entries');
+  const manyTabs = Array.from({ length: 40 }, (_, index) => ({ id: 't' + index, label: 'T' + index }));
+  const cappedTabs = parseManagerTabs(manyTabs);
+  assert.equal(cappedTabs.managerTabs.length, 32, 'managerTabs must cap at 32 entries');
+  assert.equal(cappedTabs.managerTabs[0].id, 't0');
+  assert.equal(cappedTabs.managerTabs[31].id, 't31');
+  assert.deepEqual(parseManagerTabs('not-an-array').managerTabs, [], 'non-array managerTabs must become empty');
+  assert.deepEqual(parseManagerTabs([{ id: 'team:alpha', label: 'Alpha' }], {
+    ready: false, error: 'plugin-manager-slot-pending', managerTabsReady: true,
+  }).managerTabs, [{ id: 'team:alpha', label: 'Alpha' }], 'managerTabs must survive a pending layout snapshot');
+  assert.equal(parsedTabs.managerTabsReady, false, 'legacy snapshots without managerTabsReady must default to not-ready');
+  assert.equal(parseManagerTabs([], { managerTabsReady: true }).managerTabsReady, true,
+    'confirmed empty managerTabs must survive as ready');
+  assert.equal(parseManagerTabs('not-an-array', { managerTabsReady: true }).managerTabsReady, false,
+    'non-array managerTabs must never be treated as a confirmed empty catalog');
+  assert.equal(parseManagerTabs(undefined, { managerTabsReady: true }).managerTabsReady, false,
+    'missing managerTabs must never be treated as a confirmed empty catalog');
+  surface.managerSlot = 'plugins.tab';
+  surface.managerSlotTarget = 'discover';
+  surface.managerSlotTabsOnly = false;
+  surface.managerSlotProbe = false;
+  const injectedReady = read('plugin-manager-slot', {
+    mode: 'plugin-manager-slot', slot: 'plugins.tab', target: 'discover', probe: false, tabsOnly: false,
+    ready: false, managerTabs: [{ id: 'team:alpha', label: 'Alpha' }], managerTabsReady: true,
+  }, undefined, undefined, { slot: 'plugins.tab', target: 'discover', probe: false, tabsOnly: false });
+  assert.equal(injectedReady.managerTabsReady, true, 'snapshot script must forward confirmed managerTabsReady');
+  const injectedUnready = read('plugin-manager-slot', {
+    mode: 'plugin-manager-slot', slot: 'plugins.tab', target: 'discover', probe: false, tabsOnly: false,
+    ready: false, managerTabs: [{ id: 'team:alpha', label: 'Alpha' }],
+  }, undefined, undefined, { slot: 'plugins.tab', target: 'discover', probe: false, tabsOnly: false });
+  assert.equal(injectedUnready.managerTabsReady, false, 'snapshot script must not invent confirmed readiness');
+  surface.managerSlot = 'plugins.item.control';
+  surface.managerSlotTarget = 'cards';
+  surface.managerSlotProbe = true;
+  const injectedProbe = read('plugin-manager-slot', {
+    mode: 'plugin-manager-slot', slot: 'plugins.item.control', target: 'cards', probe: true, tabsOnly: false,
+    ready: false, managerTabs: [{ id: 'leak:tab', label: 'Leak' }], managerTabsReady: true,
+  }, undefined, undefined, { slot: 'plugins.item.control', target: 'cards', probe: true, tabsOnly: false });
+  assert.equal(injectedProbe.managerTabsReady, false, 'snapshot script must not forward confirmed catalog for probe');
+  assert.deepEqual(injectedProbe.managerTabs, [], 'snapshot script must not forward catalog rows for probe');
+  surface.managerSlot = '';
+  surface.managerSlotTarget = '';
+  surface.managerSlotProbe = false;
   const parseDraft = (fields = {}) => JSON.parse(JSON.stringify(parse(JSON.stringify({
     mode: 'command-menu', closeRequested: true, menuOpen: false,
     overlayVisible: false, overlayInteractive: false, error: '', attachmentRequested: false,
@@ -10829,7 +11025,7 @@ function snapshotSurfaceModel(source) {
     return source.slice(start, end);
   });
   const numericConstants = Object.fromEntries([...source.matchAll(
-    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS|MAX_COMMAND_SEARCH_CHARS|MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS): number = (\d+);/g,
+    /const (MAX_SECTIONS|MAX_MENU_ITEMS|MAX_TOAST_ACTION_REGIONS|MAX_INLINE_CONTENT_HEIGHT|MAX_MANAGER_SLOT_HEIGHT|MAX_CHAT_BODY_SLOTS|MAX_COMPOSER_DOCK_HEIGHT|MAX_COMPOSER_SEATS|MAX_MENU_TARGET_ID_CHARS|MAX_SEAT_NODES|MAX_SECTION_LABEL_CHARS|MAX_COMMAND_SEARCH_CHARS|MAX_COMMAND_SEARCH_ACTIVE_ROW_CHARS|MAX_MANAGER_TABS|MAX_MANAGER_TAB_ID_CHARS|MAX_MANAGER_TAB_LABEL_CHARS): number = (\d+);/g,
   )].map((match) => [match[1], Number(match[2])]));
   for (const name of ['MAX_SECTIONS', 'MAX_MENU_ITEMS', 'MAX_TOAST_ACTION_REGIONS', 'MAX_INLINE_CONTENT_HEIGHT',
     'MAX_MANAGER_SLOT_HEIGHT', 'MAX_CHAT_BODY_SLOTS', 'MAX_COMPOSER_DOCK_HEIGHT', 'MAX_COMPOSER_SEATS']) {

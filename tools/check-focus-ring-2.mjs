@@ -20,8 +20,8 @@
  *  D. Browser：工具钮接环且 `focusable(this.shown && this.usable)` 排除 Hidden/禁用 Go；
  *     保留 Visibility.Hidden、无障碍文本、地址框聚焦描边；
  *  E. Queue：Action 与页签/头部 toggle 接环并保留 hover/禁用/点击命令；
- *  F. Plugins：页签下拉、工具栏可键控按钮、分类/详情/市场/页头等 Button 均接环，
- *     保留 focusable/tabIndex 与 onClick/命令。
+ *  F. Plugins：主页分段页签（DesktopPluginPageTabs）/ 二级入口、工具栏可键控按钮、分类/详情/市场/页头等 Button 均接环，
+ *     保留 focusable/tabIndex 与 onClick/命令；禁止回退旧页签 bindMenu 下拉。
  *
  * 用法：
  *   node tools/check-focus-ring-2.mjs              # 主跑
@@ -40,7 +40,8 @@ export const FILES = {
   files: 'entry/src/main/ets/desktop/DesktopFilesPane.ets',
   browser: 'entry/src/main/ets/desktop/DesktopBrowserPane.ets',
   queue: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
-  plugins: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets'
+  plugins: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets',
+  pluginTabs: 'entry/src/main/ets/desktop/DesktopPluginPageTabs.ets'
 };
 
 function slice(text, start, ends) {
@@ -67,11 +68,12 @@ export function judge(src) {
   const problems = [];
 
   // A. 每个目标文件都从共享 helper 导入（Workspace 路径 ../desktop，其余 ./）。
-  if (!/import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/.test(src.workspace || '')) {
-    problems.push('A: DesktopWorkspace 未导入共享 desktopFocusBox');
+  if (!/import \{ desktopFocusBox, outlineFocusBox \} from '\.\.\/desktop\/DesktopFocus';/.test(src.workspace || '')) {
+    problems.push('A: DesktopWorkspace 未导入共享 desktopFocusBox/outlineFocusBox');
   }
   for (const [key, name] of [['files', 'DesktopFilesPane'], ['browser', 'DesktopBrowserPane'],
-    ['queue', 'DesktopQueueDock'], ['plugins', 'DesktopPluginsPane']]) {
+    ['queue', 'DesktopQueueDock'], ['plugins', 'DesktopPluginsPane'],
+    ['pluginTabs', 'DesktopPluginPageTabs']]) {
     if (!/import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(src[key] || '')) {
       problems.push(`A: ${name} 未导入共享 desktopFocusBox`);
     }
@@ -284,7 +286,7 @@ export function judge(src) {
     }
   }
 
-  // F. PluginsPane 页签下拉/按钮/可键控行。
+  // F. PluginsPane 分段页签（专用组件）/ 二级菜单 / R289 动态目录契约 / 按钮 / 可键控行。
   const plugins = src.plugins || '';
   const buttonCount = (plugins.match(/(?<![A-Za-z])Button\(/g) || []).length;
   const focusCount = (plugins.match(/\.focusBox\(desktopFocusBox\(\)\)/g) || []).length;
@@ -298,7 +300,6 @@ export function judge(src) {
     problems.push(`F: PluginsPane 有 focusBox 缺少配套 focusOnTouch(false)（${focusCount} vs ${focusTouchCount}）`);
   }
   const pluginAnchors = [
-    [".key(MARKET_VIEW_ID)", '插件页签下拉'],
     [".key(MARKET_LABELS_ID)", '市场标签筛选'],
     [".key(MARKET_SORT_ID)", '市场排序'],
     [".key(MARKET_REFRESH_ID)", '市场刷新'],
@@ -317,8 +318,171 @@ export function judge(src) {
       problems.push(`F: PluginsPane ${label} 未接 focusBox/focusOnTouch(false)`);
     }
   }
-  if (!/\.bindMenu\(\[\s*\n\s*\{ value: \$r\('app\.string\.desktop_plugin_list_tab'\)/.test(plugins)) {
+  // R286 静态 + 动态：主页页签改为原版分段条；禁止回退旧 bindMenu 下拉，页签与二级菜单必须接共享环。
+  const pluginTabs = src.pluginTabs || '';
+  if (/\.bindMenu\(\[\s*\n\s*\{ value: \$r\('app\.string\.desktop_plugin_list_tab'\)/.test(plugins)) {
     problems.push('F: PluginsPane 页签下拉菜单回退');
+  }
+  if (!plugins.includes('this.PluginPageNavigation()') ||
+    !/DesktopPluginPageTabs\(\{\s*\n\s*tabs: this\.pluginPageTabs\(\),\s*\n\s*selectedId: this\.pluginPageSelectedId\(\),\s*\n\s*tabsEnabled: !this\.busy,\s*\n\s*hoverPointer: this\.hoverPointer,\s*\n\s*trackWidth: this\.pluginTabTrackWidth\(\),\s*\n\s*containerWidth: this\.pluginPageContentWidth\(\)/.test(plugins)) {
+    problems.push('F: PluginsPane 主页分段页签未接入 PluginPageNavigation / DesktopPluginPageTabs（tabsEnabled / trackWidth / containerWidth）');
+  }
+  const tabsAnchor = ".key(this.tabKey(tab.id)).id(this.tabKey(tab.id))";
+  const tabsAt = pluginTabs.indexOf(tabsAnchor);
+  if (tabsAt < 0) {
+    problems.push('F: DesktopPluginPageTabs 找不到分段页签按钮');
+  } else {
+    const seg = pluginTabs.slice(tabsAt, tabsAt + 1100);
+    if (!/\.focusBox\(desktopFocusBox\(\)\)/.test(seg) || !/\.focusOnTouch\(false\)/.test(seg)) {
+      problems.push('F: DesktopPluginPageTabs 分段页签未接 focusBox/focusOnTouch(false)');
+    }
+  }
+  if (!/private TabButton\(tab: DesktopPluginPageTab\)/.test(pluginTabs) ||
+    !/this\.isSelected\(tab\.id\)/.test(pluginTabs) || /IndicatorCell/.test(pluginTabs) ||
+    /selected: boolean/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs 选中块回退为 ForEach selected 快照或重复 indicator');
+  }
+  if (!/app\.color\.desktop_surface_label_primary/.test(pluginTabs) ||
+    !/app\.color\.desktop_surface_label_secondary/.test(pluginTabs) ||
+    /sys\.color\.font_(primary|secondary)/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs 选中/hover 主题精确色回退');
+  }
+  if (!/Scroll\(this\.tabScroller\)/.test(pluginTabs) || !/\.scrollable\(ScrollDirection\.Horizontal\)/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs 多标签窄窗横向滚动回退');
+  }
+  if ((pluginTabs.match(/ForEach\(/g) || []).length !== 1) {
+    problems.push('F: DesktopPluginPageTabs 不应有重复 indicator / 按钮循环');
+  }
+  if (!/@Prop tabsEnabled: boolean = true;/.test(pluginTabs) || /@Prop\s+enabled\b/.test(pluginTabs) ||
+    /^\s*enabled:\s*!this\.busy,/m.test(plugins)) {
+    problems.push('F: DesktopPluginPageTabs 禁用属性必须为 tabsEnabled，避免与 ArkUI enabled 成员冲突');
+  }
+  if (pluginTabs.includes('this.tabScroller.scrollTo(0, 0, false)') ||
+    pluginTabs.includes('this.tabScroller.scrollTo(offset, 0, false)') ||
+    !pluginTabs.includes('this.tabScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });') ||
+    !pluginTabs.includes('this.tabScroller.scrollTo({ xOffset: offset, yOffset: 0, animation: false });')) {
+    problems.push('F: DesktopPluginPageTabs scrollTo 必须使用无动效的 { xOffset, yOffset, animation: false } 对象参数');
+  }
+  if (!/@Prop @Watch\('trackWidthChanged'\) trackWidth: number/.test(pluginTabs) ||
+    !/private trackWidthChanged\(\): void \{\s*\n\s*this\.scrollSelectedIntoView\(\);/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs 未监听 trackWidth 变化重对齐滚动');
+  }
+  if (!/private tabItemKey\(tab: DesktopPluginPageTab\): string/.test(pluginTabs) ||
+    !/return String\(tab\.id\.length\) \+ ':' \+ tab\.id \+ ':' \+ label;/.test(pluginTabs) ||
+    !/=> this\.tabItemKey\(tab\)/.test(pluginTabs) ||
+    !/private tabsSignature\(\): string/.test(pluginTabs) ||
+    !/if \(signature === this\.tabsSigLast\) \{ return; \}/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs 键/签名未含解析标签（@Builder 按值缓存或改名/切语言不刷新）');
+  }
+  if (!/@Prop containerWidth: number = PAGE_TAB_MIN_WIDTH_BREAKPOINT;/.test(pluginTabs) ||
+    !/const PAGE_TAB_MIN_WIDTH_BREAKPOINT: number = 372;/.test(pluginTabs) ||
+    !/getMeasureUtils\(\)\.measureText\(/.test(pluginTabs) ||
+    !/const minimum = this\.containerWidth >= PAGE_TAB_MIN_WIDTH_BREAKPOINT \? PAGE_TAB_MIN_WIDTH : 0;/.test(pluginTabs) ||
+    !/Math\.ceil\(widest \* count\) \+ PAGE_TAB_PADDING_X \* 2 \* count \+ PAGE_TAB_INSET \* 2/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs 未按原版 fit-content 实际标签测宽 / 372 断点 / 长标签等宽列');
+  }
+  const selectAt = pluginTabs.indexOf('private selectTabId(id: string): void {');
+  const selectMoveAt = pluginTabs.indexOf('private moveSelectionByKey', Math.max(0, selectAt));
+  const selectBlock = selectAt >= 0 && selectMoveAt > selectAt ? pluginTabs.slice(selectAt, selectMoveAt) : '';
+  if (!selectBlock.includes('const index = this.indexOfTab(id);') || !selectBlock.includes('if (index < 0) { return; }') ||
+    /selectIndex\(this\.indexOfTab\(id\)\)/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs selectTabId 未精确拒绝未知 id（indexOfTab -1 被 wrap 误选）');
+  }
+  const selectIndexAt = pluginTabs.indexOf('private selectIndex(index: number): void {');
+  const selectIndexEnd = pluginTabs.indexOf('private selectTabId', Math.max(0, selectIndexAt));
+  const selectIndexBlock = selectIndexAt >= 0 && selectIndexEnd > selectIndexAt ?
+    pluginTabs.slice(selectIndexAt, selectIndexEnd) : '';
+  if (!/this\.onSelect\(target\.id\);/.test(selectIndexBlock) || /target\.id !== this\.selectedId/.test(selectIndexBlock)) {
+    problems.push('F: DesktopPluginPageTabs selectIndex 必须始终 onSelect(target.id)，二级页（运行中/配置）点已安装由父层 guard 判断');
+  }
+  if (/\bselectedIndex\(/.test(pluginTabs)) {
+    problems.push('F: DesktopPluginPageTabs selectedIndex 与 indexOfTab 遍历重复');
+  }
+  const menuAnchor = ".key(PLUGIN_PAGE_MENU_ID).id(PLUGIN_PAGE_MENU_ID)";
+  const menuAt = plugins.indexOf(menuAnchor);
+  if (menuAt < 0) {
+    problems.push('F: PluginsPane 找不到运行中 / 配置二级菜单入口');
+  } else {
+    const seg = plugins.slice(menuAt, menuAt + 900);
+    if (!/\.focusBox\(desktopFocusBox\(\)\)/.test(seg) || !/\.focusOnTouch\(false\)/.test(seg)) {
+      problems.push('F: PluginsPane 二级菜单入口未接 focusBox/focusOnTouch(false)');
+    }
+    if (!/desktop_plugin_list_running/.test(plugins.slice(menuAt - 1400, menuAt + 1400)) ||
+      !/desktop_plugin_settings_plugin_configuration/.test(plugins.slice(menuAt - 1400, menuAt + 1400))) {
+      problems.push('F: PluginsPane 二级菜单丢失运行中 / 配置可达入口');
+    }
+  }
+  if (!/import type \{ DesktopNativePluginManagerTab \} from '\.\/DesktopNativePluginSurface'/.test(plugins) ||
+    !/onManagerTabs: this\.managerTabsSink\(\)/.test(plugins) ||
+    !/managerTabsOnly: true/.test(plugins) || !/target: ''/.test(plugins) ||
+    !/probeOnly: true/.test(plugins) || !/private ManagerTabDirectoryRead\(\)/.test(plugins)) {
+    problems.push('F: PluginsPane 未按 R289 契约接入 onManagerTabs / 一次性只读 managerTabsOnly 槽');
+  }
+  const reservedAt = plugins.indexOf('private managerTabReserved(id: string): boolean {');
+  const reservedEnd = plugins.indexOf('private cleanManagerTabs(', Math.max(0, reservedAt));
+  const reservedBlock = reservedAt >= 0 && reservedEnd > reservedAt ? plugins.slice(reservedAt, reservedEnd) : '';
+  if (!reservedBlock.includes("id === 'installed'") || /'(bundles|entries|settings|market)'/.test(reservedBlock)) {
+    problems.push('F: managerTabReserved 应只过滤 installed，放行合法贡献 id（market/bundles/entries/settings）');
+  }
+  const contributedAt = plugins.indexOf('private contributedPageTabs(): DesktopPluginPageTab[] {');
+  const contributedEnd = plugins.indexOf('private pluginPageTabs(', Math.max(0, contributedAt));
+  const contributedBlock = contributedAt >= 0 && contributedEnd > contributedAt ?
+    plugins.slice(contributedAt, contributedEnd) : '';
+  if (!/tabs\.push\(\{ id: this\.managerTabPageId\(entry\.id\), label: entry\.label \}\)/.test(contributedBlock) ||
+    !/if \(entry\.id === 'discover'\)/.test(contributedBlock)) {
+    problems.push('F: contributedPageTabs 未对非 discover 贡献 id 走 manager-tab: 映射并只用真实 label');
+  }
+  const acceptAt = plugins.indexOf('private acceptManagerTabs(');
+  const acceptEnd = plugins.indexOf('private fallbackFromManagerTab(', Math.max(0, acceptAt));
+  const acceptBlock = acceptAt >= 0 && acceptEnd > acceptAt ? plugins.slice(acceptAt, acceptEnd) : '';
+  if (!/host === undefined \|\| this\.host !== host/.test(acceptBlock) || !/session !== this\.managerTabSession/.test(acceptBlock) ||
+    !/epoch !== this\.slotPluginEpoch/.test(acceptBlock) ||
+    !/readToken !== 0 && \(!this\.managerTabReadActive \|\| readToken !== this\.managerTabReadToken\)/.test(acceptBlock)) {
+    problems.push('F: acceptManagerTabs 旧 host / session / epoch / readToken 守卫回退');
+  }
+  if (!/const clean = this\.cleanManagerTabs\(tabs\);\s*\n\s*this\.managerTabLedger = clean;\s*\n\s*this\.managerTabDirectoryEpoch = epoch;/.test(acceptBlock) ||
+    /clean\.length === 0/.test(acceptBlock)) {
+    problems.push('F: PluginsPane 未对完成态权威目录（含首次空数组）在同一 epoch 立即刷新清理');
+  }
+  if (/MANAGER_TAB_RECONCILE_DELAY_MS|managerTabReconcileTimer|managerTabPendingLedger|pendingManagerTabs|commitPendingManagerTabs|cancelPendingManagerTabs/.test(plugins) ||
+    !/MANAGER_TAB_READ_TIMEOUT_MS/.test(plugins)) {
+    problems.push('F: PluginsPane 残留 1.2s 稳定窗 / 多余目录缓存或 timer');
+  }
+  if (/contributedPageTabs\(\): DesktopPluginPageTab\[\] \{\s*\n\s*return \[/.test(plugins)) {
+    problems.push('F: PluginsPane 伪造静态 contributedPageTabs 回退');
+  }
+
+  // R291 针对性：TabButton 圆角必须由 .border({ radius }) 承载，不能先 borderRadius 再被 .border 覆盖；
+  // contributions 为空时隐藏单段条，但保留二级菜单；仅二级页（entries/settings）显示「已安装」作为返回入口。
+  const tabButtonAt = pluginTabs.indexOf('private TabButton(tab: DesktopPluginPageTab) {');
+  const tabButtonEnd = pluginTabs.indexOf('\n  build() {', Math.max(0, tabButtonAt));
+  const tabButtonBlock = tabButtonAt >= 0 && tabButtonEnd > tabButtonAt ? pluginTabs.slice(tabButtonAt, tabButtonEnd) : '';
+  const tabBorderAt = tabButtonBlock.indexOf('.border({');
+  const tabBorderEnd = tabBorderAt >= 0 ? tabButtonBlock.indexOf('})', tabBorderAt) : -1;
+  const tabBorderBlock = tabBorderAt >= 0 && tabBorderEnd > tabBorderAt ? tabButtonBlock.slice(tabBorderAt, tabBorderEnd + 2) : '';
+  if (!tabButtonBlock) {
+    problems.push('F: DesktopPluginPageTabs 找不到 TabButton');
+  } else if (!/\bradius:\s*Radius\.M\b/.test(tabBorderBlock) || /\.borderRadius\(Radius\.M\)/.test(tabButtonBlock)) {
+    problems.push('F: DesktopPluginPageTabs TabButton 圆角必须写入 .border({ radius: Radius.M })，不得前置 borderRadius 被 .border 覆盖');
+  }
+  if (!/width:\s*this\.isSelected\(tab\.id\)\s*\?\s*DESKTOP_HAIRLINE_BORDER\s*:\s*0/.test(tabBorderBlock) ||
+    !/color:\s*this\.isSelected\(tab\.id\)\s*\?\s*\$r\('app\.color\.desktop_hairline_l3'\)\s*:\s*Color\.Transparent/.test(tabBorderBlock)) {
+    problems.push('F: DesktopPluginPageTabs 选中态 0.5 hairline_l3 边框回退');
+  }
+  const shownAt = plugins.indexOf('private pluginPageTabsShown(): boolean {');
+  const shownEnd = plugins.indexOf('private pluginPageContentWidth(', Math.max(0, shownAt));
+  const shownBlock = shownAt >= 0 && shownEnd > shownAt ? plugins.slice(shownAt, shownEnd) : '';
+  if (!shownBlock.includes('this.contributedPageTabs().length > 0') ||
+    !shownBlock.includes("this.tab === 'entries'") || !shownBlock.includes("this.tab === 'settings'")) {
+    problems.push('F: pluginPageTabsShown 必须在 contributions 为空时隐藏单段条，并仅在二级页（entries/settings）保留已安装入口');
+  }
+  const pageNavAt = plugins.indexOf('private PluginPageNavigation() {');
+  const pageNavEnd = plugins.indexOf('\n  build() {', Math.max(0, pageNavAt));
+  const pageNavBlock = pageNavAt >= 0 && pageNavEnd > pageNavAt ? plugins.slice(pageNavAt, pageNavEnd) : '';
+  if (!/if \(this\.pluginPageTabsShown\(\)\) \{\s*\n\s*DesktopPluginPageTabs\(\{/.test(pageNavBlock) ||
+    !/\n          \}\n          this\.PluginSecondaryMenu\(\)/.test(pageNavBlock) ||
+    !pageNavBlock.includes('if (this.pluginPageTabsVisible())')) {
+    problems.push('F: PluginPageNavigation 必须在单段条隐藏时保留 PluginSecondaryMenu，且仅在 pluginPageTabsShown() 为真时显示分段条');
   }
 
   return problems;
@@ -350,7 +514,7 @@ console.log('PASS focus-ring-2：Dock 页签/控制、Files 工具与树行、Br
 if (process.argv.includes('--self-test')) {
   const arms = [
     ['Workspace 去掉 import', () => mutate(texts, 'workspace',
-      "import { desktopFocusBox } from '../desktop/DesktopFocus';", ''), /DesktopWorkspace 未导入/],
+      "import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';", ''), /DesktopWorkspace 未导入/],
     ['Dock chip 去掉 focusBox', () => mutate(texts, 'workspace',
       "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })\n          .focusBox(desktopFocusBox()).focusOnTouch(false)",
       "          .constraintSize({ minWidth: DOCK_TAB_MIN_WIDTH - this.dockTabActionWidth(index, tab), maxWidth: this.dockTabTitleMaxWidth(index, tab) })"), /Dock 页签 chip.*focusBox/],
@@ -420,15 +584,78 @@ if (process.argv.includes('--self-test')) {
       ".borderRadius(Radius.M).focusOnTouch(false).enabled(!this.interactionActive())"), /header toggle.*focusBox/],
     ['Plugins 去掉 import', () => mutate(texts, 'plugins',
       "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopPluginsPane 未导入/],
-    ['Plugins 页签下拉去掉 focusBox', () => mutate(texts, 'plugins',
-      ".key(MARKET_VIEW_ID).id(MARKET_VIEW_ID).nextFocus(this.marketToolbarFocus(MARKET_VIEW_ID)).enabled(!this.busy)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)",
-      ".key(MARKET_VIEW_ID).id(MARKET_VIEW_ID).nextFocus(this.marketToolbarFocus(MARKET_VIEW_ID)).enabled(!this.busy)"), /页签下拉.*focusBox|Button.*focusBox/],
+    ['Plugins 分段页签去掉 focusBox', () => mutate(texts, 'pluginTabs',
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .stateEffect(false).hoverEffect(HoverEffect.None)\n    .accessibilitySelected(this.isSelected(tab.id))",
+      ".focusOnTouch(false)\n    .stateEffect(false).hoverEffect(HoverEffect.None)\n    .accessibilitySelected(this.isSelected(tab.id))"), /分段页签.*focusBox/],
+    ['Plugins 分段页签主题色回退', () => mutate(texts, 'pluginTabs',
+      "$r('app.color.desktop_surface_label_primary')", "$r('sys.color.font_primary')"), /主题精确色/],
+    ['Plugins 分段页签横向滚动回退', () => mutate(texts, 'pluginTabs',
+      ".scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)",
+      ".scrollBar(BarState.Off).edgeEffect(EdgeEffect.None)"), /横向滚动/],
+    ['Plugins 分段页签键丢标签（按值缓存）', () => mutate(texts, 'pluginTabs',
+      "}, (tab: DesktopPluginPageTab): string => this.tabItemKey(tab))",
+      "}, (tab: DesktopPluginPageTab): string => tab.id)"), /键\/签名未含解析标签/],
+    ['Plugins 分段页签未知 id 误选', () => mutate(texts, 'pluginTabs',
+      "const index = this.indexOfTab(id);\n    if (index < 0) { return; }\n    this.selectIndex(index);",
+      "this.selectIndex(this.indexOfTab(id));"), /indexOfTab -1/],
+    ['Plugins 二级页点已安装被子层拦截', () => mutate(texts, 'pluginTabs',
+      "    this.onSelect(target.id);",
+      "    if (target.id !== this.selectedId) { this.onSelect(target.id); }"), /selectIndex 必须始终 onSelect/],
+    ['Plugins 分段页签 enabled 成员冲突', () => mutate(texts, 'plugins',
+      "tabsEnabled: !this.busy,", "enabled: !this.busy,"), /tabsEnabled/],
+    ['Plugins 分段页签 scrollTo 旧签名', () => mutate(texts, 'pluginTabs',
+      "this.tabScroller.scrollTo({ xOffset: offset, yOffset: 0, animation: false });",
+      "this.tabScroller.scrollTo(offset, 0, false);"), /scrollTo/],
+    ['Plugins 分段页签未监听 trackWidth', () => mutate(texts, 'pluginTabs',
+      "@Prop @Watch('trackWidthChanged') trackWidth: number = PAGE_TAB_MIN_WIDTH;",
+      "@Prop trackWidth: number = PAGE_TAB_MIN_WIDTH;"), /trackWidth/],
+    ['Plugins 分段页签按实际标签测宽回退', () => mutate(texts, 'pluginTabs',
+      "const PAGE_TAB_MIN_WIDTH_BREAKPOINT: number = 372;",
+      "const PAGE_TAB_MIN_WIDTH_BREAKPOINT: number = 240;"), /372 断点/],
+    ['Plugins 分段页签父重渲染重置滚动', () => mutate(texts, 'pluginTabs',
+      "const signature = this.tabsSignature();\n    if (signature === this.tabsSigLast) { return; }",
+      "const signature = this.tabsSignature();"), /键\/签名未含解析标签/],
+    ['Plugins 合法贡献 id 误过滤', () => mutate(texts, 'plugins',
+      "return id.length === 0 || id !== id.trim() || id === 'installed';",
+      "return id.length === 0 || id !== id.trim() || id === 'installed' || id === 'market';"), /合法贡献 id/],
+    ['Plugins 完成态空目录被忽略', () => mutate(texts, 'plugins',
+      "const clean = this.cleanManagerTabs(tabs);\n    this.managerTabLedger = clean;",
+      "const clean = this.cleanManagerTabs(tabs);\n    if (clean.length === 0) { return; }\n    this.managerTabLedger = clean;"), /完成态权威目录/],
+    ['Plugins 残留稳定窗目录缓存', () => mutate(texts, 'plugins',
+      "this.managerTabReadKey = '';\n  }\n\n  private syncManagerTabsForCatalog",
+      "this.managerTabReadKey = '';\n    this.managerTabPendingLedger = undefined;\n  }\n\n  private syncManagerTabsForCatalog"), /稳定窗/],
+    ['Plugins 二级菜单去掉 focusBox', () => mutate(texts, 'plugins',
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .stateEffect(false).hoverEffect(HoverEffect.None)\n    .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))",
+      ".focusOnTouch(false)\n    .stateEffect(false).hoverEffect(HoverEffect.None)\n    .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))"), /二级菜单入口.*focusBox/],
+    ['Plugins 一次性只读槽回退', () => mutate(texts, 'plugins',
+      "managerTabsOnly: true,\n          probeOnly: true,", "managerTabsOnly: false,\n          probeOnly: true,"), /R289 契约/],
     ['Plugins 可键控排序去掉 focusBox', () => mutate(texts, 'plugins',
       ".focusable(true).tabIndex(0).focusBox(desktopFocusBox()).focusOnTouch(false)\n          .constraintSize({ maxWidth: Math.max(1, Math.min(220, this.paneWidth - 40)) })",
       ".focusable(true).tabIndex(0)\n          .constraintSize({ maxWidth: Math.max(1, Math.min(220, this.paneWidth - 40)) })"), /市场排序.*focusBox|Button.*focusBox/],
     ['Plugins 插件卡片去掉 focusBox', () => mutate(texts, 'plugins',
       ".id(this.bundleCardId(row.id)).focusBox(desktopFocusBox()).focusOnTouch(false)",
-      ".id(this.bundleCardId(row.id))"), /插件卡片.*focusBox|Button.*focusBox/]
+      ".id(this.bundleCardId(row.id))"), /插件卡片.*focusBox|Button.*focusBox/],
+    ['Plugins 页签圆角漏写 border.radius', () => mutate(texts, 'pluginTabs',
+      "      color: this.isSelected(tab.id) ? $r('app.color.desktop_hairline_l3') : Color.Transparent,\n      radius: Radius.M\n    })",
+      "      color: this.isSelected(tab.id) ? $r('app.color.desktop_hairline_l3') : Color.Transparent\n    })"), /圆角必须写入/],
+    ['Plugins 页签圆角回退为前置 borderRadius', () => mutate(texts, 'pluginTabs',
+      "    .backgroundColor(this.isSelected(tab.id) ? $r('app.color.desktop_surface_layer3') : Color.Transparent)\n    .border({\n      width: this.isSelected(tab.id) ? DESKTOP_HAIRLINE_BORDER : 0,\n      color: this.isSelected(tab.id) ? $r('app.color.desktop_hairline_l3') : Color.Transparent,\n      radius: Radius.M\n    })",
+      "    .borderRadius(Radius.M)\n    .backgroundColor(this.isSelected(tab.id) ? $r('app.color.desktop_surface_layer3') : Color.Transparent)\n    .border({\n      width: this.isSelected(tab.id) ? DESKTOP_HAIRLINE_BORDER : 0,\n      color: this.isSelected(tab.id) ? $r('app.color.desktop_hairline_l3') : Color.Transparent\n    })"), /圆角必须写入/],
+    ['Plugins 页签选中态边框丢失', () => mutate(texts, 'pluginTabs',
+      "      width: this.isSelected(tab.id) ? DESKTOP_HAIRLINE_BORDER : 0,",
+      "      width: 0,"), /选中态 0\.5 hairline_l3 边框回退/],
+    ['Plugins 单段条无条件显示', () => mutate(texts, 'plugins',
+      "    return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';",
+      "    return true;"), /pluginPageTabsShown/],
+    ['Plugins 二级页丢已安装返回入口', () => mutate(texts, 'plugins',
+      "    return this.contributedPageTabs().length > 0 || this.tab === 'entries' || this.tab === 'settings';",
+      "    return this.contributedPageTabs().length > 0;"), /pluginPageTabsShown/],
+    ['Plugins 分段条绕过单段隐藏条件', () => mutate(texts, 'plugins',
+      "          if (this.pluginPageTabsShown()) {\n            DesktopPluginPageTabs({",
+      "          if (true) {\n            DesktopPluginPageTabs({"), /PluginPageNavigation 必须/],
+    ['Plugins 单段隐藏时连同二级菜单一起藏', () => mutate(texts, 'plugins',
+      "          }\n          this.PluginSecondaryMenu()",
+      "            this.PluginSecondaryMenu()\n          }"), /PluginPageNavigation 必须/]
   ];
 
   let bad = 0;

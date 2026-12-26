@@ -105,8 +105,8 @@ export function judge(sources) {
     if (!/\.height\(28\)\.borderRadius\(8\)/.test(tab)) {
       problems.push('chip 外框高度不是 28（dockkit `.tab` 28px 带）');
     }
-    if (!workspace.includes("import { desktopFocusBox } from '../desktop/DesktopFocus';")) {
-      problems.push('DesktopWorkspace 未导入共享 desktopFocusBox');
+    if (!workspace.includes("import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';")) {
+      problems.push('DesktopWorkspace 未导入共享 desktopFocusBox / outlineFocusBox');
     }
     if (!/\.constraintSize\(\{ minWidth: DOCK_TAB_MIN_WIDTH - this\.dockTabActionWidth\(index, tab\), maxWidth: this\.dockTabTitleMaxWidth\(index, tab\) \}\)\s*\n\s*\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/.test(tab)) {
       problems.push('Dock 页签 chip 未接 minWidth(100 - 动作预算)/maxWidth 且紧接 focusBox/focusOnTouch(false)');

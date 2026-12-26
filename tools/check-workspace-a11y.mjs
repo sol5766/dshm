@@ -88,14 +88,14 @@ const SIDEBAR_ANCHORS = [
   ['workspace', ".key('desktopSidebarPanelMenu')", 'private SidebarAccountMenu(', '侧栏面板菜单钮'],
   ['workspace', 'private SidebarAccountMenu()', 'private AccountLauncherAvatar(', '页脚账户菜单钮'],
   ['workspace', 'private TopBar()', 'private workspaceDragParents()', '标题菜单钮'],
-  ['workspace', ".key('desktopWorkspaceNewSession-' + group.id)", 'if (group.id) {', '工作区行内新建钮'],
+  ['workspace', ".key('desktopWorkspaceNewSession-' + group.id)", '.onClick((): void => { this.newSession(group.id); })', '工作区行内新建钮'],
   ['workspace', ".key(key + session.id)", 'private SessionRow(', '会话行快捷钮'],
   ['workspace', ".key('desktopRestoreSession-' + session.id)", 'if (!session.blank) {', '会话恢复钮'],
   ['workspace', ".key('desktopSessionMenu-' + session.id)", ".accessibilityText(desktopWorkspaceActionName(this.menuLabels().sessionActions", '会话菜单钮'],
   ['workspace', ".key(this.sidebarRowMenuId(true, group.id))", 'private RenameDialog(', '工作区行菜单钮'],
   ['workspace', ".key('desktopWorkspaceSearchToggle')", 'private WorkspaceSearchField()', '搜索切换钮'],
   ['workspace', ".key('desktopWorkspaceSearchClear')", 'private WorkspaceTree()', '搜索清空钮'],
-  ['workspace', ".key('desktopWorkspaceArchiveFilter')", 'this.WorkspaceSearchButton()', '归档筛选钮'],
+  ['workspace', ".key('desktopWorkspaceArchiveFilter')", '.bindMenu(this.SidebarViewMenu, this.sidebarViewMenuOptions())', '归档筛选钮'],
   ['workspace', 'Button(this.menuLabels().viewOtherSessions', '} else {', '查看其他会话钮'],
   ['workspace', ".key('desktopSidebarOverflow-' + section.group.id)", 'private SidebarSkinCorner(', '更多/收起行钮'],
   ['workspace', ".key('desktopSidebarPluginLauncher')", 'private SidebarRowSlotProjection(', '插件入口钮'],
@@ -125,9 +125,12 @@ export function judge(src) {
     const text = src[key] || '';
     need(code, text.includes(needle), `${FILES[key] || key}：${msg}`);
   };
-  const ring = (key, seg, label) => {
-    need('A', seg !== '' && seg.includes('.focusBox(desktopFocusBox())') &&
-      seg.includes('.focusOnTouch(false)'), `${FILES[key] || key}：${label} 缺少共享键盘焦点环（focusBox + focusOnTouch(false)）`);
+  const ring = (key, seg, label, outline = false) => {
+    const box = outline ? 'outlineFocusBox()' : 'desktopFocusBox()';
+    const other = outline ? 'desktopFocusBox()' : 'outlineFocusBox()';
+    need('A', seg !== '' && seg.includes(`.focusBox(${box})`) && !seg.includes(`.focusBox(${other})`) &&
+      seg.includes('.focusOnTouch(false)'),
+      `${FILES[key] || key}：${label} 缺少共享键盘焦点环（focusBox(${box}) + focusOnTouch(false)）`);
   };
   const ws = src.workspace || '';
   const conv = src.conversation || '';
@@ -137,10 +140,11 @@ export function judge(src) {
   const en = src.stringsEn || {};
 
   // ---------- A. Workspace 侧栏按钮焦点环 ----------
-  has('workspace', "import { desktopFocusBox } from '../desktop/DesktopFocus';", 'A', '未从共享 DesktopFocus 导入 desktopFocusBox');
+  has('workspace', "import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';", 'A',
+    '未从共享 DesktopFocus 导入 desktopFocusBox / outlineFocusBox');
   for (const [key, start, end, label] of SIDEBAR_ANCHORS) {
     const seg = slice(src[key] || '', start, [end]);
-    ring(key, seg, label);
+    ring(key, seg, label, start.includes('desktopSidebarOverflow-'));
   }
   const catalog = slice(ws, 'private SidebarPanelMenuBody()', ['private SidebarPanelMenu()']);
   need('A', catalog.includes("MenuItem({ content: $r('app.string.desktop_experiment_plugin_panels')") &&
@@ -156,15 +160,23 @@ export function judge(src) {
     let checked = 0;
     for (let i = 0; i < lines.length; i++) {
       if (!/(?<![A-Za-z])Button\s*\(/.test(lines[i])) { continue; }
-      const window = lines.slice(i, i + 60).join('\n');
+      let end = Math.min(lines.length, i + 60);
+      for (let j = i + 1; j < end; j++) {
+        if (/(?<![A-Za-z])Button\s*\(/.test(lines[j])) { end = j; break; }
+      }
+      const window = lines.slice(i, end).join('\n');
       let exempt = false;
       for (const token of SIDEBAR_RING_EXEMPT) {
-        if (lines.slice(i, i + 12).join('\n').includes(token)) { exempt = true; }
+        if (window.includes(token)) { exempt = true; }
       }
       if (exempt) { continue; }
       checked++;
-      need('A', window.includes('.focusBox(desktopFocusBox())') && window.includes('.focusOnTouch(false)'),
-        `${FILES.workspace}：侧栏第 ${i + 1} 行附近的 Button 缺少共享焦点环`);
+      const overflow = window.includes(".key('desktopSidebarOverflow-' + section.group.id)");
+      const box = overflow ? 'outlineFocusBox()' : 'desktopFocusBox()';
+      const other = overflow ? 'desktopFocusBox()' : 'outlineFocusBox()';
+      need('A', window.includes(`.focusBox(${box})`) && !window.includes(`.focusBox(${other})`) &&
+        window.includes('.focusOnTouch(false)'),
+        `${FILES.workspace}：侧栏第 ${i + 1} 行附近的 Button 焦点环应为 focusBox(${box}) + focusOnTouch(false)`);
     }
     need('A', checked >= 20, `${FILES.workspace}：侧栏 Button 锚点过少（${checked}），可能切片失效`);
     const toggle = slice(ws, ".key('desktopWorkspaceToggle-' + group.id)", ['Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Text(']);
@@ -223,6 +235,29 @@ export function judge(src) {
   need('C', count(settings, /desktopFocusBox\(\)/g) >= 2, `${FILES.settings}：R7-2 设置行焦点环调用回退`);
   has('settings', 'tabChip(key: string, label: ResourceStr)', 'C', 'R7-2 SettingsPane 页签 chip 回退');
   has('settings', '@State private hoveredChipId: string = \'\';', 'C', 'R7-2 SettingsPane chip hover 状态回退');
+
+  // ---------- G. 侧栏“展开其余会话 / 收起”行（R290，对齐打包 WorkspaceBrowser.module.css:517-539） ----------
+  {
+    const overflow = slice(ws, ".key('desktopSidebarOverflow-' + section.group.id)", ['private SidebarSkinCorner(']);
+    need('G', overflow.length > 0, `${FILES.workspace}：找不到侧栏溢出导出行`);
+    need('G', overflow.includes(".width('100%').height(28)"), `${FILES.workspace}：溢出行高度应为 28vp`);
+    need('G', overflow.includes('padding({ left: 34 + Math.min(7, section.depth) * 12, right: 12 })'),
+      `${FILES.workspace}：溢出行左 34+depth*12 / 右 12 内距回退`);
+    need('G', overflow.includes('.fontSize(12)') && overflow.includes("? $r('app.color.desktop_surface_label_secondary')") &&
+      overflow.includes(": $r('app.color.desktop_surface_label_tertiary'))"),
+      `${FILES.workspace}：溢出行默认 tertiary / hover secondary 语义色回退`);
+    need('G', overflow.includes('.backgroundColor(Color.Transparent)') && overflow.includes('.hoverEffect(HoverEffect.None)') &&
+      overflow.includes('.stateEffect(false)'), `${FILES.workspace}：溢出行透明底 / 无系统 hover 与按压态回退`);
+    need('G', overflow.includes('.focusOnTouch(false)') && overflow.includes('.focusBox(outlineFocusBox())'),
+      `${FILES.workspace}：溢出行焦点环应为 offset 0 的 outlineFocusBox()（原版未声明 outline-offset）`);
+    need('G', overflow.includes("this.chromeHover('desktopSidebarOverflow-' + section.group.id, hovered)") &&
+      /\.onDisAppear\(\(\): void => \{\s*this\.sidebarOverflowBounds\.delete\(section\.group\.id\);\s*this\.chromeHover\('desktopSidebarOverflow-' \+ section\.group\.id, false\);\s*\}\)/.test(overflow),
+      `${FILES.workspace}：溢出行 hover 指针过滤 / 消失清理回退`);
+    need('G', overflow.includes('.borderRadius(Radius.S)') && !overflow.includes('Radius.M'),
+      `${FILES.workspace}：溢出行圆角应为 Radius.S（8vp），不得回退 Radius.M`);
+    need('G', /\n          \}\n          \.margin\(\{ top: -2 \}\)\n        \}/.test(overflow),
+      `${FILES.workspace}：溢出行 ListItem 缺少对 List({ space: 2 }) 的 2vp 间距补偿（margin.top -2）`);
+  }
 
   // ---------- D. TrajectoryInspector ----------
   has('inspector', "import { accessibility } from '@kit.AccessibilityKit';", 'D', 'Inspector 未引入 AccessibilityKit 动态播报');
@@ -381,6 +416,9 @@ if (isMain) {
       ['新建会话钮丢 focusBox', 'workspace',
         '.enabled(this.canStartNewSession()).focusOnTouch(false)\n      .focusBox(desktopFocusBox())\n      .accessibilityStateDescription(this.newSessionEntryState())',
         '.enabled(this.canStartNewSession()).focusOnTouch(false)\n      .accessibilityStateDescription(this.newSessionEntryState())', /焦点环|\[A\]/],
+      ['非溢出行焦点环换外环', 'workspace',
+        '.enabled(this.canStartNewSession()).focusOnTouch(false)\n      .focusBox(desktopFocusBox())\n      .accessibilityStateDescription(this.newSessionEntryState())',
+        '.enabled(this.canStartNewSession()).focusOnTouch(false)\n      .focusBox(outlineFocusBox())\n      .accessibilityStateDescription(this.newSessionEntryState())', /焦点环/],
       ['会话行丢选中态', 'workspace',
         '.accessibilitySelected(this.sessionId === session.id || this.seedRowSelected(session.id))',
         '.accessibilitySelected(false)', /会话行可访问名\/描述\/选中态回退/],
@@ -418,6 +456,26 @@ if (isMain) {
       ['Inspector 开始时间丢键盘焦点', 'inspector',
         '.focusable(true).focusOnTouch(false).focusBox(desktopFocusBox())\n          .accessibilityText(this.startedAsUnix',
         '.focusable(false).focusOnTouch(false)\n          .accessibilityText(this.startedAsUnix', /开始时间切换/],
+      ['溢出行高回 30', 'workspace',
+        ".key('desktopSidebarOverflow-' + section.group.id).width('100%').height(28)",
+        ".key('desktopSidebarOverflow-' + section.group.id).width('100%').height(30)", /高度应为 28vp/],
+      ['溢出行左内距回 24/8', 'workspace',
+        'padding({ left: 34 + Math.min(7, section.depth) * 12, right: 12 })',
+        'padding({ left: 24 + Math.min(7, section.depth) * 12, right: 8 })', /溢出行左 34/],
+      ['溢出行丢 stateEffect(false)', 'workspace',
+        '.hoverEffect(HoverEffect.None).stateEffect(false).borderRadius(Radius.S)',
+        '.hoverEffect(HoverEffect.None).borderRadius(Radius.S)', /按压态回退/],
+      ['溢出行 hover 回系统态', 'workspace',
+        '.hoverEffect(HoverEffect.None).stateEffect(false).borderRadius(Radius.S)',
+        '.hoverEffect(HoverEffect.Auto).stateEffect(false).borderRadius(Radius.S)', /按压态回退/],
+      ['溢出行焦点环回内缩', 'workspace',
+        '.focusBox(outlineFocusBox())', '.focusBox(desktopFocusBox())', /offset 0 的 outlineFocusBox/],
+      ['溢出行半径回 Radius.M', 'workspace',
+        '.stateEffect(false).borderRadius(Radius.S)', '.stateEffect(false).borderRadius(Radius.M)', /Radius\.S/],
+      ['溢出行丢 2vp 间距补偿', 'workspace',
+        '          }\n          .margin({ top: -2 })\n        }', '          }\n        }', /2vp 间距补偿/],
+      ['溢出行消失不清 hover', 'workspace',
+        "                this.chromeHover('desktopSidebarOverflow-' + section.group.id, false);\n", '', /消失清理回退/],
       ['零使用方法回潮', 'workspace',
         'private directWorkspaceBodyOwnerCurrent(',
         'private measureDirectWorkspaceRead(area: Area): void {}\n\n  private directWorkspaceBodyOwnerCurrent(', /零使用项/],

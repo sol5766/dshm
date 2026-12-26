@@ -128,8 +128,8 @@ export function judge(src) {
   // ---------- A. Workspace 主文件剩余无障碍 ----------
   need('A', ws.includes("import { accessibility } from '@kit.AccessibilityKit';"),
     `${FILES.workspace}：未导入 AccessibilityKit（归档提示/搜索播报依赖）`);
-  need('A', ws.includes("import { desktopFocusBox } from '../desktop/DesktopFocus';"),
-    `${FILES.workspace}：未导入共享 desktopFocusBox`);
+  need('A', ws.includes("import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';"),
+    `${FILES.workspace}：未导入共享 desktopFocusBox / outlineFocusBox`);
 
   const searchInput = slice(ws, 'TextInput({ text: this.query, placeholder:',
     ['.onChange((value: string): void => { this.query = desktopWorkspaceSearchQuery(value); })']);

@@ -16706,6 +16706,130 @@ const PLUGIN_MANAGER_SLOT_CSS = [
 // Keep the actual ItemCard and ItemDetail trees, including the original
 // keyed registration, disabled state, errors, permission flow and React events.
 const ITEM_CONTROL_SLOT = 'plugins.item.control';
+const PLUGIN_MANAGER_TAB_SLOT = 'plugins.tab';
+const PLUGIN_MANAGER_TAB_MAX_COUNT = 32;
+const PLUGIN_MANAGER_TAB_MAX_ID_CHARS = 256;
+const PLUGIN_MANAGER_TAB_MAX_LABEL_CHARS = 120;
+// 原版页面自己的页签 value 只有 INSTALLED_TAB = 'installed'（PluginManagerPage.tsx:1022）；
+// 其它词不是原版 UI 命名空间，不能拿原生旧页签名去误伤合法贡献 id。
+const PLUGIN_MANAGER_TAB_RESERVED_IDS = ['installed'];
+const PLUGIN_MANAGER_TAB_ID_FORBIDDEN = /[\s\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+
+function pluginManagerTabId(value) {
+	if (typeof value !== 'string' || value.length === 0 || value.length > PLUGIN_MANAGER_TAB_MAX_ID_CHARS) return '';
+	if (value.trim() !== value || PLUGIN_MANAGER_TAB_ID_FORBIDDEN.test(value)) return '';
+	if (PLUGIN_MANAGER_TAB_RESERVED_IDS.indexOf(value) >= 0) return '';
+	return value;
+}
+
+function pluginManagerTabLabel(value, fallback) {
+	if (typeof value !== 'string') return fallback;
+	let out = '';
+	for (let i = 0; i < value.length && out.length < PLUGIN_MANAGER_TAB_MAX_LABEL_CHARS; i++) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f || (code >= 0x200b && code <= 0x200f) ||
+			(code >= 0x202a && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code === 0xfeff) continue;
+		out += value.charAt(i);
+	}
+	out = out.trim();
+	return out.length > 0 ? out : fallback;
+}
+
+/**
+ * 原版 `tabLedgerSource(ctx)` 的只读投影：entries 原始顺序 + 语言 revision 失效。
+ * 返回数组的函数带 `ready` 布尔：仅当本次读取来自已声明（spec 存在）的 plugins.tab、
+ * entries 是数组且整次读取 / 解析成功时为 true。未声明（切换窗口 / 重载 / 注销）或异常时
+ * ready=false 且清空缓存，空数组不能当作“权威空目录”去清 UI。
+ * 不改槽位台账、不碰 DOM；缓存只在整次成功后提交；无版本 / 无 revision 时不缓存。
+ */
+function pluginManagerTabLedger(ctx) {
+	let initialized = false;
+	let version = 0;
+	let revision = 0;
+	let tabs = [];
+	let cachedReady = false;
+	const read = () => {
+		read.ready = false;
+		try {
+			const slots = ctx && ctx.slots;
+			const locale = ctx && ctx.locale;
+			if (!slots || typeof slots.entries !== 'function') return [];
+			// 槽位未声明时 entries 恒为空（原版切窗口 / 重载 / 注销期），不能当成空目录。
+			let declared = null;
+			if (typeof slots.spec === 'function') {
+				const slotSpec = slots.spec(PLUGIN_MANAGER_TAB_SLOT);
+				declared = slotSpec !== undefined && slotSpec !== null;
+				if (!declared) {
+					initialized = false;
+					version = 0;
+					revision = 0;
+					tabs = [];
+					cachedReady = false;
+					return [];
+				}
+			}
+			let nextVersion = null;
+			if (typeof slots.getVersion === 'function') {
+				const rawVersion = slots.getVersion(PLUGIN_MANAGER_TAB_SLOT);
+				// -1 是旧哨兵 / 未知版本，不是可缓存版本号（原版槽位版本从 0 起单调递增）。
+				if (typeof rawVersion === 'number' && Number.isFinite(rawVersion) && rawVersion >= 0) nextVersion = rawVersion;
+			}
+			let nextRevision = null;
+			if (locale && typeof locale.getSnapshot === 'function') {
+				const localeSnapshot = locale.getSnapshot();
+				if (localeSnapshot && typeof localeSnapshot.revision === 'number' && Number.isFinite(localeSnapshot.revision) &&
+					localeSnapshot.revision >= 0) {
+					nextRevision = localeSnapshot.revision;
+				}
+			}
+			const cacheable = nextVersion !== null && nextRevision !== null;
+			if (initialized && cacheable && nextVersion === version && nextRevision === revision) {
+				read.ready = cachedReady;
+				return tabs;
+			}
+			const entries = slots.entries(PLUGIN_MANAGER_TAB_SLOT);
+			if (!Array.isArray(entries)) throw new Error('plugin-manager-tab-entries-invalid');
+			const out = [];
+			const seen = [];
+			for (let i = 0; i < entries.length && out.length < PLUGIN_MANAGER_TAB_MAX_COUNT; i++) {
+				const options = entries[i] && entries[i].options;
+				const id = pluginManagerTabId(options && options.id);
+				if (id.length === 0 || seen.indexOf(id) >= 0) continue;
+				seen.push(id);
+				let rawLabel = '';
+				try {
+					const label = options.label;
+					rawLabel = typeof label === 'function' ? label() : label;
+				} catch (error) { rawLabel = ''; }
+				out.push({ id, label: pluginManagerTabLabel(rawLabel, id) });
+			}
+			// 全部成功后一次性提交；无版本 / 无 revision 时保持未初始化，下一次必重读。
+			// 旧运行环境无 spec 探测时，只有非空成功结果能证明槽位已注册；空数组不降级成权威空目录。
+			const nextReady = declared === true || out.length > 0;
+			tabs = out;
+			if (cacheable) {
+				version = nextVersion;
+				revision = nextRevision;
+				initialized = true;
+				cachedReady = nextReady;
+			} else {
+				initialized = false;
+				cachedReady = false;
+			}
+			read.ready = nextReady;
+			return tabs;
+		} catch (error) {
+			initialized = false;
+			version = 0;
+			revision = 0;
+			tabs = [];
+			cachedReady = false;
+			return [];
+		}
+	};
+	read.ready = false;
+	return read;
+}
 
 function itemControlOwner(root, id, ctx) {
 	if (!id || !root || root.isConnected === false || root.closest('[hidden],[inert]')) return null;
@@ -16727,6 +16851,90 @@ function itemControlOwner(root, id, ctx) {
 function managedPluginPanel() {
 	const owners = document.querySelectorAll('[data-global-panel] [data-slot="main"][data-plugin="@deepseek-ai/dsh-client-ui-plugin-manager"] > [data-plugin-panel]');
 	return owners.length === 1 ? owners[0] : null;
+}
+
+/**
+ * 原版页签栏的精确边界：唯一管理页面板 → 其 header 的 tabs 区域 → 唯一 tablist。
+ * 原版 `SegmentedTabs` 把 `id` / `aria-controls` 生成为 `${useId()}-${value}` /
+ * `${useId()}-${value}-panel`（PluginManagerPage.tsx:1661,1872-1873）。useId 前缀只从
+ * 同一 tablist 里固定的 `installed` 页签取一次，之后按完整字符串比较，绝不做后缀猜测。
+ */
+function pluginManagerTabsHeader(panel) {
+	if (panel === null || panel === undefined) return { pending: true };
+	if (typeof panel.closest === 'function' && panel.closest('[inert]')) return { pending: true };
+	let hosts = [];
+	let lists = [];
+	try {
+		hosts = Array.from(panel.querySelectorAll('[data-plugin-header-part="tabs"]'));
+		if (hosts.length === 0) return { pending: true, absent: true };
+		if (hosts.length !== 1) return { error: 'plugin-manager-slot-tab-ambiguous' };
+		lists = Array.from(hosts[0].querySelectorAll('[role="tablist"]'));
+	} catch (error) { return { pending: true }; }
+	if (lists.length === 0) return { pending: true };
+	if (lists.length !== 1) return { error: 'plugin-manager-slot-tab-ambiguous' };
+	const tablist = lists[0];
+	const children = tablist.children === undefined || tablist.children === null ? [] : Array.from(tablist.children);
+	const buttons = [];
+	for (let i = 0; i < children.length; i++) {
+		const button = children[i];
+		if (button === null || button === undefined || typeof button.getAttribute !== 'function') continue;
+		if (button.getAttribute('role') !== 'tab') continue;
+		buttons.push(button);
+	}
+	// 原版 SegmentedTabs 的第一项固定是内置 installed（PluginManagerPage.tsx:1872）；
+	// 只从第一项推前缀，后面的贡献项即使叫 `team-installed` 也不会被误当成内置项。
+	if (buttons.length === 0) return { pending: true };
+	const installedId = buttons[0].getAttribute('id') || '';
+	const installedControls = buttons[0].getAttribute('aria-controls') || '';
+	const prefix = installedId.slice(0, -'installed'.length);
+	if (prefix.length < 2 || installedId.slice(-'installed'.length) !== 'installed' ||
+		prefix.charAt(prefix.length - 1) !== '-' || installedControls !== installedId + '-panel') return { pending: true };
+	return { tablist, buttons, prefix };
+}
+
+/**
+ * 子详情 / 自属页面会把原版 header 隐藏并撤掉旧 tabpanel 的 role/id，但 React 复用的
+ * 仍是同一管理页面板里的同一贡献容器。仅在 header 明确不存在时，沿用上一次已按完整
+ * id + aria-labelledby 验证过的精确 panelId / 元素继续显示；注销、换节点、元素自带新 id、
+ * 或被别的节点占用同一 id、或不再承载 plugins.tab 出口都立即失效，不按后缀猜测。
+ */
+function pluginManagerTabRetainedPanel(state, panel, target) {
+	if (state === null || state === undefined || !panel) return null;
+	if (state.tabPanelTarget !== target || typeof state.tabPanelId !== 'string' ||
+		state.tabPanelId.length === 0 || !state.tabPanelElement) return null;
+	const saved = state.tabPanelElement;
+	if (saved.isConnected === false) return null;
+	let owner = null;
+	try { owner = typeof saved.closest === 'function' ? saved.closest('[data-plugin-panel]') : null; } catch (error) { return null; }
+	if (owner !== panel) return null;
+	try {
+		const byId = typeof document !== 'undefined' && document !== null && typeof document.getElementById === 'function' ?
+			document.getElementById(state.tabPanelId) : null;
+		if (byId !== null && byId !== saved) return null;
+	} catch (error) { return null; }
+	const liveId = typeof saved.getAttribute === 'function' ? (saved.getAttribute('id') || '') : '';
+	if (liveId.length > 0 && liveId !== state.tabPanelId) return null;
+	if (pluginManagerSlotOutlet(saved, PLUGIN_MANAGER_TAB_SLOT) === null) return null;
+	return { elements: [saved] };
+}
+
+/** R289：只允许 plugins.tab（目录 / 展示）与既有 CONTROL/cards 槽读取并上提页签目录；探针不读表。 */
+function pluginManagerTabLedgerSlot(slot, target, probe) {
+	if (probe === true) return false;
+	return slot === PLUGIN_MANAGER_TAB_SLOT || (slot === ITEM_CONTROL_SLOT && target === 'cards');
+}
+
+/** 选中后对真实 panel 复核归属：完整 id、role、aria-labelledby 和管理页面板祖先。 */
+function pluginManagerTabPanel(panel, button, controls) {
+	let targetPanel = null;
+	try { targetPanel = document.getElementById(controls); } catch (error) { targetPanel = null; }
+	if (targetPanel === null || targetPanel === undefined) return { pending: true };
+	if (targetPanel.getAttribute('role') !== 'tabpanel') return { error: 'plugin-manager-slot-tab-panel-invalid' };
+	if (targetPanel.getAttribute('aria-labelledby') !== button.getAttribute('id')) return { error: 'plugin-manager-slot-tab-panel-invalid' };
+	let owner = null;
+	try { owner = typeof targetPanel.closest === 'function' ? targetPanel.closest('[data-plugin-panel]') : null; } catch (error) { owner = null; }
+	if (owner !== panel) return { error: 'plugin-manager-slot-tab-panel-invalid' };
+	return { elements: [targetPanel] };
 }
 
 function itemControlProjection(state) {
@@ -16771,22 +16979,43 @@ function itemControlProjection(state) {
 function pluginManagerSlotRequest() {
 	const value = globalThis[PLUGIN_MANAGER_SLOT_GLOBAL];
 	if (!isRecord(value)) return null;
-	const slot = typeof value.slot === 'string' ? value.slot.trim() : '';
-	const target = typeof value.target === 'string' ? value.target.trim() : '';
+	const rawSlot = typeof value.slot === 'string' ? value.slot : '';
+	const rawTarget = typeof value.target === 'string' ? value.target : '';
+	const slot = rawSlot.trim();
+	const target = rawTarget.trim();
+	const tabsOnly = value.tabsOnly === true;
+	const probe = value.probe === true;
 	if (PLUGIN_MANAGER_SLOT_IDS.indexOf(slot) < 0) {
-		return { slot, target, error: 'plugin-manager-slot-request-invalid' };
+		return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
+	}
+	if (slot !== rawSlot || target !== rawTarget) {
+		return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
+	}
+	if (tabsOnly) {
+		// 只读目录不能夹带探针语义；严格要求 plugins.tab + 空 target + 精确字段形态。
+		if (slot !== PLUGIN_MANAGER_TAB_SLOT || target.length > 0 || probe) {
+			return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
+		}
+		return { slot, target: '', probe: false, tabsOnly: true, error: '' };
+	}
+	if (probe && slot === PLUGIN_MANAGER_TAB_SLOT) {
+		return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
 	}
 	if (target.length === 0 || target.length > 256 || /[\u0000-\u001f\u007f]/.test(target)) {
-		return { slot, target, error: 'plugin-manager-slot-request-invalid' };
+		return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
 	}
-	if (slot === 'plugins.row.config') {
+	if (slot === PLUGIN_MANAGER_TAB_SLOT) {
+		if (pluginManagerTabId(target) === '') {
+			return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
+		}
+	} else if (slot === 'plugins.row.config') {
 		if (!PLUGIN_MANAGER_SLOT_ROW_PATTERN.test(target)) {
-			return { slot, target, error: 'plugin-manager-slot-request-invalid' };
+			return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
 		}
 	} else if (target.startsWith('row:') && !PLUGIN_MANAGER_SLOT_ROW_PATTERN.test(target.slice(4))) {
-		return { slot, target, error: 'plugin-manager-slot-request-invalid' };
+		return { slot, target, probe: false, tabsOnly: false, error: 'plugin-manager-slot-request-invalid' };
 	}
-	return { slot, target, probe: value.probe === true, error: '' };
+	return { slot, target, probe, tabsOnly: false, error: '' };
 }
 
 function pluginManagerSlotEsc(value) {
@@ -17257,23 +17486,61 @@ function locatePluginManagerSlot(state) {
 		return { elements: pluginManagerSlotProbeElements(target) };
 	}
 	if (slot === 'plugins.tab') {
-		let tabs = [];
-		try { tabs = Array.from(document.querySelectorAll('[role="tab"]')); } catch (error) { return { error: 'plugin-manager-slot-tab-missing' }; }
-		for (let i = 0; i < tabs.length; i++) {
-			const id = tabs[i].getAttribute('id') || '';
-			const controls = tabs[i].getAttribute('aria-controls') || '';
-			if (!id.endsWith('-' + target) && !controls.endsWith('-' + target + '-panel')) continue;
-			if (tabs[i].getAttribute('aria-selected') !== 'true') {
-				if (!state.clicked.has('tab')) {
-					state.clicked.add('tab');
-					try { tabs[i].click(); } catch (error) { return { error: 'plugin-manager-slot-tab-click-failed' }; }
-				}
-				return { pending: true };
-			}
-			const panel = controls.length > 0 ? document.getElementById(controls) : null;
-			return panel === null ? { error: 'plugin-manager-slot-tab-panel-missing' } : { elements: [panel] };
+		// 只允许当前已注册且未被过滤的贡献页签打开；绝不让任意 target 顺带点 stock 内置页签。
+		if (state.requestValid !== true || typeof state.readManagerTabs !== 'function') {
+			return { error: 'plugin-manager-slot-tab-missing' };
 		}
-		return { error: 'plugin-manager-slot-tab-missing' };
+		const registered = state.readManagerTabs();
+		// 未声明 / 切换窗口 / 读异常：保持 pending，不把过渡空目录误报成 target 注销，也不点任何按钮。
+		if (state.readManagerTabs.ready !== true || !Array.isArray(registered)) return { pending: true };
+		let known = false;
+		for (let i = 0; i < registered.length; i++) {
+			if (registered[i] && registered[i].id === target) { known = true; break; }
+		}
+		if (!known) return { error: 'plugin-manager-slot-tab-missing' };
+		const panel = managedPluginPanel();
+		const header = pluginManagerTabsHeader(panel);
+		if (header.error !== undefined) return { error: header.error };
+		if (header.absent === true) {
+			const retained = pluginManagerTabRetainedPanel(state, panel, target);
+			return retained === null ? { pending: true } : retained;
+		}
+		if (header.pending === true) return { pending: true };
+		const expectedId = header.prefix + target;
+		const expectedControls = expectedId + '-panel';
+		const matches = [];
+		for (let i = 0; i < header.buttons.length; i++) {
+			const button = header.buttons[i];
+			if ((button.getAttribute('id') || '') !== expectedId) continue;
+			if ((button.getAttribute('aria-controls') || '') !== expectedControls) continue;
+			matches.push(button);
+		}
+		if (matches.length === 0) return { pending: true };
+		if (matches.length !== 1) return { error: 'plugin-manager-slot-tab-ambiguous' };
+		const button = matches[0];
+		if (button.getAttribute('aria-selected') !== 'true') {
+			// 未选中面板在原版未必已挂载：首次点击前只验证管理页 header 内的完整 id/controls 关系。
+			state.tabPanelTarget = '';
+			state.tabPanelId = '';
+			state.tabPanelElement = null;
+			if (!state.clicked.has('tab:' + target) || state.tabClickedButton !== button) {
+				state.clicked.add('tab:' + target);
+				state.tabClickedButton = button;
+				try { button.click(); } catch (error) { return { error: 'plugin-manager-slot-tab-click-failed' }; }
+			}
+			return { pending: true };
+		}
+		const locatedPanel = pluginManagerTabPanel(panel, button, expectedControls);
+		if (locatedPanel.elements !== undefined) {
+			state.tabPanelTarget = target;
+			state.tabPanelId = expectedControls;
+			state.tabPanelElement = locatedPanel.elements[0];
+		} else if (state.tabPanelTarget === target) {
+			state.tabPanelTarget = '';
+			state.tabPanelId = '';
+			state.tabPanelElement = null;
+		}
+		return locatedPanel;
 	}
 	if (slot === 'plugins.item') {
 		const id = target.startsWith('item:') ? target.slice(5) : '';
@@ -17391,6 +17658,17 @@ function scanPluginManagerSlot(state) {
 	let height = 0;
 	let locatedElements = null;
 	let locatedModal = false;
+	if (state.tabsOnly === true) {
+		// 只读目录请求：不碰 DOM / 不点页签 / 不量高；保持非 ready 外壳，避免被当作可测内容触发高度。
+		const changed = state.ready !== false || state.error !== '' || state.height !== 0;
+		state.located = null;
+		state.watchRoot = null;
+		state.dirty = false;
+		state.ready = false;
+		state.error = '';
+		state.height = 0;
+		return changed;
+	}
 	if (state.slot.length === 0 || state.target.length === 0) {
 		error = 'plugin-manager-slot-request-missing';
 	} else {
@@ -17442,11 +17720,27 @@ function scanPluginManagerSlot(state) {
 function pluginManagerSlotSnapshot(state) {
 	// R25-5：缓存有效（未失效 / 目标仍在文档）时零 DOM 读取；失效时在这里同步补扫，轮询轮不丢更新。
 	if (typeof state.refresh === 'function' && state.refresh()) notify();
+	// 只有 plugins.tab（目录 / 展示）与既有 CONTROL/cards 搭车槽才读贡献目录；其它槽与探针不额外枚举、不执行 label thunk。
+	const wantsManagerTabs = state.requestValid === true &&
+		pluginManagerTabLedgerSlot(state.slot, state.target, state.probe === true) &&
+		typeof state.readManagerTabs === 'function';
+	let managerTabs = [];
+	let managerTabsReady = false;
+	if (wantsManagerTabs) {
+		const readTabs = state.readManagerTabs();
+		if (Array.isArray(readTabs)) {
+			managerTabs = readTabs;
+			managerTabsReady = state.readManagerTabs.ready === true;
+		}
+	}
 	return {
 		mode: MODE_PLUGIN_MANAGER_SLOT,
 		slot: state.slot,
 		target: state.target,
 		probe: state.probe === true,
+		tabsOnly: state.tabsOnly === true,
+		managerTabs,
+		managerTabsReady,
 		ready: state.ready === true,
 		sections: [],
 		selected: '',
@@ -17470,14 +17764,22 @@ function applyPluginManagerSlotMode(ctx) {
 	const request = pluginManagerSlotRequest();
 	const state = {
 		ctx, controlKeys: new Set(),
+		requestValid: request !== null && request.error === '',
 		slot: request === null ? '' : request.slot,
 		target: request === null ? '' : request.target,
+		tabsOnly: request !== null && request.tabsOnly === true,
+		readManagerTabs: request !== null && request.error === '' &&
+			pluginManagerTabLedgerSlot(request.slot, request.target, request.probe) ? pluginManagerTabLedger(ctx) : null,
 		ready: false,
 		height: 0,
 		error: request === null ? 'plugin-manager-slot-request-missing' : request.error,
 		// 探针请求：一次真实 DOM 读取合并四个详情槽，避免只认 section 时漏掉 actions / badge。
 		probe: request !== null && request.probe === true,
 		clicked: new Set(),
+		tabClickedButton: null,
+		tabPanelTarget: '',
+		tabPanelId: '',
+		tabPanelElement: null,
 		menuClickedAt: 0,
 		// R196-P0.1：添加菜单这一轮是否已经见过真菜单（带 menuitem）。见过之后菜单 DOM
 		// 消失才判为贡献/菜单明确关闭；首帧、空槽、重绘、失败都不置关闭。
@@ -17510,7 +17812,7 @@ function applyPluginManagerSlotMode(ctx) {
 			document.head.appendChild(cssTag);
 		}
 		// stock 插件主面板：与 plugin-config 同一入口；管理器被停用时 selectMainPanel 会抛，落到错误串。
-		if (state.slot.length > 0 && state.target.length > 0 && activePanelId(ctx) !== 'plugins') {
+		if (state.tabsOnly !== true && state.slot.length > 0 && state.target.length > 0 && activePanelId(ctx) !== 'plugins') {
 			try { selectMainPanel(ctx, 'plugins'); } catch (error) { /* 面板未注册：快照保留 pending */ }
 		}
 		let retryTimer = -1;
@@ -17628,19 +17930,50 @@ function applyPluginManagerSlotMode(ctx) {
 			markDirty();
 			if (refresh()) notify();
 		};
+		const ledgerOffs = [];
+		const onLedgerChange = (resetTabDom) => {
+			if (resetTabDom === true) {
+				// 注册表变化会让旧页签按钮 / 面板被卸载或换新；清掉页签点击闩锁，重注册后可再次激活。
+				const clickedTabs = Array.from(state.clicked).filter((key) => typeof key === 'string' && key.indexOf('tab:') === 0);
+				for (let i = 0; i < clickedTabs.length; i++) state.clicked.delete(clickedTabs[i]);
+				state.tabClickedButton = null;
+				state.tabPanelTarget = '';
+				state.tabPanelId = '';
+				state.tabPanelElement = null;
+			}
+			// 仅语言变化不重挂页签 / 子页面板，保留已验证的精确保留记录；刷新仍走同一个 ledger。
+			markDirty();
+			notify();
+			if (state.tabsOnly !== true) scheduleFlush();
+		};
+		if (state.requestValid === true && pluginManagerTabLedgerSlot(state.slot, state.target, state.probe === true)) {
+			try {
+				if (ctx.slots && typeof ctx.slots.subscribe === 'function') {
+					ledgerOffs.push(ctx.slots.subscribe(PLUGIN_MANAGER_TAB_SLOT, () => { onLedgerChange(true); }));
+				}
+			} catch (error) { /* 订阅不可用：快照读取仍按 version 校验 */ }
+			try {
+				if (ctx.locale && typeof ctx.locale.subscribe === 'function') {
+					ledgerOffs.push(ctx.locale.subscribe(() => { onLedgerChange(false); }));
+				}
+			} catch (error) { /* 订阅不可用：快照读取仍按 locale revision 校验 */ }
+		}
 		try {
-			if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null && document.body) {
+			if (state.tabsOnly !== true && typeof MutationObserver === 'function' && typeof document !== 'undefined' && document !== null && document.body) {
 				observer = new MutationObserver(() => { markDirty(); scheduleFlush(); });
 			}
 		} catch (error) { observer = null; }
 		const onViewportChange = () => { markDirty(); scheduleFlush(); };
-		if (typeof window !== 'undefined' && window !== null && typeof window.addEventListener === 'function') {
+		if (state.tabsOnly !== true && typeof window !== 'undefined' && window !== null && typeof window.addEventListener === 'function') {
 			try { window.addEventListener('resize', onViewportChange); } catch (error) { /* ignore */ }
 		}
 		if (refresh()) notify();
 		return () => {
 			stopRetry();
 			cancelScheduled();
+			for (let i = 0; i < ledgerOffs.length; i++) {
+				try { ledgerOffs[i](); } catch (error) { /* already detached */ }
+			}
 			if (observer !== null) { try { observer.disconnect(); } catch (error) { /* already disconnected */ } }
 			if (resizeObserver !== null) { try { resizeObserver.disconnect(); } catch (error) { /* ignore */ } }
 			if (typeof window !== 'undefined' && window !== null && typeof window.removeEventListener === 'function') {

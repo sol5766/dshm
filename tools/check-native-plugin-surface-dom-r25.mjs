@@ -247,13 +247,13 @@ function main() {
       'if (retryTimer !== -1) return;'
     ));
     expectFail('旧无限重试（多点 setTimeout(step)）', (src) => src.replace(
-      'if (refresh()) notify();\n\t\t};\n\t\ttry {\n\t\t\tif (typeof MutationObserver',
-      'if (refresh()) notify();\n\t\t\tretryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);\n\t\t};\n\t\ttry {\n\t\t\tif (typeof MutationObserver'
+      'if (refresh()) notify();\n\t\t};\n\t\tconst ledgerOffs = [];',
+      'if (refresh()) notify();\n\t\t\tretryTimer = setTimeout(step, PLUGIN_MANAGER_SLOT_RETRY_MS);\n\t\t};\n\t\tconst ledgerOffs = [];'
     ));
     // 旧缓存短路缺失
     expectFail('旧每拍全量扫描（snapshot 不补扫缓存 / 缓存短路缺失）', (src) => src.replace(
-      "if (typeof state.refresh === 'function' && state.refresh()) notify();\n\treturn {\n\t\tmode: MODE_PLUGIN_MANAGER_SLOT,",
-      "return {\n\t\tmode: MODE_PLUGIN_MANAGER_SLOT,"
+      "if (typeof state.refresh === 'function' && state.refresh()) notify();\n\t// 只有 plugins.tab",
+      '\t// 只有 plugins.tab'
     ));
     // 旧 O(n²) 投影
     expectFail('旧 O(n²) 投影', (src) => src.replace(

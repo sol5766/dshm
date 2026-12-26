@@ -180,7 +180,7 @@ import { desktopDockCloseFloat, desktopDockCloseTab, desktopDockFloat, desktopDo
   desktopDockTerminalTab, desktopDockProjectTerminals,
   DesktopDockKind, emptyDesktopDock } from '../desktop/DesktopRightDock';
 import type { DesktopDockChatTarget, DesktopDockFloat, DesktopDockLayout, DesktopDockPane, DesktopDockRect, DesktopDockTab } from '../desktop/DesktopRightDock';
-import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';
 import { readDesktopDock, readDesktopDockTerminals, saveDesktopDock } from '../desktop/DesktopRightDockPreference';
 import { DesktopOriginalFilePreview } from '../desktop/DesktopOriginalFilePreview';
 import { DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, DESKTOP_NATIVE_PLUGIN_MODE_MAIN_PANEL,
@@ -17076,6 +17076,8 @@ struct DesktopWorkspace {
           }
         }, (session: SessionListItem): string => session.id)
         if (this.ready && this.showSidebarOverflow(this.sidebarSectionGroup(section))) {
+          // 原版 `.groupSection > * + * { margin-top: 2px }` 被 `.sessionOverflowButton { margin-top: 0 }` 覆盖；
+          // ArkUI `List({ space: 2 })` 在 ListItem 间固定插 2vp，需在该 ListItem 上抵消。
           ListItem() {
             Button(this.sidebarOverflowLabel(this.sidebarSectionGroup(section)),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -17085,13 +17087,17 @@ struct DesktopWorkspace {
               .fontColor(this.hoveredChromeButton === 'desktopSidebarOverflow-' + section.group.id
                 ? $r('app.color.desktop_surface_label_secondary')
                 : $r('app.color.desktop_surface_label_tertiary'))
-              .backgroundColor(Color.Transparent).focusOnTouch(false).focusBox(desktopFocusBox())
+              .backgroundColor(Color.Transparent).focusOnTouch(false).focusBox(outlineFocusBox())
               .onClick((): void => { this.toggleSidebarOverflow(this.sidebarSectionGroup(section)); })
               .onAreaChange((_, area: Area): void => { this.sidebarOverflowBounds.set(section.group.id, area); })
-              .onDisAppear((): void => { this.sidebarOverflowBounds.delete(section.group.id); })
+              .onDisAppear((): void => {
+                this.sidebarOverflowBounds.delete(section.group.id);
+                this.chromeHover('desktopSidebarOverflow-' + section.group.id, false);
+              })
               .onHover((hovered: boolean): void => { this.chromeHover('desktopSidebarOverflow-' + section.group.id, hovered); })
-              .hoverEffect(HoverEffect.None).borderRadius(Radius.S)
+              .hoverEffect(HoverEffect.None).stateEffect(false).borderRadius(Radius.S)
           }
+          .margin({ top: -2 })
         }
       }
     }, (section: DesktopSidebarSection): string => this.sidebarSectionKey(section))
