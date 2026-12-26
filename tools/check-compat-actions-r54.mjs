@@ -34,6 +34,7 @@ const FILES = {
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   mirror: 'entry/src/main/ets/desktop/CompatMirrorSurface.ets',
   view: 'entry/src/main/ets/desktop/CompatNodeView.ets',
+  focus: 'entry/src/main/ets/desktop/DesktopFocus.ets',
   protocol: 'entry/src/main/ets/desktop/CompatUiProtocol.ets',
   compatUi: 'hostcore/plugins/dshm-native-plugin-surface/lib/compat-ui.js',
   client: 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js'
@@ -87,16 +88,21 @@ function matchBrace(src, openIndex) {
   return -1;
 }
 
-/** Replay the content builder of the custom-label ArkUI button. */
+/** Replay every content builder of the custom-label ArkUI button (ButtonContent and any outline builder). */
 function replayButtonContent(source) {
   const marker = 'Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {';
-  const start = source.indexOf(marker);
-  if (start < 0) { return source; }
-  const bodyStart = start + marker.length - 1;
-  const bodyEnd = matchBrace(source, bodyStart);
-  assert.ok(bodyEnd > bodyStart, 'Button child builder is unclosed');
-  return source.slice(0, bodyStart - 2) + ', () => ' +
-    source.slice(bodyStart, bodyEnd + 1) + ')' + source.slice(bodyEnd + 1);
+  let out = '';
+  let cursor = 0;
+  let start;
+  while ((start = source.indexOf(marker, cursor)) >= 0) {
+    const bodyStart = start + marker.length - 1;
+    const bodyEnd = matchBrace(source, bodyStart);
+    assert.ok(bodyEnd > bodyStart, 'Button child builder is unclosed');
+    out += source.slice(cursor, bodyStart - 2) + ', () => ' +
+      source.slice(bodyStart, bodyEnd + 1) + ')';
+    cursor = bodyEnd + 1;
+  }
+  return out + source.slice(cursor);
 }
 
 /** Replay the disclosure header Row builder inside ButtonFace. */
@@ -108,6 +114,22 @@ function replayRowFace(source) {
   const close = matchBrace(source, open);
   if (close < 0) { return source; }
   return source.slice(0, open - 2) + ', () => ' + source.slice(open, close + 1) + ')' + source.slice(close + 1);
+}
+
+/** Replay the R271 ButtonOutlineStroke wrapper Row() builder (options omitted). */
+function replayOutlineStroke(source) {
+  const marker = 'Row() {';
+  let out = '';
+  let cursor = 0;
+  let start;
+  while ((start = source.indexOf(marker, cursor)) >= 0) {
+    const open = start + marker.length - 1;
+    const close = matchBrace(source, open);
+    if (close < 0) { return source; }
+    out += source.slice(cursor, start) + 'Row({}, () => ' + source.slice(open, close + 1) + ')';
+    cursor = close + 1;
+  }
+  return out + source.slice(cursor);
 }
 
 function extractMethod(src, marker) {
@@ -1399,26 +1421,55 @@ async function testEditRejection(src, core) {
   assert.equal(surface.jsCalls.length, calls, 'retired slot callback must not dispatch');
 }
 
+/** Slice the real shared focus-box constructors and caches from DesktopFocus.ets. */
+function focusBoxSource(source) {
+  const start = source.indexOf('export const DESKTOP_FOCUS_RING_INSET');
+  return start < 0 ? source : source.slice(start);
+}
+
 // Replay the observed slot and native button builders without mounting ArkUI.
-function testVisualHints(source, protocol) {
+function testVisualHints(source, protocol, focusSource) {
   const slots = source.slice(source.indexOf('export class CompatNodeSlot'), source.indexOf('@Component'));
   const rawMethods = ['inlineItem', 'visualSize', 'visualHeight', 'visualRadius', 'visualPadding', 'visualInk',
-    'buttonFontColor', 'buttonBorderColor', 'controlFill', 'rowPadding', 'fieldLimit',
+    'buttonFontColor', 'buttonBorderColor', 'outlineBorderColor', 'measureOutlineButton', 'controlFill', 'rowPadding', 'fieldLimit',
     'textFieldMaxWidth', 'textFieldMinWidth', 'hoverControl',
     'emit', 'selectedLabel', 'choiceItems', 'buttonIconMedia', 'ButtonFace',
     'disclosureChevron', 'disclosureLabel', 'disclosureChevronColor',
-    'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
+    'ButtonOutlineStroke', 'ButtonContent', 'LinkContent', 'onLinkTouch', 'textSize', 'cardCorner']
     .map(name => extractMethod(source, 'private ' + name + '(')).join('\n');
-  const methods = replayRowFace(replayButtonContent(rawMethods));
+  const methods = replayOutlineStroke(replayRowFace(replayButtonContent(rawMethods)));
+  // Replay the real build() Button dispatch so outline/normal buttons use the source branch.
+  const dispatchStart = source.indexOf("} else if (this.slot.control === CompatControl.Button) {");
+  const dispatchEnd = source.indexOf("} else if (this.slot.control === CompatControl.Link) {", dispatchStart);
+  assert.ok(dispatchStart >= 0 && dispatchEnd > dispatchStart, 'button render dispatch missing');
+  const dispatchOpen = source.indexOf('{', dispatchStart);
+  const buttonDispatch = source.slice(dispatchOpen + 1, dispatchEnd);
+  const strokeMethodSource = extractMethod(source, 'private ButtonOutlineStroke(');
+  const sizeFieldMatch = /this\.([A-Za-z_$][\w$]*) > 0 && this\.([A-Za-z_$][\w$]*) > 0/.exec(strokeMethodSource);
+  assert.ok(sizeFieldMatch, 'ButtonOutlineStroke must gate on measured width/height state fields');
+  const outlineWidthField = sizeFieldMatch[1];
+  const outlineHeightField = sizeFieldMatch[2];
+  const stateInit = (name) => {
+    const m = new RegExp('@State\\s+private\\s+' + name + '\\s*:\\s*number\\s*=\\s*([^;\\n]+);').exec(source);
+    assert.ok(m, name + ' state field missing from CompatNodeView');
+    return m[1].trim();
+  };
   const attrs = {};
   const makeRecorder = (store) => {
     const proxy = new Proxy({}, { get: (_, key) => value => { store[key] = value; return proxy; } });
     return proxy;
   };
   const button = makeRecorder(attrs);
-  const row = makeRecorder({});
+  const rows = [];
   const images = [];
   const texts = [];
+  const device = { density: 3 };
+  const HitTestMode = { None: 'HitTestMode.None', Default: 'HitTestMode.Default' };
+  // ArkUI mocks for the real DesktopFocus.ets functions/caches evaluated in the VM.
+  const DESKTOP_FOCUS_RING_WIDTH = 2;
+  const ColorMetrics = { resourceColor: value => value };
+  const LengthMetrics = { vp: value => ({ unit: 'vp', value }) };
+  const uiContext = { px2vp: px => px / device.density };
   let buttonCall = { content: undefined, hasChildren: false };
   const Button = (content, children) => {
     buttonCall = { content, hasChildren: typeof children === 'function' };
@@ -1427,8 +1478,11 @@ function testVisualHints(source, protocol) {
     return button;
   };
   const Row = (options, children) => {
+    const store = {};
+    const proxy = makeRecorder(store);
+    rows.push({ options, attrs: store, proxy });
     if (typeof children === 'function') { children(); }
-    return row;
+    return proxy;
   };
   const Image = (src) => {
     const store = {};
@@ -1439,17 +1493,39 @@ function testVisualHints(source, protocol) {
     texts.push(value);
     return makeRecorder({});
   };
-  const { Slot, View } = vm.runInNewContext(sanitizeTs(slots + '\nclass View { ' + methods +
-    ' }\n;({ Slot: CompatNodeSlot, View })'), {
+  const { Slot, View, desktopFocusBox, outlineFocusBox } = vm.runInNewContext(
+    sanitizeTs(focusBoxSource(focusSource) + '\n' + slots +
+    '\nclass View { ' + outlineWidthField + ' = ' + stateInit(outlineWidthField) + '; ' +
+    outlineHeightField + ' = ' + stateInit(outlineHeightField) + '; ' +
+    methods +
+    '\n  renderButton() {' + buttonDispatch + '}\n' +
+    '  getUIContext() { return uiContext; }\n' +
+    ' }\n;({ Slot: CompatNodeSlot, View, desktopFocusBox, outlineFocusBox })'), {
     ...protocol, $r: name => name, Color: { Transparent: 'clear' }, Sp: { M: 12, L: 16, S: 8 },
     Fs: { SECONDARY: 14, CAPTION: 12, TITLE_S: 16 }, Radius: { M: 12, S: 8, XL: 20 },
     FontWeight: { Normal: 400 }, Button, Row, Image, Text, ButtonType: {}, ButtonStyleMode: {},
     TextOverflow: { Ellipsis: 'ellipsis' }, TextAlign: { Center: 'center', Start: 'start' },
     VerticalAlign: { Center: 'center' }, LayoutPolicy: { wrapContent: 'wrap' },
-    DESKTOP_HAIRLINE_BORDER: 0.5, HoverEffect: {}, desktopFocusBox: () => ({}), TouchType: { Down: 1, Move: 2, Up: 3 }
+    DESKTOP_HAIRLINE_BORDER: 0.5, HoverEffect: {}, TouchType: { Down: 1, Move: 2, Up: 3 },
+    HitTestMode, DESKTOP_FOCUS_RING_WIDTH, ColorMetrics, LengthMetrics, uiContext
   });
+  const sharedFocusBox = desktopFocusBox();
+  assert.deepEqual(sharedFocusBox.strokeWidth, LengthMetrics.vp(DESKTOP_FOCUS_RING_WIDTH),
+    'shared focus box must be built by DesktopFocus with 2vp stroke width');
+  assert.equal(sharedFocusBox.strokeColor, 'app.color.desktop_state_business_primary',
+    'shared focus box must resolve business-primary through ColorMetrics');
+  assert.deepEqual(sharedFocusBox.margin, LengthMetrics.vp(-DESKTOP_FOCUS_RING_WIDTH),
+    'shared focus box must keep the inset -2vp margin');
+  assert.equal(desktopFocusBox(), sharedFocusBox, 'shared focus box must be cached');
   const view = new View();
   const slot = view.slot = new Slot();
+  let measureCalls = 0;
+  const rawMeasureOutlineButton = view.measureOutlineButton.bind(view);
+  view.measureOutlineButton = (size) => { measureCalls += 1; return rawMeasureOutlineButton(size); };
+  const buttonMethodSource = extractMethod(source, 'private ButtonContent(');
+  const measureHookMatch = /\.(onAreaChange|onSizeChange)\(/.exec(buttonMethodSource);
+  assert.ok(measureHookMatch, 'ButtonContent must register a size measurement callback');
+  const measureHook = measureHookMatch[1];
   const update = (kind, visual, state = []) => {
     const node = { id: 'a', kind, parentId: '', value: 'unchanged', state, visual };
     slot.applyRow({ node, control: protocol.compatControlOf(kind), depth: 1, inCard: true, cardFirst: true,
@@ -1603,30 +1679,211 @@ function testVisualHints(source, protocol) {
   assert.equal(attrs.opacity, 0.4, 'toolbar disabled opacity');
   assert.equal(attrs.enabled, false, 'toolbar disabled must disable');
 
-  // R198 stock outline button: transparent idle fill, label-primary ink, hairline l3 inset stroke;
+  // R271 measured outline overlay: no draw before Button reports a finite positive vp size,
+  // measured width/height (never 100%) to avoid tablet horizontal spill, follow re-measure,
+  // keep 1 physical px stroke inside the 0.5vp placeholder + radius/color/hit/a11y/focus.
+  assert.equal(typeof view.renderButton, 'function', 'outline test must drive the real build() button dispatch');
+  assert.equal(view[outlineWidthField], 0, 'outline width state must start unmeasured');
+  assert.equal(view[outlineHeightField], 0, 'outline height state must start unmeasured');
+  const outlineStroke = (expectedWidth, expectedHeight, expectedColor, label) => {
+    assert.equal(rows.length, 2, label + ' must execute ButtonOutlineStroke overlay');
+    const outer = rows[0];
+    const inner = rows[1];
+    assert.equal(outer.attrs.width, expectedWidth,
+      label + ' stroke wrapper width must equal measured Button width (never 100%)');
+    assert.equal(outer.attrs.height, expectedHeight,
+      label + ' stroke wrapper height must equal measured Button height (never 100%)');
+    assert.equal(typeof outer.attrs.width, 'number', label + ' stroke wrapper width must be numeric vp');
+    assert.equal(typeof outer.attrs.height, 'number', label + ' stroke wrapper height must be numeric vp');
+    assert.equal(outer.attrs.padding, 0.5, label + ' stroke wrapper keeps 0.5vp inset');
+    assert.equal(outer.attrs.hitTestBehavior, HitTestMode.None,
+      label + ' stroke must not intercept hit testing');
+    assert.equal(outer.attrs.accessibilityLevel, 'no',
+      label + ' stroke must stay out of accessibility tree');
+    assert.deepEqual([inner.attrs.width, inner.attrs.height, inner.attrs.borderRadius],
+      ['100%', '100%', attrs.borderRadius], label + ' stroke inner radius must match button radius');
+    assert.equal(inner.attrs.border.width, 1 / device.density,
+      label + ' stroke must be exactly 1 physical pixel');
+    assert.equal(inner.attrs.border.width * device.density, 1,
+      label + ' stroke physical pixel width');
+    assert.equal(inner.attrs.border.color, expectedColor, label + ' stroke color');
+  };
+  const renderButtonFresh = () => {
+    for (const key of Object.keys(attrs)) { delete attrs[key]; }
+    rows.length = 0;
+    view.renderButton();
+  };
+  const measureOutlineArea = (width, height) => {
+    assert.equal(typeof attrs[measureHook], 'function',
+      'outline button must register ' + measureHook + ' for measured size');
+    attrs[measureHook]({ width: 0, height: 0 }, { width, height });
+  };
+
+  // R198/R271 stock outline button: transparent idle fill, label-primary ink, transparent 0.5vp outer
+  // placeholder, visible 1px inset stroke from ButtonOutlineStroke overlay (mock px2vp);
   // hover only lifts the fill; disabled keeps the idle fill and ignores hover (0.4 / disabled).
   update('button', { tone: 'outline' });
   view.hoverControl('button', false);
-  view.ButtonContent();
+  renderButtonFresh();
   assert.equal(attrs.backgroundColor, 'clear', 'outline idle fill must be transparent');
   assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'outline label-primary ink');
-  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3', 'outline stroke must be hairline l3');
+  assert.equal(attrs.border.color, 'clear', 'outline outer border must be transparent');
+  assert.equal(attrs.border.width, 0.5, 'outline outer border keeps 0.5vp placeholder');
   assert.equal(attrs.opacity, 1, 'editable outline opacity');
   assert.equal(attrs.enabled, true, 'editable outline enabled');
+  assert.deepEqual([attrs.height, attrs.fontSize, attrs.padding.left, attrs.borderRadius],
+    [36, 14, 14, 12], 'outline layout metrics must keep stock button layout');
+  assert.equal(rows.length, 0, 'unmeasured outline must not draw ButtonOutlineStroke overlay');
+  assert.equal(typeof attrs[measureHook], 'function',
+    'outline button must register ' + measureHook + ' size measurement');
+  assert.equal(typeof attrs.onDisAppear, 'function', 'outline button must clear measurement on disappear');
+  // Pre-measure invalid/partial areas must stay unmeasured and never draw.
+  for (const [w, h] of [[0, 36], [160, 0], [-160, 36], [160, -1], [NaN, 36], [160, NaN],
+    [Infinity, 36], [160, -Infinity], [undefined, 36], [160, undefined]]) {
+    measureOutlineArea(w, h);
+    renderButtonFresh();
+    assert.equal(rows.length, 0,
+      'invalid pre-measure area ' + String(w) + 'x' + String(h) + ' must not draw');
+  }
+  assert.equal(view[outlineWidthField], 0, 'invalid pre-measure width must not be stored');
+  assert.equal(view[outlineHeightField], 0, 'invalid pre-measure height must not be stored');
+  const outlineBox = attrs.focusBox;
+  assert.ok(outlineBox && outlineBox !== sharedFocusBox, 'outline must select its own zero-margin focus box');
+  assert.deepEqual(outlineBox.margin, { unit: 'vp', value: 0 },
+    'outline focus ring must use zero margin (outline-offset: 0)');
+  assert.equal(outlineBox.strokeWidth, sharedFocusBox.strokeWidth,
+    'outline focus ring must keep shared 2vp stroke width');
+  assert.equal(outlineBox.strokeColor, sharedFocusBox.strokeColor,
+    'outline focus ring must keep shared business-primary stroke color');
+  // First real Button measurement (160x36): overlay draws at the exact measured size.
+  const measureBefore = measureCalls;
+  measureOutlineArea(160, 36);
+  assert.equal(measureCalls, measureBefore + 1, 'outline size callback must reach measureOutlineButton');
+  assert.equal(view[outlineWidthField], 160, measureHook + ' must cache measured Button width');
+  assert.equal(view[outlineHeightField], 36, measureHook + ' must cache measured Button height');
+  renderButtonFresh();
+  outlineStroke(160, 36, 'app.color.desktop_hairline_l3', 'outline measured 160x36');
+  assert.equal(attrs.focusBox, outlineBox, 'outline focus box must stay cached across renders');
   attrs.onHover(true);
-  view.ButtonContent();
+  renderButtonFresh();
   assert.equal(attrs.backgroundColor, 'app.color.desktop_surface_hover', 'outline hover fill');
   assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'outline hover keeps label-primary ink');
-  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3', 'outline hover keeps hairline l3 stroke');
+  assert.equal(attrs.border.color, 'clear', 'outline hover outer border stays transparent');
+  outlineStroke(160, 36, 'app.color.desktop_hairline_l3', 'outline hover');
+  assert.equal(attrs.focusBox, outlineBox, 'outline focus box must stay cached across renders');
   update('button', { tone: 'outline' }, ['disabled']);
   attrs.onHover(true);
-  view.ButtonContent();
+  renderButtonFresh();
   assert.equal(slot.hoveredControl, '', 'disabled outline must ignore hover');
   assert.equal(attrs.backgroundColor, 'clear', 'disabled outline keeps idle fill');
   assert.equal(attrs.fontColor, 'app.color.desktop_surface_label_primary', 'disabled outline keeps label-primary ink');
-  assert.equal(attrs.border.color, 'app.color.desktop_hairline_l3', 'disabled outline keeps hairline l3 stroke');
+  assert.equal(attrs.border.color, 'clear', 'disabled outline outer border stays transparent');
   assert.equal(attrs.opacity, 0.4, 'outline disabled opacity');
   assert.equal(attrs.enabled, false, 'outline disabled must disable');
+  outlineStroke(160, 36, 'app.color.desktop_hairline_l3', 'disabled outline');
+  assert.equal(attrs.focusBox, outlineBox, 'disabled outline keeps the zero-margin focus box');
+  // Another real Button measurement (211.5x40, fractional tablet width): overlay follows Button.
+  update('button', { tone: 'outline', radius: 8 });
+  view.hoverControl('button', false);
+  renderButtonFresh();
+  outlineStroke(160, 36, 'app.color.desktop_hairline_l3', 'outline before remeasure');
+  measureOutlineArea(211.5, 40);
+  assert.equal(view[outlineWidthField], 211.5, measureHook + ' must update measured Button width');
+  assert.equal(view[outlineHeightField], 40, measureHook + ' must update measured Button height');
+  renderButtonFresh();
+  outlineStroke(211.5, 40, 'app.color.desktop_hairline_l3', 'outline remeasured 211.5x40');
+  // Invalid areas after a valid measurement must keep the last measured size.
+  for (const [w, h] of [[0, 40], [-211.5, 40], [NaN, 40], [Infinity, 40],
+    [211.5, 0], [211.5, -40], [211.5, NaN], [211.5, undefined]]) {
+    measureOutlineArea(w, h);
+  }
+  renderButtonFresh();
+  outlineStroke(211.5, 40, 'app.color.desktop_hairline_l3', 'outline keeps last valid measurement');
+
+  // R271 outline stroke color protocol: omitted/L3, L2, danger, danger-soft, none; radius hint propagates.
+  for (const [borderHint, expectedColor] of [
+    [undefined, 'app.color.desktop_hairline_l3'],
+    ['l3', 'app.color.desktop_hairline_l3'],
+    ['l2', 'app.color.desktop_hairline_l2'],
+    ['danger', 'app.color.desktop_state_error_primary'],
+    ['danger-soft', 'app.color.desktop_plugin_remove_border'],
+    ['none', 'clear']
+  ]) {
+    device.density = 3;
+    const visual = { tone: 'outline', radius: 8 };
+    if (borderHint !== undefined) { visual.outlineBorder = borderHint; }
+    update('button', visual);
+    view.hoverControl('button', false);
+    renderButtonFresh();
+    assert.equal(attrs.border.color, 'clear',
+      'outline ' + String(borderHint) + ' outer border must be transparent');
+    assert.equal(attrs.borderRadius, 8, 'outline radius hint kept');
+    outlineStroke(211.5, 40, expectedColor, 'outline border ' + String(borderHint));
+    assert.equal(rows[1].attrs.borderRadius, 8,
+      'outline border ' + String(borderHint) + ' inner radius follows hint');
+  }
+  // Mocked px2vp: inner stroke stays 1 physical px at every display density.
+  for (const density of [1, 2, 2.75, 3]) {
+    device.density = density;
+    update('button', { tone: 'outline', radius: 12 });
+    view.hoverControl('button', false);
+    renderButtonFresh();
+    outlineStroke(211.5, 40, 'app.color.desktop_hairline_l3', 'outline @' + density + 'x');
+    assert.equal(rows[1].attrs.border.width * density, 1,
+      'outline @' + density + 'x must stay 1 physical px');
+    assert.equal(rows[0].attrs.padding, 0.5, 'outline @' + density + 'x wrapper inset stays 0.5vp');
+    assert.deepEqual([rows[0].attrs.width, rows[0].attrs.height], [211.5, 40],
+      'outline @' + density + 'x wrapper keeps measured Button size');
+  }
+  device.density = 3;
+  // Leaving the tree drops the cached measurement until the next real size callback.
+  assert.equal(typeof attrs.onDisAppear, 'function', 'outline button must clear measurement on disappear');
+  attrs.onDisAppear();
+  assert.equal(view[outlineWidthField], 0, 'disappear must clear cached outline width');
+  assert.equal(view[outlineHeightField], 0, 'disappear must clear cached outline height');
+  renderButtonFresh();
+  assert.equal(rows.length, 0, 'outline must not draw after measurement cleared on disappear');
+  // Re-measure 160x36 restores the stroke at the new Button size.
+  measureOutlineArea(160, 36);
+  renderButtonFresh();
+  outlineStroke(160, 36, 'app.color.desktop_hairline_l3', 'outline re-measured after disappear');
+  // Other button tones keep old chrome, never draw outline, and size callbacks must not measure.
+  const renderButtonSource = extractMethod(source, 'private ButtonContent(');
+  assert.ok(renderButtonSource.includes('onSizeChange(') || renderButtonSource.includes('onAreaChange('),
+    'ButtonContent must keep its size measurement hook');
+  assert.equal(typeof attrs[measureHook], 'function', 'outline size callback must have been captured');
+  const staleOutlineMeasure = attrs[measureHook];
+  for (const tone of ['primary', 'ghost', 'toolbar', 'filled', 'danger', 'badge']) {
+    const before = measureCalls;
+    update('button', { tone });
+    renderButtonFresh();
+    assert.equal(rows.length, 0, tone + ' button must not execute outline stroke');
+    assert.equal(typeof attrs[measureHook], 'function',
+      tone + ' button must keep the shared ' + measureHook + ' callback');
+    attrs[measureHook]({ width: 160, height: 36 }, { width: 999, height: 999 });
+    assert.equal(measureCalls, before, tone + ' size callback must not measure outline state');
+    const directBefore = measureCalls;
+    view.measureOutlineButton({ width: 999, height: 999 });
+    assert.equal(measureCalls, directBefore + 1, 'direct measureOutlineButton call reaches wrapper');
+    assert.equal(view[outlineWidthField], 160, tone + ' measureOutlineButton must not write outline width');
+    assert.equal(view[outlineHeightField], 36, tone + ' measureOutlineButton must not write outline height');
+    staleOutlineMeasure({ width: 160, height: 36 }, { width: 999, height: 999 });
+    assert.equal(view[outlineWidthField], 160, tone + ' stale outline callback must not write outline width');
+    assert.equal(view[outlineHeightField], 36, tone + ' stale outline callback must not write outline height');
+    assert.equal(attrs.focusBox, sharedFocusBox, tone + ' button must keep the shared inset focus box');
+    assert.deepEqual(attrs.focusBox.margin, sharedFocusBox.margin,
+      tone + ' button must keep the inset (-2vp) focus margin');
+  }
+  assert.equal(view[outlineWidthField], 160, 'normal tones must not corrupt cached outline width');
+  assert.equal(view[outlineHeightField], 36, 'normal tones must not corrupt cached outline height');
+  update('button', { tone: 'outline' });
+  view.hoverControl('button', false);
+  renderButtonFresh();
+  outlineStroke(160, 36, 'app.color.desktop_hairline_l3', 'outline after normal tone keeps measured size');
+  update('link', { tone: 'outline' });
+  rows.length = 0;
+  view.ButtonOutlineStroke();
+  assert.equal(rows.length, 0, 'non-button control must not execute outline stroke');
   update('button', { tone: 'ghost' });
   view.hoverControl('button', false);
   view.ButtonContent();
@@ -1944,7 +2201,7 @@ async function validateDynamic(src, problems) {
   const { coord, protocol } = core;
 
   try {
-    testVisualHints(src.view, protocol);
+    testVisualHints(src.view, protocol, src.focus);
   } catch (error) {
     push('[VISUAL]', error.message);
   }
@@ -2757,8 +3014,82 @@ const SELF_TEST_ARMS = [
       "this.slot.visual?.tone === 'toolbar'");
   }],
   ['outline-border-clear', '[VISUAL]', s => {
-    s.view = s.view.replace(/if \(tone === 'outline'\) \{\s*return \$r\('app\.color\.desktop_hairline_l3'\);\s*\}/,
-      "if (tone === 'outline') { return Color.Transparent; }");
+    s.view = mutateMethodBody(s.view, 'buttonBorderColor', body =>
+      body.replace(/(if \(tone === 'outline'\) \{[\s\S]*?return )Color\.Transparent;/,
+        (m, head) => head + "$r('app.color.desktop_hairline_l3');"));
+  }],
+  ['outline-overlay-unlinked', '[VISUAL]', s => {
+    s.view = s.view.replaceAll('.overlay(this.ButtonOutlineStroke())', '');
+  }],
+  ['outline-overlay-tone-unguarded', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace("this.slot.control === CompatControl.Button && this.slot.visual?.tone === 'outline'", 'true'));
+  }],
+  ['outline-stroke-color-wrong', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'outlineBorderColor', body =>
+      body.replace("return $r('app.color.desktop_hairline_l2');",
+        "return $r('app.color.desktop_hairline_l3');"));
+  }],
+  ['outline-stroke-vp-not-px', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace('border({ width: this.getUIContext().px2vp(1),', 'border({ width: DESKTOP_HAIRLINE_BORDER,'));
+  }],
+  ['outline-focus-generic', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonContent', body =>
+      body.replace("this.slot.visual?.tone === 'outline' ? outlineFocusBox() : desktopFocusBox()",
+        'desktopFocusBox()'));
+  }],
+  ['outline-focus-leaks-to-tones', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonContent', body =>
+      body.replace("this.slot.visual?.tone === 'outline' ? outlineFocusBox() : desktopFocusBox()",
+        'outlineFocusBox()'));
+  }],
+  ['outline-stroke-hit-default', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace('.hitTestBehavior(HitTestMode.None)', '.hitTestBehavior(HitTestMode.Default)'));
+  }],
+  ['outline-stroke-a11y-readable', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace(".accessibilityLevel('no')", ".accessibilityLevel('yes')"));
+  }],
+  ['outline-stroke-inset-lost', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace('.padding(DESKTOP_HAIRLINE_BORDER)', ''));
+  }],
+  ['outline-stroke-radius-lost', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace('.borderRadius(this.visualRadius(Radius.M))', '.borderRadius(Radius.M)'));
+  }],
+  ['outline-stroke-width-100-spill', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace(/\.width\(this\.[A-Za-z_$][\w$]*\)/, ".width('100%')"));
+  }],
+  ['outline-stroke-height-100-spill', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace(/\.height\(this\.[A-Za-z_$][\w$]*\)/, ".height('100%')"));
+  }],
+  ['outline-stroke-pre-measure-draw', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonOutlineStroke', body =>
+      body.replace(/\s*&&\s*this\.[A-Za-z_$][\w$]* > 0 && this\.[A-Za-z_$][\w$]* > 0/, ''));
+  }],
+  ['outline-measure-callback-dropped', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonContent', body =>
+      body.replace(/\.on(?:AreaChange|SizeChange)\(\(_previous: (?:Area|SizeOptions), (?:area|size): (?:Area|SizeOptions)\): void => \{[\s\S]*?\}\)\n/, ''));
+  }],
+  ['outline-measure-ignored', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'measureOutlineButton', () => '\n    return;');
+  }],
+  ['outline-measure-guard-dropped', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'measureOutlineButton', body =>
+      body.replace("if (this.slot.control !== CompatControl.Button || this.slot.visual?.tone !== 'outline') { return; }", ''));
+  }],
+  ['outline-callback-guard-dropped', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonContent', body =>
+      body.replace("if (this.slot.control !== CompatControl.Button || this.slot.visual?.tone !== 'outline') { return; }", ''));
+  }],
+  ['outline-disappear-reset-dropped', '[VISUAL]', s => {
+    s.view = mutateMethodBody(s.view, 'ButtonContent', body =>
+      body.replace(/\.onDisAppear\(\(\): void => \{[\s\S]*?\}\)/, ''));
   }],
   ['disclosure-rotate-lost', '[VISUAL]', s => {
     s.view = s.view.replace('? 180 : 0', '? 0 : 0');

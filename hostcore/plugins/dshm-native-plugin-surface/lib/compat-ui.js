@@ -867,7 +867,8 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 	const TOOLBAR_BUTTON_TOKENS = ['D8qCfW_button', 'D8qCfW_toolbar', 'D8qCfW_md', 'D8qCfW_sm'];
 	const TOOLBAR_BUTTON_FILL = ['rgba(84,85,87,0.5)', 'rgba(84,85,87,0.502)', '#54555780'];
 	const TOOLBAR_BUTTON_HOVER = ['rgba(84,85,87,0.6)', '#54555799'];
-	const OUTLINE_BUTTON_TOKENS = ['D8qCfW_button', 'D8qCfW_outline', 'D8qCfW_md', 'D8qCfW_sm'];
+	// R271：stock Button outline hover 只接受 --dsw-alias-interactive-bg-hover 的浅/深两值。
+	const STOCK_OUTLINE_HOVER_COLORS = [[38, 49, 72, 0.06], [255, 255, 255, 0.08]];
 	function isHtmlButton(el) {
 		return el !== null && el !== undefined && tagOf(el) === 'button' &&
 			el.namespaceURI === 'http://www.w3.org/1999/xhtml';
@@ -894,21 +895,208 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		const background = compactCssValue(css.backgroundColor);
 		return TOOLBAR_BUTTON_FILL.includes(background) || TOOLBAR_BUTTON_HOVER.includes(background);
 	}
-	// 仅匹配 stock Button 的 outline variant：透明填充 + 0.5px 透明边框 + 内嵌描边由 inset box-shadow 给出。
-	function isStockOutlineButton(el, css, fill) {
-		if (!isHtmlButton(el) || css === null || css === undefined) return false;
+	const VISUAL_RGB_COLOR_PATTERN = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/;
+	const VISUAL_SRGB_COLOR_PATTERN = /^color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/;
+	const VISUAL_HEX_COLOR_PATTERN = /^#([0-9a-f]{6})([0-9a-f]{2})?$/;
+	function visualAlphaValue(raw) {
+		if (raw === undefined || raw === null || raw === '') return 1;
+		const text = String(raw).trim();
+		const value = text.endsWith('%') ? Number(text.slice(0, -1)) / 100 : Number(text);
+		return Number.isFinite(value) ? value : NaN;
+	}
+	// 只解析已计算的 CSS 颜色用于枚举比对；原始颜色文本永不进入消息。
+	function parseVisualColor(raw) {
+		if (typeof raw !== 'string') return null;
+		const text = raw.trim().toLowerCase();
+		if (text === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+		const rgb = VISUAL_RGB_COLOR_PATTERN.exec(text);
+		if (rgb) {
+			const a = visualAlphaValue(rgb[4]);
+			if (!Number.isFinite(a)) return null;
+			return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]), a };
+		}
+		const srgb = VISUAL_SRGB_COLOR_PATTERN.exec(text);
+		if (srgb) {
+			const a = visualAlphaValue(srgb[4]);
+			if (!Number.isFinite(a)) return null;
+			return { r: Number(srgb[1]) * 255, g: Number(srgb[2]) * 255, b: Number(srgb[3]) * 255, a };
+		}
+		const hex = VISUAL_HEX_COLOR_PATTERN.exec(text);
+		if (hex) {
+			return {
+				r: parseInt(hex[1].slice(0, 2), 16),
+				g: parseInt(hex[1].slice(2, 4), 16),
+				b: parseInt(hex[1].slice(4, 6), 16),
+				a: hex[2] ? parseInt(hex[2], 16) / 255 : 1
+			};
+		}
+		return null;
+	}
+	function visualColorNear(color, r, g, b, a) {
+		return color !== null && typeof color === 'object' &&
+			Math.abs(color.r - r) <= 1 && Math.abs(color.g - g) <= 1 &&
+			Math.abs(color.b - b) <= 1 && Math.abs(color.a - a) <= 0.006;
+	}
+	function outlineShadowLayers(raw) {
+		const layers = [];
+		let depth = 0, start = 0;
+		for (let i = 0; i < raw.length; i += 1) {
+			const ch = raw[i];
+			if (ch === '(') depth += 1;
+			else if (ch === ')') { if (depth > 0) depth -= 1; }
+			else if (ch === ',' && depth === 0) {
+				layers.push(raw.slice(start, i));
+				start = i + 1;
+			}
+		}
+		layers.push(raw.slice(start));
+		return layers;
+	}
+	function outlineShadowPx(raw) {
+		if (raw === '0' || raw === '-0' || raw === '+0') return 0;
+		if (!/^[-+]?(?:\d+(?:\.\d+)?|\.\d+)px$/.test(raw)) return null;
+		const value = parseFloat(raw);
+		return Number.isFinite(value) ? value : null;
+	}
+	// R271：仅接受 stock outline 的 0 偏移/模糊 + hairline inset 内嵌描边，并把真实 inset 颜色映射为有限枚举；
+	// 0.5px 声明边框经浏览器按设备像素量化后，DPR1/2 的 computed/typed 值均为 1px/0.5px，
+	// 非整数 DPR（如平板 1.9）为 1 device px = max(1, floor(0.5*dpr))/dpr CSS px（0.526316px）；
+	// 边框宽只接受明确 0.5、现有 1 与该设备量化宽度（容差 0.0001px）；
+	// spread 取页面 --dsh-hairline-width（上限 1 CSS px），缺失时按可见文档 DPR 的上游公式回退 0.5px。
+	function outlineDevicePixelRatio(el) {
+		let dpr = 0;
+		try {
+			const doc = el !== null && el !== undefined ? el.ownerDocument : null;
+			const view = doc !== null && doc !== undefined ? doc.defaultView : null;
+			if (view !== null && view !== undefined && typeof view.devicePixelRatio === 'number') dpr = view.devicePixelRatio;
+		} catch (error) { dpr = 0; }
+		return Number.isFinite(dpr) && dpr > 0 ? dpr : 0;
+	}
+	function outlineDeviceHairlinePx(dpr) {
+		if (!(dpr > 0)) return 0;
+		const width = Math.max(1, Math.floor(0.5 * dpr)) / dpr;
+		return Number.isFinite(width) && width > 0 && width <= 1 ? width : 0;
+	}
+	function outlineBorderWidthPx(el, raw) {
+		const value = computedCssPx(raw);
+		if (value <= 0) return 0;
+		if (Math.abs(value - 0.5) <= 0.0001 || Math.abs(value - 1) <= 0.0001) return value;
+		const quantized = outlineDeviceHairlinePx(outlineDevicePixelRatio(el));
+		return quantized > 0 && Math.abs(value - quantized) <= 0.0001 ? value : 0;
+	}
+	function outlineHairlineMatches(el, css, spread) {
+		if (css !== null && css !== undefined && typeof css.getPropertyValue === 'function') {
+			let raw = '';
+			try { raw = css.getPropertyValue('--dsh-hairline-width'); } catch (error) { raw = ''; }
+			if (typeof raw === 'string' && raw.trim().length > 0) {
+				const value = computedCssPx(raw);
+				if (value > 0 && value <= 1) return Math.abs(spread - value) <= 0.001;
+			}
+		}
+		const allowed = [0.5];
+		const quantized = outlineDeviceHairlinePx(outlineDevicePixelRatio(el));
+		if (quantized > 0) allowed.push(quantized);
+		for (let i = 0; i < allowed.length; i += 1) {
+			if (Math.abs(spread - allowed[i]) <= 0.001) return true;
+		}
+		return false;
+	}
+	function outlineBorderKind(el, css) {
+		if (css === null || css === undefined) return null;
+		const raw = typeof css.boxShadow === 'string' ? css.boxShadow.trim() : '';
+		if (raw.length === 0 || raw.toLowerCase() === 'none') return null;
+		const layers = outlineShadowLayers(raw);
+		if (layers.length !== 1) return null;
+		const layer = layers[0].trim();
+		const match = /(rgba?\([^)]*\)|color\([^)]*\)|#[0-9a-fA-F]{3,8}|transparent)/i.exec(layer);
+		if (match === null) return null;
+		const color = parseVisualColor(match[1]);
+		if (color === null) return null;
+		const rest = (layer.slice(0, match.index) + ' ' + layer.slice(match.index + match[0].length)).trim();
+		if (/rgba?\(|color\(|#|transparent/i.test(rest)) return null;
+		const tokens = rest.length > 0 ? rest.toLowerCase().split(/\s+/) : [];
+		let inset = 0;
+		const lengths = [];
+		for (let i = 0; i < tokens.length; i += 1) {
+			if (tokens[i] === 'inset') { inset += 1; continue; }
+			const px = outlineShadowPx(tokens[i]);
+			if (px === null) return null;
+			lengths.push(px);
+		}
+		if (inset !== 1 || lengths.length !== 4) return null;
+		if (Math.abs(lengths[0]) > 0.0001 || Math.abs(lengths[1]) > 0.0001 || Math.abs(lengths[2]) > 0.0001) return null;
+		if (!outlineHairlineMatches(el, css, lengths[3])) return null;
+		if (color.a <= 0.001) return 'none';
+		if (visualColorNear(color, 0, 0, 0, 0.12) || visualColorNear(color, 255, 255, 255, 0.16)) return '';
+		if (visualColorNear(color, 0, 0, 0, 0.1) || visualColorNear(color, 255, 255, 255, 0.12)) return 'l2';
+		if (visualColorNear(color, 236, 19, 19, 0.3) || visualColorNear(color, 242, 90, 90, 0.3)) return 'danger-soft';
+		if (visualColorNear(color, 236, 19, 19, 1) || visualColorNear(color, 242, 90, 90, 1)) return 'danger';
+		return null;
+	}
+	// 明确的 Button+outline 模块类；其它 D8qCfW_* variant/size 冲突一律拒绝；局部附加类留待几何/描边证明。
+	function hasStockOutlineClasses(el) {
 		let className = '';
 		try { className = typeof el.className === 'string' ? el.className : (attrOf(el, 'class') || ''); } catch (error) { return false; }
 		const tokens = className.trim().split(/\s+/);
-		if (!tokens.includes('D8qCfW_button') || !tokens.includes('D8qCfW_outline')) return false;
+		let button = false, outline = false, sizes = 0;
 		for (let i = 0; i < tokens.length; i += 1) {
-			if (!OUTLINE_BUTTON_TOKENS.includes(tokens[i])) return false;
+			const token = tokens[i];
+			if (token.length === 0 || token.indexOf('D8qCfW_') !== 0) continue;
+			if (token === 'D8qCfW_button') { button = true; continue; }
+			if (token === 'D8qCfW_outline') { outline = true; continue; }
+			if (token === 'D8qCfW_md' || token === 'D8qCfW_sm') { sizes += 1; continue; }
+			return false;
 		}
-		if (fill !== '') return false;
-		if (!visualPx(css.borderTopWidth)) return false;
-		if (visualColor(css.borderTopColor)) return false;
-		const shadow = String(css.boxShadow || '');
-		return shadow.indexOf('inset') >= 0;
+		return button && outline && sizes <= 1;
+	}
+	function outlineBorderMatchesStock(el, css) {
+		if (css === null || css === undefined) return false;
+		const sides = [
+			['borderTopWidth', 'borderTopColor', 'borderTopStyle'],
+			['borderRightWidth', 'borderRightColor', 'borderRightStyle'],
+			['borderBottomWidth', 'borderBottomColor', 'borderBottomStyle'],
+			['borderLeftWidth', 'borderLeftColor', 'borderLeftStyle']
+		];
+		for (let i = 0; i < sides.length; i += 1) {
+			const widthRaw = css[sides[i][0]];
+			const colorRaw = css[sides[i][1]];
+			const styleRaw = css[sides[i][2]];
+			const hasWidth = typeof widthRaw === 'string' && widthRaw.trim().length > 0;
+			const hasColor = typeof colorRaw === 'string' && colorRaw.trim().length > 0;
+			if (i === 0 && (!hasWidth || !hasColor)) return false;
+			if (hasWidth && outlineBorderWidthPx(el, widthRaw) === 0) return false;
+			if (hasColor) {
+				const color = parseVisualColor(colorRaw);
+				if (color === null || color.a > 0.001) return false;
+			}
+			if (typeof styleRaw === 'string' && styleRaw.trim().length > 0 && styleRaw.trim().toLowerCase() !== 'solid') return false;
+		}
+		return true;
+	}
+	function outlineFillMatchesStock(el, css) {
+		const color = parseVisualColor(css.backgroundColor);
+		if (color === null) return false;
+		if (color.a <= 0.001) return true;
+		if (isDisabled(el)) return false;
+		for (let i = 0; i < STOCK_OUTLINE_HOVER_COLORS.length; i += 1) {
+			const item = STOCK_OUTLINE_HOVER_COLORS[i];
+			if (visualColorNear(color, item[0], item[1], item[2], item[3])) return true;
+		}
+		return false;
+	}
+	// R271：仅匹配 stock Button 的 outline variant：明确 Button+outline 模块类且无冲突 stock variant、
+	// 0.5px 透明边框、0.5px inset 描边与受控颜色、透明或 stock hover 填充；局部附加类只在全部可证明时接受。
+	function stockOutlineBorderOf(el, css) {
+		if (!isHtmlButton(el) || css === null || css === undefined) return null;
+		if (!hasStockOutlineClasses(el)) return null;
+		if (!outlineBorderMatchesStock(el, css)) return null;
+		const border = outlineBorderKind(el, css);
+		if (border === null) return null;
+		if (!outlineFillMatchesStock(el, css)) return null;
+		return border;
+	}
+	function isStockOutlineButton(el, css) {
+		return stockOutlineBorderOf(el, css) !== null;
 	}
 
 	function visualLeaf(node, css, el) {
@@ -944,8 +1132,12 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				}
 			}
 			if (kind === 'link' || kind === 'button') {
+				const outlineBorder = kind === 'button' ? stockOutlineBorderOf(el, css) : null;
 				if (kind === 'button' && isStockToolbarButton(el, css)) visual.tone = 'toolbar';
-				else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'outline';
+				else if (outlineBorder !== null) {
+					visual.tone = 'outline';
+					if (outlineBorder !== '') visual.outlineBorder = outlineBorder;
+				}
 				else if (fill === 'brand') {
 					visual.tone = 'primary';
 					// Preserve contrasting light/dark ink without forwarding raw CSS or an arbitrary color.

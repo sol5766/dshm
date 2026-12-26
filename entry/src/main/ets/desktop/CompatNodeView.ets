@@ -17,7 +17,7 @@
 
 import { Fs, Lh, Radius, Sp } from 'appstate';
 import { controlMaterial } from 'platform';
-import { desktopFocusBox } from './DesktopFocus';
+import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';
 import { desktopGeneralSwitchStyle } from './DesktopGeneralSwitch';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
 import {
@@ -265,6 +265,9 @@ export struct CompatNodeView {
   @State private focused: boolean = false;
   /** 下拉触发器实测宽度（vp），仅变化时更新，供菜单选项按实际宽度展开。 */
   @State private selectWidth: number = 0;
+  /** R271：outline Button 实测尺寸（vp），仅 outline 分支回写；未测量前不绘制描边 overlay。 */
+  @State private measuredButtonOutlineWidth: number = 0;
+  @State private measuredButtonOutlineHeight: number = 0;
 
   private emit(type: string, value?: boolean | string | number, phase?: string): void {
     this.onNodeAction(this.slot.id, type, value, phase);
@@ -540,7 +543,8 @@ export struct CompatNodeView {
       return Color.Transparent;
     }
     if (tone === 'outline') {
-      return $r('app.color.desktop_hairline_l3');
+      // R271：外框只留 0.5vp 透明占位；可见描边由 overlay 在留边内侧按 1 设备像素绘制。
+      return Color.Transparent;
     }
     if (tone === 'filled' && this.slot.hoveredControl === 'button' && this.slot.isEditable() &&
       this.slot.visual?.neutralTint !== true) {
@@ -554,6 +558,38 @@ export struct CompatNodeView {
       return $r('app.color.desktop_state_error_primary');
     }
     return $r('app.color.desktop_hairline_l3');
+  }
+
+  /** R271：outline 的受控描边色；省略按 L3，none 透明，其余仅 L2/错误主色/错误 30% shade。 */
+  private outlineBorderColor(): ResourceColor {
+    switch (this.slot.visual?.outlineBorder) {
+      case 'none':
+        return Color.Transparent;
+      case 'l2':
+        return $r('app.color.desktop_hairline_l2');
+      case 'danger':
+        return $r('app.color.desktop_state_error_primary');
+      case 'danger-soft':
+        // 上游 color-mix(error-primary 30%, transparent)；既有 remove 描边令牌即该受控 shade。
+        return $r('app.color.desktop_plugin_remove_border');
+      default:
+        return $r('app.color.desktop_hairline_l3');
+    }
+  }
+
+  /**
+   * R271：只缓存 outline 真实 Button 经 onSizeChange 量到的 vp 宽高（SizeOptions 宽高为 vp）。
+   * 仅尺寸变化时由布局回调；先判控制/ tone，非 outline 不读尺寸、不写状态。
+   */
+  private measureOutlineButton(size: SizeOptions): void {
+    if (this.slot.control !== CompatControl.Button || this.slot.visual?.tone !== 'outline') { return; }
+    const width: number = Number(size.width);
+    const height: number = Number(size.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) { return; }
+    if (width !== this.measuredButtonOutlineWidth || height !== this.measuredButtonOutlineHeight) {
+      this.measuredButtonOutlineWidth = width;
+      this.measuredButtonOutlineHeight = height;
+    }
   }
 
   private rowPadding(): Padding {
@@ -590,7 +626,13 @@ export struct CompatNodeView {
       } else if (this.slot.control === CompatControl.Divider) {
         Divider().color($r('app.color.desktop_hairline_l2')).strokeWidth(DESKTOP_HAIRLINE_BORDER)
       } else if (this.slot.control === CompatControl.Button) {
-        this.ButtonContent()
+        // R271：outline / 非 outline 两处都调用同一 ButtonContent，保留条件分支只为 tone 首次切入 outline 时
+        // 换分支重挂按钮，让新节点首次布局重新触发 onSizeChange（同一分支内改属性不会重挂事件）。
+        if (this.slot.visual?.tone === 'outline') {
+          this.ButtonContent()
+        } else {
+          this.ButtonContent()
+        }
       } else if (this.slot.control === CompatControl.Link) {
         this.LinkContent()
       } else if (this.slot.control === CompatControl.Notice) {
@@ -1022,6 +1064,26 @@ export struct CompatNodeView {
     }
   }
 
+  /** R271：ArkUI outline 无内缩 offset、shadow 无 spread，用不拦截命中/不参与读屏的 overlay 画内嵌描边。 */
+  @Builder
+  private ButtonOutlineStroke() {
+    if (this.slot.control === CompatControl.Button && this.slot.visual?.tone === 'outline' &&
+      this.measuredButtonOutlineWidth > 0 && this.measuredButtonOutlineHeight > 0) {
+      Row() {
+        Row()
+          .width('100%')
+          .height('100%')
+          .borderRadius(this.visualRadius(Radius.M))
+          .border({ width: this.getUIContext().px2vp(1), color: this.outlineBorderColor() })
+      }
+      .width(this.measuredButtonOutlineWidth)
+      .height(this.measuredButtonOutlineHeight)
+      .padding(DESKTOP_HAIRLINE_BORDER)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
+    }
+  }
+
   @Builder
   private ButtonContent() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
@@ -1033,6 +1095,7 @@ export struct CompatNodeView {
     .fontColor(this.buttonFontColor())
     .backgroundColor(this.controlFill('button'))
     .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.buttonBorderColor() })
+    .overlay(this.ButtonOutlineStroke())
     .padding(this.visualPadding(14))
     .borderRadius(this.visualRadius(Radius.M))
     .enabled(this.slot.isEditable())
@@ -1043,7 +1106,19 @@ export struct CompatNodeView {
     .onTouch((event: TouchEvent): void => {
       if (this.slot.visual?.tone === 'ghost') { this.onLinkTouch(event.type); }
     })
-    .focusBox(desktopFocusBox()).focusOnTouch(false)
+    // R271：单一按钮行为；只监听布局尺寸变化（不随滚动位置触发）。回调第一行先判 outline：
+    // 非 outline 直接返回，不量取也不写缓存；outline 才缓存真实 Button 的 vp 宽高供内嵌描边 overlay 使用。
+    // 首次布局与 tone 切入 outline 后的新节点布局都会以尺寸变化触发一次，未测量前 overlay 不绘制。
+    .onSizeChange((_previous: SizeOptions, size: SizeOptions): void => {
+      if (this.slot.control !== CompatControl.Button || this.slot.visual?.tone !== 'outline') { return; }
+      this.measureOutlineButton(size);
+    })
+    // 卸载即清实测缓存，避免复用到另一尺寸按钮时沿用旧描边；非 outline 缓存本为 0，不写状态。
+    .onDisAppear((): void => {
+      if (this.measuredButtonOutlineWidth !== 0) { this.measuredButtonOutlineWidth = 0; }
+      if (this.measuredButtonOutlineHeight !== 0) { this.measuredButtonOutlineHeight = 0; }
+    })
+    .focusBox(this.slot.visual?.tone === 'outline' ? outlineFocusBox() : desktopFocusBox()).focusOnTouch(false)
     .accessibilityText(this.slot.a11yLabelOr(this.slot.visual?.disclosureOpen !== undefined ? this.disclosureLabel() :
       (this.slot.label.length > 0 ? this.slot.label : this.slot.description)))
     .accessibilityDescription(this.slot.description)

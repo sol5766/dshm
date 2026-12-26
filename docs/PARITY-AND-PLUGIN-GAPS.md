@@ -710,3 +710,11 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 重新打包前后容器条目均为 20951，内容仅桥 `client.js` 与 `dshm-core.json`（builtAt）变化；真实打包桥的 mock 异步弹窗回放通过（打开异步弹窗、点击关闭、拒绝取消后的旧动作）。见 `dist/acceptance/20261226-r270-file-row-perf/container-comparison.json`、`packed-async-modal-replay.json`、`packed-bridge-proof.json`。
 - 隔离树全量 793 项（基线既有失败 20 项）：本次失败 25 项 = 18 项既有失败 + 6 项因隔离树缺本机资产或构建上下文（在主树补跑通过）+ 1 项旧隐藏桥自检锚点（已随源码注释更新，主树自检 12 个变异体全红）。新增工作区定位门禁与其自检两项均通过，见 `dist/acceptance/20261226-r268-workspace-hover/new-gates/full-gates.json`。
 - 三端调试构建通过：default 与 tablet 构建日志及产物哈希见 `dist/acceptance/20261226-r268-workspace-hover/`（`aligned-default-build.log`、`aligned-tablet-build.log`、`aligned-default-package-proof.json`、`aligned-tablet-package-proof.json`），phone 构建日志见 `dist/acceptance/20261226-r270-file-row-perf/phone-build.log`；default、tablet、phone 的 HSP 内嵌核心哈希均与候选一致，见同目录 `default-hsp-proof.json`、`tablet-hsp-proof.json`、`phone-hsp-proof.json`。物理旋转与 PC 发布 Profile 跳过。
+
+**R271 镜像描边（outline）按钮**
+
+- 打包 WebUI 实测 stock outline 的静止底色透明，悬停和按下保持同一描边，禁用透明度为 0.4。内嵌描边在 1× 为 1 CSS px、2× 为 0.5 CSS px。Tab 焦点环宽 2 CSS px，偏移 0。见 `dist/acceptance/20261226-r271-outline/browser-evidence/REPORT.md`。
+- R198/R231 的旧探针带额外类和内联样式，当时落入 `ghost`，透明底截图只证明了当时的显示。本轮用宿主真正的 stock Button 导出，复现原桥在真实悬停时从 `outline` 回落为 `filled`。新桥在浅色和深色都保留 outline，允许的描边语义限默认 L3、L2、危险主色、危险 30% 和透明。见 `baseline-outline-red.json`、`candidate-outline-browser.json`、`candidate-outline-browser-light.json` 和 `candidate-outline-colors-dpr3.json`。
+- 平板 ArkWeb 的透明边框实际量化为 0.526316 CSS px。按设备比例校准后，五例颜色正确；随后在原生层把描边绘制约束到 Button 实测宽高。最终同夹具像素采样确认四个应绘控件均有四边描边，透明对照四边保持中性色，跨入透明控件的红色像素为 0。见 `tablet-computed-outline-values.json`、`tablet-fractional-outline-horizontal-spill.json`、`tablet-bounded-outline-border-verdict.json`。
+- 最终平板包中，悬停内部 RGB 各升 17，禁用控件悬停变化为 0；鼠标和键盘 Enter 都取得同一按钮的本地内存回执，禁用控件无动作。Tab 焦点环在按钮顶边外侧采到 RGB 122/170/255。见 `tablet-bounded-outline-pointer-and-pixels.json`、`tablet-bounded-outline-keyboard.json`。标准插件页已在隔离 QA Host 安装并启用合成包 `@local/r271-stock-outline-probe`；设备采样覆盖该夹具，其他原包及 R269 认证项仍待验。
+- 三端调试产物内嵌同一核心 `62f39bfc…66e0`。平板和 default 的描边尺寸版本已重建，平板入口声明 `tablet`。分数 DPR 核心全量 795 项无新增失败，保留 20 项基线失败；最后的原生尺寸调整复验了 8 项相关门禁，R54 自检的 105 个变异均被检出。证据见 `bounded-three-product-core-proof.json`、`bounded-final-tablet-device-types.json`、`bounded-gate-summary.json`、`bounded-scoped-gates.json`。物理旋转与 PC 发布 Profile 跳过。

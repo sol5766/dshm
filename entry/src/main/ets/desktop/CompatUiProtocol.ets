@@ -203,8 +203,10 @@ export interface CompatVisual {
   /** 节点标签仅用于读屏，视觉提示由占位文字承担。 */
   placeholderOnly?: boolean;
   titleOnly?: boolean;
-  /** 仅 button 可携带 `toolbar`（R190，实际 stock Button 样式），其余 tone 通用。 */
+  /** 仅 button 可携带 `toolbar`/`outline`（R190/R198，实际 stock Button 样式），其余 tone 通用。 */
   tone?: string;
+  /** 仅 outline 按钮可携带：受控内嵌描边着色（none/l2/danger/danger-soft），省略默认 hairline l3。 */
+  outlineBorder?: string;
   /** 仅 button 可携带：纯图标按钮的受控图标键（仅白名单三值）。 */
   icon?: string;
   /** 仅真 HTML summary button 可携带：展开态（旧消费者仍依赖 label 的 ▸/▾ 前缀）。 */
@@ -219,6 +221,9 @@ const COMPAT_VISUAL_TONES: string[] = [
 
 /** 仅 button（allowIcon）可用的 tone；不污染 link/field 等其它节点。 */
 const COMPAT_VISUAL_BUTTON_TONES: string[] = ['toolbar', 'outline'];
+
+/** R271：仅 outline 按钮可携带的描边色枚举；未知值忽略并按省略默认 L3 渲染。 */
+const COMPAT_VISUAL_OUTLINE_BORDERS: string[] = ['none', 'l2', 'danger', 'danger-soft'];
 
 const COMPAT_VISUAL_ICONS: string[] = [
   'close-outline', 'plus-outline', 'search-outline'
@@ -294,6 +299,14 @@ export function compatSanitizeVisual(source: Object, allowIcon: boolean, allowFi
       const disclosureChevron: boolean | undefined = getBoolean(source, 'disclosureChevron');
       if (disclosureChevron !== undefined) { visual.disclosureChevron = disclosureChevron; accepted = true; }
     }
+    // R271：描边着色只跟随 stock outline 按钮；其它按钮/节点即使携带也不进入 wire。
+    if (visual.tone === 'outline') {
+      const outlineBorder: string | undefined = getString(source, 'outlineBorder');
+      if (outlineBorder !== undefined && COMPAT_VISUAL_OUTLINE_BORDERS.indexOf(outlineBorder) >= 0) {
+        visual.outlineBorder = outlineBorder;
+        accepted = true;
+      }
+    }
   }
   if (allowFieldWidth) {
     const fieldWidth: number | undefined = visualInteger(source, 'fieldWidth', 32, 720);
@@ -313,7 +326,7 @@ export function compatSameVisual(left: CompatVisual | undefined, right: CompatVi
     left.height === right.height && left.maxWidth === right.maxWidth &&
     left.fieldWidth === right.fieldWidth && left.spread === right.spread &&
     left.titleOnly === right.titleOnly && left.lightInk === right.lightInk && left.placeholderOnly === right.placeholderOnly &&
-    left.stack === right.stack && left.tone === right.tone &&
+    left.stack === right.stack && left.tone === right.tone && left.outlineBorder === right.outlineBorder &&
     left.icon === right.icon &&
     left.disclosureOpen === right.disclosureOpen && left.disclosureChevron === right.disclosureChevron &&
     left.neutralTint === right.neutralTint && left.disabledOpacity === right.disabledOpacity;

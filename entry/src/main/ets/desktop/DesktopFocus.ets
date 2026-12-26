@@ -35,3 +35,20 @@ export function desktopFocusBox(): FocusBoxStyle {
   };
   return cachedFocusBox;
 }
+
+/**
+ * R271：WebUI outline Button 的 `:focus-visible` 为 2px `state-business-primary`、offset 0，
+ * 环压在控件外沿；复用通用环的宽度/取色度量，仅把内缩 margin 改为 0，并缓存这一不可变对象。
+ */
+let cachedOutlineFocusBox: FocusBoxStyle | undefined = undefined;
+
+export function outlineFocusBox(): FocusBoxStyle {
+  if (cachedOutlineFocusBox !== undefined) { return cachedOutlineFocusBox; }
+  const shared: FocusBoxStyle = desktopFocusBox();
+  cachedOutlineFocusBox = {
+    strokeWidth: shared.strokeWidth,
+    strokeColor: shared.strokeColor,
+    margin: LengthMetrics.vp(0)
+  };
+  return cachedOutlineFocusBox;
+}

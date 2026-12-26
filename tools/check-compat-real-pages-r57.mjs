@@ -719,6 +719,13 @@ function createFakeEnv() {
       display: own.display ? own.display : 'block',
       visibility: el.computedVisibility ?? own.visibility ?? 'visible'
     };
+    Object.defineProperty(style, 'getPropertyValue', {
+      configurable: true,
+      value(name) {
+        const value = style[name];
+        return typeof value === 'string' ? value : '';
+      }
+    });
     if (Object.prototype.hasOwnProperty.call(own, 'height')) {
       Object.defineProperty(style, 'height', {
         configurable: true, enumerable: true,
@@ -2259,47 +2266,287 @@ function testInlinePacks(api, core) {
   ui.dispose();
 }
 
-// R198: stock Button outline variant 必须识别为独立 outline 语义（内嵌描边）；
-// 透明无描边仍为 ghost，主钮/普通钮语义不得回归；缺 inset 描边或非 stock 类名不得判为 outline。
+// R198/R271: stock Button outline variant 必须识别为独立 outline 语义（内嵌描边）；
+// 透明无描边/主钮/普通钮语义不得回归；真实 stock hover 0.06/0.08 与局部附加类仅在可证明
+// stock 几何/描边/填充下接受；禁用、冲突 stock variant、自定义填充与未知描边回落反证。
 function testOutlineButtons(api, core) {
   const env = createFakeEnv();
   const { el } = env;
   const styled = (node, style) => { node.style = style; return node; };
   const row = items => styled(el('div', {}, items), { display: 'flex', flexDirection: 'row', columnGap: '8px' });
+  const transparent = 'rgba(0, 0, 0, 0)';
+  const hoverLight = 'rgba(38, 49, 72, 0.06)';
+  const hoverDark = 'rgba(255, 255, 255, 0.08)';
   const base = {
-    fontSize: '14px', fontWeight: '400', lineHeight: '22px', paddingLeft: '14px',
-    paddingTop: '0px', paddingBottom: '0px', borderTopLeftRadius: '12px'
+    boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', gap: '4px',
+    fontSize: '14px', fontWeight: '400', lineHeight: '22px',
+    paddingLeft: '14px', paddingRight: '14px', paddingTop: '0px', paddingBottom: '0px',
+    borderTopLeftRadius: '12px', borderTopRightRadius: '12px', borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px',
+    borderTopWidth: '0.5px', borderRightWidth: '0.5px', borderBottomWidth: '0.5px', borderLeftWidth: '0.5px',
+    borderTopColor: transparent, borderRightColor: transparent, borderBottomColor: transparent, borderLeftColor: transparent,
+    borderTopStyle: 'solid', borderRightStyle: 'solid', borderBottomStyle: 'solid', borderLeftStyle: 'solid',
+    backgroundColor: transparent,
+    boxShadow: 'rgba(0, 0, 0, 0.12) 0px 0px 0px 0.5px inset',
+    color: 'rgb(15, 17, 21)', opacity: '1'
   };
-  const outlineStyle = {
-    ...base, backgroundColor: 'rgba(0, 0, 0, 0)',
-    borderTopWidth: '0.5px', borderTopColor: 'rgba(0, 0, 0, 0)',
-    boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.12)', color: 'rgb(15, 17, 21)'
+  const outlineStyle = (extra = {}) => ({ ...base, ...extra });
+  const outlineClass = 'D8qCfW_button D8qCfW_outline D8qCfW_md';
+  const domByLabel = new Map();
+  const addButton = (label, tag, className, style, attrs = {}) => {
+    const node = styled(el(tag, { type: tag === 'button' ? 'button' : undefined, class: className, ...attrs }, [label]), style);
+    node.namespaceURI = 'http://www.w3.org/1999/xhtml';
+    domByLabel.set(label, node);
+    return node;
   };
-  const outline = styled(el('button', { class: 'D8qCfW_button D8qCfW_outline D8qCfW_md' }, ['Outline']), outlineStyle);
-  const ghost = styled(el('button', {}, ['Ghost']), {
-    ...base, backgroundColor: 'rgba(0, 0, 0, 0)', borderTopWidth: '0px', color: 'rgb(97, 102, 107)'
-  });
-  const primary = styled(el('button', {}, ['Apply']), {
-    ...base, backgroundColor: 'rgb(65, 118, 230)', color: 'rgb(255, 255, 255)'
-  });
-  const noShadow = styled(el('button', { class: 'D8qCfW_button D8qCfW_outline D8qCfW_md' }, ['NoShadow']),
-    { ...outlineStyle, boxShadow: 'none' });
-  const wrongClass = styled(el('button', { class: 'custom-outline-btn' }, ['WrongClass']), outlineStyle);
-  for (const btn of [outline, ghost, primary, noShadow, wrongClass]) {
-    btn.namespaceURI = 'http://www.w3.org/1999/xhtml';
-  }
-  env.setRoot(row([outline, ghost, primary, noShadow, wrongClass]));
+  const button = (label, className, style, attrs = {}) => addButton(label, 'button', className, style, attrs);
+  const positive = [
+    // 默认 L3：真实 Chromium 序列化顺序 + 旧 fixture 的 inset-first 顺序都要识别，字段省略。
+    button('Outline', outlineClass, outlineStyle({ boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.12)' })),
+    button('OutlineSm', 'D8qCfW_button D8qCfW_outline D8qCfW_sm',
+      outlineStyle({ boxShadow: 'rgba(255, 255, 255, 0.16) 0px 0px 0px 0.5px inset' })),
+    // 真实 :hover 的 --dsw-alias-interactive-bg-hover（浅 0.06 / 深 0.08）必须保持 outline，不得变 filled。
+    button('HoverLight', outlineClass, outlineStyle({ backgroundColor: hoverLight })),
+    button('HoverDark', outlineClass, outlineStyle({ backgroundColor: hoverDark })),
+    // R231 旧探针局部附加类（r198ProbeBtn / is-hover）在 stock 几何/描边/填充均可证明时接受。
+    button('LocalProbeIdle', outlineClass + ' r198ProbeBtn',
+      outlineStyle({ height: '32px', gap: '6px', boxShadow: 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.12)' })),
+    button('LocalProbeHover', outlineClass + ' r198ProbeBtn is-hover',
+      outlineStyle({ height: '32px', gap: '6px', backgroundColor: hoverLight }),
+      { 'data-r198-state': 'idle' }),
+    // --dsh-button-outline-color 4 种已查见 stock 覆盖：transparent / border-l2 / error-primary / error-primary 30%。
+    button('BorderNone', outlineClass, outlineStyle({ boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0.5px inset' })),
+    button('BorderNoneHover', outlineClass, outlineStyle({
+      backgroundColor: hoverLight, boxShadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0.5px inset'
+    })),
+    button('BorderL2', outlineClass, outlineStyle({ boxShadow: 'rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px inset' })),
+    button('BorderL2Dark', outlineClass, outlineStyle({ boxShadow: 'rgba(255, 255, 255, 0.12) 0px 0px 0px 0.5px inset' })),
+    button('BorderDanger', outlineClass, outlineStyle({ boxShadow: 'rgb(236, 19, 19) 0px 0px 0px 0.5px inset' })),
+    button('BorderDangerDark', outlineClass, outlineStyle({ boxShadow: 'rgb(242, 90, 90) 0px 0px 0px 0.5px inset' })),
+    button('BorderDangerSoft', outlineClass, outlineStyle({ boxShadow: 'rgba(236, 19, 19, 0.3) 0px 0px 0px 0.5px inset' })),
+    button('BorderDangerSoftDark', outlineClass, outlineStyle({
+      boxShadow: 'color(srgb 0.94902 0.35294 0.35294 / 0.3) 0px 0px 0px 0.5px inset'
+    })),
+    // R271：真实打包 WebUI DPR1 的 stock hairline：0.5px 透明边框 computed 量化为 1px，
+    // inset 描边 spread 取页面 --dsh-hairline-width（1px），必须仍识别为 stock outline。
+    button('Dpr1Hairline', outlineClass, outlineStyle({
+      borderTopWidth: '1px', borderRightWidth: '1px', borderBottomWidth: '1px', borderLeftWidth: '1px',
+      boxShadow: 'rgba(0, 0, 0, 0.12) 0px 0px 0px 1px inset',
+      '--dsh-hairline-width': '1px'
+    })),
+    // 禁用态保持透明 idle 填充（:hover:not(:disabled) 不生效），禁用属性不得触发 hover/active 填充。
+    button('DisabledOutline', outlineClass, outlineStyle({
+      opacity: '0.4', boxShadow: 'rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px inset'
+    }), { disabled: true })
+  ];
+  const negatives = [
+    // 既有反证：透明无描边仍 ghost，主钮 primary，缺 inset 描边/非 stock 类名回落 ghost。
+    button('Ghost', '', outlineStyle({ backgroundColor: transparent, borderTopWidth: '0px', borderTopColor: transparent,
+      boxShadow: 'none', color: 'rgb(97, 102, 107)' })),
+    button('Primary', '', outlineStyle({ backgroundColor: 'rgb(65, 118, 230)', color: 'rgb(255, 255, 255)',
+      borderTopWidth: '0px', borderTopColor: transparent, boxShadow: 'none' })),
+    button('NoShadow', outlineClass, outlineStyle({ boxShadow: 'none' })),
+    button('WrongClass', 'custom-outline-btn', outlineStyle({})),
+    button('LocalClassOnly', 'r198ProbeBtn is-hover custom-outline-btn', outlineStyle({ backgroundColor: hoverLight })),
+    // 局部附加类不能只凭类名：边框/描边形态或颜色不受支持时一律拒绝。
+    button('WideBorder', outlineClass + ' r198ProbeBtn', outlineStyle({
+      borderTopWidth: '2px', borderRightWidth: '2px', borderBottomWidth: '2px', borderLeftWidth: '2px'
+    })),
+    button('ColoredBorder', outlineClass, outlineStyle({ borderTopColor: 'rgb(15, 17, 21)' })),
+    button('BadShadowSpread', outlineClass + ' r198ProbeBtn', outlineStyle({ boxShadow: 'inset 0 0 0 1px rgba(0, 0, 0, 0.12)' })),
+    button('BadShadowOffset', outlineClass + ' r198ProbeBtn', outlineStyle({ boxShadow: 'inset 1px 0 0 0.5px rgba(0, 0, 0, 0.12)' })),
+    button('BadShadowColor', outlineClass + ' r198ProbeBtn', outlineStyle({ boxShadow: 'inset 0 0 0 0.5px rgb(1, 2, 3)' })),
+    // 冲突 stock variant / 双 size / 非 button 标签必须拒绝。
+    button('ConflictVariant', 'D8qCfW_button D8qCfW_outline D8qCfW_primary D8qCfW_md', outlineStyle({})),
+    button('ConflictToolbar', 'D8qCfW_button D8qCfW_outline D8qCfW_toolbar D8qCfW_md', outlineStyle({})),
+    button('ConflictSize', 'D8qCfW_button D8qCfW_outline D8qCfW_md D8qCfW_sm', outlineStyle({})),
+    addButton('AnchorOutline', 'a', outlineClass, outlineStyle({}), { href: '#outline' }),
+    // 任意填充（active 0.10、自定义 tint、自定义不透明色）不得冒充 stock hover。
+    button('ActiveFill', outlineClass, outlineStyle({ backgroundColor: 'rgba(38, 49, 72, 0.1)' })),
+    button('CustomFill', outlineClass + ' r198ProbeBtn', outlineStyle({ backgroundColor: 'rgba(10, 120, 240, 0.08)' })),
+    button('CustomFillOpaque', outlineClass + ' r198ProbeBtn', outlineStyle({ backgroundColor: 'rgb(65, 118, 230)' })),
+    // 禁用属性 + 非透明填充（含 stock hover 色）不是 stock 形态，拒绝 outline。
+    button('DisabledHover', outlineClass + ' r198ProbeBtn', outlineStyle({ backgroundColor: hoverLight, opacity: '0.4' }),
+      { disabled: true })
+  ];
+  env.setRoot(row(positive.concat(negatives)));
   const ui = env.makeUi(api, true);
   ui.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
   const first = env.pushed.find(m => m.type === 'tree');
-  const { out } = acceptProjectedTree(core, first);
-  const get = label => out.tree.nodes.find(n => n.label === label);
-  const tone = label => get(label).visual?.tone;
-  assert.equal(tone('Outline'), 'outline', 'stock outline 必须识别为 outline 语义');
-  assert.equal(tone('Ghost'), 'ghost', '透明无描边仍为 ghost');
-  assert.equal(tone('Apply'), 'primary', '主钮语义不得回归');
-  assert.equal(tone('NoShadow'), 'ghost', '缺 inset 描边不得判为 outline');
-  assert.equal(tone('WrongClass'), 'ghost', '非 stock 类名不得判为 outline');
+  assert.ok(first, 'outline fixture must push an initial tree');
+  const rawGet = label => first.nodes.find(n => n.label === label);
+  const rawVisual = label => rawGet(label).visual ?? {};
+  const rawJson = JSON.stringify(first);
+  assert.doesNotMatch(rawJson, /rgba?\(|color\(srgb|box-shadow|boxShadow|\bpx\b/i,
+    'outline visual hints must not leak raw CSS/colors');
+
+  const accepted = acceptProjectedTree(core, first);
+  assert.ok(accepted.out.mirrored, 'outline fixture tree must be accepted by coordinator');
+  const wireGet = label => accepted.out.tree.nodes.find(n => n.label === label);
+  const wireVisual = label => wireGet(label).visual ?? {};
+  const expectedBorders = new Map([
+    ['Outline', undefined], ['OutlineSm', undefined], ['HoverLight', undefined], ['HoverDark', undefined],
+    ['LocalProbeIdle', undefined], ['LocalProbeHover', undefined],
+    ['BorderNone', 'none'], ['BorderNoneHover', 'none'], ['BorderL2', 'l2'], ['BorderL2Dark', 'l2'],
+    ['BorderDanger', 'danger'], ['BorderDangerDark', 'danger'],
+    ['BorderDangerSoft', 'danger-soft'], ['BorderDangerSoftDark', 'danger-soft'], ['DisabledOutline', 'l2'],
+    ['Dpr1Hairline', undefined]
+  ]);
+  for (const [label, border] of expectedBorders) {
+    assert.equal(rawVisual(label).tone, 'outline', label + ' raw tone must be outline');
+    assert.equal(rawVisual(label).outlineBorder, border, label + ' raw outlineBorder mismatch');
+    assert.equal(wireVisual(label).tone, 'outline', label + ' wire tone must be outline');
+    assert.equal(wireVisual(label).outlineBorder, border, label + ' wire outlineBorder mismatch');
+  }
+  assert.equal(rawGet('DisabledOutline').disabled, true, 'disabled outline must keep disabled=true');
+  assert.ok((wireGet('DisabledOutline').state || []).includes('disabled'),
+    'wire disabled outline must carry state=disabled (disabled attr must not activate hover)');
+  const expectedFallback = new Map([
+    ['Ghost', 'ghost'], ['Primary', 'primary'], ['NoShadow', 'ghost'], ['WrongClass', 'ghost'],
+    ['LocalClassOnly', 'filled'], ['WideBorder', 'ghost'], ['BadShadowSpread', 'ghost'],
+    ['BadShadowOffset', 'ghost'], ['BadShadowColor', 'ghost'], ['ConflictVariant', 'ghost'],
+    ['ConflictToolbar', 'ghost'], ['ConflictSize', 'ghost'], ['AnchorOutline', 'ghost'],
+    ['ActiveFill', 'filled'], ['CustomFill', 'filled'], ['CustomFillOpaque', 'primary'], ['DisabledHover', 'filled']
+  ]);
+  for (const [label, tone] of expectedFallback) {
+    assert.equal(rawVisual(label).tone, tone, label + ' raw fallback tone mismatch');
+    assert.equal(rawVisual(label).outlineBorder, undefined, label + ' must not carry raw outlineBorder');
+    assert.equal(wireVisual(label).tone, tone, label + ' wire fallback tone mismatch');
+    assert.equal(wireVisual(label).outlineBorder, undefined, label + ' must not carry wire outlineBorder');
+  }
+  assert.notEqual(rawVisual('ColoredBorder').tone, 'outline', 'custom visible border must not be outline');
+  assert.equal(rawVisual('ColoredBorder').outlineBorder, undefined, 'custom border must not carry outlineBorder');
+
+  // R271：按真实窗口 DPR 复核 stock hairline 边界：DPR2 0.5px 与 DPR1 1px 通过，2px 自定义粗边拒绝。
+  const probeDprTone = (dpr, extra) => {
+    const probe = createFakeEnv();
+    probe.win.devicePixelRatio = dpr;
+    const node = probe.el('button', { type: 'button', class: outlineClass }, ['DprProbe']);
+    node.namespaceURI = 'http://www.w3.org/1999/xhtml';
+    node.style = outlineStyle(extra);
+    probe.setRoot(probe.el('div', {}, [node]));
+    const probeUi = probe.makeUi(api, true);
+    probeUi.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
+    const tree = probe.pushed.find(m => m.type === 'tree');
+    assert.ok(tree, 'DPR probe must push an initial tree');
+    const visual = tree.nodes.find(n => n.label === 'DprProbe').visual ?? {};
+    probeUi.dispose();
+    return visual;
+  };
+  const border1px = {
+    borderTopWidth: '1px', borderRightWidth: '1px', borderBottomWidth: '1px', borderLeftWidth: '1px'
+  };
+  const hairline1pxShadow = 'rgba(0, 0, 0, 0.12) 0px 0px 0px 1px inset';
+  const dpr2Outline = probeDprTone(2, {});
+  assert.equal(dpr2Outline.tone, 'outline',
+    'DPR2 0.5px transparent border + 0.5px hairline spread must be stock outline');
+  const dpr1Hairline = probeDprTone(1, {
+    ...border1px, boxShadow: hairline1pxShadow, '--dsh-hairline-width': '1px'
+  });
+  assert.equal(dpr1Hairline.tone, 'outline',
+    'DPR1 1px transparent border + --dsh-hairline-width 1px spread must be stock outline');
+  const dpr1Fallback = probeDprTone(1, { ...border1px, boxShadow: hairline1pxShadow });
+  assert.equal(dpr1Fallback.tone, 'outline',
+    'DPR1 1px transparent border + 1px hairline spread (no page token) must be stock outline');
+  // R271：平板真机 DPR1.9 将 0.5px stock 边框量化为 1 device px = 0.526316 CSS px，
+  // 默认 L3（md）、合法 hairline spread、l2 与 danger-soft 枚举必须识别为 outline；
+  // 粗边 2px、偏离设备量化宽度的边框、未知描边色与无依据 spread 仍必须拒绝。
+  const borderDpr19 = {
+    borderTopWidth: '0.526316px', borderRightWidth: '0.526316px', borderBottomWidth: '0.526316px', borderLeftWidth: '0.526316px'
+  };
+  const spreadDpr19 = '0px 0px 0px 0.526316px inset';
+  const dpr19Md = probeDprTone(1.9, {
+    ...borderDpr19, boxShadow: 'rgba(255, 255, 255, 0.16) ' + spreadDpr19
+  });
+  assert.equal(dpr19Md.tone, 'outline', 'DPR1.9 0.526316px transparent border must be stock outline (md default L3)');
+  assert.equal(dpr19Md.outlineBorder, undefined, 'DPR1.9 md default L3 must omit outlineBorder');
+  const dpr19L2 = probeDprTone(1.9, {
+    ...borderDpr19, boxShadow: 'rgba(255, 255, 255, 0.12) ' + spreadDpr19,
+    '--dsh-hairline-width': '0.526316px'
+  });
+  assert.equal(dpr19L2.tone, 'outline', 'DPR1.9 0.526316px border + --dsh-hairline-width hairline must be stock outline');
+  assert.equal(dpr19L2.outlineBorder, 'l2', 'DPR1.9 l2 outline border enum must be preserved');
+  const dpr19DangerSoft = probeDprTone(1.9, {
+    ...borderDpr19, boxShadow: 'color(srgb 0.94902 0.35294 0.35294 / 0.3) ' + spreadDpr19
+  });
+  assert.equal(dpr19DangerSoft.tone, 'outline', 'DPR1.9 0.526316px danger-soft border must be stock outline');
+  assert.equal(dpr19DangerSoft.outlineBorder, 'danger-soft', 'DPR1.9 danger-soft must not fall back to solid danger');
+  const dpr19Thick = probeDprTone(1.9, {
+    borderTopWidth: '2px', borderRightWidth: '2px', borderBottomWidth: '2px', borderLeftWidth: '2px',
+    boxShadow: 'rgba(0, 0, 0, 0.12) ' + spreadDpr19
+  });
+  assert.notEqual(dpr19Thick.tone, 'outline', 'DPR1.9 2px custom border must not be stock outline');
+  assert.equal(dpr19Thick.outlineBorder, undefined, 'DPR1.9 2px custom border must not carry outlineBorder');
+  const dpr19OffWidth = probeDprTone(1.9, {
+    borderTopWidth: '0.6px', borderRightWidth: '0.6px', borderBottomWidth: '0.6px', borderLeftWidth: '0.6px',
+    boxShadow: 'rgba(0, 0, 0, 0.12) ' + spreadDpr19
+  });
+  assert.notEqual(dpr19OffWidth.tone, 'outline', 'DPR1.9 off-tolerance border width must not be stock outline');
+  assert.equal(dpr19OffWidth.outlineBorder, undefined, 'DPR1.9 off-tolerance border width must not carry outlineBorder');
+  const dpr19BadColor = probeDprTone(1.9, {
+    ...borderDpr19, boxShadow: 'rgb(1, 2, 3) ' + spreadDpr19
+  });
+  assert.notEqual(dpr19BadColor.tone, 'outline', 'DPR1.9 unknown outline color must not be stock outline');
+  assert.equal(dpr19BadColor.outlineBorder, undefined, 'DPR1.9 unknown outline color must not carry outlineBorder');
+  const dpr19BadSpread = probeDprTone(1.9, {
+    ...borderDpr19, boxShadow: hairline1pxShadow
+  });
+  assert.notEqual(dpr19BadSpread.tone, 'outline', 'DPR1.9 unjustified 1px hairline spread must not be stock outline');
+  const thickOutline = probeDprTone(1, {
+    borderTopWidth: '2px', borderRightWidth: '2px', borderBottomWidth: '2px', borderLeftWidth: '2px',
+    boxShadow: hairline1pxShadow, '--dsh-hairline-width': '1px'
+  });
+  assert.notEqual(thickOutline.tone, 'outline', '2px custom border must not be stock outline');
+  assert.equal(thickOutline.outlineBorder, undefined, '2px custom border must not carry outlineBorder');
+
+  // 防护契约：协议仅接受 outline 按钮上的有限枚举；任意原始色值/非 outline 注入一律丢弃并按默认 L3。
+  const dirty = structuredClone(first);
+  dirty.nodes.find(n => n.label === 'Outline').visual.outlineBorder = 'rgb(1, 2, 3)';
+  dirty.nodes.find(n => n.label === 'BorderNone').visual.outlineBorder = '#ff0000';
+  dirty.nodes.find(n => n.label === 'CustomFill').visual.outlineBorder = 'danger';
+  const cleaned = acceptProjectedTree(core, dirty).out.tree.nodes;
+  assert.equal(cleaned.find(n => n.label === 'Outline').visual.outlineBorder, undefined,
+    'protocol must reject raw RGB outlineBorder');
+  assert.equal(cleaned.find(n => n.label === 'BorderNone').visual.outlineBorder, undefined,
+    'protocol must reject arbitrary CSS outlineBorder');
+  assert.equal(cleaned.find(n => n.label === 'CustomFill').visual.outlineBorder, undefined,
+    'protocol must reject outlineBorder on non-outline button');
+
+  // 树增量：outlineBorder 变化必须进入 patch 并被协议/协调器增量接受；stock hover 填充变化不得制造树抖动。
+  const outlineDom = domByLabel.get('Outline');
+  const beforePatch = env.pushed.length;
+  outlineDom.style.boxShadow = 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.1)';
+  env.fireMutation();
+  env.flush();
+  const delta = env.pushed.slice(beforePatch);
+  assert.equal(delta.length, 1, 'outlineBorder change must emit one incremental message');
+  assert.equal(delta[0].type, 'patch', 'outlineBorder change must be a patch, not a full tree');
+  const upsert = delta[0].upserts.find(n => n.label === 'Outline');
+  assert.ok(upsert, 'outlineBorder patch must upsert the changed button');
+  assert.equal(upsert.visual.tone, 'outline');
+  assert.equal(upsert.visual.outlineBorder, 'l2');
+  const fed = acceptProjectedPatch(core, accepted.co, accepted.gen, delta[0]);
+  assert.ok(fed.ok && fed.mirrored, 'outlineBorder patch must be accepted incrementally');
+  assert.equal(fed.tree.nodes.find(n => n.id === upsert.id).visual.outlineBorder, 'l2');
+
+  const beforeRevert = env.pushed.length;
+  outlineDom.style.boxShadow = 'inset 0 0 0 0.5px rgba(0, 0, 0, 0.12)';
+  env.fireMutation();
+  env.flush();
+  const revert = env.pushed.slice(beforeRevert);
+  assert.equal(revert.length, 1, 'default L3 restore must emit one incremental message');
+  assert.equal(revert[0].type, 'patch', 'default L3 restore must be a patch');
+  const revertUpsert = revert[0].upserts.find(n => n.label === 'Outline');
+  assert.equal(revertUpsert.visual.tone, 'outline');
+  assert.equal(revertUpsert.visual.outlineBorder, undefined, 'default L3 must omit outlineBorder in patch');
+  const reverted = acceptProjectedPatch(core, accepted.co, accepted.gen, revert[0]);
+  assert.ok(reverted.ok && reverted.mirrored);
+  assert.equal(reverted.tree.nodes.find(n => n.id === revertUpsert.id).visual.outlineBorder, undefined);
+
+  const beforeHover = env.pushed.length;
+  domByLabel.get('HoverLight').style.backgroundColor = transparent;
+  env.fireMutation();
+  env.flush();
+  assert.equal(env.pushed.length, beforeHover, 'stock hover fill change must not churn tree/patch');
   ui.dispose();
 }
 
@@ -2765,10 +3012,31 @@ const SELF_TEST_ARMS = [
     ['layout-on-by-default', 'compatUi', 'state.nativeLayout = opts.nativeLayout === true;', 'state.nativeLayout = true;'],
     ['layout-no-panel', 'compatUi', 'hint.panel = start + 1;', 'hint.panel = 0;'],
     ['layout-badge-tone', 'compatUi', "visual.tone = 'badge';", "visual.tone = 'filled';"],
-    ['layout-outline-drop-recognition', 'compatUi', "else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'outline';",
-      "else if (false) { }"],
-    ['layout-outline-as-ghost', 'compatUi', "else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'outline';",
-      "else if (kind === 'button' && isStockOutlineButton(el, css, fill)) visual.tone = 'ghost';"],
+    ['layout-outline-drop-recognition', 'compatUi', "else if (outlineBorder !== null) {",
+      "else if (false) {"],
+    ['layout-outline-as-ghost', 'compatUi', "visual.tone = 'outline';\n\t\t\t\t\tif (outlineBorder !== '')",
+      "visual.tone = 'ghost';\n\t\t\t\t\tif (outlineBorder !== '')"],
+    ['layout-outline-hover-filled', 'compatUi',
+      "if (color.a <= 0.001) return true;\n\t\tif (isDisabled(el)) return false;",
+      "if (color.a <= 0.001) return true;\n\t\treturn false;"],
+    ['layout-outline-accept-any-fill', 'compatUi',
+      "if (visualColorNear(color, item[0], item[1], item[2], item[3])) return true;\n\t\t}\n\t\treturn false;\n\t}",
+      "if (visualColorNear(color, item[0], item[1], item[2], item[3])) return true;\n\t\t}\n\t\treturn true;\n\t}"],
+    ['layout-outline-disabled-hover', 'compatUi', 'if (isDisabled(el)) return false;', 'if (false) return false;'],
+    ['layout-outline-class-check-dropped', 'compatUi', 'if (!hasStockOutlineClasses(el)) return null;', 'if (false) return null;'],
+    ['layout-outline-skip-border-proof', 'compatUi', 'if (!outlineBorderMatchesStock(el, css)) return null;', 'if (false) return null;'],
+    ['layout-outline-conflict-allowed', 'compatUi', 'return button && outline && sizes <= 1;', 'return button && outline;'],
+    ['layout-outline-unknown-border-accepted', 'compatUi',
+      "if (visualColorNear(color, 236, 19, 19, 1) || visualColorNear(color, 242, 90, 90, 1)) return 'danger';\n\t\treturn null;",
+      "if (visualColorNear(color, 236, 19, 19, 1) || visualColorNear(color, 242, 90, 90, 1)) return 'danger';\n\t\treturn 'danger';"],
+    ['layout-outline-drop-border-hint', 'compatUi', "if (outlineBorder !== '') visual.outlineBorder = outlineBorder;", ''],
+    ['layout-outline-raw-border-leak', 'compatUi', "if (outlineBorder !== '') visual.outlineBorder = outlineBorder;",
+      "if (outlineBorder !== '') visual.outlineBorder = css.boxShadow;"],
+    ['layout-outline-patch-undetected', 'compatUi',
+      "try { return JSON.stringify(node); } catch (error) { return ''; }",
+      "try { return JSON.stringify(node).replace(/,?\"outlineBorder\":\"[^\"]*\"/g, ''); } catch (error) { return ''; }"],
+    ['layout-outline-guard-raw', 'protocol',
+      'COMPAT_VISUAL_OUTLINE_BORDERS.indexOf(outlineBorder) >= 0', 'true'],
     ['layout-field-width', 'compatUi', 'hint.maxWidth = width;', 'hint.maxWidth = 48;'],
     ['layout-unpaired-select', 'compatUi', "['select', 'text-input'].includes(item.kind)", "['text-input'].includes(item.kind)"],
     ['layout-leaks-css', 'compatUi', 'node.visual = visual;', 'visual.css = css.cssText; node.visual = visual;'],
@@ -2875,9 +3143,20 @@ const SELF_TEST_ARMS = [
   }]
 ];
 
+function syncCompatEmbedInMemory(sources) {
+  const begin = sources.client.indexOf(BEGIN_MARKER);
+  const end = sources.client.indexOf(END_MARKER);
+  if (begin < 0 || end < 0 || end <= begin) return;
+  sources.client = sources.client.slice(0, begin + BEGIN_MARKER.length) + '\n' +
+    sources.compatUi.trim() + '\n' + sources.client.slice(end);
+}
+
 function main() {
   const selfTest = process.argv.includes('--self-test');
+  const jsOnly = process.argv.includes('--js-only');
   const sources = loadSources();
+  // 并行所有权隔离：client.js 由集成方同步时，只跑 JS 边 scanner 门禁可显式在内存中嵌入 compat-ui；正常门禁仍逐字节校验。
+  if (jsOnly) syncCompatEmbedInMemory(sources);
   const problems = validate(sources);
   if (!selfTest) {
     if (problems.length > 0) {
@@ -2885,7 +3164,8 @@ function main() {
       for (const p of problems) console.error('  ' + p);
       process.exit(1);
     }
-    console.log('PASS check-compat-real-pages-r57（真实页形状 fixture / label-option 去污染 / 重复标题 / checkbox→switch / radio·group·mixed·缺标签安全降级 / 装饰 svg / 动作与受控更新 / e2e 协调器 / 布局与重挂 / 隐私）');
+    console.log('PASS check-compat-real-pages-r57' + (jsOnly ? ' --js-only' : '') +
+      '（真实页形状 fixture / label-option 去污染 / 重复标题 / checkbox→switch / radio·group·mixed·缺标签安全降级 / 装饰 svg / 动作与受控更新 / e2e 协调器 / 布局与重挂 / 隐私 / outline stock hover·枚举·增量）');
     return;
   }
   if (problems.length > 0) {
@@ -2912,7 +3192,7 @@ function main() {
     console.error(`✗ self-test 失败 ${failed}/${SELF_TEST_ARMS.length}`);
     process.exit(1);
   }
-  console.log(`PASS check-compat-real-pages-r57 --self-test（${SELF_TEST_ARMS.length} 个变异全部命中预期失败标签）`);
+  console.log(`PASS check-compat-real-pages-r57 --self-test${jsOnly ? ' --js-only' : ''}（${SELF_TEST_ARMS.length} 个变异全部命中预期失败标签）`);
 }
 
 main();

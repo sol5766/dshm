@@ -204,9 +204,8 @@ function selfTest(data) {
     {
       name: '镜像 outline 按钮描边丢失',
       expect: /\[MIRROR\]/,
-      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private buttonBorderColor()', 'private rowPadding()',
-        "if (tone === 'outline') {\n      return $r('app.color.desktop_hairline_l3');\n    }",
-        "if (tone === 'outline') {\n      return Color.Transparent;\n    }", 'outline border') }),
+      mutate: (d) => ({ mirror: replaceInside(d.mirror, 'private outlineBorderColor()', 'private rowPadding()',
+        "return $r('app.color.desktop_hairline_l3');", 'return Color.Transparent;', 'outline border') }),
     },
     {
       name: '镜像输入框回退旧描边',
