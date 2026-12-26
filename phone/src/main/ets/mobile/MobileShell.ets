@@ -10775,7 +10775,7 @@ export struct MobileShell {
       List({ scroller: this.meScroller }) {
         ListItem() {
           Column() {
-        // 账号管理放最上方，主机与连接信息统一收进同一张简洁卡片
+        // 账号管理放最上方，主机与连接信息统一收进同一张卡片；整块可点，右侧不再放独立按钮
         Column() {
           if (this.account.signedIn) {
             PressSurface({
@@ -10786,131 +10786,132 @@ export struct MobileShell {
                 this.openAccountSheet();
               }
             }) {
-              Row({ space: 12 }) {
-                this.AccountAvatar(40)
-                Column({ space: 2 }) {
+              Row({ space: 14 }) {
+                this.AccountAvatar(52)
+                Column({ space: 3 }) {
                   Text(this.accountDisplayName())
-                    .fontSize(15)
+                    .fontSize(17)
                     .fontWeight(600)
                     .fontColor(Light.TEXT)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(this.accountSubtitle())
-                    .fontSize(12)
-                    .lineHeight(15)
+                    .fontSize(13)
+                    .lineHeight(18)
                     .fontColor(Light.TEXT_SECONDARY)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
-                Text('账号管理')
-                  .fontSize(12)
-                  .fontWeight(500)
-                  .fontColor(Light.ACCENT)
-                  .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-                  .borderRadius(RADIUS_PILL)
-                  .backgroundColor(Light.ACCENT_SOFT)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(13)
+                  .fontColor([Light.TEXT_TERTIARY])
               }
               .width('100%')
-              .padding({ left: 14, right: 14, top: 13, bottom: 13 })
+              .padding({ left: 16, right: 14, top: 18, bottom: 18 })
               .alignItems(VerticalAlign.Center)
               .opacity(this.accountEntered ? 1 : 0)
               .translate({ y: this.accountEntered ? 0 : 6 })
               .animation({ duration: 280, curve: Curve.EaseOut })
             }
           } else {
-            Row({ space: 12 }) {
-              DefaultAccountAvatar(40)
-              Column({ space: 2 }) {
-                Text('账号管理')
-                  .fontSize(15)
-                  .fontWeight(600)
-                  .fontColor(Light.TEXT)
-                Text(this.accountLoginActive() ? '正在等待完成登录…' : '登录 DeepSeek 账号同步余额与用量')
-                  .fontSize(12)
-                  .lineHeight(15)
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+            PressSurface({
+              radius: 24,
+              baseColor: '#00000000',
+              weight: 0,
+              onTap: () => {
+                if (this.accountSignInBusy) {
+                  return;
+                }
+                if (this.accountLoginActive()) {
+                  this.resumeAccountSignIn();
+                } else {
+                  this.beginAccountSignIn();
+                }
               }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              Button(this.accountSignInBusy ? '准备中…'
-                : (this.accountLoginActive() ? '继续登录' : '登录'))
-                .fontSize(12)
-                .fontWeight(600)
-                .height(34)
-                .padding({ left: 16, right: 16 })
-                .backgroundColor(Light.ACCENT)
-                .fontColor(Light.ON_ACCENT)
-                .borderRadius(17)
-                .enabled(!this.accountSignInBusy)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
-                .onClick(() => {
-                  if (this.accountLoginActive()) {
-                    this.resumeAccountSignIn();
-                  } else {
-                    this.beginAccountSignIn();
-                  }
-                })
+            }) {
+              Row({ space: 14 }) {
+                DefaultAccountAvatar(52)
+                Column({ space: 3 }) {
+                  Text('账号管理')
+                    .fontSize(17)
+                    .fontWeight(600)
+                    .fontColor(Light.TEXT)
+                  Text(this.accountSignInBusy ? '准备中…'
+                    : (this.accountLoginActive() ? '正在等待完成登录…' : '登录 DeepSeek 账号同步余额与用量'))
+                    .fontSize(13)
+                    .lineHeight(18)
+                    .fontColor(Light.TEXT_SECONDARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(13)
+                  .fontColor([Light.TEXT_TERTIARY])
+              }
+              .width('100%')
+              .padding({ left: 16, right: 14, top: 18, bottom: 18 })
+              .alignItems(VerticalAlign.Center)
             }
-            .width('100%')
-            .padding({ left: 14, right: 14, top: 13, bottom: 13 })
-            .alignItems(VerticalAlign.Center)
           }
 
           Divider()
             .strokeWidth(0.5)
             .color(Light.DIVIDER)
-            .margin({ left: 14, right: 14 })
+            .margin({ left: 16, right: 16 })
 
           Column({ space: 8 }) {
-            Row({ space: 7 }) {
-              Circle({ width: 7, height: 7 })
-                .fill(this.phaseColor())
-              Text(this.activeHostLabel())
-                .fontSize(13)
-                .fontWeight(600)
-                .fontColor(Light.TEXT)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 110 })
-              Text(`· ${this.phaseLabel()}`)
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
-                .maxLines(1)
-              if (this.snap.authority.length > 0) {
-                Text(`· ${this.snap.authority}`)
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_TERTIARY)
+            PressSurface({
+              radius: 24,
+              baseColor: '#00000000',
+              weight: 0,
+              onTap: () => {
+                this.openHostPicker();
+              }
+            }) {
+              Row({ space: 7 }) {
+                Circle({ width: 7, height: 7 })
+                  .fill(this.phaseColor())
+                Text(this.activeHostLabel())
+                  .fontSize(14)
+                  .fontWeight(600)
+                  .fontColor(Light.TEXT)
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-              } else {
-                Blank()
+                  .constraintSize({ maxWidth: 110 })
+                Text(`· ${this.phaseLabel()}`)
+                  .fontSize(13)
+                  .fontWeight(500)
+                  .fontColor(this.snap.phase === HubPhase.LIVE ? Light.SUCCESS : Light.WARNING)
+                  .maxLines(1)
+                if (this.snap.authority.length > 0) {
+                  Text(`· ${this.snap.authority}`)
+                    .fontSize(13)
+                    .fontColor(Light.TEXT_TERTIARY)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .layoutWeight(1)
+                } else {
+                  Blank()
+                }
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(13)
+                  .fontColor([Light.TEXT_TERTIARY])
               }
-              Text('管理')
-                .fontSize(12)
-                .fontWeight(500)
-                .fontColor(Light.ACCENT)
-                .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-                .borderRadius(RADIUS_PILL)
-                .backgroundColor(Light.ACCENT_SOFT)
-                .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
-                .onClick(() => {
-                  this.openHostPicker();
-                })
+              .width('100%')
+              .padding({ left: 16, right: 14, top: 15, bottom: 15 })
+              .alignItems(VerticalAlign.Center)
             }
-            .width('100%')
-            .alignItems(VerticalAlign.Center)
 
             if (!this.hostPickerOpen && (this.hostsLoading || this.hostsError.length > 0)) {
               Text(this.hostsLoading ? '正在读取主机…' : this.hostsError)
                 .fontSize(12)
                 .fontColor(this.hostsError.length > 0 ? Light.DANGER : Light.TEXT_TERTIARY)
                 .width('100%')
+                .padding({ left: 16, right: 16 })
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
@@ -10921,12 +10922,13 @@ export struct MobileShell {
                 .lineHeight(18)
                 .fontColor(Light.DANGER)
                 .width('100%')
+                .padding({ left: 16, right: 16 })
                 .maxLines(3)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
           }
           .width('100%')
-          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .padding({ top: 4, bottom: 8 })
           .alignItems(HorizontalAlign.Start)
         }
         .width('100%')
