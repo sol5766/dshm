@@ -39,6 +39,8 @@ let ownedDownloadFd = -1;
 let idleTimer = null;
 let grantTimer = null;
 let retiringPromise = null;
+/** 正在启动中的授权根计划：并发不同根请求据此提前拒绝，绝不改写 preferredCwd/打断在途启动。 */
+let launchingPlan = null;
 /**
  * 第17轮：网络降级闸门。只降级一次，且只在"本次确实请求了网络"时触发；
  * 关网仍失败就不再重试（那时问题与网络无关，重复启动只会拖慢失败）。
@@ -628,7 +630,40 @@ function releaseShare() {
 
 
 function startUmlExecution(log = () => {}, cwd = '') {
-  if (typeof cwd === 'string' && path.isAbsolute(cwd)) preferredCwd = path.normalize(cwd);
+  const requestedCwd = typeof cwd === 'string' && path.isAbsolute(cwd) ? path.normalize(cwd) : preferredCwd;
+  const requestedPlan = umlStartupDecision(process.env, requestedCwd);
+  /*
+   * 冷启动在途（session 尚未建好）：另一个工作区绝不能改 preferredCwd 或停后端，
+   * 否则原启动的根身份核验（launchUml 尾部 resolveUmlRoot）会失败并把共享 VM 杀掉。
+   * 同根请求共享同一次启动；不同根立即返回可行动错误，不破坏在途启动。
+   */
+  if (session === null && readyPromise !== null) {
+    if (launchingPlan !== null && requestedPlan && launchingPlan.id && requestedPlan.id
+        && requestedPlan.id !== launchingPlan.id) {
+      return Promise.reject(new Error(`UML 正在为另一个工作区启动（${launchingPlan.root || '未知'}）；请等待就绪后重试，不会中断当前启动`));
+    }
+    return readyPromise;
+  }
+  if (session !== null && ['ready', 'busy'].includes(session.state)) {
+    const activeId = session.umlRootId || '';
+    const requestedId = requestedPlan && requestedPlan.id ? requestedPlan.id : '';
+    const differentRoot = activeId.length > 0 && requestedId.length > 0
+      && (requestedId !== activeId || requestedPlan.source !== session.umlRootSource);
+    const activeBusy = session.state === 'busy'
+      || (Array.isArray(session.queue) && session.queue.length > 0);
+    if (differentRoot && activeBusy) {
+      return Promise.reject(new Error(`UML 当前工作区（${session.authorizedRoot || '未知'}）正在执行任务，不能并行切换到 ${requestedPlan.root || '另一个工作区'}；请等待当前任务完成`));
+    }
+    if (requestedCwd && path.isAbsolute(requestedCwd)) preferredCwd = requestedCwd;
+    if (!differentRoot) {
+      syncRootChange();
+      return readyPromise !== null ? readyPromise : launchUml({ log, network: true });
+    }
+    /* 空闲时切换工作区：保持既有行为——先停旧 FD 会话，再按新根启动。 */
+    syncRootChange();
+    return launchUml({ log, network: true });
+  }
+  if (requestedCwd && path.isAbsolute(requestedCwd)) preferredCwd = requestedCwd;
   syncRootChange();
   return launchUml({ log, network: true });
 }
@@ -666,6 +701,7 @@ function launchUml({ log = () => {}, network = true }) {
     return stopUmlExecution().then(() => launchUml({ log, network }));
   }
   if (readyPromise !== null) return readyPromise;
+  launchingPlan = plan;
   const wantNetwork = network && !!(plan.artifacts && plan.artifacts.networkReady);
   let beforeHandshake = false;
   readyPromise = (async () => {
@@ -821,6 +857,7 @@ function launchUml({ log = () => {}, network = true }) {
         log(`UML 会话退出：${error?.message ?? 'guest gone'}；会话与共享已释放，下条命令按需冷启动`);
         session = null;
         readyPromise = null;
+        launchingPlan = null;
         deadUntil = Date.now() + 30000;
         void backend.stop().finally(() => { if (backendInstance === backend) releaseShare(); });
       });
@@ -857,6 +894,7 @@ function launchUml({ log = () => {}, network = true }) {
       session = sess;
       armIdle();
       deadUntil = 0;
+      launchingPlan = null;
       return { session: sess, consoleFd: started.consoleFd };
     } catch (error) {
       if (backendInstance === backend) backendInstance = null;
@@ -867,6 +905,7 @@ function launchUml({ log = () => {}, network = true }) {
   })().catch((error) => {
     releaseShare();
     readyPromise = null;
+    launchingPlan = null;
     /* 第17轮：联网启动失败只在"确实请求过网络"时降级一次；关网也失败就如实抛出。 */
     if (wantNetwork && beforeHandshake && !networkRetryUsed) {
       networkRetryUsed = true;
@@ -893,6 +932,7 @@ function stopUmlExecution() {
     clearTimeout(idleTimer);
     releaseShare();
     readyPromise = null;
+    launchingPlan = null;
     deadUntil = 0;
   }).finally(() => { stoppingPromise = null; });
   return stoppingPromise;

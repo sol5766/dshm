@@ -51,6 +51,8 @@ const computerControl = require('./dshm-computer-control.cjs');
 const companion = require('./dshm-companion.cjs');
 // 耳机语音助手：耳机键听写→发送当前会话→自动播报（见 dshm-headset.cjs 头注）。
 const headset = require('./dshm-headset.cjs');
+// 问题反馈（2026-12-24）：只在本机抓取脱敏日志，飞书表单由用户自行填写上传（见 dshm-feedback.cjs 头注）。
+const feedback = require('./dshm-feedback.cjs');
 const floatingBall = require('./dshm-floating.cjs');
 // 远程连接：Hostkit 配对页与端到端隧道（自有实现，MIT/Apache）。
 const remotePc = require('./dshm-remote.cjs');
@@ -73,6 +75,9 @@ const browserCdp = require('./dshm-browser-cdp.cjs');
 const pcShellEnv = require('./dshm-pc-shell-env.cjs');
 const pcToolchain = require('./dshm-pc-toolchain.cjs');
 const pcDevecoEnv = require('./dshm-pc-deveco-env.cjs');
+// PC CLI 工具桥（2026-12-23）：aa/bm 包装器 → ArkTS cliManager.execCmd，保留 DSHM HAP token 权限。
+const cliBridge = require('./dshm-cli-bridge.cjs');
+const recovery = require('./dshm-recovery.cjs');
 // 需要独立 Node CLI 的插件（如 dsh-bili-whale）由启动期准备受控副本。
 // 只登记已确认会 spawn node 的插件，避免所有用户无端复制 100+ MB 运行时。
 const nodeRuntimeProvision = require('./node-runtime-provision.cjs');
@@ -950,14 +955,17 @@ try {
  * 【本块做什么】
  *   ① 10 秒采样 `/proc/self/status` 的 VmRSS 与 `/proc/meminfo` 的 MemAvailable，
  *      追加到 `files/diag-mem`（与 ArkTS 侧 `onMemoryLevel` 同一份文件，按行区分来源）；
- *   ② 越过阈值（RSS > 1600 MiB、MemAvailable < 384 MiB、external > 1024 MiB 或
- *      arrayBuffers > 768 MiB）时写 `files/diag-mem-critical` 并打告警；
- *   ③ 连续 N 个采样（默认 2）仍超限时主动走协作式请求停止 Host，避免整机被拖死；
- *      停止钩子尚未注册时 8 秒后强制退出保底（反馈 #6）。
+ *   ② 越过阈值时写 `files/diag-mem-critical` 并打告警；
+ *   ③ 只有**真实系统压力**（MemAvailable < 384 MiB、external > 1024 MiB、
+ *      arrayBuffers > 768 MiB）或“RSS > 1600 MiB 且 MemAvailable 已低于 1024 MiB”时，
+ *      连续 N 个采样（默认 3）才主动请求停止 Host；系统可用内存充足时 RSS 单指标只告警不杀
+ *      （2026-12-24 平板反馈：~12GB 设备常态 RSS 1.1–1.6GB，旧策略略超 1600 就杀造成误闪退）。
+ *      停止钩子尚未注册时 8 秒后保底退出（exit 0，不再以 exit 1 失败态强退触发整页重载）。
  *
  * 关掉：`DSHM_MEM_WATCH=off`。阈值可调：`DSHM_MEM_RSS_LIMIT_MIB` /
  * `DSHM_MEM_AVAIL_FLOOR_MIB` / `DSHM_MEM_EXTERNAL_LIMIT_MIB` /
- * `DSHM_MEM_ARRAYBUFFER_LIMIT_MIB` / `DSHM_MEM_STOP_SAMPLES`。
+ * `DSHM_MEM_ARRAYBUFFER_LIMIT_MIB` / `DSHM_MEM_RSS_AVAIL_GUARD_MIB` /
+ * `DSHM_MEM_STOP_SAMPLES`。
  */
 let requestMemoryStop = null;
 try {
@@ -981,7 +989,8 @@ try {
   const availFloor = Number(process.env.DSHM_MEM_AVAIL_FLOOR_MIB || '384');
   const externalLimit = Number(process.env.DSHM_MEM_EXTERNAL_LIMIT_MIB || '1024');
   const arrayBuffersLimit = Number(process.env.DSHM_MEM_ARRAYBUFFER_LIMIT_MIB || '768');
-  const stopSamples = Math.max(1, Math.trunc(Number(process.env.DSHM_MEM_STOP_SAMPLES || '2') || 2));
+  const rssAvailGuard = Number(process.env.DSHM_MEM_RSS_AVAIL_GUARD_MIB || '1024');
+  const stopSamples = Math.max(1, Math.trunc(Number(process.env.DSHM_MEM_STOP_SAMPLES || '3') || 3));
 
   /*
    * 读「还有没有等触发的定时任务」（2026-11-08，熄屏任务被冻结）。
@@ -1109,25 +1118,35 @@ try {
         fs.writeFileSync(path.join(HOME_DIR, 'workload.json'),
           JSON.stringify(workload, null, 2) + '\n', 'utf8');
       } catch (e) { /* 快照写失败不影响主流程；ArkTS 侧读不到就当 refs=0 */ }
-      const over = (rss !== null && rss > rssLimit)
-        || (avail !== null && avail < availFloor)
-        || (externalMiB !== null && externalMiB > externalLimit)
+      const rssHigh = rss !== null && rss > rssLimit;
+      const pressureByAvail = avail !== null && avail < availFloor;
+      const pressureByHeap = (externalMiB !== null && externalMiB > externalLimit)
         || (arrayBuffersMiB !== null && arrayBuffersMiB > arrayBuffersLimit);
+      /* RSS 是常驻集（含共享页/原生映射/worker），可用内存充足时只告警；只有系统真的吃紧
+         才把高 RSS 当危急。2026-12-24 实测平板 avail 3GB+ 时 rss 1602–1668 被旧策略误杀。 */
+      const pressureByRss = rssHigh && avail !== null && avail < rssAvailGuard;
+      const over = pressureByAvail || pressureByHeap || pressureByRss;
+      const warnOver = over || rssHigh;
+      if (!warnOver) {
+        overSamples = 0;
+        return;
+      }
+      const now = Date.now();
+      if (now - lastMemWarnAt > 30000) {
+        lastMemWarnAt = now;
+        diag('[dshm-host] 内存' + (over ? '告警' : '观测') + '：rss=' + (rss === null ? '?' : rss.toFixed(1))
+          + 'MiB avail=' + (avail === null ? '?' : avail.toFixed(0))
+          + 'MiB ext=' + (externalMiB === null ? '?' : externalMiB.toFixed(0))
+          + 'MiB ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0))
+          + 'MiB（阈值 rss>' + rssLimit + ' / avail<' + availFloor
+          + ' / ext>' + externalLimit + ' / ab>' + arrayBuffersLimit
+          + (over ? '）' : '；系统可用内存充足，RSS 单指标不触发停止，需 avail<' + rssAvailGuard + 'MiB 或堆外超限）'));
+      }
       if (!over) {
         overSamples = 0;
         return;
       }
       overSamples += 1;
-      const now = Date.now();
-      if (now - lastMemWarnAt > 30000) {
-        lastMemWarnAt = now;
-        diag('[dshm-host] 内存告警：rss=' + (rss === null ? '?' : rss.toFixed(1))
-          + 'MiB avail=' + (avail === null ? '?' : avail.toFixed(0))
-          + 'MiB ext=' + (externalMiB === null ? '?' : externalMiB.toFixed(0))
-          + 'MiB ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0))
-          + 'MiB（阈值 rss>' + rssLimit + ' / avail<' + availFloor
-          + ' / ext>' + externalLimit + ' / ab>' + arrayBuffersLimit + '）');
-      }
       if (memCriticalPath.length > 0 && now - lastCriticalAt > 60000) {
         lastCriticalAt = now;
         try {
@@ -1140,28 +1159,31 @@ try {
       }
       if (overSamples >= stopSamples && !memoryStopTriggered) {
         memoryStopTriggered = true;
+        const trigger = pressureByRss ? 'rss+low-avail' : pressureByAvail ? 'low-avail' : 'offheap';
         const reason = 'memory-critical rss=' + (rss === null ? '?' : rss.toFixed(1))
           + ' avail=' + (avail === null ? '?' : avail.toFixed(0))
           + ' ext=' + (externalMiB === null ? '?' : externalMiB.toFixed(0))
-          + ' ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0));
+          + ' ab=' + (arrayBuffersMiB === null ? '?' : arrayBuffersMiB.toFixed(0))
+          + ' trigger=' + trigger;
         diag('[dshm-host] 内存危急连续 ' + overSamples + ' 次，主动请求停止 Host 防止拖垮整机：' + reason);
         try {
           if (typeof requestMemoryStop === 'function') requestMemoryStop(reason);
         } catch (e) {
           diag('内存危急停止请求失败：' + String(e && e.message ? e.message : e));
         }
-        /* 协作式停止尚未就绪或关机钩子卡住时的最后保底：由 Node 自己退出。 */
+        /* 协作式停止尚未就绪或关机钩子卡住时的最后保底：由 Node 自己退出（正常退出码，避免失败态重建）。 */
         const force = setTimeout(() => {
           diagSync('!! 内存危急保底：强制退出 Host 进程（' + reason + '）');
-          try { ALLOW_EXIT = true; realExit(1); } catch (e) { /* ignore */ }
+          try { ALLOW_EXIT = true; realExit(0); } catch (e) { /* ignore */ }
         }, 8000);
         if (force !== undefined && typeof force.unref === 'function') force.unref();
       }
     }, 10000);
     if (timer !== undefined && typeof timer.unref === 'function') timer.unref();
-    diag('[dshm-host] 内存看门狗已安装（10s 采样；rss>' + rssLimit + 'MiB / avail<'
-      + availFloor + 'MiB / ext>' + externalLimit + 'MiB / ab>' + arrayBuffersLimit
-      + 'MiB；连续 ' + stopSamples + ' 次停止 Host；diag-mem=' + (memDiagPath || '(无 DSHM_HOME)') + '）');
+    diag('[dshm-host] 内存看门狗已安装（10s 采样；rss>' + rssLimit + 'MiB（仅当 avail<'
+      + rssAvailGuard + 'MiB 才计危急）/ avail<' + availFloor + 'MiB / ext>' + externalLimit
+      + 'MiB / ab>' + arrayBuffersLimit + 'MiB；连续 ' + stopSamples
+      + ' 次停止 Host；diag-mem=' + (memDiagPath || '(无 DSHM_HOME)') + '）');
   }
 } catch (e) {
   diag('内存看门狗安装失败（不阻塞启动）：' + (e && e.message));
@@ -1839,6 +1861,15 @@ const HOME_DIR = process.env.DSHM_HOME || (DSH_BASE.length > 0 ? path.join(DSH_B
 const SANDBOX_HOME = process.env.DSHM_SANDBOX_HOME || USER_DATA || HOME_DIR;
 const PORT = process.env.DSHM_PORT || '3120';
 const PROFILE = process.env.DSHM_PROFILE || 'ondevice';
+/*
+ * 恢复机制（2026-12-23）：RECOVERY_DIR 由 ArkTS 侧经 DSHM_RECOVERY_DIR 显式传入；
+ * 手动运行 Host 时回退到 <SANDBOX_HOME>/dsh/recovery。安全模式 = 环境变量 DSHM_SAFE_MODE=1
+ * 或恢复页写的 safe-mode.flag；Host 侧在安全模式只读隔离 safe home，不写健康快照。
+ */
+const RECOVERY_DIR = String(process.env.DSHM_RECOVERY_DIR
+  || (SANDBOX_HOME.length > 0 ? path.join(SANDBOX_HOME, 'dsh', 'recovery') : '')).trim();
+const SAFE_MODE = recovery.isSafeModeActive({ env: process.env, recoveryDir: RECOVERY_DIR });
+const RECOVERY_BASE_DIR = RECOVERY_DIR.length > 0 ? path.dirname(RECOVERY_DIR) : '';
 
 // 启动自愈只取首帧，用量回填逐帧迭代。遇到不完整的帧，保留此前的完整帧。
 const ZSTD_MAGIC = 0xfd2fb528;
@@ -2790,6 +2821,7 @@ function writeHostReady(authUrl) {
       token: token,
       port: Number(parsed.port),
       profile: PROFILE,
+      safeMode: SAFE_MODE,
       bootIdentity,
       pid: process.pid,
       startedAt: new Date().toISOString(),
@@ -5710,6 +5742,35 @@ function pyBridgeTimeoutSec(url) {
  *   POST /dshm-pc-env/refresh?token=...  重新捕获登录 shell 环境并重跑工具链探针
  * 手机/平板不注册、不暴露任何新面。
  */
+let PC_TOOLCHAIN_BG_PROBE = null;
+/**
+ * 立即发起 PC 工具链探针（单飞）。
+ *
+ * 旧接线只在 startupWork 空闲队列里做：Web UI 高频轮询 request/response 会持续
+ * 重置 idle 计时，导致 'pc-toolchain' 任务永远排不到，/dshm-pc-env/status 与
+ * host-ready.json 的 runtime.toolchain 长期为 null（实测 2026-12-24 上架审核）。
+ * READY 之后直接跑一次非阻塞探针；状态端点发现缺失时也可以兜底触发。
+ */
+function ensurePcToolchainProbe() {
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') return null;
+  if (PENDING_RUNTIME_PROBES.toolchain) return Promise.resolve(PENDING_RUNTIME_PROBES.toolchain);
+  if (PC_TOOLCHAIN_BG_PROBE !== null) return PC_TOOLCHAIN_BG_PROBE;
+  PC_TOOLCHAIN_BG_PROBE = Promise.resolve()
+    .then(() => pcToolchain.probeAndRecordPcToolchain({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      diag,
+      record: (value) => recordRuntimeProbe('toolchain', value),
+    }))
+    .catch((e) => {
+      diag('PC 工具链探针异常：' + String(e && e.message ? e.message : e).slice(0, 200));
+      return null;
+    })
+    .finally(() => { PC_TOOLCHAIN_BG_PROBE = null; });
+  return PC_TOOLCHAIN_BG_PROBE;
+}
+
 function registerPcEnvHttp(ctx) {
   if (process.env.DSHM_DEVICE_FORM !== 'desktop') return;
   if (!ctx || !ctx.webServer || typeof ctx.webServer.register !== 'function') return;
@@ -5748,6 +5809,8 @@ function registerPcEnvHttp(ctx) {
       if (request.method !== 'GET') { response.writeHead(405, { allow: 'GET' }); response.end(); return; }
       // 只读诊断（路径/版本/探针状态），与 /dshm-python/status 同口径不要求 token；
       // 会修改宿主环境并重跑探针的 /dshm-pc-env/refresh 仍要求宿主 token。
+      // 若首次启动探针还未落盘，这里非阻塞兜底触发（不阻塞本次响应）。
+      if (!PENDING_RUNTIME_PROBES.toolchain) void ensurePcToolchainProbe();
       send(response, 200, {
         ok: true,
         form: 'desktop',
@@ -6008,6 +6071,7 @@ function registerBrowserBridge(ctx) {
             available: cdpStatus.available === true,
             port: cdpStatus.port,
             browser: typeof cdpStatus.browser === 'string' ? cdpStatus.browser : '',
+            haitaiVersion: typeof cdpStatus.haitaiVersion === 'string' ? cdpStatus.haitaiVersion : '',
             protocolVersion: typeof cdpStatus.protocolVersion === 'string' ? cdpStatus.protocolVersion : '',
             pageCount: Number(cdpStatus.pageCount) || 0,
             ...(typeof cdpStatus.error === 'string' && cdpStatus.error.length > 0
@@ -6020,6 +6084,39 @@ function registerBrowserBridge(ctx) {
             cdp: cdpSafe,
             arkweb: { available: ark.available === true, active: ark.active === true },
           });
+        } catch (e) {
+          pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
+        }
+      },
+    });
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/dshm-browser/launch',
+      auth: 'anonymous',
+      handler: async (request, response) => {
+        try {
+          const remote = String((request.socket && request.socket.remoteAddress) || '');
+          if (!/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(remote)) {
+            pyBridgeSendJson(response, 403, { ok: false, error: 'loopback only' });
+            return;
+          }
+          if (request.method !== 'POST') {
+            pyBridgeSendJson(response, 405, { ok: false, error: 'POST only' });
+            return;
+          }
+          if (!desktopForm) {
+            pyBridgeSendJson(response, 200, { ok: false, error: '仅 PC / 2in1 形态支持启动海泰浏览器' });
+            return;
+          }
+          const before = await browserCdpBackend.status();
+          if (before.available === true) {
+            pyBridgeSendJson(response, 200, { ok: true, alreadyConnected: true });
+            return;
+          }
+          const launchUrl = String(process.env.DSHM_BROWSER_LAUNCH_URL || 'https://example.com/');
+          const bundle = String(process.env.DSHM_BROWSER_BUNDLE || 'com.haitai.htbrowser');
+          const launched = await requestOpenLinkViaQueue(launchUrl, bundle, 8000);
+          pyBridgeSendJson(response, 200, launched);
         } catch (e) {
           pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
         }
@@ -6100,6 +6197,55 @@ function registerBrowserBridge(ctx) {
  * 立刻回 ok 会把失败藏到下一步（模型只看到"扩展没回连"），所以这里等到 `.done/.fail`
  * 或超时，把真实结果如实带回去。
  */
+async function requestOpenLinkViaQueue(target, bundle, timeoutMs) {
+  const QUEUE_DIR_NAME = 'open-link';
+  const id = `ol-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
+  const dir = path.join(HOME_DIR, QUEUE_DIR_NAME);
+  fs.mkdirSync(dir, { recursive: true });
+  const reqPath = path.join(dir, `${id}.req`);
+  const tmpPath = path.join(dir, `${id}.wreq`);
+  fs.writeFileSync(tmpPath, JSON.stringify({
+    url: target,
+    ...bundle.length > 0 ? { bundle } : {},
+    requestedAt: Date.now(),
+  }), 'utf8');
+  fs.renameSync(tmpPath, reqPath);   // 原子落位：壳层只会看到完整的 .req
+  const deadline = Date.now() + timeoutMs;
+  let result = null;
+  while (Date.now() < deadline) {
+    const donePath = path.join(dir, `${id}.done`);
+    const failPath = path.join(dir, `${id}.fail`);
+    if (fs.existsSync(donePath)) {
+      result = { ok: true, detail: 'launched', id };
+      break;
+    }
+    if (fs.existsSync(failPath)) {
+      let why = 'openLink 未被系统受理';
+      try {
+        const parsed = JSON.parse(fs.readFileSync(failPath, 'utf8'));
+        if (parsed && typeof parsed.error === 'string' && parsed.error.length > 0) why = parsed.error;
+      } catch { /* 读不到就用手头的默认文案 */ }
+      result = { ok: false, error: why, id };
+      break;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  for (const suffix of ['.req', '.done', '.fail', '.wreq']) {
+    try {
+      fs.unlinkSync(path.join(dir, `${id}${suffix}`));
+    } catch { /* 不存在即已清理 */ }
+  }
+  if (result === null) {
+    return {
+      ok: false,
+      id,
+      error: `壳层在 ${timeoutMs} ms 内没有回执（外开桥未运行？见 files/open-link-bridge-heartbeat）`,
+    };
+  }
+  return result;
+}
+
 function registerOpenLinkEndpoint(ctx, onLaunched) {
   try {
     if (!browserAutomationEnabled()) {
@@ -6110,7 +6256,6 @@ function registerOpenLinkEndpoint(ctx, onLaunched) {
       diag('外开桥端点：ctx.webServer 不可用，跳过注册');
       return;
     }
-    const QUEUE_DIR_NAME = 'open-link';
     ctx.webServer.register({
       kind: 'exact',
       path: '/dshm-open-link',
@@ -6138,51 +6283,8 @@ function registerOpenLinkEndpoint(ctx, onLaunched) {
           const timeoutMs = Number.isFinite(timeoutSecRaw)
             ? Math.min(20000, Math.max(1000, Math.trunc(timeoutSecRaw * 1000)))
             : 8000;
-          const id = `ol-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
-          const dir = path.join(HOME_DIR, QUEUE_DIR_NAME);
-          fs.mkdirSync(dir, { recursive: true });
-          const reqPath = path.join(dir, `${id}.req`);
-          const tmpPath = path.join(dir, `${id}.wreq`);
-          fs.writeFileSync(tmpPath, JSON.stringify({
-            url: target,
-            ...bundle.length > 0 ? { bundle } : {},
-            requestedAt: Date.now(),
-          }), 'utf8');
-          fs.renameSync(tmpPath, reqPath);   // 原子落位：壳层只会看到完整的 .req
-          const deadline = Date.now() + timeoutMs;
-          let result = null;
-          while (Date.now() < deadline) {
-            const donePath = path.join(dir, `${id}.done`);
-            const failPath = path.join(dir, `${id}.fail`);
-            if (fs.existsSync(donePath)) {
-              result = { ok: true, detail: 'launched' };
-              break;
-            }
-            if (fs.existsSync(failPath)) {
-              let why = 'openLink 未被系统受理';
-              try {
-                const parsed = JSON.parse(fs.readFileSync(failPath, 'utf8'));
-                if (parsed && typeof parsed.error === 'string' && parsed.error.length > 0) why = parsed.error;
-              } catch { /* 读不到就用手头的默认文案 */ }
-              result = { ok: false, error: why };
-              break;
-            }
-            // eslint-disable-next-line no-await-in-loop
-            await new Promise((resolve) => setTimeout(resolve, 150));
-          }
-          for (const suffix of ['.req', '.done', '.fail', '.wreq']) {
-            try {
-              fs.unlinkSync(path.join(dir, `${id}${suffix}`));
-            } catch { /* 不存在即已清理 */ }
-          }
-          if (result === null) {
-            pyBridgeSendJson(response, 200, {
-              ok: false,
-              id,
-              error: `壳层在 ${timeoutMs} ms 内没有回执（外开桥未运行？见 files/open-link-bridge-heartbeat）`,
-            });
-            return;
-          }
+          const result = await requestOpenLinkViaQueue(target, bundle, timeoutMs);
+          const id = result.id;
           // 成功拉起 ⇒ 武装"任务结束自动关闭"（只对这次拉起生效；用户自己的浏览器不经过这里）。
           if (result.ok === true && typeof onLaunched === 'function') {
             try {
@@ -6191,7 +6293,7 @@ function registerOpenLinkEndpoint(ctx, onLaunched) {
               diag('open-link: onLaunched 回调失败：' + String(e && e.message ? e.message : e));
             }
           }
-          pyBridgeSendJson(response, 200, { ...result, id });
+          pyBridgeSendJson(response, 200, result);
         } catch (e) {
           pyBridgeSendJson(response, 200, { ok: false, error: String(e && e.message ? e.message : e) });
         }
@@ -8838,6 +8940,27 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
     diag(`子进程 Node 库环境设置失败（忽略）：${String(e && e.message ? e.message : e)}`);
   }
   /*
+   * CLI 工具桥包装器（2026-12-23，仅 desktop）：在 busybox bin 前置生成 aa/bm 包装器，
+   * 由随包 Node 客户端写入 <filesDir>/cli-bridge/request.json，交给 ArkTS 侧
+   * CliToolBridge 调 cliManager.execCmd 执行。必须放在 Node 库环境设置之后，
+   * 保证包装器调起的 bin/node 子进程能继承 DSHM_NODE_LIBNODE / LD_LIBRARY_PATH。
+   */
+  if (process.env.DSHM_DEVICE_FORM === 'desktop' && binDir.length > 0) {
+    try {
+      const cliBridgeStatus = cliBridge.installCliBridge({
+        env: process.env,
+        binDir,
+        hostReadyPath: path.join(HOME_DIR, 'host-ready.json'),
+        diag,
+      });
+      if (!cliBridgeStatus.ok && !cliBridgeStatus.skipped) {
+        diag(`CLI bridge wrappers：生成失败（忽略）：${cliBridgeStatus.error || 'bin/node 不可执行'}`);
+      }
+    } catch (e) {
+      diag(`CLI bridge wrappers：异常（忽略）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+    }
+  }
+  /*
    * Codex 子智能体 CODEX_HOME 启动期自愈（P0-2，docs/267）
    *
    * 【为什么需要第二次兜底】安装器打补丁时已补 mkdir（对**新装**生效）；但设备上
@@ -9348,6 +9471,31 @@ function ensureProfile() {
     fs.copyFileSync(path.join(src, name), path.join(dest, name));
   }
   userRows.composeUserRows(dest, { log, diag, profile: PROFILE, prevPatchText, validatePatch });
+  /*
+   * 手机档没有可用的 Codex 原生运行时（@openai/codex 依赖鸿蒙无法执行的平台二进制），
+   * 插件加载正常但真实调用 subagent_codex 在 initialize 阶段必然失败（2026-12-24 上架审核）。
+   * 仅手机档在 profile patch 末尾禁用 provider 与对应工具入口；PC 的 brew Codex 不受影响。
+   */
+  if (String(process.env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'phone') {
+    try {
+      const codexManifest = path.join(dest, 'node_modules', '@deepseek-ai', 'dsh-subagent-codex', 'package.json');
+      const destPkgForCodex = JSON.parse(fs.readFileSync(destPkg, 'utf8'));
+      const codexBundles = destPkgForCodex && destPkgForCodex.dsh && destPkgForCodex.dsh.profile
+        ? destPkgForCodex.dsh.profile.bundles : [];
+      if (fs.existsSync(codexManifest) && Array.isArray(codexBundles)
+          && codexBundles.includes('@deepseek-ai/dsh-subagent-codex')) {
+        const patchFile = path.join(dest, 'cordis.patch.yml');
+        const marker = '# DSHM 手机档禁用 Codex 子代理（无原生运行时）';
+        const existing = fs.existsSync(patchFile) ? fs.readFileSync(patchFile, 'utf8') : '';
+        if (!existing.includes(marker)) {
+          fs.appendFileSync(patchFile, `\n${marker}\n- id: subagent-codex\n  disabled: true\n- id: tool-subagent-codex\n  disabled: true\n`, 'utf8');
+          log('手机档：已禁用不可用的 Codex 子代理入口（subagent_codex）');
+        }
+      }
+    } catch (e) {
+      diag('手机档禁用 Codex 子代理入口失败（忽略）：' + String(e && e.message ? e.message : e));
+    }
+  }
   // 【依赖预检（D27 根因第二落点）】profile package.json 的 dependencies 是
   // dsh loader 的 include 源（dsh-app-boot 的 resolveModuleFallbackEntries），
   // 且 package.json 刻意不被种子覆盖 ⇒ 脏行（旧版 mergeDependencies 写入的
@@ -9559,7 +9707,10 @@ async function start() {
     return;
   }
   stage('BOOT_10_ENV_READY',
-    `core=${CORE_DIR} home=${HOME_DIR} sandbox=${SANDBOX_HOME} port=${PORT} profile=${PROFILE}`);
+    `core=${CORE_DIR} home=${HOME_DIR} sandbox=${SANDBOX_HOME} port=${PORT} profile=${PROFILE} safeMode=${SAFE_MODE ? '1' : '0'}`);
+  if (SAFE_MODE) {
+    diag('安全模式：DSHM_SAFE_MODE=1（隔离 home/profile，不读用户配置，不写恢复快照）');
+  }
   const cliLibDir = path.join(CORE_DIR, 'node_modules', '@deepseek-ai', 'dsh', 'lib');
   if (!fs.existsSync(cliLibDir)) {
     fail('核心树里找不到 dsh CLI：' + cliLibDir);
@@ -9888,6 +10039,35 @@ async function start() {
     }
   } else {
     diag('设备操控：PC 已改用原生 CUA，HDC 本机通道停用（代码保留备份）');
+    /* 但 aa/bm 的只读查询/调试子命令复用已授权的本机 hdcd shell（不开放通用 shell 给页面）。 */
+    try {
+      cliBridge.registerCliShellHttp(ctx, { home: HOME_DIR, diag });
+    } catch (e) {
+      diag('CLI bridge 本机 hdcd 通道：注册异常 ' + String(e && e.message ? e.message : e));
+    }
+  }
+  /*
+   * P2-1 Fast Pilot（仅 entry/2in1）：执行模式下的简单短指令快车道。
+   * 注册期零副作用；由伴随在 drive 模式下按需调用，失败/歧义回退 DSH Agent。
+   */
+  let computerControlBridge = null;
+  let fastPilotBridge = null;
+  try {
+    fastPilotBridge = require('./dshm-fast-pilot.cjs').registerFastPilot(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      diag,
+      callTool: (toolName, args) => {
+        if (computerControlBridge === null || typeof computerControlBridge.callTool !== 'function') {
+          const error = new Error('电脑控制服务尚未就绪');
+          error.code = 'not_ready';
+          return Promise.reject(error);
+        }
+        return computerControlBridge.callTool(toolName, args);
+      },
+    });
+  } catch (e) {
+    diag('Fast Pilot：注册异常 ' + String(e && e.message ? e.message : e));
   }
   /*
    * 语音/屏幕伴随（2026-12-22，仅 entry 2in1）：先注册，把只读门禁交给 CUA；
@@ -9895,9 +10075,29 @@ async function start() {
    */
   let companionBridge = null;
   try {
-    companionBridge = companion.registerCompanion(ctx, { home: HOME_DIR, workspace: WORKSPACE_DIR, diag });
+    companionBridge = companion.registerCompanion(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      diag,
+      fastPilot: fastPilotBridge,
+    });
   } catch (e) {
-    diag('语音伴随：注册异常 ' + String(e && e.message ? e.message : e));
+    diag('MOSS：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  /*
+   * 实时屏幕视觉（2026-12-25，仅 entry/2in1）：在伴随注册之后接线。
+   * 模块内部自行判定形态是否支持；默认关闭——注册期零副作用（不采样、不读 host-ready、
+   * 不发模型请求），只有悬浮条显式 start 后才启动录制。异常只 diag，不影响启动。
+   */
+  let liveVisionBridge = null;
+  try {
+    liveVisionBridge = require('./dshm-live-vision.cjs').registerLiveVision(ctx, {
+      home: HOME_DIR,
+      workspace: WORKSPACE_DIR,
+      diag,
+    });
+  } catch (e) {
+    diag('实时视觉：注册异常 ' + String(e && e.message ? e.message : e));
   }
   /* 耳机语音助手（2026-12-23，三端）：/dshm-headset/status|control。 */
   try {
@@ -9905,13 +10105,30 @@ async function start() {
   } catch (e) {
     diag('耳机语音：注册异常 ' + String(e && e.message ? e.message : e));
   }
+  /* 问题反馈（2026-12-23，三端）：/dshm-feedback/status|prepare|submit。 */
+  try {
+    feedback.registerFeedback(ctx, {
+      home: HOME_DIR,
+      sandboxHome: SANDBOX_HOME,
+      workspace: WORKSPACE_DIR,
+      diag,
+    });
+  } catch (e) {
+    diag('问题反馈：注册异常 ' + String(e && e.message ? e.message : e));
+  }
   /* 电脑控制 CUA（2026-12-16，仅 2in1）：/dshm-computer-control/{status,settings,tool}。 */
   try {
-    computerControl.registerComputerControl(ctx, {
+    computerControlBridge = computerControl.registerComputerControl(ctx, {
       home: HOME_DIR,
       diag,
       companionGate: companionBridge && typeof companionBridge.toolGate === 'function'
         ? companionBridge.toolGate : undefined,
+      onToolCall: liveVisionBridge && typeof liveVisionBridge.noteCuaToolCall === 'function'
+        ? (toolName, args) => liveVisionBridge.noteCuaToolCall(toolName, args)
+        : undefined,
+      liveFrameProvider: liveVisionBridge && typeof liveVisionBridge.latestConfirmedFrame === 'function'
+        ? () => liveVisionBridge.latestConfirmedFrame()
+        : undefined,
     });
   } catch (e) {
     diag('电脑控制：注册异常 ' + String(e && e.message ? e.message : e));
@@ -10036,6 +10253,28 @@ async function start() {
     authUrl: readHostReadyUrl(),
   }));
   log('Host 已就绪，端口 ' + ctx.webServer.port);
+  /*
+   * 恢复快照（P1/P2）：仅在 ondevice 正常启动且非安全模式时写入。快照包含
+   * state.json / profile 声明式配置 / home cordis.patch.yml；失败只 diag，不影响启动。
+   */
+  if (!SAFE_MODE && PROFILE === 'ondevice' && RECOVERY_DIR.length > 0 && RECOVERY_BASE_DIR.length > 0) {
+    try {
+      const rec = recovery.recordHealthyStart({
+        recoveryDir: RECOVERY_DIR,
+        baseDir: RECOVERY_BASE_DIR,
+        homeDir: path.join(RECOVERY_BASE_DIR, 'home'),
+        profileDir: path.join(RECOVERY_BASE_DIR, 'home', 'profiles', PROFILE),
+        coreVersion: meta && typeof meta.coreVersion === 'string' ? meta.coreVersion : '',
+        reason: 'host-ready',
+        diag,
+      });
+      if (rec && rec.changed) {
+        diag('恢复健康快照：已更新 last-good / checkpoints（slot-1）');
+      }
+    } catch (e) {
+      diag('恢复健康快照异常（不影响启动）：' + String(e && e.message ? e.message : e));
+    }
+  }
   /* 【第17轮 D3】READY 之后补一份普通启动摘要（阶段耗时 / loader 失败条目 / UML 降级）。
      放在 markReady 之后、延后队列里：不占首屏临界路径，也绝不影响 READY 语义。 */
   const readyElapsedMs = Date.now() - BOOT_T0;
@@ -10051,6 +10290,8 @@ async function start() {
     }));
   }
   startupWork.markReady();
+  /* READY 后独立触发工具链探针，不再依赖 startupWork 空闲窗口（见 ensurePcToolchainProbe）。 */
+  void ensurePcToolchainProbe();
   /*
    * 持久解析缓存落盘检查点：到这里模块图已装载完毕（BOOT_50 之后、核心树全部
    * import 已发生），本轮采集的解析结果已完整 —— 现在落一次盘，之后即使进程被

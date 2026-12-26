@@ -1038,3 +1038,13 @@
         codex:
           enabled: false
 
+# 模型图像能力声明（2026-12-24 上架审核）：DeepSeek Account 的 deepseek-flash 实际支持
+# 图像输入（核心 DEFAULT_MODELS 如此声明），但在线 /models 列表可能未带 image 或只报文本，
+# 导致 read_image / 截图附件被误判为“model does not declare image input”。显式覆盖 modality。
+- id: llm-deepseek-account
+  config:
+    modelOverrides:
+      deepseek-flash:
+        inputModalities:
+          - text
+          - image

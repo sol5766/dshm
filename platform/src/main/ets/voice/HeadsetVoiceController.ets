@@ -36,6 +36,8 @@ const POLL_MS: number = 500;
 const HEARTBEAT_MS: number = 2500;
 const ROUTE_GUARD_MS: number = 1200;
 const MAX_TTS_CHARS: number = 6000;
+/** 引擎启动前最多暂存的预录音频（3 秒，16k/单声道/S16LE，避免首字被丢弃）。 */
+const MAX_PREROLL_BYTES: number = 96000;
 
 export interface HeadsetVoiceStatus {
   supported: boolean;
@@ -130,6 +132,9 @@ export class HeadsetVoiceController {
   private capturer: audio.AudioCapturer | undefined = undefined;
   private pendingPcm: Uint8Array = new Uint8Array(0);
   private feedWork: Promise<void> = Promise.resolve();
+  private speechReady: boolean = false;
+  private drainingPcm: boolean = false;
+  private micGranted: boolean = false;
   private maxRecordTimer: number = -1;
   private starting: boolean = false;
 
@@ -209,7 +214,7 @@ export class HeadsetVoiceController {
       return;
     }
     this.error = '';
-    const granted: boolean = await this.ensureMicPermission();
+    const granted: boolean = await this.ensureMicReady();
     if (!granted) {
       this.setError('需要麦克风权限才能使用耳机语音');
       return;
@@ -511,6 +516,18 @@ export class HeadsetVoiceController {
     }
   }
 
+  /** 同一进程内已授予就直接复用，避免每次按键都再走一次权限请求 IPC。 */
+  private async ensureMicReady(): Promise<boolean> {
+    if (this.micGranted) {
+      return true;
+    }
+    const granted: boolean = await this.ensureMicPermission();
+    if (granted) {
+      this.micGranted = true;
+    }
+    return granted;
+  }
+
   private async makeWantAgent(): Promise<WantAgent | undefined> {
     const ctx = this.ctx;
     if (ctx === undefined) {
@@ -702,7 +719,7 @@ export class HeadsetVoiceController {
     if (!this.enabled || this.phase !== 'idle') {
       return;
     }
-    const granted: boolean = await this.ensureMicPermission();
+    const granted: boolean = await this.ensureMicReady();
     if (!granted) {
       this.setError('需要麦克风权限才能听写');
       return;
@@ -720,31 +737,9 @@ export class HeadsetVoiceController {
     this.publish();
     void this.postPhase('listening');
     this.log('listening start');
+    const startedAt: number = Date.now();
     try {
-      this.recordingTaskId = await this.acquireTask('recording');
-      if (this.phase !== 'listening') {
-        this.starting = false;
-        await this.releaseTask('recording');
-        return;
-      }
-      const rec: HeadsetSpeechRecognizer = new HeadsetSpeechRecognizer(
-        (text: string, _final: boolean): void => {
-          if (this.phase === 'listening' && text.length > 0) {
-            this.userText = text;
-          }
-        },
-        (state: string, detail: string): void => {
-          this.log(`speech ${state} ${detail}`);
-        });
-      this.speech = rec;
-      await rec.start();
-      if (this.phase !== 'listening') {
-        this.starting = false;
-        rec.cancel();
-        this.speech = undefined;
-        await this.releaseTask('recording');
-        return;
-      }
+      /* 录音与语音引擎并行启动：录音先跑起来，引擎初始化期间 PCM 进预录缓冲，避免用户开口前 2-4 个字被丢掉。 */
       const options: audio.AudioCapturerOptions = {
         streamInfo: {
           samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000,
@@ -757,20 +752,44 @@ export class HeadsetVoiceController {
           capturerFlags: 0
         }
       } as audio.AudioCapturerOptions;
-      const cap: audio.AudioCapturer = await audio.createAudioCapturer(options);
+      const taskWork: Promise<number> = this.acquireTask('recording');
+      const rec: HeadsetSpeechRecognizer = new HeadsetSpeechRecognizer(
+        (text: string, _final: boolean): void => {
+          if (this.phase === 'listening' && text.length > 0) {
+            this.userText = text;
+          }
+        },
+        (state: string, detail: string): void => {
+          this.log(`speech ${state} ${detail}`);
+        });
+      this.speech = rec;
+      this.speechReady = false;
+      this.drainingPcm = false;
+      this.pendingPcm = new Uint8Array(0);
+      this.feedWork = Promise.resolve();
+      const speechWork: Promise<void> = rec.start();
+      speechWork.catch((_e: Object): void => {});
+      const capWork: Promise<audio.AudioCapturer> = audio.createAudioCapturer(options);
+      this.recordingTaskId = await taskWork;
       if (this.phase !== 'listening') {
         this.starting = false;
-        try {
-          await cap.release();
-        } catch (_e) { /* ignore */ }
+        rec.cancel();
+        this.speech = undefined;
+        capWork.then((c: audio.AudioCapturer): void => { c.release().catch((_e: Object): void => {}); },
+          (): void => {});
+        await this.releaseTask('recording');
+        return;
+      }
+      const cap: audio.AudioCapturer = await capWork;
+      if (this.phase !== 'listening') {
+        this.starting = false;
+        try { await cap.release(); } catch (_e) { /* ignore */ }
         rec.cancel();
         this.speech = undefined;
         await this.releaseTask('recording');
         return;
       }
       this.capturer = cap;
-      this.pendingPcm = new Uint8Array(0);
-      this.feedWork = Promise.resolve();
       cap.on('readData', (buf: ArrayBuffer): void => {
         if (this.capturer !== cap) {
           return;
@@ -778,11 +797,28 @@ export class HeadsetVoiceController {
         this.onPcm(buf);
       });
       await cap.start();
+      const captureMs: number = Date.now() - startedAt;
       if (this.phase !== 'listening') {
         this.starting = false;
         await this.stopCapturer();
+        rec.cancel();
+        this.speech = undefined;
+        await this.releaseTask('recording');
         return;
       }
+      await speechWork;
+      if (this.phase !== 'listening') {
+        this.starting = false;
+        await this.stopCapturer();
+        rec.cancel();
+        this.speech = undefined;
+        await this.releaseTask('recording');
+        return;
+      }
+      this.speechReady = true;
+      const buffered: number = this.pendingPcm.length;
+      this.kickPcmDrain();
+      this.log(`listening ready capture=${captureMs}ms speech=${Date.now() - startedAt}ms buffered=${buffered}B`);
       this.maxRecordTimer = setTimeout((): void => {
         this.maxRecordTimer = -1;
         if (this.phase === 'listening' && !this.starting) {
@@ -794,6 +830,7 @@ export class HeadsetVoiceController {
       const err = e as BusinessError;
       this.log(`listening start failed code=${String(err.code)} message=${String(err.message)}`);
       this.starting = false;
+      this.micGranted = false;
       this.cancelListeningInternal();
       await this.releaseTask('recording');
       if (this.enabled) {
@@ -815,18 +852,42 @@ export class HeadsetVoiceController {
     merged.set(this.pendingPcm, 0);
     merged.set(incoming, this.pendingPcm.length);
     this.pendingPcm = merged;
-    while (this.pendingPcm.length >= CHUNK_BYTES) {
-      const chunk: Uint8Array = new Uint8Array(CHUNK_BYTES);
-      chunk.set(this.pendingPcm.subarray(0, CHUNK_BYTES), 0);
-      this.pendingPcm = this.pendingPcm.slice(CHUNK_BYTES);
-      const rec = this.speech;
-      if (rec === undefined) {
-        break;
+    if (!this.speechReady) {
+      if (this.pendingPcm.length > MAX_PREROLL_BYTES) {
+        this.pendingPcm = this.pendingPcm.slice(this.pendingPcm.length - MAX_PREROLL_BYTES);
       }
-      this.feedWork = this.feedWork
-        .then((): Promise<void> => rec.appendPcm(chunk))
-        .catch((_e: Object): void => {});
+      return;
     }
+    this.kickPcmDrain();
+  }
+
+  /** 把预录缓冲 + 实时 PCM 按 640B/20ms 块串行送入语音引擎。 */
+  private kickPcmDrain(): void {
+    const rec: HeadsetSpeechRecognizer | undefined = this.speech;
+    if (!this.speechReady || this.drainingPcm || rec === undefined) {
+      return;
+    }
+    this.drainingPcm = true;
+    const run = async (): Promise<void> => {
+      try {
+        while (this.speechReady && this.speech === rec && this.pendingPcm.length >= CHUNK_BYTES) {
+          const chunk: Uint8Array = new Uint8Array(CHUNK_BYTES);
+          chunk.set(this.pendingPcm.subarray(0, CHUNK_BYTES), 0);
+          this.pendingPcm = this.pendingPcm.slice(CHUNK_BYTES);
+          const backlog: boolean = this.pendingPcm.length >= CHUNK_BYTES;
+          await rec.appendPcm(chunk);
+          /* 预录回放时稍作节流，避免短时间把数百毫秒音频一次性灌给引擎。 */
+          if (backlog) {
+            await sleep(4);
+          }
+        }
+      } finally {
+        this.drainingPcm = false;
+      }
+    };
+    this.feedWork = this.feedWork.then(run).catch((_e: Object): void => {
+      this.drainingPcm = false;
+    });
   }
 
   private async stopCapturer(): Promise<void> {
@@ -867,6 +928,8 @@ export class HeadsetVoiceController {
     }
     this.pendingPcm = new Uint8Array(0);
     this.feedWork = Promise.resolve();
+    this.speechReady = false;
+    this.drainingPcm = false;
   }
 
   private async finishListening(): Promise<void> {
@@ -884,10 +947,17 @@ export class HeadsetVoiceController {
     await this.stopCapturer();
     await this.releaseTask('recording');
     const rec = this.speech;
-    this.speech = undefined;
     let text: string = '';
     if (rec !== undefined) {
       try {
+        /* 收尾时把不足 640B 的尾包补零后送入，避免最后半个字/尾音被截断。 */
+        if (this.speechReady && this.pendingPcm.length > 0) {
+          const paddedLen: number = Math.ceil(this.pendingPcm.length / CHUNK_BYTES) * CHUNK_BYTES;
+          const padded: Uint8Array = new Uint8Array(paddedLen);
+          padded.set(this.pendingPcm, 0);
+          this.pendingPcm = padded;
+          this.kickPcmDrain();
+        }
         await this.feedWork;
         text = await rec.finish(8000);
       } catch (e) {
@@ -896,6 +966,9 @@ export class HeadsetVoiceController {
         rec.release();
       }
     }
+    this.speech = undefined;
+    this.speechReady = false;
+    this.drainingPcm = false;
     const clean: string = text.trim();
     if (clean.length === 0) {
       if (this.enabled) {

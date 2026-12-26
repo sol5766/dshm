@@ -619,6 +619,19 @@ window.__ModuleLoader__.load({
 					const timer = setInterval(() => { void tick(); }, 4000);
 					return () => { active = false; clearInterval(timer); };
 				}, []);
+				const waitConnected = async (budgetMs) => {
+					const deadline = Date.now() + budgetMs;
+					while (Date.now() < deadline) {
+						await new Promise((resolve) => setTimeout(resolve, 500));
+						const r = await readInfo();
+						if (r.response.ok && r.result && r.result.ok === true
+							&& r.result.cdp && r.result.cdp.available === true) {
+							setInfo(r.result);
+							return r.result;
+						}
+					}
+					return null;
+				};
 				const test = async () => {
 					if (busy) return;
 					setBusy(true);
@@ -629,12 +642,37 @@ window.__ModuleLoader__.load({
 							throw new Error(String((r.result && r.result.error) || ('HTTP ' + r.response.status)));
 						}
 						setInfo(r.result);
-						const cdp = r.result.cdp && typeof r.result.cdp === 'object' ? r.result.cdp : null;
-						if (cdp && cdp.available === true) {
-							setNote('连接正常：已连接海泰浏览器（' + String(cdp.browser || 'Chromium') + '，' + String(cdp.pageCount || 0) + ' 个标签页）');
+						let cdp = r.result.cdp && typeof r.result.cdp === 'object' ? r.result.cdp : null;
+						if (!(cdp && cdp.available === true)) {
+							setNote('未检测到海泰浏览器，正在冷启动…');
+							const launchResponse = await fetch('/dshm-browser/launch', { method: 'POST', cache: 'no-store' });
+							let launchResult = null;
+							try { launchResult = await launchResponse.json(); } catch (_) { launchResult = null; }
+							if (!launchResponse.ok || !launchResult || launchResult.ok !== true) {
+								throw new Error(String((launchResult && launchResult.error) || ('HTTP ' + launchResponse.status)));
+							}
+							if (launchResult.alreadyConnected !== true) {
+								setNote('已请求启动海泰浏览器，等待调试端口就绪…');
+								const connected = await waitConnected(20000);
+								if (!connected) {
+									const latest = await readInfo();
+									const latestCdp = latest.result && latest.result.cdp && typeof latest.result.cdp === 'object'
+										? latest.result.cdp : null;
+									const why = latestCdp && latestCdp.error ? ('（' + String(latestCdp.error) + '）') : '';
+									setNote('已请求启动海泰浏览器，但 20 秒内未检测到 CDP' + why + '；请确认海泰浏览器已打开后重试。');
+									return;
+								}
+								cdp = connected.cdp && typeof connected.cdp === 'object' ? connected.cdp : cdp;
+							}
+						}
+						const current = cdp || {};
+						if (current.available === true) {
+							setNote('连接正常：已连接海泰浏览器（' + String(current.browser || 'Chromium')
+								+ (current.haitaiVersion ? '，海泰 ' + String(current.haitaiVersion) : '')
+								+ '，' + String(current.pageCount || 0) + ' 个标签页）');
 						} else {
-							const why = cdp && cdp.error ? ('（' + String(cdp.error) + '）') : '';
-							setNote('未检测到海泰浏览器 CDP' + why + '：请先打开海泰浏览器，再点「连接测试」。');
+							const why = current.error ? ('（' + String(current.error) + '）') : '';
+							setNote('未检测到海泰浏览器 CDP' + why + '，请稍后重试。');
 						}
 					} catch (error) {
 						setNote('连接测试失败：' + String(error && error.message ? error.message : error));
@@ -646,29 +684,32 @@ window.__ModuleLoader__.load({
 				const cdp = info && info.cdp && typeof info.cdp === 'object' ? info.cdp : null;
 				const cdpReady = !!(cdp && cdp.available === true);
 				const browser = cdp && typeof cdp.browser === 'string' ? cdp.browser : '';
+				const haitaiVersion = cdp && typeof cdp.haitaiVersion === 'string' ? cdp.haitaiVersion : '';
 				return HCard({
 					title: '浏览器（海泰直连）',
 					children: [
 						jsx('p', { className: 'dshm-cardNote', style: { paddingTop: 14 } },
-							'PC 端浏览器自动化由海泰浏览器内置调试接口（CDP 127.0.0.1:9222）直接驱动，与官方 HT Web Agent 使用同一条能力通路，不需要再安装或加载扩展；移动端仍使用应用内浏览器。'),
+							'PC 端浏览器自动化由海泰浏览器内置调试接口（CDP 127.0.0.1:9222）直接驱动，已对齐 HT Web Agent 的动作集（前进/后退/刷新、查找、悬停、滚动、按键、下拉选择、文本选择、HTML、等待、文件上传、JS 对话框、多标签与整页截图），不需要再安装或加载扩展；移动端仍使用应用内浏览器。'),
 						...(supported ? [
 							HRow({
 								title: '海泰浏览器',
 								desc: cdpReady
-									? ('已连接：' + browser + '，当前 ' + String(cdp.pageCount || 0) + ' 个标签页。首次使用请保持海泰浏览器处于打开状态。')
-									: ('未检测到：' + String((cdp && cdp.error) || '请先打开海泰浏览器，确认其调试端口 127.0.0.1:9222 可用') + '。'),
+									? ('已连接：' + browser + (haitaiVersion ? '（海泰 ' + haitaiVersion + '）' : '') + '，当前 ' + String(cdp.pageCount || 0) + ' 个标签页。')
+									: ('未检测到：' + String((cdp && cdp.error) || '点击「启动并连接」可自动拉起海泰浏览器') + '。'),
 								trailing: jsx('span', {
 									className: cdpReady ? 'dshm-ok' : 'dshm-link',
 									style: { fontSize: 13, lineHeight: '20px', whiteSpace: 'nowrap' },
 								}, cdpReady ? '已连接' : '未连接'),
 							}),
 							HRow({
-								title: '连接测试',
-								desc: '检查海泰浏览器 CDP 是否可用；Agent 的 browser_* 工具会直接在这里操作浏览器。',
+								title: cdpReady ? '连接测试' : '启动并连接',
+								desc: cdpReady
+									? '检查海泰浏览器 CDP 是否可用；Agent 的 browser_* 工具会直接在这里操作浏览器。'
+									: '海泰浏览器未打开时会主动冷启动它，并等待调试端口 127.0.0.1:9222 就绪。',
 								trailing: HButton({
-									variant: 'secondary', small: true, disabled: busy, ariaLabel: '连接测试',
+									variant: 'secondary', small: true, disabled: busy, ariaLabel: cdpReady ? '连接测试' : '启动并连接',
 									onClick: () => { void test(); },
-								}, busy ? '测试中…' : '连接测试'),
+								}, busy ? '处理中…' : (cdpReady ? '连接测试' : '启动并连接')),
 								onClick: () => { void test(); },
 								disabled: busy,
 							}),
@@ -2493,6 +2534,18 @@ window.__ModuleLoader__.load({
 					}
 				};
 				const phaseText = phase === 'waiting' ? '有待授权操作' : phase === 'running' ? '任务执行中' : phase === 'done' ? '刚完成一个任务' : '空闲';
+				const openRecoveryMode = () => {
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						if (bridge !== null && typeof bridge === 'object' && typeof bridge.openRecoveryPanel === 'function') {
+							const opened = bridge.openRecoveryPanel();
+							if (opened === true) { setText(''); return; }
+						}
+						setText('当前界面无法打开恢复模式；可使用桌面「恢复模式」快捷方式。');
+					} catch (error) {
+						setText('打开恢复模式失败：' + String(error && error.message ? error.message : error));
+					}
+				};
 				const colorInput = (kind, value, title) => jsx('input', {
 					type: 'text', value, maxLength: 7, title,
 					className: 'dshm-input dshm-inputCode', 'aria-label': title,
@@ -2519,6 +2572,16 @@ window.__ModuleLoader__.load({
 							],
 						}),
 						jsx(CloudSyncSection, null),
+						HCard({
+							title: '恢复模式',
+							children: [
+								jsx('div', { className: 'dshm-block' },
+									jsx('div', { className: 'dshm-subTitle' }, '本地修复（不启动 Host）'),
+									jsx('p', { className: 'dshm-rowDesc' }, '打开原生恢复页：回滚核心、禁用最近插件、恢复上次可用配置/检查点、安全模式与导出诊断。'),
+									jsx('div', { style: { marginTop: 10 } },
+										HButton({ onClick: openRecoveryMode }, '打开恢复模式')))
+							],
+						}),
 						HCard({
 							title: '显示',
 							children: [

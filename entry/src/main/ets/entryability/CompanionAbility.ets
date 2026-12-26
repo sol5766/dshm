@@ -10,21 +10,20 @@ const TAG: string = 'companion-ability';
 /**
  * 语音/屏幕伴随悬浮条（PC / 2in1，方案 B 第一版）。
  *
- * 沿用 FloatingBallAbility / PetAbility 的「置顶透明宿主主窗 + 透明子窗」模式：
- * 宿主主窗 24×24 只做定位锚点；子窗承载 pages/CompanionOverlay 的原生交互条。
- * 子窗不抢焦点（setWindowFocusable(false)），用户可在其他应用前台时点击/说话操作
+ * 单窗口透明悬浮条直接承载 pages/CompanionOverlay：桌面态是紧凑胶囊（气泡出现时
+ * 底边锚定向上展开），点击设置后同窗口切换为较大的 MOSS 设置面板。
+ * 窗口不抢焦点（setWindowFocusable(false)），用户可在其他应用前台时点击/说话操作
  * 当前屏幕；页面内所有网络请求与语音识别都在主进程内完成。
  */
 export default class CompanionAbility extends UIAbility {
   private hostWin: window.Window | undefined = undefined;
-  private overlaySub: window.Window | undefined = undefined;
 
   onCreate(_want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, 'CompanionAbility onCreate');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    windowStage.loadContent('pages/CompanionHost', (err: BusinessError): void => {
+    windowStage.loadContent('pages/CompanionOverlay', (err: BusinessError): void => {
       if (err.code !== 0) {
         hilog.error(DOMAIN, TAG, 'loadContent failed: %{public}d', err.code);
         return;
@@ -45,15 +44,6 @@ export default class CompanionAbility extends UIAbility {
   private async setup(stage: window.WindowStage, host: window.Window): Promise<void> {
     const d: display.Display = display.getDefaultDisplaySync();
     const density: number = d.densityPixels > 0 ? d.densityPixels : 3;
-    const margin: number = Math.round(16 * density);
-    const maxW: number = Math.round(500 * density);
-    const minW: number = Math.round(320 * density);
-    const overlayW: number = Math.min(maxW, Math.max(minW, d.width - margin * 2));
-    const overlayH: number = Math.round(248 * density);
-    const bottomInset: number = Math.round(96 * density);
-    const x: number = Math.max(margin, Math.round((d.width - overlayW) / 2));
-    const maxY: number = Math.max(margin, d.height - overlayH - margin);
-    const y: number = Math.min(maxY, Math.max(margin, d.height - overlayH - bottomInset));
 
     this.hostWin = host;
     try {
@@ -68,7 +58,6 @@ export default class CompanionAbility extends UIAbility {
     try {
       await host.setWindowLimits({ minWidth: 40, minHeight: 40 }, true);
     } catch (_e) { /* 忽略 */ }
-    await host.resize(24, 24);
     host.setWindowDecorVisible(false);
     host.setWindowTitleButtonVisible(false, false, false);
     /* 默认不置顶；用户点悬浮条上的置顶按钮后才常驻最上层。 */
@@ -79,40 +68,31 @@ export default class CompanionAbility extends UIAbility {
       await host.setWindowFocusable(false);
     } catch (_e) { /* 忽略 */ }
 
-    const options: window.SubWindowOptions = {
-      title: 'DshCompanion',
-      decorEnabled: false,
-      outlineEnabled: false
-    };
-    const sub: window.Window = await stage.createSubWindowWithOptions('DshCompanion', options);
-    this.overlaySub = sub;
-    CompanionWindowHolder.attach(host, sub, d.width, d.height, density);
-    await sub.resize(overlayW, overlayH);
-    await sub.moveWindowTo(x, y);
-    await sub.setUIContent('pages/CompanionOverlay');
+    /*
+     * 单窗口形态：主窗直接承载悬浮条，不再额外创建「24×24 锚点主窗 + 子窗」。
+     * 依据 2026-12-23 真机反馈：多出来的透明/空白窗来自锚点主窗，Alt+Tab 里会多一张卡片。
+     */
+    CompanionWindowHolder.attach(host, host, d.width, d.height, density);
+    await CompanionWindowHolder.applyInitialLayout();
     try {
-      sub.setWindowBackgroundColor('#00000000');
+      await host.setWindowCornerRadius(Math.round(24 * density));
     } catch (_e) { /* 忽略 */ }
     try {
-      await sub.setWindowCornerRadius(0);
+      host.setWindowShadowRadius(0);
     } catch (_e) { /* 忽略 */ }
     try {
-      sub.setWindowShadowRadius(0);
+      await host.setWindowTitle('DSHM MOSS');
     } catch (_e) { /* 忽略 */ }
     try {
-      await sub.setWindowFocusable(false);
-    } catch (_e) { /* 忽略 */ }
-
-    /* 宿主主窗只做置顶父窗，放到屏幕角落，避免材质透明时从卡片背后露出锚点窗。 */
-    await host.moveWindowTo(Math.max(0, d.width - 24), 0);
+      /* P1-3：防截屏隐私模式——实时视觉/CUA 截图不包含MOSS悬浮条本身，避免模型点到自己的浮窗。 */
+      await host.setWindowPrivacyMode(true);
+    } catch (_e) { /* 系统不支持时静默回退 */ }
     await host.showWindow();
-    await sub.showWindow();
-    hilog.info(DOMAIN, TAG, 'companion overlay ready %{public}dx%{public}d', overlayW, overlayH);
+    hilog.info(DOMAIN, TAG, 'companion overlay ready');
   }
 
   onDestroy(): void {
     CompanionWindowHolder.detach();
     this.hostWin = undefined;
-    this.overlaySub = undefined;
   }
 }

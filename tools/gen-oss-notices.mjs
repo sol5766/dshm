@@ -467,7 +467,8 @@ function collectNativeLibs() {
 }
 
 function collectGuestPkgs() {
-  const dir = join(RESFILE_HOST, 'vm', 'guestpkgs');
+  /* Alpine guest 包已内置进 initramfs；仅从构建期源目录登记许可证，不再单独随 HSP 分发。 */
+  const dir = join(ROOT, 'third_party', 'vmhish', 'guestpkgs');
   if (!existsSync(dir)) return { rows: [], unregistered: [] };
   const rows = [];
   const unregistered = [];

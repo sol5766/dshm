@@ -92,6 +92,8 @@ const hostHashes = new Set([
   '4aaec1c078c539cfff3806d327b9a4dcef8337818227736227f4bf32391207ce',
   // 0.3.0-rc.4 no-combo 布局。
   '69d8114394c526ad62b32c775c8caedde31d782beadef872d22e4d913ec1188d',
+  // 0.3.0-rc.5：rc.4 基础上有少量改动（仍保留 combo 快路径锚点）。
+  '9d03bec09236710c4d0fa395cec11419230ba494d75ca8b94d8f088e4ac02012',
 ]);
 
 export function workbenchSource(file, source, installed = true) {

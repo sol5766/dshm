@@ -127,6 +127,7 @@ async function callTool(toolName, args) {
       code,
       message,
       ...(typeof body.action_sent === 'boolean' ? { action_sent: body.action_sent } : {}),
+      ...(typeof body.command_id === 'string' && body.command_id.length > 0 ? { command_id: body.command_id } : {}),
     }),
   };
 }
@@ -222,7 +223,7 @@ function apply(ctx) {
     '列出当前窗口矩形与最大非自身窗口（诊断参考）。窗口信息没有身份/标题；坐标仍按整屏截图处理，不要减窗口偏移。',
     {});
   add('computer_get_state',
-    '观察当前真实屏（display 0）：可拉起 app_ref 指定的应用，返回窗口矩形、可视模式说明与截图元数据。include_screenshot=true 时截图落沙箱并返回 screenshot_path，用 read_image 读取图片；本平台无无障碍树。',
+    '观察当前真实屏（display 0）：可拉起 app_ref 指定的应用，返回窗口矩形、可视模式说明与截图元数据。include_screenshot=true 时截图落沙箱并返回 screenshot_path、shot_seq、captured_at，用 read_image 读取图片；动作可传 shot_seq 绑定这张截图；本平台无无障碍树。',
     {
       app_ref: APP_REF,
       include_screenshot: { type: 'boolean', description: '是否截屏并返回 screenshot_path / capture 元数据' },
@@ -267,9 +268,25 @@ function apply(ctx) {
       app_ref: APP_REF,
       verified: { type: 'boolean', description: 'remember 时必须为 true（确认已看到实际效果）' },
     });
+  const FRESHNESS_OPTIONS = {
+    shot_seq: { type: 'integer', description: '动作所依据的截图序号（computer_get_state / computer_find_text / computer_zoom 返回的 shot_seq）；不传则按最新截图鲜度校验' },
+    max_age_ms: { type: 'integer', description: '允许的截图最大年龄毫秒（500-120000，默认 15000）；超时返回 stale_frame，先重新截图' },
+    command_id: { type: 'string', description: '可选幂等命令 ID（1-128 字符）；相同 ID 在 TTL 内返回上次结果/失败，不重复执行' },
+  };
   const VERIFY_OPTIONS = {
     verify_change: { type: 'boolean', description: '设为 true 时等待画面真实变化并返回 verification(changed/stable/timeout) 回执；默认 false' },
     verify_timeout_ms: { type: 'integer', description: 'verify_change 最长等待毫秒，300-10000，默认 2000' },
+    digest_ignore: {
+      type: 'object',
+      additionalProperties: false,
+      description: '可选：画面校验摘要忽略的边缘比例（0-0.4）；默认已忽略顶部状态栏/时钟与底部提示条，通常不用传',
+      properties: {
+        top: { type: 'number', description: '顶部忽略比例，默认 0.015' },
+        bottom: { type: 'number', description: '底部忽略比例，默认 0.005' },
+        left: { type: 'number', description: '左侧忽略比例，默认 0' },
+        right: { type: 'number', description: '右侧忽略比例，默认 0' },
+      },
+    },
   };
   add('computer_click',
     '按最近一次截图的 image 坐标点击/双击/右键。鼠标按钮 left|right|middle，click_count 1-3，可用 modifiers（如 Ctrl+Shift）。危险动作（删除/支付/发送/授权）请先向用户确认。关键操作建议传 verify_change:true。',
@@ -279,6 +296,7 @@ function apply(ctx) {
       click_count: { type: 'integer', description: '点击次数 1-3，默认 1' },
       modifiers: { type: 'string', description: '修饰键和弦，如 Ctrl+Shift' },
       strategy: { type: 'string', enum: ['auto', 'a11y', 'event'], description: 'a11y 在本平台不可用；默认 auto' },
+      ...FRESHNESS_OPTIONS,
       ...VERIFY_OPTIONS,
     });
   add('computer_drag',
@@ -287,6 +305,7 @@ function apply(ctx) {
       from_target: TARGET,
       to: TARGET,
       modifiers: { type: 'string', description: '修饰键和弦，如 Shift' },
+      ...FRESHNESS_OPTIONS,
       ...VERIFY_OPTIONS,
     });
   add('computer_scroll',
@@ -295,6 +314,7 @@ function apply(ctx) {
       target: TARGET,
       scroll_direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向' },
       scroll_amount: { type: 'number', description: '页数，默认 1' },
+      ...FRESHNESS_OPTIONS,
       ...VERIFY_OPTIONS,
     });
   add('computer_type',
@@ -303,12 +323,14 @@ function apply(ctx) {
       text: { type: 'string', required: true, description: '要输入的文本（1-5000 字符）' },
       target: TARGET,
       strategy: { type: 'string', enum: ['paste', 'event'], description: '输入策略，默认 paste' },
+      ...FRESHNESS_OPTIONS,
       ...VERIFY_OPTIONS,
     });
   add('computer_paste',
     '把文本写入剪贴板并发送到当前焦点（优先系统 PASTE 键，失败回退 Ctrl+V）。会覆盖用户剪贴板；可传 verify_change:true 确认画面变化。',
     {
       text: { type: 'string', required: true, description: '要粘贴的文本（1-5000 字符）' },
+      ...FRESHNESS_OPTIONS,
       ...VERIFY_OPTIONS,
     });
   add('computer_key',
@@ -317,6 +339,7 @@ function apply(ctx) {
       text: { type: 'string', required: true, description: '按键/和弦，如 Ctrl+A' },
       repeat: { type: 'integer', description: '重复次数，默认 1' },
       hold_seconds: { type: 'number', description: '按住时长秒，默认 0' },
+      ...FRESHNESS_OPTIONS,
       ...VERIFY_OPTIONS,
     });
   add('computer_perform_action',
@@ -337,7 +360,37 @@ function apply(ctx) {
   add('computer_record_stop',
     '停止当前截屏帧流录制，返回会话 id、目录、帧数、字节数与时长。',
     {});
-  globalThis.__DSHM_CUA_TOOLS__.count = 20;
+  const ACTION_STEP = {
+    type: 'object',
+    additionalProperties: false,
+    description: '一个原子动作；kind 决定其余字段',
+    properties: {
+      kind: { type: 'string', enum: ['click', 'drag', 'scroll', 'type', 'paste', 'key', 'wait'], required: true, description: '动作类型' },
+      target: TARGET,
+      to: TARGET,
+      from_target: TARGET,
+      text: { type: 'string', description: 'type/paste/key 的文本或按键和弦' },
+      mouse_button: { type: 'string', enum: ['left', 'right', 'middle'], description: '鼠标按钮' },
+      click_count: { type: 'integer', description: '点击次数 1-3' },
+      modifiers: { type: 'string', description: '修饰键和弦，如 Ctrl+Shift' },
+      scroll_direction: { type: 'string', enum: ['up', 'down', 'left', 'right'], description: '滚动方向' },
+      scroll_amount: { type: 'number', description: '滚动页数' },
+      timeout_ms: { type: 'integer', description: 'wait 的最长等待毫秒' },
+      stop_if_changed: { type: 'boolean', description: '该步验证到 changed:true 后停止后续动作' },
+      ...VERIFY_OPTIONS,
+    },
+  };
+  add('computer_actions',
+    '一次提交 1-4 个顺序原子动作（click/drag/scroll/type/paste/key/wait），适合连续填表、切页、导航。每步仍走同一门禁与坐标校验，任一步失败立即截断并返回步号；某步 changed:false 时默认停止后续派发。reduce 轮次但不越过验证。',
+    {
+      actions: { type: 'array', items: ACTION_STEP, description: '顺序执行的原子动作列表（1-4 步，宿主执行时校验）' },
+      stop_on_no_change: { type: 'boolean', description: '某步 changed:false 时停止后续动作，默认 true' },
+      ...FRESHNESS_OPTIONS,
+    });
+  add('computer_journal',
+    '读取最近的操作日志（只读）：返回每步工具名/结果/耗时/目标 bundle，不含输入文本或截图内容；用于回答"刚才做了什么"或失败复盘，不能重放输入。',
+    { limit: { type: 'integer', description: '返回最近条数 1-50，默认 20' } });
+  globalThis.__DSHM_CUA_TOOLS__.count = 22;
 }
 
 export { apply, name, inject };

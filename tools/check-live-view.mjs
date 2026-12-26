@@ -29,6 +29,11 @@ function loadWorld() {
   return {
     lvPath: 'platform/src/main/ets/system/LiveView.ets',
     lvDisabled: 'platform/disabled-features/live-view/LiveView.ets.disabled',
+    /* 2026-12-25：唯一允许调用 LiveViewKit 的调试模块（面板仅挂在 phone/tablet 诊断页）。 */
+    debugLvSource: 'platform/src/main/ets/notify/LiveViewDebug.ets',
+    debugLvText: read('platform/src/main/ets/notify/LiveViewDebug.ets'),
+    phoneModule: read('phone/src/main/module.json5'),
+    tabletModule: read('tablet/src/main/module.json5'),
     index: read('platform/src/main/ets/Index.ets'),
     panel: read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js'),
     host: read('hostcore/app/dshm-floating.cjs'),
@@ -44,9 +49,26 @@ function checkWorld(w) {
   need(!existsSync(rel(w.lvPath)), 'LiveView.ets 不得继续参与当前构建');
   need(existsSync(rel(w.lvDisabled)), '需保留已停用的 LiveView 实现以便后续权限获批后恢复');
   need(!w.index.includes('LiveViewService'), 'platform Index.ets 不得导出 LiveViewService');
+  need(w.debugLvText.length > 0, '缺少实况窗调试接入模块 LiveViewDebug.ets');
+  need(w.debugLvText.includes("import { liveViewManager } from '@kit.LiveViewKit'"),
+    'LiveViewDebug.ets 缺少 LiveViewKit 调试封装');
+  need(w.debugLvText.includes('nodeIcons: [CAPSULE_ICON, CAPSULE_ICON]'),
+    'LiveViewDebug PROGRESS layoutData 必须带 nodeIcons（API 26 真机必填）');
+  need(w.debugLvText.includes('backgroundColor: BAR_COLOR'),
+    'LiveViewDebug capsule 必须带 backgroundColor（API 26 真机必填）');
+  for (const [label, text] of [['phone', w.phoneModule], ['tablet', w.tabletModule]]) {
+    need(text.includes('"name": "client_id"') && text.includes('"value": "6917614360926110054"'),
+      `${label} module.json5 缺少 Push Kit client_id（正式 App ID）`);
+  }
   for (const source of w.activeSources) {
-    need(!source.text.includes('@kit.LiveViewKit'), `${source.file} 仍声明 LiveViewKit 开放能力`);
+    const isDebugLv = source.file === rel(w.debugLvSource);
+    if (!isDebugLv) {
+      need(!source.text.includes('@kit.LiveViewKit'), `${source.file} 仍声明 LiveViewKit 开放能力`);
+    }
     need(!source.text.includes('LiveViewService'), `${source.file} 仍接线 LiveViewService`);
+    if (source.file.includes('/entry/src/')) {
+      need(!source.text.includes('LiveViewDebug'), '2in1/entry 不得挂载实况窗调试面板');
+    }
   }
   for (const icon of w.activeIcons) need(!existsSync(rel(icon)), `${icon} 仍留在活动资源中`);
   for (const icon of w.icons) need(existsSync(rel(icon)), `缺少停用实况窗资源备份：${icon}`);
@@ -67,7 +89,7 @@ if (violations.length > 0) {
   for (const v of violations) console.error('  ✗ ' + v);
   process.exit(1);
 }
-console.log('check-live-view：OK（三端已停用实况窗能力声明，仅保留权限申请中提示）');
+console.log('check-live-view：OK（三端已停用产品实况窗能力声明，仅保留权限申请中提示；LiveViewKit 仅允许调试模块）');
 
 if (SELF_TEST) {
   const mutants = [
@@ -78,6 +100,9 @@ if (SELF_TEST) {
     ['移除权限申请文案', (w) => { w.panel = w.panel.replace('权限申请中，后续开放', '已开放'); }],
     ['恢复活动图标', (w) => { w.activeIcons = [w.icons[0]]; }],
     ['恢复三端 LiveViewKit 接线', (w) => { w.activeSources.push({ file: 'shell', text: "import { LiveViewService } from 'platform';" }); }],
+    ['普通壳声明 LiveViewKit', (w) => { w.activeSources.push({ file: rel('phone/src/main/ets/mobile/MobileShell.ets'), text: "import { liveViewManager } from '@kit.LiveViewKit';" }); }],
+    ['删除调试模块', (w) => { w.debugLvText = ''; }],
+    ['2in1/entry 挂载调试面板', (w) => { w.activeSources.push({ file: rel('entry/src/main/ets/pages/WebApp.ets'), text: 'LiveViewDebugPanel()' }); }],
   ];
   let failed = 0;
   for (const [name, mutate] of mutants) {

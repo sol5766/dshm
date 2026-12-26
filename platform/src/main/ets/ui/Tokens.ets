@@ -21,6 +21,10 @@ export class Radius {
   static readonly S: number = 8;
   static readonly M: number = 12;
   static readonly L: number = 16;
+  /** 悬浮窗 / 大面板 / 气泡（HarmonyOS 浮层常用 24vp 圆角） */
+  static readonly XL: number = 24;
+  /** 完整胶囊 / 圆形（悬浮条、圆形图标按钮） */
+  static readonly PILL: number = 999;
 }
 
 /**
@@ -101,6 +105,8 @@ export class Sz {
 
 /** 断点阈值（vp，D3 §2） */
 export class Breakpoint {
+  /** < 360：极窄分屏 —— 强制单栏，避免把主内容挤到不可用 */
+  static readonly XS: number = 360;
   /** < 600：单栏（手机） */
   static readonly MD: number = 600;
   /** >= 840：三栏（平板横屏 / 2in1） */

@@ -378,14 +378,9 @@ export function apply(ctx) {
     const umlChoice = umlExecModule.umlExecutionDecision(execSpec);
     if (umlChoice.take) {
       const umlHandle = createUmlHandle(execSpec, async () => {
-        try {
-          const live = await waitUmlSession(8000);
-          if (live === null) throw new Error('UML 会话 8 s 内未就绪');
-          return live;
-        } catch (error) {
-          void stopUmlExecution();
-          throw error;
-        }
+        const live = await waitUmlSession(8000);
+        if (live === null) throw new Error('UML 会话 8 s 内未就绪');
+        return live;
       });
       if (umlHandle !== null) {
         log('execute 改派到 UML 会话');
@@ -404,10 +399,12 @@ export function apply(ctx) {
           }
           return started.session;
         } catch (error) {
-          /* 【第14轮 P0 修复】acquire 失败（授权判定不过 / 启动异常）必须复位会话，
-             否则坏会话被后续每条命令复用，永久卡死（报告：失败后不自动重启）。 */
-          log(`UML 会话获取失败，复位后可由下条命令重新冷启动：${(error && error.message) || error}`);
-          void stopUmlExecution();
+          /*
+           * 2026-12-25（飞书 #143）：acquire 失败不再默认 stopUmlExecution()。
+           * 多会话并发时另一个工作区可能正在启动/执行共享 UML；一条命令的授权/根不匹配
+           * 失败不能把整台共享 VM 停掉（否则影响所有会话）。真正启动失败由 uml-exec 自己清理。
+           */
+          log(`UML 会话获取失败（保留共享场景，不停止现有会话）：${(error && error.message) || error}`);
           throw error;
         }
       });

@@ -182,6 +182,8 @@ const KEY_LAUNCH_TITLE: string = 'dshLaunchTitle';
 const KEY_LAUNCH_ROUTE_JSON: string = 'dshLaunchRouteJson';
 /** 桌面快捷方式动作 id（`shortcuts_config.json` → want.parameters `dshAction`） */
 const KEY_LAUNCH_ACTION: string = 'dshLaunchAction';
+/** 显式进入原生恢复模式（shortcuts → dshAction=recovery）；只打开本地恢复页，不启动 Host。 */
+const KEY_RECOVERY_MODE: string = 'dshRecoveryMode';
 /**
  * 「由启动参数直接提供 Host」的两个键（`aa start --ps dshHost … --ps dshToken …`）。
  *
@@ -637,6 +639,8 @@ export default class EntryAbility extends UIAbility {
   private keepAliveRetryAfterMs: number = 0;
   /** 宿主启动链是否已经排过（多窗口 / 多 stage 只会走到一次，见 `scheduleHostStartAfterFirstFrame()`）。 */
   private hostStartScheduled: boolean = false;
+  /** 恢复模式启动：跳过 Host 启动链（含预校验/解包/起 Node），由 WebApp 渲染原生恢复页。 */
+  private recoveryMode: boolean = false;
   /**
    * 目录授权恢复的完成信号。
    *
@@ -938,7 +942,7 @@ export default class EntryAbility extends UIAbility {
      */
     this.bootstrapUiStyleSync();
     if (this.launchParams.kind === WindowKind.MAIN) {
-      if (!this.launchHostProvided) {
+      if (!this.launchHostProvided && !this.recoveryMode) {
         this.bundledCoreVerification = resolveHostModulePaths(this.context)
           .then((paths: HostModulePaths) => {
             let installation: string = '';
@@ -1542,6 +1546,9 @@ export default class EntryAbility extends UIAbility {
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onNewWant（复用已有实例）');
     this.applyLaunchParams(want);
+    if (!this.recoveryMode && this.windowStageReady && !this.launchHostProvided) {
+      this.scheduleHostStartAfterFirstFrame(0);
+    }
     this.setupContinueImport(want);
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
@@ -2236,6 +2243,10 @@ export default class EntryAbility extends UIAbility {
    * 【失败兜底】`loadContent` 报错时按 0 延迟立刻跑 —— 页面已经不可用，此时优先把宿主拉起来。
    */
   private scheduleHostStartAfterFirstFrame(delayMs: number): void {
+    if (this.recoveryMode) {
+      hilog.warn(DOMAIN, TAG, '恢复模式启动：跳过 Host 启动链（不启动 Host）');
+      return;
+    }
     if (this.hostStartScheduled) {
       return;
     }
@@ -3170,6 +3181,8 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     AppStorage.setOrCreate<string>(KEY_LAUNCH_TITLE, parsed.title);
     AppStorage.setOrCreate<string>(KEY_LAUNCH_ROUTE_JSON, parsed.routeJson);
     AppStorage.setOrCreate<string>(KEY_LAUNCH_ACTION, parsed.action);
+    this.recoveryMode = parsed.action === 'recovery';
+    AppStorage.setOrCreate<boolean>(KEY_RECOVERY_MODE, this.recoveryMode);
     this.applyHostLaunchParams(want.parameters);
   }
 

@@ -29,6 +29,7 @@ const EXPECTED_TOOLS = [
   'computer_get_state', 'computer_find_text', 'computer_zoom', 'computer_wait', 'computer_memory', 'computer_click', 'computer_drag', 'computer_scroll',
   'computer_type', 'computer_paste', 'computer_key', 'computer_perform_action',
   'computer_set_value', 'computer_select_text', 'computer_record_start', 'computer_record_stop',
+  'computer_actions', 'computer_journal',
 ];
 const EXPECTED_OPS = ['move', 'button_down', 'button_up', 'wheel', 'key_down', 'key_up', 'paste', 'sleep', 'reset'];
 const BANNED_OPS = ['shell', 'exec', 'spawn', 'rm', 'mv', 'install', 'uninstall', 'chmod', 'write', 'delete'];
@@ -222,9 +223,11 @@ function evaluate(f) {
   need(f.service.includes("from '@kit.CoreVisionKit'") && f.service.includes("command.type === 'screen_digest'")
     && f.service.includes("command.type === 'ocr_locate'") && f.service.includes('readPixelsToBuffer')
     && f.service.includes('textRecognition.recognizeText'), 'H4 ArkTS 缺像素摘要或 CoreVisionKit OCR');
+  need(!/\b(minItems|maxItems|minLength|maxLength|minimum|maximum|pattern|format|anyOf|allOf)\s*:/.test(f.plugin),
+    'G3 插件参数 schema 使用了 dsh-tools 值 schema DSL 不支持的 JSON Schema 关键字（会让整个插件加载 failed）');
   need(f.plugin.includes('computer_find_text') && f.plugin.includes('verify_change')
     && f.plugin.includes('computer_zoom') && f.plugin.includes('computer_wait')
-    && f.plugin.includes('count = 20'), 'H5 插件缺 find_text/zoom/wait / verify_change 或工具计数未更新');
+    && f.plugin.includes('count = 22'), 'H5 插件缺 find_text/zoom/wait / verify_change 或工具计数未更新');
   need(f.host.includes("case 'computer_memory'") && f.host.includes('createControlMemoryStore')
     && f.host.includes('verification_required') && f.host.includes('MEMORY_MAX_ASPECT_DELTA')
     && f.plugin.includes("add('computer_memory'") && f.plugin.includes('additionalProperties: false'),
@@ -238,6 +241,30 @@ function evaluate(f) {
   need(f.host.includes("case 'computer_wait'") && f.host.includes('WAIT_TIMEOUT_MAX_MS')
     && f.plugin.includes("add('computer_wait'") && f.skill.includes('computer_wait({timeout_ms:3000})'),
   'H8 CUA 等待画面变化 computer_wait 缺失');
+  need(f.host.includes('createCuaActionGuard') && f.host.includes('repeat_action_denied')
+    && f.host.includes('stale_action') && f.plugin.includes('digest_ignore'),
+  'H9 同目标重复动作保护 / 摘要忽略参数缺失');
+  need(f.host.includes('digestRegionFor') && f.host.includes('DIGEST_IGNORE_DEFAULTS')
+    && f.service.includes('digestRegionOf') && f.service.includes('region_left'),
+  'H10 内容区 ROI 像素摘要缺失');
+  need(f.host.includes('sensitiveCategoryOf') && f.host.includes('sensitive_app')
+    && f.skill.includes('sensitive_app'), 'H11 敏感应用类别 fail-closed 缺失');
+  need(f.host.includes("case 'computer_actions'") && f.host.includes('ACTION_STEP_TOOLS')
+    && f.plugin.includes("add('computer_actions'") && f.skill.includes('computer_actions('),
+  'H12 批量动作 computer_actions 缺失');
+  need(f.host.includes("toolName === 'computer_journal'") && f.host.includes('readAuditTail')
+    && f.plugin.includes("add('computer_journal'") && f.skill.includes('computer_journal({limit:20})'),
+  'H13 只读操作日志 computer_journal 缺失');
+  need(f.host.includes('checkShotFreshness') && f.host.includes('stale_frame') && f.host.includes('shot_seq')
+    && f.host.includes('createCommandCache') && f.host.includes('duplicate: true')
+    && f.plugin.includes('FRESHNESS_OPTIONS') && f.plugin.includes('shot_seq: {')
+    && f.plugin.includes('command_id: {') && f.skill.includes('shot_seq') && f.skill.includes('command_id'),
+  'H14 P0-1 动作新鲜度/命令幂等协议缺失（shot_seq/stale_frame/command_id）');
+  need(f.host.includes('clearShotState') && f.host.includes('computer_actions')
+    && f.host.includes('shot_seq: outerFresh.shot_seq'),
+  'H15 批量动作/停止后的新鲜度状态接线缺失');
+  need(f.host.includes('function aliveToken()') && f.host.includes('status.bridgeAlive === false')
+    && f.host.includes('if (aliveToken().length === 0)'), 'H16 :cua 残留 token/bridgeAlive=false 时必须重新拉起 helper');
   return fails;
 }
 
@@ -259,6 +286,35 @@ function runtimeTests() {
   assert.equal(guard.recordFailure('invalid_request').totalHardFailures, 2, '可修复错误不计入硬失败');
   assert.equal(cua.textSimilarity('保存更改', '保存更改'), 1);
   assert.ok(cua.textSimilarity('保存', '保存更改') > 0.85);
+
+  /* P0-3：同目标重复动作保护。 */
+  let actionNow = 1000;
+  const actionGuard = cua.createCuaActionGuard({ windowMs: 20000, limit: 3, now: () => actionNow });
+  assert.equal(actionGuard.check('click:1,2:1:left'), null);
+  actionGuard.record('click:1,2:1:left', false);
+  assert.equal(actionGuard.check('click:1,2:1:left')?.code, 'stale_action', 'changed:false 后禁止重复同一目标');
+  assert.equal(actionGuard.check('click:9,9:1:left'), null, '不同目标不受影响');
+  const repeatGuard = cua.createCuaActionGuard({ windowMs: 20000, limit: 3, now: () => actionNow });
+  repeatGuard.record('scroll:5,5:down:1', true);
+  repeatGuard.record('scroll:5,5:down:1', true);
+  assert.equal(repeatGuard.check('scroll:5,5:down:1')?.code, 'repeat_action_denied', '窗口内重复达上限必须拒绝');
+  actionNow += 20001;
+  assert.equal(repeatGuard.check('scroll:5,5:down:1'), null, '窗口过期后恢复');
+
+  /* P0-5：敏感类别 fail-closed（可配置）。 */
+  const policy = cua.normalizeSettings({});
+  assert.equal(cua.sensitiveCategoryOf('com.icbc.mobile', policy), 'banking');
+  assert.equal(cua.sensitiveCategoryOf('com.huawei.wallet', policy), 'payment');
+  assert.equal(cua.sensitiveCategoryOf('com.huawei.hmos.notepad', policy), '');
+  assert.equal(cua.sensitiveCategoryOf('com.example.safe', policy), '');
+  const relaxed = cua.normalizeSettings({ policy: { sensitiveFailClosed: false } });
+  assert.equal(relaxed.policy.sensitiveFailClosed, false);
+  const custom = cua.normalizeSettings({ policy: { sensitiveCategories: { banking: ['com.example.bank'] } } });
+  assert.equal(cua.sensitiveCategoryOf('com.example.bank', custom), 'banking');
+  assert.equal(cua.sensitiveCategoryOf('com.icbc.mobile', custom), '', '显式覆盖后不再命中旧模式');
+
+  /* P1-3：工具清单必须包含批量动作。 */
+  assert.ok(cua.TOOL_NAMES.includes('computer_actions'), 'TOOL_NAMES 缺 computer_actions');
   const raw = {
     lines: [
       { text: '保存更改', x: 100, y: 40, width: 80, height: 30, words: [{ text: '保存更改', x: 100, y: 40, width: 80, height: 30 }] },
@@ -269,6 +325,32 @@ function runtimeTests() {
   assert.equal(matches.length, 1);
   assert.deepEqual(matches[0].target, { x: 140, y: 55 });
   assert.equal(cua.scoreOcrCandidates(raw, '不存在的按钮', 0.7, 5).length, 0, '找不到必须返回空，不猜坐标');
+
+  /* P0-1：动作新鲜度 + 命令幂等缓存。 */
+  const freshSettings = cua.normalizeSettings({});
+  const shot = { width: 1280, height: 720, seq: 2, captured_at: 100000 };
+  assert.equal(cua.checkShotFreshness(shot, {}, freshSettings, 105000).age_ms, 5000);
+  assert.throws(() => cua.checkShotFreshness(null, {}, freshSettings, 105000),
+    (e) => e.code === 'screenshot_required', '没有截图必须拒绝动作');
+  assert.throws(() => cua.checkShotFreshness(shot, { shot_seq: 1 }, freshSettings, 105000),
+    (e) => e.code === 'stale_frame', '旧 shot_seq 必须拒绝');
+  assert.throws(() => cua.checkShotFreshness(shot, {}, freshSettings, 120001),
+    (e) => e.code === 'stale_frame', '截图超龄必须拒绝');
+  assert.equal(cua.checkShotFreshness(shot, { shot_seq: 2, max_age_ms: 60000 }, freshSettings, 120001).age_ms, 20001,
+    '显式 max_age_ms 可覆盖默认鲜度窗口');
+  let cmdNow = 1000;
+  const cache = cua.createCommandCache({ ttlMs: 1000, max: 2, now: () => cmdNow });
+  cache.put('a', { ok: true });
+  assert.equal(cache.get('a')?.value.ok, true);
+  cache.put('b', { ok: true });
+  cache.put('c', { ok: true });
+  assert.equal(cache.get('a'), null, '有界缓存淘汰最旧项');
+  cmdNow += 1001;
+  assert.equal(cache.get('b'), null, 'TTL 过期后不再命中');
+  cache.put('d', { ok: false });
+  assert.equal(cache.get('d')?.value.ok, false);
+  cache.clear();
+  assert.equal(cache.get('d'), null);
   const os = require('node:os');
   const pth = require('node:path');
   const fs = require('node:fs');
@@ -319,13 +401,20 @@ if (SELF_TEST) {
     ['M15 去掉 find_text 工具', (f) => ({ ...f, host: f.host.replace("case 'computer_find_text'", "case 'computer_removed'") })],
     ['M16 去掉 OCR 桥命令', (f) => ({ ...f, service: f.service.replace("command.type === 'ocr_locate'", "command.type === 'ocr_removed'") })],
     ['M17 去掉像素摘要', (f) => ({ ...f, service: f.service.replaceAll('readPixelsToBuffer(', 'readNoPixels(') })],
-    ['M18 插件工具计数回退', (f) => ({ ...f, plugin: f.plugin.replace('count = 20', 'count = 19') })],
+    ['M18 插件工具计数回退', (f) => ({ ...f, plugin: f.plugin.replace('count = 22', 'count = 21') })],
     ['M19 去掉控件记忆', (f) => ({ ...f, host: f.host.replaceAll('createControlMemoryStore', 'createNoMemoryStore') })],
     ['M20 去掉记忆比例校验', (f) => ({ ...f, host: f.host.replaceAll('MEMORY_MAX_ASPECT_DELTA', '999') })],
     ['M21 去掉局部放大工具', (f) => ({ ...f, host: f.host.replace("case 'computer_zoom'", "case 'computer_removed'") })],
     ['M22 去掉 ArkTS 裁剪桥命令', (f) => ({ ...f, service: f.service.replace("command.type === 'crop_image'", "command.type === 'crop_removed'") })],
     ['M23 去掉等待变化工具', (f) => ({ ...f, host: f.host.replace("case 'computer_wait'", "case 'computer_removed'") })],
     ['M24 技能去掉坐标换算', (f) => ({ ...f, skill: f.skill.replace('source_x = crop.x + zoom_x / scale', 'source_x = zoom_x') })],
+    ['M25 去掉重复动作保护', (f) => ({ ...f, host: f.host.replaceAll('createCuaActionGuard', 'createNoActionGuard') })],
+    ['M26 去掉 ROI 摘要', (f) => ({ ...f, service: f.service.replaceAll('digestRegionOf', 'digestFullScreen') })],
+    ['M27 去掉敏感类别', (f) => ({ ...f, host: f.host.replaceAll('sensitiveCategoryOf', 'noSensitiveCheck') })],
+    ['M28 去掉批量动作', (f) => ({ ...f, host: f.host.replace("case 'computer_actions'", "case 'computer_removed'") })],
+    ['M29 去掉操作日志', (f) => ({ ...f, host: f.host.replace("toolName === 'computer_journal'", "toolName === 'computer_removed'") })],
+    ['M30 去掉动作新鲜度校验', (f) => ({ ...f, host: f.host.replaceAll('checkShotFreshness', 'noFreshnessCheck') })],
+    ['M31 去掉命令幂等缓存', (f) => ({ ...f, host: f.host.replaceAll('createCommandCache', 'createNoCommandCache') })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

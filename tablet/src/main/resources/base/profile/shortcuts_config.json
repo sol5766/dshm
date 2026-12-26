@@ -50,6 +50,23 @@
           }
         }
       ]
+    },
+    {
+      "shortcutId": "id_recovery_mode",
+      "label": "$string:shortcut_recovery_mode",
+      "icon": "$media:startIcon",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "com.dshm.dshclient",
+          "moduleName": "tablet",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "dshWindow": "main",
+            "dshAction": "recovery"
+          }
+        }
+      ]
     }
   ]
 }

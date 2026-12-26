@@ -67,6 +67,12 @@ const PREF_KEY_COMPANION_VOICE: string = 'companionVoice';
 const PREF_KEY_COMPANION_OPACITY: string = 'companionOpacity';
 /** 语音伴随悬浮条是否播报助手回复（on/off，2026-12-22） */
 const PREF_KEY_COMPANION_SPEAK: string = 'companionSpeakReplies';
+/** 语音伴随实验性全双工（on/off，2026-12-26，默认关） */
+const PREF_KEY_COMPANION_FULL_DUPLEX: string = 'companionFullDuplex';
+/** 实时视觉每分钟 Token 限额开关（on/off，2026-12-26） */
+const PREF_KEY_LIVE_BUDGET_ENABLED: string = 'liveVisionMinuteLimitEnabled';
+/** 实时视觉每分钟 Token 限额（正整数，2026-12-26） */
+const PREF_KEY_LIVE_BUDGET_MINUTE: string = 'liveVisionMinuteLimit';
 
 /** 界面风格取值（与 AppStorage 键 `dshMobileUiStyle` 共用同一组字面量） */
 export enum UiStyle {
@@ -641,6 +647,103 @@ export class LocalPrefs {
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'saveCompanionSpeak failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取伴随全双工开关；缺失/失败默认关闭（实验能力需显式开启）。 */
+  async loadCompanionFullDuplex(): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_COMPANION_FULL_DUPLEX, 'off');
+      const text: string = typeof raw === 'string' ? raw : `${raw}`;
+      return text === 'on' || text === 'true';
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadCompanionFullDuplex failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  async saveCompanionFullDuplex(enabled: boolean): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_COMPANION_FULL_DUPLEX, enabled ? 'on' : 'off');
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveCompanionFullDuplex failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取实时视觉每分钟 Token 限额开关；缺失/失败默认开启。 */
+  async loadLiveBudgetEnabled(): Promise<boolean> {
+    if (this.store === undefined) {
+      return true;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_LIVE_BUDGET_ENABLED, 'on');
+      const text: string = typeof raw === 'string' ? raw : `${raw}`;
+      return text !== 'off' && text !== 'false';
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadLiveBudgetEnabled failed: %{public}s', e.message);
+      return true;
+    }
+  }
+
+  async saveLiveBudgetEnabled(enabled: boolean): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      await this.store.put(PREF_KEY_LIVE_BUDGET_ENABLED, enabled ? 'on' : 'off');
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveLiveBudgetEnabled failed: %{public}s', e.message);
+      return false;
+    }
+  }
+
+  /** 读取实时视觉每分钟 Token 限额；缺失/失败默认 120000。 */
+  async loadLiveBudgetMinute(): Promise<number> {
+    if (this.store === undefined) {
+      return 120000;
+    }
+    try {
+      const raw: preferences.ValueType = await this.store.get(PREF_KEY_LIVE_BUDGET_MINUTE, 120000);
+      const value: number = typeof raw === 'number' ? raw : Number(raw);
+      if (!Number.isFinite(value) || value <= 0) {
+        return 120000;
+      }
+      return Math.round(value);
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'loadLiveBudgetMinute failed: %{public}s', e.message);
+      return 120000;
+    }
+  }
+
+  async saveLiveBudgetMinute(limit: number): Promise<boolean> {
+    if (this.store === undefined) {
+      return false;
+    }
+    try {
+      const value: number = Math.max(1, Math.round(limit));
+      await this.store.put(PREF_KEY_LIVE_BUDGET_MINUTE, value);
+      await this.store.flush();
+      return true;
+    } catch (err) {
+      const e = err as BusinessError;
+      hilog.warn(DOMAIN, TAG, 'saveLiveBudgetMinute failed: %{public}s', e.message);
       return false;
     }
   }

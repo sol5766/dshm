@@ -354,6 +354,9 @@ await (async () => {
     main.includes("if (process.env.DSHM_DEVICE_FORM === 'desktop') {\n  try {\n    PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({"));
   check('main.js 仅 desktop 调度工具链探针',
     main.includes("if (process.env.DSHM_DEVICE_FORM === 'desktop') {\n    startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({"));
+  check('hdc 包装器接入本机 hdcd 通道模块',
+    place.includes("FILES.push('dshm-hdc-local.cjs');") && sync.includes("'dshm-hdc-local.cjs'")
+      && wrappers.includes("'dshm-hdc-local.cjs'") && main.includes('ensurePcToolchainProbe'));
   check('PC 环境 HTTP 路由仅 desktop 注册',
     main.includes("function registerPcEnvHttp(ctx) {\n  if (process.env.DSHM_DEVICE_FORM !== 'desktop') return;"));
   check('三个 PC 模块进入 place-host-app 与 assert-resfile-sync 清单',

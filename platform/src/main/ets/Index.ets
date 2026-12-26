@@ -27,6 +27,10 @@ export { gripHandednessSupported, watchGripHandedness } from './system/GripHande
 export type { GripSide } from './system/GripHandedness';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
+// 实况窗（Live View Kit）调试接入：进度类型卡片的创建 / 更新 / 结束，仅 Phone / Tablet 生效
+export { LiveViewDebug } from './notify/LiveViewDebug';
+export type { LiveViewDebugFacts } from './notify/LiveViewDebug';
+export { LiveViewDebugPanel } from './view/LiveViewDebugPanel';
 
 // ── 系统能力 ──
 export { clearClipboard, copyText, readText } from './system/Clipboard';
@@ -42,6 +46,8 @@ export { hapticTap } from './system/Haptic';
 export { isOpenableUrl, openExternalUrl, OPEN_LINK_CTX_KEY } from './system/OpenLink';
 // ArkWeb 网页下载落地（Session 日志 / 工作区文件）：见 system/WebDownloads.ets
 export { installWebDownloadDelegate, safeDownloadName } from './system/WebDownloads';
+// 真沉浸：网页全屏（视频/图片灯箱）时隐藏系统栏，退出即恢复
+export { ImmersiveBars } from './system/ImmersiveBars';
 // 原生朗读（TextReader 优先，textToSpeech 兜底）：见 system/ReadAloud.ets
 export { ReadAloud } from './system/ReadAloud';
 export { shareText } from './system/ShareBoard';
@@ -74,6 +80,7 @@ export {
   isFoldableSingleScreenNow,
   // 【兼容入口】手机模块的 platformSingleScreen 用它；语义已升级为"折叠态 ∪ 窄窗"。
   isFoldableSingleScreen,
+  isHalfFoldNow,
   readFoldSnapshot
 } from './system/DeviceFacts';
 export type { FoldLayoutTier, FoldSnapshot } from './system/DeviceFacts';
@@ -281,6 +288,12 @@ export { CloudSyncSettings } from './view/CloudSyncSettings';
 export { FloatingBallOverlay } from './view/FloatingBallOverlay';
 // 应用内 ArkWeb 浏览器面（browser_* 的端侧后端）：三端共享同一份实现。
 export { BrowserSurfaceHost } from './view/BrowserSurface';
+export { RecoveryView } from './view/RecoveryView';
+export { FeedbackView } from './view/FeedbackView';
+export { restartApplication } from './system/Restart';
+export type { RecoveryActionResult, RecoveryCheckpointSummary, RecoveryControllerApi, RecoveryPluginRow, RecoveryState } from './recovery/RecoveryTypes';
+export { FEISHU_FEEDBACK_FORM_URL, emptyFeedbackPreview } from './feedback/FeedbackTypes';
+export type { FeedbackControllerApi, FeedbackDefaults, FeedbackReportPreview } from './feedback/FeedbackTypes';
 // 设计令牌（尺度原语：Sp / Radius / Border / Fs / Lh / Dur / Sz / Breakpoint / SemanticColor）。
 // 2026-10-30 从 appstate 搬到本层（docs/320）：platform 不能反向依赖 appstate，
 // 而云同步的共享面板在 platform 里要用这些令牌。appstate 侧仍以 `appstate/ui/Tokens.ets`

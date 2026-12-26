@@ -17,6 +17,10 @@ const VERSIONS = {
   '0.2.3-alpha.2': A2_PAIR,
   '0.2.3-alpha.3': A3_PAIR,
   // rc.4 与 rc.2 的上游 client.js 逐字节相同。
+  '0.3.0-rc.5': {
+    original: 'f6560387ffe09f02fad9a516fa5dbaa710d1a90edc43650a9ec7002a1fd5a78f',
+    patched: 'd5c6b74cd16bee29d93a50cbfc748c2c9fe3386d76377177187f9bd743e5fa1a',
+  },
   '0.3.0-rc.4': {
     original: 'f6560387ffe09f02fad9a516fa5dbaa710d1a90edc43650a9ec7002a1fd5a78f',
     patched: 'd5c6b74cd16bee29d93a50cbfc748c2c9fe3386d76377177187f9bd743e5fa1a',
@@ -73,7 +77,10 @@ export function patchOpenInAppReveal(stage) {
   const file = join(stage, 'node_modules', '@deepseek-ai', RELATIVE);
   const source = readFileSync(file, 'utf8');
   const digest = hash(source);
-  if (digest === pair.patched) return;
+  /* 宿主启动时 patchOpenInAppRevealRuntime() 会把已打补丁的文件升级为「桥优先」变体；
+     host 测试直接复用 dist/core/work 跑过之后，这里必须接受该变体，避免二次打包失败。 */
+  const runtimeUpgraded = 'b20ac9550f4719536a151783ce9e814bcc8fcb90a6797bc27055e14633746013';
+  if (digest === pair.patched || digest === runtimeUpgraded) return;
   if (digest !== pair.original) {
     throw new Error('Review upstream open-in-app reveal behavior: ' + RELATIVE);
   }

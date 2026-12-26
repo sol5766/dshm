@@ -69,8 +69,8 @@ const BUNDLED_CATALOG = Object.freeze({
     "en": "DSHM Exclusive"
   },
   "url": "https://github.com/sol5766/dshm-market",
-  "updated": "2026-12-20",
-  "count": 3,
+  "updated": "2026-12-24",
+  "count": 4,
   "categories": {
     "theme": {
       "zh": "主题与外观",
@@ -123,9 +123,44 @@ const BUNDLED_CATALOG = Object.freeze({
       "version": "0.4.14-dshm.2",
       "install": "dsh plugin --profile web add github:sol5766/dshm-pet",
       "added": "2026-12-18"
+    },
+    {
+      "name": "dshm-animal-pet",
+      "owner": "sol5766",
+      "url": "https://github.com/sol5766/dshm-animal-pet",
+      "category": "fun",
+      "description": {
+        "zh": "DSHM Q 版动物桌宠：把六只动物（虎鲸 / 机械鱼 / 大肥鱼）做成原生桌宠，拖动移动窗口、单击切换动物并记住上次选择。自带 /dsh-pet-native 渲染页与图片，不依赖 dsh-pet；仅限 DSHM 2in1。",
+        "en": "A DSHM Q-style animal desktop pet: six animals (orca, robot fish, chubby fish) rendered in the native pet window, with drag-to-move, click-to-switch and remembered selection. Ships its own /dsh-pet-native page and images, no dsh-pet dependency; DSHM 2in1 only."
+      },
+      "npm": null,
+      "version": "0.1.0",
+      "install": "dsh plugin --profile web add github:sol5766/dshm-animal-pet",
+      "added": "2026-12-24"
     }
   ]
 });
+
+/**
+ * 随包固定、且远端目录可能尚未收录的插件名。
+ *
+ * 目录文件每次启动都会被远端镜像整份覆盖；远端目录（sol5766/dshm-market）更新有滞后，
+ * 如果不补回，随应用发布的本地插件会在刷新后从市场里“消失”。这里只钉名字：
+ * 远端一旦收录同名条目就不再重复追加。
+ */
+const PINNED_BUNDLED_PLUGINS = Object.freeze(['dshm-animal-pet']);
+
+/** 把随包固定插件补进远端目录（按 name 去重）；结构不对时原样返回交给校验。 */
+function mergePinnedBundled(doc) {
+  if (!doc || typeof doc !== 'object' || !Array.isArray(doc.plugins)) return doc;
+  const names = new Set(doc.plugins
+    .filter((item) => item && typeof item === 'object' && typeof item.name === 'string')
+    .map((item) => item.name));
+  const missing = BUNDLED_CATALOG.plugins.filter((item) => PINNED_BUNDLED_PLUGINS.includes(item.name) && !names.has(item.name));
+  if (missing.length === 0) return doc;
+  const plugins = doc.plugins.concat(missing);
+  return { ...doc, plugins, count: plugins.length };
+}
 
 function marketDir(homeDir) {
   return path.join(homeDir, 'dsh-market');
@@ -174,6 +209,15 @@ function ensureCatalogFile(homeDir) {
   const file = catalogFilePath(homeDir);
   const doc = readJsonFile(file);
   if (doc !== undefined && doc !== null && isValidCatalog(doc)) {
+    /*
+     * 旧版本留下的目录文件没有新加的随包固定插件：这里补一次，
+     * 保证离线/刷新关闭的机器也能在市场里看到它。
+     */
+    const merged = mergePinnedBundled(doc);
+    if (merged !== doc) {
+      writeAtomic(file, JSON.stringify(merged, null, 2) + '\n', 0o600);
+      return { path: file, seeded: false, refreshed: true };
+    }
     return { path: file, seeded: false, refreshed: false };
   }
   writeAtomic(file, JSON.stringify(BUNDLED_CATALOG, null, 2) + '\n', 0o600);
@@ -197,7 +241,7 @@ async function refreshCatalogFile(homeDir, env) {
         signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
       });
       if (!response.ok) continue;
-      const doc = await response.json();
+      const doc = mergePinnedBundled(await response.json());
       if (!isValidCatalog(doc)) continue;
       const body = JSON.stringify(doc, null, 2) + '\n';
       if (body === previousBody) return false;

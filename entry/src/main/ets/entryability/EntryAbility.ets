@@ -31,7 +31,7 @@
  *   4. 窗口生命周期里**只清理本实例自己的东西**——关任一窗口不得影响其他窗口。
  */
 
-import { AbilityConstant, bundleManager, common, ConfigurationConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, bundleManager, common, ConfigurationConstant, StartOptions, UIAbility, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -51,6 +51,8 @@ import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBri
 import { startOpenLinkBridge } from '../system/OpenLinkBridge';
 // 电脑控制 :cua 启动器：轮询 Host 写的 computer-control/start.request 并按需拉起 CuaHelperAbility
 import { startCuaLauncher } from '../system/CuaLauncher';
+// CLI 工具桥：把 Host/终端里的 aa/bm 请求转成系统 cliManager.execCmd（保留 DSHM 的 HAP token 权限）
+import { startCliToolBridge } from '../system/CliToolBridge';
 import { DESKTOP_PROGRESSIVE_STARTUP, DesktopHostStartupStage, KEY_DESKTOP_HOST_STARTUP,
   DESKTOP_WORKBENCH_PAINTED_EVENT, StartupFrameCallback } from '../common/DesktopStartup';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
@@ -193,6 +195,8 @@ const KEY_LAUNCH_TITLE: string = 'dshLaunchTitle';
 const KEY_LAUNCH_ROUTE_JSON: string = 'dshLaunchRouteJson';
 /** 桌面快捷方式动作 id（`shortcuts_config.json` → want.parameters `dshAction`） */
 const KEY_LAUNCH_ACTION: string = 'dshLaunchAction';
+/** 显式进入原生恢复模式（shortcuts → dshAction=recovery）；只打开本地恢复页，不启动 Host。 */
+const KEY_RECOVERY_MODE: string = 'dshRecoveryMode';
 /**
  * 主窗 id 经 AppStorage 交给页面的键（仅 MAIN 分支发布，见 afterWindowStageReady）。
  *
@@ -653,6 +657,8 @@ export default class EntryAbility extends UIAbility {
   private keepAlive: KeepAlive = new KeepAlive();
   /** 电脑控制主进程启动器/权限探针的清理函数（onDestroy 调用，避免复用失效 context）。 */
   private stopCuaLauncher: (() => void) | undefined = undefined;
+  /** CLI 工具桥清理函数（onDestroy 调用）。 */
+  private stopCliToolBridge: (() => void) | undefined = undefined;
   /** 系统已报告危急内存：禁止再申请后台保活，直到下次冷启动（反馈 #6）。 */
   private memoryCritical: boolean = false;
   /** 屏幕亮灭监听是否已注册（只注册一次）。 */
@@ -711,6 +717,8 @@ export default class EntryAbility extends UIAbility {
   private screenOffed: boolean = false;
   /** 宿主启动链是否已经排过（多窗口 / 多 stage 只会走到一次，见 `scheduleHostStartAfterFirstFrame()`）。 */
   private hostStartScheduled: boolean = false;
+  /** 恢复模式启动：跳过 Host 启动链（含预校验/解包/起 Node），由 WebApp 渲染原生恢复页。 */
+  private recoveryMode: boolean = false;
   private bundledCoreVerification: Promise<BundledCoreVerification | undefined> | undefined = undefined;
   /**
    * 目录授权恢复的完成信号。
@@ -1068,6 +1076,13 @@ export default class EntryAbility extends UIAbility {
      * 不弹授权框；仅 entry（2in1）有此能力，tablet/phone 壳不含这段。
      */
     this.stopCuaLauncher = startCuaLauncher(this.context.filesDir, this.context);
+    /*
+     * CLI 工具桥（2026-12-23）：Host 的 bin/aa、bin/bm 包装器把命令写入
+     * `<filesDir>/cli-bridge/request.json`；本侧调 cliManager.execCmd 执行，
+     * 让子进程带上 DSHM 的 HAP token + CLI binary invoker 标记。
+     * 仅 entry（2in1）存在此桥；tablet/phone 壳不含。
+     */
+    this.stopCliToolBridge = startCliToolBridge(this.context.filesDir);
     // 免模型自检：`aa start ... --ps dshm.cua.selftest screenshot` 经 EntryAbility 转发给 :cua。
     try {
       const cuaSelftest = want.parameters?.['dshm.cua.selftest'];
@@ -1117,7 +1132,7 @@ export default class EntryAbility extends UIAbility {
     // 先于 onWindowStageCreate 发布：窗口标签与「是否主窗」的判断都依赖它
     this.applyLaunchParams(want);
     if (this.launchParams.kind === WindowKind.MAIN) {
-      if (DESKTOP_PROGRESSIVE_STARTUP && readDeviceFacts().desktopForced && !this.launchHostProvided) {
+      if (DESKTOP_PROGRESSIVE_STARTUP && readDeviceFacts().desktopForced && !this.launchHostProvided && !this.recoveryMode) {
         this.bundledCoreVerification = resolveHostModulePaths(this.context)
           .then((paths: HostModulePaths) => {
             let installation: string = '';
@@ -1576,6 +1591,14 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
       }
       this.stopCuaLauncher = undefined;
     }
+    if (this.stopCliToolBridge !== undefined) {
+      try {
+        this.stopCliToolBridge();
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, '停止 CLI 工具桥失败：%{public}s', (err as Error).message);
+      }
+      this.stopCliToolBridge = undefined;
+    }
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onDestroy');
     /*
      * 释放长时任务。
@@ -1687,6 +1710,9 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'Ability onNewWant（复用已有实例）');
     this.applyLaunchParams(want);
+    if (!this.recoveryMode && this.windowStageReady && !this.launchHostProvided) {
+      this.scheduleHostStartAfterFirstFrame(0);
+    }
     this.setupContinueImport(want);
     this.handleSpeechProbeWant(want);
     this.handleAuthReturnWant(want);
@@ -2467,6 +2493,10 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
   }
 
   private scheduleHostStartAfterFirstFrame(delayMs: number): void {
+    if (this.recoveryMode) {
+      hilog.warn(DOMAIN, TAG, '恢复模式启动：跳过 Host 启动链（不启动 Host）');
+      return;
+    }
     if (this.hostStartScheduled) {
       return;
     }
@@ -3355,7 +3385,23 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
        * PetAbility 必须与 EntryAbility 同进程共享 AppStorage（dshLastHostUrl/dshLastHostToken），
        * 所以这里退回裸 Want 启动。防闪双窗需另做跨进程 URL/Token 传递后再启用 STARTUP_HIDE。
        */
-      this.context.startAbility(want).then((): void => {
+      /*
+       * 2026-12-24 桌宠启动白块/大窗修复：PetAbility 主窗只是宿主锚点，不能以默认大窗
+       * 或未获焦白色容器露出。windowCreateParams.minimizeOnStart（API 26.0.1，同应用
+       * PC/2in1）让主窗以最小化状态创建；excludeFromDock/Recent 避免 Dock 悬浮预览/
+       * 多任务里出现空白“桌宠”卡片。PetAbility 在子窗页面加载后恢复宿主并保持 active
+       * 透明过渡，首帧落地后释放焦点；不能改用 startupVisibility+processMode，那会
+       * 新开进程破坏 AppStorage 共享。旧系统忽略这些字段时由 PetAbility 早缩窗兜底。
+       */
+      const startOptions: StartOptions = {
+        windowCreateParams: {
+          minimizeOnStart: true,
+          needAnimation: false,
+          excludeFromDock: true,
+          excludeFromRecent: true
+        }
+      };
+      this.context.startAbility(want, startOptions).then((): void => {
         hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
       }).catch((e: BusinessError): void => {
         this.petStarted = false;
@@ -3886,6 +3932,8 @@ return host.stop('EntryAbility.stopHostThenExit：应用退出流程').then((res
     AppStorage.setOrCreate<string>(KEY_LAUNCH_TITLE, parsed.title);
     AppStorage.setOrCreate<string>(KEY_LAUNCH_ROUTE_JSON, parsed.routeJson);
     AppStorage.setOrCreate<string>(KEY_LAUNCH_ACTION, parsed.action);
+    this.recoveryMode = parsed.action === 'recovery';
+    AppStorage.setOrCreate<boolean>(KEY_RECOVERY_MODE, this.recoveryMode);
     this.applyHostLaunchParams(want.parameters);
   }
 

@@ -58,6 +58,8 @@ const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
 const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS';
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
+// 需要显式 EntryAbility 启动的浏览器包：走 launcher home want 会得到不开放 9222 CDP 的实例。
+const BROWSER_CDP_BUNDLES: string[] = ['com.haitai.htbrowser'];
 
 // Node 侧 ohos-computer-use.js 编排的 op；字段按 op 类型部分使用。
 interface ControlOp {
@@ -116,6 +118,10 @@ interface RecordSession {
   startedAt: number;
   timer: number;
   capturing: boolean;
+  // 实时视觉变化门控：开启时每帧额外写内容区低分辨率灰度指纹 sidecar（默认关闭）。
+  digest: boolean;
+  // 首帧缩放后把实际像素尺寸与整屏显示尺寸写入 meta.json，供实时视觉共享坐标换算。
+  metaWritten: boolean;
 }
 
 interface RecordResult {
@@ -186,6 +192,18 @@ interface ScreenDigestResult {
   bytes: number;
   display_width: number;
   display_height: number;
+  region_left: number;
+  region_top: number;
+  region_right: number;
+  region_bottom: number;
+  sampled_pixels: number;
+}
+
+interface DigestRegion {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 interface LaunchResult {
@@ -673,9 +691,14 @@ export class ComputerControlService {
       throw fail(801, 'ability context unavailable');
     }
     const abilityArg = args?.['ability'];
-    const ability = typeof abilityArg === 'string' && abilityArg.trim().length > 0
+    const requestedAbility = typeof abilityArg === 'string' && abilityArg.trim().length > 0
       ? abilityArg.trim()
       : undefined;
+    /* 海泰浏览器必须显式 EntryAbility 启动才会开放内置 CDP(127.0.0.1:9222)；
+     * 系统 launcher home want 启动的实例不开放调试端口，官方 browser_* 工具会不可用。 */
+    const ability = requestedAbility !== undefined
+      ? requestedAbility
+      : (BROWSER_CDP_BUNDLES.indexOf(target) >= 0 ? DEFAULT_LAUNCH_ABILITY : undefined);
     // 真机实证（2026-11-16）：显式 EntryAbility 对多数三方应用不成立（浏览器报 ability not
     // found）；launcher want（action=home + entity.system.home）能命中启动入口，且只在栈顶
     // 已存在时前置，不重启。显式 ability 仅作为调用方指定/回退路径。
@@ -836,6 +859,8 @@ export class ComputerControlService {
       ? Math.min(RECORD_FPS_MAX, Math.max(RECORD_FPS_MIN, Math.round(fpsArg))) : 2;
     const maxFrames = typeof maxArg === 'number'
       ? Math.max(1, Math.round(maxArg)) : RECORD_MAX_FRAMES_DEFAULT;
+    // digest 默认 false：不写 sidecar、不多算，既有录制行为完全不变。
+    const digest = args?.['digest'] === true;
     const id = `rec-${Date.now()}`;
     const dir = `${this.bridgeDir}/${RECORDINGS_DIR_NAME}/${id}`;
     try {
@@ -844,7 +869,8 @@ export class ComputerControlService {
       throw fail(999999, `cannot create recording dir: ${JSON.stringify(err)}`);
     }
     const session: RecordSession = {
-      id, dir, fps, maxFrames, frames: 0, bytes: 0, startedAt: Date.now(), timer: -1, capturing: false,
+      id, dir, fps, maxFrames, frames: 0, bytes: 0, startedAt: Date.now(), timer: -1, capturing: false, digest,
+      metaWritten: false,
     };
     session.timer = setInterval((): void => {
       void this.captureRecordFrame(session);
@@ -863,11 +889,43 @@ export class ComputerControlService {
     let pixelMap: image.PixelMap | undefined;
     try {
       pixelMap = await screenshot.capture({ displayId: 0 });
+      const sourceInfo = await pixelMap.getImageInfo();
+      const displayWidth: number = sourceInfo.size.width;
+      const displayHeight: number = sourceInfo.size.height;
+      /* 录制帧与单张截图一致缩到最宽 1280：降低实时视觉的模型图片 token 与传输延迟。 */
+      if (displayWidth > SCREENSHOT_MAX_WIDTH) {
+        const shotScale: number = SCREENSHOT_MAX_WIDTH / displayWidth;
+        await pixelMap.scale(shotScale, shotScale);
+      }
+      const frameInfo = await pixelMap.getImageInfo();
+      if (!session.metaWritten) {
+        try {
+          const metaPath = `${session.dir}/meta.json`;
+          const metaFile = fs.openSync(metaPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+          try {
+            fs.writeSync(metaFile.fd, JSON.stringify({
+              width: frameInfo.size.width,
+              height: frameInfo.size.height,
+              display_width: displayWidth,
+              display_height: displayHeight,
+              max_width: SCREENSHOT_MAX_WIDTH,
+              quality: SCREENSHOT_JPEG_QUALITY,
+            }));
+          } finally {
+            fs.closeSync(metaFile);
+          }
+          session.metaWritten = true;
+        } catch (metaErr) {
+          hilog.warn(0x0000, TAG, 'record frame meta failed: %{public}s', JSON.stringify(metaErr));
+        }
+      }
       const packer: image.ImagePacker = image.createImagePacker();
       const buffer: ArrayBuffer = await packer.packing(pixelMap, {
         format: 'image/jpeg', quality: SCREENSHOT_JPEG_QUALITY,
       });
-      const framePath = `${session.dir}/frame-${String(session.frames).padStart(4, '0')}.jpeg`;
+      const frameSeq: number = session.frames;
+      const frameName: string = `frame-${String(frameSeq).padStart(4, '0')}`;
+      const framePath = `${session.dir}/${frameName}.jpeg`;
       const file = fs.openSync(framePath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       try {
         fs.writeSync(file.fd, buffer);
@@ -876,6 +934,23 @@ export class ComputerControlService {
       }
       session.frames += 1;
       session.bytes += buffer.byteLength;
+      // digest=true 时写内容区低分辨率灰度指纹 sidecar（frame-0000.digest），供宿主变化门控。
+      if (session.digest) {
+        try {
+          const digest: string = await this.recordFrameDigest(pixelMap);
+          if (digest.length > 0) {
+            const digestPath = `${session.dir}/${frameName}.digest`;
+            const digestFile = fs.openSync(digestPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+            try {
+              fs.writeSync(digestFile.fd, digest);
+            } finally {
+              fs.closeSync(digestFile);
+            }
+          }
+        } catch (digestErr) {
+          hilog.warn(0x0000, TAG, 'record frame digest failed: %{public}s', JSON.stringify(digestErr));
+        }
+      }
     } catch (err) {
       hilog.warn(0x0000, TAG, 'record frame failed: %{public}s', JSON.stringify(err));
     } finally {
@@ -888,6 +963,69 @@ export class ComputerControlService {
         }
       }
     }
+  }
+
+  /**
+   * 计算帧的内容区低分辨率灰度指纹：忽略顶部 1.5%、底部 0.5%（状态栏/标题栏/手势条），
+   * 把内容区切成 32×32 网格逐格取灰度均值后哈希。低分辨率天然忽略时钟跳秒、光标闪烁等
+   * 高频噪声，供宿主判定"画面是否实质变化"（US2 静止不烧 token）。
+   */
+  private async recordFrameDigest(pixelMap: image.PixelMap): Promise<string> {
+    const info = await pixelMap.getImageInfo();
+    const width: number = info.size.width;
+    const height: number = info.size.height;
+    if (!(width > 0) || !(height > 0)) {
+      return '';
+    }
+    const byteCount: number = pixelMap.getPixelBytesNumber();
+    const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
+    await pixelMap.readPixelsToBuffer(buffer);
+    const bytes: Uint8Array = new Uint8Array(buffer);
+    const rowBytes: number = height > 0 ? Math.floor(byteCount / height) : width * 4;
+    const top: number = Math.min(height - 1, Math.max(0, Math.floor(height * 0.015)));
+    const bottom: number = Math.max(top + 1, Math.min(height, Math.floor(height * 0.995)));
+    const gridW: number = 32;
+    const gridH: number = 32;
+    const cellW: number = Math.max(1, Math.floor(width / gridW));
+    const cellH: number = Math.max(1, Math.floor((bottom - top) / gridH));
+    let h1: number = 0x811c9dc5;
+    let h2: number = 0x9e3779b9;
+    let cells: number = 0;
+    for (let gy: number = 0; gy < gridH; gy++) {
+      const y0: number = top + gy * cellH;
+      if (y0 >= bottom) {
+        break;
+      }
+      const y1: number = Math.min(bottom, y0 + cellH);
+      const yStep: number = Math.max(1, Math.floor((y1 - y0) / 5));
+      for (let gx: number = 0; gx < gridW; gx++) {
+        const x0: number = gx * cellW;
+        if (x0 >= width) {
+          break;
+        }
+        const x1: number = Math.min(width, x0 + cellW);
+        const xStep: number = Math.max(1, Math.floor((x1 - x0) / 5));
+        let sum: number = 0;
+        let count: number = 0;
+        for (let y: number = y0; y < y1; y += yStep) {
+          const rowBase: number = y * rowBytes;
+          for (let x: number = x0; x < x1; x += xStep) {
+            const idx: number = rowBase + x * 4;
+            if (idx + 2 >= bytes.length) {
+              continue;
+            }
+            const gray: number = Math.floor((bytes[idx] * 3 + bytes[idx + 1] * 6 + bytes[idx + 2]) / 10);
+            sum += gray;
+            count++;
+          }
+        }
+        const avg: number = count > 0 ? Math.floor(sum / count) : 0;
+        h1 = Math.imul(h1 ^ avg, 16777619) >>> 0;
+        h2 = Math.imul(h2 ^ (avg << 1), 16777619) >>> 0;
+        cells++;
+      }
+    }
+    return `${this.hex32(h1)}${this.hex32(h2)}-${cells.toString()}`;
   }
 
   private stopRecording(): Object {
@@ -1006,7 +1144,55 @@ export class ComputerControlService {
     return out;
   }
 
-  /** 截取当前屏幕并返回像素采样摘要，用于动作后的 changed/stable 校验（不落盘）。 */
+  private digestRegionOf(rawInput: Object | undefined, width: number, height: number): DigestRegion {
+    const full: DigestRegion = { left: 0, top: 0, right: width, bottom: height };
+    if (rawInput === undefined || rawInput === null || typeof rawInput !== 'object') {
+      return full;
+    }
+    const raw = rawInput as Record<string, Object>;
+    let left: number = 0;
+    let top: number = 0;
+    let right: number = width;
+    let bottom: number = height;
+    const x = raw['x'];
+    const y = raw['y'];
+    const w = raw['width'];
+    const h = raw['height'];
+    const l = raw['left'];
+    const t = raw['top'];
+    const r = raw['right'];
+    const b = raw['bottom'];
+    if (typeof x === 'number' && typeof y === 'number' && typeof w === 'number' && typeof h === 'number') {
+      left = x;
+      top = y;
+      right = x + w;
+      bottom = y + h;
+    } else if (typeof l === 'number' && typeof t === 'number' && typeof r === 'number' && typeof b === 'number') {
+      left = l;
+      top = t;
+      right = r;
+      bottom = b;
+    } else {
+      return full;
+    }
+    const clampLeft: number = Math.min(Math.max(Math.floor(left), 0), Math.max(0, width - 1));
+    const clampTop: number = Math.min(Math.max(Math.floor(top), 0), Math.max(0, height - 1));
+    const clampRight: number = Math.min(Math.max(Math.floor(right), clampLeft + 1), width);
+    const clampBottom: number = Math.min(Math.max(Math.floor(bottom), clampTop + 1), height);
+    if (clampRight <= clampLeft || clampBottom <= clampTop) {
+      return full;
+    }
+    const region: DigestRegion = { left: clampLeft, top: clampTop, right: clampRight, bottom: clampBottom };
+    return region;
+  }
+
+  /**
+   * 截取当前屏幕并返回像素采样摘要，用于动作后的 changed/stable 校验（不落盘）。
+   *
+   * P0-3：args.region 支持只对内容区做摘要（image 坐标，不含状态栏/标题栏），
+   * 避免时钟跳秒、光标闪烁把整屏 hash 打成假变化。
+   * region = { x, y, width, height } 或 { left, top, right, bottom }；越界自动裁剪。
+   */
   private async screenDigest(args: Record<string, Object> | undefined): Promise<Object> {
     const displayArg = args?.['displayId'];
     const displayId = typeof displayArg === 'number' ? displayArg : 0;
@@ -1015,27 +1201,42 @@ export class ComputerControlService {
     try {
       pixelMap = await screenshot.capture(option);
       const info = await pixelMap.getImageInfo();
+      const width: number = info.size.width;
+      const height: number = info.size.height;
       const byteCount: number = pixelMap.getPixelBytesNumber();
       const buffer: ArrayBuffer = new ArrayBuffer(byteCount);
       await pixelMap.readPixelsToBuffer(buffer);
       const bytes: Uint8Array = new Uint8Array(buffer);
+      const rowBytes: number = height > 0 ? Math.floor(byteCount / height) : width * 4;
+      const region = this.digestRegionOf(args?.['region'], width, height);
       let h1: number = 0x811c9dc5;
       let h2: number = 0x9e3779b9;
-      for (let i = 0; i + 2 < bytes.length; i += 4) {
-        h1 = Math.imul(h1 ^ bytes[i], 16777619) >>> 0;
-        h1 = Math.imul(h1 ^ bytes[i + 1], 16777619) >>> 0;
-        h1 = Math.imul(h1 ^ bytes[i + 2], 16777619) >>> 0;
-        h2 = Math.imul(h2 ^ bytes[i + 2], 16777619) >>> 0;
-        h2 = Math.imul(h2 ^ bytes[i + 1], 16777619) >>> 0;
-        h2 = Math.imul(h2 ^ bytes[i], 16777619) >>> 0;
+      let sampled: number = 0;
+      for (let y: number = region.top; y < region.bottom; y++) {
+        const rowStart: number = y * rowBytes + region.left * 4;
+        const rowEnd: number = y * rowBytes + region.right * 4;
+        for (let i: number = rowStart; i + 2 < rowEnd && i + 2 < bytes.length; i += 4) {
+          h1 = Math.imul(h1 ^ bytes[i], 16777619) >>> 0;
+          h1 = Math.imul(h1 ^ bytes[i + 1], 16777619) >>> 0;
+          h1 = Math.imul(h1 ^ bytes[i + 2], 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ bytes[i + 2], 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ bytes[i + 1], 16777619) >>> 0;
+          h2 = Math.imul(h2 ^ bytes[i], 16777619) >>> 0;
+          sampled += 1;
+        }
       }
       const result: ScreenDigestResult = {
         hash: this.hex32(h1) + this.hex32(h2),
-        width: info.size.width,
-        height: info.size.height,
+        width: width,
+        height: height,
         bytes: byteCount,
-        display_width: info.size.width,
-        display_height: info.size.height,
+        display_width: width,
+        display_height: height,
+        region_left: region.left,
+        region_top: region.top,
+        region_right: region.right,
+        region_bottom: region.bottom,
+        sampled_pixels: sampled,
       };
       return result;
     } catch (err) {

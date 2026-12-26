@@ -133,6 +133,7 @@ export interface SystemSpeechEvents {
 
 /** 进程内是否已有活动引擎（普通听写与会议模式互斥的唯一判据）。 */
 let speechEngineBusy: boolean = false;
+let activeRecognizer: SystemSpeechRecognizer | undefined = undefined;
 
 /**
  * 单个 long 会话的音频上限（字节）。
@@ -149,6 +150,19 @@ const ROTATE_AT_BYTES: number = 600000;
 /** 给上层做"被占用"提示用（与 lease 同一真源）。 */
 export function isSystemSpeechBusy(): boolean {
   return speechEngineBusy;
+}
+
+/**
+ * 语音伴随独占音频：强制结束当前仍持有 lease 的识别引擎，不因"语音识别正被占用"
+ * 阻塞下一次连续收音。仅语音伴随入口调用；普通听写保持互斥提示。
+ */
+export function forceReleaseSystemSpeech(): void {
+  const active: SystemSpeechRecognizer | undefined = activeRecognizer;
+  activeRecognizer = undefined;
+  speechEngineBusy = false;
+  if (active !== undefined) {
+    active.release();
+  }
 }
 
 /**
@@ -230,6 +244,7 @@ export class SystemSpeechRecognizer {
       throw new Error('语音识别正被占用（会议模式或另一次听写进行中）');
     }
     speechEngineBusy = true;
+    activeRecognizer = this;
     try {
       await this.createAndStart();
       this.events.onState('started', `mode=${this.mode} session=${this.sessionId}`);
@@ -409,6 +424,9 @@ export class SystemSpeechRecognizer {
       } catch (e) {
         // shutdown 失败不改变结论：本进程不再引用它
       }
+    }
+    if (activeRecognizer === this) {
+      activeRecognizer = undefined;
     }
     speechEngineBusy = false;
   }

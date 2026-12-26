@@ -106,8 +106,16 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     assert.equal(started.length, 1, label + ': pet host launched once');
     assert.equal(started[0].want.abilityName, 'PetAbility');
     assert.equal(started[0].want.moduleName, contextModuleName, label + ': pet host targets its own module');
-    assert.equal(started[0].options, undefined,
-      label + ': pet host must start with a bare Want (startupVisibility requires processMode)');
+    assert.ok(started[0].options !== undefined && started[0].options.windowCreateParams !== undefined,
+      label + ': pet host starts with windowCreateParams');
+    assert.equal(started[0].options.windowCreateParams.minimizeOnStart, true,
+      label + ': pet host main window starts minimized so no blank host window flashes');
+    assert.equal(started[0].options.windowCreateParams.excludeFromDock, true,
+      label + ': pet host excludes the blank host window from the dock');
+    assert.equal(started[0].options.windowCreateParams.excludeFromRecent, true,
+      label + ': pet host excludes the blank host window from recents');
+    assert.equal(started[0].options.startupVisibility, undefined,
+      label + ': pet host must not use startupVisibility (it requires processMode)');
     assert.equal(inst.petStarted, true);
     inst.petStarted = false;
     handheld = true;
@@ -293,29 +301,34 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
         setOrCreate: record('AppStorage.setOrCreate')
       },
       PetWindowHolder: holder,
+      PET_VIEW_SCALE: 0.78,
       setInterval: () => 7,
+      setTimeout: () => 9,
+      clearTimeout: () => {},
       window: { WindowAnchor: { TOP_START: 0 } },
       hilog, DOMAIN: 0, TAG: ''
     });
     const inst = Object.create(Harness.prototype);
     Object.assign(inst, {
-      hostWin: undefined, petSub: undefined, syncTimer: -1,
+      hostWin: undefined, petSub: undefined, syncTimer: -1, revealed: false, revealTimer: -1,
       context: { terminateSelf: () => Promise.resolve(), filesDir: '/data/f' },
       syncHostUnderPet() {}, applyBorderMask() {}
     });
     await inst.setup({ createSubWindowWithOptions: () => Promise.resolve(sub) }, host);
     const order = calls.map(c => c[0]);
     const at = name => order.indexOf(name);
-    assert.ok(at('host.moveWindowTo') >= 0 && at('host.showWindow') >= 0,
-      label + ': hidden host window is placed and shown');
-    assert.ok(at('host.moveWindowTo') < at('host.showWindow'),
-      label + ': host is moved to the pet center before it becomes visible');
-    assert.ok(at('host.showWindow') < at('sub.showWindow'),
-      label + ': pet subwindow is shown only after the host is visible');
+    assert.ok(at('host.moveWindowTo') >= 0,
+      label + ': hidden host window is positioned while minimized');
+    assert.equal(at('host.showWindow'), -1,
+      label + ': setup must not show the host window before PetWeb first bounds');
+    assert.ok(at('sub.showWindow') >= 0,
+      label + ': transparent subwindow is shown early so ArkWeb loads probe.html');
+    assert.equal(typeof holder.onPetReady, 'function',
+      label + ': setup registers PetWindowHolder.onPetReady for deferred reveal');
     const hostMove = calls.find(c => c[0] === 'host.moveWindowTo');
     /* 显示 2560×1600、petSize 620：petX=1863、petY=788，宿主 24×24 居中偏移 298 */
     assert.deepEqual(hostMove.slice(1), [1863 + 298, 788 + 298],
-      label + ': host sits centered on the pet body before it becomes visible');
+      label + ': host sits centered on the pet body before reveal');
     assert.equal(inst.petSub, sub, label + ': setup keeps the sub window');
     assert.equal(holder.sub, sub, label + ': setup publishes the sub window to the holder');
     assert.equal(holder.host, host, label + ': setup publishes the host window to the holder');
@@ -331,6 +344,21 @@ async function checkShell(label, abilitySource, petSource, contextModuleName) {
     assert.ok(at('sub.setRelativePositionToParentWindowEnabled') >= 0,
       label + ': relative positioning is enabled on the sub window');
   }
+
+  /*
+   * A3. 桌宠默认尺寸裁剪 / 锚点空白窗：ArkWeb controller.zoom 在 PC 上实测未生效，
+   * 必须由 PetWeb 在页面脚本前注入 CSS zoom 与 devicePixelRatio，使探针页的 scale
+   * (=density*PET_VIEW_SCALE) 与真实 CSS 物理比例一致，避免宠物底部被裁以及 70×70
+   * 白色锚点主窗（DSHM beta 空白窗口）从透明区露出。
+   */
+  const petWebPath = label === 'entry'
+    ? 'entry/src/main/ets/pages/PetWeb.ets'
+    : 'tablet/src/main/ets/pages/PetWeb.ets';
+  const petWeb = read(petWebPath);
+  assert.ok(petWeb.includes('.javaScriptOnDocumentStart(this.dprScripts())')
+    && petWeb.includes('dprScripts(): ScriptItem[]')
+    && petWeb.includes('dshm-pet-zoom') && petWeb.includes('html{zoom:')
+    && petWeb.includes('devicePixelRatio'), label + ': PetWeb must inject CSS zoom + dpr fix');
 }
 
 const sources = SHELLS.map(([label, abilityRel, petRel, moduleName]) =>
@@ -345,8 +373,10 @@ if (process.argv.includes('--self-test')) {
   const [, entryAbility, entryPet] = sources[0];
   const abilityMutations = [
     ['startPetAbility passes startupVisibility without processMode',
-      s => s.replace('      this.context.startAbility(want).then((): void => {',
-        "      this.context.startAbility(want, { startupVisibility: 0 }).then((): void => {")],
+      s => s.replace("      const startOptions: StartOptions = {\n        windowCreateParams: {\n          minimizeOnStart: true,\n          needAnimation: false,\n          excludeFromDock: true,\n          excludeFromRecent: true\n        }\n      };",
+        '      const startOptions: StartOptions = { startupVisibility: 0 };')],
+    ['startPetAbility stops minimizing the pet host window',
+      s => s.replace('minimizeOnStart: true', 'minimizeOnStart: false')],
     ['startPetAbility drops the synchronous-failure reset',
       s => s.replace('    } catch (e) {\n      this.petStarted = false;', '    } catch (e) {')],
     ['Back skips the pre-destroy tray removal',
@@ -361,11 +391,12 @@ if (process.argv.includes('--self-test')) {
       s => s.replace('    writeWindowCloseDiag(this.context.filesDir,\n      `scene destroy：kind=${this.launchParams.kind} remaining=${remaining}`);', '')]
   ];
   const petMutations = [
-    ['pet host stays hidden forever',
-      s => s.replace('      await host.showWindow();', '')],
-    ['pet host shown before being placed',
-      s => s.replace('      await host.moveWindowTo(petX + Math.round((petSize - 24) / 2), petY + Math.round((petSize - 24) / 2));\n      await host.showWindow();',
-        '      await host.showWindow();\n      await host.moveWindowTo(petX + Math.round((petSize - 24) / 2), petY + Math.round((petSize - 24) / 2));')],
+    ['pet host shown before PetWeb is ready',
+      s => s.replace('      PetWindowHolder.onPetReady = (): void => {',
+        '      await host.showWindow();\n      PetWindowHolder.onPetReady = (): void => {')],
+    ['pet ready callback not registered',
+      s => s.replace('      PetWindowHolder.onPetReady = (): void => {',
+        '      const _unusedReady = (): void => {')],
     ['pet host placed off the pet center',
       s => s.replace('petX + Math.round((petSize - 24) / 2), petY + Math.round((petSize - 24) / 2)', 'petX, petY')]
   ];

@@ -34,6 +34,8 @@ function inspect(files) {
 
   // ── Host ──
   ok(host.includes("path: '/dshm-open-link'"), 'Host：外开端点仍在');
+  ok(host.includes("path: '/dshm-browser/launch'") && host.includes('requestOpenLinkViaQueue(launchUrl, bundle, 8000)'),
+    'Host：浏览器面板具备主动冷启动海泰浏览器的 /dshm-browser/launch 端点');
   ok(host.includes('onLaunched({ url: target, id });'), 'Host：只有拉起成功才回调 onLaunched（武装自动关闭）');
   ok(host.includes("result.ok === true && typeof onLaunched === 'function'"),
     'Host：onLaunched 的触发条件 = result.ok === true');
@@ -102,7 +104,7 @@ const arms = [
   { name: 'C：PC close 不再走海泰 CDP',
     files: { ...files, host: files.host.replace("browserCdpBackend.invoke('close'", "someOther.invoke('close'") } },
   { name: 'D：删掉 CDP 单标签页保护（会再次触发海泰 terminate 卡死）',
-    files: { ...files, cdp: files.cdp.replace('if (pages.length <= 1) {', 'if (false) {') } },
+    files: { ...files, cdp: files.cdp.replaceAll('if (pages.length <= 1) {', 'if (false) {') } },
   { name: 'E：外开成功后不再武装（自动关闭整体失效）',
     files: { ...files, host: files.host.replace('onLaunched({ url: target, id });', '/* unarmed */') } },
   { name: 'F：click 失败不再抛错（工具层误报成功）',

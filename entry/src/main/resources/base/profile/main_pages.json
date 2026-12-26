@@ -7,7 +7,6 @@
     "pages/PetWeb",
     "pages/FloatingBallHost",
     "pages/FloatingBall",
-    "pages/CompanionHost",
     "pages/CompanionOverlay"
   ]
 }

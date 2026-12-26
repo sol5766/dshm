@@ -369,6 +369,23 @@ export function isFoldableSingleScreen(): boolean {
 }
 
 /**
+ * 此刻是否处于「半折叠 / 悬停」姿态（2026-12-23）。
+ *
+ * 只回答物理姿态，不参与单屏判定：半折叠时窗口通常仍是展开宽度，
+ * 但用户实际是「上内容 + 下操作」的用法 ⇒ 由布局层强制双栏。
+ */
+export function isHalfFoldNow(): boolean {
+  try {
+    if (!display.isFoldable()) {
+      return false;
+    }
+    return display.getFoldStatus() === display.FoldStatus.FOLD_STATUS_HALF_FOLDED;
+  } catch (_error) {
+    return false;
+  }
+}
+
+/**
  * 读取一个可能抛错的字符串属性。
  *
  * 抽出来的理由：`deviceInfo` 的多个属性在不同设备/权限下可能抛错，

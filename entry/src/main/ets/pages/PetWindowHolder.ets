@@ -6,6 +6,12 @@ const DOMAIN: number = 0xD004;
 const TAG: string = 'entry/pet';
 
 /**
+ * 桌宠整体显示缩放：在插件配置尺寸基础上统一缩小窗口与渲染（不改插件配置，
+ * 由宿主传给 probe.html 的 scale 与 ArkWeb 页面 zoom 同源缩放，几何换算保持一致）。
+ */
+export const PET_VIEW_SCALE: number = 0.78;
+
+/**
  * dsh-pet 子窗句柄与最近一次宠物本体包围盒（物理像素）：PetAbility 据此把宿主主窗藏到宠物身下。
  *
  * 宿主主窗只负责「置顶 + 让子窗跟随」，本身必须完全不可见（透明背景、无内容）。
@@ -39,6 +45,9 @@ export class PetWindowHolder {
   static relMode: boolean = false;
   static relOffX: number = Number.NaN;
   static relOffY: number = Number.NaN;
+  /** PetWeb 首次窗口摆位落地：PetAbility 据此把最小化宿主窗/子窗一起露出，避免白块。 */
+  static onPetReady: (() => void) | undefined = undefined;
+  static petReady: boolean = false;
 
   /**
    * 把宿主主窗跟到指定中心（物理像素）。
@@ -88,6 +97,18 @@ export class PetWindowHolder {
     }
   }
 
+  /** PetWeb 首次 setBounds 落地后通知一次（只触发一次，重拉时 resetHostTracking 复位）。 */
+  static notifyPetReady(): void {
+    if (PetWindowHolder.petReady) {
+      return;
+    }
+    PetWindowHolder.petReady = true;
+    const cb: (() => void) | undefined = PetWindowHolder.onPetReady;
+    if (cb !== undefined) {
+      cb();
+    }
+  }
+
   /** PetAbility 销毁/重建窗口时重置宿主移动状态。 */
   static resetHostTracking(): void {
     PetWindowHolder.hostCx = Number.NaN;
@@ -99,5 +120,7 @@ export class PetWindowHolder {
     PetWindowHolder.relMode = false;
     PetWindowHolder.relOffX = Number.NaN;
     PetWindowHolder.relOffY = Number.NaN;
+    PetWindowHolder.petReady = false;
+    PetWindowHolder.onPetReady = undefined;
   }
 }

@@ -24,12 +24,16 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
 
 ## 观察循环
 
-1. `computer_get_state({ include_screenshot: true })` → 返回 `screenshot_path`、`capture.width/height`（JPEG，最宽 1280）与窗口矩形（仅诊断）。
+1. `computer_get_state({ include_screenshot: true })` → 返回 `screenshot_path`、`shot_seq`、`captured_at`、`capture.width/height`（JPEG，最宽 1280）与窗口矩形（仅诊断）。
 2. 用 `read_image` 读取 `screenshot_path` 查看当前界面；模型需支持图像输入。若 `screenshot` 字段为 unavailable，按返回的 `screenshot_code` 提示用户检查权限，**不要**改用其它取图方式。
 3. 只能从**当前返回的截图**读取坐标：`0 <= x < capture.width`、`0 <= y < capture.height`，原样提交；
    运行时按截图/显示比例还原到整屏物理像素。旧截图的坐标作废；目标太小或看不清就重新截屏，不要猜。
+   动作建议带 `shot_seq` 绑定这张截图（不传则按最新截图鲜度校验）；默认超过 15000ms 的截图会返回 `stale_frame`，
+   引用旧截图序号也会返回 `stale_frame`——先重新 `computer_get_state` 观察，不要对旧图继续操作。
 4. 观察 → 动作 → 再观察验证。工具返回「已点击/已发送」只代表事件已发出，只有下一张截图显示目标状态才算完成。
    关键动作可传 `verify_change:true`，工具会等待画面真实变化并返回 `verification.changed/stable/timed_out`；`changed:false` 时先截图确认，不要重复点击。
+   画面校验默认只比较内容区 ROI（忽略顶部状态栏/时钟与底部提示条，比例可用 `digest_ignore` 微调）；
+   同一目标连续操作会被宿主拒绝：`stale_action`（上次同目标 changed:false）或 `repeat_action_denied`（窗口内重复达上限）。
 
 ## 工具用法
 
@@ -43,6 +47,9 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
   `changed:false` 时先重新截图确认，不要重复等待或重复点同一坐标。
 - **控件记忆**：`computer_memory({op:"remember", label:"保存按钮", rect:{x,y,width,height}, verified:true})` 仅在确认点击生效后保存；
   `recall` 返回 `target`，屏幕比例变化超过 15% 会返回 `mismatch` 且不得复用旧坐标；不保存用户输入文本。
+- **批量动作（默认优先）**：连续填表/切页/导航这类可预测的 1-3 步操作，优先用 `computer_actions({shot_seq, actions:[{kind:"click",target:{x,y}},{kind:"type",text:"..."},{kind:"key",text:"Enter"}], stop_on_no_change:true })` 一次提交，减少模型往返；
+  一次 1-4 步仍逐条走门禁与校验，任一步失败会截断并返回 `steps[].index`；`changed:false` 默认停止后续动作，不要原样重放。
+- **幂等/重试**：所有动作工具可带 `command_id`（1-128 字符）；同 ID 在 TTL 内重试会返回上次结果或失败，不会重复点击/输入。重试同一动作时复用原 `command_id`；改做新动作时换新 ID。
 - **点击**：`computer_click({ target:{x,y}, mouse_button:"left", click_count:1, modifiers:"Ctrl+Shift", verify_change:true })`；
   `strategy:"a11y"` 不可用。拖拽用 `computer_drag({from_target, to})`；滚动用
   `computer_scroll({target, scroll_direction:"up|down|left|right", scroll_amount:1})`。
@@ -55,6 +62,7 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
   「设备与连接 → 本机电脑控制」或「鸿蒙特性设置 → 电脑控制」点对应权限行「去开启」。开启后按系统提示操作，部分开关需停止应用后再切换。
 - **效率纪律**：能先 `computer_find_text` / `computer_memory` 就不猜坐标；小目标先 `computer_zoom`；同一坐标点击未生效先换策略或重新观察；
   多步任务完成前重新截图对照目标核对，仍有遗漏就继续；用户中途纠偏时保留已完成步骤，不要重做。
+- **操作日志**：需要复盘"刚才做了什么"时用 `computer_journal({limit:20})`；只读工具名/结果/耗时，不含输入文本与截图，不能据此重放输入。
 - **停止**：`computer_stop` 清输入状态并结束执行进程；下次调用其它电脑控制工具会按需重新拉起。
 
 ## 错误处置
@@ -72,5 +80,9 @@ whenToUse: 用户明确要求「电脑控制 / 操作本机界面 / 操作其他
 | `verification_required` / `screenshot_required` | 未确认效果或缺少最新截图；先观察/验证后再 remember/recall |
 | `cua_circuit_open` | 连续硬失败触发熔断；先 `computer_request_access` 或让用户检查，等待冷却后再试 |
 | `policy_denied` | 命中敏感/受保护应用；交还用户手动操作 |
+| `sensitive_app` | 命中银行/支付/密码管理器等高风险类别，默认 fail-closed；交还用户手动操作 |
+| `stale_frame` | 动作所依据的截图已过期或 `shot_seq` 不是最新截图；先 `computer_get_state` 重新截图再操作 |
+| `stale_action` | 上一次同一目标的动作没有引起画面变化；重新截图并换策略，不要重复 |
+| `repeat_action_denied` | 同一目标重复操作达上限；先重新观察或放大确认 |
 
 不记录、不复述截图内容与用户输入的敏感文本；截图只用于本次视觉判断。

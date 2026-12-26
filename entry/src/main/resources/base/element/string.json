@@ -333,12 +333,28 @@
       "value": "用于在开发者主动调测本地应用时，通过 aa 启动、停止被测应用 Ability 验证改动并拉起系统浏览器完成登录授权与 BrowserUSE 操作"
     },
     {
+      "name": "perm_exec_public_cli_tool_reason",
+      "value": "用于在开发者主动调测场景下，通过系统 CLI 工具服务执行 aa、bm 等公共命令行工具，使构建、安装、启动与调试命令继承 DSHM 已获批的本地调测权限"
+    },
+    {
       "name": "shortcut_recent_session",
       "value": "最近会话"
     },
     {
       "name": "shortcut_task_status",
       "value": "任务状态"
+    },
+    {
+      "name": "ability_companion_label",
+      "value": "MOSS"
+    },
+    {
+      "name": "ability_pet_label",
+      "value": "桌宠"
+    },
+    {
+      "name": "shortcut_recovery_mode",
+      "value": "恢复模式"
     }
   ]
 }

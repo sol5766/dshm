@@ -3,7 +3,7 @@ import { window, display } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
-import { PetWindowHolder } from './PetWindowHolder';
+import { PetWindowHolder, PET_VIEW_SCALE } from './PetWindowHolder';
 
 const DOMAIN: number = 0xD004;
 const TAG: string = 'entry/pet';
@@ -318,6 +318,9 @@ class PetBridge {
 
   private finishBounds(): void {
     this.boundsBusy = false;
+    if (this.lastWinW > 0 && this.lastWinH > 0) {
+      PetWindowHolder.notifyPetReady();
+    }
     const pending: number[] | undefined = this.pendingBounds;
     if (pending !== undefined) {
       this.pendingBounds = undefined;
@@ -510,11 +513,40 @@ struct PetWeb {
     this.bridge.controller = this.controller;
   }
 
+  /**
+   * 2026-12-26 桌宠默认尺寸裁剪 / 锚点空白窗修复。
+   *
+   * 真机证实现有 ArkWeb `controller.zoom(0.78)` 在该 PC 上未生效（页面 innerWidth 仍是
+   * 未缩放的窗口宽/1.75，visualViewport.scale=1），但探针页按 query scale=density*0.78
+   * 计算窗口尺寸/坐标 → 实际渲染比窗口大 1/0.78，宠物底部被裁；#root 偏移错位后还会把
+   * 70×70 白色锚点主窗（标题 DSHM beta）从宠物透明区露出来，看起来就是「多一个空白窗口」。
+   * 页面脚本执行前同时注入：CSS `html{zoom:0.78}`（真正缩放页面内容）与 devicePixelRatio
+   * getter（= density*0.78，与探针桥接脚本的物理/CSS 换算一致），从而让窗口、根偏移和
+   * 宠物绘制同源对齐。
+   */
+  private dprScripts(): ScriptItem[] {
+    const d: display.Display = display.getDefaultDisplaySync();
+    const density: number = d.densityPixels > 0 ? d.densityPixels : 1;
+    const scale: number = density * PET_VIEW_SCALE;
+    const script: string = '(function(){try{window.__dshmOrigDpr=window.devicePixelRatio;'
+      + 'Object.defineProperty(window,"devicePixelRatio",{configurable:true,get:function(){return '
+      + scale.toString() + ';}});'
+      + 'function z(){try{var s=document.createElement("style");s.id="dshm-pet-zoom";'
+      + 's.textContent="html{zoom:' + PET_VIEW_SCALE.toString() + ';}";'
+      + '(document.head||document.documentElement).appendChild(s);}catch(e){window.__dshmZoomErr=String(e);}}'
+      + 'if(document.documentElement){z();}else{document.addEventListener("readystatechange",z,{once:true});}'
+      + '}catch(e){window.__dshmDprErr=String(e);}})();';
+    const item: ScriptItem = { script: script, scriptRules: ['*'] };
+    return [item];
+  }
+
   build() {
     Stack() {
       Web({ src: this.url, controller: this.controller })
+        .javaScriptOnDocumentStart(this.dprScripts())
         .javaScriptAccess(true)
         .domStorageAccess(true)
+        .zoomAccess(true)
         .fileAccess(false)
         .backgroundColor(Color.Transparent)
         .javaScriptProxy({
@@ -534,6 +566,7 @@ struct PetWeb {
           }
         })
         .onPageEnd((): void => {
+          this.controller.runJavaScript('window.dispatchEvent(new Event("resize"))').catch((): void => {});
           this.bridge.deliverDisplays();
           this.bridge.refreshTouchableAreas();
         })

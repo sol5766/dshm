@@ -237,6 +237,8 @@ function selfTest() {
     /* 2026-12-22：PC/2in1 本地应用调测权限（ALLOW_USE_BM / LOCAL_DEBUG_OTHER_APPS，仅 entry）。 */
     'perm_allow_use_bm_reason',
     'perm_local_debug_other_apps_reason',
+    /* 2026-12-23：EXEC_PUBLIC_CLI_TOOL（normal/system_grant，仅 entry/2in1，无需 ACL）。 */
+    'perm_exec_public_cli_tool_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
   const reason = (i) => [...strEntries.keys()][i]

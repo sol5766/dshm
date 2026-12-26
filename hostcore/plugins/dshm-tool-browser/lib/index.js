@@ -3,6 +3,9 @@
  *
  * 【PC（desktop）】宿主经海泰浏览器内置的 Chrome DevTools Protocol（127.0.0.1:9222）直连驱动，
  * 与官方 HT Web Agent 使用同一条浏览器调试通路；不需要安装任何扩展，也不再弹出旧的桥接调试页。
+ * 已按 HT Web Agent 1.x / 海泰浏览器 2.x 的动作集补齐：前进后退/刷新、查找、悬停、滚动、
+ * 键盘按键/组合键、下拉选择、文本选择、HTML/等待、文件上传、JS 对话框、标签页新建/关闭、
+ * 全页截图，以及按 selector/text/坐标点击与按 selector 输入（PC 专用工具见 apply 末尾）。
  * 浏览器拉起走 `/dshm-open-link`（优先显式拉起海泰浏览器），随后等 `/dshm-browser/status`
  * 的 `cdp.available=true` 再调用 `/dshm-browser/invoke`。
  *
@@ -50,11 +53,11 @@ export function browserScreenshotEnabled(env = process.env) {
 
 /**
  * 「拉起浏览器」后的就绪预算：`/dshm-open-link` 受理 ≈ 壳层立刻 startAbility/openLink，
- * 海泰浏览器冷启动并开放 CDP 通常 2~5s；15s 覆盖首次冷启动的慢路径。
- * 轮询间隔 1s（`/dshm-browser/status` 为本地只读端点，带 host token）。
+ * 海泰浏览器冷启动并开放 CDP 通常 2~5s；PC 首次冷启动/恢复标签页可能更慢，45s 覆盖慢路径。
+ * 轮询间隔 500ms（`/dshm-browser/status` 为本地只读端点，带 host token）。
  */
-const LAUNCH_CONNECT_BUDGET_MS = 15000;
-const LAUNCH_CONNECT_POLL_MS = 1000;
+const LAUNCH_CONNECT_BUDGET_MS = 45000;
+const LAUNCH_CONNECT_POLL_MS = 500;
 
 /**
  * 拉起浏览器时**优先显式启动**的 bundle —— DSHM 扩展部署在其中的那个浏览器。
@@ -237,8 +240,10 @@ async function runStatus(args) {
   const connectedCount = desktop
     ? (cdpReady ? 1 : 0)
     : (arkweb && arkweb.available === true ? 1 : 0);
+  const browserLabel = String(cdpRaw && cdpRaw.browser ? cdpRaw.browser : 'Chromium')
+    + (cdpRaw && cdpRaw.haitaiVersion ? `, Haitai ${String(cdpRaw.haitaiVersion)}` : '');
   const cdpDetail = cdpReady
-    ? `cdp=ready(${String(cdpRaw.browser || 'Chromium')}, tabs=${Number(cdpRaw.pageCount) || 0})`
+    ? `cdp=ready(${browserLabel}, tabs=${Number(cdpRaw.pageCount) || 0})`
     : `cdp=unavailable${cdpRaw && cdpRaw.error ? ` reason=${String(cdpRaw.error).slice(0, 80)}` : ''}`;
   /* 只读查询：不会拉起浏览器。 */
   const screenshot = browserScreenshotEnabled()
@@ -274,6 +279,40 @@ async function runStatus(args) {
  */
 function renderText(_args, value) {
   return [{ type: 'text', text: value.detail }];
+}
+
+const DETAIL_OUTPUT = {
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      ok: { type: 'boolean', required: true },
+      detail: { type: 'string', required: true },
+    },
+  },
+  render: renderText,
+};
+
+/** PC 专用（海泰 CDP）动作工具的统一注册包装；移动端 ArkWeb 不暴露这些工具。 */
+function registerCdpTool(ctx, spec) {
+  const register = ctx.tools.register.bind(ctx.tools);
+  register(defineTool({
+    name: spec.name,
+    description: spec.description,
+    parameters: {
+      ...(spec.parameters || {}),
+      timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
+    },
+    output: DETAIL_OUTPUT,
+    async execute(args) {
+      const input = args && typeof args === 'object' ? args : {};
+      const timeoutSec = clampTimeoutSec(input.timeoutSec);
+      const payload = spec.buildArgs ? spec.buildArgs(input) : {};
+      const result = await invokeTool(spec.backend, payload, timeoutSec);
+      assertInnerOk(spec.name, result);
+      return { ok: true, detail: JSON.stringify(result).slice(0, spec.limit || 4000) };
+    },
+  }));
 }
 
 function apply(ctx) {
@@ -379,9 +418,14 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'browser_click',
-    description: 'Click an element in the targeted browser page by its ref id from browser_tree.',
+    description: 'Click an element in the targeted browser page. On PC (Haitai CDP) you can target it by ref id '
+      + 'from browser_tree, CSS selector, visible text, or viewport x/y coordinates; on mobile ArkWeb only ref is supported.',
     parameters: {
       ref: { type: 'string', description: 'Element ref id from browser_tree (e.g. ref_3).' },
+      selector: { type: 'string', description: 'CSS selector (PC Haitai CDP).' },
+      text: { type: 'string', description: 'Visible text to match (PC Haitai CDP).' },
+      x: { type: 'number', description: 'Viewport x coordinate, used with y (PC Haitai CDP).' },
+      y: { type: 'number', description: 'Viewport y coordinate, used with x (PC Haitai CDP).' },
       timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
     },
     output: {
@@ -397,8 +441,21 @@ function apply(ctx) {
     },
     async execute(args) {
       const ref = typeof args.ref === 'string' ? args.ref : '';
-      if (ref.length === 0) throw new Error('browser_click：ref 不能为空');
-      const result = await invokeTool('click', { ref }, clampTimeoutSec(args.timeoutSec));
+      const selector = typeof args.selector === 'string' ? args.selector : '';
+      const text = typeof args.text === 'string' ? args.text : '';
+      const x = Number(args.x);
+      const y = Number(args.y);
+      const hasPoint = Number.isFinite(x) && Number.isFinite(y)
+        && String(args.x ?? '').trim() !== '' && String(args.y ?? '').trim() !== '';
+      if (!ref && !selector && !text && !hasPoint) {
+        throw new Error('browser_click：ref、selector、text 或 x/y 坐标至少提供一个');
+      }
+      const payload = {};
+      if (ref) payload.ref = ref;
+      if (selector) payload.selector = selector;
+      if (text) payload.text = text;
+      if (hasPoint) { payload.x = x; payload.y = y; }
+      const result = await invokeTool('click', payload, clampTimeoutSec(args.timeoutSec));
       assertInnerOk('browser_click', result);
       return { ok: true, detail: JSON.stringify(result).slice(0, 2000) };
     },
@@ -435,6 +492,7 @@ function apply(ctx) {
       description: 'Capture a PNG screenshot of the targeted browser page and save it under the app home '
         + '(returns the absolute path). Only available when the configured browser kernel supports it.',
       parameters: {
+        fullPage: { type: 'boolean', description: 'Capture the full scrollable page instead of just the viewport (PC Haitai CDP).' },
         timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
       },
       output: {
@@ -449,7 +507,7 @@ function apply(ctx) {
         render: renderText,
       },
       async execute(args) {
-        const result = await invokeTool('screenshot', {}, clampTimeoutSec(args.timeoutSec));
+        const result = await invokeTool('screenshot', { fullPage: args.fullPage === true }, clampTimeoutSec(args.timeoutSec));
         assertInnerOk('browser_screenshot', result);
         if (result && typeof result.path === 'string' && result.path.length > 0) {
           const size = typeof result.bytes === 'number' ? `（${result.bytes} B）` : '';
@@ -471,11 +529,14 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'browser_type',
-    description: 'Set the value of a textbox (input/textarea/contenteditable) identified by a ref id from browser_tree, '
-      + 'dispatching input/change events so framework forms react.',
+    description: 'Set the value of a textbox (input/textarea/contenteditable) identified by a ref id from browser_tree '
+      + '(or a CSS selector on PC Haitai CDP), dispatching input/change events so framework forms react. '
+      + 'Set submit=true on PC to press Enter after typing.',
     parameters: {
       ref: { type: 'string', description: 'Element ref id from browser_tree (e.g. ref_3).' },
+      selector: { type: 'string', description: 'CSS selector (PC Haitai CDP).' },
       text: { type: 'string', description: 'Text to set.' },
+      submit: { type: 'boolean', description: 'Press Enter after typing (PC Haitai CDP).' },
       timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
     },
     output: {
@@ -491,9 +552,13 @@ function apply(ctx) {
     },
     async execute(args) {
       const ref = typeof args.ref === 'string' ? args.ref : '';
-      if (ref.length === 0) throw new Error('browser_type：ref 不能为空');
+      const selector = typeof args.selector === 'string' ? args.selector : '';
+      if (!ref && !selector) throw new Error('browser_type：ref 或 selector 至少提供一个');
       const text = typeof args.text === 'string' ? args.text : String(args.text ?? '');
-      const result = await invokeTool('type', { ref, text }, clampTimeoutSec(args.timeoutSec));
+      const payload = { text, submit: args.submit === true };
+      if (ref) payload.ref = ref;
+      if (selector) payload.selector = selector;
+      const result = await invokeTool('type', payload, clampTimeoutSec(args.timeoutSec));
       assertInnerOk('browser_type', result);
       return { ok: true, detail: JSON.stringify(result).slice(0, 2000) };
     },
@@ -575,6 +640,256 @@ function apply(ctx) {
       return { ok: true, detail: JSON.stringify(result).slice(0, 20000) };
     },
   }));
+
+  if (isDesktopForm()) {
+    /* ── HT Web Agent 1.x 动作集对等：PC 海泰 CDP 专用工具 ───────────────── */
+    registerCdpTool(ctx, {
+      name: 'browser_back',
+      backend: 'back',
+      description: 'Go back to the previous page in browser history (PC Haitai CDP).',
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_forward',
+      backend: 'forward',
+      description: 'Go forward in browser history (PC Haitai CDP).',
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_reload',
+      backend: 'reload',
+      description: 'Reload the current page and wait for it to finish loading (PC Haitai CDP).',
+      parameters: {
+        ignoreCache: { type: 'boolean', description: 'Bypass the HTTP cache while reloading.' },
+      },
+      buildArgs: (a) => ({ ignoreCache: a.ignoreCache === true }),
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_find',
+      backend: 'find',
+      description: 'Find visible interactive elements on the current page by text/query, ARIA role and/or CSS selector; '
+        + 'returns fresh ref ids usable with browser_click (PC Haitai CDP).',
+      parameters: {
+        query: { type: 'string', description: 'Text or accessible name to search for.' },
+        role: { type: 'string', description: 'Optional ARIA role filter, e.g. button, link, textbox.' },
+        selector: { type: 'string', description: 'Optional CSS selector to restrict candidates.' },
+        limit: { type: 'number', description: 'Maximum results (default 20, max 100).' },
+      },
+      buildArgs: (a) => {
+        const query = typeof a.query === 'string' ? a.query : '';
+        const role = typeof a.role === 'string' ? a.role : '';
+        const selector = typeof a.selector === 'string' ? a.selector : '';
+        if (!query && !role && !selector) throw new Error('browser_find：query、role 或 selector 至少提供一个');
+        return { query, role, selector, limit: Number(a.limit) || 20 };
+      },
+      limit: 12000,
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_hover',
+      backend: 'hover',
+      description: 'Move the mouse over an element (ref from browser_tree, CSS selector, or visible text) to trigger hover menus/tooltips (PC Haitai CDP).',
+      parameters: {
+        ref: { type: 'string', description: 'Element ref id from browser_tree.' },
+        selector: { type: 'string', description: 'CSS selector.' },
+        text: { type: 'string', description: 'Visible text to match.' },
+      },
+      buildArgs: (a) => {
+        const ref = typeof a.ref === 'string' ? a.ref : '';
+        const selector = typeof a.selector === 'string' ? a.selector : '';
+        const text = typeof a.text === 'string' ? a.text : '';
+        if (!ref && !selector && !text) throw new Error('browser_hover：ref、selector 或 text 至少提供一个');
+        return { ref, selector, text };
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_scroll',
+      backend: 'scroll',
+      description: 'Scroll the page or a scrollable element (ref/selector) up, down, left, right, to top, or to bottom (PC Haitai CDP).',
+      parameters: {
+        direction: { type: 'string', enum: ['up', 'down', 'left', 'right', 'top', 'bottom'], description: 'Scroll direction (default down).' },
+        amount: { type: 'number', description: 'Pixels to scroll; omitted means one viewport.' },
+        ratio: { type: 'number', description: 'Fraction of viewport to scroll when amount is omitted (default 1).' },
+        selector: { type: 'string', description: 'CSS selector of a scrollable element.' },
+        ref: { type: 'string', description: 'Ref id of a scrollable element.' },
+      },
+      buildArgs: (a) => {
+        const out = { direction: typeof a.direction === 'string' ? a.direction : 'down' };
+        if (a.amount !== undefined && a.amount !== null) out.amount = Number(a.amount);
+        if (a.ratio !== undefined && a.ratio !== null) out.ratio = Number(a.ratio);
+        if (typeof a.selector === 'string' && a.selector) out.selector = a.selector;
+        if (typeof a.ref === 'string' && a.ref) out.ref = a.ref;
+        return out;
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_press',
+      backend: 'press',
+      description: 'Send a keyboard key or combination such as Enter, Escape, Tab, ArrowDown, PageDown or Control+a to the page (PC Haitai CDP).',
+      parameters: {
+        key: { type: 'string', description: 'Key name or combo, e.g. Enter, Escape, Control+a.' },
+        keys: { type: 'array', items: { type: 'string' }, description: 'Optional sequence of keys to press in order.' },
+      },
+      buildArgs: (a) => {
+        if (Array.isArray(a.keys) && a.keys.length > 0) return { keys: a.keys.map((k) => String(k)) };
+        const key = typeof a.key === 'string' ? a.key : '';
+        if (!key) throw new Error('browser_press：key 或 keys 不能为空');
+        return { key };
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_select',
+      backend: 'select',
+      description: 'Select one or more options in a <select> dropdown by value or label (PC Haitai CDP).',
+      parameters: {
+        ref: { type: 'string', description: 'Select element ref id from browser_tree.' },
+        selector: { type: 'string', description: 'CSS selector of the select element.' },
+        value: { type: 'string', description: 'Option value or label to select.' },
+        values: { type: 'array', items: { type: 'string' }, description: 'Multiple option values or labels to select.' },
+      },
+      buildArgs: (a) => {
+        const ref = typeof a.ref === 'string' ? a.ref : '';
+        const selector = typeof a.selector === 'string' ? a.selector : '';
+        if (!ref && !selector) throw new Error('browser_select：ref 或 selector 至少提供一个');
+        const values = Array.isArray(a.values) ? a.values.map((v) => String(v)) : undefined;
+        const value = a.value === undefined || a.value === null ? '' : String(a.value);
+        if ((!values || values.length === 0) && !value) throw new Error('browser_select：value 或 values 不能为空');
+        return { ref, selector, ...(values ? { values } : { value }) };
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_select_text',
+      backend: 'select_text',
+      description: 'Programmatically select text within the page or a target element (ref/selector) (PC Haitai CDP).',
+      parameters: {
+        text: { type: 'string', description: 'Text to select; omit to select all text in the target.' },
+        ref: { type: 'string', description: 'Element ref id from browser_tree.' },
+        selector: { type: 'string', description: 'CSS selector of the target element.' },
+      },
+      buildArgs: (a) => {
+        const ref = typeof a.ref === 'string' ? a.ref : '';
+        const selector = typeof a.selector === 'string' ? a.selector : '';
+        const text = typeof a.text === 'string' ? a.text : '';
+        return { ref, selector, text };
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_wait',
+      backend: 'wait',
+      description: 'Wait for a number of milliseconds, or poll until a CSS selector exists / page text appears / URL contains a substring (PC Haitai CDP).',
+      parameters: {
+        ms: { type: 'number', description: 'Wait duration / timeout budget in milliseconds.' },
+        selector: { type: 'string', description: 'Wait until this CSS selector matches an element.' },
+        text: { type: 'string', description: 'Wait until the page body text contains this string.' },
+        urlIncludes: { type: 'string', description: 'Wait until the page URL contains this substring.' },
+      },
+      buildArgs: (a) => {
+        const out = {};
+        if (a.ms !== undefined && a.ms !== null) out.ms = Number(a.ms);
+        for (const k of ['selector', 'text', 'urlIncludes']) {
+          if (typeof a[k] === 'string' && a[k]) out[k] = a[k];
+        }
+        return out;
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_upload',
+      backend: 'upload',
+      description: 'Attach local file paths to an <input type="file"> element (directly or inside the element given by ref/selector) (PC Haitai CDP).',
+      parameters: {
+        files: { type: 'array', items: { type: 'string' }, required: true, description: 'Absolute local file paths to upload.' },
+        ref: { type: 'string', description: 'Element ref id from browser_tree.' },
+        selector: { type: 'string', description: 'CSS selector of the file input or its container.' },
+      },
+      buildArgs: (a) => {
+        const raw = Array.isArray(a.files) ? a.files : (typeof a.files === 'string' ? [a.files] : []);
+        const files = raw.map((f) => String(f)).filter((f) => f.trim().length > 0);
+        if (files.length === 0) throw new Error('browser_upload：files 不能为空');
+        const out = { files };
+        if (typeof a.ref === 'string' && a.ref) out.ref = a.ref;
+        if (typeof a.selector === 'string' && a.selector) out.selector = a.selector;
+        return out;
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_dialog',
+      backend: 'dialog',
+      description: 'Accept or dismiss the currently open JavaScript alert/confirm/prompt dialog (PC Haitai CDP).',
+      parameters: {
+        accept: { type: 'boolean', description: 'true to accept, false to dismiss (default true).' },
+        promptText: { type: 'string', description: 'Text to enter for a prompt dialog.' },
+      },
+      buildArgs: (a) => {
+        const out = { accept: a.accept !== false };
+        if (typeof a.promptText === 'string') out.promptText = a.promptText;
+        return out;
+      },
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_tab_new',
+      backend: 'tab_new',
+      description: 'Open a new browser tab, optionally at a URL, and make it the active target (PC Haitai CDP).',
+      parameters: {
+        url: { type: 'string', description: 'Optional http(s) URL to open; defaults to about:blank.' },
+      },
+      buildArgs: (a) => {
+        const url = typeof a.url === 'string' ? a.url.trim() : '';
+        if (url && !/^https?:\/\//i.test(url)) throw new Error('browser_tab_new：url 必须是 http(s) 绝对地址');
+        return url ? { url } : {};
+      },
+      limit: 4000,
+    });
+    registerCdpTool(ctx, {
+      name: 'browser_tab_close',
+      backend: 'tab_close',
+      description: 'Close a browser tab by id (or the active tab if tabId is omitted); the last remaining tab is kept open (PC Haitai CDP).',
+      parameters: {
+        tabId: { type: 'number', description: 'Tab id from browser_tabs.' },
+      },
+      buildArgs: (a) => {
+        const tabId = Number(a.tabId);
+        return Number.isFinite(tabId) ? { tabId } : {};
+      },
+    });
+    ctx.tools.register(defineTool({
+      name: 'browser_html',
+      description: 'Get the outer HTML of the page or an element matched by a CSS selector (PC Haitai CDP).',
+      parameters: {
+        selector: { type: 'string', description: 'Optional CSS selector; defaults to the whole document.' },
+        timeoutSec: { type: 'number', description: 'Timeout seconds (default 30, clamped 5..120).' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            ok: { type: 'boolean', required: true },
+            html: { type: 'string', required: true },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: value.html }],
+      },
+      async execute(args) {
+        const selector = typeof args.selector === 'string' ? args.selector : '';
+        const result = await invokeTool('get_html', { selector }, clampTimeoutSec(args.timeoutSec));
+        assertInnerOk('browser_html', result);
+        const html = result && typeof result.html === 'string' ? result.html : JSON.stringify(result);
+        return { ok: true, html: html.slice(0, 120000) };
+      },
+    }));
+    registerCdpTool(ctx, {
+      name: 'browser_eval',
+      backend: 'cdp_eval',
+      description: 'Evaluate a JavaScript expression in the current page and return its value (PC Haitai CDP). '
+        + 'Use browser_* actions for normal interaction; this is an escape hatch for reading page state.',
+      parameters: {
+        expression: { type: 'string', required: true, description: 'JavaScript expression to evaluate.' },
+      },
+      buildArgs: (a) => {
+        const expression = typeof a.expression === 'string' ? a.expression : '';
+        if (!expression) throw new Error('browser_eval：expression 不能为空');
+        return { expression };
+      },
+      limit: 20000,
+    });
+  }
 }
 
 export { apply, inject, name };

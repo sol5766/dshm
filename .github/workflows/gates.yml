@@ -107,6 +107,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-user-rows-preflight.cjs
 
+      - name: 门禁 · check-model-config-persist（第三方模型/中转站配置跨重启持久化：托管块内追加不丢）
+        if: ${{ !cancelled() }}
+        run: node tools/check-model-config-persist.mjs
+
       - name: 门禁 · check-codex-subscription-compat（resolve-cache CJS/ESM 隔离）
         if: ${{ !cancelled() }}
         run: node tools/check-codex-subscription-compat.mjs
@@ -256,10 +260,30 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-headset-voice.mjs && node tools/check-headset-voice.mjs --self-test
 
+      # 2026-12-25 实时屏幕视觉：帧泵/变化门控/预算/ask/敏感暂停接线（默认关闭，仅 entry 2in1）。
+      - name: 门禁 · check-live-vision（实时屏幕视觉 7 域错误码/预算/帧泵/敏感暂停）
+        if: ${{ !cancelled() }}
+        run: node tools/check-live-vision.mjs
+
       # 2026-12-16 PC P0：登录 shell 环境快照 + 工具链分级探针（仅 desktop）。
       - name: 门禁 · check-pc-toolchain（PC 环境快照/工具链探针/非 desktop 跳过）
         if: ${{ !cancelled() }}
         run: node tools/check-pc-toolchain.mjs
+
+      # 2026-12-23 PC CLI 工具桥：aa/bm 经 cliManager 在 HAP token 下执行（EXEC_PUBLIC_CLI_TOOL）。
+      - name: 门禁 · check-cli-bridge（aa/bm → cliManager 桥与 EXEC_PUBLIC_CLI_TOOL）
+        if: ${{ !cancelled() }}
+        run: node tools/check-cli-bridge.mjs
+
+      # 2026-12-23 原生恢复模式：Host 快照/安全模式 + ArkTS 恢复页 + 三端入口。
+      - name: 门禁 · check-recovery（last-good/检查点/安全模式/原生恢复页三端接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-recovery.mjs
+
+      # 2026-12-23 问题反馈：飞书共享表单结构/脱敏报告/三端「问题反馈」入口。
+      - name: 门禁 · check-feedback（飞书表单收集、脱敏日志与账号菜单改名接线）
+        if: ${{ !cancelled() }}
+        run: node tools/check-feedback.mjs
 
       - name: 门禁 · check-ptc-ts-strip（纯 JS erasable-TS 擦除器 · 自带 wasm 陷阱）
         if: ${{ !cancelled() }}
@@ -438,6 +462,10 @@ jobs:
       - name: 门禁 · check-browser-autoclose（任务结束自动关闭浏览器：turn/end 订阅 + 多标签只删自己页/单标签只最小化 · 带 6 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-browser-autoclose.mjs
+
+      - name: 门禁 · check-browser-webagent（海泰 CDP / HT Web Agent 1.x 动作集对齐 · 带 2 个变异体）
+        if: ${{ !cancelled() }}
+        run: node tools/check-browser-webagent.mjs
 
       - name: 门禁 · check-usage-card（桌面卡片：会话进度 + 余额 + 四档用量条形图 + 白底 + 仅主应用运行时推送 · 带 9 个变异体）
         if: ${{ !cancelled() }}

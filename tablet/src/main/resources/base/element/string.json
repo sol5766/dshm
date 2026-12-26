@@ -303,6 +303,10 @@
     {
       "name": "shortcut_task_status",
       "value": "任务状态"
+    },
+    {
+      "name": "shortcut_recovery_mode",
+      "value": "恢复模式"
     }
   ]
 }

@@ -21,7 +21,14 @@ const FILES = [
   'dshm-device-control.cjs',
   'dshm-computer-control.cjs',
   'dshm-companion.cjs',
+  // 实时屏幕视觉（2026-12-25）：main.js 顶层 require；漏掉它悬浮条「视觉」永远不可用，
+  // 且被启动链 try/catch 吞成一行 diag（静默白修），必须一起进清单。
+  'dshm-live-vision.cjs',
+  'dshm-fast-pilot.cjs',
   'dshm-headset.cjs',
+  'dshm-cli-bridge.cjs',
+  'dshm-recovery.cjs',
+  'dshm-feedback.cjs',
   'dshm-floating.cjs',
 'dshm-cloud-import.cjs',
   'dshm-remote.cjs',
@@ -75,6 +82,7 @@ const FILES = [
   'dshm-pc-toolchain.cjs',
   'dshm-pc-deveco-env.cjs',
   'dshm-deveco-cli.cjs',
+  'dshm-hdc-local.cjs',
   // DSHM 专属插件目录的默认 dshmarket policy（2026-12-18）。
   'dshm-market-policy.cjs',
   // 插件独立 Node CLI（2026-10-25）：main.js 顶层 require；漏掉它 Host 直接

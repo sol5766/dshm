@@ -134,6 +134,7 @@ import {
   isOpenableUrl,
   openExternalUrl,
   tintedMaterial,
+  LiveViewDebugPanel,
   UiStyle
 } from 'platform';
 import type { PickedFile, PickedFolder } from 'platform';
@@ -257,6 +258,10 @@ export struct MobileShell {
   onNeedLightChrome: () => void = (): void => {};
   /** 打开宿主原生云同步/云备份面板 */
   onOpenCloudSync: () => void = (): void => {};
+  /** 打开原生恢复页（Host 启动失败时仍可用的本地修复入口） */
+  onOpenRecovery: () => void = (): void => {};
+  /** 打开原生问题反馈面板（与关于DSHM 同一套 Sheet 形态） */
+  onOpenFeedback: () => void = (): void => {};
 
   @StorageProp(KEY_ACTIVE_HOST_ID) @Watch('onActiveHostStorageChanged') activeHostId: string = '';
   @StorageProp(KEY_ACTIVE_HOST_NAME) activeHostName: string = '';
@@ -2111,6 +2116,10 @@ export struct MobileShell {
   }
 
   private openHarmonyPage(page: string): void {
+    if (page === 'recovery') {
+      this.openRecoveryFromHarmony();
+      return;
+    }
     this.harmonyPage = page;
     this.floatingNote = '';
   }
@@ -4446,6 +4455,16 @@ export struct MobileShell {
     this.aboutOpen = true;
   }
 
+  private openFeedbackFromSettings(): void {
+    this.closeSheet();
+    setTimeout((): void => { this.onOpenFeedback(); }, 120);
+  }
+
+  private openRecoveryFromHarmony(): void {
+    this.closeSheet();
+    setTimeout((): void => { this.onOpenRecovery(); }, 120);
+  }
+
   private closeAbout(): void {
     this.aboutOpen = false;
   }
@@ -4633,7 +4652,7 @@ export struct MobileShell {
       if (this.harmonyPage === 'privacy') {
         return '后台运行与会话隐私保护';
       }
-      return '选择云同步、悬浮球或后台与隐私';
+      return '云同步、悬浮球、恢复模式与后台隐私';
     }
     if (this.sheet === 'addmodel') {
       return '新增自定义模型 API 与模型';
@@ -7692,6 +7711,14 @@ export struct MobileShell {
           .fontColor(this.hostBootError.length > 0 ? Light.DANGER : Light.TEXT_SECONDARY)
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.hostBootError.length > 0) {
+          Button('恢复模式')
+            .height(32)
+            .fontSize(12)
+            .onClick((): void => {
+              this.onOpenRecovery();
+            })
+        }
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -10123,6 +10150,8 @@ export struct MobileShell {
       this.openDeviceControlSheet();
     } else if (action === 'harmony') {
       this.openHarmonySheet();
+    } else if (action === 'feedback') {
+      this.openFeedbackFromSettings();
     } else if (action === 'about') {
       this.openAboutFromSettings();
     }
@@ -10199,6 +10228,10 @@ export struct MobileShell {
               .fontColor([Light.ICON])
           } else if (iconKind === 'harmony') {
             SymbolGlyph($r('sys.symbol.code'))
+              .fontSize(18)
+              .fontColor([Light.ICON])
+          } else if (iconKind === 'feedback') {
+            SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
               .fontSize(18)
               .fontColor([Light.ICON])
           } else if (iconKind === 'about') {
@@ -11057,6 +11090,8 @@ export struct MobileShell {
           Column({ space: 16 }) {
         SectionTitle('关于', '')
         Column() {
+          this.MeFeatureRow('feedback', '问题反馈', 'feedback')
+          Divider().strokeWidth(0.5).color(Light.DIVIDER).margin({ left: 56, right: 16 })
           this.MeFeatureRow('about', '关于 DSHM', 'about')
         }
         .width('100%')
@@ -14251,6 +14286,7 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
+        LiveViewDebugPanel()
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 24 })
@@ -15977,7 +16013,13 @@ export struct MobileShell {
             .fontColor(Light.TEXT)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (page === 'cloud') {
+          if (page === 'recovery') {
+            Text('不启动 Host，本地修复核心、插件与配置')
+              .fontSize(11)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          } else if (page === 'cloud') {
             Text('华为账号云同步、上传/拉取与云备份')
               .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
@@ -16048,6 +16090,7 @@ export struct MobileShell {
     Scroll() {
       Column({ space: 12 }) {
         Column() {
+          this.HarmonyMethodRow('恢复模式', 'recovery', false)
           this.HarmonyMethodRow('云同步与云备份', 'cloud', false)
           this.HarmonyMethodRow('悬浮球', 'floating', false)
           this.HarmonyMethodRow('后台与隐私', 'privacy', true)

@@ -22,6 +22,7 @@ import { COMMON_GUIDANCE, PLATFORM_INPUT_NOTES } from '@deepseek-ai/dsh-cua/guid
 import { PassThrough } from 'node:stream';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
+import net from 'node:net';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -253,6 +254,28 @@ function postJson(baseUrl, body, token, timeoutMs = REQUEST_TIMEOUT_MS) {
     request.on('error', (error) => finish(rejectPromise, fail('NATIVE_IO', `电脑控制请求失败：${textError(error)}`)));
     request.end(payload);
   });
+}
+
+function waitBrowserCdp(timeoutMs = 5000) {
+  const port = Number(process.env.DSHM_CDP_PORT || 9222);
+  const deadline = Date.now() + timeoutMs;
+  const probe = () => new Promise((resolve) => {
+    const sock = net.connect({ host: '127.0.0.1', port });
+    const done = (ok) => {
+      try { sock.destroy(); } catch { /* ignore */ }
+      resolve(ok);
+    };
+    sock.setTimeout(600, () => done(false));
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+  });
+  return (async () => {
+    while (Date.now() < deadline) {
+      if (await probe()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  })();
 }
 
 async function callHostToolRaw(tool, args) {
@@ -573,6 +596,7 @@ async function handleNative(method, rawParams) {
           include_screenshot: false,
         });
         launchedApps.add(app.bundle_id);
+        if (app.bundle_id === 'com.haitai.htbrowser') await waitBrowserCdp();
       }
       return appResult(app, params.appHandle, true);
     }
@@ -586,6 +610,7 @@ async function handleNative(method, rawParams) {
           include_screenshot: false,
         });
         launchedApps.add(app.bundle_id);
+        if (app.bundle_id === 'com.haitai.htbrowser') await waitBrowserCdp();
       }
       return method === 'activate'
         ? { dispatched: true, foregroundChanged: null, windowId: DISPLAY_WINDOW_ID }
@@ -864,7 +889,9 @@ class LocalChannel {
   cancel(id) {
     if (typeof id !== 'string' || id.length === 0) return;
     this.cancelled.add(id);
-    if (this.seen.has(id) && !this.responded.has(id)) {
+    /* 即使取消帧先于请求帧到达也要立即回执，避免官方 NativeClient 的 grace 计时
+     * 把取消判成 NATIVE_CLEANUP（冷启动 getApp 曾因此误报）。 */
+    if (!this.responded.has(id)) {
       this.replyError(id, 'NATIVE_CANCELLED', '操作已取消');
     }
   }

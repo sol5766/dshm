@@ -46,7 +46,14 @@ function inspect(files) {
   const removed = Array.isArray(profile?.dsh?.profile?.removeBundles)
     ? profile.dsh.profile.removeBundles : [];
   ok(!list.includes(BUNDLE), `profile 默认**不**启用 ${BUNDLE}（不预设个性化设置）`);
-  ok(removed.includes(BUNDLE), `removeBundles 含 ${BUNDLE}（已装过它的设备也会被关掉）`);
+  /*
+   * 2026-12-23 用户裁决：插件市场的开关必须真的生效。
+   * 此前把 bundle 放进 removeBundles 会让"用户已在市场开启"也被强制关掉，
+   * 表现就是「思考过程翻译插件不生效」。现在只从默认 bundles 移除，
+   * removeBundles 里**不得**出现它。
+   */
+  ok(!removed.includes(BUNDLE), `removeBundles **不得**含 ${BUNDLE}（否则市场开启也会被强制关掉）`);
+  ok(files.rows.includes('releaseCotRowsOnce'), '用户行账本含 CoT 一次性放开迁移');
   ok(files.inventory.includes(`'${BUNDLE}'`) && files.inventory.includes('export const BUNDLES'),
     'core inventory 扫描 CoT 翻译 bundle');
   return fails;
@@ -54,6 +61,7 @@ function inspect(files) {
 
 const files = {
   profile: readFileSync(PROFILE, 'utf8'),
+  rows: readFileSync(join(ROOT, 'hostcore/app/dshm-user-rows.js'), 'utf8'),
   inventory: readFileSync(INVENTORY, 'utf8'),
 };
 const fails = inspect(files);
@@ -85,9 +93,9 @@ if (selfTest) {
       j.dsh.profile.bundles = [...j.dsh.profile.bundles, BUNDLE];
       f.profile = JSON.stringify(j);
     }],
-    ['从 removeBundles 里删掉它（老设备不会被关掉，应判红）', (f) => {
+    ['把 bundle 塞回 removeBundles（市场开启会被吞掉，应判红）', (f) => {
       const j = JSON.parse(f.profile);
-      j.dsh.profile.removeBundles = (j.dsh.profile.removeBundles ?? []).filter((b) => b !== BUNDLE);
+      j.dsh.profile.removeBundles = [...(j.dsh.profile.removeBundles ?? []), BUNDLE];
       f.profile = JSON.stringify(j);
     }],
     ['inventory 不再扫描 bundle', (f) => { f.inventory = f.inventory.replace(`'${BUNDLE}'`, "'missing-bundle'"); }],

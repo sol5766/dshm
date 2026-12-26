@@ -179,11 +179,12 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'device_tap',
-    description: '点击当前设备界面。优先用 text 按可见文本模糊匹配并点击其中心；也可直接给物理像素坐标 x/y。危险动作（删除/支付/转账/卸载/清空/退出登录）必须先向用户确认。',
+    description: '点击当前设备界面。优先用 text 按可见文本模糊匹配并点击其中心；也可直接给物理像素坐标 x/y。自动识别无障碍“单击聚焦、双击执行”提示并改用双击；也可显式传 double_click。危险动作（删除/支付/转账/卸载/清空/退出登录）必须先向用户确认。',
     parameters: {
       text: { type: 'string', description: '目标文本（模糊匹配，优先可点击节点）' },
       x: { type: 'integer', description: '物理像素 x（与 text 二选一）' },
       y: { type: 'integer', description: '物理像素 y（与 text 二选一）' },
+      double_click: { type: 'boolean', description: '是否使用双击；省略时根据界面无障碍提示自动判断' },
     },
     output,
     async execute(args) {
@@ -192,9 +193,11 @@ function apply(ctx) {
           text: typeof args.text === 'string' ? args.text : undefined,
           x: Number.isInteger(args.x) ? args.x : undefined,
           y: Number.isInteger(args.y) ? args.y : undefined,
+          doubleClick: typeof args.double_click === 'boolean' ? args.double_click : undefined,
         });
         const hit = result.hit ? `（命中“${result.hit}” @ ${result.x},${result.y}）` : '';
-        return okText(`已点击${hit}\n${String(result.output || '').trim()}`);
+        const mode = result.doubleClick === true ? '（双击）' : '';
+        return okText(`已点击${mode}${hit}\n${String(result.output || '').trim()}`);
       } catch (error) { return failText(error); }
     },
   }));
@@ -256,7 +259,7 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'device_launch',
-    description: '在当前设备上拉起一个应用：bundle 为包名，ability 可选（默认应用入口）。',
+    description: '在当前设备上拉起一个应用：bundle 为包名；ability 可选，省略时先试隐式入口，失败会自动回退尝试 EntryAbility / MainAbility。',
     parameters: {
       bundle: { type: 'string', required: true, description: '应用包名，例如 com.example.app' },
       ability: { type: 'string', description: 'Ability 名，可选' },

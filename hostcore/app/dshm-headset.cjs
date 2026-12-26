@@ -22,6 +22,27 @@ const { randomUUID } = require('node:crypto');
 
 const MAX_TEXT_CHARS = 4000;
 const MAX_REPLY_CHARS = 6000;
+/* steer 的 ack 观察窗口：核心接受后可能整轮才返回，超时按"已注入"处理，不重复发送。 */
+const STEER_ACK_TIMEOUT_MS = 1200;
+
+/* 与语音伴随解耦：耳机侧只需要判断“这句话是不是明确纠偏”，自带最小分类器。 */
+const STOP_PHRASES = new Set(['停', '停下', '停一下', '停止', '暂停', '算了', '取消', '不用了', '先这样', '可以了', '停下吧']);
+const STOP_RE = /^(?:请|先)?(?:停|停下|停止|暂停|取消|算了|不用了)(?:吧|一下|执行|任务|操作)?$/u;
+const INTERJECT_RE = /^(?:先别|先不要|不要(?!紧|担心)|不对|错了|改成|换成|重新|撤销|不是这个|等等|wait|actually|instead|don'?t|dont|notthis)/u;
+
+function normalizeUtterance(text) {
+  return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function classifyUtterance(text, options = {}) {
+  const raw = typeof text === 'string' ? text.trim() : '';
+  if (raw.length === 0) return { action: 'ignore', text: '' };
+  const normalized = normalizeUtterance(raw);
+  if (STOP_PHRASES.has(normalized) || STOP_RE.test(normalized)) return { action: 'stop', text: raw };
+  if (options.busy === true && INTERJECT_RE.test(normalized)) return { action: 'interject', text: raw };
+  return { action: 'ask', text: raw };
+}
+
 const PHASES = new Set(['idle', 'listening', 'transcribing', 'thinking', 'speaking', 'done', 'stopped', 'error']);
 
 function truncate(text, max) {
@@ -281,6 +302,40 @@ function registerHeadset(ctx, options) {
     diag('耳机语音：订阅会话事件失败：' + String(error && error.message ? error.message : error));
   }
 
+  /**
+   * P0-1：turn 执行中用核心 steer 注入纠偏，避免取消重发丢掉当前步骤。
+   * 返回 true 表示核心在窗口内明确 ack；超时按失败处理（调用方回 busy，不静默丢指令）。
+   */
+  async function steerPrompt(text, sessionId) {
+    const sc = controller();
+    if (!sc || typeof sc.prompt !== 'function') return false;
+    const request = {
+      requestId: `headset-steer-${randomUUID()}`,
+      sessionId,
+      mode: 'steer',
+      content: [{ type: 'text', text }],
+    };
+    let failure = null;
+    let settled = false;
+    const attempt = Promise.resolve()
+      .then(() => sc.prompt(request, new AbortController().signal))
+      .then(() => { settled = true; }, (error) => { settled = true; failure = error; });
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, STEER_ACK_TIMEOUT_MS);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      attempt.then(resolve, resolve);
+    });
+    if (failure !== null) {
+      diag(`耳机语音：steer 注入失败：${String(failure && failure.message ? failure.message : failure).slice(0, 160)}`);
+      return false;
+    }
+    if (!settled) {
+      diag('耳机语音：steer ack 超时，按失败处理');
+      return false;
+    }
+    return true;
+  }
+
   async function ask(text, sessionId, sessionTitle) {
     const sc = controller();
     if (!sc || typeof sc.prompt !== 'function') {
@@ -289,6 +344,13 @@ function registerHeadset(ctx, options) {
       throw error;
     }
     if (state.phase === 'thinking') {
+      const decision = classifyUtterance(text, { busy: true });
+      const currentSid = typeof state.sessionId === 'string' ? state.sessionId : '';
+      if (decision.action === 'interject' && currentSid.length > 0 && await steerPrompt(decision.text, currentSid)) {
+        state.userText = truncate(decision.text, MAX_TEXT_CHARS);
+        touch();
+        return;
+      }
       const error = new Error('上一轮语音请求还在执行');
       error.code = 'busy';
       throw error;

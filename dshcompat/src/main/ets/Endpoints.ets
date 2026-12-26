@@ -6,14 +6,14 @@
  *   node tools/gen-compat-endpoints.mjs
  * 漂移检测：node tools/compat-drift.mjs（对当前安装/checkout 的上游重新提取并比对）
  *
- * 采集对象：@deepseek-ai/dsh 0.3.0-rc.4 · 328 个 endpoint
+ * 采集对象：@deepseek-ai/dsh 0.3.0-rc.5 · 328 个 endpoint
  */
 
 import { ArgsShape, DshCapability, DshEndpoint, UpstreamIdentity } from './CompatTypes';
 
 export const UPSTREAM_IDENTITY: UpstreamIdentity = {
-  corePackage: '0.3.0-rc.4',
-  capturedAt: '2026-12-18T03:34:42.340Z',
+  corePackage: '0.3.0-rc.5',
+  capturedAt: '2026-12-26T07:05:15.594Z',
   endpointCount: 328
 };
 

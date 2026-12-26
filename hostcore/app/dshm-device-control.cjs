@@ -459,7 +459,12 @@ async function observe(port, options) {
   const capturedAt = Date.now();
   const bundle = findLayoutAttribute(root, 'bundleName');
   const page = findLayoutAttribute(root, 'pagePath');
-  const result = { ok: true, bundle, page, nodes, snapshotId, capturedAt };
+  /* 无障碍“单击聚焦、双击执行”模式：界面会带「单指双击即可执行」提示。
+     这种模式下 uitest click 只聚焦不激活，必须改用 doubleClick。 */
+  const doubleTapHint = /单指双击即可执行|双击即可执行|双击激活|double[ -]?tap/i;
+  const accessibilityDoubleTap = nodes.some((node) =>
+    doubleTapHint.test(node.text) || doubleTapHint.test(node.label) || doubleTapHint.test(node.id));
+  const result = { ok: true, bundle, page, nodes, snapshotId, capturedAt, accessibilityDoubleTap };
   if (observations.size >= 8) observations.delete(observations.keys().next().value);
   observations.set(snapshotId, { port, capturedAt, result });
   return result;
@@ -468,31 +473,56 @@ async function observe(port, options) {
 /** 点击：优先按坐标；否则按文本模糊匹配可点击节点的中心。 */
 async function tap(port, target, options) {
   const opts = options || {};
+  const explicitDouble = typeof target.doubleClick === 'boolean' ? target.doubleClick : undefined;
+  let observation = null;
+  let x = 0;
+  let y = 0;
+  let hitText = '';
   if (Number.isInteger(target.x) && Number.isInteger(target.y)) {
-    return runShell(port, `uitest uiInput click ${target.x} ${target.y}`, opts);
+    x = target.x;
+    y = target.y;
+    /* 自动模式（未显式指定 doubleClick）需要读当前界面判断是否处于双击激活模式。 */
+    if (explicitDouble === undefined) {
+      const snap = await observe(port, opts);
+      if (snap.ok) observation = snap;
+    }
+  } else {
+    const wanted = typeof target.text === 'string' ? target.text.trim() : '';
+    if (wanted.length === 0) return { ok: false, error: '缺少 text 或坐标' };
+    observation = await observe(port, opts);
+    if (!observation.ok) return observation;
+    /* 布局树里文字可能落在 text，也可能只在 label/accessibilityText（弹窗按钮很常见）。
+       旧实现只匹配 node.text，导致 observe 能看到的「知道了」按钮 tap 却报未找到文本。 */
+    const normalized = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+    const wantedText = normalized(wanted);
+    const wantedLower = wantedText.toLowerCase();
+    const matchNode = (node) => {
+      const haystack = [normalized(node.text), normalized(node.label), normalized(node.id)].join('\n');
+      return haystack.includes(wanted) || haystack.toLowerCase().includes(wantedLower);
+    };
+    const matches = observation.nodes.filter(matchNode);
+    const hit = matches.find((node) => node.clickable)
+      || matches.find((node) => normalized(node.text) === wantedText || normalized(node.label) === wantedText)
+      || matches[0];
+    if (!hit) return { ok: false, error: `未找到文本：${wanted}（当前界面 ${observation.nodes.length} 个节点）` };
+    const bounds = parseBounds(hit.bounds);
+    if (bounds === null) return { ok: false, error: '目标节点没有坐标' };
+    x = bounds.cx;
+    y = bounds.cy;
+    hitText = hit.text;
   }
-  const wanted = typeof target.text === 'string' ? target.text.trim() : '';
-  if (wanted.length === 0) return { ok: false, error: '缺少 text 或坐标' };
-  const observation = await observe(port, opts);
-  if (!observation.ok) return observation;
-  /* 布局树里文字可能落在 text，也可能只在 label/accessibilityText（弹窗按钮很常见）。
-     旧实现只匹配 node.text，导致 observe 能看到的「知道了」按钮 tap 却报未找到文本。 */
-  const normalized = (value) => String(value || '').replace(/\s+/g, ' ').trim();
-  const wantedText = normalized(wanted);
-  const wantedLower = wantedText.toLowerCase();
-  const matchNode = (node) => {
-    const haystack = [normalized(node.text), normalized(node.label), normalized(node.id)].join('\n');
-    return haystack.includes(wanted) || haystack.toLowerCase().includes(wantedLower);
+  const useDouble = explicitDouble === true
+    || (explicitDouble === undefined && observation !== null && observation.accessibilityDoubleTap === true);
+  const verb = useDouble ? 'doubleClick' : 'click';
+  const result = await runShell(port, `uitest uiInput ${verb} ${x} ${y}`, opts);
+  return {
+    ...result,
+    ...(hitText.length > 0 ? { hit: hitText } : {}),
+    x,
+    y,
+    doubleClick: useDouble,
+    accessibilityDoubleTap: observation !== null && observation.accessibilityDoubleTap === true,
   };
-  const matches = observation.nodes.filter(matchNode);
-  const hit = matches.find((node) => node.clickable)
-    || matches.find((node) => normalized(node.text) === wantedText || normalized(node.label) === wantedText)
-    || matches[0];
-  if (!hit) return { ok: false, error: `未找到文本：${wanted}（当前界面 ${observation.nodes.length} 个节点）` };
-  const bounds = parseBounds(hit.bounds);
-  if (bounds === null) return { ok: false, error: '目标节点没有坐标' };
-  const result = await runShell(port, `uitest uiInput click ${bounds.cx} ${bounds.cy}`, opts);
-  return { ...result, hit: hit.text, x: bounds.cx, y: bounds.cy };
 }
 
 /** 滑动：方向式（up/down/left/right）或显式起止坐标。 */
@@ -539,8 +569,18 @@ async function launch(port, bundleName, abilityName, options) {
   if (abilityName !== undefined && !/^[A-Za-z][A-Za-z0-9_.]*$/.test(String(abilityName))) {
     return { ok: false, error: 'abilityName 非法' };
   }
-  const ability = abilityName ? ` -a ${abilityName}` : '';
-  return runShell(port, `aa start -b ${bundleName}${ability}`, options || {});
+  const opts = options || {};
+  const run = (ability) => runShell(port, `aa start -b ${bundleName}${ability ? ` -a ${ability}` : ''}`, opts);
+  const failed = (result) => !result.ok || /Failed to start ability|Failed to find a matching application|error code:|^error:/im.test(String(result.output || ''));
+  if (abilityName) return run(abilityName);
+  const implicit = await run('');
+  if (!failed(implicit)) return implicit;
+  /* 多数鸿蒙应用没有隐式 launcher 入口；按常见入口名显式回退。 */
+  for (const fallback of ['EntryAbility', 'MainAbility']) {
+    const result = await run(fallback);
+    if (!failed(result)) return result;
+  }
+  return implicit;
 }
 
 function sendJson(response, status, body) {
