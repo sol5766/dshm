@@ -2,9 +2,13 @@
  * 手机原生界面纯工具函数：时间/标题格式化、设置项文案、对话条目哈希与会话辅助逻辑。
  * 从 MobileShell.ets 拆出，均不依赖页面 @State 状态。
  */
+import { common } from '@kit.AbilityKit';
 import { curves } from '@kit.ArkUI';
 import { vibrator } from '@kit.SensorServiceKit';
-import { SettingKind, formatAccountBalance } from 'appstate';
+import {
+  SettingKind, ToolKind, ToolState, TrajectoryKind, formatAccountBalance, formatBytes, formatDuration,
+  toolKindOf, toolStateLabel
+} from 'appstate';
 import type {
   AccountWallet,
   ActionNotice,
@@ -15,7 +19,8 @@ import type {
   SettingItem,
   TrajectoryItem
 } from 'appstate';
-import { HeadsetVoiceController, KEY_ACCOUNT_BROWSER_LOGIN } from 'platform';
+import { getArray, getString, isStringArray, parseJson, toStringArray } from 'connection';
+import { HeadsetVoiceController, KEY_ACCOUNT_BROWSER_LOGIN, localized } from 'platform';
 import type { CachedPermissionOption, PickedFile } from 'platform';
 import { Light } from './MobileTheme';
 import {
@@ -25,7 +30,7 @@ import {
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry } from './MobileModels';
+import type { ConversationEntry, ConversationPart } from './MobileModels';
 import {
   busyEnterSteers as pureBusyEnterSteers,
   conversationBodyFontSize as pureConversationBodyFontSize,
@@ -343,6 +348,7 @@ export function newConversationEntry(id: string, role: string, at: number, item:
     body: '',
     reasoning: '',
     streaming: false,
+    parts: [],
     tools: [],
     errors: '',
     item: item,
@@ -354,7 +360,8 @@ export function joinConversationText(previous: string, next: string): string {
   if (previous.length === 0) {
     return next;
   }
-  if (next.length === 0 || previous === next) {
+  // 轨迹按事件 ID 合并。两个不同事件的正文即使相同也必须各保留一次。
+  if (next.length === 0) {
     return previous;
   }
   return previous + '\n\n' + next;
@@ -373,15 +380,20 @@ function sameConversationItem(a: TrajectoryItem, b: TrajectoryItem): boolean {
 
 export function sameConversationEntry(a: ConversationEntry, b: ConversationEntry): boolean {
   if (a.id !== b.id || a.role !== b.role || a.at !== b.at || a.model !== b.model
-    || a.streaming !== b.streaming || a.tools.length !== b.tools.length
-    || a.body !== b.body || a.reasoning !== b.reasoning || a.errors !== b.errors) {
+    || a.streaming !== b.streaming || a.parts.length !== b.parts.length || a.reasoning !== b.reasoning) {
     return false;
+  }
+  if (a.role === 'user') {
+    return a.body === b.body;
   }
   if (a.role === 'item') {
     return sameConversationItem(a.item, b.item);
   }
-  for (let i = 0; i < a.tools.length; i++) {
-    if (!sameConversationItem(a.tools[i], b.tools[i])) {
+  // 只比较按序片段的来源，不重复扫描拼接后的全文。工具与正文换位也要让旧行失效。
+  for (let i = 0; i < a.parts.length; i++) {
+    const left: ConversationPart = a.parts[i];
+    const right: ConversationPart = b.parts[i];
+    if (left.id !== right.id || left.kind !== right.kind || !sameConversationItem(left.item, right.item)) {
       return false;
     }
   }
@@ -389,8 +401,125 @@ export function sameConversationEntry(a: ConversationEntry, b: ConversationEntry
 }
 
 export function conversationEntryHasContent(entry: ConversationEntry): boolean {
-  return entry.body.length > 0 || entry.reasoning.length > 0
-    || entry.tools.length > 0 || entry.errors.length > 0 || entry.streaming;
+  return entry.parts.length > 0 || entry.reasoning.length > 0 || entry.streaming;
+}
+
+/** 折叠时只检查短名称和命令参数。大段输出、正文及原始参数留到展开时读取。 */
+export function isCommandTool(item: TrajectoryItem): boolean {
+  if (item.kind !== TrajectoryKind.TOOL) {
+    return false;
+  }
+  const name: string = item.toolName.substring(0, 128).trim().toLowerCase();
+  return toolKindOf(name) === ToolKind.TERMINAL || /(^|[._:/-])(run_?command|command|cmd|sh|zsh)$/.test(name);
+}
+
+function activityLine(text: string, hideJson: boolean = false): string {
+  const line: string = text.substring(0, 128).replace(/\s+/g, ' ').trim();
+  if (line.length === 0 || (hideJson && (line.startsWith('{') || line.startsWith('[')))) {
+    return '';
+  }
+  if (text.length <= 128) {
+    return line;
+  }
+  return line.replace(/[\uD800-\uDBFF]$/, '') + '…';
+}
+
+function commandLine(args: string): string {
+  const head: string = args.substring(0, 128).trimStart();
+  if (!head.startsWith('{')) {
+    return activityLine(args, true);
+  }
+  // 不在列表构建期间解析大参数包，也不把解析失败的 JSON 作为命令展示。
+  if (args.length > 8192) {
+    return '';
+  }
+  const parsed: Object | undefined = parseJson(args);
+  const keys: string[] = ['command', 'cmd', 'line', 'script'];
+  for (let i = 0; i < keys.length; i++) {
+    const key: string = keys[i];
+    const value: string = activityLine(getString(parsed, key) ?? '', true);
+    if (value.length > 0) {
+      return value;
+    }
+    const argv: Object[] | undefined = getArray(parsed, key);
+    if (argv !== undefined && argv.length > 0 && isStringArray(argv)) {
+      return activityLine(toStringArray(argv).join(' '), true);
+    }
+  }
+  return '';
+}
+
+function activityVerb(state: ToolState, command: boolean): Resource {
+  if (state === ToolState.SUCCESS) {
+    return command ? $r('app.string.chat_activity_ran') : $r('app.string.chat_activity_called');
+  }
+  if (state === ToolState.RUNNING) {
+    return command ? $r('app.string.chat_activity_running') : $r('app.string.chat_activity_calling');
+  }
+  if (state === ToolState.FAILED) {
+    return command ? $r('app.string.chat_activity_run_failed') : $r('app.string.chat_activity_call_failed');
+  }
+  if (state === ToolState.REJECTED) {
+    return command ? $r('app.string.chat_activity_run_rejected') : $r('app.string.chat_activity_call_rejected');
+  }
+  return command ? $r('app.string.chat_activity_wait_run') : $r('app.string.chat_activity_wait_call');
+}
+
+export function activitySummary(item: TrajectoryItem, context: common.Context): string {
+  if (item.kind === TrajectoryKind.TOOL) {
+    const command: boolean = isCommandTool(item);
+    const subject: string = (command ? commandLine(item.toolArgs) : '') || activityLine(item.toolName, true)
+      || localized(context, $r('app.string.chat_activity_tool'));
+    return localized(context, activityVerb(item.toolState, command)) + ' ' + subject;
+  }
+  const title: string = activityLine(item.title) || activityLine(item.subagentName) || activityLine(item.fileName);
+  if (item.kind === TrajectoryKind.SUBAGENT || item.kind === TrajectoryKind.GOAL) {
+    const label: string = localized(context, item.kind === TrajectoryKind.SUBAGENT
+      ? $r('app.string.chat_activity_agent') : $r('app.string.chat_activity_goal'));
+    return title.length > 0 && title !== label ? label + ' · ' + title : label;
+  }
+  if (title.length > 0) {
+    return title;
+  }
+  if (item.kind === TrajectoryKind.JOB) {
+    return localized(context, $r('app.string.chat_activity_tasks'));
+  }
+  if (item.kind === TrajectoryKind.DELIVERABLE) {
+    return localized(context, $r('app.string.chat_activity_file'));
+  }
+  return localized(context, $r('app.string.chat_activity_event'));
+}
+
+/** 详情保留原始多行内容。投影有时将同一字段写到标题、进度和正文，避免重复呈现。 */
+export function activityDetail(item: TrajectoryItem, context: common.Context): string {
+  const lines: string[] = [];
+  if (item.kind === TrajectoryKind.TOOL) {
+    const name: string = item.toolName || localized(context, $r('app.string.chat_activity_tool'));
+    lines.push(name + ' · ' + toolStateLabel(item.toolState));
+    if (item.toolArgs.length > 0) {
+      lines.push(localized(context, $r('app.string.chat_activity_args')) + '\n' + item.toolArgs);
+    }
+    if (item.toolOutput.length > 0) {
+      lines.push(localized(context, $r('app.string.chat_activity_output')) + '\n' + item.toolOutput);
+    }
+  }
+  const fields: string[] = [item.title, item.subagentName, item.fileName, item.progress, item.body];
+  for (let i = 0; i < fields.length; i++) {
+    const field: string = fields[i];
+    if (field.length > 0 && field !== item.toolOutput && lines.indexOf(field) < 0) {
+      lines.push(field);
+    }
+  }
+  if (item.percent >= 0) {
+    lines.push(`${item.percent}%`);
+  }
+  if (item.fileSize > 0) {
+    lines.push(formatBytes(item.fileSize));
+  }
+  if (item.elapsedMs > 0) {
+    lines.push(formatDuration(item.elapsedMs));
+  }
+  return lines.length > 0 ? lines.join('\n\n') : activitySummary(item, context);
 }
 
 export function sessionTitle(item: SessionListItem): string {

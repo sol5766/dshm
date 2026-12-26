@@ -69,8 +69,16 @@ function conversationChecks(page) {
   const title = get('detailTitleBarContent');
   const scroll = get('scrollConversationToBottom');
   const composer = get('ConversationComposer');
+  const surface = get('ConversationBarSurface');
+  const banner = get('ConversationGoalBanner');
   const tools = get('conversationTools');
   const answer = get('AssistantTurnCard');
+  const row = get('ConversationEntryRow');
+  const part = get('ConversationPartView');
+  const reasoning = get('ConversationReasoning');
+  const activity = get('InlineToolRow');
+  const fullDetail = activity.split('if(this.isToolExpanded(item.id)){')[1] ?? '';
+  const selections = get('selectComposer');
   return [
     [root.includes('HdsNavigation(this.hdsStack){') && root.includes('.mode(NavigationMode.Stack)')
       && root.includes('.navDestination(this.ConversationDestination)') && root.includes('.hideTitleBar(true,false)')
@@ -94,15 +102,59 @@ function conversationChecks(page) {
       && destination.includes('MaterialType.IMMERSIVE') && destination.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
       && destination.includes('maskExtraHeight:0') && destination.includes('BlurStrategy.ENABLE'),
     '详情使用 HDS 小标题、沉浸材质和无黑边的滚动渐变模糊'],
-    [view.includes('.contentStartOffset(this.snap.goalText.length>0?0:68)') &&
-      view.includes('this.detailGoalHeight+8') && destination.includes('thermoCtrl:true') &&
-      destination.includes('materialLevel:hdsMaterial.MaterialLevel.ADAPTIVE') && !view.includes('.backdropBlur('),
-    '消息可滚到标题下方，目标卡单独避让，系统自适应材质只模糊一次'],
-    [view.includes('this.ConversationComposer()') && !view.includes('HdsTabs()') &&
-      composer.includes('ConversationInputLine({') && composer.includes('.bindMenu(this.conversationTools()') &&
-      ['model', 'permission'].every(k => composer.includes("this.onComposerChip('" + k + "')")) &&
+    [view.includes('.contentStartOffset(68)') && !view.includes('this.detailGoalHeight')
+      && destination.includes('thermoCtrl:true') && destination.includes('materialLevel:hdsMaterial.MaterialLevel.ADAPTIVE')
+      && destination.split('systemMaterialEffect:').length === 2
+      && !(view + destination + composer + surface).includes('.backdropBlur('),
+    '消息滚到标题下方，顶部系统自适应材质只模糊一次'],
+    [!view.includes('this.ConversationGoalBanner()') && surface.includes('Column(){this.ConversationGoalBanner()Column(){')
+      && banner.includes('if(this.snap.planActive)') && banner.includes("this.onComposerChip('plan')")
+      && banner.includes('Text(this.snap.goalText)') && banner.includes('this.showGoalText()')
+      && get('showGoalText').includes('message:this.snap.goalText')
+      && get('goalStripHeight').includes('this.snap.goalText.length>0||this.snap.planActive')
+      && get('conversationBarHeight').includes('this.goalStripHeight()') && composer.includes('this.goalStripHeight()')
+      && get('detailComposerContentHeight').includes('this.conversationBarHeight()'),
+    '目标和计划位于输入浮层上方，可查看完整目标，预留高度同步变化'],
+    [view.includes('this.ConversationComposer()') && !view.includes('HdsTabs()')
+      && composer.includes('HdsTabs(){TabContent(){}.tabBar(this.ConversationBarSurface())}')
+      && composer.includes('.barBackgroundBlurStyle(BlurStyle.NONE)TextInput({text:this.editorText(this.editorRevision)')
+      && composer.includes('this.editSessionInput(text)') && composer.includes('this.sendDraft()')
+      && !surface.includes('TextInput(') && get('editorText').includes('this.sessionInput.text')
+      && composer.includes('.onSubmit(') && composer.includes('.onChange('),
+    '原生输入框独立覆盖在 HDS 底栏上，保留编辑和键盘提交'],
+    [surface.includes('.bindMenu(this.conversationTools()') && surface.includes('ConversationSendButton({')
+      && surface.includes('this.sendDraft()') && surface.includes(".systemMaterial(tintedMaterial('regular',false,")
+      && ['model', 'permission', 'attach'].every(k => surface.includes("this.onComposerChip('" + k + "')")) &&
       ['attach', 'camera', 'files', 'commands', 'plan'].every(k => tools.includes("this.onComposerChip('" + k + "')")),
-    '消息输入栏保留模型和权限，系统菜单提供五项工具'],
+    '消息输入栏保留模型、权限、附件和发送，系统菜单提供五项工具'],
+    [row.includes('Text(entry.body)') && row.includes('.fontSize(this.chatBodyFontSize)')
+      && row.includes(".backgroundColor(this.nativeDark?'#292929':'#F0F3F9')")
+      && row.includes('.copyOption(CopyOptions.LocalDevice)') && !row.includes('.maxLines(')
+      && row.includes('this.AssistantTurnCard(entry)'),
+    '用户消息使用明暗中性底色，保留完整正文、字号和复制'],
+    [answer.includes('if(entry.reasoning.length>0){this.ConversationReasoning(entry)}if(entry.parts.length===1)')
+      && reasoning.includes('this.toggleReasoning(entry.id)')
+      && reasoning.includes('if(this.isReasoningExpanded(entry.id)){Text(entry.reasoning)')
+      && reasoning.includes('.copyOption(CopyOptions.LocalDevice)') && !reasoning.includes('.maxLines(')
+      && get('isReasoningExpanded').includes('this.expandedReasons.indexOf(id)>=0')
+      && selections.includes('this.expandedReasons=[]'),
+    '思考独立置顶，切换会话默认收起，展开保留完整内容'],
+    [answer.includes('this.ConversationPartView(entry.parts[0])')
+      && answer.includes('ForEach(entry.parts,(part:ConversationPart)=>{this.ConversationPartView(part)}')
+      && part.includes("if(part.kind==='tool'){this.InlineToolRow(part.item)")
+      && part.includes("if(part.kind==='error'){Text(part.text)") && part.includes('.fontColor(Light.DANGER)')
+      && part.includes('this.AnswerText(part.text)') && !part.includes('.maxLines(')
+      && get('AnswerText').includes('MarkdownView({text:body,') && !get('AnswerText').includes('.maxLines('),
+    '同轮正文、工具和错误按片段次序绘制，保留 Markdown 和完整错误提示'],
+    [row.includes("if(entry.role==='item'){this.InlineToolRow(entry.item)")
+      && get('activitySymbol').includes('isCommandTool(item)')
+      && get('activityLabel').includes('expanded?activityDetail(item,ctx):activitySummary(item,ctx)')
+      && activity.includes('Text(this.activityLabel(item,false))') && activity.includes('.maxLines(1)')
+      && activity.includes('sys.symbol.chevron_right') && activity.includes('this.toggleTool(item.id)')
+      && get('isToolExpanded').includes('this.expandedTools.indexOf(id)>=0') && selections.includes('this.expandedTools=[]')
+      && fullDetail.startsWith('Text(this.activityLabel(item,true))')
+      && fullDetail.includes('.copyOption(CopyOptions.LocalDevice)') && !fullDetail.includes('.maxLines('),
+    '命令、工具与特殊事件使用一行摘要，各自按需展开完整详情'],
     [answer.includes('this.toggleReadAloud(entry)') && answer.includes('this.shareAssistantText(entry)') &&
       ['chat_read', 'chat_read_stop', 'chat_share'].every(id => answer.includes('app.string.' + id)),
     '精简消息卡保留朗读、停止和分享及读屏标签'],
@@ -139,7 +191,26 @@ if (process.argv.includes('--self-test')) {
     ['this.hdsStack.pop(true)', 'this.hdsStack.pop(false)'],
     ['.barHeight(!this.detailOpen && this.keyboardOpen', '.barHeight(this.keyboardOpen'],
     ['.bindToScrollable([this.detailScroller])', ''],
-    ['.contentStartOffset(this.snap.goalText.length > 0 ? 0 : 68)', '.contentStartOffset(0)'],
+    ['.contentStartOffset(68)', '.contentStartOffset(0)'],
+    ['this.ConversationGoalBanner()', ''],
+    ['this.showGoalText()', ''],
+    ['this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM', 'COMPOSER_SHADOW_TOP_ROOM'],
+    ['.tabBar(this.ConversationBarSurface())', '.tabBar(this.ConversationComposer())'],
+    ['this.editorText(this.editorRevision)', 'this.sessionInput.text'],
+    ['  ConversationBarSurface() {', '  ConversationBarSurface() {\n    TextInput({})'],
+    ['  ConversationView() {', '  ConversationView() {\n    Column().backdropBlur(12)'],
+    ["'#292929' : '#F0F3F9'", "'#0000FF' : '#0000FF'"],
+    ['this.ConversationReasoning(entry)', ''],
+    ['if (this.isReasoningExpanded(entry.id))', 'if (true)'],
+    ['Text(entry.reasoning)', 'Text(entry.reasoning).maxLines(200)'],
+    ['this.ConversationPartView(entry.parts[0])', ''],
+    ['this.ConversationPartView(part)', ''],
+    ['this.AnswerText(part.text)', 'this.AnswerText(part.text.slice(0, 100))'],
+    ['this.InlineToolRow(entry.item)', ''],
+    ['this.InlineToolRow(part.item)', ''],
+    ['if (this.isToolExpanded(item.id))', 'if (true)'],
+    ['Text(this.activityLabel(item, true))', 'Text(this.activityLabel(item, true)).maxLines(200)'],
+    ['this.expandedTools = [];', ''],
     ['thermoCtrl: true', 'thermoCtrl: false'],
     ['this.conversationTools(),', '[],'],
     ["this.onComposerChip('camera')", ''],
@@ -156,7 +227,8 @@ if (process.argv.includes('--self-test')) {
   ];
   for (const [before, after] of regressions) {
     const mutant = shell.replace(before, after);
-    must(mutant !== shell && conversationChecks(mutant).some(([ok]) => !ok), '检出会话导航或滚动回归 ' + before);
+    must(mutant !== shell && conversationChecks(mutant).some(([ok, label]) => !ok && passed.includes(label)),
+      '检出会话回归 ' + before);
   }
 }
 must(has(shell, "from '@kit.UIDesignKit'"), '原生壳使用 HDS / ArkUI API 26 能力');

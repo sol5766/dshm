@@ -12,7 +12,7 @@ import { openExternalUrl } from 'platform';
 
 @Component
 export struct MarkdownView {
-  @Prop @Watch('onTextChanged') text: string = '';
+  @Prop text: string = '';
   @Prop textColor: string = '#1B2028';
   @Prop secondaryColor: string = '#69727E';
   @Prop accentColor: string = '#0A59F7';
@@ -24,30 +24,30 @@ export struct MarkdownView {
   /** 代码块字号（由 Host「代码字号」换算，默认 13） */
   @Prop codeSize: number = 13;
 
-  @State private blocks: MdBlock[] = [];
+  // ForEach 直接订阅 text，解析结果只属于当前视图，无需再把每个块交给状态代理。
+  private parsedText: string = '';
+  private blocks: MdBlock[] = [];
   private blockVersions: number[] = [];
   private textVersion: number = 0;
 
-  aboutToAppear(): void {
-    this.updateBlocks();
-  }
-
-  onTextChanged(): void {
-    this.updateBlocks();
-  }
-
-  // 解析器由块原文确定行内样式。只保存当前视图每块的版本号，不留历史正文。
-  private updateBlocks(): void {
-    const next: MdBlock[] = parseMarkdown(this.text);
-    const previous: MdBlock[] = this.blocks;
-    const versions: number[] = [];
-    this.textVersion++;
-    for (let i = 0; i < next.length; i++) {
-      const unchanged: boolean = i < previous.length && this.sameBlock(previous[i], next[i]);
-      versions.push(unchanged ? this.blockVersions[i] : this.textVersion);
+  private blocksFor(text: string): MdBlock[] {
+    if (text === this.parsedText) {
+      return this.blocks;
     }
-    this.blockVersions = versions;
+    const next: MdBlock[] = parseMarkdown(text);
+    // 首次挂载的块默认版本为 0。仅在已有正文发生变化时分配版本表。
+    if (this.blocks.length > 0) {
+      const versions: number[] = [];
+      this.textVersion++;
+      for (let i: number = 0; i < next.length; i++) {
+        const unchanged: boolean = i < this.blocks.length && this.sameBlock(this.blocks[i], next[i]);
+        versions.push(unchanged ? (this.blockVersions[i] ?? 0) : this.textVersion);
+      }
+      this.blockVersions = versions;
+    }
+    this.parsedText = text;
     this.blocks = next;
+    return next;
   }
 
   private sameBlock(a: MdBlock, b: MdBlock): boolean {
@@ -94,12 +94,12 @@ export struct MarkdownView {
 
   /** ForEach 枚举键时不再拼接、逐字扫描正文，追加时保留未变块。 */
   private blockKey(index: number): string {
-    return `${index}:${this.blockVersions[index]}:${this.bodySize}:${this.codeSize}`;
+    return `${index}:${this.blockVersions[index] ?? 0}:${this.bodySize}:${this.codeSize}`;
   }
 
   build() {
     Column({ space: 8 }) {
-      ForEach(this.blocks, (block: MdBlock) => {
+      ForEach(this.blocksFor(this.text), (block: MdBlock) => {
         this.blockView(block)
       }, (_block: MdBlock, index: number) => this.blockKey(index))
     }
@@ -137,6 +137,7 @@ export struct MarkdownView {
         .fontColor(color)
         .lineHeight(size * 1.55)
         .width('100%')
+        .layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)
         .textAlign(TextAlign.Start)
         .copyOption(CopyOptions.LocalDevice)
     } else {
@@ -170,6 +171,7 @@ export struct MarkdownView {
     .fontSize(size)
     .lineHeight(size * 1.55)
     .width('100%')
+    .layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)
     .textAlign(TextAlign.Start)
     .copyOption(CopyOptions.LocalDevice)
   }
@@ -207,10 +209,7 @@ export struct MarkdownView {
         .fontColor(this.accentColor)
         .textAlign(TextAlign.End)
         .width(24)
-      Column() {
-        this.inlineText(block, this.bodySize, FontWeight.Normal, this.bodyColor())
-      }
-      .layoutWeight(1)
+      this.inlineText(block, this.bodySize, FontWeight.Normal, this.bodyColor())
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)

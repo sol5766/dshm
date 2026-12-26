@@ -108,7 +108,7 @@ for (const mod of mods) {
 }
 const mobileShell = read('phone/src/main/ets/mobile/MobileShell.ets');
 ok(mobileShell.includes('TextArea({ text: $$this.homeInput.text') &&
-  mobileShell.includes('TextInput({ text: this.readText(this.revision)') &&
+  mobileShell.includes('TextInput({ text: this.editorText(this.editorRevision)') &&
   mobileShell.includes('this.editSessionInput(text)') && mobileShell.includes('this.syncEditor()') &&
   !mobileShell.includes('$$this.sessionInput.text'),
   'phone 首页双向绑定，详情输入由原生控件持有，切换和回执按版本同步');

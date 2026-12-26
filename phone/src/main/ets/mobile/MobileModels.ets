@@ -11,6 +11,15 @@ export const TAB_ME: string = 'me';
 /** @Builder 参数不使用空串（ArkUI 对空串实参的行为不可靠）；选择本地时用该哨兵再归一为 '' */
 export const LOCAL_HOST_ID: string = '__local__';
 
+/** 同轮内按轨迹次序展示的正文、工具和错误。思考过程由助手卡顶部单独承载。 */
+export interface ConversationPart {
+  id: string;
+  /** 'text' | 'tool' | 'error' */
+  kind: string;
+  text: string;
+  item: TrajectoryItem;
+}
+
 /** 对话列表展示条目：把同一轮里被 Host 分成多段的助手输出收拢成一张卡 */
 export interface ConversationEntry {
   id: string;
@@ -18,9 +27,11 @@ export interface ConversationEntry {
   role: string;
   at: number;
   model: string;
+  /** 用户气泡正文，或用于朗读和分享的完整助手正文。 */
   body: string;
   reasoning: string;
   streaming: boolean;
+  parts: ConversationPart[];
   tools: TrajectoryItem[];
   errors: string;
   item: TrajectoryItem;

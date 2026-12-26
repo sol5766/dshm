@@ -294,6 +294,52 @@ function verifyComplexRows(shell, helperSource) {
   assert.equal(counts.charReads, 0);
 }
 
+function verifyOrderedParts(shell, helperSource) {
+  const { state, rows, events, tick } = fixture(shell, models, helperSource);
+  const apply = trajectory => {
+    state.applySnapshot({ phase: 'live', selectedSessionId: 'parts', running: false,
+      trajectory, pending: [], sessions: [], settings: [], plugins: [], archivedSessionIds: [] });
+    tick();
+    return events.splice(0);
+  };
+  const user = message(0);
+  const before = { ...message(1), body: '同一句', reasoning: '第一段' };
+  const tool = { ...message(2), kind: 'tool', body: '', toolName: 'shell', toolArgs: 'pwd', toolOutput: '/test' };
+  const after = { ...message(3), body: '同一句' };
+  const reasoning = { ...message(4), kind: 'reasoning', body: '继续分析' };
+  const retry = { ...message(5), kind: 'error', title: '重试 2', body: '' };
+  const error = { ...message(6), kind: 'error', title: '请求失败', body: '连接超时' };
+  const internal = { ...message(7), internal: true, body: '不可见' };
+  const final = { ...message(9), body: '结论' };
+  const trajectory = [user, before, tool, reasoning, after, retry, internal, error, final];
+  assert.deepEqual(apply(trajectory), ['reload']);
+  assert.equal(rows.totalCount(), 2);
+  const row = rows.getData(1);
+  assert.equal(row.entry.body, '同一句\n\n同一句\n\n结论', '分享和朗读保留重复正文，排除工具和错误');
+  assert.equal(row.entry.reasoning, '第一段\n\n继续分析', '思考单独置顶');
+  assert.deepEqual(Array.from(row.entry.parts, part => [part.id, part.kind, part.text]), [
+    ['text:1', 'text', '同一句'], ['tool:2', 'tool', ''], ['text:3', 'text', '同一句'],
+    ['error:5', 'error', '重试 2'], ['error:6', 'error', '请求失败\n\n连接超时'], ['text:9', 'text', '结论']
+  ]);
+  assert.equal(row.entry.parts[1].item, tool);
+  assert.deepEqual(apply(trajectory.map(item => ({ ...item }))), [], '等价重投影不重建片段');
+  assert.equal(rows.getData(1), row);
+
+  // 分别移动工具和错误，原来的分桶完全相同，只有片段顺序发生变化。
+  const moved = [user, before, reasoning, after, tool, retry, error, final];
+  assert.deepEqual(apply(moved), ['change:1']);
+  assert.equal(rows.getData(1).entry.parts[2].item, tool);
+  assert.deepEqual(apply([user, before, reasoning, after, tool, retry, final, error]), ['change:1']);
+  assert.equal(rows.getData(1).entry.parts.at(-1).text, '请求失败\n\n连接超时');
+  assert.deepEqual(apply([user, reasoning]), ['change:1']);
+  assert.equal(rows.getData(1).entry.parts.length, 0);
+  assert.equal(rows.getData(1).entry.reasoning, '继续分析');
+  assert.deepEqual(apply([user, tool]), ['change:1']);
+  assert.equal(rows.getData(1).entry.parts[0].item, tool);
+  assert.deepEqual(apply([user, retry]), ['change:1']);
+  assert.equal(rows.getData(1).entry.parts[0].text, '重试 2');
+}
+
 async function verifyNavigation(shell) {
   const funcs = ['onChromeLayoutChanged', 'showSelectedConversation', 'beginDetailOpen',
     'openSession', 'openSubagentSession', 'closeDetail', 'flushSnapshotNow',
@@ -350,12 +396,21 @@ async function verifyNavigation(shell) {
 await verifyNavigation(page);
 await run(page, models);
 verifyComplexRows(page, helpers);
+verifyOrderedParts(page, helpers);
 if (process.argv.includes('--self-test')) {
+  for (const [from, to] of [
+    ['if (next.length === 0) {', 'if (next.length === 0 || previous === next) {'],
+    ['i < a.parts.length', 'i < 0']
+  ]) {
+    const mutant = helpers.replace(from, to);
+    assert.notEqual(mutant, helpers);
+    assert.throws(() => verifyOrderedParts(page, mutant), assert.AssertionError, '未检出片段缺失或错序 ' + from);
+  }
   for (const [from, to] of [
     ['a.toolName === b.toolName', 'true'],
     ['a.toolOutput === b.toolOutput', 'a.toolOutput.length === b.toolOutput.length'],
     ['a.percent === b.percent', 'true'],
-    ['a.body !== b.body', 'a.body.length !== b.body.length'],
+    ['a.body === b.body', 'a.body.length === b.body.length'],
     ['return a === b || (a.id', 'return a === b && (a.id']
   ]) {
     const mutant = helpers.replace(from, to);

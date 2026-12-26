@@ -1,6 +1,34 @@
 {
   "string": [
     {
+      "name": "chat_goal_label",
+      "value": "目标"
+    },
+    {
+      "name": "chat_close",
+      "value": "关闭"
+    },
+    {
+      "name": "chat_collapse",
+      "value": "收起详情"
+    },
+    {
+      "name": "chat_expand",
+      "value": "展开详情"
+    },
+    {
+      "name": "chat_thinking",
+      "value": "思考中…"
+    },
+    {
+      "name": "chat_thought",
+      "value": "已思考"
+    },
+    {
+      "name": "chat_writing",
+      "value": "正在输出…"
+    },
+    {
       "name": "chat_read",
       "value": "朗读"
     },

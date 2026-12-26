@@ -181,7 +181,7 @@ import {
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, TaskRow } from './MobileModels';
+import type { ConversationEntry, ConversationPart, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, TaskRow } from './MobileModels';
 import { HomeSendButton, PressSurface, SessionAddButton } from './MobileControls';
 import {
   AmbientBackdrop,
@@ -224,6 +224,9 @@ import {
   isSubagentSession,
   joinConversationText,
   messageTime,
+  activityDetail,
+  activitySummary,
+  isCommandTool,
   newConversationEntry,
   pathKey,
   permissionOptionsFromCache,
@@ -345,43 +348,6 @@ struct ConversationSendButton {
 }
 
 @Component
-struct ConversationInputLine {
-  // 只有外部替换草稿（切换会话、填入命令或确认发送）才让原生输入框重新取值。
-  @Prop revision: number = 0;
-  @Prop ready: boolean = false;
-  readText: (revision: number) => string = (_revision: number): string => '';
-  editText: (text: string) => void = (_text: string): void => {};
-  @Prop tint: string = '';
-  submit: () => void = (): void => {};
-
-  build() {
-    Row({ space: 10 }) {
-      TextInput({ text: this.readText(this.revision), placeholder: '给 DSH 发消息…' })
-        .onChange((text: string): void => { this.editText(text); })
-        .accessibilityText('消息输入框')
-        .fontSize(15)
-        .fontColor(Light.TEXT)
-        .placeholderColor(Light.TEXT_TERTIARY)
-        .backgroundColor(Color.Transparent)
-        .borderRadius(RADIUS_CARD)
-        .height(44)
-        .padding({ left: 4, right: 4 })
-        .layoutWeight(1)
-        .onSubmit(() => {
-          this.submit();
-        })
-      ConversationSendButton({
-        ready: this.ready,
-        tint: this.tint,
-        submit: this.submit
-      })
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
-  }
-}
-
-@Component
 export struct MobileShell {
   /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
   @Prop @Watch('onActiveChanged') active: boolean = false;
@@ -434,8 +400,6 @@ export struct MobileShell {
   private detailAtBottom: boolean = true;
   private detailScrolling: boolean = false;
   @State private detailHasNew: boolean = false;
-  /** 流式输出指示点的呼吸系数（0.28~1），由关键帧动画循环驱动。 */
-  @State private streamDotPulse: number = 1;
   // IME 已经持有编辑中的正文。逐键只写草稿，避免把文本再送回 TextInput 触发第二次布局。
   private sessionInput: MobileTextDraft = new MobileTextDraft();
   @State private editorRevision: number = 0;
@@ -883,7 +847,6 @@ export struct MobileShell {
   @State private homeComposerY: number = -1;
   /** 首页纵向滚动偏移：让输入卡材质承载层跟着内容一起滚动。 */
   @State private homeScrollY: number = 0;
-  @State private detailGoalHeight: number = 0;
   /** 对话底部输入浮层实测高度：列表据此预留底部滚动余量，滚动内容可从输入卡下方穿过。 */
   @State private detailComposerHeight: number = 0;
   /** 耳机语音状态 JSON（由 platform/HeadsetVoiceController 写入 AppStorage） */
@@ -2659,7 +2622,7 @@ export struct MobileShell {
   }
 
   private conversationBarHeight(): number {
-    return 104 + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();
+    return (this.expandedComposer() ? 102 : 56) + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();
   }
 
   /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
@@ -3642,7 +3605,6 @@ export struct MobileShell {
     const replacing: boolean = this.detailOpen;
     this.detailScrollFrame = undefined;
     if (!replacing) {
-      this.detailGoalHeight = 0;
       this.detailComposerHeight = 0;
     }
     this.detailScrolling = false;
@@ -4379,6 +4341,8 @@ export struct MobileShell {
     if (this.composerKey.length > 0 && this.sessionInput.text.length > 0) {
       this.sessionDrafts.set(this.composerKey, this.sessionInput);
     }
+    this.expandedReasons = [];
+    this.expandedTools = [];
     this.composerKey = key;
     this.composerSession = id;
     this.sessionInput = this.sessionDrafts.get(key) ?? new MobileTextDraft();
@@ -7046,6 +7010,7 @@ export struct MobileShell {
           }
           if (item.body.length > 0) {
             current.body = joinConversationText(current.body, item.body);
+            current.parts.push({ id: `text:${item.id}`, kind: 'text', text: item.body, item: item });
           }
           if (item.model.length > 0 && current.model.length === 0) {
             current.model = item.model;
@@ -7057,9 +7022,13 @@ export struct MobileShell {
           current.reasoning = joinConversationText(current.reasoning, item.body);
         } else if (item.kind === TrajectoryKind.TOOL) {
           current.tools.push(item);
+          current.parts.push({ id: `tool:${item.id}`, kind: 'tool', text: '', item: item });
         } else {
-          current.errors = joinConversationText(current.errors,
-            item.body.length > 0 ? item.body : '执行出错');
+          const detail: string = item.title.length > 0 && item.title !== item.body
+            ? joinConversationText(item.title, item.body) : item.body;
+          const errorText: string = detail.length > 0 ? detail : '执行出错';
+          current.errors = joinConversationText(current.errors, errorText);
+          current.parts.push({ id: `error:${item.id}`, kind: 'error', text: errorText, item: item });
         }
         continue;
       }
@@ -8765,239 +8734,6 @@ export struct MobileShell {
     .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
   }
 
-  @Builder
-  TrajectoryRow(item: TrajectoryItem) {
-    if (item.kind === TrajectoryKind.MESSAGE) {
-      if (item.speaker === Speaker.USER) {
-        Row() {
-          // 气泡样式直接挂在 Text 上：避免 Column 限宽 + 子 Text width 100% 造成宽度反算、
-          // 文本溢出气泡左侧（真机旧版出现过白字「1+1」飘在蓝色气泡外）。
-          Text(item.body)
-            .fontSize(this.chatBodyFontSize)
-            .lineHeight(this.chatBodyFontSize + 7)
-            .fontColor('#FFFFFF')
-            .padding({ left: 14, right: 14, top: 11, bottom: 11 })
-            .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 4 })
-            .backgroundColor(Light.BUBBLE)
-            .constraintSize({ maxWidth: '80%' })
-            .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.End)
-      } else {
-        Row({ space: 8 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            Image($r('app.media.logo_dark'))
-              .width(19)
-              .height(19)
-              .objectFit(ImageFit.Contain)
-          }
-          .width(30)
-          .height(30)
-          .borderRadius(15)
-          .backgroundColor(Light.HERO_INNER)
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 4, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 1 })
-
-          Column({ space: 7 }) {
-            Row({ space: 6 }) {
-              if (item.model.length > 0) {
-                Text(item.model)
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_TERTIARY)
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .constraintSize({ maxWidth: 150 })
-              }
-              if (item.at > 0) {
-                Text(messageTime(item.at))
-                  .fontSize(12)
-                  .fontColor(Light.TEXT_TERTIARY)
-              }
-            }
-            .alignItems(VerticalAlign.Center)
-            if (item.reasoning.length > 0) {
-              Column({ space: 3 }) {
-                PressSurface({
-                  radius: 10,
-                  baseColor: '#00000000',
-                  weight: 0,
-                  onTap: () => {
-                    this.toggleReasoning(item.id);
-                  }
-                }) {
-                Row({ space: 4 }) {
-                  SymbolGlyph($r('sys.symbol.lightbulb'))
-                    .fontSize(12)
-                    .fontColor([Light.TEXT_TERTIARY])
-                  Text('思考过程')
-                    .fontSize(12)
-                    .fontWeight(500)
-                    .fontColor(Light.TEXT_SECONDARY)
-                  Blank()
-                  Text(this.isReasoningExpanded(item.id) ? '收起' : '展开')
-                    .fontSize(12)
-                    .fontColor(Light.ACCENT)
-                }
-                .width('100%')
-                .alignItems(VerticalAlign.Center)
-                .accessibilityText(this.isReasoningExpanded(item.id) ? '思考过程，点击收起' : '思考过程，点击展开')
-                .borderRadius(10)
-                }
-                Text(item.reasoning)
-                  .fontSize(this.reasoningFontSize())
-                  .lineHeight(this.reasoningLineHeight())
-                  .fontColor(Light.TEXT_SECONDARY)
-                  .maxLines(this.isReasoningExpanded(item.id) ? 200 : 3)
-                  .textOverflow({ overflow: this.isReasoningExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
-                  .width('100%')
-                  .copyOption(CopyOptions.LocalDevice)
-              }
-              .width('100%')
-              .padding({ left: 9, right: 9, top: 7, bottom: 8 })
-              .borderRadius(12)
-              .backgroundColor(Light.SURFACE_ALT)
-              .alignItems(HorizontalAlign.Start)
-            }
-            if (item.body.length > 0) {
-              MarkdownView({
-                text: item.body,
-                textColor: Light.TEXT,
-                secondaryColor: Light.TEXT_SECONDARY,
-                accentColor: Light.ACCENT,
-                codeBackground: Light.SURFACE_ALT,
-                dividerColor: Light.DIVIDER,
-                bodySize: this.chatBodyFontSize,
-                codeSize: this.chatCodeFontSize
-              })
-            } else if (item.reasoning.length === 0) {
-              Text(item.streaming ? '正在思考…' : '（空消息）')
-                .fontSize(13)
-                .fontColor(Light.TEXT_TERTIARY)
-            }
-          }
-          .alignItems(HorizontalAlign.Start)
-          .padding({ left: 13, right: 13, top: 11, bottom: 12 })
-          .borderRadius({ topLeft: 4, topRight: 18, bottomLeft: 18, bottomRight: 18 })
-          .backgroundColor(Light.SURFACE)
-          .border({ width: 0.5, color: Light.BORDER })
-          .shadow({ radius: 8, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 2 })
-          .layoutWeight(1)
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-      }
-    } else if (item.kind === TrajectoryKind.TOOL) {
-      Row({ space: 10 }) {
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
-            .fontSize(18)
-            .fontColor([Light.ACCENT])
-        }
-        .width(38)
-        .height(38)
-        .borderRadius(12)
-        .backgroundColor(Light.ACCENT_SOFT)
-
-        Column({ space: 4 }) {
-          Row({ space: 6 }) {
-            Text(item.toolName.length > 0 ? item.toolName : '工具调用')
-              .fontSize(14)
-              .fontWeight(600)
-              .fontColor(Light.TEXT)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(item.toolState === ToolState.RUNNING ? '运行中'
-              : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
-              .fontSize(12)
-              .fontWeight(600)
-              .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
-                : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
-              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-              .borderRadius(8)
-              .backgroundColor(item.toolState === ToolState.FAILED ? Light.DANGER_SOFT
-                : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE_ALT))
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          if (item.toolOutput.length > 0) {
-            Text(item.toolOutput)
-              .fontSize(this.toolTextFontSize())
-              .lineHeight(this.toolTextLineHeight())
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(5)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-          } else if (item.toolArgs.length > 0) {
-            Text(item.toolArgs)
-              .fontSize(this.toolTextFontSize())
-              .fontColor(Light.TEXT_TERTIARY)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .width('100%')
-          }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-      }
-      .width('100%')
-      .padding(12)
-      .borderRadius(18)
-      .backgroundColor(Light.SURFACE)
-      .border({ width: 0.5, color: Light.BORDER })
-    } else if (item.kind === TrajectoryKind.REASONING) {
-      Column({ space: 4 }) {
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.lightbulb'))
-            .fontSize(12)
-            .fontColor([Light.TEXT_TERTIARY])
-          Text('思考过程')
-            .fontSize(12)
-            .fontWeight(500)
-            .fontColor(Light.TEXT_SECONDARY)
-        }
-        .alignItems(VerticalAlign.Center)
-        Text(item.body)
-          .fontSize(this.reasoningFontSize())
-          .lineHeight(this.reasoningLineHeight())
-          .fontColor(Light.TEXT_SECONDARY)
-          .maxLines(4)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 8, bottom: 9 })
-      .borderRadius(RADIUS_PILL)
-      .backgroundColor(Light.SURFACE_ALT)
-      .border({ width: 0.5, color: Light.BORDER })
-      .alignItems(HorizontalAlign.Start)
-    } else if (item.kind === TrajectoryKind.ERROR) {
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-          .fontSize(16)
-          .fontColor([Light.DANGER])
-        Text(item.body.length > 0 ? item.body : '执行出错')
-          .fontSize(13)
-          .fontColor(Light.DANGER)
-          .lineHeight(19)
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .padding(12)
-      .borderRadius(RADIUS_TILE)
-      .backgroundColor(Light.DANGER_SOFT)
-    } else if (item.body.length > 0) {
-      Text(item.body)
-        .fontSize(13)
-        .fontColor(Light.TEXT_SECONDARY)
-        .maxLines(3)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .padding({ left: 4, right: 4 })
-    }
-  }
-
   private pendingForSelected(): PendingItem[] {
     if (this.pendingReady) {
       return this.cachedPending;
@@ -9023,220 +8759,168 @@ export struct MobileShell {
     return `${this.activeHostLabel()} · ${this.phaseLabel()}`;
   }
 
+  private activityLabel(item: TrajectoryItem, expanded: boolean): string {
+    const ctx: common.Context | undefined = this.getUIContext().getHostContext();
+    if (ctx === undefined) {
+      return item.title || item.toolName || item.body;
+    }
+    return expanded ? activityDetail(item, ctx) : activitySummary(item, ctx);
+  }
+
+  private activitySymbol(item: TrajectoryItem): Resource {
+    if (item.kind === TrajectoryKind.TOOL) {
+      return isCommandTool(item) ? $r('sys.symbol.code') : $r('sys.symbol.wrench_and_screwdriver');
+    }
+    if (item.kind === TrajectoryKind.DELIVERABLE) {
+      return $r('sys.symbol.doc_text');
+    }
+    if (item.kind === TrajectoryKind.SUBAGENT) {
+      return $r('sys.symbol.person');
+    }
+    return $r('sys.symbol.list_bullet');
+  }
+
+  private activityColor(item: TrajectoryItem): string {
+    if (item.kind === TrajectoryKind.TOOL) {
+      if (item.toolState === ToolState.FAILED || item.toolState === ToolState.REJECTED) {
+        return Light.DANGER;
+      }
+      if (item.toolState === ToolState.RUNNING) {
+        return Light.ACCENT;
+      }
+    }
+    return Light.TEXT_SECONDARY;
+  }
+
+  /** 常态只建摘要，展开才读取参数和完整输出。 */
   @Builder
   InlineToolRow(item: TrajectoryItem) {
-    Row({ space: 8 }) {
-      Stack({ alignContent: Alignment.Center }) {
-        SymbolGlyph($r('sys.symbol.wrench_and_screwdriver'))
+    Column({ space: 4 }) {
+      Row({ space: 6 }) {
+        SymbolGlyph(this.activitySymbol(item))
+          .fontSize(15)
+          .fontColor([this.activityColor(item)])
+        Text(this.activityLabel(item, false))
           .fontSize(14)
-          .fontColor([Light.ACCENT])
+          .fontColor(this.activityColor(item))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '81%' })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([Light.TEXT_TERTIARY])
+          .rotate({ angle: this.isToolExpanded(item.id) ? 90 : 0 })
       }
-      .width(28)
-      .height(28)
-      .borderRadius(9)
-      .backgroundColor(Light.ACCENT_SOFT)
-
-      Column({ space: 3 }) {
-        Row({ space: 6 }) {
-          Text(item.toolName.length > 0 ? item.toolName : '工具调用')
-            .fontSize(12)
-            .fontWeight(600)
-            .fontColor(Light.TEXT)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text(item.toolState === ToolState.RUNNING ? '运行中'
-            : (item.toolState === ToolState.FAILED ? '失败' : '工具'))
-            .fontSize(12)
-            .fontWeight(600)
-            .fontColor(item.toolState === ToolState.FAILED ? Light.DANGER
-              : (item.toolState === ToolState.RUNNING ? Light.ACCENT : Light.TEXT_TERTIARY))
-            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
-            .borderRadius(7)
-            .backgroundColor(item.toolState === ToolState.FAILED ? Light.DANGER_SOFT
-              : (item.toolState === ToolState.RUNNING ? Light.ACCENT_SOFT : Light.SURFACE))
-          if (item.toolOutput.length > 0 || item.toolArgs.length > 0) {
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(12)
-              .fontColor([Light.TEXT_TERTIARY])
-              .rotate({ angle: this.isToolExpanded(item.id) ? 90 : 0 })
-              .animation({ duration: 200, curve: Curve.FastOutSlowIn })
-          }
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        if (item.toolOutput.length > 0) {
-          Text(item.toolOutput)
-            .fontSize(this.toolTextFontSize())
-            .lineHeight(this.toolTextLineHeight())
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(this.isToolExpanded(item.id) ? 200 : 3)
-            .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
-            .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
-        } else if (item.toolArgs.length > 0) {
-          Text(item.toolArgs)
-            .fontSize(this.toolTextFontSize())
-            .fontColor(Light.TEXT_TERTIARY)
-            .maxLines(this.isToolExpanded(item.id) ? 200 : 2)
-            .textOverflow({ overflow: this.isToolExpanded(item.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
-            .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
-        }
+      .width('100%')
+      .constraintSize({ minHeight: 38 })
+      .accessibilityGroup(true)
+      .accessibilityDescription(this.isToolExpanded(item.id) ? $r('app.string.chat_collapse') : $r('app.string.chat_expand'))
+      .onClick(() => { this.toggleTool(item.id); })
+      if (this.isToolExpanded(item.id)) {
+        Text(this.activityLabel(item, true))
+          .fontSize(this.toolTextFontSize())
+          .lineHeight(this.toolTextLineHeight())
+          .fontFamily('monospace')
+          .fontColor(Light.TEXT_SECONDARY)
+          .copyOption(CopyOptions.LocalDevice)
+          .width('100%')
+          .padding(12)
+          .borderRadius(12)
+          .backgroundColor(Light.SURFACE_ALT)
       }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
     }
     .width('100%')
-    .padding(9)
-    .borderRadius(12)
-    .backgroundColor(Light.SURFACE_ALT)
-    .border({ width: 1, color: Light.DIVIDER })
-    .alignItems(VerticalAlign.Top)
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-    .onClick(() => {
-      this.toggleTool(item.id);
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  ConversationReasoning(entry: ConversationEntry) {
+    Column({ space: 4 }) {
+      Row({ space: 6 }) {
+        Text(entry.streaming && entry.body.length === 0 ? $r('app.string.chat_thinking') : $r('app.string.chat_thought'))
+          .fontSize(14)
+          .fontColor(Light.TEXT_SECONDARY)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(11)
+          .fontColor([Light.TEXT_SECONDARY])
+          .rotate({ angle: this.isReasoningExpanded(entry.id) ? 90 : 0 })
+      }
+      .constraintSize({ minHeight: 38, minWidth: 94 })
+      .accessibilityGroup(true)
+      .accessibilityDescription(this.isReasoningExpanded(entry.id) ? $r('app.string.chat_collapse') : $r('app.string.chat_expand'))
+      .onClick(() => { this.toggleReasoning(entry.id); })
+      if (this.isReasoningExpanded(entry.id)) {
+        Text(entry.reasoning)
+          .fontSize(this.reasoningFontSize())
+          .lineHeight(this.reasoningLineHeight())
+          .fontColor(Light.TEXT_SECONDARY)
+          .copyOption(CopyOptions.LocalDevice)
+          .width('100%')
+          .border({ width: { left: 2 }, color: Light.DIVIDER })
+          .padding({ left: 12, top: 3, bottom: 3 })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  AnswerText(body: string) {
+    MarkdownView({
+      text: body,
+      textColor: Light.TEXT,
+      secondaryColor: Light.TEXT_SECONDARY,
+      accentColor: Light.ACCENT,
+      codeBackground: Light.SURFACE_ALT,
+      dividerColor: Light.DIVIDER,
+      bodySize: this.chatBodyFontSize,
+      codeSize: this.chatCodeFontSize
     })
   }
 
   @Builder
+  ConversationPartView(part: ConversationPart) {
+    if (part.kind === 'tool') {
+      this.InlineToolRow(part.item)
+    } else if (part.kind === 'error') {
+      Text(part.text)
+        .fontSize(14)
+        .fontColor(Light.DANGER)
+        .lineHeight(21)
+        .width('100%')
+        .copyOption(CopyOptions.LocalDevice)
+    } else {
+      this.AnswerText(part.text)
+    }
+  }
+
+  @Builder
   AssistantTurnCard(entry: ConversationEntry) {
-    Column({ space: 7 }) {
-      Row({ space: 7 }) {
-        Image($r('app.media.logo_dark'))
-          .width(18)
-          .height(18)
-          .objectFit(ImageFit.Contain)
-        if (entry.model.length > 0) {
-          Text(entry.model)
-            .fontSize(12)
-            .fontWeight(500)
-            .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .constraintSize({ maxWidth: '65%' })
-        }
-        if (entry.at > 0) {
-          Text(messageTime(entry.at))
-            .fontSize(11)
-            .fontColor(Light.TEXT_TERTIARY)
-            .maxLines(1)
-        }
-      }
-      .alignItems(VerticalAlign.Center)
-
+    Column({ space: 6 }) {
       if (entry.reasoning.length > 0) {
-        Column({ space: 3 }) {
-          PressSurface({
-            radius: 10,
-            baseColor: '#00000000',
-            weight: 0,
-            onTap: () => {
-              this.toggleReasoning(entry.id);
-            }
-          }) {
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.lightbulb'))
-              .fontSize(12)
-              .fontColor([Light.TEXT_TERTIARY])
-            Text('思考过程')
-              .fontSize(12)
-              .fontWeight(500)
-              .fontColor(Light.TEXT_SECONDARY)
-            Blank()
-            Text(this.isReasoningExpanded(entry.id) ? '收起' : '展开')
-              .fontSize(12)
-              .fontColor(Light.ACCENT)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          .accessibilityText(this.isReasoningExpanded(entry.id) ? '思考过程，点击收起' : '思考过程，点击展开')
-          .borderRadius(10)
-          }
-          Text(entry.reasoning)
-            .fontSize(this.reasoningFontSize())
-            .lineHeight(this.reasoningLineHeight())
+        this.ConversationReasoning(entry)
+      }
+      if (entry.parts.length === 1) {
+        this.ConversationPartView(entry.parts[0])
+      } else if (entry.parts.length > 1) {
+        ForEach(entry.parts, (part: ConversationPart) => {
+          this.ConversationPartView(part)
+        }, (part: ConversationPart) => part.id)
+      }
+      if (entry.streaming && (entry.reasoning.length === 0 || entry.body.length > 0)) {
+        Row({ space: 7 }) {
+          LoadingProgress()
+            .width(15)
+            .height(15)
+            .color(Light.TEXT_SECONDARY)
+          Text(entry.body.length > 0 ? $r('app.string.chat_writing') : $r('app.string.chat_thinking'))
+            .fontSize(12)
             .fontColor(Light.TEXT_SECONDARY)
-            .maxLines(this.isReasoningExpanded(entry.id) ? 200 : 4)
-            .textOverflow({ overflow: this.isReasoningExpanded(entry.id) ? TextOverflow.Clip : TextOverflow.Ellipsis })
-            .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
         }
-        .width('100%')
-        .padding({ left: 9, right: 9, top: 7, bottom: 8 })
-        .borderRadius(12)
-        .backgroundColor(Light.SURFACE_ALT)
-        .alignItems(HorizontalAlign.Start)
       }
 
-      if (entry.tools.length > 0) {
-        Column({ space: 6 }) {
-          ForEach(entry.tools, (tool: TrajectoryItem) => {
-            this.InlineToolRow(tool)
-          }, (tool: TrajectoryItem) => tool.id)
-        }
-        .width('100%')
-      }
-
-      if (entry.body.length > 0) {
-        MarkdownView({
-          text: entry.body,
-          textColor: Light.TEXT,
-          secondaryColor: Light.TEXT_SECONDARY,
-          accentColor: Light.ACCENT,
-          codeBackground: Light.SURFACE_ALT,
-          dividerColor: Light.DIVIDER,
-          bodySize: this.chatBodyFontSize,
-          codeSize: this.chatCodeFontSize
-        })
-      } else if (entry.tools.length === 0 && entry.errors.length === 0) {
-        Text(entry.streaming ? '正在思考…' : '（无文本回复）')
-          .fontSize(13)
-          .fontColor(Light.TEXT_TERTIARY)
-      }
-
-      if (entry.errors.length > 0) {
+      if (!entry.streaming && entry.body.length > 0) {
         Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.exclamationmark_circle'))
-            .fontSize(14)
-            .fontColor([Light.DANGER])
-          Text(entry.errors)
-            .fontSize(12)
-            .lineHeight(18)
-            .fontColor(Light.DANGER)
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .padding({ left: 9, right: 9, top: 8, bottom: 8 })
-        .borderRadius(12)
-        .backgroundColor(Light.DANGER_SOFT)
-        .alignItems(VerticalAlign.Top)
-      }
-
-      if (entry.streaming) {
-        Row({ space: 6 }) {
-          Circle({ width: 6, height: 6 })
-            .fill(Light.ACCENT)
-            .opacity(this.streamDotPulse)
-            .scale({ x: 0.75 + 0.35 * this.streamDotPulse, y: 0.75 + 0.35 * this.streamDotPulse })
-          Text('正在输出…')
-            .fontSize(12)
-            .fontColor(Light.TEXT_TERTIARY)
-            .opacity(0.55 + 0.45 * this.streamDotPulse)
-        }
-        .alignItems(VerticalAlign.Center)
-        .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut })
-          .combine(TransitionEffect.translate({ y: 6 }).animation({ duration: 220, curve: Curve.EaseOut })))
-        .onAppear(() => {
-          this.getUIContext().keyframeAnimateTo({ delay: -400, iterations: -1 }, [
-            { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 0.28; } },
-            { duration: 620, curve: Curve.EaseInOut, event: () => { this.streamDotPulse = 1; } }
-          ]);
-        })
-      }
-
-      if (!entry.streaming && entry.body.trim().length > 0) {
-        Row({ space: 4 }) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph(this.readingEntryId === entry.id ? $r('sys.symbol.speaker_wave_3') : $r('sys.symbol.speaker_wave_2'))
               .fontSize(17)
@@ -9259,8 +8943,23 @@ export struct MobileShell {
           .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
           .accessibilityText($r('app.string.chat_share'))
           .onClick(() => { this.shareAssistantText(entry); })
+          Blank()
+          if (entry.model.length > 0) {
+            Text(entry.model)
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: '42%' })
+          }
+          if (entry.at > 0) {
+            Text(messageTime(entry.at))
+              .fontSize(11)
+              .fontColor(Light.TEXT_TERTIARY)
+              .maxLines(1)
+          }
         }
-        .margin({ left: -7 })
+        .width('100%')
       }
     }
     .alignItems(HorizontalAlign.Start)
@@ -9275,16 +8974,17 @@ export struct MobileShell {
         Text(entry.body)
           .fontSize(this.chatBodyFontSize)
           .lineHeight(this.chatBodyFontSize + 7)
-          .fontColor('#FFFFFF')
-          .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+          .fontColor(this.nativeDark ? '#F2F2F2' : '#1E2025')
+          .padding({ left: 15, right: 15, top: 11, bottom: 11 })
           .borderRadius({ topLeft: 20, topRight: 20, bottomLeft: 20, bottomRight: 6 })
-          .backgroundColor(Light.BUBBLE)
-          .constraintSize({ maxWidth: '80%' })
+          .backgroundColor(this.nativeDark ? '#292929' : '#F0F3F9')
+          .constraintSize({ maxWidth: '82%' })
+          .copyOption(CopyOptions.LocalDevice)
       }
       .width('100%')
       .justifyContent(FlexAlign.End)
     } else if (entry.role === 'item') {
-      this.TrajectoryRow(entry.item)
+      this.InlineToolRow(entry.item)
     } else {
       this.AssistantTurnCard(entry)
     }
@@ -9318,129 +9018,213 @@ export struct MobileShell {
     };
   }
 
+  // 显式订阅外部修订号；普通按键由原生编辑器持有，不逐键重设文本。
+  private editorText(_revision: number): string {
+    return this.sessionInput.text;
+  }
+
+  private expandedComposer(): boolean {
+    return this.keyboardOpen || this.sessionHasText || this.snap.attachments.length > 0;
+  }
+
+  private goalStripHeight(): number {
+    return this.snap.goalText.length > 0 || this.snap.planActive ? 44 : 0;
+  }
+
+  private showGoalText(): void {
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.chat_goal_label'),
+      message: this.snap.goalText,
+      confirm: {
+        value: $r('app.string.chat_close'),
+        action: (): void => {}
+      }
+    });
+  }
+
   @Builder
   ConversationGoalBanner() {
-    if (this.snap.goalText.length > 0) {
-      Column() {
-        Row({ space: 8 }) {
-          WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.15 })
-          Column({ space: 1 }) {
-            Text('当前目标')
-              .fontSize(12)
-              .fontWeight(600)
+    if (this.snap.goalText.length > 0 || this.snap.planActive) {
+      Row({ space: 8 }) {
+        if (this.snap.planActive) {
+          Row({ space: 5 }) {
+            WebUiIcon({ glyph: WebUiGlyph.PLAN, iconSize: 15, color: Light.ACCENT, strokeWidth: 1.25 })
+            Text($r('app.string.chat_plan_on'))
+              .fontSize(13)
               .fontColor(Light.ACCENT)
-            Text(this.snap.goalText)
-              .fontSize(12)
-              .lineHeight(17)
-              .fontColor(Light.TEXT)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
-          .alignItems(HorizontalAlign.Start)
-          .layoutWeight(1)
+          .height(34)
+          .padding({ left: 12, right: 12 })
+          .borderRadius(17)
+          .backgroundColor(this.materialSupported ? Color.Transparent : Light.ACCENT_SOFT)
+          .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, true, topControlLightColor(this.nativeDark)))
+          .onClick(() => { this.onComposerChip('plan'); })
         }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-        .borderRadius(RADIUS_TILE)
-        .backgroundColor(Light.ACCENT_SOFT_2)
-        .border({ width: 0.5, color: Light.BORDER })
-        .alignItems(VerticalAlign.Top)
+        if (this.snap.goalText.length > 0) {
+          Row({ space: 5 }) {
+            WebUiIcon({ glyph: WebUiGlyph.GOAL, iconSize: 15, color: Light.TEXT, strokeWidth: 1.25 })
+            Text($r('app.string.chat_goal_label'))
+              .fontSize(13)
+              .fontWeight(500)
+              .fontColor(Light.TEXT)
+            Text(this.snap.goalText)
+              .fontSize(13)
+              .fontColor(Light.TEXT_SECONDARY)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: Math.max(48, Math.min(248, this.shellWidth - (this.snap.planActive ? 226 : 132))) })
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(10)
+              .fontColor([Light.TEXT_SECONDARY])
+          }
+          .height(34)
+          .padding({ left: 11, right: 11 })
+          .borderRadius(17)
+          .backgroundColor(this.materialSupported ? Color.Transparent : Light.CARD_STRONG)
+          .systemMaterial(tintedMaterial('regular', true, Light.GLASS_THICK, true, topControlLightColor(this.nativeDark)))
+          .accessibilityGroup(true)
+          .onClick(() => { this.showGoalText(); })
+        }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 64, bottom: 4 })
-      .hitTestBehavior(HitTestMode.None)
-      .onAreaChange((_oldArea: Area, newArea: Area) => {
-        const next: number = Number(newArea.height);
-        if (next > 0 && Math.abs(next - this.detailGoalHeight) > 0.5) {
-          this.detailGoalHeight = next;
-        }
-      })
+      .height(44)
+      .alignItems(VerticalAlign.Top)
+      .padding({ left: 4 })
     }
+  }
+
+  /** 只把材质和操作交给 HDS 底栏，原生输入框独立于页签测量、显隐和键盘重排。 */
+  @Builder
+  ConversationBarSurface() {
+    Column() {
+      this.ConversationGoalBanner()
+      Column() {
+        Row({ space: 5 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(21)
+              .fontWeight(500)
+              .fontColor([Light.TEXT])
+          }
+          .width(38)
+          .height(38)
+          .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
+          .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+          .responseRegion({ x: -3, y: -3, width: 44, height: 44 })
+          .accessibilityText($r('app.string.chat_tools'))
+          .bindMenu(this.conversationTools(), { placement: Placement.TopLeft })
+
+          if (this.expandedComposer()) {
+            Button({ type: ButtonType.Circle }) {
+              WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 19,
+                color: this.currentPermissionGlyph() === WebUiGlyph.PERMISSION_FULL_ACCESS ? Light.WARNING : Light.TEXT,
+                strokeWidth: 1.3 })
+            }
+            .width(38)
+            .height(38)
+            .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
+            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+            .accessibilityText(this.permissionLabel())
+            .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
+            .onClick(() => { this.onComposerChip('permission'); })
+          }
+          Blank()
+          if (this.expandedComposer()) {
+            Row({ space: 4 }) {
+              Text(this.modelLabel())
+                .fontSize(13)
+                .fontWeight(500)
+                .fontColor(Light.TEXT)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: Math.max(50, Math.min(210, this.shellWidth - 266)) })
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(10)
+                .fontColor([Light.TEXT_SECONDARY])
+            }
+            .height(36)
+            .accessibilityText(this.modelLabel())
+            .padding({ left: 10, right: 9 })
+            .borderRadius(18)
+            .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
+            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+            .onClick(() => { this.onComposerChip('model'); })
+          }
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.paperclip'))
+              .fontSize(19)
+              .fontColor([this.snap.attachments.length > 0 ? Light.ACCENT : Light.TEXT])
+          }
+          .width(38)
+          .height(38)
+          .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
+          .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+          .enabled(!this.attachBusy && !this.sending && !this.connectBusy)
+          .accessibilityText($r('app.string.chat_attach'))
+          .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
+          .onClick(() => { this.onComposerChip('attach'); })
+          if (this.expandedComposer()) {
+            ConversationSendButton({
+              ready: this.sessionHasText && !this.sending && !this.attachBusy && !this.connectBusy,
+              tint: this.systemAccentTint(),
+              submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
+            })
+          }
+        }
+        .width('100%')
+        .height(44)
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .height(this.expandedComposer() ? 102 : 56)
+      .padding({ left: 8, right: 8, bottom: 6 })
+      .justifyContent(FlexAlign.End)
+      .borderRadius(this.expandedComposer() ? 26 : 28)
+      .backgroundColor(this.materialSupported ? Color.Transparent : Light.CARD_STRONG)
+      .border({ width: this.materialSupported ? 0 : 0.5, color: Light.CARD_BORDER })
+      .systemMaterial(tintedMaterial('regular', false, this.nativeDark ? '#9E29292C' : '#B5FFFFFF', true,
+        topControlLightColor(this.nativeDark)))
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })
+    .justifyContent(FlexAlign.End)
   }
 
   @Builder
   ConversationComposer() {
-    Column() {
-      Column({ space: 2 }) {
-        ConversationInputLine({
-          revision: this.editorRevision,
-          readText: (_revision: number): string => this.sessionInput.text,
-          editText: (text: string): void => { this.editSessionInput(text); },
-          ready: this.sessionHasText && !this.sending && !this.attachBusy && !this.connectBusy,
-          tint: this.systemAccentTint(),
-          submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
-        })
-        Row({ space: 8 }) {
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(18)
-              .fontWeight(500)
-              .fontColor([this.snap.planActive || this.attachBusy ? Light.ACCENT : Light.TEXT])
-          }
-          .width(34)
-          .height(34)
-          .backgroundColor(this.snap.planActive || this.attachBusy ? Light.ACCENT_SOFT : Light.SURFACE_ALT)
-          .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
-          .accessibilityText($r('app.string.chat_tools'))
-          .bindMenu(this.conversationTools(), { placement: Placement.TopLeft })
-
-          Row({ space: 4 }) {
-            Text(this.modelLabel())
-              .fontSize(13)
-              .fontWeight(500)
-              .fontColor(Light.TEXT)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: '88%' })
-            SymbolGlyph($r('sys.symbol.chevron_down'))
-              .fontSize(11)
-              .fontColor([Light.TEXT_TERTIARY])
-          }
-          .layoutWeight(1)
-          .height(44)
-          .padding({ left: 3, right: 4 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-          .onClick(() => { this.onComposerChip('model'); })
-
-          if (this.snap.planActive) {
-            Text($r('app.string.chat_plan_on'))
-              .fontSize(12)
-              .fontColor(Light.ACCENT)
-              .maxLines(1)
-              .height(44)
-              .onClick(() => { this.onComposerChip('plan'); })
-          }
-          Row({ space: 4 }) {
-            WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 15, color: Light.TEXT_SECONDARY, strokeWidth: 1.25 })
-            Text(this.permissionLabel())
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 90 })
-          }
-          .height(44)
-          .padding({ left: 3, right: 4 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-          .onClick(() => { this.onComposerChip('permission'); })
+    Stack({ alignContent: Alignment.TopStart }) {
+      HdsTabs() {
+        TabContent() {
         }
-        .width('100%')
-        .height(44)
+        .tabBar(this.ConversationBarSurface())
       }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 9, bottom: 5 })
-      .borderRadius(26)
-      .backgroundColor(this.nativeDark ? '#A61B1D24' : '#ADFFFFFF')
-      .backgroundBlurStyle(BlurStyle.COMPONENT_REGULAR, {
-        colorMode: this.nativeDark ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
-      })
-      .border({ width: 0.5, color: this.nativeDark ? '#40FFFFFF' : '#D9FFFFFF' })
-      .shadow({ radius: 14, color: Light.SHADOW_CARD, offsetX: 0, offsetY: 4 })
+      .height(this.conversationBarHeight())
+      .vertical(false)
+      .scrollable(false)
+      .barPosition(BarPosition.End)
+      .barHeight(this.conversationBarHeight())
+      .barBackgroundColor(Color.Transparent)
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+
+      TextInput({ text: this.editorText(this.editorRevision), placeholder: '给 DSH 发消息…' })
+        .onChange((text: string): void => { this.editSessionInput(text); })
+        .accessibilityText('消息输入框')
+        .fontSize(16)
+        .fontColor(Light.TEXT)
+        .placeholderColor(Light.TEXT_TERTIARY)
+        .backgroundColor(Color.Transparent)
+        .borderRadius(0)
+        .padding({ left: 3, right: 3 })
+        .onSubmit(() => { this.sendDraft().catch((_err: Object) => {}); })
+        .width(this.expandedComposer() ? 'calc(100% - 52vp)' : 'calc(100% - 128vp)')
+        .height(44)
+        .position({ x: this.expandedComposer() ? 26 : 64, y: COMPOSER_SHADOW_TOP_ROOM + this.goalStripHeight() + 6 })
     }
     .width('100%')
     .height(this.conversationBarHeight())
-    .padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })
-    .justifyContent(FlexAlign.Center)
   }
 
   @Builder
@@ -9506,8 +9290,7 @@ export struct MobileShell {
   @Builder
   ConversationView() {
     Stack({ alignContent: Alignment.TopStart }) {
-      // 目的页使用独立实色底，转场期间不透出上一页内容。
-      AmbientBackdrop()
+      // 独立不透明底色，避免转场透出上一页。
       Stack({ alignContent: Alignment.TopStart }) {
       if (this.snap.historyLoading === true && this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
         LoadingProgress()
@@ -9556,10 +9339,9 @@ export struct MobileShell {
         }
         .width('100%')
         .height('100%')
-        // 无目标时把顶间距放进滚动内容，给 HDS 标题栏提供真实的背后像素。
-        // 目标条固定时保留独立的布局避让，不让被遮挡的按钮接收点击。
-        .padding({ left: 16, right: 16, top: this.snap.goalText.length > 0 ? Math.max(68, this.detailGoalHeight + 8) : 0 })
-        .contentStartOffset(this.snap.goalText.length > 0 ? 0 : 68)
+        // 顶部始终由原有 HDS 标题栏处理；目标与计划纳入底部浮层的实测高度。
+        .padding({ left: 16, right: 16 })
+        .contentStartOffset(68)
         .cachedCount(4)
         .maintainVisibleContentPosition(true)
         .scrollBar(BarState.Auto)
@@ -9591,21 +9373,18 @@ export struct MobileShell {
       }
 
       // 背后有高对比正文时只压低亮度，不再叠加第二层实时模糊。
-      if (this.snap.goalText.length === 0) {
-        Column()
-          .width('100%')
-          .height(80)
-          .linearGradient({
-            angle: 180,
-            colors: [
-              [this.nativeDark ? '#AA090B11' : '#C7F6F8FF', 0],
-              [this.nativeDark ? '#BF090B11' : '#CCF6F8FF', 0.63],
-              [this.nativeDark ? '#00090B11' : '#00F6F8FF', 1]
-            ]
-          })
-          .hitTestBehavior(HitTestMode.None)
-      }
-      this.ConversationGoalBanner()
+      Column()
+        .width('100%')
+        .height(80)
+        .linearGradient({
+          angle: 180,
+          colors: [
+            [this.nativeDark ? '#AA090B11' : '#C7F6F8FF', 0],
+            [this.nativeDark ? '#BF090B11' : '#CCF6F8FF', 0.63],
+            [this.nativeDark ? '#00090B11' : '#00F6F8FF', 1]
+          ]
+        })
+        .hitTestBehavior(HitTestMode.None)
       }
       .width('100%')
       .height('100%')
@@ -9636,7 +9415,7 @@ export struct MobileShell {
         })
       }
 
-      // 输入区自身承载材质，不让每次编辑穿过额外的 Tabs 布局。
+      // 状态条随输入框一起避让键盘。
       Column({ space: 8 }) {
         if (this.notice.length > 0 || this.snap.queued.length > 0 || this.snap.attachments.length > 0) {
           Column({ space: 8 }) {
@@ -9763,7 +9542,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Light.BG)
+    .backgroundColor(this.nativeDark ? '#101010' : '#FFFFFF')
   }
 
   /** 朗读文本预处理：剥离 Markdown 标记与代码块，避免读出符号。 */

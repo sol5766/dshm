@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * HarmonyOS text HiTrace (graphic ace window), one focused app, display 0.
+ * HarmonyOS text HiTrace (graphic ace window, optionally multimodalinput), one focused app, display 0.
  * node tools/measure-mobile-frames.mjs --pid 1234 --window app0 run.trace.gz
  * node tools/measure-mobile-frames.mjs --self-test
  * Only aggregate times and counts leave the analyzer. Do not commit device traces.
@@ -31,12 +31,45 @@ function cadence(stamps) {
     gapsOver33_4ms: intervals.filter(x => x > 33.4).length, ...stats(intervals) };
 }
 
+// Include the last sample before the left submission. The missing MOVE can
+// straddle that boundary. Never bridge between two separate drag gestures.
+function maxMoveGap(stamps, start, end) {
+  let largest;
+  for (let i = 1; i < stamps.length; i++) {
+    if (stamps[i] > start && stamps[i] <= end) {
+      largest = Math.max(largest ?? 0, stamps[i] - stamps[i - 1]);
+    }
+  }
+  return round(largest);
+}
+
+// Only adjacent app MOVE events with consecutive, unambiguous service IDs can
+// establish a source interval. A lost marker must not inflate the next gap.
+function mmiTiming(moves, start, end, origin) {
+  const samples = [];
+  let maxInterval, maxDelivery;
+  for (let i = 0; i < moves.length; i++) {
+    const cur = moves[i], prev = moves[i - 1];
+    if (cur.t <= start || cur.t > end || cur.service === undefined) continue;
+    const delivery = cur.t - cur.service;
+    const contiguous = prev?.service !== undefined && +cur.id === +prev.id + 1 && cur.service >= prev.service;
+    const interval = contiguous ? cur.service - prev.service : undefined;
+    if (contiguous) maxInterval = Math.max(maxInterval ?? 0, interval);
+    maxDelivery = Math.max(maxDelivery ?? 0, delivery);
+    samples.push({ serviceStartMs: round(cur.service - origin), ielMs: round(cur.t - origin),
+      mmiMoveGapMs: round(interval), mmiToIelMs: round(delivery) });
+  }
+  return { maxMmiMoveGapMs: round(maxInterval), maxMmiToIelMs: round(maxDelivery), mmiMoves: samples };
+}
+
 function analyze(text, app, surface) {
   const frames = new Map(), transactions = new Map(), fences = new Map(), presents = new Map();
   const compFence = new Map(), waits = new Map(), active = new Map();
   const inserts = [], pushes = [], drags = [], ui = new Map(), layouts = [], builds = [];
   const scenes = new Map(), spans = [], refreshRates = [];
   const mainStack = [], edits = [], uiTimes = [], appRenders = [];
+  const submissions = new Map(), ielMoves = [], dispatchedMoves = [], skips = [], delays = [], requests = [];
+  const mmiStarts = new Map();
   let touch, lastUp, keyTime, insert, push, renderPid;
   // Use the RS process owning the target surface, not a similarly named window.
   const lines = text.split('\n');
@@ -49,11 +82,16 @@ function analyze(text, app, surface) {
   if (!renderPid) throw Error('No surface for this PID and window. Check the foreground window and trace categories.');
   const appTag = '|' + app + '|', rsTag = '|' + renderPid + '|';
   for (const line of lines) {
-    if (!line.includes(appTag) && !line.includes(rsTag)) continue;
+    if (!line.includes(appTag) && !line.includes(rsTag) && !line.includes('startTouchEvent pointerId:')) continue;
     const match = /-(\d+)\s+\(\s*\d+\)\s+\[\d+\]\s+\S+\s+(\d+\.\d+):\s+tracing_mark_write:\s+([BESF])\|(\d+)\|(?:H:)?([^|]*)/.exec(line);
     if (!match) continue;
     const [, tid, sec, type, pid, name] = match;
     const t = Number(sec) * 1000;
+    if (type === 'B' && line.includes('mmi_service-')) {
+      const id = name.match(/^startTouchEvent pointerId:(\d+)\b/)?.[1];
+      if (id) mmiStarts.set(id, mmiStarts.has(id) ? undefined : t);
+      continue;
+    }
     if (pid === app) {
       if (tid === app && type === 'B') {
         mainStack.push({ name, t });
@@ -62,7 +100,7 @@ function analyze(text, app, surface) {
         if (begin) {
           const ms = t - begin.t;
           if (begin.name.startsWith('CustomNodeUpdate name:ConversationInputLine,')) edits.push({ t, ms });
-          if (begin.name.startsWith('UIVsyncTask[') && begin.name.includes('[instanceID:')) uiTimes.push({ t, ms });
+          if (begin.name.startsWith('UIVsyncTask[') && begin.name.includes('[instanceID:')) uiTimes.push({ t, start: begin.t, ms });
           if (begin.name.startsWith('FrameNode[TextInput][')) appRenders.push({ t, ms });
         }
       }
@@ -70,11 +108,17 @@ function analyze(text, app, surface) {
       const point = name.match(/^DispatchTouchEvent id:\d+, pointX=([-\d.]+) pointY=([-\d.]+) type=(\d+)/);
       if (point) {
         if (point[3] === '0') touch = { start: t, y: +point[2] };
+        if (point[3] === '2') dispatchedMoves.push(t);
         if (point[3] === '1' && touch) {
           if (Math.abs(+point[2] - touch.y) > 50) drags.push([touch.start, t]);
           else lastUp = t;
           touch = undefined;
         }
+      }
+      if (tid === app) {
+        if (/^IEL:PointerEvent .*action:3\b/.test(name)) ielMoves.push({ t, id: name.match(/\bid:(\d+)/)?.[1] });
+        if (name === 'UI skip') skips.push(t);
+        if (name.startsWith('DVSyncDelay::ToDelay, need delay')) delays.push(t);
       }
       if (name === 'Navigation page push transition start') {
         push = { start: t, up: lastUp };
@@ -94,9 +138,14 @@ function analyze(text, app, surface) {
       }
       if (insert && !insert.render && name.startsWith('FrameNode[TextInput][id:' + insert.id + ']')
         && name.includes('::RenderTask')) insert.render = t;
-      if (insert?.render && !insert.transaction) {
-        const tx = name.match(/transactionFlag:\[(\d+),(\d+)\]/);
-        if (tx && tx[1] === app) {
+      const tx = name.match(/transactionFlag:\[(\d+),(\d+)\]/);
+      if (tx && tx[1] === app) {
+        submissions.set(tx[2], t);
+        if (tid === app && push && !push.end && !push.transaction) {
+          push.transaction = tx[2];
+          push.submit = t;
+        }
+        if (insert?.render && !insert.transaction) {
           insert.transaction = tx[2];
           insert.submit = t;
         }
@@ -121,6 +170,7 @@ function analyze(text, app, surface) {
       continue;
     }
     if (type !== 'B') continue;
+    if (name === 'WM_' + app + '_RequestNextVSync') requests.push(t);
     if (line.includes('PresentFence_0-')) {
       if (!waits.has(tid)) waits.set(tid, []);
       waits.get(tid).push(name.match(/^Waiting for PresentFence_0 (\d+)/)?.[1]);
@@ -137,7 +187,11 @@ function analyze(text, app, surface) {
       && /(?:subTreeDirty|dirtyStatus|isPropertyDirty|isSubTreeAllDirty)\[1\]/.test(name)) frame.dirty = true;
     if (frame && name.startsWith('RSMainThread::ProcessCommandUni')) {
       for (const [, origin, seq] of name.matchAll(/\[(\d+),(\d+)\]/g)) {
-        if (origin === app) transactions.set(seq, frame);
+        if (origin === app) {
+          transactions.set(seq, frame);
+          const submit = submissions.get(seq);
+          if (submit <= t) frame.submit = Math.max(frame.submit ?? 0, submit);
+        }
       }
     }
     const fence = name.match(/^PresentFence_0 (\d+)/)?.[1];
@@ -151,6 +205,38 @@ function analyze(text, app, surface) {
   const dirty = [...frames.values()].filter(f => f.dirty);
   for (const f of dirty) f.present = presents.get(fences.get(f.id));
   const between = (a, b) => event => event.t >= a && event.t <= b;
+  // Match the target's long present intervals to their upstream application
+  // work. All offsets are relative to touch-down, using the trace clock.
+  function dragGaps(a, b) {
+    const within = t => t >= a && t <= b;
+    const moves = dispatchedMoves.filter(within), arrivals = ielMoves.filter(between(a, b));
+    const arrivalTimes = arrivals.map(x => x.t);
+    for (const item of arrivals) {
+      const service = mmiStarts.get(item.id);
+      if (service >= a && service <= item.t) item.service = service;
+    }
+    const visible = dirty.filter(f => within(f.t) && Number.isFinite(f.present)).sort((x, y) => x.present - y.present);
+    const gaps = [];
+    for (let i = 1; i < visible.length; i++) {
+      const prev = visible[i - 1], next = visible[i];
+      const ms = next.present - prev.present;
+      if (ms <= 12.5) continue;
+      const matched = within(prev.submit) && within(next.submit) && next.submit > prev.submit;
+      const start = matched ? prev.submit : prev.t, end = matched ? next.submit : next.t;
+      const inGap = t => t > start && t <= end;
+      gaps.push({
+        presentStartMs: round(prev.present - a), presentEndMs: round(next.present - a), gapMs: round(ms),
+        rsStartMs: round(prev.t - a), rsEndMs: round(next.t - a),
+        submitStartMs: matched ? round(start - a) : null, submitEndMs: matched ? round(end - a) : null,
+        maxIelMoveGapMs: maxMoveGap(arrivalTimes, start, end), maxDispatchMoveGapMs: maxMoveGap(moves, start, end),
+        ...(mmiStarts.size ? mmiTiming(arrivals, start, end, a) : {}),
+        uiTasks: uiTimes.filter(x => inGap(x.start)).map(x => ({ startMs: round(x.start - a), durationMs: round(x.ms) })),
+        lazyBuilds: builds.filter(inGap).length, uiSkips: skips.filter(inGap).length,
+        dvSyncDelays: delays.filter(inGap).length, windowRequestsMs: requests.filter(inGap).map(t => round(t - a))
+      });
+    }
+    return gaps;
+  }
   const stage = (a, b) => {
     const inRange = between(a, b);
     const windowFrames = dirty.filter(inRange);
@@ -166,9 +252,12 @@ function analyze(text, app, surface) {
   for (const p of pushes) {
     const rs = spans.find(s => s.label === 'ABILITY_OR_PAGE_SWITCH' && s.start >= p.start - 5 && s.start < p.end);
     if (!rs || p.up === undefined) continue;
-    const first = dirty.find(f => f.t >= p.start && f.t < p.end && f.present);
+    // A pressed-state animation can dirty the same window before the push
+    // transaction reaches RS. Unmatched submissions must stay unmeasured.
+    const first = transactions.get(p.transaction);
+    const presented = first?.present >= p.submit && first.t < p.end ? first.present : undefined;
     navigation.push({ ...stage(rs.start, rs.end), upToStartMs: round(p.start - p.up),
-      upToPresentMs: round(first?.present - p.up), initialLayout: stats(layouts.filter(between(p.up, rs.start)).map(x => x.ms)) });
+      upToPresentMs: round(presented - p.up), initialLayout: stats(layouts.filter(between(p.up, rs.start)).map(x => x.ms)) });
   }
   const keyboard = spans.filter(s => s.label === 'SHOW_INPUT_METHOD_ANIMATION').map(s => stage(s.start, s.end));
   // No idle gap is interpreted as a dropped frame during typing. Only count a
@@ -186,7 +275,7 @@ function analyze(text, app, surface) {
     characterFrames: cadence(valid.map(k => k.present)),
     updates: stage(inserts[0].t, (inserts.at(-1).submit ?? inserts.at(-1).t) + 30)
   } : undefined;
-  return { navigation, drags: drags.map(([a, b]) => stage(a, b)), keyboard, typing };
+  return { navigation, drags: drags.map(([a, b]) => ({ ...stage(a, b), gaps: dragGaps(a, b) })), keyboard, typing };
 }
 if (values['self-test']) {
   const lines = [];
@@ -222,7 +311,57 @@ if (values['self-test']) {
     'B|30|H:RSMainThread::ProcessCommandUni [11,7]|M0538\ndemo-30 ( 30) [002] .... 0.011500: tracing_mark_write: B|30|H:RSUniRender');
   assert.equal(analyze(inputText, '11','demo0').typing.keyToPresent.medianMs, 13);
   assert.equal(analyze(inputText.replace('[11,7]', '[11,6]'), '11','demo0').typing.matched, 0);
-  console.log('PASS PID, window, dirty flag, vsync, fence and frame gaps');
+  const event = (t, name, pid = 11, type = 'B') =>
+    `demo-${pid} ( ${pid}) [002] .... ${(t / 1000).toFixed(6)}: tracing_mark_write: ${type}|${pid}|H:${name}|I39`;
+  const timeline = (...events) => [...lines, ...events].sort((x, y) =>
+    Number(x.match(/(\d+\.\d+):/)[1]) - Number(y.match(/(\d+\.\d+):/)[1])).join('\n');
+  const nav = timeline(
+    event(2, 'DispatchTouchEvent id:0, pointX=11 pointY=1 type=1'),
+    event(4, 'Navigation page push transition start'),
+    event(6, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'S'),
+    event(8, 'MarshRSTransactionData transactionFlag:[11,7]'),
+    event(9, 'MarshRSTransactionData transactionFlag:[11,8]'),
+    event(10.5, 'RSMainThread::ProcessCommandUni [12,7] [11,8]', 30),
+    event(20.5, 'RSMainThread::ProcessCommandUni [11,7]', 30),
+    event(35, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'F'),
+    event(40, 'Navigation page push transition end'));
+  const latency = trace => analyze(trace, '11', 'demo0').navigation[0].upToPresentMs;
+  assert.equal(latency(nav), 23, 'ignore an unrelated earlier dirty frame');
+  assert.equal(latency(nav.replace('ProcessCommandUni [11,7]', 'ProcessCommandUni [11,99]')), null);
+  assert.equal(latency(nav.replace('RecordPresentFd vsyncId:2,', 'missing')), null);
+  const swipe = timeline(
+    event(11, 'IEL:PointerEvent id:1 action:3'),
+    event(12, 'DispatchTouchEvent id:0, pointX=11 pointY=20 type=2'),
+    event(16, 'MarshRSTransactionData transactionFlag:[11,9]'),
+    event(20.5, 'RSMainThread::ProcessCommandUni [11,9]', 30),
+    event(23, 'DVSyncDelay::ToDelay, need delay'),
+    event(25, 'IEL:PointerEvent id:2 action:3'),
+    event(26, 'UIVsyncTask[timestamp:10][vsyncID:2][instanceID:1]'),
+    event(26.1, 'UI skip'), event(26.2, '', 11, 'E'), event(26.5, '', 11, 'E'),
+    event(30, 'Builder:BuildLazyItem [999]'),
+    event(32, 'WM_11_RequestNextVSync', 30),
+    event(37, 'DispatchTouchEvent id:0, pointX=11 pointY=80 type=2'),
+    event(44, 'MarshRSTransactionData transactionFlag:[11,10]'),
+    event(50.5, 'RSMainThread::ProcessCommandUni [11,10]', 30));
+  assert.deepEqual(analyze(swipe, '11', 'demo0').drags[0].gaps, [{
+    presentStartMs: 24, presentEndMs: 54, gapMs: 30, rsStartMs: 19, rsEndMs: 49,
+    submitStartMs: 15, submitEndMs: 43, maxIelMoveGapMs: 14, maxDispatchMoveGapMs: 25,
+    uiTasks: [{ startMs: 25, durationMs: .5 }], lazyBuilds: 1, uiSkips: 1, dvSyncDelays: 1, windowRequestsMs: [31]
+  }]);
+  const mmi = (ms, id) => event(ms, 'startTouchEvent pointerId:' + id, 80).replace('demo-80', 'mmi_service-80');
+  const withService = (...extra) => analyze([swipe, ...extra].join('\n'), '11', 'demo0').drags[0].gaps[0];
+  const paired = withService(mmi(9, 1), mmi(22, 2));
+  assert.equal(paired.maxMmiMoveGapMs, 13);
+  assert.equal(paired.maxMmiToIelMs, 3);
+  assert.deepEqual(paired.mmiMoves, [{ serviceStartMs: 21, ielMs: 24, mmiMoveGapMs: 13, mmiToIelMs: 3 }]);
+  const third = event(42, 'IEL:PointerEvent id:3 action:3');
+  assert.equal(withService(mmi(9, 1), mmi(38, 3), third).maxMmiMoveGapMs, null, 'missing middle MMI');
+  assert.equal(withService(mmi(9, 1), mmi(22, 2), mmi(23, 2)).maxMmiMoveGapMs, null, 'ambiguous event ID');
+  assert.equal(withService(mmi(9, 1), mmi(26, 2)).maxMmiToIelMs, null, 'source after delivery');
+  const skipped = withService(mmi(9, 1), mmi(22, 2), mmi(39, 4), event(41, 'IEL:PointerEvent id:4 action:3'));
+  assert.equal(skipped.mmiMoves.at(-1).mmiMoveGapMs, null, 'nonconsecutive event IDs');
+  assert.equal(skipped.maxMmiMoveGapMs, 13);
+  console.log('PASS target window, navigation transaction, typing, MMI pairing, MOVE timing and frame gaps');
 } else {
   if (!/^\d+$/.test(values.pid ?? '') || !values.window || !positionals.length)
     throw Error('Usage: node tools/measure-mobile-frames.mjs --pid PID --window WINDOW TRACE[.gz] ...');

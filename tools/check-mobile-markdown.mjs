@@ -15,15 +15,31 @@ const parser = model.slice(model.indexOf('function span(')).replaceAll('export '
 const parseMarkdown = runInNewContext(stripTypeScriptTypes(parser) + '\nparseMarkdown', { MdBlockKind });
 
 function verify(view) {
-  const methods = view.slice(view.indexOf('@State private blocks:'), view.indexOf('  build()')).replace('@State ', '');
-  const state = runInNewContext(stripTypeScriptTypes('new class {\n' + methods + '\n}'), { parseMarkdown });
-  Object.assign(state, { text: '普通段落\n\n普通段落', bodySize: 15, codeSize: 13 });
-  state.aboutToAppear();
+  assert.match(view, /@Prop text: string/);
+  assert.match(view, /ForEach\(this\.blocksFor\(this\.text\),/);
+  assert.doesNotMatch(view, /@State\s+private blocks|@Watch\('onTextChanged'\)|aboutToAppear\(/);
+  const methods = view.slice(view.indexOf('  private parsedText:'), view.indexOf('  build()'));
+  let parses = 0;
+  const create = runInNewContext(stripTypeScriptTypes('() => new class {\n' + methods + '\n}'), {
+    parseMarkdown(text) { parses++; return parseMarkdown(text); }
+  });
+  const state = create();
+  Object.assign(state, { text: '普通段落\n\n普通段落', bodySize: 15, codeSize: 13,
+    textColor: '#12151B', secondaryColor: '#5B6475', muted: false });
+  const first = state.blocksFor(state.text);
+  assert.equal(first.length, 2);
+  assert.equal(state.blockVersions.length, 0, '首次挂载无需填充版本表');
+  assert.equal(state.blocksFor(state.text), first, '相同正文复用当前视图解析结果');
+  assert.equal(parses, 1);
+  const another = create();
+  assert.notEqual(another.blocksFor(state.text), first, '不同视图不共享可变块');
+  assert.equal(parses, 2);
   const keys = () => Array.from(state.blocks, (_, index) => state.blockKey(index));
   function update(text) {
     state.text = text;
-    state.onTextChanged();
-    assert.equal(state.blockVersions.length, state.blocks.length, '版本表仅保留当前块');
+    const blocks = state.blocksFor(text);
+    assert.equal(blocks, state.blocks);
+    assert.ok(!state.blockVersions.length || state.blockVersions.length === blocks.length, '版本表仅保留当前块');
     return keys();
   }
 
@@ -38,6 +54,13 @@ function verify(view) {
   const resized = keys();
   state.codeSize++;
   assert.notEqual(keys()[0], resized[0]);
+  state.textColor = '#F4F5F7';
+  state.secondaryColor = '#A0A6B2';
+  assert.equal(state.bodyColor(), '#F4F5F7');
+  state.muted = true;
+  assert.equal(state.bodyColor(), '#A0A6B2');
+  update(state.text);
+  assert.equal(parses, 3, '字号和配色切换不重复解析正文');
   for (const [before, after] of [
     ['甲', '乙'], ['**甲**', '~~甲~~'], ['[站点](https://a.test)', '[站点](https://b.test)'],
     ['# 标题', '## 标题'], ['正文', '> 正文'], ['1. 列表', '2. 列表'],
@@ -66,7 +89,24 @@ function verify(view) {
   }
   assert.match(view, /this\.richTextBlock\(block, size, weight, color\)/);
   assert.match(view, /this\.openLink\(sp\.href\)/);
+  const list = view.match(/  listRow\(block: MdBlock\) \{([\s\S]+?)\n  \}/)[1];
+  assert.match(list, /Row\(\{ space: 8 \}\)/);
+  assert.match(list, /Text\(block\.marker\)[\s\S]*\.width\(24\)\s*this\.inlineText\(block,/);
+  assert.doesNotMatch(list, /Column\(/, '列表项正文直接参与行布局');
+  const rich = view.match(/  richTextBlock\([^\n]+\{([\s\S]+?)\n  \}/)[1];
+  for (const part of [plain, rich]) {
+    assert.match(part, /\.layoutWeight\(block\.kind === MdBlockKind\.LIST_ITEM \? 1 : 0\)/);
+    assert.match(part, /\.copyOption\(CopyOptions\.LocalDevice\)/);
+  }
+  update('- 普通\n- [链接](https://example.test)');
+  assert.equal(state.blocks[0].kind, MdBlockKind.LIST_ITEM);
+  assert.ok(state.isPlainText(state.blocks[0]));
+  assert.equal(state.blocks[1].spans[0].href, 'https://example.test');
+  assert.equal(state.isPlainText(state.blocks[1]), false);
   assert.deepEqual(update(''), []);
+  assert.equal(state.blockVersions.length, 0);
+  assert.equal(update('重新输入').length, 1);
+  assert.equal(state.blocks[0].text, '重新输入');
 }
 
 verify(source);
@@ -77,9 +117,16 @@ if (process.argv.includes('--self-test')) {
     ['a.marker === b.marker', 'true'],
     ['span.href.length === 0', 'true'],
     ['Text(block.spans[0].text)', 'Text(block.text)'],
-    ['this.blockVersions[i] : this.textVersion', 'this.textVersion : this.textVersion']
+    ['(this.blockVersions[i] ?? 0) : this.textVersion', 'this.textVersion : this.textVersion'],
+    ['text === this.parsedText', 'false'],
+    ['this.blocks.length > 0', 'true'],
+    ['this.blocksFor(this.text)', 'this.blocks'],
+    ['.width(24)', '.width(24)\n      Column()'],
+    ['.layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)', '']
   ]) {
-    assert.throws(() => verify(source.replace(from, to)), assert.AssertionError, '未检出回归：' + from);
+    const mutant = source.replace(from, to);
+    assert.notEqual(mutant, source, '变异未生效 ' + from);
+    assert.throws(() => verify(mutant), assert.AssertionError, '未检出回归 ' + from);
   }
 }
-console.log('PASS 手机 Markdown 块键复用、等长替换、字号、围栏、链接和普通文本分支');
+console.log('PASS 手机 Markdown 实例缓存、块键复用、等长替换、字号、配色、围栏、链接、列表和复制');

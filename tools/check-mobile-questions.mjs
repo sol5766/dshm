@@ -11,7 +11,9 @@ const card = read('ets/mobile/MobileQuestionCard.ets');
 const strings = JSON.parse(read('resources/base/element/mobile_question.json')).string;
 
 function checkView(page, component) {
-  const pending = page.slice(page.indexOf('  PendingCard('), page.indexOf('  TrajectoryRow('));
+  const pending = page.match(/^  PendingCard\(item: PendingItem\) \{[\s\S]*?^  \}/m)?.[0] ?? '';
+  const row = page.match(/^  ConversationRowItem\(row: ConversationRow\) \{[\s\S]*?^  \}/m)?.[0] ?? '';
+  assert.match(row, /this\.PendingCard\(row\.pending\)/, '会话行必须挂载待答卡');
   assert.match(pending, /this\.decidePending\(item, false\)/);
   assert.match(pending, /this\.decidePending\(item, true\)/);
   assert.match(pending, /MobileQuestionCard\(\{/);
@@ -106,6 +108,9 @@ async function checkDraft(source) {
 checkView(shell, card);
 await checkDraft(card);
 if (process.argv.includes('--self-test')) {
+  assert.throws(() => checkView(shell.replace('this.PendingCard(row.pending)', ''), card), assert.AssertionError);
+  const missing = shell.replace('this.decidePending(item, true);', '') + '\n  this.decidePending(item, true);';
+  assert.throws(() => checkView(missing, card), assert.AssertionError, '其他位置的同名调用不能冒充审批按钮');
   assert.throws(() => checkView(shell, card.replace('ForEach(this.choices,', 'ForEach(this.choices.slice(0, 3),')));
   assert.throws(() => checkView(shell, card.replace('TextArea(', 'Text(')));
   for (const guard of ['if (this.snap.historyLoading === true && ', 'else if (']) {
