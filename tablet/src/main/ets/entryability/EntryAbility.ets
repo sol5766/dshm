@@ -539,6 +539,13 @@ function readWindowStatusOf(win: window.Window): number | undefined {
  * 事件 id 与载荷键来自 `platform`（唯一的契约定义处，见那里为何不能各写一份）。
  */
 
+/** 兼容 26.0.0 的类型声明，保留 26.0.1 的桌宠窗口启动选项。 */
+interface PetWindowCreateParams extends window.WindowCreateParams {
+  minimizeOnStart: boolean;
+  excludeFromDock: boolean;
+  excludeFromRecent: boolean;
+}
+
 /** 工作区注册表（$DSH_HOME/storages/workspace.json）的最小投影。 */
 interface ContinueWorkspaceRecord {
   path?: string;
@@ -3391,14 +3398,13 @@ export default class EntryAbility extends UIAbility {
        * 透明过渡，首帧落地后释放焦点；不能改用 startupVisibility+processMode，那会
        * 新开进程破坏 AppStorage 共享。旧系统忽略这些字段时由 PetAbility 早缩窗兜底。
        */
-      const startOptions: StartOptions = {
-        windowCreateParams: {
-          minimizeOnStart: true,
-          needAnimation: false,
-          excludeFromDock: true,
-          excludeFromRecent: true
-        }
+      const petWindow: PetWindowCreateParams = {
+        minimizeOnStart: true,
+        needAnimation: false,
+        excludeFromDock: true,
+        excludeFromRecent: true
       };
+      const startOptions: StartOptions = { windowCreateParams: petWindow };
       this.context.startAbility(want, startOptions).then((): void => {
         hilog.info(DOMAIN, TAG, 'dsh-pet 桌面宿主已启动');
       }).catch((e: BusinessError): void => {

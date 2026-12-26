@@ -55,6 +55,18 @@ export {
 // ── 会话列表 ──
 export { projectSessionList, sessionListEndpoint, sessionListPayload } from './model/SessionList';
 export type { SessionListItem, SessionListPage } from './model/SessionList';
+export {
+  buildSubagentRoster,
+  subagentDurationMs,
+  SubagentRowState,
+  subagentModeLabel,
+  subagentDurationLabel,
+  subagentTokensLabel,
+  subagentMetaLabel
+} from './model/SubagentRoster';
+export type {
+  RosterSession, SubagentCatalogEntry, SubagentTiming, SubagentRosterRow, SubagentRosterResult
+} from './model/SubagentRoster';
 
 // ── 轨迹与待决的呈现层契约 ──
 export {

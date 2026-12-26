@@ -28,8 +28,8 @@
  * Usage: node tools/check-mobile-shell-parity.mjs [--self-test]
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 
 const ROOT = process.cwd();
 const ENDS = ['tablet', 'phone'];
@@ -53,8 +53,15 @@ const PURE_SHARED = new Set([
  */
 const PHONE_ONLY = new Set([
   'mobile/MarkdownView.ets',
+  'mobile/MobileControls.ets',
+  'mobile/MobileHelpers.ets',
   'mobile/MobileHostClient.ets',
+  'mobile/MobileModels.ets',
+  'mobile/MobileQuestionCard.ets',
+  'mobile/MobileSettingsCopy.ets',
   'mobile/MobileShell.ets',
+  'mobile/MobileTheme.ets',
+  'mobile/MobileWidgets.ets',
   'mobile/WebUiIcon.ets',
 ]);
 
@@ -89,7 +96,7 @@ function hashOf(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
-function check() {
+function check(digest = hashOf) {
   const problems = [];
   const dirs = {};
   for (const end of ENDS) {
@@ -99,7 +106,7 @@ function check() {
   if (problems.length > 0) return problems;
 
   /* 1) phone 文件集 = 共享面基准：未登记的新共享文件判红。 */
-  const phoneFiles = walk(dirs.phone).map((f) => relative(dirs.phone, f));
+  const phoneFiles = walk(dirs.phone).map((f) => relative(dirs.phone, f).split(sep).join('/'));
   for (const rel of phoneFiles) {
     if (!PURE_SHARED.has(rel) && !KNOWN_DIVERGENT.has(rel) && !PHONE_ONLY.has(rel)) {
       problems.push(`phone 新增共享文件未登记：${rel}（归入纯共享、已知分叉或 PHONE_ONLY 后才能过闸）`);
@@ -112,7 +119,7 @@ function check() {
     const phoneFile = join(dirs.phone, rel);
     if (!existsSync(tabletFile)) { problems.push(`tablet 缺少纯共享文件 ${rel}`); continue; }
     if (!existsSync(phoneFile)) { problems.push(`phone 缺少纯共享文件 ${rel}`); continue; }
-    if (hashOf(tabletFile) !== hashOf(phoneFile)) {
+    if (digest(tabletFile) !== digest(phoneFile)) {
       problems.push(`${rel} 两端不一致（纯共享文件必须逐字节一致，改一端必须同步另一端）`);
     }
   }
@@ -122,34 +129,27 @@ function check() {
     if (!existsSync(join(dirs.tablet, rel))) problems.push(`tablet 缺少已登记分叉文件 ${rel}（登记过期，请更新本门禁清单）`);
     if (!existsSync(join(dirs.phone, rel))) problems.push(`phone 缺少已登记分叉文件 ${rel}（登记过期，请更新本门禁清单）`);
   }
+  for (const rel of PHONE_ONLY) {
+    if (!existsSync(join(dirs.phone, rel))) problems.push(`phone 缺少已登记的手机专属文件 ${rel}`);
+  }
   return problems;
 }
 
+const problems = check();
 if (process.argv.includes('--self-test')) {
-  /* 自检：往一个纯共享文件尾部注入一行，必须判红；复原后必须回到绿。 */
-  const probe = check();
-  if (probe.length > 0) {
-    console.error('self-test 前置：当前已不一致，先修好再跑自检');
-    process.exit(1);
-  }
+  // 仅在内存中模拟单侧追加，避免与工作树改动或并行构建相互覆盖。
   const sample = [...PURE_SHARED][0];
   const tabletFile = join(ROOT, 'tablet', 'src', 'main', 'ets', sample);
-  const original = readFileSync(tabletFile);
-  try {
-    writeFileSync(tabletFile, Buffer.concat([original, Buffer.from('\n// probe\n')]));
-    const mutated = check();
-    if (mutated.length === 0) {
-      console.error('self-test 失败：纯共享文件单侧改动后仍未判红');
-      process.exit(1);
-    }
-    console.log(`OK：self-test 通过（单侧注入 1 处差异 → 判红 ${mutated.length} 条）`);
-  } finally {
-    writeFileSync(tabletFile, original);
+  const mutated = check(file => file === tabletFile
+    ? createHash('sha256').update(readFileSync(file)).update('\n// probe\n').digest('hex')
+    : hashOf(file));
+  if (!mutated.some(problem => problem.startsWith(sample) && !problems.includes(problem))) {
+    console.error('self-test 失败：单侧注入差异后未检出新增漂移');
+    process.exit(1);
   }
-  process.exit(0);
+  console.log('OK：self-test 通过（内存模拟单侧改动，检出新增漂移）');
 }
 
-const problems = check();
 console.log('# 门禁：移动端双壳一致性（tablet ↔ phone，三端各改各的 + 移动端壳看齐）');
 if (problems.length === 0) {
   console.log(`PASS 共享面受控：纯共享 ${PURE_SHARED.size} 个逐字节一致；已知分叉 ${KNOWN_DIVERGENT.size} 个登记在案；手机专属原生 UI ${PHONE_ONLY.size} 个；phone 新共享文件必须显式归类。`);

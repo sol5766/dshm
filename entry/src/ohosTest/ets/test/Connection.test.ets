@@ -489,5 +489,48 @@ export default function connectionTest() {
       expect(page.items.length).assertEqual(1);
       expect(page.items[0].id).assertEqual('a');
     });
+
+    it('projects the parent subagent catalog entries', 0, () => {
+      const page = projectSessionList(parseJson(
+        '[{"sessionId":"p","updatedAt":2,"cwd":"/x","running":true,'
+        + '"projections":{"values":{"subagentCatalog":['
+        + '{"id":"child-1","createdAt":100,"mode":"continuable","label":"Research thesis","name":"thesis"},'
+        + '{"id":"child-2","createdAt":200,"mode":"one-shot"}]}}}]'));
+      expect(page.items.length).assertEqual(1);
+      expect(page.items[0].subagentCatalog.length).assertEqual(2);
+      expect(page.items[0].subagentCatalog[0].id).assertEqual('child-1');
+      expect(page.items[0].subagentCatalog[0].label).assertEqual('Research thesis');
+      expect(page.items[0].subagentCatalog[0].name).assertEqual('thesis');
+      expect(page.items[0].subagentCatalog[0].mode).assertEqual('continuable');
+      expect(page.items[0].subagentCatalog[1].label).assertEqual('');
+      expect(page.items[0].subagentCatalog[1].mode).assertEqual('one-shot');
+    });
+
+    it('projects subagent timing and total token usage from projections', 0, () => {
+      const page = projectSessionList(parseJson(
+        '[{"sessionId":"c","updatedAt":3,"cwd":"/x","running":true,"origin":"subagent",'
+        + '"parentSessionId":"p","projections":{"values":{'
+        + '"subagentTiming":{"settledMs":1500,"active":{"since":1000,"through":1800},'
+        + '"lastTurnCompleted":true,"lastTurnEndedAt":1800},'
+        + '"tokenUsage":{"uncachedInputTokens":100,"outputTokens":200,'
+        + '"cacheReadTokens":300,"cacheWriteTokens":400}}}}]'));
+      expect(page.items.length).assertEqual(1);
+      const item = page.items[0];
+      expect(item.subagentTiming.settledMs).assertEqual(1500);
+      expect(item.subagentTiming.hasActive).assertTrue();
+      expect(item.subagentTiming.activeSince).assertEqual(1000);
+      expect(item.subagentTiming.activeThrough).assertEqual(1800);
+      expect(item.subagentTiming.lastTurnCompleted).assertTrue();
+      expect(item.tokenTotal).assertEqual(1000);
+    });
+
+    it('falls back to zero timing and tokens when projections are missing', 0, () => {
+      const page = projectSessionList(parseJson('[{"sessionId":"a","updatedAt":1,"cwd":"/x"}]'));
+      expect(page.items.length).assertEqual(1);
+      expect(page.items[0].subagentTiming.settledMs).assertEqual(0);
+      expect(page.items[0].subagentTiming.hasActive).assertFalse();
+      expect(page.items[0].subagentTiming.lastTurnCompleted).assertFalse();
+      expect(page.items[0].tokenTotal).assertEqual(0);
+    });
   });
 }

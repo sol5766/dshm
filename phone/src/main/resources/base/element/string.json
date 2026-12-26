@@ -1,6 +1,110 @@
 {
   "string": [
     {
+      "name": "chat_goal_label",
+      "value": "目标"
+    },
+    {
+      "name": "chat_close",
+      "value": "关闭"
+    },
+    {
+      "name": "chat_collapse",
+      "value": "收起详情"
+    },
+    {
+      "name": "chat_expand",
+      "value": "展开详情"
+    },
+    {
+      "name": "chat_thinking",
+      "value": "思考中…"
+    },
+    {
+      "name": "chat_thought",
+      "value": "已思考"
+    },
+    {
+      "name": "chat_writing",
+      "value": "正在输出…"
+    },
+    {
+      "name": "chat_read",
+      "value": "朗读"
+    },
+    {
+      "name": "chat_read_stop",
+      "value": "停止朗读"
+    },
+    {
+      "name": "chat_share",
+      "value": "分享"
+    },
+    {
+      "name": "chat_attach",
+      "value": "添加附件"
+    },
+    {
+      "name": "chat_camera",
+      "value": "拍照"
+    },
+    {
+      "name": "chat_files",
+      "value": "工作区文件"
+    },
+    {
+      "name": "chat_commands",
+      "value": "斜杠命令"
+    },
+    {
+      "name": "chat_plan_stop",
+      "value": "关闭计划模式"
+    },
+    {
+      "name": "chat_plan_start",
+      "value": "开启计划模式"
+    },
+    {
+      "name": "chat_plan_on",
+      "value": "计划中"
+    },
+    {
+      "name": "chat_tools",
+      "value": "添加与工具"
+    },
+    {
+      "name": "chat_uploading",
+      "value": "上传中…"
+    },
+    {
+      "name": "mobile_conversation",
+      "value": "会话"
+    },
+    {
+      "name": "mobile_stop_turn",
+      "value": "停止"
+    },
+    {
+      "name": "mobile_archive_session",
+      "value": "归档"
+    },
+    {
+      "name": "mobile_task_other_active",
+      "value": "其他会话仍有任务执行中"
+    },
+    {
+      "name": "mobile_launch_local_required",
+      "value": "请切换到本机后重试"
+    },
+    {
+      "name": "mobile_send_failed",
+      "value": "发送失败，草稿已保留"
+    },
+    {
+      "name": "mobile_target_changed",
+      "value": "发送目标已切换，首页草稿已保留"
+    },
+    {
       "name": "perm_float_ball_reason",
       "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球"
     },

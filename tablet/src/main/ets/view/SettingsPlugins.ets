@@ -46,6 +46,7 @@ import { PluginNative } from 'appstate';
 import type { PluginRow } from 'appstate';
 import { fileIo } from '@kit.CoreFileKit';
 import { common } from '@kit.AbilityKit';
+import { toggleSystemMaterial } from 'platform';
 
 /** 安装结果轮询间隔（ms），与 Host 队列轮询同拍。 */
 const INSTALL_POLL_MS = 2000;
@@ -217,6 +218,7 @@ export struct SettingsPlugins {
             .onChange((isOn: boolean) => {
               this.compatAcceptRisk = isOn;
             })
+            .systemMaterial(toggleSystemMaterial())
           Text('我了解：不兼容的插件可能导致崩溃或数据丢失')
             .fontSize(Fs.CAPTION)
             .fontColor($r('sys.color.font_tertiary'))

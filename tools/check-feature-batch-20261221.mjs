@@ -101,13 +101,17 @@ ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes("id === 'stop-task
 ok(read('appstate/src/main/ets/store/SessionHub.ets').includes('cancelTurn(sessionIdOverride?: string)'),
   'SessionHub 支持按通知会话 id 取消');
 
-// 移动端输入法/输入框体验：RESIZE 避让 + 原生草稿双向绑定
+// 移动端输入法/输入框体验：RESIZE 避让、首页双向绑定与详情草稿版本同步
 for (const mod of mods) {
   ok(read(`${mod}/src/main/ets/pages/WebApp.ets`).includes('setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)'),
     `${mod} 使用 RESIZE 键盘避让（输入框贴底跟随键盘，不悬停回弹）`);
 }
-ok(read('phone/src/main/ets/mobile/MobileShell.ets').includes('$this.draft'),
-  'phone 原生壳输入框使用双向绑定（降低删除卡顿）');
+const mobileShell = read('phone/src/main/ets/mobile/MobileShell.ets');
+ok(mobileShell.includes('TextArea({ text: $$this.homeInput.text') &&
+  mobileShell.includes('TextInput({ text: this.editorText(this.editorRevision)') &&
+  mobileShell.includes('this.editSessionInput(text)') && mobileShell.includes('this.syncEditor()') &&
+  !mobileShell.includes('$$this.sessionInput.text'),
+  'phone 首页双向绑定，详情输入由原生控件持有，切换和回执按版本同步');
 
 // Web 垫片输入性能：插入按钮观察器必须防抖，AI 标识扫描不得每个 DOM 变更立即全树扫描
 for (const mod of mods) {

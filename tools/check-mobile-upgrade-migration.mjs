@@ -13,6 +13,8 @@
  *
  * 静态判据之外，若工作区里存在 `.app`，本门禁会直接检查其中 HSP 的 libs，
  * 防止"源码修了但交付包还是旧 HSP"。
+ * 默认检查最新 PC 交付物。指定 --product phone 或 --product tablet 时，
+ * 仅检查对应产品目录下最新的 -signed.app，缺包即失败。
  */
 import { execFileSync } from 'node:child_process';
 import {
@@ -23,6 +25,18 @@ import assert from 'node:assert/strict';
 import { checkBetaPermissionOptions } from './lib/beta-permission-options.mjs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const { values } = parseArgs({ options: {
+  product: { type: 'string', multiple: true, default: [] },
+  'existing-beta-upgrade': { type: 'boolean' },
+} });
+const [product] = values.product;
+if (values.product.length > 1 || (product !== undefined && !['phone', 'tablet'].includes(product))) {
+  console.error('仅可指定一个产品：--product phone 或 --product tablet');
+  process.exit(2);
+}
+const hapName = `${product ?? 'entry'}-default.hap`;
 
 const ROOT = resolve(process.cwd());
 const MIGRATION = join(ROOT, 'phone/src/main/ets/system/LegacyStorageMigration.ets');
@@ -75,7 +89,7 @@ const BETA_PROFILE = join(
 const BETA_ROOT = join(ROOT, 'dist/beta/DSHM-beta-1.1.6-1010007-core93-app-r2');
 const BETA_PHONE = join(BETA_ROOT, 'phone/DSHM-1.1.6-beta-phone-debug.hap');
 const BETA_ENTRY = join(BETA_ROOT, 'pc/DSHM-1.1.6-beta-pc-debug.hap');
-const ALLOW_EXISTING_BETA_UPGRADE = process.argv.includes('--existing-beta-upgrade')
+const ALLOW_EXISTING_BETA_UPGRADE = values['existing-beta-upgrade']
   || process.env.DSHM_BETA_EXISTING_UPGRADE === '1';
 
 const failures = [];
@@ -236,7 +250,7 @@ for (const hap of [BETA_PHONE, BETA_ENTRY]) {
     `${hap.includes('phone') ? 'phone' : 'entry'} beta HAP 可见名称为 DSHM Beta`);
 }
 function newestApp() {
-  const candidates = [
+  const candidates = product ? [join(ROOT, 'build/outputs', product)] : [
     join(ROOT, 'build/outputs/default'),
     join(ROOT, 'build/outputs/release'),
     APP_ROOT,
@@ -244,7 +258,7 @@ function newestApp() {
   const apps = candidates.flatMap((dir) => {
     if (!existsSync(dir)) return [];
     return readdirSync(dir)
-      .filter((name) => name.endsWith('.app'))
+      .filter((name) => name.endsWith(product ? '-signed.app' : '.app'))
       .map((name) => join(dir, name));
   }).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   return apps[0] ?? '';
@@ -257,6 +271,11 @@ if (app.length > 0) {
   const coreZip = join(tmp, 'core.zip');
   try {
     const pack = JSON.parse(execFileSync('unzip', ['-p', app, 'pack.info'], { encoding: 'utf8' }));
+    if (product) {
+      check(pack.summary?.modules?.some(item =>
+        item.distro?.moduleName === product && item.distro.moduleType === 'entry'
+        && item.deviceType?.includes(product)), `${product} 交付包声明对应的 entry 模块与设备类型`);
+    }
     const version = pack.summary?.app?.version;
     check(version?.name === EXPECTED_VERSION_NAME
       && String(version?.code) === EXPECTED_VERSION_CODE,
@@ -265,11 +284,11 @@ if (app.length > 0) {
       encoding: 'buffer',
       maxBuffer: 600 * 1024 * 1024,
     });
-    const entryBytes = execFileSync('unzip', ['-p', app, 'entry-default.hap'], {
+    const entryBytes = execFileSync('unzip', ['-p', app, hapName], {
       encoding: 'buffer',
       maxBuffer: 160 * 1024 * 1024,
     });
-    const entryHap = join(tmp, 'entry.hap');
+    const entryHap = join(tmp, hapName);
     writeFileSync(entryHap, entryBytes);
     writeFileSync(hsp, hspBytes);
     const entries = listZipEntries(hsp);
@@ -278,7 +297,7 @@ if (app.length > 0) {
     const entryEntries = listZipEntries(entryHap);
     check(entries.includes('libs/arm64-v8a/libpython3.12.so.1.0')
       && !entryEntries.includes('libs/arm64-v8a/libpython3.12.so.1.0'),
-    'libpython 只随共享 HSP 一份，PC/平板 entry HAP 不再重复携带');
+    `libpython 只随共享 HSP 一份，${hapName} 不再重复携带`);
     /*
      * 插件安装命令必须按最终 HSP 里的真实字节验证，不能只看源码。
      * 1.1.6 的有效入口是 `dsh plugin --profile <p> add <spec>`；这里直接执行包内
@@ -342,6 +361,8 @@ if (app.length > 0) {
     try { chmodSync(tmp, 0o700); } catch {}
     try { rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
+} else if (product) {
+  failures.push(`build/outputs/${product} 缺少对应产品的 -signed.app 交付包`);
 } else {
   passes.push('工作区无 .app 交付包：仅跑源码接线判据');
 }

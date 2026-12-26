@@ -1,0 +1,22 @@
+{
+  "string": [
+    { "name": "chat_activity_ran", "value": "已运行" },
+    { "name": "chat_activity_running", "value": "正在运行" },
+    { "name": "chat_activity_wait_run", "value": "等待运行" },
+    { "name": "chat_activity_run_rejected", "value": "已拒绝运行" },
+    { "name": "chat_activity_run_failed", "value": "运行失败" },
+    { "name": "chat_activity_called", "value": "已调用" },
+    { "name": "chat_activity_calling", "value": "正在调用" },
+    { "name": "chat_activity_wait_call", "value": "等待调用" },
+    { "name": "chat_activity_call_rejected", "value": "已拒绝调用" },
+    { "name": "chat_activity_call_failed", "value": "调用失败" },
+    { "name": "chat_activity_tool", "value": "工具" },
+    { "name": "chat_activity_args", "value": "参数" },
+    { "name": "chat_activity_output", "value": "输出" },
+    { "name": "chat_activity_agent", "value": "智能体已更新" },
+    { "name": "chat_activity_goal", "value": "目标已更新" },
+    { "name": "chat_activity_tasks", "value": "任务已更新" },
+    { "name": "chat_activity_file", "value": "交付物" },
+    { "name": "chat_activity_event", "value": "会话动态" }
+  ]
+}

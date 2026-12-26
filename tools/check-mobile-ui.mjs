@@ -4,7 +4,7 @@
  *
  * 覆盖：界面风格偏好与默认策略、原生壳共享 SessionHub / 主机切换 / 会话与输入区、
  * WebApp 热切换与账号菜单入口、远端代理路径前缀与 Origin 兼容。
- * 用法：node tools/check-mobile-ui.mjs
+ * 用法：node tools/check-mobile-ui.mjs [--self-test]
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -37,6 +37,9 @@ must(has(ability, 'KEY_APP_FOREGROUND') && has(ability, 'fgTick + 1'), 'EntryAbi
 must(has(ability, 'KEY_ACTIVE_HOST_ID') && has(ability, 'loadActiveHost'), '启动恢复上次当前主机');
 
 const shell = read('phone/src/main/ets/mobile/MobileShell.ets');
+const helpers = read('phone/src/main/ets/mobile/MobileHelpers.ets');
+const theme = read('phone/src/main/ets/mobile/MobileTheme.ets');
+const controls = read('phone/src/main/ets/mobile/MobileControls.ets');
 must(existsSync(join(ROOT, 'phone/src/main/ets/mobile/MobileHostClient.ets')), '存在移动端 Host 管理客户端');
 const client = read('phone/src/main/ets/mobile/MobileHostClient.ets');
 must(has(client, '/dshm-hosts/api/list') && has(client, '/dshm-hosts/api/connect') && has(client, 'AuthSession'), 'Host 客户端复用本机 cookie 鉴权调 hosts API');
@@ -51,7 +54,183 @@ must(has(shell, "startsWith('<system-reminder>')"), '会话区过滤系统注入
 must(has(shell, 'conversationEntries()') && has(shell, 'AssistantTurnCard') && has(shell, 'InlineToolRow'), '同轮助手多段输出合并到一张卡并收纳工具与思考');
 must(!has(shell, "Text('DSH 助手')"), '助手回答卡片不再显示「DSH 助手」角标');
 must(has(shell, 'conversationEntryHasContent') && has(shell, 'current.tools.push(item)') && has(shell, "if (item.reasoning.length > 0)"), '空内容助手消息不单独成卡，工具并入同轮卡片');
-must(has(shell, 'detailScroller') && has(shell, 'scrollToIndex(total - 1') && has(shell, 'scrollConversationToBottom'), '打开会话及新消息时自动滚到最新记录');
+// 限定在挂载的根页、详情目标页和对应列表中检查，避免其他控件或旧注释掩盖接线回归。
+function conversationChecks(page) {
+  const methods = new Map();
+  for (const [body, name] of page.matchAll(/^  (?:private )?(\w+)\([^\n]*\)[^{}\n]*\{[\s\S]*?^  \}/gm)) {
+    methods.set(name, body.replace(/^\s*\/\/[^\n]*|\/\*[\s\S]*?\*\//gm, '').replace(/\s+/g, ''));
+  }
+  const get = name => methods.get(name) ?? '';
+  const root = get('build');
+  const tabs = get('RootTabsStack');
+  const route = get('onChromeLayoutChanged');
+  const destination = get('ConversationDestination');
+  const view = get('ConversationView');
+  const title = get('detailTitleBarContent');
+  const scroll = get('scrollConversationToBottom');
+  const composer = get('ConversationComposer');
+  const surface = get('ConversationBarSurface');
+  const banner = get('ConversationGoalBanner');
+  const tools = get('conversationTools');
+  const answer = get('AssistantTurnCard');
+  const row = get('ConversationEntryRow');
+  const part = get('ConversationPartView');
+  const reasoning = get('ConversationReasoning');
+  const activity = get('InlineToolRow');
+  const fullDetail = activity.split('if(this.isToolExpanded(item.id)){')[1] ?? '';
+  const selections = get('selectComposer');
+  return [
+    [root.includes('HdsNavigation(this.hdsStack){') && root.includes('.mode(NavigationMode.Stack)')
+      && root.includes('.navDestination(this.ConversationDestination)') && root.includes('.hideTitleBar(true,false)')
+      && root.includes('this.RootTabsStack(') && !root.includes('this.ConversationView()')
+      && destination.includes('HdsNavDestination(){this.ConversationView()'),
+    '四个主页隐藏根标题栏，详情通过 HDS 导航栈独立进出'],
+    [/@Watch\('onChromeLayoutChanged'\)\s+private detailOpen:/.test(page)
+      && /if\(this\.detailOpen\)\{if\(this\.hdsStack\.size\(\)===0\)\{this\.hdsStack\.pushPathByName\('conversation',this\.snap\.selectedSessionId,true\)/.test(route)
+      && /else\{[^{}]*if\(this\.hdsStack\.size\(\)>0\)\{this\.hdsStack\.pop\(true\)/.test(route)
+      && destination.includes('.onBackPressed(():boolean=>{this.onShellBackTick();returntrue;})'),
+    '详情栈只进一层，系统返回沿用浮层优先的返回链'],
+    [tabs.includes('.barHeight(!this.detailOpen&&this.keyboardOpen?0:56)')
+      && tabs.includes('.barFloatingStyle(!this.detailOpen&&this.keyboardOpen?undefined:{')
+      && tabs.includes('systemMaterialEffect:{materialType:hdsMaterial.MaterialType.IMMERSIVE'),
+    '根页键盘展开时隐藏悬浮页签，详情输入不改变根页布局'],
+    [root.includes('.bindToScrollable([this.homeScroller,this.sessionsScroller,this.tasksScroller,this.meScroller])')
+      && destination.includes('.bindToScrollable([this.detailScroller])'),
+    '根页和详情标题各自绑定滚动容器'],
+    [destination.includes('.titleMode(HdsNavDestinationTitleMode.MINI)')
+      && destination.includes('.titleBar({') && destination.includes('content:this.detailTitleBarContent()')
+      && destination.includes('MaterialType.IMMERSIVE') && destination.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
+      && destination.includes('maskExtraHeight:0') && destination.includes('BlurStrategy.ENABLE'),
+    '详情使用 HDS 小标题、沉浸材质和无黑边的滚动渐变模糊'],
+    [view.includes('.contentStartOffset(68)') && !view.includes('this.detailGoalHeight')
+      && destination.includes('thermoCtrl:true') && destination.includes('materialLevel:hdsMaterial.MaterialLevel.ADAPTIVE')
+      && destination.split('systemMaterialEffect:').length === 2
+      && !(view + destination + composer + surface).includes('.backdropBlur('),
+    '消息滚到标题下方，顶部系统自适应材质只模糊一次'],
+    [!view.includes('this.ConversationGoalBanner()') && surface.includes('Column(){this.ConversationGoalBanner()Column(){')
+      && banner.includes('if(this.snap.planActive)') && banner.includes("this.onComposerChip('plan')")
+      && banner.includes('Text(this.snap.goalText)') && banner.includes('this.showGoalText()')
+      && get('showGoalText').includes('message:this.snap.goalText')
+      && get('goalStripHeight').includes('this.snap.goalText.length>0||this.snap.planActive')
+      && get('conversationBarHeight').includes('this.goalStripHeight()') && composer.includes('this.goalStripHeight()')
+      && get('detailComposerContentHeight').includes('this.conversationBarHeight()'),
+    '目标和计划位于输入浮层上方，可查看完整目标，预留高度同步变化'],
+    [view.includes('this.ConversationComposer()') && !view.includes('HdsTabs()')
+      && composer.includes('HdsTabs(){TabContent(){}.tabBar(this.ConversationBarSurface())}')
+      && composer.includes('.barBackgroundBlurStyle(BlurStyle.NONE)TextInput({text:this.editorText(this.editorRevision)')
+      && composer.includes('this.editSessionInput(text)') && composer.includes('this.sendDraft()')
+      && !surface.includes('TextInput(') && get('editorText').includes('this.sessionInput.text')
+      && composer.includes('.onSubmit(') && composer.includes('.onChange('),
+    '原生输入框独立覆盖在 HDS 底栏上，保留编辑和键盘提交'],
+    [surface.includes('.bindMenu(this.conversationTools()') && surface.includes('ConversationSendButton({')
+      && surface.includes('this.sendDraft()') && surface.includes(".systemMaterial(tintedMaterial('regular',false,")
+      && ['model', 'permission', 'attach'].every(k => surface.includes("this.onComposerChip('" + k + "')")) &&
+      ['attach', 'camera', 'files', 'commands', 'plan'].every(k => tools.includes("this.onComposerChip('" + k + "')")),
+    '消息输入栏保留模型、权限、附件和发送，系统菜单提供五项工具'],
+    [row.includes('Text(entry.body)') && row.includes('.fontSize(this.chatBodyFontSize)')
+      && row.includes(".backgroundColor(this.nativeDark?'#292929':'#F0F3F9')")
+      && row.includes('.copyOption(CopyOptions.LocalDevice)') && !row.includes('.maxLines(')
+      && row.includes('this.AssistantTurnCard(entry)'),
+    '用户消息使用明暗中性底色，保留完整正文、字号和复制'],
+    [answer.includes('if(entry.reasoning.length>0){this.ConversationReasoning(entry)}if(entry.parts.length===1)')
+      && reasoning.includes('this.toggleReasoning(entry.id)')
+      && reasoning.includes('if(this.isReasoningExpanded(entry.id)){Text(entry.reasoning)')
+      && reasoning.includes('.copyOption(CopyOptions.LocalDevice)') && !reasoning.includes('.maxLines(')
+      && get('isReasoningExpanded').includes('this.expandedReasons.indexOf(id)>=0')
+      && selections.includes('this.expandedReasons=[]'),
+    '思考独立置顶，切换会话默认收起，展开保留完整内容'],
+    [answer.includes('this.ConversationPartView(entry.parts[0])')
+      && answer.includes('ForEach(entry.parts,(part:ConversationPart)=>{this.ConversationPartView(part)}')
+      && part.includes("if(part.kind==='tool'){this.InlineToolRow(part.item)")
+      && part.includes("if(part.kind==='error'){Text(part.text)") && part.includes('.fontColor(Light.DANGER)')
+      && part.includes('this.AnswerText(part.text)') && !part.includes('.maxLines(')
+      && get('AnswerText').includes('MarkdownView({text:body,') && !get('AnswerText').includes('.maxLines('),
+    '同轮正文、工具和错误按片段次序绘制，保留 Markdown 和完整错误提示'],
+    [row.includes("if(entry.role==='item'){this.InlineToolRow(entry.item)")
+      && get('activitySymbol').includes('isCommandTool(item)')
+      && get('activityLabel').includes('expanded?activityDetail(item,ctx):activitySummary(item,ctx)')
+      && activity.includes('Text(this.activityLabel(item,false))') && activity.includes('.maxLines(1)')
+      && activity.includes('sys.symbol.chevron_right') && activity.includes('this.toggleTool(item.id)')
+      && get('isToolExpanded').includes('this.expandedTools.indexOf(id)>=0') && selections.includes('this.expandedTools=[]')
+      && fullDetail.startsWith('Text(this.activityLabel(item,true))')
+      && fullDetail.includes('.copyOption(CopyOptions.LocalDevice)') && !fullDetail.includes('.maxLines('),
+    '命令、工具与特殊事件使用一行摘要，各自按需展开完整详情'],
+    [answer.includes('this.toggleReadAloud(entry)') && answer.includes('this.shareAssistantText(entry)') &&
+      ['chat_read', 'chat_read_stop', 'chat_share'].every(id => answer.includes('app.string.' + id)),
+    '精简消息卡保留朗读、停止和分享及读屏标签'],
+    [title.includes('mainTitle:this.snap.selectedTitle') && title.includes('subTitle:this.composerHint()')
+      && title.includes('menu:{value:items') && title.includes('if(this.snap.running){items.push(')
+      && title.includes('this.stopTurn()') && title.includes('this.archiveCurrentSession()')
+      && !title.includes('stackBuilder:') && !title.includes('bottomBuilder:'),
+    '详情标题、副标题和操作菜单由系统标题栏承载'],
+    [destination.includes('.systemTransition(NavigationSystemTransitionType.DEFAULT)')
+      && !/\.custom(?:NavContent)?Transition\(/.test(root + destination)
+      && !/\.translate\(\{x:/.test(root + destination + view)
+      && !/setTimeout\(|\.animateTo\(/.test(route + destination + title)
+      && !/\b(?:detailShift|detailSlideOffset|detailTitleIn|detailBackIn|syncDetailTitleAnimation|detailTitleEnterToken)\b/.test(page),
+    '标题与内容使用同一系统转场，移除手写分层位移和延时淡入'],
+    [/List\(\{[^}]*initialIndex:this\.conversationRowSource\.totalCount\(\)/.test(view)
+      && view.includes('scroller:this.detailScroller')
+      && /LazyForEach\(this\.conversationRowSource,[\s\S]*?ListItem\(\)\{Column\(\)\.width\('100%'\)\.height\(this\.detailComposerContentHeight\(\)\+12\)/.test(view),
+    '会话从末尾输入浮层留白项开始排版，避免首屏先出现历史顶部'],
+    [scroll.includes('this.detailScrollFrame=frame;this.getUIContext().postFrameCallback(frame)')
+      && scroll.includes('this.detailScrollFrame!==undefined') && scroll.includes('this.detailScrollFrame!==frame')
+      && scroll.includes('!this.detailAtBottom') && scroll.includes('sessionId!==this.snap.selectedSessionId')
+      && scroll.includes('this.conversationRowSource.totalCount()')
+      && scroll.includes('this.detailScroller.scrollToIndex(total,false,ScrollAlign.END)')
+      && /\.onScrollStart\(\(\)=>\{[^{}]*this\.detailScrollFrame=undefined;/.test(view)
+      && !scroll.includes('setTimeout(') && !view.includes('.onAppear(()=>{this.scrollConversationToBottom()'),
+    '按帧合并滚动，贴底时跟随至对话及待答项尾部，阅读历史时保留位置']
+  ];
+}
+for (const [condition, message] of conversationChecks(shell)) must(condition, message);
+if (process.argv.includes('--self-test')) {
+  const regressions = [
+    ['HdsNavigation(this.hdsStack)', 'HdsNavigation()'],
+    ['.navDestination(this.ConversationDestination)', ''],
+    ['this.hdsStack.pop(true)', 'this.hdsStack.pop(false)'],
+    ['.barHeight(!this.detailOpen && this.keyboardOpen', '.barHeight(this.keyboardOpen'],
+    ['.bindToScrollable([this.detailScroller])', ''],
+    ['.contentStartOffset(68)', '.contentStartOffset(0)'],
+    ['this.ConversationGoalBanner()', ''],
+    ['this.showGoalText()', ''],
+    ['this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM', 'COMPOSER_SHADOW_TOP_ROOM'],
+    ['.tabBar(this.ConversationBarSurface())', '.tabBar(this.ConversationComposer())'],
+    ['this.editorText(this.editorRevision)', 'this.sessionInput.text'],
+    ['  ConversationBarSurface() {', '  ConversationBarSurface() {\n    TextInput({})'],
+    ['  ConversationView() {', '  ConversationView() {\n    Column().backdropBlur(12)'],
+    ["'#292929' : '#F0F3F9'", "'#0000FF' : '#0000FF'"],
+    ['this.ConversationReasoning(entry)', ''],
+    ['if (this.isReasoningExpanded(entry.id))', 'if (true)'],
+    ['Text(entry.reasoning)', 'Text(entry.reasoning).maxLines(200)'],
+    ['this.ConversationPartView(entry.parts[0])', ''],
+    ['this.ConversationPartView(part)', ''],
+    ['this.AnswerText(part.text)', 'this.AnswerText(part.text.slice(0, 100))'],
+    ['this.InlineToolRow(entry.item)', ''],
+    ['this.InlineToolRow(part.item)', ''],
+    ['if (this.isToolExpanded(item.id))', 'if (true)'],
+    ['Text(this.activityLabel(item, true))', 'Text(this.activityLabel(item, true)).maxLines(200)'],
+    ['this.expandedTools = [];', ''],
+    ['thermoCtrl: true', 'thermoCtrl: false'],
+    ['this.conversationTools(),', '[],'],
+    ["this.onComposerChip('camera')", ''],
+    ['app.string.chat_read_stop', 'app.string.chat_read'],
+    ['HdsNavDestinationTitleMode.MINI', 'HdsNavDestinationTitleMode.FULL'],
+    ['subTitle: this.composerHint()', "subTitle: ''"],
+    ['menu: { value: items', 'menu: { value: []'],
+    ['NavigationSystemTransitionType.DEFAULT', 'NavigationSystemTransitionType.NONE'],
+    ['  ConversationView() {', '  ConversationView() {\n    Row().translate({ x: 200 })'],
+    ['  private onChromeLayoutChanged(): void {', '  private onChromeLayoutChanged(): void {\n    setTimeout(() => {}, 16);'],
+    ['initialIndex: this.conversationRowSource.totalCount()', 'initialIndex: 0'],
+    ['this.detailScrollFrame !== undefined', 'false'],
+    ['.postFrameCallback(', '.postDelayedFrameCallback(']
+  ];
+  for (const [before, after] of regressions) {
+    const mutant = shell.replace(before, after);
+    must(mutant !== shell && conversationChecks(mutant).some(([ok, label]) => !ok && passed.includes(label)),
+      '检出会话回归 ' + before);
+  }
+}
 must(has(shell, "from '@kit.UIDesignKit'"), '原生壳使用 HDS / ArkUI API 26 能力');
 must(has(shell, '@Watch(\'onAppForeground\')') && has(shell, 'resumeAfterForeground()'), '回前台补拉当前会话历史与运行态（补齐后台期间完成的消息）');
 must(has(shell, 'bottomInset') && has(shell, 'align(Alignment.TopStart)'), '首期布局处理底部安全区与顶对齐');
@@ -63,7 +242,7 @@ must(has(shell, 'pickDocument') && has(shell, 'attachLocalFile') && has(shell, '
 must(has(shell, 'steerQueuedItem') && has(shell, 'removeQueuedItem') && has(shell, 'queued.slice(0, 2)'), '原生会话支持排队项插话与移除');
 must(has(shell, 'refreshGoal') && has(shell, 'goalText'), '原生会话读取并展示当前目标');
 must(has(shell, 'togglePlan') && has(shell, 'planActive'), '原生会话支持计划模式切换');
-must(has(shell, 'ComposerChip') && has(shell, 'FeatureSheetLayer'), '原生输入区工具条与功能 Sheet 已接入');
+must(has(shell, 'onComposerChip') && has(shell, 'FeatureSheetLayer'), '原生输入区工具条与功能 Sheet 已接入');
 must(has(shell, 'SettingsSheetContent') && has(shell, 'SettingsModelsContent') && has(shell, 'SettingsCredentialsContent'), '原生设置中心含模型与凭据分区');
 must(has(shell, 'SettingsPluginsContent') && has(shell, 'SettingsSkillsContent') && has(shell, 'SettingsPresetsContent'), '原生设置中心含插件、技能与预设分区');
 must(has(shell, 'setDefaultModel') && has(shell, 'setCredential') && has(shell, 'unsetCredential') && has(shell, 'deleteAgentPreset'), '设置中心提供默认模型、凭据读写与预设删除');
@@ -76,36 +255,55 @@ const materialKit = read('platform/src/main/ets/ui/ImmersiveMaterialKit.ets');
 must(has(materialKit, 'export function tintedMaterial') && has(materialKit, 'uiMaterial.isImmersiveMaterialSupported'), '平台层提供 API 26 沉浸光感材质工厂与兼容保护');
 must(has(shell, "from '@kit.UIDesignKit'") && has(shell, 'HdsNavigation') && has(shell, 'HdsTabs') && has(shell, 'hdsMaterial'), '移动原生壳采用官方 Demo 的 HDS 沉浸光感轨道');
 must(has(shell, 'barOverlap(true)') && has(shell, 'vertical(false)') && has(shell, 'barPosition(BarPosition.End)'), '底部悬浮页签满足 HDS 材质生效三条件');
-must(has(shell, '.barFloatingStyle(') && has(shell, 'systemMaterialEffect:') && has(shell, 'MaterialType.IMMERSIVE') && has(shell, 'barHeight(this.keyboardOpen ? 0 : 56)'), '底部页签配置 HDS 沉浸材质 systemMaterialEffect 且键盘打开时隐藏四页签');
 const phoneWebForShim = read('phone/src/main/ets/pages/WebApp.ets');
 const tabletWebForShim = read('tablet/src/main/ets/pages/WebApp.ets');
 must(phoneWebForShim.includes('dshm-extra-actions') && tabletWebForShim.includes('dshm-extra-actions') && phoneWebForShim.includes('shellKeyboardOpen'), 'DSH 原生 UI 的新增动作按钮统一收进输入卡片第二行（不挤占模型选择/第一行）');
-must(has(shell, '.titleBar({') && has(shell, 'MaterialType.IMMERSIVE') && has(shell, 'HdsNavigationTitleMode.MINI'), 'HDS 标题栏配置沉浸材质与小标题模式');
-must(has(shell, 'bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])'), '标题栏绑定四页滚动容器');
-must(has(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR') && has(shell, 'maskExtraHeight: 0') && has(shell, 'BlurStrategy.ENABLE'), '四页滚动统一为无黑边浅色沉浸模糊标题栏');
 must(has(shell, 'pickFolder') && has(shell, 'refreshWorkspaceRegistry') && has(shell, 'WorkspaceSheetContent'), '原生工作空间支持选择/创建并刷新注册表');
 must(has(shell, 'permissionTarget') && has(shell, 'choosePermission') && has(shell, 'applyPermission') && has(shell, 'permissionNeedsConfirm') && has(shell, 'permissionConfirmOpen'), '权限弹层支持新会话默认权限选择与风险确认');
-must(has(shell, 'runningSubagentSessions') && has(shell, 'subagentTrajectoryItems') && has(shell, 'isSubagentSession'), '任务页展示运行中会话与子智能体内容');
+must(has(shell, 'this.mainRunningSessions()') && has(shell, 'buildSubagentRoster(mainRunning, this.snap.sessions,')
+  && has(shell, 'this.subagentRoster()') && has(shell, 'this.subagentTrajectoryItems()')
+  && has(shell, 'isSubagentSession(item)') && has(helpers, 'export function isSubagentSession(')
+  && ['taskRunSource', 'taskSubSource', 'taskTrajSource'].every(source => has(shell, 'LazyForEach(this.' + source + ',')),
+  '任务页展示运行中会话、子智能体名册与轨迹');
 must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
-must(has(shell, '.hideTitleBar(this.tab !== TAB_SESSIONS || this.detailOpen)') && has(shell, 'stackBuilder:') && has(shell, 'SessionsHeaderRow()') && has(shell, "Image($r('app.media.logo_dark'))") && !has(shell, 'bottomBuilder:'), '四个主页面隐藏标题栏，会话页标题栏只承载单行搜索/新建控件与材质');
+const header = shell.slice(shell.indexOf('  SessionsHeaderRow() {'), shell.indexOf('  SessionsHeaderTabBar() {'));
+must(has(shell, '.tabBar(this.SessionsHeaderTabBar())') && has(shell, 'this.SessionsHeaderRow()')
+  && has(header, 'TextInput({ text: this.sessionQuery') && has(header, 'SessionAddButton({')
+  && has(shell, "Image($r('app.media.logo_dark'))"), '会话页独立承载搜索和新建控件');
 const invalidMaterialUses = shell.split('\n').filter((line) => line.includes('.systemMaterial(this.')
   && !line.includes('modelDefaultDone') && !line.includes('permissionDone'));
 must(invalidMaterialUses.length === 0, '内容区普通组件不再误挂无效 systemMaterial（仅 Sheet 主按钮条件材质例外）');
 must(has(shell, '.bindSheet($$this.hostPickerOpen') && has(shell, '.bindSheet($$this.featureSheetVisible'), '主机选择与功能面板改为系统原生 bindSheet');
-must(has(shell, 'systemMaterial: this.sheetSystemMaterial()') && has(materialKit, 'export function adaptiveMaterial') && has(shell, 'adaptiveMaterial(false, this.nativeDark ?'), '原生抽屉浮层使用系统自适应沉浸材质（不写死档位，仅轻微调节实心度）');
-must(has(shell, 'SettingsAppearanceContent') && has(shell, "'外观与个性化'") && has(shell, 'openAboutFromSettings') && has(shell, 'ProjectAboutSheet'), '设置中心含外观与个性化分类与独立关于页');
-must(has(shell, "MeFeatureRow('appearance'") && has(shell, "MeFeatureRow('presets'") && has(shell, "MeFeatureRow('credentials'") && has(shell, "MeFeatureRow('about'") && !has(shell, 'SettingsHubContent'), '设置项直接整合在设置页（我的），不再有抽屉里的设置中心首页');
-must(has(shell, "static get BG(): string { return NATIVE_DARK ? '#000000'") && has(shell, "static get GRAD_1(): string { return NATIVE_DARK ? '#000000'"), '原生暗黑主题使用纯黑 OLED 背景与中性深灰表面');
+must(has(shell, 'systemMaterial: this.sheetSystemMaterial()') && has(materialKit, 'export function adaptiveMaterial')
+  && has(shell, 'this.sheetMaterialDark !== this.nativeDark') && has(shell, 'adaptiveMaterial(false, Light.GLASS_SHADE)')
+  && has(theme, 'static get GLASS_SHADE(): string { return nativeDarkValue ?'), '原生抽屉浮层使用随明暗主题变化的系统自适应沉浸材质');
+must(has(shell, "SectionTitle('外观与个性化'") && has(shell, 'this.ThemeSheetContent()') && has(shell, 'this.StyleSheetContent()')
+  && has(shell, 'this.openAboutFromSettings()') && has(shell, '.bindSheet($$this.aboutOpen, this.ProjectAboutSheet()')
+  && has(shell, 'AboutPanel({'), '设置中心含外观与个性化分类与独立关于页');
+const modelStack = shell.match(/  ModelsSettingsStack\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
+must(has(shell, "MeFeatureRow('appearance'") && has(shell, "MeFeatureRow('presets'") && has(shell, "MeFeatureRow('model'")
+  && /this\.ModelsHomeRow\([^\n]*'credentials',/.test(shell) && has(shell, 'this.openModelsPage(action)')
+  && has(modelStack, 'this.SettingsCredentialsContent()') && has(modelStack, ".hitTestBehavior(this.modelsSubActive('credentials')")
+  && has(shell, "MeFeatureRow('about'") && !has(shell, 'SettingsHubContent'), '设置项整合在我的页，凭据从模型设置进入，无抽屉里的设置中心首页');
+must(has(shell, "from './MobileTheme'") && has(shell, 'setNativeDark(this.nativeDark)')
+  && ['BG', 'GRAD_1'].every(name => has(theme, 'static get ' + name + "(): string { return nativeDarkValue ? '#000000'"))
+  && has(theme, "static get SURFACE(): string { return nativeDarkValue ? '#14151A'"), '原生暗黑主题使用纯黑 OLED 背景与中性深灰表面');
 must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedMaterial(') && has(shell, 'TopGlassOverlay') && has(shell, 'immersiveMaterialSupported'), '全局沉浸光感：顶栏/输入区/会话面板接入 API 26 systemMaterial 并有兼容兜底');
 must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围层为悬浮页签与顶部玻璃提供可透视色层');
 must(has(shell, 'detectHosts') && has(shell, 'hostsChecking') && has(shell, '检测在线并连接'), '远端主机支持在线检测并自动连接');
 must(has(shell, 'visiblePlugins') && has(shell, 'experimentalPluginModules') && has(shell, '用户自行安装'), '插件列表只显示官方实验性插件与用户自行安装插件');
-const purePlusCount = shell.split("SymbolGlyph($r('sys.symbol.plus'))").length - 1;
-must(purePlusCount >= 2 && has(shell, "SymbolGlyph($r('sys.symbol.plus_circle'))") && has(shell, "MeFeatureRow('pair', '新增主机'") && has(shell, ".accessibilityText('新建会话')"), '首页与会话页新建按钮使用纯加号（新增主机入口保留带圈加号）');
+const homeComposer = shell.slice(shell.indexOf('  HomeComposerBlock() {'), shell.indexOf('  HomeComposerTabBar() {'));
+const addButton = controls.slice(controls.indexOf('export struct SessionAddButton'), controls.indexOf('export struct HomeSendButton'));
+must([homeComposer, addButton].every(source => has(source, "SymbolGlyph($r('sys.symbol.plus'))"))
+  && has(shell, "from './MobileControls'") && has(addButton, ".accessibilityText('新建会话')")
+  && has(shell, "SymbolGlyph($r('sys.symbol.plus_circle'))") && has(shell, "MeFeatureRow('pair', '新增主机'"),
+  '首页附件和会话页新建按钮使用纯加号（新增主机入口保留带圈加号）');
 const webIcon = read('phone/src/main/ets/mobile/WebUiIcon.ets');
 must(has(shell, "from './WebUiIcon'") && has(shell, 'WebUiGlyph.MODEL') && has(shell, 'WebUiGlyph.PLUGIN') && has(shell, 'WebUiGlyph.SETTINGS') && has(shell, 'permissionWebGlyph(') && has(shell, 'app.media.webui_plugin_row') && has(webIcon, 'plugin-pinwheel-outline') && has(webIcon, 'data-outline') && has(webIcon, 'settings-outline') && has(webIcon, 'PermissionIcon.tsx') && existsSync(join(ROOT, 'phone/src/main/resources/base/media/webui_plugin_row.svg')), '模型/会话模式/插件/设置使用 WebUI 原始自定义图标路径（非系统符号）');
 must(!has(shell, 'sys.symbol.AI_model') && !has(shell, 'sys.symbol.checkmark_shield') && !has(shell, 'sys.symbol.puzzle') && !has(shell, 'sys.symbol.gearshape'), '已移除对应的系统图标近似替代');
-must(has(shell, "'@deepseek-ai/dsh-experimental-session-inspector'") && has(shell, "'@deepseek-ai/dsh-terminal-panel'") && !has(shell, 'dsh-experimental-terminal-bundle'), '官方实验性插件按实际模块名匹配（非 bundle 别名）');
+must(has(shell, "from './MobileHelpers'") && has(shell, 'experimentalPluginModules()')
+  && has(helpers, "'@deepseek-ai/dsh-experimental-session-inspector'") && has(helpers, "'@deepseek-ai/dsh-terminal-panel'")
+  && !has(helpers + shell, 'dsh-experimental-terminal-bundle'), '官方实验性插件按实际模块名匹配（非 bundle 别名）');
 must(has(shell, 'const enabled: boolean | undefined = getBoolean(body, \'enabled\')') && has(shell, 'const phase: string | undefined = getString(body, \'state\')'), '悬浮球设置回包按字段局部更新，不覆盖运行态');
 must(has(shell, 'PairingSheetContent') && has(shell, 'scanBarcode') && has(shell, 'QRCode(this.hostPairUri)') && has(shell, 'connectRemote'), '新增主机支持扫码配对与本机配对码');
 must(has(shell, 'DeviceControlSheetContent') && has(shell, 'deviceAuthorize') && has(shell, 'deviceControlState'), '设备控制接入无线调试授权');
@@ -117,10 +315,31 @@ must(has(shell, "getString(body, 'sessionTitle')") && has(shell, "getString(body
 must(has(shell, "Text('后台继续任务')") && has(shell, 'BackgroundTransfer.confirm(isOn)') && has(shell, 'backgroundTransferEnabled'), '鸿蒙特性提供后台继续任务开关并写入后台保活偏好');
 must(has(shell, 'AddModelSheetContent') && has(shell, 'submitAddModel') && has(shell, 'writeSettingPath') && has(shell, 'setCredential'), '模型设置支持新增自定义模型提供方与模型');
 must(has(shell, 'setNativeTheme') && has(shell, 'KEY_NATIVE_DARK') && has(shell, '跟随系统') && has(shell, '浅色') && has(shell, '深色'), '主题支持明暗两套与跟随系统');
-const phoneModule = read('phone/src/main/module.json5');
-must(has(phoneModule, "ohos.arkui.UIMaterial.state") && has(phoneModule, '"value": "enable"'), '手机模块开启应用级沉浸光感开关');
-const buildProfile = read('build-profile.json5');
-must(has(buildProfile, '"targetSdkVersion": "26.0.0"'), 'targetSdkVersion 达到 26.0.0（ArkUI 沉浸光感硬前提）');
+// DevEco 会将配置写成单引号和裸键。只归一化工程所用 JSON5 子集，保留字符串中的注释符号。
+function parseProjectConfig(text) {
+  const normalized = text.replace(/^\uFEFF/, '').replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[\w$]+(?=\s*:)/g, token => {
+      if (token.startsWith('/')) return ' ';
+      if (token.startsWith('"')) return token;
+      if (token.startsWith("'")) {
+        return '"' + token.slice(1, -1).replace(/\\.|"/g, part =>
+          part === "\\'" ? "'" : (part === '"' ? '\\"' : part)) + '"';
+      }
+      return JSON.stringify(token);
+    }).replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token);
+  try {
+    return JSON.parse(normalized);
+  } catch {
+    // 不在异常中回显本机配置片段。
+    throw new Error('工程 JSON5 解析失败，请检查模块和产品配置');
+  }
+}
+const phoneModule = parseProjectConfig(read('phone/src/main/module.json5')).module;
+must(phoneModule.metadata?.some(item => item.name === 'ohos.arkui.UIMaterial.state' && item.value === 'enable'),
+  '手机模块开启应用级沉浸光感开关');
+const buildProfile = parseProjectConfig(read('build-profile.json5'));
+const phoneProduct = buildProfile.app.products.find(product => product.name === 'phone');
+must(phoneProduct?.targetSdkVersion === '26.0.0', 'phone 产品 targetSdkVersion 为 26.0.0（ArkUI 沉浸光感硬前提）');
 
 const web = read('phone/src/main/ets/pages/WebApp.ets');
 must(has(web, "import { MobileShell } from '../mobile/MobileShell'"), 'WebApp 挂载移动原生壳');

@@ -12,55 +12,96 @@ import { openExternalUrl } from 'platform';
 
 @Component
 export struct MarkdownView {
-  @Prop @Watch('onTextChanged') text: string = '';
+  @Prop text: string = '';
   @Prop textColor: string = '#1B2028';
   @Prop secondaryColor: string = '#69727E';
   @Prop accentColor: string = '#0A59F7';
   @Prop codeBackground: string = '#F4F6F9';
   @Prop dividerColor: string = '#E4E7EC';
   @Prop muted: boolean = false;
+  /** 会话正文基准字号（由 Host「字号大小」换算，默认 15） */
+  @Prop bodySize: number = 15;
+  /** 代码块字号（由 Host「代码字号」换算，默认 13） */
+  @Prop codeSize: number = 13;
 
-  @State private blocks: MdBlock[] = [];
+  // ForEach 直接订阅 text，解析结果只属于当前视图，无需再把每个块交给状态代理。
+  private parsedText: string = '';
+  private blocks: MdBlock[] = [];
+  private blockVersions: number[] = [];
+  private textVersion: number = 0;
 
-  aboutToAppear(): void {
-    this.blocks = parseMarkdown(this.text);
+  private blocksFor(text: string): MdBlock[] {
+    if (text === this.parsedText) {
+      return this.blocks;
+    }
+    const next: MdBlock[] = parseMarkdown(text);
+    // 首次挂载的块默认版本为 0。仅在已有正文发生变化时分配版本表。
+    if (this.blocks.length > 0) {
+      const versions: number[] = [];
+      this.textVersion++;
+      for (let i: number = 0; i < next.length; i++) {
+        const unchanged: boolean = i < this.blocks.length && this.sameBlock(this.blocks[i], next[i]);
+        versions.push(unchanged ? (this.blockVersions[i] ?? 0) : this.textVersion);
+      }
+      this.blockVersions = versions;
+    }
+    this.parsedText = text;
+    this.blocks = next;
+    return next;
   }
 
-  onTextChanged(): void {
-    this.blocks = parseMarkdown(this.text);
+  private sameBlock(a: MdBlock, b: MdBlock): boolean {
+    return a.kind === b.kind && a.level === b.level && a.ordered === b.ordered
+      && a.marker === b.marker && a.lang === b.lang && a.closed === b.closed && a.text === b.text;
+  }
+
+  private isPlainText(block: MdBlock): boolean {
+    if (block.spans.length !== 1) {
+      return false;
+    }
+    const span: MdSpan = block.spans[0];
+    return !span.bold && !span.italic && !span.code && !span.strike && span.href.length === 0;
   }
 
   private headingSize(level: number): number {
     if (level <= 1) {
-      return 20;
+      return this.bodySize + 5;
     }
     if (level === 2) {
-      return 18;
+      return this.bodySize + 3;
     }
-    return 16;
+    return this.bodySize + 1;
+  }
+
+  private quoteSize(): number {
+    const size: number = this.bodySize - 2;
+    return size < 11 ? 11 : size;
+  }
+
+  private inlineCodeSize(blockSize: number): number {
+    const base: number = this.codeSize + 1;
+    const relative: number = blockSize - 2;
+    return base > relative ? base : relative;
+  }
+
+  private codeLineHeight(): number {
+    return Math.round(this.codeSize * 1.55);
   }
 
   private bodyColor(): string {
     return this.muted ? this.secondaryColor : this.textColor;
   }
 
-  /** 块键：内容变化时键变化，ArkUI 才会重建对应块的样式（流式追加场景）。 */
-  private blockKey(block: MdBlock, index: number): string {
-    let hash: number = 2166136261;
-    const raw: string = block.kind + '|' + block.level + '|' + block.ordered + '|' + block.marker
-      + '|' + block.lang + '|' + (block.closed ? '1' : '0') + '|' + block.text;
-    for (let i = 0; i < raw.length; i++) {
-      hash ^= raw.charCodeAt(i);
-      hash = (hash * 16777619) >>> 0;
-    }
-    return `${index}:${block.kind}:${hash.toString(16)}`;
+  /** ForEach 枚举键时不再拼接、逐字扫描正文，追加时保留未变块。 */
+  private blockKey(index: number): string {
+    return `${index}:${this.blockVersions[index] ?? 0}:${this.bodySize}:${this.codeSize}`;
   }
 
   build() {
     Column({ space: 8 }) {
-      ForEach(this.blocks, (block: MdBlock, index: number) => {
+      ForEach(this.blocksFor(this.text), (block: MdBlock) => {
         this.blockView(block)
-      }, (block: MdBlock, index: number) => this.blockKey(block, index))
+      }, (_block: MdBlock, index: number) => this.blockKey(index))
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -82,16 +123,34 @@ export struct MarkdownView {
         .strokeWidth(0.5)
         .width('100%')
     } else {
-      this.inlineText(block, 15, FontWeight.Normal, this.bodyColor())
+      this.inlineText(block, this.bodySize, FontWeight.Normal, this.bodyColor())
     }
   }
 
   @Builder
   inlineText(block: MdBlock, size: number, weight: FontWeight, color: string) {
+    if (this.isPlainText(block)) {
+      // 使用已处理转义的片段；普通文字无需额外的 Span、ForEach 和点击回调。
+      Text(block.spans[0].text)
+        .fontSize(size)
+        .fontWeight(weight)
+        .fontColor(color)
+        .lineHeight(size * 1.55)
+        .width('100%')
+        .layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)
+        .textAlign(TextAlign.Start)
+        .copyOption(CopyOptions.LocalDevice)
+    } else {
+      this.richTextBlock(block, size, weight, color)
+    }
+  }
+
+  @Builder
+  richTextBlock(block: MdBlock, size: number, weight: FontWeight, color: string) {
     Text() {
       ForEach(block.spans, (sp: MdSpan) => {
         Span(sp.text)
-          .fontSize(size)
+          .fontSize(sp.code ? this.inlineCodeSize(size) : size)
           .fontWeight(sp.bold ? FontWeight.Bold : weight)
           .fontStyle(sp.italic ? FontStyle.Italic : FontStyle.Normal)
           .fontColor(sp.code ? this.accentColor
@@ -112,6 +171,7 @@ export struct MarkdownView {
     .fontSize(size)
     .lineHeight(size * 1.55)
     .width('100%')
+    .layoutWeight(block.kind === MdBlockKind.LIST_ITEM ? 1 : 0)
     .textAlign(TextAlign.Start)
     .copyOption(CopyOptions.LocalDevice)
   }
@@ -125,8 +185,8 @@ export struct MarkdownView {
           .fontColor(this.secondaryColor)
       }
       Text(block.closed ? block.text : block.text + ' ▌')
-        .fontSize(13)
-        .lineHeight(20)
+        .fontSize(this.codeSize)
+        .lineHeight(this.codeLineHeight())
         .fontFamily('monospace')
         .fontColor(this.bodyColor())
         .width('100%')
@@ -145,14 +205,11 @@ export struct MarkdownView {
   listRow(block: MdBlock) {
     Row({ space: 8 }) {
       Text(block.marker)
-        .fontSize(15)
+        .fontSize(this.bodySize)
         .fontColor(this.accentColor)
         .textAlign(TextAlign.End)
         .width(24)
-      Column() {
-        this.inlineText(block, 15, FontWeight.Normal, this.bodyColor())
-      }
-      .layoutWeight(1)
+      this.inlineText(block, this.bodySize, FontWeight.Normal, this.bodyColor())
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
@@ -161,7 +218,7 @@ export struct MarkdownView {
   @Builder
   quoteBlock(block: MdBlock) {
     Column() {
-      this.inlineText(block, 13, FontWeight.Normal, this.secondaryColor)
+      this.inlineText(block, this.quoteSize(), FontWeight.Normal, this.secondaryColor)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

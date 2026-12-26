@@ -168,6 +168,7 @@ export {
   isSessionListEvent,
   isWaterfallEvent,
   mayChangeSessionTitle,
+  mayChangeSubagentRoster,
   mayChangeTurnState,
   PROJECTION_AGENT_PRESET,
   PROJECTION_INBOX,

@@ -29,6 +29,7 @@ import {
 } from 'appstate';
 import { SettingRow } from './SettingRow';
 import { SettingsUsage } from './SettingsUsage';
+import { controlMaterial } from 'platform';
 
 
 /**
@@ -253,6 +254,10 @@ export struct SettingsGeneral {
           .onChange((checked: boolean) => {
             this.pendingAck = checked;
           })
+          .width(24)
+          .height(24)
+          .borderRadius(12)
+          .systemMaterial(controlMaterial())
         Text(permissionConfirmCopy(this.pendingPreset).ack)
           .fontSize(Fs.CAPTION)
           .fontColor($r('sys.color.font_secondary'))
