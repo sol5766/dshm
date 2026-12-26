@@ -6,6 +6,7 @@
  *    不创建 `DesktopPluginManagerSlot`（不拉起整页 WebView、不空转 45s 探针）。
  * 2. `hasThirdPartyBundles()` 只统计**已启用且文件可用**的第三方包：
  *    `!row.official && row.enabled && row.availability !== 'missing'`；停用 / 缺失包不计入。
+ *    按 `bundles` 数组引用缓存结果：引用相同才复用，引用变化必须重算并写回新结果。
  * 3. `DesktopPluginAddMenu` 接收 Pane 的目录代号（`catalogEpoch`，来自 `slotPluginEpoch`），
  *    并透传给 `plugins.add.actions` 槽位的 `pluginEpoch`；保留 R20 optional / slotEnabled 与
  *    R17/20 split / 分组 / 焦点环。
@@ -38,6 +39,24 @@ function countOf(text, needle) {
   return text.split(needle).length - 1;
 }
 
+/** 从 text[openIndex] === '{' 开始按花括号配对截出完整函数体（含外层花括号）。 */
+function braceBody(text, openIndex) {
+  if (openIndex < 0 || text[openIndex] !== '{') return undefined;
+  let depth = 0;
+  for (let i = openIndex; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') {
+      depth--;
+      if (depth === 0) return text.slice(openIndex, i + 1);
+    }
+  }
+  return undefined;
+}
+
+function squash(text) {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 /** 纯判定：t = { pane, addMenu }（可传变异文本）。 */
 export function judge(t) {
   const problems = [];
@@ -52,13 +71,29 @@ export function judge(t) {
     const helper = slice(pane, 'private hasThirdPartyBundles(): boolean {', ['private itemContributionScope']);
     need(helper !== undefined, '✗ pane：缺少 hasThirdPartyBundles()');
     if (helper !== undefined) {
-      const body = slice(helper, '{', ['}']);
-      need(body !== undefined && body.includes('!row.official && row.enabled'),
+      const body = braceBody(helper, helper.indexOf('{'));
+      const flat = body === undefined ? '' : squash(body);
+      need(flat.includes('!row.official && row.enabled'),
         '✗ pane：hasThirdPartyBundles 未排除启用条件（停用第三方计入 → 空探针 45s）');
-      need(body !== undefined && body.includes("row.availability !== 'missing'"),
+      need(flat.includes("row.availability !== 'missing'"),
         '✗ pane：hasThirdPartyBundles 未排除 availability === missing 的第三方包');
-      need(body !== undefined && body.includes('this.bundles.some('),
+      need(flat.includes('this.bundles.some('),
         '✗ pane：hasThirdPartyBundles 未从 bundles 目录判定');
+      need(flat.includes("const found = this.bundles.some((row: DesktopPluginRow): boolean => !row.official && row.enabled && row.availability !== 'missing');"),
+        '✗ pane：hasThirdPartyBundles 判定链回退（仅计 bundles 中非官方 / 已启用 / 非 missing 的第三方包）');
+      // 缓存：只按 bundles 数组引用复用；引用变化后必须重算并写回新结果，避免永久复用旧布尔值。
+      need(pane.includes('private thirdPartyScanSource: DesktopPluginRow[] | undefined = undefined;') &&
+        pane.includes('private thirdPartyScanResult: boolean = false;'),
+        '✗ pane：hasThirdPartyBundles 缺少缓存字段（thirdPartyScanSource / thirdPartyScanResult）');
+      const cacheGuard = 'if (this.thirdPartyScanSource === this.bundles) { return this.thirdPartyScanResult; }';
+      const guardAt = flat.indexOf(cacheGuard);
+      const scanAt = flat.indexOf('this.bundles.some(');
+      need(guardAt >= 0 && !flat.includes('if (this.thirdPartyScanSource !== this.bundles)') && guardAt < scanAt,
+        '✗ pane：hasThirdPartyBundles 未以 bundles 引用相同作为缓存复用条件（目录变化仍复用旧结果）');
+      need(flat.includes('this.thirdPartyScanSource = this.bundles;'),
+        '✗ pane：hasThirdPartyBundles 未把本次 bundles 引用写入缓存（缓存无法随目录变化失效）');
+      need(flat.includes('this.thirdPartyScanResult = found;') && flat.includes('return found;'),
+        '✗ pane：hasThirdPartyBundles 未写回本次判定结果');
     }
   }
 
@@ -161,10 +196,10 @@ function main() {
 
     // 旧 hasThirdParty：只判 !official / 不计 enabled / 不计 missing
     const oldThirdParty = clone();
-    oldThirdParty.pane = oldThirdParty.pane.replace(
-      `return this.bundles.some((row: DesktopPluginRow): boolean => !row.official && row.enabled &&
+    oldThirdParty.pane = rep(oldThirdParty.pane,
+      `const found = this.bundles.some((row: DesktopPluginRow): boolean => !row.official && row.enabled &&
       row.availability !== 'missing');`,
-      `return this.bundles.some((row: DesktopPluginRow): boolean => !row.official);`);
+      `const found = this.bundles.some((row: DesktopPluginRow): boolean => !row.official);`);
     expectFail('旧 hasThirdParty：停用 / 缺失第三方也计入', oldThirdParty);
 
     const noEnabled = clone();
@@ -174,6 +209,30 @@ function main() {
     const noMissing = clone();
     noMissing.pane = rep(noMissing.pane, "row.availability !== 'missing'", 'true');
     expectFail('旧 hasThirdParty：缺失文件第三方未排除', noMissing);
+
+    const notFromBundles = clone();
+    notFromBundles.pane = rep(notFromBundles.pane, 'this.bundles.some(', 'pluginRows.some(');
+    expectFail('旧 hasThirdParty 未使用 bundles 目录判定', notFromBundles);
+
+    // 缓存失效负例：引用判断 / 写回缺失 / 永久复用旧值
+    const noCacheGuard = clone();
+    noCacheGuard.pane = rep(noCacheGuard.pane,
+      'if (this.thirdPartyScanSource === this.bundles) { return this.thirdPartyScanResult; }', '');
+    expectFail('缓存回退：hasThirdPartyBundles 每次重算丢失引用缓存', noCacheGuard);
+
+    const staleCacheGuard = clone();
+    staleCacheGuard.pane = rep(staleCacheGuard.pane,
+      'if (this.thirdPartyScanSource === this.bundles) { return this.thirdPartyScanResult; }',
+      'if (this.thirdPartyScanSource !== undefined) { return this.thirdPartyScanResult; }');
+    expectFail('缓存失效缺失：hasThirdPartyBundles 首次后永久复用旧布尔值', staleCacheGuard);
+
+    const noSourceWrite = clone();
+    noSourceWrite.pane = rep(noSourceWrite.pane, '    this.thirdPartyScanSource = this.bundles;\n', '');
+    expectFail('缓存失效缺失：hasThirdPartyBundles 未记录 bundles 引用', noSourceWrite);
+
+    const noResultWrite = clone();
+    noResultWrite.pane = rep(noResultWrite.pane, '    this.thirdPartyScanResult = found;\n', '');
+    expectFail('缓存回退：hasThirdPartyBundles 未写回判定结果', noResultWrite);
 
     // 旧无 epoch：AddMenu 缺 prop / Pane 未传 / 槽位未透传
     const noProp = clone();
@@ -214,7 +273,7 @@ function main() {
       console.error(`❌ 自检失败 ${failures.length} 项`);
       process.exit(1);
     }
-    console.log(`自检通过：${mutationCount} 个变异体全部判红（旧无门控 / 旧 hasThirdParty / 旧无 epoch / R17·20·21 回退）`);
+    console.log(`自检通过：${mutationCount} 个变异体全部判红（旧无门控 / 旧 hasThirdParty / 缓存失效 / 旧无 epoch / R17·20·21 回退）`);
     return;
   }
 

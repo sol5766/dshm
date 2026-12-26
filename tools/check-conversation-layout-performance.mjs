@@ -40,6 +40,8 @@ const methods = [
 
 async function check(code) {
   let serializations = 0;
+  let composerDisposed = 0;
+  const releasedHover = [];
   const frames = new Map();
   let timerId = 0;
   const noop = () => {};
@@ -49,7 +51,8 @@ async function check(code) {
     JSON: { stringify(data) { serializations++; return JSON.stringify(data); } },
     desktopTurnOutlineItems: (_, entries) => entries,
     setTimeout: fn => { frames.set(++timerId, fn); return timerId; },
-    clearTimeout: id => frames.delete(id), releaseDesktopHoverPointer: noop
+    clearTimeout: id => frames.delete(id),
+    releaseDesktopHoverPointer: listener => { releasedHover.push(listener); }
   });
   const p = Object.assign(new Pane(), {
     outlineWide: true, visibleTranscript: [], snapshot: {}, outlineHeight: 400,
@@ -62,7 +65,8 @@ async function check(code) {
     projectedRegionsCache: undefined, transcriptWidth: 0,
     stopSequence: { reset: noop }, closeSessionTitleContext: noop, resetComposerEnter: noop,
     cancelConversationWidth: noop, closeSessionPanelOverlay: noop, resetComposerVoiceActivity: noop,
-    closeTeamDialog: noop, cancelSlashRefresh: noop, cancelReferenceLookup: noop, scheduleComposerSync: noop
+    closeTeamDialog: noop, cancelSlashRefresh: noop, cancelReferenceLookup: noop, scheduleComposerSync: noop,
+    composer: { dispose: () => { composerDisposed++; } }, onHoverPointer: () => {}
   });
 
   // Turn order differs from visual order. Before the first anchor choose its first turn,
@@ -120,6 +124,8 @@ async function check(code) {
   p.aboutToDisappear();
   await Promise.resolve();
   assert.equal(p.nodeGeometryJson, '', 'pane teardown');
+  assert.equal(composerDisposed, 1, 'pane teardown must dispose composer');
+  assert.deepEqual(releasedHover, [p.onHoverPointer], 'pane teardown must release hover pointer');
 
   const before = 'conversation.chat.user.before';
   const key = '13:input-messageraw:id';
@@ -621,6 +627,8 @@ if (process.argv.includes('--self-test')) {
     ['this.invalidateBeforeSizes();\n    this.queueNodeLanePublish();\n  }',
       'this.invalidateBeforeSizes();\n  }', /width change must republish/],
     ['aboutToDisappear(): void {\n    this.nodePublishPending = false;', 'aboutToDisappear(): void {', /pane teardown/],
+    ['this.composer.dispose();', '', /pane teardown must dispose composer/],
+    ['releaseDesktopHoverPointer(this.onHoverPointer);', '', /pane teardown must release hover pointer/],
     ['if (!(rect.height - clipTop - clipBottom > 0)) { return; }', 'if (false) { return; }', /fully clipped row withdraws/],
     ['(previous.clipTop ?? 0) === innerClipTop && (previous.clipBottom ?? 0) === innerClipBottom', 'true',
       /clip change must republish/],

@@ -23,6 +23,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLIENT_FILE = 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js';
@@ -139,6 +140,25 @@ export function judge(t) {
     need(!managerRegion.includes(token), `✗ 安全边界：plugin-manager-slot 区域出现 "${token}"`);
   }
 
+  // 1.8 独立正文投影留白：只允许两条精准规则——
+  //     SCOPE [PATH][data-global-panel] 顶距归零；
+  //     SCOPE [PATH][data-plugin-panel]>[PATH][data-plugin-body] 上下留白归零（仅 stock page 直接子级）。
+  const slotCss = extractManagerSlotCss(managerRegion);
+  need(slotCss.length > 0, '✗ plugin-manager-slot：无法求值 PLUGIN_MANAGER_SLOT_CSS');
+  const slotRules = slotCss.split('}').map((rule) => rule.trim()).filter(Boolean).map((rule) => rule + '}');
+  const allowedRules = [
+    'SCOPE [PATH][data-global-panel]{padding-top:0!important}',
+    'SCOPE [PATH][data-plugin-panel]>[PATH][data-plugin-body]{padding-top:0!important;padding-bottom:0!important}',
+  ];
+  for (const rule of allowedRules) {
+    need(slotRules.filter((item) => item === rule).length === 1,
+      `✗ plugin-manager-slot：缺少或重复精准留白规则 "${rule}"`);
+  }
+  const unsafeLeaks = slotRules.filter((rule) =>
+    (/\[data-global-panel\]|\[data-plugin-body\]/.test(rule)) && !allowedRules.includes(rule));
+  need(unsafeLeaks.length === 0,
+    '✗ plugin-manager-slot：留白规则被扩大作用域或未保持 page 直接子级精准选择器：' + unsafeLeaks.join(' | '));
+
   // ── 2. plugin-config：观察器去抖 + 详情缓存 + 快照补扫 ────────────────────
   const configRegion = slice(text, "const MODE_PLUGIN_CONFIG = 'plugin-config';", ['const MODE_ASSISTANT_ACTIONS =']);
   need(configRegion.length > 0, '✗ plugin-config 区域缺失');
@@ -189,6 +209,23 @@ export function judge(t) {
 
 function contractCount(text, needle) {
   return needle.length === 0 ? 0 : text.split(needle).length - 1;
+}
+
+/** 求值真实 PLUGIN_MANAGER_SLOT_CSS：用占位常量替换作用域/属性名，便于按规则断言。 */
+function extractManagerSlotCss(managerRegion) {
+  const start = managerRegion.indexOf('const PLUGIN_MANAGER_SLOT_CSS = [');
+  const endMarker = "].join('');";
+  const end = start < 0 ? -1 : managerRegion.indexOf(endMarker, start);
+  if (start < 0 || end < 0) return '';
+  try {
+    return String(runInNewContext(managerRegion.slice(start, end + endMarker.length) + ';PLUGIN_MANAGER_SLOT_CSS', {
+      PLUGIN_MANAGER_SLOT_SCOPE: 'SCOPE',
+      PLUGIN_MANAGER_SLOT_PATH_ATTR: 'PATH',
+      PLUGIN_MANAGER_SLOT_ATTR: 'SLOT'
+    }));
+  } catch (error) {
+    return '';
+  }
 }
 
 function main() {
@@ -278,6 +315,35 @@ function main() {
     expectFail('旧 approval 每次重写可见属性', (src) => src.replace(
       "setAttrIfChanged(state.visibleNode, visibleAttr, '');",
       "state.visibleNode.setAttribute(visibleAttr, '');"
+    ));
+    // R363：独立正文投影留白只允许两条精准规则（缺规则 / 作用域扩大 / 非直接子级 / 漏底部归零 均判红）
+    expectFail('R363 缺少 mainPanel 顶距归零规则', (src) => src.replace(
+      "\tPLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-global-panel]{padding-top:0!important}',\n",
+      ''
+    ));
+    expectFail('R363 mainPanel 规则扩大到未打标节点', (src) => src.replace(
+      "PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-global-panel]{padding-top:0!important}',",
+      "PLUGIN_MANAGER_SLOT_SCOPE + ' [data-global-panel]{padding-top:0!important}',"
+    ));
+    expectFail('R363 pageBody 规则退回 R356 宽选择器', (src) => src.replace(
+      "'][data-plugin-panel]>[' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-body]{padding-top:0!important;padding-bottom:0!important}',",
+      "'][data-plugin-body]{padding-top:0!important;padding-bottom:0!important}',"
+    ));
+    expectFail('R363 pageBody 规则由直接子级放宽为后代', (src) => src.replace(
+      "'][data-plugin-panel]>[' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-body]",
+      "'][data-plugin-panel] [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-body]"
+    ));
+    expectFail('R363 pageBody 规则未要求 body 自身在 PATH 链', (src) => src.replace(
+      "'][data-plugin-panel]>[' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-body]",
+      "'][data-plugin-panel]>[data-plugin-body]"
+    ));
+    expectFail('R363 pageBody 规则漏掉底部归零', (src) => src.replace(
+      '{padding-top:0!important;padding-bottom:0!important}',
+      '{padding-top:0!important}'
+    ));
+    expectFail('R363 额外追加一条宽 pageBody 规则', (src) => src.replace(
+      "\tPLUGIN_MANAGER_SLOT_SCOPE + ' body{visibility:hidden!important;",
+      "\tPLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-body]{padding-top:0!important}',\n\tPLUGIN_MANAGER_SLOT_SCOPE + ' body{visibility:hidden!important;"
     ));
 
     if (failures.length > 0) {

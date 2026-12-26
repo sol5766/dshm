@@ -828,3 +828,10 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 通用设置的开关焦点环沿胶囊外缘绘制。平板实测开启、关闭两种状态的外框均保持 83 × 53 个设备像素，顶部直线段从 71 缩短至 35。仅通过键盘移动焦点，未变更用户设置。安装弹窗同步输入框聚焦描边、引导和安装源的悬停文字色及图标色，给 7 个描边按钮补上边框自身的圆角。真机对照「安装源」与「填入示例」恢复圆角，位置和尺寸不变，其他 5 个按钮由变异测试覆盖。见 `dist/acceptance/r323-verify/switch-ring-measurements.json`、`dialog-guide-fill-window.png` 与 `dialog-guide-final-window.png`。
 - 第三方页签在同窗口、同宿主的面板重建后按完整 ID 核对目录，再恢复选择和可见位置。主动切页、换宿主或目标消失时清除待恢复选择。该选择不写入磁盘，不承诺插件内部表单状态跨重建保留。平板用同一个未改包的测试插件，窗口宽度从 2240 缩至 609 个设备像素，末尾页签和对应正文保持选中。窄窗改选另一个带冒号的 ID，放宽后仍显示新页签的正文。已停用、移除本轮夹具并恢复窗口。见 `dist/acceptance/r323-verify/narrow-after-state.json`、`changed-narrow-state.json` 和 `restored-wide-state.json`。窄窗正文仍有约 48 CSS px 的额外顶距，单独跟进嵌入页面的祖先样式。
 - 9 个 ArkTS 文件检查无错误，有警告。tablet 与 default 调试构建通过，签名 HAP 类型分别为 tablet 与 2in1。平板已覆盖安装无临时夹具页面的 tablet QA 包。两处旧断言随描边语义修正，按脚本和参数去重后 83 项专项检查及自检通过，另验插件路由对照 62/62。R41 的 13 个按钮只更新定位行号，93 条既有诊断无增减。记录见 `dist/acceptance/r323-ship/final-gates.json` 和 `dist/acceptance/r354-verify/`。本批仅改 entry，未重跑 phone 和全量回归，未做物理旋转、动效及 PC 发布 Profile 验收。
+
+**R356–R357、R360–R366 插件管理正文留白及全量复核**
+
+- 收窄原生插件管理内嵌页的边距规则。原版窄窗抽屉会为顶部操作预留 48 CSS px，页面正文底部另留 48 CSS px。原生外框已经留出间距，WebView 又按目标本身高度显示，导致内容被下推和裁切。现在只在 `plugin-manager-slot` 模式、当前目标的祖先链上清除主面板顶距和插件管理页直接子级正文的上下内距。保留第三方内容、普通 WebUI、横向缩进及原生页签到正文的 32 vp 间距。使用打包样式的离线浏览器检查 16/16，通过未标记节点、同名后代及普通 WebUI 等反例。见 `dist/acceptance/r363-narrow-selector/probe-results.json`。
+- 平板 tablet QA 核对了应用实际加载的客户端脚本和原包夹具四个文件的哈希。窗口宽 2240 → 609 → 2240 个设备像素，末尾页签始终选中。滚动区顶部到同一正文标记的距离，窄窗从 164 降至 72 个设备像素，宽窗保持 72。窄窗底部按钮已完整上屏，点击后计数从 0 到 1。已停用并移除临时插件，恢复窗口。见 `dist/acceptance/r356-verify/tablet-spacing-verified.json`、`wide-verified-window.png`、`narrow-verified-window.png`。
+- [ ] **第三方页签组件状态跨重建保留。** 同一次真机验收中，窄窗点击后再放宽，页签 ID 与正文正确，插件内部计数从 1 重置为 0。需进一步核对原版在相同尺寸切换下的组件生命周期。未验证其他第三方插件的表单状态，未覆盖所有市场、详情页布局。
+- 共享核心 21,977 个成员逐项比较，只有 `dshm-native-plugin-surface/lib/client.js` 改变。单容器及 58 项资源同步通过，tablet、default、phone 调试包构建和验包通过。795 项全量回放首跑 24 项失败，新增 4 项来自两组测试及其自检。补齐会话面板销毁回放中的编辑器清理桩，按完整函数体核验第三方包筛选和缓存失效。相关 7 项复跑通过，含这 4 项，保留基线 20 项失败。未再次全量运行。见 `dist/acceptance/r364-replay/candidate-gate-delta.json` 及 `dist/acceptance/r356-ship/gate-review.json`。动效、物理旋转及 PC 发布 Profile 继续暂缓。

@@ -16696,6 +16696,10 @@ const PLUGIN_MANAGER_SLOT_CSS = [
 	PLUGIN_MANAGER_SLOT_SCOPE + ' body>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']):not([' + PLUGIN_MANAGER_SLOT_ATTR + '="plugins.item.control|cards"]){display:none!important}',
 	// 祖先链保持各自原 display（改成 block 会把 flex/grid 布局压坏，量到的宽高都不对）。
 	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']{visibility:visible!important}',
+	// 独立正文投影：页头与外留白由宿主承担，只对活动目标祖先链归零抽屉主面板顶距
+	// 与 stock pageBody 上下留白，避免窄窗正文多出 48px 顶部空白和底部双留白。
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-global-panel]{padding-top:0!important}',
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-panel]>[' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '][data-plugin-body]{padding-top:0!important;padding-bottom:0!important}',
 	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']>*:not([' + PLUGIN_MANAGER_SLOT_PATH_ATTR + ']):not([' + PLUGIN_MANAGER_SLOT_ATTR + ']){display:none!important}',
 	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_ATTR + ']{visibility:visible!important;margin:0!important;min-width:0!important;max-width:none!important}',
 	// 原版控件自己的菜单 / 对话框 / 提示 portal 到 body：显式放行，否则打开下拉就被藏掉。
