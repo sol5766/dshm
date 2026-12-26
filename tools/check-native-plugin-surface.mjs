@@ -260,7 +260,8 @@ function surfaceHandshakeFixture(source) {
       'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection',
-      'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus', 'cancelMenuHoverOpen']) + '\n} Host';
+      'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus', 'cancelMenuHoverOpen',
+      'syncDockTabMenuDelegate']) + '\n} Host';
   const bounds = Object.fromEntries(Array.from(source.matchAll(/const ([A-Z_0-9]+): number = (\d+);/g),
     match => [match[1], Number(match[2])]));
   const origin = 'https://settings.example';
@@ -288,6 +289,9 @@ function surfaceHandshakeFixture(source) {
       STATE_LOADING: 'loading', STATE_READY: 'ready', STATE_FAILED: 'failed',
       DESKTOP_WORKSPACE_SKIN_STORAGE_EVENT: 'skin-storage',
       emitter: { emit() { log.storage++; } },
+      desktopNativePluginOrigin: (value) => {
+        try { return new URL(value).origin; } catch (_) { return ''; }
+      },
       url: { URL: { parseURL: value => new URL(value) } }, hilog: { debug() {}, info() {}, warn() {} },
       setTimeout(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
       clearTimeout(id) { timers.delete(id); },
@@ -305,6 +309,10 @@ function surfaceHandshakeFixture(source) {
       revision: 1, documentEpoch: 0, surfaceHandshakeTimer: -1, surfaceHandshakeSerial: 0,
       surfaceHandshakeDeadline: 0, shareOriginalWebStorage: true, settingsStorageEpoch: -1,
       mode: 'settings', presetSection: addonId, presetSectionSent: '', presetSectionSerial: 0, timer: -1, sections: [], selected: '',
+      launchUrl: href, dockTabMenuId: '', dockTabMenuDelegate: undefined,
+      onDockTabMenuDelegate() {
+        throw new Error('handshake fixture must not publish a right-dock tab menu delegate');
+      },
       origin, shellUrl: href, surfaceState: 'loading', blankReason: '', catalogReady: false,
       controller: {
         getUrl: () => options.url ?? href,
@@ -1505,6 +1513,323 @@ function checkDock(source) {
   assert.deepEqual([...openedSnapshot.sections].map((row) => row.id), ['files', 'changes-review']);
   assert.deepEqual([...openedSnapshot.sections].map((row) => row.label), ['Original files', 'Review turn 3']);
   assert.equal(openedBoot.api.select('changes-review'), true);
+}
+
+function checkDockTabMenuR260(surface = nativeSurface, page = workspacePage) {
+  const rightDockMode = modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK;
+  const Surface = runInNewContext(stripTypeScriptTypes(
+    'class DockTabMenuSurface {\n' + projectionMethods(surface, [
+      'dockTabMenuVisible', 'applyDockTabMenuSnapshot', 'syncDockTabMenuDelegate',
+      'openDockTabMenuFromMenu', 'openDockTabMenu', 'openTabMenuScript',
+    ]) + '\n}\nDockTabMenuSurface', { mode: 'strip' }), {
+    ...modeConstants, STATE_READY: 'ready', STATE_LOADING: 'loading',
+    desktopNativePluginSurfaceMode: nativeModeFunction(surface),
+    desktopNativePluginOrigin: (value) => { try { return new URL(value).origin; } catch (_) { return ''; } },
+  }, { timeout: 1000 });
+  const makeSurface = () => {
+    const events = [];
+    const scripts = [];
+    const host = new Surface();
+    Object.assign(host, {
+      mode: rightDockMode, alive: true, readyDoc: true, controllerAttached: true,
+      surfaceState: 'loading', sessionId: 'session-A', launchUrl: 'https://client.example/plugins',
+      origin: 'https://client.example', documentEpoch: 2, revision: 7,
+      dockTabMenuId: '', dockTabMenuDelegate: undefined, notice: '',
+      onDockTabMenuDelegate(delegate, live) { events.push({ delegate, live }); },
+      controller: {
+        runJavaScript(script) {
+          scripts.push(script);
+          return new Promise(() => {});
+        },
+      },
+      current: () => false,
+    });
+    return { host, events, scripts };
+  };
+  const snapshot = (patch = {}) => ({ ready: true, sessionId: 'session-A', dockTabMenuId: 'tab-1', ...patch });
+
+  {
+    const nonRight = makeSurface();
+    nonRight.host.mode = modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
+    nonRight.host.surfaceState = 'ready';
+    nonRight.host.applyDockTabMenuSnapshot(snapshot());
+    assert.equal(nonRight.events.length, 0, 'a non-right-dock surface must not publish a tab menu delegate');
+    assert.equal(nonRight.host.dockTabMenuVisible(), false);
+  }
+
+  const { host, events, scripts } = makeSurface();
+  assert.equal(host.dockTabMenuVisible(), false);
+  host.applyDockTabMenuSnapshot(snapshot());
+  assert.equal(host.dockTabMenuId, 'tab-1');
+  assert.equal(events.length, 0, 'a surface that is not READY must not publish a tab menu delegate');
+  assert.equal(host.dockTabMenuVisible(), false);
+  assert.equal(host.openDockTabMenuFromMenu(undefined), false, 'a missing delegate must not open the menu bridge');
+  assert.equal(scripts.length, 0);
+  host.surfaceState = 'ready';
+  host.applyDockTabMenuSnapshot(snapshot());
+  assert.equal(host.dockTabMenuVisible(), true);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].live, true);
+  const first = events[0].delegate;
+  assert.equal(first.sessionId, 'session-A');
+  assert.equal(first.host, host.launchUrl);
+  assert.equal(first.key, '2:7:tab-1');
+  assert.equal(host.dockTabMenuDelegate, first);
+  host.applyDockTabMenuSnapshot(snapshot());
+  assert.equal(events.length, 1, 'an unchanged snapshot key must not republish the same delegate');
+  assert.equal(first.open(), true);
+  assert.equal(scripts.length, 1, 'delegate open must forward through the existing openDockTabMenu script');
+  assert.match(scripts[0], /api\.openTabMenu\(/);
+  assert.match(scripts[0], /"session-A"/);
+  assert.match(scripts[0], /"tab-1"/);
+  assert.equal(host.openDockTabMenu(), true, 'the old header entry must keep using the same bridge');
+  assert.equal(scripts.length, 2, 'the old header entry must not open another surface or script path');
+  assert.match(scripts[1], /api\.openTabMenu\(/);
+
+  host.applyDockTabMenuSnapshot(snapshot({ sessionId: 'session-B', dockTabMenuId: 'tab-other' }));
+  assert.equal(host.dockTabMenuId, '');
+  assert.equal(events.length, 2);
+  assert.equal(events[1].live, false);
+  assert.equal(events[1].delegate, first, 'revocation must name the exact issued delegate object');
+  assert.equal(host.dockTabMenuDelegate, undefined);
+  assert.equal(first.open(), false, 'a revoked delegate object must stay dead');
+  assert.equal(scripts.length, 2);
+  host.applyDockTabMenuSnapshot(snapshot({ ready: false }));
+  assert.equal(host.dockTabMenuId, '');
+  assert.equal(events.length, 2, 'a not-ready snapshot must not publish a delegate');
+  host.applyDockTabMenuSnapshot(snapshot());
+  assert.equal(events.length, 3);
+  const second = events[2].delegate;
+  assert.equal(events[2].live, true);
+  assert.notEqual(second, first);
+
+  const expectReissue = (label, mutate, expectedKey, expectedSession = 'session-A', expectedHost = host.launchUrl) => {
+    const previous = host.dockTabMenuDelegate;
+    const beforeEvents = events.length;
+    const beforeScripts = scripts.length;
+    mutate();
+    assert.equal(previous.open(), false, label + ' must reject the stale delegate open');
+    assert.equal(scripts.length, beforeScripts, label + ' must not run the menu script for a stale delegate');
+    host.syncDockTabMenuDelegate();
+    assert.equal(events.length, beforeEvents + 2, label + ' must revoke the old object and publish a new one');
+    assert.equal(events[beforeEvents].live, false);
+    assert.equal(events[beforeEvents].delegate, previous, label + ' revocation must name the exact issued object');
+    assert.equal(events[beforeEvents + 1].live, true);
+    const next = events[beforeEvents + 1].delegate;
+    assert.notEqual(next, previous);
+    assert.equal(next.key, expectedKey);
+    assert.equal(next.sessionId, expectedSession);
+    assert.equal(next.host, expectedHost);
+    assert.equal(host.dockTabMenuDelegate, next);
+    assert.equal(previous.open(), false);
+    assert.equal(next.open(), true);
+    assert.equal(scripts.length, beforeScripts + 1);
+    assert.match(scripts[scripts.length - 1], /api\.openTabMenu\(/);
+    assert.match(scripts[scripts.length - 1], new RegExp(JSON.stringify(expectedSession)));
+    return next;
+  };
+
+  expectReissue('old document epoch', () => { host.documentEpoch += 1; }, '3:7:tab-1');
+  expectReissue('changed real tab id', () => { host.dockTabMenuId = 'tab-2'; }, '3:7:tab-2');
+
+  const beforeHost = events.length;
+  const scriptsBeforeHost = scripts.length;
+  host.launchUrl = 'https://other.example/plugins';
+  assert.equal(host.dockTabMenuDelegate.open(), false, 'a changed host must reject delegate open');
+  assert.equal(scripts.length, scriptsBeforeHost);
+  host.syncDockTabMenuDelegate();
+  assert.equal(events.length, beforeHost + 1, 'an origin/host mismatch must revoke without publishing');
+  assert.equal(events[beforeHost].live, false);
+  assert.equal(host.dockTabMenuDelegate, undefined);
+  host.launchUrl = 'https://client.example/plugins';
+  host.syncDockTabMenuDelegate();
+  assert.equal(events.length, beforeHost + 2);
+  assert.equal(events[beforeHost + 1].live, true);
+  const restoredHost = events[beforeHost + 1].delegate;
+  assert.equal(restoredHost.host, 'https://client.example/plugins');
+  assert.equal(restoredHost.open(), true);
+  assert.equal(scripts.length, scriptsBeforeHost + 1);
+  const latest = expectReissue('changed surface session', () => { host.sessionId = 'session-B'; },
+    '3:7:tab-2', 'session-B');
+  const beforeMode = events.length;
+  host.mode = modeConstants.DESKTOP_NATIVE_PLUGIN_MODE_SETTINGS;
+  host.syncDockTabMenuDelegate();
+  assert.equal(events.length, beforeMode + 1);
+  assert.equal(events[beforeMode].live, false);
+  assert.equal(events[beforeMode].delegate, latest);
+  assert.equal(host.dockTabMenuDelegate, undefined);
+  assert.equal(host.dockTabMenuVisible(), false);
+  host.mode = rightDockMode;
+  host.surfaceState = 'loading';
+  host.syncDockTabMenuDelegate();
+  assert.equal(events.length, beforeMode + 1, 'a not-ready surface must stay unpublished');
+
+  const Workspace = runInNewContext(stripTypeScriptTypes(
+    'class DockTabMenuWorkspace {\n' + projectionMethods(page, [
+      'dockTabMenuItems', 'acceptDockTabMenuDelegate', 'dockOriginalTabMenuLive',
+      'chooseDockOriginalTabMenu', 'cancelDockTabContextRestore',
+    ]) + '\n}\nDockTabMenuWorkspace', { mode: 'strip' }), {
+    DesktopDockKind: { PLUGIN: 'plugin', GUIDE: 'guide', TERMINAL: 'terminal', BROWSER: 'browser',
+      PLAN: 'plan', CHANGES: 'changes', CHAT: 'chat', COMPACTION: 'compaction', FILES: 'files' },
+    DesktopShortcut: { CLOSE_DOCK_TAB: 'page.close' },
+    $r: (key) => key,
+    StartupFrameCallback: class {
+      constructor(run) { this.run = run; }
+      onIdle() { this.run(); }
+    },
+  }, { timeout: 1000 });
+  const menuKey = 'app.string.desktop_native_plugin_dock_tab_menu';
+  const makeWorkspace = () => {
+    const pluginTab = { id: 'tab-plugin', kind: 'plugin', title: 'Plugin' };
+    const guideTab = { id: 'tab-guide', kind: 'guide', title: 'Guide' };
+    const pane0 = { id: 11, active: 'tab-plugin', tabs: [guideTab, pluginTab] };
+    const pane1 = { id: 12, active: 'tab-guide', tabs: [guideTab] };
+    const frames = [];
+    const opened = [];
+    const canceled = { count: 0 };
+    const delegateA = { sessionId: 'session-A', host: 'https://host.example/shell', key: '2:7:tab-plugin',
+      open() { opened.push('A'); return true; } };
+    const delegateB = { sessionId: 'session-A', host: 'https://host.example/shell', key: '2:8:tab-plugin',
+      open() { opened.push('B'); return true; } };
+    const vm = new Workspace();
+    Object.assign(vm, {
+      pageActive: true, pageVisible: true, panel: 'session', settingsOpen: false, switching: false,
+      readingFocused: true, sessionId: 'session-A', dockSessionId: 'session-A', hostUrl: delegateA.host,
+      data: { id: 'owner' }, rightDock: { expanded: true, focusedFloat: [], focus: 0, panes: [pane0, pane1] },
+      dockTabContext: undefined, dockTabContextRestore: undefined,
+      dockTabMenuBinding: undefined, dockOriginalTabMenuPending: undefined,
+      dockStoredTab: (index, id) => index === 0 && id === pluginTab.id ? pluginTab :
+        (index === 0 && id === guideTab.id ? guideTab : undefined),
+      canSplitDock: () => true,
+      dockTabMayClose: () => true,
+      startTerminalRename() {}, floatDockTab() {}, setDock() {},
+      defaultFloatRect: () => ({ x: 0, y: 0, width: 200, height: 200 }),
+      closeDockTab() {}, closeDockTabs() {},
+      cancelDockTabContextRestore() { canceled.count += 1; this.dockTabContextRestore = undefined; },
+      getUIContext: () => ({ postFrameCallback(callback) { frames.push(callback); } }),
+    });
+    return { vm, frames, opened, canceled, delegateA, delegateB, pluginTab, guideTab, pane0, pane1 };
+  };
+  const hasEntry = (state, pane, tab) => state.vm.dockTabMenuItems(pane, tab)
+    .some((row) => row.value === menuKey);
+  const entryOf = (state) => state.vm.dockTabMenuItems(0, state.pluginTab)
+    .find((row) => row.value === menuKey);
+
+  const state = makeWorkspace();
+  assert.equal(hasEntry(state, 0, state.pluginTab), false, 'no published delegate means no original tab menu entry');
+  state.vm.acceptDockTabMenuDelegate(state.delegateA, 0, state.guideTab.id, true);
+  assert.equal(state.vm.dockTabMenuBinding, undefined, 'a GUIDE tab must not publish a plugin tab menu binding');
+  state.pane0.active = state.guideTab.id;
+  state.vm.acceptDockTabMenuDelegate(state.delegateA, 0, state.pluginTab.id, true);
+  assert.equal(state.vm.dockTabMenuBinding, undefined, 'an inactive tab must not publish a plugin tab menu binding');
+  state.pane0.active = state.pluginTab.id;
+  state.vm.acceptDockTabMenuDelegate(state.delegateA, 0, state.pluginTab.id, true);
+  const bindingA = state.vm.dockTabMenuBinding;
+  assert.equal(bindingA.delegate, state.delegateA);
+  assert.equal(bindingA.paneId, state.pane0.id);
+  assert.equal(bindingA.tabId, state.pluginTab.id);
+  assert.equal(hasEntry(state, 0, state.pluginTab), true);
+  assert.equal(hasEntry(state, 0, state.guideTab), false, 'the entry must stay attached to the active plugin tab only');
+  state.vm.pageVisible = false;
+  assert.equal(hasEntry(state, 0, state.pluginTab), false, 'a hidden workspace must hide the original tab menu entry');
+  state.vm.pageVisible = true;
+  state.vm.acceptDockTabMenuDelegate(state.delegateB, 0, state.pluginTab.id, false);
+  assert.equal(state.vm.dockTabMenuBinding.delegate, state.delegateA,
+    'a stale receipt from another delegate object must not clear the current binding');
+  state.vm.acceptDockTabMenuDelegate(state.delegateB, -1, state.pluginTab.id, true);
+  state.vm.acceptDockTabMenuDelegate(state.delegateB, 0, '', true);
+  assert.equal(state.vm.dockTabMenuBinding.delegate, state.delegateA,
+    'an invalid pane index or empty tab id must not replace the accepted binding');
+
+  const openedBeforeFrame = state.opened.length;
+  state.vm.dockTabContext = { serial: 1 };
+  state.vm.dockTabContextRestore = { serial: 1 };
+  const beforeCancel = state.canceled.count;
+  entryOf(state).action();
+  assert.equal(state.vm.dockTabContext, undefined);
+  assert.equal(state.vm.dockTabContextRestore, undefined);
+  assert.equal(state.canceled.count, beforeCancel + 1);
+  assert.equal(state.vm.dockOriginalTabMenuPending, bindingA);
+  assert.equal(state.frames.length, 1, 'the original tab menu open must wait for the next frame');
+  assert.equal(state.opened.length, openedBeforeFrame);
+  state.frames.shift().onIdle(0);
+  assert.equal(state.vm.dockOriginalTabMenuPending, undefined);
+  assert.deepEqual(state.opened, ['A'], 'a live binding opens the original tab menu once after the native menu closes');
+
+  const staleReasons = [
+    ['host change', (s) => { s.vm.hostUrl = 'https://other.example/shell'; }],
+    ['empty workspace host', (s) => { s.vm.hostUrl = ''; }],
+    ['session change', (s) => { s.vm.sessionId = 'session-B'; }],
+    ['empty workspace session', (s) => { s.vm.sessionId = ''; }],
+    ['dock session mismatch', (s) => { s.vm.dockSessionId = 'session-B'; }],
+    ['pane id change', (s) => { s.pane0.id = 99; }],
+    ['active tab change', (s) => { s.pane0.active = s.guideTab.id; }],
+    ['tab removal', (s) => { s.pane0.tabs = s.pane0.tabs.filter((tab) => tab.id !== s.pluginTab.id); }],
+    ['tab kind change', (s) => { s.pluginTab.kind = 'guide'; }],
+    ['delegate session mismatch', (s) => { s.delegateA.sessionId = 'session-B'; }],
+    ['delegate host mismatch', (s) => { s.delegateA.host = 'https://other.example/shell'; }],
+  ];
+  for (const [reason, mutate] of staleReasons) {
+    const stale = makeWorkspace();
+    stale.vm.acceptDockTabMenuDelegate(stale.delegateA, 0, stale.pluginTab.id, true);
+    entryOf(stale).action();
+    assert.equal(stale.frames.length, 1);
+    mutate(stale);
+    stale.frames.shift().onIdle(0);
+    assert.deepEqual(stale.opened, [], 'next-frame recheck must reject ' + reason);
+  }
+  {
+    const hidden = makeWorkspace();
+    hidden.vm.acceptDockTabMenuDelegate(hidden.delegateA, 0, hidden.pluginTab.id, true);
+    entryOf(hidden).action();
+    hidden.vm.pageActive = false;
+    hidden.frames.shift().onIdle(0);
+    assert.deepEqual(hidden.opened, [], 'next-frame recheck must reject an inactive workspace');
+    hidden.vm.pageActive = true;
+  }
+  {
+    const cleared = makeWorkspace();
+    cleared.vm.acceptDockTabMenuDelegate(cleared.delegateA, 0, cleared.pluginTab.id, true);
+    entryOf(cleared).action();
+    cleared.vm.dockOriginalTabMenuPending = undefined;
+    cleared.frames.shift().onIdle(0);
+    assert.deepEqual(cleared.opened, [], 'a superseded pending intent must not open the original tab menu');
+  }
+  {
+    const wrongPane = makeWorkspace();
+    wrongPane.vm.acceptDockTabMenuDelegate(wrongPane.delegateA, 0, wrongPane.pluginTab.id, true);
+    wrongPane.vm.rightDock.panes = [wrongPane.pane1, wrongPane.pane0];
+    assert.equal(hasEntry(wrongPane, 0, wrongPane.pluginTab), false,
+      'the original tab menu entry must stay attached to the bound native pane');
+  }
+  {
+    const once = makeWorkspace();
+    once.vm.acceptDockTabMenuDelegate(once.delegateA, 0, once.pluginTab.id, true);
+    entryOf(once).action();
+    entryOf(once).action();
+    assert.equal(once.frames.length, 2);
+    while (once.frames.length > 0) { once.frames.shift().onIdle(0); }
+    assert.deepEqual(once.opened, ['A'],
+      'repeated clicks before the next frame must open the original tab menu at most once');
+  }
+  {
+    const live = makeWorkspace();
+    live.vm.acceptDockTabMenuDelegate(live.delegateA, 0, live.pluginTab.id, true);
+    const binding = live.vm.dockTabMenuBinding;
+    assert.equal(live.vm.dockOriginalTabMenuLive(binding), live.pane0);
+    live.vm.acceptDockTabMenuDelegate(live.delegateB, 0, live.pluginTab.id, true);
+    live.vm.acceptDockTabMenuDelegate(live.delegateA, 0, live.pluginTab.id, false);
+    assert.equal(live.vm.dockTabMenuBinding.delegate, live.delegateB,
+      'a late revoke for an older delegate object must not clear the newer binding');
+    live.vm.dockTabMenuBinding = undefined;
+    assert.equal(live.vm.dockOriginalTabMenuLive(binding), undefined,
+      'a binding record that is no longer the current object must be rejected');
+    live.vm.dockTabMenuBinding = binding;
+    live.vm.dockOriginalTabMenuPending = binding;
+    live.vm.acceptDockTabMenuDelegate(live.delegateA, 0, live.pluginTab.id, false);
+    assert.equal(live.vm.dockTabMenuBinding, undefined);
+    assert.equal(live.vm.dockOriginalTabMenuPending, undefined);
+  }
 }
 
 function checkMainPanel(source) {
@@ -13854,6 +14179,7 @@ checkUserBeforeAccessibility();
 await checkManagerCardsHandshake();
 checkGeneralExtensions(original);
 checkDock(original);
+checkDockTabMenuR260(nativeSurface, workspacePage);
 checkMainPanel(original);
 checkNativePanelTarget(original, boot, workspacePage, nativeSurface);
 checkPluginShellOwnership(workspacePage);
@@ -14870,6 +15196,31 @@ if (process.argv.includes('--self-test')) {
   const noRetry = original.replace('dock.opened = openSessionOnce(dock.sessionId);', 'dock.opened = true;');
   assert.ok(noRetry !== original, 'expected dock retry mutation anchor was not found');
   assert.throws(() => checkDock(noRetry));
+  const staleDelegate = replaceInMethod(nativeSurface,
+    'private openDockTabMenuFromMenu(issued: DesktopDockTabMenuDelegate | undefined): boolean {',
+    "this.documentEpoch + ':' + this.revision + ':' + this.dockTabMenuId !== issued.key",
+    'false');
+  assert.notEqual(staleDelegate, nativeSurface, 'expected R260 delegate epoch mutation anchor was not found');
+  assert.throws(() => checkDockTabMenuR260(staleDelegate, workspacePage),
+    /old document epoch|changed real tab id/);
+  const publishBeforeReady = replaceInMethod(nativeSurface,
+    'private syncDockTabMenuDelegate(): void {',
+    'this.surfaceState === STATE_READY && this.dockTabMenuId.length > 0 &&',
+    'this.dockTabMenuId.length > 0 &&');
+  assert.notEqual(publishBeforeReady, nativeSurface, 'expected R260 ready gate mutation anchor was not found');
+  assert.throws(() => checkDockTabMenuR260(publishBeforeReady, workspacePage), /not READY|not-ready/);
+  const noDelegateHostGuard = replaceInMethod(workspacePage,
+    'private dockOriginalTabMenuLive(binding: DesktopDockTabMenuBinding): DesktopDockPane | undefined {',
+    'binding.delegate.sessionId !== this.sessionId || binding.delegate.host !== this.hostUrl) { return undefined; }',
+    'binding.delegate.sessionId !== this.sessionId) { return undefined; }');
+  assert.notEqual(noDelegateHostGuard, workspacePage, 'expected R260 delegate host guard mutation anchor was not found');
+  assert.throws(() => checkDockTabMenuR260(nativeSurface, noDelegateHostGuard), /host change|delegate host mismatch/);
+  const ignoreNativePane = replaceInMethod(workspacePage,
+    'private dockTabMenuItems(index: number, tab: DesktopDockTab): DesktopMenuEntry[] {',
+    'this.rightDock.panes[index] === livePane) {',
+    'true) {');
+  assert.notEqual(ignoreNativePane, workspacePage, 'expected R260 native pane mutation anchor was not found');
+  assert.throws(() => checkDockTabMenuR260(nativeSurface, ignoreNativePane), /bound native pane/);
   const withoutMainEntry = original.replace('RESERVED_MAIN_KEYS.has(id) || !mainKeys.has(id)', 'RESERVED_MAIN_KEYS.has(id)');
   assert.ok(withoutMainEntry !== original, 'expected main panel registration mutation anchor was not found');
   assert.throws(() => checkMainPanel(withoutMainEntry));

@@ -978,6 +978,15 @@ function parseInputOverlaySideSize(root: Object, side: string, key: string): num
   return value;
 }
 
+/** R260：right-dock 面发给宿主原生页签菜单的只读面委托（对象身份即凭证）；换面 / 失效即撤销，旧对象 open 恒失败。 */
+export interface DesktopDockTabMenuDelegate {
+  readonly sessionId: string;
+  readonly host: string;
+  /** `documentEpoch:revision:dockTabMenuId`。 */
+  readonly key: string;
+  readonly open: () => boolean;
+}
+
 /** `snapshot()` 的归一化结果（字段缺失时一律按"未就绪"处理）。 */
 export interface DesktopNativePluginSnapshot {
   ready: boolean;
@@ -2684,6 +2693,9 @@ export struct DesktopNativePluginSurface {
   /** 行内模式失败（陈旧 id / 选择被拒 / 抛错 / `file-action:*`）：调用后即关闭。 */
   onInlineMenuFailure: (message: string) => void = (_message: string): void => {};
   onInlineMenuLegacy: () => void = (): void => {};
+  /** R260：右坞「原版页签菜单」委托发布（live=true）/ 按对象身份撤销（live=false）。 */
+  onDockTabMenuDelegate: (delegate: DesktopDockTabMenuDelegate, live: boolean) => void =
+    (_delegate: DesktopDockTabMenuDelegate, _live: boolean): void => {};
   /**
    * 通用设置原位内嵌（仅 general-extensions）：不画原生选择器 / 空态 / 加载态，透明底，
    * 高度跟随原版通用内容的自然高度；空 / 未就绪高度 0。其它模式完全忽略本开关。
@@ -2704,6 +2716,8 @@ export struct DesktopNativePluginSurface {
    * 重启 / 失败即清空，保证按钮显示的就是最近一次可信快照里的那一个页签。
    */
   @State private dockTabMenuId: string = '';
+  /** R260：当前已发布的「原版页签菜单」面委托（对象身份；撤销即置空）。 */
+  private dockTabMenuDelegate: DesktopDockTabMenuDelegate | undefined = undefined;
   /** 页面是否已经给出**可用**快照（ready=true）。未就绪时不显示"没有分区"的结论。 */
   @State private catalogReady: boolean = false;
   /** 主区 cordis 定向：目标插件的客户端半包还没注册面板（页面自会重扫，等到即可）。 */
@@ -3258,6 +3272,8 @@ export struct DesktopNativePluginSurface {
     // 双世代同时作废：此刻可能还有一次 runJavaScript 在飞。
     this.documentEpoch++;
     this.revision++;
+    // R260：卸载即撤销「原版页签菜单」委托并通知宿主按身份清空。
+    this.syncDockTabMenuDelegate();
     this.revokeComposerProjection();
     this.busy = false;
   }
@@ -5007,6 +5023,8 @@ export struct DesktopNativePluginSurface {
     this.presetSectionSent = '';
     this.selected = '';
     this.dockTabMenuId = '';
+    // R260：重启即作废已签发的「原版页签菜单」委托（旧回调不能在新文档上打开原版菜单）。
+    this.syncDockTabMenuDelegate();
     this.notice = '';
     this.menuOpen = false;
     this.menuItems = [];
@@ -8474,6 +8492,8 @@ export struct DesktopNativePluginSurface {
     this.compatShadowLoadDiag?.(`doc.ready rev=${this.revision} lite=${this.liteSettingsAttempt ? 1 : 0}` +
       ` prevState=${this.surfaceState} originOk=${this.origin.length > 0 ? 1 : 0}`);
     if (this.surfaceState !== STATE_READY) { this.surfaceState = STATE_READY; }
+    // R260：进入 READY 后立即把 right-dock 的「原版页签菜单」委托交给宿主（仅 right-dock 生效）。
+    this.syncDockTabMenuDelegate();
     this.syncCompatShadowSubscription?.();
     if (this.cordisPending) { this.cordisPending = false; }
     // 命令卡片在 ready 之前画不出来：首份 ready 快照才是卡片真正可交互的时刻。
@@ -9287,12 +9307,54 @@ export struct DesktopNativePluginSurface {
     if (this.dockTabMenuId !== tabId) {
       this.dockTabMenuId = tabId;
     }
+    // R260：活跃页签变化即撤销旧委托并按最新快照重签（未就绪 / 会话不符时清空）。
+    this.syncDockTabMenuDelegate();
   }
 
   /** 「当前页签菜单」是否出现：仅右侧坞、已就绪，且快照给过非空的活跃页签 id。 */
   private dockTabMenuVisible(): boolean {
     return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK &&
       this.surfaceState === STATE_READY && this.dockTabMenuId.length > 0;
+  }
+
+  /** R260：同上委托发布的 sync 入口；仅 right-dock 面真的 ready 且报告非空 dockTabMenuId 才发布，
+   *  会话 / host / 面代次变化或失效即撤销旧对象。 */
+  private syncDockTabMenuDelegate(): void {
+    const ready: boolean = this.alive && this.readyDoc && this.controllerAttached &&
+      desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK &&
+      this.surfaceState === STATE_READY && this.dockTabMenuId.length > 0 &&
+      this.sessionId.length > 0 && this.launchUrl.length > 0 && this.origin.length > 0 &&
+      this.origin === desktopNativePluginOrigin(this.launchUrl);
+    const key: string = this.documentEpoch + ':' + this.revision + ':' + this.dockTabMenuId;
+    const current: DesktopDockTabMenuDelegate | undefined = this.dockTabMenuDelegate;
+    if (ready && current !== undefined && current.sessionId === this.sessionId &&
+      current.host === this.launchUrl && current.key === key) {
+      return;
+    }
+    if (current !== undefined) {
+      this.dockTabMenuDelegate = undefined;
+      this.onDockTabMenuDelegate(current, false);
+    }
+    if (!ready) { return; }
+    const issued: DesktopDockTabMenuDelegate = {
+      sessionId: this.sessionId,
+      host: this.launchUrl,
+      key: key,
+      open: (): boolean => this.openDockTabMenuFromMenu(issued)
+    };
+    this.dockTabMenuDelegate = issued;
+    this.onDockTabMenuDelegate(issued, true);
+  }
+
+  /** R260：面委托 open 闭包；复核当前对象 / 会话 / host / epoch / 真实 dockTabMenuId 后复用既有 open 守卫与桥。 */
+  private openDockTabMenuFromMenu(issued: DesktopDockTabMenuDelegate | undefined): boolean {
+    if (issued === undefined || this.dockTabMenuDelegate !== issued || this.sessionId.length === 0 ||
+      this.sessionId !== issued.sessionId || this.launchUrl !== issued.host ||
+      this.dockTabMenuId.length === 0 ||
+      this.documentEpoch + ':' + this.revision + ':' + this.dockTabMenuId !== issued.key) {
+      return false;
+    }
+    return this.openDockTabMenu();
   }
 
   /**
@@ -9315,12 +9377,13 @@ export struct DesktopNativePluginSurface {
   }
 
   /**
-   * 右侧坞标题行的「当前页签菜单」：把最近一次受验证快照里的活跃页签 id 交回原版页面，
-   * 由页面自己的 `openTabMenu` 打开原版菜单；这里只转发，不重算 id、不加代理。
+   * 右侧坞标题行的「当前页签菜单」/ 原生右坞页签菜单的「原版页签菜单」：把最近一次受验证快照里的
+   * 活跃页签 id 交回原版页面，由页面自己的 `openTabMenu` 打开原版菜单；这里只转发，不重算 id、不加代理。
+   * R260：返回是否已转发（失败 / 未就绪时 false）。
    */
-  private openDockTabMenu(): void {
+  private openDockTabMenu(): boolean {
     if (!this.alive || !this.readyDoc || !this.dockTabMenuVisible() || this.dockTabMenuId.length === 0) {
-      return;
+      return false;
     }
     const tabId: string = this.dockTabMenuId;
     const run: number = this.revision;
@@ -9340,6 +9403,7 @@ export struct DesktopNativePluginSurface {
       }
       this.notice = this.text($r('app.string.desktop_native_plugin_surface_select_failed'));
     });
+    return true;
   }
 
   /** 原生行是否可见：页面投影有行且没有原版浮层盖住，或页面明确说菜单打开。 */
@@ -9955,6 +10019,8 @@ export struct DesktopNativePluginSurface {
     this.originalFallbackOnce = false;
     this.resetCommandMenuSearchLocal();
     this.surfaceState = STATE_FAILED;
+    // R260：失败即撤销并清掉已签发的「原版页签菜单」委托。
+    this.syncDockTabMenuDelegate();
     this.cancelInputOverlayRecovery(true);
     this.withdrawMeasuredSlots();
     if ((this.userSlotMode() || this.fileViewerMode() || this.inlineActionMenuMode()) && !this.closedOnce) {
@@ -11761,6 +11827,8 @@ export struct DesktopNativePluginSurface {
         this.inlineMenuActionConsumed = false;
         this.inlineMenuRowsEmitted = [];
         this.surfaceState = STATE_LOADING;
+        // R260：新文档开始加载即撤销旧面的「原版页签菜单」委托。
+        this.syncDockTabMenuDelegate();
         this.beginSurfaceHandshake(event.url);
       })
       .onPageEnd((event: OnPageEndEvent): void => {

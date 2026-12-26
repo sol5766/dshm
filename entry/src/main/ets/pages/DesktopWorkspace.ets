@@ -67,6 +67,7 @@ import { DESKTOP_FEEDBACK_FADE_MS, DESKTOP_FEEDBACK_FAILURE_HOLD_MS, DESKTOP_FEE
 import type { DesktopSessionFeedbackNotice } from '../desktop/DesktopSessionFeedbackToast';
 import { DesktopHostActions, desktopHostItems, desktopHostProblem } from '../desktop/DesktopHostActions';
 import type { DesktopNativePluginMenuItem } from '../desktop/DesktopNativePluginSurface';
+import type { DesktopDockTabMenuDelegate } from '../desktop/DesktopNativePluginSurface';
 import type { DesktopNativePluginSection } from '../desktop/DesktopNativePluginSurface';
 import { bundledPanelClientEnabled, desktopBundledPanelRows, verifiesBundledPanelClient } from '../desktop/DesktopBundledPanels';
 import type { DesktopNativeSidebarPanelSlot } from '../desktop/DesktopNativePluginSurface';
@@ -495,6 +496,13 @@ interface DesktopDockTabContext extends DesktopDockTabTarget {
 interface DesktopDockTabMenuRow {
   item: DesktopMenuEntry;
   reserveIcon: boolean;
+}
+
+/** R260：右坞活动 PLUGIN 页签「原版页签菜单」的父端单份记录（delegate 对象身份即凭证，菜单建立时捕获）。 */
+interface DesktopDockTabMenuBinding {
+  readonly delegate: DesktopDockTabMenuDelegate;
+  readonly paneId: number;
+  readonly tabId: string;
 }
 
 interface DesktopSidebarMenuItem extends DesktopMenuEntry {
@@ -2114,6 +2122,10 @@ struct DesktopWorkspace {
   private dockTabContextSerial: number = 0;
   @State private dockTabContext?: DesktopDockTabContext = undefined;
   private dockTabContextRestore?: DesktopDockTabContext = undefined;
+  /** R260：右坞活动 PLUGIN 页签「原版页签菜单」的单份委托记录（只认最新发布的委托对象）。 */
+  private dockTabMenuBinding?: DesktopDockTabMenuBinding = undefined;
+  /** R260：原生页签菜单收起后再打开原版菜单的单次意图（与记录对象身份一致）。 */
+  private dockOriginalTabMenuPending?: DesktopDockTabMenuBinding = undefined;
   private readonly agentTerminals = new DesktopAgentTerminalInventory();
   private agentTerminalSession: string = '';
   private stopAgentTerminals?: () => void;
@@ -2506,6 +2518,9 @@ struct DesktopWorkspace {
     this.terminalRename = undefined;
     this.dockTabContext = undefined;
     this.cancelDockTabContextRestore();
+    // R260：销毁即清空「原版页签菜单」委托记录与待打开意图（旧委托对象随面卸载自动失效）。
+    this.dockTabMenuBinding = undefined;
+    this.dockOriginalTabMenuPending = undefined;
     this.clearAgentTerminalWatch();
     this.cordisRestore = undefined;
     this.scheduleRestore = undefined;
@@ -17131,6 +17146,16 @@ struct DesktopWorkspace {
     items.push({ value: $r('app.string.desktop_frame_dock_float_panel'), action: guarded((): void => {
       this.floatDockTab(index, tab.id, this.defaultFloatRect());
     }) });
+    // R260：只给该 pane 内活动的 PLUGIN 页签、且同一 right-dock 面仍发布着有效委托时追加
+    // 原版页签菜单入口；其余情况 items 保持原样（不改其它原生页签的项目和样式）。
+    const binding = this.dockTabMenuBinding;
+    const livePane = binding !== undefined ? this.dockOriginalTabMenuLive(binding) : undefined;
+    if (binding !== undefined && livePane !== undefined && index >= 0 &&
+      anchor.kind === DesktopDockKind.PLUGIN && anchor.id === binding.tabId &&
+      this.rightDock.panes[index] === livePane) {
+      items.push({ value: $r('app.string.desktop_native_plugin_dock_tab_menu'),
+        action: (): void => { this.chooseDockOriginalTabMenu(binding); } });
+    }
     const tabs = this.rightDock.panes[index]?.tabs ?? [];
     const position = tabs.findIndex((item: DesktopDockTab): boolean => item.id === tab.id);
     const close = this.dockTabMayClose(index, anchor);
@@ -17238,6 +17263,8 @@ struct DesktopWorkspace {
     if (!this.isDockTabContext(pane, tab)) {
       const owner = this.data;
       this.cancelDockTabContextRestore();
+      // R260：新的原生页签菜单打开前取消未落地的「原版页签菜单」意图，原版与原生菜单不叠开。
+      this.dockOriginalTabMenuPending = undefined;
       this.dockTabContext = { session: this.sessionId, pane: pane, tab: tab,
         serial: ++this.dockTabContextSerial, offset: offset, paneId: paneState.id,
         host: this.hostUrl, owner: owner, actions: owner?.actions, layout: this.rightDock,
@@ -17248,6 +17275,56 @@ struct DesktopWorkspace {
 
   private cancelDockTabContextRestore(): void {
     this.dockTabContextRestore = undefined;
+  }
+
+  /** R260：收面委托发布 / 撤销：live 记录关联 pane.id 与 native tab；撤销仅按对象身份清同一份记录。 */
+  private acceptDockTabMenuDelegate(delegate: DesktopDockTabMenuDelegate, pane: number, tabId: string,
+    live: boolean): void {
+    if (!live) {
+      if (this.dockTabMenuBinding?.delegate === delegate) {
+        this.dockTabMenuBinding = undefined;
+        this.dockOriginalTabMenuPending = undefined;
+      }
+      return;
+    }
+    const paneState: DesktopDockPane | undefined =
+      pane >= 0 && pane < this.rightDock.panes.length ? this.rightDock.panes[pane] : undefined;
+    if (paneState === undefined || tabId.length === 0 || paneState.active !== tabId ||
+      !paneState.tabs.some((tab: DesktopDockTab): boolean =>
+        tab.id === tabId && tab.kind === DesktopDockKind.PLUGIN)) {
+      return;
+    }
+    this.dockOriginalTabMenuPending = undefined;
+    this.dockTabMenuBinding = { delegate: delegate, paneId: paneState.id, tabId: tabId };
+  }
+
+  /** R260：显示 / 点击共用的最新状态复核：只认当前记录对象，校验可见性、session/host、活动 pane 与 PLUGIN tab。 */
+  private dockOriginalTabMenuLive(binding: DesktopDockTabMenuBinding): DesktopDockPane | undefined {
+    if (this.dockTabMenuBinding !== binding || !this.pageActive || !this.pageVisible ||
+      this.panel !== 'session' || this.settingsOpen || this.switching || !this.readingFocused ||
+      !this.rightDock.expanded || this.rightDock.focusedFloat.length > 0) { return undefined; }
+    if (this.sessionId.length === 0 || this.dockSessionId !== this.sessionId || this.hostUrl.length === 0 ||
+      binding.delegate.sessionId !== this.sessionId || binding.delegate.host !== this.hostUrl) { return undefined; }
+    const pane: DesktopDockPane | undefined =
+      this.rightDock.panes.find((item: DesktopDockPane): boolean => item.id === binding.paneId);
+    if (pane === undefined || pane.active !== binding.tabId) { return undefined; }
+    const tab: DesktopDockTab | undefined =
+      pane.tabs.find((item: DesktopDockTab): boolean => item.id === binding.tabId);
+    return tab !== undefined && tab.kind === DesktopDockKind.PLUGIN ? pane : undefined;
+  }
+
+  /** R260：选中「原版页签菜单」：先收起原生菜单，下一帧按最新状态与对象身份复核后调用面 open 闭包。 */
+  private chooseDockOriginalTabMenu(binding: DesktopDockTabMenuBinding): void {
+    if (this.dockOriginalTabMenuLive(binding) === undefined) { return; }
+    this.dockTabContext = undefined;
+    this.cancelDockTabContextRestore();
+    this.dockOriginalTabMenuPending = binding;
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (this.dockOriginalTabMenuPending !== binding) { return; }
+      this.dockOriginalTabMenuPending = undefined;
+      if (this.dockOriginalTabMenuLive(binding) === undefined) { return; }
+      binding.delegate.open();
+    }));
   }
 
   private requestDockTabFocus(key: string): boolean {
@@ -17991,7 +18068,10 @@ struct DesktopWorkspace {
       // 只在活动槽里建 WebView：非活动页签由 DockPane 整列跳过，避免多份沙箱页常驻。
       DesktopNativePluginSurface({ launchUrl: this.hostUrl, mode: DESKTOP_NATIVE_PLUGIN_MODE_RIGHT_DOCK,
         sessionId: this.sessionId, compact: this.workbenchWidth < 768,
-        onClose: (): void => { this.closeDockTab(index, tab.id); } })
+        onClose: (): void => { this.closeDockTab(index, tab.id); },
+        onDockTabMenuDelegate: (delegate: DesktopDockTabMenuDelegate, live: boolean): void => {
+          this.acceptDockTabMenuDelegate(delegate, index, tab.id, live);
+        } })
         .width('100%').height('100%')
     } else if (tab.kind === DesktopDockKind.PLAN) {
       DesktopPlanPreviewPane({ host: this.data?.actions, sessionId: tab.sourceSessionId ?? this.sessionId,

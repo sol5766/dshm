@@ -654,3 +654,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 
 - 隔离普通 WebUI 的权限药丸菜单两行均高 34 CSS px，当前档在前置权限图标后尾随勾，另一档只画前置图标。平板旧菜单行高 91 设备 px，最终两行均 65 设备 px 且仅 workspace-write 为 selected；风险确认首焦落未勾选的 acknowledgement，confirm 保持禁用，Esc 收起后档位不变。
 - 保留权限/确认及工作区档本机命令不可用提示的原守卫；tablet/default 调试构建与 11 项针对门禁通过。物理旋转与 PC 发布 Profile 按例跳过。证据见 `dist/acceptance/20261226-r259-permission-menu/REPORT.md`。
+
+**R260 原生活动插件页签的原版菜单入口**
+
+- 原生 right-dock 面就绪且报告实际活跃原版页签时，活动插件页签的右键与更多菜单提供「当前页签菜单」：先收起原生菜单，经委托对象身份、session、host、窗口面与文档复核，在既有原版 WebView 打开原版结构化菜单与合成插件 JSX 行；不新建 WebView，原入口保留。
+- 平板同一 right-dock 面合成插件 JSX 行可见，点按后控件内出现反馈；切到普通原生文件页签后右键仍为 5 条原生行，无原版入口与 JSX 行。隔离浏览器点击原版菜单的 JSX 行后读到其本地反馈。
+- 双栏与浮动宿主、迟注册与切换原版页签的可见性、宽窄窗定位仍待取证。tablet/default 调试构建通过，平板只覆盖安装入口 HAP。物理旋转与 PC 发布 Profile 按例跳过。证据见 `dist/acceptance/20261226-r260-original-dock-menu/REPORT.md`。
