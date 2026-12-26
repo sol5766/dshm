@@ -9628,57 +9628,35 @@ export struct MobileShell {
     .alignItems(VerticalAlign.Center)
   }
 
-  /** 任务页：精简布局，仅保留标题、状态、分区计数与关键行信息。 */
+  /** 任务页：无会话时只展示空态图标与描述；有任务时展示分区计数与关键行信息。 */
   @Builder
   TasksTab() {
     Stack({ alignContent: Alignment.TopStart }) {
-    List({ scroller: this.tasksScroller }) {
-      ListItem() {
-        Column({ space: 14 }) {
-          Row() {
-            Column({ space: 2 }) {
-              Text('任务')
-                .fontSize(28)
-                .fontWeight(700)
-                .letterSpacing(-0.3)
-                .fontColor(Light.TEXT)
-              Text('后台会话与子智能体')
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            Blank()
-            Text(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? '运行中' : '空闲')
-              .fontSize(12)
-              .fontWeight(500)
-              .fontColor(this.taskRunningCount + this.taskActiveSubagentCount > 0 ? Light.SUCCESS : Light.TEXT_SECONDARY)
-          }
-          .width('100%')
-          .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-          .alignItems(VerticalAlign.Center)
-
-          this.StatusHint()
-        }
-        .width('100%')
-        .padding({ bottom: 14 })
+    if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
+      Column({ space: 14 }) {
+        SymbolGlyph($r('sys.symbol.list_bullet_square_fill'))
+          .fontSize(60)
+          .fontColor([Light.TEXT_TERTIARY])
+        Text('无运行中会话、子智能体')
+          .fontSize(14)
+          .fontColor(Light.TEXT_SECONDARY)
       }
-      if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
+      .width('100%')
+      .height('100%')
+      .padding({ left: 24, right: 24, bottom: 96 })
+      .alignItems(HorizontalAlign.Center)
+      .justifyContent(FlexAlign.Center)
+    } else {
+    List({ scroller: this.tasksScroller }) {
+      if (this.notice.length > 0) {
         ListItem() {
-          Column({ space: 6 }) {
-            Text('当前没有运行中的任务')
-              .fontSize(14)
-              .fontWeight(500)
-              .fontColor(Light.TEXT)
-            Text('会话开始运行或委派子智能体后，会实时显示在这里。')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .textAlign(TextAlign.Center)
+          Column() {
+            this.StatusHint()
           }
           .width('100%')
-          .padding({ left: 16, right: 16, top: 28, bottom: 28 })
-          .alignItems(HorizontalAlign.Center)
+          .padding({ bottom: 14 })
         }
-      } else {
+      }
         ListItem() {
           Column() {
             this.TaskSectionHeader('run')
@@ -9764,7 +9742,6 @@ export struct MobileShell {
           }
         }
       }
-    }
     .width('100%')
     .height('100%')
     .padding({ left: 16, right: 16 })
@@ -9781,6 +9758,7 @@ export struct MobileShell {
     })
     if (this.tasksScrolled) {
       this.TopGlassOverlay()
+    }
     }
     }
     .width('100%')
@@ -10795,25 +10773,6 @@ export struct MobileShell {
   MeTab() {
     Stack({ alignContent: Alignment.TopStart }) {
       List({ scroller: this.meScroller }) {
-        ListItem() {
-          Column() {
-        Column({ space: 4 }) {
-          Text('我的')
-            .fontSize(28)
-            .fontWeight(700)
-            .letterSpacing(-0.2)
-            .fontColor(Light.TEXT)
-          Text('外观、模型与连接设置')
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
-        }
-        .width('100%')
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 4, top: 4, bottom: 2 })
-          }
-          .width('100%')
-          .padding({ bottom: 16 })
-        }
         ListItem() {
           Column() {
         // 账号管理放最上方，主机与连接信息统一收进同一张简洁卡片
