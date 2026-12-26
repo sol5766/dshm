@@ -174,6 +174,8 @@ export function judge(sources) {
     need(/\.borderRadius\(Radius\.S\)/.test(trigger), '触发器圆角不是 radius-sm（Radius.S = 8）');
     need(/dsh_queue_chevron_down_outline[\s\S]*?\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(trigger),
       'chevron 未取 label-caption 色（desktop_surface_label_caption，HeroShell.module.css:197-200）');
+    need(/dsh_queue_chevron_down_outline[\s\S]*?\.width\(12\)\.height\(12\)/.test(trigger) && !trigger.includes('.rotate('),
+      '首页触发器 chevron 应为 12vp 且保持朝下（HeroShell 展开态仅改变 hover 色，不得随 opened 旋转）');
     need(/\.backgroundColor\(this\.opened \|\| \(this\.hovered && this\.canOpen\(\)\) \?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(trigger),
       '触发器背景不是 opened||hovered → desktop_surface_hover（WebUI `[aria-expanded]` / `:hover:not(:disabled)` = interactive-bg-hover）');
     need(/\.onHover\(\(hovered: boolean\): void => \{ this\.hovered = hovered && this\.canOpen\(\); \}\)/.test(trigger),
@@ -318,6 +320,9 @@ export function selfTest(sources) {
       '.fontColor($r(\'app.color.desktop_surface_label_primary\')).flexShrink(1)\n          .maxLines(1)')],
     ['chevron 丢 caption 色', () => mutate(sources,
       ".colorFilter($r('app.color.desktop_surface_label_caption'))\n", '')],
+    ['首页触发器 chevron 随展开旋转', () => mutate(sources,
+      ".colorFilter($r('app.color.desktop_surface_label_caption'))\n          .accessibilityLevel('no')",
+      ".colorFilter($r('app.color.desktop_surface_label_caption'))\n          .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')")],
     ['触发器背景回 workspace_selection 且无 hover', () => mutate(sources,
       ".backgroundColor(this.opened || (this.hovered && this.canOpen()) ?\n        $r('app.color.desktop_surface_hover') : Color.Transparent)",
       ".backgroundColor(this.opened ? $r('app.color.workspace_selection') : Color.Transparent)")],

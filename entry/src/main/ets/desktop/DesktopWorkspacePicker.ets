@@ -526,7 +526,7 @@ export struct DesktopWorkspacePicker {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
           .colorFilter($r('app.color.desktop_surface_label_caption'))
-          .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')
+          .accessibilityLevel('no')
       }
     }.key('desktopWorkspaceLandingPicker').id('desktopWorkspaceLandingPicker')
       .constraintSize({ minHeight: WORKSPACE_PICKER_MIN_HEIGHT, maxWidth: WORKSPACE_PICKER_MAX_WIDTH })
