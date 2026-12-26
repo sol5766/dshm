@@ -10,7 +10,9 @@ import {
 import { DesktopArtifactFileOpenButton } from './DesktopArtifactFileOpenButton';
 import { desktopFileTypeIcon } from './DesktopFileType';
 import { DesktopHostActions } from './DesktopHostActions';
-import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
+import { DesktopMenuRow } from './DesktopMenuList';
+import { desktopMenuOptions } from './DesktopMenuOptions';
+import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
 import { DesktopFileContextAction, DesktopFileContextItem, desktopFileContextCopyPath,
   desktopFileContextPathItems, desktopFileContextTransferItems } from './DesktopFileContextModel';
 import { desktopMarkdownFileMenuIcon, desktopMarkdownFileMenuTitle,
@@ -249,10 +251,11 @@ export struct DesktopArtifactsPane {
   }
 
   private deliveryMenuOptions(file: DesktopDeliveredFile): ContextMenuOptions {
+    // 交付文件右键走 MenuOverlay 默认 Menu（未传 compact）：外框取 --dsw-radius-lg（16vp）。
     const material = desktopMenuOptions(Placement.BottomLeft).systemMaterial;
     const menu = this.deliveryContext;
-    if (menu === undefined || menu.file.id !== file.id) { return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS, systemMaterial: material }; }
-    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS, systemMaterial: material, offset: menu.offset,
+    if (menu === undefined || menu.file.id !== file.id) { return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG, systemMaterial: material }; }
+    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG, systemMaterial: material, offset: menu.offset,
       onDisappear: (): void => { this.finishDeliveryContext(menu.generation); } };
   }
 
@@ -280,30 +283,27 @@ export struct DesktopArtifactsPane {
   }
 
   @Builder
-  private DeliveryMenuItem(action: DesktopFileContextAction, enabled: boolean) {
-    MenuItem({ content: desktopMarkdownFileMenuTitle(action), startIcon: desktopMarkdownFileMenuIcon(action) })
-      .key('desktopDeliveryFileContext-' + action).enabled(enabled)
-      .onChange((_selected: boolean): void => { this.deliveryAction = action; })
+  private DeliveryMenuItem(action: DesktopFileContextAction, enabled: boolean, separatorBefore: boolean) {
+    DesktopMenuRow({
+      label: desktopMarkdownFileMenuTitle(action), icon: desktopMarkdownFileMenuIcon(action),
+      rowEnabled: enabled, separatorBefore: separatorBefore, rowId: 'desktopDeliveryFileContext-' + action,
+      onChoose: (): void => { this.deliveryAction = action; }
+    })
   }
 
   @Builder
   private DeliveryMenu() {
     Menu() {
-      MenuItemGroup() {
-        ForEach(desktopFileContextPathItems(false, this.deliveryNativeAvailable(), !!this.deliveryContext?.absolutePath,
-          !!this.deliveryContext?.copyPath), (item: DesktopFileContextItem): void => {
-          this.DeliveryMenuItem(item.action, item.enabled)
-        }, (item: DesktopFileContextItem): string => item.action)
-      }
-      MenuItemGroup() {
-        ForEach(desktopFileContextTransferItems(mimeTypeForName(this.deliveryContext?.file.path ?? '').startsWith('image/'),
-          this.deliveryNativeAvailable(), this.deliveryNativeAvailable()), (item: DesktopFileContextItem): void => {
-          this.DeliveryMenuItem(item.action, item.enabled)
-        }, (item: DesktopFileContextItem): string => item.action)
-      }
-      MenuItemGroup() {
-        this.DeliveryMenuItem(DesktopFileContextAction.ADD_TO_CHAT, this.canAddReference && !!this.deliveryContext?.absolutePath)
-      }
+      ForEach(desktopFileContextPathItems(false, this.deliveryNativeAvailable(), !!this.deliveryContext?.absolutePath,
+        !!this.deliveryContext?.copyPath), (item: DesktopFileContextItem): void => {
+        this.DeliveryMenuItem(item.action, item.enabled, false)
+      }, (item: DesktopFileContextItem): string => item.action)
+      ForEach(desktopFileContextTransferItems(mimeTypeForName(this.deliveryContext?.file.path ?? '').startsWith('image/'),
+        this.deliveryNativeAvailable(), this.deliveryNativeAvailable()), (item: DesktopFileContextItem, index: number): void => {
+        this.DeliveryMenuItem(item.action, item.enabled, index === 0)
+      }, (item: DesktopFileContextItem): string => item.action)
+      this.DeliveryMenuItem(DesktopFileContextAction.ADD_TO_CHAT,
+        this.canAddReference && !!this.deliveryContext?.absolutePath, true)
     }.width(216)
   }
 

@@ -9,7 +9,7 @@
  *   1. 每行 fileTarget 按行对象缓存（WeakMap），hover/选中/菜单更新不重复分配对象；
  *   2. 每行 ForEach 键按行对象 + 查询串缓存，避免无变化时整列表重拼；
  *   3. 头部菜单目标缓存 + 根尾斜杠正则常量化（不在每次调用 new RegExp）；
- *   4. 非当前菜单的 ContextMenuOptions 共享一个惰性构造的 idle 对象；
+ *   4. 非当前菜单的 ContextMenuOptions 按普通 / compact 档各共享一个惰性构造的 idle 对象；
  *   5. drawNavigator 仅在视图快照实际变化时写 @State navigatorView；
  *   6. 行为不回退：行 hover 洗色、focus ring + row.openable、other/hidden 墨色、
  *      List+ForEach+rowKey、纯文本预览单 Text（换行/不换行）。
@@ -144,17 +144,23 @@ export function judge(files) {
     /\{ key: 'root', path: '\.', name: root\.slice\(root\.lastIndexOf\('\/'\) \+ 1\) \|\| rawRoot, directory: true \} :\s*\n\s*\{ key: 'preview', path: file\.path, name: file\.name, directory: false \};/,
     'headerFileTarget 目标字段/回退名规则（|| rawRoot）被改动');
 
-  // 四、非活动菜单 ContextMenuOptions 共享 idle 缓存
+  // 四、非活动菜单 ContextMenuOptions 按普通 / compact 档共享两份 idle 缓存
   expect(problems, '字段', pane,
     /private idleFileContextOptions\?: ContextMenuOptions = undefined;/,
-    '缺少 idleFileContextOptions 惰性缓存字段');
+    '缺少 idleFileContextOptions 惰性缓存字段（普通档）');
+  expect(problems, '字段', pane,
+    /private idleFileContextCompactOptions\?: ContextMenuOptions = undefined;/,
+    '缺少 idleFileContextCompactOptions 惰性缓存字段（compact 档）');
   expect(problems, 'fileContextOptions', regions.contextOptions,
-    /const visible = this\.fileMenu;(?:\s*\n\s*\/\/[^\n]*)*\s*\n\s*if \(visible\?\.target\.key !== key\) \{\s*\n\s*if \(this\.idleFileContextOptions === undefined\) \{\s*\n\s*const idle: MenuOptions = desktopMenuOptions\(Placement\.BottomLeft\);\s*\n\s*this\.idleFileContextOptions = \{ placement: Placement\.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,\s*\n\s*systemMaterial: idle\.systemMaterial \};\s*\n\s*\}\s*\n\s*return this\.idleFileContextOptions;\s*\n\s*\}/,
-    '非当前菜单的 options 应复用同一 idle 对象，不得每次重建');
+    /const visible = this\.fileMenu;\s*\n\s*const compact = fileContextCompact\(key\);\s*\n(?:\s*\/\/[^\n]*\n)*\s*const radius = compact \? DESKTOP_MENU_RADIUS : DESKTOP_RADIUS_LG;/,
+    '半径必须随 fileContextCompact 档位切换（compact→DESKTOP_MENU_RADIUS，普通→DESKTOP_RADIUS_LG）');
   expect(problems, 'fileContextOptions', regions.contextOptions,
-    /return \{ placement: Placement\.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,\s*\n\s*systemMaterial: options\.systemMaterial, offset: visible\.offset,\s*\n\s*onDisappear: \(\): void => \{ this\.finishFileMenu\(serial\); \} \};/,
-    '当前菜单 options 的 offset / onDisappear(serial) 行为丢失');
-  if (regions.contextOptions.includes('desktopMenuOptions(Placement.BottomLeft)') === false) {
+    /if \(visible\?\.target\.key !== key\) \{\s*\n\s*const cached = compact \? this\.idleFileContextCompactOptions : this\.idleFileContextOptions;\s*\n\s*if \(cached !== undefined\) \{ return cached; \}\s*\n\s*const idle: MenuOptions = desktopMenuOptions\(Placement\.BottomLeft, radius\);\s*\n\s*const options: ContextMenuOptions = \{ placement: Placement\.BottomLeft, borderRadius: radius,\s*\n\s*systemMaterial: idle\.systemMaterial \};\s*\n\s*if \(compact\) \{ this\.idleFileContextCompactOptions = options; \} else \{ this\.idleFileContextOptions = options; \}\s*\n\s*return options;\s*\n\s*\}/,
+    '非当前菜单的 options 应按档复用两份 idle 缓存（普通 / compact），不得每次重建或混用');
+  expect(problems, 'fileContextOptions', regions.contextOptions,
+    /const options: MenuOptions = desktopMenuOptions\(Placement\.BottomLeft, radius\);\s*\n\s*const serial = visible\.serial;\s*\n\s*return \{ placement: Placement\.BottomLeft, borderRadius: radius,\s*\n\s*systemMaterial: options\.systemMaterial, offset: visible\.offset,\s*\n\s*onDisappear: \(\): void => \{ this\.finishFileMenu\(serial\); \} \};/,
+    '当前菜单 options 的位置 / 材质 / 圆角 / offset / onDisappear(serial) 行为丢失');
+  if (!/desktopMenuOptions\(Placement\.BottomLeft, radius\)/.test(regions.contextOptions)) {
     problems.push('✗ fileContextOptions 不再经 desktopMenuOptions（沉浸材质配置丢失）');
   }
 
@@ -291,25 +297,48 @@ const MUTANTS = [
     (t) => t.replace('    if (this.headerTargetKey === cacheKey && this.headerTargetValue !== undefined) { return this.headerTargetValue; }\n', '')],
   ['fileContextOptions 回退每次分配 idle 对象',
     (t) => t.replace(`    if (visible?.target.key !== key) {
-      if (this.idleFileContextOptions === undefined) {
-        const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
-        this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
-          systemMaterial: idle.systemMaterial };
-      }
-      return this.idleFileContextOptions;
+      const cached = compact ? this.idleFileContextCompactOptions : this.idleFileContextOptions;
+      if (cached !== undefined) { return cached; }
+      const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft, radius);
+      const options: ContextMenuOptions = { placement: Placement.BottomLeft, borderRadius: radius,
+        systemMaterial: idle.systemMaterial };
+      if (compact) { this.idleFileContextCompactOptions = options; } else { this.idleFileContextOptions = options; }
+      return options;
     }`,
     `    if (visible?.target.key !== key) {
-      const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft);
-      return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG, systemMaterial: idle.systemMaterial };
+      const idle: MenuOptions = desktopMenuOptions(Placement.BottomLeft, radius);
+      return { placement: Placement.BottomLeft, borderRadius: radius, systemMaterial: idle.systemMaterial };
     }`)],
+  ['fileContextOptions 双档共用同一 idle 缓存',
+    (t) => t.replace('const cached = compact ? this.idleFileContextCompactOptions : this.idleFileContextOptions;',
+      'const cached = this.idleFileContextOptions;')],
+  ['fileContextOptions 双档写回同一缓存',
+    (t) => t.replace('if (compact) { this.idleFileContextCompactOptions = options; } else { this.idleFileContextOptions = options; }',
+      'this.idleFileContextOptions = options;')],
+  ['fileContextOptions 半径不随档切换（普通也 12）',
+    (t) => t.replace('const radius = compact ? DESKTOP_MENU_RADIUS : DESKTOP_RADIUS_LG;',
+      'const radius = DESKTOP_MENU_RADIUS;')],
+  ['fileContextOptions 半径不随档切换（compact 也 16）',
+    (t) => t.replace('const radius = compact ? DESKTOP_MENU_RADIUS : DESKTOP_RADIUS_LG;',
+      'const radius = DESKTOP_RADIUS_LG;')],
   ['fileContextOptions idle 圆角回退 12',
-    (t) => t.replace(`this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,`,
-      `this.idleFileContextOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,`)],
+    (t) => t.replace(`const options: ContextMenuOptions = { placement: Placement.BottomLeft, borderRadius: radius,`,
+      `const options: ContextMenuOptions = { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,`)],
   ['fileContextOptions 当前菜单圆角回退 12',
-    (t) => t.replace(`    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_RADIUS_LG,
+    (t) => t.replace(`    return { placement: Placement.BottomLeft, borderRadius: radius,
       systemMaterial: options.systemMaterial, offset: visible.offset,`,
       `    return { placement: Placement.BottomLeft, borderRadius: DESKTOP_MENU_RADIUS,
       systemMaterial: options.systemMaterial, offset: visible.offset,`)],
+  ['fileContextOptions 当前菜单丢失 offset',
+    (t) => t.replace(`systemMaterial: options.systemMaterial, offset: visible.offset,
+      onDisappear: (): void => { this.finishFileMenu(serial); } };`,
+    `systemMaterial: options.systemMaterial,
+      onDisappear: (): void => { this.finishFileMenu(serial); } };`)],
+  ['fileContextOptions 当前菜单丢失沉浸材质',
+    (t) => t.replace(`systemMaterial: options.systemMaterial, offset: visible.offset,
+      onDisappear: (): void => { this.finishFileMenu(serial); } };`,
+    `offset: visible.offset,
+      onDisappear: (): void => { this.finishFileMenu(serial); } };`)],
   ['fileContextOptions 丢失 onDisappear',
     (t) => t.replace(`      systemMaterial: options.systemMaterial, offset: visible.offset,
       onDisappear: (): void => { this.finishFileMenu(serial); } };`,
