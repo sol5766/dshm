@@ -59,6 +59,26 @@ function need(problems, id, condition, message) {
   if (!condition) problems.push(`✗ [${id}] ${message}`);
 }
 
+/** 仅提取 desktopLauncherIconKey 的函数体与 case 映射，避免把内置命令名单混入字符串 iconKey。 */
+function launcherIconKeyBody(icons) {
+  const start = icons.indexOf('export function desktopLauncherIconKey(');
+  if (start < 0) return '';
+  const end = icons.indexOf('\n}', start);
+  return end < 0 ? '' : icons.slice(start, end + 2);
+}
+
+function launcherIconKeyCases(icons) {
+  const body = launcherIconKeyBody(icons);
+  const cases = {};
+  const pattern = /case '([^']+)':\s*\n\s*return \$r\('([^']+)'\);/g;
+  let match = pattern.exec(body);
+  while (match !== null) {
+    cases[match[1]] = match[2];
+    match = pattern.exec(body);
+  }
+  return cases;
+}
+
 function judge(sources) {
   const problems = [];
   const { commands, pane, icons, surface, workspace, client, palette } = sources;
@@ -82,6 +102,10 @@ function judge(sources) {
       commands.includes('return PLUS_MENU_ADD_ROWS.length + commandIndex;') &&
       commands.includes('return PLUS_MENU_ADD_ROWS.length + PLUS_MENU_COMMAND_ROWS.length;'),
     'desktopPlusMenuOrderIndex 位次规则缺失：Add 固定序 → Commands 固定序 → 未列名保持输入序');
+  need(problems, 'C2',
+    commands.includes('desktopPlusMenuOrderIndex(left.name) - desktopPlusMenuOrderIndex(right.name)') &&
+      !commands.includes('desktopPlusMenuOrderIndex(left.kind) - desktopPlusMenuOrderIndex(right.kind)'),
+    '空查询排序未按上游 row.name 计算位次（不得按 kind）');
 
   // ── C3 面板按 helper 分组（不得内联名单） ─────────────────────────────────────
   need(problems, 'C3',
@@ -90,8 +114,9 @@ function judge(sources) {
       /import \{[^}]*desktopPlusMenuSection[^}]*\} from '\.\/DesktopCommands'/.test(pane),
     '会话面板未从 DesktopCommands 接入 desktopPlusMenuSection');
   need(problems, 'C3',
-    pane.includes("section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),"),
-    '命令行分组未走 desktopPlusMenuSection(row.kind)：空查询分区，查询过滤回退单组标题 group');
+    pane.includes("section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),") &&
+      !pane.includes('desktopPlusMenuSection(row.kind)'),
+    '命令行分组未按上游 row.name 走 desktopPlusMenuSection：空查询分区，查询过滤回退单组标题 group');
   need(problems, 'C3',
     !pane.includes("['file', 'goal', 'plan', 'feedback'].includes(row.kind)"),
     '面板仍残留内联 Add 区名单，分组规则未收口到 helper');
@@ -133,6 +158,35 @@ function judge(sources) {
   }
   need(problems, 'C6', icons.includes('default:') && /default:\s*return undefined;/.test(icons),
     '未知命令图标未回退为 undefined（上游不显示图标，不改真实执行参数）');
+  {
+    // 上游 InputTriggerCandidateIcon 字符串联合仅为 file/folder/session；内置 file/plan/goal 图标是组件，不走字符串键。
+    const body = launcherIconKeyBody(icons);
+    const cases = launcherIconKeyCases(icons);
+    const expected = {
+      session: 'app.media.dsh_reference_session',
+      file: 'app.media.dsh_reference_file',
+      folder: 'app.media.dsh_reference_folder'
+    };
+    const keys = Object.keys(cases).sort();
+    need(problems, 'C6',
+      body.length > 0 && /default:\s*return undefined;/.test(body) &&
+        JSON.stringify(keys) === JSON.stringify(Object.keys(expected).sort()) &&
+        Object.entries(expected).every(([key, value]) => cases[key] === value),
+      '字符串 iconKey 仅允许按 ReferenceIconKind（session/file/folder）精确映射，未知键必须回退 undefined，不得误配内置字形');
+  }
+
+  {
+    // 内置行若同时带 Host 同名 iconKey（file/goal/plan），必须先按 row.kind 出内置字形：
+    // 不能让字符串键覆盖 file 的内置回形针，更不能让 goal/plan 因未知字符串键丢图。
+    const iconStart = pane.indexOf('private commandIcon(row: DesktopCommand)');
+    const iconEnd = iconStart < 0 ? -1 : pane.indexOf('\n  }', iconStart);
+    const body = iconStart < 0 || iconEnd < 0 ? '' : pane.slice(iconStart, iconEnd + 4);
+    const builtinAt = body.indexOf('const builtin: Resource | undefined = desktopLauncherIcon(row.kind);');
+    const keyAt = builtinAt < 0 ? -1 : body.indexOf('desktopLauncherIconKey(row.iconKey)', builtinAt);
+    need(problems, 'C6',
+      builtinAt > 0 && body.includes('if (builtin !== undefined) { return builtin; }') && keyAt > builtinAt,
+      '内置命令未先按 row.kind 取图标：Host 传入同名 iconKey（file/goal/plan）时不得覆盖或清空内置字形');
+  }
 
   // ── C7 名称 / 别名口径（MenuView .itemAlias） ───────────────────────────────
   need(problems, 'C7',
@@ -175,19 +229,29 @@ function judge(sources) {
   need(problems, 'C9',
     commands.includes('label: contribution.label.length > 0 ? contribution.label : contribution.name,') &&
       commands.includes("kind: 'contribution',") &&
-      pane.includes("section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),"),
+      pane.includes("section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),") &&
+      !pane.includes('desktopPlusMenuSection(row.kind)'),
     '贡献行名称未取 label ?? name，或未按 helper 收尾 Commands 区');
   // ④ 别名仅在标题与命令名（忽略大小写）不同时显示（复用 C7 比较口径）。
   need(problems, 'C9',
     pane.includes('titleText.toLowerCase() === name.toLowerCase()') &&
       pane.includes('const name: string = row.name.startsWith(\'/\') ? row.name.slice(1) : row.name;'),
     '贡献行别名口径缺失：标题与命令名不同（忽略大小写）才显示命令名');
-  // ⑤ 图标键映射：贡献行按上游 iconKey 映射，未知回退 undefined（不补图标）。
-  need(problems, 'C9',
-    pane.includes('if (row.iconKey !== undefined && row.iconKey.length > 0) {') &&
-      pane.includes('return desktopLauncherIcon(row.iconKey);') &&
-      icons.includes('default:') && /default:\s*return undefined;/.test(icons),
-    '贡献行图标键未映射，或未知图标未回退 undefined');
+  // ⑤ 图标键映射：贡献行字符串 iconKey 精确映射 session/file/folder；缺失或未知键回落插件通用图标，
+  //   不得把未知键冒充内置图标，也不得让第三方贡献行无图标。
+  {
+    const iconStart = pane.indexOf("if (row.kind === 'contribution') {");
+    const iconEnd = iconStart < 0 ? -1 : pane.indexOf('\n  }', iconStart);
+    const block = iconStart < 0 || iconEnd < 0 ? '' : pane.slice(iconStart, iconEnd + 4);
+    need(problems, 'C9',
+      block.length > 0 &&
+        block.includes('const keyed: Resource | undefined = desktopLauncherIconKey(row.iconKey);') &&
+        block.includes('if (keyed !== undefined) { return keyed; }') &&
+        block.includes("return $r('app.media.dsh_plugin_pinwheel_outline');") &&
+        !block.includes('desktopLauncherIcon(row.iconKey)') &&
+        !pane.includes('return desktopLauncherIcon(row.iconKey);'),
+      '贡献行图标键未精确映射 ReferenceIconKind，或缺失/未知键未回落插件通用图标，或未知键被误配为内置图标');
+  }
   // ⑥ checked/disabled 透传；禁用行不可点选、不承接高亮。
   need(problems, 'C9',
     pane.includes('checked: row.checked === true,') &&
@@ -244,13 +308,41 @@ function selfTestMutations(sources) {
 
   // ② 面板回退到内联分组名单：C3 判红
   push('面板命令行回退内联 Add 区名单', (src) => src.replace(
-    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),",
-    "section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command',"));
+    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),",
+    "section: ['file', 'goal', 'plan', 'feedback'].includes(row.name) ? 'add' : 'command',"));
 
-  // ②b 查询过滤仍按 Add/Commands 拆分标题：C3/C10 判红
+  // ②a 空查询排序 / 分组回退按 kind：C2/C3 判红
+  push('空查询排序改回按 kind', (src) => src.replace(
+    'desktopPlusMenuOrderIndex(left.name) - desktopPlusMenuOrderIndex(right.name)',
+    'desktopPlusMenuOrderIndex(left.kind) - desktopPlusMenuOrderIndex(right.kind)'));
+  push('面板分组改回按 kind', (src) => src.replace(
+    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),",
+    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),"));
+
+  // ②b 字符串 iconKey 误配内置 plan：C6 判红
+  push('字符串 iconKey 误配内置 plan', (src) => src.replace(
+    "    case 'session':",
+    "    case 'plan':\n      return $r('app.media.dsh_plan_mode_icon');\n    case 'session':"));
+
+  // ②c 字符串 session 映射丢失：C6 判红
+  push('字符串 session 图标映射丢失', (src) => src.replace(
+    "    case 'session':\n      return $r('app.media.dsh_reference_session');\n", ''));
+
+  // ②d 贡献行缺失/未知键回落：C9 判红
+  push('贡献行未知键回退内置桌面图标', (src) => src.replace(
+    'if (keyed !== undefined) { return keyed; }',
+    "return desktopLauncherIcon(row.iconKey);"));
+  push('第三方贡献行缺失通用图标', (src) => src.replace(
+    "      return $r('app.media.dsh_plugin_pinwheel_outline');\n", ''));
+  // ②f 内置行图标被同名 iconKey 抢先：C6 判红
+  push('内置行图标被同名 iconKey 抢先', (src) => src.replace(
+    "    const builtin: Resource | undefined = desktopLauncherIcon(row.kind);\n" +
+    "    if (builtin !== undefined) { return builtin; }\n", ''));
+
+  // ②e 查询过滤仍按 Add/Commands 拆分标题：C3/C10 判红
   push('查询过滤仍按 Add/Commands 拆分标题', (src) => src.replace(
-    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),",
-    'section: desktopPlusMenuSection(row.kind),'));
+    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),",
+    'section: desktopPlusMenuSection(row.name),'));
 
   // ②c 查询单组标题未复用 groupTitle 样式：C10 判红
   push('查询单组标题 group 未复用 groupTitle 样式', (src) => src.replace(

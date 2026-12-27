@@ -22,6 +22,10 @@ const RESOURCE_FILES = {
   darkSurface: 'entry/src/main/resources/dark/element/desktop_surface_tokens.json',
 };
 const PANE = 'entry/src/main/ets/desktop/DesktopConversationPane.ets';
+const DOCK_FILES = {
+  todoDock: 'entry/src/main/ets/desktop/DesktopTodoDock.ets',
+  queueDock: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
+};
 const EXPECTED = [
   ['desktop_surface_layer2', '#FFFFFF', '#2C2C2E',
     'design-platform.css:317,471 --dsw-specific-input-major（亮 bluish-00 白 / 暗 bluish-850 #2C2C2E）'],
@@ -169,12 +173,35 @@ function judge(texts) {
   if (!pane.includes("$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')")) {
     problems.push('✗ 提交钮非材质回退被改动（品牌主按钮保持 desktop_state_business_primary）');
   }
+  // ---- composer 栈 dock 宽度：Todo / Queue 与 GoalBar 一样由调用方扣 4×dock-inset ----
+  // TodoPanel.module.css:6-21（2×side + 4×8）、QueueDock.module.css:7-25（2×8 + padding 0 8）、
+  // GoalBar.module.css:7-15（4×8）面板上限均为卡片上限 - 32；组件内不二次扣减。
+  const composerDock = sliceOf(pane, 'private ComposerDock(inTabBar: boolean)', 'private ComposerTabBar()');
+  if (!composerDock) {
+    problems.push('✗ 未找到 ComposerDock(inTabBar: boolean) 构建函数');
+  } else {
+    const todoCall = /DesktopTodoDock\(\{[\s\S]*?\}\)/.exec(composerDock)?.[0] ?? '';
+    if (!todoCall.includes('contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET)')) {
+      problems.push('✗ 待办坞调用方宽度未扣 4×dock-inset（TodoPanel.module.css:6-21 面板上限 = 卡片上限 - 32）');
+    }
+    const queueCall = /DesktopQueueDock\(\{[\s\S]*?\}\)/.exec(composerDock)?.[0] ?? '';
+    if (!queueCall.includes('contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET)')) {
+      problems.push('✗ 队列坞调用方宽度未扣 4×dock-inset（QueueDock.module.css:7-25 面板上限 = 卡片上限 - 32）');
+    }
+  }
+  for (const [key, label] of [['todoDock', 'DesktopTodoDock'], ['queueDock', 'DesktopQueueDock']]) {
+    const dock = texts[key] ?? '';
+    if (!dock.includes('.constraintSize({ maxWidth: this.contentMaxWidth })') || /this\.contentMaxWidth\s*-/.test(dock)) {
+      problems.push(`✗ ${label} 组件内重复扣宽（调用方已按 4×dock-inset 传入，组件应直接用 contentMaxWidth，窄屏下避免负宽）`);
+    }
+  }
   return problems;
 }
 
 function load() {
   const texts = { pane: read(PANE) };
   for (const [key, rel] of Object.entries(RESOURCE_FILES)) texts[key] = read(rel);
+  for (const [key, rel] of Object.entries(DOCK_FILES)) texts[key] = read(rel);
   return texts;
 }
 
@@ -255,6 +282,18 @@ if (process.argv.includes('--self-test')) {
       "$r('app.color.desktop_composer_submit_hover') : $r('app.color.desktop_state_business_primary')",
       "$r('app.color.desktop_composer_submit_hover') : $r('sys.color.brand')"),
       /提交钮非材质回退/],
+    ['pane', (t) => t.replace('panelVisible: this.composerControlsVisible(), contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET) })',
+      'panelVisible: this.composerControlsVisible(), contentMaxWidth: this.dockContentWidth(2 * COMPOSER_DOCK_INSET) })'),
+      /待办坞调用方宽度未扣 4×dock-inset/],
+    ['pane', (t) => t.replace("DesktopQueueDock({ sessionId: this.sessionId, rows: this.snapshot?.queue ?? [],\n          contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET),",
+      "DesktopQueueDock({ sessionId: this.sessionId, rows: this.snapshot?.queue ?? [],\n          contentMaxWidth: this.dockContentWidth(2 * COMPOSER_DOCK_INSET),"),
+      /队列坞调用方宽度未扣 4×dock-inset/],
+    ['todoDock', (t) => t.replace('.constraintSize({ maxWidth: this.contentMaxWidth })',
+      '.constraintSize({ maxWidth: this.contentMaxWidth - 16 })'),
+      /DesktopTodoDock 组件内重复扣宽/],
+    ['queueDock', (t) => t.replace('.constraintSize({ maxWidth: this.contentMaxWidth })',
+      '.constraintSize({ maxWidth: this.contentMaxWidth - 16 })'),
+      /DesktopQueueDock 组件内重复扣宽/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

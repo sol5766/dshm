@@ -1159,11 +1159,16 @@ function checkSettingsNavCell(texts, problems) {
     [/fontSize\(14\)\.lineHeight\(22\)/, '字号 14 / 行高 22'],
     [/app\.color\.desktop_settings_nav_selected/, '选中底 nav_selected'],
     [/minWidth: this\.settingsCompact \? 108 : 0/, '紧凑档 minWidth 108'],
+    [/\.constraintSize\(\{ minWidth: this\.settingsCompact \? 80 : 0 \}\)\s*\n\s*\.justifyContent\(this\.settingsCompact \? FlexAlign\.Center : FlexAlign\.Start\)/, '紧凑格内容居中（内层 minWidth 80 抵扣左右内距 28）'],
   ];
   for (const [re, label] of anchors) {
     if (!re.test(text)) {
       problems.push(`✗ ${rel}：导航格缺 ${label}（WebUI \`.navCell\` 对齐锚点）`);
     }
+  }
+  const cell = bodyOfFunction(text, 'private desktopNavCell(id: string, index: number) {');
+  if (/measureText\(|compactNavCellWidth\(|navLabelMeasure\(/.test(cell)) {
+    problems.push(`✗ ${rel}：紧凑导航格应纯布局（wrapContent + minWidth），不得逐格测量/缓存宽度`);
   }
 }
 
@@ -1807,6 +1812,23 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         ".width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)",
         ".width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(44)"),
+    },
+    {
+      name: '㉜b 紧凑导航格内容不居中（WebUI .navCell justify-content:center）',
+      fileKey: 'settingsPane',
+      mutate: (text) => text.replace('FlexAlign.Center : FlexAlign.Start', 'FlexAlign.Start : FlexAlign.Start'),
+    },
+    {
+      name: '㉜c 紧凑导航格内层最小宽回 0（minWidth 108 时内容不居中）',
+      fileKey: 'settingsPane',
+      mutate: (text) => text.replace('minWidth: this.settingsCompact ? 80 : 0', 'minWidth: this.settingsCompact ? 0 : 0'),
+    },
+    {
+      name: '㉜d 紧凑导航格恢复逐格 measureText（O(n²)/冗余测量）',
+      fileKey: 'settingsPane',
+      mutate: (text) => text.replace(
+        '.justifyContent(this.settingsCompact ? FlexAlign.Center : FlexAlign.Start)',
+        '.justifyContent(this.settingsCompact ? FlexAlign.Center : FlexAlign.Start).onAreaChange((_o: Area, a: Area): void => { this.getUIContext().getMeasureUtils().measureText({ textContent: id, fontSize: 14 }); })'),
     },
     {
       name: '㉝ 紧凑页签 minWidth 回 96（WebUI 紧凑档是 108）',

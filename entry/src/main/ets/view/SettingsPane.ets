@@ -2283,6 +2283,9 @@ export struct SettingsPane {
           .fontColor($r('app.color.desktop_surface_label_primary'))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
       }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%')
+        // 紧凑格纯布局：内层最小宽 80 抵扣左右内距 28，外层 minWidth 108 时内容仍居中；不测量文本。
+        .constraintSize({ minWidth: this.settingsCompact ? 80 : 0 })
+        .justifyContent(this.settingsCompact ? FlexAlign.Center : FlexAlign.Start)
     }.width(this.settingsCompact ? LayoutPolicy.wrapContent : '100%').height(40)
       .constraintSize({ minWidth: this.settingsCompact ? 108 : 0 })
       .padding({ left: this.settingsCompact ? 14 : 12, right: this.settingsCompact ? 14 : 16 }).borderRadius(12)

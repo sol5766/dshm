@@ -241,7 +241,7 @@ export function commandCandidates(commands: DesktopCommand[], query: string, lea
       if (needle && (left.name === needle || left.alias === needle) !== (right.name === needle || right.alias === needle)) {
         return left.name === needle || left.alias === needle ? -1 : 1;
       }
-      return desktopPlusMenuOrderIndex(left.kind) - desktopPlusMenuOrderIndex(right.kind);
+      return desktopPlusMenuOrderIndex(left.name) - desktopPlusMenuOrderIndex(right.name);
     });
 }
 

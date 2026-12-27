@@ -99,7 +99,7 @@ import type { DesktopCordisCard } from './DesktopCordisCards';
 import type { DesktopCordisRuntime } from './DesktopCordisRuntime';
 import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { DesktopCommandPalette, DesktopPaletteRow } from './DesktopCommandPalette';
-import { desktopLauncherIcon } from './DesktopLauncherIcons';
+import { desktopLauncherIcon, desktopLauncherIconKey } from './DesktopLauncherIcons';
 import { activeDesktopSlash, commandCandidates, commandInvocation, desktopComposerArgumentToken,
   desktopPlusMenuSection, resolveDesktopCommand } from './DesktopCommands';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillCandidates } from './DesktopSkills';
@@ -1424,7 +1424,10 @@ export struct DesktopConversationPane {
   private paletteAnchorCatalog?: Object = undefined;
   private paletteAnchorSession: string = '';
   @State private riskPreset: string = '';
-  @State private permissionMenuOpen: boolean = false;
+  @State @Watch('permissionMenuOpenChanged') private permissionMenuOpen: boolean = false;
+  /** 权限菜单由键盘打开：行内键盘焦点沿用原版 Menu 的 hover 填充（无 2px 环）。 */
+  @State private permissionMenuKeyboard: boolean = false;
+  private permissionMenuKeyActivate: boolean = false;
   @State private sessionTitleContextOwner: string = '';
   private sessionTitleContextSerial: number = 0;
   private sessionTitleContextOffset: Position = { x: 0, y: 0 };
@@ -3384,8 +3387,18 @@ export struct DesktopConversationPane {
     this.paletteNoticeKey = '';
   }
 
+  /** 菜单收起（选择 / Esc / 外部关闭 / 会话切换）时复位键盘模态，下次打开按实际输入方式重新判定。 */
+  private permissionMenuOpenChanged(): void {
+    if (!this.permissionMenuOpen) {
+      this.permissionMenuKeyboard = false;
+      this.permissionMenuKeyActivate = false;
+    }
+  }
+
   private closePermissionChoices(): void {
     this.permissionMenuOpen = false;
+    this.permissionMenuKeyboard = false;
+    this.permissionMenuKeyActivate = false;
     if (this.palette === 'permission') {
       if (this.slashToken !== undefined) { this.dismissedDraft = this.draft.text; }
       this.closePalette();
@@ -3835,12 +3848,25 @@ export struct DesktopConversationPane {
     }
   }
 
-  /** 图标名单只在 desktopLauncherIcon 一处维护；贡献行优先按上游 iconKey 映射，未知原样返回 undefined。 */
+  /**
+   * 内置行先按 row.kind 取内置字形，Host 同时传入同名 iconKey（file/goal/plan 等）也不覆盖或清空；
+   * 其余非贡献行与贡献行再按上游 ReferenceIconKind 字符串键映射：贡献行缺失/未知键回退插件通用图标
+   * （不冒充内置字形），非贡献未知键回退 undefined。
+   */
   private commandIcon(row: DesktopCommand): Resource | undefined {
-    if (row.iconKey !== undefined && row.iconKey.length > 0) {
-      return desktopLauncherIcon(row.iconKey);
+    if (row.kind === 'contribution') {
+      if (row.iconKey !== undefined && row.iconKey.length > 0) {
+        const keyed: Resource | undefined = desktopLauncherIconKey(row.iconKey);
+        if (keyed !== undefined) { return keyed; }
+      }
+      return $r('app.media.dsh_plugin_pinwheel_outline');
     }
-    return desktopLauncherIcon(row.kind);
+    const builtin: Resource | undefined = desktopLauncherIcon(row.kind);
+    if (builtin !== undefined) { return builtin; }
+    if (row.iconKey !== undefined && row.iconKey.length > 0) {
+      return desktopLauncherIconKey(row.iconKey);
+    }
+    return undefined;
   }
 
   /** 合法 Host 命令名的面板 token 一律用 canonical name；name 不合规时退回 alias 保留中文输入兼容。 */
@@ -3922,7 +3948,7 @@ export struct DesktopConversationPane {
           title: title, detail: this.commandDetail(row),
           alias: this.commandAlias(row, title),
           icon: this.commandIcon(row),
-          section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),
+          section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),
           checked: row.checked === true,
           disabled: row.disabled === true };
       });
@@ -7448,7 +7474,7 @@ export struct DesktopConversationPane {
     return this.tabletEditor ? Math.max(16, this.typography.textSize) : this.typography.textSize;
   }
 
-  /** 药丸与菜单共用的唯一权限图标映射（本地 4 枚 permission assets）：不传 value 时取当前档，未知档返回空串。 */
+  /** 药丸触发器的权限图标映射（本地 4 枚 Medium 1.3px 资源）：不传 value 时取当前档，未知档返回空串。 */
   private permissionPillGlyph(value?: string): ResourceStr {
     const permission: string | undefined = value !== undefined ? value : this.snapshot?.permission;
     switch (permission) {
@@ -7460,10 +7486,18 @@ export struct DesktopConversationPane {
     }
   }
 
-  /** 权限菜单行图标：复用上面的唯一映射；未知档无图（undefined），由共享行按无图标处理。 */
+  /**
+   * 权限菜单行图标：原版 PermissionSelect 菜单用 Regular（1px 描边），药丸触发器用 Medium（1.3px）。
+   * 药丸资源是 Medium；菜单行单独取 Regular 资源，未知档无图（undefined），由共享行按无图标处理。
+   */
   private permissionMenuGlyph(value: string): ResourceStr | undefined {
-    const glyph: ResourceStr = this.permissionPillGlyph(value);
-    return glyph === '' ? undefined : glyph;
+    switch (value) {
+      case 'read-only': return $r('app.media.dsh_permission_read_only_regular');
+      case 'workspace-write': return $r('app.media.dsh_permission_workspace_write_regular');
+      case 'danger-full-access': return $r('app.media.dsh_permission_full_access_regular');
+      case 'auto': return $r('app.media.dsh_permission_auto_review_regular');
+      default: return undefined;
+    }
   }
 
   /** `workspace-write` 在 HarmonyOS 上没有沙箱后端（Landlock/bubblewrap 都没有），保留本机不可用后缀说明原因。 */
@@ -7520,6 +7554,8 @@ export struct DesktopConversationPane {
       reserveIcon: this.permissionMenuReserveIcon(),
       checked: row.value === current,
       badge: this.permissionMenuBadge(row.value),
+      focusRing: false,
+      focusVisible: this.permissionMenuKeyboard,
       rowId: 'desktopComposerPermissionItem-' + row.value,
       onChoose: (): void => { this.chooseFooterPermission(owner, version, row.value); }
     })
@@ -7743,7 +7779,13 @@ export struct DesktopConversationPane {
           .stateEffect(false)
           .backgroundColor(this.hoverPointer && this.hoveredControl === 'composerPermission' && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
-          .onHover((hovered: boolean): void => { this.controlHover('composerPermission', hovered); })
+          .onHover((hovered: boolean): void => {
+            this.controlHover('composerPermission', hovered);
+            if (hovered) {
+              this.permissionMenuKeyboard = false;
+              this.permissionMenuKeyActivate = false;
+            }
+          })
           .padding(this.composerPermissionPadding()).constraintSize({ maxWidth: this.composerPermissionMaxWidth() })
           .key('desktopComposerPermission')
           .accessibilityText($r('app.string.composer_permission_chip', this.permissionPillLabel()))
@@ -7753,8 +7795,22 @@ export struct DesktopConversationPane {
             const width = Math.ceil(Number(size.width));
             if (width > 0 && width !== this.composerPermissionWidth) { this.composerPermissionWidth = width; }
           })
+          .onKeyEvent((event: KeyEvent): void => {
+            if (event.type !== KeyType.Down) { return; }
+            if (this.busy || this.composerSeatReady('conversation.input.permission')) { return; }
+            if (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER ||
+              event.keyCode === KeyCode.KEYCODE_SPACE || event.keyCode === KeyCode.KEYCODE_DPAD_CENTER) {
+              this.permissionMenuKeyActivate = true;
+              this.permissionMenuKeyboard = true;
+            }
+          })
           .onClick((): void => {
             if (this.busy || this.composerSeatReady('conversation.input.permission')) { return; }
+            if (this.permissionMenuKeyActivate) {
+              this.permissionMenuKeyActivate = false;
+            } else {
+              this.permissionMenuKeyboard = false;
+            }
             this.permissionMenuOpen = !this.permissionMenuOpen;
           })
           .bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())
@@ -8563,7 +8619,7 @@ export struct DesktopConversationPane {
       if (this.subagentCanSend()) {
         if (this.sessionId) {
           DesktopTodoDock({ todos: this.snapshot?.todos ?? [], sessionId: this.sessionId,
-            panelVisible: this.composerControlsVisible(), contentMaxWidth: this.dockContentWidth(2 * COMPOSER_DOCK_INSET) })
+            panelVisible: this.composerControlsVisible(), contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET) })
         }
         if (this.snapshot?.goal !== undefined && this.snapshot.goal.phase !== 'complete') {
           DesktopGoalBar({ goal: this.snapshot.goal, busy: this.busy, contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET),
@@ -8581,7 +8637,7 @@ export struct DesktopConversationPane {
       }
       if ((this.snapshot?.queue.length ?? 0) > 0) {
         DesktopQueueDock({ sessionId: this.sessionId, rows: this.snapshot?.queue ?? [],
-          contentMaxWidth: this.dockContentWidth(2 * COMPOSER_DOCK_INSET),
+          contentMaxWidth: this.dockContentWidth(4 * COMPOSER_DOCK_INSET),
           running: this.snapshot?.running === true, mutable: this.subagentCanSend(), host: this.host,
           attached: this.subagentCanSend() && this.visibleInteraction().length === 0 && this.questionReview() === undefined,
           skills: this.snapshot?.skills, skillLookupEnabled: this.snapshot?.subagent === undefined,

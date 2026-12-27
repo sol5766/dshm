@@ -107,6 +107,41 @@ export function verify(source) {
   if (!source.includes('.bindMenu(this.permissionMenuOpen, this.permissionMenuItems(), this.permissionMenuOptions())')) {
     problems.push('权限药丸 bindMenu 未接 permissionMenuOptions()');
   }
+  // PermissionSelect：菜单行图标走 Regular(1px)，键盘焦点用 hover 填充且不画环（Menu.module.css:226-238,288-296）。
+  const permRowAt = source.indexOf('  private permissionMenuRow(');
+  const permRow = permRowAt < 0 ? '' : source.slice(permRowAt, source.indexOf('\n  }', permRowAt) + 4);
+  if (!permRow.includes('focusRing: false,') || !permRow.includes('focusVisible: this.permissionMenuKeyboard,')) {
+    problems.push('权限菜单行键盘焦点应沿用原版 Menu 的 hover 填充、不得画 2px 焦点环');
+  }
+  if (!source.includes('this.permissionMenuKeyboard = true;') || !source.includes('this.permissionMenuKeyboard = false;')) {
+    problems.push('权限菜单缺少键盘打开模态记录（指针打开不得误亮键盘焦点填充）');
+  }
+  // 收起路径（选择 / Esc / 外部关闭）必须退出键盘模态；行为回放 @Watch 回调。
+  const permCloseAt = source.indexOf('  private permissionMenuOpenChanged(');
+  const permClose = permCloseAt < 0 ? '' : source.slice(permCloseAt, source.indexOf('\n  }', permCloseAt) + 4);
+  if (!source.includes("@Watch('permissionMenuOpenChanged') private permissionMenuOpen") || permClose.length === 0) {
+    problems.push('权限菜单收起缺少键盘模态复位（选择/Esc/外部关闭后不得保留键盘态）');
+  } else {
+    const closer = new (runInNewContext(stripTypeScriptTypes('(class PermissionMenuClose { ' + permClose + ' })')))();
+    const closed = { permissionMenuOpen: false, permissionMenuKeyboard: true, permissionMenuKeyActivate: true };
+    closer.permissionMenuOpenChanged.call(closed);
+    if (closed.permissionMenuKeyboard || closed.permissionMenuKeyActivate) {
+      problems.push('权限菜单收起后仍保留键盘模态');
+    }
+    const opened = { permissionMenuOpen: true, permissionMenuKeyboard: true, permissionMenuKeyActivate: false };
+    closer.permissionMenuOpenChanged.call(opened);
+    if (!opened.permissionMenuKeyboard || opened.permissionMenuKeyActivate) {
+      problems.push('权限菜单展开时不应清除键盘模态');
+    }
+  }
+  for (const [icon, stroke] of [['read_only', '1.3'], ['workspace_write', '1.3'], ['full_access', '1.3'], ['auto_review', '1.3'],
+    ['read_only_regular', '1'], ['workspace_write_regular', '1'], ['full_access_regular', '1'], ['auto_review_regular', '1']]) {
+    const asset = join(ROOT, 'entry', 'src', 'main', 'resources', 'base', 'media', 'dsh_permission_' + icon + '.svg');
+    const svg = existsSync(asset) ? readFileSync(asset, 'utf8') : '';
+    if (!svg.includes('stroke-width="' + stroke + '"')) {
+      problems.push('权限图标 ' + icon + ' 缺少 ' + stroke + 'px 描边（Regular=1 / Medium=1.3，PermissionIcon.tsx）');
+    }
+  }
   if (!source.includes("this.hoveredControl === 'composerPermission' && !this.busy ?")) {
     problems.push('忙碌状态的权限按钮不得继续悬停');
   }
@@ -282,7 +317,7 @@ function checkSubmitStates(source) {
 
 // InputBar.module.css:73-92 and PermissionSelect.module.css:1-100.
 function checkEditorAndPermission(source) {
-  const methods = ['composerEditorFontSize', 'permissionPillGlyph', 'permissionPillShowsText',
+  const methods = ['composerEditorFontSize', 'permissionPillGlyph', 'permissionMenuGlyph', 'permissionPillShowsText',
     'composerPermissionMaxWidth', 'composerPermissionCompact', 'composerPermissionPadding'].map(name => {
     const start = source.indexOf('  private ' + name + '(');
     assert.notEqual(start, -1, name);
@@ -303,6 +338,8 @@ function checkEditorAndPermission(source) {
     ['danger-full-access', 'full_access'], ['auto', 'auto_review'], ['custom', '']]) {
     state.snapshot = { permission };
     assert.equal(state.permissionPillGlyph(), icon ? 'app.media.dsh_permission_' + icon : '', permission);
+    assert.equal(state.permissionMenuGlyph(permission), icon ? 'app.media.dsh_permission_' + icon + '_regular' : undefined,
+      'permission menu glyph must use Regular asset: ' + permission);
     for (const width of [0, 180, 460, 461, 720]) {
       state.composerToolbarInnerWidth = () => width;
       assert.equal(state.permissionPillShowsText(), !icon || permission === 'workspace-write' || width === 0 || width > 460,
@@ -457,7 +494,16 @@ function selfTest(source) {
         /\s*if \(this\.hoveredComposerQuoteText !== -1\) \{ this\.hoveredComposerQuoteText = -1; \}/,
         '')),
       expect: 'atLeastOne'
-    }
+    },
+    { name: '权限菜单行误用 Medium 描边图标', expect: 'atLeastOne',
+      mutated: source.replace("case 'read-only': return $r('app.media.dsh_permission_read_only_regular');",
+        "case 'read-only': return $r('app.media.dsh_permission_read_only');") },
+    { name: '权限菜单行键盘焦点回退 2px 环', expect: 'atLeastOne',
+      mutated: source.replace('focusRing: false,\n      focusVisible: this.permissionMenuKeyboard,',
+        'focusRing: true,\n      focusVisible: this.permissionMenuKeyboard,') },
+    { name: '权限菜单收起保留键盘模态', expect: 'atLeastOne',
+      mutated: source.replace('private permissionMenuOpenChanged(): void {\n    if (!this.permissionMenuOpen) {',
+        'private permissionMenuOpenChanged(): void {\n    if (this.permissionMenuOpen) {') }
   ];
   let failed = 0;
   if (baseline.length !== 0) {

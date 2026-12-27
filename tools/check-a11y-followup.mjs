@@ -282,7 +282,8 @@ function judge(src) {
     }
     const buttons = count(t, /(?<![A-Za-z])Button\(/g);
     const checks = count(t, /(?<![A-Za-z])Checkbox\(/g);
-    const boxes = count(t, /\.focusBox\(desktopFocusBox\(\)\)/g);
+    // R704：命令行按行判定焦点环（optionFocusBox 当前激活行透明环 / 其余 desktopFocusBox），一并计入覆盖；
+    const boxes = count(t, /\.focusBox\((?:desktopFocusBox\(\)|this\.optionFocusBox\(row, index\))\)/g);
     if (boxes < buttons + checks) {
       fail('E', `命令面板焦点环覆盖不足（Button ${buttons} + Checkbox ${checks} / focusBox ${boxes}）`);
     }
@@ -445,6 +446,7 @@ if (process.argv.includes('--self-test')) {
     ['文件搜索播报去掉空态分支', (s) => ({ ...s, files: s.files.replace("message = $r('app.string.desktop_file_results_empty');", "message = $r('app.string.desktop_file_results_count');") }), /\[C\]/],
     ['搜索设置丢 DIALOG 角色', (s) => ({ ...s, fileSettings: s.fileSettings.replace('.accessibilityRole(AccessibilityRoleType.DIALOG)\n      .accessibilityText($r(\'app.string.desktop_file_search_settings_title\'))', ".accessibilityText($r('app.string.desktop_file_search_settings_title'))") }), /\[D\]/],
     ['命令面板勾选丢读屏名', (s) => ({ ...s, palette: s.palette.replace(/Checkbox\(\)\.key\('desktopPermissionRiskAck'\)\.select\(this\.agreed\)\.onChange\(this\.onAgree\)\r?\n\s+\.accessibilityText\(\$r\('app\.string\.desktop_permission_risk_ack'\)\)/, "Checkbox().key('desktopPermissionRiskAck').select(this.agreed).onChange(this.onAgree)") }), /\[E\]/],
+    ['命令面板选项行丢焦点环', (s) => ({ ...s, palette: s.palette.replace('.focusBox(this.optionFocusBox(row, index)).focusOnTouch(false)', '.focusOnTouch(false)') }), /\[E\]/],
     ['命令面板丢选中态', (s) => ({ ...s, palette: s.palette.replaceAll('.accessibilitySelected(this.highlight === index && row.disabled !== true)', '') }), /\[E\]/],
     ['命令面板选中态未排除禁用行', (s) => ({ ...s, palette: s.palette.replaceAll('.accessibilitySelected(this.highlight === index && row.disabled !== true)', '.accessibilitySelected(this.highlight === index)') }), /\[E\]/],
     ['命令面板组字期仍回写 filter', (s) => ({ ...s, palette: s.palette.replace('if (pending.length > 0) { return; }', '') }), /\[E\]/],

@@ -1,6 +1,7 @@
 {
   "string": [
     { "name": "desktop_plugin_install_receipt_no_dependency", "value": "安装完成，没有新增依赖。" },
+    { "name": "desktop_plugin_install_version", "value": "版本 %1$s" },
     { "name": "desktop_plugin_install_receipt_restart", "value": "已安装，请重启 DSH 加载它。%1$s" },
     { "name": "desktop_plugin_install_receipt_no_hmr", "value": "这个 profile 只在启动时应用更改。" },
     { "name": "desktop_plugin_install_receipt_package_moved", "value": "已安装的插件包解析到了另一个目录，或者更改替换了 DSH 安装自带的包。从其他位置安装前请先卸载。" },

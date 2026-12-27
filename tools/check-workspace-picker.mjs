@@ -120,6 +120,10 @@ export function judge(sources) {
     picker.includes('desktopMenuOptions(Placement.BottomLeft).systemMaterial') &&
     picker.includes("this.popupMaterial === undefined ? $r('app.color.desktop_surface_menu_fill') : Color.Transparent"),
     '弹层材质、回退底色、圆角或间距偏离 MenuSurface');
+  // WorkspacePicker 的 footer 是整宽 border-top（Menu.module.css:164-170 `.footer`），不是行间 `.separator` 的 `margin: 3px 8px`；
+  // 卡片 padding 4 已由 Popup 提供，分隔线只保留上下 3vp。
+  need(/Divider\(\)\.strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)\s*\.margin\(\{ top: 3, bottom: 3 \}\)/.test(picker),
+    '添加入口分隔线偏差（footer 应横跨列表内容宽，仅上下 3vp，不得内缩 8vp）');
 
   // 1. 度量常量（逐条钉死取值，防魔数漂移）。
   need(/const WORKSPACE_PICKER_GAP = 4;/.test(picker), 'gap 常量不是 4（HeroShell `.workspace { gap: 4px }`）');
@@ -301,6 +305,7 @@ export function selfTest(sources) {
     ['目录刷新未重测', () => mutate(sources, 'this.measuredRevision !== this.entriesRevision', 'false')],
     ['窗口边距丢失', () => mutate(sources, 'viewport - 24', 'viewport')],
     ['菜单宽度退回固定值', () => mutate(sources, '.width(this.workspaceMenuWidth())', '.width(312)')],
+    ['footer 分隔线回行间内缩', () => mutate(sources, '.margin({ top: 3, bottom: 3 })', '.margin({ top: 3, bottom: 3, left: 8, right: 8 })')],
     ['gap 回 7', () => mutate(sources, 'const WORKSPACE_PICKER_GAP = 4;', 'const WORKSPACE_PICKER_GAP = 7;')],
     ['maxWidth 回 80%', () => mutate(sources, 'const WORKSPACE_PICKER_MAX_WIDTH = 360;', "const WORKSPACE_PICKER_MAX_WIDTH = '80%';")],
     ['minHeight 回 30', () => mutate(sources, 'const WORKSPACE_PICKER_MIN_HEIGHT = 28;', 'const WORKSPACE_PICKER_MIN_HEIGHT = 30;')],

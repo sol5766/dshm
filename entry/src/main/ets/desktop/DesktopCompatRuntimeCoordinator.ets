@@ -787,38 +787,47 @@ export class DesktopCompatRuntimeCoordinator {
       const id: string | undefined = isRecord(item) ? getString(item, 'id') : undefined;
       if (id !== undefined) { replaced.add(id); }
     }
+    // 无旧列表项且本包无 list-item 时，父子索引不参与列表项映射，跳过两次整树扫描。
+    let watchList: boolean = this.listItemIds.size > 0;
+    if (!watchList) {
+      for (let i = 0; i < rawUpserts.length; i++) {
+        if (getString(rawUpserts[i], 'kind') === 'list-item') { watchList = true; break; }
+      }
+    }
     const parents: Map<string, string> = new Map<string, string>();
     const removed: Set<string> = new Set<string>(removedIds);
-    const childIds: Set<string> = compatCollectChildIds(rawUpserts);
-    for (let i = 0; i < this.tree.nodes.length; i++) {
-      const parentId: string = this.tree.nodes[i].parentId;
-      if (this.listItemIds.size > 0 && removed.size > 0) { parents.set(this.tree.nodes[i].id, parentId); }
-      if (parentId.length > 0 && !replaced.has(this.tree.nodes[i].id)) { childIds.add(parentId); }
-    }
+    const childIds: Set<string> = watchList ? compatCollectChildIds(rawUpserts) : new Set<string>();
     const upserts: CompatWireNode[] = [];
     const listItems: Set<string> = new Set<string>();
-    // 父项标签未变时宿主只发送子节点。将布局变化也交给协议层校验，保留旧快照。
-    for (let i = 0; i < this.tree.nodes.length; i++) {
-      const old: CompatNode = this.tree.nodes[i];
-      if (!this.listItemIds.has(old.id) || replaced.has(old.id)) { continue; }
-      let ancestor: string = old.parentId;
-      while (ancestor.length > 0 && !removed.has(ancestor)) {
-        ancestor = parents.get(ancestor) ?? '';
+    if (watchList) {
+      for (let i = 0; i < this.tree.nodes.length; i++) {
+        const parentId: string = this.tree.nodes[i].parentId;
+        if (this.listItemIds.size > 0 && removed.size > 0) { parents.set(this.tree.nodes[i].id, parentId); }
+        if (parentId.length > 0 && !replaced.has(this.tree.nodes[i].id)) { childIds.add(parentId); }
       }
-      if (ancestor.length > 0) { continue; }
-      listItems.add(old.id);
-      const kind: string = childIds.has(old.id) ? 'row' : 'text';
-      if (old.kind === kind) { continue; }
-      const parent: CompatWireNode = { id: old.id, parentId: old.parentId, kind: kind, label: old.label };
-      if (old.a11yLabel !== undefined) { parent.a11yLabel = old.a11yLabel; }
-      if (old.description !== undefined) { parent.description = old.description; }
-      if (old.state !== undefined) { parent.state = old.state; }
-      upserts.push(parent);
+      // 父项标签未变时宿主只发送子节点。将布局变化也交给协议层校验，保留旧快照。
+      for (let i = 0; i < this.tree.nodes.length; i++) {
+        const old: CompatNode = this.tree.nodes[i];
+        if (!this.listItemIds.has(old.id) || replaced.has(old.id)) { continue; }
+        let ancestor: string = old.parentId;
+        while (ancestor.length > 0 && !removed.has(ancestor)) {
+          ancestor = parents.get(ancestor) ?? '';
+        }
+        if (ancestor.length > 0) { continue; }
+        listItems.add(old.id);
+        const kind: string = childIds.has(old.id) ? 'row' : 'text';
+        if (old.kind === kind) { continue; }
+        const parent: CompatWireNode = { id: old.id, parentId: old.parentId, kind: kind, label: old.label };
+        if (old.a11yLabel !== undefined) { parent.a11yLabel = old.a11yLabel; }
+        if (old.description !== undefined) { parent.description = old.description; }
+        if (old.state !== undefined) { parent.state = old.state; }
+        upserts.push(parent);
+      }
     }
     for (let i = 0; i < rawUpserts.length; i++) {
       const item: Object = rawUpserts[i];
       const id: string | undefined = isRecord(item) ? getString(item, 'id') : undefined;
-      const hasChildren: boolean = id !== undefined && childIds.has(id);
+      const hasChildren: boolean = watchList && id !== undefined && childIds.has(id);
       const mapped: CompatWireNode | undefined = compatWireNode(item, hasChildren);
       if (mapped === undefined) { return this.fallback('bad-push:bad-node'); }
       if (getString(item, 'kind') === 'list-item') { listItems.add(mapped.id); }

@@ -2,6 +2,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
+import { ColorMetrics } from '@kit.ArkUI';
 import type { DesktopReferenceCrumb } from './DesktopReferences';
 import type { DesktopModelFailure } from './DesktopModelCatalog';
 import { Fs, Radius } from 'appstate';
@@ -16,6 +17,20 @@ const PALETTE_LINE_POPUP_MICRO: number = 15;
 const PALETTE_LINE_MICRO: number = 16;
 const PALETTE_LINE_COMPACT: number = 20;
 const PALETTE_LINE_CAPTION: number = 18;
+
+/** 仅当命令菜单当前行已有明确激活底色时使用的透明焦点环；其余焦点状态必须保留可见焦点环。 */
+let cachedActiveRowFocusBox: FocusBoxStyle | undefined = undefined;
+
+function activeRowFocusBox(): FocusBoxStyle {
+  if (cachedActiveRowFocusBox !== undefined) { return cachedActiveRowFocusBox; }
+  const shared: FocusBoxStyle = desktopFocusBox();
+  cachedActiveRowFocusBox = {
+    strokeWidth: shared.strokeWidth,
+    strokeColor: ColorMetrics.numeric(0x00000000),
+    margin: shared.margin
+  };
+  return cachedActiveRowFocusBox;
+}
 
 export interface DesktopPaletteRow {
   id: string;
@@ -484,6 +499,17 @@ export struct DesktopCommandPalette {
     }
   }
 
+  /**
+   * 命令菜单行焦点环：只有当前行已铺明确激活底色（commands 视图、当前 highlight、未禁用）才收起焦点环；
+   * 焦点落在非高亮行（如悬停移走高亮）或其他视图时保留可见焦点环，避免键盘焦点不可见。
+   */
+  private optionFocusBox(row: DesktopPaletteRow, index: number): FocusBoxStyle {
+    if (this.viewMode === 'commands' && this.highlight === index && row.disabled !== true) {
+      return activeRowFocusBox();
+    }
+    return desktopFocusBox();
+  }
+
   /** MenuView.module.css `.item`：命令行 34 高 / 6 8 内距；PopupSelectView.module.css `.row`：子菜单行 26 高 / 5 7 内距。 */
   private optionHeight(): number {
     return this.viewMode === 'commands' ? 34 : this.viewMode === 'model' || this.viewMode === 'permission' ? 26 : 28;
@@ -730,7 +756,7 @@ export struct DesktopCommandPalette {
         }.width('100%')
       }.key('desktopSlashOption-' + row.id).width('100%').height(this.optionHeight())
         .padding(this.optionPadding()).borderRadius(Radius.M)
-        .focusBox(desktopFocusBox()).focusOnTouch(false)
+        .focusBox(this.optionFocusBox(row, index)).focusOnTouch(false)
         .enabled(row.disabled !== true).focusable(row.disabled !== true)
         .opacity(row.disabled === true ? 0.4 : 1)
         .accessibilitySelected(this.highlight === index && row.disabled !== true)

@@ -388,16 +388,16 @@ const CHECKS = [
   },
   {
     id: 'install-icon-desc-close-hover',
-    message: 'DesktopPluginInstallDialog: wizard icons keep existing primary tokens, subject description stays review-only, close hover uses app tokens',
+    message: 'DesktopPluginInstallDialog: wizard icons keep existing primary tokens, subject description is not phase-gated, close hover uses app tokens',
     verify: (s) => {
       const i = s.install;
       const head = block(i, 'private WizardHead(');
       const hdr = block(i, 'private Header()');
+      const subject = block(i, 'private Identity()');
       return hasAll(i, [
         ".colorFilter($r('app.color.desktop_state_success_primary'))",
-        ".colorFilter($r('app.color.desktop_state_warn_primary'))",
-        'this.installer.description && this.installer.phase === \'review\''
-      ]) && hasAll(head, [
+        ".colorFilter($r('app.color.desktop_state_warn_primary'))"
+      ]) && subject.includes('if (this.installer.description) {') && !subject.includes("phase === 'review'") && hasAll(head, [
         ".colorFilter(this.hoverKey === 'wizardClose' ?\n            $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))",
         ".backgroundColor(this.hoverKey === 'wizardClose' ? $r('app.color.desktop_surface_layer3') : Color.Transparent)",
         'HoverEffect.None'
@@ -407,7 +407,145 @@ const CHECKS = [
         'HoverEffect.None'
       ]);
     },
-    file: 'install', from: "this.installer.description && this.installer.phase === 'review'", to: 'this.installer.description'
+    file: 'install', from: "if (this.installer.description) {", to: "if (this.installer.description && this.installer.phase === 'review') {"
+  },
+  {
+    id: 'install-subject-order-version',
+    message: 'DesktopPluginInstallDialog: SubjectCard order is name/description/version/spec and version carries the locale label',
+    verify: (s) => {
+      const subject = block(s.install, 'private Identity()');
+      const at = (needle) => subject.indexOf(needle);
+      return hasAll(subject, ["desktop_plugin_install_version", "desktopPluginInstallName", "desktopPluginInstallDescription",
+        "desktopPluginInstallVersion", "desktopPluginInstallSource",
+        "lineHeight(DESKTOP_TYPE_SMALL_LINE)", "lineHeight(DESKTOP_TYPE_BADGE_LINE)"]) &&
+        countOf(subject, 'lineHeight(DESKTOP_TYPE_SMALL_LINE)') === 2 &&
+        countOf(subject, 'lineHeight(DESKTOP_TYPE_BADGE_LINE)') === 1 &&
+        at("desktopPluginInstallName") < at("desktopPluginInstallDescription") &&
+        at("desktopPluginInstallDescription") < at("desktopPluginInstallVersion") &&
+        at("desktopPluginInstallVersion") < at("desktopPluginInstallSource");
+    },
+    file: 'install', from: "Text($r('app.string.desktop_plugin_install_version', this.installer.version))", to: 'Text(this.installer.version)'
+  },
+  {
+    id: 'install-subject-overflow',
+    message: 'DesktopPluginInstallDialog: subject name/description/version/source wrap by words (WordBreak.BREAK_WORD, no anywhere/clamp/token-exempt)',
+    verify: (s) => {
+      const subject = block(s.install, 'private Identity()');
+      return countOf(subject, '.wordBreak(WordBreak.BREAK_WORD)') === 4 &&
+        !subject.includes('WordBreak.BREAK_ALL') && !subject.includes('maxLines') &&
+        !subject.includes('TextOverflow.Ellipsis') && !subject.includes('token-exempt');
+    },
+    file: 'install', from: '.wordBreak(WordBreak.BREAK_WORD)', to: '.wordBreak(WordBreak.BREAK_ALL)', all: true
+  },
+  {
+    id: 'install-subject-copy',
+    message: 'DesktopPluginInstallDialog: subject keeps original copyOption on name/description/spec',
+    verify: (s) => countOf(block(s.install, 'private Identity()'), 'copyOption(CopyOptions.InApp)') === 3,
+    file: 'install', from: ".fontColor($r('sys.color.font_tertiary'))\n          .copyOption(CopyOptions.InApp)",
+    to: ".fontColor($r('sys.color.font_tertiary'))"
+  },
+  {
+    id: 'install-result-cards',
+    message: 'DesktopPluginInstallDialog: done receipts are full-width result/resultWarn cards with token constants after the subject/approval, not centred wizardSub',
+    verify: (s) => {
+      const i = s.install;
+      const notes = block(i, 'private ResultNotes()');
+      const hero = block(i, 'private WizardHero(');
+      const body = block(i, 'private Body()');
+      return hasAll(notes, ["desktopPluginInstallNoDependency", "desktopPluginInstallRestartReceipt",
+        "desktopPluginInstallOtherVersion", "desktopPluginInstallBuildApprovalReceipt",
+        "desktop_state_success_background", "desktop_surface_warn_tertiary",
+        "padding({ left: 12, right: 12, top: 8, bottom: 8 })", "borderRadius(Radius.M)",
+        "lineHeight(DESKTOP_TYPE_SMALL_LINE)", "app.string.desktop_plugin_install_restart"]) &&
+        countOf(notes, "desktop_surface_warn_tertiary") === 2 &&
+        !notes.includes('desktop_state_warn_tertiary') &&
+        countOf(notes, 'lineHeight(DESKTOP_TYPE_SMALL_LINE)') === 4 &&
+        !notes.includes('token-exempt') && !notes.includes('.lineHeight(20)') && !notes.includes('.lineHeight(18)') &&
+        !hero.includes("desktopPluginInstallNoDependency") && !hero.includes("desktopPluginInstallOtherVersion") &&
+        !hero.includes("desktopPluginInstallRestartReceipt") &&
+        body.includes("this.ResultNotes()") &&
+        body.indexOf("this.Identity()") < body.indexOf("this.BuildApproval()") &&
+        body.indexOf("this.BuildApproval()") < body.indexOf("this.ResultNotes()") &&
+        body.indexOf("this.ResultNotes()") < body.indexOf("this.ErrorLines()");
+    },
+    file: 'install', from: 'this.ResultNotes()', to: ''
+  },
+  {
+    id: 'install-result-warn-background',
+    message: 'DesktopPluginInstallDialog: ResultNotes warn cards (restart / other version) use the real app.color.desktop_surface_warn_tertiary (= state-warn-tertiary, WebUI .resultWarn), never the nonexistent desktop_state_warn_tertiary',
+    verify: (s) => {
+      const notes = block(s.install, 'private ResultNotes()');
+      return notes.length > 0 &&
+        countOf(notes, ".backgroundColor($r('app.color.desktop_surface_warn_tertiary'))") === 2 &&
+        !notes.includes('desktop_state_warn_tertiary') &&
+        s.install.includes('desktop_surface_warn_tertiary') &&
+        !/desktop_state_warn_tertiary/.test(s.install);
+    },
+    file: 'install',
+    mutate: (sources) => {
+      const i = sources.install;
+      const notes = block(i, 'private ResultNotes()');
+      if (notes.length === 0) { return null; }
+      const bogus = notes.split("app.color.desktop_surface_warn_tertiary").join("app.color.desktop_state_warn_tertiary");
+      if (bogus === notes) { return null; }
+      return { ...sources, install: i.replace(notes, bogus) };
+    }
+  },
+  {
+    id: 'install-result-receipt-copy',
+    message: 'DesktopPluginInstallDialog: approved-builds receipt keeps its original copyOption inside ResultNotes',
+    verify: (s) => {
+      const notes = block(s.install, 'private ResultNotes()');
+      const at = notes.indexOf(".key('desktopPluginInstallBuildApprovalReceipt')");
+      if (at < 0) { return false; }
+      const rest = notes.slice(at + 1);
+      const nextKey = rest.indexOf('.key(');
+      const scope = nextKey < 0 ? rest : rest.slice(0, nextKey);
+      return scope.includes('.copyOption(CopyOptions.InApp)');
+    },
+    file: 'install', from: ".fontColor($r('sys.color.font_primary'))\n            .copyOption(CopyOptions.InApp)",
+    to: ".fontColor($r('sys.color.font_primary'))"
+  },
+  {
+    id: 'install-approval-unclipped',
+    message: 'DesktopPluginInstallDialog: build approval keeps all safety copy/actions, unclipped BREAK_WORD chips and guarded primary hover',
+    verify: (s) => {
+      const a = block(s.install, 'private BuildApproval()');
+      return hasAll(a, ["Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } })",
+        ".wordBreak(WordBreak.BREAK_WORD)", ".fontColor($r('sys.color.font_primary'))",
+        "desktop_plugin_install_build_approval_title", "desktop_plugin_install_build_approval_description",
+        "desktop_plugin_install_build_approval_consequence", "desktop_plugin_install_build_approval_caution",
+        "desktopPluginInstallBuildApprovalWarning", "desktopPluginInstallApproveBuilds",
+        "desktop_plugin_install_build_approval_retry", "this.installer.approveBuildsAndRetry();",
+        "this.primaryFill('approveBuilds'",
+        ".enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)",
+        ".opacity(this.installer.canApproveBuilds() && !this.installer.catalogChecking ? 1 : 0.4)",
+        ".onHover((isHover: boolean): void => {",
+        "this.setHover('approveBuilds', isHover && this.installer.canApproveBuilds() && !this.installer.catalogChecking)",
+        'HoverEffect.None']) && !a.includes('Scroll()') && !a.includes('maxHeight') && !a.includes('fadingEdge') &&
+        !a.includes('HoverEffect.Auto') && !a.includes('WordBreak.BREAK_ALL');
+    },
+    file: 'install', from: ".enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)\n        .opacity(this.installer.canApproveBuilds() && !this.installer.catalogChecking ? 1 : 0.4)",
+    to: ".enabled(!this.installer.catalogChecking).opacity(this.installer.catalogChecking ? 0.4 : 1)"
+  },
+  {
+    id: 'install-wizard-scroll',
+    message: 'DesktopPluginInstallDialog: wizard body/foot/details live in a viewport-bounded Scroll (WebUI .wizardScroll), DoneWide stays pinned',
+    verify: (s) => {
+      const build = block(s.install, 'build() {');
+      const scrollAt = build.indexOf('Scroll() {');
+      const bodyAt = build.indexOf('this.Body()');
+      return s.install.includes('private wizardScrollMax: number = 360;') &&
+        s.install.includes('this.wizardScrollMax = Math.max(180, viewportHeight - 260);') &&
+        scrollAt >= 0 && bodyAt > scrollAt &&
+        hasAll(build, ['.constraintSize({ maxHeight: this.wizardScrollMax })', '.scrollBar(BarState.Auto)',
+          'this.WizardHead()', 'this.WizardFoot()', 'this.DetailsBody()', 'this.DoneWide()']) &&
+        bodyAt < build.indexOf('this.WizardFoot()') &&
+        build.indexOf('this.WizardFoot()') < build.indexOf('this.DetailsBody()') &&
+        build.indexOf('this.DetailsBody()') < build.indexOf('this.DoneWide()');
+    },
+    file: 'install', from: '.constraintSize({ maxHeight: this.wizardScrollMax })',
+    to: '.constraintSize({ maxHeight: 144 })'
   },
   ...installButtonRadiusChecks,
 

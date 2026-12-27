@@ -527,6 +527,24 @@ function judge(sources) {
         'const legacyBorder: BorderOptions = { width: 0 };'),
     '重试按钮描边未区分：PopupSelectView 0.5 l1、旧视图无描边');
 
+  // ── C12 命令菜单焦点环：仅当前激活行已有明确底色时才收起焦点环；其余焦点状态必须可见 ──
+  {
+    const focusBody = sliceMethod(palette, 'private optionFocusBox(row: DesktopPaletteRow, index: number): FocusBoxStyle');
+    need(problems, 'C12',
+      palette.includes('.focusBox(this.optionFocusBox(row, index)).focusOnTouch(false)') &&
+        !palette.includes('.focusBox(this.viewMode === \'commands\' ? ') &&
+        !palette.includes('desktopInvisibleFocusBox'),
+      '命令菜单行未走按行判定 optionFocusBox，或仍无条件收起焦点环（键盘焦点不可见）');
+    need(problems, 'C12',
+      focusBody.includes('this.viewMode === \'commands\' && this.highlight === index && row.disabled !== true') &&
+        focusBody.includes('return activeRowFocusBox();') &&
+        focusBody.includes('return desktopFocusBox();'),
+      '命令菜单行焦点环未限制为 commands 视图当前非禁用高亮行，其他焦点状态未保留可见 desktopFocusBox');
+    need(problems, 'C12',
+      palette.includes('strokeColor: ColorMetrics.numeric(0x00000000),') &&
+        palette.includes('this.highlight === index && row.disabled !== true ?\n          $r(\'app.color.desktop_surface_hover\') : Color.Transparent)'),
+      '激活行透明焦点环缺少明确底色保证（highlight + 未禁用 + desktop_surface_hover）');
+  }
   problems.push(...replayBehavior(palette));
 
   return problems;
@@ -651,6 +669,21 @@ function selfTestMutations(sources) {
   push('重试动作或焦点环丢失', (src) => src.replace(
     '.focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight())',
     '.focusBox(desktopFocusBox()).height(this.retryHeight())'));
+
+  // ㉔ 命令菜单行无条件收起焦点环（r682 退化）：C12 判红。
+  push('命令菜单行无条件收起焦点环', (src) => src.replace(
+    '.focusBox(this.optionFocusBox(row, index)).focusOnTouch(false)',
+    ".focusBox(this.viewMode === 'commands' ? activeRowFocusBox() : desktopFocusBox()).focusOnTouch(false)"));
+
+  // ㉕ 非激活行也收起焦点环：C12 判红。
+  push('非激活行也收起焦点环', (src) => src.replace(
+    "this.viewMode === 'commands' && this.highlight === index && row.disabled !== true",
+    "this.viewMode === 'commands'"));
+
+  // ㉖ 激活行无明确底色却收起焦点环：C12 判红。
+  push('激活行无底色却收起焦点环', (src) => src.replace(
+    "this.highlight === index && row.disabled !== true ?\n          $r('app.color.desktop_surface_hover') : Color.Transparent)",
+    'Color.Transparent)'));
 
   const results = [];
   for (const mutation of mutations) {

@@ -28,3 +28,17 @@ export function desktopLauncherIcon(command: string): Resource | undefined {
       return undefined;
   }
 }
+
+/** MenuView 的字符串图标键只接受 ReferenceIconKind（session/file/folder）；其他字符串上游同样不出图标。 */
+export function desktopLauncherIconKey(iconKey: string): Resource | undefined {
+  switch (iconKey) {
+    case 'session':
+      return $r('app.media.dsh_reference_session');
+    case 'file':
+      return $r('app.media.dsh_reference_file');
+    case 'folder':
+      return $r('app.media.dsh_reference_folder');
+    default:
+      return undefined;
+  }
+}

@@ -1,6 +1,7 @@
 {
   "string": [
     { "name": "desktop_plugin_install_receipt_no_dependency", "value": "Install finished with no new dependency." },
+    { "name": "desktop_plugin_install_version", "value": "Version %1$s" },
     { "name": "desktop_plugin_install_receipt_restart", "value": "Installed; restart DSH to load it. %1$s" },
     { "name": "desktop_plugin_install_receipt_no_hmr", "value": "This profile applies changes only at startup." },
     { "name": "desktop_plugin_install_receipt_package_moved", "value": "An installed package now resolves to another directory, or the change replaces a package the DSH installation provides. Uninstall a package before installing it from another location." },

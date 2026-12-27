@@ -482,9 +482,22 @@ export function judge(data) {
     '模型选择器仍混用 sys.color.font_* 系统字色，暗色与 --dsw-alias-label-* 不一致');
 
   // ── 全局回归：三文件 hover 策略 / 键盘可达性 ───────────────────────────────────────────────
-  need('REGRESS', picker.includes("if (this.snapshot.ready) {\n          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))") &&
-    picker.includes(".margin({ top: 3, bottom: 3, left: 8, right: 8 })"),
-    'WorkspacePicker 添加行分隔线不是 0.5 desktop_hairline_l2（Menu .separator）');
+  // R687：添加入口分隔线是 Menu `.footer` 的整宽 border-top（Menu.module.css:164-170），
+  // 面板自身 padding(4) 已给左右各 4vp；不得再按行间 `.separator`（3px 8px）内缩 8vp。
+  const footerBlock = sliceBetween(picker, 'if (this.addVisible()) {', ['\n        Button(']);
+  const footerReadyAt = footerBlock.indexOf('if (this.snapshot.ready) {');
+  const footerDivider = footerReadyAt >= 0 ? footerBlock.slice(footerReadyAt) : '';
+  need('REGRESS', footerDivider.includes(
+    "Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))\n" +
+    "            .margin({ top: 3, bottom: 3 })") &&
+    !/\.margin\(\{[^}]*\b(?:left|right)\b/.test(footerDivider),
+    'WorkspacePicker 添加入口 footer 顶线不是 0.5 desktop_hairline_l2 仅上下 3vp（面板内左右 4vp 由 padding 提供，不得按行间 .separator 内缩 8vp）');
+  // 搜索头部沿用 SearchField 的原有间距：高 ROW_HEIGHT+3.5、padding 8/8/3、margin-bottom 3、0.5 底线。
+  need('REGRESS', picker.includes(
+    "}.width('100%').height(ROW_HEIGHT + 3.5).alignItems(VerticalAlign.Center)\n" +
+    "          .padding({ left: 8, right: 8, bottom: 3 }).margin({ bottom: 3 })\n" +
+    "          .border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })"),
+    'WorkspacePicker 搜索头部间距（高 ROW_HEIGHT+3.5、padding 8/8/3、margin-bottom 3、0.5 底线）被改动');
   need('REGRESS', !model.includes('workspace_border') && !picker.includes('workspace_border') &&
     !picker.includes('HoverEffect.Auto'),
     'ModelPicker / WorkspacePicker 残留旧描边或 hover 策略漂移');
@@ -620,6 +633,27 @@ export function selfTest(data) {
       mutate: (d) => ({ picker: replaceOnce(d.picker,
         "Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))",
         "Divider().color($r('app.color.workspace_border'))", 'picker divider') }),
+    },
+    {
+      name: 'REGRESS WorkspacePicker footer 顶线回行间 8vp 内缩',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ picker: replaceOnce(d.picker,
+        '.margin({ top: 3, bottom: 3 })',
+        '.margin({ top: 3, bottom: 3, left: 8, right: 8 })', 'footer indent 8') }),
+    },
+    {
+      name: 'REGRESS WorkspacePicker footer 顶线在面板内再叠左右 4vp',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ picker: replaceOnce(d.picker,
+        '.margin({ top: 3, bottom: 3 })',
+        '.margin({ top: 3, bottom: 3, left: 4, right: 4 })', 'footer indent 4') }),
+    },
+    {
+      name: 'REGRESS WorkspacePicker 搜索头部间距被改',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ picker: replaceOnce(d.picker,
+        '.padding({ left: 8, right: 8, bottom: 3 }).margin({ bottom: 3 })',
+        '.padding({ left: 4, right: 4, bottom: 3 }).margin({ bottom: 3 })', 'picker header spacing') }),
     },
     {
       name: 'FOCUS requestFocus 异常未吞掉',

@@ -712,6 +712,13 @@ function selfTest() {
         name: 'AssertionError',
         message: 'text-input disabled must allocate a unique instance key'
       });
+    },
+    () => {
+      const forced = replaceOnce(base.coordinator,
+        'let watchList: boolean = this.listItemIds.size > 0;', 'let watchList: boolean = true;');
+      const runtime = loadRuntime({ ...base, coordinator: forced });
+      assert.throws(() => checkCoordinatorReplay(runtime, base),
+        /pure tree patch plain value patch: collect scan skipped/);
     }
   ];
   for (const run of identityRuntimeMutants) run();
@@ -909,7 +916,17 @@ function loadRuntime(data) {
   const mirror = data.surface.slice(data.surface.indexOf('export const COMPAT_UI_MIRROR_DEFAULT_ENABLED'),
     data.surface.indexOf('  build() {')).replace('struct CompatMirrorSurface', 'class CompatMirrorSurface')
     .replace(/@Component|@State|@Prop @Watch\('[^']+'\)/g, '') + '\n}';
-  const coordinator = data.coordinator.replace(/import \{[^}]+\} from '[^']+';/g, '');
+  // Instrument the real coordinator source so replay asserts deterministic call counts.
+  const runtimeCalls = { collectChildIds: 0, treeScanNodes: 0, parentGraphWrites: 0, jsonParse: 0, jsonStringify: 0 };
+  const collectAnchor = 'function compatCollectChildIds(rawNodes: Object[]): Set<string> {';
+  const treeLoopAnchor = 'for (let i = 0; i < this.tree.nodes.length; i++) {';
+  const parentAnchor = 'if (this.listItemIds.size > 0 && removed.size > 0) { parents.set(this.tree.nodes[i].id, parentId); }';
+  let coordinator = data.coordinator.replace(/import \{[^}]+\} from '[^']+';/g, '');
+  coordinator = replaceOnce(coordinator, collectAnchor, collectAnchor + '\n  runtimeCalls.collectChildIds++;');
+  assert.equal(countOf(coordinator, treeLoopAnchor), 2, 'coordinator tree scan anchor count');
+  coordinator = coordinator.split(treeLoopAnchor).join(treeLoopAnchor + '\n        runtimeCalls.treeScanNodes++;');
+  coordinator = replaceOnce(coordinator, parentAnchor,
+    'if (this.listItemIds.size > 0 && removed.size > 0) { runtimeCalls.parentGraphWrites++; parents.set(this.tree.nodes[i].id, parentId); }');
   const source = [helpers, protocol, coordinator, slots, mirror].join('\n').replace(/^export /gm, '');
   // Count array operations instead of timing a threshold sensitive to host load.
   const stats = { reads: 0, writes: 0 };
@@ -917,9 +934,305 @@ function loadRuntime(data) {
     get(target, key) { stats.reads++; return target[key]; },
     set(target, key, value) { stats.writes++; target[key] = value; return true; }
   });
+  const countingJson = {
+    parse(text, reviver) { runtimeCalls.jsonParse++; return JSON.parse(text, reviver); },
+    stringify(value, replacer, space) { runtimeCalls.jsonStringify++; return JSON.stringify(value, replacer, space); }
+  };
   return runInNewContext(stripTypeScriptTypes(source, { mode: 'transform' }) +
-    '\n;({compatParseTree, compatParsePatch, compatApplyPatch, compatRenderRows, CompatMirrorSurface, stats, compatWireNode, compatSameVisual, desktopCompatSubscribeScript})',
-    { trackedRows, stats, Sp: { M: 12 } });
+    '\n;({compatParseTree, compatParsePatch, compatApplyPatch, compatRenderRows, CompatMirrorSurface, DesktopCompatRuntimeCoordinator, runtimeCalls, stats, compatWireNode, compatSameVisual, desktopCompatSubscribeScript})',
+    { trackedRows, stats, runtimeCalls, JSON: countingJson, Sp: { M: 12 } });
+}
+
+function checkCoordinatorReplay(runtime, data) {
+  const sid = 'compat:replay';
+  const base = { v: 1, surfaceId: sid, generation: 1, status: 'ready' };
+  const treePush = (rev, nodes) => JSON.stringify({ ...base, type: 'tree', rev, seq: rev, nodes });
+  const patchPush = (rev, upserts, removedIds = []) =>
+    JSON.stringify({ ...base, type: 'patch', rev, seq: rev, upserts, removedIds });
+  const mixed = [
+    { id: 'sec1', parentId: '', kind: 'section', label: 'Settings' },
+    { id: 'item-a', parentId: 'sec1', kind: 'list-item', label: 'Row A', description: 'row desc' },
+    { id: 'sw1', parentId: 'item-a', kind: 'switch', label: 'Enable', checked: true },
+    { id: 'item-b', parentId: 'sec1', kind: 'list-item', label: 'Row B' },
+    { id: 'f1', parentId: 'item-b', kind: 'text-input', label: 'Name', value: 'alpha' },
+    { id: 'n1', parentId: 'item-b', kind: 'notice', text: 'Plain notice' }
+  ];
+  const plain = [
+    { id: 'sec2', parentId: '', kind: 'section', label: 'Plain' },
+    { id: 'f2', parentId: 'sec2', kind: 'text-input', label: 'Field', value: 'one' },
+    { id: 'n2', parentId: 'sec2', kind: 'notice', text: 'Plain text' },
+    { id: 'l2', parentId: 'sec2', kind: 'link', label: 'More' }
+  ];
+  const mixedOps = [
+    { name: 'arm', arm: sid },
+    { name: 'mixed tree', raw: treePush(1, mixed) },
+    { name: 'mixed value patch', raw: patchPush(2, [{ ...mixed[4], value: 'beta' }]) },
+    { name: 'mixed toggle patch', raw: patchPush(3, [{ ...mixed[2], checked: false }]) },
+    { name: 'mixed remove child', raw: patchPush(4, [], ['sw1']) },
+    { name: 'mixed add child', raw: patchPush(5, [{ id: 'sw2', parentId: 'item-a', kind: 'switch', label: 'Again', checked: true }]) },
+    { name: 'mixed new list item', raw: patchPush(6, [{ id: 'item-c', parentId: 'sec1', kind: 'list-item', label: 'Row C' }]) },
+    { name: 'mixed child under new', raw: patchPush(7, [{ id: 'tx-c', parentId: 'item-c', kind: 'text', text: 'Inner' }]) },
+    { name: 'mixed drop new item', raw: patchPush(8, [], ['item-c']) },
+    { name: 'mixed bad upsert', raw: patchPush(9, [null]) },
+    { name: 'mixed bad json', raw: '{not-json' },
+    { name: 'mixed recover tree', raw: treePush(10, mixed) },
+    { name: 'mixed stale patch', raw: patchPush(9, [{ ...mixed[4], value: 'stale' }]) },
+    { name: 'mixed unsupported status', raw: JSON.stringify({ ...base, type: 'tree', rev: 11, seq: 11, status: 'unsupported', fallbackReason: 'x' }) }
+  ];
+  const plainOps = [
+    { name: 'arm', arm: sid },
+    { name: 'plain tree', raw: treePush(1, plain) },
+    { name: 'plain value patch', raw: patchPush(2, [{ ...plain[1], value: 'two' }]) },
+    { name: 'plain notice patch', raw: patchPush(3, [{ ...plain[2], text: 'Plain text 2' }]) },
+    { name: 'plain remove link', raw: patchPush(4, [], ['l2']) },
+    { name: 'plain bad upsert', raw: patchPush(5, [null]) },
+    { name: 'plain recover tree', raw: treePush(6, plain) },
+    { name: 'plain value patch 2', raw: patchPush(7, [{ ...plain[1], value: 'three' }]) },
+    { name: 'plain add list-item', raw: patchPush(8, [{ id: 'item-z', parentId: 'sec2', kind: 'list-item', label: 'Z' }]) },
+    { name: 'plain add child to list-item', raw: patchPush(9, [{ id: 'tz', parentId: 'item-z', kind: 'text', text: 'Z child' }]) },
+    { name: 'plain remove child', raw: patchPush(10, [], ['tz']) },
+    { name: 'plain remove list-item', raw: patchPush(11, [], ['item-z']) }
+  ];
+  const replay = (rt, ops) => {
+    const coordinator = new rt.DesktopCompatRuntimeCoordinator();
+    const trace = new Map();
+    for (const op of ops) {
+      if (op.arm !== undefined) {
+        coordinator.armNextGeneration(op.arm);
+        continue;
+      }
+      const before = { ...rt.runtimeCalls };
+      const out = coordinator.acceptPush(op.raw);
+      const calls = {};
+      for (const key of Object.keys(before)) calls[key] = rt.runtimeCalls[key] - before[key];
+      trace.set(op.name, {
+        calls,
+        snapshot: JSON.parse(JSON.stringify({
+          ok: out.ok, code: out.code, changed: out.changed, mirrored: out.mirrored, tree: out.tree,
+          stats: coordinator.stats(), rev: coordinator.currentRev(), armed: coordinator.isArmed(),
+          surfaceId: coordinator.currentSurfaceId(), generation: coordinator.currentGeneration(),
+          mirror: coordinator.shouldMirror()
+        }))
+      });
+    }
+    return trace;
+  };
+  // Force watchList=true to emulate the old always-scan path; optimized replay must match it step by step.
+  const forcedScanSource = replaceOnce(data.coordinator,
+    'let watchList: boolean = this.listItemIds.size > 0;', 'let watchList: boolean = true;');
+  const baseline = loadRuntime({ ...data, coordinator: forcedScanSource });
+  const compare = (label, ops) => {
+    const actual = replay(runtime, ops);
+    const expected = replay(baseline, ops);
+    for (const op of ops) {
+      if (op.arm !== undefined) continue;
+      assert.deepEqual(actual.get(op.name).snapshot, expected.get(op.name).snapshot,
+        `${label} must match forced-scan baseline at ${op.name}`);
+    }
+    return { actual, expected };
+  };
+
+  const mixedRun = compare('list-item replay', mixedOps);
+  const mixedTrace = mixedRun.actual;
+  const nodeOf = (step, id) => mixedTrace.get(step).snapshot.tree.nodes.find(node => node.id === id);
+  assert.equal(mixedTrace.get('mixed tree').snapshot.mirrored, true, 'mixed tree mirrors');
+  assert.equal(mixedTrace.get('mixed remove child').snapshot.ok, true, 'remove child accepted');
+  assert.equal(nodeOf('mixed remove child', 'item-a').kind, 'text', 'list-item synthesizes text parent');
+  assert.equal(mixedTrace.get('mixed add child').snapshot.ok, true, 'add child accepted');
+  assert.equal(nodeOf('mixed add child', 'item-a').kind, 'row', 'list-item synthesizes row parent');
+  assert.equal(mixedTrace.get('mixed child under new').snapshot.ok, true, 'new list item child accepted');
+  assert.equal(nodeOf('mixed child under new', 'item-c').kind, 'row', 'new list-item parent row');
+  assert.equal(nodeOf('mixed child under new', 'tx-c').kind, 'text', 'child node under new list-item');
+  assert.equal(mixedTrace.get('mixed drop new item').snapshot.ok, true, 'drop new list item accepted');
+  assert.equal(nodeOf('mixed drop new item', 'item-c'), undefined, 'dropped list-item removed');
+  assert.equal(mixedTrace.get('mixed bad upsert').snapshot.ok, false, 'bad upsert rejected');
+  assert.equal(mixedTrace.get('mixed bad upsert').snapshot.code, 'bad-push:bad-node', 'bad upsert code');
+  assert.equal(mixedTrace.get('mixed bad upsert').snapshot.tree.status, 'unsupported', 'bad upsert fallback');
+  assert.equal(mixedTrace.get('mixed bad json').snapshot.code, 'bad-push:invalid-json', 'invalid json code');
+  assert.equal(mixedTrace.get('mixed recover tree').snapshot.mirrored, true, 'recover mixed tree');
+  assert.equal(mixedTrace.get('mixed stale patch').snapshot.code, 'stale-rev', 'stale patch code');
+  assert.equal(mixedTrace.get('mixed stale patch').snapshot.changed, false, 'stale patch unchanged');
+  assert.equal(mixedTrace.get('mixed unsupported status').snapshot.code, 'remote-fallback', 'unsupported status');
+  assert.equal(mixedTrace.get('mixed unsupported status').snapshot.tree.status, 'unsupported', 'unsupported fallback');
+  for (const name of ['mixed value patch', 'mixed toggle patch', 'mixed remove child', 'mixed add child',
+    'mixed new list item', 'mixed child under new', 'mixed drop new item']) {
+    const calls = mixedTrace.get(name).calls;
+    assert.equal(calls.collectChildIds, 1, `${name} keeps list scan`);
+    assert.ok(calls.treeScanNodes > 0, `${name} keeps tree scan`);
+    assert.equal(calls.jsonStringify, 1, `${name} stringifies wire once`);
+    // String boundary still goes through JSON.parse twice (envelope + compatParsePatch); never claim otherwise.
+    assert.equal(calls.jsonParse, 2, `${name} keeps the second JSON.parse boundary`);
+  }
+  assert.equal(mixedTrace.get('mixed remove child').calls.parentGraphWrites, mixed.length,
+    'parent graph built on removal when list-items exist');
+  assert.equal(mixedTrace.get('mixed value patch').calls.parentGraphWrites, 0,
+    'parent graph skipped when no node is removed');
+
+  const plainRun = compare('pure-tree replay', plainOps);
+  const plainTrace = plainRun.actual;
+  const plainBaseline = plainRun.expected;
+  assert.equal(plainTrace.get('plain tree').snapshot.mirrored, true, 'plain tree mirrors');
+  assert.equal(plainTrace.get('plain value patch').snapshot.ok, true, 'plain value patch accepted');
+  assert.deepEqual(plainTrace.get('plain value patch').snapshot.tree.nodes.find(n => n.id === 'f2').value, 'two');
+  assert.equal(plainTrace.get('plain notice patch').snapshot.ok, true, 'plain notice patch accepted');
+  assert.equal(plainTrace.get('plain remove link').snapshot.ok, true, 'plain remove accepted');
+  assert.equal(plainTrace.get('plain remove link').snapshot.tree.nodes.find(n => n.id === 'l2'), undefined);
+  assert.equal(plainTrace.get('plain bad upsert').snapshot.code, 'bad-push:bad-node', 'plain bad upsert negative');
+  assert.equal(plainTrace.get('plain bad upsert').snapshot.tree.status, 'unsupported', 'plain bad upsert fallback');
+  assert.equal(plainTrace.get('plain recover tree').snapshot.mirrored, true, 'plain tree recovery');
+  assert.equal(plainTrace.get('plain value patch 2').snapshot.ok, true, 'plain value patch 2 accepted');
+  assert.equal(plainTrace.get('plain add list-item').snapshot.ok, true, 'plain add list-item accepted');
+  assert.equal(plainTrace.get('plain add list-item').snapshot.tree.nodes.find(n => n.id === 'item-z').kind, 'text',
+    'childless new list-item starts as text');
+  assert.equal(plainTrace.get('plain add child to list-item').snapshot.ok, true, 'plain list child accepted');
+  assert.equal(plainTrace.get('plain add child to list-item').snapshot.tree.nodes.find(n => n.id === 'item-z').kind,
+    'row', 'new list-item becomes row with child');
+  assert.equal(plainTrace.get('plain remove child').snapshot.tree.nodes.find(n => n.id === 'item-z').kind, 'text',
+    'new list-item returns to text after child removal');
+  assert.equal(plainTrace.get('plain remove list-item').snapshot.ok, true, 'plain remove list-item accepted');
+  assert.equal(plainTrace.get('plain remove list-item').snapshot.tree.nodes.find(n => n.id === 'item-z'), undefined,
+    'new list-item removed');
+  for (const name of ['plain value patch', 'plain notice patch', 'plain remove link', 'plain bad upsert',
+    'plain value patch 2']) {
+    const actualCalls = plainTrace.get(name).calls;
+    const baselineCalls = plainBaseline.get(name).calls;
+    assert.equal(actualCalls.collectChildIds, 0, `pure tree patch ${name}: collect scan skipped`);
+    assert.ok(baselineCalls.collectChildIds > 0, `forced-scan baseline ${name}: collect scan present`);
+    assert.equal(actualCalls.treeScanNodes, 0, `pure tree patch ${name}: old-tree scans skipped`);
+    assert.ok(baselineCalls.treeScanNodes > 0, `forced-scan baseline ${name}: old-tree scans present`);
+    assert.equal(actualCalls.parentGraphWrites, 0, `pure tree patch ${name}: parent graph not built`);
+    if (name !== 'plain bad upsert') {
+      assert.equal(actualCalls.jsonStringify, 1, `pure tree patch ${name}: stringify count`);
+      assert.equal(actualCalls.jsonParse, 2, `pure tree patch ${name}: parse count keeps string boundary`);
+    }
+  }
+  assert.equal(plainTrace.get('plain value patch').calls.treeScanNodes, 0);
+  assert.equal(plainBaseline.get('plain value patch').calls.treeScanNodes, plain.length * 2,
+    'forced-scan baseline scans both old-tree loops');
+  for (const name of ['plain add list-item', 'plain add child to list-item', 'plain remove child',
+    'plain remove list-item']) {
+    const actualCalls = plainTrace.get(name).calls;
+    const baselineCalls = plainBaseline.get(name).calls;
+    assert.equal(actualCalls.collectChildIds, 1, `${name}: list path scans child ids`);
+    assert.equal(baselineCalls.collectChildIds, 1, `${name}: baseline also scans child ids`);
+    assert.ok(actualCalls.treeScanNodes > 0, `${name}: list path keeps old-tree scans`);
+    assert.equal(actualCalls.jsonStringify, 1, `${name}: stringify once`);
+    assert.equal(actualCalls.jsonParse, 2, `${name}: parse twice via string entry`);
+  }
+  assert.ok(plainTrace.get('plain remove child').calls.parentGraphWrites > 0,
+    'parent graph built on tracked list-item removal');
+}
+
+function checkCoordinatorBoundaries(runtime) {
+  const sid = 'compat:bound';
+  const pad = (text, target) => {
+    assert.ok(text.length <= target, `fixture length ${text.length} <= ${target}`);
+    return text + ' '.repeat(target - text.length);
+  };
+  const minimalTree = { v: 1, surfaceId: sid, generation: 1, status: 'ready', seq: 1,
+    nodes: [{ id: 'base', parentId: '', kind: 'text', label: 'Base' }] };
+  const rawTree = JSON.stringify(minimalTree);
+  const minimalPatch = { v: 1, surfaceId: sid, generation: 1, seq: 2,
+    upserts: [{ id: 'base', parentId: '', kind: 'text', label: 'Changed' }], removedIds: [] };
+  const rawPatch = JSON.stringify(minimalPatch);
+  // Original string entries stay strict: object inputs are rejected and 65536/65537 are exact.
+  assert.equal(runtime.compatParseTree(JSON.parse(rawTree)).code, 'empty', 'string tree API rejects objects');
+  assert.equal(runtime.compatParsePatch(JSON.parse(rawPatch)).code, 'empty', 'string patch API rejects objects');
+  assert.equal(runtime.compatParseTree(pad(rawTree, 65536)).ok, true, 'string tree exact 65536 accepted');
+  assert.equal(runtime.compatParseTree(pad(rawTree, 65537)).code, 'tree-too-large', 'string tree 65537 rejected');
+  assert.equal(runtime.compatParsePatch(pad(rawPatch, 65536)).ok, true, 'string patch exact 65536 accepted');
+  assert.equal(runtime.compatParsePatch(pad(rawPatch, 65537)).code, 'patch-too-large', 'string patch 65537 rejected');
+
+  const rawPush = JSON.stringify({ ...minimalTree, type: 'tree', rev: 1, seq: 1 });
+  const deltas = (before) => {
+    const out = {};
+    for (const key of Object.keys(before)) out[key] = runtime.runtimeCalls[key] - before[key];
+    return out;
+  };
+  const newCoord = () => {
+    const coord = new runtime.DesktopCompatRuntimeCoordinator();
+    assert.equal(coord.armNextGeneration(sid), 1, 'fresh generation');
+    return coord;
+  };
+  // Raw push cap remains 96 KiB, checked before JSON.parse.
+  const capCoord = newCoord();
+  let before = { ...runtime.runtimeCalls };
+  const capOut = capCoord.acceptPush(pad(rawPush, 96 * 1024));
+  assert.equal(capOut.ok, true, 'raw push exact 96 KiB accepted');
+  const capCalls = deltas(before);
+  assert.equal(capCalls.jsonParse, 2, 'raw exact 96 KiB parse count');
+  assert.equal(capCalls.jsonStringify, 1, 'raw exact 96 KiB stringify count');
+  const overCoord = newCoord();
+  before = { ...runtime.runtimeCalls };
+  const overOut = overCoord.acceptPush(pad(rawPush, 96 * 1024 + 1));
+  assert.equal(overOut.ok, false, 'raw push 96 KiB + 1 rejected');
+  assert.equal(overOut.code, 'bad-push:push-too-large', 'raw push cap code');
+  const overCalls = deltas(before);
+  assert.equal(overCalls.jsonParse, 0, 'over raw push rejected before JSON.parse');
+  assert.equal(overCalls.jsonStringify, 0, 'over raw push rejected before JSON.stringify');
+
+  // Mapped wire boundary through the real coordinator: exact 65536 accepted, 65537 rejected.
+  const sizedTreePush = (target) => {
+    const nodes = Array.from({ length: 32 }, (_, i) => ({ id: 'c' + i, parentId: '', kind: 'text', label: '' }));
+    const baseWire = { v: 1, surfaceId: sid, seq: 1, generation: 1, status: 'ready', nodes };
+    const padChars = target - JSON.stringify(baseWire).length;
+    assert.ok(padChars >= 0 && padChars <= nodes.length * 2048, 'tree fixture range');
+    const each = Math.floor(padChars / nodes.length);
+    const rem = padChars % nodes.length;
+    const filled = nodes.map((node, i) => ({ ...node, label: 'x'.repeat(each + (i < rem ? 1 : 0)) }));
+    assert.equal(JSON.stringify({ ...baseWire, nodes: filled }).length, target, 'tree fixture exact length');
+    return JSON.stringify({ ...baseWire, type: 'tree', rev: 1, seq: 1, nodes: filled });
+  };
+  const exactTreeCoord = newCoord();
+  before = { ...runtime.runtimeCalls };
+  const exactTreeOut = exactTreeCoord.acceptPush(sizedTreePush(65536));
+  assert.equal(exactTreeOut.ok, true, 'coordinator wire tree exact 65536 accepted');
+  assert.equal(exactTreeOut.mirrored, true, 'exact tree mirrored');
+  let calls = deltas(before);
+  assert.equal(calls.jsonStringify, 1, 'accepted wire tree stringify count');
+  assert.equal(calls.jsonParse, 2, 'accepted wire tree still parses twice');
+  const overTreeCoord = newCoord();
+  before = { ...runtime.runtimeCalls };
+  const overTreeOut = overTreeCoord.acceptPush(sizedTreePush(65537));
+  assert.equal(overTreeOut.ok, false, 'coordinator wire tree 65537 rejected');
+  assert.equal(overTreeOut.code, 'protocol:tree-too-large', 'coordinator wire tree code');
+  assert.equal(overTreeOut.tree.status, 'unsupported', 'coordinator wire tree fallback');
+  calls = deltas(before);
+  assert.equal(calls.jsonStringify, 1, 'rejected wire tree stringify count');
+  assert.equal(calls.jsonParse, 1, 'rejected wire tree rejected before inner parse');
+
+  const sizedPatchPush = (target) => {
+    const upserts = Array.from({ length: 32 }, (_, i) => ({ id: 'p' + i, parentId: '', kind: 'text', label: '' }));
+    const baseWire = { v: 1, surfaceId: sid, seq: 2, generation: 1, upserts, removedIds: [] };
+    const padChars = target - JSON.stringify(baseWire).length;
+    assert.ok(padChars >= 0 && padChars <= upserts.length * 2048, 'patch fixture range');
+    const each = Math.floor(padChars / upserts.length);
+    const rem = padChars % upserts.length;
+    const filled = upserts.map((node, i) => ({ ...node, label: 'x'.repeat(each + (i < rem ? 1 : 0)) }));
+    assert.equal(JSON.stringify({ ...baseWire, upserts: filled }).length, target, 'patch fixture exact length');
+    return JSON.stringify({ ...baseWire, type: 'patch', rev: 2, seq: 2, upserts: filled });
+  };
+  const patchBaseCoord = () => {
+    const coord = newCoord();
+    assert.equal(coord.acceptPush(rawPush).ok, true, 'patch boundary base tree accepted');
+    return coord;
+  };
+  const exactPatchCoord = patchBaseCoord();
+  before = { ...runtime.runtimeCalls };
+  const exactPatchOut = exactPatchCoord.acceptPush(sizedPatchPush(65536));
+  assert.equal(exactPatchOut.ok, true, 'coordinator wire patch exact 65536 accepted');
+  calls = deltas(before);
+  assert.equal(calls.jsonStringify, 1, 'accepted wire patch stringify count');
+  assert.equal(calls.jsonParse, 2, 'accepted wire patch still parses twice');
+  const overPatchCoord = patchBaseCoord();
+  before = { ...runtime.runtimeCalls };
+  const overPatchOut = overPatchCoord.acceptPush(sizedPatchPush(65537));
+  assert.equal(overPatchOut.ok, false, 'coordinator wire patch 65537 rejected');
+  assert.equal(overPatchOut.code, 'patch:patch-too-large', 'coordinator wire patch code');
+  assert.equal(overPatchOut.tree.status, 'unsupported', 'coordinator wire patch fallback');
+  calls = deltas(before);
+  assert.equal(calls.jsonStringify, 1, 'rejected wire patch stringify count');
+  assert.equal(calls.jsonParse, 1, 'rejected wire patch rejected before inner parse');
 }
 
 function checkVisual(runtime) {
@@ -1691,7 +2004,10 @@ function checkRadioGroup({ compatWireNode, compatParseTree, compatParsePatch, co
 }
 
 function main() {
-  const runtime = loadRuntime(load());
+  const data = load();
+  const runtime = loadRuntime(data);
+  checkCoordinatorReplay(runtime, data);
+  checkCoordinatorBoundaries(runtime);
   checkVisual(runtime);
   checkSelectOptions(runtime);
   checkA11yLabel(runtime);
@@ -1712,7 +2028,7 @@ function main() {
     for (const f of fails) console.error('  ' + f);
     process.exit(1);
   }
-  console.log('PASS check-compat-ui-protocol-r51（DTO/CAPS/MAPPING/RADIO/UNSUPPORTED/FALLBACK/DIFF/A11Y/BUTTON/SCOPE/DEFAULT）');
+  console.log('PASS check-compat-ui-protocol-r51（DTO/CAPS/MAPPING/RADIO/UNSUPPORTED/FALLBACK/DIFF/A11Y/BUTTON/SCOPE/DEFAULT/COORD）');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

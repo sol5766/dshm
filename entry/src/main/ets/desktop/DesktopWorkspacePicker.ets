@@ -484,8 +484,9 @@ export struct DesktopWorkspacePicker {
       }
       if (this.addVisible()) {
         if (this.snapshot.ready) {
+          // Menu.module.css:164-170 `.footer` border-top 横跨列表内容宽，无行间 `.separator` 的左右 8vp 内缩。
           Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
-            .margin({ top: 3, bottom: 3, left: 8, right: 8 })
+            .margin({ top: 3, bottom: 3 })
         }
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 6 }) {
