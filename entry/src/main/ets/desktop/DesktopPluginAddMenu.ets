@@ -8,7 +8,10 @@ import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
 import { actionButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS } from './DesktopPluginManagerSlot';
-import { DesktopManagerSlotFocusBridge } from './DesktopNativePluginSurface';
+import {
+  DESKTOP_MANAGER_SLOT_HANDOFF_FIRST, DESKTOP_MANAGER_SLOT_HANDOFF_LAST, DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE,
+  DesktopManagerSlotFocusBridge
+} from './DesktopNativePluginSurface';
 
 enum DesktopPluginCreatorState {
   CHECKING,
@@ -77,18 +80,22 @@ export struct DesktopPluginAddMenu {
   private moreMaterial?: SystemUiMaterial = undefined;
   private addHoverMaterial?: SystemUiMaterial = undefined;
   private moreHoverMaterial?: SystemUiMaterial = undefined;
-  /** R445：原生行方向键到边界时，经此桥把焦点交给可见贡献区首 / 末项。 */
+  /** R445：原生行方向键到边界时，经此桥把焦点交给可见贡献区首 / 末项；R453 同时接收贡献区边界归还。 */
   private readonly contributionFocusBridge: DesktopManagerSlotFocusBridge = new DesktopManagerSlotFocusBridge();
+  /** R453：进入贡献区前 / 当前所在的原生行，用于贡献区无可聚焦项时退回，不把焦点晾在 Web 外壳。 */
+  private lastNativeRowKey: string = '';
 
   aboutToAppear(): void {
     this.addMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
     this.moreMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
     this.addHoverMaterial = actionButtonMaterial($r('app.color.desktop_approval_primary_hover'));
     this.moreHoverMaterial = actionButtonMaterial($r('app.color.desktop_approval_primary_hover'));
+    this.contributionFocusBridge.bindHandoff(this, (edge: number): boolean => this.focusNativeRowFromContribution(edge));
   }
 
   aboutToDisappear(): void {
     this.close();
+    this.contributionFocusBridge.unbindHandoff(this);
   }
 
   private close(): void {
@@ -98,6 +105,7 @@ export struct DesktopPluginAddMenu {
     this.hoverRow = '';
     this.focusRow = '';
     this.focusedRowKey = '';
+    this.lastNativeRowKey = '';
     this.hasContributions = false;
     this.keyboard = false;
   }
@@ -113,6 +121,7 @@ export struct DesktopPluginAddMenu {
   private focusRowEnter(id: string, enabled: boolean): void {
     if (!enabled) { return; }
     this.focusedRowKey = id;
+    this.lastNativeRowKey = id;
     if (this.keyboard) { this.focusRow = id; }
   }
 
@@ -145,9 +154,9 @@ export struct DesktopPluginAddMenu {
   }
 
   /**
-   * 方向键在原生行间移动（WebUI Menu 键盘语义）：弹层空焦点 ↓ 进首项 / ↑ 进末项，行间上下移动并跳过禁用项。
-   * 没有有效第三方贡献时在原生行首尾环绕；有贡献时到达边界把焦点交给贡献区首 / 末项，
-   * 已在 ArkWeb 内则原样放行其内部按键。
+   * 方向键在整张菜单内移动（R453 统一循环）：原生行按菜单顺序上下移动并跳过禁用项；
+   * 原生首 / 末行越界时交给可见贡献区末 / 首项（DOM 内继续项间移动，到边界再归还原生首 / 末行）；
+   * 没有有效第三方贡献时在原生行首尾环绕；焦点不在原生行且已有贡献时原样放行。
    */
   private moveNativeRowFocus(step: number): boolean {
     if (!this.open || !this.canAdd) { return false; }
@@ -159,28 +168,69 @@ export struct DesktopPluginAddMenu {
     if (current < 0) {
       // 焦点不在原生行：有贡献时可能已在 ArkWeb 内，不抢方向键；否则进入首 / 末行。
       if (contributed) { return false; }
-      this.requestRowFocus(step > 0 ? ids[0] : ids[ids.length - 1]);
-      return true;
+      const edgeTarget: string = step > 0 ? ids[0] : ids[ids.length - 1];
+      const entered: boolean = this.requestRowFocus(edgeTarget);
+      if (entered) { this.lastNativeRowKey = edgeTarget; }
+      return entered;
     }
     const next: number = current + step;
     if (next < 0 || next >= ids.length) {
-      if (contributed) { return this.contributionFocusBridge.focus(step); }
-      this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);
-      return true;
+      if (contributed) {
+        this.lastNativeRowKey = ids[current];
+        return this.contributionFocusBridge.focus(step);
+      }
+      const wrapped: string = ids[next < 0 ? ids.length - 1 : 0];
+      const focused: boolean = this.requestRowFocus(wrapped);
+      if (focused) { this.lastNativeRowKey = wrapped; }
+      return focused;
     }
-    this.requestRowFocus(ids[next]);
-    return true;
+    const target: string = ids[next];
+    const moved: boolean = this.requestRowFocus(target);
+    if (moved) { this.lastNativeRowKey = target; }
+    return moved;
   }
 
-  /** Home / End 到首 / 末个可用原生行；焦点已在第三方贡献区时不抢占。 */
+  /** Home / End 到整张菜单的全局首 / 末项：Home 恒回原生首行；End 有贡献时落贡献区末项（DOM 内定位）。 */
   private moveNativeRowFocusEdge(toLast: boolean): boolean {
     if (!this.open || !this.canAdd) { return false; }
     const ids: string[] = this.nativeRowIds();
     if (ids.length === 0) { return false; }
     this.noteKeyboardNavigation();
     if (this.focusedRowKey === '' && this.contributionsPresent()) { return false; }
-    this.requestRowFocus(toLast ? ids[ids.length - 1] : ids[0]);
-    return true;
+    if (toLast) {
+      if (this.contributionsPresent()) {
+        this.lastNativeRowKey = ids[ids.length - 1];
+        if (this.contributionFocusBridge.focus(-1)) { return true; }
+      }
+      const lastTarget: string = ids[ids.length - 1];
+      const lastFocused: boolean = this.requestRowFocus(lastTarget);
+      if (lastFocused) { this.lastNativeRowKey = lastTarget; }
+      return lastFocused;
+    }
+    const firstTarget: string = ids[0];
+    const firstFocused: boolean = this.requestRowFocus(firstTarget);
+    if (firstFocused) { this.lastNativeRowKey = firstTarget; }
+    return firstFocused;
+  }
+
+  /**
+   * R453：贡献区 DOM 判定到菜单边界（或进入贡献区失败）时把焦点交还原生行。
+   * FIRST = 全局首行（install）；LAST = 原生末个可用行（creator 可用则 creator，否则 install）；
+   * RESTORE = 退回进入贡献区前的原生行。菜单已关闭或不可用时拒绝，避免过期回焦。
+   */
+  private focusNativeRowFromContribution(edge: number): boolean {
+    if (!this.open || !this.canAdd) { return false; }
+    const ids: string[] = this.nativeRowIds();
+    if (ids.length === 0) { return false; }
+    this.noteKeyboardNavigation();
+    let target: string = edge === DESKTOP_MANAGER_SLOT_HANDOFF_LAST ? ids[ids.length - 1] : ids[0];
+    if (edge === DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) {
+      target = this.lastNativeRowKey !== '' && ids.indexOf(this.lastNativeRowKey) >= 0 ?
+        this.lastNativeRowKey : ids[0];
+    }
+    const focused: boolean = this.requestRowFocus(target);
+    if (focused) { this.lastNativeRowKey = target; }
+    return focused;
   }
 
   /** 弹层按键（IME 之前）：ESC 关闭回焦；方向键 / Home / End 移动原生行焦点；Tab 等未消费事件原样放行。 */

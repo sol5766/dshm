@@ -60,7 +60,7 @@ function mutateBasicSettingsCard(text, fn) {
 
 function structMethod(text, name) {
   const lines = text.split('\n');
-  const re = new RegExp('^  (?:private\\s+)?' + name + '\\([^\\n]*\\)[^\\n]*\\{\\s*$');
+  const re = new RegExp('^  (?:(?:private|public|protected)\\s+)?(?:async\\s+)?' + name + '\\([^\\n]*\\)[^\\n]*\\{\\s*$');
   const start = lines.findIndex((line) => re.test(line));
   if (start < 0) return '';
   let end = start + 1;
@@ -136,19 +136,28 @@ function replayAddMenuArrowNavigation(source, surfaceSource) {
   const problems = [];
   const need = (cond, msg) => { if (!cond) problems.push('✗ addMenu 离线回放：' + msg); };
   const names = ['nativeRowIds', 'contributionsPresent', 'requestRowFocus', 'noteKeyboardNavigation',
-    'moveNativeRowFocus', 'moveNativeRowFocusEdge'];
+    'moveNativeRowFocus', 'moveNativeRowFocusEdge', 'focusNativeRowFromContribution'];
   const methods = names.map((name) => structMethod(source, name));
   if (methods.some((body) => body.length === 0)) return ['✗ addMenu 离线回放：无法提取方向键行走方法'];
   // 边界转交使用产品源码里真实的 DesktopManagerSlotFocusBridge（不手写替身），保证成功/失败结果透传按真实实现回放。
   const bridgeStart = (surfaceSource ?? '').indexOf('export class DesktopManagerSlotFocusBridge {');
   const bridgeEnd = bridgeStart < 0 ? -1 : surfaceSource.indexOf('\n}', bridgeStart);
   if (bridgeStart < 0 || bridgeEnd < 0) return ['✗ addMenu 离线回放：无法从 surface 提取 DesktopManagerSlotFocusBridge'];
+  const handoff = {};
+  for (const name of ['DESKTOP_MANAGER_SLOT_HANDOFF_FIRST', 'DESKTOP_MANAGER_SLOT_HANDOFF_LAST', 'DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE']) {
+    const m = (surfaceSource ?? '').match(new RegExp('export const ' + name + ': number = (\\d+);'));
+    if (!m) return ['✗ addMenu 离线回放：无法从 surface 提取 ' + name];
+    handoff[name] = Number(m[1]);
+  }
   const bridge = surfaceSource.slice(bridgeStart, bridgeEnd + 2).replace(/^export\s+/, '');
   let Fixture;
   try {
     const src = ['const DesktopPluginCreatorState = { CHECKING: 0, AVAILABLE: 1, UNAVAILABLE: 2, MISSING: 3 };',
+      'const DESKTOP_MANAGER_SLOT_HANDOFF_FIRST = ' + handoff.DESKTOP_MANAGER_SLOT_HANDOFF_FIRST + ';',
+      'const DESKTOP_MANAGER_SLOT_HANDOFF_LAST = ' + handoff.DESKTOP_MANAGER_SLOT_HANDOFF_LAST + ';',
+      'const DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE = ' + handoff.DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE + ';',
       bridge, 'class F {',
-      "  open = true; canAdd = true; keyboard = false; revision = 0; focusTimer = -1; hoverRow = ''; focusRow = ''; focusedRowKey = '';",
+      "  open = true; canAdd = true; keyboard = false; revision = 0; focusTimer = -1; hoverRow = ''; focusRow = ''; focusedRowKey = ''; lastNativeRowKey = '';",
       '  contributionsEnabled = true; hasContributions = false; creator = 1; calls = [];',
       '  contributionFocusBridge = new DesktopManagerSlotFocusBridge();',
       '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => this.calls.push(id) }) }; }',
@@ -160,7 +169,8 @@ function replayAddMenuArrowNavigation(source, surfaceSource) {
   try {
     const empty = new Fixture();
     need(empty.moveNativeRowFocus(1) === true && empty.keyboard === true &&
-      empty.calls.join(',') === 'desktopPluginAddInstall', '无贡献时 ↓ 空焦点应进首项并转键盘模态');
+      empty.calls.join(',') === 'desktopPluginAddInstall' && empty.lastNativeRowKey === 'desktopPluginAddInstall',
+      '无贡献时 ↓ 空焦点应进首项并转键盘模态');
     const firstUp = new Fixture(); firstUp.focusedRowKey = 'desktopPluginAddInstall';
     need(firstUp.moveNativeRowFocus(-1) === true && firstUp.calls.join(',') === 'desktopPluginAddCreator',
       '无贡献时首项 ↑ 应环绕到末行');
@@ -173,8 +183,12 @@ function replayAddMenuArrowNavigation(source, surfaceSource) {
     const inArkWeb = new Fixture(); inArkWeb.hasContributions = true;
     need(inArkWeb.moveNativeRowFocus(1) === false && inArkWeb.calls.length === 0,
       '有贡献且焦点不在原生行（已在 ArkWeb 内）不得抢方向键');
+    const inArkWebUp = new Fixture(); inArkWebUp.hasContributions = true;
+    need(inArkWebUp.moveNativeRowFocus(-1) === false && inArkWebUp.calls.length === 0,
+      '有贡献且 Web 已聚焦时 ↑ 也不得抢反向键');
     const lastEdge = new Fixture(); lastEdge.hasContributions = true; lastEdge.focusedRowKey = 'desktopPluginAddCreator';
-    need(lastEdge.moveNativeRowFocus(1) === false && lastEdge.calls.length === 0,
+    need(lastEdge.moveNativeRowFocus(1) === false && lastEdge.calls.length === 0 &&
+      lastEdge.lastNativeRowKey === 'desktopPluginAddCreator',
       '有贡献时末行 ↓ 不得锁死，应放行系统焦点链');
     const mid = new Fixture(); mid.hasContributions = true; mid.focusedRowKey = 'desktopPluginAddInstall';
     need(mid.moveNativeRowFocus(1) === true && mid.calls.join(',') === 'desktopPluginAddCreator',
@@ -192,22 +206,284 @@ function replayAddMenuArrowNavigation(source, surfaceSource) {
     const edgeArk = new Fixture(); edgeArk.hasContributions = true; edgeArk.focusedRowKey = '';
     need(edgeArk.moveNativeRowFocusEdge(false) === false && edgeArk.calls.length === 0,
       '有贡献且焦点不在原生行时 Home/End 不得抢焦点');
+    edgeArk.calls = [];
+    need(edgeArk.moveNativeRowFocusEdge(true) === false && edgeArk.calls.length === 0,
+      '有贡献且焦点不在原生行时 End 也不得抢焦点');
+
+    // R453：Home/End 对整个菜单生效：Home 恒回原生首行；End 有贡献时落贡献区末项（桥上 -1），失败再退回原生末行。
+    const edgeHome = new Fixture(); edgeHome.hasContributions = true; edgeHome.focusedRowKey = 'desktopPluginAddCreator';
+    const homeSteps = [];
+    edgeHome.contributionFocusBridge.focus = (step) => { homeSteps.push(step); return true; };
+    need(edgeHome.moveNativeRowFocusEdge(false) === true && edgeHome.calls.join(',') === 'desktopPluginAddInstall' &&
+      homeSteps.length === 0 && edgeHome.lastNativeRowKey === 'desktopPluginAddInstall',
+      '有贡献时 Home 应回原生首行，不经贡献区');
+    const edgeEnd = new Fixture(); edgeEnd.hasContributions = true; edgeEnd.focusedRowKey = 'desktopPluginAddInstall';
+    const endSteps = [];
+    edgeEnd.contributionFocusBridge.focus = (step) => { endSteps.push(step); return true; };
+    need(edgeEnd.moveNativeRowFocusEdge(true) === true && endSteps.join(',') === '-1' && edgeEnd.calls.length === 0 &&
+      edgeEnd.lastNativeRowKey === 'desktopPluginAddCreator',
+      '有贡献时 End 应把 -1 交给贡献区并定位末项，且不抢原生焦点');
+    const edgeEndFail = new Fixture(); edgeEndFail.hasContributions = true; edgeEndFail.focusedRowKey = 'desktopPluginAddInstall';
+    const failEndSteps = [];
+    edgeEndFail.contributionFocusBridge.focus = (step) => { failEndSteps.push(step); return false; };
+    need(edgeEndFail.moveNativeRowFocusEdge(true) === true && failEndSteps.join(',') === '-1' &&
+      edgeEndFail.calls.join(',') === 'desktopPluginAddCreator' && edgeEndFail.lastNativeRowKey === 'desktopPluginAddCreator',
+      '有贡献时 End 进入贡献区失败应退回原生末行');
+    const edgeEndSolo = new Fixture(); edgeEndSolo.hasContributions = true; edgeEndSolo.creator = 0;
+    edgeEndSolo.focusedRowKey = 'desktopPluginAddInstall';
+    edgeEndSolo.contributionFocusBridge.focus = () => false;
+    need(edgeEndSolo.moveNativeRowFocusEdge(true) === true && edgeEndSolo.calls.join(',') === 'desktopPluginAddInstall',
+      '创作者不可用时 End 失败回退应落唯一可用原生行 install');
+
     // 有贡献时原生边界经真实贡献桥转交：成功/失败结果必须原样传递，绑定前不得抢占方向键。
     const bridgeOk = new Fixture(); bridgeOk.hasContributions = true; bridgeOk.focusedRowKey = 'desktopPluginAddCreator';
     const okSteps = [];
     bridgeOk.contributionFocusBridge.bind({}, (step) => { okSteps.push(step); return true; });
-    need(bridgeOk.moveNativeRowFocus(1) === true && okSteps.join(',') === '1' && bridgeOk.calls.length === 0,
+    need(bridgeOk.moveNativeRowFocus(1) === true && okSteps.join(',') === '1' && bridgeOk.calls.length === 0 &&
+      bridgeOk.lastNativeRowKey === 'desktopPluginAddCreator',
       '有贡献时末行 ↓ 边界应把 +1 交给贡献区并以成功结果放行，且不抢原生焦点');
     const bridgeFail = new Fixture(); bridgeFail.hasContributions = true; bridgeFail.focusedRowKey = 'desktopPluginAddInstall';
     const failSteps = [];
     bridgeFail.contributionFocusBridge.bind({}, (step) => { failSteps.push(step); return false; });
-    need(bridgeFail.moveNativeRowFocus(-1) === false && failSteps.join(',') === '-1' && bridgeFail.calls.length === 0,
+    need(bridgeFail.moveNativeRowFocus(-1) === false && failSteps.join(',') === '-1' && bridgeFail.calls.length === 0 &&
+      bridgeFail.lastNativeRowKey === 'desktopPluginAddInstall',
       '有贡献时首行 ↑ 边界应把 -1 交给贡献区并把失败结果原样透传（不锁死方向键）');
     const bridgeUnbound = new Fixture(); bridgeUnbound.hasContributions = true; bridgeUnbound.focusedRowKey = 'desktopPluginAddInstall';
     need(bridgeUnbound.moveNativeRowFocus(-1) === false && bridgeUnbound.calls.length === 0,
       '有贡献且贡献桥未绑定时边界不得抢焦点，应放行（不丢 ArkWeb 内部焦点）');
+    const handoffUnbound = new Fixture();
+    need(handoffUnbound.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_FIRST) === false,
+      '贡献区归还没绑定处理器时不得抢焦点');
+
+    // R453：贡献区 DOM 判定边界（或进入失败）后归还到原生行：FIRST/LAST/RESTORE，关闭/不可用时拒绝过期回焦。
+    const handoffFirst = new Fixture(); handoffFirst.hasContributions = true; handoffFirst.lastNativeRowKey = 'desktopPluginAddCreator';
+    handoffFirst.contributionFocusBridge.bindHandoff(handoffFirst, (edge) => handoffFirst.focusNativeRowFromContribution(edge));
+    need(handoffFirst.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_FIRST) === true &&
+      handoffFirst.calls.join(',') === 'desktopPluginAddInstall' && handoffFirst.keyboard === true &&
+      handoffFirst.lastNativeRowKey === 'desktopPluginAddInstall',
+      '贡献区首项 ↑ 归还 FIRST 应回原生首行 install 并转键盘模态');
+    const handoffLast = new Fixture(); handoffLast.hasContributions = true;
+    handoffLast.contributionFocusBridge.bindHandoff(handoffLast, (edge) => handoffLast.focusNativeRowFromContribution(edge));
+    need(handoffLast.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_LAST) === true &&
+      handoffLast.calls.join(',') === 'desktopPluginAddCreator' && handoffLast.lastNativeRowKey === 'desktopPluginAddCreator',
+      '贡献区末项 ↓ 归还 LAST 应回原生末个可用行 creator');
+    const handoffLastSolo = new Fixture(); handoffLastSolo.hasContributions = true; handoffLastSolo.creator = 0;
+    handoffLastSolo.contributionFocusBridge.bindHandoff(handoffLastSolo, (edge) => handoffLastSolo.focusNativeRowFromContribution(edge));
+    need(handoffLastSolo.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_LAST) === true &&
+      handoffLastSolo.calls.join(',') === 'desktopPluginAddInstall',
+      '创作者不可用时 LAST 应回唯一可用原生行 install');
+    const handoffRestore = new Fixture(); handoffRestore.hasContributions = true;
+    handoffRestore.lastNativeRowKey = 'desktopPluginAddInstall';
+    handoffRestore.contributionFocusBridge.bindHandoff(handoffRestore, (edge) => handoffRestore.focusNativeRowFromContribution(edge));
+    need(handoffRestore.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) === true &&
+      handoffRestore.calls.join(',') === 'desktopPluginAddInstall',
+      '贡献区无可聚焦项归还 RESTORE 应退回进入前记录的原生行');
+    const handoffRestoreCreator = new Fixture(); handoffRestoreCreator.hasContributions = true;
+    handoffRestoreCreator.lastNativeRowKey = 'desktopPluginAddCreator';
+    handoffRestoreCreator.contributionFocusBridge.bindHandoff(handoffRestoreCreator, (edge) => handoffRestoreCreator.focusNativeRowFromContribution(edge));
+    need(handoffRestoreCreator.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) === true &&
+      handoffRestoreCreator.calls.join(',') === 'desktopPluginAddCreator',
+      'RESTORE 应退回进入前记录的 creator 行');
+    const handoffStaleRestore = new Fixture(); handoffStaleRestore.hasContributions = true; handoffStaleRestore.creator = 0;
+    handoffStaleRestore.lastNativeRowKey = 'desktopPluginAddCreator';
+    handoffStaleRestore.contributionFocusBridge.bindHandoff(handoffStaleRestore, (edge) => handoffStaleRestore.focusNativeRowFromContribution(edge));
+    need(handoffStaleRestore.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) === true &&
+      handoffStaleRestore.calls.join(',') === 'desktopPluginAddInstall',
+      'RESTORE 记录的旧行已禁用时应退回原生首行');
+    const handoffClosed = new Fixture(); handoffClosed.hasContributions = true; handoffClosed.open = false;
+    handoffClosed.contributionFocusBridge.bindHandoff(handoffClosed, (edge) => handoffClosed.focusNativeRowFromContribution(edge));
+    need(handoffClosed.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_FIRST) === false &&
+      handoffClosed.calls.length === 0 && handoffClosed.keyboard === false,
+      '菜单已关闭时贡献区归还不得抢焦点（拒绝过期回焦）');
+    const handoffDisabled = new Fixture(); handoffDisabled.hasContributions = true; handoffDisabled.canAdd = false;
+    handoffDisabled.contributionFocusBridge.bindHandoff(handoffDisabled, (edge) => handoffDisabled.focusNativeRowFromContribution(edge));
+    need(handoffDisabled.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_LAST) === false &&
+      handoffDisabled.calls.length === 0,
+      'canAdd=false 时贡献区归还不得抢焦点');
+    // 桥的 handoff 与 focus 处理器互相独立；旧实例解绑不得清掉新实例绑定的处理器。
+    const ownerA = {}; const ownerB = {};
+    const shared = new Fixture(); const edgesSeen = [];
+    shared.contributionFocusBridge.bindHandoff(ownerA, (edge) => { edgesSeen.push('A' + edge); return true; });
+    shared.contributionFocusBridge.bindHandoff(ownerB, (edge) => { edgesSeen.push('B' + edge); return true; });
+    shared.contributionFocusBridge.unbindHandoff(ownerA);
+    const focusIndependent = [];
+    shared.contributionFocusBridge.bind(ownerA, (step) => { focusIndependent.push(step); return true; });
+    need(shared.contributionFocusBridge.handoff(handoff.DESKTOP_MANAGER_SLOT_HANDOFF_LAST) === true &&
+      shared.contributionFocusBridge.focus(1) === true &&
+      edgesSeen.join(',') === 'B' + handoff.DESKTOP_MANAGER_SLOT_HANDOFF_LAST && focusIndependent.join(',') === '1',
+      '焦点桥 focus/handoff 绑定应互相独立，旧实例解绑不得清掉新实例处理器');
   } catch (error) {
     need(false, '方向键回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+
+/**
+ * surface R453 离线回放：Web 持焦期间受限导航键原生不消费、不抢焦，只在 DOM 写边界归还标识后把焦点交还
+ * 原生（F→FIRST / L→LAST）；未持焦/失焦/换代/重置时一律不归还。
+ */
+function replaySurfaceAddMenuKeyHandoff(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ surface 离线回放：' + msg); };
+  const readRaw = structMethod(source, 'readManagerSlotAddMenuBoundary');
+  if (readRaw.length === 0) return ['✗ surface 离线回放：无法提取 readManagerSlotAddMenuBoundary'];
+  // 同步化仅用于离线回放：去掉 async/await，让同一个 fake controller 同步返回 DOM 标识。
+  const readSync = readRaw.replace(/^(  )(?:private\s+)?async\s+/m, '$1').replace(/\bawait\s+/g, '');
+  const names = ['managerSlotFocusScriptResult', 'managerSlotAddMenuKeyArmed', 'resetManagerSlotAddMenuKeyState',
+    'noteManagerSlotAddMenuNavigationKey', 'ensureManagerSlotAddMenuKeyBridge',
+    'managerSlotAddMenuHandoffScript', 'managerSlotAddMenuKeyBridgeScript'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) return ['✗ surface 离线回放：无法提取 R453 添加菜单按键桥方法'];
+  const bridgeStart = source.indexOf('export class DesktopManagerSlotFocusBridge {');
+  const bridgeEnd = bridgeStart < 0 ? -1 : source.indexOf('\n}', bridgeStart);
+  if (bridgeStart < 0 || bridgeEnd < 0) return ['✗ surface 离线回放：无法提取 DesktopManagerSlotFocusBridge'];
+  const bridge = source.slice(bridgeStart, bridgeEnd + 2).replace(/^export\s+/, '');
+  const constants = {};
+  for (const name of ['DESKTOP_MANAGER_SLOT_HANDOFF_FIRST', 'DESKTOP_MANAGER_SLOT_HANDOFF_LAST',
+    'DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE', 'MANAGER_SLOT_ADD_MENU_READ_DELAY_MS', 'MANAGER_SLOT_ADD_ACTIONS']) {
+    const m = source.match(new RegExp('(?:export )?const ' + name + ': (?:number|string) = ([^;]+);'));
+    if (!m) return ['✗ surface 离线回放：无法提取 ' + name];
+    constants[name] = m[1];
+  }
+  let timers = []; let seq = 0; let Fixture;
+  try {
+    const src = [
+      'const DESKTOP_MANAGER_SLOT_HANDOFF_FIRST = ' + constants.DESKTOP_MANAGER_SLOT_HANDOFF_FIRST + ';',
+      'const DESKTOP_MANAGER_SLOT_HANDOFF_LAST = ' + constants.DESKTOP_MANAGER_SLOT_HANDOFF_LAST + ';',
+      'const DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE = ' + constants.DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE + ';',
+      'const MANAGER_SLOT_ADD_MENU_READ_DELAY_MS = ' + constants.MANAGER_SLOT_ADD_MENU_READ_DELAY_MS + ';',
+      'const MANAGER_SLOT_ADD_ACTIONS = ' + constants.MANAGER_SLOT_ADD_ACTIONS + ';',
+      'const KeyType = { Down: 0, Up: 1 };',
+      'const KeyCode = { KEYCODE_DPAD_UP: 2012, KEYCODE_DPAD_DOWN: 2013, KEYCODE_MOVE_HOME: 2004, KEYCODE_MOVE_END: 2005, KEYCODE_ENTER: 2054 };',
+      bridge, 'class F {',
+      '  alive = true; readyDoc = true; managerSlot = MANAGER_SLOT_ADD_ACTIONS; managerSlotProbe = false;',
+      '  pageWebFocused = true; focusable = true; documentEpoch = 7;',
+      '  managerSlotAddMenuKeySerial = 0; managerSlotAddMenuReadTimer = -1; managerSlotAddMenuBridgeEpoch = -1;',
+      '  handoffs = []; focusRequests = []; scripts = []; token = ""; onRead = null;',
+      '  focusBridge = new DesktopManagerSlotFocusBridge();',
+      '  managerSlotMode() { return true; }',
+      '  webFocusable() { return this.focusable; }',
+      '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => this.focusRequests.push(id) }) }; }',
+      '  controller = { runJavaScript: (script) => { this.scripts.push(script);',
+      '    if (script.includes("__DSHM_ADD_MENU_CYCLE__")) {',
+      '      return { then: (fn) => { fn("true"); return { catch: () => {} }; }, catch: () => {} };',
+      '    }',
+      '    if (this.onRead) { const value = this.onRead(); if (value !== undefined) { return value; } }',
+      '    return this.token; } };',
+      ...methods, readSync, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), {
+      setTimeout: (fn, ms) => { seq += 1; timers.push({ id: seq, fn, ms, cleared: false }); return seq; },
+      clearTimeout: (id) => { for (const t of timers) if (t.id === id) t.cleared = true; },
+    });
+  } catch (error) {
+    return ['✗ surface 离线回放：装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  const make = () => {
+    const f = new Fixture();
+    f.focusBridge.bindHandoff(f, (edge) => { f.handoffs.push(edge); return true; });
+    return f;
+  };
+  const key = (code, extra) => Object.assign(
+    { type: 0, keyCode: code, metaKey: 0, getModifierKeyState: () => false }, extra ?? {});
+  const DOWN = 2013; const UP = 2012; const HOME = 2004; const END = 2005; const ENTER = 2054;
+  const fire = (list) => { for (const t of list) { try { t.fn(); } catch (_) {} } };
+  try {
+    const gate = make();
+    need(gate.managerSlotAddMenuKeyArmed() === true, 'Web 持焦且槽位面可聚焦时按键桥才应武装');
+    gate.pageWebFocused = false;
+    need(gate.managerSlotAddMenuKeyArmed() === false, 'Web 未持焦时不得武装按键桥');
+    gate.pageWebFocused = true; gate.managerSlot = 'plugins.user.actions';
+    need(gate.managerSlotAddMenuKeyArmed() === false, '非添加菜单槽位不得武装按键桥');
+    gate.managerSlot = constants.MANAGER_SLOT_ADD_ACTIONS; gate.managerSlotProbe = true;
+    need(gate.managerSlotAddMenuKeyArmed() === false, '探针槽位不得武装按键桥');
+    gate.managerSlotProbe = false; gate.readyDoc = false;
+    need(gate.managerSlotAddMenuKeyArmed() === false, '文档未就绪不得武装按键桥');
+    gate.readyDoc = true; gate.focusable = false;
+    need(gate.managerSlotAddMenuKeyArmed() === false, 'Web 不可聚焦不得武装按键桥');
+    gate.focusable = true; gate.alive = false;
+    need(gate.managerSlotAddMenuKeyArmed() === false, '已卸载面不得武装按键桥');
+
+    // Web 未持焦：原生方向键 / Home / End 不挂桥、不装定时器、不归还，原样放行。
+    timers = []; const unfocused = make(); unfocused.pageWebFocused = false;
+    for (const code of [UP, DOWN, HOME, END]) unfocused.noteManagerSlotAddMenuNavigationKey(key(code));
+    need(timers.length === 0 && unfocused.scripts.length === 0 && unfocused.handoffs.length === 0,
+      'Web 未持焦时受限导航键不得挂桥或触发归还（放行不抢焦）');
+
+    // 修饰键 / 非导航键 / 抬起：一律不挂桥。
+    timers = []; const filtered = make();
+    filtered.noteManagerSlotAddMenuNavigationKey(key(DOWN, { metaKey: 1 }));
+    filtered.noteManagerSlotAddMenuNavigationKey(key(HOME, { getModifierKeyState: (mods) => mods.includes('Ctrl') }));
+    filtered.noteManagerSlotAddMenuNavigationKey(key(END, { getModifierKeyState: (mods) => mods.includes('Alt') }));
+    filtered.noteManagerSlotAddMenuNavigationKey(key(DOWN, { getModifierKeyState: (mods) => mods.includes('Shift') }));
+    filtered.noteManagerSlotAddMenuNavigationKey(key(ENTER));
+    filtered.noteManagerSlotAddMenuNavigationKey(key(DOWN, { type: 1 }));
+    need(timers.length === 0 && filtered.scripts.length === 0 && filtered.handoffs.length === 0,
+      '修饰键组合 / 非导航键 / 抬起事件不得挂桥');
+
+    // Web 持焦：原生只记录并等 DOM 标识，不消费、不请求原生焦点；DOM 写 F / L 才归还对应原生边界。
+    for (const [token, expected, label] of [['F', 1, 'F→FIRST'], ['L', 2, 'L→LAST'], ['"L"', 2, '带引号 L→LAST']]) {
+      timers = []; const f = make(); f.token = token;
+      f.noteManagerSlotAddMenuNavigationKey(key(DOWN));
+      need(timers.length === 1 && timers[0].ms === 20 && f.scripts.length === 1 &&
+        f.scripts[0].includes('__DSHM_ADD_MENU_CYCLE__'), 'Web 持焦按下 ↓ 应装 DOM 捕获期按键桥并延迟 20ms 读数');
+      fire(timers.slice());
+      need(f.scripts.length === 2 && f.scripts[1].includes('__DSHM_ADD_MENU_NATIVE_HANDOFF__'),
+        '读数应走 DOM 边界归还标识脚本');
+      need(f.handoffs.length === 1 && f.handoffs[0] === expected && f.focusRequests.length === 0 &&
+        f.managerSlotAddMenuReadTimer === -1,
+        'Web 持焦时原生不得抢焦点，DOM 标识 ' + label + ' 只归还原生边界一次');
+      fire(timers.slice());
+      need(f.handoffs.length === 1, '同一按键归还后旧 timer 不得重复归还（' + label + '）');
+    }
+
+    // DOM 在菜单内自行移动（无标识 / 非边界标识）：原生什么都不做。
+    for (const token of ['', 'none', 'X', '"true"']) {
+      timers = []; const f = make(); f.token = token;
+      f.noteManagerSlotAddMenuNavigationKey(key(HOME));
+      fire(timers.slice());
+      need(f.handoffs.length === 0 && f.focusRequests.length === 0 && f.scripts.length === 2,
+        'DOM 未写边界标识（' + JSON.stringify(token) + '）时原生不得归还或抢焦');
+    }
+
+    // 连按两键：旧 timer 作废，只按最后一键的最新世代归还一次。
+    timers = []; const rapid = make(); rapid.token = 'F';
+    rapid.noteManagerSlotAddMenuNavigationKey(key(DOWN));
+    rapid.noteManagerSlotAddMenuNavigationKey(key(END));
+    const rapidTimers = timers.slice();
+    need(rapidTimers.length === 2 && rapidTimers[0].cleared && !rapidTimers[1].cleared &&
+      rapid.scripts.filter((x) => x.includes('__DSHM_ADD_MENU_CYCLE__')).length === 1,
+      '连按导航键应清旧 timer，按键桥每文档只装一次');
+    fire(rapidTimers.slice());
+    need(rapid.handoffs.join(',') === '1' && rapid.handoffs.length === 1,
+      '连按两键只应按最新世代归还一次');
+
+    // 读数前失焦 / 读数期间失焦 / reset：均不得归还过期焦点。
+    timers = []; const blurredBefore = make(); blurredBefore.token = 'F';
+    blurredBefore.noteManagerSlotAddMenuNavigationKey(key(DOWN));
+    blurredBefore.pageWebFocused = false;
+    fire(timers.slice());
+    need(blurredBefore.handoffs.length === 0 && blurredBefore.scripts.length === 1,
+      '读数前 Web 已失焦不得归还（不抢新焦点）');
+    timers = []; const blurredDuring = make(); blurredDuring.token = 'F';
+    blurredDuring.onRead = () => { blurredDuring.pageWebFocused = false; return 'F'; };
+    blurredDuring.noteManagerSlotAddMenuNavigationKey(key(DOWN));
+    fire(timers.slice());
+    need(blurredDuring.handoffs.length === 0 && blurredDuring.focusRequests.length === 0,
+      '读数期间 Web 失焦应丢弃过期标识，不得归还');
+    timers = []; const resetF = make(); resetF.token = 'L';
+    resetF.noteManagerSlotAddMenuNavigationKey(key(DOWN));
+    const beforeReset = timers.slice();
+    resetF.resetManagerSlotAddMenuKeyState();
+    need(beforeReset[0].cleared && resetF.managerSlotAddMenuReadTimer === -1 &&
+      resetF.managerSlotAddMenuBridgeEpoch === -1, 'reset 应撤销待跑 timer 并复位按键桥幂等标记');
+    fire(beforeReset.slice());
+    need(resetF.handoffs.length === 0 && resetF.scripts.length === 1,
+      'reset 后旧 timer 不得归还焦点');
+    resetF.noteManagerSlotAddMenuNavigationKey(key(DOWN));
+    need(resetF.scripts.filter((x) => x.includes('__DSHM_ADD_MENU_CYCLE__')).length === 2 && timers.length > beforeReset.length,
+      '换文档 / 重置后新按键应重新安装按键桥');
+  } catch (error) {
+    need(false, '回放异常：' + (error instanceof Error ? error.message : String(error)));
   }
   return problems;
 }
@@ -411,6 +687,10 @@ export function judge(t) {
     problems.push(...replayAddMenuFocus(s));
     problems.push(...replayAddMenuFocusModality(s));
     problems.push(...replayAddMenuArrowNavigation(s, t.surface ?? ''));
+    // R453：surface 添加菜单槽位面 Web 持焦时原生不消费受限导航键，只读 DOM 边界标识归还原生（放行不抢焦）。
+    need(/\.onKeyPreIme\(\(event: KeyEvent\): boolean => \{[\s\S]{0,400}this\.noteManagerSlotAddMenuNavigationKey\(event\);/.test(t.surface ?? ''),
+      'surface pageWeb：onKeyPreIme 应记录添加菜单受限导航键（交由 DOM 判定边界，原生不消费）');
+    problems.push(...replaySurfaceAddMenuKeyHandoff(t.surface ?? ''));
     // split group 语义保留（R20 focus-roles）
     need(s.includes(".accessibilityGroup(false).accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_install_add'))"),
       'addMenu：split 分组语义回退');
@@ -615,18 +895,59 @@ if (process.argv.includes('--self-test')) {
     ['AddMenu 指针打开延时不聚焦', A, (t) => t.replace(
       'if (this.focusTimer !== timerId || !this.open || !this.canAdd ||\n        this.revision !== revision) { return; }',
       'if (this.focusTimer !== timerId || !this.open || !this.keyboard || !this.canAdd ||\n        this.revision !== revision) { return; }'), /离线回放/],
-    ['AddMenu 方向键边界回锁死不环绕', A, (t) => t.replace(
-      '      if (contributed) { return this.contributionFocusBridge.focus(step); }\n      this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);\n      return true;',
-      '      return !this.contributionsEnabled;'), /离线回放/],
+    ['AddMenu 无贡献边界回锁死不环绕', A, (t) => t.replace(
+      '      const wrapped: string = ids[next < 0 ? ids.length - 1 : 0];\n      const focused: boolean = this.requestRowFocus(wrapped);',
+      '      return false;\n      const wrapped: string = ids[next < 0 ? ids.length - 1 : 0];\n      const focused: boolean = this.requestRowFocus(wrapped);'), /离线回放/],
     ['AddMenu 有贡献边界丢贡献桥转交', A, (t) => t.replace(
-      'if (contributed) { return this.contributionFocusBridge.focus(step); }',
-      'if (contributed) { return false; }'), /离线回放/],
+      '      if (contributed) {\n        this.lastNativeRowKey = ids[current];\n        return this.contributionFocusBridge.focus(step);\n      }',
+      '      if (contributed) {\n        this.lastNativeRowKey = ids[current];\n        return false;\n      }'), /离线回放/],
     ['FocusBridge 丢失败结果', S, (t) => t.replace(
       '    return this.focusHandler(step);',
       '    this.focusHandler(step);\n    return true;'), /离线回放/],
     ['FocusBridge 未绑定也抢焦点', S, (t) => t.replace(
       '    if (this.focusHandler === undefined) { return false; }',
       '    if (this.focusHandler === undefined) { return true; }'), /离线回放/],
+    ['FocusBridge 解绑误清新实例处理器', S, (t) => t.replace(
+      '  unbindHandoff(owner: Object): void {\n    if (this.handoffOwner !== owner) { return; }\n    this.handoffOwner = undefined;',
+      '  unbindHandoff(owner: Object): void {\n    this.handoffOwner = undefined;'), /离线回放/],
+    ['FocusBridge handoff 未绑定也抢焦点', S, (t) => t.replace(
+      '    if (this.handoffHandler === undefined) { return false; }',
+      '    if (this.handoffHandler === undefined) { return true; }'), /离线回放/],
+    ['AddMenu 有贡献 End 不交贡献区', A, (t) => t.replace(
+      'if (this.contributionFocusBridge.focus(-1)) { return true; }',
+      'if (false) { return true; }'), /离线回放/],
+    ['AddMenu 有贡献 End 失败不退回原生末行', A, (t) => t.replace(
+      '        if (this.contributionFocusBridge.focus(-1)) { return true; }\n      }',
+      '        return this.contributionFocusBridge.focus(-1);\n      }'), /离线回放/],
+    ['AddMenu Home 有贡献时误入贡献区', A, (t) => t.replace(
+      '    const firstTarget: string = ids[0];',
+      '    if (this.contributionsPresent()) { return this.contributionFocusBridge.focus(-1); }\n    const firstTarget: string = ids[0];'), /离线回放/],
+    ['AddMenu 贡献区归还 LAST 落错行', A, (t) => t.replace(
+      'let target: string = edge === DESKTOP_MANAGER_SLOT_HANDOFF_LAST ? ids[ids.length - 1] : ids[0];',
+      'let target: string = ids[0];'), /离线回放/],
+    ['AddMenu 贡献区归还 RESTORE 忽略记录行', A, (t) => t.replace(
+      '      target = this.lastNativeRowKey !== \'\' && ids.indexOf(this.lastNativeRowKey) >= 0 ?\n        this.lastNativeRowKey : ids[0];',
+      '      target = ids[0];'), /离线回放/],
+    ['AddMenu 贡献区归还忽略关闭态', A, (t) => t.replace(
+      '  private focusNativeRowFromContribution(edge: number): boolean {\n    if (!this.open || !this.canAdd) { return false; }',
+      '  private focusNativeRowFromContribution(edge: number): boolean {\n    if (!this.canAdd) { return false; }'), /离线回放/],
+    ['surface 未持焦也武装按键桥', S, (t) => t.replace(
+      'this.managerSlot === MANAGER_SLOT_ADD_ACTIONS && this.pageWebFocused && this.webFocusable();',
+      'this.managerSlot === MANAGER_SLOT_ADD_ACTIONS && this.webFocusable();'), /离线回放/],
+    ['surface 按键桥不检查武装就挂桥', S, (t) => t.replace(
+      'if (event.type !== KeyType.Down || !this.managerSlotAddMenuKeyArmed()) { return; }',
+      'if (event.type !== KeyType.Down) { return; }'), /离线回放/],
+    ['surface reset 不清 timer', S, (t) => t.replace(
+      '    if (this.managerSlotAddMenuReadTimer !== -1) {\n      clearTimeout(this.managerSlotAddMenuReadTimer);\n      this.managerSlotAddMenuReadTimer = -1;\n    }\n    this.managerSlotAddMenuBridgeEpoch = -1;',
+      '    if (this.managerSlotAddMenuReadTimer !== -1) {\n      this.managerSlotAddMenuReadTimer = -1;\n    }\n    this.managerSlotAddMenuBridgeEpoch = -1;'), /离线回放/],
+    ['surface 归还标识映射错', S, (t) => t.replace(
+      'this.focusBridge.handoff(token === \'L\' ? DESKTOP_MANAGER_SLOT_HANDOFF_LAST : DESKTOP_MANAGER_SLOT_HANDOFF_FIRST);',
+      'this.focusBridge.handoff(DESKTOP_MANAGER_SLOT_HANDOFF_FIRST);'), /离线回放/],
+    ['surface 非边界标识也归还', S, (t) => t.replace(
+      '    if (token !== \'F\' && token !== \'L\') { return; }\n', ''), /离线回放/],
+    ['surface 读数后失焦仍归还', S, (t) => t.replace(
+      '    if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch ||\n      !this.managerSlotAddMenuKeyArmed()) { return; }\n    const token: string = String(result).trim().replace(/^"|"$/g, \'\');',
+      '    const token: string = String(result).trim().replace(/^"|"$/g, \'\');'), /离线回放/],
     ['Cordis 入口图标丢着色', C, (t) => t.replace(
       "            .colorFilter($r('sys.color.font_primary'))\n            .draggable(false).accessibilityLevel('no')",
       "            .draggable(false).accessibilityLevel('no')"), /折叠入口/],
@@ -653,8 +974,8 @@ if (process.argv.includes('--self-test')) {
     ['AddMenu 按键不切键盘模态', A, (t) => t.replaceAll('this.noteKeyboardNavigation();', '').replaceAll('this.noteKeyboardNavigation(); ', ''), /键盘模态/],
     ['AddMenu split 丢禁用透明度', A, (t) => t.replaceAll('.opacity(this.canAdd ? 1 : 0.4)', ''), /split/],
     ['AddMenu 焦点模态回放变异', A, (t) => t.replace(
-      'this.focusedRowKey = id;\n    if (this.keyboard) { this.focusRow = id; }',
-      'this.focusedRowKey = id;\n    this.focusRow = id;'), /离线回放：.*键盘/],
+      'this.focusedRowKey = id;\n    this.lastNativeRowKey = id;\n    if (this.keyboard) { this.focusRow = id; }',
+      'this.focusedRowKey = id;\n    this.lastNativeRowKey = id;\n    this.focusRow = id;'), /离线回放：.*键盘/],
     ['pane 二级菜单绕过尾勾选菜单', PANE, (t) => t.replace(
       '.bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))',
       '.bindMenu(this.pluginSecondaryMenuItems(), desktopMenuOptions(Placement.BottomRight))'), /尾勾选/],

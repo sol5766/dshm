@@ -151,6 +151,8 @@ export const DESKTOP_NATIVE_PLUGIN_MODE_PLUGIN_CONFIG: string = 'plugin-config';
 export const DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT: string = 'plugin-manager-slot';
 /** R196-P0.1：添加菜单槽位 id（与 DesktopPluginManagerSlot 常量同值，避免循环引用）。 */
 const MANAGER_SLOT_ADD_ACTIONS: string = 'plugins.add.actions';
+/** R453：Web 持焦导航键后读取 DOM 边界归还标识的延迟（等本次 keydown 在 DOM 内完成判定）。 */
+const MANAGER_SLOT_ADD_MENU_READ_DELAY_MS: number = 20;
 /** R289：`plugins.tab` 目录只读协议的上限与保留 id（宿主 client.js 同口径）。 */
 const MANAGER_SLOT_TAB: string = 'plugins.tab';
 const MAX_MANAGER_TABS: number = 32;
@@ -823,10 +825,22 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
   }
 }
 
-/** R445：原生添加菜单到边界时，把平台焦点交给可见贡献面的首 / 末项（step > 0 向下，< 0 向上）。 */
+/** 添加菜单贡献区把键盘边界交还原生时使用的目标：全局首行 / 原生末个可用行 / 退回进入前所在原生行。 */
+export const DESKTOP_MANAGER_SLOT_HANDOFF_FIRST: number = 1;
+export const DESKTOP_MANAGER_SLOT_HANDOFF_LAST: number = 2;
+export const DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE: number = 3;
+
+/**
+ * R453：原生添加菜单与第三方贡献区之间的双向焦点桥。
+ *   · focus(step)：原生行到边界 → 贡献区首项（step > 0）/ 末项（step < 0）；
+ *   · handoff(edge)：Web 持焦时 DOM 判定到边界（或进入失败）→ 归还原生行（FIRST / LAST / RESTORE）。
+ * 两侧处理器各自按实例 owner 绑定 / 解绑，旧实例卸载不得清掉新实例已绑定的处理器。
+ */
 export class DesktopManagerSlotFocusBridge {
   private focusOwner: Object | undefined = undefined;
   private focusHandler: ((step: number) => boolean) | undefined = undefined;
+  private handoffOwner: Object | undefined = undefined;
+  private handoffHandler: ((edge: number) => boolean) | undefined = undefined;
 
   bind(owner: Object, handler: (step: number) => boolean): void {
     this.focusOwner = owner;
@@ -843,6 +857,23 @@ export class DesktopManagerSlotFocusBridge {
   focus(step: number): boolean {
     if (this.focusHandler === undefined) { return false; }
     return this.focusHandler(step);
+  }
+
+  /** 原生菜单侧绑定边界归还处理器（与展示面侧的 focus 处理器互不覆盖）。 */
+  bindHandoff(owner: Object, handler: (edge: number) => boolean): void {
+    this.handoffOwner = owner;
+    this.handoffHandler = handler;
+  }
+
+  unbindHandoff(owner: Object): void {
+    if (this.handoffOwner !== owner) { return; }
+    this.handoffOwner = undefined;
+    this.handoffHandler = undefined;
+  }
+
+  handoff(edge: number): boolean {
+    if (this.handoffHandler === undefined) { return false; }
+    return this.handoffHandler(edge);
   }
 }
 
@@ -3293,6 +3324,12 @@ export struct DesktopNativePluginSurface {
   /** R445：原生边界按键待交接方向（0 无 / 1 首项 / -1 末项）与作废世代。 */
   private managerSlotPendingFocusStep: number = 0;
   private managerSlotFocusSerial: number = 0;
+  /** R453：添加菜单 Web 持焦按键世代（每次受限导航键递增；异步边界读数只认最新世代）。 */
+  private managerSlotAddMenuKeySerial: number = 0;
+  /** R453：边界归还读数定时器；新键 / 失焦 / 换文档 / 卸载即撤销。 */
+  private managerSlotAddMenuReadTimer: number = -1;
+  /** R453：已安装 DOM 按键桥的文档世代（-1 = 尚未安装 / 安装失败待重试）。 */
+  private managerSlotAddMenuBridgeEpoch: number = -1;
   /** 整轮重启（换宿主 / 换地址 / 重试）的世代号。 */
   private revision: number = 0;
   /** 每份主文档的世代号：旧文档的异步读数在此作废。 */
@@ -3514,6 +3551,7 @@ export struct DesktopNativePluginSurface {
     if (this.focusBridge !== undefined) { this.focusBridge.unbind(this); }
     this.managerSlotPendingFocusStep = 0;
     this.managerSlotFocusSerial += 1;
+    this.resetManagerSlotAddMenuKeyState();
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -5563,6 +5601,7 @@ export struct DesktopNativePluginSurface {
     this.managerConfigRowsLast = '';
     this.managerTabsLast = '';
     this.managerConfigRowsTarget = '';
+    this.resetManagerSlotAddMenuKeyState();
     this.onManagerSlotHeight(0);
     // 行内投影同样整轮作废：换行 / 换会话时先收回上一行量到的高度与命中矩形，
     // 避免用旧表把点击导到新内容上；同时把原目标高度归零交回宿主重置 y。
@@ -6628,6 +6667,7 @@ export struct DesktopNativePluginSurface {
     this.managerSlotLastError = '';
     this.managerSlotMaskLast = 0;
     this.managerSlotCloseFired = false;
+    this.resetManagerSlotAddMenuKeyState();
     this.managerConfigRowsLast = '';
     this.managerTabsLast = '';
     this.managerConfigRowsTarget = '';
@@ -6758,6 +6798,8 @@ export struct DesktopNativePluginSurface {
         this.onManagerSlotHeight(next);
       }
       if (this.bodyReady !== true) { this.bodyReady = true; }
+      // R453：添加菜单贡献区真实可见后安装 DOM 捕获期按键桥（幂等，每文档一次）。
+      this.ensureManagerSlotAddMenuKeyBridge();
       // 有真实高度即恢复：之后若再次 empty 仍需重新通知宿主（去重只针对连续同一结论）。
       if (this.managerSlotLastError.length > 0) { this.managerSlotLastError = ''; }
       return;
@@ -12256,6 +12298,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
   private focusManagerSlotContribution(step: number): boolean {
     if (step === 0 || !this.alive || !this.managerSlotMode() || this.managerSlotProbe ||
       !this.webFocusable()) { return false; }
+    this.ensureManagerSlotAddMenuKeyBridge();
     this.managerSlotPendingFocusStep = step > 0 ? 1 : -1;
     this.managerSlotFocusSerial += 1;
     try {
@@ -12280,27 +12323,224 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
   private runManagerSlotFocusScript(step: number, serial: number): void {
     if (!this.alive || serial !== this.managerSlotFocusSerial || !this.managerSlotMode() ||
       this.managerSlotProbe || !this.pageWebFocused || !this.webFocusable()) { return; }
+    const docEpoch: number = this.documentEpoch;
     try {
-      this.controller.runJavaScript(this.managerSlotFocusScript(step)).catch((): void => {});
+      this.controller.runJavaScript(this.managerSlotFocusScript(step)).then((result: string): void => {
+        // R453：DOM 里已没有可见贡献项（菜单收起 / 全被隐藏）时不把焦点晾在 Web 外壳上，退回上次原生行。
+        if (this.managerSlotFocusScriptResult(result) !== 'none') { return; }
+        if (!this.alive || serial !== this.managerSlotFocusSerial || docEpoch !== this.documentEpoch ||
+          !this.managerSlotMode() || this.managerSlotProbe || !this.pageWebFocused ||
+          !this.webFocusable() || this.focusBridge === undefined) { return; }
+        this.focusBridge.handoff(DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE);
+      }).catch((): void => {});
     } catch (_) {
       // 页面忙 / 控制器未就绪：保持当前焦点，不改原生按键归属。
     }
   }
 
-  /** 只选含 plugins.add.actions 出口的可见菜单里的可见真实贡献按钮；等 ArkWeb 文档真正持焦后有界重试，用户另选或新请求到来即停手。 */
+  /** ArkWeb runJavaScript 的布尔结果可能是 true / 'true' / '"true"'；本轮焦点脚本另以 'wait' 表示等待文档持焦。 */
+  private managerSlotFocusScriptResult(result: string): string {
+    const text: string = String(result).trim().replace(/^"|"$/g, '');
+    if (text === 'true') { return 'ok'; }
+    if (text === 'wait') { return 'wait'; }
+    return 'none';
+  }
+
+  /** R453：添加菜单槽位面（非探针）且 Web 真实持焦、可聚焦时才允许把受限导航键的边界交还原生。 */
+  private managerSlotAddMenuKeyArmed(): boolean {
+    return this.alive && this.readyDoc && this.managerSlotMode() && !this.managerSlotProbe &&
+      this.managerSlot === MANAGER_SLOT_ADD_ACTIONS && this.pageWebFocused && this.webFocusable();
+  }
+
+  /** R453：作废所有在途 Web 持焦按键读数并撤销待跑定时器（失焦 / 换文档 / 重启 / 卸载共用）。 */
+  private resetManagerSlotAddMenuKeyState(): void {
+    this.managerSlotAddMenuKeySerial += 1;
+    if (this.managerSlotAddMenuReadTimer !== -1) {
+      clearTimeout(this.managerSlotAddMenuReadTimer);
+      this.managerSlotAddMenuReadTimer = -1;
+    }
+    this.managerSlotAddMenuBridgeEpoch = -1;
+  }
+
+  /**
+   * R453：ArkWeb 持焦期间的受限预处理按键。原生不消费（返回 false，键仍由 DOM 收到），
+   * 只在添加菜单槽位面记录本次按键世代，稍后读取 DOM 写入的边界归还标识：
+   *   · DOM 在真实可见添加菜单内自行移动并 preventDefault → 无标识，原生什么都不做；
+   *   · DOM 判定到边界写标识 → 读数回调按最新世代把焦点归还原生行。
+   * 输入框 / 嵌套子菜单 / 第三方按键由 DOM 侧判定不适用，原样放行给页面自身处理。
+   */
+  private noteManagerSlotAddMenuNavigationKey(event: KeyEvent): void {
+    if (event.type !== KeyType.Down || !this.managerSlotAddMenuKeyArmed()) { return; }
+    const key: number = event.keyCode;
+    if (key !== KeyCode.KEYCODE_DPAD_UP && key !== KeyCode.KEYCODE_DPAD_DOWN &&
+      key !== KeyCode.KEYCODE_MOVE_HOME && key !== KeyCode.KEYCODE_MOVE_END) { return; }
+    if (event.metaKey === 1 || event.getModifierKeyState?.(['Ctrl']) === true ||
+      event.getModifierKeyState?.(['Alt']) === true || event.getModifierKeyState?.(['Shift']) === true) { return; }
+    this.ensureManagerSlotAddMenuKeyBridge();
+    const serial: number = ++this.managerSlotAddMenuKeySerial;
+    const docEpoch: number = this.documentEpoch;
+    const since: number = Date.now();
+    if (this.managerSlotAddMenuReadTimer !== -1) {
+      clearTimeout(this.managerSlotAddMenuReadTimer);
+      this.managerSlotAddMenuReadTimer = -1;
+    }
+    let timer: number = -1;
+    timer = setTimeout((): void => {
+      if (this.managerSlotAddMenuReadTimer !== timer) { return; }
+      this.managerSlotAddMenuReadTimer = -1;
+      if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch ||
+        !this.managerSlotAddMenuKeyArmed()) { return; }
+      this.readManagerSlotAddMenuBoundary(serial, docEpoch, since).catch((): void => {});
+    }, MANAGER_SLOT_ADD_MENU_READ_DELAY_MS);
+    this.managerSlotAddMenuReadTimer = timer;
+  }
+
+  /** R453：读取 DOM 边界归还标识；世代 / 文档 / 持焦 / 槽位任一变化都丢弃，防异步串扰与过期回焦。 */
+  private async readManagerSlotAddMenuBoundary(serial: number, docEpoch: number, since: number): Promise<void> {
+    if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch ||
+      !this.managerSlotAddMenuKeyArmed()) { return; }
+    let result: string = '';
+    try {
+      result = await this.controller.runJavaScript(this.managerSlotAddMenuHandoffScript(since));
+    } catch (_) {
+      return;
+    }
+    if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch ||
+      !this.managerSlotAddMenuKeyArmed()) { return; }
+    const token: string = String(result).trim().replace(/^"|"$/g, '');
+    if (token !== 'F' && token !== 'L') { return; }
+    if (this.focusBridge === undefined) { return; }
+    // 同一按键只归还一次；归还会让 Web 失焦，onBlur 再递增世代作废其余在途读数。
+    this.managerSlotAddMenuKeySerial += 1;
+    this.focusBridge.handoff(token === 'L' ? DESKTOP_MANAGER_SLOT_HANDOFF_LAST : DESKTOP_MANAGER_SLOT_HANDOFF_FIRST);
+  }
+
+  /** R453：幂等安装 DOM 捕获期按键桥（只装一次 / 每文档一次；不改页面任何既有监听与数据）。 */
+  private ensureManagerSlotAddMenuKeyBridge(): void {
+    if (!this.alive || !this.readyDoc || !this.managerSlotMode() || this.managerSlotProbe ||
+      this.managerSlot !== MANAGER_SLOT_ADD_ACTIONS || this.managerSlotAddMenuBridgeEpoch === this.documentEpoch) { return; }
+    const epoch: number = this.documentEpoch;
+    this.managerSlotAddMenuBridgeEpoch = epoch;
+    try {
+      this.controller.runJavaScript(this.managerSlotAddMenuKeyBridgeScript()).then((result: string): void => {
+        const ok: boolean = String(result).trim().replace(/^"|"$/g, '') === 'true';
+        if (!ok && this.managerSlotAddMenuBridgeEpoch === epoch) { this.managerSlotAddMenuBridgeEpoch = -1; }
+      }).catch((): void => {
+        if (this.managerSlotAddMenuBridgeEpoch === epoch) { this.managerSlotAddMenuBridgeEpoch = -1; }
+      });
+    } catch (_) {
+      if (this.managerSlotAddMenuBridgeEpoch === epoch) { this.managerSlotAddMenuBridgeEpoch = -1; }
+    }
+  }
+
+  /**
+   * R453：边界归还标识读取脚本。只读页面全局标记、不执行页面业务代码、不删改 DOM；
+   * 时间戳过滤旧标记，序号去重保证同一界只处理一次。返回 '' / 'F'（回原生首行）/ 'L'（回原生末行）。
+   */
+  private managerSlotAddMenuHandoffScript(since: number): string {
+    return `(function(){var m=globalThis.__DSHM_ADD_MENU_NATIVE_HANDOFF__;` +
+      `if(!m||typeof m.at!=='number'||m.at<${since})return '';` +
+      `var e=m.edge==='first'?'F':m.edge==='last'?'L':'';if(!e)return '';` +
+      `if(m.seq===globalThis.__DSHM_ADD_MENU_NATIVE_HANDOFF_SEEN__)return '';` +
+      `globalThis.__DSHM_ADD_MENU_NATIVE_HANDOFF_SEEN__=m.seq;return e})()`;
+  }
+
+  /**
+   * R453：添加菜单 DOM 捕获期按键桥（runJavaScript 注入，无新增代理 / 宿主命令 / console）。
+   * 优先用 window 捕获期监听（无 window 时退回 document），注销按同一 target / capture 移除。
+   * 仅当：无修饰键、非输入框、焦点位于最近 [role=menu] 的 plugins.add.actions outlet 内、
+   * 且是同一最近菜单与 outlet 下真实有非零布局盒且未禁用的贡献项按钮时，才接管 ArrowUp / ArrowDown / Home / End：
+   *   · outlet 是 display:contents 插槽锚点时可缺自身布局盒，菜单与候选按钮必须非零大小；
+   *   · 项间移动：preventDefault + stopImmediatePropagation 后聚焦目标（跳过隐藏 / 禁用 / 嵌套子菜单 / 非贡献项）；
+   *   · 末项 ↓ / 首项 ↑ / 首尾 Home 等边界：只写带时间戳与序号的归还标识，由原生接管下一行；
+   *   · 输入框、嵌套子菜单、其它按键、带修饰键组合：原样放行。
+   */
+  private managerSlotAddMenuKeyBridgeScript(): string {
+    return `(function(){var KEY='__DSHM_ADD_MENU_CYCLE__';var doc=document;` +
+      `var win=(typeof window!=='undefined'&&window&&typeof window.addEventListener==='function')?window:doc;` +
+      `var old=globalThis[KEY];if(old&&old.doc===doc&&old.v===2&&old.target===win&&old.capture===true&&typeof old.fn==='function')return true;` +
+      `if(old&&typeof old.dispose==='function'){try{old.dispose()}catch(_){}}` +
+      `var styleOf=function(el){try{return typeof getComputedStyle==='function'?getComputedStyle(el):null}catch(_){return null}};` +
+      `var boxed=function(el,allowContents){if(!el||el.nodeType!==1||el.isConnected===false)return false;` +
+      `var s=styleOf(el);if(s&&(s.visibility==='hidden'||s.display==='none'))return false;` +
+      `var contents=s?s.display==='contents':!!(el.style&&el.style.display==='contents');` +
+      `if(allowContents===true&&contents===true)return true;` +
+      `try{if(typeof el.getClientRects!=='function'||el.getClientRects().length===0)return false;` +
+      `if(typeof el.getBoundingClientRect==='function'){var r=el.getBoundingClientRect();` +
+      `if(!r||!(r.width>0)||!(r.height>0))return false}}catch(_){return false}return true};` +
+      `var editable=function(el){if(!el||el.nodeType!==1)return false;var tag=el.tagName;` +
+      `if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return true;if(el.isContentEditable===true)return true;` +
+      `try{var ce=el.getAttribute('contenteditable');if(ce==='true'||ce==='')return true;` +
+      `if(typeof el.closest==='function'&&el.closest('[role="textbox"],[role="searchbox"],[role="combobox"]'))return true}` +
+      `catch(_){}return false};` +
+      `var menuOf=function(el){try{return typeof el.closest==='function'?el.closest('[role="menu"]'):null}catch(_){return null}};` +
+      `var outletOf=function(el){try{return typeof el.closest==='function'?el.closest('[data-slot="plugins.add.actions"]'):null}catch(_){return null}};` +
+      `var findMenu=function(active){var m=menuOf(active);if(!m||!boxed(m,false))return null;` +
+      `var o=outletOf(active);if(!o||o.isConnected===false||!boxed(o,true))return null;` +
+      `try{if(typeof m.contains!=='function'||m.contains(o)!==true||typeof o.contains!=='function'||o.contains(active)!==true)return null}` +
+      `catch(_){return null}return {menu:m,outlet:o}};` +
+      `var candidates=function(menu,outlet){var raw=[];try{raw=outlet.querySelectorAll('button:not(:disabled)')}catch(_){raw=[]}` +
+      `var out=[];for(var i=0;i<raw.length;i++){var b=raw[i];if(!b||b.isConnected===false||b.disabled===true)continue;` +
+      `try{if(typeof b.getAttribute==='function'&&b.getAttribute('aria-disabled')==='true')continue}catch(_){}` +
+      `if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;` +
+      `var item=null;try{item=typeof b.closest==='function'?b.closest('[data-slot-item]'):null}catch(_){item=null}` +
+      `if(!item||item.isConnected===false)continue;out.push(b)}return out};` +
+      `var stamp=function(edge){var g=globalThis;` +
+      `var seq=(typeof g.__DSHM_ADD_MENU_HANDOFF_SEQ__==='number'?g.__DSHM_ADD_MENU_HANDOFF_SEQ__:0)+1;` +
+      `g.__DSHM_ADD_MENU_HANDOFF_SEQ__=seq;g.__DSHM_ADD_MENU_NATIVE_HANDOFF__={seq:seq,edge:edge,at:Date.now()}};` +
+      `var focusItem=function(b){try{b.focus({preventScroll:true})}catch(_){try{b.focus()}catch(_){return}}` +
+      `if(doc.activeElement!==b)return;try{if(typeof b.scrollIntoView==='function')b.scrollIntoView({block:'nearest'})}catch(_){}};` +
+      `var fn=function(e){if(!e||e.defaultPrevented===true)return;` +
+      `if(e.isComposing===true||e.ctrlKey===true||e.altKey===true||e.metaKey===true||e.shiftKey===true)return;` +
+      `var k=e.key;if(k!=='ArrowDown'&&k!=='ArrowUp'&&k!=='Home'&&k!=='End')return;` +
+      `var active=doc.activeElement;if(!active||active===doc.body||active===doc.documentElement)return;` +
+      `if(editable(active)===true)return;var scope=findMenu(active);if(!scope)return;` +
+      `var list=candidates(scope.menu,scope.outlet);var index=list.indexOf(active);if(index<0)return;` +
+      `if(k==='Home'){e.preventDefault();e.stopImmediatePropagation();stamp('first');return}` +
+      `if(k==='End'){e.preventDefault();e.stopImmediatePropagation();var last=list.length-1;` +
+      `if(last>=0&&last!==index)focusItem(list[last]);return}` +
+      `var delta=k==='ArrowDown'?1:-1;var next=index+delta;` +
+      `if(next<0){e.preventDefault();e.stopImmediatePropagation();stamp('last');return}` +
+      `if(next>=list.length){e.preventDefault();e.stopImmediatePropagation();stamp('first');return}` +
+      `e.preventDefault();e.stopImmediatePropagation();focusItem(list[next])};` +
+      `try{win.addEventListener('keydown',fn,true)}catch(_){return false}` +
+      `globalThis[KEY]={doc:doc,v:2,target:win,capture:true,fn:fn,dispose:function(){try{win.removeEventListener('keydown',fn,true)}catch(_){}}};` +
+      `return true})()`;
+  }
+
+  /** 只选最近 role=menu 同 outlet 内非零布局盒的真实贡献按钮（outlet 可是 display:contents 无自身布局盒）；等 ArkWeb 文档真正持焦后有界重试，用户另选或新请求到来即停手。 */
   private managerSlotFocusScript(step: number): string {
     const pick: string = step > 0 ? 'list[0]' : 'list[list.length-1]';
-    return `(function(){var menu=null,outlet=null,menus=document.querySelectorAll('[role="menu"]');` +
-      `for(var i=0;i<menus.length;i++){var m=menus[i];if(!m||!m.isConnected)continue;` +
-      `if(typeof m.getClientRects!=='function'||m.getClientRects().length===0)continue;` +
-      `var o=null;try{o=m.querySelector('[data-slot="plugins.add.actions"]')}catch(_){o=null}` +
-      `if(!o||!o.isConnected)continue;menu=m;outlet=o;break}` +
-      `if(!menu||!outlet)return false;` +
-      `var list=Array.prototype.slice.call(outlet.querySelectorAll('button:not(:disabled)')).filter(function(b){` +
-      `if(!b||b.isConnected===false||typeof b.getClientRects!=='function'||!(b.getClientRects().length>0))return false;` +
-      `if(typeof b.closest!=='function')return false;var item=b.closest('[data-slot-item]');` +
-      `return !!item&&item.isConnected!==false});` +
-      `if(list.length===0)return false;var target=${pick};if(typeof target.focus!=='function')return false;` +
+    return `(function(){var doc=document;` +
+      `var styleOf=function(el){try{return typeof getComputedStyle==='function'?getComputedStyle(el):null}catch(_){return null}};` +
+      `var boxed=function(el,allowContents){if(!el||el.nodeType!==1||el.isConnected===false)return false;` +
+      `var s=styleOf(el);if(s&&(s.visibility==='hidden'||s.display==='none'))return false;` +
+      `var contents=s?s.display==='contents':!!(el.style&&el.style.display==='contents');` +
+      `if(allowContents===true&&contents===true)return true;` +
+      `try{if(typeof el.getClientRects!=='function'||el.getClientRects().length===0)return false;` +
+      `if(typeof el.getBoundingClientRect==='function'){var r=el.getBoundingClientRect();` +
+      `if(!r||!(r.width>0)||!(r.height>0))return false}}catch(_){return false}return true};` +
+      `var editable=function(el){if(!el||el.nodeType!==1)return false;var tag=el.tagName;` +
+      `if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return true;if(el.isContentEditable===true)return true;` +
+      `try{var ce=el.getAttribute('contenteditable');if(ce==='true'||ce==='')return true;` +
+      `if(typeof el.closest==='function'&&el.closest('[role="textbox"],[role="searchbox"],[role="combobox"]'))return true}` +
+      `catch(_){}return false};` +
+      `var menuOf=function(el){try{return typeof el.closest==='function'?el.closest('[role="menu"]'):null}catch(_){return null}};` +
+      `var outletOf=function(el){try{return typeof el.closest==='function'?el.closest('[data-slot="plugins.add.actions"]'):null}catch(_){return null}};` +
+      `var candidates=function(menu,outlet){var raw=[];try{raw=outlet.querySelectorAll('button:not(:disabled)')}catch(_){raw=[]}` +
+      `var out=[];for(var i=0;i<raw.length;i++){var b=raw[i];if(!b||b.isConnected===false||b.disabled===true)continue;` +
+      `try{if(typeof b.getAttribute==='function'&&b.getAttribute('aria-disabled')==='true')continue}catch(_){}` +
+      `if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;` +
+      `var item=null;try{item=typeof b.closest==='function'?b.closest('[data-slot-item]'):null}catch(_){item=null}` +
+      `if(!item||item.isConnected===false)continue;out.push(b)}return out};` +
+      `var menus=doc.querySelectorAll('[role="menu"]');var menu=null,outlet=null,list=[];` +
+      `for(var i=0;i<menus.length;i++){var m=menus[i];if(!m||m.isConnected===false||!boxed(m,false))continue;` +
+      `var os=[];try{os=m.querySelectorAll('[data-slot="plugins.add.actions"]')}catch(_){os=[]}` +
+      `for(var j=0;j<os.length;j++){var o=os[j];if(!o||o.isConnected===false||!boxed(o,true))continue;` +
+      `try{if(typeof m.contains!=='function'||m.contains(o)!==true)continue}catch(_){continue}` +
+      `var c=candidates(m,o);if(c.length===0)continue;menu=m;outlet=o;list=c;break}if(menu)break}` +
+      `if(!menu||!outlet||list.length===0)return false;` +
+      `var target=${pick};if(typeof target.focus!=='function')return false;` +
       `var seq=(globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__||0)+1;globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__=seq;` +
       `var owner=document.activeElement,tries=0;var apply=function(){` +
       `if(!target.isConnected||!menu.isConnected)return false;var active=document.activeElement;` +
@@ -12312,7 +12552,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
       `var tick=function(){if(seq!==globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__)return false;` +
       `if(typeof document.hasFocus==='function'&&document.hasFocus()===true)return apply();` +
       `if(++tries>12)return false;if(typeof requestAnimationFrame==='function')requestAnimationFrame(tick);return false};` +
-      `if(typeof requestAnimationFrame==='function')requestAnimationFrame(tick);return false})()`;
+      `if(typeof requestAnimationFrame==='function'){requestAnimationFrame(tick);return 'wait'}return false})()`;
   }
 
   /**
@@ -12519,6 +12759,8 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
       .key('desktopNativePluginSurfacePage')
       .id(this.pageWebFocusId)
       .onKeyPreIme((event: KeyEvent): boolean => {
+        // R453：添加菜单槽位面 Web 持焦时，受限导航键不在这里消费：DOM 判定项间移动或写边界归还标识。
+        this.noteManagerSlotAddMenuNavigationKey(event);
         if (event.type === KeyType.Down && (event.keyCode === KeyCode.KEYCODE_ENTER ||
           event.keyCode === KeyCode.KEYCODE_NUMPAD_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
           this.recordDirectoryPress();
@@ -12643,6 +12885,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
         this.resetCompatCoverState?.();
         this.stop();
         this.documentEpoch++;
+        this.resetManagerSlotAddMenuKeyState();
         this.resetNodeInvalidatedState();
         if (this.nodeLaneMode()) { this.setNodeHitRects([], true); }
         if (this.userSlotMode()) { this.reportUserSlotSize(0, 0); }

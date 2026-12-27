@@ -257,7 +257,7 @@ function surfaceHandshakeFixture(source) {
   });
   const hostCode = 'class Host extends SnapshotSurface {\n' + callbacks.join('\n') + '\n' +
     projectionMethods(source, ['acceptDocument', 'beginSurfaceHandshake', 'cancelSurfaceHandshake',
-      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
+      'probeSurfaceBridge', 'activateSurfaceDocument', 'current', 'stop', 'clearNodeInvalidatedPending', 'resetNodeInvalidatedState', 'resetManagerSlotAddMenuKeyState', 'releaseNodeInvalidatedHits', 'nodeLaneInvalidatedCanPoll', 'startPolling', 'poll', 'consume',
       'canMeasureDocument', 'earlySurfaceMode', 'reportUserSlotSize', 'applyAssistantActionsSnapshot',
       'fail', 'pluginEpochChanged', 'reportSettingsSections', 'resolvedPresetSection', 'applyPresetSection',
       'resetCommandMenuSearchLocal', 'cancelCommandSearchInitialFocus', 'cancelMenuHoverOpen',
@@ -307,6 +307,7 @@ function surfaceHandshakeFixture(source) {
     const host = Object.assign(new Host(), {
       alive: true, controllerAttached: true, hostVisible: true, readyDoc: false, generalInline: false,
       revision: 1, documentEpoch: 0, surfaceHandshakeTimer: -1, surfaceHandshakeSerial: 0,
+      managerSlotAddMenuKeySerial: 0, managerSlotAddMenuReadTimer: -1, managerSlotAddMenuBridgeEpoch: -1,
       surfaceHandshakeDeadline: 0, shareOriginalWebStorage: true, settingsStorageEpoch: -1,
       mode: 'settings', presetSection: addonId, presetSectionSent: '', presetSectionSerial: 0, timer: -1, sections: [], selected: '',
       launchUrl: href, dockTabMenuId: '', dockTabMenuDelegate: undefined,
@@ -513,7 +514,8 @@ async function checkUserBeforeDismiss(src = nativeSurface, workspace = workspace
   const href = origin + '/app';
   const target = { messageId: 'u', turn: 4, seq: 18 };
   const keys = { KEYCODE_ESCAPE: 1, KEYCODE_BACK: 2 };
-  const methods = projectionMethods(src, ['current','userBeforeGuardScript','userBeforeDismissChanged','finishUserBeforeDismiss']);
+  const methods = projectionMethods(src, ['current','userBeforeGuardScript','userBeforeDismissChanged','finishUserBeforeDismiss',
+    'noteManagerSlotAddMenuNavigationKey','managerSlotAddMenuKeyArmed']);
   const Host = runInNewContext(stripTypeScriptTypes('class Host {\n' + methods + '\nkey(event){' + preIme + '}\n} Host'), {
     DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE: mode, KeyCode: keys, KeyType: { Down: 1 },
     setTimeout(fn) { timers.push(fn); },
@@ -546,7 +548,8 @@ async function checkUserBeforeDismiss(src = nativeSurface, workspace = workspace
     const host = Object.assign(new Host(), {
       mode, origin, alive: true, controllerAttached: true, bodyReady: true, readyDoc: true,
       revision: 3, documentEpoch: 8, hostVisible: true, sessionId: 's', assistantTargetJson: JSON.stringify(target),
-      userSlotMode: () => false, acceptDocument: url => url === href, onClose: () => closed++,
+      userSlotMode: () => false, managerSlotMode: () => false, managerSlotProbe: false, managerSlot: '',
+      pageWebFocused: false, webFocusable: () => false, acceptDocument: url => url === href, onClose: () => closed++,
       controller: { getUrl: () => href, async runJavaScript(script) {
         const answer = String(runInNewContext(script, page, { timeout: 1000 }));
         if (kind === 'late') host.documentEpoch++;
@@ -13877,6 +13880,198 @@ function checkInputOverlayTouchFocus(nativeSource = nativeSurface) {
     'the Web chain must not call requestFocus directly outside the gated input-overlay helper');
 }
 
+/**
+ * R453：添加菜单原生行 ↔ 第三方贡献区双向焦点桥门禁（按当前已改代码同步真实处理器、失焦清理、防过期条件）。
+ *   · 桥按 owner 绑定 / 解绑，旧实例卸载不得清掉新 owner 的处理器；handoff 与 focus 两条链互不覆盖；
+ *   · onKeyPreIme 首句记录受限导航键（原生不消费，键仍进 DOM）；onFocus / onBlur 旧语义保持不放宽；
+ *   · 失焦 / 换文档 / 重启 / 换槽位 / 卸载都清理 R453 状态，armed 必须同时要求 Web 真实持焦与添加菜单槽位；
+ *   · 延时读数与 await 前后都以 alive / serial / documentEpoch / armed 丢弃过期结果，只在 F / L 时按世代归还一次。
+ */
+function checkManagerSlotAddMenuFocus(nativeSource = nativeSurface, addMenuSource = null) {
+  const addMenu = addMenuSource ?? readFileSync(
+    new URL('../entry/src/main/ets/desktop/DesktopPluginAddMenu.ets', import.meta.url), 'utf8');
+  const squash = (text) => text.replace(/\s+/g, ' ').trim();
+  const body = (signature) => methodBodyOf(nativeSource, signature);
+
+  for (const [name, value] of [['FIRST', 1], ['LAST', 2], ['RESTORE', 3]]) {
+    assert.ok(nativeSource.includes(`export const DESKTOP_MANAGER_SLOT_HANDOFF_${name}: number = ${value};`),
+      `the R453 handoff target ${name} must stay ${value}`);
+  }
+  const readDelay = nativeSource.match(/const MANAGER_SLOT_ADD_MENU_READ_DELAY_MS: number = (\d+);/);
+  assert.ok(readDelay !== null && Number(readDelay[1]) > 0 && Number(readDelay[1]) <= 50,
+    'the add-menu boundary read delay must stay a small bounded timeout');
+
+  // 桥：两条处理器链按各自 owner 守卫，解绑只清自己绑定的那一条。
+  const bindHandoff = squash(body('bindHandoff(owner: Object, handler: (edge: number) => boolean): void {'));
+  assert.ok(bindHandoff.includes('this.handoffOwner = owner; this.handoffHandler = handler;'),
+    'bindHandoff must record its owner and handler together');
+  const unbindHandoff = squash(body('unbindHandoff(owner: Object): void {'));
+  assert.ok(unbindHandoff.includes('if (this.handoffOwner !== owner) { return; }') &&
+    unbindHandoff.includes('this.handoffOwner = undefined; this.handoffHandler = undefined;'),
+  'unbindHandoff must only clear the handler bound by the same owner');
+  assert.ok(unbindHandoff.includes('this.focusHandler') === false && unbindHandoff.includes('this.focusOwner') === false,
+    'unbinding the handoff chain must not touch the focus chain');
+  assert.ok(squash(body('unbind(owner: Object): void {')).includes('if (this.focusOwner !== owner) { return; }'),
+    'the existing focus-chain owner guard must stay intact');
+  const handoff = squash(body('handoff(edge: number): boolean {'));
+  assert.ok(handoff.includes('if (this.handoffHandler === undefined) { return false; }') &&
+    handoff.includes('return this.handoffHandler(edge);'), 'handoff must refuse without a bound handler');
+
+  // 真实处理器：onKeyPreIme 只记录、不消费；onFocus / onBlur 旧保护原样保留。
+  const preIme = body('.onKeyPreIme((event: KeyEvent): boolean => {').trim();
+  assert.ok(/^(?:\/\/[^\n]*\n\s*)*this\.noteManagerSlotAddMenuNavigationKey\(event\);/.test(preIme),
+    'onKeyPreIme must note the R453 navigation key before any existing handling');
+  assert.equal(preIme.split('this.noteManagerSlotAddMenuNavigationKey(event);').length - 1, 1,
+    'onKeyPreIme must note the R453 navigation key exactly once');
+  for (const kept of ['this.recordDirectoryPress();', 'this.userBeforeDismissChanged();', 'this.onClose();', 'return false;']) {
+    assert.ok(preIme.includes(kept), 'onKeyPreIme must keep existing handling: ' + kept);
+  }
+  const blur = body('.onBlur((): void => {');
+  assert.ok(blur.includes('this.pageWebFocused = false;') && blur.includes('this.managerSlotPendingFocusStep = 0;') &&
+    blur.includes('this.managerSlotFocusSerial += 1;'),
+  'onBlur must keep clearing focus ownership and invalidating pending manager-slot handoffs');
+  const focus = body('.onFocus((): void => {');
+  assert.ok(focus.includes('this.pageWebFocused = true;') && focus.includes('this.consumePendingManagerSlotFocus();'),
+    'onFocus must keep recording ownership before consuming a pending handoff');
+  assert.ok(squash(body('private managerSlotAddMenuKeyArmed(): boolean {')) ===
+    'return this.alive && this.readyDoc && this.managerSlotMode() && !this.managerSlotProbe && ' +
+    'this.managerSlot === MANAGER_SLOT_ADD_ACTIONS && this.pageWebFocused && this.webFocusable();',
+  'the R453 key path must require alive/readyDoc/manager-slot non-probe/add-actions slot/Web focus/focusable');
+  assert.ok(!/return\s+true\s*;/.test(body('private noteManagerSlotAddMenuNavigationKey(event: KeyEvent): void {')),
+    'the R453 key note must never consume the key natively');
+
+  // 失焦 / 换文档 / 重启 / 换槽位 / 卸载共用清理。
+  const reset = squash(body('private resetManagerSlotAddMenuKeyState(): void {'));
+  for (const piece of ['this.managerSlotAddMenuKeySerial += 1;', 'clearTimeout(this.managerSlotAddMenuReadTimer);',
+    'this.managerSlotAddMenuReadTimer = -1;', 'this.managerSlotAddMenuBridgeEpoch = -1;']) {
+    assert.ok(reset.includes(piece), 'resetManagerSlotAddMenuKeyState must include: ' + piece);
+  }
+  for (const [label, signature] of [
+    ['aboutToDisappear', 'aboutToDisappear(): void {'],
+    ['restart', 'private restart(): void {'],
+    ['managerSlotRequestChanged', 'private managerSlotRequestChanged(): void {'],
+    ['onPageBegin', '.onPageBegin((event: OnPageBeginEvent): void => {'],
+  ]) {
+    assert.ok(body(signature).includes('this.resetManagerSlotAddMenuKeyState();'),
+      `${label} must invalidate R453 add-menu key state`);
+  }
+  assert.ok(body('private focusManagerSlotContribution(step: number): boolean {')
+    .includes('this.ensureManagerSlotAddMenuKeyBridge();'),
+  'entering the contribution area must install the DOM key bridge');
+  assert.ok(/if \(this\.bodyReady !== true\) \{ this\.bodyReady = true; \}\s*\/\/[^\n]*\n\s*this\.ensureManagerSlotAddMenuKeyBridge\(\);/
+    .test(nativeSource),
+  'the ready body must install the DOM key bridge once contribution content is really visible');
+
+  // 按键记录：仅 Down + armed + 四个受限导航键 + 无修饰键；记录世代 / 文档 / 时间戳并防旧定时器。
+  const note = squash(body('private noteManagerSlotAddMenuNavigationKey(event: KeyEvent): void {'));
+  for (const piece of [
+    'if (event.type !== KeyType.Down || !this.managerSlotAddMenuKeyArmed()) { return; }',
+    "key !== KeyCode.KEYCODE_DPAD_UP && key !== KeyCode.KEYCODE_DPAD_DOWN && key !== KeyCode.KEYCODE_MOVE_HOME && key !== KeyCode.KEYCODE_MOVE_END",
+    "event.metaKey === 1 || event.getModifierKeyState?.(['Ctrl']) === true || event.getModifierKeyState?.(['Alt']) === true || event.getModifierKeyState?.(['Shift']) === true",
+    'this.ensureManagerSlotAddMenuKeyBridge();',
+    'const serial: number = ++this.managerSlotAddMenuKeySerial;',
+    'const docEpoch: number = this.documentEpoch;',
+    'const since: number = Date.now();',
+    'if (this.managerSlotAddMenuReadTimer !== timer) { return; }',
+    'this.managerSlotAddMenuReadTimer = -1;',
+    'if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch || !this.managerSlotAddMenuKeyArmed()) { return; }',
+    'this.readManagerSlotAddMenuBoundary(serial, docEpoch, since)',
+    '}, MANAGER_SLOT_ADD_MENU_READ_DELAY_MS);',
+  ]) {
+    assert.ok(note.includes(piece), 'noteManagerSlotAddMenuNavigationKey must include: ' + piece);
+  }
+
+  // 异步读数：await 前后同一组防过期条件；只在 F / L 时按世代归还一次。
+  const read = squash(body('private async readManagerSlotAddMenuBoundary(serial: number, docEpoch: number, since: number): Promise<void> {'));
+  const staleGuard = 'if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch || !this.managerSlotAddMenuKeyArmed()) { return; }';
+  assert.equal(read.split(staleGuard).length - 1, 2,
+    'the boundary read must apply the full stale guard both before and after awaiting the page');
+  assert.ok(read.includes('result = await this.controller.runJavaScript(this.managerSlotAddMenuHandoffScript(since));'),
+    'the boundary read must await the handoff marker script with the key timestamp');
+  for (const piece of ["if (token !== 'F' && token !== 'L') { return; }", 'if (this.focusBridge === undefined) { return; }',
+    'this.managerSlotAddMenuKeySerial += 1;',
+    'this.focusBridge.handoff(token === \'L\' ? DESKTOP_MANAGER_SLOT_HANDOFF_LAST : DESKTOP_MANAGER_SLOT_HANDOFF_FIRST);']) {
+    assert.ok(read.includes(piece), 'readManagerSlotAddMenuBoundary must include: ' + piece);
+  }
+  const readRaw = body('private async readManagerSlotAddMenuBoundary(serial: number, docEpoch: number, since: number): Promise<void> {');
+  assert.ok(readRaw.indexOf('this.managerSlotAddMenuKeySerial += 1;') < readRaw.indexOf('this.focusBridge.handoff('),
+    'the key serial must be invalidated before handing focus back so one key hands off once');
+
+  // 归还标识脚本：只读带时间戳与序号去重的全局标记；DOM 桥脚本：捕获期、可见贡献项、可释放。
+  const handoffScript = body('private managerSlotAddMenuHandoffScript(since: number): string {');
+  for (const piece of ['__DSHM_ADD_MENU_NATIVE_HANDOFF__', 'typeof m.at!==\'number\'||m.at<${since}',
+    "__DSHM_ADD_MENU_NATIVE_HANDOFF_SEEN__", "m.edge==='first'?'F':m.edge==='last'?'L':''"]) {
+    assert.ok(handoffScript.includes(piece), 'the handoff marker script must include: ' + piece);
+  }
+  const bridgeScript = body('private managerSlotAddMenuKeyBridgeScript(): string {');
+  for (const piece of [
+    "var win=(typeof window!=='undefined'&&window&&typeof window.addEventListener==='function')?window:doc;",
+    'old.target===win&&old.capture===true', "try{win.addEventListener('keydown',fn,true)}catch(_){return false}",
+    'target:win,capture:true', "win.removeEventListener('keydown',fn,true)",
+    'allowContents===true&&contents===true', "s?s.display==='contents':!!(el.style&&el.style.display==='contents')",
+    'if(!r||!(r.width>0)||!(r.height>0))return false',
+    'var findMenu=function(active){var m=menuOf(active);if(!m||!boxed(m,false))return null;',
+    'var o=outletOf(active);if(!o||o.isConnected===false||!boxed(o,true))return null;',
+    'if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;',
+    'data-slot="plugins.add.actions"', "g.__DSHM_ADD_MENU_NATIVE_HANDOFF__={seq:seq,edge:edge,at:Date.now()}", "stamp('first')",
+    "stamp('last')", "e.shiftKey===true", "tag==='INPUT'", 'e.preventDefault();e.stopImmediatePropagation();']) {
+    assert.ok(bridgeScript.includes(piece), 'the DOM key bridge script must include: ' + piece);
+  }
+  const focusScript = body('private managerSlotFocusScript(step: number): string {');
+  for (const piece of [
+    'if(!m||m.isConnected===false||!boxed(m,false))continue;',
+    'if(!o||o.isConnected===false||!boxed(o,true))continue;',
+    "if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;",
+    'if(!r||!(r.width>0)||!(r.height>0))return false', 'allowContents===true&&contents===true',
+  ]) {
+    assert.ok(focusScript.includes(piece), 'the focus script must include: ' + piece);
+  }
+  const ensureBridge = squash(body('private ensureManagerSlotAddMenuKeyBridge(): void {'));
+  assert.ok(ensureBridge.includes('this.managerSlotAddMenuBridgeEpoch === this.documentEpoch) { return; }') &&
+    ensureBridge.includes('this.managerSlotAddMenuBridgeEpoch = -1;'),
+  'the bridge install must be once per document and retry after failure');
+
+  // 进入贡献区落空时退回原生行：等文档持焦（wait）不算失败，只有 none 才归还且世代 / 文档 / 持焦都须仍有效。
+  const runFocus = squash(body('private runManagerSlotFocusScript(step: number, serial: number): void {'));
+  for (const piece of ['const docEpoch: number = this.documentEpoch;', "if (this.managerSlotFocusScriptResult(result) !== 'none') { return; }",
+    'serial !== this.managerSlotFocusSerial || docEpoch !== this.documentEpoch', '!this.pageWebFocused',
+    'this.focusBridge === undefined', 'this.focusBridge.handoff(DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE);']) {
+    assert.ok(runFocus.includes(piece), 'runManagerSlotFocusScript must include: ' + piece);
+  }
+  const focusResult = squash(body('private managerSlotFocusScriptResult(result: string): string {'));
+  assert.ok(focusResult.includes("if (text === 'true') { return 'ok'; }") && focusResult.includes("if (text === 'wait') { return 'wait'; }"),
+    'the focus script result parser must distinguish ok / wait / none');
+  assert.ok(body('private managerSlotFocusScript(step: number): string {').includes("requestAnimationFrame(tick);return 'wait'}"),
+    'the focus script must report wait while ArkWeb has not yet focused the document');
+
+  // 原生添加菜单侧：按 owner 绑定归还、关闭清行记录、边界 / Home / End / 落空退回都落到真实原生行。
+  for (const piece of [
+    'DESKTOP_MANAGER_SLOT_HANDOFF_FIRST, DESKTOP_MANAGER_SLOT_HANDOFF_LAST, DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE,',
+    'this.contributionFocusBridge.bindHandoff(this, (edge: number): boolean => this.focusNativeRowFromContribution(edge));',
+    'this.contributionFocusBridge.unbindHandoff(this);',
+    "    this.lastNativeRowKey = '';", '    this.lastNativeRowKey = id;',
+  ]) {
+    assert.ok(addMenu.includes(piece), 'DesktopPluginAddMenu must include: ' + piece);
+  }
+  const addSquash = squash(addMenu);
+  for (const piece of [
+    'if (!this.open || !this.canAdd) { return false; }',
+    'const ids: string[] = this.nativeRowIds(); if (ids.length === 0) { return false; } this.noteKeyboardNavigation();',
+    'if (edge === DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) { target = this.lastNativeRowKey !== \'\' && ids.indexOf(this.lastNativeRowKey) >= 0 ? this.lastNativeRowKey : ids[0]; }',
+    'const focused: boolean = this.requestRowFocus(target); if (focused) { this.lastNativeRowKey = target; } return focused;',
+  ]) {
+    assert.ok(addSquash.includes(piece), 'focusNativeRowFromContribution must include: ' + piece);
+  }
+  const moveEdge = squash(methodBodyOf(addMenu, 'private moveNativeRowFocusEdge(toLast: boolean): boolean {'));
+  assert.ok(moveEdge.includes('if (this.focusedRowKey === \'\' && this.contributionsPresent()) { return false; }') &&
+    moveEdge.includes('this.lastNativeRowKey = ids[ids.length - 1]; if (this.contributionFocusBridge.focus(-1)) { return true; }'),
+  'End with contributions must hand off to the DOM last item and otherwise focus the native last row');
+  const moveNative = squash(methodBodyOf(addMenu, 'private moveNativeRowFocus(step: number): boolean {'));
+  assert.ok(moveNative.includes('if (contributed) { this.lastNativeRowKey = ids[current]; return this.contributionFocusBridge.focus(step); }') &&
+    moveNative.includes('const wrapped: string = ids[next < 0 ? ids.length - 1 : 0];'),
+  'native boundary focus must hand off to the contribution area when present and still wrap when absent');
+}
+
 function checkPluginConfig(source, nativeSource = nativeSurface) {
   assert.ok(source.includes("const MODE_PLUGIN_CONFIG = 'plugin-config';"),
     'the plugin config surface must keep a named mode');
@@ -15911,6 +16106,7 @@ checkInputOverlayRightSnapshot(nativeSurface);
 checkInputOverlayRightFocusRestore(original);
 checkInputOverlaySurfaceMount(conversationPane);
 checkInputOverlayTouchFocus(nativeSurface);
+checkManagerSlotAddMenuFocus(nativeSurface);
 checkComposerProjectionCleanup(nativeSurface, conversationPane);
 checkInputOverlayTimeoutRecovery(nativeSurface);
 checkConversationInputOverlay(conversationPane);
@@ -26546,6 +26742,57 @@ if (process.argv.includes('--self-test')) {
     'self-test: adding extra onBlur work must change the source');
   assert.throws(() => checkInputOverlayTouchFocus(touchBlurExtraHandlerWork),
     'unexpected extra work inside the onBlur handler must fail the touch focus gate');
+
+  // R453 添加菜单焦点桥：裁剪负例只改必守点，逐项必须判红。
+  const addMenuSource = readFileSync(
+    new URL('../entry/src/main/ets/desktop/DesktopPluginAddMenu.ets', import.meta.url), 'utf8');
+  const r453NativeMutants = [
+    ['pre-IME note dropped', nativeSurface.replace('        this.noteManagerSlotAddMenuNavigationKey(event);\n', '')],
+    ['armed drops Web focus', replaceInMethod(nativeSurface, 'private managerSlotAddMenuKeyArmed(): boolean {',
+      ' && this.pageWebFocused', '')],
+    ['post-await serial guard dropped', replaceInMethod(nativeSurface,
+      'private async readManagerSlotAddMenuBoundary(serial: number, docEpoch: number, since: number): Promise<void> {',
+      '    if (!this.alive || serial !== this.managerSlotAddMenuKeySerial || docEpoch !== this.documentEpoch ||\n' +
+      '      !this.managerSlotAddMenuKeyArmed()) { return; }\n    const token',
+      '    if (!this.alive || docEpoch !== this.documentEpoch ||\n' +
+      '      !this.managerSlotAddMenuKeyArmed()) { return; }\n    const token')],
+    ['document reset dropped', replaceInMethod(nativeSurface, '.onPageBegin((event: OnPageBeginEvent): void => {',
+      'this.resetManagerSlotAddMenuKeyState();\n', '')],
+    ['handoff owner guard dropped', nativeSurface.replace('if (this.handoffOwner !== owner) { return; }', '')],
+    ['bridge window capture dropped', replaceInMethod(nativeSurface,
+      'private managerSlotAddMenuKeyBridgeScript(): string {',
+      "var win=(typeof window!=='undefined'&&window&&typeof window.addEventListener==='function')?window:doc;",
+      'var win=doc;')],
+    ['bridge dispose capture mismatch', replaceInMethod(nativeSurface,
+      'private managerSlotAddMenuKeyBridgeScript(): string {',
+      "win.removeEventListener('keydown',fn,true)", "win.removeEventListener('keydown',fn,false)")],
+    ['bridge display:contents outlet rejected', replaceInMethod(nativeSurface,
+      'private managerSlotAddMenuKeyBridgeScript(): string {',
+      'if(allowContents===true&&contents===true)return true;', '')],
+    ['bridge zero-size box accepted', replaceInMethod(nativeSurface,
+      'private managerSlotAddMenuKeyBridgeScript(): string {',
+      'if(!r||!(r.width>0)||!(r.height>0))return false', '')],
+    ['bridge candidate menu/outlet membership dropped', replaceInMethod(nativeSurface,
+      'private managerSlotAddMenuKeyBridgeScript(): string {',
+      'if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;', '')],
+    ['focus script display:contents outlet rejected', replaceInMethod(nativeSurface,
+      'private managerSlotFocusScript(step: number): string {',
+      'if(!o||o.isConnected===false||!boxed(o,true))continue;', 'if(!o||o.isConnected===false)continue;')],
+    ['focus script candidate membership dropped', replaceInMethod(nativeSurface,
+      'private managerSlotFocusScript(step: number): string {',
+      'if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;', '')],
+  ];
+  for (const [label, mutated] of r453NativeMutants) {
+    assert.ok(mutated !== nativeSurface, 'self-test: missing R453 native mutation anchor: ' + label);
+    assert.throws(() => checkManagerSlotAddMenuFocus(mutated, addMenuSource), { name: 'AssertionError' }, label);
+  }
+  for (const [label, mutated] of [
+    ['handoff unbind dropped', addMenuSource.replace('this.contributionFocusBridge.unbindHandoff(this);', '')],
+    ['restore branch dropped', addMenuSource.replace('if (edge === DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) {', 'if (false) {')],
+  ]) {
+    assert.ok(mutated !== addMenuSource, 'self-test: missing R453 add-menu mutation anchor: ' + label);
+    assert.throws(() => checkManagerSlotAddMenuFocus(nativeSurface, mutated), { name: 'AssertionError' }, label);
+  }
 
   const armAnchor = 'const inertGuard = createSidebarSessionRowInertGuard(state.sessionId);';
   assert.ok(original.includes(armAnchor), 'self-test: expected row projection inert arming anchor was not found');
