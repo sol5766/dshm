@@ -115,17 +115,28 @@ export class FloatingVoice {
       if (!await this.arm(cb) || this.active !== cb) return false;
       ReadAloud.sharedInstance().stop();
       reason = '麦克风不可用';
-      // 只在实时操控使用系统消回声。按音源查询能力，避免用通话或语音消息抢占媒体播放。
-      const live = audio.SourceType.SOURCE_TYPE_LIVE;
-      try {
-        if (audio.getAudioManager().getStreamManager().isAcousticEchoCancelerSupported(live)) {
-          return await this.startMic(cb, live);
+      // 优先用直播音源，避免改变媒体路由。API 23 起通话音源单独录制也可启用 3A。
+      const sources: audio.SourceType[] = [audio.SourceType.SOURCE_TYPE_LIVE,
+        audio.SourceType.SOURCE_TYPE_VOICE_COMMUNICATION];
+      for (const source of sources) {
+        const name: string = source === audio.SourceType.SOURCE_TYPE_LIVE ? 'live' : 'communication';
+        try {
+          if (!audio.getAudioManager().getStreamManager().isAcousticEchoCancelerSupported(source)) {
+            hilog.info(0x0000, 'DSHM-Speech', 'floating aec unavailable=%{public}s', name);
+            continue;
+          }
+        } catch (_error) {
+          hilog.warn(0x0000, 'DSHM-Speech', 'floating aec query failed=%{public}s', name);
+          continue;
         }
-      } catch (_e) {
-        // 设备可能支持消回声，但当前音频路由或采样格式无法启动。释放后只回退一次。
-        if (this.active !== cb) return false;
-        await this.detachMic();
-        if (this.active !== cb) return false;
+        try {
+          return await this.startMic(cb, source);
+        } catch (_error) {
+          hilog.warn(0x0000, 'DSHM-Speech', 'floating aec open failed=%{public}s', name);
+          if (this.active !== cb) return false;
+          await this.detachMic();
+          if (this.active !== cb) return false;
+        }
       }
       return await this.startMic(cb, audio.SourceType.SOURCE_TYPE_MIC);
     } catch (_e) {
@@ -162,7 +173,8 @@ export class FloatingVoice {
     await cap.start();
     if (this.active !== cb) return false;
     hilog.info(0x0000, 'DSHM-Speech', 'floating input=%{public}s',
-      source === audio.SourceType.SOURCE_TYPE_LIVE ? 'live-aec' : 'mic');
+      source === audio.SourceType.SOURCE_TYPE_LIVE ? 'live-aec' :
+        source === audio.SourceType.SOURCE_TYPE_VOICE_COMMUNICATION ? 'communication-aec' : 'mic');
     return true;
   }
 

@@ -23,7 +23,7 @@ const speechRecognizer = {
 // 显式推进每次断句。引擎超时场景只推进虚拟时钟，避免真实等待。
 const speech = source('speech/SystemSpeechRecognizer') + '\n' + source('speech/FloatingVoice');
 const audio = {
-  SourceType: { SOURCE_TYPE_LIVE: 'live', SOURCE_TYPE_MIC: 'mic' },
+  SourceType: { SOURCE_TYPE_LIVE: 'live', SOURCE_TYPE_VOICE_COMMUNICATION: 'comm', SOURCE_TYPE_MIC: 'mic' },
   AudioSamplingRate: { SAMPLE_RATE_16000: 16000 }, AudioChannel: { CHANNEL_1: 1 },
   AudioSampleFormat: { SAMPLE_FORMAT_S16LE: 1 }, AudioEncodingType: { ENCODING_TYPE_RAW: 0 },
   getAudioManager: () => ({ getStreamManager: () => audio }),
@@ -42,14 +42,19 @@ const openMic = mic => mic.start({}, assert.fail, assert.fail, assert.fail, asse
 // 真正执行 start()，只模拟麦克风及系统能力。每条路径必须先释放旧录音流再开新流。
 for (const [mode, expected] of [
   ['supported', ['live']], ['unsupported', ['mic']], ['query-error', ['mic']],
-  ['create-error', ['live', 'mic']], ['start-error', ['live', 'release-live', 'mic']],
-  ['cancel', ['live', 'release-live']], ['both-fail', ['live', 'release-live', 'mic', 'release-mic']],
+  ['comm-only', ['comm']], ['live-query-error', ['comm']],
+  ['create-error', ['live', 'comm']], ['start-error', ['live', 'release-live', 'comm']],
+  ['comm-start-error', ['comm', 'release-comm', 'mic']],
+  ['aec-fail', ['live', 'release-live', 'comm', 'release-comm', 'mic']],
+  ['cancel-comm', ['live', 'release-live', 'comm', 'release-comm']],
+  ['cancel', ['live', 'release-live']], ['all-fail', ['live', 'release-live', 'comm', 'release-comm', 'mic', 'release-mic']],
 ]) {
   const mic = new FloatingVoice(), calls = [], errors = [], queried = [];
   const inputs = new Map();
   audio.isAcousticEchoCancelerSupported = source => {
     queried.push(source);
-    if (mode === 'query-error') throw Error('query');
+    if (mode === 'query-error' || (source === 'live' && mode === 'live-query-error')) throw Error('query');
+    if (['comm-only', 'comm-start-error'].includes(mode)) return source === 'comm';
     return mode !== 'unsupported';
   };
   audio.createAudioCapturer = async ({ capturerInfo: { source } }) => {
@@ -59,20 +64,22 @@ for (const [mode, expected] of [
       on(event, callback) { if (event === 'readData') inputs.set(source, callback); },
       off() {}, async stop() {},
       async start() {
-        if (mode === 'both-fail' || (source === 'live' && ['start-error', 'cancel'].includes(mode))) throw Error('start');
+        if (mode === 'all-fail' || (source !== 'mic' && ['aec-fail', 'cancel-comm'].includes(mode)) ||
+            (source === 'comm' && mode === 'comm-start-error') ||
+            (source === 'live' && ['start-error', 'cancel'].includes(mode))) throw Error('start');
       },
       async release() {
         calls.push('release-' + source);
-        if (mode === 'cancel') mic.stop();
+        if (mode === 'cancel' || (source === 'comm' && mode === 'cancel-comm')) mic.stop();
       },
     };
   };
   const ok = await mic.start({}, assert.fail, assert.fail, assert.fail, e => errors.push(e), assert.fail, assert.fail);
   await FloatingVoice.micWork;
-  assert.equal(ok, !['cancel', 'both-fail'].includes(mode), mode);
-  assert.deepEqual(queried, ['live'], mode);
+  assert.equal(ok, !['cancel', 'cancel-comm', 'all-fail'].includes(mode), mode);
+  assert.deepEqual(queried, ['supported', 'cancel'].includes(mode) ? ['live'] : ['live', 'comm'], mode);
   assert.deepEqual(calls, expected, mode);
-  assert.deepEqual(errors, mode === 'both-fail' ? ['麦克风不可用'] : [], mode);
+  assert.deepEqual(errors, mode === 'all-fail' ? ['麦克风不可用'] : [], mode);
   if (ok) {
     const received = [];
     mic.feed = (_, data) => received.push(data);
@@ -81,7 +88,7 @@ for (const [mode, expected] of [
   }
   await mic.stop();
 }
-console.log('OK  实时收音按消回声能力选源，失败只回退一次，关闭后不重开麦克风');
+console.log('OK  按直播、通话、普通麦克风顺序选择音源，释放旧流后再重试，关闭后不重开麦克风');
 
 {
   const first = new FloatingVoice(), next = new FloatingVoice(), trace = [];
