@@ -33,7 +33,8 @@ test('Every observation uses a new dump and paging retains an explicit short-liv
   let now = Date.now();
   let failure = false;
   const code = source('hostcore/app/dshm-device-control.cjs').replace('async function runShell(', 'async function originalRunShell(');
-  const sandbox = { require, module: { exports: {} }, Buffer, Date: class extends Date { static now() { return now; } },
+  const sandbox = { require: createRequire(new URL('../hostcore/app/dshm-device-control.cjs', import.meta.url)),
+    module: { exports: {} }, Buffer, Date: class extends Date { static now() { return now; } },
     runShell: async (port, command) => {
       commands.push(command);
       return { ok: true, output: failure ? '' : JSON.stringify({ attributes: { text: 'view-' + commands.length, type: 'Button', accessibilityText: 'Settings', bounds: '[0,0][30,40]' } }) };
@@ -56,7 +57,7 @@ test('Every observation uses a new dump and paging retains an explicit short-liv
 
 test('Observation pages can reach nodes after 100 and preserve type and label within output budget', () => {
   const code = source('hostcore/plugins/dshm-device-control-tools/lib/index.js');
-  const formatter = code.slice(code.indexOf('function formatNodes('), code.indexOf('\nfunction apply('));
+  const formatter = code.slice(code.indexOf('function formatNodes('), code.indexOf('\nconst imageDimensions ='));
   const format = runInNewContext('const MAX_TEXT = 12000;\n' + formatter + '\nformatNodes');
   const nodes = Array.from({ length: 338 }, (_, i) => ({ text: i === 337 ? 'LAST' : '', type: 'Button', label: 'Accessible label', id: String(i), bounds: '[0,0][1,1]' }));
   const result = { nodes, snapshotId: 'snapshot', capturedAt: 1 };
@@ -70,7 +71,10 @@ test('Observation pages can reach nodes after 100 and preserve type and label wi
 test('Panel close declares both the service and its client module dependency', () => {
   const pkg = JSON.parse(source('hostcore/plugins/dshm-remote-pc-entry/package.json'));
   assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-layout'));
-  assert.match(source('hostcore/plugins/dshm-remote-pc-entry/lib/client.js'), /const inject = \['slots', 'layout'\]/);
+  let client;
+  const loader = { load(module) { client = module.factory(() => ({})); } };
+  runInNewContext(source('hostcore/plugins/dshm-remote-pc-entry/lib/client.js'), { window: { __ModuleLoader__: loader } });
+  assert.ok(client.inject.includes('slots') && client.inject.includes('layout'));
 });
 
 test('publish/remove/move resolve relative paths against the current working directory (like read/grep)', async () => {

@@ -167,7 +167,8 @@
         "reason": "$string:perm_microphone_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "FloatingBallAbility"
           ],
           "when": "always"
         }
@@ -197,7 +198,8 @@
         "reason": "$string:pet_topmost_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "FloatingBallAbility"
           ],
           "when": "always"
         }

@@ -68,6 +68,30 @@ import { dirname, join } from "node:path";
  */
 const hmsProviderInject = ["speechToText"];
 
+// 同一 HMS provider 的实时输入。AudioCapturer 和 Core Speech Kit 在壳层，音频无需
+// 绕回 Host、写 WAV 文件再识别一次。DSH 的注册、取消和转写任务寿命仍由 speechToText 管理。
+// 句中字幕只在 ArkUI 内更新，Host 只消费一条由本机桥交还的定稿。
+class NativeSpeechInput {
+  #done = Promise.withResolvers();
+  #ended = false;
+  finish(text) {
+    if (this.#ended) return false;
+    this.#ended = true;
+    this.#done.resolve(typeof text === 'string' ? text.trim() : '');
+    return true;
+  }
+  async read(signal) {
+    signal.throwIfAborted();
+    const cancel = () => this.finish('');
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      const text = await this.#done.promise;
+      signal.throwIfAborted();
+      return { text, language: 'zh-CN' };
+    } finally { signal.removeEventListener('abort', cancel); }
+  }
+}
+
 /** 桥的轮询间隔。 */
 const POLL_MS = 100;
 /** 单次识别的基础超时（短音频用这个；长音频按时长伸缩，见 awaitResult）。 */
@@ -182,7 +206,9 @@ export function hmsApply(ctx, config) {
        * 系统识别没有任何"准备中/需下载"阶段，所以没有状态可报（上游
        * snapshot() 对缺省 preparation 直接写 `{ phase: "ready" }`）。
        */
+      openNativeInput: () => new NativeSpeechInput(),
       transcribe: async (input, signal) => {
+        if (input?.audio instanceof NativeSpeechInput) return input.audio.read(signal);
         hmsCallCount += 1;
         const n = hmsCallCount;
         const audio = input === undefined || input === null ? undefined : input.audio;
@@ -233,8 +259,8 @@ export function hmsApply(ctx, config) {
           throw new Error('speech: 引擎未识别到内容（仅标点或空）');
         }
 
-        ctx.logger.info('speech transcribe #%d done in %dms: %s', n, Date.now() - started, result.slice(0, 80));
-        logRequest(queueDir, `transcribe #${n} done ${Date.now() - started}ms -> ${JSON.stringify(result)}`);
+        ctx.logger.info('speech transcribe #%d done in %dms chars=%d', n, Date.now() - started, result.length);
+        logRequest(queueDir, `transcribe #${n} done ${Date.now() - started}ms chars=${result.length}`);
         return { text: result, language: 'zh-CN' };
       },
     });

@@ -152,6 +152,29 @@ function registerFloatingBall(ctx, options) {
     fs.renameSync(settingsFile + '.tmp', settingsFile);
   };
 
+  const voice = typeof opts.holdSpeech === 'function' ? require('./dshm-device-voice.cjs').createDeviceVoice(ctx, opts) : null;
+  // 普通悬浮球仍由 settings.enabled 控制。实时操控只在用户启动的本次进程内有效。
+  let realtime = false;
+  let nativeDeadline;
+  function refreshRealtime() {
+    // 置顶窗未成功显示或已消失时，不允许下次进入应用自动恢复常听。
+    if (nativeDeadline) nativeDeadline.refresh();
+    else {
+      nativeDeadline = setTimeout(() => {
+        exitRealtime();
+        diag('实时操控：置顶窗未连接，已退出');
+      }, 12000);
+      nativeDeadline.unref?.();
+    }
+  }
+  function exitRealtime() {
+    realtime = false;
+    opts.setExitRect?.(undefined);
+    clearTimeout(nativeDeadline);
+    nativeDeadline = undefined;
+    voice?.reset();
+  }
+  let lastSnapshot = '', lastWrite = 0, nativeLinked = false;
   const state = {
     running: new Map(),
     approvals: new Map(),
@@ -162,7 +185,10 @@ function registerFloatingBall(ctx, options) {
   /* 会话事件是唯一事实源：只做内存统计，不落盘、不涉及消息内容。 */
   try {
     ctx.on('session/event', (session, event) => {
-      if (!session || typeof session.id !== 'string' || event === null || typeof event !== 'object') return;
+      const sid = session?.header?.id || session?.id;
+      if (!sid || !event) return;
+      if (realtime) voice.event(sid, event.type, event.data || {});
+      if (typeof session.id !== 'string') return;
       try {
         if (typeof session.title === 'string' && session.title.length > 0) {
           state.titles.set(session.id, session.title);
@@ -215,8 +241,88 @@ function registerFloatingBall(ctx, options) {
         if (request.method !== 'GET') { sendJson(response, 405, { ok: false }); return; }
         const current = { ...snapshot(state, settings.enabled), bgColor: settings.bgColor, fgColor: settings.fgColor, opacity: settings.opacity, privacy: settings.privacy };
         /* 供意图框架（小艺查任务状态）读取：宿主状态落一份到 HOME。 */
-        try { fs.writeFileSync(path.join(home, 'task-status.json'), JSON.stringify(current)); } catch { /* 落盘失败不影响接口 */ }
+        try {
+          const snapshotText = JSON.stringify(current);
+          const signature = JSON.stringify({ ...current, updatedAt: 0 });
+          if (signature !== lastSnapshot || current.updatedAt - lastWrite >= 3000) {
+            fs.writeFileSync(path.join(home, 'task-status.json'), snapshotText);
+            lastSnapshot = signature;
+            lastWrite = current.updatedAt;
+          }
+        } catch { /* 落盘失败不影响接口 */ }
+        // 录音会话标识仅回传给本机壳层，不能进入小艺状态文件或普通页面。
+        if (voice) current.realtime = realtime;
+        if (realtime && voice.authorized(request)) {
+          refreshRealtime();
+          if (!nativeLinked) diag('悬浮球：平板常听入口已接入');
+          nativeLinked = true;
+          Object.assign(current, voice.status());
+          if (opts.takeBallMove?.()) current.moveAside = true;
+        }
         sendJson(response, 200, current);
+      },
+    });
+    if (voice) ctx.webServer.register({
+      kind: 'exact', path: '/dshm-floating/api/realtime', auth: 'required',
+      handler: async (request, response) => {
+        if (!isLoopbackRequest(request)) return sendJson(response, 403, { ok: false });
+        if (request.method === 'POST') {
+          if (request.headers.origin !== 'http://' + request.headers.host) return sendJson(response, 403, { ok: false });
+          if (!String(request.headers['content-type']).startsWith('application/json')) return sendJson(response, 415, { ok: false });
+          let body = '';
+          for await (const chunk of request) {
+            body += chunk;
+            if (body.length > 512) return sendJson(response, 413, { ok: false });
+          }
+          let data;
+          try { data = JSON.parse(body); } catch { return sendJson(response, 400, { ok: false }); }
+          const box = data?.exitRect;
+          if (box !== undefined && (!['left', 'top', 'right', 'bottom', 'vw', 'vh'].every(k => Number.isSafeInteger(box?.[k])) ||
+              box.left < 0 || box.top < 0 || box.right <= box.left || box.bottom <= box.top ||
+              box.right > box.vw || box.bottom > box.vh)) return sendJson(response, 400, { ok: false });
+          if (box && data.enabled === undefined) {
+            // 页面布局同步不能重新开启已经关闭的录音，也不能改绑聊天。
+            if (realtime) opts.setExitRect?.(box);
+            return sendJson(response, 200, { ok: true, available: true, enabled: realtime });
+          }
+          if (typeof data?.enabled !== 'boolean') return sendJson(response, 400, { ok: false });
+          if (data.enabled) {
+            if (typeof data.sessionId !== 'string' || !/^[\w-]{1,128}$/.test(data.sessionId)) {
+              return sendJson(response, 400, { ok: false, error: '请先选中一个聊天' });
+            }
+            if (!voice.bind(data.sessionId, state.running.has(data.sessionId))) {
+              return sendJson(response, 409, { ok: false, error: '请先退出其他聊天的实时操控' });
+            }
+            if (box) opts.setExitRect?.(box);
+            realtime = true;
+            refreshRealtime();
+          }
+          else exitRealtime();
+          diag('实时操控：' + (realtime ? '用户开启' : '用户退出'));
+        } else if (request.method !== 'GET') return sendJson(response, 405, { ok: false });
+        sendJson(response, 200, { ok: true, available: true, enabled: realtime });
+      },
+    });
+    if (voice) ctx.webServer.register({
+      kind: 'exact', path: '/dshm-floating/api/voice', auth: 'anonymous',
+      handler: async (request, response) => {
+        if (!isLoopbackRequest(request) || !voice.authorized(request) || !realtime) return sendJson(response, 403, { ok: false });
+        if (request.method !== 'POST') return sendJson(response, 405, { ok: false });
+        if (!String(request.headers['content-type']).startsWith('application/json')) return sendJson(response, 415, { ok: false });
+        let body = '';
+        request.setEncoding('utf8');
+        for await (const chunk of request) {
+          body += chunk;
+          if (body.length > 2048) return sendJson(response, 413, { ok: false });
+        }
+        let data;
+        try { data = JSON.parse(body); } catch { return sendJson(response, 400, { ok: false }); }
+        if (data?.action === 'exit') {
+          exitRealtime();
+          return sendJson(response, 200, { ok: true });
+        }
+        const ok = realtime && await voice.command(data);
+        sendJson(response, ok ? 200 : 409, { ok });
       },
     });
     ctx.webServer.register({

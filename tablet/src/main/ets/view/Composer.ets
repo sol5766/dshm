@@ -104,8 +104,8 @@ export struct Composer {
   /** 文本变化 */
   onDraftChange: (text: string) => void = () => {
   };
-  /** 发送 */
-  onSend: () => void = () => {
+  /** 插话交给当前轮次，普通发送保持排队语义。 */
+  onSend: (steer: boolean) => void = () => {
   };
   /** 停止当前轮次 */
   onStop: () => void = () => {
@@ -206,6 +206,20 @@ export struct Composer {
           .constraintSize({ minHeight: Sz.TOUCH_MIN, maxHeight: Sz.TOUCH_MIN * 5 })
           .accessibilityText('消息输入框')
 
+        if (this.running && this.draft.trim().length > 0) {
+          NativeButton({
+            label: '排队',
+            emphasis: 'tonal',
+            a11y: '轮次结束后发送',
+            onTap: () => this.onSend(false)
+          })
+          NativeButton({
+            label: '插话',
+            disabled: this.offline,
+            a11y: '插话调整当前任务',
+            onTap: () => this.onSend(true)
+          })
+        }
         this.sendButton()
       }
       .width('100%')
@@ -639,7 +653,7 @@ export struct Composer {
         if (this.running) {
           this.onStop();
         } else {
-          this.onSend();
+          this.onSend(false);
         }
       }
     })

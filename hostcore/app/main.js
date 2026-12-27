@@ -10031,9 +10031,14 @@ async function start() {
    * 这里不再为 desktop 注册 HDC 通道；模块与代码保留作为手机/折叠屏/平板通道，
    * PC 无线调试操控的恢复入口也仍在 dshm-device-control.cjs（备份，未删除）。
    */
-  if (process.env.DSHM_DEVICE_FORM !== 'desktop') {
+  // tablet 安装包在电脑桌面可能上报 desktop；此时仍只有 device_*，与工具注册条件保持一致。
+  let tabletControl;
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop' || process.env.DSHM_ENTRY_MODULE === 'tablet') {
     try {
-      deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+      tabletControl = deviceControl.registerDeviceControl(ctx, {
+        home: HOME_DIR, diag,
+        loadSharp: () => require(path.join(CORE_DIR, 'node_modules', 'sharp')),
+      });
     } catch (e) {
       diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
     }
@@ -10135,7 +10140,9 @@ async function start() {
   }
   /* 悬浮球（闪控球）状态服务（2026-12-07）：/dshm-floating/api/*。 */
   try {
-    floatingBall.registerFloatingBall(ctx, { home: HOME_DIR, diag });
+    floatingBall.registerFloatingBall(ctx, { home: HOME_DIR, diag, takeBallMove: tabletControl?.takeBallMove,
+      setExitRect: tabletControl?.setExitRect,
+      holdSpeech: process.env.DSHM_ENTRY_MODULE === 'tablet' ? tabletControl?.holdSpeech : undefined });
   } catch (e) {
     diag('悬浮球：注册异常 ' + String(e && e.message ? e.message : e));
   }

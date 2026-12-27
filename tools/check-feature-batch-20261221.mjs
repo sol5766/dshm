@@ -123,12 +123,12 @@ for (const mod of mods) {
     `${mod} AI 标识扫描已节流到 250ms`);
 }
 
-// 闪控球回归：恢复最初版本（系统 floatingBall 模板，不拉起自绘 Ability）
+// 仅本机 tablet 允许启用带语音的自绘球；其它端和远程模式保留模板。
 for (const mod of ['entry', 'tablet', 'phone']) {
   const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
   ok(web.includes('FloatingBallService.startPolling(ctx, this.launchUrl);')
-    && !web.includes("startPolling(ctx, this.launchUrl, 'FloatingBallAbility')"),
-    `${mod} 使用系统闪控球模板（最初版本）`);
+    && web.includes("startPolling(ctx, this.launchUrl, 'FloatingBallAbility')") === (mod === 'tablet'),
+    `${mod} 保留系统闪控球，仅本机平板接入自绘球`);
 }
 
 console.log(fail === 0 ? '\nRESULT: PASS —— 全部批次断言通过' : `\nRESULT: FAIL —— ${fail} 项失败`);
