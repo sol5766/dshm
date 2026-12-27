@@ -61,6 +61,11 @@ const REVIEWED = new Map([
     ['packed', '8c5aa3562c6e3873a27a8dbc7bbf7d71f2a1c3bbd347a4d2cde997feaa374d85',
       'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
   ]],
+  ['0.3.0-rc.4+dshm.51', [
+    // Verified replay: reviewed packed rc.2 conversation a3b037 + current native-plugin-input-overlay patch only.
+    ['packed', '8c5aa3562c6e3873a27a8dbc7bbf7d71f2a1c3bbd347a4d2cde997feaa374d85',
+      '1ac5ddc459d88063e44b165b913cc3f079b915160c8c183e277d97295a9c8006'],
+  ]],
   ['0.3.0-rc.2+dshm.40', [
     ['stock', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a',
       '6bc8a50d7032c42eca5ba2b16b73777a5cf3624fb1586ee1b98f0df95b623d53'],
@@ -392,6 +397,19 @@ function resourceValue(text, name) {
   } catch { return undefined }
 }
 
+export function tailOrderProblems(block) {
+  const problems = []
+  const cardAt = block.indexOf('if (this.snapshot?.actionCards.has(item.replyTail.turn)) {')
+  const actionsAt = block.indexOf('DesktopReplyActions({ messageId')
+  const disclosureAt = block.indexOf('if (this.showAiDisclosure(item))')
+  if (cardAt < 0) problems.push('native: turn-tail action cards missing from reply-tail branch')
+  if (actionsAt < 0) problems.push('native: reply actions missing from reply-tail branch')
+  if (disclosureAt < 0) problems.push('native: AI disclosure missing from reply-tail branch')
+  if (cardAt >= 0 && actionsAt >= 0 && cardAt > actionsAt) problems.push('native: turn-tail action cards must precede reply actions (TurnTailNodeView.tsx:64-65)')
+  if (actionsAt >= 0 && disclosureAt >= 0 && disclosureAt < actionsAt) problems.push('native: AI disclosure must follow reply actions (WebApp.ets AI_DISCLOSURE_SHIM_JS tail.appendChild)')
+  return problems
+}
+
 function nativeProblems(src) {
   const problems = []
   const check = (ok, message) => { if (!ok) problems.push(message) }
@@ -408,6 +426,7 @@ function nativeProblems(src) {
   check(block.includes('.accessibilityText(' + NATIVE_RES_REF + ')'), 'native: disclosure must expose accessible text')
   check(block.includes(".key('desktopAiDisclosure-'"), 'native: disclosure must carry a stable key')
   check(block.includes('.height(16)'), 'native: disclosure must reserve a steady layout height')
+  problems.push(...tailOrderProblems(block))
   check(!pane.includes(TEXT), 'native: disclosure text must come from resources, not an inline literal')
   for (const rel of [NATIVE_MODEL, NATIVE_CONVERSATION, NATIVE_PRESENTATION]) {
     check(!src[rel].includes(NATIVE_RES_NAME) && !src[rel].includes(TEXT),
@@ -432,7 +451,13 @@ function nativeContract(read = readFileSync) {
 
 function nativeSelfTest(read = readFileSync) {
   const src = nativeSources(read)
+  const ordered = 'if (this.snapshot?.actionCards.has(item.replyTail.turn)) { } DesktopReplyActions({ messageId: m }) if (this.showAiDisclosure(item)) { }'
+  assert.deepEqual(tailOrderProblems(ordered), [])
+  assert.ok(tailOrderProblems(ordered.replace('if (this.snapshot?.actionCards.has(item.replyTail.turn)) { } DesktopReplyActions({ messageId: m })', 'DesktopReplyActions({ messageId: m }) if (this.snapshot?.actionCards.has(item.replyTail.turn)) { }')).length > 0)
+  assert.ok(tailOrderProblems(ordered.replace('DesktopReplyActions({ messageId: m }) if (this.showAiDisclosure(item)) { }', 'if (this.showAiDisclosure(item)) { } DesktopReplyActions({ messageId: m })')).length > 0)
+  console.log('PASS order fixtures: tail cards -> actions -> disclosure; inversions rejected')
   const mutations = [
+    ['turn-tail action cards removed', NATIVE_PANE, 'if (this.snapshot?.actionCards.has(item.replyTail.turn)) {', 'if (false) {'],
     ['embedded gate removed', NATIVE_PANE, 'return !this.embedded && item.replyTail !== undefined;',
       'return item.replyTail !== undefined;'],
     ['label detached from reply tail', NATIVE_PANE, 'if (this.showAiDisclosure(item)) {', 'if (false) {'],
@@ -463,8 +488,16 @@ function selfTest(base) {
       assert.throws(() => reviewedPair(version, chat + '0', conversation), /Unreviewed/)
       assert.throws(() => reviewedPair(version, chat, conversation + '0'), /Unreviewed/)
     }
-    assert.throws(() => reviewedPair(version, variants[0][1], variants.at(-1)[2]), /Unreviewed/)
+    if (variants.length > 1) assert.throws(() => reviewedPair(version, variants[0][1], variants.at(-1)[2]), /Unreviewed/)
   }
+  assert.equal(reviewedPair('0.3.0-rc.4+dshm.51', '8c5aa3562c6e3873a27a8dbc7bbf7d71f2a1c3bbd347a4d2cde997feaa374d85',
+    '1ac5ddc459d88063e44b165b913cc3f079b915160c8c183e277d97295a9c8006'), 'packed')
+  for (const [version, conversation] of [
+    ['0.3.0-rc.4+dshm.51', 'a3b037dc61fb2bfb462af3f8bd34248035319a15637785f25c1583a2193be36f'],
+    ['0.3.0-rc.4+dshm.51', '17e8e3a9c49a7abe3a69a8b240610e1d2fbd9afcd2fb089e7086655d5f37cb51'],
+    ['0.3.0-rc.2+dshm.40', '1ac5ddc459d88063e44b165b913cc3f079b915160c8c183e277d97295a9c8006'],
+  ]) assert.throws(() => reviewedPair(version, '8c5aa3562c6e3873a27a8dbc7bbf7d71f2a1c3bbd347a4d2cde997feaa374d85', conversation), /Unreviewed/)
+  console.log('PASS version-pair negatives: shared chat cannot borrow another core conversation bundle')
   const mutations = [
     ['header wrapper support lost', "header = header.firstElementChild;", ''],
     ['content factory slot accepted', "if (contentWrapper.getAttribute('data-slot-factory') !== 'conversation.content') { return false; }", "if (contentWrapper.getAttribute('data-slot-factory') !== 'wrong.factory') { return false; }"],

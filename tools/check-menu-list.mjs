@@ -188,11 +188,26 @@ function judge(texts) {
   if (normalIcon.includes('.fillColor(')) {
     problems.push('✗ 描线常规图标不得用 fillColor（会涂成实心剪影）');
   }
+  if (!/Image\(this\.icon\)\.width\(this\.iconPx\(\)\)\.height\(this\.iconPx\(\)\)/.test(normalIcon)) {
+    problems.push('✗ 常规行图标/预留列未走 iconPx（默认 14 / 文件树 compact 12，第三方菜单同列对齐；Menu.module.css:288-308）');
+  }
 
   // ---- 禁用行：自绘内容 Row 显式 0.4，hover/focus wash 只在启用行挂（Menu.module.css:278-282）----
   const contentStart = menu.indexOf('private Content()');
   const buildStart = menu.indexOf('\n  build()');
   const content = contentStart < 0 || buildStart < 0 ? '' : menu.slice(contentStart, buildStart);
+  const reserveIconBranch = sliceOf(content, '} else if (this.reserveIcon) {', '\n        }');
+  if (!reserveIconBranch ||
+      !reserveIconBranch.includes("Row().width(this.iconPx()).height(this.iconPx()).accessibilityLevel('no')")) {
+    problems.push('✗ reserveIcon 占位列未沿用 iconPx（无图标行须与有图标行/插件 artwork 行同宽；Menu.module.css:288-308）');
+  }
+  // 尾标顺序：label 分组 → shortcut（margin-inline-start:auto）→ 勾选/endIcon（Menu.module.css:318-338）。
+  const shortcutAt = content.indexOf('if (this.shortcutLabel.length > 0) {');
+  const checkedAt = content.indexOf('if (this.checked === true) {');
+  const endIconAt = content.indexOf('} else if (this.endIcon !== undefined) {');
+  if (!(shortcutAt > 0 && checkedAt > shortcutAt && endIconAt > checkedAt)) {
+    problems.push('✗ shortcut 必须位于已收缩 label 之后、勾选/endIcon 尾列之前（Menu.module.css:310-338）');
+  }
   const rowChain = sliceOf(content, 'Row({ space: this.rowGap() })', "}.width('100%')");
   if (!content || !rowChain) {
     problems.push('✗ 未找到 DesktopMenuRow.Content 的自绘内容 Row');
@@ -485,12 +500,30 @@ function judge(texts) {
         problems.push(`✗ desktopMenuInlineSeparatorBefore(${index}, ${before}, ${inline}) 期望 ${expected}，实得 ${actual}`);
       }
     }
+    const iconCases = [
+      [[], []],
+      [[{ hasIcon: false }, { hasIcon: false }], [false, false]],
+      [[{ hasIcon: true }, { hasIcon: false }], [true, true]],
+      [[{ hasIcon: false }, { hasIcon: true }], [true, true]],
+      [[{ hasIcon: false }, { hasIcon: true }, { hasIcon: false }], [true, true, true]],
+      [[{ hasIcon: true }, { hasIcon: false, separatorBefore: true }, { hasIcon: false }], [true, false, false]],
+      [[{ hasIcon: false, separatorBefore: true }, { hasIcon: true }], [true, true]],
+      [[{ hasIcon: true, separatorBefore: true }, { hasIcon: false }], [true, true]],
+      [[{ hasIcon: false }, { hasIcon: false, separatorBefore: true }, { hasIcon: true }], [false, true, true]],
+    ];
+    for (const [rows, expected] of iconCases) {
+      let actual;
+      try { actual = scalars.iconColumns(rows); } catch (error) { actual = String(error); }
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        problems.push(`✗ desktopMenuIconColumns(${JSON.stringify(rows)}) 期望 ${JSON.stringify(expected)}，实得 ${JSON.stringify(actual)}`);
+      }
+    }
   }
   return problems;
 }
 
 function loadMenuScalars(source) {
-  const names = ['desktopMenuFooterStart', 'desktopMenuInlineSeparatorBefore'];
+  const names = ['desktopMenuFooterStart', 'desktopMenuInlineSeparatorBefore', 'desktopMenuIconColumns'];
   const parts = [];
   for (const name of names) {
     const start = source.indexOf(`export function ${name}(`);
@@ -502,8 +535,8 @@ function loadMenuScalars(source) {
     const snippet = parts.join('\n');
     const js = typeof nodeModule.stripTypeScriptTypes === 'function'
       ? nodeModule.stripTypeScriptTypes(snippet)
-      : snippet.replace(/:\s*(?:boolean|number)/g, '');
-    return new Function(js + '\nreturn { footerStart: desktopMenuFooterStart, inlineBefore: desktopMenuInlineSeparatorBefore };')();
+      : snippet.replace(/:\s*(?:boolean|number|DesktopMenuIconColumnRow\[\]|boolean\[\])/g, '');
+    return new Function(js + '\nreturn { footerStart: desktopMenuFooterStart, inlineBefore: desktopMenuInlineSeparatorBefore, iconColumns: desktopMenuIconColumns };')();
   } catch (error) {
     return undefined;
   }
@@ -715,6 +748,15 @@ if (process.argv.includes('--self-test')) {
     ['darkSurface', (t) => setColor(t, 'desktop_surface_label_primary', '#FFFFFF'), /dark desktop_surface_label_primary/],
     ['darkColor', (t) => dropColor(t, 'desktop_state_error_primary'), /dark desktop_state_error_primary.*缺失/],
     ['darkSurface', (t) => dropColor(t, 'desktop_surface_hover'), /dark desktop_surface_hover /],
+    ['menu', (t) => t.replace("Row().width(this.iconPx()).height(this.iconPx()).accessibilityLevel('no')",
+      "Row().width(14).height(14).accessibilityLevel('no')"), /reserveIcon|iconPx/],
+    ['menu', (t) => t.replace('Image(this.icon).width(this.iconPx()).height(this.iconPx())',
+      'Image(this.icon).width(14).height(14)'), /常规行图标|iconPx/],
+    ['menu', (t) => t.replace('hasIcon = hasIcon || row.hasIcon;', 'hasIcon = row.hasIcon;'), /desktopMenuIconColumns/],
+    ['menu', (t) => t.replace('if (index === 0 || row.separatorBefore === true) {',
+      'if (row.separatorBefore === true) {'), /desktopMenuIconColumns/],
+    ['menu', (t) => t.replace('if (index === 0 || row.separatorBefore === true) {',
+      'if (index === 0) {'), /desktopMenuIconColumns/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

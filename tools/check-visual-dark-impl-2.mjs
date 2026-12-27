@@ -237,14 +237,14 @@ function judge(src) {
   // ── G. DesktopModelProviderRowHead：补按钮 focusBox（不改视觉/行为） ─────────────
   {
     const t = src.rowHead;
-    need('G', t, "import { desktopFocusBox } from '../desktop/DesktopFocus';", 'RowHead 焦点环导入');
-    exact('G', t, /focusBox\(desktopFocusBox\(\)\)/g, 2, 'RowHead 焦点环');
+    need('G', t, "import { outlineFocusBox } from '../desktop/DesktopFocus';", 'RowHead 焦点环导入');
+    exact('G', t, /focusBox\(outlineFocusBox\(\)\)/g, 2, 'RowHead 焦点环');
     exact('G', t, /focusOnTouch\(false\)/g, 2, 'RowHead focusOnTouch(false)');
     const edit = slice(t, ".key('desktopModelProviderEdit-' + this.rowKey)", ['if (this.removable) {']);
-    need('G', edit, '.focusBox(desktopFocusBox()).focusOnTouch(false)', 'RowHead 编辑钮焦点环');
+    need('G', edit, '.focusBox(outlineFocusBox()).focusOnTouch(false)', 'RowHead 编辑钮焦点环');
     need('G', edit, '.accessibilitySelected(this.editing).onClick(this.onEdit)', 'RowHead 编辑钮选中态与回调');
     const remove = slice(t, ".key('desktopModelProviderRemove-' + this.rowKey)", ['}.flexShrink(0)']);
-    need('G', remove, '.focusBox(desktopFocusBox()).focusOnTouch(false)', 'RowHead 移除钮焦点环');
+    need('G', remove, '.focusBox(outlineFocusBox()).focusOnTouch(false)', 'RowHead 移除钮焦点环');
     need('G', remove, '.enabled(this.writable).onClick((): void => { if (this.writable) { this.onRemove(); } })', 'RowHead 移除钮 writable 门控');
     need('G', t, '.constraintSize({ minHeight: 28 })', 'RowHead 行高');
     need('G', t, ".accessibilityText($r('app.string.desktop_model_provider_row_edit_named', this.providerName()))", 'RowHead 编辑钮读屏名');
@@ -297,9 +297,9 @@ function main() {
       ['Remote warn 描边回旧 warn_primary', 'remote',
         (t) => t.replace("color: $r('app.color.desktop_state_warn_border')", "color: $r('app.color.desktop_state_warn_primary')"), /\[F\].*warn 描边/],
       ['RowHead 编辑钮丢焦点环', 'rowHead',
-        (t) => t.replace(/(\.key\('desktopModelProviderEdit-'[^\n]*\n\s*)\.focusBox\(desktopFocusBox\(\)\)/, '$1'), /\[G\].*焦点环/],
+        (t) => t.replace(/(\.key\('desktopModelProviderEdit-'[^\n]*\n\s*)\.focusBox\(outlineFocusBox\(\)\)/, '$1'), /\[G\].*焦点环/],
       ['RowHead 移除钮丢 focusOnTouch', 'rowHead',
-        (t) => t.replace(/(\.key\('desktopModelProviderRemove-'[^\n]*\n\s*\.focusBox\(desktopFocusBox\(\)\))\.focusOnTouch\(false\)/, '$1'), /\[G\].*focusOnTouch/],
+        (t) => t.replace(/(\.key\('desktopModelProviderRemove-'[^\n]*\n\s*\.focusBox\(outlineFocusBox\(\)\))\.focusOnTouch\(false\)/, '$1'), /\[G\].*focusOnTouch/],
     ];
     let failed = 0;
     for (const [name, key, mutate, expected] of mutations) {

@@ -1266,6 +1266,83 @@ function checkMarkdownTableBorder(texts, problems) {
   }
 }
 
+
+/** 判据 27：Markdown 会话代码块工具栏对齐 CodeToolbar.tsx / CodeCard.module.css。
+ *
+ * 头部 gap 12（:14），语言取 label-tertiary 且不支持高亮时回退 codeLabel（CodeToolbar.tsx:44；
+ * CodeCard.module.css:30-34），动作组 gap 4（:43-48），头部 padding 恒为 10/18/8/22（:15，
+ * diff 围栏只改正文 pre 的 16 行内距，CodeBlock.module.css:149-151）；按钮 24×24 / r8 /
+ * label-secondary / hover interactive-bg-hover / focus-visible 1px 外扩 2px 品牌色（:56-79）。
+ */
+function checkMarkdownCodeToolbar(texts, problems) {
+  const rel = FILES.markdownRenderer;
+  const text = texts.markdownRenderer;
+  if (text.length === 0) return;
+  const toolbar = bodyOfFunction(text, 'private codeToolbar(block: MdBlock, index: string) {');
+  if (toolbar.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`codeToolbar\`（CodeCard 头部）`);
+    return;
+  }
+  const outer = toolbar.match(/Row\(\{\s*space:\s*Sp\.M\s*\}\)\s*\{([\s\S]*)\n\s*\}\.width\('100%'\)/);
+  if (outer === null) {
+    problems.push(`✗ ${rel}：代码块工具栏标题区与动作组 gap 应为 12（Sp.M；CodeCard.module.css:14）`);
+  } else {
+    const actions = outer[1].match(/Row\(\{\s*space:\s*CODE_ACTION_GAP\s*\}\)\s*\{([\s\S]*?)\n\s*\}\s*$/);
+    if (actions === null || (actions[1].match(/MarkdownCodeActionButton\(/g) ?? []).length !== 2) {
+      problems.push(`✗ ${rel}：复制/换行按钮应成组放在 gap 4 的 .actions 内（CodeCard.module.css:43-48；CodeToolbar.tsx:47-59）`);
+    }
+    if (!/Text\(\s*this\.codeLanguageLabel\(block\.lang\)\s*\)/.test(outer[1])) {
+      problems.push(`✗ ${rel}：语言标签应经 \`codeLanguageLabel\` 取首个语言词（render.tsx \`/^[\\w-]+/\`）并在不支持高亮时回退 codeLabel（CodeToolbar.tsx:44）`);
+    }
+  }
+  const label = bodyOfFunction(text, 'private codeLanguageLabel(lang: string): ResourceStr {');
+  if (label.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`codeLanguageLabel\`（代码块语言回退，CodeToolbar.tsx:44）`);
+  } else {
+    for (const [needle, why] of [
+      ['lang.trimStart().toLowerCase()', '语言词应忽略前导空白并小写（render.tsx:461）'],
+      ['code === 45', '首个语言词按 [\\w-] 截断（c++/c# 显示 c；render.tsx:432）'],
+      ['supportsDesktopMarkdownCodeLanguage(language) ? language : $r(\'app.string.desktop_markdown_code_label\')', '仅支持高亮时显示语言词，否则 codeLabel（CodeToolbar.tsx:44）'],
+    ]) {
+      if (!label.includes(needle)) problems.push(`✗ ${rel}：codeLanguageLabel 缺少 ${why}`);
+    }
+  }
+  if (!toolbar.includes(".fontColor($r('app.color.desktop_surface_label_tertiary'))")) {
+    problems.push(`✗ ${rel}：语言标签墨色应为 label-tertiary（desktop_surface_label_tertiary；CodeCard.module.css:30-34）`);
+  }
+  if (toolbar.includes('SemanticColor.TEXT_TERTIARY')) {
+    problems.push(`✗ ${rel}：语言标签仍用系统 TEXT_TERTIARY，未取 label-tertiary`);
+  }
+  if (!/\.padding\(\{\s*top:\s*CODE_HEADER_PAD_TOP,\s*bottom:\s*CODE_HEADER_PAD_BOTTOM,\s*left:\s*CODE_HEADER_PAD_LEFT,\s*right:\s*CODE_HEADER_PAD_RIGHT\s*\}\)/.test(toolbar)
+    || toolbar.includes('desktopMarkdownDiffFence(block.lang) ? Sp.L')) {
+    problems.push(`✗ ${rel}：工具栏 padding 应为 10/18/8/22，diff 围栏也不得改成 16（CodeCard.module.css:15）`);
+  }
+  for (const [name, value] of [['CODE_HEADER_PAD_TOP', 10], ['CODE_HEADER_PAD_BOTTOM', 8], ['CODE_HEADER_PAD_LEFT', 22], ['CODE_HEADER_PAD_RIGHT', 18], ['CODE_ACTION_SIZE', 24], ['CODE_ACTION_GAP', 4]]) {
+    if (!new RegExp(`const ${name}: number = ${value};`).test(text)) {
+      problems.push(`✗ ${rel}：${name} 应为 ${value}（CodeCard.module.css）`);
+    }
+  }
+  const button = bodyOfFunction(text, 'struct MarkdownCodeActionButton {');
+  if (button.length === 0) {
+    problems.push(`✗ ${rel}：找不到 \`MarkdownCodeActionButton\``);
+    return;
+  }
+  const required = [
+    ['.width(CODE_ACTION_SIZE).height(CODE_ACTION_SIZE).padding(0)', '24×24 命中区（CodeCard.module.css:60-62）'],
+    ['.borderRadius(Radius.S)', '圆角 sm 8（CodeCard.module.css:64）'],
+    [".colorFilter($r('app.color.desktop_surface_label_secondary'))", '图标墨色 label-secondary（CodeCard.module.css:65）'],
+    [".backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", 'hover 底 interactive-bg-hover（CodeCard.module.css:70-74）'],
+    ['.hoverEffect(HoverEffect.None).stateEffect(false)', '禁用系统按压/高亮'],
+    ['.focusOnTouch(false)', '仅键盘焦点显示 focus-visible 环'],
+    ["strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary'))", '焦点环 state-business-primary（CodeCard.module.css:76-79）'],
+    ['strokeWidth: LengthMetrics.vp(1)', '焦点环 1px'],
+    ['margin: LengthMetrics.vp(2)', '焦点环 outline-offset 2px'],
+  ];
+  for (const [needle, why] of required) {
+    if (!button.includes(needle)) problems.push(`✗ ${rel}：MarkdownCodeActionButton 缺少 ${why}`);
+  }
+}
+
 /** 判据 26：输入区待办面板（DesktopTodoDock）对齐 TodoPanel.tsx / TodoPanel.module.css。
  *
  * .root 菜单回退底取 --dsw-specific-menu；.header 无 hover 底色、图标/摘要/加载态
@@ -1339,6 +1416,7 @@ function judge(root) {
   checkDockTabTypography(texts, problems);
   checkMarkdownInlineCode(texts, problems);
   checkMarkdownTableBorder(texts, problems);
+  checkMarkdownCodeToolbar(texts, problems);
   checkTodoPanel(texts, problems);
   return problems;
 }
@@ -1951,6 +2029,56 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /(Text\(item\.content\)[\s\S]*?\.fontColor\(\$r\(')app\.color\.desktop_surface_label_secondary('\)\))/,
         "$1sys.color.font_secondary$2"),
+    },
+    {
+      name: '65 代码块工具栏标题区与动作组间距回退 4（WebUI header gap 12）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace('Row({ space: Sp.M }) {', 'Row({ space: CODE_ACTION_GAP }) {'),
+    },
+    {
+      name: '66 代码块语言标签回退系统三级字色',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        ".fontColor($r('app.color.desktop_surface_label_tertiary'))",
+        '.fontColor(SemanticColor.TEXT_TERTIARY)'),
+    },
+    {
+      name: '67 代码块语言回退为原始 info string（未截断语言词）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        'Text(this.codeLanguageLabel(block.lang))',
+        "Text((block.lang || $r('app.string.desktop_markdown_code_label')) as ResourceStr)"),
+    },
+    {
+      name: '67b 代码块语言保留大小写（WebUI ChatView 语言标签小写）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace('lang.trimStart().toLowerCase()', 'lang.trimStart()'),
+    },
+    {
+      name: '67c 语言词不保留连字符（system-verilog 被截成 system 而失去高亮标签）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(' || code === 45;', ';'),
+    },
+    {
+      name: '67d 不支持高亮的语言仍显示语言词而非 codeLabel',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        "supportsDesktopMarkdownCodeLanguage(language) ? language : $r('app.string.desktop_markdown_code_label')",
+        "language || $r('app.string.desktop_markdown_code_label')"),
+    },
+    {
+      name: '68 diff 围栏工具栏内距回退 16（WebUI 头部仍 22/18）',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        'left: CODE_HEADER_PAD_LEFT, right: CODE_HEADER_PAD_RIGHT',
+        'left: desktopMarkdownDiffFence(block.lang) ? Sp.L : CODE_HEADER_PAD_LEFT, right: desktopMarkdownDiffFence(block.lang) ? Sp.L : CODE_HEADER_PAD_RIGHT'),
+    },
+    {
+      name: '69 代码块动作按钮 hover 底回退 workspace_selection',
+      fileKey: 'markdownRenderer',
+      mutate: (text) => text.replace(
+        ".backgroundColor(this.hovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)",
+        ".backgroundColor(this.hovered ? $r('app.color.workspace_selection') : Color.Transparent)"),
     },
   ];
 

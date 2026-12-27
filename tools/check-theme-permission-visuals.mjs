@@ -3,7 +3,7 @@
 // 钉住：
 //   1. 主题外观三卡的默认 / 选中底色与描边、12px 左右内距、组底 0.5 border-l2；
 //   2. 字号步进器（箭头不占行内布局、layer1 75% chip 底、hover 升实色、单位 14/22、行底 l2 / 右侧 48 留白）；
-//   3. 字体族宽屏 240px 输入框 + 行底 l2；
+//   3. 字体族宽屏 258px 输入框外框（240 内容 + 16 内距 + 2 描边，Chromium 取整 0.5px→1px/边）、34 高（32 内容 + 2 描边）+ 行底 l2；
 //   4. 默认权限行（上下 16 / 底线 l2 / 右侧 48 / 选择器内 gap 12 / 标题行高 22）；
 //   5. 全权限风险确认弹窗（圆角 28、18px 警告图标、header 22/24/12、按钮最小宽 72/136、勾选行 gap 6 / 14px checkbox）；
 //   6. 新令牌 appearance_selected_fill / appearance_selected_border / appearance_stepper_chip 精确亮暗值，
@@ -142,7 +142,8 @@ function judge(texts) {
         '未选中 hover 应切 interactive-bg-hover（desktop_surface_hover）');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.onHover\(/, '外观卡缺少 hover 跟踪');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.lineHeight\(22\)/, '外观卡文字应为 14/22');
-      expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\.maxLines\(1\)/, '外观选项文字应取官方 label-primary（desktop_surface_label_primary）');
+      expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\.textAlign\(TextAlign\.Center\)/, '外观选项文字应取官方 label-primary 并居中可换行（WebUI 按钮文本默认换行）');
+      if (/\.maxLines\(1\)/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：文字不得 maxLines(1) 截断（WebUI 按钮文本默认换行）`); }
       if (/sys\.color\.font_primary/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：选项文字不得用系统 font_primary 代替官方 label-primary`); }
       expect(problems, FILES.theme, theme, /Text\(this\.copy\(\)\.appearanceTitle\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(DESKTOP_TYPE_TABLE_LINE\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/, '外观组标题应取官方 label-primary');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.hoverEffect\(HoverEffect\.None\)/, '外观卡应显式关闭系统高亮（受控 hover）');
@@ -164,7 +165,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontStep', fontStep, /desktop_surface_label_caption/, '箭头禁用态字色应 label-caption');
       expect(problems, FILES.theme + ' FontStep', fontStep, /\.onFocus\(\(\): void => \{ this\.stepperFocused = spec\.field; \}\)/, '箭头缺少 focus-within 跟踪');
       expect(problems, FILES.theme + ' FontStep', fontStep, /this\.stepEnabled\(spec, delta\)/, '箭头应复用 stepEnabled 禁用臂');
-      expect(problems, FILES.theme + ' FontStep', fontStep, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '字号步进箭头键控焦点环（focus.css:2-13）缺失');
+      expect(problems, FILES.theme + ' FontStep', fontStep, /\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, '字号步进箭头键控焦点环应贴箭头外沿（focus.css:2-13 + FontSizeRow 默认 outline-offset:0，用 outlineFocusBox）');
     }
 
     const sizeRow = slice(theme, '  private SizeRow(spec: DesktopFontSizeSpec) {', '\n  build() {');
@@ -205,8 +206,8 @@ function judge(texts) {
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeStep-' \+ this\.stepKey\(spec, delta\)\)/, '步进钮稳定 key 不得丢失');
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeSize-' \+ spec\.field\)/, '字号数值 key 不得丢失');
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)/, '更多字体展开钮 key 不得丢失');
-    expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)[\s\S]{0,800}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '更多字体展开钮键控焦点环缺失');
-    expect(problems, FILES.theme, theme, /import \{ desktopFocusBox, outlineFocusBox \} from '\.\/DesktopFocus';/, '主题设置应导入共享 desktopFocusBox / outlineFocusBox（DesktopFocus）');
+    expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)[\s\S]{0,800}?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, '更多字体展开钮键控焦点环应贴控件外沿（用 outlineFocusBox）');
+    expect(problems, FILES.theme, theme, /import \{ outlineFocusBox \} from '\.\/DesktopFocus';/, '主题设置应只导入共享 outlineFocusBox（三处键控焦点环均为外沿环）');
 
     // 外观组底线：AppearanceOption 与 SizeRow 各一处，加外观组一处，共 ≥3 处 border-l2 底线。
     const hairlines = (theme.match(/\.border\(\{\s*width:\s*\{\s*bottom:\s*(?:this\.divider|this\.hasRowAfter\([^)]+\)) \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/g) ?? []).length;
@@ -225,7 +226,8 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family,
         /Flex\(\{ direction: this\.wide\(\) \? FlexDirection\.Row : FlexDirection\.Column/, '字体族行应按宽/窄屏切换 Row/Column');
       expect(problems, FILES.theme + ' FontFamilyRow', family,
-        /\.width\(this\.wide\(\) \? 240 : '100%'\)/, '字体族输入框宽屏应 240px、窄屏 100%');
+        /\.width\(this\.wide\(\) \? 258 : '100%'\)/, '字体族输入框宽屏外框应 258px（content-box 240 + 16 内距 + 2 描边）、窄屏 100%');
+      expect(problems, FILES.theme + ' FontFamilyRow', family, /Math\.max\(0, this\.rowWidth - 258 - 8\)/, '字体族文字列应扣除 258 外框与 8 间距');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /\.onAreaChange\(/, '字体族行缺宽度测量（断点 768）');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /this\.rowWidth >= 768/, '字体族宽屏断点应为 768（对应 WebUI max-width:767px）');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '字体族行应上下 16 内距');
@@ -237,7 +239,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family, /TextInput\(\{ text: \$\$this\.draft, placeholder: this\.placeholder \}\)/, 'TextInput 双向绑定契约不得变');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /\.key\('desktopThemeField-' \+ this\.field\)/, '字体族输入框 key 不得丢失');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /this\.submit\(event\)/, '字体族提交行为不得丢失');
-      // 输入框静态外观：复用既有 focused 改 @State 驱动 focus-within 描边；32 高保持 border-box；placeholder 取官方 label-tertiary。
+      // 输入框静态外观：复用既有 focused 改 @State 驱动 focus-within 描边；34 外框保持 content-box 口径；placeholder 取官方 label-tertiary。
       // 真源：Input.module.css:1-14,36-38；design-platform.css label-tertiary 亮 neutral-bluish-600 #81858C / 暗 neutral-bluish-400 #ADB2B8。
       expect(problems, FILES.theme + ' FontFamilyRow', family,
         /@State private focused: boolean = false;/, '字体族输入框焦点态应为 @State focused（驱动 focus-within 描边）');
@@ -245,7 +247,7 @@ function judge(texts) {
         problems.push(`✗ ${FILES.theme} FontFamilyRow：不得新增重复焦点状态 fieldFocused（复用 @State focused）`);
       }
       expect(problems, FILES.theme + ' FontFamilyRow', family,
-        /\.height\(32\)\.padding\(\{ left: 8, right: 8 \}\)/, '字体族输入框应保持 32 高（border-box 含 0.5 描边与左右 8 内距）');
+        /\.height\(34\)\.padding\(\{ left: 8, right: 8 \}\)/, '字体族输入框应保持 34 高（content-box 32 内容 + 2 描边）');
       expect(problems, FILES.theme + ' FontFamilyRow', family,
         /\.border\(\{ width: 0\.5, color: this\.focused \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
         '输入框默认描边应取官方 border-l4（desktop_hairline_l4），focus-within 切 state-business-primary（Input.module.css:1-14）');
@@ -407,7 +409,9 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace('Row({ space: 8 }) {\n        // `.stepper`', 'Row({ space: 4 }) {\n        // `.stepper`'), /步进器 \/ 单位 \/ 展开钮间距应为 8/],
     ['theme', (t) => t.replace('$r(\'app.color.appearance_stepper_chip\'))', '$r(\'app.color.composer_selector_fill\'))'), /箭头 chip 底应为 bg-layer-1 75%/],
     ['theme', (t) => t.replace('if (!this.hoverPointer) { return 1; }\n    return this.stepperHovered === spec.field || this.stepperFocused === spec.field ? 1 : 0;', 'return 1;'), /箭头应仅在|无 hover 指针/],
-    ['theme', (t) => t.replace(/width\(this\.wide\(\) \? 240 : '100%'\)/g, "width('100%')"), /输入框宽屏应 240px/],
+    ['theme', (t) => t.replace(/width\(this\.wide\(\) \? 258 : '100%'\)/g, "width('100%')"), /输入框宽屏外框应 258px/],
+    ['theme', (t) => t.replace('width(this.wide() ? 258 : \'100%\').height(34)', 'width(this.wide() ? 240 : \'100%\').height(34)'), /输入框宽屏外框应 258px/],
+    ['theme', (t) => t.replace(/this\.rowWidth - 258 - 8/, 'this.rowWidth - 240 - 8'), /应扣除 258 外框/],
     ['theme', (t) => t.replace(/\.onAreaChange\(\(_previous: Area, area: Area\): void => \{\s*const width: number = Number\(area\.width\);\s*if \(width > 0 && width !== this\.rowWidth\) \{ this\.rowWidth = width; \}\s*\}\)/, ''), /缺宽度测量/],
     ['theme', (t) => t.replace('  private AppearanceOption(value: string, icon: Resource) {', '  private AppearanceOption(value: string, icon: Resource) { // #ADB2B8'), /硬编码 #ADB2B8/],
     ['permission', (t) => t.replace('cornerRadius: DESKTOP_RADIUS_PANEL', 'cornerRadius: 16'), /圆角应为 panel 28|圆角回退 16/],
@@ -429,14 +433,17 @@ if (process.argv.includes('--self-test')) {
     ['permission', (t) => t.replace('this.confirmFullAccess();', 'this.closeConfirmation();'), /确认写回行为/],
     ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
     ['theme', (t) => t.replace(/AppearanceOption[\s\S]*?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /外观卡键控焦点环/],
-    ['theme', (t) => t.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)'), /外观卡键控焦点环应贴卡外沿/],
-    ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /字号步进箭头键控焦点环/],
-    ['theme', (t) => t.replace("import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';", ''), /主题设置应导入共享 desktopFocusBox/],
+    ['theme', (t) => t.replace(/AppearanceOption[\s\S]*?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)')), /外观卡键控焦点环应贴卡外沿/],
+    ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /字号步进箭头键控焦点环/],
+    ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)')), /字号步进箭头键控焦点环应贴箭头外沿/],
+    ['theme', (t) => t.replace(/desktopThemeMoreFonts[\s\S]*?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)')), /更多字体展开钮键控焦点环应贴控件外沿/],
+    ['theme', (t) => t.replace("import { outlineFocusBox } from './DesktopFocus';", ''), /主题设置应只导入共享 outlineFocusBox/],
     ['theme', (t) => t.replace('.fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)', '.fontSize(Fs.SECONDARY).focusBox(desktopFocusBox()).enabled(!this.locked).accessibilityText(this.label)'), /TextInput 不得强加 focusBox/],
     ['theme', (t) => t.replace('@State private focused: boolean = false;', 'private focused: boolean = false;'), /@State focused/],
     ['theme', (t) => t.replace('@State private focused: boolean = false;', '@State private focused: boolean = false;\n  @State private fieldFocused: boolean = false;'), /fieldFocused/],
     ['theme', (t) => t.replace("color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4')", "color: $r('app.color.desktop_hairline_l4')"), /state-business-primary/],
-    ['theme', (t) => t.replace("desktop_surface_label_primary')).maxLines(1)", "sys.color.font_primary')).maxLines(1)"), /选项文字不得用系统 font_primary|外观选项文字应取官方 label-primary/],
+    ['theme', (t) => t.replace("desktop_surface_label_primary')).textAlign(TextAlign.Center)", "sys.color.font_primary')).textAlign(TextAlign.Center)"), /选项文字不得用系统 font_primary|外观选项文字应取官方 label-primary/],
+    ['theme', (t) => t.replace('.textAlign(TextAlign.Center)', '.maxLines(1)'), /文字不得 maxLines\(1\) 截断|外观选项文字应取官方 label-primary/],
     ['theme', (t) => t.replace("this.stepEnabled(spec, delta) ? $r('app.color.desktop_surface_label_primary') :", "this.stepEnabled(spec, delta) ? $r('sys.color.font_primary') :"), /箭头可用态字色应取官方 label-primary/],
     ['theme', (t) => t.replace("Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))", "Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))"), /字号说明应取官方 label-tertiary|SizeRow：文字不得用系统/],
     ['theme', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_secondary'))", ".fontColor($r('sys.color.font_secondary'))"), /单位应为 14\/22 并取官方 label-secondary|SizeRow：文字不得用系统/],
@@ -446,7 +453,7 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary')).fontColor($r('app.color.desktop_surface_label_primary'))", ".placeholderColor($r('app.color.desktop_surface_label_tertiary'))"), /输入框文字应取官方 label-primary/],
     ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary'))", ''), /placeholder 应取官方 label-tertiary/],
     ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary'))", ".placeholderColor($r('sys.color.font_tertiary'))"), /系统 font_tertiary/],
-    ['theme', (t) => t.replace('.height(32).padding({ left: 8, right: 8 })', '.height(36).padding({ left: 8, right: 8 })'), /保持 32 高/],
+    ['theme', (t) => t.replace('.height(34).padding({ left: 8, right: 8 })', '.height(32).padding({ left: 8, right: 8 })'), /保持 34 高/],
     ['permission', (t) => t.replace(".focusBox(desktopFocusBox()).focusOnTouch(false)\n        .onClick((): void => { if (this.canChooseDefault())", ".onClick((): void => { if (this.canChooseDefault())"), /默认权限选择器键控焦点环/],
     ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
   ];

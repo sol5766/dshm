@@ -37,6 +37,7 @@ const TARGETS = {
   contextRow: D + 'DesktopContextMessageRow.ets',
   skillRow: D + 'DesktopSkillToolRow.ets',
   outline: D + 'DesktopTurnOutline.ets',
+  outlineModel: D + 'DesktopTurnOutlineModel.ets',
   commands: D + 'DesktopCommands.ets',
   subagents: D + 'DesktopSubagents.ets',
   team: D + 'DesktopTeam.ets',
@@ -129,8 +130,52 @@ export function judge(src) {
       'DesktopContextMessageRow 发丝线未取 desktop_hairline_l2（R15 D15-07）');
     need('B', src.skillRow.includes("border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l2') })") &&
       !src.skillRow.includes('comp_divider'), 'DesktopSkillToolRow 发丝线未取 desktop_hairline_l2（R15 D15-07）');
-    need('B', src.outline.includes("$r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l2')") &&
-      !src.outline.includes('comp_divider'), 'DesktopTurnOutline 发丝线未取 desktop_hairline_l2（R15 D15-07）');
+    need('B', src.outline.includes("$r('app.color.desktop_hairline_l4')") &&
+      !src.outline.includes("$r('app.color.desktop_hairline_l2')") &&
+      !src.outline.includes('comp_divider'),
+      'DesktopTurnOutline 默认标记须取 desktop_hairline_l4（WebUI TurnNavigator.module.css .mark::before border-l4；R15 D15-07 修正）');
+    need('B', src.outline.includes('@State private focusTurn: number = -1;') &&
+      src.outline.includes('this.focusTurn === row.turn') &&
+      src.outline.includes("$r('app.color.desktop_state_business_primary')") &&
+      src.outline.includes("$r('app.color.desktop_surface_label_primary')") &&
+      src.outline.includes("$r('app.color.desktop_surface_label_tertiary')") &&
+      !src.outline.includes("$r('sys.color.font_primary')") &&
+      !src.outline.includes("$r('sys.color.font_tertiary')") &&
+      src.outline.includes('.lineHeight(PREVIEW_PROMPT_LINE)') &&
+      src.outline.includes('.lineHeight(Fs.CAPTION * Lh.BODY)') &&
+      !/\.lineHeight\(\s*\d/.test(src.outline) &&
+      src.outline.includes("$r('app.color.desktop_surface_label_caption')") &&
+      src.outline.includes('radius: DESKTOP_PANEL_RADIUS'),
+      'DesktopTurnOutline focusTurn 须为 @State（悬停遮盖时焦点态仍刷新），焦点/激活/悬停预览色与预览排版须精确对齐 TurnNavigator.module.css');
+    const markerBlock = slice(src.outline, 'private markerUnloaded(', 'private markerLabel(');
+    need('B', markerBlock.includes('row.anchorIndex < 0') && !markerBlock.includes('currentItem('),
+      'DesktopTurnOutline 标记状态须直接读 row.anchorIndex，不得逐行重复 currentItem 查找');
+    try {
+      const outlineModel = loadModule(src.outlineModel,
+        ['desktopTurnOutlineMarkKey', 'desktopTurnOutlineFocusAfterReload']);
+      const row = (turn, anchorIndex, prompt = '') => ({ turn, anchorIndex, prompt });
+      const keyUnloaded = outlineModel.desktopTurnOutlineMarkKey(row(7, -1));
+      const keyLoaded = outlineModel.desktopTurnOutlineMarkKey(row(7, 3));
+      const keyMoved = outlineModel.desktopTurnOutlineMarkKey(row(7, 9));
+      const keyOtherTurn = outlineModel.desktopTurnOutlineMarkKey(row(8, 3));
+      need('B', keyUnloaded !== keyLoaded && keyLoaded === keyMoved && keyLoaded !== keyOtherTurn,
+        'DesktopTurnOutline LazyForEach key 必须随加载态变化、同轮次加载态不变时复用节点');
+      const before = [row(1, -1), row(2, 4)];
+      const after = [row(1, 0), row(2, 5)];
+      need('B', outlineModel.desktopTurnOutlineFocusAfterReload(before, after, 1) === -1 &&
+        outlineModel.desktopTurnOutlineFocusAfterReload(before, after, 2) === 2 &&
+        outlineModel.desktopTurnOutlineFocusAfterReload([], after, 2) === -1 &&
+        outlineModel.desktopTurnOutlineFocusAfterReload(before, [row(2, 4)], 1) === -1,
+        'DesktopTurnOutline 数据更新须清除已重建或已移除标记的焦点态，仅保留原节点焦点');
+    } catch (error) {
+      bad('B', 'DesktopTurnOutline 加载态/失焦行为测试失败：' + (error && error.message ? error.message : String(error)));
+    }
+    const lazyBlock = slice(src.outline, 'LazyForEach(this.marks');
+    const reloadBlock = slice(src.outline, 'private turnRowsChanged(', 'private scheduleRailFollow(');
+    need('B', lazyBlock.includes('desktopTurnOutlineMarkKey(row)') &&
+      reloadBlock.includes('desktopTurnOutlineFocusAfterReload(previous, next, this.focusTurn)') &&
+      reloadBlock.includes('this.currentItem(this.hoverTurn) === undefined'),
+      'DesktopTurnOutline 标记 key 与重载失焦清理未接入 LazyForEach/数据更新路径');
   }
 
   // ---- C. 性能 ----
@@ -509,6 +554,34 @@ export function judge(src) {
 }
 
 const MUTANTS = [
+  ['B', 'TurnOutline focusTurn 退回普通字段（非 @State）', (s) => ({ ...s, outline: s.outline.replace(
+    '@State private focusTurn: number = -1;', 'private focusTurn: number = -1;') })],
+  ['B', 'TurnOutline 激活标记退回 sys.font_primary', (s) => ({ ...s, outline: s.outline.replace(
+    "$r('app.color.desktop_surface_label_primary')", "$r('sys.color.font_primary')") })],
+  ['B', 'TurnOutline 悬停预览标记退回 sys.font_tertiary', (s) => ({ ...s, outline: s.outline.replace(
+    "$r('app.color.desktop_surface_label_tertiary')", "$r('sys.color.font_tertiary')") })],
+  ['B', 'TurnOutline 标记状态退回逐行 currentItem 查找', (s) => ({ ...s, outline: s.outline.replace(
+    'return row.anchorIndex < 0;', 'return (this.currentItem(row.turn)?.anchorIndex ?? row.anchorIndex) < 0;') })],
+  ['B', 'TurnOutline LazyForEach key 退回仅 turn', (s) => ({ ...s, outline: s.outline.replace(
+    'desktopTurnOutlineMarkKey(row)', 'String(row.turn)') })],
+  ['B', 'TurnOutline 标记 key 忽略加载态', (s) => ({ ...s, outlineModel: s.outlineModel.replace(
+    "return item.turn + (item.anchorIndex < 0 ? ':unloaded' : ':loaded');", 'return String(item.turn);') })],
+  ['B', 'TurnOutline 重载后保留失效焦点', (s) => ({ ...s, outlineModel: s.outlineModel.replace(
+    'desktopTurnOutlineMarkKey(before) === desktopTurnOutlineMarkKey(after) ? focusedTurn : -1', 'focusedTurn') })],
+  ['B', 'TurnOutline 重载后保留失效悬停', (s) => ({ ...s, outline: s.outline.replace(
+    'this.hoverTurn >= 0 && this.currentItem(this.hoverTurn) === undefined', 'false') })],
+  ['B', 'TurnOutline 默认标记退回 hairline_l2', (s) => ({ ...s, outline: s.outline.replace(
+    "$r('app.color.desktop_hairline_l4')", "$r('app.color.desktop_hairline_l2')") })],
+  ['B', 'TurnOutline 焦点标记退回 preview 色', (s) => ({ ...s, outline: s.outline.replace(
+    "$r('app.color.desktop_state_business_primary')", "$r('sys.color.font_tertiary')") })],
+  ['B', 'TurnOutline 预览正文退回 font_secondary', (s) => ({ ...s, outline: s.outline.replace(
+    "$r('app.color.desktop_surface_label_caption')", "$r('sys.color.font_secondary')") })],
+  ['B', 'TurnOutline 预览圆角丢失', (s) => ({ ...s, outline: s.outline.replace(
+    'radius: DESKTOP_PANEL_RADIUS,', '') })],
+  ['B', 'TurnOutline 预览正文行高退回裸值 17', (s) => ({ ...s, outline: s.outline.replace(
+    '.lineHeight(Fs.CAPTION * Lh.BODY)', '.lineHeight(17)') })],
+  ['B', 'TurnOutline 预览标题行高退回裸值 20', (s) => ({ ...s, outline: s.outline.replace(
+    '.lineHeight(PREVIEW_PROMPT_LINE)', '.lineHeight(20)') })],
   ['A', '空白页头标题不隐藏', (s) => ({ ...s, pane: s.pane.replace(
     "            .accessibilityLevel(this.blankHeaderChrome() ? 'no-hide-descendants' : 'auto')\n", '') })],
   ['B', '运行点退回 sys.color.brand', (s) => ({ ...s, pane: s.pane.replace(

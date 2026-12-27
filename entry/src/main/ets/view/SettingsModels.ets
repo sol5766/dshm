@@ -696,10 +696,10 @@ export struct SettingsModels {
             // （W:dsh-client-ui-settings-models ModelsSection.module.css:14-27 + .sectionHeader gap:4）。
             Column({ space: 4 }) {
               Text(settingsSectionLabelRes('settings.models')).width('100%').fontSize(Fs.TITLE_S).lineHeight(24)
-                .fontWeight(FontWeight.Medium)
+                .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_surface_label_primary'))
               Text($r('app.string.desktop_model_provider_intro')).width('100%').fontSize(Fs.SECONDARY)
                 .lineHeight(22)
-                .fontColor($r('sys.color.font_tertiary'))
+                .fontColor($r('app.color.desktop_surface_label_tertiary'))
             }.width('100%').alignItems(HorizontalAlign.Start)
             this.ProviderFeedback()
             this.NativeProviderCards()

@@ -1,13 +1,15 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { StartupFrameCallback } from '../common/DesktopStartup';
-import { desktopMenuOptions } from './DesktopMenuOptions';
-import { DesktopTurnOutlineItem, desktopTurnOutlinePreview } from './DesktopTurnOutlineModel';
+import { desktopMenuOptions, DESKTOP_PANEL_RADIUS } from './DesktopMenuOptions';
+import { DesktopTurnOutlineItem, desktopTurnOutlineFocusAfterReload, desktopTurnOutlineMarkKey,
+  desktopTurnOutlinePreview } from './DesktopTurnOutlineModel';
 import { desktopFocusBox } from './DesktopFocus';
-import { Fs, Radius } from 'appstate';
+import { Fs, Lh, Radius } from 'appstate';
 
 const MARK_PITCH: number = 10;
 const RAIL_WIDTH: number = 28;
 const FADE_LENGTH: number = 24;
+const PREVIEW_PROMPT_LINE: number = 20;
 
 class DesktopTurnRailSource implements IDataSource {
   private marks: DesktopTurnOutlineItem[] = [];
@@ -44,9 +46,10 @@ export struct DesktopTurnOutline {
   private railFollowQueued: boolean = false;
   private pointerInside: boolean = false;
   private hoverTurn: number = -1;
-  private focusTurn: number = -1;
+  @State private focusTurn: number = -1;
   private firstMark: number = -1;
   private lastMark: number = -1;
+  private previousItems: DesktopTurnOutlineItem[] = [];
   private previewedItem?: DesktopTurnOutlineItem;
 
   aboutToAppear(): void {
@@ -56,6 +59,10 @@ export struct DesktopTurnOutline {
 
   aboutToDisappear(): void {
     this.railMounted = false;
+    this.pointerInside = false;
+    this.hoverTurn = -1;
+    this.focusTurn = -1;
+    this.previewTurn = -1;
     this.previewedItem = undefined;
   }
 
@@ -80,7 +87,12 @@ export struct DesktopTurnOutline {
   }
 
   private turnRowsChanged(): void {
-    this.marks.reset(this.items);
+    const previous = this.previousItems;
+    const next = this.items;
+    this.previousItems = next;
+    if (this.hoverTurn >= 0 && this.currentItem(this.hoverTurn) === undefined) { this.hoverTurn = -1; }
+    this.focusTurn = desktopTurnOutlineFocusAfterReload(previous, next, this.focusTurn);
+    this.marks.reset(next);
     this.updatePreview();
     this.scheduleRailFollow();
   }
@@ -125,14 +137,29 @@ export struct DesktopTurnOutline {
     }
   }
 
+  private markerUnloaded(row: DesktopTurnOutlineItem): boolean {
+    return row.anchorIndex < 0;
+  }
+
+  private markerFocused(row: DesktopTurnOutlineItem): boolean {
+    return this.focusTurn === row.turn;
+  }
+
   private markerLength(row: DesktopTurnOutlineItem): number {
-    if (this.activeTurn === row.turn) { return 20; }
+    if (this.markerFocused(row) || this.activeTurn === row.turn) { return 20; }
     if (this.previewTurn === row.turn) { return 18; }
-    return (this.currentItem(row.turn)?.anchorIndex ?? row.anchorIndex) < 0 ? 8 : 12;
+    return this.markerUnloaded(row) ? 8 : 12;
+  }
+
+  private markerColor(row: DesktopTurnOutlineItem): Resource {
+    if (this.markerFocused(row)) { return $r('app.color.desktop_state_business_primary'); }
+    if (this.activeTurn === row.turn) { return $r('app.color.desktop_surface_label_primary'); }
+    if (this.previewTurn === row.turn) { return $r('app.color.desktop_surface_label_tertiary'); }
+    return $r('app.color.desktop_hairline_l4');
   }
 
   private markerLabel(row: DesktopTurnOutlineItem): Resource {
-    if ((this.currentItem(row.turn)?.anchorIndex ?? row.anchorIndex) >= 0) {
+    if (!this.markerUnloaded(row)) {
       return $r('app.string.desktop_turn_outline_jump', row.turn);
     }
     return $r('app.string.desktop_turn_outline_load', row.turn);
@@ -147,11 +174,11 @@ export struct DesktopTurnOutline {
   private Preview(turn: number) {
     Column({ space: 4 }) {
       Text(this.previewPrompt || $r('app.string.desktop_turn_outline_number', turn))
-        .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+        .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium).lineHeight(PREVIEW_PROMPT_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
       if (this.previewResponse) {
-        // 对齐 WebUI 字号阶：12 号预览正文行高 17。
-        Text(this.previewResponse).fontSize(Fs.CAPTION).lineHeight(17).fontColor($r('sys.color.font_secondary'))
+        // 对齐 TurnNavigator.module.css：prompt 13/20 label-primary，response 12/18 label-caption。
+        Text(this.previewResponse).fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_caption'))
           .maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
       }
     }.key('desktopTurnOutlinePreview-' + turn).width(300).constraintSize({ maxHeight: 100 })
@@ -164,9 +191,8 @@ export struct DesktopTurnOutline {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row() {
         Blank().width(this.markerLength(row)).height(2).borderRadius(2)
-          .backgroundColor(this.activeTurn === row.turn ? $r('sys.color.font_primary') :
-            this.previewTurn === row.turn ? $r('sys.color.font_tertiary') : $r('app.color.desktop_hairline_l2'))
-          .opacity(this.busyTurn === row.turn ? 0.45 : this.markerLength(row) === 8 ? 0.6 : 1)
+          .backgroundColor(this.markerColor(row))
+          .opacity(this.busyTurn === row.turn ? 0.45 : this.markerUnloaded(row) ? 0.6 : 1)
       }.width('100%').justifyContent(FlexAlign.Start)
     }.key('desktopTurnOutlineMark-' + row.turn).width(RAIL_WIDTH).height(MARK_PITCH)
       .padding(0).borderRadius(Radius.S).stateEffect(false).backgroundColor(Color.Transparent).focusOnTouch(false)
@@ -178,7 +204,8 @@ export struct DesktopTurnOutline {
       .onClick((): void => { this.go(row.turn); })
       .bindPopup(this.previewTurn === row.turn, {
         builder: this.Preview(row.turn), placement: Placement.Right, targetSpace: 10, enableArrow: false, focusable: false,
-        mask: false, autoCancel: false, systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial
+        mask: false, autoCancel: false, radius: DESKTOP_PANEL_RADIUS,
+        systemMaterial: desktopMenuOptions(Placement.Right).systemMaterial
       }).hoverEffect(HoverEffect.None)
   }
 
@@ -186,7 +213,7 @@ export struct DesktopTurnOutline {
     List({ scroller: this.railScroller }) {
       LazyForEach(this.marks, (row: DesktopTurnOutlineItem): void => {
         ListItem() { this.Mark(row) }.height(MARK_PITCH)
-      }, (row: DesktopTurnOutlineItem): string => String(row.turn))
+      }, (row: DesktopTurnOutlineItem): string => desktopTurnOutlineMarkKey(row))
     }.key('desktopTurnOutline').accessibilityText($r('app.string.desktop_turn_outline_label'))
     .fadingEdge(true)
       .width(RAIL_WIDTH).height(this.lengthVp()).padding({ top: 1, bottom: 1 })

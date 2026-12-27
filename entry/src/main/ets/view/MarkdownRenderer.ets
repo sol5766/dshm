@@ -3221,38 +3221,54 @@ export struct MarkdownRenderer {
       $r('app.string.desktop_markdown_code_copy');
   }
 
+  /** 代码块语言标签：取 info string 首个语言词（同 render.tsx `/^[\w-]+/` 与 ChatView 小写化），仅支持高亮时显示，否则 codeLabel（CodeToolbar.tsx:44）。 */
+  private codeLanguageLabel(lang: string): ResourceStr {
+    const normalized = lang.trimStart().toLowerCase();
+    let end = 0;
+    while (end < normalized.length) {
+      const code = normalized.charCodeAt(end);
+      const word = (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 95 || code === 45;
+      if (!word) { break; }
+      end++;
+    }
+    const language = normalized.substring(0, end);
+    return supportsDesktopMarkdownCodeLanguage(language) ? language : $r('app.string.desktop_markdown_code_label');
+  }
+
   @Builder
   private codeToolbar(block: MdBlock, index: string) {
-    // 动作按钮间距 4（CodeCard.module.css:43-48 .actions{gap:4px}）。
-    Row({ space: CODE_ACTION_GAP }) {
-      Text(block.lang || $r('app.string.desktop_markdown_code_label'))
-        // 头部字号 11/18 等宽（CodeCard.module.css:20 .header font 11px/18px、:30-34 .language 用 code family）。
+    // 头部标题区与动作组间距 12（CodeCard.module.css:14 .header gap），动作组内 4（:43-48 .actions gap）。
+    Row({ space: Sp.M }) {
+      Text(this.codeLanguageLabel(block.lang))
+        // 头部字号 11/18 等宽（CodeCard.module.css:20 .header font 11px/18px、:30-34 .language 用 code family / label-tertiary）。
         .fontSize(CODE_HEADER_SIZE + this.codeDelta())
         .lineHeight(CODE_HEADER_LINE_HEIGHT + this.codeDelta())
-        .fontFamily(this.typography?.codeFamily ?? this.codeFamily).fontColor(SemanticColor.TEXT_TERTIARY).copyOption(CopyOptions.None)
+        .fontFamily(this.typography?.codeFamily ?? this.codeFamily)
+        .fontColor($r('app.color.desktop_surface_label_tertiary')).copyOption(CopyOptions.None)
         .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      MarkdownCodeActionButton({
-        icon: this.unwrappedCode.has(index) ? $r('app.media.dsh_file_preview_wrap') :
-          $r('app.media.dsh_file_preview_nowrap'),
-        label: $r('app.string.desktop_markdown_code_wrap'),
-        tip: this.unwrappedCode.has(index) ? $r('app.string.desktop_markdown_code_wrap') :
-          $r('app.string.desktop_markdown_code_unwrap'),
-        selected: !this.unwrappedCode.has(index),
-        actionKey: 'desktopMarkdownCodeWrap-' + index,
-        onAction: (): void => { this.toggleCodeWrap(index); }
-      })
-      MarkdownCodeActionButton({
-        icon: this.copiedCode.has(index) ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'),
-        label: this.copyCodeLabel(index),
-        tip: this.copyCodeLabel(index),
-        actionKey: 'desktopMarkdownCodeCopy-' + index,
-        onAction: (): void => { this.copyCode(block, index); }
-      })
+      Row({ space: CODE_ACTION_GAP }) {
+        MarkdownCodeActionButton({
+          icon: this.unwrappedCode.has(index) ? $r('app.media.dsh_file_preview_wrap') :
+            $r('app.media.dsh_file_preview_nowrap'),
+          label: $r('app.string.desktop_markdown_code_wrap'),
+          tip: this.unwrappedCode.has(index) ? $r('app.string.desktop_markdown_code_wrap') :
+            $r('app.string.desktop_markdown_code_unwrap'),
+          selected: !this.unwrappedCode.has(index),
+          actionKey: 'desktopMarkdownCodeWrap-' + index,
+          onAction: (): void => { this.toggleCodeWrap(index); }
+        })
+        MarkdownCodeActionButton({
+          icon: this.copiedCode.has(index) ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'),
+          label: this.copyCodeLabel(index),
+          tip: this.copyCodeLabel(index),
+          actionKey: 'desktopMarkdownCodeCopy-' + index,
+          onAction: (): void => { this.copyCode(block, index); }
+        })
+      }
     }.width('100%')
-    // 头部贴边自持内距 10/18/8/22（CodeCard.module.css:15 .header padding）；diff 围栏沿用 16 以包住 diff 行内距。
+    // 头部自持内距 10/18/8/22（CodeCard.module.css:15 .header padding）；diff 只改正文行内距 16，不改头部。
     .padding({ top: CODE_HEADER_PAD_TOP, bottom: CODE_HEADER_PAD_BOTTOM,
-      left: desktopMarkdownDiffFence(block.lang) ? Sp.L : CODE_HEADER_PAD_LEFT,
-      right: desktopMarkdownDiffFence(block.lang) ? Sp.L : CODE_HEADER_PAD_RIGHT })
+      left: CODE_HEADER_PAD_LEFT, right: CODE_HEADER_PAD_RIGHT })
   }
 
   private diffColor(kind: DesktopMarkdownDiffKind): Resource {

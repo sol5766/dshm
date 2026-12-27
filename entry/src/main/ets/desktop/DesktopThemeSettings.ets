@@ -9,7 +9,7 @@ import type { DesktopFontSizeSpec } from './DesktopTheme';
 import { desktopThemeCopy, desktopThemeHostChangeCopy } from './DesktopThemeCopy';
 import type { DesktopThemeCopy } from './DesktopThemeCopy';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
-import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';
+import { outlineFocusBox } from './DesktopFocus';
 
 @Component
 struct DesktopFontFamilyRow {
@@ -94,7 +94,7 @@ struct DesktopFontFamilyRow {
   private suppressDraftClear: boolean = true;
   /**
    * 字体族行当前可用宽度（vp）：宽屏（≥768，对应 WebUI `@media (max-width:767px)`）
-   * 文字列 + 240px 输入框并排；窄屏纵向堆叠、输入框占满。
+   * 文字列 + 258px 输入框外框并排；窄屏纵向堆叠、输入框占满。
    */
   @State private rowWidth: number = 0;
 
@@ -102,9 +102,9 @@ struct DesktopFontFamilyRow {
     return this.rowWidth >= 768;
   }
 
-  /** 宽屏：文字列占剩余宽度（总宽 - 240 输入框 - 8 间距）；窄屏：占满整行。 */
+  /** 宽屏：文字列占剩余宽度（总宽 - 258 输入框外框 - 8 间距）；窄屏：占满整行。 */
   private textWidth(): number | string {
-    return this.wide() ? Math.max(0, this.rowWidth - 240 - 8) : '100%';
+    return this.wide() ? Math.max(0, this.rowWidth - 258 - 8) : '100%';
   }
 
   aboutToAppear(): void {
@@ -345,10 +345,11 @@ struct DesktopFontFamilyRow {
         Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))
       }.width(this.textWidth()).alignItems(HorizontalAlign.Start).padding({ right: this.wide() ? 48 : 0 })
       TextInput({ text: $$this.draft, placeholder: this.placeholder })
-        // E2 D-M14：输入框 32 高 / 0 8 内距 / r12 / 0.5 描边 / layer-1 底（Input.module.css:1-10 .wrap）。
-        // .wrap 为 border-box 的 32px（含 0.5 描边与左右 8 内距）；ArkUI .height(32) 同样含描边/内距，保持 32 不扣减。
+        // E2 D-M14：输入框 0 8 内距 / r12 / 0.5 描边 / layer-1 底（Input.module.css:1-10 .wrap）。
+        // .wrap 未设 box-sizing（默认 content-box）：240 flex-basis 是内容宽；Chromium 将 0.5px 描边取整为每边 1px，外框 = 240 + 16 内距 + 2 描边 = 258；
+        // 32px 内容高 + 2 描边 = 34。ArkUI width/height 含内距与描边，故取 258×34。
         // 底色 desktop_surface_layer1 = bg-layer-1（亮 #FFFFFF / 暗 #232324）；默认描边 desktop_hairline_l4 = border-l4（亮 #29000000 / 暗 #33FFFFFF）。
-        .key('desktopThemeField-' + this.field).width(this.wide() ? 240 : '100%').height(32).padding({ left: 8, right: 8 })
+        .key('desktopThemeField-' + this.field).width(this.wide() ? 258 : '100%').height(34).padding({ left: 8, right: 8 })
         .margin(this.wide() ? { left: 8 } : { top: 8 })
         .borderRadius(Radius.M)
         // Input.module.css:12-14 `.wrap:focus-within{border-color: state-business-primary}`：聚焦时描边切 desktop_state_business_primary。
@@ -900,7 +901,7 @@ export struct DesktopThemeSettings {
       Column({ space: 4 }) {
         Image(icon).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
         Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI AppearanceRow 14/22
-          .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
+          .fontColor($r('app.color.desktop_surface_label_primary')).textAlign(TextAlign.Center)
       }
     }
     .key('desktopThemeAppearance-' + value).width('100%')
@@ -942,8 +943,8 @@ export struct DesktopThemeSettings {
       $r('app.color.desktop_surface_layer1') : $r('app.color.appearance_stepper_chip'))
     .accessibilityText(this.sizeStepLabel(spec, delta))
     .enabled(this.stepEnabled(spec, delta))
-    // WebUI `focus.css:2-13`：步进箭头焦点环；`FontSizeRow.module.css:105` focus-within 显示箭头列。
-    .focusBox(desktopFocusBox()).focusOnTouch(false)
+    // WebUI `focus.css:2-13` + `FontSizeRow.module.css`（未声明 outline-offset，默认 0）：环贴箭头外沿；focus-within 显示箭头列。
+    .focusBox(outlineFocusBox()).focusOnTouch(false)
     .onClick((): void => { this.step(spec, delta); })
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => {
@@ -1001,7 +1002,7 @@ export struct DesktopThemeSettings {
           }.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS).key('desktopThemeMoreFonts')
             .backgroundColor(this.expanderHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
             .accessibilityText(this.copy().moreFonts).accessibilitySelected(this.expanded)
-            .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .focusBox(outlineFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.None)
             .onHover((hovered: boolean): void => {
               if (hovered) { this.hoverPointer = true; }

@@ -98,11 +98,10 @@ export function judge(src) {
     ['agentPicker', './DesktopFocus', 'DesktopAgentPresetPicker']
   ];
   for (const [key, from, name] of imports) {
-    const re = key === 'theme'
-      ? new RegExp(`import \\{ desktopFocusBox, outlineFocusBox \\} from '${from.replace(/\./g, '\\.')}';`)
-      : new RegExp(`import \\{ desktopFocusBox \\} from '${from.replace(/\./g, '\\.')}';`);
+    const wanted = key === 'theme' ? 'outlineFocusBox' : 'desktopFocusBox';
+    const re = new RegExp(`import \\{ ${wanted} \\} from '${from.replace(/\./g, '\\.')}';`);
     if (!re.test(src[key] || '')) {
-      problems.push(`A: ${name} 未导入共享 desktopFocusBox`);
+      problems.push(`A: ${name} 未导入共享 ${wanted}`);
     }
   }
 
@@ -135,7 +134,7 @@ export function judge(src) {
     problems.push('C: 主题外观卡选中语义或写回回退');
   }
   const fontStep = slice(theme, 'private FontStep(spec: DesktopFontSizeSpec, delta: number) {', ['\n  @Builder\n  private SizeRow']);
-  requireBoth(problems, 'C: 字号步进箭头', fontStep);
+  requireBoth(problems, 'C: 字号步进箭头', fontStep, 'outlineFocusBox');
   if (!/\.enabled\(this\.stepEnabled\(spec, delta\)\)/.test(fontStep) ||
     !/\.onClick\(\(\): void => \{ this\.step\(spec, delta\); \}\)/.test(fontStep)) {
     problems.push('C: 字号步进箭头步进逻辑/禁用守卫回退');
@@ -144,7 +143,7 @@ export function judge(src) {
     problems.push('C: 字号步进器 focus-within 显现箭头（onFocus）回退');
   }
   const expander = slice(theme, ".key('desktopThemeMoreFonts')", ['.onHover(']);
-  requireBoth(problems, 'C: 字体展开箭头', expander);
+  requireBoth(problems, 'C: 字体展开箭头', expander, 'outlineFocusBox');
   if (!/\.accessibilitySelected\(this\.expanded\)/.test(expander) ||
     !/\.onClick\(\(\): void => \{ this\.expanded = !this\.expanded; \}\)/.test(expander)) {
     problems.push('C: 字体展开箭头展开态/点击回退');
@@ -424,7 +423,9 @@ console.log('PASS focus-ring-3：主题/权限/预设引导查看器/Quota/Sched
 if (process.argv.includes('--self-test')) {
   const arms = [
     ['主题去掉 import', () => mutate(texts, 'theme',
-      "import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';", ''), /DesktopThemeSettings 未导入/],
+      "import { outlineFocusBox } from './DesktopFocus';", ''), /DesktopThemeSettings 未导入/],
+    ['主题 import 回退为 desktopFocusBox', () => mutate(texts, 'theme',
+      "import { outlineFocusBox } from './DesktopFocus';", "import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';"), /DesktopThemeSettings 未导入共享 outlineFocusBox/],
     ['外观卡去掉 focusBox', () => mutate(texts, 'theme',
       ".focusBox(outlineFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })",
       ".focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })"), /主题外观卡.*focusBox/],
@@ -438,13 +439,19 @@ if (process.argv.includes('--self-test')) {
       ".enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)",
       ".enabled(true)"), /disabled 守卫/],
     ['步进箭头去掉 focusBox', () => mutate(texts, 'theme',
-      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.step(spec, delta); })",
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.step(spec, delta); })",
       ".focusOnTouch(false)\n    .onClick((): void => { this.step(spec, delta); })"), /字号步进箭头.*focusBox/],
+    ['步进箭头退回内缩环', () => mutate(texts, 'theme',
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.step(spec, delta); })",
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.step(spec, delta); })"), /字号步进箭头.*outlineFocusBox/],
     ['步进箭头丢掉 onFocus', () => mutate(texts, 'theme',
       ".onFocus((): void => { this.stepperFocused = spec.field; })", ''), /focus-within|onFocus/],
     ['展开箭头去掉 focusBox', () => mutate(texts, 'theme',
-      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n            .onClick((): void => { this.expanded = !this.expanded; })",
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n            .onClick((): void => { this.expanded = !this.expanded; })",
       ".focusOnTouch(false)\n            .onClick((): void => { this.expanded = !this.expanded; })"), /字体展开箭头.*focusBox/],
+    ['展开箭头退回内缩环', () => mutate(texts, 'theme',
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n            .onClick((): void => { this.expanded = !this.expanded; })",
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n            .onClick((): void => { this.expanded = !this.expanded; })"), /字体展开箭头.*outlineFocusBox/],
     ['字体输入框被强加 focusBox', () => mutate(texts, 'theme',
       ".fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)",
       ".fontSize(Fs.SECONDARY).enabled(!this.locked).focusBox(desktopFocusBox()).accessibilityText(this.label)"),

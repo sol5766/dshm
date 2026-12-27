@@ -6685,6 +6685,36 @@ export struct DesktopConversationPane {
     } else if (item.replyTail !== undefined) {
       // WebUI 的 turn 尾部栈 gap 是 16px（TurnTailNodeView.module.css:1-5 的 .root）。
       Column({ space: 16 }) {
+        if (this.snapshot?.actionCards.has(item.replyTail.turn)) {
+          ForEach(this.actionCardForTurn(item.replyTail.turn), (card: DesktopActionCard): void => {
+            Column({ space: 8 }) {
+              DesktopActionCardPane({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
+                card: this.snapshot?.actionCards.get(item.replyTail?.turn ?? -1) ?? card,
+                onPlugin: this.onPluginDetails, onWeb: this.onWeb })
+              if (this.assistantActionsAvailable && !this.embedded) {
+                Button($r('app.string.desktop_chat_r14_original_card'))
+                  .key('desktopReplyOriginalCard-' + card.id)
+                  .type(ButtonType.Normal)
+                  .fontSize(Fs.CAPTION)
+                  .height(24)
+                  .padding({ left: 8, right: 8 })
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .backgroundColor(Color.Transparent)
+                  .border({ width: 0.5, color: $r('app.color.workspace_border') })
+                  .borderRadius(Radius.XS)
+                  .focusBox(desktopFocusBox()).focusOnTouch(false)
+                  .onClick((): void => {
+                    const tail = item.replyTail;
+                    const session = this.snapshot?.sessionId ?? '';
+                    if (tail !== undefined && session.length > 0 && session === this.sessionId &&
+                      this.snapshot?.actionCards.get(tail.turn)?.id === card.id) {
+                      this.onOriginalActionCard(session, tail.messageId, tail.turn, tail.endSeq, card.id);
+                    }
+                  })
+              }
+            }.alignItems(HorizontalAlign.Start).width('100%')
+          }, (card: DesktopActionCard): string => card.id)
+        }
         DesktopReplyActions({ messageId: item.replyTail.messageId, scopeId: this.snapshot?.sessionId ?? '',
           contentMaxWidth: this.transcriptContentWidth(), replyMedia: this.replyMedia, bodySize: this.typography.textSize,
           text: desktopHideActionCardFences(item.replyTail.text),
@@ -6736,36 +6766,6 @@ export struct DesktopConversationPane {
             .height(16)
             .accessibilityText($r('app.string.desktop_ai_disclosure'))
             .alignSelf(ItemAlign.Start)
-        }
-        if (this.snapshot?.actionCards.has(item.replyTail.turn)) {
-          ForEach(this.actionCardForTurn(item.replyTail.turn), (card: DesktopActionCard): void => {
-            Column({ space: 8 }) {
-              DesktopActionCardPane({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
-                card: this.snapshot?.actionCards.get(item.replyTail?.turn ?? -1) ?? card,
-                onPlugin: this.onPluginDetails, onWeb: this.onWeb })
-              if (this.assistantActionsAvailable && !this.embedded) {
-                Button($r('app.string.desktop_chat_r14_original_card'))
-                  .key('desktopReplyOriginalCard-' + card.id)
-                  .type(ButtonType.Normal)
-                  .fontSize(Fs.CAPTION)
-                  .height(24)
-                  .padding({ left: 8, right: 8 })
-                  .fontColor($r('sys.color.font_tertiary'))
-                  .backgroundColor(Color.Transparent)
-                  .border({ width: 0.5, color: $r('app.color.workspace_border') })
-                  .borderRadius(Radius.XS)
-                  .focusBox(desktopFocusBox()).focusOnTouch(false)
-                  .onClick((): void => {
-                    const tail = item.replyTail;
-                    const session = this.snapshot?.sessionId ?? '';
-                    if (tail !== undefined && session.length > 0 && session === this.sessionId &&
-                      this.snapshot?.actionCards.get(tail.turn)?.id === card.id) {
-                      this.onOriginalActionCard(session, tail.messageId, tail.turn, tail.endSeq, card.id);
-                    }
-                  })
-              }
-            }.alignItems(HorizontalAlign.Start).width('100%')
-          }, (card: DesktopActionCard): string => card.id)
         }
       }.width('100%').constraintSize({ maxWidth: this.transcriptContentWidth() })
         .onHover((active: boolean): void => { this.hoverRow(item.id, active); })

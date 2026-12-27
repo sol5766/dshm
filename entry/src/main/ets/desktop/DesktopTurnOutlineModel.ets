@@ -122,6 +122,21 @@ export function desktopTurnOutlineItems(transcript: DesktopTranscriptItem[],
     left.turn - right.turn);
 }
 
+/** LazyForEach key: reloading a turn's loaded state must rebuild its mark, while other fields keep the node. */
+export function desktopTurnOutlineMarkKey(item: DesktopTurnOutlineItem): string {
+  return item.turn + (item.anchorIndex < 0 ? ':unloaded' : ':loaded');
+}
+
+/** A rebuilt mark loses native focus; removed marks lose both hover and focus. */
+export function desktopTurnOutlineFocusAfterReload(previous: DesktopTurnOutlineItem[],
+  next: DesktopTurnOutlineItem[], focusedTurn: number): number {
+  if (focusedTurn < 0) { return -1; }
+  const before = previous.find((item: DesktopTurnOutlineItem): boolean => item.turn === focusedTurn);
+  const after = next.find((item: DesktopTurnOutlineItem): boolean => item.turn === focusedTurn);
+  if (before === undefined || after === undefined) { return -1; }
+  return desktopTurnOutlineMarkKey(before) === desktopTurnOutlineMarkKey(after) ? focusedTurn : -1;
+}
+
 export function desktopTurnOutlineActiveTurn(items: DesktopTurnOutlineItem[], firstVisible: number): number {
   let lastAnchor = -1;
   let activeTurn = -1;

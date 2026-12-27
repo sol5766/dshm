@@ -396,6 +396,19 @@ export function judge(data) {
     head.includes('.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r(\'app.color.desktop_surface_label_tertiary\'))'),
     '展开编辑的提供方卡必须显示 .editorRoute（12/18 label-tertiary），名称与 provider 不同时附在名称后');
 
+  // ── R650：提供方行身份 wrap/gap、状态组与模型页标题区（W:ModelsSection.module.css:72-145,1310）──
+  const badgeAt = head.indexOf('} else if (this.credential !== DesktopModelProviderBadge.NONE) {');
+  const badge = badgeAt < 0 ? '' : head.slice(badgeAt, badgeAt + 2200);
+  need('R650-PROVIDER', /Flex\(\{ wrap: FlexWrap\.Wrap, alignItems: ItemAlign\.Center,\s*\n\s+space: \{ main: LengthMetrics\.vp\(6\), cross: LengthMetrics\.vp\(2\) \} \}\)/.test(head) &&
+    head.includes("import { LengthMetrics } from '@kit.ArkUI';"),
+    '提供方行身份必须 Flex wrap + gap 6/2（WebUI .rowIdentity）');
+  need('R650-PROVIDER', badge.includes('Row({ space: 6 }) {') && badge.includes('}.flexShrink(0)') &&
+    badge.includes('Text($r(\'app.string.desktop_model_provider_row_credential_missing\'))'),
+    '未配置凭证的圆点与缺失文案必须同一 flex:none 组（WebUI .credentialMissing）');
+  need('R650-PROVIDER', /Text\(settingsSectionLabelRes\('settings\.models'\)\)\.width\('100%'\)\.fontSize\(Fs\.TITLE_S\)\.lineHeight\(24\)\s*\n\s+\.fontWeight\(FontWeight\.Medium\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/.test(models) &&
+    /Text\(\$r\('app\.string\.desktop_model_provider_intro'\)\)\.width\('100%'\)\.fontSize\(Fs\.SECONDARY\)\s*\n\s+\.lineHeight\(22\)\s*\n\s+\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(models),
+    '模型页标题区必须 label-primary 16/24/500 + label-tertiary 14/22（WebUI .sectionHeader/.title/.intro）');
+
   // ── 令牌存在性 / 值 ───────────────────────────────────────────────────────
   const tokens = [
     ['亮色 color.json', data?.baseColor, 'desktop_hairline_l4', '#29000000'],
@@ -695,6 +708,20 @@ export function selfTest(data) {
         '"name": "desktop_hairline_l4",\n      "value": "#29000000"',
         '"name": "desktop_hairline_l4",\n      "value": "#1A191C20"', 'base l4') }),
     },
+    {
+      name: 'R650 标题区引言回退为系统三级色',
+      expect: /\[R650-PROVIDER\]/,
+      mutate: (d) => ({ models: replaceOnce(d.models,
+        '.lineHeight(22)' + String.fromCharCode(10) + "                .fontColor($r('app.color.desktop_surface_label_tertiary'))",
+        '.lineHeight(22)' + String.fromCharCode(10) + "                .fontColor($r('sys.color.font_tertiary'))", 'models intro color') }),
+    },
+    {
+      name: 'R650 行身份回退为不换行 Row',
+      expect: /\[R650-PROVIDER\]/,
+      mutate: (d) => ({ head: replaceOnce(d.head,
+        'Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,' + String.fromCharCode(10) + '        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(2) } })',
+        'Row({ space: 6 })', 'row identity flex') }),
+    },
   ];
 
   let bad = 0;
@@ -732,7 +759,8 @@ function checkButtons(source) {
     const button = source.split(".key('desktopModelProvider" + name + "-' + this.rowKey)")[1].split('\n          }')[0];
     for (const expected of ['.height(28)', '.borderRadius(Radius.S)', '.padding({ left: 10, right: 10 })',
       '.fontSize(Fs.CAPTION)', '.hoverEffect(HoverEffect.None)', '.stateEffect(false)',
-      '.enabled(this.' + enabled + ')', '.focusBox(desktopFocusBox()).focusOnTouch(false)']) {
+      '.enabled(this.' + enabled + ')', '.focusBox(outlineFocusBox()).focusOnTouch(false)',
+      '.onDisAppear((): void => { this.' + hover + ' = false; })']) {
       assert.ok(button.includes(expected), name + ' missing ' + expected);
     }
     const color = button.match(/\.backgroundColor\((.+)\)/)[1];
@@ -814,6 +842,8 @@ function checkModelStates({ head, models }, selfTest) {
       "Text('')")), /visible label/);
     assert.throws(() => checkButtons(head.replace('desktop_surface_hover_solid', 'desktop_surface_hover')), /Edit hover/);
     assert.throws(() => checkButtons(head.replace('this.writable && this.removeHovered', 'this.removeHovered')), /Remove disabled/);
+    assert.throws(() => checkButtons(head.replace('.focusBox(outlineFocusBox())', '.focusBox(desktopFocusBox())')), /Edit missing \.focusBox\(outlineFocusBox\(\)\)/);
+    assert.throws(() => checkButtons(head.replace('.onDisAppear((): void => { this.editHovered = false; })', '')), /Edit missing \.onDisAppear/);
     assert.throws(() => checkSearch(models.replace('.height(32).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)',
       '.height(36).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)')), /candidate search/);
     assert.throws(() => checkSearch(models.replace('this.candidateFocused = false;', 'this.candidateFocused = true;')), /candidate search/);

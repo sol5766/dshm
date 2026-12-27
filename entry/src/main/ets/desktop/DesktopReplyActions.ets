@@ -368,28 +368,6 @@ export struct DesktopReplyActions {
           .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).padding({ left: 4 })
           .fontColor($r('sys.color.font_tertiary')).maxLines(2)
       }
-      if (this.forkAllowed) {
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          this.Icon($r('app.media.dsh_session_branch_outline'), 'fork', false)
-        }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
-          .enabled(!this.forking).key('desktopReplyFork-' + this.messageId)
-          .opacity(this.canFork && !this.forking ? 1 : 0.4)
-          // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）。
-          .backgroundColor(this.actionBackground('fork'))
-          .accessibilityText(this.forkHintText())
-          .onHover((hovered: boolean): void => {
-            this.noteActionHover('fork', hovered && this.canFork && !this.forking);
-            this.forkHintInteraction(hovered);
-          })
-          .onFocus((): void => { this.noteFocus(true); this.forkHintInteraction(true); })
-          .onBlur((): void => { this.noteFocus(false); this.forkHintInteraction(false); })
-          .onKeyEvent((event: KeyEvent): boolean => this.forkHintKey(event))
-          .onClick((): void => { this.selectForkAction(); })
-          .bindPopup(this.forkHintOpen, { builder: this.ForkHint(), placement: Placement.Bottom,
-            targetSpace: 8, enableArrow: false, focusable: false, mask: false, autoCancel: true,
-            systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-            onStateChange: (event): void => { if (!event.isVisible) { this.hideForkHint(); } } }).hoverEffect(HoverEffect.None)
-      }
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read', false)
       }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
@@ -429,6 +407,28 @@ export struct DesktopReplyActions {
             this.onAssistantActions(this.scopeId, this.messageId, this.turn, this.endSeq);
           }).hoverEffect(HoverEffect.None)
       }
+      if (this.forkAllowed) {
+        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+          this.Icon($r('app.media.dsh_session_branch_outline'), 'fork', false)
+        }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
+          .enabled(!this.forking).key('desktopReplyFork-' + this.messageId)
+          .opacity(this.canFork && !this.forking ? 1 : 0.4)
+          // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）。
+          .backgroundColor(this.actionBackground('fork'))
+          .accessibilityText(this.forkHintText())
+          .onHover((hovered: boolean): void => {
+            this.noteActionHover('fork', hovered && this.canFork && !this.forking);
+            this.forkHintInteraction(hovered);
+          })
+          .onFocus((): void => { this.noteFocus(true); this.forkHintInteraction(true); })
+          .onBlur((): void => { this.noteFocus(false); this.forkHintInteraction(false); })
+          .onKeyEvent((event: KeyEvent): boolean => this.forkHintKey(event))
+          .onClick((): void => { this.selectForkAction(); })
+          .bindPopup(this.forkHintOpen, { builder: this.ForkHint(), placement: Placement.Bottom,
+            targetSpace: 8, enableArrow: false, focusable: false, mask: false, autoCancel: true,
+            systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
+            onStateChange: (event): void => { if (!event.isVisible) { this.hideForkHint(); } } }).hoverEffect(HoverEffect.None)
+      }
       if (!this.compactUsage && this.turnUsage !== undefined) {
         // WebUI `.endInfo`（margin-left:8 + gap:8）把 usage 与时钟包成一组：前项到 usage 16、usage 到时钟 8。
         Row() {
@@ -448,7 +448,7 @@ export struct DesktopReplyActions {
       .animation({ duration: this.revealOnHover ? motionDuration(80, this.getUIContext().getHostContext()) : 0,
         curve: Curve.Ease })
       .width('100%').constraintSize({ maxWidth: this.contentMaxWidth })
-      .margin({ left: -6 })
+      .margin({ left: -6, top: 4 })
       .onHover((hovered: boolean): void => {
         this.barHovered = hovered;
       })
