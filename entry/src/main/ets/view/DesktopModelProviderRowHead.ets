@@ -72,6 +72,12 @@ export struct DesktopModelProviderRowHead {
         Text(this.label).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.desktop_surface_label_primary')).flexShrink(1).maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (this.editing && this.rowKey !== this.providerName()) {
+          // WebUI `.editorRoute`（ModelsSection.module.css:304-308）= 12/18 label-tertiary，展开编辑时附在名称后。
+          Text(this.rowKey).key('desktopModelProviderRoute-' + this.rowKey)
+            .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_tertiary'))
+            .flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
         if (this.declared) {
           Text($r('app.string.desktop_model_provider_row_custom')).key('desktopModelProviderCustom-' + this.rowKey)
             .fontSize(Fs.MICRO).lineHeight(16).fontColor($r('app.color.desktop_surface_label_secondary')).flexShrink(0)

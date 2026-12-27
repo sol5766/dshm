@@ -166,8 +166,9 @@ export struct DesktopModelPicker {
   }
 
   private triggerSize(): SizeOptions {
-    // WebUI 的触发器恒定 28 高（ModelSelect.module.css:20）；窄到放不下文字时只剩图标，宽度也按 28 算。
-    return this.compactTrigger() ? { width: 28, height: 28 } : { height: 28 };
+    // ModelSelect.module.css:20,69-85：高恒 28；InputBar.module.css:288-291 窄态只隐藏文字，
+    // 仍保留 16 图标 + 4 间距 + 12 箭头，加内距 8/4 得 44。
+    return this.compactTrigger() ? { width: 44, height: 28 } : { height: 28 };
   }
 
   private triggerAccessibilityText(): string {
@@ -600,9 +601,14 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 4 }) {
         if (this.compactTrigger()) {
-          if (this.saving) { LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')) }
+          // R534 窄态：16 数据图标 + 4 间距 + 12 尾部槽（箭头/saving 进度），加内距 8/4 恰为 44；静态 UI 不加动画。
+          Image($r('app.media.dsh_model_data_outline')).width(16).height(16).supportSvg2(true)
+            .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
+          if (this.saving) { LoadingProgress().width(12).height(12).color($r('sys.color.font_tertiary')) }
           else {
-            Image($r('app.media.dsh_model_data_outline')).width(16).height(16).supportSvg2(true).accessibilityLevel('no')
+            Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_caption'))
+              .rotate({ angle: this.opened ? 180 : 0 }).accessibilityLevel('no')
           }
         } else {
           // 宽态只显示文字：WebUI 的 .triggerIcon 默认 display:none，只有放不下文字时才用图标替换

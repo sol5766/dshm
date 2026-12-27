@@ -425,6 +425,26 @@ const CHECKS = [
     ]),
     from: "if (!this.canEdit() || this.subagentSelected(candidate.key) === selected) { return; }",
     to: "if (this.subagentSelected(candidate.key) === selected) { return; }"
+  },
+  {
+    id: 'settings-boolean-controls',
+    message: '插件设置：布尔开关 36×20/label-primary 选中/0.5 禁用/焦点环/hover None，提示与错误文案 12/18 tertiary/error，目录重试纯文本 brand，默认模型箭头随禁用，凭据 placeholder tertiary',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      ".width(36).height(20).borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)\n          .selectedColor($r('app.color.desktop_action_fill'))",
+      ".switchStyle(desktopGeneralSwitchStyle(this.subagentAuthorization().enabled))\n          .opacity(this.canEdit() ? 1 : 0.5)\n          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)\n          .hoverEffect(HoverEffect.None)",
+      ".switchStyle(desktopGeneralSwitchStyle(this.retainOnArchive()))\n          .opacity(this.canEdit() ? 1 : 0.5)\n          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)\n          .hoverEffect(HoverEffect.None)",
+      "Text(this.subagentAuthorization().enabled ? $r('app.string.desktop_plugin_settings_subagent_model_hint') :\n        $r('app.string.desktop_plugin_settings_subagent_model_off'))\n        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))",
+      "Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))",
+      "Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))",
+      ".height(18).padding(0).borderRadius(Radius.XS).fontSize(Fs.CAPTION)\n          .fontColor($r('app.color.desktop_action_fill')).backgroundColor(Color.Transparent).stateEffect(false)",
+      ".onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.None)",
+      ".colorFilter(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')",
+      ".placeholderColor($r('sys.color.font_tertiary'))",
+      ".fontColor($r('app.color.desktop_surface_label_primary')).backgroundColor(Color.Transparent)"
+    ]),
+    from: ".switchStyle(desktopGeneralSwitchStyle(this.subagentAuthorization().enabled))",
+    to: ".switchStyle(desktopGeneralSwitchStyle(false))"
   }
 ];
 

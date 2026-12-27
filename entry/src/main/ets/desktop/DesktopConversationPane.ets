@@ -201,6 +201,10 @@ const COMPOSER_TOOLBAR_GAP: number = 12;
 const COMPOSER_TOOLBAR_GAP_COMPACT: number = 8;
 const COMPOSER_TOOLBAR_COMPACT_WIDTH: number = 560;
 const COMPOSER_TOOLBAR_BUTTON: number = 32;
+// DesktopModelPicker 窄态触发器固定占 44vp（8 左内距 + 16 图标 + 4 间距 + 12 尾部槽 + 4 右内距，
+// ModelSelect.module.css:69-85）。工具行单行判定必须按模型实际最小宽度预留，不能沿用 32vp 按钮口径，
+// 否则分给模型 32–43vp 时仍判 NoWrap，44vp 触发器会越出 trailing 槽。
+const COMPOSER_MODEL_PICKER_MIN_WIDTH: number = 44;
 const COMPOSER_PERMISSION_COMPACT_WIDTH: number = 220;
 // 权限药丸菜单按内容量宽后再钳住（同共享 Menu 行度量：MenuSurface 4vp×2 + 行内 8vp×2 计 24，
 // 图标/尾勾各 14vp + 6vp 间隙计 20，Auto 的 EXP badge 连间隙预留 40）。
@@ -7596,7 +7600,8 @@ export struct DesktopConversationPane {
       return FlexWrap.Wrap;
     }
     // A measured single row can use native linear traversal across both control groups.
-    return this.composerInlineModelWidth() >= COMPOSER_TOOLBAR_BUTTON ? FlexWrap.NoWrap : FlexWrap.Wrap;
+    // 模型槽至少要容下 DesktopModelPicker 的 44vp 窄态触发器（32–43vp 时须折行）。
+    return this.composerInlineModelWidth() >= COMPOSER_MODEL_PICKER_MIN_WIDTH ? FlexWrap.NoWrap : FlexWrap.Wrap;
   }
 
   /** 发送键是否不可点（取消 / 正在发 / 无草稿且不能继续）。 */

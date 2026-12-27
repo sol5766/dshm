@@ -165,6 +165,7 @@ function tokenValue(jsonText, name) {
 
 export function judge(data) {
   const pane = String(data?.pane ?? '');
+  const head = String(data?.head ?? '');
   const models = String(data?.models ?? '');
   const settingsPane = String(data?.settingsPane ?? '');
   const fails = [];
@@ -330,8 +331,10 @@ export function judge(data) {
     groupCard.includes("Text($r('app.string.desktop_settings_models_reasoning_hint'))") &&
     groupCard.includes(".focusBox(desktopFocusBox())"),
     '补充分组卡模型目录/选模型回调/展开折叠/焦点回退');
-  need('R2-08-REG', models.includes("import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';"),
+  need('R2-08-REG', models.includes("import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';"),
     'SettingsModels 缺少 DESKTOP_HAIRLINE_BORDER 导入');
+  need('R526-MODELS', /import\s*\{[^}]*\bDESKTOP_TYPE_BADGE_LINE\b[^}]*\}\s*from\s*'\.\.\/desktop\/DesktopSurfaceTokens'/.test(models),
+    'SettingsModels 缺少 DESKTOP_TYPE_BADGE_LINE 令牌导入（R532 只读/保存提示 12/18 行高）');
 
   // ── R526：模型页顶层提示与 `.secondaryButton`（W:ModelsSection.module.css:29-41,157-202）──
   const feedback = sliceBetween(models, 'private ProviderFeedback() {', ['/** Models a provider contributes to the picker, in catalog order. */']);
@@ -356,9 +359,9 @@ export function judge(data) {
     if ((region.match(/\.borderRadius\(/g) ?? []).length !== 1 || !region.includes('.borderRadius(Radius.M)')) return false;
     return region.includes(`.onDisAppear((): void => { this.${state} = false; })`);
   };
-  need('R526-MODELS', feedback.includes("Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).width('100%')"),
+  need('R526-MODELS', feedback.includes("Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_state_warn_label')).width('100%')"),
     '只读提示必须为 12/18 state-warn-label（WebUI .notice）');
-  need('R526-MODELS', feedback.includes("Text($r('app.string.desktop_model_provider_saved', this.savedProviderName)).key('desktopModelProviderSetupSaved')\n        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_success_primary')).width('100%')"),
+  need('R526-MODELS', feedback.includes("Text($r('app.string.desktop_model_provider_saved', this.savedProviderName)).key('desktopModelProviderSetupSaved')\n        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_state_success_primary')).width('100%')"),
     '保存提示必须为 12/18 state-success-primary（WebUI .savedNotice）');
   need('R526-MODELS', validSecondary(retryButton, 'retryHovered'),
     '提供方读取重试钮必须具备 .secondaryButton：h36/14-22、pad 0 14、0.5 border-l3、label-primary、hover hover-solid；border 在唯一 borderRadius(Radius.M) 之前，卸载时 onDisAppear 清 hover');
@@ -377,6 +380,21 @@ export function judge(data) {
     settingsPane.includes('if (!desktopCompatShadowArmed(signals)) { return \'\'; }') &&
     settingsPane.includes('return desktopCompatSurfaceIdFor(this.pluginOriginalPresetSection());'),
     'compat 镜像臂只对 plugin-section:* / 插件接口 WebUI 生效（models 页不触发）的接线回退');
+
+  // ── R532：服务商卡 / 模型列表 / 行内右侧按钮 / 空列表布局（W:ModelsSection.module.css:304-308,772-792,53-70）──
+  const catalogRow = sliceBetween(models, 'ForEach(this.providerModels(provider), (m: ModelOption) => {', ['}, (m: ModelOption) => `${m.provider}/${m.modelId}`)']);
+  need('R532-MODELS', catalogRow.length > 0 &&
+    catalogRow.includes(".fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))"),
+    '模型行主名必须为 14/22 label-primary（WebUI .modelSummaryId）');
+  need('R532-MODELS', catalogRow.length > 0 &&
+    /\.onDisAppear\(\(\): void => \{\n\s*if \(this\.hoveredCatalogRow === provider \+ '\/' \+ m\.modelId\) \{ this\.hoveredCatalogRow = ''; \}\n\s*\}\)/.test(catalogRow),
+    '模型行卸载必须清掉对应 hover wash，避免再展开时残留高亮');
+  need('R532-MODELS', models.includes('.margin({ top: this.providerRows.size > 0 ? Sp.M : Sp.XL })'),
+    '空列表时 AddFlow 上边距必须为 Sp.XL（WebUI 空 .rows 仍占一个 section gap：标题到添加入口共 48）');
+  need('R532-MODELS', head.includes('if (this.editing && this.rowKey !== this.providerName()) {') &&
+    head.includes("Text(this.rowKey).key('desktopModelProviderRoute-' + this.rowKey)") &&
+    head.includes('.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r(\'app.color.desktop_surface_label_tertiary\'))'),
+    '展开编辑的提供方卡必须显示 .editorRoute（12/18 label-tertiary），名称与 provider 不同时附在名称后');
 
   // ── 令牌存在性 / 值 ───────────────────────────────────────────────────────
   const tokens = [
@@ -543,11 +561,46 @@ export function selfTest(data) {
         ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })", '', 'cred stroke') }),
     },
     {
+      name: 'R526 SettingsModels 丢失 DESKTOP_TYPE_BADGE_LINE 令牌导入',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceOnce(d.models,
+        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';",
+        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';", 'models badge import') }),
+    },
+    {
       name: 'R526 只读提示回退为 font_secondary',
       expect: /\[R526-MODELS\]/,
       mutate: (d) => ({ models: replaceOnce(d.models,
-        "Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).width('100%')",
+        "Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_state_warn_label')).width('100%')",
         "Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')", 'readonly color') }),
+    },
+    {
+      name: 'R532 模型行主名丢失 label-primary/22',
+      expect: /\[R532-MODELS\]/,
+      mutate: (d) => ({ models: replaceOnce(d.models,
+        ".fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))",
+        '.fontSize(Fs.SECONDARY)', 'model row label typography') }),
+    },
+    {
+      name: 'R532 模型行卸载不清 hover wash',
+      expect: /\[R532-MODELS\]/,
+      mutate: (d) => ({ models: replaceOnce(d.models,
+        ".onDisAppear((): void => {\n            if (this.hoveredCatalogRow === provider + '/' + m.modelId) { this.hoveredCatalogRow = ''; }\n          })",
+        '', 'model row hover reset') }),
+    },
+    {
+      name: 'R532 空列表上边距回退为 0',
+      expect: /\[R532-MODELS\]/,
+      mutate: (d) => ({ models: replaceOnce(d.models,
+        '.margin({ top: this.providerRows.size > 0 ? Sp.M : Sp.XL })',
+        '.margin({ top: this.providerRows.size > 0 ? Sp.M : 0 })', 'empty gaps') }),
+    },
+    {
+      name: 'R532 展开编辑卡丢失 editorRoute',
+      expect: /\[R532-MODELS\]/,
+      mutate: (d) => ({ head: replaceOnce(d.head,
+        'if (this.editing && this.rowKey !== this.providerName()) {',
+        'if (false) {', 'editor route') }),
     },
     {
       name: 'R526 重试钮丢失 hover-solid 底',

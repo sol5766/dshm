@@ -40,7 +40,7 @@ import { DesktopPiAiAddProfile } from './DesktopPiAiAddProfile';
 import { desktopModelProviderBadge, DesktopModelProviderRowHead } from './DesktopModelProviderRowHead';
 import { DesktopModelProviderRemoval } from './DesktopModelProviderRemoval';
 import type { DesktopModelProviderRemovalTarget } from './DesktopModelProviderRemoval';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';
 import { DesktopSettingsDomainSlot, desktopDomainSlotHas } from '../desktop/DesktopSettingsDomainSlot';
 import type { DesktopSettingsDomainRegistration } from '../desktop/DesktopSettingsDomainSlot';
 
@@ -432,12 +432,12 @@ export struct SettingsModels {
     if (this.providerReadiness?.writable === false) {
       // WebUI `.notice`（W:ModelsSection.module.css:29-34）= 12/18 state-warn-label。
       Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')
-        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).width('100%')
+        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_state_warn_label')).width('100%')
     }
     if (this.savedProviderName) {
       // WebUI `.savedNotice`（W:ModelsSection.module.css:36-41）= 12/18 state-success-primary。
       Text($r('app.string.desktop_model_provider_saved', this.savedProviderName)).key('desktopModelProviderSetupSaved')
-        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_success_primary')).width('100%')
+        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_state_success_primary')).width('100%')
     }
   }
 
@@ -462,7 +462,7 @@ export struct SettingsModels {
             Column({ space: 2 }) {
               Row({ space: Sp.S }) {
                 Text(m.modelName.length > 0 ? m.modelName : m.modelId)
-                  .fontSize(Fs.SECONDARY)
+                  .fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
                   .layoutWeight(1)
                 if (m.provider === this.selection.provider && m.modelId === this.selection.modelId) {
                   Text($r('app.string.desktop_model_provider_models_current'))
@@ -504,6 +504,9 @@ export struct SettingsModels {
             const rowKey: string = provider + '/' + m.modelId;
             if (hovered) { this.hoveredCatalogRow = rowKey; }
             else if (this.hoveredCatalogRow === rowKey) { this.hoveredCatalogRow = ''; }
+          })
+          .onDisAppear((): void => {
+            if (this.hoveredCatalogRow === provider + '/' + m.modelId) { this.hoveredCatalogRow = ''; }
           })
           .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText($r('app.string.desktop_model_provider_models_row',
@@ -672,7 +675,8 @@ export struct SettingsModels {
         inlineViewport: this.modelViewport, inlineScroller: this.modelScroller,
         onBusy: (busy: boolean): void => { this.addProviderBusy = busy; },
         onSaved: (): void => { this.scheduleProviderRead(); } })
-        .margin({ top: this.providerRows.size > 0 ? Sp.M : 0 })
+        // WebUI `.section`（gap 24）中空 `.rows` 仍是 flex 项：空列表时标题到添加入口 48，有行时末卡到入口 24。
+        .margin({ top: this.providerRows.size > 0 ? Sp.M : Sp.XL })
       if (this.removalTarget !== undefined) {
         DesktopModelProviderRemoval({ target: this.removalTarget, host: this.settingsHost,
           onClose: (changed: boolean): void => { this.removalFinished(changed); } })

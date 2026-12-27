@@ -1,6 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { desktopFocusBox } from './DesktopFocus';
+import { desktopGeneralSwitchFocusBox, desktopGeneralSwitchStyle, DESKTOP_GENERAL_SWITCH_RADIUS } from './DesktopGeneralSwitch';
 import { projectModelCatalog, Fs, Lh, Radius, Sp } from 'appstate';
 import type { ModelOption } from 'appstate';
 import { controlMaterial, openExternalUrl } from 'platform';
@@ -1313,15 +1314,17 @@ export struct DesktopPluginSettings {
           .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
       }
       if (this.providerFailure) {
-        Row({ space: 8 }) {
+        Row({ space: 12 }) {
           Text($r('app.string.desktop_web_provider_read_failed')).key('pluginSettingProviderFailure-' + field)
-            .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
+            .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary')).layoutWeight(1)
           Button($r('app.string.desktop_web_provider_retry'),
             { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
             .key('pluginSettingProviderRetry-' + field).height(28).padding({ left: 10, right: 10 })
             .borderRadius(Radius.S).fontSize(Fs.CAPTION)
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(!this.saving)
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .fontColor($r('app.color.desktop_surface_label_primary')).backgroundColor(Color.Transparent)
+            .opacity(this.saving ? 0.4 : 1)
             .onClick((): void => { this.readProviders(); }).hoverEffect(HoverEffect.Auto)
         }.width('100%')
       }
@@ -1440,6 +1443,7 @@ export struct DesktopPluginSettings {
                   $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
               .backgroundColor($r('app.color.desktop_surface_layer3'))
               .fontColor(!this.saving && this.keyWritable ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+              .placeholderColor($r('sys.color.font_tertiary'))
               .type(InputType.Password).showPasswordIcon(false)
               // WebUI `WebSearchCard.tsx:114-123`：凭据域独立于只读设置文档，只受密钥自身可写性与保存中约束。
               .enabled(!this.saving && this.keyWritable)
@@ -1508,13 +1512,16 @@ export struct DesktopPluginSettings {
         .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))
     }
     if (this.catalogStatus === 'error') {
-      Row({ space: 8 }) {
+      Row({ space: 12 }) {
         Text($r('app.string.desktop_plugin_settings_catalog_failed')).key('pluginSettingCatalogFailed')
           .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary')).flexGrow(1)
         Button($r('app.string.desktop_web_provider_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('pluginSettingCatalogRetry').enabled(!this.saving)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
-          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          .height(18).padding(0).borderRadius(Radius.XS).fontSize(Fs.CAPTION)
+          .fontColor($r('app.color.desktop_action_fill')).backgroundColor(Color.Transparent).stateEffect(false)
+          .opacity(this.saving ? 0.4 : 1)
+          .onClick((): void => { this.loadCatalog(); }).hoverEffect(HoverEffect.None)
       }
     }
     if (this.catalogPartial) {
@@ -1541,7 +1548,7 @@ export struct DesktopPluginSettings {
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               .fontColor(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true) // token-exempt: chevron 12px
-              .colorFilter($r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
+              .colorFilter(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
           }
         }.key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 10, right: 10 }) // token-exempt: WebUI .select 34px
           .constraintSize({ maxWidth: 260 }).borderRadius(Radius.M) // token-exempt: WebUI default select width
@@ -1559,10 +1566,17 @@ export struct DesktopPluginSettings {
           .hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (!this.subagentAuthorization().enabled) { this.CatalogFeedback() }
-      Row({ space: 12 }) {
-        Text($r('app.string.desktop_plugin_settings_allow_subagent_model')).fontSize(Fs.SECONDARY).layoutWeight(1)
+      Row({ space: 16 }) {
+        Text($r('app.string.desktop_plugin_settings_allow_subagent_model')).fontSize(Fs.COMPACT)
+          .lineHeight(Fs.COMPACT * Lh.BODY).fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.subagentAuthorization().enabled }).systemMaterial(controlMaterial())
           .key('pluginSetting-subagentModelToggle')
+          .width(36).height(20).borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)
+          .selectedColor($r('app.color.desktop_action_fill'))
+          .switchStyle(desktopGeneralSwitchStyle(this.subagentAuthorization().enabled))
+          .opacity(this.canEdit() ? 1 : 0.5)
+          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
+          .hoverEffect(HoverEffect.None)
           .accessibilityText($r('app.string.desktop_plugin_settings_allow_subagent_model'))
           .enabled(this.canEdit()).onChange((enabled: boolean): void => {
             const current = this.subagentAuthorization();
@@ -1570,10 +1584,10 @@ export struct DesktopPluginSettings {
               this.stageSubagent(enabled, current.routes, current.defaultRoute);
             }
           })
-      }.width('100%')
+      }.width('100%').alignItems(VerticalAlign.Top)
       Text(this.subagentAuthorization().enabled ? $r('app.string.desktop_plugin_settings_subagent_model_hint') :
         $r('app.string.desktop_plugin_settings_subagent_model_off'))
-        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))
       if (this.subagentAuthorization().enabled) {
         this.CatalogFeedback()
         if (this.subagentGroups().length > 0) {
@@ -1629,16 +1643,17 @@ export struct DesktopPluginSettings {
           }.width('100%').alignItems(HorizontalAlign.Start).padding(10).borderRadius(Radius.L)
             .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
         } else if (this.catalogStatus === 'ready') {
-          Text($r('app.string.desktop_plugin_settings_no_models')).fontSize(Fs.COMPACT)
+          Text($r('app.string.desktop_plugin_settings_no_models')).fontSize(Fs.CAPTION)
+            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
         if (this.subagentAuthorization().routes.length === 0) {
-          Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.COMPACT)
-            .fontColor($r('app.color.desktop_state_warn_label'))
+          Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)
+            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))
         }
       }
       if (this.subagentConflicted()) {
-        Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.COMPACT)
-          .fontColor($r('app.color.desktop_state_warn_label'))
+        Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)
+          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }
@@ -1744,10 +1759,16 @@ export struct DesktopPluginSettings {
   private WorktreeCard() {
     Column({ space: 10 }) {
       if (!this.configuration.writable) { this.ReadOnlyNotice('worktree') }
-      Row({ space: 10 }) {
+      Row({ space: 24 }) {
         Text($r('app.string.desktop_worktree_retain_title_r14')).fontSize(Fs.SECONDARY).lineHeight(22).layoutWeight(1)
         Toggle({ type: ToggleType.Switch, isOn: this.retainOnArchive() }).systemMaterial(controlMaterial())
           .key(DESKTOP_WORKTREE_RETAIN_INPUT_ID).id(DESKTOP_WORKTREE_RETAIN_INPUT_ID)
+          .width(36).height(20).borderRadius(DESKTOP_GENERAL_SWITCH_RADIUS)
+          .selectedColor($r('app.color.desktop_action_fill'))
+          .switchStyle(desktopGeneralSwitchStyle(this.retainOnArchive()))
+          .opacity(this.canEdit() ? 1 : 0.5)
+          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)
+          .hoverEffect(HoverEffect.None)
           .enabled(this.canEdit()).accessibilityText($r('app.string.desktop_worktree_retain_title_r14'))
           .onChange((enabled: boolean): void => { this.changeRetainOnArchive(enabled); })
           .onFocus((): void => { this.worktreeRetainFocused = true; })
