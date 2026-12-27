@@ -255,7 +255,8 @@ function judge(t) {
 
   // ── E. DesktopFilesPane：D8-11 文件预览/树注释/Excel notice 颜色 ───────────────
   {
-    need('files', ".fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))", '树注释 failed 取 label-tertiary');
+    // R632 起树注释提示行统一为 WebUI FileTree.module.css:109-114 的 label-tertiary（含 failed），不再按 failed/非 failed 分档。
+    need('files', ".key('desktopFileNote-' + this.rowKey(row))\n      .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)\n      .fontColor($r('app.color.desktop_surface_label_tertiary'))", '树注释（含 failed）取 label-tertiary');
     need('files', "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')",
       '分隔/工作簿问题提示取 warn-label');
     need('files', ".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
@@ -324,7 +325,7 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace(`Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${NEW}'))`, `Text(this.problem).fontSize(Fs.CAPTION).fontColor($r('app.color.${OLD}'))`), /theme: 主题写入错误|不得残留旧错误色/],
     ['dock', (t) => t.replace(`.key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${NEW}'))`, `.key('desktopTimelineDockRemoveError')\n          .fontColor($r('app.color.${OLD}'))`), /dock: 停靠移除失败行|不得残留旧错误色/],
     ['nativePlugin', (t) => t.replace(`$r('app.color.${OLD}')`, "$r('sys.color.font_tertiary')"), /nativePlugin: 插件面应保留 2 处/],
-    ['files', (t) => t.replace(".fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))", ".fontColor(row.note === 'failed' ? $r('sys.color.font_secondary') : $r('sys.color.font_secondary'))"), /files: 树注释 failed/],
+    ['files', (t) => t.replace(".key('desktopFileNote-' + this.rowKey(row))\n      .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)\n      .fontColor($r('app.color.desktop_surface_label_tertiary'))", ".key('desktopFileNote-' + this.rowKey(row))\n      .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)\n      .fontColor($r('app.color.desktop_surface_label_secondary'))"), /files: 树注释/],
     ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /files: 问题块底/],
     ['files', (t) => t.replace("Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')", "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')"), /files: 分隔\/工作簿问题提示/],
     ['files', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_secondary')).textAlign(TextAlign.Center)",

@@ -113,11 +113,31 @@ function judge(texts) {
   }
 
   // ---- 视图页签激活字色与 2px 下划线 = state-business-primary ----
-  if (!pane.includes(".fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))")) {
-    problems.push('✗ 视图页签激活字色未取 desktop_state_business_primary（ConversationRoot.module.css:280 .tabActive）');
-  }
-  if (!/\.border\(\{\s*width:\s*\{\s*bottom:\s*2\s*\},\s*color: this\.showTrajectory === trajectory \? \$r\('app\.color\.desktop_state_business_primary'\) : Color\.Transparent\s*\}\)/.test(pane)) {
-    problems.push('✗ 视图页签激活下划线未取 desktop_state_business_primary（ConversationRoot.module.css:284 .tabActive::after）');
+  // 页签改版后 2px 下划线由 Text(label) 自身底边框承载（对齐 .tab::after 仅盖文字宽、圆角 2，
+  // ConversationRoot.module.css:265-274），按钮只保留左右 10 的点击区。激活字色与下划线仍必须取
+  // desktop_state_business_primary；非激活字色取 desktop_surface_label_tertiary，不得回退
+  // sys.color.brand 或 sys.color.font_tertiary。
+  const viewTab = sliceOf(pane, 'private ViewTab(label: Resource, trajectory: boolean, key: string)', 'private selectView(trajectory: boolean)');
+  if (!viewTab) {
+    problems.push('✗ 未找到 ViewTab(label, trajectory, key) 构建函数');
+  } else {
+    const tabText = sliceOf(viewTab, 'Text(label).fontSize(Fs.COMPACT)', '}.key(key)');
+    if (!tabText) {
+      problems.push('✗ 未找到 ViewTab 的 Text(label) 页签正文');
+    } else {
+      if (!/\.fontColor\(this\.showTrajectory === trajectory \? \$r\('app\.color\.desktop_state_business_primary'\) :\s*\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(tabText)) {
+        problems.push('✗ 视图页签激活字色未取 desktop_state_business_primary（ConversationRoot.module.css:280 .tabActive）');
+      }
+      if (!/\.border\(\{\s*width:\s*\{\s*bottom:\s*2\s*\},\s*color:\s*this\.showTrajectory === trajectory \? \$r\('app\.color\.desktop_state_business_primary'\) : Color\.Transparent,\s*radius:\s*\{\s*bottomLeft:\s*2,\s*bottomRight:\s*2\s*\}\s*\}\)/.test(tabText)) {
+        problems.push('✗ 视图页签激活下划线未取 desktop_state_business_primary（ConversationRoot.module.css:284 .tabActive::after / :265-274 .tab::after 2px 圆角 2）');
+      }
+    }
+    if (viewTab.includes('sys.color.brand')) {
+      problems.push('✗ 视图页签仍用 sys.color.brand（系统蓝 ≠ business #4176E6/#7AAAFF）');
+    }
+    if (viewTab.includes('sys.color.font_tertiary')) {
+      problems.push('✗ 视图页签非激活字色仍用 sys.color.font_tertiary（应取 desktop_surface_label_tertiary）');
+    }
   }
   if (pane.includes(".fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))")) {
     problems.push('✗ 视图页签激活字色仍用 sys.color.brand（系统蓝 ≠ business #4176E6/#7AAAFF）');
@@ -200,12 +220,24 @@ if (process.argv.includes('--self-test')) {
       "color: this.attachmentOver ? $r('sys.color.brand') : $r('app.color.desktop_hairline_l2')"),
       /拖入描边仍用 sys\.color\.brand/],
     ['pane', (t) => t.replace(
-      ".fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))",
-      ".fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') : $r('sys.color.font_tertiary'))"),
-      /视图页签激活字色仍用 sys\.color\.brand/],
+      ".fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') :\n          $r('app.color.desktop_surface_label_tertiary'))",
+      ".fontColor(this.showTrajectory === trajectory ? $r('sys.color.brand') :\n          $r('app.color.desktop_surface_label_tertiary'))"),
+      /视图页签仍用 sys\.color\.brand/],
     ['pane', (t) => t.replace(
-      "color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent",
-      "color: this.showTrajectory === trajectory ? $r('app.color.desktop_hairline_l2') : Color.Transparent"),
+      "$r('app.color.desktop_surface_label_tertiary'))\n        .height(26).padding({ bottom: 8 })",
+      "$r('sys.color.font_tertiary'))\n        .height(26).padding({ bottom: 8 })"),
+      /非激活字色仍用 sys\.color\.font_tertiary/],
+    ['pane', (t) => t.replace(
+      "color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent,\n          radius: { bottomLeft: 2, bottomRight: 2 } })",
+      "color: this.showTrajectory === trajectory ? $r('app.color.desktop_hairline_l2') : Color.Transparent,\n          radius: { bottomLeft: 2, bottomRight: 2 } })"),
+      /视图页签激活下划线未取 desktop_state_business_primary/],
+    ['pane', (t) => t.replace(
+      "color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent,\n          radius: { bottomLeft: 2, bottomRight: 2 } })",
+      "color: this.showTrajectory === trajectory ? $r('sys.color.brand') : Color.Transparent,\n          radius: { bottomLeft: 2, bottomRight: 2 } })"),
+      /视图页签仍用 sys\.color\.brand/],
+    ['pane', (t) => t.replace(
+      ".border({ width: { bottom: 2 },\n          color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary')",
+      ".backgroundColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary')"),
       /视图页签激活下划线未取 desktop_state_business_primary/],
     ['pane', (t) => t.replace(
       "Row().height(2).position({ left: 6, right: 6, bottom: 0 }).borderRadius(1)\n          .backgroundColor($r('app.color.desktop_state_business_primary'))",

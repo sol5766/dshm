@@ -37,6 +37,8 @@ const SUBAGENT_LIMITS_COLUMNS_MIN_WIDTH: number = 460;
 const PROVIDER_OPTION_ID: string = 'desktopPluginProviderOption';
 // Model candidate rows: checkbox 16 + 8 gap inside the row's 6 padding.
 const SUBAGENT_MODEL_ROW_INSET: number = 24;
+// WebUI settings-form/fields.module.css `.help`: 12px / 1.6 line height.
+const SETTINGS_HELP_LINE: number = Fs.CAPTION * 1.6;
 
 interface DesktopProviderPickerOption {
   id: string;
@@ -1037,26 +1039,31 @@ export struct DesktopPluginSettings {
 
   @Builder
   private LimitExplanation(field: string) {
+    // WebUI fields.module.css:73-86 `.help`：12/1.6 secondary，padding-top 10；说明内联在字段内。
     Column({ space: 8 }) {
       if (field === 'maxDepth') {
-        Text($r('app.string.desktop_plugin_settings_limit_max_depth')).fontSize(Fs.COMPACT)
-        Text($r('app.string.desktop_plugin_settings_limit_max_depth_values')).fontSize(Fs.COMPACT)
-        Text($r('app.string.desktop_plugin_settings_limit_tool_override')).fontSize(Fs.COMPACT)
+        Text($r('app.string.desktop_plugin_settings_limit_max_depth')).fontSize(Fs.CAPTION)
+          .lineHeight(SETTINGS_HELP_LINE).fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
+        Text($r('app.string.desktop_plugin_settings_limit_max_depth_values')).fontSize(Fs.CAPTION)
+          .lineHeight(SETTINGS_HELP_LINE).fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
+        Text($r('app.string.desktop_plugin_settings_limit_tool_override')).fontSize(Fs.CAPTION)
+          .lineHeight(SETTINGS_HELP_LINE).fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
       } else {
-        Text($r('app.string.desktop_plugin_settings_limit_max_active')).fontSize(Fs.COMPACT)
+        Text($r('app.string.desktop_plugin_settings_limit_max_active')).fontSize(Fs.CAPTION)
+          .lineHeight(SETTINGS_HELP_LINE).fontColor($r('app.color.desktop_surface_label_secondary')).width('100%')
       }
-    }.width(300).padding(14).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding({ top: 10 }).alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   private LimitHelp(field: string, label: ResourceStr) {
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Image($r('app.media.dsh_question_outline')).width(15).height(15).supportSvg2(true)
+      Image($r('app.media.dsh_question_outline')).width(12).height(12).supportSvg2(true)
         .colorFilter(this.helpHoverField === field || this.subagentHelp === field ?
           $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))
         .accessibilityLevel('no')
-    // WebUI `fields.module.css:41-66,68-71` `.helpButton`：24×24、radius-sm(8)、常态图标 label-tertiary；
-    // hover / aria-expanded 图标 label-secondary（bg-layer-4 在随包主题未定义，不铺底）。
+    // WebUI `fields.module.css:41-71` `.helpButton`：24×24、radius-sm(8)、12px 图标、常态 label-tertiary；
+    // hover / aria-expanded 图标 label-secondary（bg-layer-4 在随包主题未定义，不铺底）；帮助正文内联在字段内。
     }.width(24).height(24).padding(0).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_plugin_settings_help_label',
         typeof label === 'string' ? label : this.localized(label)))
@@ -1065,12 +1072,7 @@ export struct DesktopPluginSettings {
       .onHover((hovered: boolean): void => {
         if (hovered) { this.helpHoverField = field; }
         else if (this.helpHoverField === field) { this.helpHoverField = ''; }
-      })
-      .bindPopup(this.subagentHelp === field, { builder: this.LimitExplanation(field), placement: Placement.Bottom,
-        systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
-        onStateChange: (event): void => {
-          if (!event.isVisible && this.subagentHelp === field) { this.subagentHelp = ''; this.helpHoverField = ''; }
-        } }).hoverEffect(HoverEffect.None)
+      }).hoverEffect(HoverEffect.None)
   }
 
   private resetFieldKey(namespace: string, field: string): string {
@@ -1110,9 +1112,10 @@ export struct DesktopPluginSettings {
         // WebUI `fields.module.css:29-39` `.labelGroup`：标签与帮助钮间距 4，徽章/重置仍与标签组差 8。
         Row({ space: 4 }) {
           Text(label).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+            .lineHeight(Fs.COMPACT * Lh.BODY).fontColor($r('sys.color.font_primary'))
           if (namespace === SUBAGENT_SETTINGS) { this.LimitHelp(field, label) }
-        }
-        if (hint !== undefined && this.overridden(namespace, field)) {
+        }.layoutWeight(1)
+        if (this.overridden(namespace, field)) {
           // WebUI 字段覆写标签用 Tag tone="neutral"（Tag.module.css:7 药丸 999px；settings-form/fields.tsx:82）。
           Text($r('app.string.desktop_shell_settings_overridden')).key('pluginSettingOverridden-' + field)
             // WebUI `Tag.module.css:4-14,26-29`：11/17/500、padding 1/8、neutral 底 = bg-module-platform。
@@ -1120,7 +1123,6 @@ export struct DesktopPluginSettings {
             .fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.composer_selector_fill'))
             .padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
         }
-        Blank()
         if (this.overridden(namespace, field)) {
           // WebUI `fields.module.css:94-113` `.reset`：12/18、label-secondary、透明底，仅启用态 hover 变 label-primary，
           // `:disabled` 只改 cursor（不降透明度、不变字色）；ArkUI Button 禁用默认 0.4 需显式还原。
@@ -1132,7 +1134,7 @@ export struct DesktopPluginSettings {
               $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
             .opacity(1)
             .backgroundColor(Color.Transparent).stateEffect(false)
-            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(28)
+            .key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)
             .onHover((hovered: boolean): void => {
               const key = this.resetFieldKey(namespace, field);
               if (hovered && this.canEdit()) { this.resetHoverField = key; }
@@ -1185,6 +1187,9 @@ export struct DesktopPluginSettings {
           Text(hintValue).key('pluginSettingFieldHintText-' + field).fontSize(Fs.CAPTION).lineHeight(18).width('100%') // token-exempt: .hint 12/18
             .fontColor($r('sys.color.font_tertiary'))
         }
+      }
+      if (namespace === SUBAGENT_SETTINGS && this.subagentHelp === field) {
+        this.LimitExplanation(field)
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
       .padding({ top: 12, bottom: 12 })
@@ -1291,7 +1296,7 @@ export struct DesktopPluginSettings {
         .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)
       if (capability === 'search' && this.automaticWebSearch()) {
         Text($r('app.string.desktop_web_search_automatic_hint')).key('pluginSettingWebSearchAutomaticHint')
-          .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%')
+          .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('sys.color.font_tertiary')).width('100%')
       } else if (this.providerDescription(capability, field) !== '') {
         // WebUI `describe(section)`：选中提供方自带的说明（空译文不显示）。
         Text(this.providerDescription(capability, field)).key('pluginSettingWebProviderDescription-' + field)
@@ -1341,12 +1346,13 @@ export struct DesktopPluginSettings {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_web_billing')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+          .lineHeight(Fs.COMPACT * Lh.BODY).layoutWeight(1)
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability)) {
           Text($r('app.string.desktop_web_billing_override', this.billingOverrideFields(capability)))
             // WebUI 用 Tag tone="neutral"（WebSearchCard.tsx:240-243；Tag.module.css:4-14,26-29）：
             // 11/17/500、padding 1/8、底 = bg-module-platform。
             .key('pluginSettingBillingOverride-' + capability).fontSize(11).lineHeight(17) // token-exempt: Tag 11/17/500
-            .fontWeight(FontWeight.Medium).layoutWeight(1)
+            .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_secondary')).padding({ left: 8, right: 8, top: 1, bottom: 1 })
             .backgroundColor($r('app.color.composer_selector_fill')).borderRadius(Radius.PILL)
         }
@@ -1381,7 +1387,7 @@ export struct DesktopPluginSettings {
             if (this.billingFocusField === capability) { this.billingFocusField = ''; }
           })
           .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))
-          .hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)
+          .hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY).width('100%')
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&
           this.foundEdit(WEB_API_SETTINGS, capability + 'Billing') !== undefined) {
           Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
@@ -1535,23 +1541,23 @@ export struct DesktopPluginSettings {
     Column({ space: 10 }) {
       Text($r('app.string.desktop_plugin_settings_model_selection')).fontSize(Fs.SECONDARY).lineHeight(22).fontWeight(600)
       // WebUI `SubagentModelSelectionFields.tsx:126-147`：默认模型下拉始终展示（不随开关显隐）。
-      Row({ space: 12 }) {
-        Column({ space: 4 }) {
+      Row({ space: 16 }) {
+        Column({ space: 6 }) {
           Text($r('app.string.desktop_plugin_settings_subagent_default_model')).fontSize(Fs.COMPACT)
-            .fontWeight(FontWeight.Medium)
+            .lineHeight(Fs.COMPACT * Lh.BODY)
           Text($r('app.string.desktop_plugin_settings_subagent_default_model_hint')).fontSize(Fs.CAPTION)
             .lineHeight(18).fontColor($r('sys.color.font_tertiary')).width('100%') // token-exempt: .hint 12/18
-        }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+        }.alignItems(HorizontalAlign.Start).layoutWeight(1).padding({ top: 12, bottom: 12 })
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) {
-          Row({ space: 6 }) {
-            Text(this.defaultModelLabel()).fontSize(Fs.COMPACT).maxLines(1)
+          Row({ space: 8 }) {
+            Text(this.defaultModelLabel()).fontSize(Fs.COMPACT).lineHeight(Fs.COMPACT * Lh.BODY).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               .fontColor(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true) // token-exempt: chevron 12px
               .colorFilter(this.canEdit() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary')).draggable(false).accessibilityLevel('no')
           }
-        }.key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 10, right: 10 }) // token-exempt: WebUI .select 34px
-          .constraintSize({ maxWidth: 260 }).borderRadius(Radius.M) // token-exempt: WebUI default select width
+        }.key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 12, right: 12 })
+          .constraintSize({ maxWidth: '60%' }).borderRadius(Radius.M)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.defaultModelFocused && this.canEdit() ?
             $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
           .backgroundColor(this.defaultModelHover && this.canEdit() ?

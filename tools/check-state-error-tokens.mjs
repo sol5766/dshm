@@ -172,7 +172,8 @@ if (process.argv.includes('--self-test')) {
     ['attachments', (t) => t.replace("$r('app.color.desktop_file_upload_track')",
       "$r('app.color.desktop_hairline_l2')"), /上传进度轨底色/],
     ['attachments', (t) => t.replace(
-      "$r('app.color.workspace_border')", "$r('app.color.workspace_status_error')"), /DesktopAttachments 仍残留/],
+      "return this.dark ? $r('app.color.desktop_hairline_l1') : $r('app.color.desktop_hairline_l2');",
+      "return $r('app.color.workspace_status_error');"), /DesktopAttachments 仍残留/],
     ['process', (t) => t.replace(
       "return $r('app.color.desktop_state_error_primary');\n    }\n    return this.rowInk(row);",
       "return $r('app.color.workspace_status_error');\n    }\n    return this.rowInk(row);"), /失败摘要/],

@@ -1162,29 +1162,51 @@ export struct CompatNodeView {
 
   @Builder
   private NoticeContent() {
-    Column({ space: 2 }) {
-      if (this.slot.label.length > 0) {
-        Text(this.slot.label)
-          .fontSize(Fs.CAPTION)
-          .lineHeight(Fs.CAPTION * Lh.BODY)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.slot.semantic === 'danger' ? $r('app.color.desktop_state_error_primary') :
-            $r('app.color.desktop_state_warn_label'))
-          .width('100%')
+    if (this.slot.visual?.tone !== undefined) {
+      Column({ space: 2 }) {
+        if (this.slot.label.length > 0) {
+          Text(this.slot.label)
+            .fontSize(this.visualSize(Fs.CAPTION))
+            .lineHeight(Fs.CAPTION * Lh.BODY)
+            .fontWeight(this.slot.visual?.weight ?? FontWeight.Medium)
+            .fontColor(this.visualInk())
+            .width('100%')
+        }
+        if (this.slot.description.length > 0) {
+          Text(this.slot.description)
+            .fontSize(Fs.CAPTION)
+            .lineHeight(Fs.CAPTION * Lh.BODY)
+            .fontColor($r('sys.color.font_secondary'))
+            .width('100%')
+        }
       }
-      if (this.slot.description.length > 0) {
-        Text(this.slot.description)
-          .fontSize(Fs.CAPTION)
-          .lineHeight(Fs.CAPTION * Lh.BODY)
-          .fontColor($r('sys.color.font_secondary'))
-          .width('100%')
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    } else {
+      Column({ space: 2 }) {
+        if (this.slot.label.length > 0) {
+          Text(this.slot.label)
+            .fontSize(Fs.CAPTION)
+            .lineHeight(Fs.CAPTION * Lh.BODY)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.slot.semantic === 'danger' ? $r('app.color.desktop_state_error_primary') :
+              $r('app.color.desktop_state_warn_label'))
+            .width('100%')
+        }
+        if (this.slot.description.length > 0) {
+          Text(this.slot.description)
+            .fontSize(Fs.CAPTION)
+            .lineHeight(Fs.CAPTION * Lh.BODY)
+            .fontColor($r('sys.color.font_secondary'))
+            .width('100%')
+        }
       }
+      .width('100%')
+      .padding({ left: Sp.M, right: Sp.M, top: 10, bottom: 10 })
+      .borderRadius(Radius.M)
+      .backgroundColor(this.slot.semantic === 'danger' ? $r('app.color.desktop_state_error_background') :
+        $r('app.color.desktop_surface_warn_tertiary'))
     }
-    .width('100%')
-    .padding({ left: Sp.M, right: Sp.M, top: 10, bottom: 10 })
-    .borderRadius(Radius.M)
-    .backgroundColor(this.slot.semantic === 'danger' ? $r('app.color.desktop_state_error_background') :
-      $r('app.color.desktop_surface_warn_tertiary'))
   }
 
   @Builder

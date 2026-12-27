@@ -19,7 +19,7 @@ import { DesktopHostActions, desktopHostProblem } from './DesktopHostActions';
 import { DESKTOP_MENU_RADIUS, desktopMenuOptions } from './DesktopMenuOptions';
 import { DesktopMenuRow, desktopMenuIconColumns } from './DesktopMenuList';
 import type { DesktopMenuIconColumnRow } from './DesktopMenuList';
-import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
 import { DesktopFileSearchPreferencePatch, DesktopFileSearchRule } from './DesktopFileSearchModel';
 import { DesktopFileSearchPreferenceBook } from './DesktopFileSearchPreference';
 import { DesktopFileNameSpan, desktopWorkspaceRelativePath } from './DesktopFileSearchResults';
@@ -2529,12 +2529,12 @@ export struct DesktopFilesPane {
   }
 
   /**
-   * WebUI FileTree.module.css:90-101：`.other{color:label-tertiary}` 在 `.hidden` 之后声明，
-   * 不可打开行（`other`）取 tertiary 并覆盖隐藏墨色；隐藏项判定同 search-rules.ts `isHiddenEntry`。
+   * WebUI FileTree.module.css:90-101：行继承 label-primary，`.other` 为 label-tertiary。
+   * FileNavigator workspaceEntries 只写 meta.kind、不写 meta.hidden，点开头条目仍为 primary。
    */
   private fileRowInk(row: DesktopFileNavigatorRow): ResourceColor {
-    if (!row.openable) { return $r('sys.color.font_tertiary'); }
-    return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');
+    if (!row.openable) { return $r('app.color.desktop_surface_label_tertiary'); }
+    return $r('app.color.desktop_surface_label_primary');
   }
 
   /**
@@ -2778,16 +2778,15 @@ export struct DesktopFilesPane {
     }
   }
 
-  /** WebUI FileTree.tsx:285-296 的提示行：与条目同缩进、13 号次要色、不参与命中与键盘遍历。 */
+  /** WebUI FileTree.module.css:109-114 的提示行：12/18 tertiary、3/10 内边距、按层级缩进（保留 8 层上限防溢出），不参与命中与键盘遍历。 */
   @Builder
   private FileNote(row: DesktopFileNavigatorRow) {
     Text(this.noteLabel(row))
       .key('desktopFileNote-' + this.rowKey(row))
-      .fontSize(Fs.CAPTION)
-      .fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
-      .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width('100%').height(FILE_ROW_HEIGHT)
-      .padding({ left: 10 + Math.min(row.depth, 8) * 22 + 22, right: 10 })
+      .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)
+      .fontColor($r('app.color.desktop_surface_label_tertiary'))
+      .width('100%')
+      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })
       .accessibilityLevel('no')
   }
 
@@ -3060,7 +3059,7 @@ export struct DesktopFilesPane {
               .fontColor($r('sys.color.font_secondary')).padding({ top: 3, bottom: 3, left: 10, right: 10 })
           }
         }
-      }.width('100%').layoutWeight(1).padding({ left: 8, right: 8, bottom: 8 })
+      }.width('100%').layoutWeight(1).padding({ top: 8, left: 8, right: 8, bottom: 8 })
       .fadingEdge(true)
         .cachedCount(8)
         .onScrollStop((): void => { this.captureNavigatorScroll(); })

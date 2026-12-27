@@ -177,8 +177,8 @@ export function judge(files) {
   if (fileRowKey === '') problems.push('✗ Pane：找不到 rowKey');
 
   expect(problems, 'Pane.ink', helpers,
-    /private fileRowInk\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n\s*if \(!row\.openable\) \{ return \$r\('sys\.color\.font_tertiary'\); \}\s*\n\s*return row\.name\.startsWith\('\.'\) \? \$r\('sys\.color\.font_secondary'\) : \$r\('sys\.color\.font_primary'\);\s*\n\s*\}/,
-    'fileRowInk：other（不可打开）优先 font_tertiary，hidden（点开头）font_secondary，普通文件/目录 font_primary（FileTree.module.css:90-101）');
+    /private fileRowInk\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n\s*if \(!row\.openable\) \{ return \$r\('app\.color\.desktop_surface_label_tertiary'\); \}\s*\n\s*return \$r\('app\.color\.desktop_surface_label_primary'\);\s*\n\s*\}/,
+    'fileRowInk：other（不可打开）label-tertiary，其余行 label-primary（FileTree.module.css:90-101；FileNavigator 不写 meta.hidden，点开头不降级）');
   expect(problems, 'Pane.background', helpers,
     /private fileRowBackground\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n\s*if \(!row\.openable\) \{ return Color\.Transparent; \}\s*\n\s*if \(this\.navigatorCurrent === row\.path\) \{ return \$r\('app\.color\.desktop_surface_active'\); \}\s*\n\s*return this\.hoveredFileRow === row\.path \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent;\s*\n\s*\}/,
     'fileRowBackground：other 恒透明（.inactive:hover），当前行/悬停对普通行保持 active/hover（FileTree.module.css:57-70,103-107）');
@@ -287,16 +287,14 @@ const MUTANTS = [
       'const expanded = false;')],
   // 渲染
   ['other 墨色丢失（不可打开行回退主色）', PANE,
-    (t) => t.replace("if (!row.openable) { return $r('sys.color.font_tertiary'); }",
-      "if (!row.openable) { return $r('sys.color.font_primary'); }")],
-  ['墨色优先级颠倒（hidden 覆盖 other）', PANE,
-    (t) => t.replace("    if (!row.openable) { return $r('sys.color.font_tertiary'); }\n    return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');",
-      "    if (row.name.startsWith('.')) { return $r('sys.color.font_secondary'); }\n    return row.openable ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary');")],
-  ['hidden 墨色丢失', PANE,
-    (t) => t.replace("return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');",
-      "return $r('sys.color.font_primary');")],
+    (t) => t.replace("if (!row.openable) { return $r('app.color.desktop_surface_label_tertiary'); }",
+      "if (!row.openable) { return $r('app.color.desktop_surface_label_primary'); }")],
+  ['点开头行误降 secondary（FileNavigator 不写 meta.hidden）', PANE,
+    (t) => t.replace("    if (!row.openable) { return $r('app.color.desktop_surface_label_tertiary'); }\n    return $r('app.color.desktop_surface_label_primary');",
+      "    if (row.name.startsWith('.')) { return $r('app.color.desktop_surface_label_secondary'); }\n    return row.openable ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary');")],
   ['普通文件墨色回退成 secondary', PANE,
-    (t) => t.replace(": $r('sys.color.font_primary');", ": $r('sys.color.font_secondary');")],
+    (t) => t.replace("    return $r('app.color.desktop_surface_label_primary');\n  }",
+      "    return $r('app.color.desktop_surface_label_secondary');\n  }")],
   ['other 行不再屏蔽 hover/当前行底色', PANE,
     (t) => t.replace('    if (!row.openable) { return Color.Transparent; }\n', '')],
   ['other 行点击仍可打开（select 守卫丢失）', PANE,

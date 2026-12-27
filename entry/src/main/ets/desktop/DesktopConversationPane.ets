@@ -1173,6 +1173,7 @@ export struct DesktopConversationPane {
    * 所以与侧栏 chrome 同一套受控铺底（`hoverPointer` 过滤触屏，见 :499 的 onHoverPointer）。
    */
   @State private hoveredControl: string = '';
+  @State private viewMenuOpen: boolean = false;
   @State private scheduleChipFocused: boolean = false;
   @State private touchedActionRow: string = '';
   @State private planCardHover: string = '';
@@ -1729,6 +1730,7 @@ export struct DesktopConversationPane {
       this.historyProcessing = false;
       this.inspectTrajectoryCall = '';
       this.showTrajectory = this.developerTools && this.preferredTrajectory(id);
+      this.viewMenuOpen = false;
       this.composerSelectionEnd = -1;
       this.scheduleComposerSync();
       this.following = true;
@@ -2973,6 +2975,7 @@ export struct DesktopConversationPane {
   }
 
   private codingToolsChanged(): void {
+    if (!this.developerTools) { this.viewMenuOpen = false; }
     this.showTrajectory = this.developerTools && this.preferredTrajectory(this.sessionId);
     if (this.showTrajectory) { this.cancelConversationWidth(); this.closeSessionPanelOverlay(false); }
     else { this.inspectTrajectoryCall = ''; }
@@ -6198,17 +6201,22 @@ export struct DesktopConversationPane {
     // WebUI 的页签是「文字 + 左右各 10px 点击区」再带一条 2px 下划线（.tab 的 inline padding 10 +
     // active 的 state-business-primary 下划线），没有固定宽度。原生原先按 54/83 写死宽度，
     // 这里改成文字撑开、下划线用按钮自身的底边框，宽度随文案变化（英文页签不会截断）。
-    // 按钮高 25 对齐 WebUI `.viewTabs { min-height: 25px }`（ConversationRoot.module.css:251）；
-    // `.tab { min-height: 35px; padding: 10px 10px 9px }`（同文件:265-267）的 35 含上下负 margin，
-    // 占位行仍是 25，2px 激活条（.tab::after，:277-286）留在 25 高盒内。
+    // WebUI `.tab::after { bottom: -1px; height: 2px }`（ConversationRoot.module.css:265-274）相对 25 行
+    // 占 y=24..26，向下压住头部 hairline 1px；故文字盒 26（正文 16 + 底内距 8 + 底描边 2）、按钮 26，
+    // 行容器仍固定 25，仅指示条向下溢出 1px。
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // `.tab` 行高 16px（ConversationRoot.module.css:257），与 13 号字配成紧凑页签。
       // 激活字色与下划线取 `state-business-primary`（ConversationRoot.module.css:276-285 `.tabActive`）。
+      // .tab::after 左右各缩进 10px（只盖文字宽）、高 2、圆角 2（ConversationRoot.module.css:265-274）：
+      // 下划线画在文字自身底边，按钮只保留左右 10 的点击区。
       Text(label).fontSize(Fs.COMPACT).lineHeight(16).fontWeight(FontWeight.Medium)
-        .fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))
-    }.key(key).height(25).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
-      .border({ width: { bottom: 2 },
-        color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent })
+        .fontColor(this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') :
+          $r('app.color.desktop_surface_label_tertiary'))
+        .height(26).padding({ bottom: 8 })
+        .border({ width: { bottom: 2 },
+          color: this.showTrajectory === trajectory ? $r('app.color.desktop_state_business_primary') : Color.Transparent,
+          radius: { bottomLeft: 2, bottomRight: 2 } })
+    }.key(key).height(26).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)
       .accessibilityText(label).accessibilitySelected(this.showTrajectory === trajectory).focusOnTouch(false)
       .focusBox(desktopFocusBox())
       .onClick((): void => { this.selectView(trajectory); })
@@ -6216,6 +6224,7 @@ export struct DesktopConversationPane {
 
   private selectView(trajectory: boolean): void {
     this.stopSequence.reset();
+    this.viewMenuOpen = false;
     if (!this.developerTools) { return; }
     if (trajectory) { this.cancelConversationWidth(); this.closeSessionPanelOverlay(false); }
     // 切换轨迹视图先收回上一轮的插件接管态：新视图的 seat 还没核验，原生托盘先兜底。
@@ -6244,6 +6253,12 @@ export struct DesktopConversationPane {
       items.unshift({ value: $r('app.string.desktop_trace_tab'), action: (): void => { this.selectView(true); } });
     }
     return items;
+  }
+
+  private viewMenuOptions(): MenuOptions {
+    const options = desktopMenuOptions(Placement.BottomLeft);
+    options.onDisappear = (): void => { if (this.viewMenuOpen) { this.viewMenuOpen = false; } };
+    return options;
   }
 
   /**
@@ -6380,25 +6395,38 @@ export struct DesktopConversationPane {
     // WebUI 的 .viewTabs gap 是 32px；原生此前用 13。
     // 高度 25 对齐 `.viewTabs { min-height: 25px }`（同文件:251）；右侧 8 内边距去掉，
     // 由 .header 的 28 右侧内边距统一收边（:29），不改变 More 按钮在行内的位置。
-    Row({ space: 32 }) {
-      this.ViewTab($r('app.string.desktop_trace_chat'), false, 'desktopViewChat')
-      if (this.developerTools && !this.trajectoryInMenu()) {
-        this.ViewTab($r('app.string.desktop_trace_tab'), true, 'desktopViewTrajectory')
-      }
+    // WebUI .tabs 列间距 20px、.viewTabs 内间距 32px，二者均 align-items:flex-start
+    // （ConversationRoot.module.css:213-240）：页签组与 More 是同级 flex 子项。
+    Row({ space: 20 }) {
+      Row({ space: 32 }) {
+        this.ViewTab($r('app.string.desktop_trace_chat'), false, 'desktopViewChat')
+        if (this.developerTools && !this.trajectoryInMenu()) {
+          this.ViewTab($r('app.string.desktop_trace_tab'), true, 'desktopViewTrajectory')
+        }
+      }.alignItems(VerticalAlign.Top)
       if (!this.embedded && this.onCreatePlugin !== undefined) {
         // WebUI 的 .viewsMore 是 22×22、margin-top -3（把 22 盒心对到 16 行高的文字上），
-        // ConversationRoot.module.css:299-310；原生此前 29×30 比它大一圈，把 More 往右顶。
+        // ConversationRoot.module.css:291-306；图标色 label-secondary，当前视图在菜单内时取业务蓝，
+        // hover 或 aria-expanded=true 铺 interactive-bg-hover。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_session_ellipsis')).width(13).height(13).supportSvg2(true).draggable(false)
-
+            .colorFilter(this.trajectoryInMenu() && this.showTrajectory ?
+              $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_surface_label_secondary'))
             .accessibilityLevel('no')
         }.key('desktopConversationViewsMore').width(22).height(22).padding(0).margin({ top: -3 }).focusOnTouch(false)
           .focusBox(desktopFocusBox())
+          .hoverEffect(HoverEffect.None)
+          .backgroundColor(this.viewMenuOpen || (this.hoverPointer && this.hoveredControl === 'headerViewsMore') ?
+            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .onHover((hovered: boolean): void => { this.controlHover('headerViewsMore', hovered); })
           .accessibilityText($r('app.string.desktop_plugin_entry_more_views')).enabled(this.snapshot?.loading === false)
           .accessibilitySelected(this.trajectoryInMenu() && this.showTrajectory)
-          .bindMenu(this.viewMenu(), desktopMenuOptions(Placement.BottomLeft))
+          .onClick((): void => {
+            if (this.snapshot?.loading === false) { this.viewMenuOpen = !this.viewMenuOpen; }
+          })
+          .bindMenu(this.viewMenuOpen, this.viewMenu(), this.viewMenuOptions())
       }
-    }
+    }.alignItems(VerticalAlign.Top)
     // 页签行不是头部条带的独立一段，而是 .header 的 padding-left 20 之内的 .tabs padding-left 8
     // （ConversationRoot.module.css:29、:237）：文字落在 20 + 8 + 10 = 38，原生此前只补了 20。
     .key('desktopConversationTabs').height(25).width('100%').padding({ left: 28 })
@@ -8261,12 +8289,22 @@ export struct DesktopConversationPane {
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Row({ space: 4 }) {
               Image($r('app.media.dsh_browser_chevron_left_outline')).width(12).height(12).supportSvg2(true)
+                .colorFilter($r('app.color.desktop_surface_label_tertiary'))
               if (!this.compactHeader) {
-                Text(this.subagentParentTitle()).fontSize(Fs.COMPACT).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                // 父级面包屑 .crumb：14/20、label-tertiary，padding 4/8、radius-md（ConversationRoot.module.css:143-163）。
+                Text(this.subagentParentTitle()).fontSize(Fs.SECONDARY).lineHeight(20).maxLines(1)
+                  .fontColor($r('app.color.desktop_surface_label_tertiary'))
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }
             }
           }.key('desktopSubagentParent').height(28).constraintSize({ maxWidth: 140 }).focusOnTouch(false)
             .focusBox(desktopFocusBox())
+            .hoverEffect(HoverEffect.None)
+            .borderRadius(Radius.M)
+            .padding({ left: 8, right: 8 })
+            .backgroundColor(this.hoverPointer && this.hoveredControl === 'subagentParentCrumb' ?
+              $r('app.color.desktop_surface_hover') : Color.Transparent)
+            .onHover((hovered: boolean): void => { this.controlHover('subagentParentCrumb', hovered); })
             .accessibilityText(desktopConversationTemplate(this.conversationCopy.backToParent,
               this.subagentParentTitle())).onClick((): void => {
               const child = this.snapshot?.subagent;
@@ -8283,7 +8321,7 @@ export struct DesktopConversationPane {
           // 20 + 8 = 28（ConversationRoot.module.css:143-157）；当前会话是 .crumbCurrent，
           // 没有 hover 底色（:165-169），所以只补内边距和圆角。
           Text(this.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(20)
-            .fontColor($r('sys.color.font_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             .padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(Radius.M)
             // WebUI ConversationRoot.module.css:143-157 `.crumb{max-width:220px}`。
             .constraintSize({ maxWidth: 220 })

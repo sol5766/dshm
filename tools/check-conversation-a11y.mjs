@@ -75,7 +75,7 @@ function methodBody(text, prefix) {
 
 /** 一组必须接 focusBox + focusOnTouch(false) 的控件锚点。 */
 export const FOCUS_CONTROLS = [
-  ['视图页签', '.key(key).height(25)'],
+  ['视图页签', '.key(key).height(26)'],
   ['更多视图', ".key('desktopConversationViewsMore')"],
   ['hero 原版选项', ".key('desktopHeroOriginalOptions')"],
   ['输入区加号', ".enabled(this.composerCommandsAvailable()).key('desktopComposerCommands')"],
@@ -177,7 +177,7 @@ export function judge(src) {
     '权限药丸缺 accessibilitySelected（菜单展开态）');
   need('A11Y', methodBody(text, 'private permissionPillDescription(').includes('.detail'),
     'permissionPillDescription 未取当前档 detail');
-  const viewTab = chain(text, '.key(key).height(25)');
+  const viewTab = chain(text, '.key(key).height(26)');
   need('A11Y', viewTab.includes('.accessibilityText(label).accessibilitySelected(this.showTrajectory === trajectory)'),
     '视图页签 accessibilityText/Selected 回退');
   for (const [label, needle] of [
@@ -404,6 +404,47 @@ export function judge(src) {
     '会话头预设胶囊窄宽 maxWidth 回退（仅允许胶囊按 460 收窄）');
   need('HEAD', text.includes('ConversationRoot.module.css:178'),
     '会话头窄宽真源注释缺失（ConversationRoot.module.css:178 @container）');
+
+  // ---------- I2. 会话头页签行 / More / 面包屑静态态（r634-header，WebUI ConversationRoot.module.css） ----------
+  const tabsRow = methodBody(text, 'private ConversationTabs(');
+  const viewTabBody = methodBody(text, 'private ViewTab(');
+  need('HEAD', tabsRow.includes('Row({ space: 20 }) {') && tabsRow.includes('Row({ space: 32 }) {') &&
+    (tabsRow.match(/\.alignItems\(VerticalAlign\.Top\)/g) || []).length >= 2,
+    '页签行列间距回退（.tabs 20 / .viewTabs 32，均顶部对齐）');
+  need('HEAD', viewTabBody.includes("$r('app.color.desktop_surface_label_tertiary')") &&
+    !viewTabBody.includes('sys.color.font_tertiary') &&
+    viewTabBody.includes('.height(26).padding({ bottom: 8 })') &&
+    viewTabBody.includes('radius: { bottomLeft: 2, bottomRight: 2 }'),
+    '页签静态态回退（未激活 label-tertiary；下划线应在文字底边、圆角 2）');
+  const viewsMore = controlChain(text, ".key('desktopConversationViewsMore')");
+  need('HEAD', viewsMore.includes('this.trajectoryInMenu() && this.showTrajectory ?\n' +
+      "              $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_surface_label_secondary')"),
+    '更多视图图标色回退（label-secondary / 菜单内含当前轨迹视图时 state-business-primary）');
+  need('HEAD', viewsMore.includes('.hoverEffect(HoverEffect.None)') &&
+    viewsMore.includes("this.viewMenuOpen || (this.hoverPointer && this.hoveredControl === 'headerViewsMore') ?\n" +
+      "            $r('app.color.desktop_surface_hover') : Color.Transparent") &&
+    viewsMore.includes(".onHover((hovered: boolean): void => { this.controlHover('headerViewsMore', hovered); })"),
+    '更多视图缺 hover/open 受控铺底（interactive-bg-hover）');
+  need('HEAD', viewsMore.includes('.bindMenu(this.viewMenuOpen, this.viewMenu(), this.viewMenuOptions())') &&
+    viewsMore.includes('this.viewMenuOpen = !this.viewMenuOpen;') &&
+    methodBody(text, 'private viewMenuOptions(').includes('options.onDisappear = (): void => { if (this.viewMenuOpen) { this.viewMenuOpen = false; } };') &&
+    methodBody(text, 'private selectView(').includes('this.viewMenuOpen = false;'),
+    '更多视图受控菜单回退（aria-expanded 打开态 / 关闭复位）');
+  need('HEAD', methodBody(text, 'private onSnapshotChanged(').includes(
+    '      this.showTrajectory = this.developerTools && this.preferredTrajectory(id);\n      this.viewMenuOpen = false;\n'),
+    '更多视图展开态未在切换会话时复位（onSnapshotChanged）');
+  need('HEAD', methodBody(text, 'private codingToolsChanged(').includes(
+    'if (!this.developerTools) { this.viewMenuOpen = false; }'),
+    '更多视图展开态未在关闭开发者工具时复位（codingToolsChanged）');
+  const crumb = controlChain(text, ".key('desktopSubagentParent')");
+  need('HEAD', crumb.includes('Text(this.subagentParentTitle()).fontSize(Fs.SECONDARY).lineHeight(20)') &&
+    crumb.includes("$r('app.color.desktop_surface_label_tertiary')") &&
+    crumb.includes('.borderRadius(Radius.M)') && crumb.includes('.padding({ left: 8, right: 8 })') &&
+    crumb.includes(".onHover((hovered: boolean): void => { this.controlHover('subagentParentCrumb', hovered); })"),
+    '父会话面包屑静态态回退（14/20 label-tertiary、r12、8 内距、受控 hover）');
+  need('HEAD', text.includes("Text(this.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(20)\n" +
+    "            .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)"),
+    '当前会话标题未用 label-primary 令牌');
 
   // ---------- J. 性能/窄状态不回退（R8-3 / R9-4 仅校验存在性，不改其逻辑） ----------
   need('PERF', text.includes("@Prop @Watch('onLiveSnapshotChanged') live: DesktopConversationLiveSnapshot | undefined = undefined;") &&
@@ -758,7 +799,47 @@ function main() {
     { name: '权限菜单选择绕过 consent 守卫',
       mutate: s => s.replace('onChoose: (): void => { this.chooseFooterPermission(owner, version, row.value); }',
         'onChoose: (): void => { this.onPermission(row.value); }'),
-      expect: /权限菜单选择绕过 chooseFooterPermission/ }
+      expect: /权限菜单选择绕过 chooseFooterPermission/ },
+    { name: 'r634 页签行退回单层 gap 32',
+      mutate: s => s.replace('    Row({ space: 20 }) {\n      Row({ space: 32 }) {', '    Row({ space: 32 }) {\n      Row({ space: 32 }) {'),
+      expect: /页签行列间距回退/ },
+    { name: 'r634 页签下划线退回按钮整体底边',
+      mutate: s => s.replace("        .height(26).padding({ bottom: 8 })\n", ''),
+      expect: /页签静态态回退/ },
+    { name: 'r634 未激活页签退回系统色',
+      mutate: s => s.replace("$r('app.color.desktop_surface_label_tertiary'))\n        .height(26).padding({ bottom: 8 })",
+        "$r('sys.color.font_tertiary'))\n        .height(26).padding({ bottom: 8 })"),
+      expect: /页签静态态回退/ },
+    { name: 'r634 More 退回非受控菜单',
+      mutate: s => s.replace('.bindMenu(this.viewMenuOpen, this.viewMenu(), this.viewMenuOptions())',
+        '.bindMenu(this.viewMenu(), desktopMenuOptions(Placement.BottomLeft))'),
+      expect: /更多视图受控菜单回退/ },
+    { name: 'r634 More 缺 hover/open 铺底',
+      mutate: s => s.replace("          .backgroundColor(this.viewMenuOpen || (this.hoverPointer && this.hoveredControl === 'headerViewsMore') ?\n            $r('app.color.desktop_surface_hover') : Color.Transparent)\n", ''),
+      expect: /更多视图缺 hover\/open 受控铺底/ },
+    { name: 'r634 More 关闭未复位展开态',
+      mutate: s => s.replace('    this.stopSequence.reset();\n    this.viewMenuOpen = false;\n', '    this.stopSequence.reset();\n'),
+      expect: /更多视图受控菜单回退/ },
+    { name: 'r634 父级面包屑退回 13 号字',
+      mutate: s => s.replace('Text(this.subagentParentTitle()).fontSize(Fs.SECONDARY).lineHeight(20).maxLines(1)',
+        'Text(this.subagentParentTitle()).fontSize(Fs.COMPACT).maxLines(1)'),
+      expect: /父会话面包屑静态态回退/ },
+    { name: 'r634 当前标题退回系统主色',
+      mutate: s => s.replace("Text(this.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(20)\n            .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)",
+        "Text(this.title).fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium).lineHeight(20)\n            .fontColor($r('sys.color.font_primary')).maxLines(1)"),
+      expect: /当前会话标题未用 label-primary 令牌/ },
+    { name: 'r642 切会话未复位更多视图展开态',
+      mutate: s => s.replace('      this.showTrajectory = this.developerTools && this.preferredTrajectory(id);\n      this.viewMenuOpen = false;\n',
+        '      this.showTrajectory = this.developerTools && this.preferredTrajectory(id);\n'),
+      expect: /更多视图展开态未在切换会话时复位/ },
+    { name: 'r642 关闭开发者工具未复位更多视图展开态',
+      mutate: s => s.replace('    if (!this.developerTools) { this.viewMenuOpen = false; }\n', ''),
+      expect: /更多视图展开态未在关闭开发者工具时复位/ },
+    { name: 'r642 页签指示条退回 25 行内绘制',
+      mutate: s => s.replace('        .height(26).padding({ bottom: 8 })\n', '        .padding({ bottom: 7 })\n')
+        .replace('    }.key(key).height(26).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)\n',
+          '    }.key(key).height(25).padding({ left: 10, right: 10 }).backgroundColor(Color.Transparent)\n'),
+      expect: /页签静态态回退/ }
   ];
 
   let missed = 0;

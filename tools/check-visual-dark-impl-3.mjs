@@ -331,7 +331,9 @@ function judge(t) {
     absent('fileSearch', 'sys.color.comp_divider', 'FileSearchSettings 不得残留系统 comp_divider');
     absent('fileSearch', 'sys.color.brand', 'FileSearchSettings 不得残留 sys.color.brand');
 
-    need('files', ".fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))", '文件失败说明 label-tertiary');
+    needRe('files',
+      /private FileNote\(row: DesktopFileNavigatorRow\) \{[\s\S]{0,260}?\.fontSize\(Fs\.CAPTION\)\.lineHeight\(DESKTOP_TYPE_BADGE_LINE\)\s*\n\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
+      '文件提示行（含失败说明）label-tertiary');
     need('files', "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')",
       '分隔预览提示 warn-label');
     need('files', ".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
@@ -446,6 +448,8 @@ if (process.argv.includes('--self-test')) {
     ['mic', (t) => t.replace("Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_error_primary'))", "Text($r('app.string.desktop_voice_device_lost')).key('desktopVoiceMicrophoneUnavailable')\n          .fontSize(Fs.CAPTION).fontColor($r('app.color.workspace_status_error'))"), /设备不可用提示|不得残留 workspace_status_error/],
     ['files', (t) => t.replace(".width('100%').padding(16).backgroundColor($r('app.color.desktop_surface_warn_tertiary'))", ".width('100%').padding(16)"), /分隔\/工作簿问题块 warning 底/],
     ['files', (t) => t.replace("Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_warn_label')).width('100%')", "Text(this.delimitedNotice()).fontSize(Fs.COMPACT).fontColor($r('sys.color.warning')).width('100%')"), /分隔预览提示/],
+    ['files', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_tertiary'))\n      .width('100%')\n      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })", ".fontColor($r('app.color.desktop_surface_label_secondary'))\n      .width('100%')\n      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })"), /文件提示行（含失败说明）label-tertiary/],
+    ['files', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_tertiary'))\n      .width('100%')\n      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })", ".fontColor(row.note === 'failed' ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))\n      .width('100%')\n      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })"), /文件提示行（含失败说明）label-tertiary/],
     ['schedule', (t) => t.replace(".fontColor(selected ? $r('app.color.desktop_state_business_primary') : $r('sys.color.font_tertiary'))", ".fontColor(selected ? $r('sys.color.brand') : $r('sys.color.font_secondary'))"), /日程页签选中/],
     ['schedule', (t) => t.replace(".backgroundColor(this.filter === item || this.filterHover === item ?\n              $r('app.color.desktop_surface_hover') : Color.Transparent)", ".backgroundColor(this.filter === item ? $r('sys.color.comp_background_tertiary') : Color.Transparent)"), /日程筛选页签选中底/],
   ];

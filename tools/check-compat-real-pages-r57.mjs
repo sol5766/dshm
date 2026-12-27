@@ -2947,6 +2947,94 @@ function testVisibleA11yLabels(compatSrc, core, problems) {
   ui.dispose();
 }
 
+function testPlainStatusText(compatSrc, clientSrc, core, problems) {
+  const fail = (msg) => problems.push('[NOTICE-PLAIN] ' + msg);
+  const embedded = extractEmbedded(clientSrc);
+  if (!embedded.ok) {
+    fail('client.js 内嵌生产桥缺失: ' + embedded.reason);
+    return;
+  }
+  const scenarios = [['compat-ui', compatSrc], ['client-embedded', embedded.text]];
+  for (const [label, source] of scenarios) {
+    const api = loadCompatModule(source);
+    api.configureWireProjection({ checkboxAsSwitch: true });
+    const env = createFakeEnv();
+    const { el } = env;
+    const styled = (node, style) => { node.style = style; return node; };
+    const plain = {
+      fontSize: '12px', lineHeight: '17px', color: 'rgb(128, 132, 144)',
+      backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'none', boxShadow: 'none',
+      borderTopWidth: '0px', borderRightWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px',
+      borderRadius: '0px', paddingTop: '0px', paddingRight: '0px', paddingBottom: '0px', paddingLeft: '0px'
+    };
+    const status = styled(el('p', { role: 'status' }, ['已连接']), plain);
+    const note = styled(el('p', { role: 'note' }, ['提示文本']), plain);
+    const alert = styled(el('p', { role: 'alert' }, ['失败原因']), { ...plain, color: 'rgb(236, 19, 19)' });
+    const alertDescribed = styled(el('p', { role: 'alert', title: '错误码 E42' }, ['加载失败']), { ...plain, color: 'rgb(236, 19, 19)' });
+    const live = styled(el('p', { 'aria-live': 'polite' }, ['后台更新']), plain);
+    const statusDescribed = styled(el('p', { role: 'status', title: '更新于 10:00' }, ['已同步']), plain);
+    const nested = styled(el('div', { role: 'status' }, [el('span', {}, ['嵌套状态'])]), plain);
+    const card = styled(el('div', { role: 'status' }, ['保存成功']), {
+      ...plain, backgroundColor: 'rgb(255, 244, 229)',
+      paddingLeft: '12px', paddingRight: '12px', paddingTop: '10px', paddingBottom: '10px',
+      borderTopLeftRadius: '12px', borderTopRightRadius: '12px',
+      borderBottomLeftRadius: '12px', borderBottomRightRadius: '12px',
+      borderTopWidth: '1px', borderRightWidth: '1px', borderBottomWidth: '1px', borderLeftWidth: '1px'
+    });
+    const root = env.setRoot(el('div', {}, [status, note, alert, alertDescribed, live, statusDescribed, nested, card]));
+    const ui = env.makeUi(api, true);
+    ui.subscribe({ surfaceId: SURFACE_ID, generation: 1, nativeLayout: true });
+    const message = env.pushed.find((item) => item && item.type === 'tree');
+    if (!message || message.status !== 'ready') {
+      fail(label + ' plain-status fixture 应 ready，实际 ' + (message ? message.status + '/' + message.reason : 'missing'));
+      ui.dispose();
+      continue;
+    }
+    const findNode = (text) => message.nodes.find((node) => node.text === text || node.label === text);
+    const statusNode = findNode('已连接');
+    if (!statusNode || statusNode.kind !== 'notice') fail(label + ' 无卡片样式 role=status 必须保留 notice 语义，实际 ' + (statusNode && statusNode.kind));
+    else if (statusNode.visual?.tone !== 'muted' || statusNode.visual?.size !== 12) fail(label + ' role=status 应为内联 muted/12px，实际 ' + JSON.stringify(statusNode.visual));
+    const noteNode = findNode('提示文本');
+    if (!noteNode || noteNode.kind !== 'notice') fail(label + ' 无卡片样式 role=note 必须保留 notice 语义，实际 ' + (noteNode && noteNode.kind));
+    else if (noteNode.visual?.size !== 12 || noteNode.visual?.tone === undefined) fail(label + ' role=note 应带内联 visual，实际 ' + JSON.stringify(noteNode.visual));
+    const alertNode = findNode('失败原因');
+    if (!alertNode || alertNode.kind !== 'error') fail(label + ' role=alert 必须保留 error 语义，实际 ' + (alertNode && alertNode.kind));
+    else if (alertNode.visual?.tone !== undefined || alertNode.visual?.size !== undefined) fail(label + ' role=alert 不得带内联 visual，必须保留 error 恢复模板，实际 ' + JSON.stringify(alertNode.visual));
+    const alertDescribedNode = findNode('加载失败');
+    if (!alertDescribedNode || alertDescribedNode.kind !== 'error' || alertDescribedNode.description !== '错误码 E42') fail(label + ' role=alert 的 description 必须保留，实际 ' + JSON.stringify(alertDescribedNode));
+    else if (alertDescribedNode.visual !== undefined) fail(label + ' 带 description 的 role=alert 不得带 visual，实际 ' + JSON.stringify(alertDescribedNode.visual));
+    const liveNode = findNode('后台更新');
+    if (!liveNode || liveNode.kind !== 'notice') fail(label + ' aria-live=polite 必须保留 notice 语义，实际 ' + (liveNode && liveNode.kind));
+    else if (liveNode.visual?.size !== 12 || liveNode.visual?.tone === undefined) fail(label + ' aria-live=polite 应带内联 visual，实际 ' + JSON.stringify(liveNode.visual));
+    const describedNode = findNode('已同步');
+    if (!describedNode || describedNode.kind !== 'notice' || describedNode.description !== '更新于 10:00') fail(label + ' notice 的 description 必须保留，实际 ' + JSON.stringify(describedNode));
+    else if (describedNode.visual?.tone !== 'muted') fail(label + ' 带 description 的 notice 仍应内联 muted，实际 ' + JSON.stringify(describedNode.visual));
+    const nestedNode = findNode('嵌套状态');
+    if (!nestedNode || nestedNode.kind !== 'notice') fail(label + ' 嵌套 role=status 必须保留 notice 语义，实际 ' + (nestedNode && nestedNode.kind));
+    else if (nestedNode.visual !== undefined) fail(label + ' 带子元素的 role=status 不得内联，实际 ' + JSON.stringify(nestedNode.visual));
+    const cardNode = findNode('保存成功');
+    if (!cardNode || cardNode.kind !== 'notice') fail(label + ' 有底色/内边距/圆角的 status 必须是 notice，实际 ' + (cardNode && cardNode.kind));
+    else if (cardNode.visual?.tone !== undefined) fail(label + ' 卡片型 status 不应带内联 tone，实际 ' + JSON.stringify(cardNode.visual));
+    const { out } = acceptProjectedTree(core, message);
+    if (!out.mirrored) fail(label + ' coordinator 应接受 plain status 树');
+    else {
+      const projected = out.tree.nodes.find((node) => node.label === '已连接');
+      if (!projected || projected.kind !== 'notice' || projected.visual?.tone !== 'muted' || projected.visual?.size !== 12) {
+        fail(label + ' ArkUI 协议应保留 notice + 内联 muted/12px，实际 ' + JSON.stringify(projected));
+      }
+      const projectedAlert = out.tree.nodes.find((node) => node.label === '失败原因');
+      if (!projectedAlert || projectedAlert.kind !== 'error' || projectedAlert.visual !== undefined) {
+        fail(label + ' ArkUI 协议 error 不得携带内联 visual，实际 ' + JSON.stringify(projectedAlert));
+      }
+      const projectedDescribed = out.tree.nodes.find((node) => node.label === '已同步');
+      if (!projectedDescribed || projectedDescribed.kind !== 'notice' || projectedDescribed.description !== '更新于 10:00') {
+        fail(label + ' ArkUI 协议 notice 必须保留 description，实际 ' + JSON.stringify(projectedDescribed));
+      }
+    }
+    ui.dispose();
+  }
+}
+
 function validate(src) {
   const problems = [];
   try {
@@ -2954,6 +3042,7 @@ function validate(src) {
     const core = loadCore(src.coordinator, src.protocol);
     testHooksFixture(src.compatUi, core, problems);
     try { testVisibleA11yLabels(src.compatUi, core, problems); } catch (error) { problems.push('[A11Y-LABEL] ' + error.stack); }
+    try { testPlainStatusText(src.compatUi, src.client, core, problems); } catch (error) { problems.push('[NOTICE-PLAIN] ' + error.stack); }
     try { testNativeLayout(src.compatUi, core); } catch (error) { problems.push('[LAYOUT] ' + error.stack); }
     testControlHeights(src.compatUi, core, problems);
     try { testActionVisibility(src.compatUi, core); } catch (error) { problems.push('[VISIBILITY] ' + error.stack); }
@@ -3128,6 +3217,14 @@ const SELF_TEST_ARMS = [
     s.client = s.client.replace(
       '__DSHM_COMPAT_UI_MODULE__.configureWireProjection({ checkboxAsSwitch: true });',
       '__DSHM_COMPAT_UI_MODULE__.configureWireProjection({ checkboxAsSwitch: false });');
+  }],
+  ['plain-status-card-regression', '[NOTICE-PLAIN]', (s) => {
+    s.compatUi = s.compatUi.replace(
+      "if (plainNoticeText(el, css)) {",
+      'if (false) {');
+    s.client = s.client.replace(
+      "if (plainNoticeText(el, css)) {",
+      'if (false) {');
   }],
   ['observer-drop-hidden', '[R55]', (s) => {
     for (const file of ['compatUi', 'client']) s[file] = s[file].replace("'hidden', 'open',", "'open',");

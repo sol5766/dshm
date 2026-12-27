@@ -9,6 +9,7 @@ import { DesktopFileCodeMatch, desktopFileCodeFind, desktopFileCodeSource } from
 import { DesktopFileCodeRegexOutcome, DesktopFileCodeRegexSearch } from './DesktopFileCodeRegexSearch';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_CODE_SIZE } from './DesktopTheme';
+import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { StartupFrameCallback } from '../common/DesktopStartup';
 import { Fs, HarmonyColor, Radius } from 'appstate';
 
@@ -132,13 +133,14 @@ export struct DesktopFileCodePreview {
   @State private viewWidth: number = 0;
   @State private codeWidth: number = 0;
   @State private numberWidth: number = 22;
+  @StorageProp('dshAppearanceMode') @Watch('onAppearanceChanged') private appearanceMode: string = 'system';
+  @State private darkCode: boolean = false;
   private readonly data: DesktopFileCodeData = new DesktopFileCodeData();
   private readonly vertical: Scroller = new Scroller();
   private readonly horizontal: Scroller = new Scroller();
   private highlighter?: DesktopMarkdownCodeHighlighter;
   private generation: number = 0;
   private mounted: boolean = false;
-  private darkCode: boolean = false;
   private copyTimer: number = -1;
   /** 上一次渲染用的正文/首行/语言：三者一致且新正文以旧正文开头时才走追加。 */
   private lastSource: string = '';
@@ -234,7 +236,11 @@ export struct DesktopFileCodePreview {
     }, 600);
   }
 
-  private isDark(): boolean {
+  private onAppearanceChanged(): void { this.refresh(); }
+
+  private resolveCodeDark(): boolean {
+    if (this.appearanceMode === 'dark') { return true; }
+    if (this.appearanceMode === 'light') { return false; }
     try {
       return this.getUIContext().getHostContext()?.resourceManager.getConfigurationSync().colorMode ===
         resourceManager.ColorMode.DARK;
@@ -287,7 +293,7 @@ export struct DesktopFileCodePreview {
       return;
     }
     const code = desktopFileCodeSource(this.source);
-    const dark = this.isDark();
+    const dark = this.resolveCodeDark();
     if (this.highlightSettled && this.lastOwnerKey === this.ownerKey && this.lastSource === code &&
       this.lastFirstLine === this.firstLine && this.lastLanguage === this.language &&
       this.lastCodeFamily === this.codeFamily && this.lastCodeSize === this.codeSize && this.darkCode === dark) {
@@ -350,7 +356,7 @@ export struct DesktopFileCodePreview {
   }
 
   private tokenColor(token: DesktopMarkdownCodeToken): ResourceColor {
-    return (this.darkCode ? token.dark : token.light) || $r('sys.color.font_primary');
+    return (this.darkCode ? token.dark : token.light) || $r('app.color.desktop_surface_label_primary');
   }
 
   /**
@@ -1061,7 +1067,7 @@ export struct DesktopFileCodePreview {
   private segmentColor(segment: DesktopFileCodeSegment): ResourceColor {
     if (!segment.selected && segment.match === 2) { return HarmonyColor.ON_BRAND_TEXT; }
     if (segment.token !== undefined) { return this.tokenColor(segment.token); }
-    return $r('sys.color.font_primary');
+    return $r('app.color.desktop_surface_label_primary');
   }
 
   private segmentFontStyle(segment: DesktopFileCodeSegment): FontStyle {
@@ -1219,23 +1225,21 @@ export struct DesktopFileCodePreview {
   @Builder
   private Toolbar() {
     // 基线：WebUI source/SourceBody.module.css `.toolbar`（padding 10 18 8 22、11/18 等宽语言标签）
-    // 与 `.action`（24×24、radius-sm、hover interactive-bg-hover）；颜色保留原生系统主题。
+    // 与 `.action`（24×24、radius-sm、label-secondary、仅 hover 换 interactive-bg-hover）。
     Row({ space: 12 }) {
       Text(this.language).key('desktopFileCodeLanguage').fontSize(Fs.MICRO).lineHeight(CODE_LANGUAGE_LINE_HEIGHT)
         .fontFamily(this.codeFamily).wordBreak(WordBreak.BREAK_WORD)
-        .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
+        .fontColor($r('app.color.desktop_surface_label_tertiary')).layoutWeight(1)
       Row({ space: 4 }) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_workspace_search_outline'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .colorFilter(this.findOpen || this.findButtonHovered ?
-              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter($r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFind').id(this.findToggleId()).width(24).height(24).padding(0).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find'))
           .accessibilitySelected(this.findOpen)
-          .backgroundColor(this.findOpen || this.findButtonHovered ?
-            $r('app.color.desktop_surface_hover') : Color.Transparent)
+          .backgroundColor(this.findButtonHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onFocus((): void => { this.lastFocusKey = 'toggle'; })
           .onClick((): void => { this.toggleFind(); })
           .onHover((hovered: boolean): void => { this.findButtonHovered = hovered; })
@@ -1243,7 +1247,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .colorFilter($r('sys.color.font_secondary'))
+            .colorFilter($r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeCopy').width(24).height(24).padding(0).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false).id(this.copyButtonId())
           .accessibilityText(this.copyLabel())
@@ -1257,6 +1261,29 @@ export struct DesktopFileCodePreview {
   }
 
   @Builder
+  private ReadOnlyNotices() {
+    if (this.hasMore || this.copyFailed || this.selectionLimited) {
+      Column() {
+        if (this.hasMore) {
+          Text($r('app.string.desktop_source_find_partial')).key('desktopFileCodeNoticePartial')
+            .width('100%').fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+            .fontColor($r('app.color.desktop_surface_label_secondary')).padding({ left: 16, right: 16, bottom: 8 })
+        }
+        if (this.copyFailed) {
+          Text($r('app.string.desktop_account_copy_failed')).key('desktopFileCodeNoticeCopyFailed')
+            .width('100%').fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+            .fontColor($r('app.color.desktop_surface_label_secondary')).padding({ left: 16, right: 16, bottom: 8 })
+        }
+        if (this.selectionLimited) {
+          Text($r('app.string.desktop_source_find_selection_limited')).key('desktopFileCodeSelectionLimited')
+            .width('100%').fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)
+            .fontColor($r('app.color.desktop_surface_label_secondary')).padding({ left: 16, right: 16, bottom: 8 })
+        }
+      }.width('100%')
+    }
+  }
+
+  @Builder
   private SourceLines(width: Length) {
     List({ scroller: this.vertical }) {
       LazyForEach(this.data, (line: DesktopFileCodeRow): void => {
@@ -1264,7 +1291,7 @@ export struct DesktopFileCodePreview {
           Row({ space: 16 }) {
             Text(String(line.number)).key('desktopFileCodeNumber-' + line.number).width(this.numberWidth)
               .fontSize(this.codeSize).fontFamily(this.codeFamily).lineHeight(this.codeLineHeight()).textAlign(TextAlign.End)
-              .fontColor($r('sys.color.font_tertiary'))
+              .fontColor($r('app.color.desktop_surface_label_tertiary'))
             Text() {
               ForEach(this.lineSegments(line), (segment: DesktopFileCodeSegment): void => {
                 Span(segment.text).fontColor(this.segmentColor(segment))
@@ -1274,7 +1301,7 @@ export struct DesktopFileCodePreview {
               }, (segment: DesktopFileCodeSegment, index: number): string =>
                 String(index) + ':' + segment.match + ':' + (segment.selected ? '1' : '0') + ':' + segment.text)
             }.key('desktopFileCodeLine-' + line.number).layoutWeight(1).fontSize(this.codeSize).fontFamily(this.codeFamily)
-              .lineHeight(this.codeLineHeight()).fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.LocalDevice)
+              .lineHeight(this.codeLineHeight()).fontColor($r('app.color.desktop_surface_label_primary')).copyOption(CopyOptions.LocalDevice)
               .maxLines(this.wrap ? 0x7fffffff : 1)
               .wordBreak(this.wrap ? WordBreak.BREAK_ALL : WordBreak.NORMAL)
               .onTouch((event: TouchEvent): void => { this.handleSourceTouch(event); })
@@ -1296,7 +1323,6 @@ export struct DesktopFileCodePreview {
 
   private findLimitNotice(): ResourceStr {
     if (this.findTruncated) { return $r('app.string.desktop_source_find_limited'); }
-    if (this.hasMore) { return $r('app.string.desktop_source_find_partial'); }
     return '';
   }
 
@@ -1326,7 +1352,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.desktop_source_find_regexp'))
             .fontSize(Fs.MICRO)
-            .fontColor(this.findRegexp ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .fontColor(this.findRegexp ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindRegexp').id(this.findRegexpId()).height(24).flexShrink(0)
           .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -1340,7 +1366,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.desktop_source_find_match_case'))
             .fontSize(Fs.MICRO)
-            .fontColor(this.findMatchCase ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .fontColor(this.findMatchCase ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindCase').id(this.findCaseId()).height(24).flexShrink(0)
           .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -1354,7 +1380,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.desktop_source_find_whole_word'))
             .fontSize(Fs.MICRO)
-            .fontColor(this.findWholeWord ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .fontColor(this.findWholeWord ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindWord').id(this.findWordId()).height(24).flexShrink(0)
           .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -1369,7 +1395,7 @@ export struct DesktopFileCodePreview {
           Text($r('app.string.desktop_source_find_select_all'))
             .fontSize(Fs.MICRO)
             .fontColor(this.selectionActive || this.findHover === 'select' ?
-              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+              $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindSelectAll').id(this.findSelectAllId()).height(24).flexShrink(0)
           .padding({ left: 6, right: 6 }).borderRadius(Radius.S)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -1386,7 +1412,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_queue_chevron_up_outline'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .colorFilter(this.findHover === 'prev' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.findHover === 'prev' ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindPrevious').id(this.findPrevId()).width(24).height(24).flexShrink(0).padding(0)
           .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_previous'))
@@ -1397,7 +1423,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_queue_chevron_down_outline'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .colorFilter(this.findHover === 'next' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.findHover === 'next' ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindNext').id(this.findNextId()).width(24).height(24).flexShrink(0).padding(0)
           .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_next'))
@@ -1408,7 +1434,7 @@ export struct DesktopFileCodePreview {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Image($r('app.media.dsh_dock_close'))
             .width(14).height(14).supportSvg2(true).draggable(false).accessibilityLevel('no')
-            .colorFilter(this.findHover === 'close' ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .colorFilter(this.findHover === 'close' ? $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_secondary'))
         }.key('desktopFileCodeFindClose').id(this.findCloseId()).width(24).height(24).flexShrink(0).padding(0)
           .borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityText($r('app.string.desktop_source_find_close'))
@@ -1417,15 +1443,15 @@ export struct DesktopFileCodePreview {
           .onHover((hovered: boolean): void => { this.findHover = hovered ? 'close' : ''; })
           .hoverEffect(HoverEffect.None)
       }.width('100%')
-      if (this.findQuery.length > 0 || this.findTruncated || this.hasMore) {
+      if (this.findQuery.length > 0 || this.findTruncated) {
         Row({ space: 8 }) {
           if (this.findQuery.length > 0) {
             Text(this.findStatus()).key('desktopFileCodeFindStatus').fontSize(Fs.MICRO)
-              .fontColor($r('sys.color.font_secondary'))
+              .fontColor($r('app.color.desktop_surface_label_secondary'))
           }
-          if (this.findTruncated || this.hasMore) {
+          if (this.findTruncated) {
             Text(this.findLimitNotice()).key('desktopFileCodeFindNotice').fontSize(Fs.MICRO)
-              .fontColor($r('sys.color.font_tertiary')).layoutWeight(1)
+              .fontColor($r('app.color.desktop_surface_label_secondary')).layoutWeight(1)
           }
         }.width('100%')
       }
@@ -1435,21 +1461,16 @@ export struct DesktopFileCodePreview {
           if (this.selectionActive) {
             Text($r('app.string.desktop_source_find_selected_count', this.selectionCount))
               .key('desktopFileCodeSelectionCount').fontSize(Fs.MICRO)
-              .fontColor($r('sys.color.font_secondary'))
-          }
-          if (this.selectionLimited) {
-            Text($r('app.string.desktop_source_find_selection_limited'))
-              .key('desktopFileCodeSelectionLimited').fontSize(Fs.MICRO)
-              .fontColor($r('sys.color.font_tertiary'))
+              .fontColor($r('app.color.desktop_surface_label_secondary'))
           }
           if (this.selectionCopyState === 'copied') {
             Text($r('app.string.desktop_source_find_selection_copied'))
               .key('desktopFileCodeSelectionCopied').fontSize(Fs.MICRO)
-              .fontColor($r('sys.color.font_secondary'))
+              .fontColor($r('app.color.desktop_surface_label_secondary'))
           } else if (this.selectionCopyState === 'failed') {
             Text($r('app.string.desktop_source_find_selection_copy_failed'))
               .key('desktopFileCodeSelectionCopyFailed').fontSize(Fs.MICRO)
-              .fontColor($r('sys.color.font_secondary'))
+              .fontColor($r('app.color.desktop_surface_label_secondary'))
           }
         }.width('100%')
       }
@@ -1461,24 +1482,28 @@ export struct DesktopFileCodePreview {
   }
 
   build() {
-    Column() {
-      this.Toolbar()
-      Stack({ alignContent: Alignment.TopEnd }) {
-        if (this.wrap) {
-          this.SourceLines('100%')
-        } else {
-          Scroll(this.horizontal) {
-            this.SourceLines(Math.max(this.viewWidth, this.codeWidth))
-          }.key('desktopFileCodeHorizontal').width('100%').height('100%').scrollable(ScrollDirection.Horizontal)
-            .fadingEdge(true)
-            .align(Alignment.TopStart).scrollBar(BarState.Auto)
-        }
-        if (this.findOpen) {
-          this.FindPanel()
-        }
-      }.width('100%').height('100%').layoutWeight(1).clip(true)
-    }.key('desktopFileCodePreview').width('100%').height('100%')
-      .onAreaChange((_old: Area, area: Area): void => { this.viewWidth = Number(area.width); })
-      .onKeyEvent((event: KeyEvent): boolean => this.previewKey(event))
+    WithTheme({ colorMode: this.darkCode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      Column() {
+        this.Toolbar()
+        this.ReadOnlyNotices()
+        Stack({ alignContent: Alignment.TopEnd }) {
+          if (this.wrap) {
+            this.SourceLines('100%')
+          } else {
+            Scroll(this.horizontal) {
+              this.SourceLines(Math.max(this.viewWidth, this.codeWidth))
+            }.key('desktopFileCodeHorizontal').width('100%').height('100%').scrollable(ScrollDirection.Horizontal)
+              .fadingEdge(true)
+              .align(Alignment.TopStart).scrollBar(BarState.Auto)
+          }
+          if (this.findOpen) {
+            this.FindPanel()
+          }
+        }.width('100%').height('100%').layoutWeight(1).clip(true)
+      }.key('desktopFileCodePreview').width('100%').height('100%')
+        .backgroundColor($r('app.color.workspace_canvas'))
+        .onAreaChange((_old: Area, area: Area): void => { this.viewWidth = Number(area.width); })
+        .onKeyEvent((event: KeyEvent): boolean => this.previewKey(event))
+    }
   }
 }

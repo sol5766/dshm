@@ -362,7 +362,7 @@ const CHECKS = [
     verify: (s) => hasAll(s.settings, [
       ".colorFilter(this.helpHoverField === field || this.subagentHelp === field ?\n          $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))",
       "if (hovered) { this.helpHoverField = field; }",
-      "if (!event.isVisible && this.subagentHelp === field) { this.subagentHelp = ''; this.helpHoverField = ''; }",
+      "if (namespace === SUBAGENT_SETTINGS && this.subagentHelp === field) {\n        this.LimitExplanation(field)\n      }",
       '}).hoverEffect(HoverEffect.None)'
     ]),
     from: "$r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))",
@@ -445,6 +445,52 @@ const CHECKS = [
     ]),
     from: ".switchStyle(desktopGeneralSwitchStyle(this.subagentAuthorization().enabled))",
     to: ".switchStyle(desktopGeneralSwitchStyle(false))"
+  },
+  {
+    id: 'settings-limit-help-inline',
+    message: '插件设置：子代理限制说明内联完整连续展示（maxDepth 三段 + maxActive 一段，12/19.2 secondary），不拆本地化字符串、不重建固定表',
+    file: 'settings',
+    verify: (s) => {
+      const explain = block(s.settings, 'private LimitExplanation(field: string) {', '  @Builder\n  private LimitHelp(');
+      const helpButton = block(s.settings, 'private LimitHelp(field: string, label: ResourceStr) {', '  private resetFieldKey(');
+      return explain.length > 0 && helpButton.length > 0 &&
+        explain.includes("Text($r('app.string.desktop_plugin_settings_limit_max_depth')).fontSize(Fs.CAPTION)") &&
+        explain.includes("Text($r('app.string.desktop_plugin_settings_limit_max_depth_values')).fontSize(Fs.CAPTION)") &&
+        explain.includes("Text($r('app.string.desktop_plugin_settings_limit_tool_override')).fontSize(Fs.CAPTION)") &&
+        explain.includes("Text($r('app.string.desktop_plugin_settings_limit_max_active')).fontSize(Fs.CAPTION)") &&
+        (explain.match(/\.lineHeight\(SETTINGS_HELP_LINE\)/g) || []).length === 4 &&
+        (explain.match(/\.fontColor\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/g) || []).length === 4 &&
+        explain.includes(".padding({ top: 10 })") &&
+        !explain.includes('ForEach(') && !explain.includes('.split(') && !explain.includes('limitDepth') &&
+        !helpButton.includes('bindPopup') && helpButton.includes("}).hoverEffect(HoverEffect.None)") &&
+        s.settings.includes("if (namespace === SUBAGENT_SETTINGS && this.subagentHelp === field) {\n        this.LimitExplanation(field)\n      }");
+    },
+    from: "Text($r('app.string.desktop_plugin_settings_limit_max_depth_values')).fontSize(Fs.CAPTION)",
+    to: "Text($r('app.string.desktop_plugin_settings_limit_max_depth')).fontSize(Fs.CAPTION)"
+  },
+  {
+    id: 'settings-disabled-and-selector-metrics',
+    message: '插件设置：重置钮 12/18 仅启用态 hover、禁用不降透明不改字色；自动搜索提示 12/18 tertiary；子代理默认模型行 16/6 + 12 呼吸、选择器 padding12/60% 上限',
+    file: 'settings',
+    verify: (s) => {
+      const reset = block(s.settings, "Button($r('app.string.desktop_shell_settings_reset'), { buttonStyle: ButtonStyleMode.TEXTUAL })", "      }.width('100%')\n      TextInput(");
+      const autoHint = block(s.settings, "if (capability === 'search' && this.automaticWebSearch()) {", "} else if (this.providerDescription(capability, field) !== '') {");
+      return reset.length > 0 && autoHint.length > 0 &&
+        reset.includes(".fontSize(Fs.CAPTION).enabled(this.canEdit())") &&
+        reset.includes(".fontColor(this.canEdit() && this.resetHoverField === this.resetFieldKey(namespace, field) ?\n              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))\n            .opacity(1)") &&
+        reset.includes("if (hovered && this.canEdit()) { this.resetHoverField = key; }") &&
+        reset.includes(".type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)") &&
+        !reset.includes('.opacity(0.4)') &&
+        autoHint.includes(".fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('sys.color.font_tertiary')).width('100%')") &&
+        s.settings.includes("Row({ space: 16 }) {\n        Column({ space: 6 }) {\n          Text($r('app.string.desktop_plugin_settings_subagent_default_model')).fontSize(Fs.COMPACT)\n            .lineHeight(Fs.COMPACT * Lh.BODY)") &&
+        s.settings.includes("}.alignItems(HorizontalAlign.Start).layoutWeight(1).padding({ top: 12, bottom: 12 })") &&
+        s.settings.includes("Row({ space: 8 }) {\n            Text(this.defaultModelLabel()).fontSize(Fs.COMPACT).lineHeight(Fs.COMPACT * Lh.BODY).maxLines(1)") &&
+        s.settings.includes(".height(34).padding({ left: 12, right: 12 })") &&
+        s.settings.includes(".constraintSize({ maxWidth: '60%' }).borderRadius(Radius.M)") &&
+        !s.settings.includes("maxWidth: 260");
+    },
+    from: ".type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)",
+    to: ".type(ButtonType.Normal).borderRadius(Radius.M).height(28)"
   },
   {
     id: 'discover-card-title-overflow',

@@ -117,6 +117,7 @@ export function judge(files) {
     searchBar: sliceRegion(pane, 'private SearchBar()', 'private EmptyHintPopup()'),
     decoration: sliceRegion(pane, 'private FileLineDecoration(', 'private FileLine('),
     fileLine: sliceRegion(pane, 'private FileLine(', 'private FileNote('),
+    fileNote: sliceRegion(pane, 'private FileNote(', 'private noteLabel('),
     navContents: sliceRegion(pane, 'private FileNavigatorContents()', 'private PreviewNavigatorResize()'),
     previewNav: sliceRegion(pane, 'private PreviewWithNavigator()', 'build()'),
     build: pane.slice(pane.indexOf('build() {')),
@@ -215,8 +216,11 @@ export function judge(files) {
 
   // 七、hidden / other 行墨色与搜索命中 business 令牌
   expect(problems, 'helper', regions.helpers,
-    /private fileRowInk\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n?\s*if \(!row\.openable\) \{ return \$r\('sys\.color\.font_tertiary'\); \}\s*\n?\s*return row\.name\.startsWith\('\.'\) \? \$r\('sys\.color\.font_secondary'\) : \$r\('sys\.color\.font_primary'\);/,
-    'other 不可打开行应为 font_tertiary（FileTree.module.css:96-101），hidden 行 font_secondary，其余 font_primary（:90-94）');
+    /private fileRowInk\(row: DesktopFileNavigatorRow\): ResourceColor \{\s*\n?\s*if \(!row\.openable\) \{ return \$r\('app\.color\.desktop_surface_label_tertiary'\); \}\s*\n?\s*return \$r\('app\.color\.desktop_surface_label_primary'\);/,
+    'other 不可打开行应为 label-tertiary，其余行 label-primary（FileTree.module.css:90-101；FileNavigator 不写 meta.hidden）');
+  if (/fileRowInk[\s\S]{0,300}startsWith\('\.'\)/.test(regions.helpers)) {
+    problems.push('✗ 文件行墨色不得按点开头降级（FileNavigator workspaceEntries 不写 meta.hidden）');
+  }
   const inkCalls = (regions.decoration.match(/\.fontColor\(this\.fileRowInk\(row\)\)/g) || []).length;
   if (inkCalls < 2) {
     problems.push(`✗ FileLineDecoration 的搜索/普通两分支都应设置 fileRowInk(row)（当前 ${inkCalls} 处）`);
@@ -424,6 +428,30 @@ export function judge(files) {
     /this\.fileMenuRequestKey = '';\s*this\.fileMenuKeyboardModality = false;/,
     '取消/收尾菜单应重置键盘焦点可见态');
 
+  // 十二、R632 提示行、树滚动区顶部内边距与深层缩进上限
+  if (regions.fileNote === '') problems.push('✗ 找不到 FileNote 构建区');
+  expect(problems, 'FileNote', regions.fileNote,
+    /\.fontSize\(Fs\.CAPTION\)\.lineHeight\(DESKTOP_TYPE_BADGE_LINE\)\s*\n?\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
+    '提示行 12/DESKTOP_TYPE_BADGE_LINE label-tertiary（FileTree.module.css:109-114）');
+  if (/\.lineHeight\(\s*(?:16|18|20)\s*\)/.test(regions.fileNote)) {
+    problems.push('✗ FileNote 行高不得写裸值 16/18/20（应取 DESKTOP_TYPE_BADGE_LINE）');
+  }
+  expect(problems, 'DesktopFilesPane SurfaceTokens import', pane,
+    /import \{[^}]*\bDESKTOP_TYPE_BADGE_LINE\b[^}]*\} from '\.\/DesktopSurfaceTokens';/,
+    'FileNote 行高须从 DesktopSurfaceTokens 引入 DESKTOP_TYPE_BADGE_LINE');
+  expect(problems, 'FileNote', regions.fileNote,
+    /\.padding\(\{ left: 10 \+ Math\.min\(row\.depth, 8\) \* 22, right: 10, top: 3, bottom: 3 \}\)/,
+    '提示行 3/10 内边距、按层级缩进且保留 8 层上限（不额外 +22）');
+  if (regions.fileNote.includes('height(FILE_ROW_HEIGHT)') || regions.fileNote.includes('maxLines(')) {
+    problems.push('✗ FileNote 不应固定 30 高或截断 2 行（WebUI 提示行自然换行）');
+  }
+  expect(problems, 'FileLineDecoration', regions.decoration,
+    /Math\.min\(row\.depth, 8\) \* 22/,
+    '文件行缩进须保留 8 层上限，避免深层目录溢出挤掉标题与交互区域');
+  expect(problems, 'FileNavigatorContents', regions.navContents,
+    /List\(\{ scroller: this\.navigatorScroller \}\)[\s\S]*?\.width\('100%'\)\.layoutWeight\(1\)\.padding\(\{ top: 8, left: 8, right: 8, bottom: 8 \}\)/,
+    '树滚动区顶部/左右/底部 8 内边距（FilesBody.module.css:193）');
+
   return problems;
 }
 
@@ -492,12 +520,15 @@ const MUTANTS = [
       "return Color.Transparent;")],
   ['行按钮缺少 hoverEffect(None)',
     (t) => t.replace("}).hoverEffect(HoverEffect.None)\n      this.FileLineContent(row)", "})\n      this.FileLineContent(row)")],
-  ['hidden 行墨色丢失（恒主文字色）',
-    (t) => t.replace("return row.name.startsWith('.') ? $r('sys.color.font_secondary') : $r('sys.color.font_primary');",
-      "return $r('sys.color.font_primary');")],
+  ['点开头行误降 secondary（WebUI 不写 meta.hidden）',
+    (t) => t.replace("    return $r('app.color.desktop_surface_label_primary');",
+      "    return row.name.startsWith('.') ? $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_primary');")],
+  ['普通行墨色回退成 secondary',
+    (t) => t.replace("    return $r('app.color.desktop_surface_label_primary');",
+      "    return $r('app.color.desktop_surface_label_secondary');")],
   ['other 行墨色丢失（不可打开行回退主文字色）',
-    (t) => t.replace("if (!row.openable) { return $r('sys.color.font_tertiary'); }",
-      "if (!row.openable) { return $r('sys.color.font_primary'); }")],
+    (t) => t.replace("if (!row.openable) { return $r('app.color.desktop_surface_label_tertiary'); }",
+      "if (!row.openable) { return $r('app.color.desktop_surface_label_primary'); }")],
   ['搜索命中旧值 sys.color.brand',
     (t) => t.replace("Span(span.text).fontColor($r('app.color.desktop_state_business_primary'))",
       "Span(span.text).fontColor($r('sys.color.brand'))")],
@@ -550,6 +581,33 @@ const MUTANTS = [
       'this.showFileMenu(target, { x: 0, y: 0 });')],
   ['菜单内按键不切换键盘可见态',
     (t) => t.replace('this.fileMenuKeyboardModality = true; }', 'this.fileMenuKeyboardModality = false; }')],
+  ['R632 树滚动区顶部内边距丢失',
+    (t) => t.replace(".padding({ top: 8, left: 8, right: 8, bottom: 8 })",
+      ".padding({ left: 8, right: 8, bottom: 8 })")],
+  ['R632 行缩进去掉 8 层上限（深层溢出）',
+    (t) => t.replace('.height(FILE_ROW_HEIGHT).padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10 })',
+      '.height(FILE_ROW_HEIGHT).padding({ left: 10 + row.depth * 22, right: 10 })')],
+  ['R632 提示行去掉 8 层上限（深层溢出）',
+    (t) => t.replace('.padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })',
+      '.padding({ left: 10 + row.depth * 22, right: 10, top: 3, bottom: 3 })')],
+  ['R632 提示行缩进多一层 22',
+    (t) => t.replace('.padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })',
+      '.padding({ left: 10 + Math.min(row.depth, 8) * 22 + 22, right: 10, top: 3, bottom: 3 })')],
+  ['R632 提示行颜色回退 secondary',
+    (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_tertiary'))\n      .width('100%')",
+      ".fontColor($r('app.color.desktop_surface_label_secondary'))\n      .width('100%')")],
+  ['R632 提示行行高回退裸值 18',
+    (t) => t.replace('.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)',
+      '.fontSize(Fs.CAPTION).lineHeight(18)')],
+  ['R632 提示行行高误用 SMALL_LINE',
+    (t) => t.replace('.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)',
+      '.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)')],
+  ['R632 提示行丢失 BADGE_LINE 导入',
+    (t) => t.replace("import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';",
+      "import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';")],
+  ['R632 提示行固定 30 高回退',
+    (t) => t.replace(".width('100%')\n      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })",
+      ".width('100%').height(FILE_ROW_HEIGHT)\n      .padding({ left: 10 + Math.min(row.depth, 8) * 22, right: 10, top: 3, bottom: 3 })")],
 ];
 
 export function selfTest(files) {

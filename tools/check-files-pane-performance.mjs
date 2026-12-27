@@ -67,7 +67,7 @@ export function judge(files) {
     drawNavigator: sliceRegion(pane, 'private drawNavigator(view: DesktopFileNavigatorView): void {',
       'private restoreNavigatorScroll('),
     navList: sliceRegion(pane, 'List({ scroller: this.navigatorScroller }) {',
-      '.width(\'100%\').layoutWeight(1).padding({ left: 8, right: 8, bottom: 8 })'),
+      '.width(\'100%\').layoutWeight(1).padding({ top: 8, left: 8, right: 8, bottom: 8 })'),
     fileLine: sliceRegion(pane, 'private FileLine(row: DesktopFileNavigatorRow) {', 'private FileNote('),
     previewBody: sliceRegion(pane, 'private PreviewBody() {', 'private FileNavigatorContents()'),
   };
@@ -206,8 +206,8 @@ export function judge(files) {
     /\.focusable\(row\.openable\)\.tabIndex\(row\.openable \? 0 : -1\)\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/,
     'row.openable 焦点约束与 focusBox 丢失');
   expect(problems, 'helper', pane,
-    /if \(!row\.openable\) \{ return \$r\('sys\.color\.font_tertiary'\); \}/,
-    'other 不可打开行 tertiary 墨色丢失');
+    /if \(!row\.openable\) \{ return \$r\('app\.color\.desktop_surface_label_tertiary'\); \}/,
+    'other 不可打开行 label-tertiary 墨色丢失');
   expect(problems, 'helper', pane,
     /return this\.hoveredFileRow === row\.path \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent;/,
     '非当前行 hover 洗色丢失');
@@ -354,8 +354,8 @@ const MUTANTS = [
     (t) => t.replace('.focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusBox(desktopFocusBox()).focusOnTouch(false)',
       '.focusable(row.openable).tabIndex(row.openable ? 0 : -1).focusOnTouch(false)')],
   ['行为回退：other 行墨色回退主色',
-    (t) => t.replace("if (!row.openable) { return $r('sys.color.font_tertiary'); }",
-      "if (!row.openable) { return $r('sys.color.font_primary'); }")],
+    (t) => t.replace("if (!row.openable) { return $r('app.color.desktop_surface_label_tertiary'); }",
+      "if (!row.openable) { return $r('app.color.desktop_surface_label_primary'); }")],
   ['行为回退：行 hover 不再记录 hoveredFileRow',
     (t) => t.replace('if (hovered) { this.hoveredFileRow = row.path; }\n          else if (this.hoveredFileRow === row.path) { this.hoveredFileRow = \'\'; }',
       'if (hovered) { this.hoveredFileRow = \'\'; }')],

@@ -854,6 +854,27 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 		return css !== null && css !== undefined && Number(css.opacity) !== 0 && css.width === '20px' && css.height === '20px';
 	}
 
+	// Plain notice text (no card chrome) becomes inline native text; errors keep the recovery template.
+	function plainNoticeText(el, css) {
+		if (css === null || css === undefined || childElements(el).length !== 0 || clipText(el.textContent).length === 0) return false;
+		const rawFill = typeof css.backgroundColor === 'string' ? css.backgroundColor.trim().toLowerCase() : '';
+		if (rawFill.length > 0 && rawFill !== 'transparent') {
+			const fill = parseVisualColor(rawFill);
+			if (fill === null || fill.a > 0.001) return false;
+		}
+		if (typeof css.backgroundImage === 'string' && css.backgroundImage.length > 0 && css.backgroundImage !== 'none') return false;
+		const sides = ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'];
+		for (let i = 0; i < sides.length; i += 1) {
+			if (computedCssPx(css[sides[i]]) > 0) return false;
+		}
+		if (visualPx(css.borderTopLeftRadius) > 0 ||
+			visualPx(css.paddingLeft) > 0 || visualPx(css.paddingRight) > 0 ||
+			visualPx(css.paddingTop) > 0 || visualPx(css.paddingBottom) > 0) return false;
+		const shadow = typeof css.boxShadow === 'string' ? css.boxShadow.trim().toLowerCase() : '';
+		return shadow === '' || shadow === 'none';
+	}
+
+
 	// ArkUI sliders need a finite interval and a discrete, representable step grid.
 	function rangeFields(el) {
 		if (tagOf(el) !== 'input' || inputTypeOf(el) !== 'range' || isSecretInput(el, 'range') ||
@@ -1275,6 +1296,12 @@ const __DSHM_COMPAT_UI_MODULE__ = (function createCompatUiModule() {
 				else if (ink === 'brand') visual.tone = 'brand';
 				else if (fill) visual.tone = 'filled';
 				else if (!visualPx(css.borderTopWidth) || !visualColor(css.borderTopColor)) visual.tone = 'ghost';
+			}
+		} else if (kind === 'notice') {
+			if (plainNoticeText(el, css)) {
+				visual.tone = ink === 'secondary' || ink === 'muted' || ink === 'brand' || ink === 'danger' ? ink : 'primary';
+			} else {
+				return;
 			}
 		} else if (kind === 'text' || kind === 'heading') {
 			if (visualBadge(css)) {

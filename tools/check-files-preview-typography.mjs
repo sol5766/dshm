@@ -172,6 +172,47 @@ function judgeFileCodeWidthBehavior(fileCode, problems) {
   }
 }
 
+function judgeFileCodeThemeBehavior(fileCode, problems) {
+  const region = sliceRegion(fileCode, '  private resolveCodeDark(', '\n  private syncFindOwner(');
+  if (!region.includes('resolveCodeDark(')) {
+    problems.push('✗ DesktopFileCodePreview 找不到 resolveCodeDark');
+    return;
+  }
+  let Harness;
+  try {
+    const src = region.replace(/^[ \t]*(?:private|public|protected|static)[ \t]+/gm, '');
+    const sandbox = { resourceManager: { ColorMode: { DARK: 2, LIGHT: 0 } } };
+    Harness = runInNewContext(stripTypeScriptTypes('class __H {\n' + src + '\n}\n__H', { mode: 'strip' }), sandbox, { timeout: 1000 });
+  } catch (err) {
+    problems.push(`✗ DesktopFileCodePreview 主题行为无法执行：${err.message}`);
+    return;
+  }
+  const resolve = (appearanceMode, colorMode, throws) => {
+    const self = new Harness();
+    self.appearanceMode = appearanceMode;
+    self.getUIContext = () => ({ getHostContext: () => {
+      if (throws) throw new Error('config unavailable');
+      return { resourceManager: { getConfigurationSync: () => ({ colorMode }) } };
+    } });
+    return self.resolveCodeDark();
+  };
+  const cases = [
+    ['应用浅色覆盖系统深色', 'light', 2, false, false],
+    ['应用深色覆盖系统浅色', 'dark', 0, false, true],
+    ['跟随系统深色', 'system', 2, false, true],
+    ['跟随系统浅色', 'system', 0, false, false],
+    ['读取配置失败回退浅色', 'system', 2, true, false],
+  ];
+  for (const [name, appearance, colorMode, throws, want] of cases) {
+    let got;
+    try { got = resolve(appearance, colorMode, throws); } catch (err) {
+      problems.push(`✗ 代码预览主题行为 ${name} 抛错：${err.message}`);
+      continue;
+    }
+    if (got !== want) problems.push(`✗ 代码预览主题行为 ${name} 期望 ${want}，实际 ${got}`);
+  }
+}
+
 function judgeCodeFindModel(modelSource, problems) {
   if (!modelSource) {
     problems.push('✗ 缺少 ' + FILES.fileCodePreviewModel);
@@ -580,15 +621,30 @@ export function judge(sources) {
     expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
       /\.width\(24\)\.height\(24\)\.padding\(0\)\.borderRadius\(Radius\.S\)/,
       '复制钮应为 24×24、padding 0、Radius.S（SourceBody.module.css .action）');
+    expect(problems, 'DesktopFileCodePreview Toolbar language', codeToolbar,
+      /\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)\.layoutWeight\(1\)/,
+      '语言标签色应取 label-tertiary（SourceBody.module.css .language）');
+    expect(problems, 'DesktopFileCodePreview Toolbar find', codeToolbar,
+      /\.colorFilter\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)\s*\n?\s*\}\.key\('desktopFileCodeFind'\)/,
+      '查找钮图标色应稳定取 label-secondary（SourceBody.module.css .action）');
+    expect(problems, 'DesktopFileCodePreview Toolbar find', codeToolbar,
+      /\.backgroundColor\(this\.findButtonHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
+      '查找钮底色只由 hover 触发（SourceBody.module.css .action）');
+    if (/this\.findOpen \|\| this\.findButtonHovered/.test(codeToolbar)) {
+      problems.push('✗ DesktopFileCodePreview 查找钮仍按 findOpen 改色/改底（原版 .action 没有 open 态）');
+    }
     expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
-      /\.colorFilter\(\$r\('sys\.color\.font_secondary'\)\)/,
-      '复制钮图标色应稳定取 font_secondary');
+      /\.colorFilter\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)\s*\n?\s*\}\.key\('desktopFileCodeCopy'\)/,
+      '复制钮图标色应取 label-secondary（SourceBody.module.css .action）');
     expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
       /\.backgroundColor\(this\.copyHovered \? \$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/,
       '复制钮 hover 底应取 desktop_surface_hover（否则 Transparent）');
     expect(problems, 'DesktopFileCodePreview Toolbar copy', codeToolbar,
       /\.onHover\(\(hovered: boolean\): void => \{ this\.copyHovered = hovered; \}\)\s*\n?\s*\.hoverEffect\(HoverEffect\.None\)/,
       '复制钮应 set copyHovered 并显式 hoverEffect(HoverEffect.None)');
+    if (/sys\.color\.font_/.test(fileCode)) {
+      problems.push('✗ DesktopFileCodePreview 仍使用 sys.color.font_*（应统一取 desktop_surface_label_* 令牌）');
+    }
   }
   const findPanel = sliceRegion(fileCode, 'private FindPanel()', '\n  build()');
   expect(problems, 'DesktopFileCodePreview wrapped find options', findPanel,
@@ -600,6 +656,70 @@ export function judge(sources) {
   expect(problems, 'DesktopFileCodePreview hover reset', fileCode,
     /if \(!this\.shown\) \{[\s\S]*?this\.copyHovered = false;\s*this\.findButtonHovered = false;\s*return;\s*\}/,
     '隐藏预览时应复位 copyHovered（避免再显示时残留 hover 底）');
+  const readOnlySource = sliceRegion(fileCode, 'private SourceLines(', 'private findLimitNotice');
+  expect(problems, 'DesktopFileCodePreview SourceLines', readOnlySource,
+    /\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
+    '行号色应取 desktop_surface_label_tertiary（SourceBody.module.css .cm-gutters）');
+  expect(problems, 'DesktopFileCodePreview SourceLines', readOnlySource,
+    /\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\.copyOption\(CopyOptions\.LocalDevice\)/,
+    '源码正文色应取 desktop_surface_label_primary（SourceBody.module.css .cm-editor）');
+  expect(problems, 'DesktopFileCodePreview tokenColor', sliceRegion(fileCode, 'private tokenColor(', 'private codeSizeChanged'),
+    /return \(this\.darkCode \? token\.dark : token\.light\) \|\| \$r\('app\.color\.desktop_surface_label_primary'\);/,
+    '高亮 token 缺色回退应取 app 主题 label-primary，不能回退系统色');
+  expect(problems, 'DesktopFileCodePreview segmentColor', sliceRegion(fileCode, 'private segmentColor(', 'private segmentFontStyle'),
+    /return \$r\('app\.color\.desktop_surface_label_primary'\);/,
+    '未着色片段回退应取 desktop_surface_label_primary');
+  expect(problems, 'DesktopFileCodePreview appearance state', fileCode,
+    /@StorageProp\('dshAppearanceMode'\)\s+@Watch\('[^']+'\)\s+private appearanceMode: string = 'system';/,
+    '代码主题应订阅 dshAppearanceMode 并监听变化（与 workspace WithTheme 同源）');
+  expect(problems, 'DesktopFileCodePreview darkCode state', fileCode,
+    /@State private darkCode: boolean = false;/,
+    'darkCode 应为 @State，主题变化后重绘 WithTheme 容器');
+  expect(problems, 'DesktopFileCodePreview darkCode refresh', fileCode,
+    /const dark = this\.resolveCodeDark\(\);/,
+    'refresh 应通过 resolveCodeDark 解析深色主题');
+  const readOnlyNotices = sliceRegion(fileCode, 'private ReadOnlyNotices()', '\n  @Builder\n  private SourceLines(');
+  if (!readOnlyNotices) {
+    problems.push('✗ 找不到 DesktopFileCodePreview.ReadOnlyNotices');
+  } else {
+    for (const [key, label] of [['desktopFileCodeNoticePartial', '部分加载提示'], ['desktopFileCodeNoticeCopyFailed', '复制失败提示'], ['desktopFileCodeSelectionLimited', '选区上限提示']]) {
+      if (!readOnlyNotices.includes(`.key('${key}')`)) {
+        problems.push(`✗ 只读信息条缺少 ${label}（${key}）`);
+      }
+    }
+    const sizes = (readOnlyNotices.match(/\.fontSize\(Fs\.CAPTION\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/g) ?? []).length;
+    const inks = (readOnlyNotices.match(/\.fontColor\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/g) ?? []).length;
+    const pads = (readOnlyNotices.match(/\.padding\(\{ left: 16, right: 16, bottom: 8 \}\)/g) ?? []).length;
+    if (sizes !== 3 || inks !== 3 || pads !== 3 || /desktop_surface_label_tertiary/.test(readOnlyNotices)) {
+      problems.push(`✗ 只读信息条 3 条均须取 12/DESKTOP_TYPE_SMALL_LINE、label-secondary、左右 16 下 8（当前 ${sizes}/${inks}/${pads}）`);
+    }
+    if (/\.lineHeight\(\s*(?:18|20)\s*\)/.test(readOnlyNotices)) {
+      problems.push('✗ 只读信息条行高不得写裸值 18/20（应取 DESKTOP_TYPE_SMALL_LINE）');
+    }
+  }
+  expect(problems, 'DesktopFileCodePreview surface line import', fileCode,
+    /import \{ DESKTOP_TYPE_SMALL_LINE \} from '\.\/DesktopSurfaceTokens';/,
+    '只读信息条行高须从 DesktopSurfaceTokens 引入 DESKTOP_TYPE_SMALL_LINE');
+  const findLimit = sliceRegion(fileCode, 'private findLimitNotice()', '\n  @Builder\n  private FindPanel(');
+  if (!findLimit || /hasMore|desktop_source_find_partial/.test(findLimit)) {
+    problems.push('✗ 部分加载提示应由只读信息条常显一次，findLimitNotice 仅保留查找截断提示');
+  }
+  if (/this\.findTruncated \|\| this\.hasMore/.test(findPanel)) {
+    problems.push('✗ FindPanel 不应重复显示部分加载提示');
+  }
+  if (/this\.selectionLimited\)[\s\S]{0,120}desktop_source_find_selection_limited/.test(findPanel)) {
+    problems.push('✗ selectionLimited 提示仍在 FindPanel 内重复显示（应只在工具栏下 notice 行）');
+  }
+  const codeBuild = fileCode.slice(fileCode.lastIndexOf('  build() {'));
+  expect(problems, 'DesktopFileCodePreview build', codeBuild,
+    /WithTheme\(\{ colorMode: this\.darkCode \? ThemeColorMode\.DARK : ThemeColorMode\.LIGHT \}\)/,
+    '预览必须用 darkCode 对应的 WithTheme 包裹，确保高亮与底色/回退色同主题');
+  expect(problems, 'DesktopFileCodePreview build', codeBuild,
+    /\.backgroundColor\(\$r\('app\.color\.workspace_canvas'\)\)/,
+    '预览内容需显式铺 workspace_canvas 底色，避免外层主题与 darkCode 不一致时透底');
+  expect(problems, 'DesktopFileCodePreview build', codeBuild,
+    /this\.Toolbar\(\)\s*\n\s*this\.ReadOnlyNotices\(\)\s*\n\s*Stack\(\{ alignContent: Alignment\.TopEnd \}\)/,
+    'build 应在 Toolbar 与正文之间挂 ReadOnlyNotices');
 
   if (fileCode.includes('desktopFileCodeFind')) {
     expect(problems, 'DesktopFileCodePreview search import', fileCode,
@@ -642,6 +762,7 @@ export function judge(sources) {
   }
   judgeCodeFindModel(fileCodeModel, problems);
   judgeFileCodeWidthBehavior(fileCode, problems);
+  judgeFileCodeThemeBehavior(fileCode, problems);
 
   if (!regexWorker) {
     problems.push('✗ 缺少 ' + FILES.fileCodeRegexWorker);
@@ -798,6 +919,46 @@ export function selfTest(sources) {
       "new RegExp(query, matchCase ? 'gu' : 'giu')")],
     ['desktopFileCodeFind 上限放宽', () => mutate(sources, 'fileCodePreviewModel',
       'const CODE_FIND_LIMIT: number = 1000;', 'const CODE_FIND_LIMIT: number = 1001;')],
+    ['代码预览语言标签回退系统色', () => mutate(sources, 'fileCodePreview',
+      ".fontColor($r('app.color.desktop_surface_label_tertiary')).layoutWeight(1)",
+      ".fontColor($r('sys.color.font_tertiary')).layoutWeight(1)")],
+    ['代码预览查找钮绑定 findOpen 常亮', () => mutate(sources, 'fileCodePreview',
+      '.backgroundColor(this.findButtonHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)',
+      '.backgroundColor(this.findOpen || this.findButtonHovered ? $r(\'app.color.desktop_surface_hover\') : Color.Transparent)')],
+    ['代码预览复制钮回退系统色', () => mutate(sources, 'fileCodePreview',
+      ".colorFilter($r('app.color.desktop_surface_label_secondary'))\n        }.key('desktopFileCodeCopy')",
+      ".colorFilter($r('sys.color.font_secondary'))\n        }.key('desktopFileCodeCopy')")],
+    ['代码预览 token fallback 回退系统色', () => mutate(sources, 'fileCodePreview',
+      "|| $r('app.color.desktop_surface_label_primary');",
+      "|| $r('sys.color.font_primary');")],
+    ['代码预览主题解析忽略应用外观', () => mutate(sources, 'fileCodePreview',
+      "if (this.appearanceMode === 'light') { return false; }",
+      "if (this.appearanceMode === 'none') { return false; }")],
+    ['代码预览表面未绑定 darkCode 主题', () => mutate(sources, 'fileCodePreview',
+      'WithTheme({ colorMode: this.darkCode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {',
+      'WithTheme({ colorMode: ThemeColorMode.SYSTEM }) {')],
+    ['代码预览只读提示行高回退裸值 20', () => mutate(sources, 'fileCodePreview',
+      '.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)',
+      '.fontSize(Fs.CAPTION).lineHeight(20)')],
+    ['代码预览只读提示行高误用 BADGE_LINE', () => mutate(sources, 'fileCodePreview',
+      '.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_SMALL_LINE)',
+      '.fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)')],
+    ['代码预览丢失 SMALL_LINE 导入', () => mutate(sources, 'fileCodePreview',
+      "import { DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';\n", '')],
+    ['代码预览只读提示回退三级色', () => mutate(sources, 'fileCodePreview',
+      ".fontColor($r('app.color.desktop_surface_label_secondary')).padding({ left: 16, right: 16, bottom: 8 })\n        }\n        if (this.copyFailed)",
+      ".fontColor($r('app.color.desktop_surface_label_tertiary')).padding({ left: 16, right: 16, bottom: 8 })\n        }\n        if (this.copyFailed)")],
+    ['代码预览漏挂只读提示', () => mutate(sources, 'fileCodePreview',
+      '        this.Toolbar()\n        this.ReadOnlyNotices()\n',
+      '        this.Toolbar()\n')],
+    ['代码预览漏掉复制失败只读提示', () => mutate(sources, 'fileCodePreview',
+      ".key('desktopFileCodeNoticeCopyFailed')", ".key('desktopFileCodeNoticeCopyFail')")],
+    ['代码预览选区上限提示重复挂 FindPanel', () => mutate(sources, 'fileCodePreview',
+      "          if (this.selectionCopyState === 'copied') {",
+      "          if (this.selectionLimited) { Text($r('app.string.desktop_source_find_selection_limited')) }\n          if (this.selectionCopyState === 'copied') {")],
+    ['代码预览部分加载提示重复挂 FindPanel', () => mutate(sources, 'fileCodePreview',
+      "if (this.findTruncated) { return $r('app.string.desktop_source_find_limited'); }",
+      "if (this.findTruncated) { return $r('app.string.desktop_source_find_limited'); }\n    if (this.hasMore) { return $r('app.string.desktop_source_find_partial'); }")],
   ];
 
   const failures = [];
