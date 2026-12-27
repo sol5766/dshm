@@ -9631,7 +9631,7 @@ export struct MobileShell {
       if (this.dictationActive()) {
         SymbolGlyph($r('sys.symbol.square_fill'))
           .fontSize(15)
-          .fontColor([Color.White])
+          .fontColor([Light.ACCENT])
       } else {
         SymbolGlyph($r('sys.symbol.mic_fill'))
           .fontSize(19)
@@ -9640,10 +9640,16 @@ export struct MobileShell {
     }
     .width(38)
     .height(38)
-    .backgroundColor(this.materialSupported ? Color.Transparent
-      : (this.dictationActive() ? Light.ACCENT : Light.SURFACE_ALT))
-    .systemMaterial(tintedMaterial('thin', true,
-      this.dictationActive() ? this.systemAccentTint() : Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+    .stateStyles({
+      normal: {
+        .backgroundColor(Color.Transparent)
+        .border({ width: 0.5, color: Color.Transparent })
+      },
+      pressed: {
+        .backgroundColor(Light.GLASS_FILL)
+        .border({ width: 0.5, color: Light.GLASS_BORDER })
+      }
+    })
     .enabled(this.dictationActive() || (!this.attachBusy && !this.sending && !this.connectBusy))
     .accessibilityText(this.dictationActive()
       ? $r('app.string.mobile_dictation_listening')
@@ -9668,8 +9674,16 @@ export struct MobileShell {
           }
           .width(38)
           .height(38)
-          .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
-          .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+          .stateStyles({
+            normal: {
+              .backgroundColor(Color.Transparent)
+              .border({ width: 0.5, color: Color.Transparent })
+            },
+            pressed: {
+              .backgroundColor(Light.GLASS_FILL)
+              .border({ width: 0.5, color: Light.GLASS_BORDER })
+            }
+          })
           .responseRegion({ x: -3, y: -3, width: 44, height: 44 })
           .accessibilityText($r('app.string.chat_tools'))
           .bindMenu(this.conversationTools(), { placement: Placement.TopLeft })
@@ -9682,8 +9696,16 @@ export struct MobileShell {
             }
             .width(38)
             .height(38)
-            .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
-            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+            .stateStyles({
+              normal: {
+                .backgroundColor(Color.Transparent)
+                .border({ width: 0.5, color: Color.Transparent })
+              },
+              pressed: {
+                .backgroundColor(Light.GLASS_FILL)
+                .border({ width: 0.5, color: Light.GLASS_BORDER })
+              }
+            })
             .accessibilityText(this.permissionLabel())
             .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
             .onClick(() => { this.onComposerChip('permission'); })
@@ -9706,8 +9728,16 @@ export struct MobileShell {
             .accessibilityText(this.modelLabel())
             .padding({ left: 10, right: 9 })
             .borderRadius(18)
-            .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
-            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+            .stateStyles({
+              normal: {
+                .backgroundColor(Color.Transparent)
+                .border({ width: 0.5, color: Color.Transparent })
+              },
+              pressed: {
+                .backgroundColor(Light.GLASS_FILL)
+                .border({ width: 0.5, color: Light.GLASS_BORDER })
+              }
+            })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => { this.onComposerChip('model'); })
           }
