@@ -201,7 +201,8 @@ export function judge(sources) {
   const focusScript = methodText(surface, '  private managerSlotFocusScript(step: number): string {');
   const keyBridgeScript = methodText(surface, '  private managerSlotAddMenuKeyBridgeScript(): string {');
   const boxedContract = (body) =>
-    body.includes('var boxed=function(el,allowContents){if(!el||el.nodeType!==1||el.isConnected===false)return false;') &&
+    body.includes('var boxed=function(el,allowContents){if(!el||el.nodeType!==1||el.isConnected===false||el.hidden===true)return false;') &&
+    body.includes("try{if(typeof el.closest==='function'&&(el.closest('[hidden]')||el.closest('[aria-hidden=\"true\"]')))return false}catch(_){}") &&
     body.includes("if(s&&(s.visibility==='hidden'||s.display==='none'))return false;") &&
     body.includes("var contents=s?s.display==='contents':!!(el.style&&el.style.display==='contents');") &&
     body.includes('if(allowContents===true&&contents===true)return true;') &&
@@ -211,27 +212,33 @@ export function judge(sources) {
   const closestContract = (body) =>
     body.includes("var menuOf=function(el){try{return typeof el.closest==='function'?el.closest('[role=\"menu\"]'):null}catch(_){return null}};") &&
     body.includes("var outletOf=function(el){try{return typeof el.closest==='function'?el.closest('[data-slot=\"plugins.add.actions\"]'):null}catch(_){return null}};");
-  need(boxedContract(focusScript) && closestContract(focusScript),
-    '✗ 贡献区焦点脚本必须用最近 menu / outlet，且菜单与按钮要求非零布局盒（隐藏 / 零尺寸不得参与）');
-  need(boxedContract(keyBridgeScript) && closestContract(keyBridgeScript) &&
-    keyBridgeScript.includes('var findMenu=function(active){var m=menuOf(active);if(!m||!boxed(m,false))return null;') &&
-    keyBridgeScript.includes('var o=outletOf(active);if(!o||o.isConnected===false||!boxed(o,true))return null;') &&
+  const nestedContract = (body) =>
+    body.includes("var nested=function(m){var p=m.parentElement;return !!(p&&typeof p.closest==='function'&&p.closest('[role=\"menu\"]'))};");
+  need(boxedContract(focusScript) && closestContract(focusScript) && nestedContract(focusScript),
+    '✗ 贡献区焦点脚本必须用最近 menu / outlet 并排除嵌套菜单，且菜单与按钮要求非零布局盒（hidden / aria-hidden / 不可见 / 零尺寸不得参与）');
+  need(boxedContract(keyBridgeScript) && closestContract(keyBridgeScript) && nestedContract(keyBridgeScript) &&
+    keyBridgeScript.includes('var findMenu=function(active){var m=menuOf(active);if(!m||!boxed(m,false)||nested(m))return null;') &&
+    keyBridgeScript.includes('var o=outletOf(active);if(!o||menuOf(o)!==m||!boxed(o,true))return null;') &&
     keyBridgeScript.includes("if(typeof m.contains!=='function'||m.contains(o)!==true||typeof o.contains!=='function'||o.contains(active)!==true)return null") &&
-    keyBridgeScript.includes("if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;"),
-    '✗ 添加菜单 DOM 按键桥必须按最近 menu / outlet 判定，且菜单与按钮要求非零布局盒（outlet 允许 display:contents）');
+    keyBridgeScript.includes("if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;") &&
+    keyBridgeScript.includes("if(!item||item.isConnected===false||menuOf(item)!==menu||outletOf(item)!==outlet)continue;out.push(b)}return out};"),
+    '✗ 添加菜单 DOM 按键桥必须按最近 menu / outlet 判定并排除嵌套菜单，且菜单与按钮要求非零布局盒（outlet 允许 display:contents；hidden / aria-hidden 不得参与；项必须归属当前菜单与出口）');
   need(focusScript.includes("var menus=doc.querySelectorAll('[role=\"menu\"]');") &&
-    focusScript.includes("if(!m||m.isConnected===false||!boxed(m,false))continue;") &&
+    focusScript.includes("if(!m||m.isConnected===false||!boxed(m,false)||nested(m))continue;") &&
     focusScript.includes("os=m.querySelectorAll('[data-slot=\"plugins.add.actions\"]')") &&
-    focusScript.includes("if(!o||o.isConnected===false||!boxed(o,true))continue;") &&
+    focusScript.includes("if(!o||menuOf(o)!==m||!boxed(o,true))continue;") &&
     focusScript.includes("if(typeof m.contains!=='function'||m.contains(o)!==true)continue") &&
-    focusScript.includes("raw=outlet.querySelectorAll('button:not(:disabled)')") &&
-    focusScript.includes("if(!b||b.isConnected===false||b.disabled===true)continue;") &&
-    focusScript.includes("if(typeof b.getAttribute==='function'&&b.getAttribute('aria-disabled')==='true')continue") &&
-    focusScript.includes("if(editable(b)===true)continue;if(menuOf(b)!==menu||outletOf(b)!==outlet)continue;if(!boxed(b,false))continue;") &&
-    focusScript.includes("item=typeof b.closest==='function'?b.closest('[data-slot-item]'):null") &&
-    focusScript.includes("if(!item||item.isConnected===false)continue;") &&
+    focusScript.includes('var eligible=function(b,menu,outlet){if(!b||b.isConnected===false||b.disabled===true)return false;') &&
+    focusScript.includes("try{if(typeof b.getAttribute==='function'&&b.getAttribute('aria-disabled')==='true')return false}catch(_){}") &&
+    focusScript.includes("if(editable(b)===true)return false;if(menuOf(b)!==menu||outletOf(b)!==outlet)return false;if(!boxed(b,false))return false;") &&
+    focusScript.includes("var item=null;try{item=typeof b.closest==='function'?b.closest('[data-slot-item]'):null}catch(_){item=null}") &&
+    focusScript.includes('return !!item&&item.isConnected!==false&&menuOf(item)===menu&&outletOf(item)===outlet};') &&
+    focusScript.includes("var candidates=function(menu,outlet){var raw=[];try{raw=outlet.querySelectorAll('button:not(:disabled)')}catch(_){raw=[]}") &&
+    focusScript.includes('var out=[];for(var i=0;i<raw.length;i++){if(eligible(raw[i],menu,outlet)===true)out.push(raw[i])}return out};') &&
+    focusScript.includes('var valid=function(){return seq===globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__&&!nested(menu)&&boxed(menu,false)&&boxed(outlet,true)&&menuOf(outlet)===menu&&eligible(target,menu,outlet)};') &&
+    focusScript.includes('var apply=function(){if(!valid())return false;var active=document.activeElement;') &&
     focusScript.includes("step > 0 ? 'list[0]' : 'list[list.length-1]'"),
-    '✗ 贡献区焦点脚本必须精确选中含 plugins.add.actions 的最近可见菜单 / outlet，并只取该出口内最近同属且可见真实贡献按钮');
+    '✗ 贡献区焦点脚本必须精确选中含 plugins.add.actions 的非嵌套可见菜单 / 归属出口，并只取该出口内最近同属、非 hidden / aria-hidden、可见真实贡献按钮（重试帧也须复核）');
 
   // P0.2 限高链路 + 内部滚动（宽度公式保持 R193 不变）
   need(addMenu.includes('@Prop viewportHeight: number = 0;'), '✗ 添加菜单缺少 viewportHeight prop');
@@ -512,9 +519,10 @@ function selfTestMutations(sources) {
     'this.pageWebFocused = true;\n        this.consumePendingManagerSlotFocus();',
     'this.pageWebFocused = true;'));
 
-  // ⑩ R445/R460：焦点脚本不过滤隐藏 / 零尺寸贡献行 → 行为自检判红
-  push('贡献区焦点脚本不过滤隐藏 / 零尺寸行', (src) => src.replaceAll(
-    'if(!boxed(b,false))continue;', ''));
+  // ⑩ R445/R460/R469：焦点脚本不过滤隐藏 / 零尺寸贡献行 → 行为自检判红
+  push('贡献区焦点脚本不过滤隐藏 / 零尺寸行', (src) => src
+    .replaceAll('if(!boxed(b,false))continue;', '')
+    .replaceAll('if(!boxed(b,false))return false;', ''));
 
   // ⑪ R445：向下边界选到末项 → 行为自检判红
   push('贡献区焦点脚本方向首末颠倒', (src) => src.replace(
@@ -534,9 +542,9 @@ function selfTestMutations(sources) {
     '    this.managerSlotPendingFocusStep = 0;\n    this.managerSlotFocusSerial += 1;\n    this.resetManagerSlotAddMenuKeyState();\n    this.alive = false;',
     '    this.resetManagerSlotAddMenuKeyState();\n    this.alive = false;'));
 
-  // ⑮ R445/R460：焦点脚本不再限定可见菜单（零尺寸 / 隐藏菜单也参与）→ 静态契约 / 行为自检判红
+  // ⑮ R445/R460/R469：焦点脚本不再限定可见菜单（零尺寸 / 隐藏 / 嵌套菜单也参与）→ 静态契约 / 行为自检判红
   push('贡献区焦点脚本不再限定可见菜单', (src) => src.replaceAll(
-    'if(!m||m.isConnected===false||!boxed(m,false))continue;',
+    'if(!m||m.isConnected===false||!boxed(m,false)||nested(m))continue;',
     'if(!m||m.isConnected===false)continue;'));
 
   // ⑯ R445/R460：焦点脚本从整张菜单取按钮而不是插件出口 → 静态契约判红
@@ -604,6 +612,51 @@ function selfTestMutations(sources) {
   push('R460 不再按最近 outlet 判定归属', (src) => src.replaceAll(
     "var outletOf=function(el){try{return typeof el.closest==='function'?el.closest('[data-slot=\"plugins.add.actions\"]'):null}catch(_){return null}};",
     "var outletOf=function(el){try{return document.querySelector('[data-slot=\"plugins.add.actions\"]')}catch(_){return null}};"));
+
+  // ㉚ R469：boxed 不再排除 hidden DOM 属性 → 行为自检 / 静态契约判红
+  push('R469 hidden 属性不再排除', (src) => src.replaceAll(
+    'if(!el||el.nodeType!==1||el.isConnected===false||el.hidden===true)return false;',
+    'if(!el||el.nodeType!==1||el.isConnected===false)return false;'));
+
+  // ㉛ R469：boxed 不再排除祖先 [hidden] / aria-hidden → 行为自检 / 静态契约判红
+  push('R469 aria-hidden 祖先不再排除', (src) => src.replaceAll(
+    "try{if(typeof el.closest==='function'&&(el.closest('[hidden]')||el.closest('[aria-hidden=\"true\"]')))return false}catch(_){}",
+    "try{if(typeof el.closest==='function'&&el.closest('[hidden]'))return false}catch(_){}"));
+
+  // ㉜ R469：焦点脚本接受嵌套菜单（nearest 判定被削弱）→ 行为自检 / 静态契约判红
+  push('R469 焦点脚本接受嵌套菜单', (src) => src.replaceAll(
+    'if(!m||m.isConnected===false||!boxed(m,false)||nested(m))continue;',
+    'if(!m||m.isConnected===false||!boxed(m,false))continue;'));
+
+  // ㉝ R469：按键桥接受嵌套菜单 → 静态契约判红
+  push('R469 按键桥接受嵌套菜单', (src) => src.replaceAll(
+    'if(!m||!boxed(m,false)||nested(m))return null;',
+    'if(!m||!boxed(m,false))return null;'));
+
+  // ㉞ R469：焦点脚本出口归属不再校验最近 menu → 静态契约判红
+  push('R469 焦点脚本出口归属不再校验最近 menu', (src) => src.replaceAll(
+    'if(!o||menuOf(o)!==m||!boxed(o,true))continue;',
+    'if(!o||o.isConnected===false||!boxed(o,true))continue;'));
+
+  // ㉟ R469：按键桥出口归属不再校验最近 menu → 静态契约判红
+  push('R469 按键桥出口归属不再校验最近 menu', (src) => src.replaceAll(
+    'var o=outletOf(active);if(!o||menuOf(o)!==m||!boxed(o,true))return null;',
+    'var o=outletOf(active);if(!o||o.isConnected===false||!boxed(o,true))return null;'));
+
+  // ㊱ R469：焦点脚本贡献项不再校验菜单 / 出口归属 → 静态契约判红
+  push('R469 焦点脚本贡献项不再校验归属', (src) => src.replaceAll(
+    'return !!item&&item.isConnected!==false&&menuOf(item)===menu&&outletOf(item)===outlet};',
+    'return !!item&&item.isConnected!==false};'));
+
+  // ㊲ R469：按键桥贡献项不再校验菜单 / 出口归属 → 静态契约判红
+  push('R469 按键桥贡献项不再校验归属', (src) => src.replaceAll(
+    'if(!item||item.isConnected===false||menuOf(item)!==menu||outletOf(item)!==outlet)continue;out.push(b)}return out};',
+    'if(!item||item.isConnected===false)continue;out.push(b)}return out};'));
+
+  // ㊳ R469：重试帧不复核目标有效性（等待期间变 hidden 仍抢焦）→ 行为自检 / 静态契约判红
+  push('R469 重试帧不复核目标有效性', (src) => src.replaceAll(
+    'var apply=function(){if(!valid())return false;var active=document.activeElement;',
+    'var apply=function(){var active=document.activeElement;'));
 
   const results = [];
   for (const mutation of mutations) {
@@ -811,6 +864,7 @@ export function selfTestMixedEntryBoundary(sources) {
         children: [],
         parentElement: null,
         style: { display: config.display ?? 'block', visibility: config.visibility ?? 'visible' },
+        hidden: config.hidden === true || attrs.hidden !== undefined,
         disabled: config.disabled === true,
         isContentEditable: config.isContentEditable === true,
         isConnected: config.isConnected !== false,
@@ -855,8 +909,11 @@ export function selfTestMixedEntryBoundary(sources) {
     const makeButton = (key, config = {}) => {
       const shown = config.shown !== false;
       const attrs = { ...(config.attrs ?? {}) };
+      if (config.hidden === true) attrs.hidden = '';
+      if (config.ariaHidden === true) attrs['aria-hidden'] = 'true';
       return create('button', attrs, {
         key,
+        hidden: config.hidden === true,
         disabled: config.disabled === true,
         isContentEditable: config.isContentEditable === true,
         display: config.display ?? 'block',
@@ -884,7 +941,11 @@ export function selfTestMixedEntryBoundary(sources) {
       });
     };
     const makeMenu = (shown, outlet, config = {}) => {
-      const menu = create('div', { role: 'menu' }, {
+      const attrs = { role: 'menu' };
+      if (config.hidden === true) attrs.hidden = '';
+      if (config.ariaHidden === true) attrs['aria-hidden'] = 'true';
+      const menu = create('div', attrs, {
+        hidden: config.hidden === true,
         display: config.display ?? (shown ? 'block' : 'none'),
         visibility: config.visibility ?? 'visible',
         rect: config.rect ?? (shown ? { left: 0, top: 0, width: 160, height: 200 } : { left: 0, top: 0, width: 0, height: 0 }),
@@ -898,12 +959,15 @@ export function selfTestMixedEntryBoundary(sources) {
     const zeroRect = makeButton('zero-rect', { rect: { left: 0, top: 0, width: 0, height: 24 }, clientRects: [{}] });
     const displayNone = makeButton('display-none', { display: 'none' });
     const blocked = makeButton('disabled-contrib', { disabled: true });
+    const hiddenAttr = makeButton('hidden-attr', { hidden: true });
+    const ariaHidden = makeButton('aria-hidden', { ariaHidden: true });
     const stray = makeButton('stray-no-item', {});
     const first = makeButton('third-first', { shown: visible });
     const last = makeButton('third-last', { shown: visible });
     const targetOutlet = makeOutlet();
     for (const [button, hasItem] of [
-      [stock, true], [ariaDisabled, true], [zeroRect, true], [displayNone, true], [blocked, true], [stray, false], [first, true], [last, true],
+      [stock, true], [ariaDisabled, true], [zeroRect, true], [displayNone, true], [blocked, true],
+      [hiddenAttr, true], [ariaHidden, true], [stray, false], [first, true], [last, true],
     ]) mountButton(targetOutlet, button, hasItem);
     const targetMenu = makeMenu(true, targetOutlet);
     // 隐藏菜单保留非空 clientRects 但零宽高 bounding rect，专测 R460 的非零 rect 判定。
@@ -927,6 +991,31 @@ export function selfTestMixedEntryBoundary(sources) {
       // 外层菜单 / outlet 可见，按钮落在其内不可见的嵌套 menu 中：只能认最近 menu，不得归给外层。
       const innerMenu = makeMenu(false, null, { display: 'block', clientRects: [{}], rect: { left: 0, top: 0, width: 0, height: 0 } });
       mountButton(innerMenu, makeButton('nested-menu-item', {}), true);
+      const outerOutlet = makeOutlet();
+      outerOutlet.appendChild(innerMenu);
+      const outerMenu = makeMenu(true, outerOutlet);
+      menuList = [outerMenu, innerMenu];
+    } else if (menusMode === 'hiddenMenuAttr') {
+      // 菜单有非零布局盒但带 hidden 属性：hidden 优先，不得参与。
+      const hiddenAttrOutlet = makeOutlet();
+      mountButton(hiddenAttrOutlet, makeButton('hidden-attr-menu-item', {}), true);
+      menuList = [makeMenu(true, hiddenAttrOutlet, { hidden: true })];
+    } else if (menusMode === 'ariaHiddenMenu') {
+      // 菜单有非零布局盒但带 aria-hidden="true"：同样不得参与。
+      const ariaHiddenOutlet = makeOutlet();
+      mountButton(ariaHiddenOutlet, makeButton('aria-hidden-menu-item', {}), true);
+      menuList = [makeMenu(true, ariaHiddenOutlet, { ariaHidden: true })];
+    } else if (menusMode === 'ariaHiddenOutlet') {
+      // 菜单可见，但出口自身 aria-hidden：boxed(outlet,true) 不得放行。
+      const ariaOutlet = makeOutlet();
+      ariaOutlet.setAttribute('aria-hidden', 'true');
+      mountButton(ariaOutlet, makeButton('aria-hidden-outlet-item', {}), true);
+      menuList = [makeMenu(true, ariaOutlet)];
+    } else if (menusMode === 'nestedVisibleMenu') {
+      // 外层与嵌套子菜单都可见：子菜单嵌套不得被当成顶层菜单，外层也不得借用子菜单的 outlet / 按钮。
+      const innerOutlet = makeOutlet();
+      mountButton(innerOutlet, makeButton('nested-visible-item', {}), true);
+      const innerMenu = makeMenu(true, innerOutlet);
       const outerOutlet = makeOutlet();
       outerOutlet.appendChild(innerMenu);
       const outerMenu = makeMenu(true, outerOutlet);
@@ -989,6 +1078,22 @@ export function selfTestMixedEntryBoundary(sources) {
     ok(runScript(1) === false && e.focused.length === 0 && e.doc.activeElement === e.doc.body,
       '嵌套 menu 只认最近 menu：按钮属于不可见子菜单时不归给外层菜单');
 
+    e = env({ menusMode: 'hiddenMenuAttr' });
+    ok(runScript(1) === false && e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '带 hidden 属性的非零菜单不得参与聚焦');
+
+    e = env({ menusMode: 'ariaHiddenMenu' });
+    ok(runScript(1) === false && e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '带 aria-hidden 的非零菜单不得参与聚焦');
+
+    e = env({ menusMode: 'ariaHiddenOutlet' });
+    ok(runScript(1) === false && e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '出口自身 aria-hidden 时不得放行其中的贡献按钮');
+
+    e = env({ menusMode: 'nestedVisibleMenu' });
+    ok(runScript(1) === false && e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '嵌套子菜单即使可见也不得被当作顶层菜单，外层不得跨出口借用子菜单按钮');
+
     const hasFocus = { value: false };
     e = env({ hasFocus });
     ok(runScript(1) === 'wait' && e.focused.length === 0 && e.frames.length === 1,
@@ -1019,6 +1124,24 @@ export function selfTestMixedEntryBoundary(sources) {
     e.flush();
     ok(e.doc.activeElement === e.last && e.focused.join() === 'third-last',
       '新边界请求使旧重试作废');
+
+    hasFocus.value = false;
+    e = env({ hasFocus });
+    runScript(1);
+    e.first.setAttribute('hidden', '');
+    hasFocus.value = true;
+    e.flush();
+    ok(e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '等待期间目标按钮变为 hidden 时重试帧复核失效，不得抢焦');
+
+    hasFocus.value = false;
+    e = env({ hasFocus });
+    runScript(1);
+    e.menu.setAttribute('aria-hidden', 'true');
+    hasFocus.value = true;
+    e.flush();
+    ok(e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '等待期间菜单变为 aria-hidden 时重试帧复核失效，不得抢焦');
   } finally {
     if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
     if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
