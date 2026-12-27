@@ -26,7 +26,10 @@
  *   E. 既有行为不回退：task 3 的 focusBox/focusOnTouch 接入计数保持（第 6 轮
  *      R6-11/R6-19 新增 3 处后为 39/39，ConfigRowDetail 返回按钮补齐两属性后为 42/42；
  *      R371 起 BundleEnableToggle 开关改用胶囊焦点盒 desktopGeneralSwitchFocusBox()，
- *      通用 focusBox 仍为 42，胶囊焦点盒 1 处，focusOnTouch 合计 43），
+ *      通用 focusBox 仍为 42，胶囊焦点盒 1 处，focusOnTouch 合计 43；R484 起
+ *      PluginSecondaryMenuRow 弹层行合理新增 1 处零环焦点盒
+ *      `.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)`，
+ *      通用 focusBox 仍为 42，胶囊焦点盒仍为 1，零环焦点盒 1，focusOnTouch 合计 44），
  *      行 hover 薄纱锚点、DesktopRuntimePluginRow 契约、`Scroll(this.pageScroller)` 结构、
  *      `runtimeMatches` ForEach 与 RuntimeRowItem 活行查找不回退。
  *
@@ -44,7 +47,10 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PANE = join(ROOT, 'entry/src/main/ets/desktop/DesktopPluginsPane.ets');
 const FOCUS_COUNT = 42;
 const SWITCH_FOCUS_COUNT = 1;
-const FOCUS_ON_TOUCH_COUNT = FOCUS_COUNT + SWITCH_FOCUS_COUNT;
+// R484：PluginSecondaryMenuRow 弹层行唯一一处零环焦点盒（与 focusOnTouch(false) 成对）。
+const ZERO_RING_FOCUS_COUNT = 1;
+const ZERO_RING_FOCUS_ROW = '.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)';
+const FOCUS_ON_TOUCH_COUNT = FOCUS_COUNT + SWITCH_FOCUS_COUNT + ZERO_RING_FOCUS_COUNT;
 
 /** 取一个方法 / builder 体：从锚点之后第一个 `{` 开始按大括号配平。 */
 function block(text, anchor) {
@@ -203,6 +209,15 @@ function checkPane(pane) {
   const focusBoxCount = (pane.match(/\.focusBox\(desktopFocusBox\(\)\)/g) ?? []).length;
   const switchFocusBoxCount = (pane.match(/\.focusBox\(desktopGeneralSwitchFocusBox\(\)\)/g) ?? []).length;
   const focusOnTouchCount = (pane.match(/\.focusOnTouch\(false\)/g) ?? []).length;
+  const zeroRingFocusCount = (pane.match(/\.focusBox\(\{ strokeWidth: LengthMetrics\.vp\(0\) \}\)/g) ?? []).length;
+  const anyFocusBoxCount = (pane.match(/\.focusBox\(/g) ?? []).length;
+  // R484：零环焦点盒只允许 1 处，且必须与 focusOnTouch(false) 成对落在 PluginSecondaryMenuRow 弹层行内；其余 focusBox 不得被零环顶替。
+  const secondaryMenuRow = block(pane, 'private PluginSecondaryMenuRow(');
+  expect(secondaryMenuRow.length > 0, '找不到 PluginSecondaryMenuRow 弹层行 builder');
+  expect(zeroRingFocusCount === ZERO_RING_FOCUS_COUNT && secondaryMenuRow.includes(ZERO_RING_FOCUS_ROW),
+    `R484 零环焦点盒回退：零环 focusBox=${zeroRingFocusCount}（期望 ${ZERO_RING_FOCUS_COUNT}），且必须与 focusOnTouch(false) 成对写在 PluginSecondaryMenuRow 弹层行内（${ZERO_RING_FOCUS_ROW}）`);
+  expect(anyFocusBoxCount === FOCUS_COUNT + SWITCH_FOCUS_COUNT + ZERO_RING_FOCUS_COUNT,
+    `focusBox 接入出现未分类形态：focusBox 总数=${anyFocusBoxCount}（期望 ${FOCUS_COUNT + SWITCH_FOCUS_COUNT + ZERO_RING_FOCUS_COUNT} = ${FOCUS_COUNT} 通用 + ${SWITCH_FOCUS_COUNT} 胶囊 + ${ZERO_RING_FOCUS_COUNT} 零环）`);
   expect(focusBoxCount === FOCUS_COUNT && switchFocusBoxCount === SWITCH_FOCUS_COUNT &&
     focusOnTouchCount === FOCUS_ON_TOUCH_COUNT,
     `task 3 焦点环接入数量回退：focusBox=${focusBoxCount} / switchFocusBox=${switchFocusBoxCount} / focusOnTouch=${focusOnTouchCount}（期望 ${FOCUS_COUNT}/${SWITCH_FOCUS_COUNT}/${FOCUS_ON_TOUCH_COUNT}）`);
@@ -308,6 +323,20 @@ if (process.argv.includes('--self-test')) {
   add('ConfigRowDetail 返回按钮缺属性', () => mutate(
     '.focusOnTouch(false)\n        .onFocus((): void => { this.worktreeBackFocused = true; })',
     '\n        .onFocus((): void => { this.worktreeBackFocused = true; })'), /ConfigRowDetail 返回按钮/);
+  add('R484 零环弹层行回退通用 focusBox', () => mutate(
+    ZERO_RING_FOCUS_ROW, '.focusBox(desktopFocusBox()).focusOnTouch(false)'), /零环焦点盒/);
+  add('R484 零环弹层行描边非零', () => mutate(
+    ZERO_RING_FOCUS_ROW, '.focusBox({ strokeWidth: LengthMetrics.vp(1) }).focusOnTouch(false)'), /零环焦点盒/);
+  add('R484 零环弹层行丢弃 focusBox（保留 focusOnTouch）', () => mutate(
+    ZERO_RING_FOCUS_ROW, '.focusOnTouch(false)'), /零环焦点盒/);
+  add('R484 零环弹层行缺 focusOnTouch(false)', () => mutate(
+    ZERO_RING_FOCUS_ROW, '.focusBox({ strokeWidth: LengthMetrics.vp(0) })'), /焦点环接入数量回退/);
+  add('R484 零环焦点盒仅在注释中（不在弹层行内）', () => {
+    const without = mutate(ZERO_RING_FOCUS_ROW, '.focusOnTouch(false)');
+    return without + '\n// ' + ZERO_RING_FOCUS_ROW + '\n';
+  }, /零环焦点盒/);
+  add('R484 通用 focusBox 改零环顶数', () => mutate(
+    '.focusBox(desktopFocusBox())', '.focusBox({ strokeWidth: LengthMetrics.vp(0) })'), /零环焦点盒/);
   add('rowHoverFill 锚点回退', () => mutate(
     'return this.hoverPointer && current === id ?',
     'return false && current === id ?'), /rowHoverFill/);

@@ -77,7 +77,7 @@ export function judge(paneText) {
   need(pane.includes('const MARKET_SEARCH_HEIGHT: number = 32;') &&
     pane.includes('const MARKET_SEARCH_PAD: number = 8;') &&
     pane.includes('const MARKET_SEARCH_GAP: number = 6;') &&
-    pane.includes('const MARKET_SEARCH_ICON: number = 16;') &&
+    pane.includes('const MARKET_SEARCH_ICON: number = 14;') &&
     pane.includes('const MARKET_SEARCH_FONT_LINE: number = 22;'),
     '搜索框规格常量必须是 Input.module.css 的 h32 / pad 8 / gap 6 / icon 16 / 14-22（原 h36 / pad 左 6 / gap 4 / icon 14 / 13）');
 
@@ -127,7 +127,7 @@ export function judge(paneText) {
     need(search.includes('this.MarketSourceButton()'), '搜索区缺少源选择按钮');
     need(search.includes('Row({ space: MARKET_SEARCH_GAP })'), '搜索框 gap 必须是 6（原 4）');
     need(/Image\(\$r\('app\.media\.dsh_workspace_search_outline'\)\)\.width\(MARKET_SEARCH_ICON\)\.height\(MARKET_SEARCH_ICON\)\s*\n\s*\.colorFilter\(\$r\('sys\.color\.font_tertiary'\)\)/.test(search),
-      '搜索图标必须是 16×16 + label-tertiary（原 14 无 filter）');
+      '搜索图标必须是 14×14 + label-tertiary（原版 DiscoverSection.tsx:705 size=14）');
     need(search.includes('.fontSize(Fs.SECONDARY).lineHeight(MARKET_SEARCH_FONT_LINE)'), '输入字号行高必须是 14/22（原 13）');
     need(search.includes(".fontColor($r('sys.color.font_primary')).placeholderColor($r('sys.color.font_tertiary'))"),
       '输入框字色/占位色必须是 label-primary / label-tertiary');
@@ -199,24 +199,26 @@ export function judge(paneText) {
       'Labels 必须单行省略 12/500（原 compact 两行 / 13）');
     need(controls.includes('.height(MARKET_SM_BUTTON_HEIGHT)'), 'Labels/Sort 高度必须统一 sm 28（原宽态 18 / 窄态 36）');
     need(controls.includes('.padding({ left: 27, right: 10 }).enabled(!this.busy)'), 'Labels padding 必须 0 10 + 图标 13 + gap 4（左 27 右 10）');
-    need(/\.padding\(\{ left: 27, right: 10 \}\)\.enabled\(!this\.busy\)[\s\S]{0,500}\.bindMenu\(this\.marketDeclarations\.labels\.map\([\s\S]{0,420}?\}\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
+    need(/\.padding\(\{ left: 27, right: 10 \}\)\.enabled\(!this\.busy\)[\s\S]{0,800}\.bindMenu\(this\.MarketLabelsMenu\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
       'Labels 圆角必须 r8（Radius.S）+ hoverEffect(None) 避免系统洗色');
     need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_LABELS_ID && !this\.busy \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
-      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_LABELS_ID, hovered && !this\.busy\);/.test(controls),
-      'Labels 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_LABELS_ID, hovered && !this\.busy\);/.test(controls),
+      'Labels 悬停必须是受控 ghost wash（onHover 指针清理 + setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_session_sliders_two_outline'\)\)\.width\(13\)\.height\(13\)\s*\n\s*\.margin\(\{ left: 10 \}\)/.test(controls),
       'Labels 图标 13 必须左距 10（对齐 Button sm pad 10）');
-    need(controls.includes('.bindMenu(this.marketDeclarations.labels.map('), 'Labels 下拉菜单回归');
+    need(controls.includes('.bindMenu(this.MarketLabelsMenu(),'), 'Labels 下拉菜单回归');
+    need(/private MarketLabelsMenu\(\) \{[\s\S]{0,500}DesktopMenuRow\(\{ label: row\.title, checked: this\.marketQuery\.labels\.includes\(row\.id\)/.test(code),
+      'Labels 菜单选中必须是 DesktopMenuRow 尾随 check（原 MenuElement.icon 行首勾）');
     // Sort
     need(controls.includes('.key(MARKET_SORT_ID).id(MARKET_SORT_ID).nextFocus(this.marketToolbarFocus(MARKET_SORT_ID))'), 'Sort 焦点链回归');
     need(controls.includes('.labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_SORT_FONT })'),
       'Sort 必须单行省略 12/500（原 compact 两行 / 13）');
     need(controls.includes('.padding({ left: 10, right: 26 }).enabled(!this.busy)'), 'Sort padding 必须左 10 右 26（chevron 12 + gap 4 + pad 10）');
-    need(/\.padding\(\{ left: 10, right: 26 \}\)\.enabled\(!this\.busy\)[\s\S]{0,420}\.bindMenu\(this\.marketSortItems\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
+    need(/\.padding\(\{ left: 10, right: 26 \}\)\.enabled\(!this\.busy\)[\s\S]{0,800}\.bindMenu\(this\.MarketSortMenu\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
       'Sort bindMenu / hoverEffect(None) / r8 回归');
     need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_SORT_ID && !this\.busy \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
-      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_SORT_ID, hovered && !this\.busy\);/.test(controls),
-      'Sort 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_SORT_ID, hovered && !this\.busy\);/.test(controls),
+      'Sort 悬停必须是受控 ghost wash（onHover 指针清理 + setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.margin\(\{ right: 10 \}\)/.test(controls),
       'Sort chevron 12 必须右距 10');
     // Refresh
@@ -225,6 +227,29 @@ export function judge(paneText) {
     need(controls.includes('.padding(0).enabled(!this.busy && !this.marketLoading)'), 'Refresh padding(0) / 禁用态回归');
     need(controls.includes('.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.None).borderRadius(Radius.S)'),
       'Refresh 点击 / hoverEffect(None) / r8 回归');
+    need(/private MarketSortMenu\(\) \{[\s\S]{0,400}DesktopMenuRow\(\{ label: row\.label, checked: row\.checked, separatorBefore: row\.footer/.test(code),
+      'Sort 菜单必须是 DesktopMenuRow 尾随 check + footer 行带分隔线');
+    need(/private MarketLabelsMenu\(\) \{[\s\S]{0,700}DesktopMenuRow\(\{ label: row\.title, checked: this\.marketQuery\.labels\.includes\(row\.id\),[\s\S]{0,300}fileProfile: false, focusRing: false, focusVisible: this\.pluginSecondaryMenuKeyboard,[\s\S]{0,400}onKeyRow: \(event: KeyEvent\): boolean => this\.pluginSecondaryMenuRowKey\(event\)[\s\S]{0,200}\}\.width\(this\.marketLabelsMenuWidth\(\)\)\.padding\(4\)/.test(code),
+      'Labels 菜单必须与二级菜单同用通用行栅格/4vp 间距/无蓝环/键盘焦点独立/有界宽度');
+    need(/private MarketSortMenu\(\) \{[\s\S]{0,700}DesktopMenuRow\(\{ label: row\.label, checked: row\.checked, separatorBefore: row\.footer,[\s\S]{0,300}fileProfile: false, focusRing: false, focusVisible: this\.pluginSecondaryMenuKeyboard,[\s\S]{0,400}onKeyRow: \(event: KeyEvent\): boolean => this\.pluginSecondaryMenuRowKey\(event\)[\s\S]{0,200}\}\.width\(this\.marketSortMenuWidth\(\)\)\.padding\(4\)/.test(code),
+      'Sort 菜单必须与二级菜单同用通用行栅格/4vp 间距/无蓝环/键盘焦点独立/有界宽度');
+    need(/private marketLabelsMenuWidth\(\): number \{[\s\S]{0,300}this\.desktopMenuRowsWidth\(/.test(code) &&
+      /private marketSortMenuWidth\(\): number \{[\s\S]{0,300}this\.desktopMenuRowsWidth\(/.test(code) &&
+      /private desktopMenuRowsWidth\(labels: ResourceStr\[\], checked: boolean\[\]\): number \{[\s\S]{0,600}Math\.min\(144, available\)[\s\S]{0,200}Math\.min\(360, available\)/.test(code),
+      '市场菜单宽度必须复用 desktopMenuRowsWidth（144..360 与面板可用宽夹取，避免无限宽或截断）');
+    need(/private MarketLabelsMenu\(\) \{[\s\S]{0,800}row\.id \+ ':' \+ this\.resourceText\(row\.title\) \+ ':' \+[\s\S]{0,120}\(this\.marketQuery\.labels\.includes\(row\.id\) \? '1' : '0'\)/.test(code),
+      'Labels 菜单 ForEach key 必须含文案与选中态，多选切换后才会刷新尾勾');
+    need(/ghost:' \+ MARKET_LABELS_ID && !this\.busy \?[\s\S]{0,320}if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}[\s\S]{0,320}\.onTouch\(\(event: TouchEvent\): void => \{[\s\S]{0,120}if \(event\.type === TouchType\.Down\) \{ this\.releasePluginMenuKeyboard\(\); \}/.test(controls) &&
+      /ghost:' \+ MARKET_SORT_ID && !this\.busy \?[\s\S]{0,320}if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}[\s\S]{0,320}\.onTouch\(\(event: TouchEvent\): void => \{[\s\S]{0,120}if \(event\.type === TouchType\.Down\) \{ this\.releasePluginMenuKeyboard\(\); \}/.test(controls),
+      'Labels/Sort 锚点：触摸/鼠标打开不得点亮键盘焦点可见态');
+    need(/private MarketSourceButton\(\) \{[\s\S]{0,3600}\.margin\(\{ left: -8 \}\)/.test(code),
+      'Source 按钮必须按 .marketButton 左移 8（margin-left -8）');
+    need(/\.opacity\(!this\.busy \? 1 : 0\.4\)\s*\n\s*\.padding\(\{ left: 27, right: 10 \}\)/.test(controls),
+      'Labels 禁用态必须 opacity .4（Button.module.css:18-21）');
+    need(/\.opacity\(!this\.busy \? 1 : 0\.4\)\s*\n\s*\.padding\(\{ left: 10, right: 26 \}\)/.test(controls),
+      'Sort 禁用态必须 opacity .4（Button.module.css:18-21）');
+    need(/\.opacity\(!this\.busy && !this\.marketLoading \? 1 : 0\.4\)\s*\n\s*\.padding\(0\)/.test(controls),
+      'Refresh 禁用态必须 opacity .4（Button.module.css:18-21）');
     need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_REFRESH_ID && !this\.busy && !this\.marketLoading \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
       /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_REFRESH_ID, hovered && !this\.busy && !this\.marketLoading\);/.test(controls),
       'Refresh 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
@@ -269,14 +294,30 @@ function readPane() {
 function selfTest(pane) {
   const failures = [];
   let count = 0;
-  const expectFail = (name, from, to) => {
-    const mutated = normalize(pane).split(from).join(to);
-    if (mutated === normalize(pane)) { failures.push(`变异锚点未命中：${name}`); return; }
+  const baseline = normalize(pane);
+  const baselineProblems = judge(baseline);
+  if (baselineProblems.length > 0) {
+    failures.push(`当下基线未通过（${baselineProblems.length} 项）：${baselineProblems[0]}`);
+  } else {
+    console.log('  ok  基线：当前 DesktopPluginsPane.ets 主检通过');
+  }
+  // 同事可能删除无作用的 onHoverRow 空回调；门禁与变异锚点都不得依赖它。
+  const noNoopHover = baseline.replace(/^[ \t]*onHoverRow: \(hovered: boolean\): void => \{ this\.pluginSecondaryMenuRowHover\(hovered\); \},\n/gm, '');
+  const noNoopProblems = judge(noNoopHover);
+  if (noNoopProblems.length > 0) {
+    failures.push(`删除空 onHoverRow 回调后基线不应失败：${noNoopProblems[0]}`);
+  } else {
+    console.log('  ok  基线：删除无作用 onHoverRow 回调后仍通过');
+  }
+  const expectFailOn = (source, name, from, to) => {
+    const mutated = source.split(from).join(to);
+    if (mutated === source) { failures.push(`变异锚点未命中：${name}`); return; }
     count += 1;
     const found = judge(mutated);
     if (found.length === 0) { failures.push(`变异未被判红：${name}`); }
     else { console.log(`  ok  判红：${name} → ${found[0]}`); }
   };
+  const expectFail = (name, from, to) => { expectFailOn(baseline, name, from, to); };
 
   expectFail('Pill 回 h32', '.height(24).padding({ left: 8, right: 8 }).borderRadius(Radius.PILL)',
     '.height(32).padding({ left: 10, right: 10 }).borderRadius(Radius.M)');
@@ -295,7 +336,31 @@ function selfTest(pane) {
     "$r('app.color.desktop_hairline_l4') : $r('app.color.desktop_hairline_l4') })");
   expectFail('搜索框背景回 workspace_panel', "$r('app.color.desktop_surface_layer1')", "$r('app.color.workspace_panel')");
   expectFail('搜索框字号回 13', '.fontSize(Fs.SECONDARY).lineHeight(MARKET_SEARCH_FONT_LINE)', '.fontSize(Fs.COMPACT).lineHeight(MARKET_SEARCH_FONT_LINE)');
-  expectFail('搜索框图标回 14', 'width(MARKET_SEARCH_ICON).height(MARKET_SEARCH_ICON)', 'width(14).height(14)');
+  expectFail('搜索框图标回 16', 'const MARKET_SEARCH_ICON: number = 14;', 'const MARKET_SEARCH_ICON: number = 16;');
+  expectFail('Labels 菜单回行首勾', 'DesktopMenuRow({ label: row.title, checked: this.marketQuery.labels.includes(row.id),',
+    "DesktopMenuRow({ label: row.title, icon: this.marketQuery.labels.includes(row.id) ? $r('app.media.dsh_dock_check') : undefined,");
+  expectFail('Sort footer 分隔线丢失', 'separatorBefore: row.footer,', 'separatorBefore: false,');
+  expectFail('Labels 菜单恢复蓝环', 'fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'',
+    'fileProfile: false, focusRing: true, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'');
+  expectFail('Labels 菜单丢有界宽度', '.width(this.marketLabelsMenuWidth()).padding(4)', '');
+  expectFail('Sort 菜单恢复蓝环', 'fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'',
+    'fileProfile: false, focusRing: true, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'');
+  expectFail('Sort 菜单丢 4vp 内边距', '.width(this.marketSortMenuWidth()).padding(4)', '.width(this.marketSortMenuWidth())');
+  const labelsKeyAnchor = '          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })\n      }, (row: DesktopMarketDeclaration): string =>';
+  const labelsKeyBroken = '        })\n      }, (row: DesktopMarketDeclaration): string =>';
+  const sortKeyAnchor = '          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })\n      }, (row: DesktopMarketSortRow): string =>';
+  const sortKeyBroken = '        })\n      }, (row: DesktopMarketSortRow): string =>';
+  expectFail('Labels 菜单丢键盘焦点接线', labelsKeyAnchor, labelsKeyBroken);
+  expectFail('Sort 菜单丢键盘焦点接线', sortKeyAnchor, sortKeyBroken);
+  expectFailOn(noNoopHover, '无空 onHoverRow 时 Labels 菜单丢键盘焦点接线', labelsKeyAnchor, labelsKeyBroken);
+  expectFailOn(noNoopHover, '无空 onHoverRow 时 Sort 菜单丢键盘焦点接线', sortKeyAnchor, sortKeyBroken);
+  expectFail('Labels 锚点丢指针清理', '            if (hovered) { this.releasePluginMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);',
+    '            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);');
+  expectFail('Sort 锚点丢指针清理', '            if (hovered) { this.releasePluginMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);',
+    '            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);');  expectFail('Source 丢 margin-left -8', '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).margin({ left: -8 })',
+    '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() })');
+  expectFail('Labels 禁用态丢 opacity .4', '.opacity(!this.busy ? 1 : 0.4)\n          .padding({ left: 27, right: 10 })',
+    '.padding({ left: 27, right: 10 })');
   expectFail('搜索 IME 合成态丢失', 'this.marketSearchComposing = (preview?.value.length ?? 0) > 0;', '');
   expectFail('搜索 Tab 焦点流转丢失', '.onKeyPreIme((event: KeyEvent): boolean => this.marketSearchTabKey(event))', '');
   expectFail('搜索 focus 状态回不可观察 private', '@State private marketSearchFocused: boolean = false;', 'private marketSearchFocused: boolean = false;');
@@ -307,11 +372,11 @@ function selfTest(pane) {
     '.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
     '.bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
   expectFail('Labels 重开系统 hover',
-    '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
-    '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
+    '.bindMenu(this.MarketLabelsMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+    '.bindMenu(this.MarketLabelsMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
   expectFail('Sort 重开系统 hover',
-    '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
-    '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
+    '.bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+    '.bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
   expectFail('Refresh 重开系统 hover',
     '.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
     '.onClick((): void => { this.searchMarket(false, true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)');
@@ -321,8 +386,8 @@ function selfTest(pane) {
     '.height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 18)\n          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })');
   expectFail('Sort 字重回 400', 'const MARKET_SORT_FONT: Font = { size: 12, weight: FontWeight.Medium };',
     'const MARKET_SORT_FONT: Font = { size: 12, weight: FontWeight.Normal };');
-  expectFail('Refresh 回 34×14', '.width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)\n          .padding(0)',
-    '.width(34).height(14)\n          .padding(0)');
+  expectFail('Refresh 回 34×14', '.width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)\n          .opacity(!this.busy && !this.marketLoading ? 1 : 0.4)\n          .padding(0)',
+    '.width(34).height(14)\n          .opacity(!this.busy && !this.marketLoading ? 1 : 0.4)\n          .padding(0)');
   expectFail('Refresh 图标回 14', '.width(16).height(16).supportSvg2(true)', '.width(14).height(14).supportSvg2(true)');
   expectFail('Refresh LoadingProgress 回归', 'LoadingProgress().width(13).height(13)', 'LoadingProgress().width(18).height(18)');
   expectFail('工具条焦点链丢失', '.nextFocus(this.marketToolbarFocus(MARKET_SORT_ID))', '');
@@ -336,7 +401,7 @@ function selfTest(pane) {
     console.error(`❌ 自检失败 ${failures.length} 项`);
     return 1;
   }
-  console.log(`✅ 自检通过：${count} 个旧实现 / 回退变异体全部判红`);
+  console.log(`✅ 自检通过：当下基线通过，${count} 个旧实现 / 回退变异体全部判红`);
   return 0;
 }
 

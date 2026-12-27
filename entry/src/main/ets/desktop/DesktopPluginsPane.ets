@@ -11,10 +11,10 @@ import { DesktopHostActions, desktopHostItems, desktopLocalizedText } from './De
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_GENERAL_SWITCH_RADIUS, desktopGeneralSwitchFocusBox } from './DesktopGeneralSwitch';
 import type { DesktopPluginDetailImageLoader } from './DesktopHostActions';
-import { desktopMenuOptions, desktopSettingsChoiceMenu } from './DesktopMenuOptions';
+import { desktopMenuOptions } from './DesktopMenuOptions';
 import type { DesktopSettingsChoiceItem } from './DesktopMenuOptions';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
-import { DesktopMenuRows } from './DesktopMenuList';
+import { DesktopMenuRow, DesktopMenuRows } from './DesktopMenuList';
 import type { DesktopMenuEntry } from './DesktopMenuList';
 import { DesktopPluginSettings } from './DesktopPluginSettings';
 import { AGENT_LOOP_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_ID, DESKTOP_FORGE_BUNDLE, DESKTOP_SETTINGS_BACK_ID,
@@ -84,7 +84,7 @@ import { MarkdownRenderer } from '../view/MarkdownRenderer';
 import { desktopPluginDocumentText } from './DesktopPluginDocumentText';
 import type { DesktopPluginLocation } from './DesktopWorkspaceHandoff';
 import { Fs, Lh, Radius } from 'appstate';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 
 const MARKET_BUNDLE: string = '@deepseek-ai/dsh-experimental-plugin-market-bundle';
 const MARKET_TEXT_DELAY_MS: number = 250;
@@ -93,6 +93,10 @@ const MANAGER_TAB_PAGE_PREFIX: string = 'manager-tab:';
 const PLUGIN_PAGE_MENU_ID: string = 'desktopPluginPageMenu';
 const PLUGIN_PAGE_MENU_WIDTH: number = 32;
 const PLUGIN_PAGE_MENU_GAP: number = 8;
+// 二级弹层关闭后：先等系统收起动画，再用真实 onFocus 确认回焦；未到达最多复试 2 次。
+const PLUGIN_MENU_REFOCUS_DELAY_MS: number = 180;
+const PLUGIN_MENU_REFOCUS_RETRY_MS: number = 80;
+const PLUGIN_MENU_REFOCUS_LIMIT: number = 2;
 // 一次性目录读取槽最长存活；超时后卸载且同一 session+epoch 不再自动重试，避免变成常驻探针。
 const MANAGER_TAB_READ_TIMEOUT_MS: number = 8000;
 const MARKET_SOURCE_BUTTON_ID: string = 'desktopPluginDiscoverSource';
@@ -114,7 +118,7 @@ const MARKET_SM_BUTTON_HEIGHT: number = 28;
 const MARKET_SEARCH_HEIGHT: number = 32;
 const MARKET_SEARCH_PAD: number = 8;
 const MARKET_SEARCH_GAP: number = 6;
-const MARKET_SEARCH_ICON: number = 16;
+const MARKET_SEARCH_ICON: number = 14;
 const MARKET_SEARCH_FONT_LINE: number = 22;
 const PLUGIN_HEADER_STACK_WIDTH: number = 390;
 // WebUI `PluginManagerPage.module.css:1872-1913` `@container plugin-page-bar (width < 600px)`：
@@ -159,6 +163,14 @@ const DESKTOP_PLUGIN_MORE_BACK_ID: string = 'desktopPluginMoreBack';
 const DESKTOP_PLUGIN_WEB_ACTION_ID: string = 'desktopPluginOpenWeb';
 // 原生设置详情只承载这四个宿主基础能力分组；其余 item 位置一律交给 WebUI。
 const PLUGIN_SETTINGS_SCOPES: string[] = [SUBAGENT_SETTINGS, WEB_PLUGIN_SETTINGS, AGENT_LOOP_SETTINGS, SHELL_PLUGIN_SETTINGS];
+
+interface DesktopMarketSortRow {
+  key: string;
+  label: ResourceStr;
+  checked: boolean;
+  footer: boolean;
+  choose: () => void;
+}
 
 interface DesktopPluginRow {
   id: string;
@@ -595,6 +607,17 @@ export struct DesktopPluginsPane {
   /** WebUI `EnableSwitch`：正在应用某一插件开关更改的包名（进行中圆点 + status 播报）。 */
   @State private applyingBundle: string = '';
   @State private primaryHover: string = '';
+  /** 受控二级弹层：bindPopup(isShow) 由 onClick 打开，onStateChange / Esc / 选择显式收口。 */
+  @State private pluginMenuOpen: boolean = false;
+  /** 弹层独立键盘模态：仅按键进入，指针/触摸/关闭清 false；与鼠标 hover 分开控制填充。 */
+  @State private pluginSecondaryMenuKeyboard: boolean = false;
+  /** 弹层当前键盘焦点行 / 鼠标 hover 行（按稳定 row id 各自控制独立填充）。 */
+  @State private pluginMenuFocusRow: string = '';
+  @State private pluginMenuHoverRow: string = '';
+  private pluginMenuFocusTimer: number = -1;
+  private pluginMenuRevision: number = 0;
+  /** 触发钮真实 onFocus/onBlur 确认态：用于判断官方默认回焦是否已到达，避免盲重试。 */
+  private pluginMenuTriggerFocused: boolean = false;
   @State private refreshHovered: boolean = false;
   @State private webActionHovered: boolean = false;
   @State private webActionTip: boolean = false;
@@ -745,6 +768,8 @@ export struct DesktopPluginsPane {
     this.pendingContributedTab = '';
     this.reportedContributedTab = '';
     this.managerTabSession += 1;
+    this.pluginSecondaryMenuInvalidate();
+    if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }
     this.stopManagerTabRead();
     this.retireBundleCardReturn();
     this.invalidateMoreReturn();
@@ -2841,31 +2866,73 @@ export struct DesktopPluginsPane {
     return key?.title || this.marketText($r('app.string.desktop_plugin_discover_index_order'));
   }
 
-  private marketSortItems(): MenuElement[] {
+  private marketSortRows(): DesktopMarketSortRow[] {
     const sort = this.marketQuery.sort;
-    const items: MenuElement[] = [];
+    const rows: DesktopMarketSortRow[] = [];
     if (this.marketQuery.text.trim()) {
-      items.push({ value: $r('app.string.desktop_plugin_discover_relevance'),
-        icon: sort.kind === 'relevance' ? $r('app.media.dsh_dock_check') : undefined,
-        action: (): void => { this.chooseMarketSort({ kind: 'relevance' }); } });
+      rows.push({ key: 'relevance', label: $r('app.string.desktop_plugin_discover_relevance'),
+        checked: sort.kind === 'relevance', footer: false,
+        choose: (): void => { this.chooseMarketSort({ kind: 'relevance' }); } });
     }
-    items.push({ value: $r('app.string.desktop_plugin_discover_index_order'),
-      icon: sort.kind === 'index' ? $r('app.media.dsh_dock_check') : undefined,
-      action: (): void => { this.chooseMarketSort({ kind: 'index' }); } });
-    items.push({ value: $r('app.string.desktop_plugin_discover_published'),
-      icon: sort.kind === 'published' ? $r('app.media.dsh_dock_check') : undefined,
-      action: (): void => { this.chooseMarketSort({ kind: 'published', direction: 'desc' }); } });
+    rows.push({ key: 'index', label: $r('app.string.desktop_plugin_discover_index_order'),
+      checked: sort.kind === 'index', footer: false,
+      choose: (): void => { this.chooseMarketSort({ kind: 'index' }); } });
+    rows.push({ key: 'published', label: $r('app.string.desktop_plugin_discover_published'),
+      checked: sort.kind === 'published', footer: false,
+      choose: (): void => { this.chooseMarketSort({ kind: 'published', direction: 'desc' }); } });
     for (const row of this.marketDeclarations.sortKeys) {
-      items.push({ value: row.title, icon: sort.kind === 'key' && row.id === sort.id ? $r('app.media.dsh_dock_check') : undefined,
-        action: (): void => { this.chooseMarketSort({ kind: 'key', id: row.id, direction: row.direction }); } });
+      rows.push({ key: 'key:' + row.id, label: row.title, checked: sort.kind === 'key' && row.id === sort.id,
+        footer: false,
+        choose: (): void => { this.chooseMarketSort({ kind: 'key', id: row.id, direction: row.direction }); } });
     }
     if (sort.kind === 'published' || sort.kind === 'key') {
-      items.push({ value: sort.direction === 'asc' ? $r('app.string.desktop_plugin_discover_descending') :
-        $r('app.string.desktop_plugin_discover_ascending'), action: (): void => {
+      rows.push({ key: 'direction', label: sort.direction === 'asc' ? $r('app.string.desktop_plugin_discover_descending') :
+        $r('app.string.desktop_plugin_discover_ascending'), checked: false, footer: true, choose: (): void => {
           this.chooseMarketSort({ kind: sort.kind, id: sort.id, direction: sort.direction === 'asc' ? 'desc' : 'asc' });
         } });
     }
-    return items;
+    return rows;
+  }
+
+  private marketLabelsMenuWidth(): number {
+    const labels = this.marketDeclarations.labels;
+    return this.desktopMenuRowsWidth(labels.map((row: DesktopMarketDeclaration): ResourceStr => row.title),
+      labels.map((row: DesktopMarketDeclaration): boolean => this.marketQuery.labels.includes(row.id)));
+  }
+
+  private marketSortMenuWidth(): number {
+    const rows = this.marketSortRows();
+    return this.desktopMenuRowsWidth(rows.map((row: DesktopMarketSortRow): ResourceStr => row.label),
+      rows.map((row: DesktopMarketSortRow): boolean => row.checked));
+  }
+
+  /** WebUI MenuRow.tsx:48-51：过滤菜单选中态是尾随 check（Menu.module.css:335-338），不是行首 icon。 */
+  @Builder
+  private MarketLabelsMenu() {
+    Menu() {
+      ForEach(this.marketDeclarations.labels, (row: DesktopMarketDeclaration): void => {
+        DesktopMenuRow({ label: row.title, checked: this.marketQuery.labels.includes(row.id),
+          fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,
+          rowId: 'desktopPluginDiscoverLabel-' + row.id,
+          onChoose: (): void => { this.toggleMarketLabel(row.id); },
+          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })
+      }, (row: DesktopMarketDeclaration): string => row.id + ':' + this.resourceText(row.title) + ':' +
+        (this.marketQuery.labels.includes(row.id) ? '1' : '0'))
+    }.width(this.marketLabelsMenuWidth()).padding(4)
+  }
+
+  /** WebUI DiscoverSection.tsx:718-729 + Menu.module.css:164-171：升降序切换是带顶部分隔线的 footer 行。 */
+  @Builder
+  private MarketSortMenu() {
+    Menu() {
+      ForEach(this.marketSortRows(), (row: DesktopMarketSortRow): void => {
+        DesktopMenuRow({ label: row.label, checked: row.checked, separatorBefore: row.footer,
+          fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,
+          rowId: 'desktopPluginDiscoverSortRow-' + row.key, onChoose: row.choose,
+          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })
+      }, (row: DesktopMarketSortRow): string => row.key + ':' + this.resourceText(row.label) + ':' +
+        (row.checked ? '1' : '0') + ':' + (row.footer ? '1' : '0'))
+    }.width(this.marketSortMenuWidth()).padding(4)
   }
 
   private marketEntryLabels(entry: Object): DesktopMarketDeclaration[] {
@@ -6615,6 +6682,7 @@ export struct DesktopPluginsPane {
         .nextFocus(this.marketToolbarFocus(MARKET_SOURCE_BUTTON_ID))
         .constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).height(MARKET_SM_BUTTON_HEIGHT)
         .padding({ left: 10, right: 10 })
+        .opacity(!this.busy && this.sources.length > 0 ? 1 : 0.4)
         .accessibilityText($r('app.string.desktop_plugin_discover_market_menu', this.selectedMarketSourceName() ?? ''))
         .accessibilityDescription(this.selectedMarketSourceName() ?? '')
         .enabled(!this.busy && this.sources.length > 0)
@@ -6628,7 +6696,7 @@ export struct DesktopPluginsPane {
           this.setPrimaryHover('ghost:' + MARKET_SOURCE_BUTTON_ID, hovered && !this.busy && this.sources.length > 0);
         })
         .bindPopup(this.marketSourcePickerOpen, this.marketSourcePickerOptions()).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
-    }.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() })
+    }.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).margin({ left: -8 })
       .onHover((hovered: boolean): void => { this.marketSourceHovered = hovered; this.syncMarketSourceHint(); })
       .onDisAppear((): void => { this.resetMarketSourceHint(); this.cancelMarketSourcePicker(); })
       .bindPopup(this.marketSourceHintVisible && !this.marketSourcePickerOpen, {
@@ -6749,16 +6817,19 @@ export struct DesktopPluginsPane {
           // R51-7 F07：ghost sm（h28 / r8 / 12-18 / 500）；左侧留 10 + 图标 13 + gap 4 = 27，右侧 10。
           .height(MARKET_SM_BUTTON_HEIGHT)
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })
+          .opacity(!this.busy ? 1 : 0.4)
           .padding({ left: 27, right: 10 }).enabled(!this.busy)
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_LABELS_ID && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => {
+            if (hovered) { this.releasePluginMenuKeyboard(); }
             this.setPrimaryHover('ghost:' + MARKET_LABELS_ID, hovered && !this.busy);
           })
-          .bindMenu(this.marketDeclarations.labels.map((row: DesktopMarketDeclaration): MenuElement => {
-            return { value: row.title, icon: this.marketQuery.labels.includes(row.id) ? $r('app.media.dsh_dock_check') : undefined,
-              action: (): void => { this.toggleMarketLabel(row.id); } };
-          }), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }
+          })
+          .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))
+          .bindMenu(this.MarketLabelsMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         Image($r('app.media.dsh_session_sliders_two_outline')).width(13).height(13)
           .margin({ left: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
@@ -6774,13 +6845,19 @@ export struct DesktopPluginsPane {
           // 左侧 10；右侧留 10 + chevron 12 + gap 4 = 26。
           .height(MARKET_SM_BUTTON_HEIGHT)
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_SORT_FONT })
+          .opacity(!this.busy ? 1 : 0.4)
           .padding({ left: 10, right: 26 }).enabled(!this.busy)
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_SORT_ID && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => {
+            if (hovered) { this.releasePluginMenuKeyboard(); }
             this.setPrimaryHover('ghost:' + MARKET_SORT_ID, hovered && !this.busy);
           })
-          .bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }
+          })
+          .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))
+          .bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
           .margin({ right: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no').draggable(false)
@@ -6792,6 +6869,7 @@ export struct DesktopPluginsPane {
           .accessibilityText($r('app.string.desktop_plugin_discover_refresh')).fontColor(Color.Transparent)
           // WebUI 纯图标 sm 幽灵钮：28×28 / r8，图标 16（Button.module.css `.sm` + `.icon{16×16}`）。
           .width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)
+          .opacity(!this.busy && !this.marketLoading ? 1 : 0.4)
           .padding(0).enabled(!this.busy && !this.marketLoading)
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_REFRESH_ID && !this.busy && !this.marketLoading ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -7545,8 +7623,7 @@ export struct DesktopPluginsPane {
   }
 
   private pluginSecondaryMenuItems(): DesktopSettingsChoiceItem[] {
-    // WebUI `MenuRow.tsx:48-51` / `Menu.module.css:335-338`：选中勾选是尾随 `.check`（label-primary），
-    // 复用 desktopSettingsChoiceMenu 的真实 MenuItem.endIcon 尾标，不放行首 icon。
+    // DSHM 扩展二级入口：保留两个稳定 key/选择回调，不计入页签，也不改添加方式。
     return [
       { key: 'desktopPluginSecondaryEntries', label: $r('app.string.desktop_plugin_list_running'),
         selected: this.tab === 'entries',
@@ -7576,17 +7653,329 @@ export struct DesktopPluginsPane {
     // token-exempt: 页签同行幽灵图标钮高 30（对齐 sm 分段条内钮）、宽 32；圆角 12 对齐原版控件。
     .backgroundColor(this.hoverPointer && !this.busy && this.primaryHover === 'pluginPageMenu' ?
       $r('app.color.desktop_surface_hover') : Color.Transparent)
-    .enabled(!this.busy).focusable(!this.busy)
+    .enabled(!this.busy).focusable(true).tabIndex(0)
     // WebUI `PluginManagerPage.module.css:669-672` `.iconButton:disabled{opacity:.5}`。
     .opacity(this.busy ? 0.5 : 1)
     .focusBox(desktopFocusBox()).focusOnTouch(false)
     .stateEffect(false).hoverEffect(HoverEffect.None)
     .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))
-    .bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))
+    .onFocus((): void => { this.pluginMenuTriggerFocused = true; })
+    .onBlur((): void => { this.pluginMenuTriggerFocused = false; })
+    .onClick((): void => { this.togglePluginSecondaryMenu(); })
+    // bindPopup：打开前先 requestFocus 触发钮，关闭时官方默认回焦才有确定目标（不落回 ContainerModalStack）；
+    // Esc/PRESS_BACK 由弹层 onKeyPreIme + onWillDismiss 收口，系统动画后按真实 onFocus 确认并做有界复试；
+    // 外点/选择只关不抢焦；保留原生沉浸材质与 r16。
+    .bindPopup(this.pluginMenuOpen, { builder: this.PluginSecondaryMenuPopup(), placement: Placement.BottomRight,
+      targetSpace: 4, focusable: true, mask: false, enableArrow: false, radius: DESKTOP_RADIUS_LG,
+      systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
+      onWillDismiss: this.pluginSecondaryMenuWillDismiss(this.pluginMenuRevision),
+      onStateChange: (event: PopupStateChangeParam): void => {
+        if (!event.isVisible && this.pluginMenuOpen) { this.pluginSecondaryMenuDisappeared(); }
+      } })
     .onHover((isHover: boolean): void => {
-      if (isHover && !this.busy) { this.primaryHover = 'pluginPageMenu'; }
-      else if (this.primaryHover === 'pluginPageMenu') { this.primaryHover = ''; }
+      if (isHover && !this.busy) {
+        this.releasePluginMenuKeyboard();
+        this.primaryHover = 'pluginPageMenu';
+      } else if (this.primaryHover === 'pluginPageMenu') { this.primaryHover = ''; }
     })
+    .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))
+    .onTouch((event: TouchEvent): void => {
+      if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }
+    })
+  }
+
+  private pluginSecondaryMenuTextWidth(text: string): number {
+    if (text.length === 0) { return 0; }
+    try {
+      const ui = this.getUIContext();
+      const width: number = ui.px2vp(ui.getMeasureUtils().measureText({ textContent: text,
+        fontSize: Fs.COMPACT, fontWeight: 400 }));
+      return Number.isFinite(width) && width > 0 ? width : 0;
+    } catch (_) { return 0; }
+  }
+
+  /** 三个自绘菜单共用：按最宽文案 + 尾勾槽量宽，钳在 144..360 并随面板可用宽收窄。 */
+  private desktopMenuRowsWidth(labels: ResourceStr[], checked: boolean[]): number {
+    const available: number = Math.max(1, this.paneWidth - 24);
+    const minimum: number = Math.min(144, available);
+    const maximum: number = Math.max(minimum, Math.min(360, available));
+    let width: number = minimum;
+    for (let i = 0; i < labels.length; i++) {
+      const rowWidth: number = 24 + this.pluginSecondaryMenuTextWidth(this.resourceText(labels[i])) +
+        (checked[i] === true ? 20 : 0);
+      width = Math.max(width, rowWidth);
+    }
+    return Math.min(maximum, Math.max(minimum, Math.ceil(width)));
+  }
+
+  /** 通用菜单行 34/14/r12：按最宽文案 + 尾勾槽量宽，钳在 144..360 并随面板收窄。 */
+  private pluginSecondaryMenuWidth(): number {
+    const items = this.pluginSecondaryMenuItems();
+    return this.desktopMenuRowsWidth(items.map((item: DesktopSettingsChoiceItem): ResourceStr => item.label),
+      items.map((item: DesktopSettingsChoiceItem): boolean => item.selected === true));
+  }
+
+  /** 锚点/市场菜单按键：按入进入键盘模态；Esc 若本弹层仍开则显式关闭并吞键（市场菜单未受控，Esc 放行系统）。 */
+  private pluginSecondaryMenuRowKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+      if (!this.pluginMenuOpen) { return false; }
+      event.stopPropagation?.();
+      this.dismissPluginSecondaryMenuByEscape();
+      return true;
+    }
+    this.cancelPluginSecondaryMenuRefocus();
+    if (!this.pluginSecondaryMenuKeyboard) { this.pluginSecondaryMenuKeyboard = true; }
+    return false;
+  }
+
+  /** 弹层按键（IME 之前）：Esc 自己关并按真实 onFocus 确认回焦；方向键/Home/End 在可用行间环绕；其它按键点亮键盘模态。 */
+  private pluginSecondaryMenuPopupKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down) { return false; }
+    const key: number = event.keyCode;
+    if (key === KeyCode.KEYCODE_ESCAPE) {
+      if (!this.pluginMenuOpen) { return false; }
+      event.stopPropagation?.();
+      this.dismissPluginSecondaryMenuByEscape();
+      return true;
+    }
+    if (!this.pluginMenuOpen) { return false; }
+    if (!this.pluginSecondaryMenuKeyboard) { this.pluginSecondaryMenuKeyboard = true; }
+    if (key === KeyCode.KEYCODE_DPAD_DOWN || key === KeyCode.KEYCODE_DPAD_UP ||
+      key === KeyCode.KEYCODE_MOVE_HOME || key === KeyCode.KEYCODE_MOVE_END) {
+      return this.movePluginSecondaryMenuFocus(key);
+    }
+    return false;
+  }
+
+  /** 弹层已关时，任何新的指针/触摸/按键操作都作废尚未到达的 Esc 回焦复试。 */
+  private cancelPluginSecondaryMenuRefocus(): void {
+    if (!this.pluginMenuOpen) { this.pluginSecondaryMenuCancelFocus(); }
+  }
+
+  /** 触摸/鼠标操作只退出残留键盘可见态，不得反向点亮；同时取消已收起的 Esc 回焦。 */
+  private releasePluginMenuKeyboard(): void {
+    this.cancelPluginSecondaryMenuRefocus();
+    if (this.pluginSecondaryMenuKeyboard) { this.pluginSecondaryMenuKeyboard = false; }
+  }
+
+  /** 清空二级弹层行态（键盘焦点行、鼠标 hover 行）。 */
+  private resetPluginMenuRows(): void {
+    if (this.pluginMenuFocusRow !== '') { this.pluginMenuFocusRow = ''; }
+    if (this.pluginMenuHoverRow !== '') { this.pluginMenuHoverRow = ''; }
+  }
+
+  /** 清空二级弹层自身行态：键盘模态、键盘焦点行、鼠标 hover 行。 */
+  private resetPluginMenuKeyboard(): void {
+    if (this.pluginSecondaryMenuKeyboard) { this.pluginSecondaryMenuKeyboard = false; }
+    this.resetPluginMenuRows();
+  }
+
+  /** 当前二级菜单可聚焦行（按显示顺序，跳过禁用行）：供首项聚焦与 ↑↓ 环绕。 */
+  private pluginSecondaryMenuRowIds(): string[] {
+    const ids: string[] = [];
+    for (const item of this.pluginSecondaryMenuItems()) {
+      if (item.enabled !== false) { ids.push(item.key); }
+    }
+    return ids;
+  }
+
+  /** ↑↓/Home/End 在当前可用行间移动焦点并首尾环绕；焦点不在行内时 ↓/Home 进首行、↑/End 进末行。 */
+  private movePluginSecondaryMenuFocus(key: number): boolean {
+    const ids: string[] = this.pluginSecondaryMenuRowIds();
+    const count: number = ids.length;
+    if (count === 0) { return false; }
+    const current: number = ids.indexOf(this.pluginMenuFocusRow);
+    let next: number = 0;
+    if (current < 0) {
+      next = key === KeyCode.KEYCODE_DPAD_UP || key === KeyCode.KEYCODE_MOVE_END ? count - 1 : 0;
+    } else if (key === KeyCode.KEYCODE_DPAD_DOWN) { next = (current + 1) % count; }
+    else if (key === KeyCode.KEYCODE_DPAD_UP) { next = (current + count - 1) % count; }
+    else if (key === KeyCode.KEYCODE_MOVE_HOME) { next = 0; }
+    else { next = count - 1; }
+    if (next === current) { return true; }
+    try {
+      this.getUIContext().getFocusController().requestFocus(ids[next]);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** 行底独立填充：hover 与键盘焦点各自判定，禁用行不亮（同 `Menu.module.css` `.item:hover/:focus-visible`）。 */
+  private pluginSecondaryMenuRowFill(rowId: string, enabled: boolean): ResourceColor {
+    if (!enabled) { return Color.Transparent; }
+    return this.pluginMenuHoverRow === rowId ||
+      (this.pluginSecondaryMenuKeyboard && this.pluginMenuFocusRow === rowId) ?
+      $r('app.color.desktop_surface_hover') : Color.Transparent;
+  }
+
+  /** 触发钮点击：打开前先 requestFocus 触发钮，让官方默认回焦有确定目标；再次点击只收起，不抢锚点焦点。 */
+  private togglePluginSecondaryMenu(): void {
+    if (this.busy) { return; }
+    this.pluginMenuRevision++;
+    this.pluginSecondaryMenuCancelFocus();
+    if (this.pluginMenuOpen) {
+      this.pluginMenuOpen = false;
+      this.resetPluginMenuKeyboard();
+      return;
+    }
+    this.resetPluginMenuRows();
+    try {
+      this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);
+    } catch (_) {}
+    this.pluginMenuOpen = true;
+  }
+
+  /** 弹层出现：延迟把焦点落到首个可用行（指针打开不点亮键盘填充）。 */
+  private pluginSecondaryMenuAppeared(): void {
+    this.schedulePluginSecondaryMenuFocus(0);
+  }
+
+  /** 作废尚未触发的首项聚焦 / 回焦 timer。 */
+  private pluginSecondaryMenuCancelFocus(): void {
+    if (this.pluginMenuFocusTimer !== -1) { clearTimeout(this.pluginMenuFocusTimer); this.pluginMenuFocusTimer = -1; }
+  }
+
+  /** 离开页面：作废聚焦 timer 与轮次并清空弹层行态。 */
+  private pluginSecondaryMenuInvalidate(): void {
+    this.pluginMenuRevision++;
+    this.pluginSecondaryMenuCancelFocus();
+    this.pluginMenuTriggerFocused = false;
+    this.resetPluginMenuKeyboard();
+  }
+
+  /** 弹层收起（外点/系统关闭）：仅把仍受控展开的弹层收口并作废回焦；Esc 或 PRESS_BACK 已先收口时不打断其延迟回焦。 */
+  private pluginSecondaryMenuDisappeared(): void {
+    if (!this.pluginMenuOpen) { return; }
+    this.pluginMenuOpen = false;
+    this.pluginMenuRevision++;
+    this.pluginSecondaryMenuCancelFocus();
+    this.resetPluginMenuKeyboard();
+  }
+
+  /** Esc 按键与系统 PRESS_BACK 共用：立即收起受控弹层并清行态，再延迟 180ms 回焦二级菜单锚点。 */
+  private dismissPluginSecondaryMenuByEscape(): void {
+    if (!this.pluginMenuOpen) { return; }
+    this.pluginMenuOpen = false;
+    this.pluginMenuRevision++;
+    this.pluginSecondaryMenuCancelFocus();
+    this.resetPluginMenuKeyboard();
+    this.refocusPluginSecondaryMenuTrigger(this.pluginMenuRevision);
+  }
+
+  /** bindPopup onWillDismiss：仅本轮 PRESS_BACK 复用 Esc 收口并按真实 onFocus 回焦；外点/过期轮次只关不抢焦。 */
+  private pluginSecondaryMenuWillDismiss(round: number): (action: DismissPopupAction) => void {
+    return (action: DismissPopupAction): void => {
+      if (this.pluginMenuOpen && this.pluginMenuRevision === round) {
+        if (action.reason === DismissReason.PRESS_BACK) { this.dismissPluginSecondaryMenuByEscape(); }
+        else { this.pluginSecondaryMenuDisappeared(); }
+      }
+      action.dismiss();
+    };
+  }
+
+  /**
+   * Esc/PRESS_BACK 关闭后：先等系统收起动画，再看触发钮真实 onFocus 是否已由官方默认回焦送达；
+   * 未送达才用稳定 id requestFocus 并隔拍复核，最多复试 PLUGIN_MENU_REFOCUS_LIMIT 次；
+   * 过期轮次/已重开/已离开/用户新操作都会取消 timer 或使调用失效。
+   */
+  private refocusPluginSecondaryMenuTrigger(revision: number, attempt: number = 0): void {
+    const delay: number = attempt === 0 ? PLUGIN_MENU_REFOCUS_DELAY_MS : PLUGIN_MENU_REFOCUS_RETRY_MS;
+    let timerId: number = -1;
+    timerId = setTimeout((): void => {
+      if (this.pluginMenuFocusTimer !== timerId) { return; }
+      this.pluginMenuFocusTimer = -1;
+      if (this.pluginMenuOpen || this.pluginMenuRevision !== revision ||
+        !this.active || this.pluginMenuTriggerFocused) { return; }
+      try {
+        this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);
+      } catch (_) {}
+      if (attempt < PLUGIN_MENU_REFOCUS_LIMIT && !this.pluginMenuTriggerFocused) {
+        this.refocusPluginSecondaryMenuTrigger(revision, attempt + 1);
+      }
+    }, delay);
+    this.pluginMenuFocusTimer = timerId;
+  }
+
+  /** 延迟把焦点落到首个可用行；过期轮次/已关闭/已重开不得覆盖新轮，挂载未就绪时补两次。 */
+  private schedulePluginSecondaryMenuFocus(attempt: number): void {
+    this.pluginSecondaryMenuCancelFocus();
+    if (!this.pluginMenuOpen) { return; }
+    const ids: string[] = this.pluginSecondaryMenuRowIds();
+    if (ids.length === 0) { return; }
+    const target: string = ids[0];
+    const revision: number = this.pluginMenuRevision;
+    let timerId: number = -1;
+    timerId = setTimeout((): void => {
+      if (this.pluginMenuFocusTimer !== timerId || !this.pluginMenuOpen ||
+        this.pluginMenuRevision !== revision) { return; }
+      this.pluginMenuFocusTimer = -1;
+      try {
+        this.getUIContext().getFocusController().requestFocus(target);
+      } catch (_) {
+        if (attempt < 2) { this.schedulePluginSecondaryMenuFocus(attempt + 1); }
+      }
+    }, 30);
+    this.pluginMenuFocusTimer = timerId;
+  }
+
+  /** 点击菜单行：收起受控弹层并作废回焦（选择条目不回焦锚点），再执行原二级页切换动作。 */
+  private choosePluginSecondaryMenuItem(item: DesktopSettingsChoiceItem): void {
+    this.pluginMenuRevision++;
+    this.pluginSecondaryMenuCancelFocus();
+    if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }
+    this.resetPluginMenuKeyboard();
+    item.action();
+  }
+
+  /** 弹层行：Column 内自定义 Button（非 MenuItem，不能脱离 Menu）；度量与 DesktopMenuRow 普通行一致。 */
+  @Builder
+  private PluginSecondaryMenuRow(item: DesktopSettingsChoiceItem) {
+    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+      Row({ space: 6 }) {
+        Text(item.label).flexShrink(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(400)
+          .fontColor($r('sys.color.font_primary'))
+        if (item.selected === true) {
+          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true).draggable(false)
+            .colorFilter($r('app.color.desktop_surface_label_primary'))
+            .accessibilityLevel('no')
+        }
+      }.width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)
+        .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)
+        .backgroundColor(this.pluginSecondaryMenuRowFill(item.key, item.enabled !== false))
+    }
+    .key(item.key).id(item.key).width('100%').padding(0).borderRadius(Radius.M)
+    .enabled(item.enabled !== false)
+    // WebUI `Menu.module.css` `.item:disabled{opacity:.4}`：禁用行整行半透明。
+    .opacity(item.enabled !== false ? 1 : 0.4)
+    // WebUI `:focus-visible` 无描边，只用行底填充；关掉系统焦点环、按压反馈与悬停灰底。
+    .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)
+    .stateEffect(false).hoverEffect(HoverEffect.None)
+    .accessibilityText(this.resourceText(item.label)).accessibilitySelected(item.selected === true)
+    .onFocus((): void => { this.pluginMenuFocusRow = item.key; })
+    .onBlur((): void => { if (this.pluginMenuFocusRow === item.key) { this.pluginMenuFocusRow = ''; } })
+    .onHover((hovered: boolean): void => {
+      if (hovered && item.enabled !== false) { this.pluginMenuHoverRow = item.key; }
+      else if (this.pluginMenuHoverRow === item.key) { this.pluginMenuHoverRow = ''; }
+    })
+    .onClick((): void => { this.choosePluginSecondaryMenuItem(item); })
+    .onKeyPreIme((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))
+    .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))
+  }
+
+  @Builder
+  private PluginSecondaryMenuPopup() {
+    Column() {
+      ForEach(this.pluginSecondaryMenuItems(), (item: DesktopSettingsChoiceItem): void => {
+        this.PluginSecondaryMenuRow(item)
+      }, (item: DesktopSettingsChoiceItem): string => item.key + ':' + this.resourceText(item.label) + ':' +
+        (item.selected ? '1' : '0') + ':' + (item.enabled !== false ? '1' : '0'))
+    }.key('desktopPluginSecondaryPopup').width(this.pluginSecondaryMenuWidth()).padding(4)
+      .onAppear((): void => { this.pluginSecondaryMenuAppeared(); })
+      .onKeyPreIme((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))
+      .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))
   }
 
   /** 无搭车槽时的一次性只读目录承载：1vp 覆盖在页签行内，回调/超时/离开页面即卸载。 */

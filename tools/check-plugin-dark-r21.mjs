@@ -30,6 +30,7 @@ const FILES = {
   schedule: 'entry/src/main/ets/desktop/DesktopSchedulePane.ets',
   pane: 'entry/src/main/ets/desktop/DesktopPluginsPane.ets',
   menuOptions: 'entry/src/main/ets/desktop/DesktopMenuOptions.ets',
+  menuList: 'entry/src/main/ets/desktop/DesktopMenuList.ets',
 };
 
 function slice(text, start, ends) {
@@ -532,6 +533,595 @@ function replayPluginSecondaryMenu(source) {
   return problems;
 }
 
+/** pane 二级菜单离线回放（bindPopup）：键盘模态只由按键进入、指针退出；hover/焦点独立填充；行方向键环绕。 */
+function replayPluginSecondaryMenuModality(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ pane 二级菜单离线回放：' + msg); };
+  const names = ['pluginSecondaryMenuRowKey', 'pluginSecondaryMenuPopupKey', 'releasePluginMenuKeyboard',
+    'cancelPluginSecondaryMenuRefocus', 'pluginSecondaryMenuCancelFocus', 'resetPluginMenuRows',
+    'resetPluginMenuKeyboard', 'pluginSecondaryMenuRowIds', 'movePluginSecondaryMenuFocus',
+    'pluginSecondaryMenuRowFill'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) {
+    return ['✗ pane 二级菜单离线回放：无法提取键盘/鼠标模态 helper'];
+  }
+  const calls = [];
+  let Fixture;
+  try {
+    const src = ['const KeyType = { Down: 0, Up: 1 };',
+      'const KeyCode = { KEYCODE_ESCAPE: 2070, KEYCODE_DPAD_UP: 2012, KEYCODE_DPAD_DOWN: 2013, KEYCODE_MOVE_HOME: 2000, KEYCODE_MOVE_END: 2001 };',
+      'const Color = { Transparent: "transparent" };',
+      'const $r = (name) => name;',
+      'class F {',
+      '  busy = false; pluginMenuOpen = false; pluginSecondaryMenuKeyboard = false;',
+      '  pluginMenuFocusRow = ""; pluginMenuHoverRow = ""; pluginMenuTriggerFocused = false;',
+      '  pluginMenuFocusTimer = -1; pluginMenuRevision = 0;',
+      '  items = [{ key: "rowA", enabled: true }, { key: "rowB", enabled: true }, { key: "disabled", enabled: false }];',
+      '  pluginSecondaryMenuItems() { return this.items; }',
+      '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => { calls.push(id); } }) }; }',
+      ...methods, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), {
+      setTimeout: () => 1, clearTimeout: () => {}, calls,
+    });
+  } catch (error) {
+    return ['✗ pane 二级菜单离线回放：装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  const HOVER = 'app.color.desktop_surface_hover';
+  try {
+    // 指针打开：不得点亮键盘模态；hover 行独立点亮，焦点行在键盘模态前不亮；禁用行不亮。
+    const pointer = new Fixture();
+    pointer.releasePluginMenuKeyboard();
+    pointer.pluginMenuOpen = true;
+    pointer.pluginMenuFocusRow = 'rowA';
+    need(pointer.pluginSecondaryMenuKeyboard === false && pointer.pluginSecondaryMenuRowFill('rowA', true) === 'transparent',
+      '指针打开聚焦首项不得亮键盘填充');
+    pointer.pluginMenuHoverRow = 'rowA';
+    need(pointer.pluginSecondaryMenuRowFill('rowA', true) === HOVER, '指针 hover 应独立点亮行底');
+    pointer.pluginMenuHoverRow = 'rowB';
+    need(pointer.pluginSecondaryMenuRowFill('rowA', true) === 'transparent' &&
+      pointer.pluginSecondaryMenuRowFill('rowB', true) === HOVER, 'hover 只点亮当前悬停行');
+    need(pointer.pluginSecondaryMenuRowFill('rowB', false) === 'transparent' &&
+      pointer.pluginSecondaryMenuRowFill('disabled', false) === 'transparent', '禁用行不得点亮 hover/焦点填充');
+    // 弹层按键：普通按键进入键盘模态但不拦截；焦点行与 hover 行各自独立点亮。
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 999, stopPropagation: () => {} }) === false &&
+      pointer.pluginSecondaryMenuKeyboard === true,
+      '弹层按键应进入键盘模态（普通按键放行）');
+    pointer.pluginMenuHoverRow = '';
+    need(pointer.pluginSecondaryMenuRowFill('rowA', true) === HOVER, '键盘模态下焦点行应亮填充');
+    // ↑↓/Home/End 在可用行间移动并首尾环绕，跳过禁用行。
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2013 }) === true && calls.join(',') === 'rowB',
+      '↓ 应移到下一个可用行');
+    pointer.pluginMenuFocusRow = 'rowB';
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2013 }) === true && calls.join(',') === 'rowA',
+      '末个可用行 ↓ 应环绕到首行（跳过禁用行）');
+    pointer.pluginMenuFocusRow = 'rowA';
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2012 }) === true && calls.join(',') === 'rowB',
+      '首行 ↑ 应环绕到末个可用行');
+    pointer.pluginMenuFocusRow = 'rowB';
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2000 }) === true && calls.join(',') === 'rowA', 'Home 应到首行');
+    pointer.pluginMenuFocusRow = 'rowA';
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2001 }) === true && calls.join(',') === 'rowB', 'End 应到末个可用行');
+    pointer.pluginMenuFocusRow = '';
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2013 }) === true && calls.join(',') === 'rowA',
+      '焦点不在行内时 ↓ 应进首行');
+    pointer.pluginMenuFocusRow = '';
+    calls.length = 0;
+    need(pointer.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2012 }) === true && calls.join(',') === 'rowB',
+      '焦点不在行内时 ↑ 应进末个可用行');
+    // KeyUp 不点亮、不移动、不关闭。
+    calls.length = 0;
+    const lifted = new Fixture();
+    need(lifted.pluginSecondaryMenuPopupKey({ type: 1, keyCode: 2013 }) === false &&
+      lifted.pluginSecondaryMenuPopupKey({ type: 1, keyCode: 2070 }) === false &&
+      lifted.pluginSecondaryMenuKeyboard === false && calls.length === 0,
+      'KeyUp 不应进入键盘模态、移动或关闭');
+    // 锚点 helper（市场 bindMenu 沿用）：按入进入模态、指针退出。
+    const anchor = new Fixture();
+    anchor.releasePluginMenuKeyboard();
+    anchor.pluginSecondaryMenuRowKey({ type: 0 });
+    need(anchor.pluginSecondaryMenuKeyboard === true,
+      '锚点按下键盘应进入键盘模态');
+    anchor.releasePluginMenuKeyboard();
+    need(anchor.pluginSecondaryMenuKeyboard === false,
+      '触摸/鼠标按下锚点应退出残留键盘模态');
+    // 未开时 Esc 不吞键、不关闭、不排回焦。
+    let idleStops = 0;
+    const idle = new Fixture();
+    need(idle.pluginSecondaryMenuRowKey({ type: 0, keyCode: 2070, stopPropagation: () => { idleStops++; } }) === false &&
+      idle.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => { idleStops++; } }) === false &&
+      idleStops === 0 && idle.pluginMenuOpen === false && idle.pluginMenuFocusTimer === -1,
+      '菜单未开时 Esc 不得吞键、关闭或排回焦');
+  } catch (error) {
+    need(false, '回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+
+/** pane 二级菜单离线回放（bindPopup）：打开前预聚焦触发钮；出现后首焦；Esc 关闭按真实 onFocus 确认回焦，未到达有界复试；用户新操作/选择/外点/过期不抢焦。 */
+function replayPluginSecondaryMenuFocus(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ pane 二级菜单离线回放：' + msg); };
+  const names = ['pluginSecondaryMenuRowKey', 'pluginSecondaryMenuPopupKey', 'releasePluginMenuKeyboard',
+    'cancelPluginSecondaryMenuRefocus', 'resetPluginMenuRows', 'resetPluginMenuKeyboard',
+    'pluginSecondaryMenuRowIds', 'movePluginSecondaryMenuFocus', 'pluginSecondaryMenuRowFill',
+    'togglePluginSecondaryMenu', 'pluginSecondaryMenuAppeared', 'pluginSecondaryMenuDisappeared',
+    'pluginSecondaryMenuInvalidate', 'pluginSecondaryMenuCancelFocus', 'schedulePluginSecondaryMenuFocus',
+    'dismissPluginSecondaryMenuByEscape', 'refocusPluginSecondaryMenuTrigger', 'choosePluginSecondaryMenuItem'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) {
+    return ['✗ pane 二级菜单离线回放：无法提取首项聚焦/关闭回焦 helper'];
+  }
+  const timers = new Map();
+  const calls = [];
+  const delays = [];
+  const openAtRequest = [];
+  const actions = [];
+  const failNext = new Map();
+  let seq = 0;
+  let clock = 0;
+  const setTimeoutFake = (fn, ms) => {
+    const id = ++seq; const delay = Number(ms) || 0; delays.push(delay);
+    timers.set(id, { fn, at: clock + delay }); return id;
+  };
+  const clearTimeoutFake = (id) => { timers.delete(id); };
+  const runNext = () => {
+    let bestId = -1; let best = null;
+    for (const [id, t] of timers) { if (best === null || t.at < best.at) { best = t; bestId = id; } }
+    if (best === null) return false;
+    timers.delete(bestId); clock = best.at; best.fn(); return true;
+  };
+  let Fixture;
+  try {
+    const src = ['const KeyType = { Down: 0, Up: 1 };',
+      'const KeyCode = { KEYCODE_ESCAPE: 2070, KEYCODE_DPAD_UP: 2012, KEYCODE_DPAD_DOWN: 2013, KEYCODE_MOVE_HOME: 2000, KEYCODE_MOVE_END: 2001 };',
+      "const PLUGIN_PAGE_MENU_ID = 'desktopPluginPageMenu';",
+      'const PLUGIN_MENU_REFOCUS_DELAY_MS = 180;',
+      'const PLUGIN_MENU_REFOCUS_RETRY_MS = 80;',
+      'const PLUGIN_MENU_REFOCUS_LIMIT = 2;',
+      'const Color = { Transparent: "transparent" };',
+      'const $r = (name) => name;',
+      'class F {',
+      '  busy = false; active = true; pluginMenuOpen = false; pluginSecondaryMenuKeyboard = false;',
+      '  pluginMenuFocusRow = ""; pluginMenuHoverRow = ""; pluginMenuTriggerFocused = false;',
+      '  pluginMenuFocusTimer = -1; pluginMenuRevision = 0; onRequest = null;',
+      '  items = [{ key: "desktopPluginSecondaryEntries", selected: true, action: () => { actions.push("entries"); } },',
+      '    { key: "desktopPluginSecondarySettings", selected: false, action: () => { actions.push("settings"); } },',
+      '    { key: "disabled", enabled: false, action: () => { actions.push("disabled"); } }];',
+      '  pluginSecondaryMenuItems() { return this.items; }',
+      '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => {',
+      '    calls.push(id); openAtRequest.push(this.pluginMenuOpen); const left = failNext.get(id) || 0;',
+      '    if (left > 0) { failNext.set(id, left - 1); throw new Error("not mounted"); }',
+      '    if (typeof this.onRequest === "function") { this.onRequest(id); } } }) }; }',
+      ...methods, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), {
+      setTimeout: setTimeoutFake, clearTimeout: clearTimeoutFake, calls, openAtRequest, failNext, actions,
+    });
+  } catch (error) {
+    return ['✗ pane 二级菜单离线回放：首项聚焦装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  const TRIGGER = 'desktopPluginPageMenu';
+  const FIRST = 'desktopPluginSecondaryEntries';
+  const reset = () => {
+    timers.clear(); calls.length = 0; delays.length = 0; actions.length = 0;
+    openAtRequest.length = 0; failNext.clear(); seq = 0; clock = 0;
+  };
+  const openMenu = (f) => { f.togglePluginSecondaryMenu(); f.pluginSecondaryMenuAppeared(); };
+  const runAll = () => { let ran = 0; while (runNext()) ran += 1; return ran; };
+  try {
+    // 打开：先 requestFocus 触发钮（此时弹层尚未展开），弹层出现后再延迟聚焦首项稳定 id。
+    reset();
+    const pointer = new Fixture();
+    pointer.releasePluginMenuKeyboard();
+    pointer.onRequest = (id) => { if (id === TRIGGER) { pointer.pluginMenuTriggerFocused = true; } };
+    pointer.togglePluginSecondaryMenu();
+    need(pointer.pluginMenuOpen === true && calls.length === 1 && calls[0] === TRIGGER &&
+      openAtRequest[0] === false && pointer.pluginMenuTriggerFocused === true,
+      '打开弹层前须先 requestFocus 触发钮真实确认焦点，让官方默认回焦有确定目标');
+    pointer.pluginSecondaryMenuAppeared();
+    need(calls.length === 1, '首项聚焦应延迟到弹层挂载后再 requestFocus，不得当刻抢焦');
+    runNext();
+    need(calls.length === 2 && calls[1] === FIRST, '指针打开后弹层出现须显式 requestFocus 首项稳定 id（跳过禁用行）');
+    need(pointer.pluginSecondaryMenuKeyboard === false, '指针打开聚焦首项不得点亮键盘填充');
+
+    reset();
+    const retry = new Fixture();
+    openMenu(retry);
+    failNext.set(FIRST, 1);
+    runNext();
+    need(calls.length === 2, '首拍因弹层未挂载抛错');
+    runNext();
+    need(calls.length === 3 && calls[2] === FIRST, '挂载未就绪须重试并把焦点落到首项');
+
+    // Esc：自己关 + stopPropagation；不立即抢焦；系统动画后若真实 onFocus 已由默认回焦到达则不再 requestFocus。
+    reset();
+    const esc = new Fixture();
+    openMenu(esc);
+    runNext();
+    esc.pluginMenuTriggerFocused = false;
+    calls.length = 0; delays.length = 0;
+    let stops = 0;
+    need(esc.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => { stops++; } }) === true &&
+      stops === 1 && esc.pluginMenuOpen === false && esc.pluginSecondaryMenuKeyboard === false,
+      '弹层 Esc 须 stopPropagation、吞键并立即自己收起受控弹层与键盘模态');
+    need(calls.length === 0 && timers.size === 1 && delays[0] === 180,
+      'Esc 关闭须先等系统动画 180ms，不得在关闭当刻同步抢焦');
+    esc.pluginMenuTriggerFocused = true;
+    esc.pluginSecondaryMenuDisappeared();
+    need(timers.size === 1, 'Esc 后系统 onStateChange 收起不得打断已排的回焦确认');
+    runNext();
+    need(calls.length === 0 && timers.size === 0 && esc.pluginMenuFocusTimer === -1,
+      '官方默认回焦已送达真实 onFocus 时，动画后确认须直接结束、不得再抢焦或复试');
+
+    // 默认回焦未到达：动画后 requestFocus 触发钮，onFocus 同步到达则只试一次。
+    reset();
+    const sync = new Fixture();
+    openMenu(sync);
+    runNext();
+    sync.pluginMenuTriggerFocused = false;
+    calls.length = 0; delays.length = 0;
+    sync.onRequest = (id) => { if (id === TRIGGER) { sync.pluginMenuTriggerFocused = true; } };
+    sync.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    need(calls.length === 0 && timers.size === 1 && delays[0] === 180, 'Esc 后等待系统动画再复试');
+    runNext();
+    need(calls.join(',') === TRIGGER && timers.size === 0 && sync.pluginMenuTriggerFocused === true,
+      '动画后真实 onFocus 未到达须 requestFocus 稳定触发 id 并以真实 onFocus 确认为止');
+
+    // 有界复试：onFocus 始终不到时最多 3 次（180ms 首次 + 80/80ms 两次复核），随后停止。
+    reset();
+    const bounded = new Fixture();
+    openMenu(bounded);
+    runNext();
+    bounded.pluginMenuTriggerFocused = false;
+    calls.length = 0; delays.length = 0;
+    bounded.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    runAll();
+    need(calls.join(',') === [TRIGGER, TRIGGER, TRIGGER].join(',') &&
+      delays.join(',') === '180,80,80' && timers.size === 0 && bounded.pluginMenuFocusTimer === -1,
+      '真实 onFocus 始终未到达须按 180ms+80ms 有界复试 3 次后停止，不得无限抢焦');
+    runAll();
+    need(calls.length === 3, '复试用尽后不得继续抢焦');
+
+    // 异步到达：第一次 requestFocus 后 onFocus 在下一拍复核前到达，则不再复试。
+    reset();
+    const asyncFocus = new Fixture();
+    openMenu(asyncFocus);
+    runNext();
+    asyncFocus.pluginMenuTriggerFocused = false;
+    calls.length = 0; delays.length = 0;
+    asyncFocus.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    runNext();
+    need(calls.join(',') === TRIGGER && timers.size === 1 && delays[1] === 80, '首次复试后应留一拍等待真实 onFocus');
+    asyncFocus.pluginMenuTriggerFocused = true;
+    runNext();
+    need(calls.length === 1 && timers.size === 0, '复核前真实 onFocus 已到达则停止复试，不得重复抢焦');
+
+    // 同一 Esc 双路投递只允许排一次。
+    reset();
+    const doubleEsc = new Fixture();
+    openMenu(doubleEsc);
+    runNext();
+    doubleEsc.pluginMenuTriggerFocused = false;
+    calls.length = 0;
+    doubleEsc.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    doubleEsc.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    doubleEsc.pluginSecondaryMenuRowKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    need(timers.size === 1, '同一 Esc 双路投递只允许排一次触发钮回焦');
+    runAll();
+    need(calls.filter((id) => id === TRIGGER).length === 3, '双重投递的 Esc 只执行一轮有界回焦');
+
+    // 用户新操作（指针进入/触摸触发钮 -> releasePluginMenuKeyboard；按键）取消尚未到达的 Esc 回焦。
+    reset();
+    const pointerCancel = new Fixture();
+    openMenu(pointerCancel);
+    runNext();
+    pointerCancel.pluginMenuTriggerFocused = false;
+    calls.length = 0;
+    pointerCancel.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    pointerCancel.releasePluginMenuKeyboard();
+    need(timers.size === 0 && pointerCancel.pluginMenuFocusTimer === -1, '指针进入/触摸触发钮须取消未到达的 Esc 回焦');
+    runAll();
+    need(calls.length === 0, '用户新指针操作后不得再抢焦');
+
+    reset();
+    const keyCancel = new Fixture();
+    openMenu(keyCancel);
+    runNext();
+    keyCancel.pluginMenuTriggerFocused = false;
+    calls.length = 0;
+    keyCancel.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    keyCancel.pluginSecondaryMenuRowKey({ type: 0, keyCode: 2013 });
+    need(timers.size === 0 && keyCancel.pluginMenuFocusTimer === -1, '用户按键须取消未到达的 Esc 回焦');
+    runAll();
+    need(calls.length === 0, '用户新按键操作后不得再抢焦');
+
+    // 过期首焦/外点/选择/重开/销毁不得抢焦。
+    reset();
+    const stale = new Fixture();
+    openMenu(stale);
+    stale.pluginSecondaryMenuDisappeared();
+    runNext();
+    need(calls.filter((id) => id === FIRST).length === 0, '已关闭后过期首焦轮次不得再抢焦');
+    stale.pluginMenuOpen = true;
+    stale.pluginSecondaryMenuAppeared();
+    runNext();
+    need(calls.filter((id) => id === FIRST).length === 1 && calls[calls.length - 1] === FIRST, '重开后新一轮只聚焦一次');
+
+    reset();
+    const external = new Fixture();
+    openMenu(external);
+    runNext();
+    external.pluginSecondaryMenuKeyboard = true;
+    external.pluginMenuFocusRow = FIRST;
+    external.pluginMenuHoverRow = 'desktopPluginSecondarySettings';
+    external.pluginSecondaryMenuDisappeared();
+    need(external.pluginMenuOpen === false && external.pluginSecondaryMenuKeyboard === false &&
+      external.pluginMenuFocusRow === '' && external.pluginMenuHoverRow === '' && timers.size === 0,
+      '外点/系统收起须同步关闭受控状态、清空行态并取消回焦');
+    const externalCalls = calls.length;
+    runAll();
+    need(calls.length === externalCalls, '外点关闭不得产生触发钮回焦');
+
+    reset();
+    const chosen = new Fixture();
+    openMenu(chosen);
+    runNext();
+    chosen.pluginMenuTriggerFocused = false;
+    const chosenCalls = calls.length;
+    chosen.choosePluginSecondaryMenuItem(chosen.items[1]);
+    need(chosen.pluginMenuOpen === false && chosen.pluginSecondaryMenuKeyboard === false &&
+      actions.join(',') === 'settings' && timers.size === 0,
+      '点击菜单行须收起受控弹层、清行态并保留切页动作，不得排回焦');
+    chosen.pluginSecondaryMenuDisappeared();
+    runAll();
+    need(calls.length === chosenCalls, '选中条目关闭不得把焦点抢回触发钮');
+
+    reset();
+    const reopened = new Fixture();
+    openMenu(reopened);
+    runNext();
+    reopened.pluginMenuTriggerFocused = false;
+    reopened.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    const staleRefocus = timers.values().next().value.fn;
+    reopened.togglePluginSecondaryMenu();
+    reopened.pluginSecondaryMenuAppeared();
+    const triggerBefore = calls.filter((id) => id === TRIGGER).length;
+    staleRefocus();
+    need(calls.filter((id) => id === TRIGGER).length === triggerBefore && reopened.pluginMenuOpen === true &&
+      timers.size === 1, 'Esc 后立刻重开时旧回焦轮次不得覆盖新一轮');
+    runNext();
+    need(calls[calls.length - 1] === FIRST, '重开后首项聚焦仍须落在首项稳定 id');
+
+    reset();
+    const destroyed = new Fixture();
+    openMenu(destroyed);
+    destroyed.pluginSecondaryMenuInvalidate();
+    runNext();
+    need(calls.filter((id) => id === FIRST).length === 0, '销毁时须作废尚未触发的首项聚焦 timer');
+
+    reset();
+    const escDestroyed = new Fixture();
+    openMenu(escDestroyed);
+    runNext();
+    calls.length = 0;
+    escDestroyed.pluginMenuTriggerFocused = false;
+    escDestroyed.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    escDestroyed.pluginSecondaryMenuInvalidate();
+    runAll();
+    need(calls.length === 0 && timers.size === 0, '销毁时须作废尚未触发的 Esc 回焦复试');
+
+    reset();
+    const keyboardOpen = new Fixture();
+    keyboardOpen.pluginSecondaryMenuRowKey({ type: 0, keyCode: 2013, stopPropagation: () => {} });
+    openMenu(keyboardOpen);
+    runNext();
+    need(keyboardOpen.pluginSecondaryMenuKeyboard === true &&
+      calls[calls.length - 1] === FIRST, '键盘打开须保留键盘模态并把焦点落到首项稳定 id');
+  } catch (error) {
+    need(false, '首项聚焦回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+/** pane 二级菜单离线回放（bindPopup）：onWillDismiss 仅当前轮 PRESS_BACK 复用 Esc 收口并按真实 onFocus 回焦，外点/过期只关不抢焦。 */
+function replayPluginSecondaryMenuWillDismiss(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ pane 二级菜单离线回放：' + msg); };
+  const names = ['pluginSecondaryMenuRowKey', 'pluginSecondaryMenuPopupKey', 'releasePluginMenuKeyboard',
+    'cancelPluginSecondaryMenuRefocus', 'resetPluginMenuRows', 'resetPluginMenuKeyboard',
+    'pluginSecondaryMenuRowIds', 'pluginSecondaryMenuRowFill',
+    'togglePluginSecondaryMenu', 'pluginSecondaryMenuAppeared', 'pluginSecondaryMenuDisappeared',
+    'pluginSecondaryMenuInvalidate', 'pluginSecondaryMenuCancelFocus', 'schedulePluginSecondaryMenuFocus',
+    'dismissPluginSecondaryMenuByEscape', 'refocusPluginSecondaryMenuTrigger', 'pluginSecondaryMenuWillDismiss'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) {
+    return ['✗ pane 二级菜单离线回放：无法提取 onWillDismiss 收口 helper'];
+  }
+  const timers = new Map();
+  const calls = [];
+  const durations = [];
+  let seq = 0;
+  let clock = 0;
+  const setTimeoutFake = (fn, ms) => {
+    const id = ++seq;
+    const delay = Number(ms) || 0;
+    durations.push(delay);
+    timers.set(id, { fn, at: clock + delay });
+    return id;
+  };
+  const clearTimeoutFake = (id) => { timers.delete(id); };
+  const runNext = () => {
+    let bestId = -1; let best = null;
+    for (const [id, t] of timers) { if (best === null || t.at < best.at) { best = t; bestId = id; } }
+    if (best === null) return false;
+    timers.delete(bestId); clock = best.at; best.fn(); return true;
+  };
+  let Fixture;
+  try {
+    const src = ['const KeyType = { Down: 0, Up: 1 };',
+      'const KeyCode = { KEYCODE_ESCAPE: 2070, KEYCODE_DPAD_UP: 2012, KEYCODE_DPAD_DOWN: 2013, KEYCODE_MOVE_HOME: 2000, KEYCODE_MOVE_END: 2001 };',
+      'const DismissReason = { PRESS_BACK: 1, TOUCH_OUTSIDE: 2 };',
+      "const PLUGIN_PAGE_MENU_ID = 'desktopPluginPageMenu';",
+      'const PLUGIN_MENU_REFOCUS_DELAY_MS = 180;',
+      'const PLUGIN_MENU_REFOCUS_RETRY_MS = 80;',
+      'const PLUGIN_MENU_REFOCUS_LIMIT = 2;',
+      'const Color = { Transparent: "transparent" };',
+      'const $r = (name) => name;',
+      'class F {',
+      '  busy = false; active = true; pluginMenuOpen = false; pluginSecondaryMenuKeyboard = false;',
+      '  pluginMenuFocusRow = ""; pluginMenuHoverRow = ""; pluginMenuTriggerFocused = false;',
+      '  pluginMenuFocusTimer = -1; pluginMenuRevision = 0; onRequest = null;',
+      '  items = [{ key: "desktopPluginSecondaryEntries", selected: true, action: () => {} },',
+      '    { key: "desktopPluginSecondarySettings", selected: false, action: () => {} },',
+      '    { key: "disabled", enabled: false, action: () => {} }];',
+      '  pluginSecondaryMenuItems() { return this.items; }',
+      '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => {',
+      '    calls.push(id); if (typeof this.onRequest === "function") { this.onRequest(id); } } }) }; }',
+      ...methods, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), {
+      setTimeout: setTimeoutFake, clearTimeout: clearTimeoutFake, calls,
+    });
+  } catch (error) {
+    return ['✗ pane 二级菜单离线回放：onWillDismiss 装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  const TRIGGER = 'desktopPluginPageMenu';
+  const FIRST = 'desktopPluginSecondaryEntries';
+  const reset = () => { timers.clear(); calls.length = 0; durations.length = 0; seq = 0; clock = 0; };
+  const openMenu = (f) => { f.togglePluginSecondaryMenu(); f.pluginSecondaryMenuAppeared(); };
+  try {
+    // 平板系统先关：PRESS_BACK 复用 Esc 收口（清行态/递增轮次/等动画后按真实 onFocus 回焦）并放行系统 dismiss。
+    reset();
+    const press = new Fixture();
+    openMenu(press);
+    runNext();
+    press.onRequest = (id) => { if (id === TRIGGER) { press.pluginMenuTriggerFocused = true; } };
+    press.pluginMenuTriggerFocused = false;
+    const pressRound = press.pluginMenuRevision;
+    const pressHandler = press.pluginSecondaryMenuWillDismiss(pressRound);
+    press.pluginSecondaryMenuKeyboard = true;
+    press.pluginMenuFocusRow = FIRST;
+    press.pluginMenuHoverRow = 'desktopPluginSecondarySettings';
+    let pressDismissed = 0;
+    pressHandler({ reason: 1, dismiss: () => { pressDismissed++; } });
+    need(pressDismissed === 1, 'PRESS_BACK 须调用 action.dismiss 让系统完成关闭');
+    need(press.pluginMenuOpen === false && press.pluginSecondaryMenuKeyboard === false &&
+      press.pluginMenuFocusRow === '' && press.pluginMenuHoverRow === '' &&
+      press.pluginMenuRevision === pressRound + 1,
+      'PRESS_BACK 须复用 Esc 收口受控状态/清行态并递增轮次');
+    need(timers.size === 1 && durations[durations.length - 1] === 180 &&
+      calls.join(',') === TRIGGER + ',' + FIRST,
+      'PRESS_BACK 收口后须等系统动画 180ms 再按 onFocus 回焦，不得当刻同步抢焦');
+    press.pluginSecondaryMenuDisappeared();
+    need(timers.size === 1, 'PRESS_BACK 后系统 onStateChange 收起不得打断已排的回焦');
+    runNext();
+    need(calls.length === 3 && calls[2] === TRIGGER && timers.size === 0 && press.pluginMenuFocusTimer === -1,
+      'PRESS_BACK 动画后真实 onFocus 未到达须回焦触发钮稳定 id，确认到达即停');
+
+    // 外点：只关不抢焦，同步清行态，不排回焦。
+    reset();
+    const outside = new Fixture();
+    openMenu(outside);
+    runNext();
+    outside.pluginSecondaryMenuKeyboard = true;
+    outside.pluginMenuFocusRow = FIRST;
+    outside.pluginMenuHoverRow = 'desktopPluginSecondarySettings';
+    let outsideDismissed = 0;
+    outside.pluginSecondaryMenuWillDismiss(outside.pluginMenuRevision)({ reason: 2, dismiss: () => { outsideDismissed++; } });
+    need(outsideDismissed === 1 && outside.pluginMenuOpen === false &&
+      outside.pluginSecondaryMenuKeyboard === false && outside.pluginMenuFocusRow === '' &&
+      outside.pluginMenuHoverRow === '' && timers.size === 0 &&
+      calls.join(',') === TRIGGER + ',' + FIRST,
+      '外点须正常 action.dismiss() 并同步清行态，不得排触发钮回焦或当刻抢焦');
+    outside.pluginSecondaryMenuDisappeared();
+    runNext();
+    need(calls.length === 2, '外点关闭不得回焦触发钮');
+
+    // 过期轮次：旧弹层回调不得收口已重开的新一轮，也不得抢焦。
+    reset();
+    const stale = new Fixture();
+    openMenu(stale);
+    runNext();
+    const oldHandler = stale.pluginSecondaryMenuWillDismiss(stale.pluginMenuRevision);
+    stale.pluginSecondaryMenuDisappeared();
+    openMenu(stale);
+    runNext();
+    const newRound = stale.pluginMenuRevision;
+    const staleCalls = calls.length;
+    let staleDismissed = 0;
+    oldHandler({ reason: 1, dismiss: () => { staleDismissed++; } });
+    need(staleDismissed === 1 && stale.pluginMenuOpen === true && stale.pluginMenuRevision === newRound &&
+      timers.size === 0 && calls.length === staleCalls,
+      '过期轮次 PRESS_BACK 不得收口/回焦新弹层，只放行自身 action.dismiss()');
+
+    // 双路投递：Esc 按键已收口后系统 PRESS_BACK 才到，只保留一次回焦。
+    reset();
+    const dual = new Fixture();
+    openMenu(dual);
+    runNext();
+    dual.onRequest = (id) => { if (id === TRIGGER) { dual.pluginMenuTriggerFocused = true; } };
+    dual.pluginMenuTriggerFocused = false;
+    const dualHandler = dual.pluginSecondaryMenuWillDismiss(dual.pluginMenuRevision);
+    dual.pluginSecondaryMenuPopupKey({ type: 0, keyCode: 2070, stopPropagation: () => {} });
+    let dualDismissed = 0;
+    dualHandler({ reason: 1, dismiss: () => { dualDismissed++; } });
+    need(dualDismissed === 1 && dual.pluginMenuOpen === false && timers.size === 1,
+      'Esc 按键与 PRESS_BACK 双路投递只允许排一次触发钮回焦');
+    runNext();
+    need(calls.length === 3 && calls[2] === TRIGGER && timers.size === 0 &&
+      calls.filter((id) => id === TRIGGER).length === 2,
+      '双路投递的 Esc/PRESS_BACK 只回焦触发钮一次（打开前预聚焦 + 关闭后一次）');
+  } catch (error) {
+    need(false, 'onWillDismiss 回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+/** pane 二级菜单离线回放：宽度按最宽文案 + 选中尾勾槽计算，并夹在 144..360 与面板可用宽内。 */
+function replayPluginSecondaryMenuWidth(source) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) problems.push('✗ pane 二级菜单离线回放：' + msg); };
+  const names = ['pluginSecondaryMenuItems', 'pluginSecondaryMenuTextWidth', 'desktopMenuRowsWidth', 'pluginSecondaryMenuWidth', 'resourceText'];
+  const methods = names.map((name) => structMethod(source, name));
+  if (methods.some((body) => body.length === 0)) {
+    return ['✗ pane 二级菜单离线回放：无法提取二级菜单宽度 helper'];
+  }
+  let Fixture;
+  try {
+    const src = ['const Fs = { COMPACT: 13 };', 'class F {',
+      "  tab = 'entries'; paneWidth = 500; calls = [];",
+      "  labels = { 'app.string.desktop_plugin_list_running': 'AAAAAAAAAA',",
+      "    'app.string.desktop_plugin_settings_plugin_configuration': 'B' };",
+      '  selectSecondaryPage(tab) { this.calls.push(tab); }',
+      '  getUIContext() { return { px2vp: (n) => n,',
+      '    getMeasureUtils: () => ({ measureText: (o) => String(o.textContent).length * 13 }),',
+      '    getHostContext: () => ({ resourceManager: { getStringSync: (id) => this.labels[id] } }) }; }',
+      ...methods, '}', 'F;'].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), {
+      $r: (name) => ({ id: name }),
+    });
+  } catch (error) {
+    return ['✗ pane 二级菜单离线回放：宽度装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  try {
+    const selected = new Fixture(); selected.tab = 'entries';
+    need(selected.pluginSecondaryMenuWidth() === 174,
+      '选中行应计入尾勾槽（24 + 文案 + 20；长文案不被截断）');
+    const plain = new Fixture(); plain.tab = 'settings';
+    need(plain.pluginSecondaryMenuWidth() === 154, '未选中长行不应预留尾勾槽');
+    const long = new Fixture(); long.tab = 'entries'; long.labels['app.string.desktop_plugin_list_running'] = 'A'.repeat(40);
+    need(long.pluginSecondaryMenuWidth() === 360, '超长文案应钳到 360 上限（Menu.module.css .list max-width）并由普通行单行省略');
+    const narrow = new Fixture(); narrow.tab = 'entries'; narrow.paneWidth = 260;
+    narrow.labels['app.string.desktop_plugin_list_running'] = 'A'.repeat(40);
+    need(narrow.pluginSecondaryMenuWidth() === 236, '窄面板应钳到 paneWidth - 24，避免溢出');
+  } catch (error) {
+    need(false, '宽度回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  return problems;
+}
+
 /** 键鼠混合：鼠标打开自动聚焦不亮焦点 wash，按键后转为键盘可见焦点；禁用行不亮；close 清状态。 */
 function replayAddMenuFocusModality(source) {
   const problems = [];
@@ -802,26 +1392,229 @@ export function judge(t) {
         items.includes("action: (): void => { this.selectSecondaryPage('settings'); }"),
         'pane 标题二级菜单：选中条件与处理函数须分别接线 entries/settings');
     }
-    const trigger = slice(s, 'private PluginSecondaryMenu() {', ['\n  /** 无搭车槽时']) ?? '';
+    need(/import\s*\{[^}]*\bDesktopMenuRow\b[^}]*\}\s*from\s*'\.\/DesktopMenuList'/.test(s) &&
+      /import\s+type\s*\{[^}]*\bDesktopSettingsChoiceItem\b[^}]*\}\s*from\s*'\.\/DesktopMenuOptions'/.test(s) &&
+      !/import\s*\{[^}]*\bdesktopSettingsChoiceMenu\b[^}]*\}\s*from\s*'\.\/DesktopMenuOptions'/.test(s),
+      'pane 标题二级菜单：须导入共享 DesktopMenuRow，不得再走 desktopSettingsChoiceMenu');
+const trigger = slice(s, 'private PluginSecondaryMenu() {', ['\n  /** 无搭车槽时']) ?? '';
     need(trigger.length > 0, 'pane：找不到 PluginSecondaryMenu');
     if (trigger.length > 0) {
-      need(trigger.includes('.bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))'),
-        'pane 标题二级菜单：须经 desktopSettingsChoiceMenu 真实 MenuItem 尾勾选接线，保留 .bindMenu 锚点');
-      need(/import\s*\{[^}]*\bdesktopSettingsChoiceMenu\b[^}]*\}\s*from\s*'\.\/DesktopMenuOptions'/.test(s) &&
-        /import\s+type\s*\{[^}]*\bDesktopSettingsChoiceItem\b[^}]*\}\s*from\s*'\.\/DesktopMenuOptions'/.test(s),
-        'pane 标题二级菜单：缺少 DesktopMenuOptions 的 desktopSettingsChoiceMenu / DesktopSettingsChoiceItem import');
+      need(trigger.includes('.bindPopup(this.pluginMenuOpen, { builder: this.PluginSecondaryMenuPopup(), placement: Placement.BottomRight,') &&
+        trigger.includes('targetSpace: 4, focusable: true, mask: false, enableArrow: false, radius: DESKTOP_RADIUS_LG,') &&
+        trigger.includes('systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,') &&
+        trigger.includes('onWillDismiss: this.pluginSecondaryMenuWillDismiss(this.pluginMenuRevision),') &&
+        trigger.includes('onStateChange: (event: PopupStateChangeParam): void => {') &&
+        trigger.includes('if (!event.isVisible && this.pluginMenuOpen) { this.pluginSecondaryMenuDisappeared(); }') &&
+        trigger.includes('.onClick((): void => { this.togglePluginSecondaryMenu(); })') &&
+        !trigger.includes('.bindMenu(') && !trigger.includes('desktopSettingsChoiceMenu'),
+        'pane 标题二级菜单：须改用与 DesktopPluginAddMenu 同款 bindPopup（focusable/mask:false/enableArrow:false/radius LG/desktopMenuOptions 材质/onStateChange 收口）+ 触发钮 onClick，不得回到受控 bindMenu 或 desktopSettingsChoiceMenu');
+      need(/import\s*\{[^}]*\bDESKTOP_RADIUS_LG\b[^}]*\}\s*from\s*'\.\/DesktopSurfaceTokens'/.test(s),
+        'pane 标题二级菜单：bindPopup 圆角须取 DesktopSurfaceTokens 的 DESKTOP_RADIUS_LG');
+      const stateDecl = /@State private pluginMenuOpen: boolean = false;/.test(s);
+      need(stateDecl, 'pane 标题二级菜单：受控展开态须为 @State pluginMenuOpen');
+      need(/@State private pluginSecondaryMenuKeyboard: boolean = false;/.test(s) &&
+        /@State private pluginMenuFocusRow: string = '';/.test(s) &&
+        /@State private pluginMenuHoverRow: string = '';/.test(s) &&
+        /private pluginMenuFocusTimer: number = -1;/.test(s) &&
+        /private pluginMenuRevision: number = 0;/.test(s) &&
+        /private pluginMenuTriggerFocused: boolean = false;/.test(s),
+        'pane 标题二级菜单：bindPopup 同组件弹层须用 @State 独立维护键盘模态/键盘焦点行/hover 行，并带聚焦 timer/轮次/触发钮真实 onFocus 确认态');
       need(trigger.includes('.height(30).padding(0).borderRadius(Radius.M)'),
         'pane 标题二级菜单：网格/圆角应为 h30 / r12 回退');
+      need(trigger.includes('.key(PLUGIN_PAGE_MENU_ID).id(PLUGIN_PAGE_MENU_ID)') &&
+        trigger.includes('.enabled(!this.busy).focusable(true).tabIndex(0)'),
+        'pane 标题二级菜单：触发钮须保留稳定原生 key/id 与可聚焦条件（busy 时才禁用/不可聚焦）');
+      need(trigger.includes('.onFocus((): void => { this.pluginMenuTriggerFocused = true; })') &&
+        trigger.includes('.onBlur((): void => { this.pluginMenuTriggerFocused = false; })'),
+        'pane 标题二级菜单：触发钮须用真实 onFocus/onBlur 确认回焦是否到达');
       need(trigger.includes('.opacity(this.busy ? 0.5 : 1)'),
         'pane 标题二级菜单：忙态禁用应 opacity 0.5（PluginManagerPage.module.css .iconButton:disabled）');
+      need(/if \(isHover && !this\.busy\) \{[\s\S]{0,120}this\.releasePluginMenuKeyboard\(\);/.test(trigger) &&
+        /\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.pluginSecondaryMenuRowKey\(event\)\)/.test(trigger),
+        'pane 标题二级菜单：锚点须分离鼠标 hover 与键盘打开模态');
+      need(trigger.includes('.onTouch((event: TouchEvent): void => {') &&
+        /if \(event\.type === TouchType\.Down\) \{ this\.releasePluginMenuKeyboard\(\); \}/.test(trigger),
+        'pane 标题二级菜单：指针按下锚点须清除残留键盘可见态（不能只靠 hover 进入）');
     }
+    const body = slice(s, 'private PluginSecondaryMenuPopup() {', ['\n  }']) ?? '';
+    need(body.length > 0 && body.includes('Column() {') && !body.includes('Menu() {') &&
+      body.includes('this.PluginSecondaryMenuRow(item)') &&
+      body.includes('this.pluginSecondaryMenuItems()') &&
+      body.includes('.width(this.pluginSecondaryMenuWidth()).padding(4)'),
+      'pane 标题二级菜单：弹层须为 Column 载体（非 Menu）逐项渲染自定义 Button 行、按量宽 helper 收口，并补 WebUI .list 的 4vp 内边距');
+    need(body.includes("item.key + ':' + this.resourceText(item.label) + ':'") &&
+      body.includes("(item.selected ? '1' : '0')"),
+      'pane 标题二级菜单：ForEach key 须包含文案与选中态（行参数非响应式，key 不变不会刷新勾选）');
+    need(body.includes('.onAppear((): void => { this.pluginSecondaryMenuAppeared(); })') &&
+      !body.includes('.onDisAppear(') &&
+      body.includes('.onKeyPreIme((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))') &&
+      body.includes('.onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))'),
+      'pane 标题二级菜单：弹层出现接首项聚焦，onKeyPreIme + onKeyEvent 双路捕获弹层 Esc 自己关');
+    const popupKey = slice(s, 'private pluginSecondaryMenuPopupKey(event: KeyEvent): boolean {', ['\n  }']) ?? '';
+    need(popupKey.includes('if (key === KeyCode.KEYCODE_ESCAPE) {') &&
+      popupKey.includes('if (!this.pluginMenuOpen) { return false; }') &&
+      popupKey.includes('event.stopPropagation?.();') &&
+      popupKey.includes('this.dismissPluginSecondaryMenuByEscape();') &&
+      popupKey.includes('return true;') &&
+      popupKey.includes('this.movePluginSecondaryMenuFocus(key)'),
+      'pane 标题二级菜单：弹层 Esc 须自己关闭、stopPropagation 并吞键，方向键/Home/End 走行焦点环绕');
+    const willDismiss = slice(s,
+      'private pluginSecondaryMenuWillDismiss(round: number): (action: DismissPopupAction) => void {', ['\n  }']) ?? '';
+    need(willDismiss.length > 0 &&
+      willDismiss.includes('if (this.pluginMenuOpen && this.pluginMenuRevision === round) {') &&
+      willDismiss.includes('if (action.reason === DismissReason.PRESS_BACK) { this.dismissPluginSecondaryMenuByEscape(); }') &&
+      willDismiss.includes('else { this.pluginSecondaryMenuDisappeared(); }') &&
+      (willDismiss.match(/action\.dismiss\(\);/g) ?? []).length === 1,
+      'pane 标题二级菜单：bindPopup onWillDismiss 须仅当前轮次 PRESS_BACK 复用 Esc 收口并按真实 onFocus 回焦，外点/过期轮次只关不抢焦并放行 action.dismiss()');
+    const rowKey = slice(s, 'private pluginSecondaryMenuRowKey(event: KeyEvent): boolean {', ['\n  }']) ?? '';
+    need(rowKey.includes('if (!this.pluginMenuOpen) { return false; }') &&
+      rowKey.includes('event.stopPropagation?.();') &&
+      rowKey.includes('this.dismissPluginSecondaryMenuByEscape();') &&
+      rowKey.includes('return true;') && !rowKey.includes('pluginMenuModal'),
+      'pane 标题二级菜单：锚点/市场行 Esc 仍须显式关闭受控弹层、stopPropagation 并吞键，不得仅记回焦标记放行系统，也不得遗留废弃共享 modal');
+    const dismiss = slice(s, 'private dismissPluginSecondaryMenuByEscape(): void {', ['\n  }']) ?? '';
+    need(dismiss.includes('this.pluginMenuOpen = false;') &&
+      dismiss.includes('this.pluginMenuRevision++;') &&
+      dismiss.includes('this.resetPluginMenuKeyboard();') &&
+      dismiss.includes('this.refocusPluginSecondaryMenuTrigger(this.pluginMenuRevision);'),
+      'pane 标题二级菜单：Esc 自己关须收受控状态/清行态并排系统动画后的 onFocus 回焦确认');
+    const toggle = slice(s, 'private togglePluginSecondaryMenu(): void {', ['\n  }']) ?? '';
+    const preFocusIndex = toggle.indexOf('this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);');
+    need(preFocusIndex >= 0 && preFocusIndex < toggle.indexOf('this.pluginMenuOpen = true;') &&
+      !s.includes('pluginMenuRowIds'),
+      'pane 标题二级菜单：打开弹层前须先 requestFocus 触发钮稳定 id（官方默认回焦目标），且不保留重复行 id 缓存');
+    const refocus = slice(s, 'private refocusPluginSecondaryMenuTrigger(revision: number, attempt: number = 0): void {', ['\n  }']) ?? '';
+    need(/const PLUGIN_MENU_REFOCUS_DELAY_MS: number = 180;/.test(s) &&
+      /const PLUGIN_MENU_REFOCUS_RETRY_MS: number = 80;/.test(s) &&
+      /const PLUGIN_MENU_REFOCUS_LIMIT: number = 2;/.test(s) &&
+      refocus.includes('PLUGIN_MENU_REFOCUS_DELAY_MS') && refocus.includes('PLUGIN_MENU_REFOCUS_RETRY_MS') &&
+      refocus.includes('PLUGIN_MENU_REFOCUS_LIMIT') &&
+      refocus.includes('setTimeout((): void => {') &&
+      refocus.includes('this.pluginMenuFocusTimer !== timerId') &&
+      refocus.includes('this.pluginMenuOpen || this.pluginMenuRevision !== revision') &&
+      refocus.includes('!this.active || this.pluginMenuTriggerFocused') &&
+      refocus.includes('requestFocus(PLUGIN_PAGE_MENU_ID)') &&
+      refocus.includes('attempt < PLUGIN_MENU_REFOCUS_LIMIT && !this.pluginMenuTriggerFocused') &&
+      refocus.includes('this.refocusPluginSecondaryMenuTrigger(revision, attempt + 1)'),
+      'pane 标题二级菜单：关闭回焦须先等系统动画再按真实 onFocus 确认，未到达才用稳定 id 做有界复试，并防过期/重开/离开/新操作抢焦');
+    const release = slice(s, 'private releasePluginMenuKeyboard(): void {', ['\n  }']) ?? '';
+    need(release.includes('this.cancelPluginSecondaryMenuRefocus();') &&
+      /if \(!this\.pluginMenuOpen\) \{ this\.pluginSecondaryMenuCancelFocus\(\); \}/.test(slice(s, 'private cancelPluginSecondaryMenuRefocus(): void {', ['\n  }']) ?? ''),
+      'pane 标题二级菜单：指针进入/触摸触发钮等新操作须作废旧回焦复试');
+    need(!s.includes('pluginMenuRestoreLease') && !s.includes('pluginMenuRestoreSerial') &&
+      !s.includes('pluginMenuFocusEpoch') && !s.includes('restorePluginSecondaryMenuAnchor') &&
+      !s.includes('pluginSecondaryMenuOptions') && !s.includes('PluginSecondaryMenuBody') &&
+      !/private PluginSecondaryMenuItem\(/.test(s),
+      'pane 标题二级菜单：R482/483 受控 bindMenu 的租约/帧回调/旧 Menu 体冗余须删除');
+    const paneDisappear = slice(s, 'aboutToDisappear(): void {', ['\n  }']) ?? '';
+    need(paneDisappear.includes('this.pluginSecondaryMenuInvalidate();') &&
+      paneDisappear.includes('if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }') &&
+      !paneDisappear.includes('pluginMenuModal'),
+      'pane 销毁时须作废二级菜单聚焦 timer/轮次并收起受控态（不得遗留已废弃的共享 modal）');
+    const row = slice(s, 'private PluginSecondaryMenuRow(item: DesktopSettingsChoiceItem) {', ['\n  }']) ?? '';
+    need(row.length > 0 && row.includes('Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {') &&
+      !/\bMenuItem\(/.test(row) && !row.includes('DesktopMenuRow({'),
+      'pane 标题二级菜单：行体须为 Column 内自定义 Button（非 MenuItem / 非共享 DesktopMenuRow，不能脱离 Menu）');
+    if (row.length > 0) {
+      need(row.includes('Row({ space: 6 })') && row.includes('.constraintSize({ minHeight: 34 })') &&
+        row.includes('.padding({ left: 8, right: 8, top: 6, bottom: 6 })') && row.includes('.borderRadius(Radius.M)') &&
+        row.includes('.fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)') &&
+        !row.includes('.lineHeight(20)') &&
+        row.includes("Image($r('app.media.dsh_dock_check')).width(14).height(14)") &&
+        row.includes('.opacity(item.enabled !== false ? 1 : 0.4)') &&
+        row.includes('.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)') &&
+        row.includes('.stateEffect(false).hoverEffect(HoverEffect.None)'),
+        'pane 标题二级菜单：行度量/视觉须与 DesktopMenuRow 普通行一致（34 高、左右 8、尾勾 14、13/20、间距 6、r12、禁用 0.4、HoverEffect.None、零描边 focusBox）');
+      need(row.includes('if (item.selected === true) {') && row.includes('accessibilitySelected(item.selected === true)'),
+        'pane 标题二级菜单：须保留尾勾选条件与无障碍选中态');
+      need(row.includes('.accessibilityText(this.resourceText(item.label))') && !row.includes('.accessibilityText(item.label)'),
+        'pane 标题二级菜单：无障碍文本须经 resourceText 传 string（R484：accessibilityText 不接受 ResourceStr）');
+      need(row.includes('.backgroundColor(this.pluginSecondaryMenuRowFill(item.key, item.enabled !== false))') &&
+        row.includes('.onFocus((): void => { this.pluginMenuFocusRow = item.key; })') &&
+        row.includes('.onHover((hovered: boolean): void => {') &&
+        row.includes('this.choosePluginSecondaryMenuItem(item)') &&
+        row.includes('.onKeyPreIme((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))') &&
+        row.includes('.onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))'),
+        'pane 标题二级菜单：行底须走独立填充 helper、保留焦点/hover 行跟踪与选择收口');
+      const fill = slice(s, 'private pluginSecondaryMenuRowFill(rowId: string, enabled: boolean): ResourceColor {', ['\n  }']) ?? '';
+      need(fill.includes('if (!enabled) { return Color.Transparent; }') &&
+        fill.includes('this.pluginMenuHoverRow === rowId') &&
+        fill.includes('(this.pluginSecondaryMenuKeyboard && this.pluginMenuFocusRow === rowId)') &&
+        fill.includes("$r('app.color.desktop_surface_hover')"),
+        'pane 标题二级菜单：行填充须 hover 与键盘焦点独立判定，禁用行不亮');
+      const choose = slice(s, 'private choosePluginSecondaryMenuItem(item: DesktopSettingsChoiceItem): void {', ['\n  }']) ?? '';
+      need(choose.includes('this.pluginMenuRevision++;') && choose.includes('this.pluginMenuOpen = false;') &&
+        choose.includes('this.resetPluginMenuKeyboard();') && choose.includes('item.action();'),
+        'pane 标题二级菜单：点击选择须收起受控弹层、清行态并保留原切页动作');
+    }
+    need(!s.includes('pluginSecondaryMenuRowHover'),
+      'pane 标题二级菜单：空函数 pluginSecondaryMenuRowHover 及三处空回调须删除');
+    need((s.match(/onHoverRow: \(hovered: boolean\)/g) ?? []).length === 0,
+      'pane 标题二级菜单：三处空 onHoverRow 回调须全部删除');
+    const width = slice(s, 'private desktopMenuRowsWidth(', ['\n  }']) ?? '';
+    need(width.includes('Math.min(144, available)') && width.includes('Math.min(360, available)') &&
+      width.includes('24 + this.pluginSecondaryMenuTextWidth(this.resourceText(labels[i]))') &&
+      width.includes('(checked[i] === true ? 20 : 0)'),
+      'pane 标题二级菜单：宽度须按最宽文案与尾勾槽量宽，并夹在 144..360 与面板可用宽内');
+    const menuWidth = slice(s, 'private pluginSecondaryMenuWidth(): number {', ['\n  }']) ?? '';
+    need(menuWidth.includes('this.desktopMenuRowsWidth(') &&
+      menuWidth.includes('item.selected === true'),
+      'pane 标题二级菜单：宽度须复用共享 desktopMenuRowsWidth helper（含选中尾勾槽）');
+    need(rowKey.includes('this.pluginSecondaryMenuKeyboard = true;') &&
+      structMethod(s, 'releasePluginMenuKeyboard').includes('this.pluginSecondaryMenuKeyboard = false;') &&
+      !s.includes('DesktopMenuKeyboardModal') && !s.includes('pluginMenuModal') && !s.includes('keyboardModal'),
+      'pane 标题二级菜单：键盘按入与指针退出须维护父级可见态；R484 bindPopup 后无消费方的共享行内模态须清除');
+    const marketLabels = slice(s, 'private MarketLabelsMenu() {', ['\n  }\n']) ?? '';
+    const marketSort = slice(s, 'private MarketSortMenu() {', ['\n  }\n\n  private marketEntryLabels']) ?? '';
+    need(marketLabels.includes('DesktopMenuRow({') && marketLabels.includes('fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,') &&
+      !marketLabels.includes('onHoverRow') &&
+      marketLabels.includes('this.pluginSecondaryMenuRowKey(event)') &&
+      marketLabels.includes('.width(this.marketLabelsMenuWidth()).padding(4)'),
+      'pane 市场 Labels 菜单：须与二级菜单同用通用行栅格/间距/无蓝环/有界宽度，并删除空 hover 回调');
+    need(marketSort.includes('DesktopMenuRow({') && marketSort.includes('fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,') &&
+      !marketSort.includes('onHoverRow') &&
+      marketSort.includes('this.pluginSecondaryMenuRowKey(event)') &&
+      marketSort.includes('.width(this.marketSortMenuWidth()).padding(4)'),
+      'pane 市场 Sort 菜单：须与二级菜单同用通用行栅格/间距/无蓝环/有界宽度，并删除空 hover 回调');
+    need(/private marketLabelsMenuWidth\(\): number \{[\s\S]{0,300}this\.desktopMenuRowsWidth\(/.test(s) &&
+      /private marketSortMenuWidth\(\): number \{[\s\S]{0,300}this\.desktopMenuRowsWidth\(/.test(s),
+      'pane 市场菜单：宽度须复用 desktopMenuRowsWidth，避免无限宽或截断');
+    need(/\.bindMenu\(this\.MarketLabelsMenu\(\), desktopMenuOptions\(Placement\.BottomRight\)\)/.test(s) &&
+      /\.bindMenu\(this\.MarketSortMenu\(\), desktopMenuOptions\(Placement\.BottomRight\)\)/.test(s),
+      'pane 市场菜单：须保留 Labels/Sort 原锚点 bindMenu');
+    const controls = slice(s, 'private MarketControls() {', ['\n  @Builder\n  private MarketCategory']) ?? '';
+    for (const id of ['MARKET_LABELS_ID', 'MARKET_SORT_ID']) {
+      const anchor = slice(controls, 'ghost:\' + ' + id, ['\n          .bindMenu(']) ?? '';
+      need(anchor.includes('if (hovered) { this.releasePluginMenuKeyboard(); }') &&
+        anchor.includes('.onTouch((event: TouchEvent): void => {') &&
+        anchor.includes('if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }') &&
+        anchor.includes('.onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))'),
+        'pane 市场 ' + id + ' 锚点：触摸/鼠标开不亮键盘焦点，键盘按键才进入可见态');
+    }
+    need(/private toggleMarketLabel\(id: string\): void \{[\s\S]{0,500}query\.labels\.includes\(id\) \? query\.labels\.filter[\s\S]{0,120}:\s*\[\.\.\.query\.labels, id\]/.test(s),
+      'pane 市场 Labels 多选：切换回调须保持原多选增删语义');
+    need(/private chooseMarketSort\(sort: DesktopMarketSort\): void \{[\s\S]{0,300}sort\.direction !== query\.sort\.direction[\s\S]{0,120}this\.changeMarketQuery\(/.test(s) &&
+      /key: 'direction', label: sort\.direction === 'asc' \?[\s\S]{0,300}this\.chooseMarketSort\(\{ kind: sort\.kind, id: sort\.id, direction: sort\.direction === 'asc' \? 'desc' : 'asc' \}\);/.test(s),
+      'pane 市场 Sort：升降序回调须保持原方向翻转语义');
+    problems.push(...replayPluginSecondaryMenu(s));
+    problems.push(...replayPluginSecondaryMenuModality(s));
+    problems.push(...replayPluginSecondaryMenuWidth(s));
+    problems.push(...replayPluginSecondaryMenuFocus(s));
+    problems.push(...replayPluginSecondaryMenuWillDismiss(s));
+    const rows = t.menuList ?? '';
+    need(!rows.includes('DesktopMenuKeyboardModal') && !rows.includes('keyboardModal') &&
+      !rows.includes('modalVisible') && !/\bmodalKey\b/.test(rows) && !rows.includes('moveModalFocus'),
+      'DesktopMenuRow：R484 bindPopup 后无消费方，R479 的 DesktopMenuKeyboardModal/keyboardModal 废弃代码须保持清除');
+    need((rows.match(/\.id\(this\.rowId\)/g) ?? []).length === 2 && !rows.includes('.onKeyEvent('),
+      'DesktopMenuRow：rowId 须接到两个分支的 .id（稳定聚焦 id），不得遗留已废弃的行内键盘管线');
+    need(rows.includes('const active: boolean = this.rowEnabled && (this.hovered || (this.focused && (this.focusVisible || this.fileFocusVisible)));'),
+      'DesktopMenuRow：行底须同时保留 hover 与显式 focusVisible/fileFocusVisible 键盘可见态');
     need(mo.includes('export function desktopSettingsChoiceMenu(') &&
       mo.includes('MenuItem({ content: item.label,') &&
       mo.includes('endIcon: item.selected ? $r(\'app.media.dsh_dock_check\') : undefined') &&
       mo.includes('.accessibilitySelected(item.selected)') &&
       mo.includes('.onChange((): void => { item.action(); })'),
-      'pane 标题二级菜单：desktopSettingsChoiceMenu 须为真实 MenuItem 尾随 endIcon 且 onChange 调用 item.action');
-    problems.push(...replayPluginSecondaryMenu(s));
+      'pane 标题二级菜单：通用 desktopSettingsChoiceMenu 其它调用方仍须真实 MenuItem 尾随 endIcon 且 onChange 调用 item.action');
   }
 
   return problems;
@@ -976,9 +1769,141 @@ if (process.argv.includes('--self-test')) {
     ['AddMenu 焦点模态回放变异', A, (t) => t.replace(
       'this.focusedRowKey = id;\n    this.lastNativeRowKey = id;\n    if (this.keyboard) { this.focusRow = id; }',
       'this.focusedRowKey = id;\n    this.lastNativeRowKey = id;\n    this.focusRow = id;'), /离线回放：.*键盘/],
-    ['pane 二级菜单绕过尾勾选菜单', PANE, (t) => t.replace(
-      '.bindMenu(desktopSettingsChoiceMenu(this.pluginSecondaryMenuItems()), desktopMenuOptions(Placement.BottomRight))',
-      '.bindMenu(this.pluginSecondaryMenuItems(), desktopMenuOptions(Placement.BottomRight))'), /尾勾选/],
+['pane 二级菜单回退受控 bindMenu', PANE, (t) => t.replace(
+      '.bindPopup(this.pluginMenuOpen, { builder: this.PluginSecondaryMenuPopup(), placement: Placement.BottomRight,',
+      '.bindMenu(this.pluginMenuOpen, this.PluginSecondaryMenuPopup(), desktopMenuOptions(Placement.BottomRight))'), /bindPopup/],
+    ['pane 二级菜单 bindPopup 参数弱化', PANE, (t) => t.replace(
+      'targetSpace: 4, focusable: true, mask: false, enableArrow: false, radius: DESKTOP_RADIUS_LG,',
+      'targetSpace: 4, focusable: false, mask: true, enableArrow: true, radius: Radius.S,'), /bindPopup/],
+    ['pane 二级菜单 bindPopup 丢 onStateChange 收口', PANE, (t) => t.replace(
+      '        if (!event.isVisible && this.pluginMenuOpen) { this.pluginSecondaryMenuDisappeared(); }\n', ''), /bindPopup/],
+    ['pane 二级菜单 bindPopup 丢 onWillDismiss 接线', PANE, (t) => t.replace(
+      '      onWillDismiss: this.pluginSecondaryMenuWillDismiss(this.pluginMenuRevision),\n', ''), /bindPopup/],
+    ['pane 二级菜单 PRESS_BACK 不走 Esc 收口', PANE, (t) => t.replace(
+      'if (action.reason === DismissReason.PRESS_BACK) { this.dismissPluginSecondaryMenuByEscape(); }\n        else { this.pluginSecondaryMenuDisappeared(); }',
+      'if (action.reason === DismissReason.PRESS_BACK) { }\n        else { this.pluginSecondaryMenuDisappeared(); }'), /onWillDismiss|离线回放/],
+    ['pane 二级菜单 onWillDismiss 不校验过期轮次', PANE, (t) => t.replace(
+      'if (this.pluginMenuOpen && this.pluginMenuRevision === round) {',
+      'if (this.pluginMenuOpen) {'), /离线回放/],
+    ['pane 二级菜单 onWillDismiss 外点也抢焦', PANE, (t) => t.replace(
+      '        if (action.reason === DismissReason.PRESS_BACK) { this.dismissPluginSecondaryMenuByEscape(); }\n        else { this.pluginSecondaryMenuDisappeared(); }',
+      '        this.dismissPluginSecondaryMenuByEscape();'), /离线回放/],
+    ['pane 二级菜单 onWillDismiss 不调用系统 dismiss', PANE, (t) => t.replace(
+      '      action.dismiss();\n    };\n  }', '    };\n  }'), /onWillDismiss|离线回放/],
+    ['pane 二级菜单触发钮丢 onClick 受控打开', PANE, (t) => t.replace(
+      '    .onClick((): void => { this.togglePluginSecondaryMenu(); })\n', ''), /onClick/],
+    ['pane 二级菜单丢 DESKTOP_RADIUS_LG 导入', PANE, (t) => t.replace(
+      'DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_LG,', 'DESKTOP_HAIRLINE_BORDER,'), /DESKTOP_RADIUS_LG/],
+    ['pane 二级菜单行态退回非响应式字段', PANE, (t) => t.replace(
+      "@State private pluginMenuFocusRow: string = '';", "private pluginMenuFocusRow: string = '';"), /独立维护键盘模态/],
+    ['pane 二级菜单弹层改回 Menu 载体', PANE, (t) => t.replace(
+      '  private PluginSecondaryMenuPopup() {\n    Column() {', '  private PluginSecondaryMenuPopup() {\n    Menu() {'), /Column 载体/],
+    ['pane 二级菜单弹层丢 onAppear 首焦', PANE, (t) => t.replace(
+      '      .onAppear((): void => { this.pluginSecondaryMenuAppeared(); })', ''), /首项聚焦/],
+    ['pane 二级菜单弹层丢 onKeyPreIme Esc', PANE, (t) => t.replace(
+      '      .onKeyPreIme((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))\n      .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))\n  }',
+      '      .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuPopupKey(event))\n  }'), /onKeyPreIme/],
+    ['pane 二级菜单弹层 Esc 不阻断冒泡', PANE, (t) => t.replace(
+      '    if (key === KeyCode.KEYCODE_ESCAPE) {\n      if (!this.pluginMenuOpen) { return false; }\n      event.stopPropagation?.();\n      this.dismissPluginSecondaryMenuByEscape();\n      return true;\n',
+      '    if (key === KeyCode.KEYCODE_ESCAPE) {\n      if (!this.pluginMenuOpen) { return false; }\n      this.dismissPluginSecondaryMenuByEscape();\n      return true;\n'), /stopPropagation|离线回放/],
+    ['pane 二级菜单弹层 Esc 不自己关', PANE, (t) => t.replace(
+      '    if (key === KeyCode.KEYCODE_ESCAPE) {\n      if (!this.pluginMenuOpen) { return false; }\n      event.stopPropagation?.();\n      this.dismissPluginSecondaryMenuByEscape();\n      return true;\n',
+      '    if (key === KeyCode.KEYCODE_ESCAPE) {\n      if (!this.pluginMenuOpen) { return false; }\n      return false;\n'), /Esc 须自己关闭|离线回放/],
+    ['pane 二级菜单 Esc 关闭不回焦', PANE, (t) => t.replace(
+      '    this.refocusPluginSecondaryMenuTrigger(this.pluginMenuRevision);\n', ''), /离线回放/],
+    ['pane 二级菜单 Esc 回焦放当刻不 延迟 180ms', PANE, (t) => t.replace(
+      '    this.refocusPluginSecondaryMenuTrigger(this.pluginMenuRevision);\n',
+      '    this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);\n'), /离线回放/],
+    ['pane 二级菜单打开前不预聚焦触发钮', PANE, (t) => t.replace(
+      '    try {\n      this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);\n    } catch (_) {}\n    this.pluginMenuOpen = true;',
+      '    this.pluginMenuOpen = true;'), /离线回放|默认回焦/],
+    ['pane 二级菜单触发钮不跟踪真实 onFocus', PANE, (t) => t.replace(
+      '    .onFocus((): void => { this.pluginMenuTriggerFocused = true; })\n    .onBlur((): void => { this.pluginMenuTriggerFocused = false; })\n', ''), /onFocus/],
+    ['pane 二级菜单 Esc 回焦不校验过期/真实 onFocus', PANE, (t) => t.replace(
+      '      if (this.pluginMenuOpen || this.pluginMenuRevision !== revision ||\n        !this.active || this.pluginMenuTriggerFocused) { return; }',
+      '      if (this.pluginMenuOpen || this.pluginMenuRevision !== revision || !this.active) { return; }'), /离线回放/],
+    ['pane 二级菜单 Esc 回焦确认到达仍继续复试', PANE, (t) => t.replace(
+      'if (attempt < PLUGIN_MENU_REFOCUS_LIMIT && !this.pluginMenuTriggerFocused) {',
+      'if (attempt < PLUGIN_MENU_REFOCUS_LIMIT) {'), /离线回放/],
+    ['pane 二级菜单指针新操作不取消回焦', PANE, (t) => t.replace(
+      '  private releasePluginMenuKeyboard(): void {\n    this.cancelPluginSecondaryMenuRefocus();\n',
+      '  private releasePluginMenuKeyboard(): void {\n'), /新操作|离线回放/],
+    ['pane 二级菜单 Esc 回焦目标错', PANE, (t) => t.replaceAll(
+      'requestFocus(PLUGIN_PAGE_MENU_ID);', 'requestFocus(PLUGIN_PAGE_MENU_ID + "Wrong");'), /离线回放/],
+    ['pane 二级菜单出现不请求首项焦点', PANE, (t) => t.replace(
+      'this.getUIContext().getFocusController().requestFocus(target);',
+      'this.getUIContext().getFocusController().requestFocus("desktopPluginSecondarySettings");'), /离线回放/],
+    ['pane 二级菜单首项聚焦不重试', PANE, (t) => t.replace(
+      'if (attempt < 2) { this.schedulePluginSecondaryMenuFocus(attempt + 1); }', ''), /离线回放/],
+    ['pane 二级菜单消失不清行态', PANE, (t) => t.replace(
+      '  private pluginSecondaryMenuDisappeared(): void {\n    if (!this.pluginMenuOpen) { return; }\n    this.pluginMenuOpen = false;\n    this.pluginMenuRevision++;\n    this.pluginSecondaryMenuCancelFocus();\n    this.resetPluginMenuKeyboard();\n',
+      '  private pluginSecondaryMenuDisappeared(): void {\n    if (!this.pluginMenuOpen) { return; }\n    this.pluginMenuOpen = false;\n    this.pluginMenuRevision++;\n    this.pluginSecondaryMenuCancelFocus();\n'), /离线回放/],
+    ['pane 二级菜单销毁不作废 timer/轮次', PANE, (t) => t.replace(
+      '    this.pluginSecondaryMenuInvalidate();\n    if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }\n    this.stopManagerTabRead();\n',
+      '    if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }\n    this.stopManagerTabRead();\n'), /销毁|作废/],
+    ['pane 二级菜单点击选择不收受控弹层', PANE, (t) => t.replace(
+      '  private choosePluginSecondaryMenuItem(item: DesktopSettingsChoiceItem): void {\n    this.pluginMenuRevision++;\n    this.pluginSecondaryMenuCancelFocus();\n    if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }\n',
+      '  private choosePluginSecondaryMenuItem(item: DesktopSettingsChoiceItem): void {\n    this.pluginMenuRevision++;\n    this.pluginSecondaryMenuCancelFocus();\n'), /离线回放/],
+    ['pane 二级菜单行退回 MenuItem 载体', PANE, (t) => t.replace(
+      '  private PluginSecondaryMenuRow(item: DesktopSettingsChoiceItem) {\n    Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {',
+      '  private PluginSecondaryMenuRow(item: DesktopSettingsChoiceItem) {\n    MenuItem(this.rowActions) {'), /Column 内自定义 Button/],
+    ['pane 二级菜单行度量回退', PANE, (t) => t.replace(
+      ".width('100%').constraintSize({ minHeight: 34 }).alignItems(VerticalAlign.Center)\n        .padding({ left: 8, right: 8, top: 6, bottom: 6 }).borderRadius(Radius.M)",
+      ".width('100%').constraintSize({ minHeight: 30 }).alignItems(VerticalAlign.Center)\n        .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(Radius.S)"), /行度量\/视觉/],
+    ['pane 二级菜单行丢尾勾条件', PANE, (t) => t.replace(
+      '        if (item.selected === true) {', '        if (false) {'), /尾勾选条件/],
+    ['pane 二级菜单行禁用丢 0.4', PANE, (t) => t.replace(
+      '.opacity(item.enabled !== false ? 1 : 0.4)', '.opacity(1)'), /禁用 0.4/],
+    ['pane 二级菜单行恢复系统 focusBox/hover', PANE, (t) => t.replace(
+      '    .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)\n    .stateEffect(false).hoverEffect(HoverEffect.None)\n    .accessibilityText(this.resourceText(item.label))',
+      '    .focusBox(desktopFocusBox()).focusOnTouch(false)\n    .stateEffect(true).hoverEffect(HoverEffect.Auto)\n    .accessibilityText(this.resourceText(item.label))'), /focusBox/],
+    ['pane 二级菜单行行高回退裸值', PANE, (t) => t.replace(
+      '.lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(400)', '.lineHeight(20).fontWeight(400)'), /行度量\/视觉/],
+    ['pane 二级菜单行无障碍文本回退 ResourceStr', PANE, (t) => t.replace(
+      '.accessibilityText(this.resourceText(item.label)).accessibilitySelected(item.selected === true)',
+      '.accessibilityText(item.label).accessibilitySelected(item.selected === true)'), /resourceText/],
+    ['pane 二级菜单行丢独立填充', PANE, (t) => t.replace(
+      '.backgroundColor(this.pluginSecondaryMenuRowFill(item.key, item.enabled !== false))',
+      '.backgroundColor(Color.Transparent)'), /独立填充/],
+    ['pane 二级菜单行填充丢键盘模态门控', PANE, (t) => t.replace(
+      '(this.pluginSecondaryMenuKeyboard && this.pluginMenuFocusRow === rowId)',
+      '(this.pluginMenuFocusRow === rowId)'), /离线回放|独立判定/],
+    ['pane 二级菜单行填充丢禁用门控', PANE, (t) => t.replace(
+      '    if (!enabled) { return Color.Transparent; }\n', '    if (false) { return Color.Transparent; }\n'), /离线回放|独立判定/],
+    ['pane 二级菜单行选择不收口', PANE, (t) => t.replace(
+      '    .onClick((): void => { this.choosePluginSecondaryMenuItem(item); })\n', ''), /选择收口/],
+    ['pane 二级菜单行丢焦点跟踪', PANE, (t) => t.replace(
+      '    .onFocus((): void => { this.pluginMenuFocusRow = item.key; })\n', ''), /焦点\/hover 行跟踪/],
+    ['pane 二级菜单 ↑ 不环绕', PANE, (t) => t.replace(
+      'else if (key === KeyCode.KEYCODE_DPAD_UP) { next = (current + count - 1) % count; }',
+      'else if (key === KeyCode.KEYCODE_DPAD_UP) { next = Math.max(0, current - 1); }'), /离线回放/],
+    ['DesktopMenuRow 行 id 丢接线', 'menuList', (t) => t.replaceAll('.id(this.rowId)', ''), /rowId|稳定聚焦/],
+    ['pane 遗留已废弃共享行内模态', PANE, (t) => t.replace(
+      '  private pluginMenuRevision: number = 0;\n',
+      '  private pluginMenuRevision: number = 0;\n  private pluginMenuModal: DesktopMenuKeyboardModal = new DesktopMenuKeyboardModal();\n'), /共享行内模态|废弃/],
+    ['DesktopMenuRow 废弃 keyboardModal 回流', 'menuList', (t) => t.replace(
+      "  rowId: string = 'desktopMenuRow';\n",
+      "  rowId: string = 'desktopMenuRow';\n  keyboardModal?: DesktopMenuKeyboardModal = undefined;\n"), /DesktopMenuKeyboardModal|废弃/],
+    ['pane 二级菜单宽度丢尾勾槽', PANE, (t) => t.replace(
+      '        (checked[i] === true ? 20 : 0);', '        0;'), /宽度|尾勾槽/],
+    ['pane 二级菜单宽度丢 360 上限', PANE, (t) => t.replace(
+      'const maximum: number = Math.max(minimum, Math.min(360, available));',
+      'const maximum: number = Math.max(minimum, available);'), /宽度|360/],
+    ['pane 二级菜单丢菜单体外边距 4', PANE, (t) => t.replace(
+      '.width(this.pluginSecondaryMenuWidth()).padding(4)', '.width(this.pluginSecondaryMenuWidth())'), /内边距/],
+    ['pane 二级菜单 key 丢选中态', PANE, (t) => t.replace(
+      "      }, (item: DesktopSettingsChoiceItem): string => item.key + ':' + this.resourceText(item.label) + ':' +\n        (item.selected ? '1' : '0') + ':' + (item.enabled !== false ? '1' : '0'))",
+      '      }, (item: DesktopSettingsChoiceItem): string => item.key)'), /ForEach key|选中态/],
+    ['pane 二级菜单指针按下不清键盘模态', PANE, (t) => t.replace(
+      "    .onTouch((event: TouchEvent): void => {\n      if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }\n    })\n", ''), /指针按下/],
+    ['pane 市场 Labels 菜单恢复额外蓝环', PANE, (t) => t.replace(
+      '        DesktopMenuRow({ label: row.title, checked: this.marketQuery.labels.includes(row.id),\n          fileProfile: false, focusRing: false,',
+      '        DesktopMenuRow({ label: row.title, checked: this.marketQuery.labels.includes(row.id),\n          fileProfile: false, focusRing: true,'), /Labels|蓝环/],
+    ['pane 市场 Sort 菜单丢有界宽度', PANE, (t) => t.replace(
+      '    }.width(this.marketSortMenuWidth()).padding(4)', '    }'), /Sort|宽度|内边距/],
+    ['pane 市场 Labels 锚点丢指针清理', PANE, (t) => t.replace(
+      '            if (hovered) { this.releasePluginMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);',
+      '            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);'), /锚点|指针/],
     ['pane 二级菜单选中条件回退', PANE, (t) => t.replace(
       "selected: this.tab === 'entries'", 'selected: false'), /选中条件/],
     ['pane 二级菜单处理函数派错页', PANE, (t) => t.replace(

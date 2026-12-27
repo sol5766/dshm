@@ -128,6 +128,30 @@ function hasNamedSurfaceTokensImport(code, names) {
   return false;
 }
 
+/** 定位同时导入指定令牌的 ./DesktopSurfaceTokens named import（容忍成员增删/换行），返回其源码区间。 */
+function findSurfaceTokensImport(code, names) {
+  const pattern = /\bimport\s*\{([^}]*)\}\s*from\s*['"]\.\/DesktopSurfaceTokens['"]/g;
+  const hits = [];
+  let match = pattern.exec(code);
+  while (match !== null) {
+    const members = match[1].split(',').map((part) => part.trim()).filter(Boolean);
+    if (names.every((name) => members.includes(name))) hits.push({ index: match.index, text: match[0], members });
+    match = pattern.exec(code);
+  }
+  if (hits.length === 0) throw new Error('self-test 锚点未命中（SurfaceTokens import）');
+  if (hits.length > 1) throw new Error('self-test 锚点不唯一（SurfaceTokens import）');
+  return hits[0];
+}
+
+function mutateSurfaceTokensImport(code, names, label, transform) {
+  const hit = findSurfaceTokensImport(code, names);
+  const next = transform(hit);
+  if (next === hit.text) throw new Error(`self-test 变异未生效（${label}）`);
+  return code.slice(0, hit.index) + next + code.slice(hit.index + hit.text.length);
+}
+
+const FALLBACK_TOKEN_IMPORT = ['DESKTOP_HAIRLINE_BORDER', 'DESKTOP_TYPE_BADGE_LINE'];
+
 function tokenValue(jsonText, name) {
   try {
     const parsed = JSON.parse(jsonText);
@@ -224,7 +248,7 @@ export function judge(data) {
     pane.includes('private MarketSourceHint() {') &&
     pane.includes('private marketSourcePickerOptions(): CustomPopupOptions {') &&
     pane.includes('bindPopup(this.marketSourceHintVisible && !this.marketSourcePickerOpen, {') &&
-    pane.includes('.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)'),
+    pane.includes('.bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)'),
     'R51 Pill / 搜索框 layer1 / 来源选择工具条回退');
   need('R2-14-KEEP', pane.includes('private StockDiscover() {') &&
     pane.includes('if (this.hasThirdPartyBundles()) {') &&
@@ -351,23 +375,20 @@ export function selfTest(data) {
     {
       name: 'R2-14 回退提示同导入丢失 DESKTOP_HAIRLINE_BORDER',
       expect: /\[R2-14-FALLBACK\]/,
-      mutate: (d) => ({ pane: replaceOnce(d.pane,
-        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
-        "import { DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'fallback import hairline') }),
+      mutate: (d) => ({ pane: mutateSurfaceTokensImport(d.pane, FALLBACK_TOKEN_IMPORT, 'fallback import hairline', (hit) =>
+        `import { ${hit.members.filter((name) => name !== 'DESKTOP_HAIRLINE_BORDER').join(', ')} } from './DesktopSurfaceTokens';`) }),
     },
     {
       name: 'R2-14 回退提示 token 导入来自其它模块',
       expect: /\[R2-14-FALLBACK\]/,
-      mutate: (d) => ({ pane: replaceOnce(d.pane,
-        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
-        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokensOther';", 'fallback import module') }),
+      mutate: (d) => ({ pane: mutateSurfaceTokensImport(d.pane, FALLBACK_TOKEN_IMPORT, 'fallback import module', (hit) =>
+        hit.text.replace("'./DesktopSurfaceTokens'", "'./DesktopSurfaceTokensOther'")) }),
     },
     {
       name: 'R2-14 回退提示 token 导入被注释',
       expect: /\[R2-14-FALLBACK\]/,
-      mutate: (d) => ({ pane: replaceOnce(d.pane,
-        "import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
-        "// import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'fallback import comment') }),
+      mutate: (d) => ({ pane: mutateSurfaceTokensImport(d.pane, FALLBACK_TOKEN_IMPORT, 'fallback import comment', (hit) =>
+        '// ' + hit.text) }),
     },
     {
       name: 'R2-14 回退提示 popup 丢失 popupColor layer2',
@@ -453,15 +474,15 @@ export function selfTest(data) {
       name: 'R2-14 Labels 工具条重开系统 hover（Auto）',
       expect: /\[R2-14-KEEP\]/,
       mutate: (d) => ({ pane: replaceOnce(d.pane,
-        '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
-        '}), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'labels auto hover') }),
+        '.bindMenu(this.MarketLabelsMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+        '.bindMenu(this.MarketLabelsMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'labels auto hover') }),
     },
     {
       name: 'R2-14 Sort 工具条重开系统 hover（Auto）',
       expect: /\[R2-14-KEEP\]/,
       mutate: (d) => ({ pane: replaceOnce(d.pane,
-        '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
-        '.bindMenu(this.marketSortItems(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'sort auto hover') }),
+        '.bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)',
+        '.bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.Auto).borderRadius(Radius.S)', 'sort auto hover') }),
     },
     {
       name: 'R2-14 Refresh 工具条重开系统 hover（Auto）',
