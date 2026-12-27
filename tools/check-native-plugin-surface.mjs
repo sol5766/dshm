@@ -26064,25 +26064,157 @@ function checkSlotWithdrawal(source = nativeSurface) {
   }
 }
 
+
+// R543: conversation.input.right 预留位的生命周期与视口换算不能丢。
+function checkInputSideSlotLifecycle(source = conversationPane) {
+  const method = (signature) => {
+    const start = source.indexOf(signature);
+    const end = start < 0 ? -1 : source.indexOf('\n  }', start);
+    assert.ok(start >= 0 && end > start, 'R543 missing method: ' + signature);
+    return source.slice(start, end + 4);
+  };
+  const methods = ['  private resetInputRightPlaceholder(): void {', '  private pluginEpochChanged(): void {',
+    '  private composerDockModeChanged(): void {'].map(method).join('\n');
+  const Slot = runInNewContext(stripTypeScriptTypes(
+    'class Slot {\n' + methods + '\n}\nSlot', { mode: 'strip' }),
+  { EMPTY_DESKTOP_DRAFT: {} });
+  const make = (patch) => Object.assign(new Slot(), {
+    inputRightCaptureJson: '{"serial":1}', inputRightCaptureSession: 's', inputRightCaptureHost: { h: 1 },
+    inputRightCaptureDraft: { text: 'd', references: [] }, inputRightCaptureRevision: 2,
+    inputRightNativeX: 1, inputRightNativeY: 2, inputRightNativeWidth: 3, inputRightNativeHeight: 4,
+    inputRightNativeSession: 's', inputLeftNativeX: 1, inputLeftNativeY: 2, inputLeftNativeWidth: 3,
+    inputLeftNativeHeight: 4, inputLeftNativeSession: 's', inputRightWidth: 96, inputRightAnchor: '{}',
+    inputLeftWidth: 48, inputLeftAnchor: '{}', composerSeatReadyIds: [], composerSeatProbe: true,
+    heroFrameProbe: true, composerSeatSurfaceMounted: true, composerDockReportSession: 's',
+    composerDockReportHeight: 40,
+    clearComposerDockState() { this.dockCleared = true; },
+    resetNodeLaneSlots() {}, resetUserNodeSlots() {},
+    updateInputOverlaySurfaceMount() { this.surfaceUpdated = true; },
+    composerDockAllowed() { return true; },
+  }, patch);
+  const assertWithdrawn = (s, label) => {
+    assert.equal(s.inputRightWidth, 0, label + ': right width');
+    assert.equal(s.inputRightAnchor, '', label + ': right anchor');
+    assert.equal(s.inputLeftWidth, 0, label + ': left width');
+    assert.equal(s.inputLeftAnchor, '', label + ': left anchor');
+    assert.equal(s.inputRightCaptureJson, '', label + ': capture token');
+    assert.equal(s.inputRightCaptureSession, '', label + ': capture session');
+    assert.equal(s.inputRightNativeSession, '', label + ': native right session');
+    assert.equal(s.inputLeftNativeSession, '', label + ': native left session');
+  };
+  const epoch = make({});
+  epoch.pluginEpochChanged();
+  assertWithdrawn(epoch, 'plugin epoch change');
+  const tools = make({ pluginToolsOpen: true });
+  tools.composerDockModeChanged();
+  assertWithdrawn(tools, 'plugin tools overlay');
+  assert.equal(tools.surfaceUpdated, true, 'dock mode must still refresh surface mount');
+  const shown = make({ pluginToolsOpen: false });
+  shown.composerDockModeChanged();
+  assert.equal(shown.inputRightWidth, 96, 'normal dock mode must not withdraw the reservation');
+  // 视口移动时根 Stack onAreaChange 必须同步重算左右侧槽锚点（与输入卡锚点同源）。
+  const areaStart = source.indexOf('.width(\'100%\').height(\'100%\').onAreaChange((_previous: Area, area: Area): void => {');
+  const areaEnd = areaStart < 0 ? -1 : source.indexOf('}).onTouch(', areaStart);
+  assert.ok(areaStart >= 0 && areaEnd > areaStart, 'R543 root area-change anchor missing');
+  const area = source.slice(areaStart, areaEnd);
+  assert.ok(area.includes('this.updateInputRightAnchor();'), 'viewport move must refresh right slot anchor');
+  assert.ok(area.includes('this.updateInputLeftAnchor();'), 'viewport move must refresh left slot anchor');
+  assert.ok(area.includes('this.updateInputOverlayAnchor();'), 'viewport move must keep overlay anchor refresh');
+  const rightStart = source.indexOf("Row().key('desktopComposerInputRight')");
+  const rightEnd = rightStart < 0 ? -1 : source.indexOf('.onAreaChange(', rightStart);
+  assert.ok(rightStart >= 0 && rightEnd > rightStart, 'R543 right placeholder node missing');
+  assert.ok(source.slice(rightStart, rightEnd).includes('.flexShrink(0)'),
+    'right placeholder must not compress below its measured contribution width');
+  const leftStart = source.indexOf("Row().key('desktopComposerInputLeft')");
+  const leftEnd = leftStart < 0 ? -1 : source.indexOf('.onAreaChange(', leftStart);
+  assert.ok(leftStart >= 0 && leftEnd > leftStart, 'R543 left placeholder node missing');
+  assert.ok(source.slice(leftStart, leftEnd).includes('.flexShrink(0)'),
+    'left placeholder must not compress below its measured contribution width');
+}
+
 function checkComposerSlotBudget(source = conversationPane) {
   const methods = projectionMethods(source, ['composerToolbarGap', 'composerToolbarInnerWidth', 'composerHasPermission',
     'composerPlanActive', 'composerLeadingFixedWidth', 'composerActionsWidth', 'composerTrailingFixedWidth',
-    'composerTrailingSlotWidth', 'composerInlineModelWidth', 'composerControlWrap']);
-  const constants = source.match(/^const COMPOSER_(?:DOCK_INSET|TOOLBAR_\w+): number = \d+;/gm).join('\n');
-  const Pane = runInNewContext(stripTypeScriptTypes(constants + '\nclass Pane {\n' + methods + '\n}\nPane'),
+    'composerTrailingSlotWidth', 'composerInlineModelWidth', 'composerControlWrap', 'inputSideReservation']);
+  const constants = source.match(/^const COMPOSER_(?:DOCK_INSET|TOOLBAR_\w+|MODEL_PICKER_MIN_WIDTH): number = \d+;/gm) ?? [];
+  assert.ok(constants.includes('const COMPOSER_MODEL_PICKER_MIN_WIDTH: number = 44;'),
+    'model picker threshold must stay the production 44vp constant');
+  const Pane = runInNewContext(stripTypeScriptTypes(constants.join('\n') + '\nclass Pane {\n' + methods + '\n}\nPane'),
     { FlexWrap: { Wrap: 'wrap', NoWrap: 'inline' } });
   const pane = Object.assign(new Pane(), { sessionId: 's', snapshot: { sessionId: 's', permissions: [], loading: false },
     composerShowsStop: () => false, composerShowsPrimary: () => true });
-  // One add, voice and send button each. Every extra slot consumes exactly one additional gap.
-  for (const width of [260, 271, 272, 559, 560, 800]) {
-    const gap = width < 560 ? 8 : 12;
-    for (const [left, right] of [[0, 0], [0, 96], [28, 96], [28, 0], [0, 0]]) {
-      Object.assign(pane, { composerToolbarWidth: width, inputLeftWidth: left, inputRightWidth: right });
-      const room = width - 16 - 3 * 32 - left - right - (3 + Number(!!left) + Number(!!right)) * gap;
+  // One add, voice and send button each (3*32).
+  // Leading left slot is .modes' last item, so its gap stays 12/8; right slot + model share the real
+  // .standardControls group whose gap is fixed 12vp even in compact; outer .trailing gaps stay 12/8.
+  // Inner width is not floored: 576.5vp -> 560.5 > 560, so it stays in the normal 12vp tier.
+  const setWidth = (width, left, right) => Object.assign(pane, { composerToolbarWidth: width,
+    inputLeftWidth: left, inputRightWidth: right });
+  const expectedRoom = (width, left, right) => {
+    const inner = width - 16;
+    const gap = inner <= 560 ? 8 : 12;
+    return inner - 3 * 32 - left - right - (3 + Number(!!left)) * gap - (right > 0 ? 12 : 0);
+  };
+  const wrapByRoom = new Map();
+  for (const width of [260, 271, 272, 287, 288, 575, 576, 576.5, 577, 800]) {
+    for (const [left, right] of [[0, 0], [0, 96], [28, 96], [28, 0]]) {
+      setWidth(width, left, right);
+      const room = expectedRoom(width, left, right);
+      assert.equal(pane.composerToolbarInnerWidth(), width - 16, 'unfloored inner width at ' + width);
       assert.equal(pane.composerInlineModelWidth(), room, 'model budget at ' + [width, left, right]);
-      assert.equal(pane.composerControlWrap(), room >= 32 ? 'inline' : 'wrap');
+      const wrap = pane.composerControlWrap();
+      assert.equal(wrap, room >= 44 ? 'inline' : 'wrap', 'model wrap at ' + [width, left, right, room]);
+      wrapByRoom.set(room, wrap);
     }
   }
+  // 560 inner width is compact (inclusive); 560.5 is not. floor() would misclassify 576.5vp as 8vp.
+  setWidth(576, 0, 0);
+  assert.equal(pane.composerToolbarGap(), 8, 'inner width 560 must use the compact 8vp tier');
+  setWidth(576.5, 0, 0);
+  assert.equal(pane.composerToolbarGap(), 12, 'inner width 560.5 must stay on the normal 12vp tier');
+  assert.equal(pane.composerToolbarInnerWidth(), 560.5, '576.5vp inner width must keep half-vp precision');
+  // Compact right slot consumes content + fixed 12vp to the model (not the compact 8vp gap).
+  setWidth(400, 0, 0);
+  const rightZero = pane.composerInlineModelWidth();
+  setWidth(400, 0, 96);
+  assert.equal(rightZero - pane.composerInlineModelWidth(), 96 + 12,
+    'compact right slot must reserve content + fixed 12vp to the model');
+  // Compact left slot remains on the .modes 12/8 tier (8 compact, 12 normal).
+  setWidth(400, 28, 0);
+  assert.equal(rightZero - pane.composerInlineModelWidth(), 28 + 8, 'compact left slot must keep its 8vp gap');
+  setWidth(800, 0, 0);
+  const wideZero = pane.composerInlineModelWidth();
+  setWidth(800, 28, 0);
+  assert.equal(wideZero - pane.composerInlineModelWidth(), 28 + 12, 'normal left slot must keep its 12vp gap');
+  assert.equal(wrapByRoom.get(43), 'wrap', '43vp must wrap below the 44vp model picker minimum');
+  assert.equal(wrapByRoom.get(44), 'inline', '44vp must fit the model picker on one line');
+  // Side-slot callback mapping: padding +6vp removed, 0/negative/NaN zeroed, ceil and 320 cap preserved.
+  for (const [input, expected] of [[0, 0], [-4, 0], [Number.NaN, 0], [1, 1], [96, 96], [96.2, 97], [320, 320], [320.4, 320]]) {
+    assert.equal(pane.inputSideReservation(input), expected, 'side-slot reservation at ' + input);
+  }
+  assert.ok(!source.includes('(width > 0 ? 6 : 0)'), 'side-slot callbacks must not add the removed 6vp padding');
+  for (const signature of ['onInputOverlayRightSize:', 'onInputOverlayLeftSize:']) {
+    const start = source.indexOf(signature);
+    const end = start < 0 ? -1 : source.indexOf('},', start);
+    assert.ok(start >= 0 && end > start, 'missing side-slot callback ' + signature);
+    const callback = source.slice(start, end);
+    assert.ok(callback.includes('this.inputSideReservation(width)'),
+      signature + ' must use the shared no-padding side-slot mapping');
+    assert.ok(!callback.includes('Math.ceil(width) +'), signature + ' must not add padding to the reservation');
+  }
+  // Toolbar structure: right slot + model share one fixed-12vp subgroup; trailing keeps 12/8; no negative margins.
+  const trailingStart = source.indexOf('Flex({ wrap: this.composerControlWrap(), justifyContent: FlexAlign.End');
+  const trailingEnd = trailingStart < 0 ? -1 : source.indexOf('.width(this.composerTrailingWidth())', trailingStart);
+  assert.ok(trailingStart >= 0 && trailingEnd > trailingStart, 'trailing toolbar group missing');
+  const trailing = source.slice(trailingStart, trailingEnd);
+  assert.ok(trailing.includes('space: { main: LengthMetrics.vp(this.composerToolbarGap()), cross: LengthMetrics.vp(this.composerToolbarGap()) } }) {'),
+    'trailing must keep composerToolbarGap 12/8 for its other gaps');
+  const groupAt = trailing.indexOf('Row({ space: COMPOSER_TOOLBAR_GAP }) {');
+  const rightAt = trailing.indexOf("Row().key('desktopComposerInputRight')");
+  const modelAt = trailing.indexOf('DesktopModelPicker({');
+  const voiceAt = trailing.indexOf('DesktopVoiceInput({');
+  assert.ok(groupAt >= 0 && groupAt < rightAt && rightAt < modelAt && modelAt < voiceAt,
+    'right slot and model picker must share the fixed 12vp .standardControls subgroup');
+  assert.ok(!/margin\(\{[^}]*-/.test(trailing), 'toolbar spacing must not use negative margin hacks');
 }
 
 // A local seed may remain visible beneath the loading barrier. It never authorizes input.
@@ -26141,6 +26273,7 @@ checkOnboardingPreview();
 checkSidebarHandoff();
 checkSlotWithdrawal();
 checkComposerSlotBudget();
+checkInputSideSlotLifecycle();
 if (process.argv.includes('--self-test')) {
   for (const guard of ['this.localResumeAccountRevoked || this.hostUrl !== this.localResumeAuthenticatedUrl ||',
     'this.data?.hasAuthenticatedResumeSession() !== true', '.enabled(!this.accountOnboarding.visible)']) {
@@ -26154,6 +26287,45 @@ if (process.argv.includes('--self-test')) {
   assert.throws(() => checkSlotWithdrawal(replaceInMethod(nativeSurface,
     'private withdrawMeasuredSlots(): void {', 'this.onFooterHeight(0);', '')));
   assert.throws(() => checkComposerSlotBudget(conversationPane.replace('* gap + right;', '* gap;')));
+  const modelWrapLine = 'return this.composerInlineModelWidth() >= COMPOSER_MODEL_PICKER_MIN_WIDTH ? FlexWrap.NoWrap : FlexWrap.Wrap;';
+  const buttonWrap = conversationPane.replace(modelWrapLine,
+    'return this.composerInlineModelWidth() >= COMPOSER_TOOLBAR_BUTTON ? FlexWrap.NoWrap : FlexWrap.Wrap;');
+  assert.notEqual(buttonWrap, conversationPane, 'self-test: composer model threshold anchor (32vp mutant)');
+  assert.throws(() => checkComposerSlotBudget(buttonWrap), 'model picker threshold falling back to 32vp must fail');
+  const strictWrap = conversationPane.replace(modelWrapLine,
+    'return this.composerInlineModelWidth() > COMPOSER_MODEL_PICKER_MIN_WIDTH ? FlexWrap.NoWrap : FlexWrap.Wrap;');
+  assert.notEqual(strictWrap, conversationPane, 'self-test: composer model threshold anchor (strict mutant)');
+  assert.throws(() => checkComposerSlotBudget(strictWrap), 'rejecting the 44vp boundary must fail');
+  const paddedSideSlot = conversationPane.replace(
+    'return width > 0 ? Math.min(320, Math.ceil(width)) : 0;',
+    'return width > 0 ? Math.min(320, Math.ceil(width) + 6) : 0;');
+  assert.notEqual(paddedSideSlot, conversationPane, 'self-test: side-slot padding mutant anchor');
+  assert.throws(() => checkComposerSlotBudget(paddedSideSlot), /side-slot reservation/,
+    'self-test: restoring +6vp to the side-slot reservation must fail');
+  const flooredInner = conversationPane.replace(
+    'return Math.max(0, this.composerToolbarWidth - 2 * COMPOSER_DOCK_INSET);',
+    'return Math.max(0, Math.floor(this.composerToolbarWidth - 2 * COMPOSER_DOCK_INSET));');
+  assert.notEqual(flooredInner, conversationPane, 'self-test: unfloored inner-width mutant anchor');
+  assert.throws(() => checkComposerSlotBudget(flooredInner), /576\.5vp|560\.5|normal 12vp/,
+    'self-test: flooring the inner width must misclassify 576.5vp as compact');
+  const compactRightGap = conversationPane.replace(
+    'const right: number = this.inputRightWidth > 0 ? this.inputRightWidth + COMPOSER_TOOLBAR_GAP : 0;',
+    'const right: number = this.inputRightWidth > 0 ? this.inputRightWidth + gap : 0;');
+  assert.notEqual(compactRightGap, conversationPane, 'self-test: fixed right-gap mutant anchor');
+  assert.throws(() => checkComposerSlotBudget(compactRightGap), /fixed 12vp|model budget/,
+    'self-test: compact 8vp right-to-model gap must fail');
+  const fixedLeftGap = conversationPane.replace(
+    'if (this.inputLeftWidth > 0) { width += gap + this.inputLeftWidth; }',
+    'if (this.inputLeftWidth > 0) { width += COMPOSER_TOOLBAR_GAP + this.inputLeftWidth; }');
+  assert.notEqual(fixedLeftGap, conversationPane, 'self-test: left-gap tier mutant anchor');
+  assert.throws(() => checkComposerSlotBudget(fixedLeftGap), /model budget|compact left slot/,
+    'self-test: left slot losing the 12/8 tier must fail');
+  const compactSubgroup = conversationPane.replace(
+    'Row({ space: COMPOSER_TOOLBAR_GAP }) {',
+    'Row({ space: this.composerToolbarGap() }) {');
+  assert.notEqual(compactSubgroup, conversationPane, 'self-test: fixed subgroup gap mutant anchor');
+  assert.throws(() => checkComposerSlotBudget(compactSubgroup), /standardControls subgroup/,
+    'self-test: right slot + model subgroup following compact gap must fail');
 }
 
 checkSidebarProjectionNarrowDrawer(original);
@@ -26953,6 +27125,39 @@ if (process.argv.includes('--self-test')) {
     assert.throws(() => checkConversationRegionSurfaceBehavior(mutant),
       'self-test: ' + label + ' must fail the conversation region surface behavior gate');
   }
+}
+
+
+if (process.argv.includes('--self-test')) {
+  const withoutEpochReset = conversationPane.replace(
+    '    this.clearComposerDockState();\n    this.resetInputRightPlaceholder();\n    this.resetNodeLaneSlots();',
+    '    this.clearComposerDockState();\n    this.resetNodeLaneSlots();');
+  assert.notEqual(withoutEpochReset, conversationPane, 'R543 mutant anchor: epoch reset');
+  assert.throws(() => checkInputSideSlotLifecycle(withoutEpochReset), /right width/,
+    'self-test: plugin epoch without side-slot reset must fail');
+  const withoutToolsReset = conversationPane.replace(
+    '    if (this.pluginToolsOpen) { this.resetInputRightPlaceholder(); }\n', '');
+  assert.notEqual(withoutToolsReset, conversationPane, 'R543 mutant anchor: tools reset');
+  assert.throws(() => checkInputSideSlotLifecycle(withoutToolsReset), /right width/,
+    'self-test: hidden tools overlay without side-slot withdrawal must fail');
+  const withoutViewportSide = conversationPane.replace(
+    '      this.updateInputOverlayAnchor();\n      this.updateInputRightAnchor();\n      this.updateInputLeftAnchor();\n',
+    '      this.updateInputOverlayAnchor();\n');
+  assert.notEqual(withoutViewportSide, conversationPane, 'R543 mutant anchor: viewport side anchors');
+  assert.throws(() => checkInputSideSlotLifecycle(withoutViewportSide), /right slot anchor/,
+    'self-test: viewport move without side anchor refresh must fail');
+  const withoutShrink = conversationPane.replace(
+    ".key('desktopComposerInputRight').width(this.inputRightWidth).height(28).flexShrink(0)",
+    ".key('desktopComposerInputRight').width(this.inputRightWidth).height(28)");
+  assert.notEqual(withoutShrink, conversationPane, 'R543 mutant anchor: placeholder shrink');
+  assert.throws(() => checkInputSideSlotLifecycle(withoutShrink), /compress/,
+    'self-test: shrinkable right placeholder must fail');
+  const withoutLeftShrink = conversationPane.replace(
+    ".key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28).flexShrink(0)",
+    ".key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28)");
+  assert.notEqual(withoutLeftShrink, conversationPane, 'R543 mutant anchor: left placeholder shrink');
+  assert.throws(() => checkInputSideSlotLifecycle(withoutLeftShrink), /left placeholder/,
+    'self-test: shrinkable left placeholder must fail');
 }
 
 console.log('Native plugin settings, right-dock (+ file factories), main panels, session header, shell overlay, native menu, command menu, sidebar-more, sidebar slots (+ panel row factories), conversation views, assistant actions, composer seats, hero frame, node lane and conversation regions passed.');

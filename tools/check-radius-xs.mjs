@@ -15,6 +15,9 @@
  *   3. 显式例外站点必须保持各自的 WebUI 半径语义（Tag/胶囊 999、Button sm 8、
  *      timeline/phase md 12、勾选框 6px、Cordis 版本下拉 7px），且不再写回 `Radius.XS`；
  *      两处字面量例外必须带 `// radius-xs-exempt:` 理由；
+ *      例外：DesktopPluginSettings 目录加载失败重试钮 `pluginSettingCatalogRetry` 为
+ *      `.catalogError button`（SubagentModelSelectionFields.module.css:46-61：无底、无边、
+ *      padding 0），radius=4 仅作用于焦点环，故该文件只允许这一处 `Radius.XS`；
  *   4. `DesktopInteractionPane` 的「推荐」徽标与 `MarkdownRenderer` 的行内代码注释同步为 r4。
  *
  * 用法：
@@ -45,6 +48,7 @@ export const RADIUS_XS_USAGE = {
   'entry/src/main/ets/desktop/DesktopPiAiReorderHandle.ets': 1,
   'entry/src/main/ets/desktop/DesktopPluginInstallDialog.ets': 2,
   'entry/src/main/ets/desktop/DesktopPluginMaintenanceDialog.ets': 1,
+  'entry/src/main/ets/desktop/DesktopPluginSettings.ets': 1,
   'entry/src/main/ets/desktop/DesktopPluginsPane.ets': 6,
   'entry/src/main/ets/desktop/DesktopPluginMarketDetail.ets': 2,
   'entry/src/main/ets/desktop/DesktopReasoningHeader.ets': 1,
@@ -103,9 +107,16 @@ export const EXCEPTIONS = [
   },
   {
     file: 'entry/src/main/ets/desktop/DesktopPluginSettings.ets',
-    label: '覆写标签均为 Tag tone=neutral（Tag.module.css:4 药丸 999px）',
-    includes: ['count:2 .borderRadius(Radius.PILL)'],
-    excludes: ['Radius.XS'],
+    label: '覆写标签均为 Tag tone=neutral（Tag.module.css:4 药丸 999px）；仅目录加载失败重试钮允许 Radius.XS（.catalogError button 无底无边，radius=4 仅影响焦点环）',
+    includes: [
+      'count:2 .borderRadius(Radius.PILL)',
+      // 钉死唯一允许的 Radius.XS 位置：目录加载失败重试钮 pluginSettingCatalogRetry 的完整链。
+      "Button($r('app.string.desktop_web_provider_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n" +
+        "          .key('pluginSettingCatalogRetry').enabled(!this.saving)\n" +
+        '          .focusBox(desktopFocusBox()).focusOnTouch(false)\n' +
+        '          .height(18).padding(0).borderRadius(Radius.XS).fontSize(Fs.CAPTION)',
+    ],
+    excludes: [],
   },
   {
     file: 'entry/src/main/ets/desktop/DesktopRecommendationPreference.ets',
@@ -313,6 +324,27 @@ function selfTest(real) {
   mPluginSettings.files[pluginSettingsKey] = mPluginSettings.files[pluginSettingsKey]
     .replace('.borderRadius(Radius.PILL)', '.borderRadius(Radius.XS)');
   expectFail('PluginSettings 覆写 Tag 回退 Radius.XS 判红', mPluginSettings, /DesktopPluginSettings\.ets/);
+
+  const catalogRetryChain = '          .key(\'pluginSettingCatalogRetry\').enabled(!this.saving)\n' +
+    '          .focusBox(desktopFocusBox()).focusOnTouch(false)\n' +
+    '          .height(18).padding(0).borderRadius(Radius.XS).fontSize(Fs.CAPTION)';
+
+  const mCatalogRetryLost = cloneReal(real);
+  mCatalogRetryLost.files[pluginSettingsKey] = mCatalogRetryLost.files[pluginSettingsKey]
+    .replace('.height(18).padding(0).borderRadius(Radius.XS)', '.height(18).padding(0).borderRadius(Radius.S)');
+  expectFail('目录重试钮丢 Radius.XS 判红', mCatalogRetryLost, /DesktopPluginSettings\.ets: Radius\.XS 代码使用数 0，预期 1/);
+
+  const mCatalogRetryMoved = cloneReal(real);
+  mCatalogRetryMoved.files[pluginSettingsKey] = mCatalogRetryMoved.files[pluginSettingsKey]
+    .replace(catalogRetryChain, catalogRetryChain.replace('Radius.XS', 'Radius.S'))
+    .replace(
+      ".key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M)",
+      ".key('pluginSettingReset-' + field).onClick((): void => { this.stage(namespace, field); }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.XS)");
+  expectFail('目录重试钮 Radius.XS 移到其它位置判红', mCatalogRetryMoved, /DesktopPluginSettings\.ets: 缺少 "Button/);
+
+  const mCatalogRetryExtra = cloneReal(real);
+  mCatalogRetryExtra.files[pluginSettingsKey] = `${mCatalogRetryExtra.files[pluginSettingsKey]}\n.borderRadius(Radius.XS)\n`;
+  expectFail('PluginSettings 额外新增 Radius.XS 判红', mCatalogRetryExtra, /DesktopPluginSettings\.ets: Radius\.XS 代码使用数 2，预期 1/);
 
   const mZoom = cloneReal(real);
   const zoomKey = 'entry/src/main/ets/desktop/DesktopDocumentZoomControls.ets';

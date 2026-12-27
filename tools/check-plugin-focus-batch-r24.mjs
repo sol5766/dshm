@@ -16,7 +16,8 @@
  *       DesktopTerminalCleanupOverlay 重试钮、DesktopTurnOutline 标记钮、
  *       DesktopMarkdownInlineImageTarget 行内图片钮；
  *     - DesktopPluginSettings 帮助钮外 8 处（重置/provider/搜索指南/重试/billing/revert/catalog 重试/子代理默认模型），
- *       以及 R23-2 已补的帮助钮与 3 个保存钮焦点环保留；
+ *       以及 R23-2 已补的帮助钮与 3 个保存钮焦点环保留；2 个 Switch Toggle 均接共享胶囊
+ *       desktopGeneralSwitchFocusBox() + focusOnTouch(false)；
  *  D. 不回归：保留既有 key/id、accessibilityText/Selected/Description、enabled/disabled、hoverEffect、
  *     模态容器的 DIALOG/ALERT_DIALOG + focusable(true) + Escape 键、TurnOutline focusOnTouch(false)、
  *     行内图片 focusable(true) + 拖拽/菜单绑定、Settings provider id 与键盘事件。
@@ -45,14 +46,15 @@ export const FILES = {
 };
 
 const FOCUS_BOX = '.focusBox(desktopFocusBox())';
+const SWITCH_FOCUS_BOX = '.focusBox(desktopGeneralSwitchFocusBox())';
 const FOCUS_TOUCH = '.focusOnTouch(false)';
 
-/** 逐 Button 链提取：从 Button( 行起，累计花括号/圆括号深度，直到深度归零且下一非空行不以 `.` 续链。 */
-export function buttonChains(text) {
+/** 逐控件链提取：从指定控件（Button( / Toggle(）行起，累计花括号/圆括号深度，直到深度归零且下一非空行不以 `.` 续链。 */
+function controlChains(text, headRe) {
   const lines = text.split('\n');
   const chains = [];
   for (let i = 0; i < lines.length; i += 1) {
-    if (!/^\s*(?:\}\s*)?Button\s*\(/.test(lines[i])) { continue; }
+    if (!headRe.test(lines[i])) { continue; }
     let depth = 0;
     let chain = '';
     let j = i;
@@ -85,6 +87,14 @@ export function buttonChains(text) {
     i = j;
   }
   return chains;
+}
+
+export function buttonChains(text) {
+  return controlChains(text, /^\s*(?:\}\s*)?Button\s*\(/);
+}
+
+export function toggleChains(text) {
+  return controlChains(text, /^\s*(?:\}\s*)?Toggle\s*\(/);
 }
 
 function count(text, re) {
@@ -120,6 +130,20 @@ export function judge(src) {
       const head = chain.text.split('\n').map((l) => l.trim()).join(' ').slice(0, 72);
       need('B', chain.text.includes(FOCUS_BOX), `${rel}:${chain.startLine} Button 链缺 focusBox（${head}…）`);
       need('B', chain.text.includes(FOCUS_TOUCH), `${rel}:${chain.startLine} Button 链缺 focusOnTouch(false)（${head}…）`);
+    }
+    // Switch（Toggle）共用胶囊焦点环：每个 Toggle 链逐一接 desktopGeneralSwitchFocusBox() + focusOnTouch(false)，
+    // 且 helper 必须来自共享 DesktopGeneralSwitch，不得本地复制几何/取色。
+    const toggles = count(text, /\bToggle\s*\(/g);
+    if (toggles > 0) {
+      need('A', /import \{[^}]*\bdesktopGeneralSwitchFocusBox\b[^}]*\} from '\.\/DesktopGeneralSwitch';/.test(text),
+        `${rel}：未从共享 DesktopGeneralSwitch 导入 desktopGeneralSwitchFocusBox`);
+      const toggleList = toggleChains(text);
+      need('B', toggleList.length === toggles, `${rel}：Toggle 链解析数 ${toggleList.length} != Toggle(${toggles})`);
+      for (const chain of toggleList) {
+        const head = chain.text.split('\n').map((l) => l.trim()).join(' ').slice(0, 72);
+        need('B', chain.text.includes(SWITCH_FOCUS_BOX), `${rel}:${chain.startLine} Toggle(Switch) 链缺共享胶囊 focusBox（${head}…）`);
+        need('B', chain.text.includes(FOCUS_TOUCH), `${rel}:${chain.startLine} Toggle(Switch) 链缺 focusOnTouch(false)（${head}…）`);
+      }
     }
   }
 
@@ -206,7 +230,11 @@ export function judge(src) {
     [".enabled(this.canEdit())\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .accessibilityDescription(this.localized(this.defaultModelLabel()))", '子代理默认模型钮焦点环 + enabled/读屏保留'],
     [".bindMenu(this.defaultModelChoices(), desktopMenuOptions(Placement.BottomRight))", '子代理默认模型 bindMenu 保留'],
     [".onClick((): void => { this.save(namespaces); })", '保存钮 onClick 保留'],
-    ["Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'),", '保存钮模板保留']
+    ["Button(this.saving ? $r('app.string.desktop_timeline_saving') : $r('app.string.desktop_timeline_save'),", '保存钮模板保留'],
+    ["Toggle({ type: ToggleType.Switch, isOn: this.subagentAuthorization().enabled }).systemMaterial(controlMaterial())\n          .key('pluginSetting-subagentModelToggle')", '子代理模型 Switch key 保留'],
+    [".switchStyle(desktopGeneralSwitchStyle(this.subagentAuthorization().enabled))\n          .opacity(this.canEdit() ? 1 : 0.5)\n          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)", '子代理模型 Switch 共用胶囊焦点环保留'],
+    ["Toggle({ type: ToggleType.Switch, isOn: this.retainOnArchive() }).systemMaterial(controlMaterial())\n          .key(DESKTOP_WORKTREE_RETAIN_INPUT_ID).id(DESKTOP_WORKTREE_RETAIN_INPUT_ID)", '保留归档 Switch key/id 保留'],
+    [".switchStyle(desktopGeneralSwitchStyle(this.retainOnArchive()))\n          .opacity(this.canEdit() ? 1 : 0.5)\n          .focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)", '保留归档 Switch 共用胶囊焦点环保留']
   ]
   };
 
@@ -235,6 +263,11 @@ export function judge(src) {
       `${FILES.settings}：3 个保存钮焦点环/焦点链回退`);
     need('C', count(settings, /\.focusBox\(desktopFocusBox\(\)\)/g) === 12,
       `${FILES.settings}：focusBox 计数应为 12（帮助 1 + 保存 3 + V23-04 八处）`);
+    need('C', count(settings, /\.focusBox\(desktopGeneralSwitchFocusBox\(\)\)/g) === 2,
+      `${FILES.settings}：Switch 共用胶囊 focusBox 计数应为 2`);
+    const switchChains = toggleChains(settings);
+    need('C', switchChains.length === 2 && switchChains.every((c) => c.text.includes(SWITCH_FOCUS_BOX) && c.text.includes(FOCUS_TOUCH)),
+      `${FILES.settings}：2 个 Switch Toggle 链必须接共享胶囊 focusBox + focusOnTouch(false)`);
   }
   // 维护弹窗 10 个 Button 全部接环（V23-03 模态内优先）。
   {
@@ -285,6 +318,7 @@ if (isMain) {
     process.exit(1);
   }
   console.log('PASS plugin-focus-batch-r24：7 文件 25 个 Button/可聚焦控件与 DesktopPluginSettings 帮助钮外 8 处均接共享 focusBox + focusOnTouch(false)，'
+    + 'DesktopPluginSettings 2 个 Switch Toggle 均接共享胶囊 desktopGeneralSwitchFocusBox() + focusOnTouch(false)，'
     + '模态 DIALOG/ALERT_DIALOG + Escape、既有 id/key/禁用/描边底色/键盘/读屏不变量保留');
 
   if (process.argv.includes('--self-test')) {
@@ -310,7 +344,14 @@ if (isMain) {
         check(`${key} 第 ${n + 1}/${countBox} 处缺 focusBox`, { ...src, [key]: replaceNth(src[key], FOCUS_BOX, n, '') });
       }
     }
-    // 3) 逐处去掉 focusOnTouch(false)（每个 Button 一处，逐一变异）→ 必须判红。
+    // 2b) 逐处去掉 Switch 共用胶囊 focusBox（每个 Toggle 一处，逐一变异）→ 必须判红。
+    for (const key of Object.keys(FILES)) {
+      const countSwitchBox = count(src[key], /\.focusBox\(desktopGeneralSwitchFocusBox\(\)\)/g);
+      for (let n = 0; n < countSwitchBox; n += 1) {
+        check(`${key} 第 ${n + 1}/${countSwitchBox} 处 Switch 缺胶囊 focusBox`, { ...src, [key]: replaceNth(src[key], SWITCH_FOCUS_BOX, n, '') });
+      }
+    }
+    // 3) 逐处去掉 focusOnTouch(false)（每个 Button / Switch 一处，逐一变异）→ 必须判红。
     for (const key of Object.keys(FILES)) {
       const countTouch = count(src[key], /\.focusOnTouch\(false\)/g);
       if (countTouch === 0) { console.error(`✗ 自检：${key} 无 focusOnTouch 可变异`); missed += 1; continue; }
@@ -320,6 +361,7 @@ if (isMain) {
     }
     // 4) 本地复制 focusBox 几何 → B 判红。
     check('settings 本地复制 focusBox', { ...src, settings: src.settings.replace(FOCUS_BOX, '.focusBox({ strokeWidth: 2 })') });
+    check('settings 本地复制 Switch 胶囊 focusBox', { ...src, settings: src.settings.replace(SWITCH_FOCUS_BOX, '.focusBox({ strokeWidth: 2 })') });
     // 5) 回退既有模态/键盘/无障碍不变量 → C 判红。
     const regressions = [
       ['dialog', "this.setHover('removeCancel', isHover); })", 'this.hoverFooter = \'\'; })'],
@@ -337,7 +379,9 @@ if (isMain) {
       ['settings', ".fontColor(this.canEdit() && this.resetHoverField === this.resetFieldKey(namespace, field) ?\n              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))", ".fontColor($r('sys.color.font_secondary'))"],
       ['settings', "            .onHover((hovered: boolean): void => {\n              const key = this.resetFieldKey(namespace, field);\n              if (hovered && this.canEdit()) { this.resetHoverField = key; }\n              else if (this.resetHoverField === key) { this.resetHoverField = ''; }\n            })\n", ''],
       ['settings', ".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", ''],
-      ['marketDetail', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })\n      .key(key).height(28)', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })']
+      ['marketDetail', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })\n      .key(key).height(28)', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })'],
+      ['settings', ".focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)", '.focusBox(desktopFocusBox()).focusOnTouch(false)'],
+      ['settings', ".key('pluginSetting-subagentModelToggle')", ".key('pluginSetting-subagentModelToggleX')"]
     ];
     for (const [key, from, to] of regressions) {
       const before = src[key];

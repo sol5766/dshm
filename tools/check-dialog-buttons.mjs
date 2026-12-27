@@ -79,7 +79,9 @@ const DIALOGS = {
     ],
   },
   [DIR + 'DesktopShortcutDialog.ets']: {
-    errorCount: 0,
+    // R510：唯一允许的 error-primary 用途是录制器失败态描边，不是危险按钮文字。
+    errorCount: 1,
+    errorAnchor: /\.border\(\{ width: this\.failed \? 1 : 0\.5, color: this\.failed \? \$r\('app\.color\.desktop_state_error_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
     buttons: [
       { key: 'desktopShortcutCancelReset', variant: 'GHOST', disabled: 'isDisabled: this.busy', defaultFocus: true, activate: 'activate: (): void => { this.dismiss(); }' },
       { key: 'desktopShortcutConfirmReset', variant: 'PRIMARY', disabled: 'isDisabled: this.busy || !this.readable', activate: 'activate: (): void => { this.persist([], true); }' },
@@ -155,6 +157,9 @@ export function judge(texts) {
     const errCount = (text.match(/app\.color\.desktop_state_error_primary/g) || []).length;
     if (errCount !== spec.errorCount) {
       problems.push(`✗ ${name}：desktop_state_error_primary 使用 ${errCount} 处，期望 ${spec.errorCount} 处`);
+    }
+    if (spec.errorAnchor && !spec.errorAnchor.test(text)) {
+      problems.push(`✗ ${name}：desktop_state_error_primary 用途不符（仅允许 R510 录制器失败态描边）`);
     }
     const blocks = blocksOf(text);
     if (blocks.length !== spec.buttons.length) {
@@ -270,6 +275,9 @@ if (process.argv.includes('--self-test')) {
     [shortcut, rep(shortcut, "variant: DesktopDialogButtonVariant.GHOST, isDisabled: this.busy,\n        buttonKey: 'desktopShortcutCancelReset', takeDefaultFocus: true", "variant: DesktopDialogButtonVariant.OUTLINE, isDisabled: this.busy,\n        buttonKey: 'desktopShortcutCancelReset', takeDefaultFocus: true"), /desktopShortcutCancelReset 变体/],
     [shortcut, rep(shortcut, 'buttonKey: \'desktopShortcutCancelReset\', takeDefaultFocus: true', 'buttonKey: \'desktopShortcutCancelReset\''), /默认焦点/],
     [shortcut, rep(shortcut, 'isDisabled: this.busy || !this.readable', 'isDisabled: this.busy'), /可用性判断/],
+    [shortcut, rep(shortcut, "$r('app.color.desktop_state_error_primary')", "$r('app.color.desktop_surface_label_tertiary')"), /desktop_state_error_primary 使用 0 处/],
+    [shortcut, rep(shortcut, "color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4')", "color: $r('app.color.desktop_state_error_primary')"), /desktop_state_error_primary 用途不符/],
+    [shortcut, rep(shortcut, "this.failed ? $r('app.color.desktop_state_warn_label')", "this.failed ? $r('app.color.desktop_state_error_primary')"), /desktop_state_error_primary 使用 2 处/],
     [rename, (all) => ({ ...all, [rename]: all[rename].replace(/      DesktopDialogButton\(\{\n          label: this\.labels\(\)\.cancel[\s\S]*?\n        \}\)\n/, '') }), /调用 1 处|缺少按钮/],
   ];
 

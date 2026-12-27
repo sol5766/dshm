@@ -163,6 +163,25 @@ function judge(texts) {
     problems.push('\u2717 DesktopSessionArchive 确认按钮未保持共享 Button OUTLINE + dangerText: true');
   }
 
+  // R533：DesktopPluginSettings 子代理未选模型提示（.invalid）与冲突文案（.conflict）按 WebUI 取 state-error-primary，不得回退 warn_label / warn_primary。
+  // 真源：dsh-client-ui-settings-subagent/src/client/SubagentModelSelectionFields.module.css:41-44
+  const pluginSettings = texts[join(ETS_ROOT, 'desktop/DesktopPluginSettings.ets')] ?? '';
+  if (count(pluginSettings, "$r('app.color.desktop_state_warn_label')") !== 0) {
+    problems.push('\u2717 DesktopPluginSettings 不得残留 desktop_state_warn_label（R533 子代理提示应取 desktop_state_error_primary）');
+  }
+  if (count(pluginSettings, "$r('app.color.desktop_state_warn_primary')") !== 0) {
+    problems.push('\u2717 DesktopPluginSettings 不得取 desktop_state_warn_primary（R533 子代理提示应取 desktop_state_error_primary）');
+  }
+  const r533Targets = [
+    ['desktop_plugin_settings_select_model_before_save', `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))`],
+    ['desktop_plugin_settings_subagent_conflict', `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))`],
+  ];
+  for (const [name, needle] of r533Targets) {
+    if (!pluginSettings.includes(needle)) {
+      problems.push(`\u2717 DesktopPluginSettings ${name} 未取 desktop_state_error_primary（SubagentModelSelectionFields.module.css:41-44）`);
+    }
+  }
+
   const anchors = [
     ['desktop/DesktopWorkspaceSearch.ets', "if (this.marker() === 'pending') { return $r('app.color.desktop_state_warn_primary'); }", 1],
     ['desktop/DesktopTimelinePriorityControl.ets', "$r('app.color.desktop_state_warn_primary')", 1],
@@ -173,8 +192,7 @@ function judge(texts) {
     ['desktop/DesktopPluginMarketDetail.ets', ".colorFilter($r('app.color.desktop_state_warn_primary'))", 1],
     ['desktop/DesktopSchedulePane.ets', ".id('desktopScheduleLimitError').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).layoutWeight(1)", 1],
     ['desktop/DesktopConnectorAccountView.ets', "case 'unavailable': return $r('app.color.desktop_state_warn_primary');", 1],
-    ['desktop/DesktopPluginSettings.ets', ".fontColor($r('app.color.desktop_state_warn_label'))", 2],
-    ['desktop/DesktopProcessPane.ets', "if (row.questionExit?.interrupted) { return $r('app.color.desktop_state_warn_label'); }", 1],
+        ['desktop/DesktopProcessPane.ets', "if (row.questionExit?.interrupted) { return $r('app.color.desktop_state_warn_label'); }", 1],
     ['desktop/DesktopShortcutDialog.ets', ".fontColor(this.failed ? $r('app.color.desktop_state_warn_label') : $r('sys.color.font_secondary'))", 1],
     ['desktop/DesktopInteractionPane.ets', "Circle().width(6).height(6).fill(this.questionLocked() ? $r('sys.color.font_tertiary') :\n            $r('app.color.desktop_state_warn_primary'))", 1],
     ['desktop/DesktopInteractionPane.ets', "$r('app.color.desktop_state_error_primary')", 7],
@@ -261,6 +279,10 @@ if (process.argv.includes('--self-test')) {
     [K('desktop/DesktopSessionArchive.ets'), (t) => t.replace("$r('app.color.desktop_state_error_primary')", "$r('app.color.desktop_state_warn_label')"), /DesktopSessionArchive.*desktop_state_warn_label|DesktopSessionArchive 错误提示/],
     [K('desktop/DesktopSessionArchive.ets'), (t) => t.replace("$r('app.color.desktop_state_error_primary')", "$r('app.color.desktop_state_warn_primary')"), /DesktopSessionArchive.*desktop_state_warn_primary/],
     [K('desktop/DesktopSessionArchive.ets'), (t) => t.replace("dangerText: true, isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm'", "isDisabled: this.busy, buttonKey: 'desktopArchiveConfirm'"), /DesktopSessionArchive 确认按钮/],
+    [K('desktop/DesktopPluginSettings.ets'), (t) => t.replace(`Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))`, `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_warn_label'))`), /DesktopPluginSettings.*desktop_state_warn_label|子代理未选模型提示未取/],
+    [K('desktop/DesktopPluginSettings.ets'), (t) => t.replace(`Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))`, `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_warn_label'))`), /DesktopPluginSettings.*desktop_state_warn_label|子代理冲突文案未取/],
+    [K('desktop/DesktopPluginSettings.ets'), (t) => t.replace(`Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))`, `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_warn_primary'))`), /DesktopPluginSettings.*desktop_state_warn_primary|子代理未选模型提示未取/],
+    [K('desktop/DesktopPluginSettings.ets'), (t) => t.replace(`Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))`, `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('sys.color.font_primary'))`), /DesktopPluginSettings.*desktop_state_error_primary|子代理冲突文案未取/],
   ];
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

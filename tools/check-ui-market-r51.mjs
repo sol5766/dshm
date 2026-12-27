@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // R51-7（UI C）：市场分类 Pill / 搜索框 / 工具条与 WebUI 对齐（F05 / F06 / F07）。
 // 用法：node tools/check-ui-market-r51.mjs [--self-test]
 //

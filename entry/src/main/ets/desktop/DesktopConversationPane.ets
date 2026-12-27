@@ -890,6 +890,7 @@ export struct DesktopConversationPane {
 
   /** 轨迹 / 嵌入 / 插件工具浮层开关：立即同步 seat 面与 dock 占位，Blank 消失即清理、恢复时重建。 */
   private composerDockModeChanged(): void {
+    if (this.pluginToolsOpen) { this.resetInputRightPlaceholder(); }
     this.updateInputOverlaySurfaceMount();
     if (!this.composerDockAllowed()) { this.clearComposerDockState(); }
   }
@@ -966,6 +967,7 @@ export struct DesktopConversationPane {
     this.composerDockReportSession = '';
     this.composerDockReportHeight = 0;
     this.clearComposerDockState();
+    this.resetInputRightPlaceholder();
     this.resetNodeLaneSlots();
     // 插件清单变化：上一轮的"用户族逐槽注册"结论立即作废，等探针按新台账重新上报。
     // 停用 / 卸载后不会留下失效入口，重新启用则由探针恢复。
@@ -4588,6 +4590,14 @@ export struct DesktopConversationPane {
       height: this.inputLeftNativeHeight });
   }
 
+  /**
+   * 侧槽内容宽 → 原生预留位宽。注入容器左右 padding 已归 0，这里只保留内容实测宽（向上取整并钳到 320），
+   * 不再补 +6vp；槽位与相邻控件的间距全部由工具行预算承担，0 / 无效值归零收回预留位。
+   */
+  private inputSideReservation(width: number): number {
+    return width > 0 ? Math.min(320, Math.ceil(width)) : 0;
+  }
+
   private insertVoice(text: string, insertion?: DesktopVoiceInsertion): boolean {
     const span = insertion ?? this.composerInsertion();
     if (!this.composerReady || this.composerSession !== this.sessionId || span === undefined ||
@@ -7386,13 +7396,14 @@ export struct DesktopConversationPane {
   }
 
   private composerToolbarGap(): number {
-    // 复用工具行自身的测量宽度（composerToolbarWidth），不新增第二次测量。
-    const width: number = this.composerToolbarWidth;
-    return width > 0 && width < COMPOSER_TOOLBAR_COMPACT_WIDTH ? COMPOSER_TOOLBAR_GAP_COMPACT : COMPOSER_TOOLBAR_GAP;
+    // 复用工具行量宽：WebUI @container 量 .row 内容盒（量宽减左右 16 内边距），max-width:560px 含 560。
+    // 内宽不取整：576.5vp → 560.5 > 560，仍属常规档 12vp；floor 会把它误判成紧凑 8vp。
+    const width: number = this.composerToolbarInnerWidth();
+    return width > 0 && width <= COMPOSER_TOOLBAR_COMPACT_WIDTH ? COMPOSER_TOOLBAR_GAP_COMPACT : COMPOSER_TOOLBAR_GAP;
   }
 
   private composerToolbarInnerWidth(): number {
-    return Math.max(0, Math.floor(this.composerToolbarWidth - 2 * COMPOSER_DOCK_INSET));
+    return Math.max(0, this.composerToolbarWidth - 2 * COMPOSER_DOCK_INSET);
   }
 
   private composerPermissionCompact(width: number): boolean {
@@ -7552,10 +7563,11 @@ export struct DesktopConversationPane {
   private composerTrailingFixedWidth(): number {
     // Include the measured right slot and its gap in the same pass as
     // voice and stop/send, before selecting a model pill width or wrapping.
+    // 右槽与模型同属原版 .standardControls 子组：其 gap 固定 12px，不随 @container 紧凑档降为 8。
     const gap: number = this.composerToolbarGap();
     const actions: number = this.composerActionsWidth();
     const children: number = actions > 0 ? 3 : 2;
-    const right: number = this.inputRightWidth > 0 ? this.inputRightWidth + gap : 0;
+    const right: number = this.inputRightWidth > 0 ? this.inputRightWidth + COMPOSER_TOOLBAR_GAP : 0;
     return COMPOSER_TOOLBAR_BUTTON + actions + (children - 1) * gap + right;
   }
 
@@ -7743,7 +7755,7 @@ export struct DesktopConversationPane {
       // 也就是 leading 组的末尾。宽度为 0 时整块不出现，输入区外观与没有该插槽时逐像素一致。
       ForEach([this.sessionId], (owner: string): void => {
         if (this.inputLeftWidth > 0) {
-          Row().key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28)
+          Row().key('desktopComposerInputLeft').width(this.inputLeftWidth).height(28).flexShrink(0)
             .onAreaChange((_previous: Area, area: Area): void => {
               if (owner !== this.sessionId || this.snapshot?.sessionId !== owner) { return; }
               this.inputLeftNativeX = Number(area.globalPosition.x);
@@ -7964,40 +7976,44 @@ export struct DesktopConversationPane {
         // 这里把模型、语音、停止/发送收进一个右对齐的 trailing Flex，避免换行时被拆散。
         Flex({ wrap: this.composerControlWrap(), justifyContent: FlexAlign.End, alignItems: ItemAlign.Center,
           space: { main: LengthMetrics.vp(this.composerToolbarGap()), cross: LengthMetrics.vp(this.composerToolbarGap()) } }) {
-          // 右侧插件控件（`conversation.input.right`）的原生预留位，排在模型药丸之前，
-          // 也就是页面右槽内容的默认落点（原版在原生发送键左侧）。宽度为 0 时整块不出现，
-          // 输入区外观与没有该插槽时逐像素一致。
-          ForEach([this.sessionId], (owner: string): void => {
-            if (this.inputRightWidth > 0) {
-              Row().key('desktopComposerInputRight').width(this.inputRightWidth).height(28)
-                .onAreaChange((_previous: Area, area: Area): void => {
-                  if (owner !== this.sessionId || this.snapshot?.sessionId !== owner) { return; }
-                  this.inputRightNativeX = Number(area.globalPosition.x);
-                  this.inputRightNativeY = Number(area.globalPosition.y);
-                  this.inputRightNativeWidth = Number(area.width);
-                  this.inputRightNativeHeight = Number(area.height);
-                  this.inputRightNativeSession = owner;
-                  this.updateInputRightAnchor();
-                })
-            }
-          }, (owner: string): string => owner)
-          Row() {
-            DesktopModelPicker({ sessionId: this.snapshot?.sessionId ?? '', catalog: this.snapshot?.modelCatalog,
-              selection: this.snapshot?.selection, loading: this.snapshot?.modelsLoading === true,
-              availableTriggerWidth: this.composerToolbarWidth === 0 ? -1 : Math.max(0, this.composerInlineModelWidth()),
-              problem: this.snapshot?.modelError ?? '', busy: this.busy, placement: this.menuOptions?.placement ?? Placement.TopLeft,
-              hasTeam: this.teamAvailable(), teamEnabled: this.snapshot?.team?.enabled === true,
-              teamReady: this.snapshot?.teamModelReady === true, teamUsed: this.snapshot?.teamModelUsed === true,
-              teamSaving: this.teamSaving, teamProblem: this.teamProblem, onLoad: this.onLoadModels,
-              onSettings: this.onModelsSettings, onSelect: this.onSelectModel,
-              onTeamMode: (enabled: boolean): void => { this.chooseTeamMode(enabled); } })
+          // 原版 .standardControls 把右槽与模型放在同一子组：内部 gap 固定 12px（不随 @container 紧凑档变 8）；
+          // 该子组与语音 / 发送仍共享外层 .trailing 的 12/8 间距。
+          Row({ space: COMPOSER_TOOLBAR_GAP }) {
+            // 右侧插件控件（`conversation.input.right`）的原生预留位，排在模型药丸之前，
+            // 也就是页面右槽内容的默认落点（原版在原生发送键左侧）。宽度为 0 时整块不出现，
+            // 输入区外观与没有该插槽时逐像素一致。
+            ForEach([this.sessionId], (owner: string): void => {
+              if (this.inputRightWidth > 0) {
+                Row().key('desktopComposerInputRight').width(this.inputRightWidth).height(28).flexShrink(0)
+                  .onAreaChange((_previous: Area, area: Area): void => {
+                    if (owner !== this.sessionId || this.snapshot?.sessionId !== owner) { return; }
+                    this.inputRightNativeX = Number(area.globalPosition.x);
+                    this.inputRightNativeY = Number(area.globalPosition.y);
+                    this.inputRightNativeWidth = Number(area.width);
+                    this.inputRightNativeHeight = Number(area.height);
+                    this.inputRightNativeSession = owner;
+                    this.updateInputRightAnchor();
+                  })
+              }
+            }, (owner: string): string => owner)
+            Row() {
+              DesktopModelPicker({ sessionId: this.snapshot?.sessionId ?? '', catalog: this.snapshot?.modelCatalog,
+                selection: this.snapshot?.selection, loading: this.snapshot?.modelsLoading === true,
+                availableTriggerWidth: this.composerToolbarWidth === 0 ? -1 : Math.max(0, this.composerInlineModelWidth()),
+                problem: this.snapshot?.modelError ?? '', busy: this.busy, placement: this.menuOptions?.placement ?? Placement.TopLeft,
+                hasTeam: this.teamAvailable(), teamEnabled: this.snapshot?.team?.enabled === true,
+                teamReady: this.snapshot?.teamModelReady === true, teamUsed: this.snapshot?.teamModelUsed === true,
+                teamSaving: this.teamSaving, teamProblem: this.teamProblem, onLoad: this.onLoadModels,
+                onSettings: this.onModelsSettings, onSelect: this.onSelectModel,
+                onTeamMode: (enabled: boolean): void => { this.chooseTeamMode(enabled); } })
+            }.flexShrink(0)
+            .visibility(this.composerSeatReady('conversation.input.model') ? Visibility.Hidden : Visibility.Visible)
+            .enabled(!this.composerSeatReady('conversation.input.model'))
+            .accessibilityLevel(this.composerSeatReady('conversation.input.model') ? 'no-hide-descendants' : 'auto')
+            .onAreaChange((_previous: Area, area: Area): void => {
+              this.takeComposerSeatRect('conversation.input.model', area);
+            })
           }.flexShrink(0)
-          .visibility(this.composerSeatReady('conversation.input.model') ? Visibility.Hidden : Visibility.Visible)
-          .enabled(!this.composerSeatReady('conversation.input.model'))
-          .accessibilityLevel(this.composerSeatReady('conversation.input.model') ? 'no-hide-descendants' : 'auto')
-          .onAreaChange((_previous: Area, area: Area): void => {
-            this.takeComposerSeatRect('conversation.input.model', area);
-          })
           Row() {
             DesktopVoiceInput({ host: this.host, sessionId: this.snapshot?.sessionId ?? '',
               locked: this.busy || this.snapshot?.loading !== false,
@@ -9865,17 +9881,17 @@ export struct DesktopConversationPane {
           inputOverlayDismissRequest: this.inputOverlayDismissRequest,
           onInputOverlayCapture: (): string => this.inputOverlayCapture(),
           onInputOverlayInsert: (snapshot: string, text: string): boolean => this.inputOverlayInsert(snapshot, text),
-          // 右槽内容宽度 → 原生预留位宽度（+6vp 与相邻控件的间距）；0 即收回。
+          // 右槽内容宽度（注入容器自身 padding 已为 0）→ 原生预留位宽度；间距计入工具行预算，0 即收回。
           onInputOverlayRightSize: (width: number): void => {
-            const next: number = Math.max(0, Math.min(320, Math.ceil(width) + (width > 0 ? 6 : 0)));
+            const next: number = this.inputSideReservation(width);
             if (next !== this.inputRightWidth) {
               this.inputRightWidth = next;
               this.updateInputRightAnchor();
             }
           },
-          // 左槽同口径：内容宽度 + 间距，0 即收回原生预留位。
+          // 左槽同口径：内容宽度即预留宽度（左槽与前置控件的 12/8 间距由 leading 预算承担），0 即收回。
           onInputOverlayLeftSize: (width: number): void => {
-            const next: number = Math.max(0, Math.min(320, Math.ceil(width) + (width > 0 ? 6 : 0)));
+            const next: number = this.inputSideReservation(width);
             if (next !== this.inputLeftWidth) {
               this.inputLeftWidth = next;
               this.updateInputLeftAnchor();
@@ -9962,6 +9978,8 @@ export struct DesktopConversationPane {
       this.inputOverlayViewportX = Number(area.globalPosition.x);
       this.inputOverlayViewportY = Number(area.globalPosition.y);
       this.updateInputOverlayAnchor();
+      this.updateInputRightAnchor();
+      this.updateInputLeftAnchor();
       this.publishComposerSeatRects();
     }).onTouch((event: TouchEvent): void => {
       if (event.type !== TouchType.Down) { return; }

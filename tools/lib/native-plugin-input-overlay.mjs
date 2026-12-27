@@ -41,10 +41,17 @@ const LEFT_SLOT_PATCH = `${LEFT_SLOT_MARK}input===void 0||sessionId===void 0?nul
   + '&&sessionId===globalThis.__DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__?null:'
   + 'renderSlot(`conversation.input.left`,{})';
 
-/** 右槽容器右内边距（与 host 侧 CSS 的 `padding-right` 同值）。 */
-const INPUT_RIGHT_PADDING = 6;
-/** 左槽容器左内边距（与 host 侧 CSS 的 `padding-left` 同值）。 */
-const INPUT_LEFT_PADDING = 6;
+/**
+ * 右槽容器右内边距：上游 `.standardControls` 自身无 padding，槽位与模型之间的 12px
+ * 由原生外层 trailing gap 提供，这里必须为 0（否则与原生占位双算成 18/14）。
+ */
+const INPUT_RIGHT_PADDING = 0;
+/** 左槽容器左内边距：上游 `.tools`/`.modes` 槽位自身无 padding，置 0。 */
+const INPUT_LEFT_PADDING = 0;
+/** 上游 `.standardControls { display:flex; align-items:center; gap:12px }`：固定 12，不随紧凑变 8。 */
+const INPUT_RIGHT_CONTENT_GAP = 12;
+/** 无真实上游证据时的左槽内间距：不猜 12/8，保持原行为（无 gap）。 */
+const INPUT_LEFT_CONTENT_GAP_FALLBACK = 0;
 /**
  * 输入区的两个插件侧槽。两个槽走**同一套**落位与快照实现（`data-*` 属性、预留矩形全局、
  * 内边距各不相同），差别只在贴左边还是贴右边、由原生工具栏的哪一段预留。
@@ -231,6 +238,49 @@ function dshmSideMeta(side) {
 }
 
 /**
+ * 只读上游真实 `.modes` 的 computed gap（容器查询下为 12px / 8px），作为左槽内容间距证据。
+ * 找不到真实节点、无 computed style、值不是 12/8 一律返回 0（不猜、不改 gap）。
+ * @param classMap - 打包模块里的 `InputBar_module_css_default`（提供 `.modes` 哈希类名）。
+ * @returns 12 / 8 / 0。
+ */
+function dshmLeftContentGap(classMap) {
+  try {
+    if (classMap === null || classMap === undefined || typeof classMap !== 'object'
+      || typeof classMap.modes !== 'string' || classMap.modes.length === 0) {
+      return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    }
+    if (typeof document === 'undefined' || document === null || typeof document.querySelector !== 'function') {
+      return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    }
+    if (typeof getComputedStyle !== 'function') return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    const appRoot = typeof document.getElementById === 'function' ? document.getElementById('root') : null;
+    const scope = appRoot !== null && appRoot !== undefined && typeof appRoot.querySelector === 'function'
+      ? appRoot : document;
+    const modes = scope.querySelector('.' + classMap.modes);
+    if (modes === null || modes === undefined) return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    const computed = getComputedStyle(modes);
+    if (computed === null || computed === undefined) return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    const raw = typeof computed.columnGap === 'string' && computed.columnGap.length > 0
+      ? computed.columnGap : computed.gap;
+    const match = /^(\d+(?:\.\d+)?)px$/.exec(String(raw === undefined || raw === null ? '' : raw).trim());
+    if (match === null) return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    const gap = Number(match[1]);
+    return gap === 12 || gap === 8 ? gap : INPUT_LEFT_CONTENT_GAP_FALLBACK;
+  } catch (error) {
+    return INPUT_LEFT_CONTENT_GAP_FALLBACK;
+  }
+}
+
+/** 把真实上游间距同步到左槽 content span；测量前调用，保证宽度含多插件间 gap。 */
+function dshmSyncLeftContentGap(content, classMap) {
+  const gap = dshmLeftContentGap(classMap);
+  if (content === null || content === undefined || content.style === undefined) return gap;
+  const next = gap > 0 ? `${gap}px` : '';
+  if (content.style.gap !== next) content.style.gap = next;
+  return gap;
+}
+
+/**
  * 按真实会话 id 找**唯一**的标记节点：静态选择器取全部候选，再逐个精确比对属性值。
  * sessionId 永不拼进选择器（防 CSS 注入）；0 个、重复同名或非字符串 / 空串一律按缺失处理
  * （fail closed），旧会话残留节点因此不会串用到当前会话。
@@ -291,7 +341,7 @@ function dshmRightVisibility(element, value) {
  * @param side - `right` / `left`。
  * @returns `{width, height, visible}`（内容实测值）；容器缺失时 `null`。
  */
-function dshmApplySideLayout(side, sessionId) {
+function dshmApplySideLayout(side, sessionId, classMap) {
   const meta = dshmSideMeta(side);
   if (meta === null) return null;
   try {
@@ -300,6 +350,11 @@ function dshmApplySideLayout(side, sessionId) {
     const card = container.parentElement;
     const content = dshmUniqueSessionNode(container, meta.content, sessionId);
     if (card === null || content === null) return null;
+    if (side === 'left') {
+      const modesClassMap = classMap !== undefined ? classMap
+        : (typeof InputBar_module_css_default === 'undefined' ? null : InputBar_module_css_default);
+      dshmSyncLeftContentGap(content, modesClassMap);
+    }
     const measured = content.getBoundingClientRect();
     const width = Number.isFinite(measured.width) ? Math.max(0, measured.width) : 0;
     const height = Number.isFinite(measured.height) ? Math.max(0, measured.height) : 0;
@@ -365,11 +420,11 @@ function dshmMakeRightBoundary(reactModule) {
 }
 
 /** 快照里的单个侧槽：内容实测尺寸（现测）+ 该槽内交互控件矩形（id 带 `<side>-` 前缀）。 */
-function dshmSideSnapshot(side, sessionId) {
+function dshmSideSnapshot(side, sessionId, classMap) {
   const meta = dshmSideMeta(side);
   if (meta === null) return { width: 0, height: 0, controls: [] };
   try {
-    const layout = dshmApplySideLayout(side, sessionId);
+    const layout = dshmApplySideLayout(side, sessionId, classMap);
     const container = dshmUniqueSessionNode(document, meta.attr, sessionId);
     if (container === null) return { width: 0, height: 0, controls: [] };
     const controls = [];
@@ -721,6 +776,8 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
   // 侧槽容器：与浮层槽同属一个 portal 根（卡片）的绝对定位兄弟节点，
   // 只挂一次；隐藏/上屏全靠样式切换，避免第二份 React 子树跑副作用。
   // 右槽在原生工具栏里贴右（模型药丸之前），左槽贴左（权限 / 计划药丸之后）。
+  const leftContentGap = dshmLeftContentGap(
+    typeof InputBar_module_css_default === 'undefined' ? null : InputBar_module_css_default);
   const rightContainer = react_jsx_runtime.jsx('div', {
     key: 'right',
     'data-dshm-native-input-right': sessionId,
@@ -733,7 +790,9 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
     onPointerDownCapture: dshmNoteRightPointerDown,
     children: react_jsx_runtime.jsx('span', {
       'data-dshm-native-input-right-content': sessionId,
-      style: { display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' },
+      style: {
+        display: 'inline-flex', alignItems: 'center', gap: `${INPUT_RIGHT_CONTENT_GAP}px`, whiteSpace: 'nowrap'
+      },
       children: react_jsx_runtime.jsx(DshmRightSlotBoundary, {
         children: renderSlot('conversation.input.right', {
           sessionId, useInput: nativeUseInput, inputActions: nativeActions
@@ -752,7 +811,10 @@ function DshmNativeInputOverlay({ sessionId, useInput, inputActions, renderSlot 
     },
     children: react_jsx_runtime.jsx('span', {
       'data-dshm-native-input-left-content': sessionId,
-      style: { display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' },
+      style: {
+        display: 'inline-flex', alignItems: 'center',
+        gap: leftContentGap > 0 ? `${leftContentGap}px` : undefined, whiteSpace: 'nowrap'
+      },
       children: react_jsx_runtime.jsx(DshmRightSlotBoundary, {
         children: renderSlot('conversation.input.left', {})
       })
@@ -801,6 +863,8 @@ export function nativePluginInputOverlaySource(source) {
     dshmSetViewportRect.toString(),
     dshmSetViewportPosition.toString(),
     dshmSideMeta.toString(),
+    dshmLeftContentGap.toString(),
+    dshmSyncLeftContentGap.toString(),
     dshmUniqueSessionNode.toString(),
     dshmSideAnchor.toString(),
     dshmRightAnchor.toString(),
@@ -823,6 +887,8 @@ export function nativePluginInputOverlaySource(source) {
     `const INPUT_SIDES=${JSON.stringify(INPUT_SIDES)};`,
     `const INPUT_RIGHT_PADDING=${INPUT_RIGHT_PADDING};`,
     `const INPUT_LEFT_PADDING=${INPUT_LEFT_PADDING};`,
+    `const INPUT_RIGHT_CONTENT_GAP=${INPUT_RIGHT_CONTENT_GAP};`,
+    `const INPUT_LEFT_CONTENT_GAP_FALLBACK=${INPUT_LEFT_CONTENT_GAP_FALLBACK};`,
     `const INPUT_RIGHT_EDGE_TOLERANCE=${INPUT_RIGHT_EDGE_TOLERANCE};`,
     `const INPUT_RIGHT_PRESS_TTL_MS=${INPUT_RIGHT_PRESS_TTL_MS};`,
     `const INPUT_RIGHT_STAGED_MAX=${INPUT_RIGHT_STAGED_MAX};`,
@@ -905,6 +971,20 @@ function selfTest() {
     'the overlay must render the right slot exactly once');
   assert.match(patched, /'data-dshm-native-input-right': sessionId/);
   assert.match(patched, /'data-dshm-native-input-right-content': sessionId/);
+  // 右槽几何：padding=0 + content 固定 gap 12，测量含 gap；左槽 padding=0、gap 只认上游真实 12/8。
+  assert.equal(INPUT_RIGHT_PADDING, 0, 'right slot must not double the native trailing 12px gap');
+  assert.equal(INPUT_LEFT_PADDING, 0, 'left slot must not add a 6px padding upstream does not have');
+  assert.equal(INPUT_RIGHT_CONTENT_GAP, 12, 'upstream .standardControls gap is fixed 12px even in compact');
+  assert.equal(INPUT_LEFT_CONTENT_GAP_FALLBACK, 0, 'no upstream evidence must not guess a left gap');
+  assert.ok(INPUT_SIDES.every(side => side.padding === 0), 'both side metas must carry zero padding');
+  assert.ok(patched.includes('const INPUT_RIGHT_PADDING=0;'));
+  assert.ok(patched.includes('const INPUT_LEFT_PADDING=0;'));
+  assert.ok(patched.includes('const INPUT_RIGHT_CONTENT_GAP=12;'));
+  assert.doesNotMatch(patched, /INPUT_(RIGHT|LEFT)_PADDING=6/);
+  assert.doesNotMatch(patched, /"padding":6/);
+  assert.match(patched, /gap: `\$\{INPUT_RIGHT_CONTENT_GAP\}px`/);
+  assert.match(patched, /dshmSyncLeftContentGap\(content,/);
+  assert.match(patched, /dshmLeftContentGap\(/);
   assert.match(patched, /onPointerDownCapture: dshmNoteRightPointerDown/);
   assert.match(patched, /const right = dshmRightSnapshot\(sessionId\);/);
   assert.match(patched, /const left = dshmLeftSnapshot\(sessionId\);/);
@@ -1072,13 +1152,15 @@ function selfTest() {
     getPropertyPriority(name) { return this[name + 'Priority'] === undefined ? '' : this[name + 'Priority']; },
     setProperty(name, value, priority) { this[name] = value; this[name + 'Priority'] = priority; }
   });
-  const makeSideNode = (attr, contentAttr, session) => {
+  const makeSideNode = (attr, contentAttr, session, rect = { width: 84, height: 28 }) => {
     const content = {
+      style: makeSideStyle(),
       getAttribute: name => name === contentAttr ? session : null,
-      getBoundingClientRect: () => ({ width: 84, height: 28 })
+      getBoundingClientRect: () => typeof rect === 'function' ? rect() : rect
     };
     return {
       style: makeSideStyle(),
+      content,
       getAttribute: name => name === attr ? session : null,
       parentElement: { getBoundingClientRect: () => ({ left: 100, top: 400, width: 200, height: 60 }) },
       querySelectorAll: selector => selector === '[' + contentAttr + ']' ? [content]
@@ -1121,6 +1203,23 @@ function selfTest() {
   assert.equal(rightStyle.width, '200px');
   assert.equal(rightStyle.height, '40px');
   assert.equal(rightStyle.visibility, 'visible');
+  // padding=0 后 fit 边界按纯内容宽（含 gap）：恰好等于可显示，少 1px 或内容宽 0 必须收回。
+  globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__ = { x: 120, y: 420, width: 84, height: 40 };
+  assert.equal(dshmApplyRightLayout(SESSION).visible, true,
+    'anchor width equal to measured content width must fit with padding=0');
+  globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__ = { x: 120, y: 420, width: 83, height: 40 };
+  assert.equal(dshmApplyRightLayout(SESSION).visible, false,
+    'anchor width 1px below measured content width must stay hidden');
+  globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__ = { x: 120, y: 420, width: 200, height: 40 };
+  const zeroWidthRight = makeSideNode('data-dshm-native-input-right',
+    'data-dshm-native-input-right-content', SESSION, { width: 0, height: 28 });
+  rightNodes = [zeroWidthRight];
+  const zeroWidthLayout = dshmApplyRightLayout(SESSION);
+  assert.equal(zeroWidthLayout.width, 0);
+  assert.equal(zeroWidthLayout.visible, false, 'zero measured content width must collapse even with a reservation');
+  assert.equal(zeroWidthRight.style.visibility, 'hidden');
+  assert.equal(zeroWidthRight.style.width, 'auto');
+  rightNodes = [staleRight, rightContainer];
   delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__;
   // 旧会话残留不串用：只剩旧节点 / 同一会话重复节点 / 缺会话 id 时一律 fail closed。
   rightNodes = [staleRight];
@@ -1164,6 +1263,105 @@ function selfTest() {
   else globalThis.document = originalDocument;
   if (originalRightAnchor === undefined) delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__;
   else globalThis.__DSHM_NATIVE_PLUGIN_INPUT_RIGHT_ANCHOR__ = originalRightAnchor;
+  // 左槽 gap 证据：只认真实 stock `.modes` 的 computed 12/8；无证据/异常值不猜。
+  const gapClassMap = { modes: 'uV2eYG_modes' };
+  const savedGapDocument = globalThis.document;
+  const savedGapComputedStyle = globalThis.getComputedStyle;
+  const savedGapLeftAnchor = globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__;
+  try {
+    let queriedSelector = null;
+    globalThis.document = {
+      getElementById: id => id === 'root'
+        ? { querySelector: selector => { queriedSelector = selector; return {}; } } : null,
+      querySelector: () => { throw new Error('stock .modes lookup must be scoped under #root'); },
+      querySelectorAll: () => []
+    };
+    globalThis.getComputedStyle = () => ({ columnGap: '12px', gap: '12px' });
+    assert.equal(dshmLeftContentGap(gapClassMap), 12, 'normal upstream .modes gap is 12px');
+    assert.equal(queriedSelector, '.' + gapClassMap.modes);
+    globalThis.getComputedStyle = () => ({ columnGap: '8px', gap: '8px' });
+    assert.equal(dshmLeftContentGap(gapClassMap), 8, 'compact upstream .modes gap is 8px');
+    globalThis.getComputedStyle = () => ({ gap: '8px' });
+    assert.equal(dshmLeftContentGap(gapClassMap), 8, 'shorthand gap is accepted when columnGap is empty');
+    for (const bad of ['0px', '6px', '10px', '12.5px', 'normal', '', undefined, null]) {
+      globalThis.getComputedStyle = () => ({ columnGap: bad, gap: bad });
+      assert.equal(dshmLeftContentGap(gapClassMap), 0, 'only real 12/8 evidence is accepted: ' + String(bad));
+    }
+    globalThis.getComputedStyle = () => { throw new Error('computed style unavailable'); };
+    assert.equal(dshmLeftContentGap(gapClassMap), 0, 'throwing computed style must fall back to no gap');
+    globalThis.getComputedStyle = () => ({ columnGap: '8px' });
+    assert.equal(dshmLeftContentGap(null), 0, 'missing class map must not guess a gap');
+    assert.equal(dshmLeftContentGap({}), 0, 'class map without modes must not guess a gap');
+    assert.equal(dshmLeftContentGap({ modes: '' }), 0, 'empty modes class must not match arbitrary nodes');
+    globalThis.document = {
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    assert.equal(dshmLeftContentGap(gapClassMap), 0, 'missing stock .modes must not guess a gap');
+    globalThis.document = {
+      getElementById: id => id === 'root'
+        ? { querySelector: selector => selector === '.' + gapClassMap.modes ? {} : null } : null,
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    const gapWriteCalls = [];
+    const syncedContent = {
+      style: {
+        _gap: undefined,
+        get gap() { return this._gap; },
+        set gap(value) { gapWriteCalls.push(value); this._gap = value; }
+      }
+    };
+    assert.equal(dshmSyncLeftContentGap(syncedContent, gapClassMap), 8);
+    assert.equal(syncedContent.style.gap, '8px');
+    dshmSyncLeftContentGap(syncedContent, gapClassMap);
+    assert.deepEqual(gapWriteCalls, ['8px'], 'unchanged gap must not rewrite inline style');
+    globalThis.getComputedStyle = () => ({ columnGap: '12px' });
+    dshmSyncLeftContentGap(syncedContent, gapClassMap);
+    assert.equal(syncedContent.style.gap, '12px');
+    globalThis.getComputedStyle = () => ({ columnGap: 'normal' });
+    dshmSyncLeftContentGap(syncedContent, gapClassMap);
+    assert.equal(syncedContent.style.gap, '', 'no evidence clears gap instead of guessing');
+    // 左槽测量上报必须包含多插件间 gap，且 fit 用含 gap 的实测宽判定 12 -> 8。
+    const gapLeft = makeSideNode('data-dshm-native-input-left',
+      'data-dshm-native-input-left-content', SESSION,
+      () => ({ width: 61 * 2 + (parseFloat(gapLeft.content.style.gap) || 0), height: 28 }));
+    globalThis.document = {
+      getElementById: id => id === 'root'
+        ? { querySelector: selector => selector === '.' + gapClassMap.modes ? {} : null } : null,
+      querySelector: () => null,
+      querySelectorAll: selector => selector === '[data-dshm-native-input-left]' ? [gapLeft] : []
+    };
+    globalThis.getComputedStyle = () => ({ columnGap: '12px' });
+    globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 134, height: 40 };
+    assert.equal(dshmApplySideLayout('left', SESSION, gapClassMap).visible, true,
+      'left fit must use measured width including the 12px gap');
+    assert.equal(dshmSideSnapshot('left', SESSION, gapClassMap).width, 134,
+      'left snapshot must report width including gap');
+    globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 133, height: 40 };
+    assert.equal(dshmApplySideLayout('left', SESSION, gapClassMap).visible, false,
+      'left anchor below width including gap must stay hidden');
+    globalThis.getComputedStyle = () => ({ columnGap: '8px' });
+    globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 130, height: 40 };
+    assert.equal(dshmApplySideLayout('left', SESSION, gapClassMap).visible, true,
+      'compact left fit follows the measured 8px gap');
+    assert.equal(dshmSideSnapshot('left', SESSION, gapClassMap).width, 130,
+      'compact left snapshot reports width including 8px gap');
+    globalThis.getComputedStyle = () => ({ columnGap: 'normal' });
+    globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 122, height: 40 };
+    assert.equal(dshmApplySideLayout('left', SESSION, gapClassMap).visible, true,
+      'without evidence no gap is fabricated');
+    assert.equal(dshmSideSnapshot('left', SESSION, gapClassMap).width, 122,
+      'without evidence reported width has no invented gap');
+  } finally {
+    if (savedGapLeftAnchor === undefined) delete globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__;
+    else globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = savedGapLeftAnchor;
+    if (savedGapComputedStyle === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = savedGapComputedStyle;
+    if (savedGapDocument === undefined) delete globalThis.document;
+    else globalThis.document = savedGapDocument;
+  }
   // 只有真实指针才算授权。
   dshmRightPress.at = 0;
   dshmNoteRightPointerDown({ isTrusted: false });
@@ -1171,6 +1369,16 @@ function selfTest() {
   dshmNoteRightPointerDown({ isTrusted: true });
   assert.ok(dshmRightPress.at > 0);
   dshmRightPress.at = 0;
+  assert.equal(nativePluginInputOverlaySource(patched), patched);
+  // 旧核心（上一版 padding=6 / 旧组件）重打必须整块更新，且再次重打幂等。
+  const oldCorePatched = patched.slice(0, patched.indexOf(BINDING_MARK))
+    + BINDING_MARK
+    + 'const INPUT_RIGHT_PADDING=6;const INPUT_LEFT_PADDING=6;const INPUT_SIDES=[{"key":"right","padding":6},{"key":"left","padding":6}];\n'
+    + COMPONENT_MARK + 'function DshmNativeInputOverlay(){return null}\n' + COMPONENT_ANCHOR
+    + patched.slice(patched.indexOf(COMPONENT_ANCHOR) + COMPONENT_ANCHOR.length);
+  assert.notEqual(oldCorePatched, patched);
+  assert.equal(nativePluginInputOverlaySource(oldCorePatched), patched,
+    'old core patched with the previous module must upgrade to the new padding/gap implementation');
   assert.equal(nativePluginInputOverlaySource(patched), patched);
   // 撤销必须逐字回到上游原文：只有这样才能每次重打都带上最新组件（避免"标记已存在就跳过"的陈旧产物）。
   assert.equal(unapplyPatches(patched), fixture, 'unapplying the injected blocks must restore the upstream source');

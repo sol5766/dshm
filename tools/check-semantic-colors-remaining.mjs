@@ -75,7 +75,7 @@ const MIGRATED = {
   piDiscovery: 1,
   planChip: 1,
   pluginBundle: 4,
-  pluginSettings: 5, // 原 4 + R183 原生插件通用 Field 无效描边（fieldBorderColor invalid 分支 ← fields.module.css aria-invalid）
+  pluginSettings: 7, // 原 5（含 R183 通用 Field 无效描边）+ R533 子代理未选模型提示（.invalid）与冲突文案（.conflict），见 SubagentModelSelectionFields.module.css:41-44
   pluginsPane: 23, // 原 22 + 详情只读原因行（PluginManagerPage.tsx:892 .reason）
   schedulePane: 2,
   sessionArchive: 1, // R144：错误提示改取 error_primary（原 warn_label），确认钮危险文字经共享 DesktopDialogButton dangerText
@@ -144,6 +144,15 @@ function judge(texts) {
   const borderColor = borderStart >= 0 && borderEnd > borderStart ? settings.slice(borderStart, borderEnd) : '';
   require(borderColor.includes(`if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {\n      return $r('app.color.${NEW}');\n    }`),
     `\u2717 DesktopPluginSettings.fieldBorderColor 非法字段描边未取 ${NEW}（R183 通用 Field invalid 分支）`);
+
+  // ---- R533：子代理未选模型（.invalid）与冲突文案（.conflict）取 state-error-primary ----
+  // 真源：dsh-client-ui-settings-subagent/src/client/SubagentModelSelectionFields.module.css:41-44
+  require(settings.includes(`Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`),
+    `\u2717 子代理未选模型提示未取 ${NEW}（SubagentModelSelectionFields.module.css:41-44 .invalid）`);
+  require(settings.includes(`Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`),
+    `\u2717 子代理冲突文案未取 ${NEW}（SubagentModelSelectionFields.module.css:41-44 .conflict）`);
+  require(count(settings, "$r('app.color.desktop_state_warn_label')") === 0,
+    '\u2717 DesktopPluginSettings 不得残留 desktop_state_warn_label（R533 两处文案已改取 desktop_state_error_primary）');
 
   // ---- DesktopJobOutputText：主色、次色均已迁移新令牌 ----
   const job = texts.jobOutputText;
@@ -348,6 +357,21 @@ if (process.argv.includes('--self-test')) {
     ['pluginSettings', (t) => t.replace(
       `if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {\n      return $r('app.color.${NEW}');\n    }`,
       `if (this.invalidWebLimit(namespace, field) || this.invalidIntegerField(namespace, field)) {\n      return $r('sys.color.font_primary');\n    }`), /fieldBorderColor 非法字段描边未取/],
+    ['pluginSettings', (t) => t.replace(
+      `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`,
+      `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_warn_label'))`), /子代理未选模型提示未取/],
+    ['pluginSettings', (t) => t.replace(
+      `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`,
+      `Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.CAPTION)\n            .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('sys.color.font_primary'))`), /子代理未选模型提示未取/],
+    ['pluginSettings', (t) => t.replace(
+      `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`,
+      `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_warn_label'))`), /子代理冲突文案未取/],
+    ['pluginSettings', (t) => t.replace(
+      `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`,
+      `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('sys.color.font_primary'))`), /子代理冲突文案未取/],
+    ['pluginSettings', (t) => t.replace(
+      `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}'))`,
+      `Text($r('app.string.desktop_plugin_settings_subagent_conflict')).fontSize(Fs.CAPTION)\n          .lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.${NEW}')).fontColor($r('app.color.desktop_state_warn_label'))`), /不得残留 desktop_state_warn_label/],
   );
   let missed = 0;
   for (const [key, mutate, expect] of mutations) {

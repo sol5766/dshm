@@ -83,6 +83,14 @@ export function judge(d) {
   const billingBtn = slice(billingBuilder, ".key('pluginSetting-' + capability + 'Billing')", '.type(ButtonType.Normal).fontSize(Fs.SECONDARY)');
   need('BILLING', billing.includes('@State private billingHoverField: string = \'\';'),
     'Billing hover 状态字段 billingHoverField 未声明');
+  need('BILLING', billing.includes('@State private billingFocusField: string = \'\';'),
+    'Billing 焦点状态字段 billingFocusField 未声明');
+  need('BILLING', /\.borderColor\(this\.billingFocusField === capability && this\.canEdit\(\) &&\s*!desktopPluginBillingLocked\(this\.document\(WEB_API_SETTINGS\), capability\) \?\s*\$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\)\)/.test(billingBtn),
+    'Billing 选择器聚焦时必须保持 desktop_state_business_primary 焦点边框（失焦/锁定回落 hairline_l4）');
+  need('BILLING', /\.onFocus\(\(\): void => \{\s*if \(this\.canEdit\(\) && !desktopPluginBillingLocked\(this\.document\(WEB_API_SETTINGS\), capability\)\) \{\s*this\.billingFocusField = capability;\s*\}\s*\}\)/.test(billingBtn),
+    'Billing 选择器 onFocus 必须在可编辑且未锁定时写入 billingFocusField');
+  need('BILLING', /\.onBlur\(\(\): void => \{\s*if \(this\.billingFocusField === capability\) \{ this\.billingFocusField = ''; \}\s*\}\)/.test(billingBtn),
+    'Billing 选择器 onBlur 必须清空当前 capability 的 billingFocusField');
   need('BILLING', billingBtn.includes('.borderRadius(Radius.M)'),
     'Billing 选择器圆角必须为 Radius.M(12)，不得保留旧 Radius.S(r8) 孤例');
   need('BILLING', billingBtn.includes('.border({ width: DESKTOP_HAIRLINE_BORDER, color: $r(\'app.color.desktop_hairline_l4\') })'),
@@ -178,27 +186,65 @@ function selfTest(data) {
     for (const f of baseFails) console.log('  FAIL 基线：' + f);
     return 3;
   }
+  // Billing 按钮样式锚点（含新增的 borderColor 焦点边框，锚点随源码同步更新）。
+  const BILLING_STYLE = ".height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })\n          .borderColor(this.billingFocusField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4'))\n          .backgroundColor(this.billingHoverField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))";
+
   const arms = [
     {
       name: '旧 F11：Billing 圆角回退 Radius.S(r8)',
       expect: /\[BILLING\]/,
       mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
-        '.borderRadius(Radius.M)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r(\'app.color.desktop_hairline_l4\') })\n          .backgroundColor(this.billingHoverField',
-        '.borderRadius(Radius.S)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r(\'app.color.desktop_hairline_l4\') })\n          .backgroundColor(this.billingHoverField') }),
+        BILLING_STYLE,
+        BILLING_STYLE.replace('.borderRadius(Radius.M)', '.borderRadius(Radius.S)')) }),
     },
     {
       name: '旧 F11：Billing 回退 systemMaterial 覆盖',
       expect: /\[BILLING\]/,
       mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
-        ".borderRadius(Radius.M)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })\n          .backgroundColor(this.billingHoverField",
+        BILLING_STYLE,
         '.borderRadius(Radius.S)\n          .systemMaterial(controlMaterial())\n          .backgroundColor(this.billingHoverField') }),
     },
     {
-      name: '旧 F11：Billing 去掉 l4 描边与 layer3 底色',
+      name: '旧 F11：Billing 去掉 l4 描边',
       expect: /\[BILLING\]/,
       mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
-        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })\n          .backgroundColor(this.billingHoverField",
-        '.backgroundColor(this.billingHoverField') }),
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })\n          .borderColor(this.billingFocusField",
+        '.borderColor(this.billingFocusField') }),
+    },
+    {
+      name: '旧 F11：Billing 去掉 l4 描边且底色回退 background_secondary',
+      expect: /\[BILLING\]/,
+      mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })\n          .borderColor(this.billingFocusField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4'))\n          .backgroundColor(this.billingHoverField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))",
+        ".backgroundColor(this.billingHoverField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_surface_hover') : $r('sys.color.background_secondary'))") }),
+    },
+    {
+      name: '焦点态负例：Billing 焦点边框色失效（恒为 hairline_l4）',
+      expect: /\[BILLING\]/,
+      mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
+        "$r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4'))",
+        "$r('app.color.desktop_hairline_l4') : $r('app.color.desktop_hairline_l4'))") }),
+    },
+    {
+      name: '焦点态负例：Billing onFocus 不再写入 billingFocusField',
+      expect: /\[BILLING\]/,
+      mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
+        'this.billingFocusField = capability;',
+        "this.billingFocusField = '';") }),
+    },
+    {
+      name: '焦点态负例：Billing onBlur 不再清空 billingFocusField',
+      expect: /\[BILLING\]/,
+      mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
+        "if (this.billingFocusField === capability) { this.billingFocusField = ''; }",
+        'if (this.billingFocusField === capability) { this.billingFocusField = capability; }') }),
+    },
+    {
+      name: '焦点态负例：Billing 焦点状态字段 billingFocusField 被删',
+      expect: /\[BILLING\]/,
+      mutate: (d) => ({ ...d, billing: replaceOnce(d.billing,
+        "@State private billingFocusField: string = '';",
+        '@State private billingFocusFieldX: string = \'\';') }),
     },
     {
       name: '旧 F12：chip 高回退 h32',

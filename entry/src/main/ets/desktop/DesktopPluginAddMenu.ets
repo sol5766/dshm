@@ -9,7 +9,7 @@ import { actionButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS } from './DesktopPluginManagerSlot';
 import {
-  DESKTOP_MANAGER_SLOT_HANDOFF_FIRST, DESKTOP_MANAGER_SLOT_HANDOFF_LAST, DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE,
+  DESKTOP_MANAGER_SLOT_HANDOFF_LAST, DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE,
   DesktopManagerSlotFocusBridge
 } from './DesktopNativePluginSurface';
 

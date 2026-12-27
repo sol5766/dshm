@@ -158,8 +158,10 @@ function checkFocusReplay(model) {
 }
 
 /**
- * R534 边界回放：用真实 DesktopConversationPane 的常量与工具行宽度方法，
- * 在 32–45vp 等边界上验证 composerControlWrap 按模型 44vp 最小宽度判折行。
+ * R534/R545 边界回放：用真实 DesktopConversationPane 的常量与工具行宽度方法，
+ * 在 32–45vp 等边界上验证 composerControlWrap 按模型 44vp 最小宽度判折行；
+ * R545 起按 .row 内容盒 innerWidth <= 560 判紧凑：外层 gap 与左槽 .modes 为 12/8，
+ * .standardControls 内右槽控件到模型固定 12（不随紧凑降 8）。
  */
 function checkPaneWrapReplay(pane) {
   const errors = [];
@@ -167,19 +169,37 @@ function checkPaneWrapReplay(pane) {
     const names = ['composerToolbarGap', 'composerToolbarInnerWidth', 'composerPermissionCompact',
       'composerHasPermission', 'composerPlanActive', 'composerLeadingFixedWidth', 'composerActionsWidth',
       'composerTrailingFixedWidth', 'composerTrailingSlotWidth', 'composerInlineModelWidth', 'composerControlWrap'];
-    const src = names.map((n) => grabMethod(pane, n)).join('\n');
-    const constNames = ['COMPOSER_DOCK_INSET', 'COMPOSER_TOOLBAR_GAP', 'COMPOSER_TOOLBAR_GAP_COMPACT',
-      'COMPOSER_TOOLBAR_COMPACT_WIDTH', 'COMPOSER_TOOLBAR_BUTTON', 'COMPOSER_MODEL_PICKER_MIN_WIDTH',
-      'COMPOSER_PERMISSION_COMPACT_WIDTH'];
+    const paneMethods = new Set(Array.from(pane.matchAll(/^  private ([A-Za-z0-9_]+)\(/gm), (m) => m[1]));
+    const grabbed = new Set();
+    const srcParts = [];
+    const queue = [...names];
+    while (queue.length > 0) {
+      const name = queue.shift();
+      if (grabbed.has(name)) continue;
+      const method = grabMethod(pane, name);
+      grabbed.add(name);
+      srcParts.push(method);
+      for (const m of method.matchAll(/this\.([A-Za-z0-9_]+)\(/g)) {
+        const dep = m[1];
+        if (dep !== 'composerShowsStop' && dep !== 'composerShowsPrimary' && paneMethods.has(dep) && !grabbed.has(dep)) {
+          queue.push(dep);
+        }
+      }
+    }
     const consts = [];
-    for (const name of constNames) {
-      const m = pane.match(new RegExp('^const ' + name + ': number = ([^;]+);$', 'm'));
-      if (!m) throw new Error('缺少常量：' + name);
-      consts.push(`const ${name} = ${m[1]};`);
+    for (const m of pane.matchAll(/^const ([A-Z][A-Z0-9_]*): number = ([^;]+);$/gm)) {
+      consts.push(`const ${m[1]} = ${m[2]};`);
+    }
+    for (const required of ['COMPOSER_DOCK_INSET', 'COMPOSER_TOOLBAR_GAP', 'COMPOSER_TOOLBAR_GAP_COMPACT',
+      'COMPOSER_TOOLBAR_COMPACT_WIDTH', 'COMPOSER_TOOLBAR_BUTTON', 'COMPOSER_MODEL_PICKER_MIN_WIDTH',
+      'COMPOSER_PERMISSION_COMPACT_WIDTH']) {
+      if (!consts.some((line) => line.startsWith('const ' + required + ' ='))) {
+        throw new Error('缺少常量：' + required);
+      }
     }
     const ctx = { FlexWrap: { Wrap: 'Wrap', NoWrap: 'NoWrap' } };
     const Probe = runInNewContext(stripTypeScriptTypes(
-      consts.join('\n') + '\nclass P {\n' + src + '\ncomposerShowsStop() { return false; }\n' +
+      consts.join('\n') + '\nclass P {\n' + srcParts.join('\n') + '\ncomposerShowsStop() { return false; }\n' +
       'composerShowsPrimary() { return false; }\n}\nP'), ctx);
     const probe = (patch) => Object.assign(new Probe(), {
       composerToolbarWidth: 0, embedded: false, composerVoiceExpanded: false, sessionId: 's',
@@ -193,6 +213,28 @@ function checkPaneWrapReplay(pane) {
       }
       return -1;
     };
+    const eq = (label, got, want) => {
+      if (got !== want) errors.push(`${label}（实际 ${got}，应为 ${want}）`);
+    };
+    const roomAt = (width, patch, left, right) => probe({
+      ...patch, composerToolbarWidth: width, inputLeftWidth: left, inputRightWidth: right,
+    }).composerInlineModelWidth();
+    const gapAt = (width) => probe({ composerToolbarWidth: width }).composerToolbarGap();
+
+    // R545：@container(max-width:560px) 量 .row 内容盒（量宽减左右 16 内边距）且含 560。
+    for (const [width, gap] of [[0, 12], [575, 8], [576, 8], [577, 12], [760, 12]]) {
+      eq(`工具行 ${width}vp 的 gap`, gapAt(width), gap);
+    }
+    const stopAndSend = { composerShowsStop: () => true, composerShowsPrimary: () => true };
+    for (const [label, width, gap, inner] of [['紧凑', 500, 8, 484], ['常规', 760, 12, 744]]) {
+      const base = inner - 32 - gap - (32 + gap);
+      eq(`${label}基准模型槽预算`, roomAt(width, {}, 0, 0), base);
+      eq(`${label}左槽 .modes 成本`, roomAt(width, {}, 60, 0), base - (60 + gap));
+      eq(`${label}右槽 .standardControls 到模型固定 12`, roomAt(width, {}, 0, 40), base - (40 + 12));
+      eq(`${label}左右槽成本`, roomAt(width, {}, 60, 40), base - (60 + gap) - (40 + 12));
+      eq(`${label}停止+发送成本`, roomAt(width, stopAndSend, 0, 0), base - (64 + 2 * gap));
+    }
+
     const cases = [
       ['基准', {}],
       ['有权限药丸', { snapshot: { sessionId: 's', loading: false, permissions: [{ value: 'ask' }], planMode: false },
@@ -359,12 +401,11 @@ export function judge(data) {
     '模型触发器 28 高 / padding 8,4 / hover / 焦点回退');
 
   // ── R534：工具行单行判定按模型触发器 44vp 最小宽度（DesktopConversationPane）──────────────
-  need('R534', pane.includes(
-    'const COMPOSER_TOOLBAR_BUTTON: number = 32;\n' +
-    '// DesktopModelPicker 窄态触发器固定占 44vp（8 左内距 + 16 图标 + 4 间距 + 12 尾部槽 + 4 右内距，\n' +
-    '// ModelSelect.module.css:69-85）。工具行单行判定必须按模型实际最小宽度预留，不能沿用 32vp 按钮口径，\n' +
-    '// 否则分给模型 32–43vp 时仍判 NoWrap，44vp 触发器会越出 trailing 槽。\n' +
-    'const COMPOSER_MODEL_PICKER_MIN_WIDTH: number = 44;'),
+  need('R534', pane.includes('const COMPOSER_TOOLBAR_BUTTON: number = 32;') &&
+    pane.includes('// DesktopModelPicker 窄态触发器固定占 44vp（8 左内距 + 16 图标 + 4 间距 + 12 尾部槽 + 4 右内距，\n' +
+      '// ModelSelect.module.css:69-85）。工具行单行判定必须按模型实际最小宽度预留，不能沿用 32vp 按钮口径，\n' +
+      '// 否则分给模型 32–43vp 时仍判 NoWrap，44vp 触发器会越出 trailing 槽。') &&
+    pane.includes('const COMPOSER_MODEL_PICKER_MIN_WIDTH: number = 44;'),
     '工具行缺少模型触发器 44vp 最小宽度常量或仍与 32vp 按钮共用口径');
   const wrapMethod = grabMethod(pane, 'composerControlWrap');
   need('R534', wrapMethod.includes(
@@ -380,9 +421,6 @@ export function judge(data) {
     'const besideAdd = width - COMPOSER_TOOLBAR_BUTTON - this.composerToolbarGap();\n' +
     '    const available = this.composerPermissionCompact(width) && besideAdd >= COMPOSER_TOOLBAR_BUTTON ? besideAdd : width;'),
     '权限药丸的 32vp 按钮并排判定被改动');
-  const trailingFixed = grabMethod(pane, 'composerTrailingFixedWidth');
-  need('REGRESS', trailingFixed.includes('return COMPOSER_TOOLBAR_BUTTON + actions + (children - 1) * gap + right;'),
-    'trailing 固定宽度（语音/发送 32vp、第三方右槽）被改动');
   need('REGRESS', pane.includes(
     'private composerTrailingSlotWidth(): number {\n' +
     '    // Room left for the trailing group once the leading group and the gap\n' +
@@ -628,6 +666,20 @@ export function selfTest(data) {
       mutate: (d) => ({ pane: replaceOnce(d.pane,
         'availableTriggerWidth: this.composerToolbarWidth === 0 ? -1 : Math.max(0, this.composerInlineModelWidth()),',
         'availableTriggerWidth: this.composerToolbarWidth === 0 ? -1 : Math.max(44, this.composerInlineModelWidth()),', 'available trigger width') }),
+    },
+    {
+      name: 'R534 紧凑 gap 阈值把 innerWidth<=560 改成 <',
+      expect: /\[R534\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        'return width > 0 && width <= COMPOSER_TOOLBAR_COMPACT_WIDTH ? COMPOSER_TOOLBAR_GAP_COMPACT : COMPOSER_TOOLBAR_GAP;',
+        'return width > 0 && width < COMPOSER_TOOLBAR_COMPACT_WIDTH ? COMPOSER_TOOLBAR_GAP_COMPACT : COMPOSER_TOOLBAR_GAP;', 'compact gap boundary') }),
+    },
+    {
+      name: 'R534 右槽到模型紧凑时偷回 4vp（固定 12 退回 8）',
+      expect: /\[R534\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane,
+        'return this.composerTrailingSlotWidth() - this.composerTrailingFixedWidth();',
+        'return this.composerTrailingSlotWidth() - this.composerTrailingFixedWidth() + (this.inputRightWidth > 0 && this.composerToolbarGap() === 8 ? 4 : 0);', 'right fixed gap budget') }),
     },
     {
       name: 'FOCUS 旧轮 focusToken 未失效',

@@ -640,6 +640,11 @@ function navigationReplay(src) {
     '(' + modeFn.replace(/^export\s+/, '') + ')'), { ...modeConstants });
   const origin = 'http://127.0.0.1:8080';
   const route = '/__dshm/settings-lite';
+  // R453：卸载必须清理添加菜单按键状态（独立于 lite 导航回放断言）。
+  const disappear = methodSource(src.surface, 'aboutToDisappear(): void {');
+  if (!disappear.includes('this.resetManagerSlotAddMenuKeyState();')) {
+    errors.push({ code: 'UNLOAD-RESET', msg: 'surface.aboutToDisappear must reset manager slot add-menu key state' });
+  }
   for (const lane of ['surface', 'slot']) {
     const lite = origin + route + (lane === 'slot' ? '?profile=domain-models' : '');
     for (const hook of ['onPageBegin', 'onPageEnd', 'onErrorReceive', 'onHttpErrorReceive']) {
@@ -668,6 +673,7 @@ function navigationReplay(src) {
           stopPolling: mark('stop'), startPolling: mark('start'), withdrawShell: mark('withdraw'),
           cancelSurfaceHandshake: mark('cancel'), releaseCompatShadow: mark('release'),
           resetCompatCoverState() {}, stop() {}, nodeLaneMode: () => false, userSlotMode: () => false,
+          resetManagerSlotAddMenuKeyState: mark('resetMenuKey'),
           revokeComposerProjection() {}, resetRowProjectionHeight() {}, withdrawMeasuredSlots() {},
           beginSurfaceHandshake: mark('begin'), activateSurfaceDocument: mark('activate'), fail: mark('fail')
         };
@@ -686,6 +692,10 @@ function navigationReplay(src) {
         hook === 'onPageEnd' ? (lane === 'slot' ? 'start' : 'activate') : 'fail';
       if (stale.length || !full.includes(required) || !active.includes(required === 'fail' ? 'fallback' : required)) {
         errors.push({ code: 'LATE-NAV', msg: lane + '.' + hook + ' stale=' + stale + ' active=' + active + ' full=' + full });
+      }
+      if (lane === 'surface' && hook === 'onPageBegin' &&
+        (!full.includes('resetMenuKey') || !active.includes('resetMenuKey'))) {
+        errors.push({ code: 'DOC-RESET', msg: 'surface.onPageBegin must reset manager slot add-menu key state' });
       }
     }
   }
