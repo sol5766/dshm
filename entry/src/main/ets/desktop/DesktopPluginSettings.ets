@@ -34,9 +34,8 @@ const FETCH: string = 'fetchProvider';
 // Below this content width the two run-limit fields stack instead of sharing a row.
 const SUBAGENT_LIMITS_COLUMNS_MIN_WIDTH: number = 460;
 const PROVIDER_OPTION_ID: string = 'desktopPluginProviderOption';
-// Model candidate rows: checkbox box (20) plus the row's original 10 gap. The click layer sits
-// under the box and starts its own text here, so the gap stays inside the clickable area.
-const SUBAGENT_MODEL_ROW_INSET: number = 30;
+// Model candidate rows: checkbox 16 + 8 gap inside the row's 6 padding.
+const SUBAGENT_MODEL_ROW_INSET: number = 24;
 
 interface DesktopProviderPickerOption {
   id: string;
@@ -83,8 +82,12 @@ export struct DesktopPluginSettings {
   @State private resetHoverField: string = '';
   @State private focusedFieldKey: string = '';
   @State private providerHoverField: string = '';
+  @State private providerFocusField: string = '';
   @State private billingHoverField: string = '';
+  @State private billingFocusField: string = '';
   @State private defaultModelHover: boolean = false;
+  @State private defaultModelFocused: boolean = false;
+  @State private legacyKeyFocused: boolean = false;
   @State private searchGuideHovered: boolean = false;
   @State private helpHoverField: string = '';
   @State private subagentDraft?: DesktopSubagentAuthorization = undefined;
@@ -1263,9 +1266,10 @@ export struct DesktopPluginSettings {
             .draggable(false).accessibilityLevel('no')
         }.width('100%')
       // WebSearchCard.module.css:35-65 `.selector`：`bg-layer-3` 底色 + 0.5px `border-l4` 描边；
-      // hover 用 `interactive-bg-hover`，禁用文字 `label-tertiary`，chevron 恒为 `label-tertiary`。
+      // hover 用 `interactive-bg-hover`，focus-visible 边框 state-business-primary，禁用文字 `label-tertiary`，chevron 恒为 `label-tertiary`。
       }.width('100%').height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
-        .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+        .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.providerFocusField === field && this.canChooseWebProvider() ?
+          $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
         .backgroundColor(this.providerHoverField === field && this.canChooseWebProvider() ?
           $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
         .accessibilityText(this.localized(title)).accessibilityDescription(this.localized(this.providerName(capability, field)))
@@ -1274,6 +1278,12 @@ export struct DesktopPluginSettings {
         .onHover((hovered: boolean): void => {
           if (hovered && this.canChooseWebProvider()) { this.providerHoverField = field; }
           else if (this.providerHoverField === field) { this.providerHoverField = ''; }
+        })
+        .onFocus((): void => {
+          if (this.canChooseWebProvider()) { this.providerFocusField = field; }
+        })
+        .onBlur((): void => {
+          if (this.providerFocusField === field) { this.providerFocusField = ''; }
         })
         .onClick((): void => { this.toggleProviderPicker(capability, field, false); })
         .onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))
@@ -1345,6 +1355,9 @@ export struct DesktopPluginSettings {
           // bg-layer-3，hover 自绘 desktop_surface_hover 洗色；去 systemMaterial 覆盖与旧 r8 孤例。
           .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
           .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .borderColor(this.billingFocusField === capability && this.canEdit() &&
+            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?
+            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4'))
           .backgroundColor(this.billingHoverField === capability && this.canEdit() &&
             !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?
             $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
@@ -1355,6 +1368,14 @@ export struct DesktopPluginSettings {
               !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability);
             if (hovered && editable) { this.billingHoverField = capability; }
             else if (this.billingHoverField === capability) { this.billingHoverField = ''; }
+          })
+          .onFocus((): void => {
+            if (this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability)) {
+              this.billingFocusField = capability;
+            }
+          })
+          .onBlur((): void => {
+            if (this.billingFocusField === capability) { this.billingFocusField = ''; }
           })
           .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))
           .hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)
@@ -1414,11 +1435,18 @@ export struct DesktopPluginSettings {
             TextInput({ text: this.keyDraft, placeholder: $r('app.string.desktop_plugin_settings_api_key_placeholder') })
               .key('pluginSetting-legacyApiKey')
               .width('100%').height(34).fontSize(Fs.COMPACT).borderRadius(Radius.M).padding({ left: 12, right: 12 })
-              .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+              .border({ width: DESKTOP_HAIRLINE_BORDER,
+                color: this.legacyKeyFocused && !this.saving && this.keyWritable ?
+                  $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
               .backgroundColor($r('app.color.desktop_surface_layer3'))
+              .fontColor(!this.saving && this.keyWritable ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
               .type(InputType.Password).showPasswordIcon(false)
               // WebUI `WebSearchCard.tsx:114-123`：凭据域独立于只读设置文档，只受密钥自身可写性与保存中约束。
               .enabled(!this.saving && this.keyWritable)
+              .onFocus((): void => {
+                if (!this.saving && this.keyWritable) { this.legacyKeyFocused = true; }
+              })
+              .onBlur((): void => { this.legacyKeyFocused = false; })
               .accessibilityText(this.localized($r('app.string.desktop_web_credential')) + '. ' + this.keyStatus)
               .accessibilityDescription(this.legacyKeyHint())
               .onChange((value: string): void => {
@@ -1517,7 +1545,8 @@ export struct DesktopPluginSettings {
           }
         }.key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 10, right: 10 }) // token-exempt: WebUI .select 34px
           .constraintSize({ maxWidth: 260 }).borderRadius(Radius.M) // token-exempt: WebUI default select width
-          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: this.defaultModelFocused && this.canEdit() ?
+            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
           .backgroundColor(this.defaultModelHover && this.canEdit() ?
             $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))
           .enabled(this.canEdit())
@@ -1525,6 +1554,8 @@ export struct DesktopPluginSettings {
           .accessibilityDescription(this.localized(this.defaultModelLabel()))
           .bindMenu(this.defaultModelChoices(), desktopMenuOptions(Placement.BottomRight))
           .onHover((hovered: boolean): void => { this.defaultModelHover = hovered && this.canEdit(); })
+          .onFocus((): void => { if (this.canEdit()) { this.defaultModelFocused = true; } })
+          .onBlur((): void => { this.defaultModelFocused = false; })
           .hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }.width('100%').alignItems(VerticalAlign.Center)
       if (!this.subagentAuthorization().enabled) { this.CatalogFeedback() }
@@ -1546,44 +1577,60 @@ export struct DesktopPluginSettings {
       if (this.subagentAuthorization().enabled) {
         this.CatalogFeedback()
         if (this.subagentGroups().length > 0) {
-          Text($r('app.string.desktop_plugin_settings_available_models')).fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
+          // WebUI `SubagentModelSelectionFields.module.css:53-124`：fieldset `.models`（0.5 l4、radius-lg、padding 10、gap 6），
+          // legend 12 secondary，分组 providerName 11/500 tertiary，组间 0.5 l3 + 10/4，行 padding 6 / radius-md。
+          Column({ space: 6 }) {
+            Text($r('app.string.desktop_plugin_settings_available_models'))
+              .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
+              .fontColor($r('app.color.desktop_surface_label_secondary')).padding({ left: 4, right: 4 }).width('100%')
+            ForEach(this.subagentGroups(), (group: DesktopSubagentModelGroup, index: number): void => {
+              Column({ space: 6 }) {
+                // WebUI `subagentModelSelectionUnavailableGroup`：不可用分组标题按语言取资源，不写死中文。
+                Text(group.unavailable ? $r('app.string.desktop_plugin_settings_subagent_unavailable_group') : group.title)
+                  .fontSize(Fs.MICRO).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.desktop_surface_label_tertiary')).padding({ left: 6, right: 6 })
+                ForEach(group.models, (candidate: DesktopSubagentModel): void => {
+                  // Whole row is clickable, but the click layer and the Checkbox are stacked siblings
+                  // rather than ancestor and child: ArkUI's default hit test stops at the first node
+                  // that claims the point (the Checkbox sits on top), so one press reaches one handler;
+                  // selectSubagent() guards !canEdit(); WebUI keeps text colors and only disables the input; Alignment.Start centers longitudinally = align-items:center (not TopStart).
+                  Stack({ alignContent: Alignment.Start }) {
+                    Row({ space: 8 }) {
+                      Column({ space: 2 }) {
+                        Text(candidate.name).fontSize(Fs.COMPACT)
+                        Text(candidate.providerName + ' · ' + candidate.route.provider + '/' + candidate.route.model)
+                          .fontSize(Fs.MICRO).fontColor($r('app.color.desktop_surface_label_tertiary'))
+                      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                      if (!candidate.available) {
+                        Text($r('app.string.desktop_plugin_settings_model_unavailable'))
+                          .fontSize(Fs.MICRO).fontColor($r('app.color.desktop_surface_label_tertiary'))
+                      }
+                    }.width('100%').alignItems(VerticalAlign.Center).padding({ left: SUBAGENT_MODEL_ROW_INSET })
+                      // Container click target only: not focusable, and hidden from assistive tech so the
+                      // Checkbox stays the single keyboard stop and screen-reader node for this candidate.
+                      .focusable(false).accessibilityLevel('no')
+                      .onClick((): void => { this.selectSubagent(candidate, !this.subagentSelected(candidate.key)); })
+                    Checkbox({ name: candidate.key }).select(this.subagentSelected(candidate.key))
+                      .key('pluginSetting-subagentModel-' + candidate.route.provider + '/' + candidate.route.model)
+                      .width(16).height(16).padding(0).margin(0).shape(CheckBoxShape.ROUNDED_SQUARE)
+                      .selectedColor($r('app.color.desktop_action_fill'))
+                      .unselectedColor($r('app.color.desktop_hairline_l4'))
+                      .mark({ strokeColor: $r('app.color.desktop_surface_layer3') })
+                      .opacity(this.canEdit() ? 1 : 0.5)
+                      .accessibilityText(candidate.providerName + ' ' + candidate.name).enabled(this.canEdit())
+                      .onChange((selected: boolean): void => { this.selectSubagent(candidate, selected); })
+                  }.width('100%').padding({ left: 6, right: 6, top: 6, bottom: 6 })
+                    .borderRadius(Radius.M)
+                }, (candidate: DesktopSubagentModel): string => candidate.key)
+              }.width('100%').alignItems(HorizontalAlign.Start)
+                .margin({ top: index > 0 ? 4 : 0 }).padding({ top: index > 0 ? 10 : 0 })
+                .border({ width: { top: index > 0 ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l3') })
+            }, (group: DesktopSubagentModelGroup): string => group.key)
+          }.width('100%').alignItems(HorizontalAlign.Start).padding(10).borderRadius(Radius.L)
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
         } else if (this.catalogStatus === 'ready') {
           Text($r('app.string.desktop_plugin_settings_no_models')).fontSize(Fs.COMPACT)
         }
-        ForEach(this.subagentGroups(), (group: DesktopSubagentModelGroup) => {
-          Column({ space: 8 }) {
-            // WebUI `subagentModelSelectionUnavailableGroup`：不可用分组标题按语言取资源，不写死中文。
-            Text(group.unavailable ? $r('app.string.desktop_plugin_settings_subagent_unavailable_group') : group.title)
-              .fontSize(Fs.COMPACT).fontWeight(FontWeight.Medium)
-            ForEach(group.models, (candidate: DesktopSubagentModel) => {
-              // Whole row is clickable, but the click layer and the Checkbox are stacked siblings
-              // rather than ancestor and child: ArkUI's default hit test stops at the first node
-              // that claims the point (the Checkbox sits on top), so one press can only reach one
-              // handler and can never toggle twice through a bubbled click.
-              Stack({ alignContent: Alignment.Start }) {
-                Row({ space: 10 }) {
-                  Column({ space: 2 }) {
-                    Text(candidate.name).fontSize(Fs.SECONDARY)
-                    Text(candidate.providerName + ' · ' + candidate.route.provider + '/' + candidate.route.model)
-                      .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                  if (!candidate.available) {
-                    Text($r('app.string.desktop_plugin_settings_model_unavailable')).fontSize(Fs.CAPTION)
-                      .fontColor($r('sys.color.font_secondary'))
-                  }
-                }.width('100%').alignItems(VerticalAlign.Center).padding({ left: SUBAGENT_MODEL_ROW_INSET })
-                  // Container click target only: not focusable, and hidden from assistive tech so the
-                  // Checkbox stays the single keyboard stop and screen-reader node for this candidate.
-                  .focusable(false).accessibilityLevel('no')
-                  .onClick((): void => { this.selectSubagent(candidate, !this.subagentSelected(candidate.key)); })
-                Checkbox({ name: candidate.key }).select(this.subagentSelected(candidate.key))
-                  .key('pluginSetting-subagentModel-' + candidate.route.provider + '/' + candidate.route.model)
-                  .accessibilityText(candidate.providerName + ' ' + candidate.name).enabled(this.canEdit())
-                  .onChange((selected: boolean): void => { this.selectSubagent(candidate, selected); })
-              }.width('100%')
-            }, (candidate: DesktopSubagentModel): string => candidate.key)
-          }.width('100%').alignItems(HorizontalAlign.Start)
-        }, (group: DesktopSubagentModelGroup): string => group.key)
         if (this.subagentAuthorization().routes.length === 0) {
           Text($r('app.string.desktop_plugin_settings_select_model_before_save')).fontSize(Fs.COMPACT)
             .fontColor($r('app.color.desktop_state_warn_label'))

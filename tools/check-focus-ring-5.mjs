@@ -51,6 +51,8 @@ export const FILES = {
 
 const ADDRESS_ZERO_RING = '.focusBox({ strokeWidth: LengthMetrics.vp(0) })';
 const SHORTCUT_RECORDER_RING = '.focusBox(shortcutRecorderFocusBox())';
+const SHORTCUT_DIALOG_AUTOFOCUS = /\.onKeyEvent\(\(event: KeyEvent\): boolean => this\.referenceKey\(event\)\)\r?\n\s*\.focusBox\(\{ strokeWidth: LengthMetrics\.vp\(0\) \}\)\.focusOnTouch\(false\)/g;
+const SHORTCUT_TITLE_AUTOFOCUS = /\.id\('desktopShortcutFocusAnchor'\)[^\n]*\n\s*\.fontColor\([^\n]*\n\s*\.width\('100%'\)\.padding\(\{ left: 24, right: 54, top: 22 \}\)\n\s*\.focusable\(true\)\.tabIndex\(-1\)\.focusBox\(\{ strokeWidth: LengthMetrics\.vp\(0\) \}\)\.focusOnTouch\(false\)/g;
 
 function count(text, re) {
   return (text.match(re) || []).length;
@@ -108,7 +110,12 @@ export function judge(src) {
     need('B', touch >= box, `${rel}：focusBox 缺少配套 focusOnTouch(false)（Box ${box} vs Touch ${touch}）`);
     need('B', customBox <= 1, `${rel}：组件专属录制器焦点环只能用于录制器 1 处`);
     let stripped = text.replace(/\.focusBox\(desktopFocusBox\(\)\)/g, '');
-    if (key === 'shortcut') { stripped = stripped.replaceAll(SHORTCUT_RECORDER_RING, ''); }
+    if (key === 'shortcut') {
+      stripped = stripped.replaceAll(SHORTCUT_RECORDER_RING, '');
+      // R529：DIALOG 容器与标题回焦锚点（真实非 Scope 叶子）只允许这两处零宽环。
+      if ((text.match(SHORTCUT_DIALOG_AUTOFOCUS) || []).length === 1) { stripped = stripped.replace(SHORTCUT_DIALOG_AUTOFOCUS, ''); }
+      if ((text.match(SHORTCUT_TITLE_AUTOFOCUS) || []).length === 1) { stripped = stripped.replace(SHORTCUT_TITLE_AUTOFOCUS, ''); }
+    }
     if (key === 'delimited') { stripped = stripped.replace(ADDRESS_ZERO_RING, ''); }
     const allowedRecorderCache = key === 'shortcut' &&
       text.includes('let cachedShortcutRecorderFocusBox: FocusBoxStyle | undefined = undefined;') &&
@@ -240,6 +247,12 @@ export function judge(src) {
       `${FILES.shortcut}：录制器焦点环须缓存 1vp 品牌色 solid + offset 2 的组件专属 focusBox（r513 实测）`);
     need('C', count(sc, /\.focusBox\(shortcutRecorderFocusBox\(\)\)/g) === 1,
       `${FILES.shortcut}：组件专属录制器焦点环只能接在录制器 1 处`);
+    need('C', (sc.match(SHORTCUT_DIALOG_AUTOFOCUS) || []).length === 1,
+      `${FILES.shortcut}：DIALOG 容器代码回焦须用零宽焦点环（WebUI .dialog:focus outline none）`);
+    need('C', (sc.match(SHORTCUT_TITLE_AUTOFOCUS) || []).length === 1,
+      `${FILES.shortcut}：标题回焦锚点须 id=desktopShortcutFocusAnchor、focusable(true)、tabIndex(-1)、零宽焦点环与 focusOnTouch(false)`);
+    need('C', count(sc, /\.focusBox\(\{ strokeWidth: LengthMetrics\.vp\(0\) \}\)/g) === 2,
+      `${FILES.shortcut}：零宽焦点环只允许根 DIALOG 与标题回焦锚点 2 处`);
     // 搜索框：可访问名复用既有 search 文案，保持默认焦点与键盘判据，不加按钮环。
     const search = slice(sc, ".key('desktopShortcutSearch')", ['.onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))']);
     need('C', search.includes('.defaultFocus(true)') &&
@@ -379,6 +392,18 @@ if (isMain) {
         "signature === this.announcedFeedback", "false", /签名去重/],
       ['快捷空结果不播报', 'shortcut',
         "this.announce(this.text('empty'));", "", /空结果未播报|syncEmptyAnnouncement/],
+      ['快捷弹层容器自动焦点环回系统环', 'shortcut',
+        '.focusable(true).onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))\n      .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)',
+        '.focusable(true).onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))\n      .focusBox(desktopFocusBox()).focusOnTouch(false)', /容器代码回焦/],
+      ['快捷标题回焦锚点进 Tab 顺序', 'shortcut',
+        '.focusable(true).tabIndex(-1)', '.focusable(true).tabIndex(0)', /标题回焦锚点/],
+      ['快捷标题回焦锚点不可聚焦', 'shortcut',
+        '.focusable(true).tabIndex(-1)', '.focusable(false).tabIndex(-1)', /标题回焦锚点/],
+      ['快捷标题回焦锚点换系统环', 'shortcut',
+        '.focusable(true).tabIndex(-1).focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)',
+        '.focusable(true).tabIndex(-1).focusBox(desktopFocusBox()).focusOnTouch(false)', /标题回焦锚点|零宽焦点环/],
+      ['快捷标题回焦锚点丢稳定 id', 'shortcut',
+        "Text(this.text('title')).id('desktopShortcutFocusAnchor')", "Text(this.text('title'))", /标题回焦锚点/],
       ['快捷弹层降级为 ALERT_DIALOG', 'shortcut',
         '.accessibilityRole(AccessibilityRoleType.DIALOG)',
         '.accessibilityRole(AccessibilityRoleType.ALERT_DIALOG)', /DIALOG 角色/],

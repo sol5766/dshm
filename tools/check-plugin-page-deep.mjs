@@ -376,6 +376,55 @@ const CHECKS = [
       .every((k) => { const i = s.settings.indexOf(k); return i >= 0 && s.settings.slice(i, i + 360).includes(".fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')"); }),
     from: ".key('pluginSettingUnavailable-' + this.localized(title))",
     to: ".key('pluginSettingUnavailableX-' + this.localized(title))"
+  },
+  {
+    id: 'settings-focus-borders',
+    message: '插件设置：Provider/Billing/默认模型下拉与凭据输入 focus-visible 边框 state-business-primary，blur 还原；凭据禁用文字 tertiary',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      ".border({ width: DESKTOP_HAIRLINE_BORDER, color: this.providerFocusField === field && this.canChooseWebProvider() ?\n          $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })",
+      "if (this.providerFocusField === field) { this.providerFocusField = ''; }",
+      ".borderColor(this.billingFocusField === capability && this.canEdit() &&",
+      "if (this.billingFocusField === capability) { this.billingFocusField = ''; }",
+      ".border({ width: DESKTOP_HAIRLINE_BORDER, color: this.defaultModelFocused && this.canEdit() ?\n            $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })",
+      ".onFocus((): void => { if (this.canEdit()) { this.defaultModelFocused = true; } })",
+      ".border({ width: DESKTOP_HAIRLINE_BORDER,\n                color: this.legacyKeyFocused && !this.saving && this.keyWritable ?",
+      ".fontColor(!this.saving && this.keyWritable ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))",
+      ".onBlur((): void => { this.legacyKeyFocused = false; })"
+    ]),
+    from: "this.defaultModelFocused && this.canEdit() ?",
+    to: "false && this.canEdit() ?"
+  },
+  {
+    id: 'settings-subagent-model-list',
+    message: '插件设置：子代理模型复选列表同 WebUI .models（0.5 l4+radius-lg+padding10）/组间 l3/行 padding6+radius-md，providerName 左右 6，11 号 tertiary 与复选 16 圆角方框；行内纵向居中走 Alignment.Start（非 TopStart）',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      "Text($r('app.string.desktop_plugin_settings_available_models'))\n              .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)",
+      ".fontSize(Fs.MICRO).fontWeight(FontWeight.Medium)\n                  .fontColor($r('app.color.desktop_surface_label_tertiary')).padding({ left: 6, right: 6 })",
+      ".fontSize(Fs.MICRO).fontColor($r('app.color.desktop_surface_label_tertiary'))",
+      ".width(16).height(16).padding(0).margin(0).shape(CheckBoxShape.ROUNDED_SQUARE)\n                      .selectedColor($r('app.color.desktop_action_fill'))\n                      .unselectedColor($r('app.color.desktop_hairline_l4'))",
+      ".opacity(this.canEdit() ? 1 : 0.5)",
+      ".padding({ left: 6, right: 6, top: 6, bottom: 6 })\n                    .borderRadius(Radius.M)",
+      ".margin({ top: index > 0 ? 4 : 0 }).padding({ top: index > 0 ? 10 : 0 })\n                .border({ width: { top: index > 0 ? 0.5 : 0 }, color: $r('app.color.desktop_hairline_l3') })",
+      ".padding(10).borderRadius(Radius.L)\n            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })",
+      "Stack({ alignContent: Alignment.Start })"
+    ]) && !s.settings.includes("Stack({ alignContent: Alignment.TopStart })"),
+    from: ".shape(CheckBoxShape.ROUNDED_SQUARE)",
+    to: ".shape(CheckBoxShape.CIRCLE)"
+  },
+  {
+    id: 'settings-subagent-model-disabled-guard',
+    message: '插件设置：子代理模型整行点击层受 selectSubagent !canEdit() 守卫，禁用时仅复选框 0.5/enabled(false)，文字色保持 WebUI 原样',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      "if (!this.canEdit() || this.subagentSelected(candidate.key) === selected) { return; }",
+      ".onClick((): void => { this.selectSubagent(candidate, !this.subagentSelected(candidate.key)); })",
+      ".opacity(this.canEdit() ? 1 : 0.5)",
+      ".accessibilityText(candidate.providerName + ' ' + candidate.name).enabled(this.canEdit())"
+    ]),
+    from: "if (!this.canEdit() || this.subagentSelected(candidate.key) === selected) { return; }",
+    to: "if (this.subagentSelected(candidate.key) === selected) { return; }"
   }
 ];
 

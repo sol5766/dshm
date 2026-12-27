@@ -333,6 +333,38 @@ export function judge(data) {
   need('R2-08-REG', models.includes("import { DESKTOP_HAIRLINE_BORDER, DESKTOP_TYPE_TABLE_LINE } from '../desktop/DesktopSurfaceTokens';"),
     'SettingsModels 缺少 DESKTOP_HAIRLINE_BORDER 导入');
 
+  // ── R526：模型页顶层提示与 `.secondaryButton`（W:ModelsSection.module.css:29-41,157-202）──
+  const feedback = sliceBetween(models, 'private ProviderFeedback() {', ['/** Models a provider contributes to the picker, in catalog order. */']);
+  const retryButton = sliceBetween(feedback, "Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })", ["}.width('100%')"]);
+  const inlineEditor = sliceBetween(models, "Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })", ["}.key('desktopModelProviderInlineEditor-' + provider)"]);
+  const secondaryTraits = [
+    '.height(36).fontSize(Fs.SECONDARY)',
+    ".fontWeight(FontWeight.Normal).fontColor($r('app.color.desktop_surface_label_primary'))",
+    '.padding({ left: 14, right: 14 })',
+    ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })",
+    '.hoverEffect(HoverEffect.None)',
+    'desktop_surface_hover_solid',
+    '.onHover(',
+  ];
+  const validSecondary = (region, state) => {
+    if (region.length === 0) return false;
+    if (!secondaryTraits.every((trait) => region.includes(trait))) return false;
+    if (region.includes('sys.color.font_primary') || region.includes('sys.color.font_secondary')) return false;
+    const borderAt = region.indexOf('.border({ width: DESKTOP_HAIRLINE_BORDER');
+    const radiusAt = region.indexOf('.borderRadius(');
+    if (borderAt < 0 || radiusAt < 0 || borderAt > radiusAt) return false;
+    if ((region.match(/\.borderRadius\(/g) ?? []).length !== 1 || !region.includes('.borderRadius(Radius.M)')) return false;
+    return region.includes(`.onDisAppear((): void => { this.${state} = false; })`);
+  };
+  need('R526-MODELS', feedback.includes("Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).width('100%')"),
+    '只读提示必须为 12/18 state-warn-label（WebUI .notice）');
+  need('R526-MODELS', feedback.includes("Text($r('app.string.desktop_model_provider_saved', this.savedProviderName)).key('desktopModelProviderSetupSaved')\n        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_success_primary')).width('100%')"),
+    '保存提示必须为 12/18 state-success-primary（WebUI .savedNotice）');
+  need('R526-MODELS', validSecondary(retryButton, 'retryHovered'),
+    '提供方读取重试钮必须具备 .secondaryButton：h36/14-22、pad 0 14、0.5 border-l3、label-primary、hover hover-solid；border 在唯一 borderRadius(Radius.M) 之前，卸载时 onDisAppear 清 hover');
+  need('R526-MODELS', validSecondary(inlineEditor, 'cancelEditHovered'),
+    '内联编辑取消钮必须具备 .secondaryButton 静态样式与 hover 底；border 在唯一 borderRadius(Radius.M) 之前，卸载时 onDisAppear 清 hover');
+
   // ── R55-6：compat 镜像下 settings.models 仍原生承载 ───────────────────────
   const modelsBranch = sliceBetween(settingsPane, "} else if (this.section === 'settings.models') {", ['} else if (this.section ===']);
   need('R55-6-COMPAT', modelsBranch.length > 0 && modelsBranch.includes('SettingsModels({'),
@@ -509,6 +541,65 @@ export function selfTest(data) {
       expect: /\[R2-08-CARDS\]/,
       mutate: (d) => ({ models: replaceInRegion(d.models, CRED_START, CRED_END,
         ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })", '', 'cred stroke') }),
+    },
+    {
+      name: 'R526 只读提示回退为 font_secondary',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceOnce(d.models,
+        "Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).width('100%')",
+        "Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')\n        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')", 'readonly color') }),
+    },
+    {
+      name: 'R526 重试钮丢失 hover-solid 底',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models, 'private ProviderFeedback() {', '/** Models a provider contributes to the picker, in catalog order. */',
+        '.backgroundColor(this.retryHovered ? $r(\'app.color.desktop_surface_hover_solid\') : Color.Transparent)',
+        '.backgroundColor(Color.Transparent)', 'retry hover') }),
+    },
+    {
+      name: 'R526 内联取消钮丢失 0.5 border-l3',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models,
+        "Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })",
+        "}.key('desktopModelProviderInlineEditor-' + provider)",
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })", '', 'cancel stroke') }),
+    },
+    {
+      name: 'R526 重试钮 border 又挪到 borderRadius 之后',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models, 'private ProviderFeedback() {', '/** Models a provider contributes to the picker, in catalog order. */',
+        ".border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })\n          .borderRadius(Radius.M)",
+        ".borderRadius(Radius.M)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })", 'retry border order') }),
+    },
+    {
+      name: 'R526 内联取消钮重复写 borderRadius',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models,
+        "Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })",
+        "}.key('desktopModelProviderInlineEditor-' + provider)",
+        '.borderRadius(Radius.M)', '.borderRadius(Radius.M).borderRadius(Radius.M)', 'cancel duplicate radius') }),
+    },
+    {
+      name: 'R526 重试钮缺少 onDisAppear 清理 hover',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models, 'private ProviderFeedback() {', '/** Models a provider contributes to the picker, in catalog order. */',
+        '.onDisAppear((): void => { this.retryHovered = false; })', '', 'retry disappear') }),
+    },
+    {
+      name: 'R526 内联取消钮清理错绑 retryHovered',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models,
+        "Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })",
+        "}.key('desktopModelProviderInlineEditor-' + provider)",
+        '.onDisAppear((): void => { this.cancelEditHovered = false; })',
+        '.onDisAppear((): void => { this.retryHovered = false; })', 'cancel disappear state') }),
+    },
+    {
+      name: 'R526 重试钮字色退回 sys.color.font_primary',
+      expect: /\[R526-MODELS\]/,
+      mutate: (d) => ({ models: replaceInRegion(d.models, 'private ProviderFeedback() {', '/** Models a provider contributes to the picker, in catalog order. */',
+        ".fontColor($r('app.color.desktop_surface_label_primary'))",
+        ".fontColor($r('sys.color.font_primary'))", 'retry label token') }),
     },
     {
       name: 'R2-08 适配器引用行内距改回非 Sp.M',

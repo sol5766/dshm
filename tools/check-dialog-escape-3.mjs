@@ -87,7 +87,7 @@ function matchBrace(text, i) {
 }
 
 function methodBody(text, name) {
-  const at = text.indexOf(`private ${name}(`);
+  const at = text.search(new RegExp(`private (?:async )?${name}\\(`));
   if (at < 0) return '';
   const open = text.indexOf('{', at);
   if (open < 0) return '';
@@ -412,6 +412,63 @@ export function judge(texts) {
       if (!recorder.includes('desktopShortcutPlainEscape(event)') || !recorder.includes('this.stopRecording();')) {
         problems.push('✗ shortcut：录制器 Escape 须保持只退出录制（desktopShortcutPlainEscape -> stopRecording）');
       }
+      // R522：编辑态退出/重置确认关闭后的回焦（WebUI Reference.tsx closeEditor -> focusWithoutRing(dialog)；resetAll 触发钮）。
+      const focusHelper = methodBody(t, 'restoreFocusAfterEditor');
+      if (!focusHelper) {
+        problems.push('✗ shortcut：缺少 restoreFocusAfterEditor 回焦助手');
+      } else {
+        for (const guard of ['!this.active', 'this.editing.length > 0', 'this.resetReview !== undefined']) {
+          if (!focusHelper.includes(guard)) problems.push(`✗ shortcut：回焦助手缺少防抢焦守卫（${guard}）`);
+        }
+        if (!focusHelper.includes('requestFocus(target)') || !focusHelper.includes("'desktopShortcutFocusAnchor'") ||
+          !focusHelper.includes("'desktopShortcutResetAll'") || !focusHelper.includes('this.canResetAll()')) {
+          problems.push('✗ shortcut：回焦须回到标题非 Scope 锚点，重置触发钮仅在 canResetAll 可用时聚焦');
+        }
+        if (focusHelper.includes("'desktopShortcutReference'")) {
+          problems.push('✗ shortcut：不得回焦到 Column(Scope) 容器（requestFocus 会下沉到行编辑钮）');
+        }
+        if (!/try\s*\{[^}]*requestFocus\(target\)[^}]*\}\s*catch/.test(focusHelper)) {
+          problems.push('✗ shortcut：回焦 requestFocus 缺少 try/catch');
+        }
+        if (!focusHelper.includes('setTimeout(') || !focusHelper.includes('}, 0);')) {
+          problems.push('✗ shortcut：回焦须在重渲染后的下一拍执行');
+        }
+      }
+      // R529：标题 Text 是可程序聚焦的无环叶子（非 Tab 停靠、不抢搜索默认焦点）。
+      const anchorAt = t.indexOf("Text(this.text('title')).id('desktopShortcutFocusAnchor')");
+      if (anchorAt < 0) {
+        problems.push('✗ shortcut：缺少标题回焦锚点 Text(this.text(\'title\')).id(\'desktopShortcutFocusAnchor\')');
+      } else {
+        const anchorEnd = t.indexOf('Button(', anchorAt);
+        const anchor = t.slice(anchorAt, anchorEnd < 0 ? anchorAt + 400 : anchorEnd);
+        if (!anchor.includes('.focusable(true)') || !anchor.includes('.tabIndex(-1)')) {
+          problems.push('✗ shortcut：标题回焦锚点须 focusable(true) + tabIndex(-1)（可程序聚焦但不增加 Tab 停靠）');
+        }
+        if (anchor.includes('.defaultFocus(')) {
+          problems.push('✗ shortcut：标题回焦锚点不得抢占搜索框初始焦点');
+        }
+      }
+      const escBranch = recorder.slice(recorder.indexOf('desktopShortcutPlainEscape(event)'), recorder.indexOf('if (this.needsReview'));
+      const escStop = escBranch.indexOf('this.stopRecording();');
+      const escFocus = escBranch.indexOf('this.restoreFocusAfterEditor(false);');
+      if (escStop < 0 || escFocus < 0 || escFocus < escStop) {
+        problems.push('✗ shortcut：录制器 Esc 须在 stopRecording 后把焦点还给 DIALOG 容器');
+      }
+      if (countOf(recorder, 'restoreFocusAfterEditor(') !== 1) {
+        problems.push('✗ shortcut：录制器只在 plain Escape 分支回焦，其他按键不得抢焦');
+      }
+      const dismissBody = methodBody(t, 'dismiss');
+      if (countOf(dismissBody, 'restoreFocusAfterEditor(true)') !== 1 || countOf(dismissBody, 'restoreFocusAfterEditor(false)') !== 1) {
+        problems.push('✗ shortcut：dismiss 须在退确认后回焦 resetAll，退出录制后回焦 DIALOG 容器');
+      }
+      const persistBody = methodBody(t, 'persist');
+      if (countOf(persistBody, 'restoreFocusAfterEditor(') !== 2 ||
+        !/this\.stopRecording\(\);\s*this\.resetReview = undefined;\s*this\.report\([^;]*\);\s*this\.restoreFocusAfterEditor\(reset\);/.test(persistBody)) {
+        problems.push('✗ shortcut：保存成功须在 stopRecording/清确认/反馈之后按 reset 回焦');
+      }
+      if (!persistBody.includes('if (reset && this.resetReview === undefined) { this.restoreFocusAfterEditor(true); }')) {
+        problems.push('✗ shortcut：保存失败只在 reset 且 stale 清掉确认时回焦；普通失败/冲突不得抢焦');
+      }
       for (const needle of [
         '.onKeyPreIme((event: KeyEvent): boolean => this.recorderKey(event, row))',
         '.onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))',
@@ -483,7 +540,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       [FILES.shortcut, rep(FILES.shortcut, "if (desktopDialogEscapeClose(event, (): void => { this.dismiss(); })) { return true; }", "if (desktopShortcutPlainEscape(event)) { this.onClose(); return true; }"), /dismiss 关闭回调|不得直接保存/],
       [FILES.shortcut, rep(FILES.shortcut, "    if (desktopDialogEscapeClose(event, (): void => { this.dismiss(); })) { return true; }\n    // 录制中由录制器独占按键，独立轨迹不参与，避免与录制互相串味。\n    if (this.editing.length > 0) { return false; }", "    // 录制中由录制器独占按键，独立轨迹不参与，避免与录制互相串味。\n    if (this.editing.length > 0) { return false; }\n    if (desktopDialogEscapeClose(event, (): void => { this.dismiss(); })) { return true; }"), /录制态提前返回之前/],
       [FILES.shortcut, rep(FILES.shortcut, '    if (this.busy) { return; }\n', ''), /dismiss 缺少 busy 守卫/],
-      [FILES.shortcut, rep(FILES.shortcut, '    if (this.resetReview !== undefined) { this.resetReview = undefined; }\n    else if (this.editing) { this.stopRecording(); }', '    if (this.editing) { this.stopRecording(); }'), /resetReview/],
+      [FILES.shortcut, rep(FILES.shortcut, '    if (this.resetReview !== undefined) {\n      this.resetReview = undefined;\n      this.restoreFocusAfterEditor(true);\n    } else if (this.editing) {\n      this.stopRecording();\n      this.restoreFocusAfterEditor(false);\n    } else { this.onClose(); }', '    if (this.editing) {\n      this.stopRecording();\n      this.restoreFocusAfterEditor(false);\n    } else { this.onClose(); }'), /resetReview|dismiss 须/],
+      [FILES.shortcut, rep(FILES.shortcut, 'if (!this.active || this.editing.length > 0 || this.resetReview !== undefined) { return; }', 'if (!this.active) { return; }'), /防抢焦守卫/],
+      [FILES.shortcut, rep(FILES.shortcut, '      this.restoreFocusAfterEditor(false);\n', ''), /录制器 Esc|只在 plain Escape/],
+      [FILES.shortcut, rep(FILES.shortcut, "this.report(this.text(reset ? 'reset-saved' : 'saved'), false);\n      this.restoreFocusAfterEditor(reset);", "this.report(this.text(reset ? 'reset-saved' : 'saved'), false);"), /保存成功/],
+      [FILES.shortcut, rep(FILES.shortcut, 'if (reset && this.resetReview === undefined) { this.restoreFocusAfterEditor(true); }', 'this.restoreFocusAfterEditor(false);'), /保存失败/],
+      [FILES.shortcut, rep(FILES.shortcut, '      this.resetReview = undefined;\n      this.restoreFocusAfterEditor(true);', '      this.resetReview = undefined;\n      this.restoreFocusAfterEditor(false);'), /dismiss 须/],
+      [FILES.shortcut, rep(FILES.shortcut, 'try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}', 'this.getUIContext().getFocusController().requestFocus(target);'), /try\/catch/],
+      [FILES.shortcut, rep(FILES.shortcut, ": 'desktopShortcutFocusAnchor';", ": 'desktopShortcutReference';"), /列.*Scope|标题非 Scope/],
+      [FILES.shortcut, rep(FILES.shortcut, "Text(this.text('title')).id('desktopShortcutFocusAnchor')", "Text(this.text('title'))"), /标题回焦锚点|缺少标题/],
+      [FILES.shortcut, rep(FILES.shortcut, '.focusable(true).tabIndex(-1)', '.focusable(true).tabIndex(0)'), /标题回焦锚点/],
+      [FILES.shortcut, rep(FILES.shortcut, '.focusable(true).tabIndex(-1)', '.focusable(true).defaultFocus(true).tabIndex(-1)'), /抢占搜索框初始焦点|默认焦点/],
       [FILES.shortcut, rep(FILES.shortcut, 'const material = dialogMaterial();', 'const material = undefined;'), /材料/],
       [FILES.shortcut, rep(FILES.shortcut, 'cornerRadius: 24,', 'cornerRadius: DESKTOP_RADIUS_PANEL,'), /弹层选项|cornerRadius/],
       [FILES.shortcut, rep(FILES.shortcut, '.onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))', '.onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))'), /onKeyEvent 出现|原输入/],

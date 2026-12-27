@@ -164,6 +164,9 @@ export struct SettingsModels {
   @State private candidateFocused: boolean = false;
   @State candidateQuery: string = '';
   @State private expandedPiAiRetry: string = '';
+  /** 模型页 `.secondaryButton` 悬停底（W:ModelsSection.module.css:186-202）。 */
+  @State private retryHovered: boolean = false;
+  @State private cancelEditHovered: boolean = false;
   @State private providerReadiness: DesktopModelProviderReadiness | undefined = undefined;
   @State private providerRows: Map<string, DesktopModelProviderReadinessRow> = new Map<string, DesktopModelProviderReadinessRow>();
   @State private providerAddDocument: DesktopAddProviderDocument = desktopAddProviderDocument(undefined, []);
@@ -412,16 +415,29 @@ export struct SettingsModels {
         Button($r('app.string.desktop_deepseek_reload'), { buttonStyle: ButtonStyleMode.TEXTUAL })
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .type(ButtonType.Normal)
-          .onClick((): void => { this.scheduleProviderRead(); }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+          .onClick((): void => { this.scheduleProviderRead(); }).height(36).fontSize(Fs.SECONDARY)
+          // WebUI `.secondaryButton`（W:ModelsSection.module.css:157-202）：h36 / pad 0 14 / 0.5 border-l3 /
+          // 14-22 label-primary；hover（非禁用）= interactive-bg-hover-solid。
+          // ArkUI 的 `.border()` 会清掉先设的圆角：先 border 再 borderRadius(Radius.M)，只设一次。
+          .fontWeight(FontWeight.Normal).fontColor($r('app.color.desktop_surface_label_primary'))
+          .padding({ left: 14, right: 14 })
+          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+          .borderRadius(Radius.M)
+          .backgroundColor(this.retryHovered ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+          .hoverEffect(HoverEffect.None)
+          .onHover((hovered: boolean): void => { this.retryHovered = hovered; })
+          .onDisAppear((): void => { this.retryHovered = false; })
       }.width('100%')
     }
     if (this.providerReadiness?.writable === false) {
+      // WebUI `.notice`（W:ModelsSection.module.css:29-34）= 12/18 state-warn-label。
       Text($r('app.string.desktop_model_provider_read_only')).key('desktopModelProviderReadOnly')
-        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')
+        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_warn_label')).width('100%')
     }
     if (this.savedProviderName) {
+      // WebUI `.savedNotice`（W:ModelsSection.module.css:36-41）= 12/18 state-success-primary。
       Text($r('app.string.desktop_model_provider_saved', this.savedProviderName)).key('desktopModelProviderSetupSaved')
-        .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary')).width('100%')
+        .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_state_success_primary')).width('100%')
     }
   }
 
@@ -595,7 +611,16 @@ export struct SettingsModels {
           Button($r('app.string.desktop_deepseek_cancel'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .type(ButtonType.Normal)
-            .onClick((): void => { this.closeInlineEdit(); }).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+            .onClick((): void => { this.closeInlineEdit(); }).height(36).fontSize(Fs.SECONDARY)
+            // WebUI `.secondaryButton`（W:ModelsSection.module.css:157-202），同上。
+            .fontWeight(FontWeight.Normal).fontColor($r('app.color.desktop_surface_label_primary'))
+            .padding({ left: 14, right: 14 })
+            .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l3') })
+            .borderRadius(Radius.M)
+            .backgroundColor(this.cancelEditHovered ? $r('app.color.desktop_surface_hover_solid') : Color.Transparent)
+            .hoverEffect(HoverEffect.None)
+            .onHover((hovered: boolean): void => { this.cancelEditHovered = hovered; })
+            .onDisAppear((): void => { this.cancelEditHovered = false; })
         }
       }.key('desktopModelProviderInlineEditor-' + provider).width('100%')
     }

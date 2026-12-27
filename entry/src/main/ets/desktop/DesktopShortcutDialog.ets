@@ -260,6 +260,22 @@ struct DesktopShortcutReference {
     }, 30);
   }
 
+  /**
+   * WebUI closeEditor()（Reference.tsx:99-104）退出编辑态后把焦点交给 role=dialog 容器本身，
+   * 不是行编辑钮；自动焦点不画环（Reference.module.css:65 .dialog:focus outline none）。
+   * 重置确认关闭后（cancelReset / resetAll 结束）焦点回到触发钮 resetAll，禁用时退回弹层标题。
+   * R529：根 Column 是 Scope，requestFocus 会下沉到子焦点（实测落到行编辑钮），
+   * 因此容器回焦落在标题 Text 这一真实非 Scope 叶子上；tabIndex(-1) 不增加 Tab 停靠。
+   * 异步一拍避开本轮重新渲染；已关闭、已进入新一轮录制或确认态时不抢焦。
+   */
+  private restoreFocusAfterEditor(resetTrigger: boolean): void {
+    setTimeout((): void => {
+      if (!this.active || this.editing.length > 0 || this.resetReview !== undefined) { return; }
+      const target: string = resetTrigger && this.canResetAll() ? 'desktopShortcutResetAll' : 'desktopShortcutFocusAnchor';
+      try { this.getUIContext().getFocusController().requestFocus(target); } catch (_) {}
+    }, 0);
+  }
+
   /** Clear returns to the canonical order and puts focus back in the field. */
   private clearSearch(): void {
     if (this.query.length === 0) { return; }
@@ -335,6 +351,7 @@ struct DesktopShortcutReference {
     if (event.type === KeyType.Down && desktopShortcutPlainEscape(event)) {
       this.stopRecording();
       this.clearFeedback();
+      this.restoreFocusAfterEditor(false);
       return true;
     }
     if (this.needsReview || !this.readable) { return true; }
@@ -449,20 +466,26 @@ struct DesktopShortcutReference {
       this.stopRecording();
       this.resetReview = undefined;
       this.report(this.text(reset ? 'reset-saved' : 'saved'), false);
+      this.restoreFocusAfterEditor(reset);
     } else {
       this.retryBinding = recorded;
       const stale = result.status === DesktopShortcutSaveStatus.STALE || (this.readable && this.prefs.raw !== reviewed.raw);
       if (reset && stale) { this.resetReview = undefined; }
       this.needsReview = stale && this.editing.length > 0;
       this.report(stale ? this.text('stale') : result.problem, true);
+      if (reset && this.resetReview === undefined) { this.restoreFocusAfterEditor(true); }
     }
   }
 
   private dismiss(): void {
     if (this.busy) { return; }
-    if (this.resetReview !== undefined) { this.resetReview = undefined; }
-    else if (this.editing) { this.stopRecording(); }
-    else { this.onClose(); }
+    if (this.resetReview !== undefined) {
+      this.resetReview = undefined;
+      this.restoreFocusAfterEditor(true);
+    } else if (this.editing) {
+      this.stopRecording();
+      this.restoreFocusAfterEditor(false);
+    } else { this.onClose(); }
   }
 
   private referenceKey(event: KeyEvent): boolean {
@@ -689,9 +712,10 @@ struct DesktopShortcutReference {
           .padding({ left: 20, right: 20, top: 18, bottom: 12 })
       } else {
         Stack({ alignContent: Alignment.TopEnd }) {
-          Text(this.text('title')).fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(500)
+          Text(this.text('title')).id('desktopShortcutFocusAnchor').fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(500)
             .fontColor($r('app.color.desktop_surface_label_primary'))
             .width('100%').padding({ left: 24, right: 54, top: 22 })
+            .focusable(true).tabIndex(-1).focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)
           Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_close')).supportSvg2(true).width(14).height(14)
               .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
@@ -800,6 +824,7 @@ struct DesktopShortcutReference {
       .accessibilityRole(AccessibilityRoleType.DIALOG)
       .accessibilityText(this.resetReview !== undefined ? this.text('reset-title') : this.text('title'))
       .focusable(true).onKeyEvent((event: KeyEvent): boolean => this.referenceKey(event))
+      .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)
   }
 }
 
