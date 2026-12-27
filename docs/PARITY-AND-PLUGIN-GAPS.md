@@ -883,3 +883,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 原版通用 WebUI Menu 在离线浏览器通过 49 项基准检查，面板为 144 × 76 CSS px。DSHM 独有的二级菜单按该基准调整后，平板 QA 每行从 91 降至 65 个设备像素，面板为 274 × 143 个设备像素。尾勾保留，指针与键盘可同时高亮不同行，均无蓝环，↑↓ 循环正常。
 - 市场筛选、排序尾勾、分隔和搜索图标 14vp 仅完成离线核对。
 - Esc 关闭后的回焦问题尚未解决，系统只报告 ContainerModalStack focused，触发按钮无焦点。tablet/default 验包构建通过，33 项专项通过，R41 既有 91 条无增减，未做全量与 phone，跳过动效物理旋转和 PC 发布 Profile。证据为 `dist/acceptance/r491-verify/` 下的 `selected-window.png`、`mixed-window.png`、`closed-add.json`。
+
+**R492–R498 插件页二级菜单回焦**
+
+- 改用与旁边按钮一致的居中 Stack 和 Button 默认焦点策略，busy 禁用保留，系统关闭弹层后下一帧回焦替代多次定时重试。
+- 平板 QA 从 Web 入口按 Tab 到 … 后 Enter 打开，Home End 和上下键循环，Esc 后系统焦点树与无障碍树均确认 `desktopPluginPageMenu` 持焦。Esc 后直接按 Enter 首次未能展开，重复验证成功，再次关闭仍能回焦。
+- tablet、default 调试构建与验包通过，33 项专项检查及自检通过，R41 原有 91 条诊断无增减，未跑 phone 和全量。证据在 `dist/acceptance/r497-verify/`，见 `trigger-focus.txt`、`tab-result.txt` 和 `reopen-state.json`。

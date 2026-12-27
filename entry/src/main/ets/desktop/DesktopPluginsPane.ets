@@ -93,10 +93,6 @@ const MANAGER_TAB_PAGE_PREFIX: string = 'manager-tab:';
 const PLUGIN_PAGE_MENU_ID: string = 'desktopPluginPageMenu';
 const PLUGIN_PAGE_MENU_WIDTH: number = 32;
 const PLUGIN_PAGE_MENU_GAP: number = 8;
-// 二级弹层关闭后：先等系统收起动画，再用真实 onFocus 确认回焦；未到达最多复试 2 次。
-const PLUGIN_MENU_REFOCUS_DELAY_MS: number = 180;
-const PLUGIN_MENU_REFOCUS_RETRY_MS: number = 80;
-const PLUGIN_MENU_REFOCUS_LIMIT: number = 2;
 // 一次性目录读取槽最长存活；超时后卸载且同一 session+epoch 不再自动重试，避免变成常驻探针。
 const MANAGER_TAB_READ_TIMEOUT_MS: number = 8000;
 const MARKET_SOURCE_BUTTON_ID: string = 'desktopPluginDiscoverSource';
@@ -616,7 +612,11 @@ export struct DesktopPluginsPane {
   @State private pluginMenuHoverRow: string = '';
   private pluginMenuFocusTimer: number = -1;
   private pluginMenuRevision: number = 0;
-  /** 触发钮真实 onFocus/onBlur 确认态：用于判断官方默认回焦是否已到达，避免盲重试。 */
+  /** Esc / PRESS_BACK 待回焦：弹层隐藏回调在下一帧把焦点还给触发钮（同本页市场来源菜单）。 */
+  private pluginMenuReturnFocus: boolean = false;
+  /** 作废尚未执行的下一帧回焦；指针/按键新操作、选择、重开、离开页面递增。 */
+  private pluginMenuRefocusToken: number = 0;
+  /** 触发钮真实 onFocus/onBlur 确认态：记录真实焦点位置（供诊断与回焦确认）。 */
   private pluginMenuTriggerFocused: boolean = false;
   @State private refreshHovered: boolean = false;
   @State private webActionHovered: boolean = false;
@@ -7645,19 +7645,21 @@ export struct DesktopPluginsPane {
   @Builder
   private PluginSecondaryMenu() {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
-        .colorFilter(this.pluginMenuInk()).accessibilityLevel('no')
+      Stack() {
+        Image($r('app.media.dsh_session_ellipsis')).width(16).height(16).supportSvg2(true).draggable(false)
+          .colorFilter(this.pluginMenuInk()).accessibilityLevel('no')
+      }.width(PLUGIN_PAGE_MENU_WIDTH).height(30).alignContent(Alignment.Center)
     }
     .key(PLUGIN_PAGE_MENU_ID).id(PLUGIN_PAGE_MENU_ID)
     .width(PLUGIN_PAGE_MENU_WIDTH).height(30).padding(0).borderRadius(Radius.M)
     // token-exempt: 页签同行幽灵图标钮高 30（对齐 sm 分段条内钮）、宽 32；圆角 12 对齐原版控件。
     .backgroundColor(this.hoverPointer && !this.busy && this.primaryHover === 'pluginPageMenu' ?
       $r('app.color.desktop_surface_hover') : Color.Transparent)
-    .enabled(!this.busy).focusable(true).tabIndex(0)
+    .enabled(!this.busy)
     // WebUI `PluginManagerPage.module.css:669-672` `.iconButton:disabled{opacity:.5}`。
     .opacity(this.busy ? 0.5 : 1)
     .focusBox(desktopFocusBox()).focusOnTouch(false)
-    .stateEffect(false).hoverEffect(HoverEffect.None)
+    .hoverEffect(HoverEffect.None)
     .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))
     .onFocus((): void => { this.pluginMenuTriggerFocused = true; })
     .onBlur((): void => { this.pluginMenuTriggerFocused = false; })
@@ -7670,7 +7672,7 @@ export struct DesktopPluginsPane {
       systemMaterial: desktopMenuOptions(Placement.BottomRight).systemMaterial,
       onWillDismiss: this.pluginSecondaryMenuWillDismiss(this.pluginMenuRevision),
       onStateChange: (event: PopupStateChangeParam): void => {
-        if (!event.isVisible && this.pluginMenuOpen) { this.pluginSecondaryMenuDisappeared(); }
+        if (!event.isVisible) { this.pluginSecondaryMenuDisappeared(); }
       } })
     .onHover((isHover: boolean): void => {
       if (isHover && !this.busy) {
@@ -7748,9 +7750,10 @@ export struct DesktopPluginsPane {
     return false;
   }
 
-  /** 弹层已关时，任何新的指针/触摸/按键操作都作废尚未到达的 Esc 回焦复试。 */
+  /** 作废尚未执行的下一帧 Esc 回焦：任何新的指针/触摸/按键、选择、重开、离开页面都调用。 */
   private cancelPluginSecondaryMenuRefocus(): void {
-    if (!this.pluginMenuOpen) { this.pluginSecondaryMenuCancelFocus(); }
+    this.pluginMenuReturnFocus = false;
+    this.pluginMenuRefocusToken++;
   }
 
   /** 触摸/鼠标操作只退出残留键盘可见态，不得反向点亮；同时取消已收起的 Esc 回焦。 */
@@ -7814,6 +7817,7 @@ export struct DesktopPluginsPane {
   private togglePluginSecondaryMenu(): void {
     if (this.busy) { return; }
     this.pluginMenuRevision++;
+    this.cancelPluginSecondaryMenuRefocus();
     this.pluginSecondaryMenuCancelFocus();
     if (this.pluginMenuOpen) {
       this.pluginMenuOpen = false;
@@ -7840,28 +7844,34 @@ export struct DesktopPluginsPane {
   /** 离开页面：作废聚焦 timer 与轮次并清空弹层行态。 */
   private pluginSecondaryMenuInvalidate(): void {
     this.pluginMenuRevision++;
+    this.cancelPluginSecondaryMenuRefocus();
     this.pluginSecondaryMenuCancelFocus();
     this.pluginMenuTriggerFocused = false;
     this.resetPluginMenuKeyboard();
   }
 
-  /** 弹层收起（外点/系统关闭）：仅把仍受控展开的弹层收口并作废回焦；Esc 或 PRESS_BACK 已先收口时不打断其延迟回焦。 */
+  /** 弹层收起（Esc/PRESS_BACK/外点/系统关闭）：收口仍受控的展开态并清行态；仅 Esc/PRESS_BACK 标记的轮次在下一帧回焦触发钮。 */
   private pluginSecondaryMenuDisappeared(): void {
-    if (!this.pluginMenuOpen) { return; }
-    this.pluginMenuOpen = false;
-    this.pluginMenuRevision++;
-    this.pluginSecondaryMenuCancelFocus();
-    this.resetPluginMenuKeyboard();
+    if (this.pluginMenuOpen) {
+      this.pluginMenuOpen = false;
+      this.pluginMenuRevision++;
+      this.pluginSecondaryMenuCancelFocus();
+      this.resetPluginMenuKeyboard();
+    }
+    if (!this.pluginMenuReturnFocus) { return; }
+    this.pluginMenuReturnFocus = false;
+    this.refocusPluginSecondaryMenuTrigger(this.pluginMenuRevision);
   }
 
-  /** Esc 按键与系统 PRESS_BACK 共用：立即收起受控弹层并清行态，再延迟 180ms 回焦二级菜单锚点。 */
+  /** Esc 按键与系统 PRESS_BACK 共用：标记回焦、收起受控弹层并清行态；实际回焦在弹层隐藏回调里下一帧完成。 */
   private dismissPluginSecondaryMenuByEscape(): void {
     if (!this.pluginMenuOpen) { return; }
+    this.cancelPluginSecondaryMenuRefocus();
+    this.pluginMenuReturnFocus = true;
     this.pluginMenuOpen = false;
     this.pluginMenuRevision++;
     this.pluginSecondaryMenuCancelFocus();
     this.resetPluginMenuKeyboard();
-    this.refocusPluginSecondaryMenuTrigger(this.pluginMenuRevision);
   }
 
   /** bindPopup onWillDismiss：仅本轮 PRESS_BACK 复用 Esc 收口并按真实 onFocus 回焦；外点/过期轮次只关不抢焦。 */
@@ -7876,26 +7886,19 @@ export struct DesktopPluginsPane {
   }
 
   /**
-   * Esc/PRESS_BACK 关闭后：先等系统收起动画，再看触发钮真实 onFocus 是否已由官方默认回焦送达；
-   * 未送达才用稳定 id requestFocus 并隔拍复核，最多复试 PLUGIN_MENU_REFOCUS_LIMIT 次；
-   * 过期轮次/已重开/已离开/用户新操作都会取消 timer 或使调用失效。
+   * 弹层隐藏后下一帧把焦点还给触发钮（与本页市场来源菜单同一方式：隐藏回调里 postFrameCallback）：
+   * 此时弹层仍在收尾，稳定 id requestFocus 能送达；等容器销毁后焦点已落到 ContainerModalStack，再请求会静默失效。
+   * 过期轮次 / 已重开 / 已离开 / 用户新操作（token 变化）不抢焦。
    */
-  private refocusPluginSecondaryMenuTrigger(revision: number, attempt: number = 0): void {
-    const delay: number = attempt === 0 ? PLUGIN_MENU_REFOCUS_DELAY_MS : PLUGIN_MENU_REFOCUS_RETRY_MS;
-    let timerId: number = -1;
-    timerId = setTimeout((): void => {
-      if (this.pluginMenuFocusTimer !== timerId) { return; }
-      this.pluginMenuFocusTimer = -1;
-      if (this.pluginMenuOpen || this.pluginMenuRevision !== revision ||
-        !this.active || this.pluginMenuTriggerFocused) { return; }
+  private refocusPluginSecondaryMenuTrigger(revision: number): void {
+    const token: number = this.pluginMenuRefocusToken;
+    this.getUIContext().postFrameCallback(new StartupFrameCallback((): void => {
+      if (token !== this.pluginMenuRefocusToken || this.pluginMenuOpen ||
+        this.pluginMenuRevision !== revision || !this.active) { return; }
       try {
         this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);
       } catch (_) {}
-      if (attempt < PLUGIN_MENU_REFOCUS_LIMIT && !this.pluginMenuTriggerFocused) {
-        this.refocusPluginSecondaryMenuTrigger(revision, attempt + 1);
-      }
-    }, delay);
-    this.pluginMenuFocusTimer = timerId;
+    }));
   }
 
   /** 延迟把焦点落到首个可用行；过期轮次/已关闭/已重开不得覆盖新轮，挂载未就绪时补两次。 */
@@ -7923,6 +7926,7 @@ export struct DesktopPluginsPane {
   /** 点击菜单行：收起受控弹层并作废回焦（选择条目不回焦锚点），再执行原二级页切换动作。 */
   private choosePluginSecondaryMenuItem(item: DesktopSettingsChoiceItem): void {
     this.pluginMenuRevision++;
+    this.cancelPluginSecondaryMenuRefocus();
     this.pluginSecondaryMenuCancelFocus();
     if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }
     this.resetPluginMenuKeyboard();
