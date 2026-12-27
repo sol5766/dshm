@@ -74,7 +74,7 @@ export function judge(src) {
   // ---------- A. 共享 helper 导入 ----------
   for (const [key, rel] of Object.entries(FILES)) {
     const text = src[key] || '';
-    need('A', /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/.test(text),
+    need('A', /import \{ desktopFocusBox(?:, outlineFocusBox)? \} from '\.\/DesktopFocus';/.test(text),
       `${rel}：未从共享 DesktopFocus 导入 desktopFocusBox`);
   }
 
@@ -84,12 +84,12 @@ export function judge(src) {
     if (!text) { problems.push(`[B] 缺少 ${rel}`); continue; }
     const buttons = count(text, /\bButton\(/g);
     const toggles = count(text, /\bToggle\(/g);
-    const box = count(text, /\.focusBox\(desktopFocusBox\(\)\)/g);
+    const box = count(text, /\.focusBox\([^\n]*?(?:desktopFocusBox|outlineFocusBox)\(\)/g);
     const touch = count(text, /\.focusOnTouch\(false\)/g);
     need('B', box >= buttons + toggles,
       `${rel}：focusBox 覆盖不足（Box ${box} < Button ${buttons} + Toggle ${toggles}）`);
     need('B', touch >= box, `${rel}：focusBox 缺少配套 focusOnTouch(false)（Box ${box} vs Touch ${touch}）`);
-    need('B', !/\.focusBox\(\s*\{/.test(text) && !/FocusBoxStyle/.test(text.replace(/\.focusBox\(desktopFocusBox\(\)\)/g, '')),
+    need('B', !/\.focusBox\(\s*\{/.test(text) && !/FocusBoxStyle/.test(text.replace(/\.focusBox\([^\n]*?(?:desktopFocusBox|outlineFocusBox)\(\)/g, '')),
       `${rel}：本地复制 focusBox 几何/取色（应从共享 DesktopFocus 取）`);
   }
 
@@ -166,8 +166,8 @@ export function judge(src) {
   }
 
   for (const [needle, label] of [
-    [".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)\n        .focusBox(desktopFocusBox())", '附件缩略图钮（保留 clip(true).focusOnTouch(false) 相邻链）'],
-    ['.enabled(!this.busy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.removeLabel)', '草稿移除钮'],
+    [".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)\n        .focusBox(this.draftStroke !== undefined ? outlineFocusBox() : desktopFocusBox())", '附件缩略图钮（草稿 tile 按默认 outline-offset:0，消息帧保留共享环）'],
+    ['.enabled(!this.busy).focusOnTouch(false).focusBox(outlineFocusBox()).accessibilityText(this.removeLabel)', '草稿移除钮（默认 outline-offset:0）'],
     ['.focusOnTouch(false).focusBox(desktopFocusBox()).hoverEffect(HoverEffect.None)\n      .onHover((active: boolean): void => {\n        if (direction < 0) { this.hoverLeft = active; } else { this.hoverRight = active; }\n      })', '草稿轨翻页钮'],
     ["desktopImageZoomOut').accessibilityText($r('app.string.desktop_image_zoom_out')).enabled((!!this.attachment?.draftImageSource || this.picture !== undefined) && this.zoom > 1)\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '查看器缩小钮'],
     [".key('desktopImageZoomReset').accessibilityText($r('app.string.desktop_image_zoom_reset'))\n          .focusOnTouch(false).focusBox(desktopFocusBox())", '查看器缩放复位钮'],
@@ -273,7 +273,8 @@ if (isMain) {
       ['picker', (t) => t.replace(".enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())\n      .onClick((): void => { this.drill(id); })", ".enabled(!this.saving && !this.busy).focusOnTouch(false)\n      .onClick((): void => { this.drill(id); })"), /\[C5\]/],
       ['account', (t) => t.replace(".enabled(enabled()).focusOnTouch(false).focusBox(desktopFocusBox())", ".enabled(enabled()).focusOnTouch(false)"), /\[C6\]/],
       ['cloud', (t) => t.replace(".key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT).focusOnTouch(false).focusBox(desktopFocusBox())", ".key('desktopCloudRestore').height(32).fontSize(Fs.COMPACT)"), /\[C7\]/],
-      ['attachments', (t) => t.replace(").clip(true).focusOnTouch(false)\n        .focusBox(desktopFocusBox())", ").clip(true).focusOnTouch(false)"), /\[C8\]/],
+      ['attachments', (t) => t.replace(").clip(true).focusOnTouch(false)\n        .focusBox(this.draftStroke !== undefined ? outlineFocusBox() : desktopFocusBox())", ").clip(true).focusOnTouch(false)"), /\[C8\]/],
+      ['attachments', (t) => t.replace('.focusBox(outlineFocusBox()).accessibilityText(this.removeLabel)', '.focusBox(desktopFocusBox()).accessibilityText(this.removeLabel)'), /\[C8\]/],
       ['artifacts', (t) => t.replace(".padding({ left: 14, right: 18, top: 10, bottom: 10 })\n          .focusOnTouch(false).focusBox(desktopFocusBox())", ".padding({ left: 14, right: 18, top: 10, bottom: 10 })"), /\[C9\]/],
       ['timeline', (t) => t.replace('.key(key).id(key).height(32).layoutWeight(1).focusable(true).tabIndex(this.tab === id ? 0 : -1)', '.key(key).id(key).height(32).layoutWeight(1).focusable(true).tabIndex(0)'), /\[D\]/],
       ['timeline', (t) => t.replace('.focusOnTouch(false).focusBox(desktopFocusBox())\n      .accessibilitySelected(this.tab === id)\n      .onKeyEvent((event: KeyEvent): boolean => this.tabKey(event, id))', '.focusOnTouch(false).focusBox(desktopFocusBox())\n      .accessibilitySelected(this.tab === id)'), /\[B\]|\[D\]/],

@@ -39,6 +39,7 @@ export struct DesktopQueueDock {
   @State private editing: string = '';
   @State private draft: string = '';
   @State private working: boolean = false;
+  @State private editorFocused: boolean = false;
   @State private hoveredAction: string = '';
   private generation: number = 0;
   private composing: boolean = false;
@@ -67,6 +68,7 @@ export struct DesktopQueueDock {
   private cancelEdit(): void {
     this.editing = '';
     this.draft = '';
+    this.editorFocused = false;
     this.composing = false;
   }
 
@@ -157,10 +159,17 @@ export struct DesktopQueueDock {
     Image(icon).width(size).height(size).supportSvg2(true).draggable(false).accessibilityLevel('no')
   }
 
+  // WebUI product icons inherit currentColor；队列坞中单色图标的 currentColor 均为 label-tertiary。
+  @Builder
+  private Glyph(icon: Resource, size: number = 14) {
+    Image(icon).width(size).height(size).supportSvg2(true).draggable(false).accessibilityLevel('no')
+      .colorFilter($r('app.color.desktop_surface_label_tertiary'))
+  }
+
   @Builder
   private Action(icon: Resource, label: Resource, key: string, enabled: boolean, action: () => void) {
     Button({ type: ButtonType.Circle, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-      this.Icon(icon)
+      this.Glyph(icon, 14)
     }.key(key).width(28).height(28).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(label).enabled(enabled && !this.working).onClick(action)
       // QueueDock.module.css:234-238 `.action:hover:not(:disabled)` 取 interactive-bg-hover（desktop_surface_hover）。
@@ -181,10 +190,15 @@ export struct DesktopQueueDock {
   @Builder
   private InlineEdit(id: string) {
     TextArea({ text: this.draft }).key(this.draftKey(id)).id(this.draftKey(id)).layoutWeight(1)
-      .fontSize(Fs.COMPACT).constraintSize({ minHeight: 30, maxHeight: 100 }).padding(5)
+      .fontSize(Fs.COMPACT).constraintSize({ minHeight: 28, maxHeight: 127 })
+      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+      .fontColor($r('app.color.desktop_surface_label_primary'))
       .backgroundColor($r('app.color.workspace_canvas')).borderRadius(Radius.S)
-      // InlineEditor.module.css:10 `border: 0.5px solid var(--dsw-alias-border-l4)`。
-      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+      // InlineEditor.module.css:10 `border: 0.5px solid var(--dsw-alias-border-l4)`；:21-23 聚焦转 business-primary。
+      .border({ width: 0.5, color: this.editorFocused ? $r('app.color.desktop_state_business_primary') :
+        $r('app.color.desktop_hairline_l4') })
+      .onFocus((): void => { this.editorFocused = true; })
+      .onBlur((): void => { this.editorFocused = false; })
       .accessibilityText($r('app.string.desktop_queue_edit')).enabled(!this.working).enterKeyType(EnterKeyType.NEW_LINE)
       .onChange((text: string, preview?: PreviewText): void => {
         this.composing = (preview?.value.length ?? 0) > 0;
@@ -205,7 +219,8 @@ export struct DesktopQueueDock {
       this.Icon(desktopFileTypeIcon(file.name), 16)
       Text(file.name).fontSize(Fs.COMPACT).maxLines(1).flexShrink(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.desktop_surface_label_primary_dimmed'))
-      Text(desktopQueueFileSize(file.bytes)).fontSize(Fs.CAPTION_XS).maxLines(1).fontColor($r('sys.color.font_tertiary'))
+      Text(desktopQueueFileSize(file.bytes)).fontSize(Fs.CAPTION_XS).maxLines(1)
+        .fontColor($r('app.color.desktop_surface_label_tertiary'))
     }.height(24).constraintSize({ minWidth: 74, maxWidth: 180 }).padding({ left: 6, right: 6 })
       // QueueDock.module.css:150-163 `.file`：0.5px border-l1 + radius-sm。
       .borderRadius(Radius.S).border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
@@ -230,7 +245,8 @@ export struct DesktopQueueDock {
 
   @Builder
   private Sending() {
-    Text($r('app.string.desktop_queue_sending')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))
+    Text($r('app.string.desktop_queue_sending')).fontSize(Fs.COMPACT)
+      .fontColor($r('app.color.desktop_surface_label_tertiary'))
       .key('desktopQueueSending').maxLines(1)
       .onAppear((): void => { this.announceSending(); })
   }
@@ -255,7 +271,7 @@ export struct DesktopQueueDock {
   @Builder
   private QueueRow(row: DesktopQueuedPrompt) {
     Row({ space: 10 }) {
-      if (this.rows.length === 1) { this.Icon($r('app.media.dsh_queue_queue_outline'), 16) }
+      if (this.rows.length === 1) { this.Glyph($r('app.media.dsh_queue_queue_outline'), 14) }
       if (this.editing === row.id) {
         this.InlineEdit(row.id)
       } else {
@@ -300,15 +316,15 @@ export struct DesktopQueueDock {
       if (this.rows.length > 1) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Row({ space: 10 }) {
-            this.Icon($r('app.media.dsh_queue_queue_outline'), 16)
+            this.Glyph($r('app.media.dsh_queue_queue_outline'), 14)
             // `.count` 行高 24px（QueueDock.module.css:101），13/24/500；24 取正文行高档。
             Text($r('app.string.desktop_queue_count', this.rows.length)).fontSize(Fs.COMPACT)
               .lineHeight(DESKTOP_TYPE_BODY_LINE).fontWeight(FontWeight.Medium).layoutWeight(1)
             if (!this.listVisible() && this.rows.some((row: DesktopQueuedPrompt): boolean => row.sending === true)) {
               this.Sending()
             }
-            this.Icon(this.listVisible() ? $r('app.media.dsh_queue_chevron_down_outline') :
-              $r('app.media.dsh_queue_chevron_up_outline'))
+            this.Glyph(this.listVisible() ? $r('app.media.dsh_queue_chevron_down_outline') :
+              $r('app.media.dsh_queue_chevron_up_outline'), 14)
           }.width('100%')
         }.key('desktopQueueToggle').width('100%').height(36).padding({ left: 12, right: 12 })
           // `.header` 圆角 radius-md 12（QueueDock.module.css:72）。
@@ -316,7 +332,7 @@ export struct DesktopQueueDock {
           .accessibilityText($r('app.string.desktop_queue_count', this.rows.length))
           .accessibilityStateDescription(this.listVisible() ? $r('app.string.desktop_queue_expanded') :
             $r('app.string.desktop_queue_collapsed'))
-          .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto).fontSize(Fs.SECONDARY)
+          .onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.None).fontSize(Fs.SECONDARY)
       }
       if (this.listVisible()) {
         Scroll() {

@@ -73,6 +73,11 @@ export struct DesktopApprovalCard {
     return this.requestId.length > 0 && !this.submitting;
   }
 
+  /** Button.module.css:18-21 .button:disabled { opacity: 0.4 }。 */
+  private answerOpacity(): number {
+    return this.canAnswer() ? 1 : 0.4;
+  }
+
   private rejectHoverActive(): boolean {
     return this.rejectHovered && this.canAnswer();
   }
@@ -304,13 +309,13 @@ export struct DesktopApprovalCard {
       Scroll() {
         Column({ space: 16 }) {
           Text($r('app.string.desktop_cua_approval_risk_title')).key('desktopCuaApprovalRiskTitle')
-            .width('100%').fontSize(Fs.SECONDARY).lineHeight(24)
+            .width('100%').fontSize(Fs.SUBHEAD).lineHeight(24)
             .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
           ForEach(this.riskParagraphs(), (paragraph: ApprovalRiskParagraph, index: number): void => {
             Column({ space: 16 }) {
               if (paragraph.last) {
                 Divider().key('desktopCuaApprovalRiskDivider').strokeWidth(0.5)
-                  .color($r('app.color.workspace_border')).accessibilityLevel('no')
+                  .color($r('app.color.desktop_hairline_l2')).accessibilityLevel('no')
               }
               Text(paragraph.text).key('desktopCuaApprovalRiskParagraph-' + index).width('100%').fontSize(Fs.COMPACT).lineHeight(20)
                 .fontWeight(paragraph.last ? FontWeight.Medium : FontWeight.Normal)
@@ -348,7 +353,7 @@ export struct DesktopApprovalCard {
           .fontWeight(FontWeight.Medium).fontColor($r('app.color.desktop_state_warn_primary'))
       }.padding({ left: 8, right: 8, top: 1, bottom: 1 }).borderRadius(Radius.PILL)
         .backgroundColor(this.riskTagFill()).alignItems(VerticalAlign.Center)
-    }.key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false)
+    }.key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false).height(28)
       .accessibilityText($r('app.string.desktop_cua_approval_risks'))
       .onHover((hovered: boolean): void => {
         this.riskHovered = hovered;
@@ -401,15 +406,17 @@ export struct DesktopApprovalCard {
                 .objectFit(ImageFit.Contain).draggable(false).accessibilityLevel('no')
             }
             Text(this.application?.subject ?? '').key('desktopCuaApprovalSubject').fontSize(Fs.TITLE_S)
-              .fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))
+              .fontWeight(FontWeight.Bold).fontColor($r('sys.color.font_primary'))
           }.width('100%')
         }
-        Row({ space: 8 }) {
+        // ApprovalPanel.module.css:48-53 .heading：align-items center、flex-wrap wrap、gap 4px 8px，Tag 紧随标题。
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } }) {
           Text(this.reason || $r('app.string.desktop_approval_tool', this.tool))
-            .key('desktopApprovalReason').layoutWeight(1).fontSize(Fs.SUBHEAD).lineHeight(24).fontWeight(FontWeight.Medium)
+            .key('desktopApprovalReason').flexShrink(1).fontSize(Fs.SUBHEAD).lineHeight(24).fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary')).copyOption(CopyOptions.InApp)
           if (this.application?.warns) { this.RiskTrigger() }
-        }.width('100%').alignItems(VerticalAlign.Top)
+        }.width('100%')
         if (this.applicationDetail) {
           Text(this.applicationDetail).key('desktopCuaApprovalDetail').width('100%').fontSize(Fs.COMPACT).lineHeight(20)
             .fontColor($r('sys.color.font_secondary')).copyOption(CopyOptions.InApp)
@@ -441,6 +448,7 @@ export struct DesktopApprovalCard {
         .border({ width: 0.5, radius: 12, color: this.rejectHoverActive() ? Color.Transparent : $r('app.color.desktop_hairline_l3') })
         .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
         .hoverEffect(HoverEffect.None)
+        .opacity(this.answerOpacity())
         .onHover((hovered: boolean): void => {
           this.hoverTransition((): void => { this.rejectHovered = hovered; });
         })
@@ -455,7 +463,7 @@ export struct DesktopApprovalCard {
         .backgroundColor(this.approveFill(this.allowPrimary(), this.allowHovered))
         .border({ width: this.allowPrimary() ? 0 : 0.5, radius: 12, color: $r('app.color.desktop_approval_outline_border') })
         .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
-        .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => {
+        .hoverEffect(HoverEffect.None).opacity(this.answerOpacity()).onHover((hovered: boolean): void => {
           this.hoverTransition((): void => { this.allowHovered = hovered; });
         })
         .onBlur((): void => { this.cancelApprovalKey(); })
@@ -468,7 +476,7 @@ export struct DesktopApprovalCard {
           .constraintSize({ maxWidth: '100%' })
           .fontColor($r('app.color.desktop_approval_primary_ink')).backgroundColor(this.approveFill(true, this.alwaysHovered))
           .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => {
+          .hoverEffect(HoverEffect.None).opacity(this.answerOpacity()).onHover((hovered: boolean): void => {
             this.hoverTransition((): void => { this.alwaysHovered = hovered; });
           })
           .onBlur((): void => { this.cancelApprovalKey(); })

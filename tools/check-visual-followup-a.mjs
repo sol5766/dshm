@@ -206,6 +206,22 @@ export function judge(texts) {
     && approval.includes('@State private riskHovered: boolean = false;')
     && approval.includes('@State private riskPressed: boolean = false;'),
   'DesktopApprovalCard：RiskTrigger 缺 hover/按压状态跟踪');
+  need('C7', approval.includes('private answerOpacity(): number {\n    return this.canAnswer() ? 1 : 0.4;\n  }')
+    && count(approval, '.opacity(this.answerOpacity())') === 3,
+  'DesktopApprovalCard：拒绝/允许/始终允许按钮缺 disabled opacity 0.4（Button.module.css .button:disabled）');
+  need('C8', approval.includes('Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,\n          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } })')
+    && approval.includes(".key('desktopApprovalReason').flexShrink(1)")
+    && approval.includes(".key('desktopApprovalReason').flexShrink(1).fontSize(Fs.SUBHEAD).lineHeight(24)")
+    && !approval.includes(".key('desktopApprovalReason').layoutWeight(1)"),
+  'DesktopApprovalCard：标题行应 flex-wrap + center 对齐（gap 8/4），风险 Tag 紧随标题而非被 layoutWeight 推到右端');
+  need('C9', approval.includes(".key('desktopCuaApprovalRisk').id(this.riskFocusId).padding(0).focusBox(desktopFocusBox()).focusOnTouch(false).height(28)"),
+    'DesktopApprovalCard：风险 Tag 触发钮应保持 Button sm 高度 28（ApprovalWarning.tsx size="sm"）');
+  need('C10', approval.includes(".key('desktopCuaApprovalSubject').fontSize(Fs.TITLE_S)\n              .fontWeight(FontWeight.Bold)"),
+    'DesktopApprovalCard：应用名 strong 应为 16/700（不是 Medium）');
+  need('C11', approval.includes("Text($r('app.string.desktop_cua_approval_risk_title')).key('desktopCuaApprovalRiskTitle')\n            .width('100%').fontSize(Fs.SUBHEAD).lineHeight(24)"),
+    'DesktopApprovalCard：风险弹层标题应为 15/24/500（warningTitle 15px）');
+  need('C12', approval.includes(".color($r('app.color.desktop_hairline_l2')).accessibilityLevel('no')"),
+    'DesktopApprovalCard：风险末段分隔线应 border-l2（desktop_hairline_l2）');
 
   // ---------- D. DesktopGoalBar ----------
   const goal = texts.goal;
@@ -333,6 +349,12 @@ if (isMain) {
       ['approval', (t) => t.replace(".colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", ".accessibilityLevel('no')"), /\[C4\]/],
       ['approval', (t) => t.replace("if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_active'); }", "if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_hover'); }"), /\[C5\]/],
       ['approval', (t) => t.replace('this.riskPressed = event.type === TouchType.Down;', 'this.riskPressed = false;'), /\[C6\]/],
+      ['approval', (t) => t.replace('.opacity(this.answerOpacity())', ''), /\[C7\]/],
+      ['approval', (t) => t.replace('Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,', 'Flex({ wrap: FlexWrap.NoWrap, alignItems: ItemAlign.Center,'), /\[C8\]/],
+      ['approval', (t) => t.replace('.focusOnTouch(false).height(28)', '.focusOnTouch(false)'), /\[C9\]/],
+      ['approval', (t) => t.replace(".fontWeight(FontWeight.Bold).fontColor($r('sys.color.font_primary'))", ".fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))"), /\[C10\]/],
+      ['approval', (t) => t.replace("key('desktopCuaApprovalRiskTitle')\n            .width('100%').fontSize(Fs.SUBHEAD).lineHeight(24)", "key('desktopCuaApprovalRiskTitle')\n            .width('100%').fontSize(Fs.SECONDARY).lineHeight(24)"), /\[C11\]/],
+      ['approval', (t) => t.replace(".color($r('app.color.desktop_hairline_l2')).accessibilityLevel('no')", ".color($r('app.color.workspace_border')).accessibilityLevel('no')"), /\[C12\]/],
       ['goal', (t) => t.replace("import { DESKTOP_TYPE_BODY_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", ''), /\[D1\]/],
       ['goal', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_primary_dimmed')).layoutWeight(1)", ".fontColor($r('sys.color.font_secondary')).layoutWeight(1)"), /\[D2\]/],
       ['goal', (t) => t.replace('Row({ space: 8 }) {\n            this.IconButton($r(\'app.media.dsh_dock_edit\')', 'Row({ space: 10 }) {\n            this.IconButton($r(\'app.media.dsh_dock_edit\')'), /\[D3\]/],

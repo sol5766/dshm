@@ -34,8 +34,10 @@ function contract(input, body) {
     'DESKTOP_TYPE_BODY', 'DESKTOP_TYPE_TABLE_LINE', 'DESKTOP_TYPE_SMALL', 'FILE_META_LINE',
     'desktop_surface_label_primary', 'desktop_surface_label_tertiary', 'desktop_hairline_l2',
     'desktop_surface_layer2', 'desktop_surface_hover_solid', '.width(18).height(18)',
-    'dsh_dock_close_fill', '.width(12).height(12)', 'desktop_attachment_remove_ink',
+    'dsh_dock_close_fill', '.width(12).height(12)', 'desktop_attachment_remove_fill', 'desktop_attachment_remove_ink',
     'this.picture === undefined ? 6 : 4', '!this.hovered && !this.focused',
+    '.backgroundColor($r(\'app.color.desktop_attachment_remove_fill\')).hoverEffect(HoverEffect.None)',
+    '.focusBox(outlineFocusBox())',
     'motionDuration(200', '.enabled(!this.busy)', 'this.onRemove(this.receiptId)',
     'this.focused = true', 'this.focused = false', ".scrollBar(BarState.Off)",
     'maxEdge: 64', "messageGallery: 'tile'", 'onOpen: this.onOpen'
@@ -50,6 +52,13 @@ function contractThumbnail(input) {
   assert.match(glyph, /\.colorFilter\(\$r\('app\.color\.desktop_state_error_primary'\)\)/);
   assert.match(glyph, /\.accessibilityLevel\('no'\)/);
   assert.ok(input.includes('.opacity(this.thumbnailFailed ? 0.4 : 1)'), 'the failed picture dims to 0.4');
+  // ComposerAttachments.module.css .thumbnail 没有 hover 视觉；草稿 tile 的 focus-visible 无 outline-offset（0），
+  // ArkUI Auto 会叠系统高亮、desktopFocusBox 会把 2px 环压进 64vp 缩略图内缘。
+  assert.ok(input.includes(".focusBox(this.draftStroke !== undefined ? outlineFocusBox() : desktopFocusBox())"),
+    'draft tile focus ring uses outline offset 0 while message frames keep the shared ring');
+  assert.ok(input.includes('.onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.None)'),
+    'thumbnail suppresses ArkUI Auto hover highlight to match WebUI');
+  assert.ok(!input.includes('.hoverEffect(HoverEffect.Auto)'), 'thumbnail must not add a system hover wash');
   assert.ok(input.includes(
     "if (this.thumbnailFailed) { return $r('app.color.desktop_state_error_primary'); }"), 'the failed thumbnail stroke is the error colour');
   // MessageImage.module.css:26-28 / ComposerAttachments.module.css:20-22：帧底 interactive-bg-hover，
@@ -680,6 +689,8 @@ function composerQuoteHoverBehavior(source = pane, quiet = false) {
   if (!quiet) console.log('PASS quote preview: no background, business-primary text, 16vp overlay marks swap on hover/focus and stay close on hover:none via hoverPointer');
 }
 
+assert.ok(cards.includes("import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';"),
+  'attachment component imports the shared outline focus box helper');
 contract(composer, card);
 composerChipBehavior(draftEditor);
 composerQuoteHoverBehavior();
@@ -697,6 +708,9 @@ if (process.argv.includes('--self-test')) {
   for (const [before, after] of [
     ['bottom: 6', 'bottom: 12'], ['.margin({ bottom: 12 })', ''], ['.margin({ top: 12 })', ''],
     ['.width(240)', '.width(138)'], ['.width(28)', '.width(16)'], ['!this.focused', 'true'],
+    ['.focusBox(outlineFocusBox())', '.focusBox(desktopFocusBox())'],
+    ['.backgroundColor($r(\'app.color.desktop_attachment_remove_fill\')).hoverEffect(HoverEffect.None)',
+      '.backgroundColor($r(\'app.color.desktop_attachment_remove_fill\')).hoverEffect(HoverEffect.Auto)'],
     ['dark: this.sessionPanelDark()', ''],
     ["'conversation.input.attachments', area", "'wrong', area"]
   ]) assert.throws(() => contract(composer.replace(before, after), card.replace(before, after)), assert.AssertionError);
@@ -708,6 +722,8 @@ if (process.argv.includes('--self-test')) {
     [".backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)",
       ".backgroundColor($r('app.color.workspace_panel')).clip(true).focusOnTouch(false)"],
     ['.opacity(this.thumbnailFailed ? 0.4 : 1)', '.opacity(1)'],
+    ['.focusBox(this.draftStroke !== undefined ? outlineFocusBox() : desktopFocusBox())', '.focusBox(desktopFocusBox())'],
+    ['.onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.None)', '.onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.Auto)'],
     ['app.media.dsh_browser_refresh_outline', 'app.media.dsh_dock_close_fill'],
     ['.width(16).height(16)', '.width(20).height(20)'],
     [".colorFilter($r('app.color.desktop_state_error_primary'))", '.colorFilter($r(\'app.color.workspace_border\'))'],

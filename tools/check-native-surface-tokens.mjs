@@ -82,6 +82,7 @@ const FILES = {
   modelPicker: 'entry/src/main/ets/desktop/DesktopModelPicker.ets',
   voiceInput: 'entry/src/main/ets/desktop/DesktopVoiceInput.ets',
   queueDock: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
+  todoDock: 'entry/src/main/ets/desktop/DesktopTodoDock.ets',
   contextMeter: 'entry/src/main/ets/desktop/DesktopContextMeter.ets',
   fileCard: 'entry/src/main/ets/desktop/DesktopMessageFileCard.ets',
   markdownRenderer: 'entry/src/main/ets/view/MarkdownRenderer.ets',
@@ -1265,6 +1266,48 @@ function checkMarkdownTableBorder(texts, problems) {
   }
 }
 
+/** 判据 26：输入区待办面板（DesktopTodoDock）对齐 TodoPanel.tsx / TodoPanel.module.css。
+ *
+ * .root 菜单回退底取 --dsw-specific-menu；.header 无 hover 底色、图标/摘要/加载态
+ * 取 label-tertiary；标题 label-primary，行 label-secondary；.list 无渐隐边，标题/摘要/
+ * 行文本单行省略，16px 状态槽 + 10px 间距，保留 6/12 内边距、180 上限与焦点/展开契约。
+ */
+function checkTodoPanel(texts, problems) {
+  const rel = FILES.todoDock;
+  const text = texts.todoDock;
+  if (text.length === 0) return;
+  const need = (cond, msg) => { if (!cond) problems.push(`✗ ${rel}：${msg}`); };
+  need(text.includes('.hoverEffect(HoverEffect.None)')
+    && !text.includes('.hoverEffect(HoverEffect.Auto)')
+    && !text.includes('.hoverEffect(HoverEffect.Highlight)'),
+    '头部开关未关闭系统 hover 高亮（WebUI .header 无 hover 底，应 HoverEffect.None）');
+  need((text.match(/app\.color\.desktop_surface_label_tertiary/g) ?? []).length === 4
+    && !/sys\.color\.font_(?:primary|secondary|tertiary)/.test(text),
+    '图标/摘要/加载态未统一取 desktop_surface_label_tertiary（或仍用系统字体色）');
+  need(/Text\(\$r\('app\.string\.desktop_todo_title'\)\)[\s\S]*?\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/.test(text),
+    '标题未取 desktop_surface_label_primary');
+  need(/Text\(this\.progressLabel\(\)\)[\s\S]*?\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(text),
+    '进度摘要未取 desktop_surface_label_tertiary');
+  need(/Text\(item\.content\)[\s\S]*?\.fontColor\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/.test(text),
+    '待办行文字未取 desktop_surface_label_secondary');
+  need(/this\.dockMaterial === undefined\s*\?\s*\$r\('app\.color\.desktop_surface_menu_fill'\)\s*:\s*Color\.Transparent/.test(text)
+    && !text.includes('app.color.workspace_panel'),
+    '面板回退底未取 desktop_surface_menu_fill（--dsw-specific-menu）');
+  need(!text.includes('.fadingEdge(true)'), '列表启用了 WebUI .list 不存在的渐隐边');
+  need(text.includes('Column({ space: 8 })') && text.includes('Row({ space: 10 })')
+    && text.includes('.padding({ top: 6, bottom: 6, left: 12, right: 12 })')
+    && text.includes('.constraintSize({ maxHeight: 180 })'),
+    '列表间距/内边距/180 高度上限偏离 TodoPanel.module.css');
+  need((text.match(/\.maxLines\(1\)\.textOverflow\(\{ overflow: TextOverflow\.Ellipsis \}\)/g) ?? []).length >= 2,
+    '摘要或待办行未单行省略');
+  need(text.includes('Circle({ width: 6, height: 6 })') && text.includes('app.color.desktop_todo_done')
+    && text.includes('app.color.desktop_todo_idle') && text.includes('.width(16).height(16)'),
+    '状态圆点/16px 状态槽偏离 StateDot 与 .glyph');
+  need(text.includes('.focusBox(desktopFocusBox())') && text.includes('.accessibilitySelected(this.expanded)')
+    && text.includes('.onClick((): void => { this.expanded = !this.expanded; })'),
+    '头部焦点/展开语义丢失');
+}
+
 /** 跑全部判据，返回问题字符串数组；空数组即通过。 */
 function judge(root) {
   const { texts, problems } = loadSources(root);
@@ -1296,6 +1339,7 @@ function judge(root) {
   checkDockTabTypography(texts, problems);
   checkMarkdownInlineCode(texts, problems);
   checkMarkdownTableBorder(texts, problems);
+  checkTodoPanel(texts, problems);
   return problems;
 }
 
@@ -1879,6 +1923,34 @@ function selfTest(sourceRoot) {
       fileKey: 'darkTokens',
       mutate: (text) => text.replace(
         /\s*\{\s*"name":\s*"desktop_plugin_toolbar_hover",\s*"value":\s*"[^"]+"\s*,?\}/, ''),
+    },
+    {
+      name: '60 待办头部回退系统 hover 高亮（Auto）',
+      fileKey: 'todoDock',
+      mutate: (text) => text.replace('.hoverEffect(HoverEffect.None)', '.hoverEffect(HoverEffect.Auto)'),
+    },
+    {
+      name: '61 待办图标/摘要改回次级色',
+      fileKey: 'todoDock',
+      mutate: (text) => text.replaceAll('desktop_surface_label_tertiary', 'desktop_surface_label_secondary'),
+    },
+    {
+      name: '62 待办面板回退底改回 workspace_panel',
+      fileKey: 'todoDock',
+      mutate: (text) => text.replaceAll('desktop_surface_menu_fill', 'workspace_panel'),
+    },
+    {
+      name: '63 待办列表恢复渐隐边',
+      fileKey: 'todoDock',
+      mutate: (text) => text.replace('.scrollBar(BarState.Auto).align(Alignment.TopStart)',
+        '.fadingEdge(true)\n      .scrollBar(BarState.Auto).align(Alignment.TopStart)'),
+    },
+    {
+      name: '64 待办行文字回退系统次要色',
+      fileKey: 'todoDock',
+      mutate: (text) => text.replace(
+        /(Text\(item\.content\)[\s\S]*?\.fontColor\(\$r\(')app\.color\.desktop_surface_label_secondary('\)\))/,
+        "$1sys.color.font_secondary$2"),
     },
   ];
 

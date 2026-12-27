@@ -32,6 +32,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 export const FILES = {
   queue: 'entry/src/main/ets/desktop/DesktopQueueDock.ets',
+  attachments: 'entry/src/main/ets/desktop/DesktopAttachments.ets',
   toast: 'entry/src/main/ets/desktop/DesktopSessionFeedbackToast.ets',
   baseColors: 'entry/src/main/resources/base/element/color.json',
   darkColors: 'entry/src/main/resources/dark/element/color.json',
@@ -62,7 +63,7 @@ function colorValue(text, name) {
 
 export function judge(sources) {
   const problems = [];
-  const { queue, toast, baseColors, darkColors, baseSurface, darkSurface } = sources;
+  const { queue, attachments, toast, baseColors, darkColors, baseSurface, darkSurface } = sources;
 
   /* ── 1. QueueDock 面板：顶部 16、0.5 border-l1 ── */
   const panelRadius = /\.borderRadius\(\{ topLeft: Radius\.L, topRight: Radius\.L,\s*bottomLeft: this\.attached \? 0 : Radius\.L, bottomRight: this\.attached \? 0 : Radius\.L \}\)/;
@@ -116,18 +117,52 @@ export function judge(sources) {
     }
   }
 
-  /* ── 4. 行内编辑器：0.5 border-l4（InlineEditor.module.css:10），保留交互与无障碍 ── */
+  /* ── 4. 行内编辑器：min 28 / max 127 / padding 3 8 / 0.5 border-l4（聚焦转 business-primary） ── */
   const editor = sliceUntil(queue, 'private InlineEdit(id: string) {', ['\n    Row({ space: 8 }) {']);
   if (editor.length === 0) {
     problems.push('找不到 QueueDock.InlineEdit');
   } else {
-    if (!/\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l4'\) \}\)/.test(editor)) {
-      problems.push('行内编辑器描边不是 0.5px border-l4（InlineEditor.module.css:10）');
+    if (!/\.constraintSize\(\{ minHeight: 28, maxHeight: 127 \}\)/.test(editor) ||
+      !/\.padding\(\{ left: 8, right: 8, top: 3, bottom: 3 \}\)/.test(editor)) {
+      problems.push('行内编辑器度量不是 min 28 / max 127 / padding 3 8（InlineEditor.module.css:5-9）');
+    }
+    if (!/\.border\(\{ width: 0\.5, color: this\.editorFocused \? \$r\('app\.color\.desktop_state_business_primary'\) :\s*\n\s*\$r\('app\.color\.desktop_hairline_l4'\) \}\)/.test(editor)) {
+      problems.push('行内编辑器描边不是非聚焦 border-l4、聚焦 state-business-primary（InlineEditor.module.css:10,21-23）');
+    }
+    if (!/\.onFocus\(\(\): void => \{ this\.editorFocused = true; \}\)/.test(editor) ||
+      !/\.onBlur\(\(\): void => \{ this\.editorFocused = false; \}\)/.test(editor) ||
+      !/@State private editorFocused: boolean = false;/.test(queue)) {
+      problems.push('行内编辑器聚焦态没有驱动描边颜色');
     }
     if (!/\.accessibilityText\(\$r\('app\.string\.desktop_queue_edit'\)\)/.test(editor) ||
       !/\.onKeyPreIme\(\(event: KeyEvent\): boolean => this\.editKey\(id, event\)\)/.test(editor)) {
       problems.push('行内编辑器无障碍名或键盘处理被移除');
     }
+  }
+
+  /* ── 4b. 单色图标：currentColor=label-tertiary / 14px（QueueDock.module.css:88-111,219-232；图标默认 14） ── */
+  const glyph = sliceUntil(queue, 'private Glyph(icon: Resource', ['\n  @Builder']);
+  if (glyph.length === 0 || !/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(glyph) ||
+    !/\.width\(size\)\.height\(size\)/.test(glyph)) {
+    problems.push('队列坞单色图标未按 label-tertiary 着色或尺寸未参数化');
+  }
+  if (/this\.Icon\(\$r\('app\.media\.dsh_queue_/.test(queue)) {
+    problems.push('队列坞队列/箭头图标仍走 16px 不着色的 Icon（应走 14px Glyph）');
+  }
+  if (!queue.includes("this.Glyph($r('app.media.dsh_queue_queue_outline'), 14)") ||
+    !queue.includes("this.Glyph(this.listVisible() ? $r('app.media.dsh_queue_chevron_down_outline') :\n              $r('app.media.dsh_queue_chevron_up_outline'), 14)")) {
+    problems.push('队列坞前导/展开箭头不是 14px 单色图标（QueueDock.module.css:88-111）');
+  }
+
+  /* ── 4c. 缩略图：0.5 border-l1 + bg-base（仅 QueueDock compactPreview 使用） ── */
+  const compact = sliceUntil(attachments, 'if (this.compactPreview) {', ['\n    } else {']);
+  if (compact.length === 0 ||
+    !/\.border\(\{ width: 0\.5, color: \$r\('app\.color\.desktop_hairline_l1'\) \}\)/.test(compact) ||
+    !/\.backgroundColor\(\$r\('app\.color\.workspace_canvas'\)\)\.clip\(true\)/.test(compact)) {
+    problems.push('队列缩略图不是 0.5px border-l1 + bg-base（QueueDock.module.css:188-195）');
+  }
+  if (/workspace_border|workspace_panel/.test(compact)) {
+    problems.push('队列缩略图仍用 workspace_border / workspace_panel');
   }
 
   /* ── 5. 预览墨色：label-primary-dimmed，保留省略号 ── */
@@ -148,6 +183,16 @@ export function judge(sources) {
   }
   if (/sys\.color\.font_secondary/.test(queue)) {
     problems.push('QueueDock 仍用 sys.color.font_secondary（预览/文件名应为 label-primary-dimmed）');
+  }
+  if (/sys\.color\.font_tertiary/.test(queue)) {
+    problems.push('QueueDock 仍用系统 font_tertiary（状态/文件大小应为 desktop_surface_label_tertiary）');
+  }
+  if (!/Text\(\$r\('app\.string\.desktop_queue_sending'\)\)\.fontSize\(Fs\.COMPACT\)\s*\n\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(queue) ||
+    !/Text\(desktopQueueFileSize\(file\.bytes\)\)\.fontSize\(Fs\.CAPTION_XS\)\.maxLines\(1\)\s*\n\s*\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/.test(queue)) {
+    problems.push('队列发送态/文件大小墨色不是 label-tertiary（QueueDock.module.css:181-186,212-217）');
+  }
+  if (!/\.onClick\(\(\): void => \{ this\.expanded = !this\.expanded; \}\)\.hoverEffect\(HoverEffect\.None\)/.test(queue)) {
+    problems.push('队列坞头部未关闭系统 hover 高亮（QueueDock.module.css 头部无 :hover 视觉）');
   }
 
   /* ── 6. 保留交互/无障碍/度量（不回退） ── */
@@ -265,6 +310,7 @@ export function judge(sources) {
 export function loadSources(root = ROOT) {
   return {
     queue: readFileSync(join(root, FILES.queue), 'utf8'),
+    attachments: readFileSync(join(root, FILES.attachments), 'utf8'),
     toast: readFileSync(join(root, FILES.toast), 'utf8'),
     baseColors: readFileSync(join(root, FILES.baseColors), 'utf8'),
     darkColors: readFileSync(join(root, FILES.darkColors), 'utf8'),
@@ -302,9 +348,24 @@ function selfTest(sources) {
     ['附件文件名回旧名 desktop_label_primary_dimmed', () => mutate(sources, 'queue',
       ".fontColor($r('app.color.desktop_surface_label_primary_dimmed'))",
       ".fontColor($r('app.color.desktop_label_primary_dimmed'))")],
-    ['行内编辑器描边回 workspace_border', () => mutate(sources, 'queue',
-      ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })",
-      ".border({ width: 0.5, color: $r('app.color.workspace_border') })")],
+    ['行内编辑器描边丢聚焦色', () => mutate(sources, 'queue',
+      ".border({ width: 0.5, color: this.editorFocused ? $r('app.color.desktop_state_business_primary') :\n        $r('app.color.desktop_hairline_l4') })",
+      ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })")],
+    ['行内编辑器度量回 30/100/5', () => mutate(sources, 'queue',
+      '.constraintSize({ minHeight: 28, maxHeight: 127 })',
+      '.constraintSize({ minHeight: 30, maxHeight: 100 })')],
+    ['队列单色图标丢 label-tertiary 着色', () => mutate(sources, 'queue',
+      ".colorFilter($r('app.color.desktop_surface_label_tertiary'))",
+      ".colorFilter($r('app.color.workspace_border'))")],
+    ['队列头部回系统 hover 高亮', () => mutate(sources, 'queue',
+      '.onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.None)',
+      '.onClick((): void => { this.expanded = !this.expanded; }).hoverEffect(HoverEffect.Auto)')],
+    ['发送态/文件大小回系统 font_tertiary', () => mutate(sources, 'queue',
+      "Text($r('app.string.desktop_queue_sending')).fontSize(Fs.COMPACT)\n      .fontColor($r('app.color.desktop_surface_label_tertiary'))",
+      "Text($r('app.string.desktop_queue_sending')).fontSize(Fs.COMPACT).fontColor($r('sys.color.font_tertiary'))")],
+    ['队列缩略图回 workspace_border/workspace_panel', () => mutate(sources, 'attachments',
+      ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })\n        .backgroundColor($r('app.color.workspace_canvas')).clip(true)",
+      ".border({ width: 0.5, color: $r('app.color.workspace_border') })\n        .backgroundColor($r('app.color.workspace_panel')).clip(true)")],
     ['行高回 32', () => mutate(sources, 'queue',
       ".constraintSize({ minHeight: 36 }).padding({ left: 12, right: 5, top: 4, bottom: 4 })",
       ".constraintSize({ minHeight: 32 }).padding({ left: 12, right: 5, top: 4, bottom: 4 })")],

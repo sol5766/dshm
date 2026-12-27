@@ -16,7 +16,7 @@ import { StartupFrameCallback } from '../common/DesktopStartup';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
   DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_BODY, DESKTOP_TYPE_SMALL, DESKTOP_TYPE_TABLE_LINE }
   from './DesktopSurfaceTokens';
-import { desktopFocusBox } from './DesktopFocus';
+import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 
 // ComposerAttachments.module.css:61 — .progressTrack / .progressBar share `border-radius: 1px`; the radius scale has
@@ -420,8 +420,9 @@ export struct DesktopAttachmentThumbnail {
       Stack() {
         this.Picture()
       }.key(this.nodeKey).width(24).height(24).borderRadius(DESKTOP_RADIUS_XS)
-        .border({ width: 0.5, color: $r('app.color.workspace_border') })
-        .backgroundColor($r('app.color.workspace_panel')).clip(true)
+        // QueueDock.module.css:188-195 `.thumb`：0.5px border-l1 + bg-base（workspace_canvas）。
+        .border({ width: 0.5, color: $r('app.color.desktop_hairline_l1') })
+        .backgroundColor($r('app.color.workspace_canvas')).clip(true)
         .accessibilityText($r('app.string.desktop_queue_image'))
         .onVisibleAreaChange([0.01], (visible: boolean): void => { this.thumbnailVisibility(visible); })
     } else {
@@ -443,14 +444,14 @@ export struct DesktopAttachmentThumbnail {
           color: this.frameStroke() })
         // ComposerAttachments.module.css:22 与 MessageImage.module.css:28 的帧底都是 interactive-bg-hover。
         .backgroundColor($r('app.color.desktop_surface_hover')).clip(true).focusOnTouch(false)
-        .focusBox(desktopFocusBox())
+        .focusBox(this.draftStroke !== undefined ? outlineFocusBox() : desktopFocusBox())
         .accessibilityText(this.thumbnailAccessibilityLabel())
         .onVisibleAreaChange([0.01], (visible: boolean): void => { this.thumbnailVisibility(visible); })
         .onMouse((event: MouseEvent): void => { this.imageMenu.mouse(event, this.imageOwner(), this.extent(false)); })
         .onKeyEvent((event: KeyEvent): boolean => this.imageMenu.keyboard(event, this.imageOwner()))
         .bindContextMenu(this.imageMenu.anchor !== undefined, DesktopAttachmentContextMenu(this.imageMenu),
           this.imageMenu.options(this.getUIContext()))
-        .onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.Auto)
+        .onClick((): void => { this.activate(); }).hoverEffect(HoverEffect.None)
     }
   }
 }
@@ -520,7 +521,7 @@ export struct DesktopDraftAttachmentCard {
         .backgroundColor($r('app.color.desktop_attachment_remove_fill')).hoverEffect(HoverEffect.None)
         .opacity(this.hoverPointer && !this.hovered && !this.focused ? 0 : 1)
         .animation({ duration: motionDuration(200, this.getUIContext().getHostContext()), curve: Curve.EaseInOut })
-        .enabled(!this.busy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.removeLabel)
+        .enabled(!this.busy).focusOnTouch(false).focusBox(outlineFocusBox()).accessibilityText(this.removeLabel)
         .onFocus((): void => { this.focused = true; })
         .onBlur((): void => { this.focused = false; })
         .onClick((): void => { if (!this.busy) { this.onRemove(this.receiptId); } })
