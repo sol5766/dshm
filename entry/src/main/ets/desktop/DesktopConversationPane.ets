@@ -5608,7 +5608,7 @@ export struct DesktopConversationPane {
 
   @Builder
   private TeamCommand(row: DesktopCommandRecord, ownerId: string) {
-    Column({ space: 6 }) {
+    Column() {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Row({ space: 8 }) {
           Image($r('app.media.dsh_team_users_outline')).width(14).height(14).supportSvg2(true).accessibilityLevel('no')
@@ -5630,7 +5630,7 @@ export struct DesktopConversationPane {
               .rotate({ angle: this.expandedTeamCommands.includes(row.id) ? 180 : 0 }).accessibilityLevel('no')
           }
         }.width('100%')
-      }.key('desktopTeamCommand-' + row.id).width('100%').height(32).padding({ left: 0, right: 0 })
+      }.key('desktopTeamCommand-' + row.id).width('100%').height(24).padding({ left: 0, right: 0 })
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilitySelected(this.expandedTeamCommands.includes(row.id)).onClick((): void => {
           const current = this.liveTranscriptCommand(ownerId, row);

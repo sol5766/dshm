@@ -3190,7 +3190,7 @@ export struct DesktopFilesPane {
             Button($r('app.string.desktop_file_preview_system'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
               .key('desktopWorkbookOpenSystem').focusBox(desktopFocusBox()).focusOnTouch(false).onClick((): void => {
                 if (this.selected !== undefined) { this.openSystem(this.selected); }
-              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+              }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
           }
           if (this.preview !== undefined && (this.preview.kind !== PreviewKind.MARKDOWN || this.rawMarkdown)) {
             Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {

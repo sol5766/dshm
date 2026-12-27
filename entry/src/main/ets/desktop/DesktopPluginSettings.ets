@@ -88,6 +88,7 @@ export struct DesktopPluginSettings {
   @State private providerFocusField: string = '';
   @State private billingHoverField: string = '';
   @State private billingFocusField: string = '';
+  @State private billingRevertHoverField: string = '';
   @State private defaultModelHover: boolean = false;
   @State private defaultModelFocused: boolean = false;
   @State private legacyKeyFocused: boolean = false;
@@ -1304,11 +1305,11 @@ export struct DesktopPluginSettings {
       }
       if (capability === 'search' && this.showsWebSearchGuide()) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22)
-            // WebUI `WebSearchCard.module.css:141-148` `.link{color:var(--dsw-alias-link)}` = #4176E6/#7AAAFF。
+          Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.CAPTION).lineHeight(18)
+            // WebUI `WebSearchCard.module.css:141-148` `.link` 在 `.hint`（12/1.5）内继承 12/18，颜色 alias-link = #4176E6/#7AAAFF。
             .fontColor($r('app.color.desktop_state_business_primary'))
             .decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })
-        }.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)
+        }.key('pluginSettingWebSearchGuide').height(18).padding(0).backgroundColor(Color.Transparent)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })
           .onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.None)
@@ -1387,15 +1388,24 @@ export struct DesktopPluginSettings {
             if (this.billingFocusField === capability) { this.billingFocusField = ''; }
           })
           .bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))
-          .hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY).width('100%')
+          .hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.COMPACT).width('100%')
         if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&
           this.foundEdit(WEB_API_SETTINGS, capability + 'Billing') !== undefined) {
           Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
+            .fontSize(Fs.CAPTION)
+            .fontColor(this.billingRevertHoverField === capability ?
+              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+            .opacity(1)
+            .backgroundColor(Color.Transparent).stateEffect(false)
+            .onHover((hovered: boolean): void => {
+              if (hovered) { this.billingRevertHoverField = capability; }
+              else if (this.billingRevertHoverField === capability) { this.billingRevertHoverField = ''; }
+            })
             .onClick((): void => {
               this.stage(WEB_API_SETTINGS, capability + 'Billing',
                 desktopPluginField(this.document(WEB_API_SETTINGS), capability + 'Billing'));
-            }).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M).height(36).fontSize(Fs.SECONDARY)
+            }).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)
         }
       }.width('100%')
       // 同 `.hint`：12/1.5（18）、`label-tertiary`（fields.module.css:148-153）。

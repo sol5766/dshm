@@ -752,6 +752,17 @@ export const EXEMPTIONS = [
   }
 ];
 
+const LINK_IDS = '.key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)';
+const LINK_LABEL_STYLE = '.labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })';
+const LINK_FOCUS_A11Y = '.focusBox(desktopFocusBox()).focusOnTouch(false) .accessibilityText(this.labelOf(this.item)) .accessibilityDescription(this.linkValueLabel()) .accessibilitySelected(this.linkPickerOpen)';
+const LINK_ENABLED = '.enabled(this.linkWritable()).focusable(true).tabIndex(0)';
+const LINK_CLICK = '.onClick((): void => { this.toggleLinkPicker(false); })';
+const LINK_KEY = '.onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))';
+const LINK_POPUP = '.bindPopup(this.linkPickerOpen, this.linkPopupOptions())';
+const LINK_POPUP_NORMAL = LINK_POPUP + '.type(ButtonType.Normal)';
+const LINK_HOVER_NONE = '.hoverEffect(HoverEffect.None)';
+const LINK_ACTION_TAIL = `${LINK_CLICK} ${LINK_KEY} ${LINK_POPUP}`;
+
 /** 改动文件代表链保留锁（含 R33-1 兼容锚点保留）。 */
 export const STATE_LOCKS = [
   {
@@ -997,7 +1008,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/view/SettingRow.ets",
     "label": "R34-1 形状类型小改保留 #48",
-    "snippet": "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID) .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M) .backgroundColor(this.selectorFill()).stateEffect(false) .onHover((hovered: boolean): void => { this.selectorHover(hovered); })"
+    "snippet": "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) " + LINK_IDS + " .height(36).padding({ left: 14, right: 38 }).borderRadius(Radius.M) .backgroundColor(this.selectorFill()).stateEffect(false) .onHover((hovered: boolean): void => { this.selectorHover(hovered); }) .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal).fontColor($r('sys.color.font_primary')) " + LINK_LABEL_STYLE + " " + LINK_FOCUS_A11Y + " " + LINK_ENABLED + " " + LINK_ACTION_TAIL + LINK_HOVER_NONE
   },
   {
     "file": "phone/src/main/ets/pages/WebApp.ets",
@@ -1107,7 +1118,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/view/SettingRow.ets",
     "label": "链接打开方式行按钮链式 Normal 保留（锚点兼容）",
-    "snippet": "Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL }) .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID) .fontSize(Fs.SECONDARY) .enabled(this.linkWritable()).focusable(true).tabIndex(0) .focusBox(desktopFocusBox()).focusOnTouch(false) .accessibilityText(this.labelOf(this.item)) .accessibilityDescription(this.linkValueLabel()) .accessibilitySelected(this.linkPickerOpen) .onClick((): void => { this.toggleLinkPicker(false); }) .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event)) .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal)"
+    "snippet": "Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL }) " + LINK_IDS + " .fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal) .fontColor(this.linkWritable() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary')) " + LINK_LABEL_STYLE + " .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M) .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') }) .backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined) .systemMaterial(this.rowMaterial).opacity(1) " + LINK_ENABLED + " " + LINK_FOCUS_A11Y + " " + LINK_ACTION_TAIL + ".type(ButtonType.Normal)" + LINK_HOVER_NONE
   },
   {
     "file": "entry/src/main/ets/view/DesktopPiAiAddProfile.ets",
@@ -1689,6 +1700,13 @@ function replaceOnce(text, needle, replacement) {
   return text.slice(0, i) + replacement + text.slice(i + needle.length);
 }
 
+function replaceOnceWs(text, needle, replacement) {
+  const re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'));
+  const m = re.exec(text);
+  if (!m) throw new Error(`self-test 锚点未命中：${needle.slice(0, 100)}`);
+  return text.slice(0, m.index) + replacement + text.slice(m.index + m[0].length);
+}
+
 function withFile(sources, file, mutate) {
   return { ...sources, [file]: mutate(sources[file]) };
 }
@@ -1892,6 +1910,66 @@ export function selfTest(base) {
         checkedFiles: d.checkedFiles,
       }),
     },
+    {
+      name: '链接选择框退化：PreferenceRow 链接选择框去掉 type: ButtonType.Normal',
+      expect: /\[CAPSULE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnceWs(s,
+          "Button(this.linkValueLabel(), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })",
+          "Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.NORMAL })")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: '链接选择框交互丢失：PreferenceRow 链接选择框去掉 onKeyPreIme 键盘处理',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnceWs(s,
+          `${LINK_CLICK} ${LINK_KEY} ${LINK_POPUP}${LINK_HOVER_NONE}`,
+          `${LINK_CLICK} ${LINK_POPUP}${LINK_HOVER_NONE}`)),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: '链接选择框交互丢失：PreferenceRow 链接选择框禁用条件被改成恒 true',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnceWs(s,
+          '.enabled(this.linkWritable()).focusable(true).tabIndex(0)',
+          '.enabled(true).focusable(true).tabIndex(0)')),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: '链接按钮新样式回退：非偏好行链接按钮字号 COMPACT 退回 SECONDARY',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnceWs(s,
+          "Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL }) " + LINK_IDS + " .fontSize(Fs.COMPACT)",
+          "Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL }) " + LINK_IDS + " .fontSize(Fs.SECONDARY)")),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: '链接按钮交互丢失：非偏好行链接按钮去掉 onKeyPreIme 键盘处理',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnceWs(s,
+          `${LINK_CLICK} ${LINK_KEY} ${LINK_POPUP_NORMAL}${LINK_HOVER_NONE}`,
+          `${LINK_CLICK} ${LINK_POPUP_NORMAL}${LINK_HOVER_NONE}`)),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
+    {
+      name: '链接按钮新样式改动：非偏好行链接按钮 hoverEffect 改回 Auto',
+      expect: /\[STATE\]/,
+      mutate: (d) => ({
+        sources: withFile(d.sources, 'entry/src/main/ets/view/SettingRow.ets', (s) => replaceOnceWs(s,
+          `${LINK_POPUP_NORMAL}${LINK_HOVER_NONE}`,
+          `${LINK_POPUP_NORMAL}.hoverEffect(HoverEffect.Auto)`)),
+        checkedFiles: d.checkedFiles,
+      }),
+    },
   ];
 
   const baseline = evaluate(base.sources, base.checkedFiles);
@@ -1900,6 +1978,7 @@ export function selfTest(base) {
     for (const f of baseline.fails.slice(0, 20)) console.error('  ' + f);
     return false;
   }
+  selfTest.armCount = arms.length;
   let ok = true;
   for (const arm of arms) {
     const { sources, checkedFiles } = arm.mutate(base);
@@ -1920,7 +1999,7 @@ if (isMain) {
   const base = load();
   if (process.argv.includes('--self-test')) {
     const ok = selfTest(base);
-    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / 20 条注入用例）`);
+    if (ok) console.log(`✓ check-all-buttons-normal-r34 --self-test 通过（${EXEMPTIONS.length} 条豁免 / ${STATE_LOCKS.length} 条状态锁 / ${selfTest.armCount} 条注入用例）`);
     process.exitCode = ok ? 0 : 1;
   } else {
     const { fails, stats } = evaluate(base.sources, base.checkedFiles);

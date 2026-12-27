@@ -511,7 +511,13 @@ export struct SettingRow {
     // 非偏好行保留原有 fields 标题、徽标和重置入口。
     Button(this.linkValueLabel(), { buttonStyle: ButtonStyleMode.TEXTUAL })
       .key(LINK_BUTTON_ID).id(LINK_BUTTON_ID)
-      .fontSize(Fs.SECONDARY)
+      .fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal)
+      .fontColor(this.linkWritable() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+      .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+      .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+      .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+      .backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined)
+      .systemMaterial(this.rowMaterial).opacity(1)
       .enabled(this.linkWritable()).focusable(true).tabIndex(0)
       .focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText(this.labelOf(this.item))
@@ -519,7 +525,7 @@ export struct SettingRow {
       .accessibilitySelected(this.linkPickerOpen)
       .onClick((): void => { this.toggleLinkPicker(false); })
       .onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))
-      .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal).borderRadius(Radius.M).height(34)
+      .bindPopup(this.linkPickerOpen, this.linkPopupOptions()).type(ButtonType.Normal).hoverEffect(HoverEffect.None)
   }
 
   /** PreferenceRow 的 12 号箭头和左右 14 内边距。可主动关闭的链接弹窗独立于菜单。 */
@@ -671,7 +677,7 @@ export struct SettingRow {
         // 让「复位」看起来像主操作，抢了下面真正的主控件。改为 Button 以获得键盘可达与焦点环。
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           Text($r('app.string.action_reset'))
-            .fontSize(Fs.CAPTION)
+            .fontSize(Fs.CAPTION).lineHeight(18)
             .fontColor($r('sys.color.font_secondary'))
         }
         .padding(0)
@@ -703,9 +709,16 @@ export struct SettingRow {
           } else {
             Button(this.valueLabelOf(this.item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopPerformanceUsage')
-              .fontSize(Fs.SECONDARY)
+              .fontSize(Fs.COMPACT)
               .height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)
+              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
+              .backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined)
               .systemMaterial(this.rowMaterial)
+              .fontColor(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0 ?
+                $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+              .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 }).opacity(1)
+              .enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)
+              .hoverEffect(HoverEffect.None)
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .accessibilityText(this.labelOf(this.item))
               .accessibilityDescription(this.valueLabelOf(this.item))

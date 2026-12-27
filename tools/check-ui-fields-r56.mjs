@@ -72,6 +72,14 @@ const SR_CHOICE_START = '          // WebUI 的设置表单把值画成 34 高';
 const SR_STRUCT_START = '      } else if (this.item.kind === SettingKind.STRUCT) {';
 const SR_TEXT_START = '        // TEXT（字符串 / 数字）';
 const SR_END = '\n  private accessibilityLabel(): string {';
+const SR_LINK_START = 'private LinkOpeningButton() {';
+const SR_LINK_END = '/** PreferenceRow';
+const SR_PERF_START =
+  "Button(this.valueLabelOf(this.item), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }) .key('desktopPerformanceUsage') .fontSize(Fs.COMPACT)";
+const SR_PERF_END = '} } else {';
+const SR_RESET_START =
+  "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) { Text($r('app.string.action_reset'))";
+const SR_RESET_END = '} if (this.item.kind === SettingKind.TOGGLE) {';
 
 const ED_HEADER_START = '  private Header() {';
 const ED_SCALAR_START = '  private ScalarControl(row: PluginStructRow) {';
@@ -83,6 +91,47 @@ const ED_BUILDER_END = '\n  @Builder';
 const L4_BORDER = ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })";
 const LAYER3_FALLBACK =
   ".backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined).systemMaterial(this.rowMaterial)";
+const LAYER3_BG = ".backgroundColor(this.rowMaterial === undefined ? $r('app.color.desktop_surface_layer3') : undefined)";
+const OLD_BORDER = ".border({ width: 0.5, color: $r('app.color.workspace_border') })";
+const OLD_FILL = ".backgroundColor($r('app.color.composer_selector_fill'))";
+const FOCUS_BOX = '.focusBox(desktopFocusBox()).focusOnTouch(false)';
+const LABEL_STYLE = '.labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })';
+const CHOICE_MENU = '.bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))';
+const PERF_KEY = ".key('desktopPerformanceUsage')";
+const PERF_ENABLED = '.enabled(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0)';
+const LINK_ENABLED = '.enabled(this.linkWritable()).focusable(true).tabIndex(0)';
+const LINK_POPUP = '.bindPopup(this.linkPickerOpen, this.linkPopupOptions())';
+const LINK_POPUP_NORMAL = `${LINK_POPUP}.type(ButtonType.Normal)`;
+
+const squash = (s) => String(s).replace(/\s+/g, ' ').trim();
+const wsRe = (s) => new RegExp(squash(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'));
+
+function sliceWs(text, start, ends) {
+  const hay = squash(text);
+  const at = hay.indexOf(squash(start));
+  if (at < 0) return '';
+  let to = hay.length;
+  for (const end of ends) {
+    const next = hay.indexOf(squash(end), at + squash(start).length);
+    if (next >= 0 && next < to) to = next;
+  }
+  return hay.slice(at, to);
+}
+
+function replaceInsideWs(text, start, end, needle, replacement, label) {
+  const s = wsRe(start).exec(text);
+  if (!s) throw new Error(`self-test 区间未命中（${label}）：${start.slice(0, 80)}`);
+  const from = s.index + s[0].length;
+  const e = wsRe(end).exec(text.slice(from));
+  if (!e) throw new Error(`self-test 区间终点未命中（${label}）：${end.slice(0, 80)}`);
+  const block = text.slice(s.index, from + e.index);
+  const n = wsRe(needle).exec(block);
+  if (!n) throw new Error(`self-test 锚点未命中（${label}）：${needle.slice(0, 90)}`);
+  const rest = block.slice(n.index + n[0].length);
+  if (wsRe(needle).test(rest)) throw new Error(`self-test 锚点不唯一（${label}）：${needle.slice(0, 90)}`);
+  const nextBlock = block.slice(0, n.index) + replacement + rest;
+  return text.slice(0, s.index) + nextBlock + text.slice(from + e.index);
+}
 
 export function judge(data) {
   const settingRow = String(data?.settingRow ?? '');
@@ -157,9 +206,60 @@ export function judge(data) {
     !settingRow.includes('desktop_surface_hover_danger') && settingRow.includes('import { desktopFocusBox }'),
     'SettingRow 残留旧 workspace_border 或焦点导入回退');
   need('REGRESS', settingRow.includes("import { controlMaterial, ImmersiveSwitch } from 'platform';") &&
-    /ImmersiveSwitch\(\{\s*isOn: this\.item\.boolValue,\s*isEnabled: !this\.item\.readOnly,\s*accessibilityLabel: this\.labelOf\(this\.item\),\s*focusBoxStyle: desktopFocusBox\(\),\s*onChange: \(on: boolean\): void => \{[\s\S]{0,180}?if \(on === this\.item\.boolValue\) \{ return; \}[\s\S]{0,90}?this\.onToggleSetting\(this\.item\.key, on\);/ .test(settingRow) &&
-    settingRow.includes(".systemMaterial(this.rowMaterial)\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .accessibilityText(this.labelOf(this.item))\n              .accessibilityDescription(this.valueLabelOf(this.item))\n              .bindMenu(desktopSettingsChoiceMenu(this.inlineChoices()), desktopMenuOptions(Placement.BottomLeft))"),
-    'SettingRow TOGGLE 共享开关合约 / 性能用量选择器与材质路径被误改');
+    /ImmersiveSwitch\(\{\s*isOn: this\.item\.boolValue,\s*isEnabled: !this\.item\.readOnly,\s*accessibilityLabel: this\.labelOf\(this\.item\),\s*focusBoxStyle: desktopFocusBox\(\),\s*onChange: \(on: boolean\): void => \{[\s\S]{0,180}?if \(on === this\.item\.boolValue\) \{ return; \}[\s\S]{0,90}?this\.onToggleSetting\(this\.item\.key, on\);/ .test(settingRow),
+    'SettingRow TOGGLE 共享开关合约被误改');
+
+  // 非偏好 performanceUsage 选择器（r668-settings 对齐 fields `.input`）与链接/复位钮保留行为。
+  const perf = sliceWs(settingRow, SR_PERF_START, [SR_PERF_END]);
+  need('R2-04', perf.length > 0, '找不到 SettingRow 非偏好 performanceUsage 选择器分支');
+  need('R2-04', perf.includes('.fontSize(Fs.COMPACT)') &&
+    perf.includes('.height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)') &&
+    perf.includes(L4_BORDER) &&
+    perf.includes(LAYER3_BG) &&
+    perf.includes('.systemMaterial(this.rowMaterial)') &&
+    perf.includes('.fontColor(this.item.hostWritable && !this.item.readOnly && this.item.choices.length > 0 ? $r(\'sys.color.font_primary\') : $r(\'sys.color.font_tertiary\'))') &&
+    perf.includes('.opacity(1)'),
+    '非偏好 performanceUsage 未对齐 fields .input 度量/描边/材质回退/禁用字色不透明');
+  need('REGRESS', perf.includes(PERF_KEY) &&
+    perf.includes(LABEL_STYLE) &&
+    perf.includes(PERF_ENABLED) &&
+    perf.includes('.hoverEffect(HoverEffect.None)') &&
+    perf.includes(FOCUS_BOX) &&
+    perf.includes('.accessibilityText(this.labelOf(this.item))') &&
+    perf.includes('.accessibilityDescription(this.valueLabelOf(this.item))') &&
+    perf.includes(CHOICE_MENU),
+    '非偏好 performanceUsage 选择器 key/禁用/焦点/a11y/菜单行为回退');
+
+  const link = sliceWs(settingRow, SR_LINK_START, [SR_LINK_END]);
+  need('R2-04', link.length > 0, '找不到 SettingRow 非偏好 LinkOpeningButton 分支');
+  need('R2-04', link.includes('.fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal)') &&
+    !link.includes('.fontSize(Fs.SECONDARY)') &&
+    link.includes(".fontColor(this.linkWritable() ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))") &&
+    link.includes(LABEL_STYLE) &&
+    link.includes('.height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)') &&
+    link.includes(L4_BORDER) &&
+    link.includes(LAYER3_BG) &&
+    link.includes('.systemMaterial(this.rowMaterial).opacity(1)'),
+    '非偏好链接选择钮未对齐 fields .input 度量/描边/材质回退/字号');
+  need('REGRESS', link.includes(LINK_ENABLED) &&
+    link.includes(FOCUS_BOX) &&
+    link.includes('.accessibilityText(this.labelOf(this.item))') &&
+    link.includes('.accessibilityDescription(this.linkValueLabel())') &&
+    link.includes('.accessibilitySelected(this.linkPickerOpen)') &&
+    link.includes('.onClick((): void => { this.toggleLinkPicker(false); })') &&
+    link.includes('.onKeyPreIme((event: KeyEvent): boolean => this.linkButtonKey(event))') &&
+    link.includes(`${LINK_POPUP_NORMAL}.hoverEffect(HoverEffect.None)`),
+    '非偏好链接选择钮启用/焦点/a11y/点击/键盘/弹窗行为回退');
+
+  const reset = sliceWs(settingRow, SR_RESET_START, [SR_RESET_END]);
+  need('R2-04', reset.length > 0 &&
+    reset.includes('.fontSize(Fs.CAPTION).lineHeight(18)') &&
+    reset.includes(".fontColor($r('sys.color.font_secondary'))") &&
+    reset.includes('.padding(0)'),
+    'SettingRow 复位钮未对齐 fields .reset 12/18 次要字色纯文字样式');
+  need('REGRESS', reset.includes(FOCUS_BOX) &&
+    reset.includes('this.onResetSetting(this.item.key);'),
+    'SettingRow 复位钮焦点/重置回调回退');
   const swStart = controls.indexOf('if (this.accessibleFocus()) {');
   const swEnd = controls.indexOf('} else {', swStart);
   const swEnhanced = swStart >= 0 && swEnd > swStart ? controls.slice(swStart, swEnd) : '';
@@ -399,6 +499,67 @@ export function selfTest(data) {
       name: 'REGRESS SettingRow TOGGLE 丢同值回显守卫',
       expect: /\[REGRESS\]/,
       mutate: (d) => ({ settingRow: d.settingRow.replace('if (on === this.item.boolValue) { return; }', 'if (false) { return; }') }),
+    },
+    {
+      name: 'R2-04 非偏好 performanceUsage 字号回退 Fs.SECONDARY',
+      expect: /\[R2-04\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_PERF_START, SR_PERF_END,
+        '.fontSize(Fs.COMPACT)', '.fontSize(Fs.SECONDARY)', 'perf fontSize') }),
+    },
+    {
+      name: 'R2-04 非偏好 performanceUsage 描边回退 workspace_border',
+      expect: /\[R2-04\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_PERF_START, SR_PERF_END,
+        L4_BORDER, OLD_BORDER, 'perf border') }),
+    },
+    {
+      name: 'R2-04 非偏好 performanceUsage 缺 layer3 回退底',
+      expect: /\[R2-04\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_PERF_START, SR_PERF_END,
+        LAYER3_BG, OLD_FILL, 'perf fallback') }),
+    },
+    {
+      name: 'REGRESS 非偏好 performanceUsage 丢 hoverEffect None',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_PERF_START, SR_PERF_END,
+        '.hoverEffect(HoverEffect.None)', '', 'perf hover') }),
+    },
+    {
+      name: 'REGRESS 非偏好 performanceUsage 丢禁用守卫',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_PERF_START, SR_PERF_END,
+        PERF_ENABLED, '.enabled(true)', 'perf enabled') }),
+    },
+    {
+      name: 'REGRESS 非偏好 performanceUsage 丢菜单',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_PERF_START, SR_PERF_END,
+        CHOICE_MENU, '', 'perf menu') }),
+    },
+    {
+      name: 'R2-04 非偏好链接选择钮字号回退 Fs.SECONDARY',
+      expect: /\[R2-04\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_LINK_START, SR_LINK_END,
+        '.fontSize(Fs.COMPACT).fontWeight(FontWeight.Normal)',
+        '.fontSize(Fs.SECONDARY).fontWeight(FontWeight.Normal)', 'link fontSize') }),
+    },
+    {
+      name: 'REGRESS 非偏好链接选择钮丢弹窗禁用唤出态',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_LINK_START, SR_LINK_END,
+        `${LINK_POPUP_NORMAL}.hoverEffect(HoverEffect.None)`, LINK_POPUP_NORMAL, 'link popup') }),
+    },
+    {
+      name: 'R2-04 重置钮丢 12/18 行高',
+      expect: /\[R2-04\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_RESET_START, SR_RESET_END,
+        '.fontSize(Fs.CAPTION).lineHeight(18)', '.fontSize(Fs.CAPTION)', 'reset lineHeight') }),
+    },
+    {
+      name: 'REGRESS 重置钮丢回调',
+      expect: /\[REGRESS\]/,
+      mutate: (d) => ({ settingRow: replaceInsideWs(d.settingRow, SR_RESET_START, SR_RESET_END,
+        'this.onResetSetting(this.item.key);', '', 'reset callback') }),
     },
     {
       name: 'REGRESS 共享开关材质误改',

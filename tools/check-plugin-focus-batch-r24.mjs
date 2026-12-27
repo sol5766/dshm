@@ -101,6 +101,14 @@ function count(text, re) {
   return (text.match(re) || []).length;
 }
 
+const squash = (text) => text.replace(/\s+/g, ' ').trim();
+const looseContains = (text, snippet) => squash(text).includes(squash(snippet));
+function loosePattern(snippet) {
+  return new RegExp(snippet.trim().split(/\s+/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
+}
+const looseReplace = (text, snippet, replacement) => text.replace(loosePattern(snippet), replacement);
+
 export function judge(src) {
   const problems = [];
   const need = (code, ok, msg) => { if (!ok) { problems.push(`[${code}] ${msg}`); } };
@@ -216,15 +224,11 @@ export function judge(src) {
     ["Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {\n        Row({ space: Sp.M }) {\n          Text(this.providerName(capability, field))", 'provider 选择钮模板'],
     [".key(this.providerButtonId(field)).id(this.providerButtonId(field)).enabled(this.canChooseWebProvider())\n        .focusBox(desktopFocusBox()).focusOnTouch(false)", 'provider 选择钮焦点环 + 保留 key/id/enabled'],
     [".onKeyPreIme((event: KeyEvent): boolean => this.providerButtonKey(event, capability, field))\n        .bindPopup(this.providerPickerOpen && this.providerPicker?.field === field, this.providerPickerOptions()).hoverEffect(HoverEffect.None)", 'provider 选择钮键盘/popup 保留'],
-    ["}.key('pluginSettingWebSearchGuide').height(22).padding(0).backgroundColor(Color.Transparent)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", '搜索指南链接钮焦点环 + key 保留'],
-    [".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", '搜索指南 HYPERLINK/hover 保留'],
     [".key('pluginSettingProviderRetry-' + field).height(28).padding({ left: 10, right: 10 })\n            .borderRadius(Radius.S).fontSize(Fs.CAPTION)\n            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') }).enabled(!this.saving)\n            .focusBox(desktopFocusBox()).focusOnTouch(false)", 'provider 重试钮焦点环 + key/enabled 保留'],
     [".key('pluginSetting-' + capability + 'Billing')", 'billing 选择钮 key 保留'],
     [".height(34).padding({ left: 12, right: 12 }).borderRadius(Radius.M)\n          .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })", 'billing 选择钮 h34/padding12/Radius.M/l4 描边保留'],
     [".backgroundColor(this.billingHoverField === capability && this.canEdit() &&\n            !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) ?\n            $r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3'))", 'billing 选择钮 layer3 底/hover 薄纱保留'],
     [".enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", 'billing 选择钮焦点环 + 禁用保留'],
-    [".hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY)", 'billing 选择钮 hoverEffect/类型/字号保留'],
-    ["Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })\n            .focusBox(desktopFocusBox()).focusOnTouch(false)", 'revert 钮焦点环'],
     [".key('pluginSettingCatalogRetry').enabled(!this.saving)\n          .focusBox(desktopFocusBox()).focusOnTouch(false)", 'catalog 重试钮焦点环 + key/enabled 保留'],
     [".key('pluginSetting-subagentDefaultModel').height(34).padding({ left: 12, right: 12 })", '子代理默认模型钮 key/几何'],
     [".constraintSize({ maxWidth: '60%' }).borderRadius(Radius.M)", '子代理默认模型钮 60% 上限（SubagentDefaultModelField.module.css .anchor）'],
@@ -247,14 +251,81 @@ export function judge(src) {
     }
   }
 
-  // 重置钮：WebUI `fields.module.css:94-113` `.reset` 透明底、hover 仅变字色；系统 hover/按压灰底重开必须判红。
+  // 重置钮：WebUI `fields.module.css:94-113` `.reset` 透明底、12/18 高 18、hover 仅变字色；系统 hover/按压灰底重开必须判红。
   {
     const resetChains = buttonChains(src.settings || '').filter((c) => c.text.includes("'pluginSettingReset-' + field"));
     need('C', resetChains.length === 1 &&
       resetChains.every((c) => c.text.includes('.backgroundColor(Color.Transparent)') &&
         c.text.includes('.stateEffect(false)') && c.text.includes('.hoverEffect(HoverEffect.None)') &&
+        c.text.includes('.fontSize(Fs.CAPTION)') && c.text.includes('.height(18)') &&
+        c.text.includes('.borderRadius(Radius.M).height(18).padding(0)') &&
+        c.text.includes('.opacity(1)') &&
         !c.text.includes('HoverEffect.Auto') && !c.text.includes('HoverEffect.Default')),
-      `${FILES.settings}：重置钮必须透明底 + stateEffect(false) + HoverEffect.None（系统 hover/按压灰底重开）`);
+      `${FILES.settings}：重置钮必须透明底 + stateEffect(false) + HoverEffect.None + 12/18 高18（系统 hover/按压灰底或旧 h28 回退）`);
+  }
+  // 搜索指南链接钮：WebUI `WebSearchCard.module.css:126-148` `.hint` 12/1.5=18、`.link` 继承 12/18；
+  // 焦点链（focusBox + focusOnTouch）不得因 12/18 调整丢失，旧 13/22 或系统 hover 材质回退判红。
+  {
+    const guideChains = buttonChains(src.settings || '').filter((c) => c.text.includes("'pluginSettingWebSearchGuide'"));
+    const guide = guideChains[0] ? guideChains[0].text : '';
+    need('C', guideChains.length === 1 &&
+      looseContains(guide, "Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) { Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.CAPTION).lineHeight(18)") &&
+      looseContains(guide, '.height(18).padding(0).backgroundColor(Color.Transparent)') &&
+      !guide.includes('.height(22)') && !guide.includes('.lineHeight(22)') &&
+      !guide.includes('fontSize(Fs.COMPACT)') && !guide.includes('fontSize(Fs.SECONDARY)'),
+      `${FILES.settings}：搜索指南链接钮必须 12/18（CAPTION + lineHeight18 + 按钮 h18），不得回退旧 13/22`);
+    need('C', guideChains.length === 1 && guide.includes(FOCUS_BOX) && guide.includes(FOCUS_TOUCH),
+      `${FILES.settings}：搜索指南链接钮焦点环 focusBox + focusOnTouch(false) 缺失/回退`);
+    need('C', guideChains.length === 1 &&
+      looseContains(guide, ".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })") &&
+      looseContains(guide, ".fontColor($r('app.color.desktop_state_business_primary'))") &&
+      looseContains(guide, '.decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })') &&
+      looseContains(guide, '.onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.None)'),
+      `${FILES.settings}：搜索指南链接钮 HYPERLINK/hover 下划线/onClick/HoverEffect.None 缺失/回退`);
+  }
+  // 计费下拉钮：WebUI `WebSearchCard.module.css:35-52` Dropdown 34 / 13px/1.5；焦点、禁用锁、hover/focus 描边与 bindMenu 必须保留。
+  {
+    const billingChains = buttonChains(src.settings || '').filter((c) => c.text.includes(".key('pluginSetting-' + capability + 'Billing')"));
+    const billing = billingChains[0] ? billingChains[0].text : '';
+    need('C', billingChains.length === 1 &&
+      looseContains(billing, ".hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.COMPACT).width('100%')") &&
+      !billing.includes('fontSize(Fs.SECONDARY)'),
+      `${FILES.settings}：billing 下拉钮必须 Fs.COMPACT 13（不得回退 Fs.SECONDARY 14）`);
+    need('C', billingChains.length === 1 && billing.includes(FOCUS_BOX) && billing.includes(FOCUS_TOUCH) &&
+      looseContains(billing, '.bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))') &&
+      looseContains(billing, '.enabled(this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability))'),
+      `${FILES.settings}：billing 下拉钮焦点环/禁用锁/bindMenu 缺失/回退`);
+    need('C', billingChains.length === 1 &&
+      looseContains(billing, 'this.billingHoverField === capability && this.canEdit() &&') &&
+      looseContains(billing, 'this.billingFocusField === capability && this.canEdit() &&') &&
+      looseContains(billing, "$r('app.color.desktop_surface_hover') : $r('app.color.desktop_surface_layer3')") &&
+      looseContains(billing, ".onHover((hovered: boolean): void => { const editable = this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability); if (hovered && editable) { this.billingHoverField = capability; } else if (this.billingHoverField === capability) { this.billingHoverField = ''; } })") &&
+      looseContains(billing, ".onFocus((): void => { if (this.canEdit() && !desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability)) { this.billingFocusField = capability; } }) .onBlur((): void => { if (this.billingFocusField === capability) { this.billingFocusField = ''; } })"),
+      `${FILES.settings}：billing 下拉钮 hover/focus 自绘与 layer3 底色回退判红`);
+  }
+  // billing 撤销钮：WebUI `fields.module.css:94-113` `.reset` 12/18、透明底、secondary→hover primary、仅改字色。
+  {
+    const revertChains = buttonChains(src.settings || '').filter((c) => c.text.includes('desktop_plugin_settings_revert'));
+    const revert = revertChains[0] ? revertChains[0].text : '';
+    need('C', revertChains.length === 1 &&
+      looseContains(revert, "Button($r('app.string.desktop_plugin_settings_revert'), { buttonStyle: ButtonStyleMode.TEXTUAL })") &&
+      revert.includes(FOCUS_BOX) && revert.includes(FOCUS_TOUCH),
+      `${FILES.settings}：billing 撤销钮焦点环 focusBox + focusOnTouch(false) 缺失/回退`);
+    need('C', revertChains.length === 1 &&
+      looseContains(revert, '.fontSize(Fs.CAPTION)') && !revert.includes('fontSize(Fs.SECONDARY)') &&
+      looseContains(revert, '.height(18).padding(0)') && looseContains(revert, '.backgroundColor(Color.Transparent).stateEffect(false)') &&
+      looseContains(revert, '.opacity(1)'),
+      `${FILES.settings}：billing 撤销钮必须 12/18 + h18/pad0 + 透明底/stateEffect(false)/opacity1`);
+    need('C', revertChains.length === 1 &&
+      looseContains(src.settings || '', "@State private billingRevertHoverField: string = '';") &&
+      looseContains(revert, "this.billingRevertHoverField === capability ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')") &&
+      looseContains(revert, ".onHover((hovered: boolean): void => { if (hovered) { this.billingRevertHoverField = capability; } else if (this.billingRevertHoverField === capability) { this.billingRevertHoverField = ''; } })"),
+      `${FILES.settings}：billing 撤销钮 hover 仅改字色（billingRevertHoverField）缺失/回退`);
+    need('C', revertChains.length === 1 &&
+      looseContains(revert, '.hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)') &&
+      !revert.includes('HoverEffect.Auto') && !revert.includes('HoverEffect.Default') &&
+      looseContains(revert, "this.stage(WEB_API_SETTINGS, capability + 'Billing', desktopPluginField(this.document(WEB_API_SETTINGS), capability + 'Billing'));"),
+      `${FILES.settings}：billing 撤销钮 HoverEffect.None/原 stage 行为回退（系统 hover 灰底重开）`);
   }
   // 保存钮 3 个焦点环（R23-2 前既有）保留计数：12 Button = 12 focusBox（帮助 1 + 保存 3 + 本批 8）。
   {
@@ -380,7 +451,7 @@ if (isMain) {
       ['settings', ".fontColor(this.canEdit() && this.resetHoverField === this.resetFieldKey(namespace, field) ?\n              $r('sys.color.font_primary') : $r('sys.color.font_secondary'))", ".fontColor($r('sys.color.font_secondary'))"],
       ['settings', "            .onHover((hovered: boolean): void => {\n              const key = this.resetFieldKey(namespace, field);\n              if (hovered && this.canEdit()) { this.resetHoverField = key; }\n              else if (this.resetHoverField === key) { this.resetHoverField = ''; }\n            })\n", ''],
       ['settings', "const key = this.resetFieldKey(namespace, field);\n              if (hovered && this.canEdit()) { this.resetHoverField = key; }", "const key = this.resetFieldKey(namespace, field);\n              if (hovered) { this.resetHoverField = key; }"],
-      ['settings', ".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", ''],
+            ['settings', ".accessibilityRole(AccessibilityRoleType.HYPERLINK).onHover((hovered: boolean): void => { this.searchGuideHovered = hovered; })", ''],
       ['marketDetail', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })\n      .key(key).height(28)', 'Button(label, { buttonStyle: ButtonStyleMode.TEXTUAL })'],
       ['settings', ".focusBox(desktopGeneralSwitchFocusBox()).focusOnTouch(false)", '.focusBox(desktopFocusBox()).focusOnTouch(false)'],
       ['settings', ".key('pluginSetting-subagentModelToggle')", ".key('pluginSetting-subagentModelToggleX')"]
@@ -390,6 +461,30 @@ if (isMain) {
       const after = before.replace(from, to);
       if (after === before) { console.error(`✗ 自检：回归变异锚点未命中（${key}: ${from.slice(0, 40)}）`); missed += 1; continue; }
       check(`${key} 不变量回退 ${from.slice(0, 32)}`, { ...src, [key]: after });
+    }
+    const batchRegressions = [
+      ['settings', ".fontSize(Fs.CAPTION).enabled(this.canEdit())", ".fontSize(Fs.SECONDARY).enabled(this.canEdit())"],
+      ['settings', ".borderRadius(Radius.M).height(18).padding(0)", ".borderRadius(Radius.M).height(28).padding(0)"],
+      ['settings', "Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.CAPTION).lineHeight(18)", "Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22)"],
+      ['settings', ".key('pluginSettingWebSearchGuide').height(18)", ".key('pluginSettingWebSearchGuide').height(22)"],
+      ['settings', ".key('pluginSettingWebSearchGuide').height(18).padding(0).backgroundColor(Color.Transparent) .focusBox(desktopFocusBox()).focusOnTouch(false)", ".key('pluginSettingWebSearchGuide').height(18).padding(0).backgroundColor(Color.Transparent)"],
+      ['settings', ".onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.None)", ".onClick((): void => { this.openWebSearchGuide(); }).hoverEffect(HoverEffect.Auto)"],
+      ['settings', ".hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.COMPACT).width('100%')", ".hoverEffect(HoverEffect.None).type(ButtonType.Normal).fontSize(Fs.SECONDARY).width('100%')"],
+      ['settings', ".bindMenu(this.billingChoices(capability), desktopMenuOptions(Placement.BottomLeft))", ''],
+      ['settings', "if (hovered && editable) { this.billingHoverField = capability; }", "if (hovered) { this.billingHoverField = capability; }"],
+      ['settings', "@State private billingRevertHoverField: string = '';", ''],
+      ['settings', ".focusBox(desktopFocusBox()).focusOnTouch(false) .fontSize(Fs.CAPTION)", ".focusBox(desktopFocusBox()).focusOnTouch(false) .fontSize(Fs.SECONDARY)"],
+      ['settings', ".fontColor(this.billingRevertHoverField === capability ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))", ".fontColor($r('sys.color.font_secondary'))"],
+      ['settings', ".onHover((hovered: boolean): void => { if (hovered) { this.billingRevertHoverField = capability; } else if (this.billingRevertHoverField === capability) { this.billingRevertHoverField = ''; } })", ''],
+      ['settings', ".backgroundColor(Color.Transparent).stateEffect(false) .onHover((hovered: boolean): void => { if (hovered) { this.billingRevertHoverField = capability; }", ".backgroundColor(Color.Transparent) .onHover((hovered: boolean): void => { if (hovered) { this.billingRevertHoverField = capability; }"],
+      ['settings', "}).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)", "}).hoverEffect(HoverEffect.Auto).type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)"],
+      ['settings', "}).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(18).padding(0)", "}).hoverEffect(HoverEffect.None).type(ButtonType.Normal).borderRadius(Radius.M).height(28).padding(0)"]
+    ];
+    for (const [key, from, to] of batchRegressions) {
+      const before = src[key];
+      const after = looseReplace(before, from, to);
+      if (after === before) { console.error(`✗ 自检：回归变异锚点未命中（${key}: ${squash(from).slice(0, 40)}）`); missed += 1; continue; }
+      check(`${key} 不变量回退 ${squash(from).slice(0, 32)}`, { ...src, [key]: after });
     }
     if (missed > 0) process.exit(3);
     console.log(`自检通过：${total} 个变异体全部判红（逐处缺 focusBox/focusOnTouch、缺 import、本地复制、既有不变量回退）。`);
