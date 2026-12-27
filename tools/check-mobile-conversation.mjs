@@ -358,8 +358,9 @@ async function verifyNavigation(shell) {
     readingEntryId: '', readTimer: -1, keyboardOpen: false,
     snap: snap(), pendingSnapshot: snap(), snapshotFlushTimer: 77, active: true,
     tab: 'sessions', detailOpen: false, sheet: '', hostPickerOpen: false, featureSheetVisible: false,
+    cancelDictation() {}, dictationActive() {return false;}, cancelSessionPressPrefetch() {}, clearSessionPressTimers() {},
     cancelSessionSearchTimers() {}, stopReadAloud() {}, resetSheetState() { this.sheet = ''; this.resets = (this.resets ?? 0) + 1; }, onNeedLightChrome() {},
-    hub: {snapshot: snap, selectSession: select, selectSubagent: (parent, child) => select(child), async refreshGoal() {}},
+    hub: {snapshot: snap, cancelPressPrefetch() {}, selectSession: select, selectSubagent: (parent, child) => select(child), async refreshGoal() {}},
     applySnapshot(snapshot) { this.snap = snapshot; if (this.detailOpen) this.rebuildConversationRows(); },
     rebuildConversationRows() { log.push('draw:' + this.snap.selectedSessionId); },
     conversationEntries() { return [{key: id}]; },
@@ -420,7 +421,7 @@ function verifyFirstHistory(shell) {
   const ready = { ...loading, historyLoading: false };
   hub.snap = loading;
   Object.assign(state, { active: true, detailOpen: true, appForegroundActive: true,
-    snapshotFlushTimer: -1, snap: loading,
+    cancelSessionPressPrefetch() {}, cancelDictation() {}, dictationActive() {return false;}, snapshotFlushTimer: -1, snap: loading,
     hub: { snapshot() { return hub.snap; } },
     applySnapshot(snapshot) { this.snap = snapshot; } });
   state.listener(loading);

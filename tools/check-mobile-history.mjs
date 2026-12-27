@@ -19,12 +19,15 @@ function compile(source) {
   assert.match(source, /historyLoading: this\.historyLoading,/);
   const methods = ['selectSession', 'selectSubagent', 'openFollowSession', 'cancelFollow', 'bindMobileHost',
     'finishHistoryLoading', 'refreshTrajectoryByPage', 'handleFollowFrame', 'requestFollowResync',
-    'reopenSelectedFollow'].map(name => extract(source,
+    'reopenSelectedFollow', 'prefetchSessionOnPress', 'cancelPressPrefetch', 'dropPressPrefetch',
+    'clearPressPrefetchTimer', 'isPressPrefetchExpired', 'startPressPrefetch', 'finishPressPrefetch',
+    'takePressPrefetch'].map(name => extract(source,
     new RegExp('^  (?:private )?(?:async )?' + name + '\\([\\s\\S]*?^  \\}', 'm')));
   const helpers = ['projectHistory', 'historyWithPrefix', 'maxSeqOfRecords', 'appendOrMerge']
     .map(name => extract(source, new RegExp('^function ' + name + '\\([\\s\\S]*?^\\}', 'm')));
   helpers.push(extract(trajectory, /function indexOfItem\([\s\S]*?^\}/m));
-  const constants = ['PAGE_FALLBACK_INTERVAL_MS', 'PAGE_MAX_MESSAGES', 'FOLLOW_MAX_MESSAGES']
+  const constants = ['PAGE_FALLBACK_INTERVAL_MS', 'PAGE_MAX_MESSAGES', 'FOLLOW_MAX_MESSAGES',
+    'PRESS_PREFETCH_DELAY_MS', 'PRESS_PREFETCH_TTL_MS', 'PRESS_PREFETCH_MIN_INTERVAL_MS']
     .map(name => extract(source, new RegExp('^const ' + name + ': number = \\d+;', 'm')));
   return stripTypeScriptTypes([...constants, ...helpers, 'class Hub {', ...methods, '}', 'new Hub()'].join('\n'));
 }
@@ -51,6 +54,7 @@ function fixture(code, { cursor = 199, stream = true } = {}) {
     hostRevision: 0, mobileHostId: '', outboxList: [], parkedOutboxes: new Map(),
     trajectoryList: [], historyTimer: -1, historyPageRequest: 0, historyLoading: false,
     unaryReady: true, lastError: '', cursorOfSession: () => cursor,
+    pressPrefetch: undefined, pressPrefetchTimer: -1, pressPrefetchGeneration: 0, pressPrefetchLastAt: -1000000,
     record() {}, stopRunWatch() {}, ensurePageFallback() {}, applySessionProjections() {},
     refreshFeedback() {}, refreshSessionScoped() {},
     notify() { notifications.push([api.selectedSessionId, api.historyLoading, api.trajectoryList.length]); },

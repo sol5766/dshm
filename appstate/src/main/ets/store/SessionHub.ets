@@ -511,6 +511,24 @@ const SETTINGS_REFRESH_THROTTLE_MS: number = 1200;
 const PAGE_FALLBACK_INTERVAL_MS: number = 3000;
 const PAGE_MAX_MESSAGES: number = 200;
 const FOLLOW_MAX_MESSAGES: number = 60;
+/**
+ * 按下预读的节奏与边界：延迟发起避开滚动，单条在途/缓存，短期有效。
+ * 预读只把一页 `session/page` 结果暂存在内存，不选择会话、不改轨迹与草稿。
+ */
+const PRESS_PREFETCH_DELAY_MS: number = 80;
+const PRESS_PREFETCH_TTL_MS: number = 2000;
+const PRESS_PREFETCH_MIN_INTERVAL_MS: number = 160;
+
+/** 按下预读的单条内存暂存；仅在未过期且目标/主机/游标一致时被当前会话页复用。 */
+interface HubPressPrefetchEntry {
+  sessionId: string;
+  hostRevision: number;
+  cursor: number;
+  generation: number;
+  expiresAt: number;
+  result: RpcResult | undefined;
+  pending: Promise<RpcResult | undefined> | undefined;
+}
 
 export class SessionHub {
   private static instance: SessionHub | undefined;
@@ -600,11 +618,20 @@ export class SessionHub {
   private mobileHostId: string = '';
   private hostRevision: number = 0;
   private parkedOutboxes: Map<string, OutboxEntry[]> = new Map<string, OutboxEntry[]>();
+  /** 按下预读仅保留一条内存结果/在途请求，不参与快照，不落盘。 */
+  private pressPrefetch: HubPressPrefetchEntry | undefined = undefined;
+  private pressPrefetchTimer: number = -1;
+  private pressPrefetchGeneration: number = 0;
+  private pressPrefetchLastAt: number = -1000000;
 
   /** 切换手机代理目标时隔离待发文本与回执。相同主机重连保留会话和草稿。 */
   bindMobileHost(id: string): void {
     if (id === this.mobileHostId) {
       return;
+    }
+    // 只有确有预读/定时器时才清理，保持仅提取 bindMobileHost 的旧检查无需感知预读字段。
+    if (this.pressPrefetch !== undefined || this.pressPrefetchTimer >= 0) {
+      this.dropPressPrefetch();
     }
     this.hostRevision++;
     if (this.outboxList.length > 0) {
@@ -1088,6 +1115,7 @@ export class SessionHub {
 
   /** 断开并释放所有流（仅一个窗口会调用；其他窗口只订阅快照） */
   async disconnect(): Promise<void> {
+    this.dropPressPrefetch();
     this.cancelFollow();
     this.cancelControl();
     this.controlRetries = 0;
@@ -2756,6 +2784,7 @@ export class SessionHub {
      * 用户看到的是"发出去了、永远不回"（而 Host 其实早算完了）。
      */
     if (this.selectedSessionId === sessionId && this.followCancel !== undefined) {
+      this.dropPressPrefetch();
       return;
     }
     // 只有**换了会话**才清空那些与会话绑定的东西（附件回执、排队项）；
@@ -2800,6 +2829,7 @@ export class SessionHub {
     }
     this.notify();
     if (sessionId.length === 0) {
+      this.dropPressPrefetch();
       return;
     }
 
@@ -2943,6 +2973,7 @@ export class SessionHub {
     }
     const payload: Object | undefined = cursor < 0 ? undefined : sessionPagePayload(sessionId, cursor, PAGE_MAX_MESSAGES);
     if (payload === undefined) {
+      this.dropPressPrefetch();
       if (this.historyLoading && this.followCancel === undefined) {
         this.finishHistoryLoading();
         this.notify();
@@ -2952,11 +2983,22 @@ export class SessionHub {
     const epoch: number = this.followEpoch;
     const request: number = ++this.historyPageRequest;
     const baseline: TrajectoryItem[] = this.trajectoryList;
+    const adopted: HubPressPrefetchEntry | undefined = this.takePressPrefetch(sessionId, cursor);
     let result: RpcResult | undefined = undefined;
-    try {
-      result = await this.conn.call(sessionPageEndpoint(), payload);
-    } catch (e) {
-      this.record('page call failed');
+    if (adopted !== undefined && adopted.result !== undefined) {
+      result = adopted.result;
+    } else if (adopted !== undefined && adopted.pending !== undefined) {
+      try {
+        result = await adopted.pending;
+      } catch (e) {
+        result = undefined;
+      }
+    } else {
+      try {
+        result = await this.conn.call(sessionPageEndpoint(), payload);
+      } catch (e) {
+        this.record('page call failed');
+      }
     }
     // 先丢弃旧请求，再做记录投影。只比较 sessionId 会漏掉 A→B→A 和跨主机重名。
     if (epoch !== this.followEpoch || request !== this.historyPageRequest || sessionId !== this.selectedSessionId) {
@@ -2997,6 +3039,141 @@ export class SessionHub {
       }
     }
     return -1;
+  }
+
+  /**
+   * 按下会话行：短延迟后发起一次有界预读；不选择会话、不改动可见状态。
+   * 同目标/同主机/同游标且未过期的暂存直接复用，不重复请求。
+   */
+  prefetchSessionOnPress(sessionId: string): void {
+    if (sessionId.length === 0 || !this.unaryReady || this.selectedSessionId === sessionId) {
+      this.dropPressPrefetch();
+      return;
+    }
+    const hostRevision: number = this.hostRevision;
+    const cursor: number = this.cursorOfSession(sessionId);
+    if (cursor < 0) {
+      this.dropPressPrefetch();
+      return;
+    }
+    const existing: HubPressPrefetchEntry | undefined = this.pressPrefetch;
+    if (existing !== undefined && existing.sessionId === sessionId && existing.hostRevision === hostRevision
+      && existing.cursor === cursor && !this.isPressPrefetchExpired(existing)) {
+      return;
+    }
+    this.dropPressPrefetch();
+    const generation: number = this.pressPrefetchGeneration;
+    this.pressPrefetchTimer = setTimeout((): void => {
+      this.pressPrefetchTimer = -1;
+      if (generation === this.pressPrefetchGeneration) {
+        this.startPressPrefetch(sessionId, generation);
+      }
+    }, PRESS_PREFETCH_DELAY_MS);
+  }
+
+  /** 滚动、侧滑、长按、取消、换目标、切主机/后台/退出时使预读失效。 */
+  cancelPressPrefetch(): void {
+    this.dropPressPrefetch();
+  }
+
+  private dropPressPrefetch(): void {
+    this.clearPressPrefetchTimer();
+    this.pressPrefetch = undefined;
+    this.pressPrefetchGeneration++;
+  }
+
+  private clearPressPrefetchTimer(): void {
+    if (this.pressPrefetchTimer >= 0) {
+      clearTimeout(this.pressPrefetchTimer);
+      this.pressPrefetchTimer = -1;
+    }
+  }
+
+  private isPressPrefetchExpired(entry: HubPressPrefetchEntry): boolean {
+    return Date.now() > entry.expiresAt;
+  }
+
+  private startPressPrefetch(sessionId: string, generation: number): void {
+    if (generation !== this.pressPrefetchGeneration || !this.unaryReady) {
+      return;
+    }
+    if (sessionId.length === 0 || this.selectedSessionId === sessionId) {
+      return;
+    }
+    const hostRevision: number = this.hostRevision;
+    const cursor: number = this.cursorOfSession(sessionId);
+    if (cursor < 0) {
+      return;
+    }
+    const existing: HubPressPrefetchEntry | undefined = this.pressPrefetch;
+    if (existing !== undefined && existing.sessionId === sessionId && existing.hostRevision === hostRevision
+      && existing.cursor === cursor && !this.isPressPrefetchExpired(existing)) {
+      return;
+    }
+    const now: number = Date.now();
+    if (this.pressPrefetchLastAt > 0 && now - this.pressPrefetchLastAt < PRESS_PREFETCH_MIN_INTERVAL_MS) {
+      return;
+    }
+    const payload: Object | undefined = sessionPagePayload(sessionId, cursor, PAGE_MAX_MESSAGES);
+    if (payload === undefined) {
+      return;
+    }
+    let pending: Promise<RpcResult | undefined> = Promise.resolve<RpcResult | undefined>(undefined);
+    try {
+      const call: Promise<RpcResult> = this.conn.call(sessionPageEndpoint(), payload);
+      pending = call.then(
+        (result: RpcResult): RpcResult | undefined => result,
+        (_err: Object): RpcResult | undefined => undefined
+      );
+    } catch (e) {
+      return;
+    }
+    this.pressPrefetchLastAt = now;
+    const entry: HubPressPrefetchEntry = {
+      sessionId: sessionId,
+      hostRevision: hostRevision,
+      cursor: cursor,
+      generation: generation,
+      expiresAt: now + PRESS_PREFETCH_TTL_MS,
+      result: undefined,
+      pending: pending
+    };
+    this.pressPrefetch = entry;
+    pending.then((resolved: RpcResult | undefined): void => {
+      this.finishPressPrefetch(entry, resolved);
+    });
+  }
+
+  private finishPressPrefetch(entry: HubPressPrefetchEntry, result: RpcResult | undefined): void {
+    if (this.pressPrefetch !== entry) {
+      return;
+    }
+    entry.pending = undefined;
+    if (result === undefined || !result.ok || Date.now() > entry.expiresAt) {
+      this.pressPrefetch = undefined;
+      return;
+    }
+    entry.result = result;
+    entry.expiresAt = Date.now() + PRESS_PREFETCH_TTL_MS;
+  }
+
+  private takePressPrefetch(sessionId: string, cursor: number): HubPressPrefetchEntry | undefined {
+    this.clearPressPrefetchTimer();
+    const entry: HubPressPrefetchEntry | undefined = this.pressPrefetch;
+    if (entry === undefined) {
+      return undefined;
+    }
+    this.pressPrefetch = undefined;
+    if (entry.sessionId !== sessionId || entry.hostRevision !== this.hostRevision || entry.cursor !== cursor) {
+      return undefined;
+    }
+    if (entry.generation !== this.pressPrefetchGeneration || this.isPressPrefetchExpired(entry)) {
+      return undefined;
+    }
+    if (entry.result === undefined && entry.pending === undefined) {
+      return undefined;
+    }
+    return entry;
   }
 
   /**

@@ -144,6 +144,19 @@ import type { PickedFile, PickedFolder } from 'platform';
 import { MobileHostClient } from './MobileHostClient';
 import type { MobileHostInfo } from './MobileHostClient';
 import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
+import {
+  MOBILE_DICTATION_CODE_BUSY,
+  MOBILE_DICTATION_CODE_EMPTY,
+  MOBILE_DICTATION_CODE_PERMISSION_DENIED,
+  MOBILE_DICTATION_CODE_PERMISSION_FAILED,
+  MOBILE_DICTATION_CODE_TIMEOUT,
+  MOBILE_DICTATION_CODE_UNAVAILABLE,
+  MOBILE_DICTATION_IDLE,
+  MOBILE_DICTATION_REQUESTING,
+  MobileDictationController,
+  MobileDictationSystemEnv
+} from './MobileDictation';
+import type { MobileDictationListener } from './MobileDictation';
 import { MarkdownView } from './MarkdownView';
 import { MobileQuestionCard, questionDraftFor } from './MobileQuestionCard';
 import { AboutPanel } from '../view/AboutPanel';
@@ -260,6 +273,11 @@ class ConversationFrame extends FrameCallback {
     this.run();
   }
 }
+
+/** 会话行按下预读的触摸阈值：移动/长按即失效，只保留为原 onClick 加速。 */
+const PRESS_PREFETCH_LONG_MS: number = 480;
+const PRESS_PREFETCH_SLOP: number = 12;
+const PRESS_PREFETCH_RELEASE_IDLE_MS: number = 200;
 
 interface MobileSessionLaunch {
   action: string;
@@ -412,6 +430,16 @@ export struct MobileShell {
   private composerKey: string = '';
   private composerHost: string = '';
   private composerSession: string = '';
+  /** 会话输入栏语音听写：识别中的文本只在内存预览，停止后一次性写入草稿。 */
+  @State private dictationState: string = MOBILE_DICTATION_IDLE;
+  @State private dictationPreview: string = '';
+  private dictation: MobileDictationController | undefined = undefined;
+  private dictationToken: number = 0;
+  private dictationBaseText: string = '';
+  private dictationTargetHost: string = '';
+  private dictationTargetSession: string = '';
+  private dictationTargetKey: string = '';
+  private dictationTargetDraft: MobileTextDraft | undefined = undefined;
   @State private sending: boolean = false;
   @State private notice: string = '';
   @State private sessionGroups: SessionGroup[] = [];
@@ -718,6 +746,12 @@ export struct MobileShell {
   @State private appliedSessionQuery: string = '';
   private sessionQueryTimer: number = -1;
   private sessionFocusTimer: number = -1;
+  private pressPrefetchTarget: string = '';
+  private pressPrefetchLongTimer: number = -1;
+  private pressPrefetchReleaseTimer: number = -1;
+  private pressPrefetchStartX: number = 0;
+  private pressPrefetchStartY: number = 0;
+  private pressPrefetchCancelled: boolean = false;
   @State private sessionSearchOpen: boolean = false;
   @State private pendingArchivedIds: string[] = [];
   @State private pendingUnarchivedIds: string[] = [];
@@ -1044,6 +1078,7 @@ export struct MobileShell {
   }
 
   aboutToDisappear(): void {
+    this.cancelSessionPressPrefetch();
     this.pendingNativeLaunch = undefined;
     this.hub.unsubscribe(this.listener);
     this.cancelSessionSearchTimers();
@@ -1064,6 +1099,7 @@ export struct MobileShell {
       clearInterval(this.floatingPollTimer);
       this.floatingPollTimer = -1;
     }
+    this.cancelDictation();
     this.stopReadAloud();
     this.stopEffortStarTimer();
     try {
@@ -1099,6 +1135,10 @@ export struct MobileShell {
     if (!this.active) {
       return;
     }
+    if (this.dictation !== undefined || this.dictationActive()) {
+      this.cancelDictation();
+      return;
+    }
     if (this.sheet.length > 0 || this.featureSheetVisible || this.hostPickerOpen) {
       this.hostPickerOpen = false;
       this.closeSheet();
@@ -1115,6 +1155,7 @@ export struct MobileShell {
   }
 
   private closeDetail(): void {
+    this.cancelDictation();
     this.stopReadAloud();
     this.detailOpen = false;
     this.notice = '';
@@ -2387,6 +2428,8 @@ export struct MobileShell {
 
   private onActiveChanged(): void {
     if (!this.active) {
+      this.cancelSessionPressPrefetch();
+      this.cancelDictation();
       this.pendingNativeLaunch = undefined;
       this.stopReadAloud();
       return;
@@ -2406,6 +2449,8 @@ export struct MobileShell {
   /** 回到前台：补上后台期间跳过的快照更新（不重新订阅/不重建连接）。 */
   private onForegroundActiveChanged(): void {
     if (!this.appForegroundActive) {
+      this.cancelSessionPressPrefetch();
+      this.cancelDictation();
       if (this.snapshotFlushTimer >= 0) {
         clearTimeout(this.snapshotFlushTimer);
         this.snapshotFlushTimer = -1;
@@ -2440,6 +2485,9 @@ export struct MobileShell {
       this.cancelSessionSearchTimers();
     } else if (this.sessionSearchOpen) {
       this.onSessionQueryChanged(true);
+    }
+    if (!this.detailOpen && this.dictation !== undefined) {
+      this.cancelDictation();
     }
     if (this.detailOpen) {
       if (this.hdsStack.size() === 0) {
@@ -3414,6 +3462,7 @@ export struct MobileShell {
     }
     this.connectBusy = true;
     this.notice = '';
+    this.cancelSessionPressPrefetch();
     const hub: SessionHub = this.hub;
     await hub.disconnect();
     if (generation !== this.connectGeneration) {
@@ -3655,7 +3704,12 @@ export struct MobileShell {
   }
 
   private openSession(item: SessionListItem, fromTasks: boolean = false): void {
+    this.clearSessionPressTimers();
+    this.pressPrefetchTarget = '';
+    this.pressPrefetchCancelled = false;
     const selected: Promise<void> = this.hub.selectSession(item.id);
+    // 预读已在 selectSession 内同步消费；这里只清理未被点击消费的残留，不影响正常回退。
+    this.hub.cancelPressPrefetch();
     this.showSelectedConversation(item.id, fromTasks, selected);
   }
 
@@ -4349,6 +4403,9 @@ export struct MobileShell {
 
   private bindComposerHost(): void {
     if (this.composerHost !== this.activeHostId) {
+      if (this.dictation !== undefined) {
+        this.cancelDictation();
+      }
       this.homeDrafts.set(this.composerHost, this.homeInput);
       this.composerHost = this.activeHostId;
       this.homeInput = this.homeDrafts.get(this.composerHost) ?? new MobileHomeDraft();
@@ -4364,6 +4421,9 @@ export struct MobileShell {
     const key: string = this.composerHost.length + ':' + this.composerHost + ':' + id;
     if (this.composerKey === key) {
       return;
+    }
+    if (this.dictation !== undefined) {
+      this.cancelDictation();
     }
     if (this.composerKey.length > 0 && this.sessionInput.text.length > 0) {
       this.sessionDrafts.set(this.composerKey, this.sessionInput);
@@ -4387,6 +4447,13 @@ export struct MobileShell {
   }
 
   private editSessionInput(text: string): void {
+    if (this.dictation !== undefined && this.dictationActive()) {
+      if (text === this.dictationPreview) {
+        return;
+      }
+      // 用户在听写期间手动编辑：取消听写并保留用户输入，避免合并冲突覆盖草稿。
+      this.cancelDictation();
+    }
     this.sessionInput.edit(text);
     const ready: boolean = text.trim().length > 0;
     if (this.sessionHasText !== ready) {
@@ -4401,6 +4468,9 @@ export struct MobileShell {
   }
 
   private async sendDraft(): Promise<void> {
+    if (this.dictation !== undefined && this.dictationActive()) {
+      return;
+    }
     const input: MobileTextDraft = this.sessionInput;
     const text: string = input.text.trim();
     const version: number = input.version;
@@ -7595,8 +7665,9 @@ export struct MobileShell {
       bottomRight: last ? 22 : 0
     })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+    .onTouch((event: TouchEvent): void => { this.onSessionRowTouch(item.id, event); })
     .onClick(() => {
-      this.openSession(item);
+      this.clickSessionRow(item);
     })
   }
 
@@ -8234,6 +8305,100 @@ export struct MobileShell {
     }
   }
 
+  /** 会话行按下预读：松手后仍由原 onClick 选择与导航；滚动/侧滑/长按/取消等只让预读失效。 */
+  private clearSessionPressTimers(): void {
+    if (this.pressPrefetchLongTimer >= 0) {
+      clearTimeout(this.pressPrefetchLongTimer);
+      this.pressPrefetchLongTimer = -1;
+    }
+    if (this.pressPrefetchReleaseTimer >= 0) {
+      clearTimeout(this.pressPrefetchReleaseTimer);
+      this.pressPrefetchReleaseTimer = -1;
+    }
+  }
+
+  private cancelSessionPressPrefetch(): void {
+    this.clearSessionPressTimers();
+    this.pressPrefetchTarget = '';
+    this.pressPrefetchCancelled = false;
+    this.hub.cancelPressPrefetch();
+  }
+
+  private clickSessionRow(item: SessionListItem): void {
+    if (this.pressPrefetchTarget === item.id && this.pressPrefetchCancelled) {
+      this.cancelSessionPressPrefetch();
+      return;
+    }
+    this.openSession(item);
+  }
+
+  private onSessionRowTouch(sessionId: string, event: TouchEvent): void {
+    if (event.type === TouchType.Down) {
+      this.clearSessionPressTimers();
+      this.pressPrefetchTarget = sessionId;
+      this.pressPrefetchCancelled = false;
+      let touch: TouchObject | undefined = undefined;
+      if (event.touches.length > 0) {
+        touch = event.touches[0];
+      } else if (event.changedTouches.length > 0) {
+        touch = event.changedTouches[0];
+      }
+      this.pressPrefetchStartX = touch === undefined ? 0 : touch.screenX;
+      this.pressPrefetchStartY = touch === undefined ? 0 : touch.screenY;
+      this.hub.prefetchSessionOnPress(sessionId);
+      this.pressPrefetchLongTimer = setTimeout((): void => {
+        this.pressPrefetchLongTimer = -1;
+        if (this.pressPrefetchTarget === sessionId) {
+          this.pressPrefetchCancelled = true;
+          this.hub.cancelPressPrefetch();
+        }
+      }, PRESS_PREFETCH_LONG_MS);
+    } else if (event.type === TouchType.Move) {
+      if (this.pressPrefetchCancelled || this.pressPrefetchTarget !== sessionId) {
+        return;
+      }
+      let moved: TouchObject | undefined = undefined;
+      if (event.touches.length > 0) {
+        moved = event.touches[0];
+      } else if (event.changedTouches.length > 0) {
+        moved = event.changedTouches[0];
+      }
+      if (moved === undefined) {
+        return;
+      }
+      const dx: number = moved.screenX - this.pressPrefetchStartX;
+      const dy: number = moved.screenY - this.pressPrefetchStartY;
+      if (dx * dx + dy * dy > PRESS_PREFETCH_SLOP * PRESS_PREFETCH_SLOP) {
+        this.pressPrefetchCancelled = true;
+        this.clearSessionPressTimers();
+        this.hub.cancelPressPrefetch();
+      }
+    } else if (event.type === TouchType.Up) {
+      if (this.pressPrefetchTarget !== sessionId) {
+        return;
+      }
+      if (this.pressPrefetchLongTimer >= 0) {
+        clearTimeout(this.pressPrefetchLongTimer);
+        this.pressPrefetchLongTimer = -1;
+      }
+      // 松手后原 onClick 同步消费预读；若未命中点击则短暂等待后失效，避免残留。
+      if (this.pressPrefetchReleaseTimer >= 0) {
+        clearTimeout(this.pressPrefetchReleaseTimer);
+      }
+      this.pressPrefetchReleaseTimer = setTimeout((): void => {
+        this.pressPrefetchReleaseTimer = -1;
+        if (this.pressPrefetchTarget === sessionId) {
+          this.pressPrefetchTarget = '';
+          this.hub.cancelPressPrefetch();
+        }
+      }, PRESS_PREFETCH_RELEASE_IDLE_MS);
+    } else if (event.type === TouchType.Cancel) {
+      if (this.pressPrefetchTarget === sessionId) {
+        this.cancelSessionPressPrefetch();
+      }
+    }
+  }
+
   /*
    * 会话页顶部导航栏放在会话页 TabContent 内部，随根 HdsTabs 横向滑页一起移动。
    * ArkUI 沉浸光感对普通组件仅限定在导航标题栏 / 横向页签底栏区域生效，
@@ -8656,6 +8821,7 @@ export struct MobileShell {
       .contentStartOffset(78)
       .contentEndOffset(110)
       .sticky(StickyStyle.Header)
+      .onScrollStart((): void => { this.cancelSessionPressPrefetch(); })
       .edgeEffect(EdgeEffect.Spring)
       .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
       .scrollBar(BarState.Off)
@@ -9052,7 +9218,158 @@ export struct MobileShell {
 
   // 显式订阅外部修订号；普通按键由原生编辑器持有，不逐键重设文本。
   private editorText(_revision: number): string {
+    if (this.dictation !== undefined && this.dictationActive()) {
+      return this.dictationPreview;
+    }
     return this.sessionInput.text;
+  }
+
+  private dictationActive(): boolean {
+    return this.dictationState !== MOBILE_DICTATION_IDLE;
+  }
+
+  private dictationNoticeResource(code: string): Resource {
+    if (code === MOBILE_DICTATION_CODE_PERMISSION_DENIED) {
+      return $r('app.string.mobile_dictation_permission_denied');
+    }
+    if (code === MOBILE_DICTATION_CODE_PERMISSION_FAILED) {
+      return $r('app.string.mobile_dictation_permission_failed');
+    }
+    if (code === MOBILE_DICTATION_CODE_BUSY) {
+      return $r('app.string.mobile_dictation_busy');
+    }
+    if (code === MOBILE_DICTATION_CODE_UNAVAILABLE) {
+      return $r('app.string.mobile_dictation_unavailable');
+    }
+    if (code === MOBILE_DICTATION_CODE_TIMEOUT) {
+      return $r('app.string.mobile_dictation_timeout');
+    }
+    if (code === MOBILE_DICTATION_CODE_EMPTY) {
+      return $r('app.string.mobile_dictation_empty');
+    }
+    if (code === 'no-session') {
+      return $r('app.string.mobile_dictation_no_session');
+    }
+    if (code === 'draft-changed') {
+      return $r('app.string.mobile_dictation_draft_changed');
+    }
+    return $r('app.string.mobile_dictation_failed');
+  }
+
+  private showDictationNotice(code: string): void {
+    this.notice = localized(getContext(this), this.dictationNoticeResource(code));
+  }
+
+  private toggleDictation(): void {
+    if (this.dictationActive()) {
+      const active: MobileDictationController | undefined = this.dictation;
+      if (active !== undefined) {
+        active.stop();
+      }
+      return;
+    }
+    this.startDictation();
+  }
+
+  private startDictation(): void {
+    if (!this.active || !this.appForegroundActive || !this.detailOpen) {
+      return;
+    }
+    if (this.dictation !== undefined || this.dictationActive() || this.sending || this.connectBusy) {
+      return;
+    }
+    const sid: string = this.composerSession;
+    if (sid.length === 0 || sid !== this.snap.selectedSessionId) {
+      this.showDictationNotice('no-session');
+      return;
+    }
+    this.notice = '';
+    this.dictationToken++;
+    const token: number = this.dictationToken;
+    this.dictationBaseText = this.sessionInput.text;
+    this.dictationPreview = this.dictationBaseText;
+    this.dictationTargetHost = this.composerHost;
+    this.dictationTargetSession = sid;
+    this.dictationTargetKey = this.composerKey;
+    this.dictationTargetDraft = this.sessionInput;
+    const listener: MobileDictationListener = {
+      onState: (state: string, _detail: string): void => {
+        if (token !== this.dictationToken) {
+          return;
+        }
+        this.dictationState = state;
+      },
+      onTranscript: (text: string): void => {
+        if (token !== this.dictationToken) {
+          return;
+        }
+        this.dictationPreview = this.dictationBaseText + text;
+        this.editorRevision++;
+      },
+      onFinished: (text: string, cancelled: boolean, code: string): void => {
+        if (token !== this.dictationToken) {
+          return;
+        }
+        this.onDictationFinished(text, cancelled, code);
+      }
+    };
+    const controller: MobileDictationController =
+      new MobileDictationController(new MobileDictationSystemEnv(getContext(this)), listener);
+    this.dictation = controller;
+    this.dictationState = MOBILE_DICTATION_REQUESTING;
+    controller.start();
+  }
+
+  private cancelDictation(): void {
+    const active: MobileDictationController | undefined = this.dictation;
+    if (active === undefined && this.dictationState === MOBILE_DICTATION_IDLE && this.dictationPreview.length === 0) {
+      return;
+    }
+    this.dictationToken++;
+    this.dictation = undefined;
+    this.dictationState = MOBILE_DICTATION_IDLE;
+    this.dictationPreview = '';
+    this.dictationTargetDraft = undefined;
+    if (active !== undefined) {
+      active.cancel();
+    }
+    this.editorRevision++;
+  }
+
+  private onDictationFinished(text: string, cancelled: boolean, code: string): void {
+    this.dictation = undefined;
+    this.dictationState = MOBILE_DICTATION_IDLE;
+    this.dictationPreview = '';
+    const targetDraft: MobileTextDraft | undefined = this.dictationTargetDraft;
+    this.dictationTargetDraft = undefined;
+    this.editorRevision++;
+    if (cancelled) {
+      return;
+    }
+    if (text.length === 0) {
+      this.showDictationNotice(code.length > 0 ? code : MOBILE_DICTATION_CODE_EMPTY);
+      return;
+    }
+    if (targetDraft === undefined || targetDraft !== this.sessionInput || !this.active || !this.appForegroundActive
+      || !this.detailOpen || this.composerHost !== this.dictationTargetHost
+      || this.composerSession !== this.dictationTargetSession || this.composerKey !== this.dictationTargetKey
+      || this.snap.selectedSessionId !== this.dictationTargetSession) {
+      this.showDictationNotice('draft-changed');
+      return;
+    }
+    if (targetDraft.text === this.dictationBaseText) {
+      targetDraft.edit(this.dictationBaseText + text);
+    } else if (targetDraft.text.startsWith(this.dictationBaseText)) {
+      // 听写期间用户在末尾继续输入：保留并追加，不覆盖并发编辑。
+      targetDraft.edit(targetDraft.text + text);
+    } else {
+      this.showDictationNotice('draft-changed');
+      return;
+    }
+    this.syncEditor();
+    if (code.length > 0) {
+      this.showDictationNotice(code);
+    }
   }
 
   private expandedComposer(): boolean {
@@ -9125,6 +9442,35 @@ export struct MobileShell {
     }
   }
 
+  /** 收起的会话输入栏把原附件位改为语音输入；听写中同一位置变成显式停止按钮。 */
+  @Builder
+  ConversationDictationButton() {
+    Button({ type: ButtonType.Circle }) {
+      if (this.dictationActive()) {
+        SymbolGlyph($r('sys.symbol.square_fill'))
+          .fontSize(15)
+          .fontColor([Color.White])
+      } else {
+        SymbolGlyph($r('sys.symbol.mic_fill'))
+          .fontSize(19)
+          .fontColor([Light.TEXT])
+      }
+    }
+    .width(38)
+    .height(38)
+    .backgroundColor(this.materialSupported ? Color.Transparent
+      : (this.dictationActive() ? Light.ACCENT : Light.SURFACE_ALT))
+    .systemMaterial(tintedMaterial('thin', true,
+      this.dictationActive() ? this.systemAccentTint() : Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+    .enabled(this.dictationActive() || (!this.attachBusy && !this.sending && !this.connectBusy))
+    .accessibilityText(this.dictationActive()
+      ? $r('app.string.mobile_dictation_listening')
+      : $r('app.string.mobile_dictation_start'))
+    .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+    .onClick(() => { this.toggleDictation(); })
+  }
+
   /** 只把材质和操作交给 HDS 底栏，原生输入框独立于页签测量、显隐和键盘重排。 */
   @Builder
   ConversationBarSurface() {
@@ -9183,25 +9529,33 @@ export struct MobileShell {
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => { this.onComposerChip('model'); })
           }
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.paperclip'))
-              .fontSize(19)
-              .fontColor([this.snap.attachments.length > 0 ? Light.ACCENT : Light.TEXT])
-          }
-          .width(38)
-          .height(38)
-          .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
-          .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
-          .enabled(!this.attachBusy && !this.sending && !this.connectBusy)
-          .accessibilityText($r('app.string.chat_attach'))
-          .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
-          .onClick(() => { this.onComposerChip('attach'); })
           if (this.expandedComposer()) {
-            ConversationSendButton({
-              ready: this.sessionHasText && !this.sending && !this.attachBusy && !this.connectBusy,
-              tint: this.systemAccentTint(),
-              submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
-            })
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.paperclip'))
+                .fontSize(19)
+                .fontColor([this.snap.attachments.length > 0 ? Light.ACCENT : Light.TEXT])
+            }
+            .width(38)
+            .height(38)
+            .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
+            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
+            .enabled(!this.attachBusy && !this.sending && !this.connectBusy)
+            .accessibilityText($r('app.string.chat_attach'))
+            .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
+            .onClick(() => { this.onComposerChip('attach'); })
+          } else {
+            this.ConversationDictationButton()
+          }
+          if (this.expandedComposer()) {
+            if (this.dictationActive()) {
+              this.ConversationDictationButton()
+            } else {
+              ConversationSendButton({
+                ready: this.sessionHasText && !this.sending && !this.attachBusy && !this.connectBusy,
+                tint: this.systemAccentTint(),
+                submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
+              })
+            }
           }
         }
         .width('100%')
@@ -9376,6 +9730,7 @@ export struct MobileShell {
         .contentStartOffset(68)
         .cachedCount(4)
         .maintainVisibleContentPosition(true)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
         .scrollBar(BarState.Auto)
         .onAreaChange((oldArea: Area, newArea: Area) => {
           // RESIZE 会先缩短列表再通知键盘高度；仅手动滚动可以解除贴底。
@@ -17068,7 +17423,8 @@ export struct MobileShell {
               .width('100%')
 
               .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-              .onClick(() => { this.openSession(item); })
+              .onTouch((event: TouchEvent): void => { this.onSessionRowTouch(item.id, event); })
+              .onClick(() => { this.clickSessionRow(item); })
             }, (item: SessionListItem) => item.id)
           }
           .width('100%')

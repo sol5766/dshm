@@ -90,6 +90,229 @@ function analyze(text, app, surface) {
   const mainStack = [], edits = [], uiTimes = [], appRenders = [];
   const submissions = new Map(), ielMoves = [], dispatchedMoves = [], skips = [], delays = [], requests = [];
   const mmiStarts = new Map();
+  // Same-frame RS pipeline breakdown. Main-thread, render-thread, composer and
+  // fence markers are linked by the frame's own vsyncId and nesting, never by
+  // "first draw after the transaction" heuristics.
+  const rsStacks = new Map(), rsDetails = new Map(), rsFrameByTid = new Map();
+  const renderCtx = new Map(), renderSpan = new Map(), renderDetails = new Map();
+  const composerCtx = new Map(), composerDetails = new Map(), composerIntervals = [];
+  const strictFences = new Map(), fenceWaitStart = new Map();
+  const rsDetail = id => {
+    let detail = rsDetails.get(id);
+    if (!detail) {
+      detail = { main: { start: null, end: null, compositionStart: null, compositionEnd: null,
+        quickPrepareStart: null, quickPrepareEnd: null, postStart: null, postEnd: null,
+        accepts: new Map() } };
+      rsDetails.set(id, detail);
+    }
+    return detail;
+  };
+  const newRenderDetail = id => ({ vsync: id, frameStart: null, frameEnd: null, spanStart: null, spanEnd: null,
+    screenDrawMs: 0, appDrawMs: 0, filterDrawMs: 0, filterDrawCount: 0, screenFlushMs: 0, grFlushMs: 0,
+    submitMs: 0, vkQueueSubmitMs: 0, flushBufferMs: 0, rcdMs: 0, commitLayerMs: 0, commitLayersMs: 0,
+    drawOps: null, drawPasses: null, gpuResourceAllocs: 0 });
+  const newComposerDetail = (id, processStart, commitStart) => ({ vsync: id, processStart, commitStart,
+    commitEnd: null, repaintMs: 0, repaintCount: 0, releaseFenceWaits: [], presentFenceId: null,
+    presentFenceAt: null, recordAt: null });
+  function rsTrackBegin(tid, name, t) {
+    let stack = rsStacks.get(tid);
+    if (!stack) { stack = []; rsStacks.set(tid, stack); }
+    const open = stack.length > 0;
+    const frameId = rsFrameByTid.get(tid);
+    const match = name.match(/^ReceiveVsync name:rs .*vsyncId:\s*(\d+)/);
+    if (match) {
+      const id = match[1], detail = rsDetail(id);
+      detail.main.start = t;
+      rsFrameByTid.set(tid, id);
+      stack.push({ kind: 'rsFrame', id, start: t });
+      return;
+    }
+    if (name === 'RenderFrame') {
+      const ctx = { frameStart: t, frameEnd: null, vsync: null };
+      renderCtx.set(tid, ctx);
+      stack.push({ kind: 'renderFrame', ctx, start: t });
+      return;
+    }
+    const renderMatch = name.match(/^Render vsyncId:(\d+)/);
+    if (renderMatch) {
+      const id = renderMatch[1];
+      const ctx = renderCtx.get(tid) ?? { frameStart: null, frameEnd: null, vsync: null };
+      ctx.vsync = id;
+      const detail = newRenderDetail(id);
+      detail.frameStart = ctx.frameStart;
+      detail.spanStart = t;
+      renderDetails.set(id, detail);
+      renderSpan.set(tid, id);
+      stack.push({ kind: 'render', id, ctx, start: t });
+      return;
+    }
+    if (name.startsWith('ProcessComposerFrame')) {
+      const ctx = { start: t, end: null, vsync: null, commit: null };
+      composerCtx.set(tid, ctx);
+      stack.push({ kind: 'composerFrame', ctx, start: t });
+      return;
+    }
+    const commitMatch = name.match(/^CommitLayers rate:.*vsyncId:(\d+)/);
+    if (commitMatch) {
+      const id = commitMatch[1], ctx = composerCtx.get(tid);
+      const detail = newComposerDetail(id, ctx?.start ?? null, t);
+      composerDetails.set(id, detail);
+      if (ctx) {
+        ctx.vsync = id;
+        ctx.commit = detail;
+      }
+      stack.push({ kind: 'composerCommit', id, ctx, detail, start: t });
+      return;
+    }
+    if (!open) return;
+    if (frameId) {
+      const detail = rsDetail(frameId);
+      if (name.startsWith('RSMainThread::ProcessCommandUni')) {
+        const seqs = [];
+        for (const [, origin, seq] of name.matchAll(/\[(\d+),(\d+)\]/g)) {
+          if (origin === app) {
+            seqs.push(seq);
+            if (!detail.main.accepts.has(seq)) detail.main.accepts.set(seq, { start: t, end: null });
+          }
+        }
+        stack.push({ kind: 'rsProcess', id: frameId, seqs, start: t });
+        return;
+      }
+      if (/^RSMainThread::DoComposition\b/.test(name)) {
+        detail.main.compositionStart = t;
+        stack.push({ kind: 'rsComposition', id: frameId });
+        return;
+      }
+      if (/^RSUniRender:QuickPrepareScreenRenderNode\b/.test(name)) {
+        stack.push({ kind: 'rsQuickPrepare', id: frameId, start: t });
+        return;
+      }
+      if (/^PostAndWait\b/.test(name)) {
+        stack.push({ kind: 'rsPostAndWait', id: frameId, start: t });
+        return;
+      }
+    }
+    const renderId = renderSpan.get(tid);
+    if (renderId) {
+      const render = renderDetails.get(renderId);
+      const ops = name.match(/^GrDrawingManager::Flush Add: (\d+) ops, Flush: (\d+) passes/);
+      if (render && ops) {
+        render.drawOps = +ops[1];
+        render.drawPasses = +ops[2];
+      }
+      if (render && /^(?:ImageManager|BufferManager)::RequireResource\b/.test(name)) {
+        render.gpuResourceAllocs++;
+      }
+      let cat = null;
+      if (name.startsWith('RSScreenRenderNodeDrawable::OnDraw[0]')) cat = 'screenDraw';
+      else if (name.startsWith('RSSurfaceRenderNodeDrawable::OnDraw[' + surface + ']')) cat = 'appDraw';
+      else if (name.startsWith('RSMaterialFilterDrawable::OnDraw')) cat = 'filterDraw';
+      else if (name === 'RSScreenRenderNodeDrawable Flush') cat = 'screenFlush';
+      else if (name === 'GrDrawingManager::Flush') cat = 'grFlush';
+      else if (name === 'Submit') cat = 'submit';
+      else if (name === 'vkQueueSubmit') cat = 'vkQueueSubmit';
+      else if (name === 'NativeWindowFlushBuffer') cat = 'flushBuffer';
+      else if (name === 'RSUniRender:DoRCDProcessTask') cat = 'rcd';
+      else if (name === 'RSScreenRenderNodeDrawable CommitLayer') cat = 'commitLayer';
+      else if (name.startsWith('CommitLayers screenId:')) cat = 'commitLayers';
+      if (cat) {
+        stack.push({ kind: 'renderChild', id: renderId, cat, start: t });
+        return;
+      }
+    }
+    const composer = composerCtx.get(tid);
+    if (composer) {
+      if (name === 'Repaint' && composer.commit) {
+        stack.push({ kind: 'composerRepaint', detail: composer.commit, start: t });
+        return;
+      }
+      if (name.startsWith('CommitAndGetReleaseFence') && composer.commit) {
+        stack.push({ kind: 'composerReleaseFence', detail: composer.commit, start: t });
+        return;
+      }
+      const present = name.match(/^PresentFence_0 (\d+)/);
+      if (present && composer.commit) {
+        composer.commit.presentFenceId = present[1];
+        composer.commit.presentFenceAt = t;
+      }
+      const record = name.match(/^RecordPresentFd vsyncId:(\d+),/);
+      if (record && composer.commit && composer.commit.vsync === record[1]) {
+        composer.commit.recordAt = t;
+        if (composer.commit.presentFenceId !== null) {
+          strictFences.set(record[1], composer.commit.presentFenceId);
+        }
+      }
+    }
+    stack.push({ kind: 'other' });
+  }
+  function rsTrackEnd(tid, t) {
+    const stack = rsStacks.get(tid);
+    if (!stack || !stack.length) return;
+    const entry = stack.pop();
+    if (entry.kind === 'rsFrame') {
+      const detail = rsDetail(entry.id);
+      detail.main.end = t;
+      if (rsFrameByTid.get(tid) === entry.id) rsFrameByTid.delete(tid);
+    } else if (entry.kind === 'rsProcess') {
+      const detail = rsDetail(entry.id);
+      for (const seq of entry.seqs) {
+        const accept = detail.main.accepts.get(seq);
+        if (accept && accept.start === entry.start && accept.end === null) accept.end = t;
+      }
+    } else if (entry.kind === 'rsComposition') {
+      rsDetail(entry.id).main.compositionEnd = t;
+    } else if (entry.kind === 'rsQuickPrepare') {
+      const main = rsDetail(entry.id).main;
+      if (main.quickPrepareEnd === null) {
+        main.quickPrepareStart = entry.start;
+        main.quickPrepareEnd = t;
+      }
+    } else if (entry.kind === 'rsPostAndWait') {
+      const main = rsDetail(entry.id).main;
+      if (main.postEnd === null) {
+        main.postStart = entry.start;
+        main.postEnd = t;
+      }
+    } else if (entry.kind === 'render') {
+      const render = renderDetails.get(entry.id);
+      if (render) render.spanEnd = t;
+      if (renderSpan.get(tid) === entry.id) renderSpan.delete(tid);
+    } else if (entry.kind === 'renderFrame') {
+      entry.ctx.frameEnd = t;
+      if (entry.ctx.vsync !== null) {
+        const render = renderDetails.get(entry.ctx.vsync);
+        if (render && render.frameStart === entry.ctx.frameStart) render.frameEnd = t;
+      }
+    } else if (entry.kind === 'renderChild') {
+      const render = renderDetails.get(entry.id);
+      if (render) {
+        const ms = t - entry.start;
+        if (entry.cat === 'screenDraw') render.screenDrawMs += ms;
+        else if (entry.cat === 'appDraw') render.appDrawMs += ms;
+        else if (entry.cat === 'filterDraw') { render.filterDrawMs += ms; render.filterDrawCount++; }
+        else if (entry.cat === 'screenFlush') render.screenFlushMs += ms;
+        else if (entry.cat === 'grFlush') render.grFlushMs += ms;
+        else if (entry.cat === 'submit') render.submitMs += ms;
+        else if (entry.cat === 'vkQueueSubmit') render.vkQueueSubmitMs += ms;
+        else if (entry.cat === 'flushBuffer') render.flushBufferMs += ms;
+        else if (entry.cat === 'rcd') render.rcdMs += ms;
+        else if (entry.cat === 'commitLayer') render.commitLayerMs += ms;
+        else if (entry.cat === 'commitLayers') render.commitLayersMs += ms;
+      }
+    } else if (entry.kind === 'composerFrame') {
+      entry.ctx.end = t;
+      composerIntervals.push({ start: entry.ctx.start, end: t, vsync: entry.ctx.vsync });
+      if (composerCtx.get(tid) === entry.ctx) composerCtx.delete(tid);
+    } else if (entry.kind === 'composerCommit') {
+      entry.detail.commitEnd = t;
+      if (entry.ctx && entry.ctx.commit === entry.detail) entry.ctx.commit = null;
+    } else if (entry.kind === 'composerRepaint') {
+      entry.detail.repaintMs += t - entry.start;
+      entry.detail.repaintCount++;
+    } else if (entry.kind === 'composerReleaseFence') {
+      entry.detail.releaseFenceWaits.push(t - entry.start);
+    }
+  }
   let touch, lastUp, keyTime, insert, push, renderPid;
   // Use the RS process owning the target surface, not a similarly named window.
   const lines = text.split('\n');
@@ -191,13 +414,16 @@ function analyze(text, app, surface) {
         const id = stack.pop();
         if (id && !presents.has(id)) presents.set(id, t);
       }
+      rsTrackEnd(tid, t);
       continue;
     }
     if (type !== 'B') continue;
     if (name === 'WM_' + app + '_RequestNextVSync') requests.push(t);
     if (line.includes('PresentFence_0-')) {
       if (!waits.has(tid)) waits.set(tid, []);
-      waits.get(tid).push(name.match(/^Waiting for PresentFence_0 (\d+)/)?.[1]);
+      const waiting = name.match(/^Waiting for PresentFence_0 (\d+)/)?.[1];
+      waits.get(tid).push(waiting);
+      if (waiting && !fenceWaitStart.has(waiting)) fenceWaitStart.set(waiting, t);
     }
     const rate = name.match(/^GenerateVsyncCount:.*currRefreshRate:(\d+)/)?.[1];
     if (rate) refreshRates.push({ t, rate: +rate });
@@ -227,6 +453,7 @@ function analyze(text, app, surface) {
       recorded.set(record, t);
       compFence.delete(tid);
     }
+    rsTrackBegin(tid, name, t);
   }
   const dirty = [...frames.values()].filter(f => f.dirty);
   for (const f of dirty) f.present = presents.get(fences.get(f.id));
@@ -274,6 +501,91 @@ function analyze(text, app, surface) {
       mainThread: stats(uiTimes.filter(inRange).map(f => f.ms)),
       lazyBuilds: builds.filter(t => t >= a && t <= b).length };
   };
+  function rsPipelineFor(seq, frame) {
+    const id = frame?.id;
+    if (!id) return null;
+    const detail = rsDetails.get(id), render = renderDetails.get(id), composer = composerDetails.get(id);
+    const accept = detail?.main.accepts.get(seq);
+    if (!accept || accept.end === null || !render || render.frameStart === null || render.frameEnd === null
+      || render.spanStart === null || !composer || composer.processStart === null
+      || composer.commitStart === null) return null;
+    const main = detail.main;
+    const fenceId = strictFences.get(id);
+    const presented = fenceId !== undefined && composer.presentFenceId === fenceId
+      && composer.recordAt !== null ? presents.get(fenceId) : undefined;
+    const sameFrameFence = Number.isFinite(presented) && presented >= composer.recordAt;
+    const mainEnd = main.compositionEnd ?? main.postEnd ?? main.end;
+    const acceptMs = span(accept.start, accept.end);
+    const prepareMs = span(accept.end, mainEnd);
+    const renderTailMs = span(mainEnd, render.frameEnd);
+    const queueMs = span(render.frameEnd, composer.processStart);
+    const commitMs = span(composer.processStart, composer.recordAt);
+    const fenceMs = sameFrameFence ? span(composer.recordAt, presented) : null;
+    const totalMs = sameFrameFence ? span(accept.start, presented) : null;
+    const stages = [acceptMs, prepareMs, renderTailMs, queueMs, commitMs, fenceMs];
+    const stageSum = stages.every(x => x !== null) ? stages.reduce((s, x) => s + x, 0) : null;
+    const prev = composerIntervals.filter(x => x.end <= composer.processStart && x.vsync !== id)
+      .sort((a, b) => b.end - a.end)[0];
+    let backlogMs = null, idleMs = null;
+    if (prev) {
+      backlogMs = Math.max(0, Math.min(prev.end, composer.processStart) - render.frameEnd);
+      idleMs = Math.max(0, composer.processStart - Math.max(prev.end, render.frameEnd));
+      backlogMs = round(backlogMs);
+      idleMs = round(idleMs);
+    }
+    const releaseWaits = composer.releaseFenceWaits;
+    const waitStart = fenceId !== undefined ? fenceWaitStart.get(fenceId) : undefined;
+    return {
+      sameFrame: true,
+      sameFrameFence,
+      rsAcceptMs: acceptMs,
+      rsPrepareMs: prepareMs,
+      renderTailMs,
+      composerQueueMs: queueMs,
+      composerCommitMs: commitMs,
+      fenceWaitMs: fenceMs,
+      rsToPresentMs: totalMs,
+      stageSumMs: stageSum === null ? null : round(stageSum),
+      residualMs: totalMs !== null && stageSum !== null ? round(totalMs - stageSum) : null,
+      mainFrameMs: span(main.start, main.end),
+      compositionMs: span(main.compositionStart, main.compositionEnd),
+      quickPrepareMs: span(main.quickPrepareStart, main.quickPrepareEnd),
+      postAndWaitMs: span(main.postStart, main.postEnd),
+      mainTailAfterCompositionMs: span(main.compositionEnd, main.end),
+      renderFrameMs: span(render.frameStart, render.frameEnd),
+      renderSpanMs: span(render.spanStart, render.spanEnd),
+      renderPreambleMs: span(render.frameStart, render.spanStart),
+      renderOverlapMainMs: mainEnd !== null
+        ? round(Math.max(0, Math.min(mainEnd, render.frameEnd) - Math.max(main.start, render.frameStart))) : null,
+      screenDrawMs: round(render.screenDrawMs),
+      appDrawMs: round(render.appDrawMs),
+      filterDrawMs: round(render.filterDrawMs),
+      filterDrawCount: render.filterDrawCount,
+      screenFlushMs: round(render.screenFlushMs),
+      grFlushMs: round(render.grFlushMs),
+      submitMs: round(render.submitMs),
+      vkQueueSubmitMs: round(render.vkQueueSubmitMs),
+      flushBufferMs: round(render.flushBufferMs),
+      rcdMs: round(render.rcdMs),
+      commitLayerMs: round(render.commitLayerMs),
+      commitLayersRenderMs: round(render.commitLayersMs),
+      drawOps: render.drawOps,
+      drawPasses: render.drawPasses,
+      gpuResourceAllocs: render.gpuResourceAllocs,
+      composerPrevFrameMs: prev ? span(prev.start, prev.end) : null,
+      composerBacklogMs: backlogMs,
+      composerIdleMs: idleMs,
+      composerStartToCommitMs: span(composer.processStart, composer.commitStart),
+      composerCommitLayersMs: span(composer.commitStart, composer.commitEnd),
+      composerRepaintMs: round(composer.repaintMs),
+      composerRepaintCount: composer.repaintCount,
+      releaseFenceWaitMs: releaseWaits.length ? round(releaseWaits.reduce((s, x) => s + x, 0)) : 0,
+      releaseFenceMaxMs: releaseWaits.length ? round(Math.max(...releaseWaits)) : null,
+      releaseFenceWaitCount: releaseWaits.length,
+      composerAfterRecordMs: span(composer.recordAt, composer.commitEnd),
+      fenceWaitSpanMs: sameFrameFence && waitStart !== undefined ? span(waitStart, presented) : null
+    };
+  }
   const navigation = [];
   for (const p of pushes) {
     const rs = spans.find(s => s.label === 'ABILITY_OR_PAGE_SWITCH' && s.start >= p.start - 5 && s.start < p.end);
@@ -309,6 +621,7 @@ function analyze(text, app, surface) {
       p.start, p.submit, processed.get(p.transaction), recorded.get(first?.id), presented];
     navigation.push({ ...stage(rs.start, rs.end), phasesMs: phaseDurations(marks),
       upToStartMs: span(p.up, p.start), upToPresentMs: span(p.up, presented),
+      rsPipeline: rsPipelineFor(p.transaction, first),
       initialLayout: stats(layouts.filter(between(p.up, rs.start)).map(x => x.ms)) });
   }
   const keyboard = spans.filter(s => s.label === 'SHOW_INPUT_METHOD_ANIMATION').map(s => stage(s.start, s.end));
@@ -535,7 +848,174 @@ if (values['self-test']) {
   assert.equal(mixed[0].phasesMs.toPresent, null);
   assert.deepEqual(mixed[1].phasesMs, expectedPhases);
   assert.deepEqual(mixed[2].phasesMs, expectedPhases);
-  console.log('PASS target window, navigation transaction, phases, batch isolation, missing/out-of-order marks, typing, MMI pairing, MOVE timing and frame gaps');
+  assert.equal(mixed[0].rsPipeline, null, 'missing same-frame RS markers must stay unmeasured');
+  // Same-frame RS pipeline: every boundary is nested under the frame's own
+  // vsyncId markers on the main, render, composer and present-fence threads.
+  function fullNavCycle(t, vsync, fence, seq, opts = {}) {
+    const app = (ms, name = '', type = 'B') => event(ms, name, 11, type);
+    const rs = (ms, tid, name = '', type = 'B') => rawEvent(ms, tid, 30, name, type);
+    const ev = [
+      app(t - 2, 'DispatchTouchEvent id:0, pointX=11 pointY=5 type=0'),
+      app(t - 1.5, '', 'E'),
+      app(t, 'DispatchTouchEvent id:0, pointX=11 pointY=5 type=1'),
+      app(t + 0.5, '', 'E'),
+      app(t + 1, 'UIVsyncTask[timestamp:1][vsyncID:' + vsync + '][instanceID:1]'),
+      app(t + 1.4, 'FlushLayoutTask'),
+      app(t + 1.7, '', 'E'),
+      app(t + 2, 'Navigation page push transition start'),
+      app(t + 2.2, '', 'E'),
+      app(t + 2.5, 'MarshRSTransactionData transactionFlag:[11,' + seq + ']'),
+      app(t + 2.6, '', 'E'),
+      app(t + 3.8, '', 'E'),
+      event(t + 3, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'S'),
+      // Main RS thread (tid 30).
+      rs(t + 4, 30, 'ReceiveVsync name:rs dataCount:24 vsyncId:' + vsync),
+      rs(t + 4.05, 30, 'RSMainThread::DoComposition: 148000'),
+      rs(t + 4.1, 30, 'RSUniRender::QuickPrepare:[demo0] pid[11] subTreeDirty[1]'),
+      rs(t + 4.15, 30, '', 'E'),
+      rs(t + 4.2, 30, 'RSMainThread::ProcessCommandUni [11,' + seq + ']'),
+      rs(t + 6, 30, '', 'E'),
+      rs(t + 6.2, 30, 'RSUniRender:QuickPrepareScreenRenderNode 0 nodeId[1]'),
+      rs(t + 7.5, 30, '', 'E'),
+      rs(t + 7.6, 30, 'PostAndWait, parallel type 0'),
+      rs(t + 8.1, 30, '', 'E'),
+      rs(t + 8.3, 30, '', 'E'),
+      rs(t + 8.4, 30, '', 'E'),
+      // Render thread (tid 44), same vsyncId.
+      rs(t + 8.5, 44, 'RenderFrame'),
+      rs(t + 8.8, 44, 'Render vsyncId:' + vsync),
+      rs(t + 8.9, 44, 'RSScreenRenderNodeDrawable::OnDraw[0][1]'),
+      rs(t + 9, 44, 'RSSurfaceRenderNodeDrawable::OnDraw[demo0](0, 0, 1, 1)'),
+      rs(t + 9.1, 44, 'RSMaterialFilterDrawable::OnDraw node[1]'),
+      rs(t + 9.3, 44, '', 'E'),
+      rs(t + 9.5, 44, '', 'E'),
+      rs(t + 9.6, 44, 'RSScreenRenderNodeDrawable Flush'),
+      rs(t + 9.7, 44, 'Submit'),
+      rs(t + 9.8, 44, 'GrDrawingManager::Flush'),
+      rs(t + 9.9, 44, 'GrDrawingManager::Flush Add: 10 ops, Flush: 3 passes, 5 ops'),
+      rs(t + 9.95, 44, '', 'E'),
+      rs(t + 10, 44, 'ImageManager::RequireResource VQMA NEW width 1, height 1'),
+      rs(t + 10.05, 44, '', 'E'),
+      rs(t + 11, 44, '', 'E'),
+      rs(t + 10.1, 44, 'vkQueueSubmit'),
+      rs(t + 10.2, 44, '', 'E'),
+      rs(t + 11.3, 44, '', 'E'),
+      rs(t + 11.4, 44, 'NativeWindowFlushBuffer'),
+      rs(t + 11.5, 44, '', 'E'),
+      rs(t + 11.6, 44, '', 'E'),
+      rs(t + 11.65, 44, 'RSUniRender:DoRCDProcessTask'),
+      rs(t + 11.75, 44, '', 'E'),
+      rs(t + 11.8, 44, 'RSScreenRenderNodeDrawable CommitLayer'),
+      rs(t + 11.82, 44, 'CommitLayers screenId:0'),
+      rs(t + 11.85, 44, '', 'E'),
+      rs(t + 11.9, 44, '', 'E'),
+      rs(t + 12, 44, '', 'E'),
+      rs(t + 12.1, 44, '', 'E'),
+      rs(t + 12.15, 44, 'ClearRedrawGPUCompositionCache screenId:0'),
+      rs(t + 12.2, 44, '', 'E'),
+      rs(t + 12.3, 44, '', 'E'),
+      // Composer thread (tid 55): previous frame occupies 13..19, current one
+      // commits and records the present fence inside the same CommitLayers.
+      rs(t + 13, 55, 'ProcessComposerFrame screenId:0'),
+      rs(t + 19, 55, '', 'E'),
+      ...(opts.looseFence ? [
+        rs(t + 22.8, 55, 'PresentFence_0 ' + fence),
+        rs(t + 22.9, 55, '', 'E')
+      ] : []),
+      rs(t + 23, 55, 'ProcessComposerFrame screenId:0'),
+      rs(t + 23.1, 55, 'CommitLayers rate:120,now:1,vsyncId:' + vsync + ',size:3'),
+      rs(t + 23.2, 55, 'Repaint'),
+      rs(t + 23.3, 55, 'CommitAndGetReleaseFence'),
+      rs(t + 23.5, 55, '', 'E'),
+      rs(t + 23.6, 55, 'CommitAndGetReleaseFence'),
+      rs(t + 26.6, 55, '', 'E'),
+      rs(t + 26.7, 55, '', 'E'),
+      ...(opts.looseFence ? [] : [
+        rs(t + 26.8, 55, 'PresentFence_0 ' + fence),
+        rs(t + 26.85, 55, '', 'E')
+      ]),
+      rs(t + 27, 55, 'RecordPresentFd vsyncId:' + vsync + ', presentFd:1'),
+      rs(t + 27.05, 55, '', 'E'),
+      rs(t + 27.2, 55, '', 'E'),
+      rs(t + 27.3, 55, '', 'E'),
+      // Present fence waiter (tid 60).
+      waitLine(t + 27.1, 'Waiting for PresentFence_0 ' + fence),
+      waitLine(t + 31, '', 'E'),
+      event(t + 35, 'ABILITY_OR_PAGE_SWITCH, demo', 30, 'F'),
+      event(t + 35.5, 'Navigation page push transition end', 11, 'B'),
+      event(t + 35.6, '', 11, 'E')
+    ];
+    return ev;
+  }
+  const full = analyze(timeline(...fullNavCycle(4000, 9001, 901, 900)), '11', 'demo0').navigation[0];
+  const pipe = full.rsPipeline;
+  assert.ok(pipe, 'same-frame RS markers must yield a pipeline breakdown');
+  assert.equal(pipe.sameFrame, true);
+  assert.equal(pipe.sameFrameFence, true);
+  assert.equal(pipe.rsAcceptMs, 1.8);
+  assert.equal(pipe.rsPrepareMs, 2.3);
+  assert.equal(pipe.renderTailMs, 4);
+  assert.equal(pipe.composerQueueMs, 10.7);
+  assert.equal(pipe.composerCommitMs, 4);
+  assert.equal(pipe.fenceWaitMs, 4);
+  assert.equal(pipe.rsToPresentMs, 26.8);
+  assert.equal(pipe.residualMs, 0);
+  assert.equal(pipe.quickPrepareMs, 1.3);
+  assert.equal(pipe.postAndWaitMs, .5);
+  assert.equal(pipe.renderFrameMs, 3.8);
+  assert.equal(pipe.renderSpanMs, 3.3);
+  assert.equal(pipe.renderPreambleMs, .3);
+  assert.equal(pipe.renderOverlapMainMs, 0);
+  assert.equal(pipe.appDrawMs, .5);
+  assert.equal(pipe.filterDrawMs, .2);
+  assert.equal(pipe.filterDrawCount, 1);
+  assert.equal(pipe.grFlushMs, 1.2);
+  assert.equal(pipe.submitMs, 1.6);
+  assert.equal(pipe.vkQueueSubmitMs, .1);
+  assert.equal(pipe.flushBufferMs, .1);
+  assert.equal(pipe.screenDrawMs, 3.1);
+  assert.equal(pipe.screenFlushMs, 2);
+  assert.equal(pipe.rcdMs, .1);
+  assert.equal(pipe.commitLayerMs, .1);
+  assert.equal(pipe.drawOps, 10);
+  assert.equal(pipe.drawPasses, 3);
+  assert.equal(pipe.gpuResourceAllocs, 1);
+  assert.equal(pipe.composerPrevFrameMs, 6);
+  assert.equal(pipe.composerBacklogMs, 6.7);
+  assert.equal(pipe.composerIdleMs, 4);
+  assert.equal(pipe.composerStartToCommitMs, .1);
+  assert.equal(pipe.composerCommitLayersMs, 4.1);
+  assert.equal(pipe.composerRepaintMs, 3.5);
+  assert.equal(pipe.releaseFenceWaitMs, 3.2);
+  assert.equal(pipe.releaseFenceMaxMs, 3);
+  assert.equal(pipe.releaseFenceWaitCount, 2);
+  assert.equal(pipe.composerAfterRecordMs, .2);
+  assert.equal(pipe.fenceWaitSpanMs, 3.9);
+  assert.equal(full.upToPresentMs, 31);
+  const mismatchRender = timeline(...fullNavCycle(4000, 9001, 901, 900))
+    .replaceAll('Render vsyncId:9001', 'Render vsyncId:9999');
+  assert.equal(analyze(mismatchRender, '11', 'demo0').navigation[0].rsPipeline, null,
+    'a draw without the same vsyncId must not be attributed to the frame');
+  const missingRenderFrame = timeline(...fullNavCycle(4000, 9001, 901, 900))
+    .replace(/(?:demo-44 \( 30\) \[002\] \.\.\.\. \d+\.\d+: tracing_mark_write: [BE]\|30\|H:RenderFrame\|I39\r?\n?)/g, '');
+  assert.equal(analyze(missingRenderFrame, '11', 'demo0').navigation[0].rsPipeline, null,
+    'RenderFrame anchor is required for render attribution');
+  const mismatchCommit = timeline(...fullNavCycle(4000, 9001, 901, 900))
+    .replace('CommitLayers rate:120,now:1,vsyncId:9001,', 'CommitLayers rate:120,now:1,vsyncId:9999,');
+  const mismatchNav = analyze(mismatchCommit, '11', 'demo0').navigation[0];
+  assert.equal(mismatchNav.upToPresentMs, 31);
+  assert.equal(mismatchNav.rsPipeline, null,
+    'a CommitLayers for another vsyncId must not be attributed to the frame');
+  const loose = analyze(timeline(...fullNavCycle(4000, 9001, 901, 900, { looseFence: true })),
+    '11', 'demo0').navigation[0];
+  assert.equal(loose.upToPresentMs, 31);
+  assert.equal(loose.rsPipeline.sameFrame, true);
+  assert.equal(loose.rsPipeline.sameFrameFence, false,
+    'strict fence must be created inside the same CommitLayers');
+  assert.equal(loose.rsPipeline.composerCommitMs, 4);
+  assert.equal(loose.rsPipeline.fenceWaitMs, null);
+  assert.equal(loose.rsPipeline.rsToPresentMs, null);
+  console.log('PASS target window, navigation transaction, phases, batch isolation, missing/out-of-order marks, same-frame RS pipeline, typing, MMI pairing, MOVE timing and frame gaps');
 } else {
   if (!/^\d+$/.test(values.pid ?? '') || !values.window || !positionals.length)
     throw Error('Usage: node tools/measure-mobile-frames.mjs --pid PID --window WINDOW TRACE[.gz] ...');

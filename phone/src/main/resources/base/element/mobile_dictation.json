@@ -1,0 +1,16 @@
+{
+  "string": [
+    { "name": "mobile_dictation_start", "value": "语音输入" },
+    { "name": "mobile_dictation_stop", "value": "停止语音输入" },
+    { "name": "mobile_dictation_listening", "value": "正在听写，点按停止" },
+    { "name": "mobile_dictation_permission_denied", "value": "未获得麦克风权限，无法使用语音输入" },
+    { "name": "mobile_dictation_permission_failed", "value": "申请麦克风权限失败，请重试" },
+    { "name": "mobile_dictation_busy", "value": "语音识别正被占用，请稍后再试" },
+    { "name": "mobile_dictation_unavailable", "value": "当前无法启动语音输入" },
+    { "name": "mobile_dictation_failed", "value": "语音识别失败，请重试" },
+    { "name": "mobile_dictation_empty", "value": "未识别到语音，请重试" },
+    { "name": "mobile_dictation_timeout", "value": "已达到单次听写时长上限，已自动停止" },
+    { "name": "mobile_dictation_no_session", "value": "请先进入会话再使用语音输入" },
+    { "name": "mobile_dictation_draft_changed", "value": "草稿已变化，本次语音未写入" }
+  ]
+}
