@@ -21,7 +21,8 @@ function block(source, start, end) {
 function fixture(shell, data, helperSource = helpers) {
   const logic = ['applySnapshot', 'conversationEntries', 'pendingForSelected',
     'rebuildConversationRows', 'findSettingItem', 'settingTextValue', 'syncChatTypography', 'onAppForeground',
-    'onComposerKeyboardChanged', 'scrollConversationToBottomNow', 'scrollConversationToBottom']
+    'onComposerKeyboardChanged', 'scrollConversationToBottomNow', 'scrollConversationToBottom',
+    'clearAttachmentPreviews', 'pruneAttachmentPreviews']
     .map(name => block(shell, '  private ' + name + '(', '\n  }'));
   const view = block(shell, '  ConversationView() {', '\n  }');
   assert.match(view, /LazyForEach\(this\.conversationRowSource,/);
@@ -68,7 +69,7 @@ function fixture(shell, data, helperSource = helpers) {
     detailOpen: true, detailAtBottom: true, detailHasNew: false, detailScrollFrame: undefined, detailScrollKey: '',
     lastSelectedSession: '', pendingCreatedSessionPermissionId: '', snapshotVersion: 0,
     chatBodyFontSize: 15, chatCodeFontSize: 13, permissionBootRefreshed: true,
-    active: true, tab: 'sessions', launchUrl: 'fixture', conversationRowSource: rows,
+    active: true, tab: 'sessions', launchUrl: 'fixture', conversationRowSource: rows, attachmentPreviews: new Map(),
     getUIContext: () => ({ postFrameCallback(frame) { timers.set(++serial, () => frame.onFrame(0)); } }),
     detailScroller: { scrollToIndex(index, smooth, align) { scrolls.push([index, smooth, align]); } },
     hub: { async resumeAfterForeground() { counts.resume++; } },
@@ -96,16 +97,22 @@ async function run(shell, data) {
   const { state, rows, counts, tick, events, scrolls, listener, timers } = fixture(shell, data);
   const apply = patch => state.applySnapshot({ ...state.snap, ...patch });
   const expectEvents = (...expected) => assert.deepEqual(events.splice(0), expected);
+  state.attachmentPreviews.set('previous', 'file://previous');
   const trajectory = Array.from({ length: 200 }, (_, i) => message(i));
   apply({ phase: 'live', selectedSessionId: 'A', running: false, trajectory, pending: [], sessions: [],
     settings: [], plugins: [], models: [], archivedSessionIds: [] });
   tick();
+  assert.equal(state.attachmentPreviews.size, 0, '切换会话应清空附件预览');
   assert.equal(rows.totalCount(), 200);
   assert.equal(state.conversationRevision, 200, '首次展示为各行分配独立版本');
   assert.equal(counts.charReads, 0, '首次展示不逐字哈希正文');
   const firstRevision = state.conversationRevision;
   expectEvents('reload');
   assert.deepEqual(scrolls.splice(0), [[200, false, 'end']]);
+  state.attachmentPreviews.set('drop', 'file://drop').set('keep', 'file://keep');
+  apply({ attachments: [{ receiptId: 'keep' }] });
+  assert.deepEqual(Array.from(state.attachmentPreviews.keys()), ['keep'], '保留仍存在的附件预览');
+  expectEvents();
 
   const cached = state.conversationEntries();
   const before = { ...counts };
@@ -516,6 +523,14 @@ function verifyComposerHeight(shell) {
   state.onAreaChange({ height: 0 }, { height: fallback + ROOM });
   assert.equal(state.detailComposerHeight, 0, '动态栏高变化不应重复写实测高度');
   assert.equal(scrolls, 2);
+  state.onAreaChange({ height: 90 }, { height: 130 });
+  assert.equal(scrolls, 2, '读历史时添加附件不强行贴底');
+  state.detailAtBottom = true;
+  state.onAreaChange({ height: 90 }, { height: 130 });
+  assert.equal(scrolls, 3, '动态占位已更新时，附件卡仍需将最后一行移至输入区上方');
+  state.detailScrolling = true;
+  state.onAreaChange({ height: 222 }, { height: 130 });
+  assert.equal(scrolls, 3, '手动滚动期间不跟随附件卡变化');
 }
 
 verifyFirstHistory(page);

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * 手机消息页边缘渐隐门禁。
- * 只允许 ConversationView 的消息 List 使用系统 fadingEdge：长度必须随浮动输入区几何
- * （收起/展开、目标条、键盘避让、底部安全区）动态计算并从现有 28vp 提高，使渐隐范围贴合浮动输入区上沿；
+ * 只允许 ConversationView 的消息 List 与独立附件横滑 ConversationAttachmentStrip 使用系统 fadingEdge：
+ * 消息 List 长度必须随浮动输入区几何（收起/展开、目标条、键盘避让、底部安全区、展开时附件条动态高度）
+ * 动态计算并从现有 28vp 提高，使渐隐范围贴合浮动输入区上沿；附件横滑保留既有 18vp 渐隐。
  * 不改标题栏、输入浮层、滚动穿透、尾部占位、贴底与键盘避让，也不接受固定 28vp、用蒙层/手工渐变替代系统 API。
  * 支持 --self-test（内存变异体必须全部判红）与 --source=<path>（校验指定副本，默认当前源码）。
  */
@@ -19,7 +20,7 @@ function block(source, first, end) {
 }
 
 const EXPECTED_FADE = "        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(this.conversationFadeLength()) })";
-const ATTACHMENT_FADE = ".fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(20) })";
+const ATTACHMENT_FADE = ".fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })";
 const FORBIDDEN_TOKENS = [
   '.mask(', '.maskShape(', '.linearGradientBlur(', '.radialGradient(', '.sweepGradient(',
   '.backdropBlur(', '.overlay(', '.foregroundFilter(', '.backgroundFilter(', '.blendMode(',
@@ -27,10 +28,13 @@ const FORBIDDEN_TOKENS = [
 ];
 const FADE_METHODS = [
   ['private conversationBottomInset(): number {', 'conversationBottomInset'],
+  ['private conversationAttachmentStripExtra(): number {', 'conversationAttachmentStripExtra'],
+  ['private conversationCardHeight(): number {', 'conversationCardHeight'],
   ['private conversationBarHeight(): number {', 'conversationBarHeight'],
   ['private conversationFadeLength(): number {', 'conversationFadeLength']
 ];
 const FADE_ROOM = 14;
+const ATTACHMENT_STRIP_EXTRA = 92;
 
 function extractMethodBody(source, signature) {
   const start = source.indexOf(signature);
@@ -60,42 +64,50 @@ function compileMethod(source, signature, name) {
   }
 }
 
-function makeFadeState(source, overrides) {
+function makeFadeState(source, options) {
   const fns = {};
   for (const [signature, name] of FADE_METHODS) {
     const fn = compileMethod(source, signature, name);
     if (!fn) return null;
     fns[name] = fn;
   }
+  const opts = options === undefined ? {} : options;
+  const attachments = opts.attachments === undefined ? 0 : opts.attachments;
+  const attachmentList = [];
+  for (let i = 0; i < attachments; i++) attachmentList.push(i);
   const state = {
-    keyboardOpen: false,
-    bottomInset: 0,
-    hasText: false,
-    attachments: 0,
-    goal: false,
-    expandedComposer() { return this.keyboardOpen || this.hasText || this.attachments > 0; },
+    keyboardOpen: opts.keyboardOpen === true,
+    sessionHasText: opts.hasText === true,
+    bottomInset: opts.bottomInset === undefined ? 0 : opts.bottomInset,
+    goal: opts.goal === true,
+    snap: { attachments: attachmentList },
+    expandedComposer() { return this.keyboardOpen || this.sessionHasText || this.snap.attachments.length > 0; },
     goalStripHeight() { return this.goal ? 44 : 0; },
     conversationBottomInset: fns.conversationBottomInset,
+    conversationAttachmentStripExtra: fns.conversationAttachmentStripExtra,
+    conversationCardHeight: fns.conversationCardHeight,
     conversationBarHeight: fns.conversationBarHeight,
     conversationFadeLength: fns.conversationFadeLength
   };
-  if (overrides !== undefined) Object.assign(state, overrides);
+  if (opts.overrides !== undefined) Object.assign(state, opts.overrides);
   return state;
 }
 
-/** 行为校验渐隐长度：必须贴合浮动输入区上沿（会话栏高减阴影透明区），覆盖收起/展开、键盘与安全区且不低于 28vp。 */
+/** 行为校验渐隐长度：必须贴合浮动输入区上沿（会话栏高减阴影透明区），覆盖收起/展开、附件有无、键盘与安全区且不低于 28vp。 */
 function verifyFadeGeometry(source) {
   const problems = [];
   const probe = makeFadeState(source);
   if (!probe) {
-    problems.push('缺少可解析的 conversationBottomInset / conversationBarHeight / conversationFadeLength');
+    problems.push('缺少可解析的 conversationBottomInset / conversationAttachmentStripExtra / conversationCardHeight / conversationBarHeight / conversationFadeLength');
     return problems;
   }
   const expandedStates = [
     { keyboardOpen: false, hasText: false, attachments: 0 },
     { keyboardOpen: false, hasText: true, attachments: 0 },
     { keyboardOpen: false, hasText: false, attachments: 2 },
+    { keyboardOpen: false, hasText: true, attachments: 1 },
     { keyboardOpen: true, hasText: false, attachments: 0 },
+    { keyboardOpen: true, hasText: false, attachments: 1 },
     { keyboardOpen: true, hasText: true, attachments: 1 }
   ];
   for (const expandedState of expandedStates) {
@@ -109,15 +121,20 @@ function verifyFadeGeometry(source) {
           bottomInset
         });
         const expanded = expandedState.keyboardOpen || expandedState.hasText || expandedState.attachments > 0;
-        const pillHeight = expanded ? 102 : 56;
+        const stripExtra = expanded && expandedState.attachments > 0 ? ATTACHMENT_STRIP_EXTRA : 0;
+        const pillHeight = expanded ? 102 + stripExtra : 56;
         const goalHeight = goal ? 44 : 0;
         const safeInset = expandedState.keyboardOpen ? 0 : bottomInset;
         const expectedFade = pillHeight + goalHeight + 8 + safeInset;
         const expectedBar = expectedFade + FADE_ROOM;
+        const actualCard = state.conversationCardHeight();
         const actualBar = state.conversationBarHeight();
         const actualFade = state.conversationFadeLength();
         const label = `键盘=${expandedState.keyboardOpen} 草稿=${expandedState.hasText} 附件=${expandedState.attachments} `
           + `目标=${goal} 安全区=${bottomInset}`;
+        if (Math.abs(actualCard - pillHeight) > 0.001) {
+          problems.push(`输入卡高度偏离既有几何（${label}）：期望 ${pillHeight}，实际 ${actualCard}`);
+        }
         if (Math.abs(actualBar - expectedBar) > 0.001) {
           problems.push(`会话栏高度偏离既有几何（${label}）：期望 ${expectedBar}，实际 ${actualBar}`);
         }
@@ -130,8 +147,8 @@ function verifyFadeGeometry(source) {
       }
     }
   }
-  for (const [barHeight, expectedFade] of [[10, 28], [42, 28], [43, 29], [120, 106]]) {
-    const guard = makeFadeState(source, { conversationBarHeight() { return barHeight; } });
+  for (const [barHeight, expectedFade] of [[10, 28], [42, 28], [43, 29], [120, 106], [216, 202]]) {
+    const guard = makeFadeState(source, { overrides: { conversationBarHeight() { return barHeight; } } });
     if (!guard || Math.abs(guard.conversationFadeLength() - expectedFade) > 0.001) {
       problems.push(`渐隐长度缺少 28vp 下限保护：会话栏 ${barHeight} 时应为 ${expectedFade}`);
     }
@@ -195,15 +212,23 @@ export function judge(source) {
   require(!attrs.includes('LengthMetrics.vp(28)') && !attrs.includes('LengthMetrics.vp(0)'),
     '消息 List 不得回退为固定 28vp 或 0vp 渐隐');
 
+  const attachmentStrip = block(source, '  ConversationAttachmentStrip() {', '\n  }');
   const viewFades = view.split('\n').filter(line => line.includes('.fadingEdge(')).map(line => line.trim());
-  require(viewFades.length === 2
-    && viewFades.includes(EXPECTED_FADE.trim())
-    && viewFades.includes(ATTACHMENT_FADE),
-    'ConversationView 只允许消息 List 使用动态 fadingEdge，附件横滑既有 20vp fadingEdge 必须原样保留');
+  require(viewFades.length === 1 && viewFades[0] === EXPECTED_FADE.trim(),
+    'ConversationView 只允许消息 List 使用一条动态 fadingEdge，不得在视图内追加其他渐隐');
+  require(attachmentStrip.length > 0
+    && attachmentStrip.includes(ATTACHMENT_FADE)
+    && attachmentStrip.includes('.height(90)')
+    && attachmentStrip.includes('.scrollable(ScrollDirection.Horizontal)')
+    && attachmentStrip.includes('this.removeAttachment(att.receiptId)'),
+    '附件横滑 ConversationAttachmentStrip 必须保留 90vp 高度、横向滚动与既有 18vp fadingEdge');
   require(!composer.includes('fadingEdge') && !surface.includes('fadingEdge') && !destination.includes('fadingEdge'),
     '输入浮层、输入栏表面与导航目标不得添加 fadingEdge');
+  require(surface.includes('if (this.expandedComposer() && this.snap.attachments.length > 0) {')
+    && surface.includes('this.ConversationAttachmentStrip()'),
+    '附件条必须仅在展开且有附件时挂载到输入栏表面');
 
-  // 3. 渐隐长度必须跟随会话栏几何：收起/展开、目标条、键盘避让与底部安全区。
+  // 3. 渐隐长度必须跟随会话栏几何：收起/展开、附件条动态高度、目标条、键盘避让与底部安全区。
   require(source.includes('private conversationFadeLength(): number {'),
     '必须提供 conversationFadeLength() 统一计算消息列表渐隐长度');
   require(source.includes('return this.keyboardOpen ? 0 : this.bottomInset;'),
@@ -214,9 +239,13 @@ export function judge(source) {
   require(source.includes('private goalStripHeight(): number {')
     && source.includes('return this.snap.goalText.length > 0 || this.snap.planActive ? 44 : 0;'),
     '保留目标条 44vp 高度判定');
-  require(surface.includes('.height(this.expandedComposer() ? 102 : 56)')
+  require(!surface.includes('.height(this.expandedComposer() ? 102 : 56)')
+    && surface.includes('.height(this.conversationCardHeight())')
     && surface.includes('.padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })'),
-    '输入栏必须保留 56/102 高度与 8 + conversationBottomInset() 底部避让，渐隐长度才与输入框上沿精确相接');
+    '输入栏必须使用 conversationCardHeight() 动态高度与 8 + conversationBottomInset() 底部避让，渐隐长度才与输入框上沿精确相接');
+  require(composer.includes('y: COMPOSER_SHADOW_TOP_ROOM + this.goalStripHeight() + 6 +')
+    && composer.includes('(this.expandedComposer() ? this.conversationAttachmentStripExtra() : 0)'),
+    '原生输入框位置必须同步避让展开时的附件条动态高度');
   const geometryProblems = verifyFadeGeometry(source);
   for (const problem of geometryProblems) problems.push(problem);
 
@@ -292,6 +321,7 @@ function selfTest(shell) {
   };
   const inView = (source, from, to) => replaceIn(source, '  ConversationView() {', '\n  }', from, to);
   const inDest = (source, from, to) => replaceIn(source, '  ConversationDestination(_name: string, _params: Object) {', '\n  }', from, to);
+  const inStrip = (source, from, to) => replaceIn(source, '  ConversationAttachmentStrip() {', '\n  }', from, to);
   const inHelper = (expression) => replaceOnce(shell,
     'return Math.max(28, this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM);', expression);
   const arms = [
@@ -316,7 +346,9 @@ function selfTest(shell) {
     ['去掉区域变化贴底跟随', () => inView(shell,
       'if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) > 0 && Number(oldArea.height) !== Number(newArea.height)) {',
       'if (false) {')],
-    ['附图横滑 fadingEdge 被改动', () => inView(shell, ATTACHMENT_FADE, '.fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })')],
+    ['附图横滑 fadingEdge 被改动', () => inStrip(shell, ATTACHMENT_FADE, '.fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })')],
+    ['附图横滑 fadingEdge 被移除', () => inStrip(shell, '\n    ' + ATTACHMENT_FADE, '')],
+    ['附图横滑高度被改动', () => inStrip(shell, '.height(90)', '.height(80)')],
     ['破坏标题栏沉浸渐变模糊', () => inDest(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR', 'ScrollEffectType.NONE')],
     ['破坏系统默认转场', () => inDest(shell, 'NavigationSystemTransitionType.DEFAULT', 'NavigationSystemTransitionType.NONE')],
     ['丢失首帧尾部 initialIndex', () => inView(shell, 'initialIndex: this.conversationRowSource.totalCount()', 'initialIndex: 0')],
@@ -335,15 +367,32 @@ function selfTest(shell) {
     ['渐隐去掉 28vp 下限保护', () => inHelper(
       'return this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM;')],
     ['会话栏高度忽略安全区', () => replaceOnce(shell,
-      'return (this.expandedComposer() ? 102 : 56) + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();',
-      'return (this.expandedComposer() ? 102 : 56) + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8;')],
+      'return this.conversationCardHeight() + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();',
+      'return this.conversationCardHeight() + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8;')],
     ['键盘避让未把底部安全区归零', () => replaceOnce(shell,
       'return this.keyboardOpen ? 0 : this.bottomInset;', 'return this.bottomInset;')],
     ['输入栏底部安全区避让被移除', () => replaceOnce(shell,
       '.padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })',
       '.padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 })')],
-    ['输入栏展开高度偏离 102vp', () => replaceOnce(shell,
-      '.height(this.expandedComposer() ? 102 : 56)', '.height(this.expandedComposer() ? 96 : 56)')]
+    ['输入卡展开高度偏离 102vp', () => replaceOnce(shell,
+      'return this.expandedComposer() ? 102 + this.conversationAttachmentStripExtra() : 56;',
+      'return this.expandedComposer() ? 96 + this.conversationAttachmentStripExtra() : 56;')],
+    ['有附件时未计入附件条高度', () => replaceOnce(shell,
+      'return this.snap.attachments.length > 0 ? 92 : 0;', 'return 0;')],
+    ['无附件时仍叠加附件条高度', () => replaceOnce(shell,
+      'return this.snap.attachments.length > 0 ? 92 : 0;', 'return 92;')],
+    ['附件条额外高度偏离 92vp', () => replaceOnce(shell,
+      'return this.snap.attachments.length > 0 ? 92 : 0;', 'return this.snap.attachments.length > 0 ? 90 : 0;')],
+    ['输入卡高度忽略附件条增量', () => replaceOnce(shell,
+      'return this.expandedComposer() ? 102 + this.conversationAttachmentStripExtra() : 56;',
+      'return this.expandedComposer() ? 102 : 56;')],
+    ['附件条挂载条件被放宽到收起态', () => replaceOnce(shell,
+      'if (this.expandedComposer() && this.snap.attachments.length > 0) {',
+      'if (this.snap.attachments.length > 0) {')],
+    ['输入框未避让附件条高度', () => replaceOnce(shell,
+      '(this.expandedComposer() ? this.conversationAttachmentStripExtra() : 0)', '0')],
+    ['输入栏退回固定展开高度', () => replaceOnce(shell,
+      '.height(this.conversationCardHeight())', '.height(this.expandedComposer() ? 102 : 56)')]
   ];
   for (const [name, mutate] of arms) {
     const mutated = mutate();

@@ -739,12 +739,14 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireM
   need(shell.includes("from './MobileDictation'"), 'S1 MobileShell 未接入 MobileDictation');
   need(shell.includes('new MobileDictationSystemEnv('), 'S2 未使用系统离线环境装配');
   need(shell.includes('this.toggleDictation()'), 'S3 未绑定语音切换');
-  need(shell.includes('sys.symbol.mic_fill') && shell.includes('sys.symbol.square_fill'), 'S4 缺少语音/停止图标');
+  need(shell.includes("'sys.symbol.mic'") && shell.includes('sys.symbol.square_fill')
+    && !shell.includes('sys.symbol.mic_fill'), 'S4 缺少空心语音/停止图标');
 
   const surface = extractMethod(shell, 'ConversationBarSurface');
   need(surface.length > 0, 'S5 找不到 ConversationBarSurface');
   const tools = extractMethod(shell, 'conversationTools');
-  need(surface.includes('.bindMenu(this.conversationTools()') && tools.includes("this.onComposerChip('attach')"),
+  need(/\.bindMenu\(\s*this\.chatToolsVisible,\s*this\.conversationTools\(\),\s*this\.addMenuOptions\(\)\s*\)/.test(surface)
+    && tools.includes("this.onComposerChip('attach')"),
     'S6 附件仍可通过加号工具菜单添加');
   need(surface.includes("this.onComposerChip('model')") && surface.includes("this.onComposerChip('permission')"),
     'S7 展开态保留模型与权限');
@@ -794,6 +796,43 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireM
     const body = extractMethod(shell, name);
     need(body.includes('cancelDictation()'), `S27 ${name} 未在切换/后台/返回时停止听写`);
   }
+
+  const homeComposer = extractMethod(shell, 'HomeComposerBlock');
+  const homeButton = extractMethod(shell, 'HomeDictationButton');
+  need(homeComposer.includes('this.HomeDictationButton()'), 'S39 首页输入卡缺少语音听写按钮');
+  need(homeComposer.includes('this.editHomeInput(text)'), 'S40 首页输入框未接入听写预览保护');
+  need(homeButton.includes("SymbolGlyph($r('sys.symbol.mic'))")
+    && homeButton.includes("SymbolGlyph($r('sys.symbol.square_fill'))")
+    && !homeButton.includes('mic_fill'), 'S41 首页语音按钮未使用空心麦克风/停止切换');
+  need(homeButton.includes('this.homeDictationActive()') && homeButton.includes('this.toggleHomeDictation()')
+    && homeButton.includes('app.string.mobile_dictation_listening') && homeButton.includes('app.string.mobile_dictation_start'),
+    'S42 首页语音按钮缺少状态切换或无障碍文案');
+  need(extractMethod(shell, 'homeDictationActive').includes('this.dictationActive() && this.dictationTargetHome'),
+    'S43 首页听写激活态未绑定首页目标');
+  need(extractMethod(shell, 'toggleHomeDictation').includes('this.toggleDictationFor(true)')
+    && extractMethod(shell, 'toggleDictationFor').includes('this.startDictation(home)'),
+    'S44 首页语音入口未复用统一听写切换');
+  const editHome = extractMethod(shell, 'editHomeInput');
+  need(editHome.includes('this.homeDictationActive()') && editHome.includes('text === this.dictationPreview')
+    && editHome.includes('this.cancelDictation()'), 'S45 首页听写中未忽略预览回流/用户编辑未取消听写');
+  need(editHome.includes('this.homeDraftEchoPending && text === this.homeDraftEchoText'), 'S46 首页草稿程序回流未忽略');
+  need(extractMethod(shell, 'homeCanSend').includes('this.dictationActive()'), 'S47 首页听写中未禁止发送');
+  need(extractMethod(shell, 'quickSend').includes('this.dictationActive()'), 'S48 首页快捷发送未拦截听写中操作');
+  need(extractMethod(shell, 'cancelDictation').includes('this.restoreHomeDictationPreview(targetDraft, preview, baseText)'),
+    'S49 取消首页听写未回滚预览');
+  const finishedHome = extractMethod(shell, 'onDictationFinished');
+  need(finishedHome.includes('targetDraft !== this.homeInput') && finishedHome.includes('this.tab !== TAB_HOME')
+    && finishedHome.includes('this.composerHost !== this.dictationTargetHost')
+    && finishedHome.includes('this.composerKey !== this.dictationTargetKey'),
+    'S50 首页听写完成未校验草稿/页面/主机归属');
+  need(finishedHome.includes('this.homeDraftEchoPending = true') && finishedHome.includes('targetDraft.markEdited()'),
+    'S51 首页听写完成未一次性提交并标记草稿');
+  need(!finishedHome.includes('quickSend'), 'S52 首页听写完成不得自动发送');
+  need(extractMethod(shell, 'startDictation').includes('this.tab !== TAB_HOME || this.detailOpen')
+    && extractMethod(shell, 'startDictation').includes('this.homeAttachBusy || this.composerHost !== this.activeHostId'),
+    'S53 首页听写未限制在首页及当前主机');
+  need(extractMethod(shell, 'reauthorizeDictation').includes('this.dictationPermissionHome'),
+    'S54 首页听写重新授权未保留首页目标');
 
   // 新 ArkTS 文件约束（去注释后扫描表达式区，PURE 区间之外也不允许禁用构造）
   need(!/:\s*any\b/.test(dictationSource) && !/:\s*unknown\b/.test(dictationSource), 'D1 含 any/unknown');
@@ -995,6 +1034,51 @@ async function main() {
         dictation: dictationSource,
         strings: stringsRaw.replace('mobile_dictation_permission_reauth', 'mobile_dictation_permission_reauth_removed'),
       },
+      {
+        label: '首页缺少语音按钮',
+        shell: shell.replace('this.HomeDictationButton()', ''),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '首页语音按钮未切到停止',
+        shell: shell.replace('this.toggleHomeDictation();', 'this.toggleDictation();'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '语音按钮改回实心麦克风',
+        shell: shell.replace("$r('sys.symbol.mic')", "$r('sys.symbol.mic_fill')"),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '首页听写取消不回滚预览',
+        shell: shell.replace(
+          '    this.dictationTargetHome = false;\n    if (targetHome) {\n      this.restoreHomeDictationPreview(targetDraft, preview, baseText);\n    }\n    if (active !== undefined) {',
+          '    this.dictationTargetHome = false;\n    if (active !== undefined) {'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '首页听写结束不校验草稿归属',
+        shell: shell.replace('targetDraft === undefined || targetDraft !== this.homeInput || !this.active',
+          'targetDraft === undefined || !this.active'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '首页听写中允许发送',
+        shell: shell.replace('\n      && !(this.dictation !== undefined && this.dictationActive())', ''),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '首页听写预览回流未忽略',
+        shell: shell.replace('if (text === this.dictationPreview) {', 'if (false) {'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      }
     ];
     for (const mutant of mutants) {
       const mutantFails = await verify(mutant.shell, mutant.dictation, mutant.strings, oldSpeech, requireMicPatch);

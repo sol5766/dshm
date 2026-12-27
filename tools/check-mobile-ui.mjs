@@ -57,7 +57,7 @@ must(has(shell, 'conversationEntryHasContent') && has(shell, 'current.tools.push
 // 限定在挂载的根页、详情目标页和对应列表中检查，避免其他控件或旧注释掩盖接线回归。
 function conversationChecks(page) {
   const methods = new Map();
-  for (const [body, name] of page.matchAll(/^  (?:private )?(\w+)\([^\n]*\)[^{}\n]*\{[\s\S]*?^  \}/gm)) {
+  for (const [body, name] of page.matchAll(/^  (?:private )?(?:async )?(\w+)\([^\n]*\)[^{}\n]*\{[\s\S]*?^  \}/gm)) {
     methods.set(name, body.replace(/^\s*\/\/[^\n]*|\/\*[\s\S]*?\*\//gm, '').replace(/\s+/g, ''));
   }
   const get = name => methods.get(name) ?? '';
@@ -79,6 +79,13 @@ function conversationChecks(page) {
   const activity = get('InlineToolRow');
   const fullDetail = activity.split('if(this.isToolExpanded(item.id)){')[1] ?? '';
   const selections = get('selectComposer');
+  const homeBlock = get('HomeComposerBlock');
+  const homeDictation = get('HomeDictationButton');
+  const conversationDictation = get('ConversationDictationButton');
+  const homeMenu = get('homeTools');
+  const conversationMenu = get('conversationTools');
+  const composerChip = get('onComposerChip');
+  const menuOptions = get('addMenuOptions');
   return [
     [root.includes('HdsNavigation(this.hdsStack){') && root.includes('.mode(NavigationMode.Stack)')
       && root.includes('.navDestination(this.ConversationDestination)') && root.includes('.hideTitleBar(true,false)')
@@ -109,7 +116,7 @@ function conversationChecks(page) {
       && destination.split('systemMaterialEffect:').length === 2
       && !(view + destination + composer + surface).includes('.backdropBlur('),
     '消息滚到标题下方，顶部系统自适应材质只模糊一次'],
-    [!view.includes('this.ConversationGoalBanner()') && surface.includes('Column(){this.ConversationGoalBanner()Column(){')
+    [!view.includes('this.ConversationGoalBanner()') && /Column\(\)\{this\.ConversationGoalBanner\(\)Column\(\{[^}]*\}\)\{/.test(surface)
       && banner.includes('if(this.snap.planActive)') && banner.includes("this.onComposerChip('plan')")
       && banner.includes('Text(this.snap.goalText)') && banner.includes('this.showGoalText()')
       && get('showGoalText').includes('message:this.snap.goalText')
@@ -124,11 +131,12 @@ function conversationChecks(page) {
       && !surface.includes('TextInput(') && get('editorText').includes('this.sessionInput.text')
       && composer.includes('.onSubmit(') && composer.includes('.onChange('),
     '原生输入框独立覆盖在 HDS 底栏上，保留编辑和键盘提交'],
-    [surface.includes('.bindMenu(this.conversationTools()') && surface.includes('ConversationSendButton({')
+    [/\.bindMenu\(this\.chatToolsVisible,this\.conversationTools\(\),this\.addMenuOptions\(\)\)/.test(surface)
+      && surface.includes('ConversationSendButton({')
       && surface.includes('this.sendDraft()') && surface.includes(".systemMaterial(tintedMaterial('regular',false,")
       && surface.includes('this.ConversationDictationButton()') && ['model', 'permission'].every(k => surface.includes("this.onComposerChip('" + k + "')")) &&
-      ['attach', 'camera', 'files', 'commands', 'plan'].every(k => tools.includes("this.onComposerChip('" + k + "')")),
-    '消息输入栏保留模型、权限、语音和发送，系统菜单提供附件等五项工具'],
+      ['attach', 'camera', 'image', 'goal', 'files', 'commands', 'plan'].every(k => tools.includes("this.onComposerChip('" + k + "')")),
+    '消息输入栏保留模型、权限、语音和发送，系统菜单提供附件等七项工具'],
     [row.includes('Text(entry.body)') && row.includes('.fontSize(this.chatBodyFontSize)')
       && row.includes(".backgroundColor(this.nativeDark?'#292929':'#F0F3F9')")
       && row.includes('.copyOption(CopyOptions.LocalDevice)') && !row.includes('.maxLines(')
@@ -182,7 +190,51 @@ function conversationChecks(page) {
       && scroll.includes('this.detailScroller.scrollToIndex(total,false,ScrollAlign.END)')
       && /\.onScrollStart\(\(\)=>\{[^{}]*this\.detailScrollFrame=undefined;/.test(view)
       && !scroll.includes('setTimeout(') && !view.includes('.onAppear(()=>{this.scrollConversationToBottom()'),
-    '按帧合并滚动，贴底时跟随至对话及待答项尾部，阅读历史时保留位置']
+    '按帧合并滚动，贴底时跟随至对话及待答项尾部，阅读历史时保留位置'],
+    [(homeBlock.match(/this\.HomeDictationButton\(\)/g) || []).length === 1
+      && homeBlock.includes('this.editHomeInput(text)')
+      && homeDictation.includes('this.homeDictationActive()')
+      && homeDictation.includes('this.toggleHomeDictation()')
+      && homeDictation.includes('.backgroundColor(Color.Transparent)')
+      && homeDictation.includes('mobile_dictation_listening') && homeDictation.includes('mobile_dictation_start')
+      && get('homeDictationActive').includes('this.dictationActive()&&this.dictationTargetHome')
+      && get('toggleHomeDictation').includes('this.toggleDictationFor(true)'),
+    '首页输入卡保留空心麦克风语音按钮，听写中切换停止且不误触'],
+    [!page.includes('sys.symbol.mic_fill')
+      && homeDictation.includes("SymbolGlyph($r('sys.symbol.mic'))")
+      && conversationDictation.includes("SymbolGlyph($r('sys.symbol.mic'))")
+      && homeDictation.includes("SymbolGlyph($r('sys.symbol.square_fill'))")
+      && conversationDictation.includes("SymbolGlyph($r('sys.symbol.square_fill'))"),
+    '首页与会话语音按钮统一使用空心麦克风图标，听写中显示停止'],
+    [/\.onClick\(\(\)=>\{this\.homeToolsVisible=true;\}\)\.bindMenu\(this\.homeToolsVisible,this\.homeTools\(\),this\.addMenuOptions\(\)\)/.test(homeBlock)
+      && /\.onClick\(\(\)=>\{this\.chatToolsVisible=true;\}\)\.bindMenu\(this\.chatToolsVisible,this\.conversationTools\(\),this\.addMenuOptions\(\)\)/.test(surface)
+      && !homeBlock.includes('this.openComposerSheet()')
+      && menuOptions.includes('systemMaterial:this.sheetSystemMaterial()')
+      && menuOptions.includes('options.backgroundColor=Light.CARD_STRONG')
+      && menuOptions.includes('this.homeToolsVisible=false') && menuOptions.includes('this.chatToolsVisible=false'),
+    '首页与会话加号各自绑定带可见态的浮层菜单，共用系统材质并在收起时复位'],
+    [['photo', 'image', 'file'].every(k => homeMenu.includes("this.pickHomeStaged('" + k + "')"))
+      && homeMenu.includes('this.openHomeGoalEditor()')
+      && homeMenu.includes('this.toggleHomePlanNext()')
+      && homeMenu.includes('this.openCommandsSheet()')
+      && ["camera", "picture", "doc_text", "scope", "list_bullet", "code"].every(k => homeMenu.includes("$r('sys.symbol." + k + "')"))
+      && (homeMenu.match(/this\.AddToolDivider\(\)/g) || []).length === 2,
+    '首页加号菜单分发拍照/图片/文件、目标与计划、斜杠命令'],
+    [['attach', 'camera', 'image', 'goal', 'files', 'commands', 'plan'].every(k => conversationMenu.includes("this.onComposerChip('" + k + "')"))
+      && ["camera", "picture", "doc_text", "scope", "list_bullet", "folder", "code"].every(k => conversationMenu.includes("$r('sys.symbol." + k + "')"))
+      && conversationMenu.includes("$r('app.string.mobile_add_workspace')")
+      && (conversationMenu.match(/this\.AddToolDivider\(\)/g) || []).length === 2,
+    '会话加号菜单分发相机/相册/文件、目标与计划、工作区与命令七项'],
+    [composerChip.includes("kind==='commands'){this.openCommandsSheet();")
+      && composerChip.includes("kind==='files'){this.openFilesSheet();")
+      && composerChip.includes("kind==='attach'){this.addAttachment().catch(")
+      && composerChip.includes("kind==='camera'){this.addPhoto().catch(")
+      && composerChip.includes("kind==='image'){this.addAttachment(true).catch(")
+      && composerChip.includes("kind==='plan'){this.togglePlan().catch(")
+      && composerChip.includes("kind==='goal'){this.openSessionGoalEditor();")
+      && get('submitSessionGoal').includes('this.hub.createGoal(objective)')
+      && get('currentGoalEditor').includes('this.goalSession===this.hub.snapshot().selectedSessionId'),
+    '会话工具按类型分发，相册走图片附件，目标在当前会话确认后提交']
   ];
 }
 for (const [condition, message] of conversationChecks(shell)) must(condition, message);
@@ -196,6 +248,8 @@ if (process.argv.includes('--self-test')) {
     ['.contentStartOffset(68)', '.contentStartOffset(0)'],
     ['this.ConversationGoalBanner()', ''],
     ['this.showGoalText()', ''],
+    ['.bindMenu(this.homeToolsVisible,', '.bindMenu($$$$this.homeToolsVisible,'],
+    ['this.hub.createGoal(objective)', 'this.hub.createGoal(other)'],
     ['this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM', 'COMPOSER_SHADOW_TOP_ROOM'],
     ['.tabBar(this.ConversationBarSurface())', '.tabBar(this.ConversationComposer())'],
     ['this.editorText(this.editorRevision)', 'this.sessionInput.text'],
@@ -225,7 +279,17 @@ if (process.argv.includes('--self-test')) {
     ['  private onChromeLayoutChanged(): void {', '  private onChromeLayoutChanged(): void {\n    setTimeout(() => {}, 16);'],
     ['initialIndex: this.conversationRowSource.totalCount()', 'initialIndex: 0'],
     ['this.detailScrollFrame !== undefined', 'false'],
-    ['.postFrameCallback(', '.postDelayedFrameCallback(']
+    ['.postFrameCallback(', '.postDelayedFrameCallback('],
+    ['this.HomeDictationButton()', ''],
+    ["$r('sys.symbol.mic')", "$r('sys.symbol.mic_fill')"],
+    ['this.toggleHomeDictation();', 'this.toggleDictation();'],
+    ['this.homeTools(), this.addMenuOptions()', 'this.homeTools()'],
+    ['this.conversationTools(), this.addMenuOptions()', 'this.conversationTools()'],
+    ["this.onComposerChip('image')", "this.onComposerChip('attach')"],
+    ['() => { this.openHomeGoalEditor(); }', '() => { this.showGoalText(); }'],
+    ['true, () => { this.toggleHomePlanNext(); })', "true, () => { this.notice = ''; })"],
+    ["kind === 'goal'", "kind === 'goal-removed'"],
+    ['enableArrow: false,\n      borderRadius: 22,\n      systemMaterial: this.sheetSystemMaterial(),', 'enableArrow: false,\n      borderRadius: 22,\n      systemMaterial: undefined,']
   ];
   for (const [before, after] of regressions) {
     const mutant = shell.replace(before, after);

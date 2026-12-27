@@ -41,7 +41,7 @@ function checkLogic(page) {
   const methods = ['sessionLocallyStarted', 'sessionLocalDraftExists', 'workspaceTitleFor', 'findOrCreateGroup', 'rebuildGroups', 'sameSessionGroupRow',
     'syncSessionGroupRows', 'sessionGroupLazyKey', 'sessionItemLazyKey', 'sessionGroupKey',
     'isGroupCollapsed', 'toggleGroupCollapsed', 'setShowArchived', 'cancelSessionSearchTimers',
-    'applySessionQuery', 'onSessionQueryChanged', 'compactHome', 'homeComposerHasExtras',
+    'applySessionQuery', 'onSessionQueryChanged', 'compactHome', 'homeComposerAttachmentExtra', 'homeComposerChipExtra',
     'homeComposerBlockHeight', 'homeComposerBarHeight'].map(name => block(page, '  private ' + name + '(', '\n  }'));
   const source = [...functions, block(models, 'class SessionGroupDataSource ', '\n}'),
     block(models, 'class RowListDataSource<', '\n}'), 'class Shell {', ...methods, '}',
@@ -140,6 +140,17 @@ function checkLogic(page) {
   state.homeInput.plan = true;
   assert.equal(state.homeComposerBlockHeight(), 244);
   assert.equal(state.homeComposerBarHeight(), 274);
+  state.homeInput.files = [{ name: 'a' }];
+  assert.equal(state.homeComposerBlockHeight(), 346, '附件预览条增加 102vp');
+  assert.equal(state.homeComposerBarHeight(), 376);
+  state.keyboardOpen = false;
+  assert.equal(state.homeComposerBlockHeight(), 392);
+  assert.equal(state.homeComposerBarHeight(), 442, '非紧凑输入卡也计入附件条');
+  state.homeInput.plan = false;
+  state.homeInput.files = [];
+  state.homeInput.goal = '目标';
+  assert.equal(state.homeComposerBlockHeight(), 290, '计划或目标条增加 46vp');
+  assert.equal(state.homeComposerBarHeight(), 340);
   for (const top of [18, 193, 270]) assert.equal(homeComposerTopY(top) + 15, top);
 }
 
@@ -152,7 +163,9 @@ if (process.argv.includes('--self-test')) {
     [checkView, 'Number(newArea.position.y)', '491'],
     [checkLogic, 'archived.delete(this.pendingUnarchivedIds[i])', 'archived.add(this.pendingUnarchivedIds[i])'],
     [checkLogic, 'query: string = this.appliedSessionQuery;', 'query: string = this.sessionQuery;'],
-    [checkLogic, 'this.shortHomeViewport || this.keyboardOpen', 'this.shortHomeViewport']
+    [checkLogic, 'this.shortHomeViewport || this.keyboardOpen', 'this.shortHomeViewport'],
+    [checkLogic, 'this.homeInput.files.length > 0 ? 102 : 0', 'this.homeInput.files.length > 0 ? 46 : 0'],
+    [checkLogic, 'this.homeInput.plan || this.homeInput.goal.length > 0 ? 46 : 0', 'this.homeInput.plan ? 46 : 0']
   ];
   for (const [check, before, after] of mutations) {
     const mutant = shell.replace(before, after);
