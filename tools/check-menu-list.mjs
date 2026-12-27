@@ -8,12 +8,14 @@
 //      MenuGroup.module.css:19-29；dsh-client-ui-permission-presets/src/client/PermissionSelect.module.css:54-76；
 //      design-platform.css:200/291/355/446。
 import { existsSync, readFileSync } from 'node:fs';
+import * as nodeModule from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MENU_SOURCE = 'entry/src/main/ets/desktop/DesktopMenuList.ets';
 const FILES = {
+  workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   baseColor: 'entry/src/main/resources/base/element/color.json',
   darkColor: 'entry/src/main/resources/dark/element/color.json',
   baseSurface: 'entry/src/main/resources/base/element/desktop_surface_tokens.json',
@@ -179,9 +181,9 @@ function judge(texts) {
   // 与原生仓库其它菜单（DesktopPluginAddMenu / DesktopCommandPalette）统一走 colorFilter。
   const normalIcon = sliceOf(menu, 'Image(this.icon).width(this.iconPx())', '} else if (this.leadingArtwork.length > 0) {');
   if (!normalIcon ||
-      !normalIcon.includes(".colorFilter($r('app.color.desktop_menu_icon'))") ||
+      !/\.colorFilter\(this\.primaryIcon \? \$r\('app\.color\.desktop_surface_label_primary'\) :\s*\$r\('app\.color\.desktop_menu_icon'\)\)/.test(normalIcon) ||
       !normalIcon.includes(".accessibilityLevel('no')")) {
-    problems.push('✗ 常规行图标未用 colorFilter 取 desktop_menu_icon（Menu.module.css:288-296 .itemIcon）');
+    problems.push('✗ 常规行图标未用 colorFilter 取 desktop_menu_icon（primaryIcon 返回行取 label-primary；Menu.module.css:288-296,335-338）');
   }
   if (normalIcon.includes('.fillColor(')) {
     problems.push('✗ 描线常规图标不得用 fillColor（会涂成实心剪影）');
@@ -422,7 +424,89 @@ function judge(texts) {
   if (menu.includes('workspace_border')) {
     problems.push('✗ DesktopMenuList 仍残留 workspace_border');
   }
+
+  // ---- R600/R603 侧栏会话菜单：返回行图标取 label-primary，footer 首行通栏、其余行内缩，内联首项去重 ----
+  if (!menu.includes('primaryIcon: boolean = false;')) {
+    problems.push('✗ 缺少 primaryIcon opt-in 开关（默认 false 不得改变普通行 menu-icon）');
+  }
+  const workspace = texts.workspace || '';
+  if (!workspace) {
+    problems.push(`✗ 缺少受检文件：${FILES.workspace}`);
+  } else {
+    if (workspace.split('primaryIcon: true,').length - 1 < 2) {
+      problems.push('✗ 侧栏内联 / 侧卡返回行必须传 primaryIcon: true（原版返回图标带 .check 类取 label-primary）');
+    }
+    if (workspace.split('separatorBefore: slot.separatorBefore,\n            separatorFullWidth: slot.separatorFullWidth,').length - 1 !== 2) {
+      problems.push('✗ 原生行与第三方行都必须消费排好的 separatorBefore / separatorFullWidth');
+    }
+    const rootMenu = sliceOf(workspace, 'private sidebarRootMenuPresentation(', '\n  private sidebarPluginMenuPresentation(');
+    const pluginMenu = sliceOf(workspace, 'private sidebarPluginMenuPresentation(', '\n  private sidebarMenuRowWidth(');
+    if (!rootMenu.includes('desktopMenuFooterStart(entry.footer,') ||
+        !rootMenu.includes('slots.length - 1].footer') ||
+        !rootMenu.includes('separatorBefore: footerStart || item.separatorBefore === true') ||
+        !rootMenu.includes('separatorBefore: footerStart || plugin.separatorBefore === true') ||
+        rootMenu.includes('desktopMenuRowSeparators(')) {
+      problems.push('✗ 侧栏根菜单须在原有 slots 循环按前一项 footer 标量推导 footerStart 与分隔状态（不再做额外数组映射/多轮循环）');
+    }
+    if (!pluginMenu.includes('desktopMenuInlineSeparatorBefore(index, item.separatorBefore === true, inline)') ||
+        !pluginMenu.includes('separatorBefore: desktopMenuInlineSeparatorBefore(')) {
+      problems.push('✗ 侧开卡与内联子菜单都要传 inline 状态：宽窗侧开首项保留原 separatorBefore，窄窗 inline 才去重首项（对应原版 `.separator + .separator`）');
+    }
+    if (!workspace.includes('this.SidebarPluginMenuRows(serial, card.branch, card.inline)') ||
+        !workspace.includes('this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch, true)') ||
+        !workspace.includes('separatorBefore: row.separatorBefore,\n        focusRing: false,')) {
+      problems.push('✗ SidebarPluginMenuRows 显式消费 card.inline 与内联分支 true，并按 row.separatorBefore 渲染');
+    }
+    if (!workspace.includes('slot.separatorBefore, slot.separatorFullWidth)') ||
+        !workspace.includes('this.sidebarPluginRowKey(row.item, row.reserveIcon, row.separatorBefore)')) {
+      problems.push('✗ RowKey 必须纳入生效后的 separatorBefore / separatorFullWidth，避免状态切换后 ForEach 复用旧行');
+    }
+  }
+  const scalars = loadMenuScalars(menu);
+  if (!scalars) {
+    problems.push('✗ desktopMenuFooterStart / desktopMenuInlineSeparatorBefore 无法加载执行');
+  } else {
+    for (const [footer, previousFooter, expected] of
+      [[true, false, true], [true, true, false], [false, false, false], [false, true, false]]) {
+      let actual;
+      try { actual = scalars.footerStart(footer, previousFooter); } catch (error) { actual = String(error); }
+      if (actual !== expected) {
+        problems.push(`✗ desktopMenuFooterStart(${footer}, ${previousFooter}) 期望 ${expected}，实得 ${actual}`);
+      }
+    }
+    const inlineCases = [
+      [0, true, true, false], [0, false, true, false], [1, true, true, true], [1, false, true, false],
+      [0, true, false, true], [0, false, false, false], [1, true, false, true], [1, false, false, false],
+    ];
+    for (const [index, before, inline, expected] of inlineCases) {
+      let actual;
+      try { actual = scalars.inlineBefore(index, before, inline); } catch (error) { actual = String(error); }
+      if (actual !== expected) {
+        problems.push(`✗ desktopMenuInlineSeparatorBefore(${index}, ${before}, ${inline}) 期望 ${expected}，实得 ${actual}`);
+      }
+    }
+  }
   return problems;
+}
+
+function loadMenuScalars(source) {
+  const names = ['desktopMenuFooterStart', 'desktopMenuInlineSeparatorBefore'];
+  const parts = [];
+  for (const name of names) {
+    const start = source.indexOf(`export function ${name}(`);
+    const end = start < 0 ? -1 : source.indexOf('\n}', start);
+    if (start < 0 || end < 0) return undefined;
+    parts.push(source.slice(start, end + 2).replace(/^\s*export\s+/gm, ''));
+  }
+  try {
+    const snippet = parts.join('\n');
+    const js = typeof nodeModule.stripTypeScriptTypes === 'function'
+      ? nodeModule.stripTypeScriptTypes(snippet)
+      : snippet.replace(/:\s*(?:boolean|number)/g, '');
+    return new Function(js + '\nreturn { footerStart: desktopMenuFooterStart, inlineBefore: desktopMenuInlineSeparatorBefore };')();
+  } catch (error) {
+    return undefined;
+  }
 }
 
 function load() {
@@ -481,10 +565,46 @@ if (process.argv.includes('--self-test')) {
       ".colorFilter($r('app.color.desktop_state_error_primary'))",
       ".fillColor($r('app.color.desktop_state_error_primary'))"), /危险行图标/],
     ['menu', (t) => t.replace(
-      "\n              .colorFilter($r('app.color.desktop_menu_icon'))", ''), /常规行图标/],
+      ".colorFilter(this.primaryIcon ? $r('app.color.desktop_surface_label_primary') :\n                $r('app.color.desktop_menu_icon'))", ''), /常规行图标/],
     ['menu', (t) => t.replace(
-      ".colorFilter($r('app.color.desktop_menu_icon'))",
+      ".colorFilter(this.primaryIcon ? $r('app.color.desktop_surface_label_primary') :\n                $r('app.color.desktop_menu_icon'))",
       ".fillColor($r('app.color.desktop_menu_icon'))"), /常规行图标/],
+    ['menu', (t) => t.replace(
+      ".colorFilter(this.primaryIcon ? $r('app.color.desktop_surface_label_primary') :\n                $r('app.color.desktop_menu_icon'))",
+      ".colorFilter($r('app.color.desktop_menu_icon'))"), /常规行图标/],
+    ['menu', (t) => t.replace(
+      "$r('app.color.desktop_surface_label_primary') :\n                $r('app.color.desktop_menu_icon')",
+      "$r('app.color.desktop_menu_icon') :\n                $r('app.color.desktop_menu_icon')"), /常规行图标/],
+    ['menu', (t) => t.replace(
+      'return footer && !previousFooter;', 'return footer;'), /desktopMenuFooterStart\(true, true\)/],
+    ['menu', (t) => t.replace(
+      'return footer && !previousFooter;', 'return footer && previousFooter;'), /desktopMenuFooterStart\(true, false\)/],
+    ['menu', (t) => t.replace(
+      'return separatorBefore && (!inline || index > 0);', 'return separatorBefore;'), /desktopMenuInlineSeparatorBefore\(0, true, true\)/],
+    ['menu', (t) => t.replace(
+      'return separatorBefore && (!inline || index > 0);', 'return separatorBefore && index > 0;'), /desktopMenuInlineSeparatorBefore\(0, true, false\)/],
+    ['workspace', (t) => t.replace(
+      'separatorBefore: footerStart || plugin.separatorBefore === true',
+      'separatorBefore: plugin.separatorBefore === true'), /slots 循环/],
+    ['workspace', (t) => t.replace(
+      'desktopMenuInlineSeparatorBefore(index, item.separatorBefore === true, inline)',
+      'item.separatorBefore === true'), /内联子菜单/],
+    ['workspace', (t) => t.replace(
+      'desktopMenuInlineSeparatorBefore(index, item.separatorBefore === true, inline)',
+      'desktopMenuInlineSeparatorBefore(index, item.separatorBefore === true, true)'), /内联子菜单/],
+    ['workspace', (t) => t.replace(
+      'this.SidebarPluginMenuRows(serial, card.branch, card.inline)',
+      'this.SidebarPluginMenuRows(serial, card.branch, true)'), /SidebarPluginMenuRows/],
+    ['workspace', (t) => t.replace(
+      'this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch, true)',
+      'this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch, false)'), /SidebarPluginMenuRows/],
+    ['workspace', (t) => t.replace('primaryIcon: true,\n', ''), /primaryIcon: true/],
+    ['workspace', (t) => t.replace(
+      'separatorBefore: row.separatorBefore,\n        focusRing: false,',
+      'separatorBefore: row.item.separatorBefore,\n        focusRing: false,'), /SidebarPluginMenuRows/],
+    ['workspace', (t) => t.replace(
+      'slot.separatorBefore, slot.separatorFullWidth)',
+      'slot.separatorBefore)'), /RowKey/],
     ['menu', (t) => t.replace(
       "Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))",
       "Image(this.endIcon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)"), /endIcon/],

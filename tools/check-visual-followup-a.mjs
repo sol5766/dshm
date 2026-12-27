@@ -40,6 +40,7 @@ const FILES = {
   goal: 'entry/src/main/ets/desktop/DesktopGoalBar.ets',
   conversation: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
   reply: 'entry/src/main/ets/desktop/DesktopReplyActions.ets',
+  scroll: 'entry/src/main/ets/desktop/DesktopChatScrollControls.ets',
   chip: 'entry/src/main/ets/desktop/DesktopPlanModeChip.ets',
 };
 
@@ -260,6 +261,23 @@ export function judge(texts) {
     && reply.includes(".margin({ left: !this.compactUsage && this.turnUsage !== undefined ? 0 : 8 }).maxLines(1)"),
     'DesktopReplyActions：usage 与时钟按 .endInfo 成组（usage margin-left 8，组内 gap 8，时钟不再叠 8）');
 
+  // ---------- G. DesktopChatHistoryEdge（更多 / 重试 / 加载中） ----------
+  const scroll = texts.scroll;
+  expectValue(baseTokens, FILES.baseTokens, 'desktop_surface_hover_solid', '#F1F3F5', 'interactive-bg-hover-solid', problems, 'G1');
+  expectValue(darkTokens, FILES.darkTokens, 'desktop_surface_hover_solid', '#353638', 'interactive-bg-hover-solid', problems, 'G1');
+  expectValue(baseTokens, FILES.baseTokens, 'desktop_surface_label_secondary', '#61666B', 'label-secondary', problems, 'G2');
+  expectValue(darkTokens, FILES.darkTokens, 'desktop_surface_label_secondary', '#CFD3D6', 'label-secondary', problems, 'G2');
+  need('G1', scroll.includes(".backgroundColor($r('app.color.desktop_surface_hover_solid'))") && !scroll.includes('app.color.composer_selector_fill'),
+    'DesktopChatHistoryEdge：更多/重试钮底色应为 interactive-bg-hover-solid（desktop_surface_hover_solid），不得用 composer_selector_fill 近似');
+  need('G2', scroll.includes("DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens'")
+    && scroll.includes(".fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_secondary'))")
+    && !scroll.includes('.lineHeight(18)') && !scroll.includes('sys.color.font_secondary'),
+    'DesktopChatHistoryEdge：文字应为 12/18（DESKTOP_TYPE_BADGE_LINE）+ label-secondary，不写死 18、不取系统 font_secondary');
+  need('G3', scroll.includes('.height(26).padding({ left: 12, right: 12 }).borderRadius(Radius.S)')
+    && scroll.includes('.opacity(desktopChatCanLoadHistory(this.status) ? 1 : 0.6)')
+    && scroll.includes('if (desktopChatCanLoadHistory(this.status)) { this.onLoad(); }\n        }).hoverEffect(HoverEffect.None)'),
+  'DesktopChatHistoryEdge：26 高 / 12 横内距 / 8 圆角 / disabled 0.6 保留，且原版无 hover 样式（HoverEffect.None）');
+
   // ---------- F. DesktopPlanModeChip ----------
   const chip = texts.chip;
   need('F1', chip.includes('.fontColor($r(\'app.color.desktop_state_business_primary\')).accessibilityLevel(\'no\')')
@@ -330,6 +348,11 @@ if (isMain) {
       ['reply', (t) => t.replace('        }.margin({ left: 8 })\n', '        }\n'), /\[E7\]/],
       ['reply', (t) => t.replace('.margin({ left: !this.compactUsage && this.turnUsage !== undefined ? 0 : 8 })', '.margin({ left: 8 })'), /\[E7\]/],
       ['chip', (t) => t.replace(".fontColor($r('app.color.desktop_state_business_primary')).accessibilityLevel('no')", ".fontColor($r('sys.color.brand')).accessibilityLevel('no')"), /\[F1\]/],
+      ['scroll', (t) => t.replace(".backgroundColor($r('app.color.desktop_surface_hover_solid'))", ".backgroundColor($r('app.color.composer_selector_fill'))"), /\[G1\]/],
+      ['scroll', (t) => t.replace(".fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_secondary'))", ".fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))"), /\[G2\]/],
+      ['scroll', (t) => t.replace('.lineHeight(DESKTOP_TYPE_BADGE_LINE)', '.lineHeight(18)'), /\[G2\]/],
+      ['scroll', (t) => t.replace('DESKTOP_RADIUS_PILL, DESKTOP_TYPE_BADGE_LINE } from', 'DESKTOP_RADIUS_PILL } from'), /\[G2\]/],
+      ['scroll', (t) => t.replace('}).hoverEffect(HoverEffect.None)', '}).hoverEffect(HoverEffect.Auto)'), /\[G3\]/],
       ['chip', (t) => t.replace(".colorFilter($r('app.color.desktop_state_business_primary'))", ''), /\[F2\]/],
     ];
     let missed = 0;

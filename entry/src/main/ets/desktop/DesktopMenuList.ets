@@ -78,6 +78,19 @@ export function desktopMenuIconColumns(rows: DesktopMenuIconColumnRow[]): boolea
   return columns;
 }
 
+/** WebUI Menu footer / Menu.module.css:164-177: only the first row of a footer group draws the full-width rule. */
+export function desktopMenuFooterStart(footer: boolean, previousFooter: boolean): boolean {
+  return footer && !previousFooter;
+}
+
+/**
+ * Inline submenu pages already draw the back-row separator, so only their first child folds
+ * separatorBefore into it. Wide side-open cards have no back row and keep the first row's own rule.
+ */
+export function desktopMenuInlineSeparatorBefore(index: number, separatorBefore: boolean, inline: boolean): boolean {
+  return separatorBefore && (!inline || index > 0);
+}
+
 export interface DesktopMenuEntry extends MenuElement {
   shortcutId?: DesktopShortcut;
   /** Confirmed WebUI built-in action id used as a plugin row anchor. */
@@ -129,6 +142,8 @@ export struct DesktopMenuRow {
   @Prop shortcutLabel: string = '';
   @Prop reserveIcon: boolean = false;
   icon: ResourceStr | undefined = undefined;
+  /** 行内返回箭头取 `.check` 的 label-primary（Menu.module.css:335-338），默认仍取 menu-icon。 */
+  primaryIcon: boolean = false;
   /** 仅原版文件动作行可传的真实 SVG artwork（有界 data URI）；与 icon 互斥显示。 */
   @Prop leadingArtwork: string = '';
   dangerIcon: ResourceStr | undefined = undefined;
@@ -225,7 +240,8 @@ export struct DesktopMenuRow {
               .accessibilityLevel('no')
           } else {
             Image(this.icon).width(this.iconPx()).height(this.iconPx()).supportSvg2(true).draggable(false)
-              .colorFilter($r('app.color.desktop_menu_icon'))
+              .colorFilter(this.primaryIcon ? $r('app.color.desktop_surface_label_primary') :
+                $r('app.color.desktop_menu_icon'))
               .accessibilityLevel('no')
           }
         } else if (this.leadingArtwork.length > 0) {

@@ -2,7 +2,7 @@ import { composerButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKTOP_HAIRLINE_BORDER,
-  DESKTOP_RADIUS_PILL } from './DesktopSurfaceTokens';
+  DESKTOP_RADIUS_PILL, DESKTOP_TYPE_BADGE_LINE } from './DesktopSurfaceTokens';
 
 export enum DesktopChatHistoryStatus {
   HIDDEN = 'hidden',
@@ -54,7 +54,7 @@ export struct DesktopChatHistoryEdge {
 
   @Builder
   private Label(status: DesktopChatHistoryStatus) {
-    Text(historyLabel(status)).fontSize(Fs.CAPTION).fontColor($r('sys.color.font_secondary'))
+    Text(historyLabel(status)).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_secondary'))
       .maxLines(1).visibility(this.status === status ? Visibility.Visible : Visibility.Hidden)
       .accessibilityLevel(this.status === status ? 'auto' : 'no')
   }
@@ -73,10 +73,8 @@ export struct DesktopChatHistoryEdge {
           }
         }
         .height(26).padding({ left: 12, right: 12 }).borderRadius(Radius.S)
-        // WebUI 的 `.older button` 底色是 interactive-bg-hover-solid（ChatView.module.css:340）；
-        // 原生没有该 token，取数值最接近的一档：composer_selector_fill 暗色 #353638 与它完全一致，
-        // 亮色 #F5F6F7 对 #F1F3F5 只差 2。原先的 workspace_panel 在暗色下几乎和列底色同色。
-        .backgroundColor($r('app.color.composer_selector_fill'))
+        // ChatView.module.css `.older button`：interactive-bg-hover-solid = desktop_surface_hover_solid（#F1F3F5 / #353638）。
+        .backgroundColor($r('app.color.desktop_surface_hover_solid'))
         .focusOnTouch(false).focusBox(desktopFocusBox())
         .enabled(desktopChatCanLoadHistory(this.status))
         .opacity(desktopChatCanLoadHistory(this.status) ? 1 : 0.6)
@@ -84,7 +82,7 @@ export struct DesktopChatHistoryEdge {
         .key('desktopChatHistoryEdge')
         .onClick((): void => {
           if (desktopChatCanLoadHistory(this.status)) { this.onLoad(); }
-        }).hoverEffect(HoverEffect.Auto)
+        }).hoverEffect(HoverEffect.None)
       }
     }.width('100%').justifyContent(FlexAlign.Center)
   }

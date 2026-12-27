@@ -74,6 +74,8 @@ function check({ actions, message, plain, rich, theme, maxWidth, attachments }) 
   assert.ok(row.includes('.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)'))
   assert.ok(row.includes('.width(this.bodySize + 1).height(this.bodySize + 1)'))
   assert.ok(row.includes("this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent"))
+  assert.ok(row.includes('.opacity(this.text.length > 0 ? 1 : 0.4)'), 'empty user text copy must use the 0.4 disabled opacity')
+  assert.ok(row.includes('this.actionHovered = hovered && this.text.length > 0;'), 'disabled copy must suppress hover background and foreground')
   assert.match(row, /colorFilter\(this\.actionHovered \? \$r\('app\.color\.desktop_surface_label_secondary'\) : \$r\('app\.color\.desktop_surface_label_tertiary'\)\)/)
   assert.ok(row.includes('motionDuration(80,') && row.includes('this.copyMessage();'))
   for (const [source, size] of [[plain, 'this.typography.textSize'], [rich, 'this.bodySize']]) {
@@ -107,6 +109,8 @@ if (process.argv.includes('--self-test')) {
     ['rich', '22 + desktopContentFontDelta(this.bodySize)', '22'],
     ['actions', 'desktopSecondaryFontSize(this.bodySize)', 'this.bodySize - 1'],
     ['actions', 'desktop_surface_hover', 'workspace_selection'],
+    ['actions', '.opacity(this.text.length > 0 ? 1 : 0.4)', ''],
+    ['actions', 'this.actionHovered = hovered && this.text.length > 0;', 'this.actionHovered = hovered;'],
     ['actions', 'this.pluginActionHeld;', 'false;'],
     ['actions', 'this.actionFocused ||', 'false ||'],
     ['theme', 'bodySize - 2', 'bodySize - 1'],

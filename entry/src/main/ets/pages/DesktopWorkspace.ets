@@ -122,7 +122,8 @@ import { controlMaterial, copyText, dialogMaterial, folderSelectionAvailable, mi
   FormFactor, HostStore, pickDocumentUris, pickFolder, readDeviceFacts, readDocumentBytes, uriFromPath, motionDuration,
   StartupPhase, startupMarks } from 'platform';
 import { desktopMenuOptions, desktopPluginEntryItems, DESKTOP_PANEL_RADIUS } from '../desktop/DesktopMenuOptions';
-import { desktopMenuIconColumns, DesktopMenuRow, DesktopMenuSeparator } from '../desktop/DesktopMenuList';
+import { desktopMenuFooterStart, desktopMenuInlineSeparatorBefore, desktopMenuIconColumns, DesktopMenuRow,
+  DesktopMenuSeparator } from '../desktop/DesktopMenuList';
 import { desktopSidebarMenuOrder } from '../desktop/DesktopSidebarMenuOrder';
 import type { DesktopSidebarMenuNativeAnchor, DesktopSidebarMenuOrderEntry,
   DesktopSidebarMenuPluginPlacement } from '../desktop/DesktopSidebarMenuOrder';
@@ -549,6 +550,7 @@ interface DesktopSidebarMenuItem extends DesktopMenuEntry {
 interface DesktopSidebarPluginMenuRow {
   item: DesktopNativePluginMenuItem;
   reserveIcon: boolean;
+  separatorBefore: boolean;
 }
 
 interface DesktopSidebarMenuSlot {
@@ -557,6 +559,8 @@ interface DesktopSidebarMenuSlot {
   plugin?: DesktopNativePluginMenuItem;
   reserveIcon: boolean;
   footer: boolean;
+  separatorBefore: boolean;
+  separatorFullWidth: boolean;
   key: string;
 }
 
@@ -6698,19 +6702,21 @@ struct DesktopWorkspace {
     return desktopMenuIconColumns(rows);
   }
 
-  private sidebarPluginRowKey(item: DesktopNativePluginMenuItem, reserveIcon: boolean): string {
+  private sidebarPluginRowKey(item: DesktopNativePluginMenuItem, reserveIcon: boolean,
+    separatorBefore: boolean = false): string {
     return item.id + ':' + item.parentId + ':' + item.label + ':' + item.shortcutLabel + ':' + item.commandId + ':' +
       item.detail + ':' + item.hasChildren + ':' + item.disabled + ':' + item.checked + ':' + item.danger + ':' +
       item.separatorBefore + ':' + item.iconKey + ':' + (item.beforeBuiltinId ?? '') + ':' +
-      (item.afterBuiltinId ?? '') + ':' + (item.afterContent === true) + ':' + reserveIcon;
+      (item.afterBuiltinId ?? '') + ':' + (item.afterContent === true) + ':' + reserveIcon + ':' + separatorBefore;
   }
 
   private sidebarNativeRowKey(workspace: boolean, item: DesktopSidebarMenuItem, index: number,
-    reserveIcon: boolean): string {
+    reserveIcon: boolean, separatorBefore: boolean = false, separatorFullWidth: boolean = false): string {
     return 'native:' + this.sidebarRowMenuItemId(index) + ':' + this.accessibilityLabel(item.value) + ':' +
       (item.shortcutLabel ?? '') + ':' + (item.enabled !== false) + ':' + (item.danger === true) + ':' +
       (item.separatorBefore === true) + ':' + (item.icon !== undefined) + ':' + (item.dangerIcon !== undefined) +
-      ':' + (item.openInApp !== undefined && !workspace) + ':' + reserveIcon;
+      ':' + (item.openInApp !== undefined && !workspace) + ':' + reserveIcon + ':' +
+      separatorBefore + ':' + separatorFullWidth;
   }
 
   private sidebarRootMenuPresentation(workspace: boolean, id: string, serial: number): DesktopSidebarMenuSlot[] {
@@ -6725,14 +6731,18 @@ struct DesktopWorkspace {
     const order: DesktopSidebarMenuOrderEntry[] = desktopSidebarMenuOrder(workspace, nativeAnchors, pluginPlacements);
     const slots: DesktopSidebarMenuSlot[] = [];
     for (const entry of order) {
+      const footerStart: boolean = desktopMenuFooterStart(entry.footer,
+        slots.length > 0 && slots[slots.length - 1].footer);
       if (entry.native) {
         const item = nativeRows[entry.index];
         if (item === undefined) { continue; }
-        slots.push({ index: entry.index, item: item, reserveIcon: false, footer: entry.footer, key: '' });
+        slots.push({ index: entry.index, item: item, reserveIcon: false, footer: entry.footer,
+          separatorBefore: footerStart || item.separatorBefore === true, separatorFullWidth: footerStart, key: '' });
       } else {
         const plugin = pluginRows[entry.index];
         if (plugin === undefined) { continue; }
-        slots.push({ index: entry.index, plugin: plugin, reserveIcon: false, footer: entry.footer, key: '' });
+        slots.push({ index: entry.index, plugin: plugin, reserveIcon: false, footer: entry.footer,
+          separatorBefore: footerStart || plugin.separatorBefore === true, separatorFullWidth: footerStart, key: '' });
       }
     }
     const bodyColumnRows: DesktopMenuIconColumnRow[] = [];
@@ -6766,19 +6776,21 @@ struct DesktopWorkspace {
         slot.reserveIcon = bodyColumns[columnIndex] === true;
       }
       if (slot.item !== undefined) {
-        slot.key = this.sidebarNativeRowKey(workspace, slot.item, slot.index, slot.reserveIcon);
+        slot.key = this.sidebarNativeRowKey(workspace, slot.item, slot.index, slot.reserveIcon,
+          slot.separatorBefore, slot.separatorFullWidth);
       } else if (slot.plugin !== undefined) {
-        slot.key = this.sidebarPluginRowKey(slot.plugin, slot.reserveIcon);
+        slot.key = this.sidebarPluginRowKey(slot.plugin, slot.reserveIcon, slot.separatorBefore);
       }
     }
     return slots;
   }
 
-  private sidebarPluginMenuPresentation(serial: number, branch: string): DesktopSidebarPluginMenuRow[] {
+  private sidebarPluginMenuPresentation(serial: number, branch: string, inline: boolean): DesktopSidebarPluginMenuRow[] {
     const rows = this.sidebarInlineMenuRowsFor(serial, branch);
     const columns = this.sidebarPluginIconColumns(rows);
     return rows.map((item: DesktopNativePluginMenuItem, index: number): DesktopSidebarPluginMenuRow => ({
-      item: item, reserveIcon: columns[index] === true
+      item: item, reserveIcon: columns[index] === true,
+      separatorBefore: desktopMenuInlineSeparatorBefore(index, item.separatorBefore === true, inline)
     }));
   }
 
@@ -9265,8 +9277,8 @@ struct DesktopWorkspace {
   }
 
   @Builder
-  private SidebarPluginMenuRows(serial: number, branch: string) {
-    ForEach(this.sidebarPluginMenuPresentation(serial, branch), (row: DesktopSidebarPluginMenuRow): void => {
+  private SidebarPluginMenuRows(serial: number, branch: string, inline: boolean) {
+    ForEach(this.sidebarPluginMenuPresentation(serial, branch, inline), (row: DesktopSidebarPluginMenuRow): void => {
       DesktopMenuRow({
         label: this.sidebarPluginMenuLabel(row.item),
         shortcutLabel: this.sidebarPluginMenuShortcut(row.item),
@@ -9276,7 +9288,7 @@ struct DesktopWorkspace {
           (row.item.checked ? $r('app.media.dsh_dock_check') : undefined),
         rowEnabled: !row.item.disabled,
         danger: row.item.danger,
-        separatorBefore: row.item.separatorBefore,
+        separatorBefore: row.separatorBefore,
         focusRing: false,
         focusVisible: this.sidebarMenuKeyboard,
         rowId: 'desktopSidebarInlineMenu-' + serial + '-' + row.item.id,
@@ -9285,7 +9297,7 @@ struct DesktopWorkspace {
         onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuKey(event, serial, row.item)
       })
     }, (row: DesktopSidebarPluginMenuRow): string =>
-      this.sidebarPluginRowKey(row.item, row.reserveIcon))
+      this.sidebarPluginRowKey(row.item, row.reserveIcon, row.separatorBefore))
   }
 
   @Builder
@@ -9305,6 +9317,7 @@ struct DesktopWorkspace {
                 DesktopMenuRow({
                   label: $r('app.string.desktop_workspace_r14_menu_back'),
                   icon: $r('app.media.dsh_browser_chevron_left_outline'),
+                  primaryIcon: true,
                   rowId: 'desktopSidebarInlineMenuBack-' + serial,
                   focusRing: false,
                   focusVisible: this.sidebarMenuKeyboard,
@@ -9313,7 +9326,7 @@ struct DesktopWorkspace {
                 })
                 DesktopMenuSeparator()
               }
-              this.SidebarPluginMenuRows(serial, card.branch)
+              this.SidebarPluginMenuRows(serial, card.branch, card.inline)
             }
             .width('100%').backgroundColor(Color.Transparent)
           }
@@ -9356,6 +9369,7 @@ struct DesktopWorkspace {
         DesktopMenuRow({
           label: $r('app.string.desktop_workspace_r14_menu_back'),
           icon: $r('app.media.dsh_browser_chevron_left_outline'),
+          primaryIcon: true,
           rowId: 'desktopSidebarInlineMenuBack-' + serial,
           focusRing: false,
           focusVisible: this.sidebarMenuKeyboard,
@@ -9363,7 +9377,7 @@ struct DesktopWorkspace {
           onKeyRow: (event: KeyEvent): boolean => this.sidebarInlineMenuBackKey(event, serial)
         })
         DesktopMenuSeparator()
-        this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch)
+        this.SidebarPluginMenuRows(serial, this.sidebarInlineMenuBranch, true)
       } else {
       ForEach(this.sidebarRootMenuPresentation(workspace, id, serial), (slot: DesktopSidebarMenuSlot): void => {
         // WebUI primitives Menu 行（Menu.module.css:205-220、:284-298、:348-360、:377-381）：
@@ -9378,7 +9392,8 @@ struct DesktopWorkspace {
             endIcon: !workspace && slot.item.openInApp !== undefined ? $r('app.media.dsh_browser_chevron_right_outline') : undefined,
             rowEnabled: slot.item.enabled !== false,
             danger: slot.item.danger === true,
-            separatorBefore: slot.item.separatorBefore === true,
+            separatorBefore: slot.separatorBefore,
+            separatorFullWidth: slot.separatorFullWidth,
             focusRing: false,
             focusVisible: this.sidebarMenuKeyboard,
             rowId: !workspace && slot.item.openInApp !== undefined ? 'desktopSidebarSessionOpenInApp' :
@@ -9423,7 +9438,8 @@ struct DesktopWorkspace {
               (slot.plugin.checked ? $r('app.media.dsh_dock_check') : undefined),
             rowEnabled: !slot.plugin.disabled,
             danger: slot.plugin.danger,
-            separatorBefore: slot.plugin.separatorBefore,
+            separatorBefore: slot.separatorBefore,
+            separatorFullWidth: slot.separatorFullWidth,
             focusRing: false,
             focusVisible: this.sidebarMenuKeyboard,
             rowId: 'desktopSidebarInlineMenu-' + serial + '-' + slot.plugin.id,

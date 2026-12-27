@@ -15645,6 +15645,18 @@ function loadMenuIconColumns() {
     '\ndesktopMenuIconColumns');
 }
 
+function loadMenuSeparatorScalars() {
+  const source = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopMenuList.ets', import.meta.url), 'utf8');
+  const code = ['desktopMenuFooterStart', 'desktopMenuInlineSeparatorBefore'].map((name) => {
+    const start = source.indexOf('export function ' + name + '(');
+    const end = start < 0 ? -1 : source.indexOf('\n}', start);
+    assert.ok(start >= 0 && end > start, 'shared menu separator scalar missing: ' + name);
+    return source.slice(start, end + 2).replace(/^export /gm, '');
+  }).join('\n');
+  return runInNewContext(stripTypeScriptTypes(code) +
+    '\n;({ desktopMenuFooterStart, desktopMenuInlineSeparatorBefore })');
+}
+
 function loadSidebarMenuOrder() {
   const source = readFileSync(
     new URL('../entry/src/main/ets/desktop/DesktopSidebarMenuOrder.ets', import.meta.url), 'utf8',
@@ -15724,7 +15736,7 @@ function checkSidebarRootMenuWidth(source) {
     'sidebarNativeRowKey', 'sidebarPluginRowKey', 'sidebarRowMenuItemId']);
   const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'),
     { Fs: { COMPACT: 13, MICRO: 11 }, desktopMenuIconColumns: loadMenuIconColumns(),
-      desktopSidebarMenuOrder: loadSidebarMenuOrder() });
+      desktopSidebarMenuOrder: loadSidebarMenuOrder(), ...loadMenuSeparatorScalars() });
   const menu = new Workspace();
   const textWidths = new Map([['Pinned', 36], ['Plugin action', 121.5], ['Long title', 390]]);
   let measured = 0;
@@ -15747,13 +15759,31 @@ function checkSidebarRootMenuWidth(source) {
 
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 144);
   menu.sidebarRowContext = { serial: 1, workspace: false, id: 'session' };
-  assert.equal(menu.sidebarPluginMenuPresentation(1, '').length, 0);
+  assert.equal(menu.sidebarPluginMenuPresentation(1, '', false).length, 0);
   menu.sidebarInlineMenuRowsFor = () => [{ label: 'Arriving plugin', iconKey: '' }];
   assert.equal(menu.sidebarRootMenuPresentation(false, 'session', 1)
     .find(slot => slot.plugin !== undefined).reserveIcon, true,
     'an asynchronously arriving iconless root row must arrive together with its inherited slot');
-  assert.equal(menu.sidebarPluginMenuPresentation(1, 'subtree')[0].reserveIcon, false,
+  assert.equal(menu.sidebarPluginMenuPresentation(1, 'subtree', false)[0].reserveIcon, false,
     'an iconless child card must not inherit the root slot');
+  menu.sidebarInlineMenuRowsFor = () => [{ label: 'First', iconKey: 'icon', separatorBefore: true },
+    { label: 'Second', iconKey: '', separatorBefore: true }];
+  const inlineRows = menu.sidebarPluginMenuPresentation(1, 'subtree', true);
+  const sideRows = menu.sidebarPluginMenuPresentation(1, 'subtree', false);
+  assert.deepEqual(inlineRows.map(row => row.separatorBefore), [false, true],
+    'inline submenu first row folds into the back-row separator while later rows keep separatorBefore');
+  assert.deepEqual(sideRows.map(row => row.separatorBefore), [true, true],
+    'wide side-open card has no back row and keeps the first row separatorBefore');
+  assert.deepEqual(inlineRows.map(row => row.reserveIcon), sideRows.map(row => row.reserveIcon),
+    'icon columns must stay aligned regardless of inline separator folding');
+  assert.deepEqual(inlineRows.map(row => row.reserveIcon), [true, false],
+    'icon columns still follow the raw row separators');
+  assert.equal(menu.sidebarPluginRowKey(inlineRows[0].item, inlineRows[0].reserveIcon,
+    inlineRows[0].separatorBefore).endsWith(':true:false'), true,
+    'inline row key carries the effective separatorBefore');
+  assert.equal(menu.sidebarPluginRowKey(sideRows[0].item, sideRows[0].reserveIcon,
+    sideRows[0].separatorBefore).endsWith(':true:true'), true,
+    'wide side-open row key carries the original separatorBefore');
   menu.sidebarInlineMenuRowsFor = () => [{ label: 'Plugin action', iconKey: 'icon', hasChildren: true }];
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 186, 'arriving plugin rows expand to their measured content');
   assert.equal(menu.sidebarRootMenuWidth(false, 'session', 1), 186);
@@ -15791,6 +15821,7 @@ function checkSidebarMergedKeyboardOrder(source) {
   const Workspace = runInNewContext(stripTypeScriptTypes('class Workspace {\n' + methods + '\n} Workspace'), {
     KeyCode, KeyType: { Down: 1, Up: 2 },
     desktopMenuIconColumns: loadMenuIconColumns(), desktopSidebarMenuOrder: loadSidebarMenuOrder(),
+    ...loadMenuSeparatorScalars(),
   });
   const plugin = {
     id: 'r251.nested/parent', parentId: '', label: 'Parent', shortcutLabel: '', commandId: '', detail: '',
@@ -15827,6 +15858,12 @@ function checkSidebarMergedKeyboardOrder(source) {
     (slot) => slot.item !== undefined ? 'n' + slot.index : 'p' + slot.index);
   assert.deepEqual(slots, ['n0', 'p0', 'n1', 'n2'],
     'merged root menu must place an anchored plugin row between native rows before the archive footer');
+  const rootSlots = Array.from(menu.sidebarRootMenuPresentation(false, 'session', 1));
+  assert.deepEqual(rootSlots.map(slot => [slot.separatorBefore, slot.separatorFullWidth]),
+    [[false, false], [false, false], [false, false], [true, true]],
+    'footer first row owns the full-width rule while body rows keep their own separator state');
+  assert.ok(rootSlots.at(-1).key.endsWith(':true:true'),
+    'footer separator state must be part of the slot RowKey');
   const rowIds = Array.from(menu.sidebarRootMenuFocusRows(false, 'session', 1), (row) => row.id);
   assert.deepEqual(rowIds, ['desktopSidebarMenuItem-1-0', 'desktopSidebarInlineMenu-1-r251.nested/parent',
     'desktopSidebarMenuItem-1-1', 'desktopSidebarMenuItem-1-2'], 'focus rows must follow the merged slot order');
@@ -15848,7 +15885,7 @@ function checkSidebarMergedKeyboardOrder(source) {
 
 function checkSidebarSessionMenuFocusVisible(source) {
   const builders = [
-    ['SidebarPluginMenuRows', '  private SidebarPluginMenuRows(serial: number, branch: string) {'],
+    ['SidebarPluginMenuRows', '  private SidebarPluginMenuRows(serial: number, branch: string, inline: boolean) {'],
     ['SidebarPluginSideCards', '  private SidebarPluginSideCards(workspace: boolean, id: string, serial: number, frame: DesktopSubmenuRect) {'],
     ['SidebarRowMenuBody', '  private SidebarRowMenuBody(workspace: boolean, id: string, serial: number, rootOnly: boolean) {'],
   ];
