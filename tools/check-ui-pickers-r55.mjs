@@ -261,6 +261,70 @@ function checkPaneWrapReplay(pane) {
   return errors;
 }
 
+/**
+ * R597 弹层宽度回放：真实 DesktopModelPicker.popupWidth 在常规 / 窄窗 / 无宿主窗口 /
+ * findWindow 抛错下给出确定数值宽度（root/team 240，models/effort 420，窄窗为视口减 24）。
+ */
+function checkPopupWidthReplay(model) {
+  const errors = [];
+  try {
+    const consts = [];
+    for (const m of model.matchAll(/^const (MODEL_PICKER_[A-Z0-9_]+): number = ([^;]+);$/gm)) {
+      consts.push(`const ${m[1]} = ${m[2]};`);
+    }
+    for (const required of ['MODEL_PICKER_ROOT_WIDTH', 'MODEL_PICKER_PANE_WIDTH', 'MODEL_PICKER_VIEWPORT_INSET']) {
+      if (!consts.some((line) => line.startsWith('const ' + required + ' ='))) {
+        throw new Error('缺少常量：' + required);
+      }
+    }
+    const method = grabMethod(model, 'popupWidth');
+    let windowPx = 2400;
+    let mode = 'ok';
+    const ctx = {
+      window: {
+        findWindow: () => {
+          if (mode === 'throw') throw new Error('no owner window');
+          return { getWindowProperties: () => ({ windowRect: { width: windowPx } }) };
+        },
+      },
+    };
+    const Probe = runInNewContext(stripTypeScriptTypes(
+      consts.join('\n') + '\nclass P {\n' + method + '\n}\nP'), ctx);
+    const probe = (pane, px, nextMode) => {
+      windowPx = px;
+      mode = nextMode ?? 'ok';
+      const p = Object.assign(new Probe(), { pane });
+      p.getUIContext = () => ({
+        getWindowName: () => (mode === 'noname' ? '' : 'qa-window'),
+        px2vp: (value) => value / 2,
+      });
+      return p.popupWidth();
+    };
+    const eq = (label, got, want) => {
+      if (got !== want) errors.push(`${label}（实际 ${got}，应为 ${want}）`);
+    };
+    for (const [pane, want] of [['root', 240], ['team', 240], ['models', 420], ['effort', 420]]) {
+      eq(`常规视口 ${pane} 宽度`, probe(pane, 2400), want);
+    }
+    // 视口 1200 → 常规；窄窗 380 → 356；444/443 为 420 上限边界。
+    for (const pane of ['root', 'team', 'models', 'effort']) {
+      const narrow = probe(pane, 760);
+      eq(`窄窗 380vp ${pane} 宽度`, narrow, Math.min(pane === 'root' || pane === 'team' ? 240 : 420, 356));
+    }
+    eq('窄窗边界 444vp models 宽度', probe('models', 888), 420);
+    eq('窄窗边界 443vp models 宽度', probe('models', 886), 419);
+    eq('窄窗 264vp models 宽度', probe('models', 528), 240);
+    eq('窄窗 240vp root 宽度', probe('root', 480), 216);
+    for (const mode of ['noname', 'throw']) {
+      eq(`${mode} 回退 root 宽度`, probe('root', 2400, mode), 240);
+      eq(`${mode} 回退 models 宽度`, probe('models', 2400, mode), 420);
+    }
+  } catch (err) {
+    errors.push('弹层宽度回放无法执行：' + (err && err.message ? err.message : String(err)));
+  }
+  return errors;
+}
+
 export function judge(data) {
   const model = String(data?.model ?? '');
   const approval = String(data?.approval ?? '');
@@ -460,8 +524,17 @@ export function judge(data) {
     model.replace(/\s+/g, ' ').includes(".margin({ top: index > 0 ? 3 : 0 })"),
     'ModelRow/EffortRow 未保留 14vp 勾选槽 / 5 7 内距 / 名称与徽章 gap4 / 组间 3vp');
   need('R574', model.includes('private Popup() {\n    Column() {') &&
-    model.includes(".constraintSize({ minWidth: 240, maxWidth: this.pane === 'root' || this.pane === 'team' ? 240 : 420 })"),
+    model.includes("}.key(this.pickerKey('popup')).width(this.popupWidth()).padding(4).alignItems(HorizontalAlign.Start)"),
     'Popup 仍给子项加 4vp 间距，或 root/team 未按 .settingsMenu 固定 240');
+  // ── R597：弹层根容器显式数值宽度（constraintSize 只设上限不是确定宽度，子项 100% 会越界）──
+  const popupAt = model.indexOf('  private Popup() {');
+  const popupBlock = popupAt >= 0 ? model.slice(popupAt) : '';
+  need('R597', model.includes('private popupWidth(): number {') &&
+    popupBlock.includes("}.key(this.pickerKey('popup')).width(this.popupWidth()).padding(4).alignItems(HorizontalAlign.Start)") &&
+    !popupBlock.includes('.key(this.pickerKey(\'popup\')).constraintSize(') &&
+    !popupBlock.includes("}.key(this.pickerKey('popup')).width('100%')"),
+    'Popup 根容器未设显式数值 width（仍仅 constraintSize 上限或使用百分比宽度，子项 100% 会撑出弹层）');
+  for (const msg of checkPopupWidthReplay(model)) fails.push(`[R597] ${msg}`);
   need('R574', model.includes("TextInput({ text: this.query, placeholder: $r('app.string.desktop_chat_model_search') })\n" +
       "          .key(this.pickerKey('search')).height(26).layoutWeight(1).fontSize(Fs.CAPTION).lineHeight(MODEL_PICKER_META_LINE).enabled(!this.saving)\n" +
       '          .padding({ left: 7, right: 7 }).borderRadius(Radius.M).backgroundColor(Color.Transparent)\n' +
@@ -848,6 +921,34 @@ export function selfTest(data) {
       mutate: (d) => ({ model: replaceOnce(d.model,
         "        .fontColor($r('app.color.desktop_surface_label_tertiary'))\n    }\n    if (this.problem)",
         "        .fontColor($r('sys.color.font_tertiary'))\n    }\n    if (this.problem)", 'loading sys color') }),
+    },
+    {
+      name: 'R597 Popup 退回仅 constraintSize 无显式 width',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "}.key(this.pickerKey('popup')).width(this.popupWidth()).padding(4)",
+        "}.key(this.pickerKey('popup')).constraintSize({ minWidth: 240, maxWidth: this.pane === 'root' || this.pane === 'team' ? 240 : 420 }).padding(4)", 'popup explicit width') }),
+    },
+    {
+      name: 'R597 popupWidth 不按视口收窄',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'return Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET));',
+        'return target;', 'popup narrow cap') }),
+    },
+    {
+      name: 'R597 popupWidth 窄窗未留边',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET)',
+        'Math.floor(viewport)', 'popup viewport inset') }),
+    },
+    {
+      name: 'R597 popupWidth 不区分 root 240 与面板 420',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "const target = this.pane === 'root' || this.pane === 'team' ? MODEL_PICKER_ROOT_WIDTH : MODEL_PICKER_PANE_WIDTH;",
+        'const target = MODEL_PICKER_PANE_WIDTH;', 'popup root width') }),
     },
     {
       name: 'FOCUS 旧轮 focusToken 未失效',

@@ -1,5 +1,5 @@
 // 间距收敛到 4 的倍数：padding / margin / space 统一取 4/8/12/16/20/24
-import { curves } from '@kit.ArkUI';
+import { curves, window } from '@kit.ArkUI';
 import { accessibility } from '@kit.AccessibilityKit';
 import { KeyCode } from '@kit.InputKit';
 import type { ModelOption, ModelSelection } from 'appstate';
@@ -14,6 +14,9 @@ import { desktopFocusBox } from './DesktopFocus';
 
 const MODEL_PICKER_META_LINE: number = 16;
 const MODEL_PICKER_BADGE_LINE: number = 17;
+const MODEL_PICKER_ROOT_WIDTH: number = 240;
+const MODEL_PICKER_PANE_WIDTH: number = 420;
+const MODEL_PICKER_VIEWPORT_INSET: number = 24;
 
 @Component
 export struct DesktopModelPicker {
@@ -588,6 +591,28 @@ export struct DesktopModelPicker {
     if (this.teamProblem) { this.TeamProblemRow() }
   }
 
+  /**
+   * R597：弹层根容器必须有显式数值宽度。ArkUI 的 constraintSize 只给出上限，不是确定宽度；
+   * 子项 width('100%') 在未定宽父级下会按上限/视口撑开并越出外框。root/team 固定 240，
+   * 其余面板 420；窄窗按视口减 24 收窄（与 DesktopWorkspacePicker 同一口径）。
+   */
+  private popupWidth(): number {
+    const target = this.pane === 'root' || this.pane === 'team' ? MODEL_PICKER_ROOT_WIDTH : MODEL_PICKER_PANE_WIDTH;
+    try {
+      const ui = this.getUIContext();
+      const name = ui.getWindowName();
+      if (name) {
+        const viewport = ui.px2vp(window.findWindow(name).getWindowProperties().windowRect.width);
+        if (Number.isFinite(viewport) && viewport > MODEL_PICKER_VIEWPORT_INSET) {
+          return Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET));
+        }
+      }
+    } catch (_) {
+      // 弹层拆卸时可能没有宿主窗口；回退固定宽度，由 ArkUI 的视口约束兜底。
+    }
+    return target;
+  }
+
   @Builder
   private Popup() {
     Column() {
@@ -613,7 +638,7 @@ export struct DesktopModelPicker {
       } else {
         this.TeamPane()
       }
-    }.key(this.pickerKey('popup')).constraintSize({ minWidth: 240, maxWidth: this.pane === 'root' || this.pane === 'team' ? 240 : 420 }).padding(4).alignItems(HorizontalAlign.Start)
+    }.key(this.pickerKey('popup')).width(this.popupWidth()).padding(4).alignItems(HorizontalAlign.Start)
       .onAppear((): void => { if (this.keyboard) { this.focusCurrentPane(); } })
       .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))
   }
