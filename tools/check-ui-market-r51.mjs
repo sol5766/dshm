@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 // R51-7（UI C）：市场分类 Pill / 搜索框 / 工具条与 WebUI 对齐（F05 / F06 / F07）。
 // 用法：node tools/check-ui-market-r51.mjs [--self-test]
 //
@@ -23,6 +23,8 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
+import { runInNewContext } from 'node:vm';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PANE_FILE = 'entry/src/main/ets/desktop/DesktopPluginsPane.ets';
@@ -202,7 +204,7 @@ export function judge(paneText) {
     need(/\.padding\(\{ left: 27, right: 10 \}\)\.enabled\(!this\.busy\)[\s\S]{0,800}\.bindMenu\(this\.MarketLabelsMenu\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
       'Labels 圆角必须 r8（Radius.S）+ hoverEffect(None) 避免系统洗色');
     need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_LABELS_ID && !this\.busy \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
-      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_LABELS_ID, hovered && !this\.busy\);/.test(controls),
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.releaseMarketMenuKeyboard\(\); \}\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_LABELS_ID, hovered && !this\.busy\);/.test(controls),
       'Labels 悬停必须是受控 ghost wash（onHover 指针清理 + setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_session_sliders_two_outline'\)\)\.width\(13\)\.height\(13\)\s*\n\s*\.margin\(\{ left: 10 \}\)/.test(controls),
       'Labels 图标 13 必须左距 10（对齐 Button sm pad 10）');
@@ -217,7 +219,7 @@ export function judge(paneText) {
     need(/\.padding\(\{ left: 10, right: 26 \}\)\.enabled\(!this\.busy\)[\s\S]{0,800}\.bindMenu\(this\.MarketSortMenu\(\), desktopMenuOptions\(Placement\.BottomRight\)\)\.hoverEffect\(HoverEffect\.None\)\.borderRadius\(Radius\.S\)/.test(controls),
       'Sort bindMenu / hoverEffect(None) / r8 回归');
     need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_SORT_ID && !this\.busy \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
-      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_SORT_ID, hovered && !this\.busy\);/.test(controls),
+      /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*if \(hovered\) \{ this\.releaseMarketMenuKeyboard\(\); \}\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_SORT_ID, hovered && !this\.busy\);/.test(controls),
       'Sort 悬停必须是受控 ghost wash（onHover 指针清理 + setPrimaryHover + desktop_surface_hover）');
     need(/Image\(\$r\('app\.media\.dsh_queue_chevron_down_outline'\)\)\.width\(12\)\.height\(12\)\s*\n\s*\.margin\(\{ right: 10 \}\)/.test(controls),
       'Sort chevron 12 必须右距 10');
@@ -229,9 +231,9 @@ export function judge(paneText) {
       'Refresh 点击 / hoverEffect(None) / r8 回归');
     need(/private MarketSortMenu\(\) \{[\s\S]{0,400}DesktopMenuRow\(\{ label: row\.label, checked: row\.checked, separatorBefore: row\.footer/.test(code),
       'Sort 菜单必须是 DesktopMenuRow 尾随 check + footer 行带分隔线');
-    need(/private MarketLabelsMenu\(\) \{[\s\S]{0,700}DesktopMenuRow\(\{ label: row\.title, checked: this\.marketQuery\.labels\.includes\(row\.id\),[\s\S]{0,300}fileProfile: false, focusRing: false, focusVisible: this\.pluginSecondaryMenuKeyboard,[\s\S]{0,400}onKeyRow: \(event: KeyEvent\): boolean => this\.pluginSecondaryMenuRowKey\(event\)[\s\S]{0,200}\}\.width\(this\.marketLabelsMenuWidth\(\)\)\.padding\(4\)/.test(code),
-      'Labels 菜单必须与二级菜单同用通用行栅格/4vp 间距/无蓝环/键盘焦点独立/有界宽度');
-    need(/private MarketSortMenu\(\) \{[\s\S]{0,700}DesktopMenuRow\(\{ label: row\.label, checked: row\.checked, separatorBefore: row\.footer,[\s\S]{0,300}fileProfile: false, focusRing: false, focusVisible: this\.pluginSecondaryMenuKeyboard,[\s\S]{0,400}onKeyRow: \(event: KeyEvent\): boolean => this\.pluginSecondaryMenuRowKey\(event\)[\s\S]{0,200}\}\.width\(this\.marketSortMenuWidth\(\)\)\.padding\(4\)/.test(code),
+    need(/private MarketLabelsMenu\(\) \{[\s\S]{0,700}DesktopMenuRow\(\{ label: row\.title, checked: this\.marketQuery\.labels\.includes\(row\.id\),[\s\S]{0,300}fileProfile: false, focusRing: false, focusVisible: this\.marketMenuKeyboard,[\s\S]{0,400}onKeyRow: \(event: KeyEvent\): boolean => this\.marketMenuKey\(event\)[\s\S]{0,200}\}\.width\(this\.marketLabelsMenuWidth\(\)\)\.padding\(4\)/.test(code),
+      'Labels 菜单必须与二级菜单同用通用行栅格/4vp 间距/无蓝环/独立键盘焦点/有界宽度');
+    need(/private MarketSortMenu\(\) \{[\s\S]{0,700}DesktopMenuRow\(\{ label: row\.label, checked: row\.checked, separatorBefore: row\.footer,\n          separatorFullWidth: row\.footer,[\s\S]{0,300}fileProfile: false, focusRing: false, focusVisible: this\.marketMenuKeyboard,[\s\S]{0,400}onKeyRow: \(event: KeyEvent\): boolean => this\.marketMenuKey\(event\)[\s\S]{0,200}\}\.width\(this\.marketSortMenuWidth\(\)\)\.padding\(4\)/.test(code),
       'Sort 菜单必须与二级菜单同用通用行栅格/4vp 间距/无蓝环/键盘焦点独立/有界宽度');
     need(/private marketLabelsMenuWidth\(\): number \{[\s\S]{0,300}this\.desktopMenuRowsWidth\(/.test(code) &&
       /private marketSortMenuWidth\(\): number \{[\s\S]{0,300}this\.desktopMenuRowsWidth\(/.test(code) &&
@@ -239,9 +241,30 @@ export function judge(paneText) {
       '市场菜单宽度必须复用 desktopMenuRowsWidth（144..360 与面板可用宽夹取，避免无限宽或截断）');
     need(/private MarketLabelsMenu\(\) \{[\s\S]{0,800}row\.id \+ ':' \+ this\.resourceText\(row\.title\) \+ ':' \+[\s\S]{0,120}\(this\.marketQuery\.labels\.includes\(row\.id\) \? '1' : '0'\)/.test(code),
       'Labels 菜单 ForEach key 必须含文案与选中态，多选切换后才会刷新尾勾');
-    need(/ghost:' \+ MARKET_LABELS_ID && !this\.busy \?[\s\S]{0,320}if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}[\s\S]{0,320}\.onTouch\(\(event: TouchEvent\): void => \{[\s\S]{0,120}if \(event\.type === TouchType\.Down\) \{ this\.releasePluginMenuKeyboard\(\); \}/.test(controls) &&
-      /ghost:' \+ MARKET_SORT_ID && !this\.busy \?[\s\S]{0,320}if \(hovered\) \{ this\.releasePluginMenuKeyboard\(\); \}[\s\S]{0,320}\.onTouch\(\(event: TouchEvent\): void => \{[\s\S]{0,120}if \(event\.type === TouchType\.Down\) \{ this\.releasePluginMenuKeyboard\(\); \}/.test(controls),
+    need(/ghost:' \+ MARKET_LABELS_ID && !this\.busy \?[\s\S]{0,320}if \(hovered\) \{ this\.releaseMarketMenuKeyboard\(\); \}[\s\S]{0,320}\.onTouch\(\(event: TouchEvent\): void => \{[\s\S]{0,120}if \(event\.type === TouchType\.Down\) \{ this\.releaseMarketMenuKeyboard\(\); \}/.test(controls) &&
+      /ghost:' \+ MARKET_SORT_ID && !this\.busy \?[\s\S]{0,320}if \(hovered\) \{ this\.releaseMarketMenuKeyboard\(\); \}[\s\S]{0,320}\.onTouch\(\(event: TouchEvent\): void => \{[\s\S]{0,120}if \(event\.type === TouchType\.Down\) \{ this\.releaseMarketMenuKeyboard\(\); \}/.test(controls),
       'Labels/Sort 锚点：触摸/鼠标打开不得点亮键盘焦点可见态');
+    const labelsMenuBody = block(pane, 'private MarketLabelsMenu()');
+    const sortMenuBody = block(pane, 'private MarketSortMenu()');
+    need(controls.includes(".onKeyPreIme((event: KeyEvent): boolean => this.marketMenuKey(event))") &&
+      !controls.includes('pluginSecondaryMenuKeyboard') && !controls.includes('pluginSecondaryMenuRowKey') &&
+      !controls.includes('releasePluginMenuKeyboard'),
+      'Labels/Sort 触发钮必须走 onKeyPreIme + 独立市场键盘模态，不得复用二级弹层状态');
+    need(labelsMenuBody.length > 0 && sortMenuBody.length > 0 &&
+      !labelsMenuBody.includes('pluginSecondaryMenuKeyboard') && !labelsMenuBody.includes('pluginSecondaryMenuRowKey') &&
+      !sortMenuBody.includes('pluginSecondaryMenuKeyboard') && !sortMenuBody.includes('pluginSecondaryMenuRowKey'),
+      '市场筛选/排序菜单行不得复用二级弹层键盘焦点态');
+    const marketKeyBody = block(pane, 'private marketMenuKey(event: KeyEvent): boolean');
+    need(marketKeyBody.includes('KEYCODE_ESCAPE') && marketKeyBody.includes('this.releaseMarketMenuKeyboard();') &&
+      marketKeyBody.includes('this.plainMarketSourceKey(event, true)') && marketKeyBody.includes('this.marketMenuKeyboard = true;'),
+      '市场菜单键必须 Esc 清本菜单模态、无修饰键点亮本菜单键盘模态');
+    need(block(pane, 'private releaseMarketMenuKeyboard(): void').includes('this.marketMenuKeyboard = false;'),
+      '缺少独立的市场菜单键盘模态清理');
+    need(block(pane, 'private toggleMarketLabel(id: string): void').includes('this.releaseMarketMenuKeyboard();') &&
+      block(pane, 'private chooseMarketSort(sort: DesktopMarketSort): void').includes('this.releaseMarketMenuKeyboard();'),
+      '筛选/排序选择后必须清理市场菜单键盘模态');
+    need(pane.includes('separatorBefore: row.footer,\n          separatorFullWidth: row.footer,'),
+      'Sort footer 必须使用 WebUI .footer 通栏分隔线');
     need(/private MarketSourceButton\(\) \{[\s\S]{0,3600}\.margin\(\{ left: -8 \}\)/.test(code),
       'Source 按钮必须按 .marketButton 左移 8（margin-left -8）');
     need(/\.opacity\(!this\.busy \? 1 : 0\.4\)\s*\n\s*\.padding\(\{ left: 27, right: 10 \}\)/.test(controls),
@@ -284,6 +307,82 @@ export function judge(paneText) {
   need((pane.match(/this\.StockDiscover\(\)/g) || []).length === 2,
     'StockDiscover() 必须只有保活宿主 + 零第三方内联两处调用');
 
+  return problems;
+}
+
+/** 行为回放：市场菜单键盘模态独立于二级弹层；Esc/组合键/选择/指针清理语义按 WebUI。 */
+function replayMarketMenuKeyboard(pane) {
+  const problems = [];
+  const need = (cond, msg) => { if (!cond) { problems.push('✗ 市场菜单键盘回放：' + msg); } };
+  const names = ['plainMarketSourceKey', 'marketMenuKey', 'releaseMarketMenuKeyboard', 'toggleMarketLabel', 'chooseMarketSort'];
+  const sources = [];
+  for (const name of names) {
+    const at = pane.indexOf('  private ' + name + '(');
+    if (at < 0) { return ['✗ 市场菜单键盘回放：无法定位 ' + name]; }
+    const lineEnd = pane.indexOf('{\n', at);
+    const signature = pane.slice(at + 2, lineEnd).trim();
+    const body = block(pane, signature);
+    if (body.length === 0) { return ['✗ 市场菜单键盘回放：无法提取 ' + name]; }
+    sources.push('  ' + signature + ' ' + body);
+  }
+  let Fixture;
+  try {
+    const src = [
+      'const KeyType = { Down: 0, Up: 1 };',
+      'const KeyCode = { KEYCODE_ESCAPE: 2070, KEYCODE_ENTER: 2054, KEYCODE_DPAD_DOWN: 2013 };',
+      'class F {',
+      '  marketMenuKeyboard = false;',
+      '  pluginSecondaryMenuKeyboard = true;',
+      '  changed = [];',
+      '  marketQuery = { text: "", category: null, labels: [], sort: { kind: "index", id: "", direction: "desc" } };',
+      '  changeMarketQuery(q) { this.changed.push(q); }',
+      ...sources, '}', 'F;',
+    ].join('\n');
+    Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }));
+  } catch (error) {
+    return ['✗ 市场菜单键盘回放：装载失败（' + (error instanceof Error ? error.message : String(error)) + '）'];
+  }
+  const key = (code, extra) => Object.assign({ type: 0, keyCode: code, metaKey: 0, getModifierKeyState: () => false }, extra ?? {});
+  try {
+    const f = new Fixture();
+    f.marketMenuKeyboard = true;
+    f.releaseMarketMenuKeyboard();
+    need(f.marketMenuKeyboard === false && f.pluginSecondaryMenuKeyboard === true,
+      '释放市场菜单模态不得改动二级弹层键盘态');
+    need(f.marketMenuKey(key(2054)) === false && f.marketMenuKeyboard === true && f.pluginSecondaryMenuKeyboard === true,
+      '菜单内 Enter 应点亮市场菜单模态、放行原生激活且不污染二级弹层');
+    need(f.marketMenuKey(key(2070)) === false && f.marketMenuKeyboard === false && f.pluginSecondaryMenuKeyboard === true,
+      'Esc 应清市场菜单模态并放行原生收起，不污染二级弹层');
+    for (const [label, event] of [
+      ['抬起', key(2054, { type: 1 })],
+      ['Meta 组合', key(2054, { metaKey: 1 })],
+      ['Ctrl 组合', key(2054, { getModifierKeyState: (mods) => mods.includes('Ctrl') })],
+      ['Alt 组合', key(2054, { getModifierKeyState: (mods) => mods.includes('Alt') })],
+    ]) {
+      const g = new Fixture();
+      g.marketMenuKey(event);
+      need(g.marketMenuKeyboard === false && g.pluginSecondaryMenuKeyboard === true,
+        label + '不得点亮市场菜单键盘模态');
+    }
+    const h = new Fixture();
+    h.marketMenuKeyboard = true;
+    h.toggleMarketLabel('a');
+    need(h.marketMenuKeyboard === false && h.pluginSecondaryMenuKeyboard === true &&
+      h.changed.length === 1 && h.changed[0].labels.join(',') === 'a',
+      '选择筛选项后应清市场菜单模态并更新 labels，不影响二级弹层');
+    h.marketMenuKeyboard = true;
+    h.toggleMarketLabel('a');
+    need(h.marketMenuKeyboard === false && h.changed.length === 2 && h.changed[1].labels.length === 0,
+      '再次选择同一筛选项应取消选中并清市场菜单模态');
+    h.marketMenuKeyboard = true;
+    h.chooseMarketSort({ kind: 'published', direction: 'desc' });
+    need(h.marketMenuKeyboard === false && h.pluginSecondaryMenuKeyboard === true &&
+      h.changed.length === 3 && h.changed[2].sort.kind === 'published',
+      '选择排序后应清市场菜单模态并更新 sort，不影响二级弹层');
+  } catch (error) {
+    need(false, '回放异常：' + (error instanceof Error ? error.message : String(error)));
+  }
+  problems.push(...replayMarketMenuKeyboard(pane));
   return problems;
 }
 
@@ -340,24 +439,31 @@ function selfTest(pane) {
   expectFail('Labels 菜单回行首勾', 'DesktopMenuRow({ label: row.title, checked: this.marketQuery.labels.includes(row.id),',
     "DesktopMenuRow({ label: row.title, icon: this.marketQuery.labels.includes(row.id) ? $r('app.media.dsh_dock_check') : undefined,");
   expectFail('Sort footer 分隔线丢失', 'separatorBefore: row.footer,', 'separatorBefore: false,');
-  expectFail('Labels 菜单恢复蓝环', 'fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'',
-    'fileProfile: false, focusRing: true, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'');
+  expectFail('Labels 菜单恢复蓝环', 'fileProfile: false, focusRing: false, focusVisible: this.marketMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'',
+    'fileProfile: false, focusRing: true, focusVisible: this.marketMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'');
+  expectFail('Labels 菜单焦点态回用二级弹层', 'focusVisible: this.marketMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'',
+    'focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverLabel-\'');
+  expectFail('Sort 菜单焦点态回用二级弹层', 'focusVisible: this.marketMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'',
+    'focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'');
   expectFail('Labels 菜单丢有界宽度', '.width(this.marketLabelsMenuWidth()).padding(4)', '');
-  expectFail('Sort 菜单恢复蓝环', 'fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'',
-    'fileProfile: false, focusRing: true, focusVisible: this.pluginSecondaryMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'');
+  expectFail('Sort 菜单恢复蓝环', 'fileProfile: false, focusRing: false, focusVisible: this.marketMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'',
+    'fileProfile: false, focusRing: true, focusVisible: this.marketMenuKeyboard,\n          rowId: \'desktopPluginDiscoverSortRow-\'');
   expectFail('Sort 菜单丢 4vp 内边距', '.width(this.marketSortMenuWidth()).padding(4)', '.width(this.marketSortMenuWidth())');
-  const labelsKeyAnchor = '          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })\n      }, (row: DesktopMarketDeclaration): string =>';
+  const labelsKeyAnchor = '          onKeyRow: (event: KeyEvent): boolean => this.marketMenuKey(event) })\n      }, (row: DesktopMarketDeclaration): string =>';
   const labelsKeyBroken = '        })\n      }, (row: DesktopMarketDeclaration): string =>';
-  const sortKeyAnchor = '          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })\n      }, (row: DesktopMarketSortRow): string =>';
+  const sortKeyAnchor = '          onKeyRow: (event: KeyEvent): boolean => this.marketMenuKey(event) })\n      }, (row: DesktopMarketSortRow): string =>';
   const sortKeyBroken = '        })\n      }, (row: DesktopMarketSortRow): string =>';
   expectFail('Labels 菜单丢键盘焦点接线', labelsKeyAnchor, labelsKeyBroken);
   expectFail('Sort 菜单丢键盘焦点接线', sortKeyAnchor, sortKeyBroken);
   expectFailOn(noNoopHover, '无空 onHoverRow 时 Labels 菜单丢键盘焦点接线', labelsKeyAnchor, labelsKeyBroken);
   expectFailOn(noNoopHover, '无空 onHoverRow 时 Sort 菜单丢键盘焦点接线', sortKeyAnchor, sortKeyBroken);
-  expectFail('Labels 锚点丢指针清理', '            if (hovered) { this.releasePluginMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);',
+  expectFail('Labels 锚点丢指针清理', '            if (hovered) { this.releaseMarketMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);',
     '            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);');
-  expectFail('Sort 锚点丢指针清理', '            if (hovered) { this.releasePluginMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);',
-    '            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);');  expectFail('Source 丢 margin-left -8', '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).margin({ left: -8 })',
+  expectFail('Labels 锚点回用二级清理', '            if (hovered) { this.releaseMarketMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);',
+    '            if (hovered) { this.releasePluginMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_LABELS_ID, hovered && !this.busy);');
+  expectFail('Sort 锚点丢指针清理', '            if (hovered) { this.releaseMarketMenuKeyboard(); }\n            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);',
+    '            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);');
+  expectFail('Sort footer 丢通栏线', 'separatorBefore: row.footer,\n          separatorFullWidth: row.footer,', 'separatorBefore: row.footer,');  expectFail('Source 丢 margin-left -8', '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).margin({ left: -8 })',
     '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() })');
   expectFail('Labels 禁用态丢 opacity .4', '.opacity(!this.busy ? 1 : 0.4)\n          .padding({ left: 27, right: 10 })',
     '.padding({ left: 27, right: 10 })');

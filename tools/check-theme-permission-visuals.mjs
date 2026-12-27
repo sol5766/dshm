@@ -143,7 +143,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.onHover\(/, '外观卡缺少 hover 跟踪');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.lineHeight\(22\)/, '外观卡文字应为 14/22');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.hoverEffect\(HoverEffect\.None\)/, '外观卡应显式关闭系统高亮（受控 hover）');
-      expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '外观卡键控焦点环（focus.css:2-13）缺失');
+      expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, '外观卡键控焦点环应贴卡外沿（focus.css:2-13 + themeCube 默认 outline-offset:0，用 outlineFocusBox）');
       if (/#ADB2B8/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：残留硬编码 #ADB2B8`); }
       if (/HoverEffect\.Auto/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：回退 HoverEffect.Auto`); }
       if (/left:\s*32|right:\s*32/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：左右内距回退 32`); }
@@ -196,7 +196,7 @@ function judge(texts) {
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeSize-' \+ spec\.field\)/, '字号数值 key 不得丢失');
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)/, '更多字体展开钮 key 不得丢失');
     expect(problems, FILES.theme, theme, /\.key\('desktopThemeMoreFonts'\)[\s\S]{0,800}?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, '更多字体展开钮键控焦点环缺失');
-    expect(problems, FILES.theme, theme, /import \{ desktopFocusBox \} from '\.\/DesktopFocus';/, '主题设置应导入共享 desktopFocusBox（DesktopFocus）');
+    expect(problems, FILES.theme, theme, /import \{ desktopFocusBox, outlineFocusBox \} from '\.\/DesktopFocus';/, '主题设置应导入共享 desktopFocusBox / outlineFocusBox（DesktopFocus）');
 
     // 外观组底线：AppearanceOption 与 SizeRow 各一处，加外观组一处，共 ≥3 处 border-l2 底线。
     const hairlines = (theme.match(/\.border\(\{\s*width:\s*\{\s*bottom:\s*(?:this\.divider|this\.hasRowAfter\([^)]+\)) \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/g) ?? []).length;
@@ -408,9 +408,10 @@ if (process.argv.includes('--self-test')) {
     ['permission', (t) => t.replace('.enabled(this.acknowledged && this.writable && !this.saving)', ''), /确认钮禁用臂/],
     ['permission', (t) => t.replace('this.confirmFullAccess();', 'this.closeConfirmation();'), /确认写回行为/],
     ['permission', (t) => t.replace('KeyCode.KEYCODE_ESCAPE', 'KeyCode.KEYCODE_ENTER'), /Esc 关闭/],
-    ['theme', (t) => t.replace(/AppearanceOption[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /外观卡键控焦点环/],
+    ['theme', (t) => t.replace(/AppearanceOption[\s\S]*?\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /外观卡键控焦点环/],
+    ['theme', (t) => t.replace('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)'), /外观卡键控焦点环应贴卡外沿/],
     ['theme', (t) => t.replace(/FontStep[\s\S]*?\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, (m) => m.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '.focusOnTouch(false)')), /字号步进箭头键控焦点环/],
-    ['theme', (t) => t.replace("import { desktopFocusBox } from './DesktopFocus';", ''), /主题设置应导入共享 desktopFocusBox/],
+    ['theme', (t) => t.replace("import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';", ''), /主题设置应导入共享 desktopFocusBox/],
     ['theme', (t) => t.replace('.fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)', '.fontSize(Fs.SECONDARY).focusBox(desktopFocusBox()).enabled(!this.locked).accessibilityText(this.label)'), /TextInput 不得强加 focusBox/],
     ['theme', (t) => t.replace('@State private focused: boolean = false;', 'private focused: boolean = false;'), /@State focused/],
     ['theme', (t) => t.replace('@State private focused: boolean = false;', '@State private focused: boolean = false;\n  @State private fieldFocused: boolean = false;'), /fieldFocused/],

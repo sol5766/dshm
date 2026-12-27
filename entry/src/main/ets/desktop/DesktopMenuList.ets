@@ -104,6 +104,13 @@ export function DesktopMenuFileSeparator() {
       top: MENU_FILE_SEPARATOR_Y, bottom: MENU_FILE_SEPARATOR_Y })
 }
 
+/** WebUI Menu.module.css:164-171 `.footer`：通栏 border-top（0.5 border-l2），上下各 3vp，无水平缩进。 */
+@Builder
+export function DesktopMenuFooterSeparator() {
+  Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))
+    .margin({ top: 3, bottom: 3 })
+}
+
 /** Non-interactive group heading; only menus that actually group their rows use it. */
 @Builder
 export function DesktopMenuHeading(text: ResourceStr) {
@@ -133,6 +140,8 @@ export struct DesktopMenuRow {
   rowEnabled: boolean = true;
   danger: boolean = false;
   separatorBefore: boolean = false;
+  /** 仅 footer 行传入：用通栏分隔线（WebUI `.footer` border-top），默认仍为内缩 8。 */
+  separatorFullWidth: boolean = false;
   /** Opt-in file-tree profile（stock `.compactList`）；默认 false 时保持普通菜单行度量。 */
   fileProfile: boolean = false;
   /** 普通菜单的键盘焦点可见性（WebUI :focus-visible）；仅由调用方按键盘模态传入，指针/触摸打开或回焦为 false。 */
@@ -193,7 +202,9 @@ export struct DesktopMenuRow {
   private Content() {
     Column() {
       if (this.separatorBefore) {
-        if (this.fileProfile) {
+        if (this.separatorFullWidth) {
+          DesktopMenuFooterSeparator()
+        } else if (this.fileProfile) {
           DesktopMenuFileSeparator()
         } else {
           DesktopMenuSeparator()

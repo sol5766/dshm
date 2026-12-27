@@ -67,10 +67,10 @@ function slice(text, start, ends) {
   return text.slice(at, to);
 }
 
-function requireBoth(problems, label, seg) {
+function requireBoth(problems, label, seg, box = 'desktopFocusBox') {
   if (!seg) { problems.push(`${label}（锚点缺失或为空）`); return; }
-  if (!/\.focusBox\(desktopFocusBox\(\)\)/.test(seg)) {
-    problems.push(`${label} 未接共享 focusBox(desktopFocusBox())`);
+  if (!new RegExp(`\\.focusBox\\(${box}\\(\\)\\)`).test(seg)) {
+    problems.push(`${label} 未接共享 focusBox(${box}())`);
   }
   if (!/\.focusOnTouch\(false\)/.test(seg)) {
     problems.push(`${label} 缺少 focusOnTouch(false)`);
@@ -98,7 +98,9 @@ export function judge(src) {
     ['agentPicker', './DesktopFocus', 'DesktopAgentPresetPicker']
   ];
   for (const [key, from, name] of imports) {
-    const re = new RegExp(`import \\{ desktopFocusBox \\} from '${from.replace(/\./g, '\\.')}';`);
+    const re = key === 'theme'
+      ? new RegExp(`import \\{ desktopFocusBox, outlineFocusBox \\} from '${from.replace(/\./g, '\\.')}';`)
+      : new RegExp(`import \\{ desktopFocusBox \\} from '${from.replace(/\./g, '\\.')}';`);
     if (!re.test(src[key] || '')) {
       problems.push(`A: ${name} 未导入共享 desktopFocusBox`);
     }
@@ -108,7 +110,7 @@ export function judge(src) {
   for (const [key, rel] of Object.entries(FILES)) {
     const text = src[key] || '';
     if (!text) { problems.push(`B: 缺少 ${rel}`); continue; }
-    const box = count(text, /\.focusBox\(desktopFocusBox\(\)\)/g);
+    const box = count(text, /\.focusBox\((?:desktopFocusBox|outlineFocusBox)\(\)\)/g);
     const touch = count(text, /\.focusOnTouch\(false\)/g);
     if (box === 0) {
       problems.push(`B: ${rel} 没有任何 focusBox(desktopFocusBox())`);
@@ -124,7 +126,7 @@ export function judge(src) {
   // C. 主题 / 字号 / 字体设置。
   const theme = src.theme || '';
   const appearance = slice(theme, 'private AppearanceOption(value: string, icon: Resource) {', ['\n  @Builder\n  private FontStep']);
-  requireBoth(problems, 'C: 主题外观卡', appearance);
+  requireBoth(problems, 'C: 主题外观卡', appearance, 'outlineFocusBox');
   if (!/\.enabled\(this\.canWrite\('preference'\) && this\.item\('preference'\)\?\.options\.includes\(value\) === true\)/.test(appearance)) {
     problems.push('C: 主题外观卡 disabled 守卫回退');
   }
@@ -422,13 +424,16 @@ console.log('PASS focus-ring-3：主题/权限/预设引导查看器/Quota/Sched
 if (process.argv.includes('--self-test')) {
   const arms = [
     ['主题去掉 import', () => mutate(texts, 'theme',
-      "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopThemeSettings 未导入/],
+      "import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';", ''), /DesktopThemeSettings 未导入/],
     ['外观卡去掉 focusBox', () => mutate(texts, 'theme',
-      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })",
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })",
       ".focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })"), /主题外观卡.*focusBox/],
+    ['外观卡退回内缩 desktopFocusBox', () => mutate(texts, 'theme',
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })",
+      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })"), /主题外观卡.*outlineFocusBox/],
     ['外观卡去掉 focusOnTouch(false)', () => mutate(texts, 'theme',
-      ".focusBox(desktopFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })",
-      ".focusBox(desktopFocusBox())\n    .onClick((): void => { this.write('preference', value); })"), /配套 focusOnTouch|外观卡.*focusOnTouch/],
+      ".focusBox(outlineFocusBox()).focusOnTouch(false)\n    .onClick((): void => { this.write('preference', value); })",
+      ".focusBox(outlineFocusBox())\n    .onClick((): void => { this.write('preference', value); })"), /配套 focusOnTouch|外观卡.*focusOnTouch/],
     ['外观卡丢掉 disabled 守卫', () => mutate(texts, 'theme',
       ".enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)",
       ".enabled(true)"), /disabled 守卫/],

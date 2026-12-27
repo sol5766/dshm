@@ -286,8 +286,14 @@ function judge(texts) {
   if (!/export function DesktopMenuFileSeparator\(\) \{\s*Divider\(\)\.width\('100%'\)\.strokeWidth\(0\.5\)\.color\(\$r\('app\.color\.desktop_hairline_l2'\)\)\s*\.margin\(\{ left: MENU_FILE_SEPARATOR_X, right: MENU_FILE_SEPARATOR_X,\s*top: MENU_FILE_SEPARATOR_Y, bottom: MENU_FILE_SEPARATOR_Y \}\)\s*\}/.test(menu)) {
     problems.push('✗ 文件树 profile 分隔线应保持 0.5 border-l2 且 margin 2 6（Menu.module.css:272-274）');
   }
-  if (!content.includes("if (this.fileProfile) {\n          DesktopMenuFileSeparator()\n        } else {\n          DesktopMenuSeparator()\n        }")) {
-    problems.push('✗ separators 未按 fileProfile 分流（普通菜单仍用 3 8）');
+  if (!content.includes("if (this.separatorFullWidth) {\n          DesktopMenuFooterSeparator()\n        } else if (this.fileProfile) {\n          DesktopMenuFileSeparator()\n        } else {\n          DesktopMenuSeparator()\n        }")) {
+    problems.push('✗ separators 未按 fullWidth / fileProfile 分流（普通菜单仍用 3 8，footer 用通栏 border-top）');
+  }
+  const footerSeparator = sliceOf(menu, 'export function DesktopMenuFooterSeparator()', '\n}');
+  if (!footerSeparator ||
+      !footerSeparator.includes("Divider().width('100%').strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))") ||
+      !footerSeparator.includes('.margin({ top: 3, bottom: 3 })')) {
+    problems.push('✗ footer 通栏分隔线应保持 0.5 border-l2 与上下 3vp、无水平缩进（Menu.module.css:164-171）');
   }
   if (!content.includes("if (this.fileProfile) {\n            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: MENU_FILE_ICON, allowFallback: false })\n          } else {\n            DesktopPluginArtwork({ icon: this.leadingArtwork, artworkSize: 14, allowFallback: false })\n          }")) {
     problems.push('✗ leadingArtwork 应随 fileProfile 切 12vp，普通菜单仍 14vp 且 allowFallback=false');

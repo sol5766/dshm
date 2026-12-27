@@ -184,7 +184,7 @@ function judge(s) {
   check(sc.includes('private dialogHeight(): number {') && sc.includes('Math.min(600, available)') &&
     sc.includes('px2vp(rect.height) - 108') && sc.includes('height: this.dialogHeight()'),
     'DesktopShortcutDialog：高度需受视口 calc(100dvh - 108px) 上限 600 约束');
-  check(sc.includes("color: $r('app.color.desktop_hairline_l4') })") &&
+  check(sc.includes("$r('app.color.desktop_hairline_l4') })") &&
     countOf(sc, 'desktop_hairline_l2') >= 3 && !sc.includes("$r('app.color.workspace_border')"),
     'DesktopShortcutDialog：recorder l4、搜索/底栏 l2、无旧 workspace_border');
   const editable = sc.slice(sc.indexOf('private EditableRow('), sc.indexOf('private FixedEntry('));
@@ -206,6 +206,32 @@ function judge(s) {
     '快捷键速查标题、关闭位置与清空搜索按钮尺寸');
   check(sc.includes('.scrollBar(BarState.Auto).align(Alignment.TopStart)'),
     '快捷键搜索结果应从列表顶端开始显示');
+  check(sc.includes("Image($r('app.media.dsh_dock_close')).supportSvg2(true).width(10).height(10).colorFilter($r('app.color.desktop_surface_label_secondary'))"),
+    '快捷键搜索清空图标应使用二级文字色（Reference.module.css:254 .clearSearch color）');
+  const recorderStart = sc.indexOf("Button(this.preview.length > 0 && !this.failed ? this.previewText()");
+  const recorder = recorderStart < 0 ? '' : sc.slice(recorderStart, sc.indexOf('.onAppear(', recorderStart));
+  const recorderBorder = ".border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })";
+  check(recorder.includes('this.preview.length > 0 && !this.failed') &&
+    recorder.includes("backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))") &&
+    recorder.includes('padding({ left: this.preview.length > 0 && !this.failed ? 0 : 14, right: this.preview.length > 0 && !this.failed ? 0 : 14 })') &&
+    countOf(recorder, '.border(') === 1 && recorder.includes(recorderBorder) &&
+    !recorder.includes('.borderWidth(') && !recorder.includes('.borderColor(') &&
+    recorder.indexOf(recorderBorder) < recorder.indexOf('.borderRadius(10)') &&
+    recorder.includes('opacity(this.busy ? 0.45 : 1)'),
+    '快捷键录制器：仅一处 .border({ width: failed ? 1 : 0.5, color: failed ? error : l4 })，.borderRadius(10) 排在其后；非失败态（含录制预览）保留 0.5 l4 描边、.invalid 换 1px error（Reference.module.css:216-218 .recorder/.invalid），预览透明去内距、busy 0.45 走 .opacity');
+  const clearStart = sc.indexOf(".key('desktopShortcutClearSearch')");
+  const clearButton = clearStart < 0 ? '' : sc.slice(clearStart, sc.indexOf('.accessibilityText(', clearStart));
+  const clearBorder = ".border({ width: 0.5, color: $r('app.color.desktop_surface_label_tertiary') })";
+  check(clearButton.includes('.width(16).height(16).padding(0)') &&
+    countOf(clearButton, '.border(') === 1 && clearButton.includes(clearBorder) &&
+    clearButton.indexOf(clearBorder) < clearButton.indexOf('.borderRadius(Radius.S)'),
+    '快捷键清空搜索钮：16×16、0.5 tertiary 描边 + Radius.S(8) 圆形，.borderRadius 必须排在 .border 之后（Reference.module.css:230 .clearSearch，避免真机被重置为直角）');
+  const searchFieldStart = sc.indexOf(".width('100%').height(36).padding({ left: 14, right: 14 })");
+  const searchField = searchFieldStart < 0 ? '' : sc.slice(searchFieldStart, sc.indexOf('.height(60)', searchFieldStart));
+  const searchFieldBorder = ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })";
+  check(searchField.includes(searchFieldBorder) && countOf(searchField, '.border(') === 1 &&
+    searchField.indexOf(searchFieldBorder) < searchField.indexOf('.borderRadius(Radius.M)'),
+    '快捷键搜索框：0.5 l2 描边 + Radius.M(12)，.borderRadius 必须排在 .border 之后（Reference.module.css:106-117 .searchField，避免真机直角）');
 
   // ── 5) 时间线页签 ────────────────────────────────────────────────────────────────
   const tab = block(s.timeline, 'private Tab(label: Resource, id: string, key: string, count?: number) {');
@@ -283,7 +309,14 @@ if (process.argv.includes('--self-test')) {
     ['快捷键编辑行丢失键盘显现', 'shortcuts', (t) => t.replace(' || this.focusedEditRowId === row.id', '')],
     ['快捷键标题回退到 50', 'shortcuts', (t) => t.replace('.height(46)', '.height(50)')],
     ['快捷键列表恢复垂直居中', 'shortcuts', (t) => t.replace('.align(Alignment.TopStart)', '')],
-    ['快捷弹层 recorder 回 l2', 'shortcuts', (t) => t.replace("border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })\n              .defaultFocus(true)", "border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })\n              .defaultFocus(true)")],
+    ['快捷弹层 recorder 非失败描边回 l2', 'shortcuts', (t) => t.replace(": $r('app.color.desktop_hairline_l4') })\n              .borderRadius(10)", ": $r('app.color.desktop_hairline_l2') })\n              .borderRadius(10)")],
+    ['快捷键清空搜索图标回三级色', 'shortcuts', (t) => t.replace(".width(10).height(10).colorFilter($r('app.color.desktop_surface_label_secondary'))", ".width(10).height(10).colorFilter($r('app.color.desktop_surface_label_tertiary'))")],
+    ['快捷键录制错误态丢 1px error 描边', 'shortcuts', (t) => t.replace('width: this.failed ? 1 : 0.5, color:', 'width: 0.5, color:')],
+    ['快捷键录制预览回实底', 'shortcuts', (t) => t.replace(".backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))", ".backgroundColor($r('app.color.composer_selector_fill'))")],
+    ['快捷键录制器回冗余 borderWidth', 'shortcuts', (t) => t.replace(".borderRadius(10)\n              .defaultFocus(true).opacity(this.busy ? 0.45 : 1)", ".borderRadius(10)\n              .defaultFocus(true).borderWidth(0.5).opacity(this.busy ? 0.45 : 1)")],
+    ['快捷键录制器 borderRadius 回到 .border 之前', 'shortcuts', (t) => t.replace(".fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))\n              .backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))\n              .border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })\n              .borderRadius(10)", ".borderRadius(10).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))\n              .backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))\n              .border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })")],
+    ['快捷键清空搜索钮 borderRadius 回到 .border 之前', 'shortcuts', (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_surface_label_tertiary') })\n                .borderRadius(Radius.S)", ".borderRadius(Radius.S)\n                .border({ width: 0.5, color: $r('app.color.desktop_surface_label_tertiary') })")],
+    ['快捷键搜索框 borderRadius 回到 .border 之前', 'shortcuts', (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })\n            .borderRadius(Radius.M)", ".borderRadius(Radius.M)\n            .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })")],
     ['时间线页签丢底线', 'timeline', (t) => t.replace("border({ width: { bottom: 0.5 }, color: $r('app.color.desktop_hairline_l1') })", '')],
     ['workspace SVG 亮档回二级', 'svg_workspace_0', (t) => t.replace(/#81858C/g, '#61666B')],
     ['sign_out 暗档回旧值', 'svg_sign_out_1', (t) => t.replace('#CFD3D6', '#B8BCC5')],

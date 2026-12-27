@@ -341,6 +341,41 @@ const CHECKS = [
     ]),
     from: ".key('pluginSettingProviderRetry-' + field).height(28)",
     to: ".key('pluginSettingProviderRetry-' + field).height(32)"
+  },
+  {
+    id: 'settings-empty-loading-typography',
+    message: '插件设置：空态/模型目录加载·部分失败 12/18(Fs.CAPTION*Lh.BODY) label-tertiary，目录失败 12/18 error，无文档空态 13/20(DESKTOP_TYPE_SMALL_LINE) label-tertiary',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      ".key('pluginSettingCatalogLoading')\n        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))",
+      ".key('pluginSettingCatalogPartial')\n        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))",
+      ".key('pluginSettingCatalogFailed')\n          .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary'))",
+      ".key('pluginSettingsNoDocuments')\n          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')"
+    ]),
+    from: ".key('pluginSettingsNoDocuments')\n          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)",
+    to: ".key('pluginSettingsNoDocuments')\n          .fontSize(Fs.COMPACT).height(DESKTOP_TYPE_SMALL_LINE)"
+  },
+  {
+    id: 'settings-help-icon-states',
+    message: '插件设置：帮助钮图标常态 label-tertiary、hover/展开 label-secondary，自管 hover 不叠系统高亮',
+    file: 'settings',
+    verify: (s) => hasAll(s.settings, [
+      ".colorFilter(this.helpHoverField === field || this.subagentHelp === field ?\n          $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))",
+      "if (hovered) { this.helpHoverField = field; }",
+      "if (!event.isVisible && this.subagentHelp === field) { this.subagentHelp = ''; this.helpHoverField = ''; }",
+      '}).hoverEffect(HoverEffect.None)'
+    ]),
+    from: "$r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))",
+    to: "$r('app.color.desktop_surface_label_tertiary') : $r('app.color.desktop_surface_label_tertiary'))"
+  },
+  {
+    id: 'settings-unavailable-typography',
+    message: '插件设置：两张不可用占位卡文案同 WebUI .unavailable 12/18(Fs.CAPTION*Lh.BODY) label-tertiary',
+    file: 'settings',
+    verify: (s) => [".key('pluginSettingUnavailable-worktree')", ".key('pluginSettingUnavailable-' + this.localized(title))"]
+      .every((k) => { const i = s.settings.indexOf(k); return i >= 0 && s.settings.slice(i, i + 360).includes(".fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')"); }),
+    from: ".key('pluginSettingUnavailable-' + this.localized(title))",
+    to: ".key('pluginSettingUnavailableX-' + this.localized(title))"
   }
 ];
 

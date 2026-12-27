@@ -551,14 +551,15 @@ struct DesktopShortcutReference {
               .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28)
             // E2 D-M7：录制器是 96 / 26 高 / r10 / 0.5 描边盒、12 号 secondary、模块底
             // （Reference.module.css:216 .recorder：min-width 96 / height 26 / padding 3 14 / border 0.5 l4 / radius 10 / bg module-platform）。
-            Button(this.preview.length > 0 ? this.previewText() : this.text('record'),
+            Button(this.preview.length > 0 && !this.failed ? this.previewText() : this.text('record'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopShortcutRecorder')
-              .constraintSize({ minWidth: 96 }).height(26).padding({ left: 14, right: 14 })
-              .borderRadius(10).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))
-              .backgroundColor($r('app.color.composer_selector_fill'))
-              .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
-              .defaultFocus(true).focusBox(desktopFocusBox()).focusOnTouch(false).onAppear((): void => {
+              .constraintSize({ minWidth: 96 }).height(26).padding({ left: this.preview.length > 0 && !this.failed ? 0 : 14, right: this.preview.length > 0 && !this.failed ? 0 : 14 })
+              .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))
+              .backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))
+              .border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
+              .borderRadius(10)
+              .defaultFocus(true).opacity(this.busy ? 0.45 : 1).focusBox(desktopFocusBox()).focusOnTouch(false).onAppear((): void => {
                 setTimeout((): void => {
                   if (this.active && this.editing === row.id) {
                     this.getUIContext().getFocusController().requestFocus('desktopShortcutRecorder');
@@ -698,19 +699,21 @@ struct DesktopShortcutReference {
               .onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))
             if (this.query.length > 0) {
               Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
-                Image($r('app.media.dsh_dock_close')).supportSvg2(true).width(10).height(10).accessibilityLevel('no')
-              }.key('desktopShortcutClearSearch').width(16).height(16).padding(0).borderRadius(Radius.S)
+                Image($r('app.media.dsh_dock_close')).supportSvg2(true).width(10).height(10).colorFilter($r('app.color.desktop_surface_label_secondary')).accessibilityLevel('no')
+              }.key('desktopShortcutClearSearch').width(16).height(16).padding(0)
                 .backgroundColor(this.clearHover ? $r('app.color.desktop_surface_hover') : Color.Transparent)
                 .border({ width: 0.5, color: $r('app.color.desktop_surface_label_tertiary') })
+                .borderRadius(Radius.S)
                 .accessibilityText(this.text('clear-search')).focusBox(desktopFocusBox()).focusOnTouch(false)
                 .hoverEffect(HoverEffect.None)
                 .onHover((isHover: boolean): void => { this.clearHover = isHover; })
                 .onDisAppear((): void => { this.clearHover = false; })
                 .onClick((): void => { this.clearSearch(); })
             }
-          }.width('100%').height(36).padding({ left: 14, right: 14 }).borderRadius(Radius.M)
+          }.width('100%').height(36).padding({ left: 14, right: 14 })
             .backgroundColor($r('app.color.markdown_code_block_fill'))
             .border({ width: 0.5, color: $r('app.color.desktop_hairline_l2') })
+            .borderRadius(Radius.M)
         }.width('100%').height(60).padding({ left: 20, right: 20, top: 14, bottom: 10 })
         Scroll() {
           Column() {

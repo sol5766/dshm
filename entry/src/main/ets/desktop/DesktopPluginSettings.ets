@@ -1,7 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { accessibility } from '@kit.AccessibilityKit';
 import { desktopFocusBox } from './DesktopFocus';
-import { projectModelCatalog, Fs, Radius, Sp } from 'appstate';
+import { projectModelCatalog, Fs, Lh, Radius, Sp } from 'appstate';
 import type { ModelOption } from 'appstate';
 import { controlMaterial, openExternalUrl } from 'platform';
 import { getArray, getBoolean, getField, getRecord, getString } from 'connection';
@@ -25,7 +25,7 @@ import { AGENT_LOOP_SETTINGS, BASH_SETTINGS, DESKTOP_AGENT_LOOP_PARALLEL_INPUT_I
 import type { DesktopPluginConfiguration, DesktopPluginDocument, DesktopPluginEdit, DesktopSubagentAuthorization,
   DesktopSubagentModel, DesktopSubagentModelGroup, DesktopSubagentRoute, DesktopWebProvider } from './DesktopPluginSettingsModel';
 import { desktopLanguageResolved } from './DesktopLanguagePreferenceModel';
-import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XL, DESKTOP_TYPE_TABLE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
+import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XL, DESKTOP_TYPE_SMALL_LINE, DESKTOP_TYPE_TABLE, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
 
 const WEB_SCOPE: string[] = [WEB_API_SETTINGS, WEB_LEGACY_SETTINGS, WEB_SETTINGS];
 const SUBAGENT_SCOPE: string[] = [SUBAGENT_SETTINGS, SUBAGENT_MODEL_SETTINGS];
@@ -86,6 +86,7 @@ export struct DesktopPluginSettings {
   @State private billingHoverField: string = '';
   @State private defaultModelHover: boolean = false;
   @State private searchGuideHovered: boolean = false;
+  @State private helpHoverField: string = '';
   @State private subagentDraft?: DesktopSubagentAuthorization = undefined;
   @State private catalog: ModelOption[] = [];
   @State private catalogStatus: string = 'idle';
@@ -1047,18 +1048,25 @@ export struct DesktopPluginSettings {
   private LimitHelp(field: string, label: ResourceStr) {
     Button({ buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Image($r('app.media.dsh_question_outline')).width(15).height(15).supportSvg2(true)
+        .colorFilter(this.helpHoverField === field || this.subagentHelp === field ?
+          $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_tertiary'))
         .accessibilityLevel('no')
-    // WebUI `fields.module.css:41-54` `.helpButton`：24×24、`--dsw-radius-sm`（8）、无底色。
+    // WebUI `fields.module.css:41-66,68-71` `.helpButton`：24×24、radius-sm(8)、常态图标 label-tertiary；
+    // hover / aria-expanded 图标 label-secondary（bg-layer-4 在随包主题未定义，不铺底）。
     }.width(24).height(24).padding(0).borderRadius(Radius.S).focusBox(desktopFocusBox()).focusOnTouch(false)
       .accessibilityText($r('app.string.desktop_plugin_settings_help_label',
         typeof label === 'string' ? label : this.localized(label)))
       .key('pluginSettingHelp-' + field)
       .onClick((): void => { this.subagentHelp = this.subagentHelp === field ? '' : field; })
+      .onHover((hovered: boolean): void => {
+        if (hovered) { this.helpHoverField = field; }
+        else if (this.helpHoverField === field) { this.helpHoverField = ''; }
+      })
       .bindPopup(this.subagentHelp === field, { builder: this.LimitExplanation(field), placement: Placement.Bottom,
         systemMaterial: desktopMenuOptions(Placement.Bottom).systemMaterial,
         onStateChange: (event): void => {
-          if (!event.isVisible && this.subagentHelp === field) { this.subagentHelp = ''; }
-        } }).hoverEffect(HoverEffect.Auto)
+          if (!event.isVisible && this.subagentHelp === field) { this.subagentHelp = ''; this.helpHoverField = ''; }
+        } }).hoverEffect(HoverEffect.None)
   }
 
   private resetFieldKey(namespace: string, field: string): string {
@@ -1469,12 +1477,12 @@ export struct DesktopPluginSettings {
     // WebUI `SubagentModelSelectionFields.tsx:99-118` `catalogFeedback`：加载/失败重试/部分失败。
     if (this.catalogStatus === 'loading') {
       Text($r('app.string.desktop_plugin_settings_catalog_loading')).key('pluginSettingCatalogLoading')
-        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))
     }
     if (this.catalogStatus === 'error') {
       Row({ space: 8 }) {
         Text($r('app.string.desktop_plugin_settings_catalog_failed')).key('pluginSettingCatalogFailed')
-          .fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_state_error_primary')).flexGrow(1)
+          .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_state_error_primary')).flexGrow(1)
         Button($r('app.string.desktop_web_provider_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
           .key('pluginSettingCatalogRetry').enabled(!this.saving)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -1483,7 +1491,7 @@ export struct DesktopPluginSettings {
     }
     if (this.catalogPartial) {
       Text($r('app.string.desktop_plugin_settings_catalog_partial')).key('pluginSettingCatalogPartial')
-        .fontSize(Fs.COMPACT).fontColor($r('sys.color.font_secondary'))
+        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary'))
     }
   }
 
@@ -1743,7 +1751,8 @@ export struct DesktopPluginSettings {
       }
       Text($r('app.string.desktop_worktree_unavailable_r14'))
         .key('pluginSettingUnavailable-worktree')
-        .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%') // token-exempt: unavailable copy 13/20
+        // WebUI `SettingsForm.module.css:8-14` `.unavailable`：12/1.5(18)、label-tertiary。
+        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
       .backgroundColor($r('app.color.desktop_surface_layer2'))
@@ -1758,7 +1767,8 @@ export struct DesktopPluginSettings {
       }
       Text($r('app.string.desktop_plugin_settings_unavailable'))
         .key('pluginSettingUnavailable-' + this.localized(title))
-        .fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_secondary')).width('100%') // token-exempt: unavailable copy 13/20
+        // WebUI `SettingsForm.module.css:8-14` `.unavailable`：12/1.5(18)、label-tertiary。
+        .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY).fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
     }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(DESKTOP_RADIUS_XL)
       .border({ width: DESKTOP_HAIRLINE_BORDER, color: $r('app.color.desktop_hairline_l4') })
       .backgroundColor($r('app.color.desktop_surface_layer2'))
@@ -1815,7 +1825,9 @@ export struct DesktopPluginSettings {
         this.UnavailableCard($r('app.string.desktop_plugin_settings_subagent_title'))
       }
       if (!this.reading && !this.problem && this.configuration.documents.length === 0) {
-        Text($r('app.string.desktop_plugin_settings_no_documents')).fontSize(Fs.COMPACT).width('100%')
+        // WebUI `PluginManagerPage.module.css:256-262` `.status/.empty`：13/20、label-tertiary。
+        Text($r('app.string.desktop_plugin_settings_no_documents')).key('pluginSettingsNoDocuments')
+          .fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

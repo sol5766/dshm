@@ -9,7 +9,7 @@ import type { DesktopFontSizeSpec } from './DesktopTheme';
 import { desktopThemeCopy, desktopThemeHostChangeCopy } from './DesktopThemeCopy';
 import type { DesktopThemeCopy } from './DesktopThemeCopy';
 import { DESKTOP_HAIRLINE_BORDER, DESKTOP_RADIUS_XS, DESKTOP_TYPE_TABLE_LINE } from './DesktopSurfaceTokens';
-import { desktopFocusBox } from './DesktopFocus';
+import { desktopFocusBox, outlineFocusBox } from './DesktopFocus';
 
 @Component
 struct DesktopFontFamilyRow {
@@ -917,8 +917,8 @@ export struct DesktopThemeSettings {
         $r('app.color.desktop_surface_hover') : $r('app.color.composer_selector_fill')))
     .accessibilityText(this.appearanceLabel(value)).accessibilitySelected(this.appearanceValue() === value)
     .enabled(this.canWrite('preference') && this.item('preference')?.options.includes(value) === true)
-    // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环；禁用态不进入 Tab。
-    .focusBox(desktopFocusBox()).focusOnTouch(false)
+    // WebUI `focus.css:2-13`：2px state-business-primary 环；`.themeCube` 未覆盖 outline-offset，按默认 0 贴在卡外沿（AppearanceRow.module.css:32-49）。
+    .focusBox(outlineFocusBox()).focusOnTouch(false)
     .onClick((): void => { this.write('preference', value); })
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => {

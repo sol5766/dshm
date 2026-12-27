@@ -889,3 +889,9 @@ R194 已有平板添加菜单开合和返回的冒烟记录。R196–R201 已补
 - 改用与旁边按钮一致的居中 Stack 和 Button 默认焦点策略，busy 禁用保留，系统关闭弹层后下一帧回焦替代多次定时重试。
 - 平板 QA 从 Web 入口按 Tab 到 … 后 Enter 打开，Home End 和上下键循环，Esc 后系统焦点树与无障碍树均确认 `desktopPluginPageMenu` 持焦。Esc 后直接按 Enter 首次未能展开，重复验证成功，再次关闭仍能回焦。
 - tablet、default 调试构建与验包通过，33 项专项检查及自检通过，R41 原有 91 条诊断无增减，未跑 phone 和全量。证据在 `dist/acceptance/r497-verify/`，见 `trigger-focus.txt`、`tab-result.txt` 和 `reopen-state.json`。
+
+**R499–R509 二级菜单重开与设置控件**
+
+- 平板在菜单第二项按 Esc 后直接按 Enter，菜单首次不能重开。改为触发按钮显式处理键盘并过滤重复点击。复验时连续两次执行 Esc→Enter 均回到首项，最后关闭菜单，把焦点交回触发器。
+- 市场筛选排序使用独立的键盘状态，主题卡外沿设有焦点环，插件设置含空态和说明，快捷键录制器含错误描边和清除图标，以上仅离线核验。
+- tablet 和 default 调试构建、验包与 34 项专项通过，R41 对照基线的 91 条诊断无增减。未重跑全量或 phone 构建，未验证实际读屏、动效、物理旋转和 PC 发布 Profile。证据为 `dist/acceptance/r499-verify/reopen-baseline.json` 与 `reopen-after.json`。

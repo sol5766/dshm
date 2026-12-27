@@ -535,6 +535,8 @@ export struct DesktopPluginsPane {
   @State private marketSearchFocused: boolean = false;
   /** R51-7 F05：WebUI `Pill.interactive:hover`（非 active）叠 interactive-bg-hover；记录当前悬停分类 id。 */
   @State private marketCategoryHovered: string = '';
+  /** 市场筛选/排序菜单独立键盘模态：仅按键进入，指针/触摸/选择/Esc 清 false；不复用二级弹层状态。 */
+  @State private marketMenuKeyboard: boolean = false;
   @State private marketDeclarations: DesktopMarketDeclarations = readDesktopMarketDeclarations();
   @State private marketLoading: boolean = false;
   @State private marketMatched: boolean = false;
@@ -616,8 +618,10 @@ export struct DesktopPluginsPane {
   private pluginMenuReturnFocus: boolean = false;
   /** 作废尚未执行的下一帧回焦；指针/按键新操作、选择、重开、离开页面递增。 */
   private pluginMenuRefocusToken: number = 0;
-  /** 触发钮真实 onFocus/onBlur 确认态：记录真实焦点位置（供诊断与回焦确认）。 */
-  private pluginMenuTriggerFocused: boolean = false;
+  /** 触发器键盘激活键按下中：吞掉长按重复与 keyup 后系统合成的键盘 onClick。 */
+  private pluginMenuTriggerKeyDown: boolean = false;
+  /** 本轮打开后首焦落末项（触发器 ↑ 打开）；默认落首项。 */
+  private pluginMenuOpenLast: boolean = false;
   @State private refreshHovered: boolean = false;
   @State private webActionHovered: boolean = false;
   @State private webActionTip: boolean = false;
@@ -784,6 +788,7 @@ export struct DesktopPluginsPane {
     this.highlightName = '';
     this.resetMarketSourceHint();
     this.cancelMarketSourcePicker();
+    this.releaseMarketMenuKeyboard();
     if (this.marketInstallConfirmDialog >= 0) {
       this.getUIContext().getPromptAction().closeCustomDialog(this.marketInstallConfirmDialog);
     }
@@ -2503,6 +2508,7 @@ export struct DesktopPluginsPane {
   }
 
   private toggleMarketLabel(id: string): void {
+    this.releaseMarketMenuKeyboard();
     const query = this.marketQuery;
     const labels = query.labels.includes(id) ? query.labels.filter((label: string): boolean => label !== id) :
       [...query.labels, id];
@@ -2510,10 +2516,31 @@ export struct DesktopPluginsPane {
   }
 
   private chooseMarketSort(sort: DesktopMarketSort): void {
+    this.releaseMarketMenuKeyboard();
     const query = this.marketQuery;
     if (sort.kind !== query.sort.kind || sort.id !== query.sort.id || sort.direction !== query.sort.direction) {
       this.changeMarketQuery({ text: query.text, category: query.category, labels: query.labels, sort: sort });
     }
+  }
+
+  /**
+   * 市场筛选/排序按钮与菜单行共用（均走 onKeyPreIme，避免输入法吞 Esc）：
+   * Esc 只清本菜单键盘可见态并放行原生菜单收起；无修饰按键点亮键盘模态；组合键与抬起不处理。
+   * 不复用二级弹层的 pluginSecondaryMenuKeyboard / pluginSecondaryMenuRowKey，避免跨菜单残留。
+   */
+  private marketMenuKey(event: KeyEvent): boolean {
+    if (event.type === KeyType.Down) {
+      if (event.keyCode === KeyCode.KEYCODE_ESCAPE) {
+        this.releaseMarketMenuKeyboard();
+      } else if (this.plainMarketSourceKey(event, true) && !this.marketMenuKeyboard) {
+        this.marketMenuKeyboard = true;
+      }
+    }
+    return false;
+  }
+
+  private releaseMarketMenuKeyboard(): void {
+    if (this.marketMenuKeyboard) { this.marketMenuKeyboard = false; }
   }
 
   private async searchMarket(append: boolean, refresh: boolean = false,
@@ -2912,10 +2939,10 @@ export struct DesktopPluginsPane {
     Menu() {
       ForEach(this.marketDeclarations.labels, (row: DesktopMarketDeclaration): void => {
         DesktopMenuRow({ label: row.title, checked: this.marketQuery.labels.includes(row.id),
-          fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,
+          fileProfile: false, focusRing: false, focusVisible: this.marketMenuKeyboard,
           rowId: 'desktopPluginDiscoverLabel-' + row.id,
           onChoose: (): void => { this.toggleMarketLabel(row.id); },
-          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })
+          onKeyRow: (event: KeyEvent): boolean => this.marketMenuKey(event) })
       }, (row: DesktopMarketDeclaration): string => row.id + ':' + this.resourceText(row.title) + ':' +
         (this.marketQuery.labels.includes(row.id) ? '1' : '0'))
     }.width(this.marketLabelsMenuWidth()).padding(4)
@@ -2927,9 +2954,10 @@ export struct DesktopPluginsPane {
     Menu() {
       ForEach(this.marketSortRows(), (row: DesktopMarketSortRow): void => {
         DesktopMenuRow({ label: row.label, checked: row.checked, separatorBefore: row.footer,
-          fileProfile: false, focusRing: false, focusVisible: this.pluginSecondaryMenuKeyboard,
+          separatorFullWidth: row.footer,
+          fileProfile: false, focusRing: false, focusVisible: this.marketMenuKeyboard,
           rowId: 'desktopPluginDiscoverSortRow-' + row.key, onChoose: row.choose,
-          onKeyRow: (event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event) })
+          onKeyRow: (event: KeyEvent): boolean => this.marketMenuKey(event) })
       }, (row: DesktopMarketSortRow): string => row.key + ':' + this.resourceText(row.label) + ':' +
         (row.checked ? '1' : '0') + ':' + (row.footer ? '1' : '0'))
     }.width(this.marketSortMenuWidth()).padding(4)
@@ -6822,13 +6850,13 @@ export struct DesktopPluginsPane {
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_LABELS_ID && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => {
-            if (hovered) { this.releasePluginMenuKeyboard(); }
+            if (hovered) { this.releaseMarketMenuKeyboard(); }
             this.setPrimaryHover('ghost:' + MARKET_LABELS_ID, hovered && !this.busy);
           })
           .onTouch((event: TouchEvent): void => {
-            if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }
+            if (event.type === TouchType.Down) { this.releaseMarketMenuKeyboard(); }
           })
-          .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))
+          .onKeyPreIme((event: KeyEvent): boolean => this.marketMenuKey(event))
           .bindMenu(this.MarketLabelsMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         Image($r('app.media.dsh_session_sliders_two_outline')).width(13).height(13)
           .margin({ left: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
@@ -6850,13 +6878,13 @@ export struct DesktopPluginsPane {
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_SORT_ID && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => {
-            if (hovered) { this.releasePluginMenuKeyboard(); }
+            if (hovered) { this.releaseMarketMenuKeyboard(); }
             this.setPrimaryHover('ghost:' + MARKET_SORT_ID, hovered && !this.busy);
           })
           .onTouch((event: TouchEvent): void => {
-            if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }
+            if (event.type === TouchType.Down) { this.releaseMarketMenuKeyboard(); }
           })
-          .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))
+          .onKeyPreIme((event: KeyEvent): boolean => this.marketMenuKey(event))
           .bindMenu(this.MarketSortMenu(), desktopMenuOptions(Placement.BottomRight)).hoverEffect(HoverEffect.None).borderRadius(Radius.S)
         Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12)
           .margin({ right: 10 }).supportSvg2(true).focusable(false).hitTestBehavior(HitTestMode.None)
@@ -7661,11 +7689,13 @@ export struct DesktopPluginsPane {
     .focusBox(desktopFocusBox()).focusOnTouch(false)
     .hoverEffect(HoverEffect.None)
     .accessibilityText($r('app.string.desktop_plugin_page_more_menu'))
-    .onFocus((): void => { this.pluginMenuTriggerFocused = true; })
-    .onBlur((): void => { this.pluginMenuTriggerFocused = false; })
-    .onClick((): void => { this.togglePluginSecondaryMenu(); })
+    // 原版 Menu 触发器键盘激活：无修饰 Enter/小键盘 Enter/Space 打开，↑/↓ 打开并聚焦末/首项；
+    // 键盘合成的 onClick（source KEY）忽略，避免与显式键处理重复切换；指针/触摸与无障碍点击照常走 onClick。
+    .onClick((event: ClickEvent): void => {
+      if (event.source !== SourceType.KEY) { this.togglePluginSecondaryMenu(); }
+    })
     // bindPopup：打开前先 requestFocus 触发钮，关闭时官方默认回焦才有确定目标（不落回 ContainerModalStack）；
-    // Esc/PRESS_BACK 由弹层 onKeyPreIme + onWillDismiss 收口，系统动画后按真实 onFocus 确认并做有界复试；
+    // Esc/PRESS_BACK 由弹层 onKeyPreIme + onWillDismiss 收口，隐藏回调下一帧回焦触发钮；
     // 外点/选择只关不抢焦；保留原生沉浸材质与 r16。
     .bindPopup(this.pluginMenuOpen, { builder: this.PluginSecondaryMenuPopup(), placement: Placement.BottomRight,
       targetSpace: 4, focusable: true, mask: false, enableArrow: false, radius: DESKTOP_RADIUS_LG,
@@ -7680,7 +7710,8 @@ export struct DesktopPluginsPane {
         this.primaryHover = 'pluginPageMenu';
       } else if (this.primaryHover === 'pluginPageMenu') { this.primaryHover = ''; }
     })
-    .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuRowKey(event))
+    .onKeyPreIme((event: KeyEvent): boolean => this.pluginSecondaryMenuTriggerKey(event))
+    .onKeyEvent((event: KeyEvent): boolean => this.pluginSecondaryMenuTriggerKey(event))
     .onTouch((event: TouchEvent): void => {
       if (event.type === TouchType.Down) { this.releasePluginMenuKeyboard(); }
     })
@@ -7731,6 +7762,29 @@ export struct DesktopPluginsPane {
     return false;
   }
 
+  /** 触发器按键（IME 之前 + 普通键）：无修饰 Enter/小键盘 Enter/Space 显式打开，↑/↓ 打开并落末/首项；
+   *  keyup 清按下态并吞掉合成点击；其它键沿用锚点行键（Esc 收口 / 键盘模态）。 */
+  private pluginSecondaryMenuTriggerKey(event: KeyEvent): boolean {
+    const key: number = event.keyCode;
+    const activation: boolean = key === KeyCode.KEYCODE_ENTER || key === KeyCode.KEYCODE_NUMPAD_ENTER ||
+      key === KeyCode.KEYCODE_SPACE;
+    const arrow: boolean = key === KeyCode.KEYCODE_DPAD_UP || key === KeyCode.KEYCODE_DPAD_DOWN;
+    if (!activation && !arrow) { return this.pluginSecondaryMenuRowKey(event); }
+    if (event.type === KeyType.Up) {
+      this.pluginMenuTriggerKeyDown = false;
+      return true;
+    }
+    if (event.type !== KeyType.Down) { return false; }
+    if (!this.plainMarketSourceKey(event)) { return false; }
+    event.stopPropagation?.();
+    this.cancelPluginSecondaryMenuRefocus();
+    if (!this.pluginSecondaryMenuKeyboard) { this.pluginSecondaryMenuKeyboard = true; }
+    if (this.busy || this.pluginMenuOpen || this.pluginMenuTriggerKeyDown) { return true; }
+    this.pluginMenuTriggerKeyDown = true;
+    this.togglePluginSecondaryMenu(arrow && key === KeyCode.KEYCODE_DPAD_UP);
+    return true;
+  }
+
   /** 弹层按键（IME 之前）：Esc 自己关并按真实 onFocus 确认回焦；方向键/Home/End 在可用行间环绕；其它按键点亮键盘模态。 */
   private pluginSecondaryMenuPopupKey(event: KeyEvent): boolean {
     if (event.type !== KeyType.Down) { return false; }
@@ -7771,6 +7825,7 @@ export struct DesktopPluginsPane {
   /** 清空二级弹层自身行态：键盘模态、键盘焦点行、鼠标 hover 行。 */
   private resetPluginMenuKeyboard(): void {
     if (this.pluginSecondaryMenuKeyboard) { this.pluginSecondaryMenuKeyboard = false; }
+    this.pluginMenuTriggerKeyDown = false;
     this.resetPluginMenuRows();
   }
 
@@ -7813,8 +7868,8 @@ export struct DesktopPluginsPane {
       $r('app.color.desktop_surface_hover') : Color.Transparent;
   }
 
-  /** 触发钮点击：打开前先 requestFocus 触发钮，让官方默认回焦有确定目标；再次点击只收起，不抢锚点焦点。 */
-  private togglePluginSecondaryMenu(): void {
+  /** 触发钮点击/键激活：打开前先 requestFocus 触发钮，让官方默认回焦有确定目标；再次点击只收起，不抢锚点焦点。 */
+  private togglePluginSecondaryMenu(openLast: boolean = false): void {
     if (this.busy) { return; }
     this.pluginMenuRevision++;
     this.cancelPluginSecondaryMenuRefocus();
@@ -7824,6 +7879,7 @@ export struct DesktopPluginsPane {
       this.resetPluginMenuKeyboard();
       return;
     }
+    this.pluginMenuOpenLast = openLast;
     this.resetPluginMenuRows();
     try {
       this.getUIContext().getFocusController().requestFocus(PLUGIN_PAGE_MENU_ID);
@@ -7846,7 +7902,7 @@ export struct DesktopPluginsPane {
     this.pluginMenuRevision++;
     this.cancelPluginSecondaryMenuRefocus();
     this.pluginSecondaryMenuCancelFocus();
-    this.pluginMenuTriggerFocused = false;
+    this.pluginMenuOpenLast = false;
     this.resetPluginMenuKeyboard();
   }
 
@@ -7907,7 +7963,7 @@ export struct DesktopPluginsPane {
     if (!this.pluginMenuOpen) { return; }
     const ids: string[] = this.pluginSecondaryMenuRowIds();
     if (ids.length === 0) { return; }
-    const target: string = ids[0];
+    const target: string = this.pluginMenuOpenLast === true ? ids[ids.length - 1] : ids[0];
     const revision: number = this.pluginMenuRevision;
     let timerId: number = -1;
     timerId = setTimeout((): void => {
@@ -7928,6 +7984,7 @@ export struct DesktopPluginsPane {
     this.pluginMenuRevision++;
     this.cancelPluginSecondaryMenuRefocus();
     this.pluginSecondaryMenuCancelFocus();
+    this.pluginMenuOpenLast = false;
     if (this.pluginMenuOpen) { this.pluginMenuOpen = false; }
     this.resetPluginMenuKeyboard();
     item.action();
