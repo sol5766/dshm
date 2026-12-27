@@ -142,6 +142,9 @@ function judge(texts) {
         '未选中 hover 应切 interactive-bg-hover（desktop_surface_hover）');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.onHover\(/, '外观卡缺少 hover 跟踪');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.lineHeight\(22\)/, '外观卡文字应为 14/22');
+      expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)\.maxLines\(1\)/, '外观选项文字应取官方 label-primary（desktop_surface_label_primary）');
+      if (/sys\.color\.font_primary/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：选项文字不得用系统 font_primary 代替官方 label-primary`); }
+      expect(problems, FILES.theme, theme, /Text\(this\.copy\(\)\.appearanceTitle\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(DESKTOP_TYPE_TABLE_LINE\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/, '外观组标题应取官方 label-primary');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.hoverEffect\(HoverEffect\.None\)/, '外观卡应显式关闭系统高亮（受控 hover）');
       expect(problems, FILES.theme + ' AppearanceOption', appearance, /\.focusBox\(outlineFocusBox\(\)\)\.focusOnTouch\(false\)/, '外观卡键控焦点环应贴卡外沿（focus.css:2-13 + themeCube 默认 outline-offset:0，用 outlineFocusBox）');
       if (/#ADB2B8/.test(appearance)) { problems.push(`✗ ${FILES.theme} AppearanceOption：残留硬编码 #ADB2B8`); }
@@ -157,7 +160,7 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontStep', fontStep, /borderRadius\(DESKTOP_RADIUS_XS\)/, '箭头 chip 圆角应为 radius-xs（4）');
       expect(problems, FILES.theme + ' FontStep', fontStep, /app\.color\.appearance_stepper_chip/, '箭头 chip 底应为 bg-layer-1 75%（appearance_stepper_chip）');
       expect(problems, FILES.theme + ' FontStep', fontStep, /app\.color\.desktop_surface_layer1/, '箭头 hover 底应升为实色 layer-1');
-      expect(problems, FILES.theme + ' FontStep', fontStep, /sys\.color\.font_primary/, '箭头可用态字色应 label-primary');
+      expect(problems, FILES.theme + ' FontStep', fontStep, /app\.color\.desktop_surface_label_primary/, '箭头可用态字色应取官方 label-primary');
       expect(problems, FILES.theme + ' FontStep', fontStep, /desktop_surface_label_caption/, '箭头禁用态字色应 label-caption');
       expect(problems, FILES.theme + ' FontStep', fontStep, /\.onFocus\(\(\): void => \{ this\.stepperFocused = spec\.field; \}\)/, '箭头缺少 focus-within 跟踪');
       expect(problems, FILES.theme + ' FontStep', fontStep, /this\.stepEnabled\(spec, delta\)/, '箭头应复用 stepEnabled 禁用臂');
@@ -177,7 +180,14 @@ function judge(texts) {
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /\.width\(72\)\.height\(36\)\.constraintSize\(\{\s*minWidth:\s*72\s*\}\)/, '步进器应 36 高 / 最小宽 72');
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /app\.color\.composer_selector_fill/, '步进器底应为 bg-module-platform（composer_selector_fill）');
       expect(problems, FILES.theme + ' SizeRow', sizeRow,
-        /Text\(this\.copy\(\)\.sizeUnit\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, '单位应为 14/22（原 12）');
+        /Text\(this\.sizeTitle\(spec\)\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/, '字号行标题应取官方 label-primary');
+      expect(problems, FILES.theme + ' SizeRow', sizeRow,
+        /Text\(this\.sizeHint\(spec\)\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/, '字号说明应取官方 label-tertiary');
+      expect(problems, FILES.theme + ' SizeRow', sizeRow,
+        /\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)\.textAlign\(TextAlign\.Center\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/, '字号数值应取官方 label-primary');
+      expect(problems, FILES.theme + ' SizeRow', sizeRow,
+        /Text\(this\.copy\(\)\.sizeUnit\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)[\s\S]{0,80}?\.fontColor\(\$r\('app\.color\.desktop_surface_label_secondary'\)\)/, '单位应为 14/22 并取官方 label-secondary');
+      if (/sys\.color\.font_(?:primary|secondary|tertiary)/.test(sizeRow)) { problems.push(`✗ ${FILES.theme} SizeRow：文字不得用系统 font_* 代替官方 label-*`); }
       expect(problems, FILES.theme + ' SizeRow', sizeRow, /padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '字号行应上下 16 内距');
       expect(problems, FILES.theme + ' SizeRow', sizeRow,
         /\.border\(\{\s*width:\s*\{\s*bottom:\s*this\.hasRowAfter\(spec\.field\) \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '字号行缺 0.5 border-l2 底线');
@@ -221,7 +231,9 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family, /padding\(\{\s*top:\s*16,\s*bottom:\s*16\s*\}\)/, '字体族行应上下 16 内距');
       expect(problems, FILES.theme + ' FontFamilyRow', family,
         /\.border\(\{\s*width:\s*\{\s*bottom:\s*this\.divider \? 0\.5 : 0\s*\},\s*color:\s*\$r\('app\.color\.desktop_hairline_l2'\)\s*\}\)/, '字体族行缺 0.5 border-l2 底线');
-      expect(problems, FILES.theme + ' FontFamilyRow', family, /Text\(this\.label\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)/, '字体族标题应为 14/22');
+      expect(problems, FILES.theme + ' FontFamilyRow', family, /Text\(this\.label\)\.fontSize\(Fs\.SECONDARY\)\.lineHeight\(22\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/, '字体族标题应为 14/22 并取官方 label-primary');
+      expect(problems, FILES.theme + ' FontFamilyRow', family, /Text\(this\.hint\)\.fontSize\(Fs\.CAPTION\)\.lineHeight\(18\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/, '字体族说明应取官方 label-tertiary');
+      if (/sys\.color\.font_(?:primary|secondary|tertiary)/.test(family)) { problems.push(`✗ ${FILES.theme} FontFamilyRow：文字不得用系统 font_* 代替官方 label-*`); }
       expect(problems, FILES.theme + ' FontFamilyRow', family, /TextInput\(\{ text: \$\$this\.draft, placeholder: this\.placeholder \}\)/, 'TextInput 双向绑定契约不得变');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /\.key\('desktopThemeField-' \+ this\.field\)/, '字体族输入框 key 不得丢失');
       expect(problems, FILES.theme + ' FontFamilyRow', family, /this\.submit\(event\)/, '字体族提交行为不得丢失');
@@ -235,8 +247,16 @@ function judge(texts) {
       expect(problems, FILES.theme + ' FontFamilyRow', family,
         /\.height\(32\)\.padding\(\{ left: 8, right: 8 \}\)/, '字体族输入框应保持 32 高（border-box 含 0.5 描边与左右 8 内距）');
       expect(problems, FILES.theme + ' FontFamilyRow', family,
-        /\.border\(\{ width: 0\.5, color: this\.focused \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.workspace_border'\) \}\)/,
-        '输入框 focus-within 描边应切 state-business-primary（Input.module.css:12-14）');
+        /\.border\(\{ width: 0\.5, color: this\.focused \? \$r\('app\.color\.desktop_state_business_primary'\) : \$r\('app\.color\.desktop_hairline_l4'\) \}\)/,
+        '输入框默认描边应取官方 border-l4（desktop_hairline_l4），focus-within 切 state-business-primary（Input.module.css:1-14）');
+      expect(problems, FILES.theme + ' FontFamilyRow', family,
+        /\.backgroundColor\(\$r\('app\.color\.desktop_surface_layer1'\)\)\.maxLength\(200\)/,
+        '输入框底应取官方 bg-layer-1（desktop_surface_layer1，Input.module.css:1-10）');
+      expect(problems, FILES.theme + ' FontFamilyRow', family,
+        /\.placeholderColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)\.fontColor\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/,
+        '输入框文字应取官方 label-primary（Input.module.css:24-34）');
+      if (/app\.color\.workspace_canvas/.test(family)) { problems.push(`✗ ${FILES.theme} FontFamilyRow：输入框底不得退回 workspace_canvas（暗色非 bg-layer-1）`); }
+      if (/app\.color\.workspace_border/.test(family)) { problems.push(`✗ ${FILES.theme} FontFamilyRow：输入框默认描边不得退回 workspace_border（亮色非 border-l4）`); }
       expect(problems, FILES.theme + ' FontFamilyRow', family,
         /\.placeholderColor\(\$r\('app\.color\.desktop_surface_label_tertiary'\)\)/,
         'placeholder 应取官方 label-tertiary（Input.module.css:36-38）');
@@ -415,7 +435,15 @@ if (process.argv.includes('--self-test')) {
     ['theme', (t) => t.replace('.fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)', '.fontSize(Fs.SECONDARY).focusBox(desktopFocusBox()).enabled(!this.locked).accessibilityText(this.label)'), /TextInput 不得强加 focusBox/],
     ['theme', (t) => t.replace('@State private focused: boolean = false;', 'private focused: boolean = false;'), /@State focused/],
     ['theme', (t) => t.replace('@State private focused: boolean = false;', '@State private focused: boolean = false;\n  @State private fieldFocused: boolean = false;'), /fieldFocused/],
-    ['theme', (t) => t.replace("color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.workspace_border')", "color: $r('app.color.workspace_border')"), /state-business-primary/],
+    ['theme', (t) => t.replace("color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4')", "color: $r('app.color.desktop_hairline_l4')"), /state-business-primary/],
+    ['theme', (t) => t.replace("desktop_surface_label_primary')).maxLines(1)", "sys.color.font_primary')).maxLines(1)"), /选项文字不得用系统 font_primary|外观选项文字应取官方 label-primary/],
+    ['theme', (t) => t.replace("this.stepEnabled(spec, delta) ? $r('app.color.desktop_surface_label_primary') :", "this.stepEnabled(spec, delta) ? $r('sys.color.font_primary') :"), /箭头可用态字色应取官方 label-primary/],
+    ['theme', (t) => t.replace("Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))", "Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))"), /字号说明应取官方 label-tertiary|SizeRow：文字不得用系统/],
+    ['theme', (t) => t.replace(".fontColor($r('app.color.desktop_surface_label_secondary'))", ".fontColor($r('sys.color.font_secondary'))"), /单位应为 14\/22 并取官方 label-secondary|SizeRow：文字不得用系统/],
+    ['theme', (t) => t.replace("Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))", "Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))"), /字体族说明应取官方 label-tertiary|FontFamilyRow：文字不得用系统/],
+    ['theme', (t) => t.replace(".backgroundColor($r('app.color.desktop_surface_layer1')).maxLength(200)", ".backgroundColor($r('app.color.workspace_canvas')).maxLength(200)"), /输入框底应取官方 bg-layer-1|不得退回 workspace_canvas/],
+    ['theme', (t) => t.replace("color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4')", "color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.workspace_border')"), /默认描边应取官方 border-l4|不得退回 workspace_border/],
+    ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary')).fontColor($r('app.color.desktop_surface_label_primary'))", ".placeholderColor($r('app.color.desktop_surface_label_tertiary'))"), /输入框文字应取官方 label-primary/],
     ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary'))", ''), /placeholder 应取官方 label-tertiary/],
     ['theme', (t) => t.replace(".placeholderColor($r('app.color.desktop_surface_label_tertiary'))", ".placeholderColor($r('sys.color.font_tertiary'))"), /系统 font_tertiary/],
     ['theme', (t) => t.replace('.height(32).padding({ left: 8, right: 8 })', '.height(36).padding({ left: 8, right: 8 })'), /保持 32 高/],

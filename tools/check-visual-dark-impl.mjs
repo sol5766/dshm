@@ -233,6 +233,45 @@ function judge(s) {
     searchField.indexOf(searchFieldBorder) < searchField.indexOf('.borderRadius(Radius.M)'),
     '快捷键搜索框：0.5 l2 描边 + Radius.M(12)，.borderRadius 必须排在 .border 之后（Reference.module.css:106-117 .searchField，避免真机直角）');
 
+  check(recorder.includes('.hoverEffect(HoverEffect.None)'),
+    '快捷键录制器：无自绘 hover 底色，需关闭 ArkUI NORMAL 默认 hover 蒙层（Reference.module.css:216 .recorder 无 :hover）');
+  const recorderFocusStart = sc.indexOf('function shortcutRecorderFocusBox(): FocusBoxStyle {');
+  const recorderFocus = recorderFocusStart < 0 ? '' : sc.slice(recorderFocusStart, sc.indexOf('\n}\n', recorderFocusStart));
+  check(sc.includes('let cachedShortcutRecorderFocusBox: FocusBoxStyle | undefined = undefined;') &&
+    recorderFocus.includes('if (cachedShortcutRecorderFocusBox !== undefined) { return cachedShortcutRecorderFocusBox; }') &&
+    recorderFocus.includes('strokeWidth: LengthMetrics.vp(1)') &&
+    recorderFocus.includes("strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary'))") &&
+    recorderFocus.includes('margin: LengthMetrics.vp(2)') &&
+    recorder.includes('.focusBox(shortcutRecorderFocusBox()).focusOnTouch(false)'),
+    '快捷键录制器：focus-visible 应为缓存的组件专属 focusBox（1vp solid 品牌色 + offset 2 外扩，r513 真 React 实测）');
+  check(recorder.includes(".accessibilityDescription(this.text('record-help'))"),
+    '快捷键录制器：srOnly 录制说明须经 accessibilityDescription 关联录制按钮（aria-describedby）');
+  const removeStart = editable.indexOf(".key('desktopShortcutRemove')");
+  const removeNextKey = removeStart < 0 ? -1 : editable.indexOf('.key(', removeStart + 1);
+  const removeChain = removeStart < 0 ? '' : editable.slice(removeStart, removeNextKey < 0 ? undefined : removeNextKey);
+  const removeVisibility = '.visibility(row.binding.code !== 0 ? Visibility.Visible : Visibility.None)';
+  check(removeChain.includes(removeVisibility) && countOf(removeChain, '.visibility(') === 1 &&
+    removeChain.indexOf(removeVisibility) > removeChain.indexOf('.onClick('),
+    '快捷键行内移除按钮：有按键绑定才显示，未绑定（binding.code === 0）时用 Visibility.None 不渲染，与 Editor.tsx:166 target.binding !== null 条件一致');
+  const clearGuardStart = clearStart < 0 ? -1 : sc.lastIndexOf('if (this.query.length > 0) {', clearStart);
+  const clearGuardHeader = clearGuardStart < 0 ? '' : sc.slice(clearGuardStart, sc.indexOf('{', clearGuardStart) + 1).trim();
+  const clearGuard = clearGuardStart < 0 ? '' : block(sc.slice(clearGuardStart), 'if (this.query.length > 0) {');
+  check(clearGuardHeader === 'if (this.query.length > 0) {' && clearGuard.includes(".key('desktopShortcutClearSearch')") &&
+    !clearGuard.includes('row.') && !clearGuard.includes('binding') && !clearGuard.includes('.visibility(') &&
+    !clearButton.includes('.visibility(') &&
+    clearGuard.includes('.onClick((): void => { this.clearSearch(); })'),
+    '快捷键搜索清空按钮：仅由搜索文本（query.length > 0）决定渲染，不得绑定行状态或额外 visibility（Reference.tsx 搜索清空只看 query）');
+  const helpStart = sc.indexOf("Text(this.text('record-help'))");
+  const help = helpStart < 0 ? '' : sc.slice(helpStart, sc.indexOf('if (this.needsReview)', helpStart));
+  check(help.includes('.width(1).height(1).opacity(0)') && help.includes(".accessibilityLevel('no')"),
+    '快捷键录制说明：WebUI Editor.tsx:175 使用 .srOnly 仅播报不占视觉版面，原生不得显示为可见文本，且自身不再独立朗读（由录制按钮描述播报一次）');
+  const latestStart = sc.indexOf(".key('desktopShortcutReviewLatest')");
+  const latest = latestStart < 0 ? '' : sc.slice(latestStart, sc.indexOf(".key('desktopShortcutRetrySave')", latestStart));
+  const retryStart = sc.indexOf(".key('desktopShortcutRetrySave')");
+  const retry = retryStart < 0 ? '' : sc.slice(retryStart, sc.indexOf('}', retryStart));
+  check(latest.includes('.alignSelf(ItemAlign.End)') && retry.includes('.alignSelf(ItemAlign.End)'),
+    '快捷键录制态的已核对/重试保存按钮应右对齐（Reference.module.css:212 .inlineEditor align-items:flex-end）');
+
   // ── 5) 时间线页签 ────────────────────────────────────────────────────────────────
   const tab = block(s.timeline, 'private Tab(label: Resource, id: string, key: string, count?: number) {');
   check(tab.includes('Row({ space: 6 })') && tab.includes("fontColor(this.tab === id ? $r('app.color.desktop_state_business_primary')") &&
@@ -312,6 +351,21 @@ if (process.argv.includes('--self-test')) {
     ['快捷弹层 recorder 非失败描边回 l2', 'shortcuts', (t) => t.replace(": $r('app.color.desktop_hairline_l4') })\n              .borderRadius(10)", ": $r('app.color.desktop_hairline_l2') })\n              .borderRadius(10)")],
     ['快捷键清空搜索图标回三级色', 'shortcuts', (t) => t.replace(".width(10).height(10).colorFilter($r('app.color.desktop_surface_label_secondary'))", ".width(10).height(10).colorFilter($r('app.color.desktop_surface_label_tertiary'))")],
     ['快捷键录制错误态丢 1px error 描边', 'shortcuts', (t) => t.replace('width: this.failed ? 1 : 0.5, color:', 'width: 0.5, color:')],
+    ['快捷键录制器保留默认 hover 蒙层', 'shortcuts', (t) => t.replace('.focusOnTouch(false).hoverEffect(HoverEffect.None).onAppear(', '.focusOnTouch(false).onAppear(')],
+    ['快捷键录制器焦点环回共享内缩环', 'shortcuts', (t) => t.replace('.focusBox(shortcutRecorderFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)')],
+    ['快捷键录制器焦点环宽度回 2vp', 'shortcuts', (t) => t.replace('strokeWidth: LengthMetrics.vp(1),', 'strokeWidth: LengthMetrics.vp(2),')],
+    ['快捷键录制器焦点环回内缩 offset', 'shortcuts', (t) => t.replace('margin: LengthMetrics.vp(2)', 'margin: LengthMetrics.vp(-2)')],
+    ['快捷键录制器焦点环回非品牌色', 'shortcuts', (t) => t.replace("strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary')),", "strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_error_primary')),")],
+    ['快捷键录制器焦点环不再缓存', 'shortcuts', (t) => t.replace('let cachedShortcutRecorderFocusBox: FocusBoxStyle | undefined = undefined;', '')],
+    ['快捷键录制器丢录制说明描述', 'shortcuts', (t) => t.replace(".accessibilityDescription(this.text('record-help'))", '')],
+    ['快捷键录制说明恢复独立朗读', 'shortcuts', (t) => t.replace("\n          .accessibilityLevel('no')", '')],
+    ['快捷键未绑定行仍显示移除按钮', 'shortcuts', (t) => t.replace('.height(28).visibility(row.binding.code !== 0 ? Visibility.Visible : Visibility.None)', '.height(28)')],
+    ['快捷键移除按钮显隐条件反转', 'shortcuts', (t) => t.replace('row.binding.code !== 0 ? Visibility.Visible : Visibility.None', 'row.binding.code === 0 ? Visibility.Visible : Visibility.None')],
+    ['快捷键搜索清空按钮错绑行绑定状态', 'shortcuts', (t) => t.replace('.onClick((): void => { this.clearSearch(); })', '.onClick((): void => { this.clearSearch(); }).visibility(row.binding.code !== 0 ? Visibility.Visible : Visibility.None)')],
+    ['快捷键搜索清空按钮脱离搜索文本条件', 'shortcuts', (t) => t.replace('if (this.query.length > 0) {', 'if (this.query.length >= 0) {')],
+    ['快捷键录制说明恢复可见', 'shortcuts', (t) => t.replace('.width(1).height(1).opacity(0)', '')],
+    ['快捷键已核对按钮不再右对齐', 'shortcuts', (t) => t.replace('borderRadius(Radius.M).height(28).alignSelf(ItemAlign.End)', 'borderRadius(Radius.M).height(28)')],
+    ['快捷键重试保存按钮不再右对齐', 'shortcuts', (t) => t.replace('borderRadius(Radius.M).height(28).alignSelf(ItemAlign.End)', 'borderRadius(Radius.M).height(28)')],
     ['快捷键录制预览回实底', 'shortcuts', (t) => t.replace(".backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))", ".backgroundColor($r('app.color.composer_selector_fill'))")],
     ['快捷键录制器回冗余 borderWidth', 'shortcuts', (t) => t.replace(".borderRadius(10)\n              .defaultFocus(true).opacity(this.busy ? 0.45 : 1)", ".borderRadius(10)\n              .defaultFocus(true).borderWidth(0.5).opacity(this.busy ? 0.45 : 1)")],
     ['快捷键录制器 borderRadius 回到 .border 之前', 'shortcuts', (t) => t.replace(".fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))\n              .backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))\n              .border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })\n              .borderRadius(10)", ".borderRadius(10).fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))\n              .backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))\n              .border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })")],

@@ -50,6 +50,7 @@ export const FILES = {
 };
 
 const ADDRESS_ZERO_RING = '.focusBox({ strokeWidth: LengthMetrics.vp(0) })';
+const SHORTCUT_RECORDER_RING = '.focusBox(shortcutRecorderFocusBox())';
 
 function count(text, re) {
   return (text.match(re) || []).length;
@@ -82,8 +83,8 @@ export function judge(src) {
   const hasIn = (key, seg, needle, code, msg) => {
     need(code, seg !== '' && seg.includes(needle), `${FILES[key]}：${msg}`);
   };
-  const ringIn = (key, seg, label) => {
-    need('C', seg !== '' && seg.includes('.focusBox(desktopFocusBox())') &&
+  const ringIn = (key, seg, label, box = '.focusBox(desktopFocusBox())') => {
+    need('C', seg !== '' && seg.includes(box) &&
       seg.includes('.focusOnTouch(false)'), `${FILES[key]}：${label} 缺少共享键盘焦点环（focusBox + focusOnTouch(false)）`);
   };
 
@@ -99,14 +100,22 @@ export function judge(src) {
     const text = src[key] || '';
     if (!text) { problems.push(`[B] 缺少 ${rel}`); continue; }
     const buttons = count(text, /\bButton\(/g);
-    const box = count(text, /\.focusBox\(desktopFocusBox\(\)\)/g);
+    // R513：快捷键录制器 focus-visible 为 1vp 品牌色外扩 offset 2，仅允许快捷弹层缓存这一份组件专属样式。
+    const customBox = key === 'shortcut' ? count(text, /\.focusBox\(shortcutRecorderFocusBox\(\)\)/g) : 0;
+    const box = count(text, /\.focusBox\(desktopFocusBox\(\)\)/g) + customBox;
     const touch = count(text, /\.focusOnTouch\(false\)/g);
     need('B', box >= buttons, `${rel}：focusBox 覆盖不足（Box ${box} < Button ${buttons}）`);
     need('B', touch >= box, `${rel}：focusBox 缺少配套 focusOnTouch(false)（Box ${box} vs Touch ${touch}）`);
+    need('B', customBox <= 1, `${rel}：组件专属录制器焦点环只能用于录制器 1 处`);
     let stripped = text.replace(/\.focusBox\(desktopFocusBox\(\)\)/g, '');
+    if (key === 'shortcut') { stripped = stripped.replaceAll(SHORTCUT_RECORDER_RING, ''); }
     if (key === 'delimited') { stripped = stripped.replace(ADDRESS_ZERO_RING, ''); }
-    need('B', !/\.focusBox\(/.test(stripped) && !/FocusBoxStyle/.test(text),
-      `${rel}：本地复制 focusBox 几何/取色（应从共享 DesktopFocus 取）`);
+    const allowedRecorderCache = key === 'shortcut' &&
+      text.includes('let cachedShortcutRecorderFocusBox: FocusBoxStyle | undefined = undefined;') &&
+      text.includes('function shortcutRecorderFocusBox(): FocusBoxStyle {') &&
+      text.includes('if (cachedShortcutRecorderFocusBox !== undefined) { return cachedShortcutRecorderFocusBox; }');
+    need('B', !/\.focusBox\(/.test(stripped) && (!/FocusBoxStyle/.test(text) || allowedRecorderCache),
+      `${rel}：本地复制 focusBox 几何/取色（应从共享 DesktopFocus 取，仅快捷录制器可缓存组件专属样式）`);
   }
 
   // ---------- C. 关键控件链与不回退 ----------
@@ -219,8 +228,18 @@ export function judge(src) {
       [".key('desktopSettingsEditShortcuts')", '设置行编辑快捷键钮']
     ]) {
       const seg = slice(sc, needle, ['.onClick', '.bindMenu', '.onAppear', '.onKeyPreIme', '.hoverEffect']);
-      ringIn('shortcut', seg, label);
+      ringIn('shortcut', seg, label, needle === ".key('desktopShortcutRecorder')" ? SHORTCUT_RECORDER_RING : '.focusBox(desktopFocusBox())');
     }
+    // R513：录制器组件专属焦点环 1vp solid 品牌色 + offset 2（外扩），缓存复用且仅用于录制器。
+    const recorderFocus = slice(sc, 'function shortcutRecorderFocusBox(): FocusBoxStyle {', ['\n}\n']);
+    need('C', recorderFocus.includes('LengthMetrics.vp(1)') &&
+      recorderFocus.includes("ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary'))") &&
+      recorderFocus.includes('margin: LengthMetrics.vp(2)') &&
+      recorderFocus.includes('if (cachedShortcutRecorderFocusBox !== undefined) { return cachedShortcutRecorderFocusBox; }') &&
+      recorderFocus.includes('return cachedShortcutRecorderFocusBox;'),
+      `${FILES.shortcut}：录制器焦点环须缓存 1vp 品牌色 solid + offset 2 的组件专属 focusBox（r513 实测）`);
+    need('C', count(sc, /\.focusBox\(shortcutRecorderFocusBox\(\)\)/g) === 1,
+      `${FILES.shortcut}：组件专属录制器焦点环只能接在录制器 1 处`);
     // 搜索框：可访问名复用既有 search 文案，保持默认焦点与键盘判据，不加按钮环。
     const search = slice(sc, ".key('desktopShortcutSearch')", ['.onKeyPreIme((event: KeyEvent): boolean => this.referenceKey(event))']);
     need('C', search.includes('.defaultFocus(true)') &&
@@ -334,6 +353,23 @@ if (isMain) {
       ['缩放菜单钮丢 focusBox', 'zoom',
         ".borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())\n        .accessibilityText($r('app.string.desktop_document_zoom_menu'))",
         ".borderRadius(Radius.S).focusOnTouch(false)\n        .accessibilityText($r('app.string.desktop_document_zoom_menu'))", /缩放百分比菜单钮|\[B\]/],
+      ['快捷录制器回退共享内缩环', 'shortcut',
+        ".focusBox(shortcutRecorderFocusBox()).focusOnTouch(false)",
+        ".focusBox(desktopFocusBox()).focusOnTouch(false)", /录制器焦点环|组件专属/],
+      ['快捷录制器焦点环宽度回 2vp', 'shortcut',
+        'strokeWidth: LengthMetrics.vp(1),', 'strokeWidth: LengthMetrics.vp(2),', /录制器焦点环/],
+      ['快捷录制器焦点环回内缩 offset', 'shortcut',
+        'margin: LengthMetrics.vp(2)', 'margin: LengthMetrics.vp(-2)', /录制器焦点环/],
+      ['快捷录制器焦点环回非品牌色', 'shortcut',
+        "ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary'))",
+        "ColorMetrics.resourceColor($r('app.color.desktop_state_error_primary'))", /录制器焦点环/],
+      ['快捷录制器焦点环不缓存', 'shortcut',
+        'if (cachedShortcutRecorderFocusBox !== undefined) { return cachedShortcutRecorderFocusBox; }',
+        '', /录制器焦点环|组件专属/],
+      ['快捷弹层其他按钮复制本地 focusBox', 'shortcut',
+        ".accessibilityText(this.text('close')).focusBox(desktopFocusBox()).focusOnTouch(false)",
+        ".accessibilityText(this.text('close')).focusBox(localFocus()).focusOnTouch(false)",
+        /\[B\]|本地复制|关闭速查钮/],
       ['快捷搜索框丢可访问名', 'shortcut',
         ".accessibilityText(this.text('search'))",
         "", /search 可访问名/],

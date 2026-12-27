@@ -155,13 +155,20 @@ export function judge(data) {
     'onPluginSurfaceUrlChanged 既有换宿主清理 / 预检重排 / 共享面在场同步锚点回退');
 
   // ── FOCUS：行本体焦点 / a11y / 图标槽原地切换不变 ─────────────────────────────
+  const stripFn = slice(pane, 'private desktopNavStrip() {', '\n  @Builder\n  private desktopNavCell');
   need('FOCUS', cellFn.length > 0 &&
     cellFn.includes('if (this.domainIconRegistered(id)) {') &&
-    cellFn.includes('.focusBox(desktopFocusBox())') &&
+    cellFn.includes('.focusBox(outlineFocusBox())') &&
+    (cellFn.match(/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_primary'\)\)/g) ?? []).length === 2 &&
+    cellFn.includes('this.section === id ? $r(\'app.color.desktop_settings_nav_selected\') :') &&
+    cellFn.includes("this.hoveredNavId === id ? $r('app.color.desktop_surface_hover') : Color.Transparent") &&
     cellFn.includes('.accessibilitySelected(this.section === id).defaultFocus(this.section === id)') &&
     cellFn.includes(".key('desktopSettingsSection-' + id)") &&
     !cellFn.includes('.enabled('),
-    'desktopNavCell 焦点 / a11y / 图标槽原地切换锚点被改动');
+    'desktopNavCell 焦点环 / 图标色 / 选中优先于 hover / a11y 锚点被改动');
+  need('FOCUS', stripFn.length > 0 && stripFn.includes('.scrollBar(BarState.Off)') &&
+    !stripFn.includes('.scrollBar(BarState.On)'),
+    '窄窗横向导航未隐藏滚动条（WebUI <768 .navList scrollbar-width:none）');
 
   // ── MODEL：旧策略判红、新策略不变式成立 ───────────────────────────────────────
   fails.push(...checkKeyModel());
@@ -214,6 +221,21 @@ function selfTest(data) {
       mutate: (d) => ({ pane: replaceOnce(d.pane,
         '.accessibilitySelected(this.section === id).defaultFocus(this.section === id)',
         '.accessibilitySelected(this.section === id)') }),
+    },
+    {
+      name: '旧内缩焦点环：desktopNavCell 回 desktopFocusBox',
+      expect: /\[FOCUS\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane, '.focusBox(outlineFocusBox())', '.focusBox(desktopFocusBox())') }),
+    },
+    {
+      name: '旧图标色：desktopNavCell 图标去掉 label-primary colorFilter',
+      expect: /\[FOCUS\]/,
+      mutate: (d) => ({ pane: d.pane.replace("Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)\n            .colorFilter($r('app.color.desktop_surface_label_primary'))", "Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)") }),
+    },
+    {
+      name: '旧窄窗滚条：desktopNavStrip 回 BarState.On',
+      expect: /\[FOCUS\]/,
+      mutate: (d) => ({ pane: replaceOnce(d.pane, '.edgeEffect(EdgeEffect.None).scrollBar(BarState.Off)', '.edgeEffect(EdgeEffect.None).scrollBar(BarState.On)') }),
     },
   ];
 

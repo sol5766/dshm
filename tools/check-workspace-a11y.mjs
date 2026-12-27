@@ -231,8 +231,21 @@ export function judge(src) {
   has('conversation', 'settledLinkFocusOwner: string', 'C', 'ConversationPane 隐藏焦点 owner 链回退');
   has('conversation', 'this.confirmTeamDisable(owner)', 'C', 'R6-23 TeamDisable 触发链回退');
 
-  has('settings', "import { desktopFocusBox } from '../desktop/DesktopFocus';", 'C', 'SettingsPane 焦点环导入回退');
+  has('settings', "import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';", 'C', 'SettingsPane 焦点环导入回退');
   need('C', count(settings, /desktopFocusBox\(\)/g) >= 2, `${FILES.settings}：R7-2 设置行焦点环调用回退`);
+  {
+    // desktopNavCell 依 WebUI 使用外沿 outlineFocusBox()；其余设置焦点环保持内缩 desktopFocusBox()，全文件外沿仅此一处。
+    const navCell = slice(settings, 'private desktopNavCell(id: string, index: number) {', ['\n  @Builder\n']);
+    need('C', navCell.includes('.focusBox(outlineFocusBox())') && !navCell.includes('desktopFocusBox()') &&
+      navCell.includes('.focusOnTouch(false)'),
+      `${FILES.settings}：desktopNavCell 焦点环应为外沿 outlineFocusBox() + focusOnTouch(false)`);
+    need('C', count(settings, /outlineFocusBox\(\)/g) === 1 && count(settings, /\.focusBox\(outlineFocusBox\(\)\)/g) === 1,
+      `${FILES.settings}：outlineFocusBox() 仅允许用于 desktopNavCell，其余设置焦点环应保持 desktopFocusBox()`);
+    const chip = slice(settings, 'tabChip(key: string, label: ResourceStr)', ['\n  @Builder\n']);
+    need('C', chip.includes('.focusBox(desktopFocusBox())') && !chip.includes('outlineFocusBox()') &&
+      chip.includes('.focusOnTouch(false)'),
+      `${FILES.settings}：tabChip 焦点环应保持内缩 desktopFocusBox() + focusOnTouch(false)`);
+  }
   has('settings', 'tabChip(key: string, label: ResourceStr)', 'C', 'R7-2 SettingsPane 页签 chip 回退');
   has('settings', '@State private hoveredChipId: string = \'\';', 'C', 'R7-2 SettingsPane chip hover 状态回退');
 
@@ -486,8 +499,17 @@ if (isMain) {
         '@Prop sessionOpenInApp?: DesktopOpenInAppMenu;',
         '@Prop sessionOpenInApp?: DesktopOpenInAppMenu;\n  @Prop workspaceTitle: ResourceStr = \'\';', /workspaceTitle/],
       ['SettingsPane SettingRow import 回潮', 'settings',
-        "import { desktopFocusBox } from '../desktop/DesktopFocus';",
-        "import { SettingRow } from './SettingRow';\nimport { desktopFocusBox } from '../desktop/DesktopFocus';", /SettingRow/]
+        "import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';",
+        "import { SettingRow } from './SettingRow';\nimport { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';", /SettingRow/],
+      ['SettingsPane 丢 outlineFocusBox 导入', 'settings',
+        "import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';",
+        "import { desktopFocusBox } from '../desktop/DesktopFocus';", /导入回退/],
+      ['SettingsPane 导航行外沿环回内缩', 'settings',
+        '      .focusBox(outlineFocusBox())\n      .focusOnTouch(false)',
+        '      .focusBox(desktopFocusBox())\n      .focusOnTouch(false)', /desktopNavCell|outlineFocusBox/],
+      ['SettingsPane 内缩环被换成外沿', 'settings',
+        '      .hoverEffect(HoverEffect.None)\n      .focusBox(desktopFocusBox())',
+        '      .hoverEffect(HoverEffect.None)\n      .focusBox(outlineFocusBox())', /tabChip|outlineFocusBox/]
     ];
     for (const [label, key, from, to, expect] of mutations) {
       const changed = (original[key] || '').replace(from, to);

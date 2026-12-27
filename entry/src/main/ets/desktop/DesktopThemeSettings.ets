@@ -340,24 +340,23 @@ struct DesktopFontFamilyRow {
     Flex({ direction: this.wide() ? FlexDirection.Row : FlexDirection.Column,
       alignItems: this.wide() ? ItemAlign.Center : ItemAlign.Start, justifyContent: FlexAlign.Start }) {
       Column({ space: 4 }) {
-        Text(this.label).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI FontFamilyRow 标题 14/22
+        Text(this.label).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('app.color.desktop_surface_label_primary')) // token-exempt: WebUI FontFamilyRow 标题 14/22
         // E2 D-M8：说明 12/18 tertiary（FontFamilyRow.module.css:1 复用 FontSizeRow.module.css:46-51 .desc 的行文字档）。
-        Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+        Text(this.hint).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))
       }.width(this.textWidth()).alignItems(HorizontalAlign.Start).padding({ right: this.wide() ? 48 : 0 })
       TextInput({ text: $$this.draft, placeholder: this.placeholder })
         // E2 D-M14：输入框 32 高 / 0 8 内距 / r12 / 0.5 描边 / layer-1 底（Input.module.css:1-10 .wrap）。
         // .wrap 为 border-box 的 32px（含 0.5 描边与左右 8 内距）；ArkUI .height(32) 同样含描边/内距，保持 32 不扣减。
-        // 底色取报告 §0 的 layer-1 对应位 workspace_canvas（深色比 layer-1 深一档，原生无更近的 token）；
-        // 单档 workspace_border ≈ border-l4 的下限，属报告「不建议改」的全局 token 缺口。
+        // 底色 desktop_surface_layer1 = bg-layer-1（亮 #FFFFFF / 暗 #232324）；默认描边 desktop_hairline_l4 = border-l4（亮 #29000000 / 暗 #33FFFFFF）。
         .key('desktopThemeField-' + this.field).width(this.wide() ? 240 : '100%').height(32).padding({ left: 8, right: 8 })
         .margin(this.wide() ? { left: 8 } : { top: 8 })
         .borderRadius(Radius.M)
         // Input.module.css:12-14 `.wrap:focus-within{border-color: state-business-primary}`：聚焦时描边切 desktop_state_business_primary。
-        .border({ width: 0.5, color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.workspace_border') })
-        .backgroundColor($r('app.color.workspace_canvas')).maxLength(200)
+        .border({ width: 0.5, color: this.focused ? $r('app.color.desktop_state_business_primary') : $r('app.color.desktop_hairline_l4') })
+        .backgroundColor($r('app.color.desktop_surface_layer1')).maxLength(200)
         // Input.module.css:36-38 `.input::placeholder{color: label-tertiary}`：app.color.desktop_surface_label_tertiary（亮 #81858C / 暗 #ADB2B8）。
         .fontSize(Fs.SECONDARY).enabled(!this.locked).accessibilityText(this.label)
-        .placeholderColor($r('app.color.desktop_surface_label_tertiary'))
+        .placeholderColor($r('app.color.desktop_surface_label_tertiary')).fontColor($r('app.color.desktop_surface_label_primary'))
         .onChange((value: string, preview?: PreviewText): void => { this.changeDraft(value, preview); })
         .onFocus((): void => { this.onFontInputFocus(); })
         .onBlur((): void => { this.onFontInputBlur(); })
@@ -901,7 +900,7 @@ export struct DesktopThemeSettings {
       Column({ space: 4 }) {
         Image(icon).width(16).height(16).supportSvg2(true).draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
         Text(this.appearanceLabel(value)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI AppearanceRow 14/22
-          .fontColor($r('sys.color.font_primary')).maxLines(1)
+          .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
       }
     }
     .key('desktopThemeAppearance-' + value).width('100%')
@@ -933,7 +932,7 @@ export struct DesktopThemeSettings {
       Image(delta > 0 ? $r('app.media.dsh_queue_chevron_up_outline') :
         $r('app.media.dsh_queue_chevron_down_outline')).width(9).height(9).supportSvg2(true).draggable(false)
         .accessibilityLevel('no')
-        .colorFilter(this.stepEnabled(spec, delta) ? $r('sys.color.font_primary') :
+        .colorFilter(this.stepEnabled(spec, delta) ? $r('app.color.desktop_surface_label_primary') :
           $r('app.color.desktop_surface_label_caption'))
     }.key('desktopThemeStep-' + this.stepKey(spec, delta))
     // FontSizeRow.module.css:116-139：箭头 chip 17×12、r4，底 = bg-layer-1 75%（appearance_stepper_chip），
@@ -963,9 +962,9 @@ export struct DesktopThemeSettings {
     Row({ space: 8 }) {
       // FontSizeRow.module.css:13-20 `.rowText{gap:4px;padding-right:48px}`。
       Column({ space: 4 }) {
-        Text(this.sizeTitle(spec)).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI FontSizeRow 标题 14/22
+        Text(this.sizeTitle(spec)).fontSize(Fs.SECONDARY).lineHeight(22).fontColor($r('app.color.desktop_surface_label_primary')) // token-exempt: WebUI FontSizeRow 标题 14/22
         // E2 D-M8：说明 12/18 tertiary（FontSizeRow.module.css:46-51 .desc）。
-        Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary'))
+        Text(this.sizeHint(spec)).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ right: this.rowGutter })
       // `.control{gap:8px}`：步进器、单位、展开按钮间距 8（FontSizeRow.module.css:54-58）。
       Row({ space: 8 }) {
@@ -974,7 +973,7 @@ export struct DesktopThemeSettings {
         Stack({ alignContent: Alignment.End }) {
           Row() {
             Text(String(this.currentSize(spec))).key('desktopThemeSize-' + spec.field)
-              .fontSize(Fs.SECONDARY).lineHeight(22).textAlign(TextAlign.Center) // token-exempt: WebUI 步进数值 14/22
+              .fontSize(Fs.SECONDARY).lineHeight(22).textAlign(TextAlign.Center).fontColor($r('app.color.desktop_surface_label_primary')) // token-exempt: WebUI 步进数值 14/22
               .constraintSize({ minWidth: 18 })
           }.width(72).justifyContent(FlexAlign.Center)
           // E2 D-H7：箭头列 gap 2（FontSizeRow.module.css:90-95 .arrows）。
@@ -992,7 +991,7 @@ export struct DesktopThemeSettings {
           })
         // `.unit`（FontSizeRow.module.css:80-84）：14/22 label-secondary。
         Text(this.copy().sizeUnit).fontSize(Fs.SECONDARY).lineHeight(22) // token-exempt: WebUI 单位 14/22
-          .fontColor($r('sys.color.font_secondary'))
+          .fontColor($r('app.color.desktop_surface_label_secondary'))
         if (spec.field === DESKTOP_TEXT_SIZE.field) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image(this.expanded ? $r('app.media.dsh_queue_chevron_up_outline') :
@@ -1031,7 +1030,7 @@ export struct DesktopThemeSettings {
     Column({ space: 0 }) {
       if (this.item('preference') !== undefined) {
         Column({ space: 8 }) {
-          Text(this.copy().appearanceTitle).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE)
+          Text(this.copy().appearanceTitle).fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_TABLE_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
           // AppearanceRow.module.css 按容器宽度切换，359px 及以下纵排。复用同一组按钮以保留焦点。
           GridRow({
             columns: { xs: 1, sm: 3 },

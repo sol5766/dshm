@@ -168,7 +168,12 @@ function judge(src, strings) {
   {
     const t = src.pane;
     need('D', /import \{ KeyCode \} from '@kit\.InputKit';/.test(t), 'SettingsPane 缺 KeyCode 导入');
-    need('D', /import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/.test(t), 'SettingsPane 缺 desktopFocusBox 导入');
+    need('D', /import \{[^}]*\bdesktopFocusBox\b[^}]*\} from '\.\.\/desktop\/DesktopFocus';/.test(t), 'SettingsPane 缺 desktopFocusBox 导入');
+    need('D', /import \{[^}]*\boutlineFocusBox\b[^}]*\} from '\.\.\/desktop\/DesktopFocus';/.test(t), 'SettingsPane 缺 outlineFocusBox 导入');
+    const nav = slice(t, 'private desktopNavCell(id: string, index: number)', '@Builder\n  tabBar()');
+    need('D', nav.length > 0 && count(nav, '.focusBox(outlineFocusBox())') === 1 && !/\.focusBox\(desktopFocusBox\(\)\)/.test(nav),
+      'desktopNavCell 焦点环须为 WebUI 外沿 outlineFocusBox()');
+    need('D', /\.focusBox\(outlineFocusBox\(\)\)\n\s*\.focusOnTouch\(false\)/.test(nav), 'desktopNavCell 外沿焦点环缺 focusOnTouch(false)');
     const compat = slice(t, 'private compatibilitySection()', '@Builder\n  private desktopNavigation()');
     need('D', count(compat, '.focusBox(desktopFocusBox()).focusOnTouch(false)') === 2, '兼容模式两动作钮焦点环不足 2');
     need('D', /settings_compatibility_open'\)[\s\S]{0,520}?this\.onOpenWebCompatibility\?\.\(false\)/.test(compat),
@@ -374,6 +379,9 @@ function judge(src, strings) {
     if (text.includes('focusBox(desktopFocusBox())')) {
       need('O', /import \{[^}]*desktopFocusBox[^}]*\} from '[^']*DesktopFocus';/.test(text), `${key} 使用 desktopFocusBox 但未导入`);
     }
+    if (text.includes('focusBox(outlineFocusBox())')) {
+      need('O', /import \{[^}]*outlineFocusBox[^}]*\} from '[^']*DesktopFocus';/.test(text), `${key} 使用 outlineFocusBox 但未导入`);
+    }
     need('O', !/\.accessibilityExpanded\(/.test(text), `${key} 引入了不存在的 accessibilityExpanded`);
   }
   for (const key of ['permission', 'onboardingLayer']) {
@@ -450,6 +458,9 @@ function runSelfTest() {
     ['英文新文案含中文', (s, t) => ({ sources: s, strings: { ...t, enText: t.enText.replace('"name": "desktop_a11y_section_expanded",\n      "value": "Expanded"', '"name": "desktop_a11y_section_expanded",\n      "value": "已展开"') } }), /\[N\]/],
     ['缺少新文案键', (s, t) => ({ sources: s, strings: { ...t, baseText: t.baseText.replace('"name": "desktop_a11y_section_collapsed"', '"name": "desktop_a11y_section_missing"') } }), /\[N\]/],
     ['卫生：缺少 desktopFocusBox 导入', (s) => ({ ...s, piaiAdd: s.piaiAdd.replace("import { desktopFocusBox } from '../desktop/DesktopFocus';\n", '') }), /\[O\]/],
+    ['卫生：缺少 outlineFocusBox 导入', (s) => ({ ...s, pane: s.pane.replace("import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';", "import { desktopFocusBox } from '../desktop/DesktopFocus';") }), /\[O\]/],
+    ['SettingsPane desktopNavCell 退回内缩焦点环', (s) => ({ ...s, pane: s.pane.replace('      .focusBox(outlineFocusBox())\n      .focusOnTouch(false)', '      .focusBox(desktopFocusBox())\n      .focusOnTouch(false)') }), /\[D\]/],
+    ['SettingsPane desktopNavCell 丢外沿 focusOnTouch(false)', (s) => ({ ...s, pane: s.pane.replace('      .focusBox(outlineFocusBox())\n      .focusOnTouch(false)', '      .focusBox(outlineFocusBox())') }), /\[D\]/],
     ['卫生：引入伪 API', (s) => ({ ...s, cordis: s.cordis.replace('.accessibilitySelected(this.wrap)', '.accessibilityExpanded(this.wrap)') }), /\[O\]/]
   ];
   let failed = 0;

@@ -33,7 +33,7 @@ import {
   settingsSectionLabelRes
 } from 'appstate';
 import type { CoreVersionRow, CoreViewState, PanelDescriptor, PiAiProviderView } from 'appstate';
-import { desktopFocusBox } from '../desktop/DesktopFocus';
+import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';
 import { SettingsInventory } from './SettingsInventory';
 import { SettingsGeneral } from './SettingsGeneral';
 import { desktopPresetVisible, emptyDesktopCodingToolsSnapshot } from '../desktop/DesktopCodingTools';
@@ -2239,7 +2239,7 @@ export struct SettingsPane {
       .width('100%').height(66)
       .padding({ top: 12, bottom: 14 })
       .contentStartOffset(16).contentEndOffset(16)
-      .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)
+      .edgeEffect(EdgeEffect.None).scrollBar(BarState.Off)
       .scrollBarWidth(5)
       .scrollBarColor($r('app.color.desktop_settings_scroll_thumb'))
       .onAreaChange((_old: Area, area: Area): void => { this.alignNavRail(true, Number(area.width)); })
@@ -2258,6 +2258,7 @@ export struct SettingsPane {
         if (this.domainIconRegistered(id)) {
           Stack() {
             Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
+              .colorFilter($r('app.color.desktop_surface_label_primary'))
               .accessibilityLevel('no')
               .visibility(this.domainIconReady(id) ? Visibility.None : Visibility.Visible)
             DesktopSettingsDomainSlot({ launchUrl: this.desktopPluginSurfaceUrl, registered: true,
@@ -2274,6 +2275,7 @@ export struct SettingsPane {
             .focusable(false).accessibilityLevel('no-hide-descendants')
         } else {
           Image(this.sectionGlyph(id)).width(16).height(16).supportSvg2(true).draggable(false)
+            .colorFilter($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no').hitTestBehavior(HitTestMode.None)
         }
         // 与同排 SVG 图标共用原版 .navCell 主文字色。
@@ -2288,8 +2290,8 @@ export struct SettingsPane {
       // 底色走精确 wash（`desktop_surface_hover` = 亮 rgba(38,49,72,0.06) / 暗 rgba(255,255,255,0.08)），
       // 并关掉 ArkUI 自带的 20% 系统灰高亮与按压态缩放——两档取值都对不上 WebUI。
       .stateEffect(false).hoverEffect(HoverEffect.None)
-      // WebUI `focus.css:2-13`：2px state-business-primary 内缩焦点环；指针点击不触发焦点。
-      .focusBox(desktopFocusBox())
+      // WebUI `focus.css:2-13`：2px state-business-primary 焦点环；.navCell 未改写 outline-offset → 0（外沿）。
+      .focusBox(outlineFocusBox())
       .focusOnTouch(false)
       .onHover((hovered: boolean): void => {
         if (hovered) { this.hoveredNavId = id; }

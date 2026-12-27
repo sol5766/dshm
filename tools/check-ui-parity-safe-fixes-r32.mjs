@@ -200,8 +200,10 @@ export function judge(data) {
     '导航轨/横条仍保留 .fadingEdge(true) 裁淡');
   const thumbOk = (fn) => /\.scrollBarWidth\((?:5|DESKTOP_SCROLLBAR_WIDTH)\)/.test(fn) &&
     fn.includes("$r('app.color.desktop_settings_scroll_thumb')");
-  need('SCROLL', thumbOk(railFn) && thumbOk(stripFn),
-    '导航轨/横条滚动条未使用 5vp + desktop_settings_scroll_thumb（SettingsRoot scrollbar）');
+  need('SCROLL', thumbOk(railFn),
+    '导航轨滚动条未使用 5vp + desktop_settings_scroll_thumb（SettingsRoot scrollbar）');
+  need('SCROLL', stripFn.includes('.scrollBar(BarState.Off)') && !stripFn.includes('.scrollBar(BarState.On)'),
+    '窄窗横向导航未隐藏滚动条（WebUI <768 .navList scrollbar-width:none）');
   need('SCROLL', railFn.includes('.listDirection(Axis.Vertical)') &&
     railFn.includes(".width('100%')") && railFn.includes('.layoutWeight(1)') &&
     railFn.includes('.padding({ left: 12, right: 12, top: 10 })') &&
@@ -211,7 +213,7 @@ export function judge(data) {
     stripFn.includes(".width('100%').height(66)") &&
     stripFn.includes('.padding({ top: 12, bottom: 14 })') &&
     stripFn.includes('.contentStartOffset(16).contentEndOffset(16)') &&
-    stripFn.includes('.edgeEffect(EdgeEffect.None).scrollBar(BarState.On)') &&
+    stripFn.includes('.edgeEffect(EdgeEffect.None).scrollBar(BarState.Off)') &&
     stripFn.includes('this.alignNavRail(true, Number(area.width))'),
     '导航轨/横条去掉 fadingEdge 后原有布局/滚动对齐锚点回退');
 
@@ -437,10 +439,10 @@ function selfTest(data) {
         "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.Auto)\n") }),
     },
     {
-      name: '旧滚动条：导航横条去掉 5vp thumb',
+      name: '旧滚动条：窄窗导航横条回 BarState.On',
       expect: /\[SCROLL\]/,
       mutate: (d) => ({ ...d, pane: replaceOnce(d.pane,
-        "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)\n      .scrollBarWidth(5)\n      .scrollBarColor($r('app.color.desktop_settings_scroll_thumb'))\n",
+        "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.Off)\n",
         "      .edgeEffect(EdgeEffect.None).scrollBar(BarState.On)\n") }),
     },
     {

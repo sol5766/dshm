@@ -2949,7 +2949,7 @@ export struct IndexContent {
               }.width(0).height(0).visibility(Visibility.Hidden).accessibilityLevel('no')
             }
           }
-          .width('100%').height(54).alignItems(VerticalAlign.Top)
+          .width('100%').height(this.desktopSettingsCompact ? 48 : 54).alignItems(VerticalAlign.Top)
           .padding({ left: this.desktopSettingsCompact ? 16 : 24, right: this.desktopSettingsCompact ? 16 : 14 })
           DesktopShortcutDialog({ show: this.desktopShortcutOpen, locale: this.desktopShortcutLocale(),
             onClose: (): void => { this.desktopShortcutOpen = false; this.resetShortcutChord(); },

@@ -99,6 +99,17 @@ export function judge(src) {
     if (/strokeColor:\s*(Color\.|['"#])/.test(focus)) {
       problems.push('A: DesktopFocus 出现非 business-primary 的描边取色');
     }
+    const outline = slice(focus, 'export function outlineFocusBox()', []);
+    if (!outline) {
+      problems.push('A: DesktopFocus 缺少 outlineFocusBox(): FocusBoxStyle 外沿入口');
+    } else {
+      if (!/strokeWidth: shared\.strokeWidth/.test(outline) || !/strokeColor: shared\.strokeColor/.test(outline)) {
+        problems.push('A: outlineFocusBox 未复用 desktopFocusBox 的宽度/取色度量');
+      }
+      if (!/margin: LengthMetrics\.vp\(0\)/.test(outline)) {
+        problems.push('A: outlineFocusBox 外沿环 margin 应为 0（WebUI outline Button offset 0）');
+      }
+    }
   }
 
   // B1. DesktopDialogButton。
@@ -117,15 +128,17 @@ export function judge(src) {
 
   // B2. SettingsPane 导航项。
   const settings = src.settingsPane || '';
-  if (!/import \{ desktopFocusBox \} from '\.\.\/desktop\/DesktopFocus';/.test(settings)) {
-    problems.push('B: SettingsPane 未导入共享 desktopFocusBox');
+  const settingsImport = /import \{([^}]+)\} from '\.\.\/desktop\/DesktopFocus';/.exec(settings);
+  const settingsImports = settingsImport ? settingsImport[1].split(',').map((s) => s.trim()) : [];
+  if (!settingsImports.includes('desktopFocusBox') || !settingsImports.includes('outlineFocusBox')) {
+    problems.push('B: SettingsPane 未同时导入共享 desktopFocusBox 与 outlineFocusBox');
   } else {
     const cell = slice(settings, 'private desktopNavCell(', ['\n  @Builder', '\n  @Builder\n']);
     if (!cell) {
       problems.push('B: 找不到 SettingsPane desktopNavCell（锚点漂移？）');
     } else {
-      if (!/\.focusBox\(desktopFocusBox\(\)\)/.test(cell)) {
-        problems.push('B: SettingsPane 导航项未接共享 focusBox(desktopFocusBox())');
+      if (!/\.focusBox\(outlineFocusBox\(\)\)/.test(cell)) {
+        problems.push('B: SettingsPane 导航项未接共享 focusBox(outlineFocusBox())（.navCell 未改写 outline-offset，环压外沿）');
       }
       if (!/\.focusOnTouch\(false\)/.test(cell)) {
         problems.push('B: SettingsPane 导航项缺少 focusOnTouch(false)');
@@ -268,6 +281,12 @@ if (process.argv.includes('--self-test')) {
     ['helper 入口改名', () => mutate(texts, 'focus',
       'export function desktopFocusBox(): FocusBoxStyle {',
       'export function desktopFocusRing(): FocusBoxStyle {'), /desktopFocusBox\(\): FocusBoxStyle/],
+    ['helper outlineFocusBox margin 漂移', () => mutate(texts, 'focus',
+      'margin: LengthMetrics.vp(0)',
+      'margin: LengthMetrics.vp(DESKTOP_FOCUS_RING_INSET)'), /outlineFocusBox 外沿环 margin/],
+    ['helper outlineFocusBox 未复用共享度量', () => mutate(texts, 'focus',
+      'strokeWidth: shared.strokeWidth,',
+      'strokeWidth: LengthMetrics.vp(2),'), /outlineFocusBox 未复用/],
     ['DialogButton 去掉 focusBox', () => mutate(texts, 'dialogButton',
       '.focusBox(desktopFocusBox())', ''), /DesktopDialogButton.*focusBox/],
     ['DialogButton 去掉 focusOnTouch(false)', () => mutate(texts, 'dialogButton',
@@ -275,7 +294,12 @@ if (process.argv.includes('--self-test')) {
     ['DialogButton 去掉 import', () => mutate(texts, 'dialogButton',
       "import { desktopFocusBox } from './DesktopFocus';", ''), /DesktopDialogButton 未导入/],
     ['SettingsPane 去掉 focusBox', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
-      '.focusBox(desktopFocusBox())', ''), /SettingsPane 导航项未接/],
+      '.focusBox(outlineFocusBox())', ''), /SettingsPane 导航项未接/],
+    ['SettingsPane 导航项退回内缩环', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
+      '.focusBox(outlineFocusBox())', '.focusBox(desktopFocusBox())'), /外沿/],
+    ['SettingsPane 去掉 outlineFocusBox import', () => mutate(texts, 'settingsPane',
+      "import { desktopFocusBox, outlineFocusBox } from '../desktop/DesktopFocus';",
+      "import { desktopFocusBox } from '../desktop/DesktopFocus';"), /同时导入/],
     ['SettingsPane 去掉 focusOnTouch(false)', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],
       '.focusOnTouch(false)', ''), /SettingsPane 导航项缺少 focusOnTouch/],
     ['SettingsPane 去掉 onFocus 滚动', () => mutateIn(texts, 'settingsPane', 'private desktopNavCell(', ['\n  @Builder'],

@@ -1,6 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { accessibility } from '@kit.AccessibilityKit';
-import { window } from '@kit.ArkUI';
+import { ColorMetrics, LengthMetrics, window } from '@kit.ArkUI';
 import { dialogMaterial } from 'platform';
 import { DesktopShortcut, desktopShortcutEqual, desktopShortcutFromEvent, desktopShortcutIsChord, desktopShortcutIssue,
   desktopShortcutLabels, desktopShortcutOverlaps, desktopShortcutRows, DesktopShortcutSaveStatus, EMPTY_DESKTOP_SHORTCUT,
@@ -27,6 +27,22 @@ import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialog
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { desktopFocusBox } from './DesktopFocus';
 import { observeDesktopHoverPointer, releaseDesktopHoverPointer } from './DesktopHoverPointer';
+
+/**
+ * R513：WebUI 录制器 `:focus-visible` 为 1px solid 品牌色 + `outline-offset: 2`（外扩），
+ * 与共享 2px 内缩焦点环不同；组件专属几何只在此缓存一份不可变对象。
+ */
+let cachedShortcutRecorderFocusBox: FocusBoxStyle | undefined = undefined;
+
+function shortcutRecorderFocusBox(): FocusBoxStyle {
+  if (cachedShortcutRecorderFocusBox !== undefined) { return cachedShortcutRecorderFocusBox; }
+  cachedShortcutRecorderFocusBox = {
+    strokeWidth: LengthMetrics.vp(1),
+    strokeColor: ColorMetrics.resourceColor($r('app.color.desktop_state_business_primary')),
+    margin: LengthMetrics.vp(2)
+  };
+  return cachedShortcutRecorderFocusBox;
+}
 
 @Component
 struct DesktopShortcutReference {
@@ -548,18 +564,19 @@ struct DesktopShortcutReference {
               .fontColor($r('app.color.desktop_surface_label_tertiary'))
               .enabled(!this.busy && !this.needsReview && this.readable && row.binding.code !== 0)
               .key('desktopShortcutRemove').focusBox(desktopFocusBox()).focusOnTouch(false)
-              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28)
+              .onClick((): void => { this.saveRow(row.id, EMPTY_DESKTOP_SHORTCUT); }).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28).visibility(row.binding.code !== 0 ? Visibility.Visible : Visibility.None)
             // E2 D-M7：录制器是 96 / 26 高 / r10 / 0.5 描边盒、12 号 secondary、模块底
             // （Reference.module.css:216 .recorder：min-width 96 / height 26 / padding 3 14 / border 0.5 l4 / radius 10 / bg module-platform）。
             Button(this.preview.length > 0 && !this.failed ? this.previewText() : this.text('record'),
               { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
               .key('desktopShortcutRecorder')
+              .accessibilityDescription(this.text('record-help'))
               .constraintSize({ minWidth: 96 }).height(26).padding({ left: this.preview.length > 0 && !this.failed ? 0 : 14, right: this.preview.length > 0 && !this.failed ? 0 : 14 })
               .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_secondary'))
               .backgroundColor(this.preview.length > 0 && !this.failed ? Color.Transparent : $r('app.color.composer_selector_fill'))
               .border({ width: this.failed ? 1 : 0.5, color: this.failed ? $r('app.color.desktop_state_error_primary') : $r('app.color.desktop_hairline_l4') })
               .borderRadius(10)
-              .defaultFocus(true).opacity(this.busy ? 0.45 : 1).focusBox(desktopFocusBox()).focusOnTouch(false).onAppear((): void => {
+              .defaultFocus(true).opacity(this.busy ? 0.45 : 1).focusBox(shortcutRecorderFocusBox()).focusOnTouch(false).hoverEffect(HoverEffect.None).onAppear((): void => {
                 setTimeout((): void => {
                   if (this.active && this.editing === row.id) {
                     this.getUIContext().getFocusController().requestFocus('desktopShortcutRecorder');
@@ -604,20 +621,21 @@ struct DesktopShortcutReference {
         .onClick((): void => { if (this.editing !== row.id && !this.busy && this.readable) { this.startRecording(row.id); } })
       if (this.editing === row.id) {
         // E2 D-M7 / D-M8：录制说明 12/18 tertiary（Reference.module.css:192 .hint 12/18 tertiary）。
-        Text(this.text('record-help')).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary'))
+        Text(this.text('record-help')).fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('app.color.desktop_surface_label_tertiary')).width(1).height(1).opacity(0)
+          .accessibilityLevel('no')
           .width('100%')
         if (this.needsReview) {
           Button(this.text('review'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutReviewLatest').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_tertiary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28)
+            .onClick((): void => this.reviewLatest()).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28).alignSelf(ItemAlign.End)
         } else if (this.retryBinding !== undefined) {
           Button(this.text('retry-save'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
             .key('desktopShortcutRetrySave').fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_tertiary'))
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .enabled(!this.busy && this.readable)
-            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28)
+            .onClick((): void => this.retrySave(row.id)).hoverEffect(HoverEffect.None).borderRadius(Radius.M).height(28).alignSelf(ItemAlign.End)
         }
       }
     }.width('100%')
