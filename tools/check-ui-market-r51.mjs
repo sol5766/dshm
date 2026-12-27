@@ -267,12 +267,15 @@ export function judge(paneText) {
       'Sort footer 必须使用 WebUI .footer 通栏分隔线');
     need(/private MarketSourceButton\(\) \{[\s\S]{0,3600}\.margin\(\{ left: -8 \}\)/.test(code),
       'Source 按钮必须按 .marketButton 左移 8（margin-left -8）');
-    need(/\.opacity\(!this\.busy \? 1 : 0\.4\)\s*\n\s*\.padding\(\{ left: 27, right: 10 \}\)/.test(controls),
-      'Labels 禁用态必须 opacity .4（Button.module.css:18-21）');
-    need(/\.opacity\(!this\.busy \? 1 : 0\.4\)\s*\n\s*\.padding\(\{ left: 10, right: 26 \}\)/.test(controls),
-      'Sort 禁用态必须 opacity .4（Button.module.css:18-21）');
-    need(/\.opacity\(!this\.busy && !this\.marketLoading \? 1 : 0\.4\)\s*\n\s*\.padding\(0\)/.test(controls),
-      'Refresh 禁用态必须 opacity .4（Button.module.css:18-21）');
+    need(controls.includes('.padding({ left: 27, right: 10 }).enabled(!this.busy)') &&
+      !controls.includes('.opacity(!this.busy ? 1 : 0.4)'),
+      'Labels 禁用态仅 enabled 原生单层灰化（r745）');
+    need(controls.includes('.padding({ left: 10, right: 26 }).enabled(!this.busy)') &&
+      !controls.includes('.opacity(!this.busy ? 1 : 0.4)'),
+      'Sort 禁用态仅 enabled 原生单层灰化（r745）');
+    need(controls.includes('.padding(0).enabled(!this.busy && !this.marketLoading)') &&
+      !controls.includes('.opacity(!this.busy && !this.marketLoading ? 1 : 0.4)'),
+      'Refresh 禁用态仅 enabled 原生单层灰化（r745）');
     need(/\.backgroundColor\(this\.primaryHover === 'ghost:' \+ MARKET_REFRESH_ID && !this\.busy && !this\.marketLoading \?\s*\n\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(controls) &&
       /\.onHover\(\(hovered: boolean\): void => \{\s*\n\s*this\.setPrimaryHover\('ghost:' \+ MARKET_REFRESH_ID, hovered && !this\.busy && !this\.marketLoading\);/.test(controls),
       'Refresh 悬停必须是受控 ghost wash（onHover setPrimaryHover + desktop_surface_hover）');
@@ -465,8 +468,9 @@ function selfTest(pane) {
     '            this.setPrimaryHover(\'ghost:\' + MARKET_SORT_ID, hovered && !this.busy);');
   expectFail('Sort footer 丢通栏线', 'separatorBefore: row.footer,\n          separatorFullWidth: row.footer,', 'separatorBefore: row.footer,');  expectFail('Source 丢 margin-left -8', '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).margin({ left: -8 })',
     '.constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() })');
-  expectFail('Labels 禁用态丢 opacity .4', '.opacity(!this.busy ? 1 : 0.4)\n          .padding({ left: 27, right: 10 })',
-    '.padding({ left: 27, right: 10 })');
+  expectFail('Labels 禁用叠写 opacity .4 双重变暗',
+    '.padding({ left: 27, right: 10 }).enabled(!this.busy)',
+    '.opacity(!this.busy ? 1 : 0.4)\n          .padding({ left: 27, right: 10 }).enabled(!this.busy)');
   expectFail('搜索 IME 合成态丢失', 'this.marketSearchComposing = (preview?.value.length ?? 0) > 0;', '');
   expectFail('搜索 Tab 焦点流转丢失', '.onKeyPreIme((event: KeyEvent): boolean => this.marketSearchTabKey(event))', '');
   expectFail('搜索 focus 状态回不可观察 private', '@State private marketSearchFocused: boolean = false;', 'private marketSearchFocused: boolean = false;');
@@ -492,8 +496,8 @@ function selfTest(pane) {
     '.height(this.paneWidth < MARKET_TOOLBAR_COMPACT_WIDTH ? 36 : 18)\n          .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })');
   expectFail('Sort 字重回 400', 'const MARKET_SORT_FONT: Font = { size: 12, weight: FontWeight.Medium };',
     'const MARKET_SORT_FONT: Font = { size: 12, weight: FontWeight.Normal };');
-  expectFail('Refresh 回 34×14', '.width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)\n          .opacity(!this.busy && !this.marketLoading ? 1 : 0.4)\n          .padding(0)',
-    '.width(34).height(14)\n          .opacity(!this.busy && !this.marketLoading ? 1 : 0.4)\n          .padding(0)');
+  expectFail('Refresh 回 34×14', '.width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)\n          .padding(0).enabled(!this.busy && !this.marketLoading)',
+    '.width(34).height(14)\n          .padding(0).enabled(!this.busy && !this.marketLoading)');
   expectFail('Refresh 图标回 14', '.width(16).height(16).supportSvg2(true)', '.width(14).height(14).supportSvg2(true)');
   expectFail('Refresh LoadingProgress 回归', 'LoadingProgress().width(13).height(13)', 'LoadingProgress().width(18).height(18)');
   expectFail('工具条焦点链丢失', '.nextFocus(this.marketToolbarFocus(MARKET_SORT_ID))', '');

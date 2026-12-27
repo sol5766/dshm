@@ -48,11 +48,14 @@ export struct DesktopModelPicker {
   @State private focusKey: string = '';
   @State private triggerHovered: boolean = false;
   @State private saving: boolean = false;
+  @State private viewportWidth: number = 0;
   private rows: ModelOption[] = [];
   private chooseVersion: number = 0;
   private keyboard: boolean = false;
   private focusTimer: number = -1;
   private focusToken: number = 0;
+  private viewportWindow?: window.Window;
+  private readonly viewportChanged = (): void => { this.readPopupViewport(); };
   private readonly scroller: ListScroller = new ListScroller();
   /** 最近一次已播报的列表状态（空态 / 目录问题 / 团队失败），避免同一文案重复播报。 */
   private announcedState: string = '';
@@ -60,6 +63,7 @@ export struct DesktopModelPicker {
   aboutToDisappear(): void {
     this.chooseVersion++;
     this.cancelFocusPending();
+    this.releasePopupViewport();
   }
 
   private cancelFocusPending(): void {
@@ -212,6 +216,7 @@ export struct DesktopModelPicker {
     this.keyboard = keyboard;
     this.pane = this.selectedModel() === undefined ? 'models' : 'root';
     if (this.pane === 'models') { this.updateResults(''); }
+    this.watchPopupViewport();
     this.opened = true;
     this.syncAnnouncement();
     this.onLoad(false);
@@ -221,6 +226,7 @@ export struct DesktopModelPicker {
     const wasOpened = this.opened;
     this.clearRowFeedback();
     this.opened = false;
+    this.releasePopupViewport();
     this.syncAnnouncement();
     if (!wasOpened) { return; }
     this.cancelFocusPending();
@@ -592,25 +598,46 @@ export struct DesktopModelPicker {
   }
 
   /**
-   * R597：弹层根容器必须有显式数值宽度。ArkUI 的 constraintSize 只给出上限，不是确定宽度；
-   * 子项 width('100%') 在未定宽父级下会按上限/视口撑开并越出外框。root/team 固定 240，
-   * 其余面板 420；窄窗按视口减 24 收窄（与 DesktopWorkspacePicker 同一口径）。
+   * R597：弹层根容器必须显式定宽（constraintSize 只是上限，子项 width('100%') 会撑出外框）。
+   * root/team 240；models/effort 上限 420，窄窗按视口减 24 收窄。视口宽仅在打开时读取一次并订阅
+   * windowSizeChange（同 DesktopInteractionPane），渲染期只读 @State，不再同步查窗口。
    */
   private popupWidth(): number {
     const target = this.pane === 'root' || this.pane === 'team' ? MODEL_PICKER_ROOT_WIDTH : MODEL_PICKER_PANE_WIDTH;
+    const viewport = this.viewportWidth;
+    if (!Number.isFinite(viewport) || viewport <= 0) { return target; }
+    return Math.max(1, Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET)));
+  }
+
+  private readPopupViewport(): void {
+    const owner = this.viewportWindow;
+    if (owner === undefined) { return; }
     try {
-      const ui = this.getUIContext();
-      const name = ui.getWindowName();
-      if (name) {
-        const viewport = ui.px2vp(window.findWindow(name).getWindowProperties().windowRect.width);
-        if (Number.isFinite(viewport) && viewport > MODEL_PICKER_VIEWPORT_INSET) {
-          return Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET));
-        }
-      }
+      const viewport = this.getUIContext().px2vp(owner.getWindowProperties().windowRect.width);
+      if (Number.isFinite(viewport) && viewport > 0) { this.viewportWidth = viewport; }
+    } catch (_) {}
+  }
+
+  private watchPopupViewport(): void {
+    if (this.viewportWindow !== undefined) { return; }
+    try {
+      const name = this.getUIContext().getWindowName();
+      if (!name) { return; }
+      const owner = window.findWindow(name);
+      this.viewportWindow = owner;
+      this.readPopupViewport();
+      owner.on('windowSizeChange', this.viewportChanged);
     } catch (_) {
-      // 弹层拆卸时可能没有宿主窗口；回退固定宽度，由 ArkUI 的视口约束兜底。
+      this.releasePopupViewport();
     }
-    return target;
+  }
+
+  private releasePopupViewport(): void {
+    const owner = this.viewportWindow;
+    this.viewportWindow = undefined;
+    this.viewportWidth = 0;
+    if (owner === undefined) { return; }
+    try { owner.off('windowSizeChange', this.viewportChanged); } catch (_) {}
   }
 
   @Builder

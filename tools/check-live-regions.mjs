@@ -179,8 +179,8 @@ export function judge(sources) {
     if (!/\.backgroundColor\(this\.hoveredAction === key && enabled && !this\.working \?\s*\n?\s*\$r\('app\.color\.desktop_surface_hover'\) : Color\.Transparent\)/.test(action)) {
       problems.push('QueueDock.Action 的 hover 背景不是仅悬停且可用时铺 desktop_surface_hover（否则透明）');
     }
-    if (!/\.opacity\(enabled && !this\.working \? 1 : 0\.45\)/.test(action)) {
-      problems.push('QueueDock.Action 禁用态透明度不是 .45（QueueDock.module.css:245-248）');
+    if (/\.opacity\(/.test(action)) {
+      problems.push('QueueDock.Action 禁用态已由 .enabled(false) 原生单层灰化，不得再叠 .opacity（双重变暗）');
     }
   }
   if (!/@State private hoveredAction: string = '';/.test(queue)) {
@@ -326,11 +326,12 @@ function selfTest(sources) {
     ['Queue Action hover 不再门控可用态', () => mutate(sources, 'queue',
       'this.hoveredAction === key && enabled && !this.working ?',
       'this.hoveredAction === key ?')],
-    ['Queue Action 丢掉禁用透明度', () => mutate(sources, 'queue',
-      '      .opacity(enabled && !this.working ? 1 : 0.45)\n', '')],
-    ['Queue Action 禁用透明度回 0.4', () => mutate(sources, 'queue',
-      '.opacity(enabled && !this.working ? 1 : 0.45)',
-      '.opacity(enabled && !this.working ? 1 : 0.4)')],
+    ['Queue Action 叠禁用透明度 .45（双重变暗）', () => mutate(sources, 'queue',
+      '.accessibilityText(label).enabled(enabled && !this.working).onClick(action)',
+      '.accessibilityText(label).enabled(enabled && !this.working).onClick(action)\n      .opacity(enabled && !this.working ? 1 : 0.45)')],
+    ['Queue Action 叠禁用透明度 0.4（双重变暗）', () => mutate(sources, 'queue',
+      '.accessibilityText(label).enabled(enabled && !this.working).onClick(action)',
+      '.accessibilityText(label).enabled(enabled && !this.working).onClick(action)\n      .opacity(enabled && !this.working ? 1 : 0.4)')],
     ['Queue Action 丢掉 enabled 行为', () => mutate(sources, 'queue',
       '.accessibilityText(label).enabled(enabled && !this.working)',
       '.accessibilityText(label).enabled(true)')],
@@ -367,5 +368,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const bad = process.argv.includes('--self-test') ? selfTest(sources) : 0;
   if (problems.length || bad) { process.exit(1); }
   console.log('通过：Toast assertive 播报、Queue Sending polite 播报、AccountNotice polite 播报、'
-    + 'Queue Action hover wash + 禁用 .45 + 28×28 与折叠头语义均已对齐。');
+    + 'Queue Action hover wash + 禁用原生单层 + 28×28 与折叠头语义均已对齐。');
 }

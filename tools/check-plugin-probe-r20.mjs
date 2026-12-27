@@ -269,8 +269,9 @@ export function judge(t) {
         '✗ pane：刷新图标 colorFilter 回退');
       need(header.includes(".focusBox(desktopFocusBox()).focusOnTouch(false)") &&
         header.includes(".enabled(this.refreshEnabled())") &&
-        header.includes(".opacity(this.refreshEnabled() ? 1 : 0.4)"),
-        '✗ pane：刷新钮 focusBox / disabled 0.4 回退');
+        !header.includes(".opacity(this.refreshEnabled() ? 1 : 0.4)") &&
+        header.includes("key('desktopPluginRefreshProgress')"),
+        '✗ pane：刷新钮 focusBox / 禁用单层灰化回退');
       need(header.includes("key('desktopPluginRefreshProgress')"),
         '✗ pane：刷新进度文本 key 丢失（既有门禁锚点）');
     }

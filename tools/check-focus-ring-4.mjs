@@ -118,9 +118,11 @@ export function judge(src) {
   ]) {
     has('reply', needle, 'C4', `ReplyActions ${label}未接 focusBox`);
   }
-  has('reply', '.opacity(this.rateEnabled() ? 1 : 0.4)', 'C4', 'ReplyActions 评分禁用 0.4 回退');
-  has('reply', '.opacity(this.readEnabled() ? 1 : 0.4)', 'C4', 'ReplyActions 朗读禁用 0.4 回退');
-  has('reply', '.opacity(this.shareEnabled() ? 1 : 0.4)', 'C4', 'ReplyActions 分享禁用 0.4 回退');
+  const replyText = src.reply || '';
+  need('C4', !/\.opacity\(this\.(rateEnabled|readEnabled|shareEnabled)\(\)/.test(replyText),
+    'ReplyActions 评分/朗读/分享禁用仅保留 enabled(false) 原生单层灰化，不得再叠 opacity 0.4');
+  has('reply', '.opacity(this.canFork || this.forking ? 1 : 0.4)', 'C4',
+    'ReplyActions 分叉仅不可用态显式 0.4；busy（forking）靠 enabled(false) 原生灰化');
 
   for (const [needle, label] of [
     ['.enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())\n      .onClick((): void => { this.drill(id); })', 'DrillRow'],
@@ -284,7 +286,8 @@ if (isMain) {
       ['timeline', (t) => t.replace("ids.push('desktopTimelineTask-' + closed.id);", ''), /\[D\]/],
       ['timeline', (t) => t.replace('this.stopDiscussionFocus();\n    this.stopDetailFocus();', 'this.stopDiscussionFocus();'), /\[D\]/],
       ['timeline', (t) => t.split('.focusable(true).tabIndex(0)').join(''), /\[D\]/],
-      ['reply', (t) => t.replace('.opacity(this.rateEnabled() ? 1 : 0.4)', ''), /\[C4\]/],
+      ['reply', (t) => t.replace('.enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())', '.enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())\n      .opacity(this.rateEnabled() ? 1 : 0.4)'), /\[C4\]/],
+      ['reply', (t) => t.replace('.opacity(this.canFork || this.forking ? 1 : 0.4)', '.opacity(this.canFork && !this.forking ? 1 : 0.4)'), /\[C4\]/],
       ['todo', (t) => t.replace('.accessibilitySelected(this.expanded)', ''), /\[C3\]/],
       ['account', (t) => t.replace('.focusable(true).defaultFocus(true).onKeyEvent', '.onKeyEvent'), /\[C6\]/]
     ];

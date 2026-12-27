@@ -4687,7 +4687,7 @@ export struct DesktopPluginsPane {
         // 文字主色；hover 用原生按钮反馈（desktop_surface_hover），保留 28 高 / key / 无障碍。
         Button($r('app.string.desktop_plugin_detail_stock_config'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
           .key('desktopPluginStockConfig-' + row.id).height(28).padding({ left: 10, right: 10 }).fontSize(Fs.COMPACT).borderRadius(Radius.S)
-          .opacity(this.busy ? 0.4 : 1).fontColor($r('sys.color.font_primary'))
+          .fontColor($r('sys.color.font_primary'))
           .backgroundColor(this.primaryHover === 'stockConfig-' + row.id && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, radius: Radius.S, color: $r('app.color.desktop_hairline_l3') })
@@ -4717,7 +4717,6 @@ export struct DesktopPluginsPane {
           .accessibilityText($r('app.string.desktop_plugin_maintenance_update_action'))
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .enabled(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-          .opacity(!this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
           .onHover((isHover: boolean): void => {
             this.setPrimaryHover('catalogUpdate-' + row.id, isHover && !this.busy && !this.installer.busy() &&
               this.maintenance.phase !== 'running' && this.hoverPointer);
@@ -4742,7 +4741,6 @@ export struct DesktopPluginsPane {
               .fontColor($r('app.color.desktop_state_error_primary'))
           }
         }.key('desktopPluginRemove-' + row.id).height(28).padding({ left: 10, right: 10 }).borderRadius(Radius.S)
-          .opacity(row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
           .backgroundColor(this.primaryHover === 'remove-' + row.id &&
             row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ?
             $r('app.color.desktop_plugin_remove_hover') : Color.Transparent)
@@ -4928,7 +4926,6 @@ export struct DesktopPluginsPane {
       .accessibilityText($r('app.string.desktop_plugin_maintenance_update_to', version))
       .backgroundColor(this.primaryFill('recommended-' + row.id))
       .enabled(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running')
-      .opacity(!row.readOnly && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running' ? 1 : 0.4)
       .onHover((isHover: boolean): void => { this.setPrimaryHover('recommended-' + row.id, isHover); })
       .onClick((): void => { this.offerRegistryUpdate(row, version, true); }).hoverEffect(HoverEffect.None)
   }
@@ -6710,7 +6707,6 @@ export struct DesktopPluginsPane {
         .nextFocus(this.marketToolbarFocus(MARKET_SOURCE_BUTTON_ID))
         .constraintSize({ maxWidth: this.marketSourceButtonMaxWidth() }).height(MARKET_SM_BUTTON_HEIGHT)
         .padding({ left: 10, right: 10 })
-        .opacity(!this.busy && this.sources.length > 0 ? 1 : 0.4)
         .accessibilityText($r('app.string.desktop_plugin_discover_market_menu', this.selectedMarketSourceName() ?? ''))
         .accessibilityDescription(this.selectedMarketSourceName() ?? '')
         .enabled(!this.busy && this.sources.length > 0)
@@ -6845,7 +6841,6 @@ export struct DesktopPluginsPane {
           // R51-7 F07：ghost sm（h28 / r8 / 12-18 / 500）；左侧留 10 + 图标 13 + gap 4 = 27，右侧 10。
           .height(MARKET_SM_BUTTON_HEIGHT)
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_LABELS_FONT })
-          .opacity(!this.busy ? 1 : 0.4)
           .padding({ left: 27, right: 10 }).enabled(!this.busy)
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_LABELS_ID && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -6873,7 +6868,6 @@ export struct DesktopPluginsPane {
           // 左侧 10；右侧留 10 + chevron 12 + gap 4 = 26。
           .height(MARKET_SM_BUTTON_HEIGHT)
           .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1, font: MARKET_SORT_FONT })
-          .opacity(!this.busy ? 1 : 0.4)
           .padding({ left: 10, right: 26 }).enabled(!this.busy)
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_SORT_ID && !this.busy ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -6897,7 +6891,6 @@ export struct DesktopPluginsPane {
           .accessibilityText($r('app.string.desktop_plugin_discover_refresh')).fontColor(Color.Transparent)
           // WebUI 纯图标 sm 幽灵钮：28×28 / r8，图标 16（Button.module.css `.sm` + `.icon{16×16}`）。
           .width(MARKET_SM_BUTTON_HEIGHT).height(MARKET_SM_BUTTON_HEIGHT)
-          .opacity(!this.busy && !this.marketLoading ? 1 : 0.4)
           .padding(0).enabled(!this.busy && !this.marketLoading)
           .backgroundColor(this.primaryHover === 'ghost:' + MARKET_REFRESH_ID && !this.busy && !this.marketLoading ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -7012,7 +7005,6 @@ export struct DesktopPluginsPane {
           .backgroundColor(this.primaryFill('sourceAdd', !this.busy && this.sourceInput.trim().length > 0))
           .accessibilityText($r('app.string.desktop_plugin_discover_source_add'))
           .enabled(!this.busy && this.sourceInput.trim().length > 0)
-          .opacity(!this.busy && this.sourceInput.trim().length > 0 ? 1 : 0.4)
           .onHover((isHover: boolean): void => {
             this.setPrimaryHover('sourceAdd', isHover && !this.busy && this.sourceInput.trim().length > 0);
           })
@@ -7267,7 +7259,6 @@ export struct DesktopPluginsPane {
             .fontSize(Fs.CAPTION).margin({ top: 8 }).enabled(!this.busy)
             .backgroundColor(this.primaryFill('emptyAddSource', !this.busy))
             .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-            .opacity(this.busy ? 0.4 : 1)
             .onHover((isHover: boolean): void => { this.setPrimaryHover('emptyAddSource', isHover && !this.busy); })
             .focusBox(desktopFocusBox()).focusOnTouch(false)
             .onClick((): void => { this.openMarketSources(); }).hoverEffect(HoverEffect.None)
@@ -7544,7 +7535,6 @@ export struct DesktopPluginsPane {
             .accessibilityDescription(this.catalogBusy && !this.versionScanState.scanning ?
               this.resourceText(this.refreshDescription()) : '')
             .enabled(this.refreshEnabled())
-          .opacity(this.refreshEnabled() ? 1 : 0.4)
             .onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })
             .onClick((): void => { this.refreshInstalledPlugins(); }).hoverEffect(HoverEffect.None)
           if (this.catalogBusy || this.versionScanState.scanning) {
@@ -7577,7 +7567,6 @@ export struct DesktopPluginsPane {
               .accessibilityText($r('app.string.desktop_plugin_install_task'))
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .enabled(!this.catalogBusy || this.catalogLoaded)
-              .opacity(!this.catalogBusy || this.catalogLoaded ? 1 : 0.4)
               .onHover((isHover: boolean): void => {
                 this.setPrimaryHover('installTask', isHover && (!this.catalogBusy || this.catalogLoaded));
               })

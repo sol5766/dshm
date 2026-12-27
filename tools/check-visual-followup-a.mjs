@@ -14,7 +14,7 @@
  *   D. DesktopGoalBar：label 13/24/500、objective 13/20 primary-dimmed、动作组 gap 8、行 gap 10；
  *      图标钮 label-tertiary → hover secondary + interactive-bg-hover 底、disabled 0.4；提示 12/20。
  *   E. DesktopReplyActions：失败提示 13/20 + 左内距 4；图标 label-tertiary → hover secondary；
- *      禁用态显式 opacity 0.4（rate / read / share）。
+ *      禁用只靠 enabled(false) 原生单层灰化（fork 仅不可用态显式 0.4）。
  *   F. DesktopPlanModeChip：前景 state-business-primary（不再 sys.color.brand），图标同色，行高 20 保留。
  *
  * 用法：
@@ -40,6 +40,7 @@ const FILES = {
   goal: 'entry/src/main/ets/desktop/DesktopGoalBar.ets',
   conversation: 'entry/src/main/ets/desktop/DesktopConversationPane.ets',
   reply: 'entry/src/main/ets/desktop/DesktopReplyActions.ets',
+  userActions: 'entry/src/main/ets/desktop/DesktopUserMessageActions.ets',
   scroll: 'entry/src/main/ets/desktop/DesktopChatScrollControls.ets',
   chip: 'entry/src/main/ets/desktop/DesktopPlanModeChip.ets',
 };
@@ -206,9 +207,9 @@ export function judge(texts) {
     && approval.includes('@State private riskHovered: boolean = false;')
     && approval.includes('@State private riskPressed: boolean = false;'),
   'DesktopApprovalCard：RiskTrigger 缺 hover/按压状态跟踪');
-  need('C7', approval.includes('private answerOpacity(): number {\n    return this.canAnswer() ? 1 : 0.4;\n  }')
-    && count(approval, '.opacity(this.answerOpacity())') === 3,
-  'DesktopApprovalCard：拒绝/允许/始终允许按钮缺 disabled opacity 0.4（Button.module.css .button:disabled）');
+  need('C7', count(approval, '.enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)') === 3
+    && !approval.slice(approval.indexOf('private Actions()')).includes('.opacity('),
+  'DesktopApprovalCard：三按钮须仅靠 .enabled(this.canAnswer()) 原生单层灰化（Button.module.css .button:disabled 0.4），不得再叠 .opacity');
   need('C8', approval.includes('Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,\n          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) } })')
     && approval.includes(".key('desktopApprovalReason').flexShrink(1)")
     && approval.includes(".key('desktopApprovalReason').flexShrink(1).fontSize(Fs.SUBHEAD).lineHeight(24)")
@@ -257,10 +258,12 @@ export function judge(texts) {
   need('E2', reply.includes("if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }\n    return $r('app.color.desktop_surface_label_tertiary');")
     && reply.includes('.colorFilter(this.iconColor(actionId, active))'),
   'DesktopReplyActions：图标未接 label-tertiary → hover label-secondary');
-  need('E3', reply.includes('.opacity(this.rateEnabled() ? 1 : 0.4)')
-    && reply.includes('.opacity(this.readEnabled() ? 1 : 0.4)')
-    && reply.includes('.opacity(this.shareEnabled() ? 1 : 0.4)'),
-  'DesktopReplyActions：禁用态应显式 opacity 0.4（rate / read / share）');
+  need('E3', !/\.opacity\(this\.(rateEnabled|readEnabled|shareEnabled)\(\)/.test(reply)
+    && reply.includes('.opacity(this.canFork || this.forking ? 1 : 0.4)'),
+  'DesktopReplyActions：rate/read/share 禁用只用 enabled(false) 原生单层灰化，不得叠 opacity 0.4；fork 仅不可用态显式 0.4');
+  const userActions = texts.userActions || '';
+  need('E8', userActions.includes('.enabled(this.text.length > 0)') && !userActions.includes('.opacity(this.text.length'),
+    'DesktopUserMessageActions：空文本复制禁用只用 enabled(false) 原生单层灰化，不得叠 opacity 0.4');
 
   let pointer = false;
   try { pointer = replayReplyStates(reply); } catch { /* Missing or invalid methods fail E4. */ }
@@ -324,7 +327,7 @@ if (isMain) {
     process.exit(1);
   }
   console.log('PASS 视觉 follow-up A：PlanReview 警示带/排版、卡片 specific-input-major 底色、'
-    + 'Approval 风险 Tag 胶囊与 hover/active、GoalBar 排版/动作组/hover、ReplyActions 提示/图标 hover/禁用 0.4、'
+    + 'Approval 风险 Tag 胶囊与 hover/active、GoalBar 排版/动作组/hover、ReplyActions/UserMessageActions 提示/图标 hover/禁用单层灰化、'
     + 'PlanModeChip state-business-primary 实底与令牌取值均对齐 WebUI');
 
   if (process.argv.includes('--self-test')) {
@@ -349,7 +352,9 @@ if (isMain) {
       ['approval', (t) => t.replace(".colorFilter($r('app.color.desktop_state_warn_primary')).accessibilityLevel('no')", ".accessibilityLevel('no')"), /\[C4\]/],
       ['approval', (t) => t.replace("if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_active'); }", "if (this.riskPressed) { return $r('app.color.desktop_surface_warn_tint_hover'); }"), /\[C5\]/],
       ['approval', (t) => t.replace('this.riskPressed = event.type === TouchType.Down;', 'this.riskPressed = false;'), /\[C6\]/],
-      ['approval', (t) => t.replace('.opacity(this.answerOpacity())', ''), /\[C7\]/],
+      ['approval', (t) => t.replace(
+        '.enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)\n        .hoverEffect(HoverEffect.None)',
+        '.enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)\n        .hoverEffect(HoverEffect.None).opacity(this.canAnswer() ? 1 : 0.4)'), /\[C7\]/],
       ['approval', (t) => t.replace('Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,', 'Flex({ wrap: FlexWrap.NoWrap, alignItems: ItemAlign.Center,'), /\[C8\]/],
       ['approval', (t) => t.replace('.focusOnTouch(false).height(28)', '.focusOnTouch(false)'), /\[C9\]/],
       ['approval', (t) => t.replace(".fontWeight(FontWeight.Bold).fontColor($r('sys.color.font_primary'))", ".fontWeight(FontWeight.Medium).fontColor($r('sys.color.font_primary'))"), /\[C10\]/],
@@ -365,7 +370,9 @@ if (isMain) {
       ['reply', t => t.replace('.width(this.bodySize + 14)', '.width(28)'), /\[E5\]/],
       ['reply', (t) => t.replace('.padding({ left: 4 })', '.padding({ left: 0 })'), /\[E1\]/],
       ['reply', (t) => t.replace("if (!active && this.actionHovered(actionId)) { return $r('app.color.desktop_surface_label_secondary'); }", ''), /\[E2\]/],
-      ['reply', (t) => t.replace('.opacity(this.rateEnabled() ? 1 : 0.4)', ''), /\[E3\]/],
+      ['reply', (t) => t.replace('.enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())', '.enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())\n      .opacity(this.rateEnabled() ? 1 : 0.4)'), /\[E3\]/],
+      ['reply', (t) => t.replace('.opacity(this.canFork || this.forking ? 1 : 0.4)', '.opacity(this.canFork && !this.forking ? 1 : 0.4)'), /\[E3\]/],
+      ['userActions', (t) => t.replace('.enabled(this.text.length > 0)', '.enabled(this.text.length > 0)\n        .opacity(this.text.length > 0 ? 1 : 0.4)'), /\[E8\]/],
       ['reply', (t) => t.replace("if (actionId === 'read' && this.reading && !this.actionHovered(actionId)) { return $r('app.color.desktop_state_business_primary'); }\n", ''), /\[E6\]/],
       ['reply', (t) => t.replace('        }.margin({ left: 8 })\n', '        }\n'), /\[E7\]/],
       ['reply', (t) => t.replace('.margin({ left: !this.compactUsage && this.turnUsage !== undefined ? 0 : 8 })', '.margin({ left: 8 })'), /\[E7\]/],

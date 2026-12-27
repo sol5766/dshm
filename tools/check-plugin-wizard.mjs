@@ -519,14 +519,13 @@ const CHECKS = [
         "desktop_plugin_install_build_approval_retry", "this.installer.approveBuildsAndRetry();",
         "this.primaryFill('approveBuilds'",
         ".enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)",
-        ".opacity(this.installer.canApproveBuilds() && !this.installer.catalogChecking ? 1 : 0.4)",
         ".onHover((isHover: boolean): void => {",
         "this.setHover('approveBuilds', isHover && this.installer.canApproveBuilds() && !this.installer.catalogChecking)",
-        'HoverEffect.None']) && !a.includes('Scroll()') && !a.includes('maxHeight') && !a.includes('fadingEdge') &&
+        'HoverEffect.None']) && !a.includes('? 1 : 0.4)') && !a.includes('? 0.4 : 1)') && !a.includes('Scroll()') && !a.includes('maxHeight') && !a.includes('fadingEdge') &&
         !a.includes('HoverEffect.Auto') && !a.includes('WordBreak.BREAK_ALL');
     },
-    file: 'install', from: ".enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)\n        .opacity(this.installer.canApproveBuilds() && !this.installer.catalogChecking ? 1 : 0.4)",
-    to: ".enabled(!this.installer.catalogChecking).opacity(this.installer.catalogChecking ? 0.4 : 1)"
+    file: 'install', from: ".enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)\n        .onHover((isHover: boolean): void => {",
+    to: ".enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)\n        .opacity(this.installer.canApproveBuilds() && !this.installer.catalogChecking ? 1 : 0.4)\n        .onHover((isHover: boolean): void => {"
   },
   {
     id: 'install-wizard-scroll',

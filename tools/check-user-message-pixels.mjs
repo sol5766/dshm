@@ -82,7 +82,8 @@ function check({ actions, message, plain, rich, theme, maxWidth, attachments }) 
   assert.ok(row.includes('Math.max(this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14, this.slotHeight)'))
   assert.ok(row.includes('.padding({ right: this.questionReplyStyle ? Sp.XS : 0 })'))
   assert.ok(row.includes("this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent"))
-  assert.ok(row.includes('.opacity(this.text.length > 0 ? 1 : 0.4)'), 'empty user text copy must use the 0.4 disabled opacity')
+  assert.ok(row.includes('.enabled(this.text.length > 0)') && !row.includes('.opacity(this.text.length'),
+    'empty user text copy must use native enabled(false) single-layer dim without extra opacity')
   assert.ok(row.includes('this.actionHovered = hovered && this.text.length > 0;'), 'disabled copy must suppress hover background and foreground')
   assert.match(row, /colorFilter\(this\.actionHovered \? \$r\('app\.color\.desktop_surface_label_secondary'\) : \$r\('app\.color\.desktop_surface_label_tertiary'\)\)/)
   assert.ok(row.includes('motionDuration(80,') && row.includes('this.copyMessage();'))
@@ -121,7 +122,7 @@ if (process.argv.includes('--self-test')) {
     ['actions', 'questionReplyStyle ? QUESTION_REPLY_GLYPH_SIDE : this.bodySize + 1;', 'questionReplyStyle ? this.bodySize + 1 : this.bodySize + 1;'],
     ['actions', '.padding({ right: this.questionReplyStyle ? Sp.XS : 0 })', ''],
     ['actions', 'desktop_surface_hover', 'workspace_selection'],
-    ['actions', '.opacity(this.text.length > 0 ? 1 : 0.4)', ''],
+    ['actions', '.enabled(this.text.length > 0)', '.enabled(this.text.length > 0)\n        .opacity(this.text.length > 0 ? 1 : 0.4)'],
     ['actions', 'this.actionHovered = hovered && this.text.length > 0;', 'this.actionHovered = hovered;'],
     ['actions', 'this.pluginActionHeld;', 'false;'],
     ['actions', 'this.actionFocused ||', 'false ||'],

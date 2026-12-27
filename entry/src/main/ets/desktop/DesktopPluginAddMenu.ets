@@ -347,8 +347,7 @@ export struct DesktopPluginAddMenu {
       }.width('100%')
     }.key(id).id(id).width('100%').height(72).padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(Radius.M)
       .enabled(this.rowEnabled(creatorRow))
-      // WebUI `Menu.module.css:282-286` `.item:disabled{opacity:.4}`：禁用行整行（图标/标题/说明）半透明。
-      .opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)
+      // R755：Button 原生 enabled(false) 已是 0.4 禁用档（Menu.module.css .item:disabled），禁止再叠乘 opacity。
       // WebUI `Menu.module.css` `.item:hover/:focus-visible`：hover 与键盘焦点共用同一层 desktop_surface_hover；
       // 关闭系统 hover 灰底（HoverEffect.None），禁用行不亮。
       .backgroundColor((this.hoverRow === id || this.focusRow === id) && this.rowEnabled(creatorRow) ?
@@ -463,8 +462,7 @@ export struct DesktopPluginAddMenu {
         .onHover((isHover: boolean): void => { this.hovered = isHover; })
         .systemMaterial(this.hovered && this.canAdd ? this.addHoverMaterial : this.addMaterial)
         .enabled(this.canAdd)
-        // WebUI `Button.module.css:18-21` `.button:disabled{opacity:.4}`。
-        .opacity(this.canAdd ? 1 : 0.4)
+        // R755：Button 原生 enabled(false) 已是 0.4 禁用档（Button.module.css .button:disabled），禁止再叠乘 opacity。
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_install_add'))
         .onClick((): void => { this.install(); })
@@ -486,8 +484,7 @@ export struct DesktopPluginAddMenu {
         .onHover((isHover: boolean): void => { this.moreHovered = isHover; })
         .systemMaterial(this.moreHovered && this.canAdd ? this.moreHoverMaterial : this.moreMaterial)
         .enabled(this.canAdd)
-        // WebUI `Button.module.css:18-21` `.button:disabled{opacity:.4}`。
-        .opacity(this.canAdd ? 1 : 0.4)
+        // R755：Button 原生 enabled(false) 已是 0.4 禁用档（Button.module.css .button:disabled），禁止再叠乘 opacity。
         .focusBox(desktopFocusBox()).focusOnTouch(false)
         .accessibilityText($r('app.string.desktop_plugin_add_method')).accessibilitySelected(this.open)
         // WebUI `PluginManagerPage.tsx:93`：aria-haspopup="menu" + aria-expanded={open}。

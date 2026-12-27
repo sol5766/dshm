@@ -175,8 +175,7 @@ export struct DesktopQueueDock {
       // QueueDock.module.css:234-238 `.action:hover:not(:disabled)` 取 interactive-bg-hover（desktop_surface_hover）。
       .backgroundColor(this.hoveredAction === key && enabled && !this.working ?
         $r('app.color.desktop_surface_hover') : Color.Transparent)
-      // QueueDock.module.css:245-248 `.action:disabled` opacity .45。
-      .opacity(enabled && !this.working ? 1 : 0.45)
+      // 禁用态仅由 enabled(false) 原生单层灰化，不再叠 .opacity（双重变暗）。
       .onHover((hovered: boolean): void => {
         if (hovered) {
           if (enabled && !this.working) { this.hoveredAction = key; }

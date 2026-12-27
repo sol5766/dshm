@@ -94,11 +94,18 @@ const ALLOW_START = 'Button(this.applicationAllowLabel || $r(\'app.string.deskto
 const ROW_START = 'private WorkspaceRow(entry: DesktopWorkspacePickerEntry, menu: number) {';
 
 function grabMethod(src, name) {
-  const at = src.indexOf('\n  private ' + name + '(');
+  let at = src.indexOf('\n  private ' + name + '(');
+  if (at < 0) at = src.indexOf('\n  ' + name + '(');
   if (at < 0) throw new Error('找不到真实方法：' + name);
   const from = at + 3, lineEnd = src.indexOf('\n', from);
   if (src.slice(from, lineEnd).trimEnd().endsWith('}')) return src.slice(from, lineEnd);
   return src.slice(from, src.indexOf('\n  }', from) + 4);
+}
+function grabField(src, name) {
+  const at = src.indexOf('\n  private readonly ' + name + ' = ');
+  if (at < 0) throw new Error('找不到真实字段：' + name);
+  const from = at + 3, lineEnd = src.indexOf('\n', from);
+  return src.slice(from, lineEnd).trimEnd();
 }
 function checkFocusReplay(model) {
   const errors = [];
@@ -119,7 +126,7 @@ function checkFocusReplay(model) {
       clearTimeout: (id) => { timers.delete(id); },
       $r: (n) => 'r:' + n,
     };
-    const Probe = runInNewContext(stripTypeScriptTypes('class P {\n' + src + '\nsyncAnnouncement() {}\n}\nP'), ctx);
+    const Probe = runInNewContext(stripTypeScriptTypes('class P {\n' + src + '\nsyncAnnouncement() {}\nreleasePopupViewport() {}\n}\nP'), ctx);
     const reset = (patch) => {
       calls = []; throwFocus = false; timers.clear(); now = 0;
       const p = Object.assign(new Probe(), { sessionId: 's', opened: true, pane: 'models', hoverKey: '', focusKey: '', focusTimer: -1, focusToken: 0 }, patch);
@@ -262,8 +269,9 @@ function checkPaneWrapReplay(pane) {
 }
 
 /**
- * R597 弹层宽度回放：真实 DesktopModelPicker.popupWidth 在常规 / 窄窗 / 无宿主窗口 /
- * findWindow 抛错下给出确定数值宽度（root/team 240，models/effort 420，窄窗为视口减 24）。
+ * R597 弹层宽度回放：打开时读一次窗口宽度并订阅 windowSizeChange，关闭/卸载释放；
+ * 渲染期 popupWidth 只读 @State viewportWidth，不再同步查窗口。覆盖 root/team 240、
+ * models/effort 上限 420 与 24 边距、重复渲染不查窗口、缩放实时重排、无宿主/异常回退。
  */
 function checkPopupWidthReplay(model) {
   const errors = [];
@@ -277,48 +285,132 @@ function checkPopupWidthReplay(model) {
         throw new Error('缺少常量：' + required);
       }
     }
-    const method = grabMethod(model, 'popupWidth');
+    const listener = grabField(model, 'viewportChanged');
+    const methods = ['popupWidth', 'readPopupViewport', 'watchPopupViewport', 'releasePopupViewport',
+      'show', 'close', 'aboutToDisappear'].map((n) => grabMethod(model, n)).join('\n');
     let windowPx = 2400;
     let mode = 'ok';
+    let findCalls = 0, rectCalls = 0, onCalls = 0, offCalls = 0;
+    const listenerSet = new Set();
+    const owner = {
+      getWindowProperties: () => {
+        rectCalls += 1;
+        if (mode === 'throwRect') throw new Error('no window rect');
+        return { windowRect: { width: windowPx } };
+      },
+      on: (event, fn) => {
+        if (event !== 'windowSizeChange') throw new Error('监听事件名应为 windowSizeChange：' + event);
+        onCalls += 1;
+        if (mode === 'throwOn') throw new Error('subscribe failed');
+        listenerSet.add(fn);
+      },
+      off: (event, fn) => {
+        if (event !== 'windowSizeChange') throw new Error('解绑事件名应为 windowSizeChange：' + event);
+        offCalls += 1;
+        listenerSet.delete(fn);
+      },
+    };
     const ctx = {
       window: {
         findWindow: () => {
-          if (mode === 'throw') throw new Error('no owner window');
-          return { getWindowProperties: () => ({ windowRect: { width: windowPx } }) };
+          findCalls += 1;
+          if (mode === 'throwWindow') throw new Error('no owner window');
+          return owner;
         },
       },
     };
     const Probe = runInNewContext(stripTypeScriptTypes(
-      consts.join('\n') + '\nclass P {\n' + method + '\n}\nP'), ctx);
-    const probe = (pane, px, nextMode) => {
-      windowPx = px;
-      mode = nextMode ?? 'ok';
-      const p = Object.assign(new Probe(), { pane });
+      consts.join('\n') + '\nclass P {\n' + listener + '\n' + methods +
+      '\nclearRowFeedback() {}\ncancelFocusPending() {}\nselectedModel() { return undefined; }\n' +
+      'updateResults(query) { this.query = query; }\nsyncAnnouncement() {}\nfocusAfterRender() {}\n}\nP'), ctx);
+    const make = (patch) => {
+      const p = Object.assign(new Probe(), {
+        pane: 'models', query: '', opened: false, keyboard: false, chooseVersion: 0,
+        viewportWidth: 0, viewportWindow: undefined, onLoad: () => {},
+      }, patch);
       p.getUIContext = () => ({
         getWindowName: () => (mode === 'noname' ? '' : 'qa-window'),
         px2vp: (value) => value / 2,
       });
-      return p.popupWidth();
+      return p;
     };
     const eq = (label, got, want) => {
       if (got !== want) errors.push(`${label}（实际 ${got}，应为 ${want}）`);
     };
-    for (const [pane, want] of [['root', 240], ['team', 240], ['models', 420], ['effort', 420]]) {
-      eq(`常规视口 ${pane} 宽度`, probe(pane, 2400), want);
+    const resize = (px) => {
+      windowPx = px;
+      for (const fn of listenerSet) fn({ width: px });
+    };
+    // 1) 打开：只查一次窗口并订阅，初始宽度按视口收窄。
+    windowPx = 760; mode = 'ok';
+    const p = make({});
+    p.show(false);
+    eq('打开后 opened', p.opened, true);
+    eq('打开时 findWindow 次数', findCalls, 1);
+    eq('打开时读取窗口属性次数', rectCalls, 1);
+    eq('打开时订阅 windowSizeChange 次数', onCalls, 1);
+    eq('打开后订阅数', listenerSet.size, 1);
+    eq('打开后模型面板宽度（380vp）', p.popupWidth(), 356);
+    eq('渲染 root 宽度（380vp）', (p.pane = 'root', p.popupWidth()), 240);
+    eq('渲染 team 宽度（380vp）', (p.pane = 'team', p.popupWidth()), 240);
+    eq('渲染 effort 宽度（380vp）', (p.pane = 'effort', p.popupWidth()), 356);
+    // 2) 渲染期重复取值（搜索逐字符重绘）：不得再同步查窗口。
+    for (let i = 0; i < 64; i++) { p.pane = i % 2 === 0 ? 'models' : 'effort'; p.popupWidth(); }
+    eq('重复渲染不增加 findWindow 次数', findCalls, 1);
+    eq('重复渲染不增加窗口属性读取次数', rectCalls, 1);
+    // 3) 宽度边界：444/443、264、240、极小视口下限 1；缩放后实时重排。
+    p.pane = 'models';
+    resize(2400); eq('常规视口 models 宽度', p.popupWidth(), 420);
+    resize(888); eq('444vp models 宽度', p.popupWidth(), 420);
+    resize(886); eq('443vp models 宽度', p.popupWidth(), 419);
+    resize(528); eq('264vp models 宽度', p.popupWidth(), 240);
+    resize(480); eq('240vp root 宽度', (p.pane = 'root', p.popupWidth()), 216);
+    eq('240vp models 宽度', (p.pane = 'models', p.popupWidth()), 216);
+    resize(40); eq('20vp 极小视口宽度下限', p.popupWidth(), 1);
+    eq('缩放事件未重新 findWindow', findCalls, 1);
+    if (rectCalls < 2) errors.push('窗口缩放事件未重新读取窗口宽度');
+    // 4) 读取抛错：保留上次值且不外抛。
+    const beforeThrow = p.popupWidth();
+    mode = 'throwRect';
+    let threw = false;
+    try { resize(760); } catch (_) { threw = true; }
+    eq('窗口属性读取抛错不外抛', threw, false);
+    eq('窗口属性读取抛错时保留上次宽度', p.popupWidth(), beforeThrow);
+    mode = 'ok';
+    // 5) 关闭释放订阅并清缓存；重新打开恢复最新尺寸；aboutToDisappear 同样释放。
+    resize(760);
+    p.close(false);
+    eq('close 后 opened', p.opened, false);
+    eq('close 后取消订阅', listenerSet.size, 0);
+    eq('close 后 off 次数', offCalls, 1);
+    eq('close 后视口缓存归零（回退目标宽）', p.popupWidth(), 420);
+    resize(1200);
+    eq('关闭后视口变化不影响缓存', p.viewportWidth, 0);
+    windowPx = 760;
+    p.show(false);
+    eq('重新打开后宽度使用最新视口', p.popupWidth(), 356);
+    eq('重新打开不叠加订阅', listenerSet.size, 1);
+    eq('两次打开合计 findWindow 次数', findCalls, 2);
+    p.show(false);
+    eq('再次 show 切换关闭后取消订阅', listenerSet.size, 0);
+    p.show(false);
+    p.aboutToDisappear();
+    eq('aboutToDisappear 后取消订阅', listenerSet.size, 0);
+    eq('aboutToDisappear 后视口缓存归零', p.viewportWidth, 0);
+    // 6) 无宿主窗口名 / findWindow 抛错 / 订阅抛错：不残留订阅，回退固定目标宽。
+    for (const failMode of ['noname', 'throwWindow', 'throwOn']) {
+      mode = failMode;
+      const fallback = make({});
+      const findBefore = findCalls;
+      let showThrew = false;
+      try { fallback.show(false); } catch (_) { showThrew = true; }
+      eq(`${failMode} 打开不外抛`, showThrew, false);
+      eq(`${failMode} 不残留订阅`, listenerSet.size, 0);
+      if (failMode === 'noname') eq('noname 不查 findWindow', findCalls, findBefore);
+      eq(`${failMode} 回退 root 宽度`, (fallback.pane = 'root', fallback.popupWidth()), 240);
+      eq(`${failMode} 回退 models 宽度`, (fallback.pane = 'models', fallback.popupWidth()), 420);
     }
-    // 视口 1200 → 常规；窄窗 380 → 356；444/443 为 420 上限边界。
-    for (const pane of ['root', 'team', 'models', 'effort']) {
-      const narrow = probe(pane, 760);
-      eq(`窄窗 380vp ${pane} 宽度`, narrow, Math.min(pane === 'root' || pane === 'team' ? 240 : 420, 356));
-    }
-    eq('窄窗边界 444vp models 宽度', probe('models', 888), 420);
-    eq('窄窗边界 443vp models 宽度', probe('models', 886), 419);
-    eq('窄窗 264vp models 宽度', probe('models', 528), 240);
-    eq('窄窗 240vp root 宽度', probe('root', 480), 216);
-    for (const mode of ['noname', 'throw']) {
-      eq(`${mode} 回退 root 宽度`, probe('root', 2400, mode), 240);
-      eq(`${mode} 回退 models 宽度`, probe('models', 2400, mode), 420);
-    }
+    mode = 'ok';
   } catch (err) {
     errors.push('弹层宽度回放无法执行：' + (err && err.message ? err.message : String(err)));
   }
@@ -534,6 +626,9 @@ export function judge(data) {
     !popupBlock.includes('.key(this.pickerKey(\'popup\')).constraintSize(') &&
     !popupBlock.includes("}.key(this.pickerKey('popup')).width('100%')"),
     'Popup 根容器未设显式数值 width（仍仅 constraintSize 上限或使用百分比宽度，子项 100% 会撑出弹层）');
+  need('R597', !/findWindow|getWindowProperties/.test(grabMethod(model, 'popupWidth')) &&
+    !/findWindow|getWindowProperties/.test(popupBlock),
+    'Popup 渲染路径同步查 window.findWindow / getWindowProperties（应改为打开时读取并订阅 windowSizeChange）');
   for (const msg of checkPopupWidthReplay(model)) fails.push(`[R597] ${msg}`);
   need('R574', model.includes("TextInput({ text: this.query, placeholder: $r('app.string.desktop_chat_model_search') })\n" +
       "          .key(this.pickerKey('search')).height(26).layoutWeight(1).fontSize(Fs.CAPTION).lineHeight(MODEL_PICKER_META_LINE).enabled(!this.saving)\n" +
@@ -933,7 +1028,7 @@ export function selfTest(data) {
       name: 'R597 popupWidth 不按视口收窄',
       expect: /\[R597\]/,
       mutate: (d) => ({ model: replaceOnce(d.model,
-        'return Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET));',
+        'return Math.max(1, Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET)));',
         'return target;', 'popup narrow cap') }),
     },
     {
@@ -949,6 +1044,75 @@ export function selfTest(data) {
       mutate: (d) => ({ model: replaceOnce(d.model,
         "const target = this.pane === 'root' || this.pane === 'team' ? MODEL_PICKER_ROOT_WIDTH : MODEL_PICKER_PANE_WIDTH;",
         'const target = MODEL_PICKER_PANE_WIDTH;', 'popup root width') }),
+    },
+    {
+      name: 'R597 渲染期 popupWidth 退回同步查窗口',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'const viewport = this.viewportWidth;',
+        'const viewport = this.getUIContext().px2vp(window.findWindow(this.getUIContext().getWindowName()).getWindowProperties().windowRect.width);', 'popup sync window query') }),
+    },
+    {
+      name: 'R597 show 打开时未开启监听',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        '    this.watchPopupViewport();\n    this.opened = true;',
+        '    this.opened = true;', 'show watch viewport') }),
+    },
+    {
+      name: 'R597 未订阅 windowSizeChange',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "owner.on('windowSizeChange', this.viewportChanged);", '', 'popup size listener') }),
+    },
+    {
+      name: 'R597 打开时未读初始视口',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        '      this.viewportWindow = owner;\n      this.readPopupViewport();\n      owner.on(\'windowSizeChange\', this.viewportChanged);',
+        "      this.viewportWindow = owner;\n      owner.on('windowSizeChange', this.viewportChanged);", 'popup initial viewport read') }),
+    },
+    {
+      name: 'R597 尺寸变化回调未重读视口',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'private readonly viewportChanged = (): void => { this.readPopupViewport(); };',
+        'private readonly viewportChanged = (): void => {};', 'popup size callback') }),
+    },
+    {
+      name: 'R597 关闭未取消订阅',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "    try { owner.off('windowSizeChange', this.viewportChanged); } catch (_) {}", '',
+        'popup release listener') }),
+    },
+    {
+      name: 'R597 关闭未清缓存',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        '    this.viewportWindow = undefined;\n    this.viewportWidth = 0;\n',
+        '    this.viewportWindow = undefined;\n', 'popup release cache') }),
+    },
+    {
+      name: 'R597 极小视口缺下限保护',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'return Math.max(1, Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET)));',
+        'return Math.min(target, Math.floor(viewport - MODEL_PICKER_VIEWPORT_INSET));', 'popup tiny viewport floor') }),
+    },
+    {
+      name: 'R597 无窗口时不回退目标宽度',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'if (!Number.isFinite(viewport) || viewport <= 0) { return target; }',
+        'if (!Number.isFinite(viewport) || viewport <= 0) { return 0; }', 'popup fallback target') }),
+    },
+    {
+      name: 'R597 aboutToDisappear 未释放视口监听',
+      expect: /\[R597\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'aboutToDisappear(): void {\n    this.chooseVersion++;\n    this.cancelFocusPending();\n    this.releasePopupViewport();\n  }',
+        'aboutToDisappear(): void {\n    this.chooseVersion++;\n    this.cancelFocusPending();\n  }', 'popup disappear release') }),
     },
     {
       name: 'FOCUS 旧轮 focusToken 未失效',

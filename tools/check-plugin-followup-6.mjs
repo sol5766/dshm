@@ -3,6 +3,8 @@
 // 用法：node tools/check-plugin-followup-6.mjs [--self-test]
 // 只读；不运行构建/设备。自检注入反例确认每条断言可判红。
 import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import vm from 'node:vm';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,6 +48,342 @@ export function loadSources() {
 }
 
 /** 返回失败断言 id 列表（空 = 通过）。sources 可被自检篡改。 */
+const REOPEN_EVENT_STATE = 'plugin-install-state';
+
+function loadInstallModel(source) {
+  const code = stripTypeScriptTypes(source, { mode: 'strip' })
+    .replace(/^import[\s\S]*?from '[^']+';\n/gm, '')
+    .replace(/@Observed\s*/g, '')
+    .replaceAll('export ', '');
+  const sandbox = {
+    URL,
+    url: { URL: { parseURL: (value) => new URL(value) } },
+    util: (() => { let seq = 0; return { generateRandomUUID: () => 'req-' + (++seq) }; })(),
+    getString: (obj, key) => { const v = obj == null ? undefined : obj[key]; return typeof v === 'string' ? v : undefined; },
+    getBoolean: (obj, key) => { const v = obj == null ? undefined : obj[key]; return typeof v === 'boolean' ? v : undefined; },
+    getNumber: (obj, key) => { const v = obj == null ? undefined : obj[key]; return typeof v === 'number' ? v : undefined; },
+    getField: (obj, key) => obj == null ? undefined : obj[key],
+    getRecord: (obj, key) => { const v = obj == null ? undefined : obj[key]; return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : undefined; },
+    getArray: (obj, key) => { const v = obj == null ? undefined : obj[key]; return Array.isArray(v) ? v : undefined; },
+    isStringArray: (arr) => arr.every((item) => typeof item === 'string'),
+    toStringArray: (arr) => arr.slice(),
+    parseJson: (text) => { try { return JSON.parse(text); } catch (_) { return undefined; } },
+    EVENT_PLUGIN_INSTALL_LOG: 'plugin-install-log',
+    EVENT_PLUGIN_INSTALL_STATE: REOPEN_EVENT_STATE,
+    EVENT_PLUGIN_MANAGER_CHANGED: 'plugin-manager-changed',
+    desktopPluginHostProblem: (result) => ({ text: typeof result?.value?.error?.message === 'string' ? result.value.error.message : '', fallback: undefined }),
+    desktopPluginCompatibility: () => undefined
+  };
+  return vm.runInNewContext(code + '\nDesktopPluginInstall', sandbox);
+}
+
+function reopenHost() {
+  const handlers = new Map();
+  return {
+    on(method, handler) { handlers.set(method, handler); },
+    async call(method, args) { const handler = handlers.get(method); return handler ? handler(args) : { ok: true, value: {} }; }
+  };
+}
+
+/** Behavioral gate: closing the install wizard returns settled phases to idle, keeps pending recovery, and allows a fresh second install. */
+export async function verifyInstallReopen(source) {
+  const Model = loadInstallModel(source);
+  const tick = () => new Promise((done) => setImmediate(done));
+  const applied = (bundle, version) => ({ ok: true, value: { application: 'applied', bundle, version, packageResult: { output: 'ok', logPath: '/log/' + bundle } } });
+  const acceptedInspect = (name) => ({ ok: true, value: { status: 'accepted', name, version: '1.0.0', description: '', kind: 'registry', registry: 'https://registry.npmjs.org/' } });
+  const prepareReview = async (inst, host, spec) => {
+    host.on('pluginManager/inspect', async () => acceptedInspect(spec));
+    inst.offer('', '');
+    inst.spec = spec;
+    await inst.inspect();
+    if (inst.phase !== 'review') throw new Error('R769-prepare-review ' + inst.phase);
+  };
+
+  // 1. Evidence flow: install -> enable -> 完成 -> close -> reopen must not resurrect done; second package installs.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    host.on('pluginManager/installBundle', async () => applied('dsh-continue-button', '0.1.0'));
+    await prepareReview(inst, host, 'dsh-continue-button');
+    await inst.start();
+    if (inst.phase !== 'done' || inst.installedName !== 'dsh-continue-button' || !inst.offersEnable()) throw new Error('R769-first-install');
+    host.on('pluginManager/setBundleEnabled', async () => ({ ok: true, value: { application: 'applied' } }));
+    if (await inst.enable() !== 'dsh-continue-button' || !inst.enabled || inst.offersEnable()) throw new Error('R769-first-enable');
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.spec !== '' || inst.installedName !== '' || inst.enabled ||
+      inst.logPath !== '' || inst.logRuns.length !== 0 || inst.offersEnable()) throw new Error('R769-done-close-reset ' + inst.phase);
+    inst.offer('', '');
+    if (inst.phase !== 'idle') throw new Error('R769-reopen-not-fresh ' + inst.phase);
+    host.on('pluginManager/installBundle', async () => applied('second-plugin', '2.0.0'));
+    await prepareReview(inst, host, 'second-plugin');
+    await inst.start();
+    if (inst.phase !== 'done' || inst.installedName !== 'second-plugin') throw new Error('R769-second-install ' + inst.phase);
+  }
+
+  // 2. Closing while enable is in flight: close wins; a late success refreshes catalog but cannot restore UI or return a highlight.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    host.on('pluginManager/installBundle', async () => applied('dsh-continue-button', '0.1.0'));
+    await prepareReview(inst, host, 'dsh-continue-button');
+    await inst.start();
+    let finishEnable;
+    host.on('pluginManager/setBundleEnabled', () => new Promise((done) => { finishEnable = done; }));
+    const pending = inst.enable();
+    if (!inst.enabling) throw new Error('R769-enable-start');
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.spec !== '' || inst.enabling) throw new Error('R769-enable-close ' + inst.phase);
+    let catalogEvents = 0;
+    const stop = inst.watchCatalog(() => { catalogEvents++; });
+    finishEnable({ ok: true, value: { application: 'applied' } });
+    if (await pending !== '') throw new Error('R769-enable-stale-highlight');
+    if (catalogEvents !== 1) throw new Error('R769-enable-stale-catalog ' + catalogEvents);
+    if (inst.phase !== 'idle' || inst.enabled || inst.installedName !== '') throw new Error('R769-enable-late-resurrect ' + inst.phase);
+    stop();
+  }
+
+  // 2b. Old enable resolves after the user started and enabled a new task: it must keep the new `enabling`
+  // guard, leave the new task's fields alone, refresh catalog once, and never dispatch a duplicate enable.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    const enableResolvers = [];
+    let enableCalls = 0;
+    host.on('pluginManager/setBundleEnabled', () => {
+      enableCalls++;
+      return new Promise((done) => { enableResolvers.push(done); });
+    });
+    host.on('pluginManager/installBundle', async (args) => applied(args.spec, '1.0.0'));
+    await prepareReview(inst, host, 'first-plugin');
+    await inst.start();
+    const oldEnable = inst.enable();
+    if (!inst.enabling || enableCalls !== 1) throw new Error('R769-race-old-start');
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.enabling) throw new Error('R769-race-close');
+    await prepareReview(inst, host, 'second-plugin');
+    await inst.start();
+    if (inst.phase !== 'done' || inst.installedName !== 'second-plugin') throw new Error('R769-race-new-install ' + inst.phase);
+    const newEnable = inst.enable();
+    if (!inst.enabling || enableCalls !== 2) throw new Error('R769-race-new-enable');
+    let catalogEvents = 0;
+    const stop = inst.watchCatalog(() => { catalogEvents++; });
+    enableResolvers[0]({ ok: true, value: { application: 'applied' } });
+    if (await oldEnable !== '') throw new Error('R769-race-old-result');
+    if (!inst.enabling || inst.phase !== 'done' || inst.installedName !== 'second-plugin' || inst.enabled ||
+      inst.spec !== 'second-plugin') throw new Error('R769-race-old-clobber ' + inst.enabling + ' ' + inst.phase + ' ' + inst.installedName);
+    if (catalogEvents !== 1) throw new Error('R769-race-old-catalog ' + catalogEvents);
+    // reset/edit/offer are still blocked by the new task's in-flight enable.
+    inst.reset();
+    inst.offer('third-plugin', '');
+    if (inst.enabling !== true || inst.phase !== 'done' || inst.spec !== 'second-plugin' ||
+      inst.installedName !== 'second-plugin') throw new Error('R769-race-reset-guard');
+    enableResolvers[1]({ ok: true, value: { application: 'applied' } });
+    if (await newEnable !== 'second-plugin') throw new Error('R769-race-new-result');
+    if (inst.enabling || !inst.enabled || inst.phase !== 'done' || inst.installedName !== 'second-plugin') throw new Error('R769-race-new-apply');
+    if (enableCalls !== 2 || catalogEvents !== 2) throw new Error('R769-race-duplicate ' + enableCalls + ' ' + catalogEvents);
+    stop();
+  }
+
+  // 2c. Bundled offer: a background row read that settles after close must not clear a new task's enabling;
+  // a live row change revokes the offer and returns to idle without dispatching setBundleEnabled.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    const bundleRow = (version) => ({ name: 'shipped-plugin', availability: 'installation', optional: true,
+      listedByDefault: false, enabled: false, version, description: '', source: 'bundled' });
+    let releaseRead;
+    host.on('pluginManager/listBundles', () => new Promise((done) => { releaseRead = done; }));
+    inst.offer('', '');
+    inst.spec = 'shipped-plugin';
+    const inspecting = inst.inspect();
+    releaseRead({ ok: true, value: [bundleRow('0.1.0')] });
+    await inspecting;
+    if (inst.phase !== 'done' || !inst.bundled || inst.installedName !== 'shipped-plugin') throw new Error('R769-bundled-prepare ' + inst.phase);
+    let enableCalls = 0;
+    const enableResolvers = [];
+    host.on('pluginManager/setBundleEnabled', () => {
+      enableCalls++;
+      return new Promise((done) => { enableResolvers.push(done); });
+    });
+    let releaseConfirm;
+    host.on('pluginManager/listBundles', () => new Promise((done) => { releaseConfirm = done; }));
+    const oldEnable = inst.enable();
+    if (!inst.enabling) throw new Error('R769-bundled-enable-start');
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.enabling) throw new Error('R769-bundled-close');
+    host.on('pluginManager/listBundles', async () => ({ ok: true, value: [] }));
+    host.on('pluginManager/installBundle', async (args) => applied(args.spec, '2.0.0'));
+    await prepareReview(inst, host, 'second-plugin');
+    await inst.start();
+    const newEnable = inst.enable();
+    if (!inst.enabling || enableCalls !== 1) throw new Error('R769-bundled-new-enable');
+    releaseConfirm({ ok: true, value: [bundleRow('0.1.0')] });
+    if (await oldEnable !== '') throw new Error('R769-bundled-stale-result');
+    if (!inst.enabling || inst.phase !== 'done' || inst.installedName !== 'second-plugin' || enableCalls !== 1) {
+      throw new Error('R769-bundled-stale-clobber ' + inst.enabling + ' ' + inst.phase + ' ' + enableCalls);
+    }
+    enableResolvers[0]({ ok: true, value: { application: 'applied' } });
+    if (await newEnable !== 'second-plugin' || inst.enabled !== true || inst.enabling) throw new Error('R769-bundled-new-apply');
+    inst.closeInspection();
+
+    const host2 = reopenHost();
+    const inst2 = new Model(host2);
+    host2.on('pluginManager/listBundles', async () => ({ ok: true, value: [bundleRow('0.1.0')] }));
+    inst2.offer('', '');
+    inst2.spec = 'shipped-plugin';
+    await inst2.inspect();
+    if (inst2.phase !== 'done' || !inst2.bundled) throw new Error('R769-bundled-revoke-prepare ' + inst2.phase);
+    let revokedEnableCalls = 0;
+    host2.on('pluginManager/setBundleEnabled', async () => { revokedEnableCalls++; return { ok: true, value: { application: 'applied' } }; });
+    host2.on('pluginManager/listBundles', async () => ({ ok: true, value: [bundleRow('0.2.0')] }));
+    if (await inst2.enable() !== '') throw new Error('R769-bundled-revoke-result');
+    if (inst2.phase !== 'idle' || inst2.installedName !== '' || inst2.enabling || inst2.bundleNotice !== 'changed' ||
+      revokedEnableCalls !== 0) throw new Error('R769-bundled-revoke ' + inst2.phase + ' ' + inst2.bundleNotice);
+    host2.on('pluginManager/installBundle', async (args) => applied(args.spec, '1.0.0'));
+    host2.on('pluginManager/listBundles', async () => ({ ok: true, value: [] }));
+    await prepareReview(inst2, host2, 'after-revoke');
+    await inst2.start();
+    if (inst2.phase !== 'done' || inst2.installedName !== 'after-revoke') throw new Error('R769-bundled-revoke-fresh ' + inst2.phase);
+  }
+
+  // 3. Failed stays retryable while open; closing resets failure state for a fresh wizard.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    const failure = { ok: true, value: { application: 'failed', failedAt: 'registry', packageResult: { kind: 'network' }, error: { message: 'boom' } } };
+    host.on('pluginManager/installBundle', async () => failure);
+    await prepareReview(inst, host, 'bad-plugin');
+    await inst.start();
+    if (inst.phase !== 'failed' || !inst.hasProblem() || !inst.canChangeFailedRegistry()) throw new Error('R769-failed-open ' + inst.phase + ' ' + inst.canChangeFailedRegistry());
+    inst.retry();
+    if (inst.phase !== 'idle' || inst.spec !== 'bad-plugin' || inst.hasProblem()) throw new Error('R769-failed-retry ' + inst.phase);
+    inst.spec = 'bad-plugin';
+    await inst.inspect();
+    await inst.start();
+    if (inst.phase !== 'failed') throw new Error('R769-failed-again');
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.spec !== '' || inst.failureKind !== '' || inst.problem !== '' || inst.hasProblem()) throw new Error('R769-failed-close-reset ' + inst.phase);
+  }
+
+  // 4. Pending installation survives close for recovery/logs; it resets only once settled and closed.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    let release;
+    let requestId = '';
+    host.on('pluginManager/installBundle', (args) => { requestId = args.options.requestId; return new Promise((done) => { release = done; }); });
+    await prepareReview(inst, host, 'slow-plugin');
+    const running = inst.start();
+    await tick();
+    if (inst.phase !== 'starting' || !inst.canCancel()) throw new Error('R769-pending-start ' + inst.phase);
+    inst.closeInspection();
+    if (inst.phase !== 'starting' || inst.spec !== 'slow-plugin' || !inst.canCancel()) throw new Error('R769-pending-preserved ' + inst.phase);
+    inst.observe({ event: REOPEN_EVENT_STATE, args: [{ requestId, phase: 'installing', attempt: { index: 1, total: 2, registry: 'https://registry.npmjs.org/' } }] });
+    if (inst.phase !== 'running' || inst.tried !== '1 / 2  https://registry.npmjs.org/') throw new Error('R769-pending-running ' + inst.phase);
+    inst.observe({ event: REOPEN_EVENT_STATE, args: [{ requestId, phase: 'applying' }] });
+    inst.closeInspection();
+    if (inst.phase !== 'applying' || inst.tried !== '1 / 2  https://registry.npmjs.org/') throw new Error('R769-applying-preserved ' + inst.phase);
+    let catalogEvents = 0;
+    const stop = inst.watchCatalog(() => { catalogEvents++; });
+    release({ ok: true, value: { application: 'applied', bundle: 'slow-plugin', version: '1.0.0', packageResult: { output: 'ok' } } });
+    await running;
+    if (inst.phase !== 'done' || inst.installedName !== 'slow-plugin') throw new Error('R769-pending-settle ' + inst.phase);
+    if (catalogEvents !== 1) throw new Error('R769-pending-settle-catalog ' + catalogEvents);
+    stop();
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.spec !== '' || inst.tried !== '' || inst.installedName !== '') throw new Error('R769-settled-close-reset ' + inst.phase);
+  }
+
+  // 5. Cancelled and unknown terminal states reset on close.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    let release;
+    host.on('pluginManager/installBundle', () => new Promise((done) => { release = done; }));
+    host.on('pluginManager/cancelInstall', async () => ({ ok: true, value: { status: 'cancelled' } }));
+    await prepareReview(inst, host, 'cancel-plugin');
+    const running = inst.start();
+    await tick();
+    await inst.cancel();
+    if (inst.phase !== 'cancelled') throw new Error('R769-cancelled ' + inst.phase);
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.spec !== '') throw new Error('R769-cancelled-close-reset ' + inst.phase);
+    release({ ok: true, value: { application: 'cancelled' } });
+    await running;
+    if (inst.phase !== 'idle') throw new Error('R769-cancelled-late');
+
+    const host2 = reopenHost();
+    const inst2 = new Model(host2);
+    host2.on('pluginManager/installBundle', async () => ({ ok: false, error: { code: 'E', message: 'lost' } }));
+    host2.on('pluginManager/waitForInstall', async () => ({ ok: true, value: {} }));
+    await prepareReview(inst2, host2, 'lost-plugin');
+    await inst2.start();
+    await tick();
+    if (inst2.phase !== 'unknown') throw new Error('R769-unknown ' + inst2.phase);
+    inst2.closeInspection();
+    if (inst2.phase !== 'idle' || inst2.spec !== '' || inst2.hasProblem()) throw new Error('R769-unknown-close-reset ' + inst2.phase);
+  }
+
+  // 6. Catalog done close preserves only unconsumed one-shot notifications; consumed ones stay gone,
+  // new-task reset still clears them, and a stale close cannot restore an older epoch over a newer task.
+  {
+    const host = reopenHost();
+    const inst = new Model(host);
+    const catalogTarget = (name) => ({ name, spec: name + '@1.0.0', version: '1.0.0', description: '' });
+    host.on('pluginManager/installBundle', async (args) => applied(args.spec.split('@')[0], '1.0.0'));
+    const runCatalog = async (name) => {
+      inst.installCatalogTarget(catalogTarget(name));
+      await tick(); await tick();
+      if (inst.phase !== 'done' || inst.installedName !== name) throw new Error('R771-catalog-settle ' + name + ' ' + inst.phase);
+    };
+
+    // Both unconsumed: closeInspection leaves them for the pane's updateActivation / highlight consumption.
+    await runCatalog('catalog-a');
+    inst.closeInspection();
+    if (inst.phase !== 'idle' || inst.spec !== '' || inst.installedName !== '') throw new Error('R771-catalog-close-reset ' + inst.phase);
+    if (inst.takeHighlight() !== 'catalog-a') throw new Error('R771-catalog-close-highlight');
+    if (inst.takeCatalogActivation() !== 'catalog-a') throw new Error('R771-catalog-close-activation');
+    if (inst.takeHighlight() !== '' || inst.takeCatalogActivation() !== '') throw new Error('R771-catalog-consumed');
+
+    // Highlight consumed before close: only activation survives; close never revives highlight.
+    await runCatalog('catalog-b');
+    if (inst.takeHighlight() !== 'catalog-b') throw new Error('R771-catalog-prehighlight');
+    inst.closeInspection();
+    if (inst.takeHighlight() !== '') throw new Error('R771-catalog-highlight-revived');
+    if (inst.takeCatalogActivation() !== 'catalog-b') throw new Error('R771-catalog-activation-kept');
+
+    // Both consumed before close: close leaves nothing behind.
+    await runCatalog('catalog-c');
+    if (inst.takeHighlight() !== 'catalog-c' || inst.takeCatalogActivation() !== 'catalog-c') throw new Error('R771-catalog-consume-both');
+    inst.closeInspection();
+    if (inst.takeHighlight() !== '' || inst.takeCatalogActivation() !== '') throw new Error('R771-catalog-close-revive');
+
+    // New tasks' reset still clears preserved notifications (offer reset and direct reset).
+    await runCatalog('catalog-d');
+    inst.closeInspection();
+    inst.offer('fresh-spec', '');
+    if (inst.takeHighlight() !== '' || inst.takeCatalogActivation() !== '') throw new Error('R771-catalog-offer-reset');
+    inst.reset();
+    await runCatalog('catalog-e');
+    inst.reset();
+    if (inst.phase !== 'idle' || inst.takeHighlight() !== '' || inst.takeCatalogActivation() !== '') throw new Error('R771-catalog-direct-reset');
+
+    // Old epoch: a newer catalog task owns the pending notifications; a late close of the old dialog
+    // keeps only the new task's values, and a non-catalog follow-up never resurrects the old ones.
+    await runCatalog('catalog-old');
+    await runCatalog('catalog-new');
+    inst.closeInspection();
+    if (inst.takeHighlight() !== 'catalog-new') throw new Error('R771-catalog-stale-close-highlight');
+    if (inst.takeCatalogActivation() !== 'catalog-new') throw new Error('R771-catalog-stale-close-activation');
+    host.on('pluginManager/installBundle', async (args) => applied(args.spec, '1.0.0'));
+    await prepareReview(inst, host, 'plain-plugin');
+    await inst.start();
+    if (inst.phase !== 'done' || inst.installedName !== 'plain-plugin') throw new Error('R771-catalog-plain-settle ' + inst.phase);
+    inst.closeInspection();
+    if (inst.takeHighlight() !== '' || inst.takeCatalogActivation() !== '') throw new Error('R771-catalog-old-resurrect');
+  }
+}
+
 export function verifyAll(s) {
   const failed = [];
   const need = (id, source, needles) => {
@@ -268,7 +606,7 @@ export function verifyAll(s) {
       "backgroundColor(this.primaryFill('enable'",
       "backgroundColor(this.primaryFill('done'",
       "backgroundColor(this.primaryFill('mirror'",
-      '.opacity(this.installer.catalogChecking ? 0.4 : 1)',
+      '.enabled(!this.installer.catalogChecking)',
       'hoverEffect(HoverEffect.None)'
     ]));
 
@@ -300,6 +638,22 @@ export function verifyAll(s) {
   ]);
   expect('VIS-highlight-no-layout-border',
     !s.pane.includes('width: 2, color: this.highlightName === row.id'));
+
+  // R754：禁用钮仅保留 enabled(false) 原生单层灰化；同条件再叠 .opacity(...0.4) 会双重变暗（r745 实测 0.157）。
+  const doubleDim = /\.opacity\((?!item\.enabled !== false)[^\n]*\?(?: 1 : 0\.4| 0\.4 : 1)\)/; // 菜单行 item 契约不在本轮范围
+  expect('VIS-disabled-single-layer',
+    hasAll(s.installDialog, [
+      '.enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)',
+      ".enabled(this.installer.phase === 'idle' && this.installer.spec.trim().length > 0)",
+      '.enabled(!this.installer.catalogChecking)', '.enabled(this.installer.canCancel())',
+      '.enabled(!this.installer.enabling)', '.focusBox(desktopFocusBox()).focusOnTouch(false)'
+    ]) && !doubleDim.test(s.installDialog) &&
+    hasAll(s.pane, [
+      '.enabled(this.refreshEnabled())', '.enabled(!this.catalogBusy || this.catalogLoaded)',
+      '.enabled(!this.busy && this.sources.length > 0)',
+      "row.removable && !this.busy && !this.installer.busy() && this.maintenance.phase !== 'running'",
+      'desktopPluginDiscoverRetry'
+    ]) && !doubleDim.test(s.pane));
 
   // ---------- VIS #12 组件行标题 chevron 入口 ----------
   expect('VIS-component-title-entry',
@@ -427,10 +781,36 @@ export function verifyAll(s) {
   return failed;
 }
 
-function selfTest() {
+async function selfTest() {
   const problems = [];
   const base = loadSources();
-  if (verifyAll(base).length) problems.push('真实工作树不通过：' + verifyAll(base).join(','));
+  if (verifyAll(base).length) problems.push('真实工作树不通过：' + verifyAll(base).join(',') + '');
+  try { await verifyInstallReopen(base.install); } catch (error) { problems.push('R769 行为自检不通过：' + error.message); }
+  const reopenMutations = [
+    ['done-close-reset', "if (this.phase === 'done' || this.phase === 'failed' || this.phase === 'cancelled' ||",
+      "if (this.phase === 'failed' || this.phase === 'cancelled' ||"],
+    ['pending-preserved', "    if (this.phase === 'done' || this.phase === 'failed' || this.phase === 'cancelled' ||\n      this.phase === 'unknown') {\n      // The pane consumes",
+      "    if (this.phase !== 'idle') {\n      this.phase = 'idle';\n      // The pane consumes"],
+    ['enable-close-epoch', 'if (this.inspection !== epoch) {', 'if (false) {'],
+    ['enable-stale-clears-new',
+      "    if (this.inspection !== epoch) {\n      if (applied) { this.catalogChanged(); }\n      return '';\n    }\n    this.enabling = false;",
+      "    this.enabling = false;\n    if (this.inspection !== epoch) {\n      return applied ? name : '';\n    }"],
+    ['enable-stale-catalog', 'if (applied) { this.catalogChanged(); }', ''],
+    ['catalog-close-keep-activation', '      this.catalogActivation = keepActivation;', "      this.catalogActivation = '';"],
+    ['catalog-close-keep-highlight', '      this.highlightBundle = keepHighlight;', "      this.highlightBundle = '';"],
+    ['catalog-reset-clears', "    this.catalogSelection = false;\n    this.catalogActivation = '';\n    this.highlightBundle = '';",
+      '    this.catalogSelection = false;'],
+    ['catalog-take-activation-clears', '    const pending = this.catalogActivation;\n    this.catalogActivation = \'\';\n    return pending;',
+      '    const pending = this.catalogActivation;\n    return pending;'],
+    ['catalog-take-highlight-clears', '    const pending = this.highlightBundle;\n    this.highlightBundle = \'\';\n    return pending;',
+      '    const pending = this.highlightBundle;\n    return pending;']
+  ];
+  for (const [name, from, to] of reopenMutations) {
+    if (!base.install.includes(from)) { problems.push('R769 变异体锚点缺失 ' + name); continue; }
+    let rejected = false;
+    try { await verifyInstallReopen(base.install.replace(from, to)); } catch (_) { rejected = true; }
+    if (!rejected) problems.push('R769 自检反例未命中 ' + name);
+  }
   const mutations = [
     ['G-01-result-step-install', (s) => { s.maintenance = s.maintenance.replace("this.resultStep === 'install'", "this.resultStep === 'installing'"); }],
     ['G-07-announced-steps-model', (s) => { s.maintenance = s.maintenance.replace('this.announcedSteps = this.announcedSteps.concat([announced]);', ''); }],
@@ -477,6 +857,9 @@ function selfTest() {
     ['VIS-basic-settings-touch', (s) => { s.pane = s.pane.replace('.onClick((): void => { this.openSettingsDetail(scope); })', '.onClick((): void => {})'); }],
     ['D10-native-surface', (s) => { s.nativeSurface = s.nativeSurface.replace("desktop_settings_nav_selected", "sys.color.brand"); }],
     ['D10-cordis', (s) => { s.cordisControl = s.cordisControl.replace("return $r('app.color.desktop_state_business_primary');", "return $r('sys.color.brand');"); }],
+    ['VIS-disabled-single-layer', (s) => { s.installDialog = s.installDialog.replace('.enabled(this.installer.canCancel())\n', '.enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)\n'); }],
+    ['VIS-disabled-single-layer', (s) => { s.pane = s.pane.replace('.enabled(this.refreshEnabled())\n', '.enabled(this.refreshEnabled())\n          .opacity(this.refreshEnabled() ? 1 : 0.4)\n'); }],
+    ['VIS-disabled-single-layer', (s) => { s.pane = s.pane.replace('.enabled(!this.catalogBusy || this.catalogLoaded)\n', '.enabled(!this.catalogBusy || this.catalogLoaded)\n              .opacity(!this.catalogBusy || this.catalogLoaded ? 1 : 0.4)\n'); }],
     ['RES-r11-key-parity', (s) => { delete s.r11En.desktop_plugin_install_cancel_short; }],
     ['RES-r11-en-no-cjk', (s) => { s.r11En.desktop_plugin_install_cancel_short = '取消'; }]
   ];
@@ -492,9 +875,9 @@ function selfTest() {
   return problems;
 }
 
-function main() {
+async function main() {
   if (process.argv.includes('--self-test')) {
-    const problems = selfTest();
+    const problems = await selfTest();
     if (problems.length) {
       console.error('❌ 插件 follow-up 6 门禁自检失败：\n' + problems.map((p) => '  - ' + p).join('\n'));
       process.exit(1);
@@ -502,7 +885,9 @@ function main() {
     console.log('✅ 插件 follow-up 6 门禁自检通过：全部断言反例均可判红，真实工作树通过。');
     return;
   }
-  const failures = verifyAll(loadSources());
+  const sources = loadSources();
+  const failures = verifyAll(sources);
+  try { await verifyInstallReopen(sources.install); } catch (error) { failures.push('R769-reopen-behavior: ' + error.message); }
   if (failures.length) {
     console.error(`❌ 插件 follow-up 6 门禁失败（${failures.length} 项）：\n` + failures.map((f) => '  ✗ ' + f).join('\n'));
     process.exit(1);

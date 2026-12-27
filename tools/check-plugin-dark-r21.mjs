@@ -1299,8 +1299,9 @@ export function judge(t) {
         'addMenu 弹层行：须 HoverEffect.None（关闭系统灰底）');
       need(row.includes('.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)'),
         'addMenu 弹层行：R400 无蓝环，焦点环必须零描边（仅用填充表示键盘焦点）');
-      need(row.includes('.opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)'),
-        'addMenu 弹层行：禁用行应整行 opacity 0.4（Menu.module.css .item:disabled）');
+      need(row.includes('.enabled(this.rowEnabled(creatorRow))') &&
+        !row.includes('.opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)'),
+        'addMenu 弹层行：禁用行只靠 Button 原生 enabled(false) 单层 0.4（Menu.module.css .item:disabled），禁止再叠乘 opacity(0.4)');
       need(row.includes('this.focusRowEnter(id, this.rowEnabled(creatorRow))') && row.includes('this.focusRowLeave(id)'),
         'addMenu 弹层行：键盘焦点 wash 须走模态门控 helper');
       need(s.includes('private noteKeyboardNavigation(): void {') && s.includes('private popupKey(event: KeyEvent): boolean {') &&
@@ -1312,8 +1313,8 @@ export function judge(t) {
         s.includes('private moveNativeRowFocusEdge(') && s.includes('private contributionsPresent(): boolean {') &&
         s.includes('Number(area.height) > 0') && s.includes('KEYCODE_MOVE_HOME') && s.includes('KEYCODE_MOVE_END'),
         'addMenu 弹层：方向键 / Home / End 须按真实贡献内容高度决定环绕或放行，不锁死不抢 ArkWeb');
-      const splitOpacity = (s.match(/\.opacity\(this\.canAdd \? 1 : 0\.4\)/g) ?? []).length;
-      need(splitOpacity === 2, 'addMenu：split 两段禁用时各应 opacity 0.4（Button.module.css .button:disabled）');
+      need((s.match(/\.enabled\(this\.canAdd\)/g) ?? []).length === 2 && !s.includes('.opacity(this.canAdd ? 1 : 0.4)'),
+        'addMenu：split 两段禁用只靠 Button 原生 enabled(false) 单层 0.4（Button.module.css .button:disabled），禁止再叠乘 opacity(0.4)');
       need(row.includes('.accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))') &&
         row.includes('if (creatorRow) { this.create(); }') && row.includes('this.install();'),
         'addMenu 弹层行：读屏/点击动作回退');
@@ -1853,12 +1854,12 @@ if (process.argv.includes('--self-test')) {
       'desktop_surface_label_primary', 'desktop_surface_label_secondary')), /标题色/],
     ['pane 基础设置卡行间距回退', PANE, (t) => mutateBasicSettingsCard(t, (b) => b.replace(
       'Column({ space: 2 })', 'Column({ space: 8 })')), /行间距/],
-    ['AddMenu 禁用行丢透明度', A, (t) => mutateMenuRow(t, (r) => r.replace(
-      '.opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)', '')), /禁用行/],
+    ['AddMenu 禁用行再叠 opacity(0.4)', A, (t) => mutateMenuRow(t, (r) => r.replace(
+      '.enabled(this.rowEnabled(creatorRow))', '.enabled(this.rowEnabled(creatorRow))\n      .opacity(this.rowEnabled(creatorRow) ? 1 : 0.4)')), /禁用行|opacity/],
     ['AddMenu 焦点 wash 不看键盘模态', A, (t) => mutateMenuRow(t, (r) => r.replace(
       'this.focusRowEnter(id, this.rowEnabled(creatorRow))', 'this.focusRow = id;')), /模态门控/],
     ['AddMenu 按键不切键盘模态', A, (t) => t.replaceAll('this.noteKeyboardNavigation();', '').replaceAll('this.noteKeyboardNavigation(); ', ''), /键盘模态/],
-    ['AddMenu split 丢禁用透明度', A, (t) => t.replaceAll('.opacity(this.canAdd ? 1 : 0.4)', ''), /split/],
+    ['AddMenu split 再叠禁用 opacity(0.4)', A, (t) => t.replaceAll('.enabled(this.canAdd)', '.enabled(this.canAdd)\n        .opacity(this.canAdd ? 1 : 0.4)'), /split|opacity/],
     ['AddMenu 焦点模态回放变异', A, (t) => t.replace(
       'this.focusedRowKey = id;\n    this.lastNativeRowKey = id;\n    if (this.keyboard) { this.focusRow = id; }',
       'this.focusedRowKey = id;\n    this.lastNativeRowKey = id;\n    this.focusRow = id;'), /离线回放：.*键盘/],

@@ -206,7 +206,7 @@ function judge(t) {
       [".key('desktopPluginInstallRecover').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })", 'recover sm outline + footAction h32/r12'],
       [".key('desktopPluginInstallCancel').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })", 'cancel sm outline + footAction'],
       [".backgroundColor(this.hoverKey === 'cancelRun' && this.installer.canCancel() ?\n            $r('app.color.desktop_surface_hover') : Color.Transparent)", 'cancel hover'],
-      [".enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)", 'cancel 禁用 0.4'],
+      [".enabled(this.installer.canCancel())\n          .onHover", 'cancel 禁用仅 enabled 原生单层灰化'],
       [".key('desktopPluginInstallChangeRegistry').height(32).borderRadius(Radius.M).padding({ left: 10, right: 10 })", 'changeRegistry sm outline'],
       [".backgroundColor(this.hoverKey === 'changeRegistry' ? $r('app.color.desktop_surface_hover') : Color.Transparent)", 'changeRegistry hover']
     ]) {
@@ -236,9 +236,9 @@ function judge(t) {
       ]) {
         if (!btn.includes(needle)) problems.push(`✗ plugins: 刷新钮 ${label}（#11）`);
       }
-      // 禁用 0.4：enabled 与 opacity 同一按钮链上相邻，缩进随嵌套层级变动，只允许空白字符分隔。
-      if (!/\.enabled\(this\.refreshEnabled\(\)\)\s*\.opacity\(this\.refreshEnabled\(\) \? 1 : 0\.4\)/.test(btn)) {
-        problems.push('✗ plugins: 刷新钮 禁用 0.4（#11）');
+      // 禁用态只保留 enabled 的 ArkUI 原生单层灰化：再叠 .opacity(...0.4) 会双重变暗。
+      if (!/\.enabled\(this\.refreshEnabled\(\)\)(?!\s*\.opacity\([^\n]*0\.4\))/.test(btn)) {
+        problems.push('✗ plugins: 刷新钮 禁用单层（#11）');
       }
     }
   }
@@ -446,10 +446,10 @@ function selfTest() {
     ['maintenance', (t) => t.replace(".backgroundColor($r('app.color.desktop_state_error_primary'))", ".backgroundColor($r('app.color.desktop_state_business_primary'))"), /confirm error 实底/],
     ['maintenance', (t) => t.replace(".border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })", ".border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })"), /outline 0\.5 l3/],
     ['install', (t) => t.replace(".borderRadius(Radius.M)\n        .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))", ".borderRadius(Radius.S)\n        .fontSize(Fs.SECONDARY).fontColor($r('sys.color.font_primary'))"), /关闭钮 md outline/],
-    ['install', (t) => t.replace(".enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)", ".enabled(this.installer.canCancel())"), /cancel 禁用 0\.4/],
+    ['install', (t) => t.replace(".enabled(this.installer.canCancel())\n", ".enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)\n"), /cancel 禁用仅 enabled/],
     ['plugins', (t) => t.replace(".onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", ""), /刷新钮 受控 hover/],
-    ['plugins', (t) => t.replace(".opacity(this.refreshEnabled() ? 1 : 0.4)", ""), /刷新钮 禁用 0\.4/],
-    ['plugins', (t) => t.replace(".opacity(this.refreshEnabled() ? 1 : 0.4)", ".opacity(this.refreshEnabled() ? 1 : 0.5)"), /刷新钮 禁用 0\.4/],
+    ['plugins', (t) => t.replace(".enabled(this.refreshEnabled())\n", ".enabled(this.refreshEnabled())\n          .opacity(this.refreshEnabled() ? 1 : 0.4)\n"), /刷新钮 禁用单层/],
+    ['plugins', (t) => t.replace(".enabled(this.refreshEnabled())\n", ".enabled(this.refreshEnabled()).opacity(this.refreshEnabled() ? 1 : 0.4)\n"), /刷新钮 禁用单层/],
     ['cot', (t) => t.replace('{ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL }).key(\'desktopCotTranslationSave\')', '{ buttonStyle: ButtonStyleMode.EMPHASIZED }).key(\'desktopCotTranslationSave\')'), /Cot 保存钮不得再用 EMPHASIZED/],
     ['cot', (t) => t.replace(".enabled(this.canSave()).opacity(this.canSave() ? 1 : 0.4)", ".enabled(this.canSave())"), /cot: 禁用 0\.4/],
     ['connector', (t) => t.replace("Button(action.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })", "Button(action.label, { buttonStyle: action.variant === 'primary' ? ButtonStyleMode.EMPHASIZED : ButtonStyleMode.TEXTUAL })"), /Connector 主操作不得再用 EMPHASIZED/],

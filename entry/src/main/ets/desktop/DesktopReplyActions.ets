@@ -331,8 +331,7 @@ export struct DesktopReplyActions {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       this.Icon(this.selected(rating) ? activeIcon : icon, keyPrefix, this.selected(rating))
     }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).enabled(this.rateEnabled()).focusOnTouch(false).focusBox(desktopFocusBox())
-      // MessageFeedbackActions.module.css:32-35 `.action:disabled { opacity: 0.4 }`，不依赖系统默认禁用透明度。
-      .opacity(this.rateEnabled() ? 1 : 0.4)
+      // MessageFeedbackActions.module.css:32-35 `.action:disabled { opacity: 0.4 }`；enabled(false) 已做原生单层灰化，不再叠 opacity。
       .key(keyPrefix + (this.selected(rating) ? 'Active-' : '-') + this.messageId)
       .accessibilityText(this.selected(rating) ? $r('app.string.desktop_reply_rating_remove') : label)
       .accessibilitySelected(this.selected(rating))
@@ -372,7 +371,6 @@ export struct DesktopReplyActions {
         this.Icon(this.reading ? $r('app.media.dsh_cordis_stop_fill') : $r('app.media.dsh_reply_read_aloud'), 'read', false)
       }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .enabled(this.readEnabled())
-        .opacity(this.readEnabled() ? 1 : 0.4)
         .key('desktopReplyReadAloud-' + this.messageId)
         .backgroundColor(this.actionBackground('read'))
         .accessibilityText(this.reading ? $r('app.string.desktop_reply_stop_reading') : $r('app.string.desktop_reply_read_aloud'))
@@ -384,7 +382,6 @@ export struct DesktopReplyActions {
         this.Icon($r('app.media.dsh_reply_share'), 'share', false)
       }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
         .enabled(this.shareEnabled())
-        .opacity(this.shareEnabled() ? 1 : 0.4)
         .key('desktopReplyShare-' + this.messageId)
         .backgroundColor(this.actionBackground('share'))
         .accessibilityText($r('app.string.desktop_reply_share'))
@@ -412,8 +409,9 @@ export struct DesktopReplyActions {
           this.Icon($r('app.media.dsh_session_branch_outline'), 'fork', false)
         }.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).stateEffect(false).borderRadius(Radius.S).focusOnTouch(false).focusBox(desktopFocusBox())
           .enabled(!this.forking).key('desktopReplyFork-' + this.messageId)
-          .opacity(this.canFork && !this.forking ? 1 : 0.4)
-          // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）。
+          // WebUI 的 [data-unavailable]（透明度 0.4）悬停时不换底色（MessageIconActions.module.css:97）；
+          // busy 的 forking 由 enabled(false) 原生单层灰化，不再叠 0.4。
+          .opacity(this.canFork || this.forking ? 1 : 0.4)
           .backgroundColor(this.actionBackground('fork'))
           .accessibilityText(this.forkHintText())
           .onHover((hovered: boolean): void => {

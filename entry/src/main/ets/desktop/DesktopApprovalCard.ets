@@ -73,11 +73,7 @@ export struct DesktopApprovalCard {
     return this.requestId.length > 0 && !this.submitting;
   }
 
-  /** Button.module.css:18-21 .button:disabled { opacity: 0.4 }。 */
-  private answerOpacity(): number {
-    return this.canAnswer() ? 1 : 0.4;
-  }
-
+  // 禁用态仅由 Button enabled(false) 原生单层灰化，不再叠 .opacity（双重变暗）。
   private rejectHoverActive(): boolean {
     return this.rejectHovered && this.canAnswer();
   }
@@ -448,7 +444,6 @@ export struct DesktopApprovalCard {
         .border({ width: 0.5, radius: 12, color: this.rejectHoverActive() ? Color.Transparent : $r('app.color.desktop_hairline_l3') })
         .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
         .hoverEffect(HoverEffect.None)
-        .opacity(this.answerOpacity())
         .onHover((hovered: boolean): void => {
           this.hoverTransition((): void => { this.rejectHovered = hovered; });
         })
@@ -463,7 +458,7 @@ export struct DesktopApprovalCard {
         .backgroundColor(this.approveFill(this.allowPrimary(), this.allowHovered))
         .border({ width: this.allowPrimary() ? 0 : 0.5, radius: 12, color: $r('app.color.desktop_approval_outline_border') })
         .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
-        .hoverEffect(HoverEffect.None).opacity(this.answerOpacity()).onHover((hovered: boolean): void => {
+        .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => {
           this.hoverTransition((): void => { this.allowHovered = hovered; });
         })
         .onBlur((): void => { this.cancelApprovalKey(); })
@@ -476,7 +471,7 @@ export struct DesktopApprovalCard {
           .constraintSize({ maxWidth: '100%' })
           .fontColor($r('app.color.desktop_approval_primary_ink')).backgroundColor(this.approveFill(true, this.alwaysHovered))
           .enabled(this.canAnswer()).focusBox(desktopFocusBox()).focusOnTouch(false)
-          .hoverEffect(HoverEffect.None).opacity(this.answerOpacity()).onHover((hovered: boolean): void => {
+          .hoverEffect(HoverEffect.None).onHover((hovered: boolean): void => {
             this.hoverTransition((): void => { this.alwaysHovered = hovered; });
           })
           .onBlur((): void => { this.cancelApprovalKey(); })

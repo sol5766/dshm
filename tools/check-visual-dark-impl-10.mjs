@@ -193,7 +193,7 @@ function judge(t) {
     for (const [needle, label] of [
       ["private refreshEnabled(): boolean {", '插件页刷新可用性 helper'],
       [".key('desktopPluginRefresh').height(32).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).borderRadius(Radius.M)\n            .constraintSize(this.headerCompact() ? { minWidth: PLUGIN_HEADER_ICON_BUTTON, maxWidth: PLUGIN_HEADER_ICON_BUTTON } :\n              { minWidth: 0, maxWidth: PLUGIN_CONTENT_MAX_WIDTH })\n            .backgroundColor(this.refreshHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '插件页头刷新 hover surface_hover 与 addButton h32/r12/pad 12'],
-      [".enabled(this.refreshEnabled())\n          .opacity(this.refreshEnabled() ? 1 : 0.4)", '插件页头刷新禁用 0.4'],
+      [".enabled(this.refreshEnabled())\n            .onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", '插件页头刷新仅 enabled 原生单层灰化'],
       [".onHover((isHover: boolean): void => { this.refreshHovered = isHover && this.refreshEnabled(); })", '插件页头刷新受控 hover'],
     ]) {
       if (!t.plugins.includes(needle)) problems.push(`✗ plugins: ${label}（R12-7 #11）`);

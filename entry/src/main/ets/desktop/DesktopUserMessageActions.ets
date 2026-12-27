@@ -304,7 +304,6 @@ export struct DesktopUserMessageActions {
         .width(this.actionSide()).height(this.actionSide()).padding(0).borderRadius(Radius.S)
         .backgroundColor(this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .stateEffect(false).enabled(this.text.length > 0).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())
-        .opacity(this.text.length > 0 ? 1 : 0.4)
         .onHover((hovered: boolean): void => {
           this.actionHovered = hovered && this.text.length > 0;
           this.syncTooltip();

@@ -391,13 +391,22 @@ export class DesktopPluginInstall {
       this.phase = 'idle';
     }
     if (this.phase === 'review') { this.edit(); }
-    if (this.phase === 'failed') {
-      this.clearBuildApproval();
-      this.githubFailure = '';
-      this.registryFailure = false;
-      this.resetFailure();
+    // WebUI `manager-store.ts:799-809` closeInstall(): closing a settled wizard returns install to
+    // IDLE_INSTALL; pending phases keep request/log state above so a reopen resumes recovery.
+    if (this.phase === 'done' || this.phase === 'failed' || this.phase === 'cancelled' ||
+      this.phase === 'unknown') {
+      // The pane consumes a catalog install's one-shot activation/highlight right after this close
+      // (onDidDisappear). Keep only the still-unconsumed values of a settled `done` sheet; new tasks
+      // still clear both through reset(), and consumed values are already empty.
+      const keepActivation = this.phase === 'done' ? this.catalogActivation : '';
+      const keepHighlight = this.phase === 'done' ? this.highlightBundle : '';
+      this.enabling = false;
+      this.reset();
+      this.catalogActivation = keepActivation;
+      this.highlightBundle = keepHighlight;
+    } else if (this.bundledOffer !== undefined) {
+      this.revokeBundledOffer();
     }
-    if (this.bundledOffer !== undefined) { this.revokeBundledOffer(); }
   }
 
   edit(): void {
@@ -969,6 +978,7 @@ export class DesktopPluginInstall {
     const subject = this.requestSubject;
     this.clearBuildApproval();
     this.resetFailure();
+    this.catalogActivation = '';
     this.highlightBundle = '';
     this.requested = '';
     this.cancelWhenAccepted = false;
@@ -1087,8 +1097,18 @@ export class DesktopPluginInstall {
       }
       this.bundledOffer = undefined;
     }
+    const epoch = this.inspection;
     const result = await this.host.call('pluginManager/setBundleEnabled', { 'name': name, 'enabled': true });
     if (!this.active) { return ''; }
+    const application = getString(result.value, 'application');
+    const applied = result.ok && application !== 'failed' && getField(result.value, 'error') === undefined;
+    // Old lifecycle: a close/reopen or a new task may own `enabling` and the wizard fields now.
+    // Never clear the new task's guard or return the old name for highlight; a real success still
+    // refreshes the catalog so installed state stays accurate.
+    if (this.inspection !== epoch) {
+      if (applied) { this.catalogChanged(); }
+      return '';
+    }
     this.enabling = false;
     this.compatibility = desktopPluginCompatibility(result, false);
     this.setHostProblem(result);

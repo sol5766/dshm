@@ -731,7 +731,6 @@ export struct DesktopPluginInstallDialog {
         .backgroundColor(this.primaryFill('approveBuilds',
           this.installer.canApproveBuilds() && !this.installer.catalogChecking))
         .enabled(this.installer.canApproveBuilds() && !this.installer.catalogChecking)
-        .opacity(this.installer.canApproveBuilds() && !this.installer.catalogChecking ? 1 : 0.4)
         .onHover((isHover: boolean): void => {
           this.setHover('approveBuilds', isHover && this.installer.canApproveBuilds() && !this.installer.catalogChecking);
         })
@@ -995,7 +994,6 @@ export struct DesktopPluginInstallDialog {
       }.key('desktopPluginInstallInspect').width('100%').height(40).borderRadius(Radius.M)
         .backgroundColor(this.primaryFill('inspect', this.installer.phase === 'idle' && this.installer.spec.trim().length > 0))
         .enabled(this.installer.phase === 'idle' && this.installer.spec.trim().length > 0)
-        .opacity(this.installer.phase === 'idle' && this.installer.spec.trim().length > 0 ? 1 : 0.4)
         .onHover((isHover: boolean): void => {
           this.setHover('inspect', isHover && this.installer.phase === 'idle' && this.installer.spec.trim().length > 0);
         })
@@ -1024,7 +1022,7 @@ export struct DesktopPluginInstallDialog {
         .key('desktopPluginInstallConfirm').height(36).borderRadius(Radius.M).defaultFocus(true)
         .backgroundColor(this.primaryFill('confirm', !this.installer.catalogChecking))
         .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-        .enabled(!this.installer.catalogChecking).opacity(this.installer.catalogChecking ? 0.4 : 1)
+        .enabled(!this.installer.catalogChecking)
         .onHover((isHover: boolean): void => { this.setHover('confirm', isHover && !this.installer.catalogChecking); })
         .onClick((): void => { this.installer.start(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     }.width('100%')
@@ -1056,7 +1054,7 @@ export struct DesktopPluginInstallDialog {
           .backgroundColor(this.hoverKey === 'cancelRun' && this.installer.canCancel() ?
             $r('app.color.desktop_surface_hover') : Color.Transparent)
           .border({ width: 0.5, radius: Radius.M, color: $r('app.color.desktop_hairline_l3') })
-          .enabled(this.installer.canCancel()).opacity(this.installer.canCancel() ? 1 : 0.4)
+          .enabled(this.installer.canCancel())
           .onHover((isHover: boolean): void => { this.setHover('cancelRun', isHover && this.installer.canCancel()); })
           .onClick((): void => { this.installer.cancel(); }).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false)
       }
@@ -1109,7 +1107,7 @@ export struct DesktopPluginInstallDialog {
         .key('desktopPluginInstallEnable').width('100%').height(40).borderRadius(Radius.M)
         .backgroundColor(this.primaryFill('enable', !this.installer.enabling))
         .fontColor($r('app.color.desktop_surface_label_primary_foreground'))
-        .enabled(!this.installer.enabling).opacity(this.installer.enabling ? 0.4 : 1)
+        .enabled(!this.installer.enabling)
         .onHover((isHover: boolean): void => { this.setHover('enable', isHover && !this.installer.enabling); })
         .onClick(this.onEnable).hoverEffect(HoverEffect.None).focusBox(desktopFocusBox()).focusOnTouch(false).fontSize(Fs.SECONDARY)
     } else {

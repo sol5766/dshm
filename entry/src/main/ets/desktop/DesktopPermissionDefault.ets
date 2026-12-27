@@ -248,7 +248,6 @@ export struct DesktopPermissionDefault {
             $r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_action_fill'))
           .constraintSize({ minWidth: 136 })
           .enabled(this.acknowledged && this.writable && !this.saving)
-          .opacity(this.acknowledged && this.writable && !this.saving ? 1 : 0.4)
           .focusBox(desktopFocusBox()).focusOnTouch(false)
           .onHover((hovered: boolean): void => { this.confirmHovered = hovered; })
           .onClick((): void => { this.confirmFullAccess(); }).hoverEffect(HoverEffect.None)
