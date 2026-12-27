@@ -745,9 +745,19 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireM
   const surface = extractMethod(shell, 'ConversationBarSurface');
   need(surface.length > 0, 'S5 找不到 ConversationBarSurface');
   const tools = extractMethod(shell, 'conversationTools');
-  need(/\.bindMenu\(\s*this\.chatToolsVisible,\s*this\.conversationTools\(\),\s*this\.addMenuOptions\(\)\s*\)/.test(surface)
-    && tools.includes("this.onComposerChip('attach')"),
-    'S6 附件仍可通过加号工具菜单添加');
+  const menuOptions = extractMethod(shell, 'addMenuOptions');
+  need(/\.bindPopup\(\s*this\.chatToolsVisible,\s*this\.addMenuOptions\(false\)\s*\)/.test(surface)
+    && !shell.includes('.bindMenu(')
+    && tools.includes("this.onComposerChip('attach')")
+    && menuOptions.includes('builder: home ? (): void => this.homeTools() : (): void => this.conversationTools()')
+    && menuOptions.includes('focusable: false')
+    && menuOptions.includes('autoCancel: true')
+    && menuOptions.includes('systemMaterial: this.sheetSystemMaterial()')
+    && menuOptions.includes('if (!event.isVisible)')
+    && menuOptions.includes('this.chatToolsVisible = false;')
+    && menuOptions.includes('this.homeToolsVisible = false;')
+    && menuOptions.includes('this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);'),
+    'S6 附件仍可通过 focusable:false 的加号浮层菜单添加并保持系统材质与收起复位');
   need(surface.includes("this.onComposerChip('model')") && surface.includes("this.onComposerChip('permission')"),
     'S7 展开态保留模型与权限');
   need(surface.includes('ConversationSendButton({'), 'S8 展开态保留发送按钮');
@@ -833,6 +843,15 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireM
     'S53 首页听写未限制在首页及当前主机');
   need(extractMethod(shell, 'reauthorizeDictation').includes('this.dictationPermissionHome'),
     'S54 首页听写重新授权未保留首页目标');
+  need(/ready:\s*\(this\.sessionHasText \|\| this\.snap\.attachments\.length > 0\)\s*&&\s*!this\.dictationActive\(\)/.test(surface)
+    && sendDraft.includes('const hasAttachments: boolean = pendingAttachments.length > 0;')
+    && sendDraft.includes('if ((!text && !hasAttachments) || !sid')
+    && sendDraft.includes("const promptText: string = text.length > 0 ? text : '请查看附件';")
+    && sendDraft.includes('this.hub.sendPrompt(promptText,')
+    && sendDraft.includes('if (text.length > 0) {\n        const command: CommandCandidate | undefined = this.findCommandForText(text);'),
+    'S55 仅附件无文字允许发送且听写中禁用');
+  need(extractMethod(shell, 'homeCanSend').includes('this.homeInput.text.trim().length > 0 || this.homeInput.files.length > 0'),
+    'S56 首页仅附件无文字允许发送');
 
   // 新 ArkTS 文件约束（去注释后扫描表达式区，PURE 区间之外也不允许禁用构造）
   need(!/:\s*any\b/.test(dictationSource) && !/:\s*unknown\b/.test(dictationSource), 'D1 含 any/unknown');
@@ -1076,6 +1095,52 @@ async function main() {
       {
         label: '首页听写预览回流未忽略',
         shell: shell.replace('if (text === this.dictationPreview) {', 'if (false) {'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '加号菜单退回 bindMenu 抢焦点',
+        shell: shell.replace('.bindPopup(this.chatToolsVisible, this.addMenuOptions(false))',
+          '.bindMenu(this.chatToolsVisible, this.conversationTools(), this.addMenuOptions())'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '加号浮层菜单允许抢焦点',
+        shell: shell.replace('      focusable: false,', '      focusable: true,'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '加号浮层菜单丢失系统材质',
+        shell: shell.replace('      targetSpace: 6,\n      systemMaterial: this.sheetSystemMaterial(),',
+          '      targetSpace: 6,\n      systemMaterial: undefined,'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '加号浮层菜单收起不复位可见态',
+        shell: shell.replace('if (!event.isVisible) {', 'if (event.isVisible) {'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '仅附件无文字不能发送',
+        shell: shell.replace('if ((!text && !hasAttachments) || !sid', 'if (!text || !sid'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '仅附件无文字发送按钮禁用',
+        shell: shell.replace('ready: (this.sessionHasText || this.snap.attachments.length > 0) && !this.dictationActive()',
+          'ready: this.sessionHasText && !this.dictationActive()'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
+        label: '仅附件无文字丢失兜底提示',
+        shell: shell.replace("const promptText: string = text.length > 0 ? text : '请查看附件';",
+          'const promptText: string = text;'),
         dictation: dictationSource,
         strings: stringsRaw,
       }

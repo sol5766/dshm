@@ -21,7 +21,7 @@ function compile(shellSource, hubSource) {
   const home = shellSource.match(/^class MobileHomeDraft [\s\S]*?^\}/m)?.[0];
   const actionError = helpers.match(/^export (function actionError\([\s\S]*?^\})/m)?.[1];
   assert.ok(text && home && actionError, 'missing draft classes or actionError');
-  const shellMethods = ['bindComposerHost', 'selectComposer', 'syncEditor', 'editSessionInput', 'acknowledgeSessionInput', 'clearAttachmentPreviews',
+  const shellMethods = ['bindComposerHost', 'selectComposer', 'syncEditor', 'editSessionInput', 'acknowledgeSessionInput',
     'sendDraft', 'showSendFailure', 'homeCanSend', 'stillSendingHome', 'quickSend', 'submitHome'].map(n => method(shellSource, n));
   const hubMethods = ['bindMobileHost', 'createSession', 'refreshSessions', 'attachLocalFile',
     'refreshCommands', 'executeCommand', 'refreshGoal', 'createGoal', 'newPromptId',
@@ -110,7 +110,7 @@ function fixture(classes) {
     hub: api, active: true, tab: 'home', sending: false, snap: { phase: 'live' }, connectGeneration: 1,
     activeHostId: '', composerHost: '', composerKey: '', notice: '', newPermissionPreset: '',
     expandedReasons: [], expandedTools: [], sessionDrafts: new Map(), homeDrafts: new Map(), selectedWorkspacePath: 'workspace',
-    attachmentPreviews: new Map(), dictation: undefined, dictationTargetHome: false, dictationPermissionBusy: false,
+    cancelComposerFocusRestore() {}, dictation: undefined, dictationTargetHome: false, dictationPermissionBusy: false,
     dictationPermissionHome: false, dictationActive() { return false; }, cancelDictation() { this.dictationTargetHome = false; },
     editorRevision: 0, sessionHasText: false, sessionInput: new classes.MobileTextDraft(), homeInput: new classes.MobileHomeDraft(),
     currentModelProvider: 'provider', currentModelId: 'model', currentModelEffort: '',
@@ -215,14 +215,12 @@ async function verify(shellSource, hubSource) {
     await ui.sendDraft();
     await ui.sendDraft();
     assert.equal(events('prompt')[0].key, events('prompt')[1].key, 'detail retry changed request id');
-    api.attachmentList = [{ receiptId: 'added' }];
+    api.attachmentList = [{ receiptId: 'added', previewUri: 'file://added' }];
     hooks.clear();
-    ui.attachmentPreviews.set('added', 'file://added');
     await ui.sendDraft();
     assert.notEqual(events('prompt')[1].key, events('prompt')[2].key, 'different receipt needs a new request id');
     assert.deepEqual(events('prompt')[2].parts, ['message', 'added']);
     assert.equal(api.attachmentList.length, 0);
-    assert.equal(ui.attachmentPreviews.size, 0, 'sent attachment preview should be dropped');
   }
   {
     const { ui, events } = make();
@@ -262,9 +260,7 @@ async function verify(shellSource, hubSource) {
     ui.sessionInput.edit('local A');
     const finish = pause('prompt');
     const pending = ui.sendDraft();
-    ui.attachmentPreviews.set('old', 'file://old');
     changeHost('remote');
-    assert.equal(ui.attachmentPreviews.size, 0, 'host change should clear attachment previews');
     select('A');
     assert.equal(ui.sessionInput.text + ui.homeInput.text, '', 'same id on a different host');
     ui.sessionInput.edit('remote A');

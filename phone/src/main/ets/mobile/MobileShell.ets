@@ -284,6 +284,14 @@ const PRESS_PREFETCH_LONG_MS: number = 480;
 const PRESS_PREFETCH_SLOP: number = 12;
 const PRESS_PREFETCH_RELEASE_IDLE_MS: number = 200;
 
+/** 输入区控件的焦点恢复：只给原本展开键盘的输入框留下一次性凭据，不轮询、不强制弹起已收起的键盘。 */
+const COMPOSER_INPUT_ID_HOME: string = 'mobileHomeComposerInput';
+const COMPOSER_INPUT_ID_CONVERSATION: string = 'mobileConversationComposerInput';
+const COMPOSER_FOCUS_NONE: string = '';
+const COMPOSER_FOCUS_HOME: string = 'home';
+const COMPOSER_FOCUS_CONVERSATION: string = 'conversation';
+const COMPOSER_FOCUS_RESTORE_DELAY_MS: number = 72;
+
 interface MobileSessionLaunch {
   action: string;
   sessionId: string;
@@ -344,6 +352,7 @@ class MobileHomeDraft extends MobileTextDraft {
 struct ConversationSendButton {
   @Prop ready: boolean = false;
   @Prop tint: string = '';
+  onControlTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
   submit: () => void = (): void => {};
 
   build() {
@@ -358,6 +367,8 @@ struct ConversationSendButton {
     .backgroundColor($r('sys.color.brand'))
     .systemMaterial(tintedMaterial('thick', true, this.tint, true))
     .accessibilityText('发送消息')
+    .focusOnTouch(false)
+    .onTouch((event: TouchEvent): void => { this.onControlTouch(event); })
     .enabled(this.ready)
     .opacity(this.ready ? 1 : 0.35)
     .scale({ x: this.ready ? 1 : 0.92, y: this.ready ? 1 : 0.92 })
@@ -381,6 +392,8 @@ struct MobileAttachmentPreview {
   @Prop attachmentMeta: string = '';
   @Prop isImage: boolean = false;
   onRemove: () => void = (): void => {};
+  /** 供父级在按下前记录编辑态，避免控件触摸把焦点/软键盘带走。 */
+  onRemoveTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
   @State private previewFailed: boolean = false;
 
   private showImage(): boolean {
@@ -454,8 +467,10 @@ struct MobileAttachmentPreview {
       .shadow({ radius: 4, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 1 })
       .responseRegion({ x: -8, y: -8, width: 40, height: 40 })
       .margin({ top: 4, right: 4 })
+      .focusOnTouch(false)
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
       .accessibilityText($r('app.string.action_delete'))
+      .onTouch((event: TouchEvent): void => { this.onRemoveTouch(event); })
       .onClick(() => {
         this.onRemove();
       })
@@ -528,6 +543,16 @@ export struct MobileShell {
   private composerKey: string = '';
   private composerHost: string = '';
   private composerSession: string = '';
+  /** 输入区控件被按下时的焦点恢复凭据：仅对原本展开键盘且上下文未变的输入框按需恢复。 */
+  private composerFocusTarget: string = COMPOSER_FOCUS_NONE;
+  private composerFocusContext: string = '';
+  private composerFocusToken: number = 0;
+  private composerFocusTimer: number = -1;
+  private homeComposerFocused: boolean = false;
+  private conversationComposerFocused: boolean = false;
+  /** 系统相机/选图/文件选择器与权限设置进行中：保留凭据，回到前台/返回后恢复，不抢弹窗焦点。 */
+  private systemPickerActive: boolean = false;
+  private dictationPermissionDialogOpen: boolean = false;
   /** 本端已确认发出首条提示词（含离线待发）的会话：Host 列表刷新前也立即出现在列表。 */
   private locallyStartedSessions: string[] = [];
   /** 会话输入栏与首页输入卡共用语音听写：识别中的文本只在内存预览，停止后一次性写入各自草稿。 */
@@ -671,8 +696,6 @@ export struct MobileShell {
   private modelDefaultGen: number = 0;
   private effortPanStartPos: number = 0;
   @State private attachBusy: boolean = false;
-  /** 消息页待发附件预览：仅本地内存，按回执 id（PendingAttachment.receiptId: string）缓存临时 URI。 */
-  private attachmentPreviews: Map<string, string> = new Map<string, string>();
   /** 首页输入卡暂存的本地附件（发送时才创建会话并上传）。 */
   @State private homeAttachBusy: boolean = false;
   /** 首页下一条新会话的会话指令：计划模式与长期目标。 */
@@ -1198,7 +1221,7 @@ export struct MobileShell {
 
   aboutToDisappear(): void {
     this.cancelSessionPressPrefetch();
-    this.clearAttachmentPreviews();
+    this.cancelComposerFocusRestore();
     this.pendingNativeLaunch = undefined;
     this.hub.unsubscribe(this.listener);
     this.cancelSessionSearchTimers();
@@ -1276,6 +1299,8 @@ export struct MobileShell {
   }
 
   private closeDetail(): void {
+    this.cancelComposerFocusRestore();
+    this.conversationComposerFocused = false;
     this.cancelDictation();
     this.stopReadAloud();
     this.detailOpen = false;
@@ -2554,6 +2579,9 @@ export struct MobileShell {
     if (!this.active) {
       this.cancelSessionPressPrefetch();
       this.cancelDictation();
+      if (!this.systemPickerActive && !this.dictationPermissionBusy) {
+        this.cancelComposerFocusRestore();
+      }
       this.pendingNativeLaunch = undefined;
       this.stopReadAloud();
       return;
@@ -2567,6 +2595,7 @@ export struct MobileShell {
       }
       this.startOrRefresh(false);
       this.consumeNativeLaunchAction();
+      this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
     }
   }
 
@@ -2575,6 +2604,9 @@ export struct MobileShell {
     if (!this.appForegroundActive) {
       this.cancelSessionPressPrefetch();
       this.cancelDictation();
+      if (!this.systemPickerActive && !this.dictationPermissionBusy) {
+        this.cancelComposerFocusRestore();
+      }
       if (this.snapshotFlushTimer >= 0) {
         clearTimeout(this.snapshotFlushTimer);
         this.snapshotFlushTimer = -1;
@@ -2588,6 +2620,7 @@ export struct MobileShell {
       return;
     }
     this.flushSnapshotNow();
+    this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
   }
 
   /** 立即消费最新 Hub 快照（取消尚未触发的节流定时器）。 */
@@ -2687,10 +2720,6 @@ export struct MobileShell {
     }
     this.snapshotVersion++;
     this.snap = snapshot;
-    if (selectionChanged) {
-      this.clearAttachmentPreviews();
-    }
-    this.pruneAttachmentPreviews(snapshot.attachments);
     this.selectComposer(snapshot.selectedSessionId);
     const oldBody: number = this.chatBodyFontSize;
     const oldCode: number = this.chatCodeFontSize;
@@ -3127,7 +3156,9 @@ export struct MobileShell {
     if (activeComposer.length > 0 && this.sessionHasText === true) {
       localDraftKey += `active:${activeComposer};`;
     }
-    const localKey: string = `${this.composerHost}|${selectedId}|${selectedRunning ? '1' : '0'}|${localStarted.join(',')}|${localDraftKey}`;
+    const attachHub: SessionHub | undefined = this.hub;
+    const attachRevision: number = attachHub !== undefined ? attachHub.mobileAttachmentDraftRevision() : 0;
+    const localKey: string = `${this.composerHost}|${selectedId}|${selectedRunning ? '1' : '0'}|${localStarted.join(',')}|${localDraftKey}|${attachRevision}`;
     const overrideKey: string = `${this.pendingArchivedIds.join(',')}|${this.pendingUnarchivedIds.join(',')}`;
     const archivedKey: string = archivedIds.join('|');
     if (this.lastGroupsSessions === sessions && this.lastGroupsArchived === archivedIds
@@ -3225,7 +3256,14 @@ export struct MobileShell {
     }
     const key: string = `${this.composerHost.length}:${this.composerHost}:${id}`;
     const draft: MobileTextDraft | undefined = this.sessionDrafts.get(key);
-    return draft !== undefined && draft.text.trim().length > 0;
+    if (draft !== undefined && draft.text.trim().length > 0) {
+      return true;
+    }
+    const hub: SessionHub | undefined = this.hub;
+    if (hub !== undefined) {
+      return hub.hasMobileAttachmentDraft(id);
+    }
+    return false;
   }
 
   private sameSessionGroupRow(a: SessionListItem, b: SessionListItem): boolean {
@@ -3888,6 +3926,9 @@ export struct MobileShell {
 
   /** 进入会话详情前的公共状态复位（普通会话与子智能体会话共用）。 */
   private beginDetailOpen(fromTasks: boolean): void {
+    this.cancelComposerFocusRestore();
+    this.homeComposerFocused = false;
+    this.conversationComposerFocused = false;
     if (this.dictation !== undefined || this.dictationActive() || this.dictationPermissionBusy
       || this.dictationPermissionHome) {
       this.cancelDictation();
@@ -4626,10 +4667,12 @@ export struct MobileShell {
 
   private bindComposerHost(): void {
     if (this.composerHost !== this.activeHostId) {
+      this.cancelComposerFocusRestore();
+      this.homeComposerFocused = false;
+      this.conversationComposerFocused = false;
       if (this.dictation !== undefined || this.dictationPermissionBusy || this.dictationPermissionHome) {
         this.cancelDictation();
       }
-      this.clearAttachmentPreviews();
       this.homeDrafts.set(this.composerHost, this.homeInput);
       this.composerHost = this.activeHostId;
       this.homeInput = this.homeDrafts.get(this.composerHost) ?? new MobileHomeDraft();
@@ -4647,6 +4690,7 @@ export struct MobileShell {
     if (this.composerKey === key) {
       return;
     }
+    this.cancelComposerFocusRestore();
     if (this.dictation !== undefined || this.dictationPermissionBusy) {
       this.cancelDictation();
     }
@@ -4724,33 +4768,32 @@ export struct MobileShell {
     const version: number = input.version;
     const sendHost: string = this.composerHost;
     const sid: string = this.composerSession;
-    if (!text || !sid || this.sending || this.attachBusy || this.connectBusy ||
+    const pendingAttachments: PendingAttachment[] = this.hub.snapshot().attachments.slice();
+    const hasAttachments: boolean = pendingAttachments.length > 0;
+    if ((!text && !hasAttachments) || !sid || this.sending || this.attachBusy || this.connectBusy ||
       sid !== this.snap.selectedSessionId || sid !== this.hub.snapshot().selectedSessionId) {
       return;
     }
     this.sending = true;
     this.notice = '';
     try {
-      const command: CommandCandidate | undefined = this.findCommandForText(text);
-      if (command !== undefined) {
-        const note: ActionNotice = await this.hub.executeCommand(text);
-        const err: string = actionError(note, ['command.executed']);
-        if (err.length === 0) {
-          this.acknowledgeSessionInput(input, version);
-        } else if (this.sessionInput === input) {
-          this.notice = `命令执行失败：${err}`;
-        }
-        return;
-      }
-      const pendingAttachments: PendingAttachment[] = this.hub.snapshot().attachments;
-      const attachments: string = pendingAttachments.map((file: PendingAttachment): string => file.receiptId).join('|');
-      const ok: boolean = await this.hub.sendPrompt(text, this.busySendSteers(), input.promptId(this.hub, attachments));
-      if (ok || this.hub.promptWasQueuedOffline()) {
-        if (ok) {
-          for (let i: number = 0; i < pendingAttachments.length; i++) {
-            this.attachmentPreviews.delete(pendingAttachments[i].receiptId);
+      if (text.length > 0) {
+        const command: CommandCandidate | undefined = this.findCommandForText(text);
+        if (command !== undefined) {
+          const note: ActionNotice = await this.hub.executeCommand(text);
+          const err: string = actionError(note, ['command.executed']);
+          if (err.length === 0) {
+            this.acknowledgeSessionInput(input, version);
+          } else if (this.sessionInput === input) {
+            this.notice = `命令执行失败：${err}`;
           }
+          return;
         }
+      }
+      const attachments: string = pendingAttachments.map((file: PendingAttachment): string => file.receiptId).join('|');
+      const promptText: string = text.length > 0 ? text : '请查看附件';
+      const ok: boolean = await this.hub.sendPrompt(promptText, this.busySendSteers(), input.promptId(this.hub, attachments));
+      if (ok || this.hub.promptWasQueuedOffline()) {
         this.acknowledgeSessionInput(input, version);
         if (this.composerHost === sendHost && this.locallyStartedSessions && this.locallyStartedSessions.indexOf(sid) < 0) {
           this.locallyStartedSessions.push(sid);
@@ -5022,6 +5065,7 @@ export struct MobileShell {
     if (!this.featureSheetVisible) {
       this.resetSheetState();
     }
+    this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
   }
 
   private closeSheet(): void {
@@ -7162,6 +7206,7 @@ export struct MobileShell {
     this.closeSheet();
     const target: MobileHomeDraft = this.homeInput;
     this.homeAttachBusy = true;
+    this.systemPickerActive = true;
     try {
       const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
       let picked: PickedFile;
@@ -7172,6 +7217,7 @@ export struct MobileShell {
       } else {
         picked = await takePhoto(ctx);
       }
+      this.systemPickerActive = false;
       if (picked.outcome === PickOutcome.CANCELLED) {
         return;
       }
@@ -7189,6 +7235,8 @@ export struct MobileShell {
       this.notice = '添加内容失败';
     } finally {
       this.homeAttachBusy = false;
+      this.systemPickerActive = false;
+      this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
     }
   }
 
@@ -7285,59 +7333,6 @@ export struct MobileShell {
     }
   }
 
-  private attachmentReceiptIds(): string[] {
-    const ids: string[] = [];
-    const list: PendingAttachment[] = this.hub.snapshot().attachments;
-    for (let i: number = 0; i < list.length; i++) {
-      ids.push(list[i].receiptId);
-    }
-    return ids;
-  }
-
-  private bindAttachmentPreview(before: string[], picked: PickedFile, mediaType: string): void {
-    if (mediaType.indexOf('image/') !== 0 || picked.uri.length === 0) {
-      return;
-    }
-    const list: PendingAttachment[] = this.hub.snapshot().attachments;
-    for (let i: number = list.length - 1; i >= 0; i--) {
-      const receiptId: string = list[i].receiptId;
-      if (before.indexOf(receiptId) < 0) {
-        this.attachmentPreviews.set(receiptId, picked.uri);
-        return;
-      }
-    }
-  }
-
-  private clearAttachmentPreviews(): void {
-    if (this.attachmentPreviews.size > 0) {
-      this.attachmentPreviews.clear();
-    }
-  }
-
-  private pruneAttachmentPreviews(attachments: PendingAttachment[]): void {
-    if (this.attachmentPreviews.size === 0) {
-      return;
-    }
-    const keep: string[] = [];
-    for (let i: number = 0; i < attachments.length; i++) {
-      keep.push(attachments[i].receiptId);
-    }
-    const stale: string[] = [];
-    this.attachmentPreviews.forEach((_uri: string, receiptId: string): void => {
-      if (keep.indexOf(receiptId) < 0) {
-        stale.push(receiptId);
-      }
-    });
-    for (let i: number = 0; i < stale.length; i++) {
-      this.attachmentPreviews.delete(stale[i]);
-    }
-  }
-
-  private attachmentPreviewSource(att: PendingAttachment): string {
-    const source: string | undefined = this.attachmentPreviews.get(att.receiptId);
-    return source === undefined ? '' : source;
-  }
-
   private attachmentMeta(att: PendingAttachment): string {
     return formatBytes(att.bytes);
   }
@@ -7351,17 +7346,21 @@ export struct MobileShell {
       return;
     }
     const generation: number = this.connectGeneration;
+    const targetHost: string = this.activeHostId || this.composerHost || '';
     const sid: string = this.snap.selectedSessionId;
-    const before: string[] = this.attachmentReceiptIds();
     this.attachBusy = true;
+    this.systemPickerActive = true;
     try {
       const ctx: common.Context = getContext(this);
       const picked: PickedFile = fromGallery ? await pickImage(ctx) : await pickDocument(ctx);
+      this.systemPickerActive = false;
       if (picked.outcome === PickOutcome.CANCELLED) {
         return;
       }
       if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
-        this.notice = picked.reason.length > 0 ? picked.reason : '选择文件失败';
+        if (generation === this.connectGeneration && sid === this.hub.snapshot().selectedSessionId) {
+          this.notice = picked.reason.length > 0 ? picked.reason : '选择文件失败';
+        }
         return;
       }
       if (generation !== this.connectGeneration || sid !== this.hub.snapshot().selectedSessionId) {
@@ -7370,16 +7369,21 @@ export struct MobileShell {
       const mediaType: string = fromGallery && picked.mediaType.indexOf('image/') !== 0
         ? 'image/jpeg' : picked.mediaType;
       const outcome: AttachOutcome = await this.hub.attachLocalFile(picked.name, picked.base64,
-        picked.bytes, mediaType);
-      if (!outcome.ok) {
+        picked.bytes, mediaType, undefined, picked.uri);
+      const visible: boolean = generation === this.connectGeneration
+        && targetHost === (this.activeHostId || this.composerHost || '')
+        && sid === this.hub.snapshot().selectedSessionId;
+      if (!outcome.ok && visible) {
         this.notice = `附件「${picked.name}」添加失败：${outcome.reason}`;
-      } else if (generation === this.connectGeneration && sid === this.hub.snapshot().selectedSessionId) {
-        this.bindAttachmentPreview(before, picked, mediaType);
       }
     } catch (e) {
-      this.notice = '添加附件失败';
+      if (generation === this.connectGeneration && sid === this.hub.snapshot().selectedSessionId) {
+        this.notice = '添加附件失败';
+      }
     } finally {
       this.attachBusy = false;
+      this.systemPickerActive = false;
+      this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
     }
   }
 
@@ -7393,37 +7397,45 @@ export struct MobileShell {
       return;
     }
     const generation: number = this.connectGeneration;
+    const targetHost: string = this.activeHostId || this.composerHost || '';
     const sid: string = this.snap.selectedSessionId;
-    const before: string[] = this.attachmentReceiptIds();
     this.attachBusy = true;
+    this.systemPickerActive = true;
     try {
       const picked: PickedFile = await takePhoto(getContext(this) as common.UIAbilityContext);
+      this.systemPickerActive = false;
       if (picked.outcome === PickOutcome.CANCELLED) {
         return;
       }
       if (picked.outcome === PickOutcome.TOO_LARGE || picked.outcome === PickOutcome.FAILED) {
-        this.notice = picked.reason.length > 0 ? picked.reason : '拍照失败';
+        if (generation === this.connectGeneration && sid === this.hub.snapshot().selectedSessionId) {
+          this.notice = picked.reason.length > 0 ? picked.reason : '拍照失败';
+        }
         return;
       }
       if (generation !== this.connectGeneration || sid !== this.hub.snapshot().selectedSessionId) {
         return;
       }
       const outcome: AttachOutcome = await this.hub.attachLocalFile(picked.name, picked.base64,
-        picked.bytes, picked.mediaType);
-      if (!outcome.ok) {
+        picked.bytes, picked.mediaType, undefined, picked.uri);
+      const visible: boolean = generation === this.connectGeneration
+        && targetHost === (this.activeHostId || this.composerHost || '')
+        && sid === this.hub.snapshot().selectedSessionId;
+      if (!outcome.ok && visible) {
         this.notice = `照片「${picked.name}」添加失败：${outcome.reason}`;
-      } else if (generation === this.connectGeneration && sid === this.hub.snapshot().selectedSessionId) {
-        this.bindAttachmentPreview(before, picked, picked.mediaType);
       }
     } catch (e) {
-      this.notice = '拍照失败';
+      if (generation === this.connectGeneration && sid === this.hub.snapshot().selectedSessionId) {
+        this.notice = '拍照失败';
+      }
     } finally {
       this.attachBusy = false;
+      this.systemPickerActive = false;
+      this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
     }
   }
 
   private removeAttachment(receiptId: string): void {
-    this.attachmentPreviews.delete(receiptId);
     this.hub.removeAttachment(receiptId);
   }
 
@@ -7674,6 +7686,7 @@ export struct MobileShell {
   }
 
   private switchTab(tab: string): void {
+    this.cancelComposerFocusRestore();
     this.stopReadAloud();
     const prevIndex: number = this.currentTabIndex();
     this.tab = tab;
@@ -7692,6 +7705,8 @@ export struct MobileShell {
     if (prevIndex === nextIndex) {
       return;
     }
+    this.homeComposerFocused = false;
+    this.conversationComposerFocused = false;
     this.tabSwitchProgrammatic = true;
     setTimeout((): void => {
       this.tabSwitchProgrammatic = false;
@@ -8102,6 +8117,7 @@ export struct MobileShell {
       },
       onPress: (pressed: boolean): void => {
         this.homeComposerLight.otherPressed = pressed;
+        this.onComposerControlPress(true, pressed);
       }
     }) {
       Row({ space: 5 }) {
@@ -8152,6 +8168,9 @@ export struct MobileShell {
             isImage: isImageStaged(file),
             onRemove: (): void => {
               this.removeHomeStaged(index);
+            },
+            onRemoveTouch: (event: TouchEvent): void => {
+              this.onComposerControlTouch(true, event);
             }
           })
         }, (file: PickedFile, index: number) => `staged:${index}:${file.name}:${file.bytes}:${file.uri}`)
@@ -8176,6 +8195,15 @@ export struct MobileShell {
             this.HomeAttachmentStrip()
           }
           TextArea({ text: $$this.homeInput.text, placeholder: '描述你想完成的任务…' })
+            .id(COMPOSER_INPUT_ID_HOME)
+            .enableKeyboardOnFocus(true)
+            .stopBackPress(true)
+            .onFocus((): void => {
+              this.homeComposerFocused = true;
+            })
+            .onBlur((): void => {
+              this.homeComposerFocused = false;
+            })
             .onChange((text: string): void => { this.editHomeInput(text); })
             .accessibilityText('任务输入框')
             .fontSize(16)
@@ -8213,6 +8241,8 @@ export struct MobileShell {
                       duration: 300,
                       curve: curves.springMotion(0.34, 0.82)
                     })))
+                  .focusOnTouch(false)
+                  .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(true, event); })
                   .onClick(() => {
                     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
                       this.homeInput.plan = false;
@@ -8244,6 +8274,8 @@ export struct MobileShell {
                       duration: 300,
                       curve: curves.springMotion(0.34, 0.82)
                     })))
+                  .focusOnTouch(false)
+                  .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(true, event); })
                   .onClick(() => {
                     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
                       this.clearHomeGoal();
@@ -8289,12 +8321,13 @@ export struct MobileShell {
               Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .animation({ duration: 240, curve: Curve.EaseOut })
+            .focusOnTouch(false)
             .accessibilityText('添加内容或指令')
             .responseRegion({ x: -3, y: -3, width: 46, height: 46 })
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
             .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
             .onClick(() => { this.homeToolsVisible = true; })
-            .bindMenu(this.homeToolsVisible, this.homeTools(), this.addMenuOptions())
+            .bindPopup(this.homeToolsVisible, this.addMenuOptions(true))
 
             Blank()
 
@@ -8321,6 +8354,7 @@ export struct MobileShell {
               topControlLightColor(this.nativeDark)))
             .border({ width: 0.5, color: Light.TILE_BORDER })
             .alignItems(VerticalAlign.Center)
+            .focusOnTouch(false)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
             .onClick(() => {
@@ -8403,6 +8437,7 @@ export struct MobileShell {
         .barHeight(this.homeComposerBarHeight())
         .barBackgroundColor(Color.Transparent)
         .barBackgroundBlurStyle(BlurStyle.NONE)
+        .focusOnTouch(false)
       }
       .width('100%')
       .height(this.homeComposerBarHeight())
@@ -8698,8 +8733,143 @@ export struct MobileShell {
   private onHomeOtherTouch(event: TouchEvent): void {
     if (event.type === TouchType.Down) {
       this.homeComposerLight.otherPressed = true;
+      this.armComposerFocusRestore(COMPOSER_FOCUS_HOME);
     } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
       this.homeComposerLight.otherPressed = false;
+      if (event.type === TouchType.Up) {
+        this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+      } else if (this.composerFocusTarget === COMPOSER_FOCUS_HOME) {
+        this.cancelComposerFocusRestore();
+      }
+    }
+  }
+
+  /** 输入区控件的按下/抬起：只记录与恢复，不拦截触摸，手势与点空白收键盘保持原样。 */
+  private onComposerControlTouch(home: boolean, event: TouchEvent): void {
+    const target: string = home ? COMPOSER_FOCUS_HOME : COMPOSER_FOCUS_CONVERSATION;
+    if (event.type === TouchType.Down) {
+      this.armComposerFocusRestore(target);
+    } else if (event.type === TouchType.Up) {
+      this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+    } else if (event.type === TouchType.Cancel && this.composerFocusTarget === target) {
+      this.cancelComposerFocusRestore();
+    }
+  }
+
+  private onComposerControlPress(home: boolean, pressed: boolean): void {
+    const target: string = home ? COMPOSER_FOCUS_HOME : COMPOSER_FOCUS_CONVERSATION;
+    if (pressed) {
+      this.armComposerFocusRestore(target);
+    } else {
+      this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+    }
+  }
+
+  private composerFocusContextFor(target: string): string {
+    if (target === COMPOSER_FOCUS_HOME) {
+      if (this.tab !== TAB_HOME || this.detailOpen || this.composerHost !== this.activeHostId) {
+        return '';
+      }
+      return this.tab + '|' + this.composerHost + '|' + this.activeHostId;
+    }
+    if (target === COMPOSER_FOCUS_CONVERSATION) {
+      if (!this.detailOpen || this.composerSession.length === 0
+        || this.composerSession !== this.snap.selectedSessionId
+        || this.composerSession !== this.hub.snapshot().selectedSessionId) {
+        return '';
+      }
+      return this.composerHost + '|' + this.activeHostId + '|' + this.composerSession;
+    }
+    return '';
+  }
+
+  /** 按下输入区控件前键盘原本展开才留凭据；已收起的键盘绝不因为点击控件被强制弹起。 */
+  private armComposerFocusRestore(target: string): void {
+    if (!this.active || !this.keyboardOpen) {
+      return;
+    }
+    const context: string = this.composerFocusContextFor(target);
+    if (context.length === 0) {
+      return;
+    }
+    this.composerFocusToken++;
+    this.composerFocusTarget = target;
+    this.composerFocusContext = context;
+  }
+
+  private scheduleComposerFocusRestore(delayMs: number): void {
+    if (this.composerFocusTarget === COMPOSER_FOCUS_NONE) {
+      return;
+    }
+    if (this.composerFocusTimer >= 0) {
+      clearTimeout(this.composerFocusTimer);
+      this.composerFocusTimer = -1;
+    }
+    const token: number = ++this.composerFocusToken;
+    this.composerFocusTimer = setTimeout((): void => {
+      this.composerFocusTimer = -1;
+      if (token !== this.composerFocusToken) {
+        return;
+      }
+      this.restoreComposerFocus();
+    }, delayMs);
+  }
+
+  private clearComposerFocusArm(): void {
+    this.composerFocusToken++;
+    this.composerFocusTarget = COMPOSER_FOCUS_NONE;
+    this.composerFocusContext = '';
+  }
+
+  private cancelComposerFocusRestore(): void {
+    this.clearComposerFocusArm();
+    if (this.composerFocusTimer >= 0) {
+      clearTimeout(this.composerFocusTimer);
+      this.composerFocusTimer = -1;
+    }
+  }
+
+  /** 系统选择器/浮层/听写弹窗仍在展示时绝不抢焦点；离开当前页、换会话或返回时凭据已作废。 */
+  private composerFocusBlocked(): boolean {
+    return this.sheet.length > 0 || this.featureSheetVisible || this.sheetDismissing
+      || this.hostPickerOpen || this.homeToolsVisible || this.chatToolsVisible
+      || this.systemPickerActive || this.dictationPermissionDialogOpen
+      || this.dictationPermissionBusy || this.dictationState === MOBILE_DICTATION_REQUESTING;
+  }
+
+  private restoreComposerFocus(): void {
+    const target: string = this.composerFocusTarget;
+    if (target === COMPOSER_FOCUS_NONE) {
+      return;
+    }
+    if (!this.active) {
+      this.cancelComposerFocusRestore();
+      return;
+    }
+    if (!this.appForegroundActive) {
+      return;
+    }
+    if (this.composerFocusContextFor(target) !== this.composerFocusContext) {
+      this.cancelComposerFocusRestore();
+      return;
+    }
+    if (this.composerFocusBlocked()) {
+      return;
+    }
+    const alreadyFocused: boolean = target === COMPOSER_FOCUS_HOME
+      ? this.homeComposerFocused
+      : this.conversationComposerFocused;
+    this.clearComposerFocusArm();
+    if (alreadyFocused && this.keyboardOpen) {
+      return;
+    }
+    const inputId: string = target === COMPOSER_FOCUS_HOME
+      ? COMPOSER_INPUT_ID_HOME
+      : COMPOSER_INPUT_ID_CONVERSATION;
+    try {
+      this.getUIContext().getFocusController().requestFocus(inputId);
+    } catch (e) {
+      /* 输入框已卸载或暂不可获焦：保持当前焦点，不重试、不回退页面或会话 */
     }
   }
 
@@ -9767,6 +9937,9 @@ export struct MobileShell {
           return;
         }
         this.dictationState = state;
+        if (state !== MOBILE_DICTATION_REQUESTING) {
+          this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+        }
       },
       onTranscript: (text: string): void => {
         if (token !== this.dictationToken) {
@@ -9799,21 +9972,35 @@ export struct MobileShell {
       return;
     }
     const ctx: common.Context = getContext(this);
+    this.dictationPermissionDialogOpen = true;
     this.getUIContext().showAlertDialog({
       title: localized(ctx, $r('app.string.mobile_dictation_permission_title')),
       message: localized(ctx, $r('app.string.mobile_dictation_permission_message')),
       autoCancel: true,
       systemMaterial: dialogMaterial(),
+      cancel: (): void => {
+        this.dictationPermissionHome = false;
+        this.dictationPermissionDialogOpen = false;
+        this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+      },
+      onDidDisappear: (): void => {
+        this.dictationPermissionDialogOpen = false;
+        this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+      },
       primaryButton: {
         value: localized(ctx, $r('app.string.mobile_dictation_permission_cancel')),
         action: (): void => {
           this.dictationPermissionHome = false;
+          this.dictationPermissionDialogOpen = false;
+          this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
         }
       },
       secondaryButton: {
         value: localized(ctx, $r('app.string.mobile_dictation_permission_reauth')),
         action: (): void => {
+          this.dictationPermissionDialogOpen = false;
           this.reauthorizeDictation();
+          this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
         }
       }
     });
@@ -9840,6 +10027,7 @@ export struct MobileShell {
     env.requestMicPermissionOnSetting()
       .then((granted: boolean): void => {
         this.dictationPermissionBusy = false;
+        this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
         if (token !== this.dictationPermissionToken) {
           return;
         }
@@ -9860,6 +10048,7 @@ export struct MobileShell {
       })
       .catch((_err: Object): void => {
         this.dictationPermissionBusy = false;
+        this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
         if (token === this.dictationPermissionToken) {
           this.showDictationNotice(MOBILE_DICTATION_CODE_PERMISSION_FAILED);
         }
@@ -9903,6 +10092,7 @@ export struct MobileShell {
     this.dictationTargetDraft = undefined;
     this.dictationTargetHome = false;
     this.editorRevision++;
+    this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
     if (cancelled) {
       if (targetHome) {
         this.restoreHomeDictationPreview(targetDraft, preview, baseText);
@@ -9981,9 +10171,10 @@ export struct MobileShell {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.chat_goal_label'),
       message: this.snap.goalText,
+      cancel: (): void => { this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS); },
       confirm: {
         value: $r('app.string.chat_close'),
-        action: (): void => {}
+        action: (): void => { this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS); }
       }
     });
   }
@@ -10004,6 +10195,8 @@ export struct MobileShell {
           .borderRadius(17)
           .backgroundColor(this.materialSupported ? Color.Transparent : Light.ACCENT_SOFT)
           .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, true, topControlLightColor(this.nativeDark)))
+          .focusOnTouch(false)
+          .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(false, event); })
           .onClick(() => { this.onComposerChip('plan'); })
         }
         if (this.snap.goalText.length > 0) {
@@ -10029,7 +10222,11 @@ export struct MobileShell {
           .backgroundColor(this.materialSupported ? Color.Transparent : Light.CARD_STRONG)
           .systemMaterial(tintedMaterial('regular', true, Light.GLASS_THICK, true, topControlLightColor(this.nativeDark)))
           .accessibilityGroup(true)
-          .onClick(() => { this.showGoalText(); })
+          .focusOnTouch(false)
+          .onClick(() => {
+            this.armComposerFocusRestore(COMPOSER_FOCUS_CONVERSATION);
+            this.showGoalText();
+          })
         }
       }
       .width('100%')
@@ -10070,8 +10267,10 @@ export struct MobileShell {
     .accessibilityText(this.dictationActive()
       ? $r('app.string.mobile_dictation_listening')
       : $r('app.string.mobile_dictation_start'))
+    .focusOnTouch(false)
     .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+    .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(false, event); })
     .onClick(() => { this.toggleDictation(); })
   }
 
@@ -10081,12 +10280,15 @@ export struct MobileShell {
       Row({ space: 8 }) {
         ForEach(this.snap.attachments, (att: PendingAttachment) => {
           MobileAttachmentPreview({
-            source: this.attachmentPreviewSource(att),
+            source: att.previewUri ?? '',
             attachmentName: att.name,
             attachmentMeta: this.attachmentMeta(att),
             isImage: att.mediaType.indexOf('image/') === 0,
             onRemove: (): void => {
               this.removeAttachment(att.receiptId);
+            },
+            onRemoveTouch: (event: TouchEvent): void => {
+              this.onComposerControlTouch(false, event);
             }
           })
         }, (att: PendingAttachment) => att.receiptId)
@@ -10132,6 +10334,7 @@ export struct MobileShell {
     .accessibilityText(this.homeDictationActive()
       ? $r('app.string.mobile_dictation_listening')
       : $r('app.string.mobile_dictation_start'))
+    .focusOnTouch(false)
     .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
     .onTouch((event: TouchEvent) => { this.onHomeOtherTouch(event); })
@@ -10172,10 +10375,12 @@ export struct MobileShell {
               .border({ width: 0.5, color: Light.GLASS_BORDER })
             }
           })
+          .focusOnTouch(false)
           .responseRegion({ x: -3, y: -3, width: 44, height: 44 })
           .accessibilityText($r('app.string.chat_tools'))
+          .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(false, event); })
           .onClick(() => { this.chatToolsVisible = true; })
-          .bindMenu(this.chatToolsVisible, this.conversationTools(), this.addMenuOptions())
+          .bindPopup(this.chatToolsVisible, this.addMenuOptions(false))
 
           if (this.expandedComposer()) {
             Button({ type: ButtonType.Circle }) {
@@ -10195,8 +10400,10 @@ export struct MobileShell {
                 .border({ width: 0.5, color: Light.GLASS_BORDER })
               }
             })
+            .focusOnTouch(false)
             .accessibilityText(this.permissionLabel())
             .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
+            .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(false, event); })
             .onClick(() => { this.onComposerChip('permission'); })
           }
           Blank()
@@ -10227,14 +10434,17 @@ export struct MobileShell {
                 .border({ width: 0.5, color: Light.GLASS_BORDER })
               }
             })
+            .focusOnTouch(false)
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+            .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(false, event); })
             .onClick(() => { this.onComposerChip('model'); })
           }
           this.ConversationDictationButton()
           if (this.expandedComposer()) {
             ConversationSendButton({
-              ready: this.sessionHasText && !this.dictationActive() && !this.sending && !this.attachBusy && !this.connectBusy,
+              ready: (this.sessionHasText || this.snap.attachments.length > 0) && !this.dictationActive() && !this.sending && !this.attachBusy && !this.connectBusy,
               tint: this.systemAccentTint(),
+              onControlTouch: (event: TouchEvent): void => { this.onComposerControlTouch(false, event); },
               submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
             })
           }
@@ -10275,8 +10485,18 @@ export struct MobileShell {
       .barHeight(this.conversationBarHeight())
       .barBackgroundColor(Color.Transparent)
       .barBackgroundBlurStyle(BlurStyle.NONE)
+      .focusOnTouch(false)
 
       TextInput({ text: this.editorText(this.editorRevision), placeholder: '给 DSH 发消息…' })
+        .id(COMPOSER_INPUT_ID_CONVERSATION)
+        .enableKeyboardOnFocus(true)
+        .stopBackPress(true)
+        .onFocus((): void => {
+          this.conversationComposerFocused = true;
+        })
+        .onBlur((): void => {
+          this.conversationComposerFocused = false;
+        })
         .onChange((text: string): void => { this.editSessionInput(text); })
         .accessibilityText('消息输入框')
         .fontSize(16)
@@ -12255,19 +12475,30 @@ export struct MobileShell {
   }
 
   /** 加号菜单统一选项：系统真 systemMaterial 自适应材质，低版本回退纯色底。 */
-  private addMenuOptions(): MenuOptions {
-    const options: MenuOptions = {
+  private addMenuOptions(home: boolean): CustomPopupOptions {
+    const options: CustomPopupOptions = {
+      builder: home ? (): void => this.homeTools() : (): void => this.conversationTools(),
       placement: Placement.TopLeft,
       enableArrow: false,
-      borderRadius: 22,
+      focusable: false,
+      keyboardAvoidMode: KeyboardAvoidMode.DEFAULT,
+      autoCancel: true,
+      radius: 22,
+      targetSpace: 6,
       systemMaterial: this.sheetSystemMaterial(),
-      onDisappear: (): void => {
-        this.homeToolsVisible = false;
-        this.chatToolsVisible = false;
+      onStateChange: (event: PopupStateChangeParam): void => {
+        if (!event.isVisible) {
+          if (home) {
+            this.homeToolsVisible = false;
+          } else {
+            this.chatToolsVisible = false;
+          }
+          this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+        }
       }
     };
     if (!this.materialSupported) {
-      options.backgroundColor = Light.CARD_STRONG;
+      options.popupColor = Light.CARD_STRONG;
     }
     return options;
   }
@@ -19081,7 +19312,10 @@ export struct MobileShell {
           dragBar: false,
           showClose: false,
           systemMaterial: this.sheetSystemMaterial(),
-          onDisappear: () => { this.hostPickerOpen = false; }
+          onDisappear: () => {
+            this.hostPickerOpen = false;
+            this.scheduleComposerFocusRestore(COMPOSER_FOCUS_RESTORE_DELAY_MS);
+          }
         })
 
       Column()
@@ -19091,6 +19325,9 @@ export struct MobileShell {
         .hitTestBehavior(HitTestMode.None)
         .bindSheet($$this.featureSheetVisible, this.FeatureSheetLayer(), {
           preferType: SheetType.BOTTOM,
+          // 模型与权限选择占满原键盘区域，文字编辑面板仍需避让输入法。
+          keyboardAvoidMode: this.sheet === 'model' || this.sheet === 'permission'
+            ? SheetKeyboardAvoidMode.NONE : SheetKeyboardAvoidMode.TRANSLATE_AND_SCROLL,
           height: this.sheet === 'settings' && (this.settingsTab === 'theme' || this.settingsTab === 'style')
             ? 384
             : (this.sheet === 'composer'

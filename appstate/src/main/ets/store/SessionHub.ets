@@ -281,6 +281,8 @@ export interface PendingAttachment {
   bytes: number;
   /** 推断出的 MIME（仅展示） */
   mediaType: string;
+  /** 手机端图片预览临时地址，仅随待发回执存在内存，不进入 prompt。 */
+  previewUri?: string;
 }
 
 /** 一次添加附件的结果（UI 据此决定提示什么） */
@@ -618,6 +620,18 @@ export class SessionHub {
   private mobileHostId: string = '';
   private hostRevision: number = 0;
   private parkedOutboxes: Map<string, OutboxEntry[]> = new Map<string, OutboxEntry[]>();
+  /** 手机壳调用过 bindMobileHost 后才启用按「主机 + 会话」隔离的附件草稿；非手机调用方保持原行为。 */
+  private mobileAttachmentScoped: boolean = false;
+  /** 按「主机 + 会话」暂存的附件草稿：只含回执与展示信息，不保存 base64。 */
+  private parkedAttachments: Map<string, PendingAttachment[]> | undefined = undefined;
+  /** 清空草稿时推进的世代，用于丢弃清空前发起、清空后才返回的迟到上传回执。 */
+  private attachmentClearStamps: Map<string, number> | undefined = undefined;
+  private attachmentClearSeq: number = 0;
+  private attachmentRevision: number = 0;
+
+  mobileAttachmentDraftRevision(): number {
+    return this.attachmentRevision;
+  }
   /** 按下预读仅保留一条内存结果/在途请求，不参与快照，不落盘。 */
   private pressPrefetch: HubPressPrefetchEntry | undefined = undefined;
   private pressPrefetchTimer: number = -1;
@@ -626,6 +640,8 @@ export class SessionHub {
 
   /** 切换手机代理目标时隔离待发文本与回执。相同主机重连保留会话和草稿。 */
   bindMobileHost(id: string): void {
+    // 首次设置（含本机空 id）也要开启附件草稿隔离；同主机重连直接返回，保留当前与暂存草稿。
+    this.mobileAttachmentScoped = true;
     if (id === this.mobileHostId) {
       return;
     }
@@ -636,6 +652,21 @@ export class SessionHub {
     this.hostRevision++;
     if (this.outboxList.length > 0) {
       this.parkedOutboxes.set(this.mobileHostId, this.outboxList);
+    }
+    const previousHost: string = this.mobileHostId;
+    const previousSession: string = this.selectedSessionId;
+    const knownDrafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+    const drafts: Map<string, PendingAttachment[]> = knownDrafts !== undefined
+      ? knownDrafts : new Map<string, PendingAttachment[]>();
+    this.parkedAttachments = drafts;
+    if (previousSession.length > 0) {
+      const previousKey: string = previousHost.length + ':' + previousHost + ':' + previousSession;
+      const currentFiles: PendingAttachment[] | undefined = this.attachmentList;
+      if (currentFiles !== undefined && currentFiles.length > 0) {
+        drafts.set(previousKey, currentFiles);
+      } else {
+        drafts.delete(previousKey);
+      }
     }
     this.mobileHostId = id;
     this.outboxList = this.parkedOutboxes.get(id) ?? [];
@@ -2790,6 +2821,7 @@ export class SessionHub {
     // 只有**换了会话**才清空那些与会话绑定的东西（附件回执、排队项）；
     // 重连重开流时清空会把用户刚加好的附件悄悄丢掉。
     const changed: boolean = this.selectedSessionId !== sessionId;
+    const previousSession: string = this.selectedSessionId;
     this.cancelFollow();
     const epoch: number = this.followEpoch;
     this.followLastSeq = -1;
@@ -2808,9 +2840,29 @@ export class SessionHub {
       this.commandsFor = '';
       this.goalText = '';
       this.goalNote = '';
-      // 附件回执是**上一个会话的** Agent 作用域内的东西，切会话后一律失效。
-      // 不清理会让用户以为附件还挂着，实际发送时被 Host 判为未知回执。
-      this.attachmentList = [];
+      this.planActive = false;
+      this.planPending = false;
+      if (this.mobileAttachmentScoped === true) {
+        // 手机端按「主机 + 会话」暂存回执：离开时挂到原会话，回来时取回；其它会话/主机的草稿互不可见。
+        const knownDrafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+        const drafts: Map<string, PendingAttachment[]> = knownDrafts !== undefined
+          ? knownDrafts : new Map<string, PendingAttachment[]>();
+        this.parkedAttachments = drafts;
+        const oldKey: string = this.mobileHostId.length + ':' + this.mobileHostId + ':' + previousSession;
+        const currentFiles: PendingAttachment[] | undefined = this.attachmentList;
+        if (previousSession.length > 0 && currentFiles !== undefined && currentFiles.length > 0) {
+          drafts.set(oldKey, currentFiles);
+        } else {
+          drafts.delete(oldKey);
+        }
+        const nextKey: string = this.mobileHostId.length + ':' + this.mobileHostId + ':' + sessionId;
+        const restored: PendingAttachment[] | undefined = drafts.get(nextKey);
+        this.attachmentList = restored !== undefined ? restored : [];
+        drafts.delete(nextKey);
+      } else {
+        // 非手机调用方保持原行为：附件回执是上一个会话的 Agent 作用域内的东西，切会话后一律失效。
+        this.attachmentList = [];
+      }
       // 排队项同理：它是**每个会话各自**的队列。切会话后旧列表必须清空，
       // 否则用户会对着 A 会话的队列项在 B 会话上点"插话"。
       this.queuedItems = [];
@@ -4796,7 +4848,7 @@ export class SessionHub {
    * @param bytes 精确字节数（仅用于界面展示）
    */
   async attachLocalFile(name: string, base64: string, bytes: number,
-    mediaType: string, staged?: PendingAttachment[]): Promise<AttachOutcome> {
+    mediaType: string, staged?: PendingAttachment[], previewUri?: string): Promise<AttachOutcome> {
     const revision: number = this.hostRevision;
     const agentId: string = this.selectedSessionId;
     if (agentId.length === 0) {
@@ -4809,7 +4861,77 @@ export class SessionHub {
     if (payload === undefined) {
       return { ok: false, name: name, reason: '该 Host 不提供附件上传端点（兼容面上表里没有它）。' };
     }
+    const scoped: boolean = this.mobileAttachmentScoped === true && staged === undefined;
+    const scopeHost: string = this.mobileHostId;
+    const scopeKey: string = scopeHost.length + ':' + scopeHost + ':' + agentId;
+    let clearStamp: number = 0;
+    if (scoped) {
+      const stampsAtStart: Map<string, number> | undefined = this.attachmentClearStamps;
+      if (stampsAtStart !== undefined) {
+        const knownStart: number | undefined = stampsAtStart.get(scopeKey);
+        if (knownStart !== undefined) {
+          clearStamp = knownStart;
+        }
+      }
+    }
     const result: RpcResult = await this.conn.call(fileUploadEndpoint(), payload);
+    if (scoped) {
+      if (!result.ok) {
+        const failure = result.error;
+        const code: string = failure === undefined ? 'unknown' : failure.code;
+        const message: string = failure === undefined ? '' : failure.message;
+        this.record(`upload fail ${code}`);
+        return { ok: false, name: name, reason: friendlyFailure(code, message) };
+      }
+      const uploadedInScope: FileUploadValue | undefined = projectFileUpload(result.value);
+      if (uploadedInScope === undefined) {
+        this.record('upload ok 但缺 receiptId');
+        return { ok: false, name: name, reason: '上传已返回，但没有回执 id（上游回复缺 receiptId）。' };
+      }
+      // 清空草稿会推进世代：清空前发起、清空后才返回的迟到回执直接丢弃，避免复活已清空的附件。
+      let latestStamp: number = 0;
+      const stampsNow: Map<string, number> | undefined = this.attachmentClearStamps;
+      if (stampsNow !== undefined) {
+        const knownNow: number | undefined = stampsNow.get(scopeKey);
+        if (knownNow !== undefined) {
+          latestStamp = knownNow;
+        }
+      }
+      if (latestStamp !== clearStamp) {
+        this.record('upload dropped: draft cleared');
+        return { ok: false, name: name, reason: '附件草稿已清空' };
+      }
+      const pendingInScope: PendingAttachment = {
+        receiptId: uploadedInScope.receiptId,
+        name: uploadedInScope.file.name.length > 0 ? uploadedInScope.file.name : name,
+        bytes: uploadedInScope.file.bytes > 0 ? uploadedInScope.file.bytes : bytes,
+        mediaType: mediaType
+      };
+      if (mediaType.startsWith('image/') && previewUri !== undefined && previewUri.startsWith('file://')) {
+        pendingInScope.previewUri = previewUri;
+      }
+      const sameHost: boolean = scopeHost === this.mobileHostId;
+      const sameSession: boolean = agentId === this.selectedSessionId;
+      if (sameHost && sameSession) {
+        const nextInScope: PendingAttachment[] = this.attachmentList.slice();
+        nextInScope.push(pendingInScope);
+        this.attachmentList = nextInScope;
+      } else {
+        // 切换会话/主机过程中迟到的成功回执：只落到发起上传时的主机+会话草稿，不污染当前会话。
+        const knownDrafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+        const drafts: Map<string, PendingAttachment[]> = knownDrafts !== undefined
+          ? knownDrafts : new Map<string, PendingAttachment[]>();
+        this.parkedAttachments = drafts;
+        const existing: PendingAttachment[] | undefined = drafts.get(scopeKey);
+        const nextParked: PendingAttachment[] = existing !== undefined ? existing.slice() : [];
+        nextParked.push(pendingInScope);
+        drafts.set(scopeKey, nextParked);
+      }
+      this.attachmentRevision++;
+      this.notify();
+      this.record(`upload ok ${uploadedInScope.file.name} ${uploadedInScope.file.bytes}B`);
+      return { ok: true, name: uploadedInScope.file.name, reason: '' };
+    }
     if (revision !== this.hostRevision || agentId !== this.selectedSessionId) {
       return { ok: false, name: name, reason: '请先选择一个会话再添加附件' };
     }
@@ -4827,17 +4949,21 @@ export class SessionHub {
       this.record('upload ok 但缺 receiptId');
       return { ok: false, name: name, reason: '上传已返回，但没有回执 id（上游回复缺 receiptId）。' };
     }
-    const next: PendingAttachment[] = staged ?? this.attachmentList.slice();
-    next.push({
+    const pending: PendingAttachment = {
       receiptId: uploaded.receiptId,
       name: uploaded.file.name.length > 0 ? uploaded.file.name : name,
       bytes: uploaded.file.bytes > 0 ? uploaded.file.bytes : bytes,
       mediaType: mediaType
-    });
-    if (staged === undefined) {
-      this.attachmentList = next;
-      this.notify();
+    };
+    if (staged !== undefined) {
+      staged.push(pending);
+      this.record(`upload ok ${uploaded.file.name} ${uploaded.file.bytes}B`);
+      return { ok: true, name: uploaded.file.name, reason: '' };
     }
+    const next: PendingAttachment[] = this.attachmentList.slice();
+    next.push(pending);
+    this.attachmentList = next;
+    this.notify();
     this.record(`upload ok ${uploaded.file.name} ${uploaded.file.bytes}B`);
     return { ok: true, name: uploaded.file.name, reason: '' };
   }
@@ -4887,30 +5013,75 @@ export class SessionHub {
     return await this.attachLocalFile(name, content.data, content.bytes, '');
   }
 
-  /** 移除一个待发附件（只影响本地列表；Host 侧的回执会自然过期） */
+  /** 移除一个待发附件（只影响当前会话的本地列表；Host 侧的回执会自然过期） */
   removeAttachment(receiptId: string): void {
+    const current: PendingAttachment[] | undefined = this.attachmentList;
     const next: PendingAttachment[] = [];
-    for (let i = 0; i < this.attachmentList.length; i++) {
-      if (this.attachmentList[i].receiptId !== receiptId) {
-        next.push(this.attachmentList[i]);
+    if (current !== undefined) {
+      for (let i = 0; i < current.length; i++) {
+        if (current[i].receiptId !== receiptId) {
+          next.push(current[i]);
+        }
       }
     }
     this.attachmentList = next;
+    this.attachmentRevision++;
+    if (this.mobileAttachmentScoped === true && next.length === 0 && this.selectedSessionId.length > 0) {
+      const drafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+      if (drafts !== undefined) {
+        drafts.delete(this.mobileHostId.length + ':' + this.mobileHostId + ':' + this.selectedSessionId);
+      }
+    }
     this.notify();
   }
 
   /**
-   * 清空待发附件。
+   * 清空当前会话的待发附件。
    *
-   * 切会话时必须调用：回执是 Agent 作用域的，带着上一个会话的回执去发
-   * 会被 Host 判为未知回执（`session/attachment-invalid` / `FILE_NOT_STAGED`）。
+   * 手机端只清空当前「主机 + 会话」的草稿，不触碰其它会话/主机暂存的回执；
+   * 同时推进清空世代，丢弃清空前发起、清空后才返回的迟到上传回执。
+   * 非手机调用方保持原行为：切会话时清空，不带旧回执发送。
    */
   clearAttachments(): void {
-    if (this.attachmentList.length === 0) {
+    if (this.mobileAttachmentScoped === true && this.selectedSessionId.length > 0) {
+      const key: string = this.mobileHostId.length + ':' + this.mobileHostId + ':' + this.selectedSessionId;
+      const knownStamps: Map<string, number> | undefined = this.attachmentClearStamps;
+      const stamps: Map<string, number> = knownStamps !== undefined ? knownStamps : new Map<string, number>();
+      this.attachmentClearStamps = stamps;
+      const knownSeq: number | undefined = this.attachmentClearSeq;
+      const nextSeq: number = knownSeq === undefined ? 1 : knownSeq + 1;
+      this.attachmentClearSeq = nextSeq;
+      stamps.set(key, nextSeq);
+      const drafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+      if (drafts !== undefined) {
+        drafts.delete(key);
+      }
+    }
+    const current: PendingAttachment[] | undefined = this.attachmentList;
+    if (current === undefined || current.length === 0) {
       return;
     }
     this.attachmentList = [];
+    this.attachmentRevision++;
     this.notify();
+  }
+
+  /** 当前手机主机下某会话是否有非空附件草稿（供手机壳过滤空白会话，不暴露回执内容）。 */
+  hasMobileAttachmentDraft(sessionId: string): boolean {
+    if (sessionId.length === 0) {
+      return false;
+    }
+    if (sessionId === this.selectedSessionId) {
+      const current: PendingAttachment[] | undefined = this.attachmentList;
+      return current !== undefined && current.length > 0;
+    }
+    const drafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+    if (drafts === undefined) {
+      return false;
+    }
+    const key: string = this.mobileHostId.length + ':' + this.mobileHostId + ':' + sessionId;
+    const parked: PendingAttachment[] | undefined = drafts.get(key);
+    return parked !== undefined && parked.length > 0;
   }
 
   // ───────────────────────── 排队项（已提交但未进入轮次） ─────────────────────────
@@ -5004,6 +5175,12 @@ export class SessionHub {
     }
     const requestId: string = retryId.length > 0 ? retryId : mintRequestId();
     if (!this.unaryReady) {
+      // 手机保留整份图文草稿。纯文本队列不能代替带附件的请求。
+      if (this.mobileAttachmentScoped && this.attachmentList.length > 0) {
+        this.lastError = '当前离线，已保留文字和附件。请在连接恢复后重新发送。';
+        this.notify();
+        return false;
+      }
       // 【离线时**不**排队附件】回执是会话作用域的、且有生命周期
       // （进入某个 prompt 的收件箱后 Host 就回收它）。排队一条「等会儿再发」的
       // 附件消息，几乎注定在补发时因回执已失效而失败，而用户以为它会发出去。
@@ -5042,6 +5219,8 @@ export class SessionHub {
   private async sendPromptNow(requestId: string, sessionId: string, text: string,
     mode: PromptMode = PromptMode.QUEUE, staged?: PendingAttachment[]): Promise<boolean> {
     const revision: number = this.hostRevision;
+    const scopeHost: string = this.mobileHostId;
+    const scoped: boolean = this.mobileAttachmentScoped === true && staged === undefined;
     const files: PendingAttachment[] = staged ?? this.attachmentList;
     // 只把「属于本次会话」的附件带上：会话可能在入队后切换过，
     // 而回执绑定会话——带上别的会话的回执会被 Host 判为未知回执。
@@ -5058,6 +5237,42 @@ export class SessionHub {
     }
     const result: RpcResult = await this.conn.call(SESSION_PROMPT_ENDPOINT, args);
     const accepted: boolean = result.ok && projectSessionPrompt(result.value).accepted;
+    if (accepted && scoped && files.length > 0) {
+      // 发送成功只消费本次发出的那批回执；即使切换会话/主机后才收到迟到确认，
+      // 也只从发起时的主机+会话草稿里移除这些对象，不影响新加附件或其它会话。
+      const activeTarget: boolean = scopeHost === this.mobileHostId && sessionId === this.selectedSessionId;
+      const targetKey: string = scopeHost.length + ':' + scopeHost + ':' + sessionId;
+      if (activeTarget) {
+        const current: PendingAttachment[] | undefined = this.attachmentList;
+        if (current !== undefined && current.length > 0) {
+          const remaining: PendingAttachment[] = current.filter(
+            (item: PendingAttachment): boolean => files.indexOf(item) < 0);
+          if (remaining.length !== current.length) {
+            this.attachmentList = remaining;
+            this.attachmentRevision++;
+            this.notify();
+          }
+        }
+      } else {
+        const drafts: Map<string, PendingAttachment[]> | undefined = this.parkedAttachments;
+        if (drafts !== undefined) {
+          const parked: PendingAttachment[] | undefined = drafts.get(targetKey);
+          if (parked !== undefined && parked.length > 0) {
+            const remaining: PendingAttachment[] = parked.filter(
+              (item: PendingAttachment): boolean => files.indexOf(item) < 0);
+            if (remaining.length !== parked.length) {
+              if (remaining.length > 0) {
+                drafts.set(targetKey, remaining);
+              } else {
+                drafts.delete(targetKey);
+              }
+              this.attachmentRevision++;
+              this.notify();
+            }
+          }
+        }
+      }
+    }
     if (revision !== this.hostRevision || sessionId !== this.selectedSessionId) {
       return accepted;
     }
@@ -5065,9 +5280,10 @@ export class SessionHub {
       this.captureRunStart(text);
       this.running = true;
       this.startRunWatch();
-      // 回执「成功进入收件箱」后即被 Host 回收，因此本地列表必须同时清空：
+      // 回执「成功进入收件箱」后即被 Host 回收，因此发送成功后必须消费掉对应回执：
       // 留着它下次再发会被判为未知回执，而用户以为附件还在。
-      if (staged === undefined) {
+      // 手机作用域已在上面按原主机+原会话精确消费；这里仅保留非手机调用方的原行为。
+      if (staged === undefined && !scoped) {
         this.attachmentList = this.attachmentList.filter((item: PendingAttachment): boolean => files.indexOf(item) < 0);
       }
       this.record(`prompt accepted ${requestId.substring(0, 8)}`);

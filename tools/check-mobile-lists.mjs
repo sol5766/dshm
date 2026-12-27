@@ -62,16 +62,25 @@ function checkLogic(page) {
   const workspaceRows = [{ path: '/A/', title: 'first' }, { path: '/A', title: 'duplicate' },
     { path: '/empty', title: 'empty' }];
   const archived = ['a', 'b'];
+  const hubCalls = { revision: 0, attachment: 0 };
   Object.assign(state, {
     composerHost: '', sessionDrafts: new Map(), locallyStartedSessions: [],
     tab: 'sessions', detailOpen: false, sessionSearchOpen: true, sessionQueryTimer: -1, sessionFocusTimer: -1,
     sessionQuery: '', appliedSessionQuery: '', groupsVersion: 0, sessionGroups: [], archivedGroups: [],
     showArchived: false, collapsedGroupKeys: [], pendingArchivedIds: ['b'], pendingUnarchivedIds: ['a', 'b'],
     sessionGroupSource: groups, snap: { workspaceRows, sessions, archivedSessionIds: archived },
-    shortHomeViewport: false, keyboardOpen: false, homeInput: { files: [], plan: false, goal: '' }
+    shortHomeViewport: false, keyboardOpen: false, homeInput: { files: [], plan: false, goal: '' },
+    hub: {
+      hasMobileAttachmentDraft: () => { hubCalls.attachment++; return false; },
+      mobileAttachmentDraftRevision: () => { hubCalls.revision++; return 0; }
+    }
   });
+  const rebuildBody = block(page, '  private rebuildGroups(', '\n  }');
+  assert.match(rebuildBody, /mobileAttachmentDraftRevision\(\)/, '分组重建缓存键使用 Hub 附件草稿世代');
+  assert.equal(rebuildBody.includes('hasMobileAttachmentDraft('), false, '分组重建不得逐会话查询附件草稿');
   const refresh = () => state.rebuildGroups(state.snap.sessions, archived);
   refresh();
+  assert.ok(hubCalls.revision > 0, '重建缓存键读取 Hub 附件草稿世代');
   assert.equal(groups.totalCount(), 3, '保留空工作区并合并重复路径');
   assert.equal(groups.getData(0).label, 'first');
   assert.equal(groups.getData(1).rows.totalCount(), 0);
@@ -165,7 +174,8 @@ if (process.argv.includes('--self-test')) {
     [checkLogic, 'query: string = this.appliedSessionQuery;', 'query: string = this.sessionQuery;'],
     [checkLogic, 'this.shortHomeViewport || this.keyboardOpen', 'this.shortHomeViewport'],
     [checkLogic, 'this.homeInput.files.length > 0 ? 102 : 0', 'this.homeInput.files.length > 0 ? 46 : 0'],
-    [checkLogic, 'this.homeInput.plan || this.homeInput.goal.length > 0 ? 46 : 0', 'this.homeInput.plan ? 46 : 0']
+    [checkLogic, 'this.homeInput.plan || this.homeInput.goal.length > 0 ? 46 : 0', 'this.homeInput.plan ? 46 : 0'],
+    [checkLogic, 'attachHub.mobileAttachmentDraftRevision()', '0']
   ];
   for (const [check, before, after] of mutations) {
     const mutant = shell.replace(before, after);

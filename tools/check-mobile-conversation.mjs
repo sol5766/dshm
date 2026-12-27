@@ -21,8 +21,7 @@ function block(source, start, end) {
 function fixture(shell, data, helperSource = helpers) {
   const logic = ['applySnapshot', 'conversationEntries', 'pendingForSelected',
     'rebuildConversationRows', 'findSettingItem', 'settingTextValue', 'syncChatTypography', 'onAppForeground',
-    'onComposerKeyboardChanged', 'scrollConversationToBottomNow', 'scrollConversationToBottom',
-    'clearAttachmentPreviews', 'pruneAttachmentPreviews']
+    'onComposerKeyboardChanged', 'scrollConversationToBottomNow', 'scrollConversationToBottom']
     .map(name => block(shell, '  private ' + name + '(', '\n  }'));
   const view = block(shell, '  ConversationView() {', '\n  }');
   assert.match(view, /LazyForEach\(this\.conversationRowSource,/);
@@ -69,7 +68,7 @@ function fixture(shell, data, helperSource = helpers) {
     detailOpen: true, detailAtBottom: true, detailHasNew: false, detailScrollFrame: undefined, detailScrollKey: '',
     lastSelectedSession: '', pendingCreatedSessionPermissionId: '', snapshotVersion: 0,
     chatBodyFontSize: 15, chatCodeFontSize: 13, permissionBootRefreshed: true,
-    active: true, tab: 'sessions', launchUrl: 'fixture', conversationRowSource: rows, attachmentPreviews: new Map(),
+    active: true, tab: 'sessions', launchUrl: 'fixture', conversationRowSource: rows, cancelComposerFocusRestore() {}, scheduleComposerFocusRestore() {},
     getUIContext: () => ({ postFrameCallback(frame) { timers.set(++serial, () => frame.onFrame(0)); } }),
     detailScroller: { scrollToIndex(index, smooth, align) { scrolls.push([index, smooth, align]); } },
     hub: { async resumeAfterForeground() { counts.resume++; } },
@@ -97,21 +96,20 @@ async function run(shell, data) {
   const { state, rows, counts, tick, events, scrolls, listener, timers } = fixture(shell, data);
   const apply = patch => state.applySnapshot({ ...state.snap, ...patch });
   const expectEvents = (...expected) => assert.deepEqual(events.splice(0), expected);
-  state.attachmentPreviews.set('previous', 'file://previous');
+  assert.ok(shell.includes("source: att.previewUri ?? ''"), '附件预览与当前回执绑定');
   const trajectory = Array.from({ length: 200 }, (_, i) => message(i));
   apply({ phase: 'live', selectedSessionId: 'A', running: false, trajectory, pending: [], sessions: [],
     settings: [], plugins: [], models: [], archivedSessionIds: [] });
   tick();
-  assert.equal(state.attachmentPreviews.size, 0, '切换会话应清空附件预览');
+  assert.equal(state.snap.attachments?.length ?? 0, 0, '切换后不显示其他会话附件');
   assert.equal(rows.totalCount(), 200);
   assert.equal(state.conversationRevision, 200, '首次展示为各行分配独立版本');
   assert.equal(counts.charReads, 0, '首次展示不逐字哈希正文');
   const firstRevision = state.conversationRevision;
   expectEvents('reload');
   assert.deepEqual(scrolls.splice(0), [[200, false, 'end']]);
-  state.attachmentPreviews.set('drop', 'file://drop').set('keep', 'file://keep');
-  apply({ attachments: [{ receiptId: 'keep' }] });
-  assert.deepEqual(Array.from(state.attachmentPreviews.keys()), ['keep'], '保留仍存在的附件预览');
+  apply({ attachments: [{ receiptId: 'keep', previewUri: 'file://keep' }] });
+  assert.equal(state.snap.attachments[0].previewUri, 'file://keep');
   expectEvents();
 
   const cached = state.conversationEntries();
@@ -365,7 +363,7 @@ async function verifyNavigation(shell) {
     readingEntryId: '', readTimer: -1, keyboardOpen: false,
     snap: snap(), pendingSnapshot: snap(), snapshotFlushTimer: 77, active: true,
     tab: 'sessions', detailOpen: false, sheet: '', hostPickerOpen: false, featureSheetVisible: false,
-    cancelDictation() {}, dictationActive() {return false;}, cancelSessionPressPrefetch() {}, clearSessionPressTimers() {},
+    cancelComposerFocusRestore() {}, cancelDictation() {}, dictationActive() {return false;}, cancelSessionPressPrefetch() {}, clearSessionPressTimers() {},
     cancelSessionSearchTimers() {}, stopReadAloud() {}, resetSheetState() { this.sheet = ''; this.resets = (this.resets ?? 0) + 1; }, onNeedLightChrome() {},
     hub: {snapshot: snap, cancelPressPrefetch() {}, selectSession: select, selectSubagent: (parent, child) => select(child), async refreshGoal() {}},
     applySnapshot(snapshot) { this.snap = snapshot; if (this.detailOpen) this.rebuildConversationRows(); },
@@ -428,7 +426,7 @@ function verifyFirstHistory(shell) {
   const ready = { ...loading, historyLoading: false };
   hub.snap = loading;
   Object.assign(state, { active: true, detailOpen: true, appForegroundActive: true,
-    cancelSessionPressPrefetch() {}, cancelDictation() {}, dictationActive() {return false;}, snapshotFlushTimer: -1, snap: loading,
+    cancelSessionPressPrefetch() {}, cancelComposerFocusRestore() {}, cancelDictation() {}, dictationActive() {return false;}, snapshotFlushTimer: -1, snap: loading,
     hub: { snapshot() { return hub.snap; } },
     applySnapshot(snapshot) { this.snap = snapshot; } });
   state.listener(loading);

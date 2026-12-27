@@ -161,6 +161,13 @@ function createFixture(shellSource, helpersSource, modelsSource) {
     activeSessionCountValue: 0, archivedSessionCountValue: 0,
     snap: { workspaceRows, sessions, archivedSessionIds: archived, selectedSessionId: '', running: false },
     sessionDrafts: new Map(), composerHost: '', composerSession: '', sessionInput: { text: '' }, sessionHasText: false,
+    keyboardOpen: false,
+    hub: {
+      attachmentDrafts: new Set(),
+      attachmentRevision: 0,
+      hasMobileAttachmentDraft(id) { return this.attachmentDrafts.has(id); },
+      mobileAttachmentDraftRevision() { return this.attachmentRevision; }
+    },
     locallyStartedSessions: [],
     lastGroupsSessions: undefined, lastGroupsArchived: undefined, lastGroupsWorkspace: undefined,
     lastGroupsQuery: undefined, lastGroupsOverride: undefined, lastGroupsArchivedKey: undefined, lastGroupsLocalKey: undefined
@@ -229,6 +236,19 @@ function checkShellIntegration(shellSource, helpersSource, modelsSource) {
   state.sessionDrafts.delete(draftKey);
   rebuild();
   assert.equal(activeIds().includes('blankTop'), false, '草稿发送/清空且无其它证据时隐藏');
+
+  // 3b) 附件草稿：仅附件草稿的空白会话也保留；Hub 附件草稿世代进入缓存键，世代推进后同一快照即时重建
+  state.hub.attachmentDrafts.add('blankTop');
+  state.hub.attachmentRevision = 1;
+  rebuild();
+  assert.ok(activeIds().includes('blankTop'), '仅附件草稿的空白会话必须可见');
+  assert.equal(activeIds().filter((id) => id === 'blankTop').length, 1, '附件草稿会话不重复');
+  const attachmentSessions = state.snap.sessions;
+  state.hub.attachmentDrafts.delete('blankTop');
+  state.hub.attachmentRevision = 2;
+  rebuild();
+  assert.equal(state.snap.sessions, attachmentSessions, '附件草稿世代变化不改写快照数组');
+  assert.equal(activeIds().includes('blankTop'), false, '附件草稿清空且世代推进后重新隐藏');
 
   // 4) 当前输入框草稿（尚未切走会话）：同一 sessions 数组也必须即时重建
   state.composerSession = 'blankMeta';
@@ -299,8 +319,11 @@ function checkWiring(shellSource) {
   assert.ok(visibleAt >= 0, 'rebuildGroups 必须调用 sessionVisibleInMobileList');
   assert.ok(queryAt > visibleAt, '先过滤会话可见性再套用搜索/归档分组');
   assert.ok(rebuildBody.includes('lastGroupsLocalKey === localKey'), '重建缓存键包含本地草稿/首发/选中运行证据');
+  assert.ok(rebuildBody.includes('mobileAttachmentDraftRevision()'), '重建缓存键使用 Hub 附件草稿世代，避免逐会话遍历');
+  assert.equal(rebuildBody.includes('hasMobileAttachmentDraft('), false, '分组重建不得逐会话查询附件草稿');
   assert.ok(rebuildBody.includes('sessionHasStartedEvidence(candidate)'), 'Host 确认已开始后回收本地首发标记');
   assert.ok(method(shellSource, 'sessionLocalDraftExists').includes('this.sessionDrafts.get('), '草稿判定复用 sessionDrafts 键');
+  assert.ok(method(shellSource, 'sessionLocalDraftExists').includes('hasMobileAttachmentDraft('), '会话本地草稿判定包含 Hub 附件草稿');
   assert.ok(method(shellSource, 'sessionLocallyStarted').includes('this.locallyStartedSessions'), '本地首发判定复用 locallyStartedSessions');
   const sendDraft = method(shellSource, 'sendDraft');
   assert.ok(sendDraft.includes('this.locallyStartedSessions.push(sid)'), '会话内首发成功后记录本地首发');
@@ -331,7 +354,10 @@ if (process.argv.includes('--self-test')) {
       'return !sessionIsBlankNotStarted(item);', "return item.title !== '新会话' && !sessionIsBlankNotStarted(item);"],
     ['选中运行证据丢失', shellSource, 'selectedId === item.id && selectedRunning', 'false'],
     ['草稿证据丢失', shellSource, 'this.sessionLocalDraftExists(item.id)', 'false'],
-    ['本地证据未进入缓存键', shellSource, '&& this.lastGroupsLocalKey === localKey', '&& this.lastGroupsLocalKey === this.lastGroupsLocalKey']
+    ['本地证据未进入缓存键', shellSource, '&& this.lastGroupsLocalKey === localKey', '&& this.lastGroupsLocalKey === this.lastGroupsLocalKey'],
+    ['附件草稿世代未进入缓存键', shellSource,
+      'attachHub !== undefined ? attachHub.mobileAttachmentDraftRevision() : 0', '0'],
+    ['附件草稿证据丢失', shellSource, 'return hub.hasMobileAttachmentDraft(id);', 'return false;']
   ];
   for (const [label, source, before, after] of mutants) {
     assert.ok(source.includes(before), '自测变异点缺失：' + label);
