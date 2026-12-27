@@ -252,9 +252,9 @@ function judge(t) {
     need('jobOutput', "case 'var(--dsw-static-blue-600)': return '#2563EB';", 'static-blue-600 设计平台原值');
     absent('jobOutput', 'sys.color.brand', 'JobOutputText 不得残留品牌蓝');
     absent('jobOutput', 'sys.color.warning', 'JobOutputText 不得残留 sys.color.warning');
-    need('wsSearch', "LoadingProgress().width(11).height(11).color($r('sys.color.font_tertiary'))", 'WorkspaceSearch 运行中转圈 label-tertiary');
-    need('wsSearch', "return $r('sys.color.font_tertiary');", 'WorkspaceSearch running 标记 label-tertiary');
-    absent('wsSearch', 'sys.color.brand', 'WorkspaceSearch 不得残留品牌蓝');
+    need('wsSearch', "LoadingProgress().width(14).height(14).color($r('app.color.desktop_surface_label_tertiary'))", 'WorkspaceSearch 运行中转圈 label-tertiary');
+    need('wsSearch', "return this.marker() === 'unread' ? $r('app.color.desktop_state_success_primary') :\n      $r('app.color.desktop_surface_label_tertiary');", 'WorkspaceSearch unread 标记 success_primary / tertiary');
+    absent('wsSearch', 'sys.color.', 'WorkspaceSearch 不得残留 sys.color 系统色');
     need('wsSearch', "$r('app.color.desktop_state_error_primary')", 'WorkspaceSearch failed 标记 error_primary 保持');
     need('workspace', "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)", '侧栏运行中会话转圈 label-tertiary');
   }
@@ -338,7 +338,7 @@ if (process.argv.includes('--self-test')) {
     ['jobOutput', (t) => t.replace("case 'var(--dsw-alias-state-business-primary)': return $r('app.color.desktop_state_business_primary');", "case 'var(--dsw-alias-state-business-primary)': return $r('sys.color.brand');"), /JobOutputText business 令牌|不得残留品牌蓝/],
     ['jobOutput', (t) => t.replace("case 'var(--dsw-alias-state-warn-secondary)': return $r('app.color.desktop_state_warn_secondary');", "case 'var(--dsw-alias-state-warn-secondary)': return $r('sys.color.warning');"), /JobOutputText warn 次色令牌|不得残留 sys\.color\.warning/],
     ['jobOutput', (t) => t.replace("return '#60A5FA';", "return '#6C85FF';"), /static-blue-400 设计平台原值/],
-    ['wsSearch', (t) => t.replace("return $r('sys.color.font_tertiary');", "return $r('sys.color.brand');"), /WorkspaceSearch 运行中转圈|不得残留品牌蓝/],
+    ['wsSearch', (t) => t.replace("$r('app.color.desktop_state_success_primary') :", "$r('sys.color.brand') :"), /WorkspaceSearch unread 标记|不得残留 sys\.color/],
     ['workspace', (t) => t.replace("LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')).key('desktopSessionRunning-' + session.id)", "LoadingProgress().width(13).height(13).color($r('sys.color.brand')).key('desktopSessionRunning-' + session.id)"), /侧栏运行中会话转圈 label-tertiary/],
   ];
   let missed = 0;

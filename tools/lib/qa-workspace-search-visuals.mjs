@@ -11,8 +11,12 @@ function verify(source) {
   assert.doesNotMatch(result, /workspace_selection|HoverEffect\.Auto/);
   assert.equal(result.match(/\.focusBox\(desktopFocusBox\(\)\)/g)?.length, 2);
   for (const anchor of [
-    ".width('calc(100% - 6vp)').margin({ left: 3, right: 3 }).borderRadius(Radius.L)",
-    '.height(48).padding({ left: 9, right: 9, top: 4, bottom: 4 })', '.width(16).height(20)',
+    ".width('calc(100% - 6vp)').margin({ left: 3, right: 3 }).borderRadius(SEARCH_ROW_RADIUS)",
+    'const SEARCH_ROW_RADIUS: number = 13;',
+    '.height(48).padding({ left: 9, right: 9, top: 4, bottom: 4 }).borderRadius(Radius.L)',
+    "LoadingProgress().width(14).height(14).color($r('app.color.desktop_surface_label_tertiary'))",
+    'Circle().width(6).height(6).fill(this.markerColor())', '.width(10).height(10)', '.fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)',
+    '.width(16).height(20)',
     '.fontSize(Fs.SECONDARY).lineHeight(DESKTOP_TYPE_SMALL_LINE)', "this.row.snippet ? '40%' : '100%'",
     '.padding({ left: 22 })', '.colorFilter(this.restoreInk())', '.enabled(this.restoreEnabled)',
     '.width(24).height(24).padding(0).borderRadius(DESKTOP_RADIUS_XS)', '.accessibilitySelected(this.selected)',
@@ -21,10 +25,11 @@ function verify(source) {
     'this.restoreFocused = false', 'if (this.showRestore())'
   ]) assert.ok(result.includes(anchor), '搜索行绑定缺失 ' + anchor);
   assert.ok(result.includes('const SEARCH_METADATA_LINE: number = 17;'));
+  assert.ok(!source.includes('sys.color.'), '搜索组件不得残留系统色');
   assert.equal(result.match(/\.fontSize\(Fs\.CAPTION\)\.lineHeight\(SEARCH_METADATA_LINE\)/g)?.length, 2);
   assert.ok(source.includes('queryRevision: this.queryRevision, hoverPointer: this.hoverPointer, keyboardModality: this.keyboardModality'));
   assert.ok(source.includes('this.currentQuery = normalized;\n    this.queryRevision++;'));
-  const methods = ['resetPointer','rowHover','rowFill','showRestore','restoreInk','rowInk','refreshResults'].map(name => {
+  const methods = ['resetPointer','rowHover','rowFill','showRestore','restoreInk','rowInk','markerColor','refreshResults'].map(name => {
     const start = source.indexOf('private ' + name + '(');
     assert.notEqual(start, -1, name);
     return source.slice(start,source.indexOf('\n  }',start) + 4);
@@ -32,6 +37,12 @@ function verify(source) {
   const Row = runInNewContext(stripTypeScriptTypes('(class Row {\n' + methods.join('\n') + '\n})'),
     { $r: key => key, Color: { Transparent: 'clear' } });
   const row = new Row();
+  for (const [state, color] of [['pending', 'app.color.desktop_state_warn_primary'],
+    ['failed', 'app.color.desktop_state_error_primary'], ['unread', 'app.color.desktop_state_success_primary'],
+    ['', 'app.color.desktop_surface_label_tertiary']]) {
+    row.marker = () => state;
+    assert.equal(row.markerColor(), color, '搜索状态点取色 ' + state);
+  }
   Object.assign(row,{ row:{ archived:true }, hoverPointer:true, mayRestore:true, restoreEnabled:true,
     selected:false, hovered:false, restoreHovered:false, restoreFocused:false, keyboardModality:false });
   assert.equal(row.rowFill(), 'clear');
@@ -84,7 +95,11 @@ export function checkWorkspaceSearchVisuals(root, selfTest) {
     ['desktop_surface_hover','workspace_selection'], ['this.selected || ',''],
     ['this.hoverPointer && inside','inside'], [' || this.keyboardModality',''], [' || this.restoreFocused',''],
     ["@Watch('resetPointer') queryRevision",'queryRevision'], ['this.restoreEnabled && this.hoverPointer', 'this.hoverPointer'],
-    ['this.mayRestore &&',''], ['SEARCH_METADATA_LINE: number = 17', 'SEARCH_METADATA_LINE: number = 20'], ['.borderRadius(Radius.L)', '.borderRadius(Radius.S)'],
+    ['this.mayRestore &&',''], ['SEARCH_METADATA_LINE: number = 17', 'SEARCH_METADATA_LINE: number = 20'],
+    ['.borderRadius(SEARCH_ROW_RADIUS)', '.borderRadius(Radius.S)'], ['SEARCH_ROW_RADIUS: number = 13', 'SEARCH_ROW_RADIUS: number = 16'],
+    ['Circle().width(6).height(6)', 'Circle().width(7).height(7)'],
+    ["LoadingProgress().width(14).height(14).color($r('app.color.desktop_surface_label_tertiary'))", "LoadingProgress().width(11).height(11).color($r('sys.color.font_tertiary'))"],
+    ["$r('app.color.desktop_state_success_primary')", "$r('sys.color.font_tertiary')"],
     ['.focusBox(desktopFocusBox())',''], ['desktop_surface_label_caption','desktop_surface_label_tertiary'],
     ['next.length !== this.matches.length || next.some', 'next.length !== this.matches.length && next.some']
   ];

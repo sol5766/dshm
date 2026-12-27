@@ -17,6 +17,8 @@ import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 
 const SEARCH_METADATA_LINE: number = 17;
+// Rows.module.css .searchResultRow: radius-lg 16 减去 3 的 inline paint inset。
+const SEARCH_ROW_RADIUS: number = 13;
 
 @Component
 struct DesktopWorkspaceSearchResult {
@@ -69,7 +71,8 @@ struct DesktopWorkspaceSearchResult {
   private markerColor(): Resource {
     if (this.marker() === 'pending') { return $r('app.color.desktop_state_warn_primary'); }
     if (this.marker() === 'failed') { return $r('app.color.desktop_state_error_primary'); }
-    return $r('sys.color.font_tertiary');
+    return this.marker() === 'unread' ? $r('app.color.desktop_state_success_primary') :
+      $r('app.color.desktop_surface_label_tertiary');
   }
 
   @Prop @Watch('resetPointer') hoverPointer: boolean = false;
@@ -116,10 +119,12 @@ struct DesktopWorkspaceSearchResult {
           Row({ space: 6 }) {
             Row() {
               if (this.marker() === 'running') {
-                LoadingProgress().width(11).height(11).color($r('sys.color.font_tertiary'))
+                LoadingProgress().width(14).height(14).color($r('app.color.desktop_surface_label_tertiary'))
                   .key('desktopWorkspaceSearchState-running-' + this.row.id).accessibilityLevel('no')
               } else if (this.marker()) {
-                Circle().width(7).height(7).fill(this.markerColor())
+                Stack() {
+                  Circle().width(6).height(6).fill(this.markerColor())
+                }.width(10).height(10)
                   .key('desktopWorkspaceSearchState-' + this.marker() + '-' + this.row.id).accessibilityLevel('no')
               }
             }.width(16).height(20).justifyContent(FlexAlign.Center)
@@ -168,7 +173,7 @@ struct DesktopWorkspaceSearchResult {
         .onDisAppear((): void => { this.restoreHovered = false; this.restoreFocused = false; })
         .onClick((): void => { this.onRestore(this.row.id); })
       }
-    }.width('calc(100% - 6vp)').margin({ left: 3, right: 3 }).borderRadius(Radius.L)
+    }.width('calc(100% - 6vp)').margin({ left: 3, right: 3 }).borderRadius(SEARCH_ROW_RADIUS)
       .backgroundColor(this.rowFill()).hoverEffect(HoverEffect.None)
       .onHover((inside: boolean): void => { this.rowHover(inside); })
       .onDisAppear((): void => { this.resetPointer(); })
@@ -339,8 +344,8 @@ export struct DesktopWorkspaceSearchResults {
   }
 
   build() {
-    List({ space: 2 }) {
-      ForEach(this.matches, (entry: DesktopWorkspaceSearchRow): void => {
+    List({ space: 0 }) {
+      ForEach(this.matches, (entry: DesktopWorkspaceSearchRow, index: number): void => {
         ListItem() {
           DesktopWorkspaceSearchResult({
             row: this.rowById(entry.id) ?? entry,
@@ -354,7 +359,7 @@ export struct DesktopWorkspaceSearchResults {
             onOpen: this.onOpen,
             onRestore: this.onRestore
           })
-        }
+        }.margin({ top: index === 0 ? 0 : 2 })
       }, (entry: DesktopWorkspaceSearchRow): string => entry.id)
       if (this.pending) {
         ListItem() {
@@ -368,7 +373,7 @@ export struct DesktopWorkspaceSearchResults {
         ListItem() {
           Text($r('app.string.desktop_workspace_search_unavailable'))
             .key('desktopWorkspaceSearchUnavailable').width('100%').padding({ left: 12, top: 12, right: 12, bottom: 8 })
-            .fontSize(Fs.CAPTION).fontColor($r('sys.color.font_tertiary'))
+            .fontSize(Fs.CAPTION).fontColor($r('app.color.desktop_surface_label_tertiary'))
         }
       } else if (this.matches.length === 0) {
         ListItem() {

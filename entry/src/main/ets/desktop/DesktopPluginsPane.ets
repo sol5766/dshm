@@ -7313,12 +7313,19 @@ export struct DesktopPluginsPane {
               .border({ width: 0.5, color: $r('app.color.desktop_hairline_l3') })
             // WebUI DiscoverSection.module.css:144-150 `.main{gap:2}`；原 4 → 2。
             Column({ space: 2 }) {
-              Flex({ wrap: FlexWrap.Wrap }) {
+              // WebUI DiscoverSection.module.css:152-158 `.titleRow{gap:8px;flex-wrap:wrap;align-items:center}`。
+              Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,
+                space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+                // `.cardOpen`：14/20 500 label-primary、单行省略、max-width 100%；保留原 Button 标签构造形态与无障碍名。
                 Button(desktopLocalizedText(entry, 'title', this.marketLocale()) || getString(entry, 'name') || '',
                   { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
                   .key(this.marketEntryId(getString(entry, 'name') ?? ''))
                   .id(this.marketEntryId(getString(entry, 'name') ?? ''))
-                  .fontSize(Fs.SECONDARY).padding(0).margin({ right: 6 })
+                  .fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.desktop_surface_label_primary'))
+                  .labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })
+                  .height(DESKTOP_TYPE_SMALL_LINE).padding(0)
+                  .constraintSize({ maxWidth: '100%' })
                   .accessibilityText($r('app.string.desktop_plugin_discover_open_entry',
                     desktopLocalizedText(entry, 'title', this.marketLocale()) || getString(entry, 'name') || ''))
                   .focusBox(desktopFocusBox()).focusOnTouch(false)
@@ -7329,21 +7336,24 @@ export struct DesktopPluginsPane {
                   // 声明标签与插件状态标签同一套形状（.statusTag：18 高 / 左右 7 / 10 号）
                   // + 通用 Tag 的药丸圆角 999；此前 11 号 + 上下 3 + 圆角 6。
                   Text(row.title).fontSize(Fs.CAPTION_XS).lineHeight(DESKTOP_TYPE_BADGE_LINE).height(18)
-                    .padding({ left: 7, right: 7 }).margin({ right: 4 }).borderRadius(Radius.PILL)
+                    .padding({ left: 7, right: 7 }).borderRadius(Radius.PILL)
                     .fontColor($r('sys.color.font_tertiary')).backgroundColor(Color.Transparent)
                     .border({ width: 0.5, color: $r('app.color.desktop_hairline_l4') })
                 }, (row: DesktopMarketDeclaration): string => row.id)
               }
               // WebUI DiscoverSection.module.css:194-202 `.description{13/18;label-tertiary;
-              // -webkit-line-clamp:1}`；原生此前 13 secondary、不限行。
-              Text(desktopLocalizedText(entry, 'description', this.marketLocale())).fontSize(Fs.COMPACT).lineHeight(18)
-                .fontColor($r('sys.color.font_tertiary')).maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-              // WebUI DiscoverSection.tsx:170-177 `.meta`（12/18 label-tertiary）：
-              // `{version} · {date}`，有作者时 `{version} · {author} · {date}`。
+              // -webkit-line-clamp:1}`；原版无描述时整行不渲染。
+              if (desktopLocalizedText(entry, 'description', this.marketLocale()) !== '') {
+                Text(desktopLocalizedText(entry, 'description', this.marketLocale())).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE)
+                  .fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              // WebUI DiscoverSection.tsx:170-177 `.meta`（12/18 label-tertiary，overflow-wrap:anywhere）：
+              // `{version} · {date}`，有作者时 `{version} · {author} · {date}`；长作者名正常换行不省略。
               Text(this.marketEntryMeta(entry)).key('desktopPluginMarketEntryMeta-' + (getString(entry, 'name') ?? ''))
-                .fontSize(Fs.CAPTION).lineHeight(18).fontColor($r('sys.color.font_tertiary')).maxLines(1) // token-exempt: WebUI parity lineHeight
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)
+                .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')
+                .wordBreak(WordBreak.BREAK_WORD)
             }
             .layoutWeight(1).alignItems(HorizontalAlign.Start)
             if (desktopMarketPresentedVersion(entry) !== '' || desktopMarketInstalled(entry) ||

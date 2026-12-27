@@ -14,7 +14,12 @@
  *   HOVER    行内图标钮 hover 只改图标颜色不铺底（Rows.module.css `.iconButton` / context-menu
  *            Button.module.css `.row`：静止 `--dsw-alias-label-tertiary`，hover `--dsw-alias-label-primary`）：
  *            RowMenu 两态取 app.color.desktop_surface_label_tertiary/primary，新会话钮 hover 取
- *            sys.color.font_primary；两钮背景恒 Transparent，hover 走 chromeHover 各槽，不写行槽。
+ *            app.color.desktop_surface_label_primary；两钮背景恒 Transparent，hover 走 chromeHover 各槽，不写行槽。
+ *   LAYOUT   Rows.module.css `.projectRow` 静态几何：悬停箭头取 label-caption（文件夹仍 label-tertiary）；
+ *            图标槽按钮宽 25 把左侧 9 内缩纳入折叠点击区（图标仍 16 宽、视觉位置不变）；
+ *            标题按钮左 padding 6 接 label-gap、动作槽隐藏时右侧负 margin -8 覆盖行右 padding 8
+ *            （文案区止于内容右缘），动作槽可见时右 margin 6 对齐 flex gap；行圆角 9 =
+ *            --dsw-radius-md 12 - paint-inset 3（background-clip: padding-box 的内圆角）。
  *   INTERACT 旧工作区交互不回退：整行点击 toggleWorkspaceEntry、标题 focus/上下文 bindPopup、
  *            onKeyPreIme 右键菜单、onMouse/onTouch 按下整行底色、拖拽手势、行 onHover 路由；
  *            工作区菜单（重命名/删除）端点与调用链保留。
@@ -148,15 +153,24 @@ export function judge(data) {
     newSession.includes('.onBlur((): void => { this.workspaceRowFocus(group.id, false); })'),
     '新会话钮行焦点路由回退');
   const iconCount = (newSession.match(/Image\(\$r\('app\.media\.dsh_sidebar_workspace_new_chat'\)\)\.width\(14\)\.height\(14\)/g) || []).length;
-  need('F16', iconCount === 2 && newSession.includes('.colorFilter($r(\'sys.color.font_primary\'))'),
-    '新会话图标未保持两分支 14×14 + hover font_primary');
+  need('F16', iconCount === 2 && newSession.includes('.colorFilter($r(\'app.color.desktop_surface_label_primary\'))'),
+    '新会话图标未保持两分支 14×14 + hover label-primary（WebUI .iconButton:hover）');
 
   // ── F16：动作槽 Row(space 12) + 行右 padding 8（负 margin 外扩补偿） ──────────────────────
   need('F16', actions.length > 0 && actions.includes('this.RowMenu(') &&
     actions.includes("desktopWorkspaceNewSession-' + group.id"),
     '工作区行动作槽缺少 `Row({ space: 12 })` 或未同时包住 RowMenu / 新会话钮');
-  need('F16', row.includes('.padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(12)'),
-    '工作区行未保留 padding 左缩进/圆角 12，或缺少右侧 8 补偿');
+  need('F16', row.includes('.padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(9)'),
+    '工作区行未保留 padding 左缩进/圆角 9（padding-box 12-3），或缺少右侧 8 补偿');
+  need('F16', row.includes(".colorFilter($r('app.color.desktop_surface_label_caption')).draggable(false).accessibilityLevel('no')") &&
+    !row.includes(".colorFilter($r('app.color.desktop_workspace_glyph')).draggable(false).accessibilityLevel('no')\n            .rotate("),
+    '工作区悬停箭头未取 label-caption（WebUI `.chevron`）或误与文件夹 glyph 混用');
+  need('F16', row.includes(".key('desktopWorkspaceToggle-' + group.id)") &&
+    row.includes('.width(25).height(32).padding({ left: 9 })'),
+    '折叠/展开图标槽未把左侧 9 内缩纳入点击区（应 25 宽 + 左 padding 9，图标仍 16）');
+  need('F16', row.includes(".padding({ left: 6, right: this.workspaceRowActionsVisible(group) ? 0 : 8 }).borderRadius(12)") &&
+    row.includes(".margin({ right: this.workspaceRowActionsVisible(group) ? 6 : -8 })"),
+    '标题按钮右侧让位未按 `.projectRow` 处理：静止 -8 覆盖行右 padding，动作槽可见时留 gap 6');
 
   // ── HOVER：仅图标变色、不铺底、不写行槽 ──────────────────────────────────────────────────
   need('HOVER', menu.includes('this.rowIconHovered(this.sidebarRowMenuId(true, group.id)) ?') &&
@@ -165,7 +179,7 @@ export function judge(data) {
     !menu.includes('chromeHoverFill('),
     'RowMenu hover 仅图标变色 / chrome 槽路由回退');
   need('HOVER', newSession.includes("this.rowIconHovered('desktopWorkspaceNewSession-' + group.id)") &&
-    newSession.includes('.colorFilter($r(\'sys.color.font_primary\'))') &&
+    newSession.includes('.colorFilter($r(\'app.color.desktop_surface_label_primary\'))') &&
     newSession.includes(".onHover((hovered: boolean): void => {\n              this.chromeHover('desktopWorkspaceNewSession-' + group.id, hovered);\n            })") &&
     !newSession.includes('chromeHoverFill('),
     '新会话钮 hover 仅图标变色 / chrome 槽路由回退');
@@ -286,9 +300,51 @@ export function selfTest(data) {
     {
       name: '行右 padding 8 补偿被移除',
       expect: /\[F16\]/,
-      mutate: (d) => ({ workspace: replaceOnce(d.workspace,
-        '.padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(12)',
-        '.padding({ left: Math.min(7, depth) * 12 }).borderRadius(12)', 'row padding') }),
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        '.padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(9)',
+        '.padding({ left: Math.min(7, depth) * 12 }).borderRadius(9)', 'row padding') }),
+    },
+    {
+      name: '工作区行圆角回退 12（padding-box 应为 9）',
+      expect: /\[F16\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        '.padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(9)',
+        '.padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(12)', 'row radius') }),
+    },
+    {
+      name: '悬停箭头回退文件夹 glyph 色',
+      expect: /\[F16\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        ".colorFilter($r('app.color.desktop_surface_label_caption')).draggable(false).accessibilityLevel('no')",
+        ".colorFilter($r('app.color.desktop_workspace_glyph')).draggable(false).accessibilityLevel('no')", 'chevron color') }),
+    },
+    {
+      name: '图标槽丢掉左侧 9 点击区',
+      expect: /\[F16\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        '.width(25).height(32).padding({ left: 9 })',
+        '.width(16).height(32).padding(0).margin({ left: 9 })', 'toggle hit area') }),
+    },
+    {
+      name: '标题动作槽可见时丢掉 gap 6',
+      expect: /\[F16\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        '.margin({ right: this.workspaceRowActionsVisible(group) ? 6 : -8 })',
+        '.margin({ right: 0 })', 'title actions gap') }),
+    },
+    {
+      name: '标题静止时不吃进行右 padding',
+      expect: /\[F16\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        '.padding({ left: 6, right: this.workspaceRowActionsVisible(group) ? 0 : 8 })',
+        '.padding({ left: 6, right: 8 })', 'title rest inset') }),
+    },
+    {
+      name: '新会话 hover 图标色回退系统令牌',
+      expect: /\[HOVER\]/,
+      mutate: (d) => ({ workspace: replaceInRegion(d.workspace, ROW_START, ROW_END,
+        ".colorFilter($r('app.color.desktop_surface_label_primary'))",
+        ".colorFilter($r('sys.color.font_primary'))", 'new session hover color') }),
     },
     {
       name: 'RowMenu hover 改成铺底',

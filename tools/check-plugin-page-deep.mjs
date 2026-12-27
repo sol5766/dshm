@@ -445,6 +445,56 @@ const CHECKS = [
     ]),
     from: ".switchStyle(desktopGeneralSwitchStyle(this.subagentAuthorization().enabled))",
     to: ".switchStyle(desktopGeneralSwitchStyle(false))"
+  },
+  {
+    id: 'discover-card-title-overflow',
+    message: '市场卡片标题保留 Button(label, options) 与无障碍名，14/20 500 label-primary + 单行省略 + maxWidth 100%，标题行 gap 8（DiscoverSection.module.css .titleRow/.cardOpen）',
+    file: 'pane',
+    verify: (s) => {
+      const body = block(s.pane, "Button(desktopLocalizedText(entry, 'title', this.marketLocale()) || getString(entry, 'name') || '',\n                  { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })", 'ForEach(this.marketEntryLabels(entry)');
+      return body.length > 0 &&
+        body.includes(".fontSize(Fs.SECONDARY).fontWeight(FontWeight.Medium)") &&
+        body.includes(".fontColor($r('app.color.desktop_surface_label_primary'))") &&
+        body.includes(".labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })") &&
+        body.includes(".height(DESKTOP_TYPE_SMALL_LINE).padding(0)") &&
+        body.includes(".constraintSize({ maxWidth: '100%' })") &&
+        body.includes(".accessibilityText($r('app.string.desktop_plugin_discover_open_entry',") &&
+        !body.includes('Button({') &&
+        !body.includes('.margin({ right: 6 })') &&
+        s.pane.includes("Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center,\n                space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {") &&
+        !s.pane.includes(".padding({ left: 7, right: 7 }).margin({ right: 4 })");
+    },
+    from: ".labelStyle({ overflow: TextOverflow.Ellipsis, maxLines: 1 })",
+    to: ".labelStyle({ overflow: TextOverflow.Clip, maxLines: 1 })"
+  },
+  {
+    id: 'discover-card-meta-wrap',
+    message: '市场卡片 meta（版本·作者·日期）：12/18 label-tertiary（DESKTOP_TYPE_BADGE_LINE），满宽 + 按词换行，不单行省略（DiscoverSection.module.css .meta overflow-wrap:anywhere）',
+    file: 'pane',
+    verify: (s) => {
+      const body = block(s.pane, "Text(this.marketEntryMeta(entry))", 'layoutWeight(1)');
+      return body.length > 0 &&
+        body.includes(".fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)") &&
+        body.includes(".fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')") &&
+        body.includes('.wordBreak(WordBreak.BREAK_WORD)') &&
+        !body.includes('maxLines(1)') && !body.includes('textOverflow');
+    },
+    from: ".fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)\n                .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')",
+    to: ".fontSize(Fs.CAPTION).lineHeight(18)\n                .fontColor($r('app.color.desktop_surface_label_tertiary')).width('100%')"
+  },
+  {
+    id: 'discover-card-description-omit-empty',
+    message: '市场卡片描述为空时整行不渲染，保留 13/18 label-tertiary 单行省略（DiscoverSection.tsx:170 entry.description === undefined ? null）',
+    file: 'pane',
+    verify: (s) => {
+      const body = block(s.pane, "if (desktopLocalizedText(entry, 'description', this.marketLocale()) !== '') {", 'Text(this.marketEntryMeta(entry))');
+      return body.length > 0 &&
+        body.includes("Text(desktopLocalizedText(entry, 'description', this.marketLocale())).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE)") &&
+        body.includes(".fontColor($r('app.color.desktop_surface_label_tertiary')).maxLines(1)") &&
+        body.includes(".textOverflow({ overflow: TextOverflow.Ellipsis })");
+    },
+    from: "if (desktopLocalizedText(entry, 'description', this.marketLocale()) !== '') {\n                Text(desktopLocalizedText(entry, 'description', this.marketLocale()))",
+    to: "Text(desktopLocalizedText(entry, 'description', this.marketLocale()))"
   }
 ];
 

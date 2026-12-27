@@ -25,6 +25,7 @@
     { "name": "desktop_surface_label_primary", "value": "#F9FAFB" },
     { "name": "desktop_surface_label_secondary", "value": "#CFD3D6" },
     { "name": "desktop_surface_label_tertiary", "value": "#ADB2B8" },
+    { "name": "desktop_surface_label_dimmed", "value": "#43454A" },
     { "name": "desktop_surface_label_primary_dimmed", "value": "#EBEEF2" },
     { "name": "desktop_surface_label_primary_foreground", "value": "#0F1115" },
     { "name": "desktop_surface_focus_ring", "value": "#FF7AAAFF" },

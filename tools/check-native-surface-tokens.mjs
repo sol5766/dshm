@@ -164,6 +164,8 @@ const TOKENS = [
     webui: 'WebUI `--dsw-alias-label-secondary`' },
   { name: 'desktop_surface_label_tertiary', base: '#81858C', dark: '#ADB2B8',
     webui: 'WebUI `--dsw-alias-label-tertiary`' },
+  { name: 'desktop_surface_label_dimmed', base: '#E1E5EE', dark: '#43454A',
+    webui: 'WebUI `--dsw-alias-label-dimmed`（design-platform.css:256/411，禁用态文字）' },
   { name: 'desktop_surface_focus_ring', base: '#FF4176E6', dark: '#FF7AAAFF',
     webui: 'WebUI `--dsw-focus-ring-color` = `--dsw-alias-state-business-primary`'
       + '（focus.css:11；business-primary design-platform.css:280/435）' },

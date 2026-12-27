@@ -8,7 +8,8 @@
 //   - DesktopJobsControl：HoverCard 标题/状态/时长/图标改 label-*；popupColor 随主题；tooltip 取
 //     desktop_tooltip_fill/desktop_toast_label；作业行 hover 取 desktop_surface_hover（D12D-02/12）。
 //   - DesktopSubagentsControl：两处 HoverCard 与 AsideTip 去固定暗色常量（D12D-03）。
-//   - 13 个本任务独占文件全部 LoadingProgress().color($r('sys.color.font_tertiary'))（D12D-05/06/07/08）。
+//   - 13 个本任务独占文件全部 LoadingProgress 语义着色：12 个取 sys.color.font_tertiary；
+//     DesktopModelPicker 按 WebUI 精确色值取 app.color.desktop_surface_label_tertiary（D12D-05/06/07/08）。
 //   - DesktopConversationWidthHandle：宽柄 glow 取 desktop_scrollbar_thumb（D12D-12）。
 //   - base/dark sidebar_toggle.svg 无 UTF-8 BOM 且 fill 不变（D12D-11）。
 //   - 沉浸光感回归：Jobs/Subagents 的 dialogMaterial() 挂点保留。
@@ -230,21 +231,27 @@ function judge(t) {
   }
 
   // ── E. LoadingProgress 漏色（D12D-05/06/07/08）─────────────────────────────
-  {
-    for (const [key, expected] of SPINNERS) {
-      const text = t[key] ?? '';
-      const total = count(text, 'LoadingProgress()');
-      if (total !== expected) problems.push(`✗ ${key}: LoadingProgress 应 ${expected} 处，实际 ${total}`);
-      const colored = count(text, ".color($r('sys.color.font_tertiary'))");
-      if (colored < expected) problems.push(`✗ ${key}: font_tertiary 着色应 ${expected} 处，实际 ${colored}`);
-      let at = 0;
-      while ((at = text.indexOf('LoadingProgress()', at)) !== -1) {
-        const chain = text.slice(at, at + 260);
-        if (!chain.includes(".color($r('sys.color.font_tertiary'))")) {
-          problems.push(`✗ ${key}: 存在未设 label-tertiary 的 LoadingProgress（偏移 ${at}）`);
-        }
-        at += 'LoadingProgress()'.length;
+  // DesktopModelPicker 两个 spinner 对齐 WebUI 精确色值，使用应用语义令牌而非系统 label-tertiary。
+  const SPINNER_COLORS = { modelPicker: 'app.color.desktop_surface_label_tertiary' };
+  const SPINNER_COLOR_DEFAULT = 'sys.color.font_tertiary';
+  for (const [key, expected] of SPINNERS) {
+    const token = SPINNER_COLORS[key] ?? SPINNER_COLOR_DEFAULT;
+    const coloredNeedle = `.color($r('${token}'))`;
+    const text = t[key] ?? '';
+    const total = count(text, 'LoadingProgress()');
+    if (total !== expected) problems.push(`✗ ${key}: LoadingProgress 应 ${expected} 处，实际 ${total}`);
+    const colored = count(text, coloredNeedle);
+    if (colored < expected) problems.push(`✗ ${key}: ${token} 着色应 ${expected} 处，实际 ${colored}`);
+    let at = 0;
+    while ((at = text.indexOf('LoadingProgress()', at)) !== -1) {
+      const chain = text.slice(at, at + 260);
+      if (!chain.includes(coloredNeedle)) {
+        problems.push(`✗ ${key}: 存在未设 ${token} 的 LoadingProgress（偏移 ${at}）`);
       }
+      at += 'LoadingProgress()'.length;
+    }
+    if (token !== SPINNER_COLOR_DEFAULT && text.includes(`.color($r('${SPINNER_COLOR_DEFAULT}'))`)) {
+      problems.push(`✗ ${key}: 仍残留系统色 ${SPINNER_COLOR_DEFAULT}，应统一为 ${token}`);
     }
   }
 
@@ -338,8 +345,11 @@ if (process.argv.includes('--self-test')) {
       "LoadingProgress().width(20).height(20).color($r('sys.color.font_tertiary')).key('desktopRemoteConnectionQrBusy')",
       "LoadingProgress().width(20).height(20).key('desktopRemoteConnectionQrBusy')") }), /remote/],
     ['ModelPicker spinner 漏色', (s) => ({ ...s, modelPicker: rep(s.modelPicker,
-      "if (this.saving) { LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')) }",
+      "if (this.saving) { LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_tertiary')) }",
       'if (this.saving) { LoadingProgress().width(13).height(13) }') }), /modelPicker/],
+    ['ModelPicker spinner 回退系统 font_tertiary', (s) => ({ ...s, modelPicker: rep(s.modelPicker,
+      "LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_tertiary'))",
+      "LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary'))") }), /modelPicker/],
     ['宽柄 glow 回退硬编码', (s) => ({ ...s, widthHandle: rep(s.widthHandle,
       "return $r('app.color.desktop_scrollbar_thumb');", "return '#3C3C3D';") }), /scrollbar_thumb|#3C3C3D/],
     ['base 令牌值漂移', (s) => ({ ...s, baseColor: setColor(s.baseColor, 'desktop_trajectory_context', '#000000') }), /base desktop_trajectory_context/],

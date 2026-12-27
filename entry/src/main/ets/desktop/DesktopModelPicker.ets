@@ -391,9 +391,9 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // 二级入口行：ModelSelect.module.css:344-362 `.cell`（h34、r12、gap6、13/20、pad 0 8）。
       Row({ space: 6 }) {
-        Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('sys.color.font_primary'))
+        Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('app.color.desktop_surface_label_primary'))
         Text(value).fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textAlign(TextAlign.End)
-          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.desktop_surface_label_tertiary'))
         Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
       }.width('100%')
     }.key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)
@@ -424,7 +424,7 @@ export struct DesktopModelPicker {
     // WebUI 的分组标题不带底色：MenuGroup.module.css:19-29 .heading padding 4 7 2 / 11-16-500 / tertiary。
     Text(this.providerName(group.id, group.name)).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).width('100%')
       .padding({ left: 7, right: 7, top: 4, bottom: 2 }).fontWeight(FontWeight.Medium)
-      .fontColor($r('sys.color.font_tertiary'))
+      .fontColor($r('app.color.desktop_surface_label_tertiary'))
   }
 
   @Builder
@@ -432,7 +432,8 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 6 }) {
         Row({ space: 4 }) {
-          Text(row.modelName).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_primary')).maxLines(1)
+          Text(row.modelName).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE)
+            .fontColor(this.saving || this.busy ? $r('app.color.desktop_surface_label_dimmed') : $r('app.color.desktop_surface_label_primary')).maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           this.Badge(row)
         }
@@ -508,7 +509,7 @@ export struct DesktopModelPicker {
     }
     if (this.loading) {
       Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8)
-        .fontColor($r('sys.color.font_tertiary'))
+        .fontColor($r('app.color.desktop_surface_label_tertiary'))
     }
     if (this.problem) { this.CatalogIssue($r('app.string.desktop_chat_model_unavailable'), this.problem, false) }
     if (this.groups.length > 0) {
@@ -524,7 +525,7 @@ export struct DesktopModelPicker {
         .sticky(StickyStyle.Header).scrollBar(BarState.Auto)
     } else if (!this.loading) {
       Text(this.query ? $r('app.string.desktop_chat_model_search_empty') : $r('app.string.desktop_chat_model_empty'))
-        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8).fontColor($r('sys.color.font_tertiary'))
+        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8).fontColor($r('app.color.desktop_surface_label_tertiary'))
     }
     if ((this.catalog?.failures.length ?? 0) > 0) {
       Scroll() {
@@ -548,7 +549,8 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // 推理强度行：ModelSelect.module.css:251-261（min-h34、r12、pad 5 7、gap6）+ `:295-306`（13/18）。
       Row({ space: 6 }) {
-        Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).layoutWeight(1).fontColor($r('sys.color.font_primary'))
+        Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).layoutWeight(1)
+          .fontColor(this.saving || this.busy ? $r('app.color.desktop_surface_label_dimmed') : $r('app.color.desktop_surface_label_primary'))
         Stack() {
           if ((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id) {
             Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
@@ -582,7 +584,7 @@ export struct DesktopModelPicker {
         })
     }.width('100%').padding(6)
     Text($r('app.string.desktop_model_team_hint'))
-      .fontSize(Fs.COMPACT).padding(6).fontColor($r('sys.color.font_secondary'))
+      .fontSize(Fs.COMPACT).padding(6).fontColor($r('app.color.desktop_surface_label_secondary'))
     if (this.teamProblem) { this.TeamProblemRow() }
   }
 
@@ -623,7 +625,7 @@ export struct DesktopModelPicker {
           // R534 窄态：16 数据图标 + 4 间距 + 12 尾部槽（箭头/saving 进度），加内距 8/4 恰为 44；静态 UI 不加动画。
           Image($r('app.media.dsh_model_data_outline')).width(16).height(16).supportSvg2(true)
             .colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
-          if (this.saving) { LoadingProgress().width(12).height(12).color($r('sys.color.font_tertiary')) }
+          if (this.saving) { LoadingProgress().width(12).height(12).color($r('app.color.desktop_surface_label_tertiary')) }
           else {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
               .colorFilter($r('app.color.desktop_surface_label_caption'))
@@ -636,12 +638,12 @@ export struct DesktopModelPicker {
           // `.trigger` 行高 20px（ModelSelect.module.css:29），13/20/400。
           Text(this.modelCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor($r('app.color.desktop_surface_label_secondary')).constraintSize({ maxWidth: 360 })
+            .fontColor(!this.busy || this.opened ? $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_dimmed')).constraintSize({ maxWidth: 360 })
           if (this.triggerEffortCaption()) {
             Text(this.triggerEffortCaption()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)
               .maxLines(1).fontColor($r('app.color.desktop_surface_label_caption'))
           }
-          if (this.saving) { LoadingProgress().width(13).height(13).color($r('sys.color.font_tertiary')) }
+          if (this.saving) { LoadingProgress().width(13).height(13).color($r('app.color.desktop_surface_label_tertiary')) }
           else {
             Image($r('app.media.dsh_queue_chevron_down_outline')).width(12).height(12).supportSvg2(true)
               .colorFilter($r('app.color.desktop_surface_label_caption'))

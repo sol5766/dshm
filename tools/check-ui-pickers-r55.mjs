@@ -274,16 +274,16 @@ export function judge(data) {
   need('B-08', drill.length > 0, '找不到 DrillRow Builder');
   need('B-08', drill.includes(
     "Text(value).fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textAlign(TextAlign.End)\n" +
-    "          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))"),
-    'DrillRow 值字色不是 sys.color.font_tertiary（.cellValue label-tertiary）');
-  need('B-08', !drill.includes("fontColor($r('sys.color.font_secondary'))"),
-    'DrillRow 仍残留旧值字色 font_secondary');
+    "          .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.desktop_surface_label_tertiary'))"),
+    'DrillRow 值字色不是 desktop_surface_label_tertiary（.cellValue label-tertiary）');
+  need('B-08', !drill.includes('sys.color.font_'),
+    'DrillRow 仍残留系统字色（应为 desktop_surface_label_* token）');
   need('B-08', drill.includes(
     "Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')"),
     'DrillRow 箭头未改为 12×12 + colorFilter(desktop_surface_label_tertiary)');
   need('B-08', !drill.includes('width(14).height(14)'), 'DrillRow 仍残留 14×14 箭头');
   need('REGRESS', drill.includes('Row({ space: 6 }) {') &&
-    drill.includes('Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r(\'sys.color.font_primary\'))') &&
+    drill.includes('Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r(\'app.color.desktop_surface_label_primary\'))') &&
     drill.includes(".key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)") &&
     drill.includes(".focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())") &&
     drill.includes(".onClick((): void => { this.drill(id); })") &&
@@ -469,8 +469,17 @@ export function judge(data) {
     model.includes("}.width('100%').margin({ top: 2, bottom: 3 })"),
     '搜索框未对齐 .search/.searchRow（12/16、pad 7、r12、透明、placeholder caption、margin 2/3）');
   need('R574', model.includes("Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8)\n" +
-      "        .fontColor($r('sys.color.font_tertiary'))"),
+      "        .fontColor($r('app.color.desktop_surface_label_tertiary'))"),
     '加载状态未按 .status 取 12/18 + label-tertiary');
+
+  // ── R588：禁用态取 label-dimmed（.option:disabled/.trigger:disabled），字色全走表面令牌 ──
+  const dimmed = "this.saving || this.busy ? $r('app.color.desktop_surface_label_dimmed') : $r('app.color.desktop_surface_label_primary')";
+  need('R588', modelRow.includes(dimmed) && effortRow.includes(dimmed),
+    'ModelRow/EffortRow 禁用态文字未切 desktop_surface_label_dimmed（.option:disabled label-dimmed）');
+  need('R588', triggerBlock.includes("!this.busy || this.opened ? $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_dimmed')"),
+    '模型触发器禁用态文字未切 desktop_surface_label_dimmed（.trigger:disabled label-dimmed）');
+  need('R588', !model.includes('sys.color.font_'),
+    '模型选择器仍混用 sys.color.font_* 系统字色，暗色与 --dsw-alias-label-* 不一致');
 
   // ── 全局回归：三文件 hover 策略 / 键盘可达性 ───────────────────────────────────────────────
   need('REGRESS', picker.includes("if (this.snapshot.ready) {\n          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))") &&
@@ -495,7 +504,7 @@ export function selfTest(data) {
       name: 'B-08 DrillRow 值色回退 font_secondary',
       expect: /\[B-08\]/,
       mutate: (d) => ({ model: replaceOnce(d.model,
-        ".textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))",
+        ".textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('app.color.desktop_surface_label_tertiary'))",
         ".textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_secondary'))", 'drill value color') }),
     },
     {
@@ -777,6 +786,34 @@ export function selfTest(data) {
       name: 'R574 分组间距丢失',
       expect: /\[R574\]/,
       mutate: (d) => ({ model: replaceOnce(d.model, '.margin({ top: index > 0 ? 3 : 0 })', '', 'group gap') }),
+    },
+    {
+      name: 'R588 ModelRow 禁用态退回 primary 字色',
+      expect: /\[R588\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "Text(row.modelName).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE)\n            .fontColor(this.saving || this.busy ? $r('app.color.desktop_surface_label_dimmed') : $r('app.color.desktop_surface_label_primary')).maxLines(1)",
+        "Text(row.modelName).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)", 'model row dimmed') }),
+    },
+    {
+      name: 'R588 EffortRow 禁用态退回 primary 字色',
+      expect: /\[R588\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).layoutWeight(1)\n          .fontColor(this.saving || this.busy ? $r('app.color.desktop_surface_label_dimmed') : $r('app.color.desktop_surface_label_primary'))",
+        "Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).layoutWeight(1).fontColor($r('app.color.desktop_surface_label_primary'))", 'effort row dimmed') }),
+    },
+    {
+      name: 'R588 触发器禁用态退回 secondary 字色',
+      expect: /\[R588\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "!this.busy || this.opened ? $r('app.color.desktop_surface_label_secondary') : $r('app.color.desktop_surface_label_dimmed')",
+        "$r('app.color.desktop_surface_label_secondary')", 'trigger dimmed') }),
+    },
+    {
+      name: 'R588 暗色字色回退 sys.color.font_tertiary',
+      expect: /\[R588\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "        .fontColor($r('app.color.desktop_surface_label_tertiary'))\n    }\n    if (this.problem)",
+        "        .fontColor($r('sys.color.font_tertiary'))\n    }\n    if (this.problem)", 'loading sys color') }),
     },
     {
       name: 'FOCUS 旧轮 focusToken 未失效',

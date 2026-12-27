@@ -16156,7 +16156,7 @@ struct DesktopWorkspace {
         if (this.workspaceRowShowsChevron(group)) {
           // `.arrow{transition:transform 150ms}` + `.arrowOpen{rotate(90deg)}`：展开态朝下。
           Image($r('app.media.dsh_sidebar_workspace_arrow')).width(16).height(16).supportSvg2(true)
-            .colorFilter($r('app.color.desktop_workspace_glyph')).draggable(false).accessibilityLevel('no')
+            .colorFilter($r('app.color.desktop_surface_label_caption')).draggable(false).accessibilityLevel('no')
             .rotate({ angle: this.workspaceExpanded(group.id) ? 90 : 0 })
             .animation({ duration: 150, curve: curves.cubicBezierCurve(0.4, 0, 0.2, 1) })
         } else if (this.workspaceContainsCurrent(group.id)) {
@@ -16172,8 +16172,8 @@ struct DesktopWorkspace {
         }
       }
       .key('desktopWorkspaceToggle-' + group.id)
-      // 图标槽 9 内缩 + 16 宽，标题按钮另有 6 间距。
-      .width(16).height(32).padding(0).margin({ left: 9 })
+      // 图标槽 9 内缩 + 16 宽，标题按钮另有 6 间距；按钮宽 25 把左侧 9 内缩也纳入折叠点击区。
+      .width(25).height(32).padding({ left: 9 })
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false)
       .focusable(false).focusOnTouch(false).accessibilityLevel('no')
       .onClick((): void => { this.toggleWorkspaceEntry(group.id); })
@@ -16181,10 +16181,11 @@ struct DesktopWorkspace {
         Text(this.sidebarLiveWorkspace(group).title).fontSize(14).lineHeight(20).fontFamily(this.typography.textFamily).fontColor($r('app.color.desktop_surface_label_primary'))
           .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }
-      // WebUI Rows.module.css:2-11 的 3vp paint inset 由父行承担；这里只负责标题按钮本体，
-      // 内边距 6 接住图标槽的 6vp 间距（9+16+6=31，与 WebUI `.projectRow` 的 label-gap 一致，
-      // 也和会话行「状态点 16 + 间距 6」后的文字左缘对齐）。
-      .layoutWeight(1).height(32).padding({ left: 6, right: 8 }).borderRadius(12)
+      // WebUI `.projectRow` gap 6：动作槽隐藏时标题占满到行右缘（负 margin 让按钮吃进右侧 8 padding，文案区仍止于内容右缘）；
+      // 动作槽可见时标题右缘留 6 间距，与 `.projectText` 和 `.rowActions` 的 flex gap 一致。
+      .layoutWeight(1).height(32)
+      .padding({ left: 6, right: this.workspaceRowActionsVisible(group) ? 0 : 8 }).borderRadius(12)
+      .margin({ right: this.workspaceRowActionsVisible(group) ? 6 : -8 })
       .align(Alignment.Start)
       .key(this.sidebarRowBodyId(true, group.id)).id(this.sidebarRowBodyId(true, group.id))
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false).focusOnTouch(false)
@@ -16226,7 +16227,7 @@ struct DesktopWorkspace {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             if (this.rowIconHovered('desktopWorkspaceNewSession-' + group.id)) {
               Image($r('app.media.dsh_sidebar_workspace_new_chat')).width(14).height(14).supportSvg2(true)
-                .draggable(false).accessibilityLevel('no').colorFilter($r('sys.color.font_primary'))
+                .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
             } else {
               Image($r('app.media.dsh_sidebar_workspace_new_chat')).width(14).height(14).supportSvg2(true)
                 .draggable(false).accessibilityLevel('no')
@@ -16278,7 +16279,7 @@ struct DesktopWorkspace {
     .width('calc(100% - 6vp)').margin({ left: 3, right: 3 })
     // Rows.module.css:10 `.projectRow` padding 0 8px；右侧 8 接住动作槽负 margin 外扩的 4vp，
     // 使末枚 24×24 动作钮的命中面右缘与 WebUI 一致（行边缘内 4vp）。
-    .padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(12)
+    .padding({ left: Math.min(7, depth) * 12, right: 8 }).borderRadius(9)
     .backgroundColor(this.workspaceRowFilled(group.id) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
     .hoverEffect(HoverEffect.None)
     .onHover((hovered: boolean): void => { this.workspaceRowHover(group.id, hovered); })
