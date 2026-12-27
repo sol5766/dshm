@@ -837,7 +837,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/desktop/DesktopModelPicker.ets",
     "label": "R34-1 形状类型小改保留 #17",
-    "snippet": "Button($r('app.string.desktop_chat_model_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) .height(30).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox()) .onClick((): "
+    "snippet": "Button($r('app.string.desktop_chat_model_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) .height(16).padding(0).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox()) .onClick((): "
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopPdfPreview.ets",

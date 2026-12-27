@@ -283,7 +283,7 @@ export function judge(data) {
     'DrillRow 箭头未改为 12×12 + colorFilter(desktop_surface_label_tertiary)');
   need('B-08', !drill.includes('width(14).height(14)'), 'DrillRow 仍残留 14×14 箭头');
   need('REGRESS', drill.includes('Row({ space: 6 }) {') &&
-    drill.includes('Text(label).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r(\'sys.color.font_primary\'))') &&
+    drill.includes('Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r(\'sys.color.font_primary\'))') &&
     drill.includes(".key(this.pickerKey(id + '-entry')).width('100%').height(34).padding({ left: 8, right: 8 }).borderRadius(Radius.M)") &&
     drill.includes(".focusable(true).defaultFocus(id === 'models').enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())") &&
     drill.includes(".onClick((): void => { this.drill(id); })") &&
@@ -353,7 +353,7 @@ export function judge(data) {
     'TeamPane teamProblem 未渲染 TeamProblemRow');
   need('B-14', teamError.length > 0 &&
     teamError.includes('Row({ space: 6 }) {') &&
-    teamError.includes('Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(16).layoutWeight(1).fontColor($r(\'app.color.desktop_state_error_primary\'))') &&
+    teamError.includes('Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).layoutWeight(1).fontColor($r(\'app.color.desktop_state_error_primary\'))') &&
     teamError.includes(".width('100%').alignItems(VerticalAlign.Top).padding({ left: 7, right: 7, top: 6, bottom: 6 })") &&
     teamError.includes(".borderRadius(Radius.M).margin({ bottom: 3 }).backgroundColor($r('app.color.desktop_surface_hover_danger'))"),
     'teamProblem 错误行不是 Row(space6)+pad6/7+Radius.M+margin bottom3+lineHeight16+hover-danger 底');
@@ -374,7 +374,7 @@ export function judge(data) {
     model.includes('focusBox(desktopFocusBox())'),
     'ModelPicker 团队失败播报 / 弹层材质 / 焦点环回退');
   need('REGRESS', model.includes('enableArrow: false, radius: DESKTOP_RADIUS_LG,') &&
-    model.includes("import { DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';"),
+    model.includes("import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';"),
     'ModelPicker bindPopup 外框半径未显式取 DESKTOP_RADIUS_LG（MenuSurface 非 compact 默认 16）');
 
   // ── R534：模型触发器窄态保留 16 图标 + 12 尾部槽（ModelSelect.module.css:69-85）──────────────
@@ -429,6 +429,48 @@ export function judge(data) {
     'trailing 槽宽计算（left/right 第三方槽与 leading 预留）被改动');
 
   for (const msg of checkPaneWrapReplay(pane)) fails.push(`[R534] ${msg}`);
+
+  // ── R574：ModelPicker 行高 / 边距 / 状态色 / 图标槽 / 圆角对齐 ModelSelect/Tag/MenuGroup ──────────
+  const badge = sliceBetween(model, 'private Badge(model?: ModelOption) {', ['\n  @Builder']);
+  need('R574', badge.length > 0 &&
+    badge.includes('.fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_BADGE_LINE).fontWeight(FontWeight.Medium)') &&
+    badge.includes('.padding({ left: 8, right: 8, top: 1, bottom: 1 }).maxLines(1).borderRadius(Radius.PILL)') &&
+    badge.includes("$r('app.color.composer_selector_fill')") &&
+    badge.includes("$r('app.color.desktop_surface_label_secondary')"),
+    'Badge 未对齐 Tag 中性胶囊（11/17/500、pad 1 8、radius 999、bg-module-platform/label-secondary）');
+  const issue = sliceBetween(model, 'private CatalogIssue(name: ResourceStr, message: ResourceStr, warning: boolean) {', ['\n  @Builder']);
+  need('R574', issue.length > 0 && issue.includes('Row({ space: 6 }) {') &&
+    issue.includes('Text(name).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE)') &&
+    issue.includes('Text(message).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).maxLines(2)') &&
+    issue.includes(".height(16).padding(0).enabled(!this.loading && !this.saving)") &&
+    issue.includes('.fontSize(Fs.MICRO).fontWeight(600)') &&
+    issue.includes("warning ? $r('app.color.desktop_state_warn_label') : $r('app.color.desktop_state_error_primary')") &&
+    issue.includes("warning ? $r('app.color.composer_selector_fill') : $r('app.color.desktop_surface_hover_danger')") &&
+    issue.includes('.margin({ bottom: 3 })'),
+    'CatalogIssue 未对齐 .error/.warning（gap6、11/16、warn/error 状态色、预算内高重试、margin-bottom 3）');
+  need('R574', model.includes("this.CatalogIssue($r('app.string.desktop_chat_model_unavailable'), this.problem, false)") &&
+    model.includes('this.CatalogIssue(this.providerName(entry.id, entry.name), entry.message, true)'),
+    'CatalogIssue 调用未区分目录 error 与 provider warning');
+  const modelRow = sliceBetween(model, 'private ModelRow(row: ModelOption) {', ['\n  @Builder']);
+  const effortRow = sliceBetween(model, 'private EffortRow(id: string, label: ResourceStr) {', ['\n  @Builder']);
+  need('R574', modelRow.includes('Row({ space: 4 }) {') &&
+    modelRow.includes(".padding({ left: 7, right: 7, top: 5, bottom: 5 })") &&
+    modelRow.includes('Stack() {') && modelRow.includes('}.width(14).height(14)') &&
+    effortRow.includes('Stack() {') && effortRow.includes('}.width(14).height(14)') &&
+    model.replace(/\s+/g, ' ').includes(".margin({ top: index > 0 ? 3 : 0 })"),
+    'ModelRow/EffortRow 未保留 14vp 勾选槽 / 5 7 内距 / 名称与徽章 gap4 / 组间 3vp');
+  need('R574', model.includes('private Popup() {\n    Column() {') &&
+    model.includes(".constraintSize({ minWidth: 240, maxWidth: this.pane === 'root' || this.pane === 'team' ? 240 : 420 })"),
+    'Popup 仍给子项加 4vp 间距，或 root/team 未按 .settingsMenu 固定 240');
+  need('R574', model.includes("TextInput({ text: this.query, placeholder: $r('app.string.desktop_chat_model_search') })\n" +
+      "          .key(this.pickerKey('search')).height(26).layoutWeight(1).fontSize(Fs.CAPTION).lineHeight(MODEL_PICKER_META_LINE).enabled(!this.saving)\n" +
+      '          .padding({ left: 7, right: 7 }).borderRadius(Radius.M).backgroundColor(Color.Transparent)\n' +
+      "          .placeholderColor($r('app.color.desktop_surface_label_caption'))") &&
+    model.includes("}.width('100%').margin({ top: 2, bottom: 3 })"),
+    '搜索框未对齐 .search/.searchRow（12/16、pad 7、r12、透明、placeholder caption、margin 2/3）');
+  need('R574', model.includes("Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8)\n" +
+      "        .fontColor($r('sys.color.font_tertiary'))"),
+    '加载状态未按 .status 取 12/18 + label-tertiary');
 
   // ── 全局回归：三文件 hover 策略 / 键盘可达性 ───────────────────────────────────────────────
   need('REGRESS', picker.includes("if (this.snapshot.ready) {\n          Divider().strokeWidth(0.5).color($r('app.color.desktop_hairline_l2'))") &&
@@ -514,8 +556,8 @@ export function selfTest(data) {
       name: 'REGRESS ModelPicker 弹层外框漏引 DESKTOP_RADIUS_LG',
       expect: /\[REGRESS\]/,
       mutate: (d) => ({ model: replaceOnce(d.model,
-        "import { DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
-        "import { DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'model radius import') }),
+        "import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';",
+        "import { DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';", 'model radius import') }),
     },
     {
       name: 'B-13 重名行内层 gap 回退 6',
@@ -544,14 +586,14 @@ export function selfTest(data) {
     {
       name: 'B-14 错误行下距丢失',
       expect: /\[B-14\]/,
-      mutate: (d) => ({ model: replaceOnce(d.model, '.margin({ bottom: 3 })', '', 'team error margin') }),
+      mutate: (d) => ({ model: replaceOnce(d.model, '.borderRadius(Radius.M).margin({ bottom: 3 }).backgroundColor($r(\'app.color.desktop_surface_hover_danger\'))', '.borderRadius(Radius.M).backgroundColor($r(\'app.color.desktop_surface_hover_danger\'))', 'team error margin') }),
     },
     {
       name: 'B-14 错误行字级回退 CAPTION',
       expect: /\[B-14\]/,
       mutate: (d) => ({ model: replaceOnce(d.model,
-        "Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(16).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary'))",
-        "Text(this.teamProblem).fontSize(Fs.CAPTION).lineHeight(16).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary'))", 'team error font') }),
+        "Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary'))",
+        "Text(this.teamProblem).fontSize(Fs.CAPTION).lineHeight(MODEL_PICKER_META_LINE).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary'))", 'team error font') }),
     },
     {
       name: 'B-14 TeamPane 未渲染 TeamProblemRow',
@@ -680,6 +722,61 @@ export function selfTest(data) {
       mutate: (d) => ({ pane: replaceOnce(d.pane,
         'return this.composerTrailingSlotWidth() - this.composerTrailingFixedWidth();',
         'return this.composerTrailingSlotWidth() - this.composerTrailingFixedWidth() + (this.inputRightWidth > 0 && this.composerToolbarGap() === 8 ? 4 : 0);', 'right fixed gap budget') }),
+    },
+    {
+      name: 'R574 Badge 圆角退回 4',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model, '.maxLines(1).borderRadius(Radius.PILL)', '.maxLines(1).borderRadius(DESKTOP_RADIUS_XS)', 'badge radius') }),
+    },
+    {
+      name: 'R574 Badge 行高退回裸 17',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        '.fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_BADGE_LINE)',
+        '.fontSize(Fs.MICRO).lineHeight(17)', 'badge line') }),
+    },
+    {
+      name: 'R574 CatalogIssue 行高退回裸 16',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'Text(name).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE)',
+        'Text(name).fontSize(Fs.MICRO).lineHeight(16)', 'issue line') }),
+    },
+    {
+      name: 'R574 加载状态行高退回裸 18',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE)",
+        "Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).lineHeight(18)", 'loading line') }),
+    },
+    {
+      name: 'R574 CatalogIssue warning 底色退回 workspace_selection',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        "warning ? $r('app.color.composer_selector_fill') : $r('app.color.desktop_surface_hover_danger')",
+        "$r('app.color.workspace_selection')", 'issue bg') }),
+    },
+    {
+      name: 'R574 Popup 重新加回子项 gap4',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model, 'private Popup() {\n    Column() {', 'private Popup() {\n    Column({ space: 4 }) {', 'popup gap') }),
+    },
+    {
+      name: 'R574 搜索框高度退回 32',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model, ".key(this.pickerKey('search')).height(26)", ".key(this.pickerKey('search')).height(32)", 'search height') }),
+    },
+    {
+      name: 'R574 ModelRow 勾选槽丢失',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model,
+        'Stack() {\n          if (desktopModelMatches(row, this.selection)) {',
+        'if (desktopModelMatches(row, this.selection)) {', 'model check slot') }),
+    },
+    {
+      name: 'R574 分组间距丢失',
+      expect: /\[R574\]/,
+      mutate: (d) => ({ model: replaceOnce(d.model, '.margin({ top: index > 0 ? 3 : 0 })', '', 'group gap') }),
     },
     {
       name: 'FOCUS 旧轮 focusToken 未失效',

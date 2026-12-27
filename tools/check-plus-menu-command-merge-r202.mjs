@@ -47,6 +47,7 @@ const FILES = {
   surface: 'entry/src/main/ets/desktop/DesktopNativePluginSurface.ets',
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   client: 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js',
+  palette: 'entry/src/main/ets/desktop/DesktopCommandPalette.ets',
 };
 
 function loadSource(file) {
@@ -60,7 +61,7 @@ function need(problems, id, condition, message) {
 
 function judge(sources) {
   const problems = [];
-  const { commands, pane, icons, surface, workspace, client } = sources;
+  const { commands, pane, icons, surface, workspace, client, palette } = sources;
 
   // ── C1 分组名单与固定顺序（presentation.ts SECTION_ROWS） ────────────────────
   need(problems, 'C1',
@@ -89,8 +90,8 @@ function judge(sources) {
       /import \{[^}]*desktopPlusMenuSection[^}]*\} from '\.\/DesktopCommands'/.test(pane),
     '会话面板未从 DesktopCommands 接入 desktopPlusMenuSection');
   need(problems, 'C3',
-    pane.includes('section: desktopPlusMenuSection(row.kind),'),
-    '命令行分组未走 desktopPlusMenuSection(row.kind)');
+    pane.includes("section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),"),
+    '命令行分组未走 desktopPlusMenuSection(row.kind)：空查询分区，查询过滤回退单组标题 group');
   need(problems, 'C3',
     !pane.includes("['file', 'goal', 'plan', 'feedback'].includes(row.kind)"),
     '面板仍残留内联 Add 区名单，分组规则未收口到 helper');
@@ -174,7 +175,7 @@ function judge(sources) {
   need(problems, 'C9',
     commands.includes('label: contribution.label.length > 0 ? contribution.label : contribution.name,') &&
       commands.includes("kind: 'contribution',") &&
-      pane.includes('section: desktopPlusMenuSection(row.kind),'),
+      pane.includes("section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),"),
     '贡献行名称未取 label ?? name，或未按 helper 收尾 Commands 区');
   // ④ 别名仅在标题与命令名（忽略大小写）不同时显示（复用 C7 比较口径）。
   need(problems, 'C9',
@@ -221,6 +222,12 @@ function judge(sources) {
       client.includes('commandId: row.name,'),
     '贡献行读取状态/生命周期守卫缺失，或快照未回传 commandId（合并去重与回选依赖既有快照字段）');
 
+  // ── C10 R577 查询过滤时命令行回退原版单组标题（MenuView.tsx groupTitle） ────────
+  need(problems, 'C10',
+    palette.includes("    if (section === 'skill' || section === 'group') {") &&
+      palette.includes("      case 'command':\n      case 'group': return $r('app.string.desktop_palette_section_command');"),
+    '查询过滤时的单组标题 group 未复用 groupTitle（11/15、padding 6 8、指令）样式');
+
   return problems;
 }
 
@@ -237,8 +244,18 @@ function selfTestMutations(sources) {
 
   // ② 面板回退到内联分组名单：C3 判红
   push('面板命令行回退内联 Add 区名单', (src) => src.replace(
-    'section: desktopPlusMenuSection(row.kind),',
+    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),",
     "section: ['file', 'goal', 'plan', 'feedback'].includes(row.kind) ? 'add' : 'command',"));
+
+  // ②b 查询过滤仍按 Add/Commands 拆分标题：C3/C10 判红
+  push('查询过滤仍按 Add/Commands 拆分标题', (src) => src.replace(
+    "section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),",
+    'section: desktopPlusMenuSection(row.kind),'));
+
+  // ②c 查询单组标题未复用 groupTitle 样式：C10 判红
+  push('查询单组标题 group 未复用 groupTitle 样式', (src) => src.replace(
+    "    if (section === 'skill' || section === 'group') {",
+    "    if (section === 'skill') {"));
 
   // ③ 删掉原版输入区扩展入口行：C5 判红
   push('删除原版输入区扩展回退入口行', (src) => src.replace(

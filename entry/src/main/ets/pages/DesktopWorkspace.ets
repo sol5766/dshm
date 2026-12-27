@@ -16548,6 +16548,7 @@ struct DesktopWorkspace {
       }
     // 行尾紧凑图标靶：Rows.module.css:438-458 `.iconButton`（24×24、r-xs=4、icon14、hover 只改色）。
     }.key(key + session.id).width(24).height(24).padding(0).borderRadius(4)
+      .margin({ left: -4, right: -4, top: -4, bottom: -4 })
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false)
       .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.workspaceBusy)
       .accessibilityText(label)
@@ -16652,7 +16653,7 @@ struct DesktopWorkspace {
   private SessionRow(groupId: string, depth: number, session: SessionListItem, archived: boolean) {
     Row() {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-        Row({ space: 6 }) {
+        Row() {
           this.SidebarSessionDot(session, archived)
           DesktopSidebarMarquee({
             text: desktopSidebarSessionLabel(this.sidebarLiveSession(session)),
@@ -16664,12 +16665,11 @@ struct DesktopWorkspace {
                 this.showRename(session.id, false, sessionListStoredTitle(this.sidebarLiveSession(session)));
               }
             }
-          }).layoutWeight(1)
+          }).layoutWeight(1).margin({ left: 6, right: 12 })
           if (this.sessionRowReveal(session, archived).showResting) {
             Text(this.sidebarSessionLabel(session, archived)).key('desktopSessionTrailing-' + session.id)
-              // WebUI Rows.module.css:219-224 `.time{font-size:10px;line-height:16px}`（原 11px 无行高）。
-              .fontSize(10).lineHeight(16).fontColor(!archived && this.sidebarPending.has(session.id) ?
-                $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
+              // WebUI Rows.module.css `.time{font-size:10px;line-height:16px;color:tertiary;margin-inline-end:-1px}`。
+              .fontSize(10).lineHeight(16).fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ right: -1 }).maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis }).constraintSize({ maxWidth: 76 }).accessibilityLevel('no')
           }
           if (this.sessionRowTrailingSlotReady(session)) {
@@ -16681,16 +16681,21 @@ struct DesktopWorkspace {
             .key('desktopSessionRowTrailingSlot-' + session.id)
             .id('desktopSessionRowTrailingSlot-' + session.id)
             .width(20).height(32).clip(true)
+            .margin({ left: this.sessionRowReveal(session, archived).showResting ? 6 : 0 })
           }
           if (this.sessionRowReveal(session, archived).showRestingPin) {
-            Image($r('app.media.dsh_session_pin_fill')).width(14).height(14).supportSvg2(true)
-              .draggable(false).colorFilter($r('app.color.desktop_surface_label_caption')).accessibilityText($r('app.string.desktop_dock_pinned'))
+            // WebUI `.rowResting .pinIndicator`：16×20 居中格，内放 14 图标，时间之后 gap 6。
+            Stack({ alignContent: Alignment.Center }) {
+              Image($r('app.media.dsh_session_pin_fill')).width(14).height(14).supportSvg2(true)
+                .draggable(false).colorFilter($r('app.color.desktop_surface_label_caption')).accessibilityText($r('app.string.desktop_dock_pinned'))
+            }.width(16).height(20)
+              .margin({ left: this.sessionRowReveal(session, archived).showResting || this.sessionRowTrailingSlotReady(session) ? 6 : 0 })
           }
         }
         .width('100%')
       }
       // WebUI Rows.module.css:2-11 的 3vp paint inset 由父行承担；内边距 9 保持文字左缘 8+3+9=20。
-      .layoutWeight(1).height(32).padding({ left: 9, right: 8 }).borderRadius(12)
+      .layoutWeight(1).height(32).padding({ left: 9, right: 0 }).borderRadius(12)
       .key(this.sidebarRowBodyId(false, session.id)).id(this.sidebarRowBodyId(false, session.id))
       .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false).focusOnTouch(false)
       .focusBox(desktopFocusBox())
@@ -16738,67 +16743,73 @@ struct DesktopWorkspace {
         // 钉住 32vp 行高并裁切：插件内容再高也不挤歪会话行几何。
         .width(56).height(32).clip(true)
       }
-      if (this.sessionRowReveal(session, archived).showQuickRestore) {
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          if (this.rowIconHovered('desktopRestoreSession-' + session.id)) {
-            Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
-          } else {
-            Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
-              .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_tertiary'))
+      if (!session.blank || this.sessionRowReveal(session, archived).showQuickRestore) {
+        // WebUI `.rowActions`（margin-left 1px、gap 12）+ `.iconButton`（24×24、margin -4、r-xs=4）。
+        Row({ space: 12 }) {
+          if (this.sessionRowReveal(session, archived).showQuickRestore) {
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              if (this.rowIconHovered('desktopRestoreSession-' + session.id)) {
+                Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
+                  .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_primary'))
+              } else {
+                Image($r('app.media.dsh_session_unarchive_outline')).width(14).height(14).supportSvg2(true)
+                  .draggable(false).accessibilityLevel('no').colorFilter($r('app.color.desktop_surface_label_tertiary'))
+              }
+            // 恢复靶：Rows.module.css `.iconButton`（24×24、r4、margin -4 补偿，保持 16 的布局占位）。
+            }.key('desktopRestoreSession-' + session.id).width(24).height(24).padding(0).borderRadius(4)
+              .margin({ left: -4, right: -4, top: -4, bottom: -4 })
+              .hoverEffect(HoverEffect.None).stateEffect(false)
+              .enabled(!this.workspaceBusy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.menuLabels().restoreAction)
+              .onHover((hovered: boolean): void => {
+                this.chromeHover('desktopRestoreSession-' + session.id, hovered);
+              })
+              .onFocus((): void => { this.sessionRowFocus(session.id, true); })
+              .onBlur((): void => { this.sessionRowFocus(session.id, false); })
+              .onClick((): void => { this.restoreSession(session.id); })
           }
-        // 恢复靶：Rows.module.css:438-458（24×24、r4、margin -4 补偿，保持 16 的布局占位）。
-        }.key('desktopRestoreSession-' + session.id).width(24).height(24).padding(0).borderRadius(4)
-          .margin({ left: -4, right: -4, top: -4, bottom: -4 })
-          .hoverEffect(HoverEffect.None).stateEffect(false)
-          .enabled(!this.workspaceBusy).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.menuLabels().restoreAction)
-          .onHover((hovered: boolean): void => {
-            this.chromeHover('desktopRestoreSession-' + session.id, hovered);
-          })
-          .onFocus((): void => { this.sessionRowFocus(session.id, true); })
-          .onBlur((): void => { this.sessionRowFocus(session.id, false); })
-          .onClick((): void => { this.restoreSession(session.id); })
-      }
-      if (!session.blank) {
-        if (!this.hoverPointer && this.sessionRowReveal(session, archived).showQuickPin) {
-          this.SessionRowPinAction(session)
-        }
-        // Keep the menu binding mounted when the row switches between resting and revealed.
-        Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
-          this.MenuDots(this.rowIconHovered('desktopSessionMenu-' + session.id) ?
-            $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
-        }
-        .key('desktopSessionMenu-' + session.id).id(this.sidebarRowMenuId(false, session.id))
-        // 菜单靶：Rows.module.css:438-458（24×24、r4、icon14、hover 只改色不铺底）。
-        .width(24).height(24).padding(0).borderRadius(4)
-        .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false)
-        .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.workspaceBusy)
-        .visibility(this.sessionRowReveal(session, archived).showMenu ? Visibility.Visible : Visibility.None)
-        .accessibilityText(desktopWorkspaceActionName(this.menuLabels().sessionActions,
-          this.accessibilityLabel(desktopSidebarSessionLabel(this.sidebarLiveSession(session)))))
-        .onFocus((): void => { this.sessionRowFocus(session.id, true); })
-        .onBlur((): void => { this.sessionRowFocus(session.id, false); })
-        .onHover((hovered: boolean): void => {
-          this.chromeHover('desktopSessionMenu-' + session.id, hovered);
-        })
-        .onClick((event: ClickEvent): void => {
-          this.toggleSidebarRowMenu(false, session.id, event.source === SourceType.KEY);
-        })
-        .onAreaChange((_previous: Area, area: Area): void => {
-          if (Number(area.width) > 0) { this.sidebarSessionMenuAnchors.set(this.sidebarRowMenuId(false, session.id), area); }
-        })
-        if (this.sessionRowReveal(session, archived).showQuickArchive) {
-          this.SessionRowQuickAction(session, WORKSPACE_ARCHIVE_SESSION_ENDPOINT, 'desktopSessionQuickArchive-',
-            $r('app.media.dsh_session_archive_outline'), $r('app.string.desktop_session_row_archive'))
-        }
-        if (this.hoverPointer && this.sessionRowReveal(session, archived).showQuickPin) {
-          this.SessionRowPinAction(session)
-        }
+          if (!session.blank) {
+            if (!this.hoverPointer && this.sessionRowReveal(session, archived).showQuickPin) {
+              this.SessionRowPinAction(session)
+            }
+            // Keep the menu binding mounted when the row switches between resting and revealed.
+            Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+              this.MenuDots(this.rowIconHovered('desktopSessionMenu-' + session.id) ?
+                $r('app.color.desktop_surface_label_primary') : $r('app.color.desktop_surface_label_tertiary'))
+            }
+            .key('desktopSessionMenu-' + session.id).id(this.sidebarRowMenuId(false, session.id))
+            // 菜单靶：Rows.module.css `.iconButton`（24×24、r4、icon14、margin -4、hover 只改色不铺底）。
+            .width(24).height(24).padding(0).borderRadius(4)
+            .margin({ left: -4, right: -4, top: -4, bottom: -4 })
+            .backgroundColor(Color.Transparent).hoverEffect(HoverEffect.None).stateEffect(false)
+            .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(!this.workspaceBusy)
+            .visibility(this.sessionRowReveal(session, archived).showMenu ? Visibility.Visible : Visibility.None)
+            .accessibilityText(desktopWorkspaceActionName(this.menuLabels().sessionActions,
+              this.accessibilityLabel(desktopSidebarSessionLabel(this.sidebarLiveSession(session)))))
+            .onFocus((): void => { this.sessionRowFocus(session.id, true); })
+            .onBlur((): void => { this.sessionRowFocus(session.id, false); })
+            .onHover((hovered: boolean): void => {
+              this.chromeHover('desktopSessionMenu-' + session.id, hovered);
+            })
+            .onClick((event: ClickEvent): void => {
+              this.toggleSidebarRowMenu(false, session.id, event.source === SourceType.KEY);
+            })
+            .onAreaChange((_previous: Area, area: Area): void => {
+              if (Number(area.width) > 0) { this.sidebarSessionMenuAnchors.set(this.sidebarRowMenuId(false, session.id), area); }
+            })
+            if (this.sessionRowReveal(session, archived).showQuickArchive) {
+              this.SessionRowQuickAction(session, WORKSPACE_ARCHIVE_SESSION_ENDPOINT, 'desktopSessionQuickArchive-',
+                $r('app.media.dsh_session_archive_outline'), $r('app.string.desktop_session_row_archive'))
+            }
+            if (this.hoverPointer && this.sessionRowReveal(session, archived).showQuickPin) {
+              this.SessionRowPinAction(session)
+            }
+          }
+        }.margin({ left: this.sessionRowReveal(session, archived).showActions ? 1 : 0 })
       }
     }
     // WebUI `.sessionRow` 3vp paint inset + 12vp 圆角：底色挂在父行，内缩由 margin 实现。
     .width('calc(100% - 6vp)').margin({ left: 3, right: 3 })
-    .borderRadius(12).padding({ left: Math.min(7, depth) * 12 })
+    .borderRadius(12).padding({ left: Math.min(7, depth) * 12, right: 8 })
     .border({ width: { top: this.sessionInsertion?.id === session.id && !this.sessionInsertion?.after ? 2 : 0,
       bottom: this.sessionInsertion?.id === session.id && this.sessionInsertion?.after ? 2 : 0 },
       color: $r('app.color.desktop_state_business_primary') })

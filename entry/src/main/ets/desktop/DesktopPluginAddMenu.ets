@@ -339,8 +339,9 @@ export struct DesktopPluginAddMenu {
         Column({ space: 2 }) {
           Text(title).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('app.color.desktop_surface_label_primary'))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          // WebUI `PluginManagerPage.module.css` `.addMenuDescription{overflow-wrap:anywhere}`：长无空格串同样折行，最多两行。
           Text(this.actionDescription(creatorRow, this.creator)).fontSize(Fs.CAPTION).lineHeight(18)
-            .fontColor($r('app.color.desktop_surface_label_secondary'))
+            .fontColor($r('app.color.desktop_surface_label_secondary')).wordBreak(WordBreak.BREAK_WORD)
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       }.width('100%')

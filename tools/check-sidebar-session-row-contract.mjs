@@ -237,6 +237,33 @@ function judge(input) {
     }
   }
 
+  // C6 静态视觉：Rows.module.css `.sessionRow` / `.rowResting` / `.rowActions` / `.iconButton`。
+  if (rowBuilder) {
+    const c6 = [
+      ['标题左 6 / 右 12 直接落在 Marquee 上（不借 Row space 补右距，更不叠加空壳 Row）',
+        rowBuilder.includes('}).layoutWeight(1).margin({ left: 6, right: 12 })') &&
+        !rowBuilder.includes("}.layoutWeight(1).margin({ right: 6 })")],
+      ['行右 padding 8 承接 iconButton -4 外扩，标题按钮右 padding 0 不重复让位',
+        rowBuilder.includes('.padding({ left: Math.min(7, depth) * 12, right: 8 })') &&
+        rowBuilder.includes('.layoutWeight(1).height(32).padding({ left: 9, right: 0 }).borderRadius(12)')],
+      ['时间用 label-tertiary 且 margin-inline-end -1',
+        rowBuilder.includes(".fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ right: -1 })") &&
+        !rowBuilder.includes('sys.color.font_secondary')],
+      ['置顶指示占 16×20 居中格', rowBuilder.includes('Stack({ alignContent: Alignment.Center })') &&
+        rowBuilder.includes('}.width(16).height(20)')],
+      ['动作条 gap 12', rowBuilder.includes('Row({ space: 12 })')],
+      ['动作条 margin-left 1（仅出现时）',
+        rowBuilder.includes('.margin({ left: this.sessionRowReveal(session, archived).showActions ? 1 : 0 })')]
+    ];
+    for (const [label, ok] of c6) {
+      if (!ok) problems.push(`✗ C6 ${label}`);
+    }
+  }
+  const quickAction = sliceBuilder(workspace, 'private SessionRowQuickAction(', '\n  }\n');
+  if (quickAction && !quickAction.includes('.margin({ left: -4, right: -4, top: -4, bottom: -4 })')) {
+    problems.push('✗ C6 SessionRowQuickAction 缺少 .iconButton margin -4（保持 16 布局占位）');
+  }
+
   // D. 原版事实臂：随包 Rows.tsx 在位时核对常驻 / 悬停 / 动作归属；核心树缺失则跳过。
   const upstream = input.upstream;
   if (upstream) {
@@ -312,7 +339,25 @@ if (process.argv.includes('--self-test')) {
       const at = s.indexOf(ACTION_CALL);
       return at < 0 ? s : s.slice(0, at) +
         `DesktopSidebarSlotMount({ slotId: '${ROW_SLOTS.hover}' })\n` + s.slice(at);
-    }), /C1 hover|C4/]
+    }), /C1 hover|C4/],
+    ['动作条 gap 回退', mutate('workspace', (s) =>
+      s.replace('Row({ space: 12 }) {\n          if (this.sessionRowReveal(session, archived).showQuickRestore)',
+        'Row({ space: 4 }) {\n          if (this.sessionRowReveal(session, archived).showQuickRestore)')), /C6 动作条 gap 12/],
+    ['时间回退系统色', mutate('workspace', (s) =>
+      s.replace(".fontColor($r('app.color.desktop_surface_label_tertiary')).margin({ right: -1 })",
+        ".fontColor($r('sys.color.font_secondary'))")), /C6 时间/],
+    ['快捷钮缺 margin -4', mutate('workspace', (s) =>
+      s.replace("}.key(key + session.id).width(24).height(24).padding(0).borderRadius(4)\n      .margin({ left: -4, right: -4, top: -4, bottom: -4 })",
+        "}.key(key + session.id).width(24).height(24).padding(0).borderRadius(4)")), /C6 SessionRowQuickAction/],
+    ['标题右距回退为 6', mutate('workspace', (s) =>
+      s.replace('}).layoutWeight(1).margin({ left: 6, right: 12 })',
+        '}).layoutWeight(1).margin({ right: 6 })')), /C6 标题/],
+    ['动作条右补偿缺失', mutate('workspace', (s) =>
+      s.replace('.borderRadius(12).padding({ left: Math.min(7, depth) * 12, right: 8 })',
+        '.borderRadius(12).padding({ left: Math.min(7, depth) * 12 })')), /C6 行右 padding/],
+    ['标题按钮右 padding 重复让位', mutate('workspace', (s) =>
+      s.replace('.layoutWeight(1).height(32).padding({ left: 9, right: 0 }).borderRadius(12)',
+        '.layoutWeight(1).height(32).padding({ left: 9, right: 8 }).borderRadius(12)')), /C6 行右 padding/]
   ];
   let missed = 0;
   for (const [label, mutated, expect] of arms) {

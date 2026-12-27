@@ -9,8 +9,11 @@ import { desktopFilterModelGroups, desktopModelEffort, desktopModelMatches } fro
 import type { DesktopModelCatalog, DesktopModelFailure, DesktopModelGroup } from './DesktopModelCatalog';
 import { controlMaterial, motionDuration } from 'platform';
 import { Fs, Radius } from 'appstate';
-import { DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XS, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
+import { DESKTOP_RADIUS_LG, DESKTOP_TYPE_BADGE_LINE, DESKTOP_TYPE_SMALL_LINE } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
+
+const MODEL_PICKER_META_LINE: number = 16;
+const MODEL_PICKER_BADGE_LINE: number = 17;
 
 @Component
 export struct DesktopModelPicker {
@@ -377,9 +380,9 @@ export struct DesktopModelPicker {
   @Builder
   private Badge(model?: ModelOption) {
     if (desktopLocalizedText(model?.badge, 'text')) {
-      Text(desktopLocalizedText(model?.badge, 'text')).fontSize(Fs.CAPTION_XS).padding({ left: 4, right: 4, top: 2, bottom: 2 })
-        .maxLines(1).borderRadius(DESKTOP_RADIUS_XS).backgroundColor($r('app.color.workspace_selection'))
-        .fontColor($r('sys.color.font_secondary'))
+      Text(desktopLocalizedText(model?.badge, 'text')).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_BADGE_LINE).fontWeight(FontWeight.Medium)
+        .padding({ left: 8, right: 8, top: 1, bottom: 1 }).maxLines(1).borderRadius(Radius.PILL)
+        .backgroundColor($r('app.color.composer_selector_fill')).fontColor($r('app.color.desktop_surface_label_secondary'))
     }
   }
 
@@ -388,7 +391,7 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // 二级入口行：ModelSelect.module.css:344-362 `.cell`（h34、r12、gap6、13/20、pad 0 8）。
       Row({ space: 6 }) {
-        Text(label).fontSize(Fs.COMPACT).lineHeight(20).fontColor($r('sys.color.font_primary'))
+        Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontColor($r('sys.color.font_primary'))
         Text(value).fontSize(Fs.COMPACT).layoutWeight(1).maxLines(1).textAlign(TextAlign.End)
           .textOverflow({ overflow: TextOverflow.Ellipsis }).fontColor($r('sys.color.font_tertiary'))
         Image($r('app.media.dsh_browser_chevron_right_outline')).width(12).height(12).supportSvg2(true).colorFilter($r('app.color.desktop_surface_label_tertiary')).accessibilityLevel('no')
@@ -419,7 +422,7 @@ export struct DesktopModelPicker {
   @Builder
   private ProviderHeading(group: DesktopModelGroup) {
     // WebUI 的分组标题不带底色：MenuGroup.module.css:19-29 .heading padding 4 7 2 / 11-16-500 / tertiary。
-    Text(this.providerName(group.id, group.name)).fontSize(Fs.MICRO).lineHeight(16).width('100%')
+    Text(this.providerName(group.id, group.name)).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).width('100%')
       .padding({ left: 7, right: 7, top: 4, bottom: 2 }).fontWeight(FontWeight.Medium)
       .fontColor($r('sys.color.font_tertiary'))
   }
@@ -428,16 +431,20 @@ export struct DesktopModelPicker {
   private ModelRow(row: ModelOption) {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       Row({ space: 6 }) {
-        Text(row.modelName).fontSize(Fs.COMPACT).lineHeight(18).fontColor($r('sys.color.font_primary')).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        this.Badge(row)
-        Blank()
-        if (desktopModelMatches(row, this.selection)) {
-          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
-            .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+        Row({ space: 4 }) {
+          Text(row.modelName).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).fontColor($r('sys.color.font_primary')).maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          this.Badge(row)
         }
+        Blank()
+        Stack() {
+          if (desktopModelMatches(row, this.selection)) {
+            Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+          }
+        }.width(14).height(14)
       }.width('100%')
-    }.key(this.pickerKey(this.rowPart(row))).width('100%').height(34).borderRadius(Radius.M).padding({ left: 7, right: 7 })
+    }.key(this.pickerKey(this.rowPart(row))).width('100%').height(34).borderRadius(Radius.M).padding({ left: 7, right: 7, top: 5, bottom: 5 })
       .backgroundColor(!this.saving && !this.busy && this.isHighlighted(row) ? $r('app.color.desktop_surface_hover') : Color.Transparent)
       .accessibilitySelected(desktopModelMatches(row, this.selection)).enabled(!this.saving && !this.busy)
       .focusOnTouch(false).focusBox(desktopFocusBox())
@@ -453,17 +460,22 @@ export struct DesktopModelPicker {
   }
 
   @Builder
-  private CatalogIssue(name: ResourceStr, message: ResourceStr) {
-    Row({ space: 4 }) {
+  private CatalogIssue(name: ResourceStr, message: ResourceStr, warning: boolean) {
+    Row({ space: 6 }) {
       Column({ space: 3 }) {
-        Text(name).fontSize(Fs.CAPTION).fontWeight(FontWeight.Medium)
-        Text(message).fontSize(Fs.MICRO).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(name).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE)
+          .fontColor(warning ? $r('app.color.desktop_state_warn_label') : $r('app.color.desktop_state_error_primary'))
+        Text(message).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(warning ? $r('app.color.desktop_state_warn_label') : $r('app.color.desktop_state_error_primary'))
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       Button($r('app.string.desktop_chat_model_reload'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })
-        .height(30).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox())
-        .onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M).fontSize(Fs.CAPTION)
-    }.width('100%').padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
-      .backgroundColor($r('app.color.workspace_selection'))
+        .height(16).padding(0).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox())
+        .onClick((): void => { this.onLoad(true); }).hoverEffect(HoverEffect.Auto).borderRadius(Radius.M)
+        .fontSize(Fs.MICRO).fontWeight(600)
+        .fontColor(warning ? $r('app.color.desktop_state_warn_label') : $r('app.color.desktop_state_error_primary'))
+    }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 7, right: 7, top: 6, bottom: 6 }).borderRadius(Radius.M)
+      .margin({ bottom: 3 })
+      .backgroundColor(warning ? $r('app.color.composer_selector_fill') : $r('app.color.desktop_surface_hover_danger'))
   }
 
   @Builder
@@ -472,7 +484,9 @@ export struct DesktopModelPicker {
     if (this.canSearch()) {
       Row({ space: 4 }) {
         TextInput({ text: this.query, placeholder: $r('app.string.desktop_chat_model_search') })
-          .key(this.pickerKey('search')).height(32).layoutWeight(1).fontSize(Fs.COMPACT).enabled(!this.saving)
+          .key(this.pickerKey('search')).height(26).layoutWeight(1).fontSize(Fs.CAPTION).lineHeight(MODEL_PICKER_META_LINE).enabled(!this.saving)
+          .padding({ left: 7, right: 7 }).borderRadius(Radius.M).backgroundColor(Color.Transparent)
+          .placeholderColor($r('app.color.desktop_surface_label_caption'))
           .accessibilityText($r('app.string.desktop_chat_model_search'))
           .onChange((query: string): void => { this.updateResults(query); })
           .onKeyPreIme((event: KeyEvent): boolean => this.popupKey(event))
@@ -490,30 +504,33 @@ export struct DesktopModelPicker {
             .onFocus((): void => { this.updateFocus('search-clear', true); })
             .onBlur((): void => { this.updateFocus('search-clear', false); })
         }
-      }.width('100%')
+      }.width('100%').margin({ top: 2, bottom: 3 })
     }
-    if (this.loading) { Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).padding(8) }
-    if (this.problem) { this.CatalogIssue($r('app.string.desktop_chat_model_unavailable'), this.problem) }
+    if (this.loading) {
+      Text($r('app.string.desktop_chat_model_loading')).fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8)
+        .fontColor($r('sys.color.font_tertiary'))
+    }
+    if (this.problem) { this.CatalogIssue($r('app.string.desktop_chat_model_unavailable'), this.problem, false) }
     if (this.groups.length > 0) {
       List({ scroller: this.scroller }) {
-        ForEach(this.groups, (group: DesktopModelGroup): void => {
+        ForEach(this.groups, (group: DesktopModelGroup, index: number): void => {
           ListItemGroup({ header: this.ProviderHeading(group) }) {
             ForEach(this.groupModels(group.id), (row: ModelOption): void => { ListItem() { this.ModelRow(row) } },
               (row: ModelOption): string => row.modelId + ':' + row.modelName + ':' + desktopLocalizedText(row.badge, 'text'))
-          }
+          }.margin({ top: index > 0 ? 3 : 0 })
         }, (group: DesktopModelGroup): string => group.id + ':' + group.name)
       }.width('100%').constraintSize({ maxHeight: 360 })
       .fadingEdge(true)
         .sticky(StickyStyle.Header).scrollBar(BarState.Auto)
     } else if (!this.loading) {
       Text(this.query ? $r('app.string.desktop_chat_model_search_empty') : $r('app.string.desktop_chat_model_empty'))
-        .fontSize(Fs.CAPTION).lineHeight(18).padding(8).fontColor($r('sys.color.font_tertiary'))
+        .fontSize(Fs.CAPTION).lineHeight(DESKTOP_TYPE_BADGE_LINE).padding(8).fontColor($r('sys.color.font_tertiary'))
     }
     if ((this.catalog?.failures.length ?? 0) > 0) {
       Scroll() {
         Column({ space: 4 }) {
           ForEach(this.catalog?.failures ?? [], (entry: DesktopModelFailure): void => {
-            this.CatalogIssue(this.providerName(entry.id, entry.name), entry.message)
+            this.CatalogIssue(this.providerName(entry.id, entry.name), entry.message, true)
           }, (entry: DesktopModelFailure): string => entry.id + entry.message)
         }.width('100%')
       }.width('100%').constraintSize({ maxHeight: 104 }).scrollBar(BarState.Auto)
@@ -531,11 +548,13 @@ export struct DesktopModelPicker {
     Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
       // 推理强度行：ModelSelect.module.css:251-261（min-h34、r12、pad 5 7、gap6）+ `:295-306`（13/18）。
       Row({ space: 6 }) {
-        Text(label).fontSize(Fs.COMPACT).lineHeight(18).layoutWeight(1).fontColor($r('sys.color.font_primary'))
-        if ((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id) {
-          Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
-            .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
-        }
+        Text(label).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_BADGE_LINE).layoutWeight(1).fontColor($r('sys.color.font_primary'))
+        Stack() {
+          if ((this.selection?.effort || this.selectedModel()?.defaultEffort || '') === id) {
+            Image($r('app.media.dsh_dock_check')).width(14).height(14).supportSvg2(true)
+              .colorFilter($r('app.color.desktop_surface_label_primary')).accessibilityLevel('no')
+          }
+        }.width(14).height(14)
       }.width('100%')
     }.key(this.pickerKey('effort-' + (id || 'default'))).width('100%').height(34).borderRadius(Radius.M)
       .padding({ left: 7, right: 7, top: 5, bottom: 5 })
@@ -569,7 +588,7 @@ export struct DesktopModelPicker {
 
   @Builder
   private Popup() {
-    Column({ space: 4 }) {
+    Column() {
       if (this.pane === 'root') {
         this.DrillRow('models', $r('app.string.desktop_chat_model'), this.modelCaption())
         if (this.supportsEffort()) {
@@ -592,7 +611,7 @@ export struct DesktopModelPicker {
       } else {
         this.TeamPane()
       }
-    }.key(this.pickerKey('popup')).constraintSize({ minWidth: 240, maxWidth: 420 }).padding(4).alignItems(HorizontalAlign.Start)
+    }.key(this.pickerKey('popup')).constraintSize({ minWidth: 240, maxWidth: this.pane === 'root' || this.pane === 'team' ? 240 : 420 }).padding(4).alignItems(HorizontalAlign.Start)
       .onAppear((): void => { if (this.keyboard) { this.focusCurrentPane(); } })
       .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))
   }
@@ -656,7 +675,7 @@ export struct DesktopModelPicker {
   @Builder
   private TeamProblemRow() {
     Row({ space: 6 }) {
-      Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(16).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary')) // token-exempt: ModelSelect.module.css:153 .error line-height 16px
+      Text(this.teamProblem).fontSize(Fs.MICRO).lineHeight(MODEL_PICKER_META_LINE).layoutWeight(1).fontColor($r('app.color.desktop_state_error_primary')) // token-exempt: ModelSelect.module.css:153 .error line-height 16px
     }.width('100%').alignItems(VerticalAlign.Top).padding({ left: 7, right: 7, top: 6, bottom: 6 })
       .borderRadius(Radius.M).margin({ bottom: 3 }).backgroundColor($r('app.color.desktop_surface_hover_danger'))
   }

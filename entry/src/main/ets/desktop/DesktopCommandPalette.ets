@@ -477,7 +477,8 @@ export struct DesktopCommandPalette {
       case 'session': return $r('app.string.desktop_palette_section_session');
       case 'file': return $r('app.string.desktop_palette_section_file');
       case 'add': return $r('app.string.desktop_palette_section_add');
-      case 'command': return $r('app.string.desktop_palette_section_command');
+      case 'command':
+      case 'group': return $r('app.string.desktop_palette_section_command');
       case 'provider': return $r('app.string.desktop_native_plugin_surface_title');
       default: return $r('app.string.desktop_skills_label');
     }
@@ -520,7 +521,7 @@ export struct DesktopCommandPalette {
 
   @Builder
   private SectionHeading(section: string, index: number) {
-    if (section === 'skill') {
+    if (section === 'skill' || section === 'group') {
       // MenuView.module.css `.groupTitle`：padding 6px 8px、11/15、label-tertiary。
       Text(this.sectionText(section)).fontSize(Fs.MICRO).lineHeight(PALETTE_LINE_SKILL_GROUP).width('100%')
         .fontColor($r('app.color.desktop_surface_label_tertiary'))

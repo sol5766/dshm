@@ -3919,7 +3919,7 @@ export struct DesktopConversationPane {
           title: title, detail: this.commandDetail(row),
           alias: this.commandAlias(row, title),
           icon: this.commandIcon(row),
-          section: desktopPlusMenuSection(row.kind),
+          section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.kind),
           checked: row.checked === true,
           disabled: row.disabled === true };
       });

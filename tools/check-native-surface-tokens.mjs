@@ -971,10 +971,16 @@ function checkRound2SharedControls(texts, problems) {
   const modelPicker = texts.modelPicker;
   if (modelPicker.length > 0) {
     // G-10b：模型选择 trigger 两条文案行高 20（ModelSelect.module.css:29）。
-    const pickerLineHeights = modelPicker.match(/\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/g)?.length ?? 0;
-    if (pickerLineHeights < 2) {
-      problems.push(`✗ ${FILES.modelPicker}：trigger 文案行高 20 仅 ${pickerLineHeights} 处，至少 2 处`
-        + '（WebUI `.trigger` line-height 20px）');
+    // 只认 trigger 的两条具体 Text，不按全文件同名常量计数（DrillRow 也用该常量）。
+    const triggerLines = [
+      ['modelCaption', /Text\(this\.modelCaption\(\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/],
+      ['triggerEffortCaption', /Text\(this\.triggerEffortCaption\(\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/],
+    ];
+    for (const [label, pattern] of triggerLines) {
+      if (!pattern.test(modelPicker)) {
+        problems.push(`✗ ${FILES.modelPicker}：trigger 的 ${label} 文案缺行高 20（应 \`.fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE)\``
+          + '，WebUI `.trigger` line-height 20px）');
+      }
     }
   }
 
@@ -1752,6 +1758,13 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /\.fontSize\(Fs\.COMPACT\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)(\r?\n\s*\.maxLines\(1\)\.textOverflow)/,
         '.fontSize(Fs.COMPACT)$1'),
+    },
+    {
+      name: '㊸b 模型选择 trigger 推理强度文案去掉行高 20（别处同名常量不能顶替）',
+      fileKey: 'modelPicker',
+      mutate: (text) => text.replace(
+        /Text\(this\.triggerEffortCaption\(\)\)\.fontSize\(Fs\.COMPACT\)\.lineHeight\(DESKTOP_TYPE_SMALL_LINE\)/,
+        'Text(this.triggerEffortCaption()).fontSize(Fs.COMPACT)'),
     },
     {
       name: '㊹ 语音圆钮去掉选择器底色（WebUI .roundButton 有 selector 底）',

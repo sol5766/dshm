@@ -238,34 +238,37 @@ function dshmSideMeta(side) {
 }
 
 /**
- * 只读上游真实 `.modes` 的 computed gap（容器查询下为 12px / 8px），作为左槽内容间距证据。
- * 找不到真实节点、无 computed style、值不是 12/8 一律返回 0（不猜、不改 gap）。
- * @param classMap - 打包模块里的 `InputBar_module_css_default`（提供 `.modes` 哈希类名）。
+ * 只读上游真实 `.modes` / `.tools` 的 computed gap（两者同属一条容器查询规则，12px / 8px），
+ * 作为左槽内容间距证据；不自行推算断点或外框宽度。找不到真实节点、无 computed style、
+ * 值不是 12/8 一律返回 0（不猜、不改 gap）。
+ * @param classMap - 打包模块里的 `InputBar_module_css_default`（提供 `.modes` / `.tools` 哈希类名）。
  * @returns 12 / 8 / 0。
  */
 function dshmLeftContentGap(classMap) {
   try {
     if (classMap === null || classMap === undefined || typeof classMap !== 'object'
-      || typeof classMap.modes !== 'string' || classMap.modes.length === 0) {
+      || typeof document === 'undefined' || document === null || typeof document.querySelector !== 'function'
+      || typeof getComputedStyle !== 'function') {
       return INPUT_LEFT_CONTENT_GAP_FALLBACK;
     }
-    if (typeof document === 'undefined' || document === null || typeof document.querySelector !== 'function') {
-      return INPUT_LEFT_CONTENT_GAP_FALLBACK;
-    }
-    if (typeof getComputedStyle !== 'function') return INPUT_LEFT_CONTENT_GAP_FALLBACK;
     const appRoot = typeof document.getElementById === 'function' ? document.getElementById('root') : null;
     const scope = appRoot !== null && appRoot !== undefined && typeof appRoot.querySelector === 'function'
       ? appRoot : document;
-    const modes = scope.querySelector('.' + classMap.modes);
-    if (modes === null || modes === undefined) return INPUT_LEFT_CONTENT_GAP_FALLBACK;
-    const computed = getComputedStyle(modes);
-    if (computed === null || computed === undefined) return INPUT_LEFT_CONTENT_GAP_FALLBACK;
-    const raw = typeof computed.columnGap === 'string' && computed.columnGap.length > 0
-      ? computed.columnGap : computed.gap;
-    const match = /^(\d+(?:\.\d+)?)px$/.exec(String(raw === undefined || raw === null ? '' : raw).trim());
-    if (match === null) return INPUT_LEFT_CONTENT_GAP_FALLBACK;
-    const gap = Number(match[1]);
-    return gap === 12 || gap === 8 ? gap : INPUT_LEFT_CONTENT_GAP_FALLBACK;
+    for (const key of ['modes', 'tools']) {
+      const className = classMap[key];
+      if (typeof className !== 'string' || className.length === 0) continue;
+      const node = scope.querySelector('.' + className);
+      if (node === null || node === undefined) continue;
+      const computed = getComputedStyle(node);
+      if (computed === null || computed === undefined) continue;
+      const raw = typeof computed.columnGap === 'string' && computed.columnGap.length > 0
+        ? computed.columnGap : computed.gap;
+      const match = /^(\d+(?:\.\d+)?)px$/.exec(String(raw === undefined || raw === null ? '' : raw).trim());
+      if (match === null) continue;
+      const gap = Number(match[1]);
+      if (gap === 12 || gap === 8) return gap;
+    }
+    return INPUT_LEFT_CONTENT_GAP_FALLBACK;
   } catch (error) {
     return INPUT_LEFT_CONTENT_GAP_FALLBACK;
   }
@@ -1293,12 +1296,38 @@ function selfTest() {
     assert.equal(dshmLeftContentGap(null), 0, 'missing class map must not guess a gap');
     assert.equal(dshmLeftContentGap({}), 0, 'class map without modes must not guess a gap');
     assert.equal(dshmLeftContentGap({ modes: '' }), 0, 'empty modes class must not match arbitrary nodes');
+    // `.modes` 缺失/不可用时就近读取同规则的 `.tools` computed gap（真实容器查询结果，不推算外框断点）。
+    const toolsClassMap = { modes: 'uV2eYG_modes', tools: 'uV2eYG_tools' };
+    const toolSelectors = [];
+    globalThis.document = {
+      getElementById: id => id === 'root' ? {
+        querySelector: selector => {
+          toolSelectors.push(selector);
+          return selector === '.' + toolsClassMap.tools ? {} : null;
+        }
+      } : null,
+      querySelector: () => { throw new Error('stock gap lookup must be scoped under #root'); },
+      querySelectorAll: () => []
+    };
+    globalThis.getComputedStyle = () => ({ columnGap: '12px', gap: '12px' });
+    assert.equal(dshmLeftContentGap(toolsClassMap), 12, 'missing .modes reads real stock .tools gap 12px');
+    assert.deepEqual(toolSelectors.slice(0, 2), ['.' + toolsClassMap.modes, '.' + toolsClassMap.tools],
+      'gap lookup checks stock .modes first, then stock .tools');
+    globalThis.getComputedStyle = () => ({ columnGap: '8px', gap: '8px' });
+    assert.equal(dshmLeftContentGap(toolsClassMap), 8, 'missing .modes reads real compact stock .tools gap 8px');
+    assert.equal(dshmLeftContentGap({ tools: toolsClassMap.tools }), 8, 'tools-only map still reads real gap');
+    globalThis.getComputedStyle = () => ({ columnGap: 'normal', gap: 'normal' });
+    assert.equal(dshmLeftContentGap(toolsClassMap), 0, 'unusable .tools gap must not guess');
+    globalThis.getComputedStyle = () => ({ columnGap: '12px', gap: '12px' });
+    assert.equal(dshmLeftContentGap({ modes: toolsClassMap.modes, tools: 'uV2eYG_row' }), 0,
+      'stock .row is never queried as a gap source');
     globalThis.document = {
       getElementById: () => null,
       querySelector: () => null,
       querySelectorAll: () => []
     };
-    assert.equal(dshmLeftContentGap(gapClassMap), 0, 'missing stock .modes must not guess a gap');
+    assert.equal(dshmLeftContentGap(toolsClassMap), 0, 'missing stock .modes and .tools must not guess a gap');
+    globalThis.getComputedStyle = () => ({ columnGap: '8px', gap: '8px' });
     globalThis.document = {
       getElementById: id => id === 'root'
         ? { querySelector: selector => selector === '.' + gapClassMap.modes ? {} : null } : null,
@@ -1348,6 +1377,26 @@ function selfTest() {
       'compact left fit follows the measured 8px gap');
     assert.equal(dshmSideSnapshot('left', SESSION, gapClassMap).width, 130,
       'compact left snapshot reports width including 8px gap');
+    globalThis.document = {
+      getElementById: id => id === 'root'
+        ? { querySelector: selector => selector === '.' + toolsClassMap.tools ? {} : null } : null,
+      querySelector: () => null,
+      querySelectorAll: selector => selector === '[data-dshm-native-input-left]' ? [gapLeft] : []
+    };
+    globalThis.getComputedStyle = () => ({ columnGap: '8px', gap: '8px' });
+    globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 129, height: 40 };
+    assert.equal(dshmApplySideLayout('left', SESSION, toolsClassMap).visible, false,
+      'missing .modes compact .tools gap: anchor 129 (122 + 8) must stay hidden');
+    assert.equal(gapLeft.content.style.gap, '8px', 'missing .modes sync writes real .tools tier 8px');
+    globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 130, height: 40 };
+    assert.equal(dshmApplySideLayout('left', SESSION, toolsClassMap).visible, true,
+      'missing .modes compact .tools gap: anchor 130 fits two 61px controls plus 8px gap');
+    globalThis.document = {
+      getElementById: id => id === 'root'
+        ? { querySelector: selector => selector === '.' + gapClassMap.modes ? {} : null } : null,
+      querySelector: () => null,
+      querySelectorAll: selector => selector === '[data-dshm-native-input-left]' ? [gapLeft] : []
+    };
     globalThis.getComputedStyle = () => ({ columnGap: 'normal' });
     globalThis.__DSHM_NATIVE_PLUGIN_INPUT_LEFT_ANCHOR__ = { x: 40, y: 420, width: 122, height: 40 };
     assert.equal(dshmApplySideLayout('left', SESSION, gapClassMap).visible, true,

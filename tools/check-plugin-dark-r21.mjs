@@ -1278,6 +1278,10 @@ export function judge(t) {
         'addMenu 弹层行：圆角应为 Radius.M（不再用 Radius.S）');
       need(row.includes('Text(title).fontSize(Fs.COMPACT).lineHeight(20)'),
         'addMenu 弹层行：标题应为 Fs.COMPACT / 20');
+      need(row.includes("Text(this.actionDescription(creatorRow, this.creator)).fontSize(Fs.CAPTION).lineHeight(18)\n" +
+        "            .fontColor($r('app.color.desktop_surface_label_secondary')).wordBreak(WordBreak.BREAK_WORD)\n" +
+        '            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })'),
+        'addMenu 弹层行：说明应为 12/18、label-secondary、最多两行，并按原版 overflow-wrap:anywhere 折行（WordBreak.BREAK_WORD）');
       const pad = row.match(/\.padding\(\{([^}]*)\}\)/);
       const padOk = pad !== null &&
         /top:\s*6\b/.test(pad[1]) && /bottom:\s*6\b/.test(pad[1]) &&
@@ -1768,6 +1772,8 @@ if (process.argv.includes('--self-test')) {
     ['AddMenu 标题回 Fs.SECONDARY', A, (t) => mutateMenuRow(t, (r) => r.replace(
       'Text(title).fontSize(Fs.COMPACT).lineHeight(20)',
       'Text(title).fontSize(Fs.SECONDARY).lineHeight(20)')), /弹层行/],
+    ['AddMenu 说明丢失任意位置折行', A, (t) => mutateMenuRow(t, (r) => r.replace(
+      '.wordBreak(WordBreak.BREAK_WORD)', '')), /弹层行/],
     ['AddMenu 内边距回旧值', A, (t) => mutateMenuRow(t, (r) => r.replace(
       /\.padding\(\{[^}]*\}\)/, '.padding({ left: 12, right: 12 })')), /弹层行/],
     ['AddMenu 焦点请求目标错', A, (t) => t.replaceAll(

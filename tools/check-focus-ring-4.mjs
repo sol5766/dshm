@@ -127,7 +127,7 @@ export function judge(src) {
     ['defaultFocus(id === \'models\')', 'DrillRow defaultFocus'],
     [".accessibilityText($r('app.string.desktop_chat_model_back')).focusOnTouch(false).focusBox(desktopFocusBox())", 'PaneTitle 返回钮'],
     [".accessibilitySelected(desktopModelMatches(row, this.selection)).enabled(!this.saving && !this.busy)\n      .focusOnTouch(false).focusBox(desktopFocusBox())", 'ModelRow'],
-    [".height(30).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox())", '目录重试钮'],
+    [".height(16).padding(0).enabled(!this.loading && !this.saving).focusOnTouch(false).focusBox(desktopFocusBox())", '目录重试钮'],
     [".accessibilityText($r('app.string.desktop_chat_model_search_clear'))\n            .focusOnTouch(false).focusBox(desktopFocusBox())", '搜索清除钮'],
     [".key(this.pickerKey('settings')).focusOnTouch(false).focusBox(desktopFocusBox())", '设置入口钮'],
     ['.enabled(!this.saving && !this.busy).focusOnTouch(false).focusBox(desktopFocusBox())\n      .onClick((): void => { this.chooseEffort(id); })', 'EffortRow'],

@@ -312,10 +312,13 @@ function judge(src, strings) {
   need('Q', /desktop_chat_model_empty/.test(src.models) && /this\.teamProblem/.test(src.models), '空态或团队失败分支缺失');
   need('Q', /new accessibility\.EventInfo\(\s*\n?\s*urgent \? 'announceForAccessibility' : 'announceForAccessibilityNotInterrupt'/.test(src.models),
     '模型播报未区分 alert/status');
-  need('Q', /\.key\(this\.pickerKey\('search'\)\)[\s\S]{0,220}?\.accessibilityText\(\$r\('app\.string\.desktop_chat_model_search'\)\)/
-    .test(src.models), '模型搜索框缺读屏名');
-  need('Q', !/focusBox/.test(src.models.slice(src.models.indexOf('TextInput({ text: this.query'),
-    src.models.indexOf(".key(this.pickerKey('search'))"))), '模型搜索框被改动成 focusBox（旧门禁要求）');
+  // 按行为锚点截取搜索输入框属性链（到 onChange 为止），不依赖中间样式属性的数量与顺序。
+  const searchStart = src.models.indexOf('TextInput({ text: this.query');
+  const searchChange = searchStart >= 0 ? src.models.indexOf('.onChange((query', searchStart) : -1;
+  const searchInput = searchChange > searchStart ? src.models.slice(searchStart, searchChange) : '';
+  need('Q', searchInput.length > 0 && searchInput.includes(".accessibilityText($r('app.string.desktop_chat_model_search'))"),
+    '模型搜索框缺读屏名');
+  need('Q', !/focusBox/.test(searchInput), '模型搜索框被改动成 focusBox（旧门禁要求）');
   need('Q', /\.accessibilityText\(this\.triggerAccessibilityText\(\)\)/.test(src.models), '模型触发钮读屏名回退');
 
   // ---- R. 自动化任务 ----

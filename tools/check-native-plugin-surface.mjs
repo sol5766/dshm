@@ -14081,8 +14081,22 @@ function checkManagerSlotAddMenuFocus(nativeSource = nativeSurface, addMenuSourc
     'the focus script must report wait while ArkWeb has not yet focused the document');
 
   // 原生添加菜单侧：按 owner 绑定归还、关闭清行记录、边界 / Home / End / 落空退回都落到真实原生行。
+  const addMenuSurfaceImport = /import\s*\{([^}]*)\}\s*from\s*'\.\/DesktopNativePluginSurface';/.exec(addMenu);
+  assert.ok(addMenuSurfaceImport !== null,
+    'DesktopPluginAddMenu must import its handoff symbols from DesktopNativePluginSurface');
+  const addMenuImported = addMenuSurfaceImport[1].split(',').map((name) => name.trim()).filter(Boolean);
+  const addMenuWithoutImport = addMenu.replace(addMenuSurfaceImport[0], '');
+  const addMenuHandoffRefs = [...new Set(addMenuWithoutImport.match(/\bDESKTOP_MANAGER_SLOT_HANDOFF_[A-Z]+\b/g) || [])].sort();
+  for (const name of addMenuHandoffRefs) {
+    assert.ok(nativeSource.includes(`export const ${name}: number =`), 'DesktopPluginAddMenu references unknown handoff symbol: ' + name);
+    assert.ok(addMenuImported.includes(name), 'DesktopPluginAddMenu must import referenced handoff symbol: ' + name);
+  }
+  for (const name of ['DESKTOP_MANAGER_SLOT_HANDOFF_FIRST', 'DESKTOP_MANAGER_SLOT_HANDOFF_LAST', 'DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE']) {
+    if (addMenuImported.includes(name)) {
+      assert.ok(addMenuHandoffRefs.includes(name), 'DesktopPluginAddMenu must not keep unused handoff import: ' + name);
+    }
+  }
   for (const piece of [
-    'DESKTOP_MANAGER_SLOT_HANDOFF_FIRST, DESKTOP_MANAGER_SLOT_HANDOFF_LAST, DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE,',
     'this.contributionFocusBridge.bindHandoff(this, (edge: number): boolean => this.focusNativeRowFromContribution(edge));',
     'this.contributionFocusBridge.unbindHandoff(this);',
     "    this.lastNativeRowKey = '';", '    this.lastNativeRowKey = id;',
@@ -27066,6 +27080,9 @@ if (process.argv.includes('--self-test')) {
   for (const [label, mutated] of [
     ['handoff unbind dropped', addMenuSource.replace('this.contributionFocusBridge.unbindHandoff(this);', '')],
     ['restore branch dropped', addMenuSource.replace('if (edge === DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE) {', 'if (false) {')],
+    ['RESTORE import dropped', addMenuSource.replace('DESKTOP_MANAGER_SLOT_HANDOFF_RESTORE,', '')],
+    ['LAST import dropped', addMenuSource.replace('DESKTOP_MANAGER_SLOT_HANDOFF_LAST, ', '')],
+    ['handoff import from wrong module', addMenuSource.replace("from './DesktopNativePluginSurface'", "from './DesktopPluginManagerSlot'")],
   ]) {
     assert.ok(mutated !== addMenuSource, 'self-test: missing R453 add-menu mutation anchor: ' + label);
     assert.throws(() => checkManagerSlotAddMenuFocus(nativeSurface, mutated), { name: 'AssertionError' }, label);
