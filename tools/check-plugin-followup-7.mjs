@@ -136,7 +136,12 @@ export function verifyAll(s) {
     has(s.entrySwitch, '.enabled(this.togglable && this.lockedReason === \'\')') &&
     has(s.entrySwitch, 'this.lockedReason !== \'\'') &&
     !has(s.entrySwitch, '.enabled(this.togglable && !this.busy)') &&
-    has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.5 : 1)') &&
+    // R14 起 PL01-entry-switch：不可切换与锁定同样按 WebUI `.switch:disabled` 降为 0.5（旧锚点 busy||inFlight 已失效）。
+    has(s.entrySwitch, ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)") &&
+    !has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.5 : 1)') &&
+    !has(s.entrySwitch, '.opacity(this.busy || this.inFlight ? 0.6 : 1)') &&
+    !has(s.entrySwitch, '.opacity(this.busy || this.inFlight || !this.togglable ? 0.5 : 1)') &&
+    !has(s.entrySwitch, ".opacity(this.busy || this.inFlight || this.lockedReason !== '' ? 0.5 : 1)") &&
     !has(s.entrySwitch, 'desktop_plugin_list_toggle') &&
     has(s.bundleComponents, 'showToggle: boolean;') &&
     has(s.bundleComponents, 'if (this.row.showToggle) {') &&
@@ -242,7 +247,16 @@ function selfTest() {
       "case 'active': return 'done';", "case 'active': return 'idle';"); }],
     ['P2-4-state-dot', (s) => { s.bundleComponents = s.bundleComponents.replace('this.StateDot()', "Text('x')"); }],
     ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace('.enabled(this.togglable && this.lockedReason === \'\')', '.enabled(this.togglable)'); }],
-    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace('.opacity(this.busy || this.inFlight ? 0.5 : 1)', '.opacity(1)'); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
+      ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", '.opacity(1)'); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
+      ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", '.opacity(this.busy || this.inFlight ? 0.5 : 1)'); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
+      ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", '.opacity(this.busy || this.inFlight || !this.togglable ? 0.5 : 1)'); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
+      ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", ".opacity(this.busy || this.inFlight || this.lockedReason !== '' ? 0.5 : 1)"); }],
+    ['P2-5-entry-switch', (s) => { s.entrySwitch = s.entrySwitch.replace(
+      ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 0.5 : 1)", ".opacity(this.busy || this.inFlight || !this.togglable || this.lockedReason !== '' ? 1 : 0.5)"); }],
     ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replace('showToggle: boolean;', ''); }],
     ['P2-5-entry-switch', (s) => { s.bundleComponents = s.bundleComponents.replace(
       'entryId: this.row.component.entryId,', ''); }],

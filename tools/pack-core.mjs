@@ -43,6 +43,8 @@ import { patchSettingsController } from './lib/settings-controller.mjs';
 import { patchSettingsHandoff, patchSessionHeaderUtilities, patchSessionHeaderCollapsedPanel,
   patchSidebarFooter } from './lib/settings-handoff.mjs';
 import { patchNativeMenuOwnership } from './lib/native-menu-ownership.mjs';
+import { patchNativePluginAddMenuWalk } from './lib/native-plugin-add-menu-walk.mjs';
+import { patchNativePluginAddMenuFocus } from './lib/native-plugin-add-menu-focus.mjs';
 import { patchAccountContactDocument } from './lib/account-contact-document.mjs';
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
 import { prepareBundledOverlayStartup } from './lib/core-overlay-startup.mjs';
@@ -6576,6 +6578,10 @@ patchSidebarTabIdLeak();
 patchDesktopWorkspaceSessionNavigation();
 patchSettingsHandoff(STAGE);
 patchNativeMenuOwnership(STAGE);
+/* plugins.add.actions 隔离菜单：仅在出口带 add.actions 打标时让 menuButtons 跳过被 CSS 隐藏的 stock 行。 */
+patchNativePluginAddMenuWalk(STAGE, log);
+/* 隔离菜单首帧 autoFocus：menu 仍被隔离 CSS display:none 时 menuButtons 为空，有界 rAF 重试到首行可见再聚焦。 */
+patchNativePluginAddMenuFocus(STAGE, log);
 /* 会话头弹窗（mode `session-header`）的稳定锚点：只给上游真实 `.headerUtilities`
    owner 加 `data-dshm-session-header-utilities=<sessionId>`，找不到锚点即 die。 */
 patchSessionHeaderUtilities(STAGE);

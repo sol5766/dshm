@@ -11,7 +11,10 @@
  *      `accessibilityLevel('yes')` + `accessibilityText(addPlugin)`；右按钮保留
  *      `accessibilitySelected(this.open)` 并用 `accessibilityStateDescription` 朗读展开/收起
  *      （同 DesktopTimelinePriorityControl 先例），禁止写不存在的伪 API。
- *   2. 弹层行 `MenuRow`（DesktopPluginAddMenu.ets）缺 focusBox/focusOnTouch(false)。
+ *   2. 弹层行 `MenuRow`（DesktopPluginAddMenu.ets）焦点环：R20 原为 desktopFocusBox()；R400 起对齐 WebUI
+ *      `:focus-visible` 行无 outline/蓝环，焦点仅用 focusRow → desktop_surface_hover 填充，焦点环改为
+ *      `focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)`（关闭系统环但保留关闭触摸聚焦），
+ *      回退 desktopFocusBox() 描边环、丢 focusOnTouch(false) 或丢焦点 wash 均判红。
  *   3. DesktopCordisControl 版本选择 Button 缺 focusBox/focusOnTouch(false)，chevron Image 未隐藏。
  *   4. DesktopPluginManagerSlot 失败卡重试 Button 缺 focusBox/focusOnTouch(false)。
  *
@@ -75,11 +78,19 @@ export function judge(t) {
     need(more.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)'),
       '✗ add split：右箭头钮缺 focusBox/focusOnTouch(false)');
 
-    // 弹层行 MenuRow 补焦点环，保留读屏/点击。
+    // 弹层行 MenuRow：R400 起对齐 WebUI `:focus-visible` 行无 outline/蓝环，焦点仅用 focusRow wash（desktop_surface_hover），
+    // 焦点环以 0 宽 focusBox 关闭并保留 focusOnTouch(false)；不得回退 desktopFocusBox() 描边环，也不得丢失焦点 wash/读屏/点击。
     const menuRow = slice(addMenu, 'private MenuRow(', ['@Builder\n  private Popup()']) ?? '';
     need(menuRow.length > 0, '✗ add menu：找不到 MenuRow builder');
-    need(menuRow.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)'),
-      '✗ add menu：弹层行 MenuRow 缺 focusBox/focusOnTouch(false)');
+    need(menuRow.includes('.focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)'),
+      '✗ add menu：弹层行 MenuRow 缺 focusBox({ strokeWidth: LengthMetrics.vp(0) }) + focusOnTouch(false)（R400 去系统焦点环）');
+    need(!menuRow.includes('desktopFocusBox('),
+      '✗ add menu：弹层行 MenuRow 不得回退 desktopFocusBox() 描边焦点环（R400 行焦点仅用填充 wash）');
+    need(addMenu.includes("import { LengthMetrics } from '@kit.ArkUI';"),
+      '✗ add menu：LengthMetrics 须从 @kit.ArkUI 引入（MenuRow 0 描边 focusBox 依赖）');
+    need(menuRow.includes('this.hoverRow === id || this.focusRow === id') &&
+      menuRow.includes("$r('app.color.desktop_surface_hover')"),
+      '✗ add menu：MenuRow 键盘焦点 wash（focusRow → desktop_surface_hover）回退');
     need(menuRow.includes('.accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))'),
       '✗ add menu：MenuRow 读屏文案回退');
     need(menuRow.includes('if (creatorRow) { this.create(); }') && menuRow.includes('this.install();'),
@@ -168,13 +179,27 @@ function selfTest(base) {
     ['AddMenu 出现伪 API accessibilityHasPopup', 'addMenu',
       (t) => rep(t, '        .onClick((): void => { this.toggle(); })', '        .accessibilityHasPopup(true)\n        .onClick((): void => { this.toggle(); })'),
       /伪 API|不存在/],
-    ['AddMenu MenuRow 缺 focusBox', 'addMenu',
-      (t) => rep(t, "      .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))\n      .focusBox(desktopFocusBox()).focusOnTouch(false)\n",
-        "      .accessibilityText(title).accessibilityDescription(this.actionDescription(creatorRow, this.creator))\n"),
+    ['AddMenu MenuRow 回退 desktopFocusBox 描边焦点环', 'addMenu',
+      (t) => rep(t, "      .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)\n",
+        "      .focusBox(desktopFocusBox()).focusOnTouch(false)\n"),
+      /MenuRow.*(desktopFocusBox|描边焦点环)/],
+    ['AddMenu MenuRow 丢 focusBox 0 描边', 'addMenu',
+      (t) => rep(t, "      .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)\n", ''),
       /MenuRow.*focusBox|弹层行/],
+    ['AddMenu MenuRow 丢 focusOnTouch(false)', 'addMenu',
+      (t) => rep(t, "      .focusBox({ strokeWidth: LengthMetrics.vp(0) }).focusOnTouch(false)\n",
+        "      .focusBox({ strokeWidth: LengthMetrics.vp(0) })\n"),
+      /MenuRow.*focusBox|弹层行/],
+    ['AddMenu MenuRow 丢 focusRow wash', 'addMenu',
+      (t) => rep(t, ".backgroundColor((this.hoverRow === id || this.focusRow === id) && this.rowEnabled(creatorRow) ?",
+        ".backgroundColor((this.hoverRow === id) && this.rowEnabled(creatorRow) ?"),
+      /MenuRow.*wash|键盘焦点/],
+    ['AddMenu MenuRow 丢 LengthMetrics 导入', 'addMenu',
+      (t) => rep(t, "import { LengthMetrics } from '@kit.ArkUI';\n", ''),
+      /MenuRow.*LengthMetrics|LengthMetrics/],
     ['AddMenu 右箭头缺 focusBox', 'addMenu',
-      (t) => rep(t, "        .enabled(this.canAdd)\n        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .accessibilityText($r('app.string.desktop_plugin_add_method'))",
-        "        .enabled(this.canAdd)\n        .accessibilityText($r('app.string.desktop_plugin_add_method'))"),
+      (t) => rep(t, "        .focusBox(desktopFocusBox()).focusOnTouch(false)\n        .accessibilityText($r('app.string.desktop_plugin_add_method'))",
+        "        .accessibilityText($r('app.string.desktop_plugin_add_method'))"),
       /右箭头.*focusBox/],
     ['Cordis 版本选择缺 focusBox', 'cordis',
       (t) => rep(t, "          .enabled(!row.approval && !this.pending.has(row.id))\n          .focusBox(desktopFocusBox()).focusOnTouch(false)\n          .bindMenu(this.versionMenu(row)",

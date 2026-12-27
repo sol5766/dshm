@@ -503,9 +503,10 @@ function judge(sources) {
       retryButton.includes('.fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())') &&
       retryButton.includes('.focusBox(desktopFocusBox()).focusOnTouch(false)') &&
       retryButton.includes('.onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())') &&
-      retryButton.includes('.hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())') &&
+      retryButton.includes('.hoverEffect(HoverEffect.None).borderRadius(this.retryRadius()).border(this.retryBorder())') &&
+      !retryButton.includes('HoverEffect.Auto') && !retryButton.includes('retryHoverEffect') &&
       retryButton.includes('.backgroundColor(Color.Transparent)'),
-    '重试按钮必须保持唯一原 Button（R41 未声明高度旧记录不得重复），保留 key / 动作 / 焦点环与条件属性复用');
+    '重试按钮必须保持唯一原 Button（R41 未声明高度旧记录不得重复），显式 HoverEffect.None，保留 key / 动作 / 焦点环与条件属性复用');
   need(problems, 'C11',
     sliceMethod(palette, 'private retryHeight(): Length').includes("? 21 : 'auto'") &&
       sliceMethod(palette, 'private retryPadding(): Padding').includes(
@@ -516,8 +517,9 @@ function judge(sources) {
       sliceMethod(palette, 'private retryFontColor(): ResourceColor').includes(
         "$r('app.color.desktop_surface_label_primary') :\n      $r('app.color.desktop_state_error_primary')") &&
       sliceMethod(palette, 'private retryRadius(): number').includes('? Radius.S : Radius.M') &&
-      sliceMethod(palette, 'private retryHoverEffect(): HoverEffect').includes('? HoverEffect.None : HoverEffect.Auto'),
-    '重试按钮未对齐 R420 实测：高 21、2/7、11 号 primary 400、radius 8、无 hover；或旧视图 600/错误色/Auto 被破坏');
+      retryButton.includes('.hoverEffect(HoverEffect.None)') &&
+      !palette.includes('private retryHoverEffect'),
+    '重试按钮未对齐 R420 实测：高 21、2/7、11 号 primary 400、radius 8、显式 HoverEffect.None；或旧视图 600/错误色被破坏');
   need(problems, 'C11',
     sliceMethod(palette, 'private retryBorder(): BorderOptions').includes(
       "const popupBorder: BorderOptions = { width: 0.5, color: $r('app.color.desktop_hairline_l1') };") &&
@@ -629,8 +631,8 @@ function selfTestMutations(sources) {
 
   // ⑳ 重试按钮拆成两个 Button（R41 重复风险）：C11 判红。
   push('重试按钮拆分为重复声明', (src) => src.replace(
-    "Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')\n              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())\n              .hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())\n              .backgroundColor(Color.Transparent)",
-    "Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')\n              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())\n              .hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())\n              .backgroundColor(Color.Transparent)\n            Button($r('app.string.desktop_common_retry'))"));
+    "Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')\n              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())\n              .hoverEffect(HoverEffect.None).borderRadius(this.retryRadius()).border(this.retryBorder())\n              .backgroundColor(Color.Transparent)",
+    "Button($r('app.string.desktop_common_retry'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })\n              .key(this.viewMode === 'permission' ? 'desktopPermissionCatalogRetry' : 'desktopSlashRetry')\n              .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())\n              .focusBox(desktopFocusBox()).focusOnTouch(false)\n              .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())\n              .hoverEffect(HoverEffect.None).borderRadius(this.retryRadius()).border(this.retryBorder())\n              .backgroundColor(Color.Transparent)\n            Button($r('app.string.desktop_common_retry'))"));
 
   // ㉑ 重试高度 / 内距 / 描边回退：C11 判红。
   push('重试按钮高度内距描边回退', (src) => src.replace("? 21 : 'auto'", "? 20 : 'auto'").replace(
@@ -643,7 +645,7 @@ function selfTestMutations(sources) {
     "? $r('app.color.desktop_surface_label_primary') :\n      $r('app.color.desktop_state_error_primary')",
     "? $r('app.color.desktop_state_error_primary') :\n      $r('app.color.desktop_state_error_primary')").replace(
     '? Radius.S : Radius.M', '? Radius.M : Radius.M').replace(
-    '? HoverEffect.None : HoverEffect.Auto', '? HoverEffect.Auto : HoverEffect.Auto'));
+    '.hoverEffect(HoverEffect.None).borderRadius(this.retryRadius())', '.hoverEffect(HoverEffect.Auto).borderRadius(this.retryRadius())'));
 
   // ㉓ 重试动作 / 焦点环丢失：C11 判红。
   push('重试动作或焦点环丢失', (src) => src.replace(

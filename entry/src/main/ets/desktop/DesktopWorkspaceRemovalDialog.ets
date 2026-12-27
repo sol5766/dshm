@@ -6,7 +6,7 @@ import type { DesktopWorkspaceMenuLabels } from './DesktopWorkspaceMenuLabels';
 import { DesktopDialogButton, DesktopDialogButtonVariant } from './DesktopDialogButton';
 import { desktopDialogEscapeClose } from './DesktopDialogKeyboard';
 import { desktopFocusBox } from './DesktopFocus';
-import { Fs, Radius } from 'appstate';
+import { Fs, Lh, Radius } from 'appstate';
 
 @Component
 export struct DesktopWorkspaceRemovalDialog {
@@ -73,7 +73,7 @@ export struct DesktopWorkspaceRemovalDialog {
       Column({ space: 12 }) {
         Row({ space: 8 }) {
           Text(this.menuLabels().deleteWorkspace).key('desktopWorkspaceRemovalTitle')
-            .fontSize(Fs.TITLE_S).lineHeight(24).fontWeight(FontWeight.Medium)
+            .fontSize(Fs.TITLE_S).lineHeight(Fs.TITLE_S * Lh.BODY).fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.desktop_surface_label_primary')).layoutWeight(1)
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
             Image($r('app.media.dsh_dock_close')).width(14).height(14).supportSvg2(true)
@@ -95,12 +95,12 @@ export struct DesktopWorkspaceRemovalDialog {
           Row({ space: 8 }) {
             LoadingProgress().width(16).height(16).color($r('sys.color.font_tertiary')).accessibilityLevel('no')
             Text(this.labels().removePending).key('desktopWorkspaceRemovalPending')
-              .fontSize(Fs.CAPTION).lineHeight(18)
+              .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
               .fontColor($r('app.color.desktop_surface_label_secondary'))
           }.width('100%')
         } else if (this.problem) {
           Text(this.problem).key('desktopWorkspaceRemovalProblem')
-            .fontSize(Fs.CAPTION).lineHeight(18)
+            .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)
             .fontColor($r('app.color.desktop_state_error_primary')).width('100%').margin({ top: 8 })
         }
       }.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 20 })

@@ -13856,10 +13856,19 @@ function checkInputOverlayTouchFocus(nativeSource = nativeSurface) {
   assert.ok(pageWeb.length > 0, 'ArkUI must carry the plugin page Web builder');
   assert.ok(pageWeb.includes('.onTouch((event: TouchEvent): void => { if (event.type === TouchType.Down) { this.focusInputOverlayPageOnPress(); } })'),
     'the touch-down handler must hand focus to the input-overlay helper only');
-  assert.ok(pageWeb.includes('.onFocus((): void => { this.pageWebFocused = true; })'),
-    'the Web page must record when it owns focus');
-  assert.ok(pageWeb.includes('.onBlur((): void => { this.pageWebFocused = false; })'),
-    'the Web page must clear its focus flag on blur');
+  // R445/R450：onFocus 在记录 pageWebFocused 之后只允许追加消费待交接的 manager-slot 焦点；
+  // onBlur 在清除 pageWebFocused 之后只允许追加作废待交接（清 step、递增 serial）。
+  // 用整段处理器精确匹配：既保留“记录/清除焦点”的旧语义，也不放宽为任意额外语句。
+  const focusHandler = '.onFocus((): void => { this.pageWebFocused = true; this.consumePendingManagerSlotFocus(); })';
+  const blurHandler = '.onBlur((): void => { this.pageWebFocused = false; this.managerSlotPendingFocusStep = 0; this.managerSlotFocusSerial += 1; })';
+  assert.ok(pageWeb.includes(focusHandler),
+    'the Web page must record when it owns focus and only then consume a pending manager-slot focus handoff');
+  assert.equal(pageWeb.split('.onFocus(').length - 1, 1,
+    'the Web page must carry exactly one onFocus handler');
+  assert.ok(pageWeb.includes(blurHandler),
+    'the Web page must clear its focus flag on blur and only then invalidate any pending manager-slot handoff');
+  assert.equal(pageWeb.split('.onBlur(').length - 1, 1,
+    'the Web page must carry exactly one onBlur handler');
   assert.ok(pageWeb.includes('.focusOnTouch(this.inputOverlayMode() || this.approvalSurfaceMode() || this.mode === DESKTOP_NATIVE_PLUGIN_MODE_USER_BEFORE)'),
     'focusOnTouch must stay limited to overlay modes instead of becoming unconditional');
   assert.equal(nativeSource.includes('.focusOnTouch(true)'), false,
@@ -26458,13 +26467,85 @@ if (process.argv.includes('--self-test')) {
     'self-test: expected touch focus handler anchor was not found');
   assert.throws(() => checkInputOverlayTouchFocus(touchFocusHandlerDropped),
     'dropping the real touch-down focus handoff must fail the touch focus gate');
-  const touchFocusRequestDropped = nativeSurface.replace(
+  // R445 在 focusManagerSlotContribution 里也有同文 requestFocus 调用；这里必须只改触控焦点辅助方法内的那一次。
+  const touchFocusRequestDropped = replaceInMethod(nativeSurface,
+    'private focusInputOverlayPageOnPress(): void {',
     'this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);',
     '/* dropped */');
   assert.ok(touchFocusRequestDropped !== nativeSurface,
     'self-test: expected touch focus requestFocus anchor was not found');
   assert.throws(() => checkInputOverlayTouchFocus(touchFocusRequestDropped),
     'dropping the real requestFocus call must fail the touch focus gate');
+  // 正反例：R445/R450 的 onFocus / onBlur 追加语句只允许精确的两处；
+  // 删掉旧语义、颠倒顺序、或多挂任意额外语句都必须判红。
+  const focusHandlerAnchor = '.onFocus((): void => {\n' +
+    '        this.pageWebFocused = true;\n' +
+    '        this.consumePendingManagerSlotFocus();\n' +
+    '      })';
+  const blurHandlerAnchor = '.onBlur((): void => {\n' +
+    '        this.pageWebFocused = false;\n' +
+    '        this.managerSlotPendingFocusStep = 0;\n' +
+    '        this.managerSlotFocusSerial += 1;\n' +
+    '      })';
+  assert.ok(nativeSurface.includes(focusHandlerAnchor),
+    'self-test: expected onFocus focus-ownership handler anchor was not found');
+  assert.ok(nativeSurface.includes(blurHandlerAnchor),
+    'self-test: expected onBlur focus-ownership handler anchor was not found');
+  const touchFocusOwnershipDropped = nativeSurface.replace(focusHandlerAnchor,
+    '.onFocus((): void => {\n' +
+    '        this.consumePendingManagerSlotFocus();\n' +
+    '      })');
+  assert.ok(touchFocusOwnershipDropped !== nativeSurface,
+    'self-test: dropping the onFocus ownership record must change the source');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusOwnershipDropped),
+    'recording focus ownership is still mandatory even when a manager-slot handoff is consumed');
+  const touchFocusConsumeBeforeOwnership = nativeSurface.replace(focusHandlerAnchor,
+    '.onFocus((): void => {\n' +
+    '        this.consumePendingManagerSlotFocus();\n' +
+    '        this.pageWebFocused = true;\n' +
+    '      })');
+  assert.ok(touchFocusConsumeBeforeOwnership !== nativeSurface,
+    'self-test: reordering the onFocus handler must change the source');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusConsumeBeforeOwnership),
+    'consuming a pending manager-slot focus before recording ownership must fail the touch focus gate');
+  const touchFocusExtraHandlerWork = nativeSurface.replace(focusHandlerAnchor,
+    '.onFocus((): void => {\n' +
+    '        this.pageWebFocused = true;\n' +
+    '        this.consumePendingManagerSlotFocus();\n' +
+    '        this.focusSomeOtherControl();\n' +
+    '      })');
+  assert.ok(touchFocusExtraHandlerWork !== nativeSurface,
+    'self-test: adding extra onFocus work must change the source');
+  assert.throws(() => checkInputOverlayTouchFocus(touchFocusExtraHandlerWork),
+    'unexpected extra work inside the onFocus handler must fail the touch focus gate');
+  const touchBlurClearDropped = nativeSurface.replace(blurHandlerAnchor,
+    '.onBlur((): void => {\n' +
+    '        this.managerSlotPendingFocusStep = 0;\n' +
+    '        this.managerSlotFocusSerial += 1;\n' +
+    '      })');
+  assert.ok(touchBlurClearDropped !== nativeSurface,
+    'self-test: dropping the onBlur focus clear must change the source');
+  assert.throws(() => checkInputOverlayTouchFocus(touchBlurClearDropped),
+    'clearing the focus flag on blur is still mandatory');
+  const touchBlurInvalidationDropped = nativeSurface.replace(blurHandlerAnchor,
+    '.onBlur((): void => {\n' +
+    '        this.pageWebFocused = false;\n' +
+    '      })');
+  assert.ok(touchBlurInvalidationDropped !== nativeSurface,
+    'self-test: dropping the onBlur handoff invalidation must change the source');
+  assert.throws(() => checkInputOverlayTouchFocus(touchBlurInvalidationDropped),
+    'dropping the pending manager-slot handoff invalidation on blur must fail the touch focus gate');
+  const touchBlurExtraHandlerWork = nativeSurface.replace(blurHandlerAnchor,
+    '.onBlur((): void => {\n' +
+    '        this.pageWebFocused = false;\n' +
+    '        this.managerSlotPendingFocusStep = 0;\n' +
+    '        this.managerSlotFocusSerial += 1;\n' +
+    '        this.focusSomeOtherControl();\n' +
+    '      })');
+  assert.ok(touchBlurExtraHandlerWork !== nativeSurface,
+    'self-test: adding extra onBlur work must change the source');
+  assert.throws(() => checkInputOverlayTouchFocus(touchBlurExtraHandlerWork),
+    'unexpected extra work inside the onBlur handler must fail the touch focus gate');
 
   const armAnchor = 'const inertGuard = createSidebarSessionRowInertGuard(state.sessionId);';
   assert.ok(original.includes(armAnchor), 'self-test: expected row projection inert arming anchor was not found');

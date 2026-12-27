@@ -266,7 +266,9 @@ function judge(t) {
 
   // ── K. R8-8 D8 非插件暗色迁移 ───────────────────────────────────────────────
   {
-    need('palette', ".backgroundColor($r('app.color.desktop_surface_hover_danger'))", '命令面板危险 hover 底');
+    need('palette', "return this.popupSelectView() ? Color.Transparent : $r('app.color.desktop_surface_hover_danger');",
+      '命令面板危险 hover 底（PopupSelectView 透明 / 旧视图危险底）');
+    need('palette', '.backgroundColor(this.errorStripFill())', '命令面板错误条接入 errorStripFill');
     absent('palette', 'desktop_error_background', '命令面板不得残留 desktop_error_background');
 
     need('remote', ".backgroundColor($r('app.color.desktop_state_error_background_strong'))", '远程连接错误底 state-error 10%');
@@ -421,7 +423,9 @@ if (process.argv.includes('--self-test')) {
     ['plugins', (t) => t.replace("$r('app.color.desktop_state_success_primary')", "$r('sys.color.confirm')"), /desktop_state_success_primary|sys\.color\.confirm/],
     ['cloud', (t) => t.replace("$r('app.color.desktop_state_success_primary')", "$r('sys.color.confirm')"), /desktop_state_success_primary|sys\.color\.confirm/],
     ['removal', (t) => t.replace(".backgroundColor(this.cancelHovered && !this.busy ? $r('app.color.desktop_surface_hover') : Color.Transparent)", '.backgroundColor(Color.Transparent)'), /取消钮透明底/],
-    ['palette', (t) => t.replace(".backgroundColor($r('app.color.desktop_surface_hover_danger'))", ".backgroundColor($r('app.color.desktop_error_background'))"), /命令面板/],
+    ['palette', (t) => t.replace("return this.popupSelectView() ? Color.Transparent : $r('app.color.desktop_surface_hover_danger');", "return $r('app.color.desktop_error_background');"), /命令面板/],
+    ['palette', (t) => t.replace("return this.popupSelectView() ? Color.Transparent : $r('app.color.desktop_surface_hover_danger');", "return $r('app.color.desktop_surface_hover_danger');"), /命令面板/],
+    ['palette', (t) => t.replace("return this.popupSelectView() ? Color.Transparent : $r('app.color.desktop_surface_hover_danger');", "return this.popupSelectView() ? $r('app.color.desktop_surface_hover_danger') : $r('app.color.desktop_surface_hover_danger');"), /命令面板/],
     ['remote', (t) => t.replace(".backgroundColor($r('app.color.desktop_state_error_background_strong'))", ".backgroundColor($r('app.color.desktop_error_background'))"), /远程连接错误底/],
     ['remote', (t) => t.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_primary') })"), /remote: warn 描边/],
     ['ruler', (t) => t.replace("$r('app.color.desktop_state_business_primary')", "$r('sys.color.brand')"), /Ruler 不得残留|Ruler 当前时间/],

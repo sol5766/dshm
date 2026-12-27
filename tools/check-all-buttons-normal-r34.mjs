@@ -797,7 +797,7 @@ export const STATE_LOCKS = [
   {
     "file": "entry/src/main/ets/desktop/DesktopCommandPalette.ets",
     "label": "R34-1 形状类型小改保留 #9",
-    "snippet": "Button(crumb.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20) .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S) .focusOnTouch(false).focusBox(desktopFo"
+    "snippet": "Button(crumb.label, { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }).fontSize(Fs.MICRO).height(20) .padding({ left: 5, right: 5, top: 2, bottom: 2 }).borderRadius(Radius.S) .backgroundColor(this.crumbHovered === index && index < this.crumbs.length - 1 ? $r('app.color.desktop_surface_hover') : Color.Transparent) .focusOnTouch(false).focusBox(desktopFocusBox()).enabled(index < this.crumbs.length - 1) .hoverEffect(HoverEffect.None)"
   },
   {
     "file": "entry/src/main/ets/desktop/DesktopConversationPane.ets",

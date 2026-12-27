@@ -1,6 +1,6 @@
 import {
-  DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT, DesktopNativePluginManagerTab, DesktopNativePluginSurface,
-  managerTabId
+  DESKTOP_NATIVE_PLUGIN_MODE_MANAGER_SLOT, DesktopManagerSlotFocusBridge, DesktopNativePluginManagerTab,
+  DesktopNativePluginSurface, managerTabId
 } from './DesktopNativePluginSurface';
 import { desktopFocusBox } from './DesktopFocus';
 import { Fs, Radius } from 'appstate';
@@ -297,6 +297,8 @@ export struct DesktopPluginManagerSlot {
    * 宿主据此关闭外层弹层并把焦点还给触发器。
    */
   onManagerSlotClose: () => void = (): void => {};
+  /** R445：外层菜单持有的贡献区焦点桥，透传给展示面（探针面不绑定）。 */
+  focusBridge?: DesktopManagerSlotFocusBridge = undefined;
   /** 原生兜底：页面不可隔离 / 超时 / 宿主缺地址时渲染。 */
   @BuilderParam fallbackContent: () => void = this.noFallback;
   @State private slotHeight: number = 0;
@@ -608,6 +610,7 @@ export struct DesktopPluginManagerSlot {
         managerSlotTabsOnly: this.managerTabsOnly,
         pluginEpoch: this.pluginEpoch,
         compact: this.compact,
+        focusBridge: this.focusBridge,
         // R41-2：隐藏保活期间只摘交互 / 焦点 / 读屏并停表，不卸载、不写 enabled(false)。
         hiddenProbeSurface: !this.slotVisible,
         poolParked: !this.slotVisible,

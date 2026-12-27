@@ -206,9 +206,9 @@ export struct DesktopCommandPalette {
     return legacyBorder;
   }
 
-  private retryHoverEffect(): HoverEffect {
-    return this.popupSelectView() ? HoverEffect.None : HoverEffect.Auto;
-  }
+  // R420 重试按钮 hover 已在错误条 Button 链显式写 HoverEffect.None（不再走条件 helper）。
+  // 保留两行占位以维持后续代码行号不偏移。
+
 
   /**
    * 子菜单滚动区可用高度：MenuView(400) / PopupSelectView(320) 的卡片上限包含 4vp 内边距与
@@ -865,7 +865,7 @@ export struct DesktopCommandPalette {
               .fontSize(Fs.MICRO).fontWeight(this.retryFontWeight()).fontColor(this.retryFontColor())
               .focusBox(desktopFocusBox()).focusOnTouch(false)
               .onClick(this.onRetry).height(this.retryHeight()).padding(this.retryPadding())
-              .hoverEffect(this.retryHoverEffect()).borderRadius(this.retryRadius()).border(this.retryBorder())
+              .hoverEffect(HoverEffect.None).borderRadius(this.retryRadius()).border(this.retryBorder())
               .backgroundColor(Color.Transparent)
           }.width('100%').padding(this.errorStripPadding()).borderRadius(this.errorStripRadius())
           .backgroundColor(this.errorStripFill())

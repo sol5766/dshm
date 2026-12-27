@@ -276,8 +276,9 @@ function judge(src) {
     if (!/private syncErrorAnnouncement\(\): void \{[\s\S]*?announceForAccessibilityNotInterrupt[\s\S]*?sendAccessibilityEvent/.test(t)) {
       fail('E', '命令面板错误播报 helper 缺失');
     }
-    if (count(t, /\.accessibilitySelected\(this\.highlight === index\)/g) < 2) {
-      fail('E', '命令面板选项 selected 态不足（引用行 + 斜杠选项）');
+    // R430 / ff83aea1 对齐原版菜单：禁用行不再高亮，selected 态必须同时满足高亮且未禁用。
+    if (count(t, /\.accessibilitySelected\(this\.highlight === index && row\.disabled !== true\)/g) < 2) {
+      fail('E', '命令面板选项 selected 态不足（引用行 + 斜杠选项，且须排除禁用行）');
     }
     const buttons = count(t, /(?<![A-Za-z])Button\(/g);
     const checks = count(t, /(?<![A-Za-z])Checkbox\(/g);
@@ -444,7 +445,8 @@ if (process.argv.includes('--self-test')) {
     ['文件搜索播报去掉空态分支', (s) => ({ ...s, files: s.files.replace("message = $r('app.string.desktop_file_results_empty');", "message = $r('app.string.desktop_file_results_count');") }), /\[C\]/],
     ['搜索设置丢 DIALOG 角色', (s) => ({ ...s, fileSettings: s.fileSettings.replace('.accessibilityRole(AccessibilityRoleType.DIALOG)\n      .accessibilityText($r(\'app.string.desktop_file_search_settings_title\'))', ".accessibilityText($r('app.string.desktop_file_search_settings_title'))") }), /\[D\]/],
     ['命令面板勾选丢读屏名', (s) => ({ ...s, palette: s.palette.replace(/Checkbox\(\)\.key\('desktopPermissionRiskAck'\)\.select\(this\.agreed\)\.onChange\(this\.onAgree\)\r?\n\s+\.accessibilityText\(\$r\('app\.string\.desktop_permission_risk_ack'\)\)/, "Checkbox().key('desktopPermissionRiskAck').select(this.agreed).onChange(this.onAgree)") }), /\[E\]/],
-    ['命令面板丢选中态', (s) => ({ ...s, palette: s.palette.replace('.focusBox(desktopFocusBox()).accessibilitySelected(this.highlight === index)', '.focusBox(desktopFocusBox())') }), /\[E\]/],
+    ['命令面板丢选中态', (s) => ({ ...s, palette: s.palette.replaceAll('.accessibilitySelected(this.highlight === index && row.disabled !== true)', '') }), /\[E\]/],
+    ['命令面板选中态未排除禁用行', (s) => ({ ...s, palette: s.palette.replaceAll('.accessibilitySelected(this.highlight === index && row.disabled !== true)', '.accessibilitySelected(this.highlight === index)') }), /\[E\]/],
     ['命令面板组字期仍回写 filter', (s) => ({ ...s, palette: s.palette.replace('if (pending.length > 0) { return; }', '') }), /\[E\]/],
     ['命令面板搜索框丢按键转发', (s) => ({ ...s, palette: s.palette.replace('return this.onKey(event);', 'return false;') }), /\[E\]/],
     ['Process 按钮丢焦点环', (s) => ({ ...s, process: s.process.replace('.focusBox(desktopFocusBox()).focusOnTouch(false)', '') }), /\[F\]/],

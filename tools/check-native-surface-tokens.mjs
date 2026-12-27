@@ -771,9 +771,19 @@ function checkMenuDanger(texts, problems) {
     if (!list.includes('app.color.desktop_surface_hover_danger')) {
       problems.push(`✗ ${FILES.menuList}：危险行的 hover 未取 \`desktop_surface_hover_danger\``);
     }
-    if (!/@State private hovered: boolean/.test(list) ||
-      !/this\.hovered\s*\?[\s\S]{0,200}this\.danger/.test(list)) {
-      problems.push(`✗ ${FILES.menuList}：危险行没有按 \`hovered\` 状态分 danger / 普通两档 wash`);
+    // R388+：普通菜单行同样按键盘焦点可见性亮 wash，active = 可用 && (hovered ||
+    // (focused && (focusVisible || fileFocusVisible)))，再在 active 内按 danger 分两档。
+    const rowBg = bodyOfFunction(list, 'private rowBackground(): ResourceColor {');
+    if (rowBg.length === 0) {
+      problems.push(`✗ ${FILES.menuList}：找不到 \`rowBackground\`（危险行 hover wash 承载点）`);
+    } else {
+      if (!/@State private hovered: boolean/.test(list) ||
+        !/const active: boolean = this\.rowEnabled && \(this\.hovered \|\|[\s\S]{0,80}?this\.focused && \(this\.focusVisible \|\| this\.fileFocusVisible\)\)\);/.test(rowBg)) {
+        problems.push(`✗ ${FILES.menuList}：危险行没有按 \`hovered\` / 键盘焦点可见性分 danger / 普通两档 wash`);
+      }
+      if (!/return active \?\s*\(this\.danger \? \$r\('app\.color\.desktop_surface_hover_danger'\) : \$r\('app\.color\.desktop_surface_hover'\)\) :\s*Color\.Transparent;/.test(rowBg)) {
+        problems.push(`✗ ${FILES.menuList}：危险行没有按 \`hovered\` 状态分 danger / 普通两档 wash`);
+      }
     }
   }
 }
@@ -1625,6 +1635,20 @@ function selfTest(sourceRoot) {
       mutate: (text) => text.replace(
         /this\.danger \? \$r\('app\.color\.desktop_surface_hover_danger'\) : \$r\('app\.color\.desktop_surface_hover'\)/,
         "$r('app.color.desktop_surface_hover')"),
+    },
+    {
+      name: '㉘b 原生右键菜单危险行失去 hovered 激活（active 只看焦点）',
+      fileKey: 'menuList',
+      mutate: (text) => text.replace(
+        /const active: boolean = this\.rowEnabled && \(this\.hovered \|\|/,
+        'const active: boolean = this.rowEnabled && (false ||'),
+    },
+    {
+      name: '㉘c 原生右键菜单危险行 active 不再判 rowEnabled',
+      fileKey: 'menuList',
+      mutate: (text) => text.replace(
+        /const active: boolean = this\.rowEnabled && \(this\.hovered \|\|/,
+        'const active: boolean = (this.hovered ||'),
     },
     {
       name: '㉙ 会话头分隔线回 workspace_border（不是 border-l3）',

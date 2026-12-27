@@ -16,7 +16,8 @@
  *      h32/pad 0 12/radius 12 + 13/20 字 + 13px refresh 图标 colorFilter；
  *   C. 添加插件 split：左主钮（h32/pad 0 12/13 20/外角 12 左、右内角 0、直接 install）+ 右箭头钮
  *      （32×32/pad 0/左内角 0、右外角 12/0.5px 30% label-primary-foreground 分隔线/加号 13、chevron 12 colorFilter）；
- *      保留双击分区（两段 Button）、弹层、键盘、无障碍、两段沉浸材质；不得回退单颗按钮 buttonWidth/点击 x 分区 hack；
+ *      保留双击分区（两段 Button）、弹层、键盘、无障碍、两段沉浸材质；不得回退单颗按钮 buttonWidth/点击 x 分区 hack
+ *      （R388+ 后 Popup 贡献滚动区的 onAreaChange 只读 area.height 判定占位，属合法测量，不算 hack）；
  *   D. 安装进行中的页头主钮同步 addButton 覆写（h32/r12/pad 12/13 20）。
  *
  * 【对照臂（--self-test）】旧 refresh h28/r8、系统蓝无前景、单颗 add 旧 hack、内角/外角回退、分隔线丢失、
@@ -206,8 +207,14 @@ export function judge(input) {
     if (/Image\(\$r\('app\.media\.(dsh_reference_menu_plus_inverse|dsh_queue_chevron_down_outline_inverse)'\)\)[\s\S]{0,200}?\.fillColor\(/.test(body)) {
       problems.push('✗ add split：加号/chevron 不得用 fillColor');
     }
-    if (addMenu.includes('buttonWidth') || addMenu.includes('onAreaChange') || addMenu.includes('Number(event.x)')) {
+    // 单颗按钮 hack 语义：用 buttonWidth 状态记按钮宽、点击回调按 event.x 分区，或在 build() 按钮链上用
+    // onAreaChange 量按钮宽。R388+ 起 Popup 贡献滚动区的 onAreaChange 只量 area.height（内容占位），属合法用法。
+    const addBuild = addMenu.includes('build() {') ? addMenu.slice(addMenu.indexOf('build() {')) : addMenu;
+    if (addMenu.includes('buttonWidth') || /\bevent\s*\.\s*x\b/.test(addMenu) || addBuild.includes('onAreaChange')) {
       problems.push('✗ add split：不得回退单颗按钮 buttonWidth / 点击 x 分区 hack');
+    }
+    if (!addMenu.includes('const occupied: boolean = Number(area.height) > 0;')) {
+      problems.push('✗ add split：弹层贡献区高度测量（onAreaChange 读 area.height 判定占位）不得删除');
     }
     // MenuRow：WebUI Menu.module.css .item 仅 hover/focus-visible，无按下底色 → 关闭系统按下态。
     const menuRowAt = addMenu.indexOf('private MenuRow(');
@@ -285,6 +292,14 @@ function selfTest(base) {
       '.height(32).borderRadius(Radius.M).padding(this.headerCompact() ? 0 : { left: 12, right: 12 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)',
       '.height(28).borderRadius(Radius.S).padding({ left: 10, right: 10 }).key(INSTALL_TRIGGER_ID).id(INSTALL_TRIGGER_ID)') } }), /安装任务主钮/],
     ['add 回退单颗按钮 hack', (s) => ({ ...s, sources: { ...s.sources, [addKey]: s.sources[addKey] + '\n  @State private buttonWidth: number = 0;\n' } }), /单颗按钮/],
+    ['add 点击回调回退 event.x 分区', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
+      '.onClick((): void => { this.install(); })',
+      '.onClick((event: ClickEvent): void => { if (Number(event.x) < 16) { this.install(); } else { this.toggle(); } })') } }), /单颗按钮|x 分区/],
+    ['add 按钮链回退 onAreaChange 量宽', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
+      '.onHover((isHover: boolean): void => { this.hovered = isHover; })',
+      '.onHover((isHover: boolean): void => { this.hovered = isHover; })\n        .onAreaChange((_old: Area, area: Area): void => { this.hovered = Number(area.width) > 0; })') } }), /单颗按钮|x 分区/],
+    ['add 弹层贡献区高度测量被删', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
+      'const occupied: boolean = Number(area.height) > 0;', 'const occupied: boolean = false;') } }), /贡献区高度测量|area\.height/],
     ['add 缺右箭头段（仍单颗胶囊）', (s) => ({ ...s, sources: { ...s.sources, [addKey]: rep(s.sources[addKey],
       ".key('desktopPluginAddMore').id('desktopPluginAddMore').width(32).height(32).padding(0)",
       ".key('desktopPluginOpenInstall').id('desktopPluginOpenInstall').height(32)") } }), /add split：/],

@@ -16704,7 +16704,11 @@ const PLUGIN_MANAGER_SLOT_CSS = [
 	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_ATTR + ']{visibility:visible!important;margin:0!important;min-width:0!important;max-width:none!important}',
 	// 原版控件自己的菜单 / 对话框 / 提示 portal 到 body：显式放行，否则打开下拉就被藏掉。
 	PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="menu"],' + PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="dialog"],' +
-		PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="alert"]{display:block!important;visibility:visible!important;z-index:100!important}'
+		PLUGIN_MANAGER_SLOT_SCOPE + ' body>[role="alert"]{display:block!important;visibility:visible!important;z-index:100!important}',
+	// 添加菜单（真实 path 属性值 = "plugins.add.actions|<target>"，原生为 "plugins.add.actions|add"，非空）：
+	// 只命中该隔离槽里被打了 path 标记的外层 portal/menu 与其父链（贡献行本身是 slot 标记，第三方子树无 path 标记）。
+	// 原生弹层已承载卡片外框与内边距，这里归零原版卡片的定位锚定 / 限高 / 留白 / 边框阴影，铺满整宽并按实际高度展开。
+	PLUGIN_MANAGER_SLOT_SCOPE + ' [' + PLUGIN_MANAGER_SLOT_PATH_ATTR + '^="plugins.add.actions|"]{position:static!important;inset:auto!important;top:auto!important;right:auto!important;bottom:auto!important;left:auto!important;width:100%!important;min-width:0!important;max-width:none!important;max-height:none!important;height:auto!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;overflow:visible!important;box-sizing:border-box!important;transform:none!important}'
 ].join('');
 
 // Keep the actual ItemCard and ItemDetail trees, including the original
@@ -17128,8 +17132,32 @@ function scrollPluginManagerSlotIfNeeded(state, elements) {
 	try { first.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (error) { /* 没有 scrollIntoView：几何仍可量 */ }
 }
 
-/** 贡献块的自然高度（多块取和 + 2px 间距）。 */
+/** 贡献块的自然高度。其他槽：多块取和 + 2px 间距（原有算法不变）；添加菜单：外接竖向跨度（不虚加 2px）。 */
 function measurePluginManagerSlot(elements) {
+	let addActions = false;
+	for (let i = 0; i < elements.length; i++) {
+		let marker = '';
+		try { marker = typeof elements[i].getAttribute === 'function' ? (elements[i].getAttribute(PLUGIN_MANAGER_SLOT_ATTR) || '') : ''; } catch (error) { marker = ''; }
+		if (marker.indexOf('plugins.add.actions|') === 0) { addActions = true; break; }
+	}
+	if (addActions) {
+		let top = null;
+		let bottom = null;
+		for (let i = 0; i < elements.length; i++) {
+			let rect = null;
+			try { rect = elements[i].getBoundingClientRect(); } catch (error) { rect = null; }
+			if (rect === null || !Number.isFinite(rect.height) || rect.height <= 0) continue;
+			const rectTop = Number.isFinite(rect.top) ? rect.top : rect.bottom - rect.height;
+			const rectBottom = Number.isFinite(rect.bottom) ? rect.bottom : rect.top + rect.height;
+			if (!Number.isFinite(rectTop) || !Number.isFinite(rectBottom)) continue;
+			if (top === null || rectTop < top) top = rectTop;
+			if (bottom === null || rectBottom > bottom) bottom = rectBottom;
+		}
+		if (top === null || bottom === null) return 0;
+		const span = Math.ceil(bottom - top);
+		if (!(span > 0)) return 0;
+		return span < PLUGIN_MANAGER_SLOT_MAX_HEIGHT ? span : PLUGIN_MANAGER_SLOT_MAX_HEIGHT;
+	}
 	let height = 0;
 	for (let i = 0; i < elements.length; i++) {
 		let rect = null;

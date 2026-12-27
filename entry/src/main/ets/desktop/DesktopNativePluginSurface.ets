@@ -823,6 +823,29 @@ class DesktopNativePluginInputOverlayBridge implements InputOverlayProxy {
   }
 }
 
+/** R445：原生添加菜单到边界时，把平台焦点交给可见贡献面的首 / 末项（step > 0 向下，< 0 向上）。 */
+export class DesktopManagerSlotFocusBridge {
+  private focusOwner: Object | undefined = undefined;
+  private focusHandler: ((step: number) => boolean) | undefined = undefined;
+
+  bind(owner: Object, handler: (step: number) => boolean): void {
+    this.focusOwner = owner;
+    this.focusHandler = handler;
+  }
+
+  /** 只解绑当前实例自己的处理器：旧实例卸载不得清掉新实例已绑定的处理器。 */
+  unbind(owner: Object): void {
+    if (this.focusOwner !== owner) { return; }
+    this.focusOwner = undefined;
+    this.focusHandler = undefined;
+  }
+
+  focus(step: number): boolean {
+    if (this.focusHandler === undefined) { return false; }
+    return this.focusHandler(step);
+  }
+}
+
 export interface DesktopNativeOverlayRect {
   x: number;
   y: number;
@@ -2802,6 +2825,8 @@ export struct DesktopNativePluginSurface {
    * 同一挂载轮只消费一次。宿主据此关闭外层弹层并把焦点还给触发器。
    */
   onManagerSlotClose: () => void = (): void => {};
+  /** R445：可选焦点桥；仅 `plugin-manager-slot` 非探针展示面在挂载时绑定。 */
+  focusBridge?: DesktopManagerSlotFocusBridge = undefined;
   /**
    * 插件清单变化代号（宿主在 `onPluginManagerChanged` 时自增）。
    *
@@ -3265,6 +3290,9 @@ export struct DesktopNativePluginSurface {
   /** 本组件 ArkWeb 的焦点 ID 与最近一次平台焦点状态：输入浮层按下时据此提前接管平台焦点。 */
   private readonly pageWebFocusId: string = nextDesktopSurfacePageFocusId();
   private pageWebFocused: boolean = false;
+  /** R445：原生边界按键待交接方向（0 无 / 1 首项 / -1 末项）与作废世代。 */
+  private managerSlotPendingFocusStep: number = 0;
+  private managerSlotFocusSerial: number = 0;
   /** 整轮重启（换宿主 / 换地址 / 重试）的世代号。 */
   private revision: number = 0;
   /** 每份主文档的世代号：旧文档的异步读数在此作废。 */
@@ -3435,6 +3463,9 @@ export struct DesktopNativePluginSurface {
 
   aboutToAppear(): void {
     this.alive = true;
+    if (this.focusBridge !== undefined && this.managerSlotMode() && !this.managerSlotProbe) {
+      this.focusBridge.bind(this, (step: number): boolean => this.focusManagerSlotContribution(step));
+    }
     this.inputOverlayBridge.bind((): string => this.captureInputOverlayFromProxy(),
       (snapshot: string, text: string): boolean => this.insertInputOverlayTextFromProxy(snapshot, text),
       (): string => this.captureInputRightActionFromProxy(),
@@ -3479,6 +3510,10 @@ export struct DesktopNativePluginSurface {
     this.releaseCompatShadow?.();
     this.resetCompatCoverState?.();
     this.compatEditReceipts?.clear();
+    // R445：按实例解绑焦点桥（不误清后挂载的新 owner），并作废尚未执行的待交接焦点。
+    if (this.focusBridge !== undefined) { this.focusBridge.unbind(this); }
+    this.managerSlotPendingFocusStep = 0;
+    this.managerSlotFocusSerial += 1;
     this.alive = false;
     this.controllerAttached = false;
     this.downloadDelegate = undefined;
@@ -12215,6 +12250,72 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
   }
 
   /**
+   * R445：原生方向键到边界时先申请本 ArkWeb 焦点；等 onFocus 完成平台交接后再把 DOM 焦点
+   * 落到可见贡献项首 / 末项，避免“只获焦到 Web 外壳、DOM 仍在 body”吞掉第一次按键。
+   */
+  private focusManagerSlotContribution(step: number): boolean {
+    if (step === 0 || !this.alive || !this.managerSlotMode() || this.managerSlotProbe ||
+      !this.webFocusable()) { return false; }
+    this.managerSlotPendingFocusStep = step > 0 ? 1 : -1;
+    this.managerSlotFocusSerial += 1;
+    try {
+      this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);
+    } catch (_) {
+      this.managerSlotPendingFocusStep = 0;
+      return false;
+    }
+    if (this.pageWebFocused) { this.consumePendingManagerSlotFocus(); }
+    return true;
+  }
+
+  private consumePendingManagerSlotFocus(): void {
+    if (this.managerSlotPendingFocusStep === 0 || !this.alive || !this.managerSlotMode() ||
+      this.managerSlotProbe || !this.pageWebFocused || !this.webFocusable()) { return; }
+    const step: number = this.managerSlotPendingFocusStep;
+    const serial: number = this.managerSlotFocusSerial;
+    this.managerSlotPendingFocusStep = 0;
+    setTimeout((): void => { this.runManagerSlotFocusScript(step, serial); }, 0);
+  }
+
+  private runManagerSlotFocusScript(step: number, serial: number): void {
+    if (!this.alive || serial !== this.managerSlotFocusSerial || !this.managerSlotMode() ||
+      this.managerSlotProbe || !this.pageWebFocused || !this.webFocusable()) { return; }
+    try {
+      this.controller.runJavaScript(this.managerSlotFocusScript(step)).catch((): void => {});
+    } catch (_) {
+      // 页面忙 / 控制器未就绪：保持当前焦点，不改原生按键归属。
+    }
+  }
+
+  /** 只选含 plugins.add.actions 出口的可见菜单里的可见真实贡献按钮；等 ArkWeb 文档真正持焦后有界重试，用户另选或新请求到来即停手。 */
+  private managerSlotFocusScript(step: number): string {
+    const pick: string = step > 0 ? 'list[0]' : 'list[list.length-1]';
+    return `(function(){var menu=null,outlet=null,menus=document.querySelectorAll('[role="menu"]');` +
+      `for(var i=0;i<menus.length;i++){var m=menus[i];if(!m||!m.isConnected)continue;` +
+      `if(typeof m.getClientRects!=='function'||m.getClientRects().length===0)continue;` +
+      `var o=null;try{o=m.querySelector('[data-slot="plugins.add.actions"]')}catch(_){o=null}` +
+      `if(!o||!o.isConnected)continue;menu=m;outlet=o;break}` +
+      `if(!menu||!outlet)return false;` +
+      `var list=Array.prototype.slice.call(outlet.querySelectorAll('button:not(:disabled)')).filter(function(b){` +
+      `if(!b||b.isConnected===false||typeof b.getClientRects!=='function'||!(b.getClientRects().length>0))return false;` +
+      `if(typeof b.closest!=='function')return false;var item=b.closest('[data-slot-item]');` +
+      `return !!item&&item.isConnected!==false});` +
+      `if(list.length===0)return false;var target=${pick};if(typeof target.focus!=='function')return false;` +
+      `var seq=(globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__||0)+1;globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__=seq;` +
+      `var owner=document.activeElement,tries=0;var apply=function(){` +
+      `if(!target.isConnected||!menu.isConnected)return false;var active=document.activeElement;` +
+      `if(active!==owner&&active!==document.body&&active!==target)return false;` +
+      `try{target.focus({preventScroll:true})}catch(_){try{target.focus()}catch(_){return false}}` +
+      `if(document.activeElement!==target)return false;` +
+      `if(typeof target.scrollIntoView==='function')target.scrollIntoView({block:'nearest'});return true};` +
+      `if(typeof document.hasFocus!=='function'||document.hasFocus()===true)return apply();` +
+      `var tick=function(){if(seq!==globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__)return false;` +
+      `if(typeof document.hasFocus==='function'&&document.hasFocus()===true)return apply();` +
+      `if(++tries>12)return false;if(typeof requestAnimationFrame==='function')requestAnimationFrame(tick);return false};` +
+      `if(typeof requestAnimationFrame==='function')requestAnimationFrame(tick);return false})()`;
+  }
+
+  /**
    * 输入浮层指针按下即接管平台焦点：ArkUI 的获焦交接在快速点击 / 触摸 tap 时可能晚到点击之后，
    * ArkWeb 获焦又会把 DOM 焦点退回 body，插件的内联编辑输入框因此立刻失焦退出。
    * 在按下第一拍就请求本 ArkWeb 的焦点（已持有则跳过），把这次交接提前到点击之前；
@@ -12473,9 +12574,14 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
       .onMouse((event: MouseEvent): void => {
         if (event.action === MouseAction.Press) { this.focusInputOverlayPageOnPress(); }
       })
-      .onFocus((): void => { this.pageWebFocused = true; })
+      .onFocus((): void => {
+        this.pageWebFocused = true;
+        this.consumePendingManagerSlotFocus();
+      })
       .onBlur((): void => {
         this.pageWebFocused = false;
+        this.managerSlotPendingFocusStep = 0;
+        this.managerSlotFocusSerial += 1;
       })
       .accessibilityLevel(this.webAccessible() ? 'auto' : 'no-hide-descendants')
       .javaScriptAccess(true)

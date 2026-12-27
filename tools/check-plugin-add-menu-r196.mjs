@@ -24,6 +24,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { selfTestNativePluginAddMenuWalk } from './lib/native-plugin-add-menu-walk.mjs';
+import { selfTestNativePluginAddMenuFocus } from './lib/native-plugin-add-menu-focus.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const FILES = {
@@ -32,11 +34,23 @@ const FILES = {
   slot: join(ROOT, 'entry', 'src', 'main', 'ets', 'desktop', 'DesktopPluginManagerSlot.ets'),
   addMenu: join(ROOT, 'entry', 'src', 'main', 'ets', 'desktop', 'DesktopPluginAddMenu.ets'),
   pane: join(ROOT, 'entry', 'src', 'main', 'ets', 'desktop', 'DesktopPluginsPane.ets'),
-  workspace: join(ROOT, 'entry', 'src', 'main', 'ets', 'pages', 'DesktopWorkspace.ets')
+  workspace: join(ROOT, 'entry', 'src', 'main', 'ets', 'pages', 'DesktopWorkspace.ets'),
+  packCore: join(ROOT, 'tools', 'pack-core.mjs')
 };
 
 function loadSource(file) {
   return readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+}
+
+/** 截取缩进为 2 空格的实例方法源码（含签名与闭合花括号）；缺失时返回空串。 */
+function methodText(source, signature) {
+  const start = source.indexOf(signature);
+  if (start < 0) return '';
+  const bodyStart = source.indexOf('{', start);
+  if (bodyStart < 0) return '';
+  const end = source.indexOf('\n  }\n', bodyStart);
+  if (end < 0) return '';
+  return source.slice(start, end + 4);
 }
 
 // ── 静态契约判定 ────────────────────────────────────────────────────────────
@@ -51,6 +65,13 @@ export function judge(sources) {
   const addMenu = sources.addMenu;
   const pane = sources.pane;
   const workspace = sources.workspace;
+
+  need(sources.packCore.includes("from './lib/native-plugin-add-menu-walk.mjs'") &&
+    sources.packCore.includes('patchNativePluginAddMenuWalk(STAGE, log);'),
+    '✗ pack-core 未接 plugins.add.actions 菜单行走候选过滤补丁（隐藏 stock 行不得参与 menuButtons）');
+  need(sources.packCore.includes("from './lib/native-plugin-add-menu-focus.mjs'") &&
+    sources.packCore.includes('patchNativePluginAddMenuFocus(STAGE, log);'),
+    '✗ pack-core 未接隔离菜单首帧 autoFocus 重试点（首帧 display:none 时 autoFocus 落空、方向键失效）');
 
   // P0.1 hostcore 状态机
   need(client.includes('menuSeenOpen: false,'), '✗ client.js 缺少添加菜单「见过真菜单」状态 menuSeenOpen');
@@ -97,6 +118,82 @@ export function judge(sources) {
     addMenu.includes('private moveNativeRowFocusEdge(toLast: boolean): boolean {') &&
     addMenu.includes('private contributionsPresent(): boolean {'),
     '✗ 添加菜单键盘边界（原生行 / 贡献区 / ArkWeb 持焦）逻辑丢失');
+  // R445：原生行边界方向键必须经焦点桥转入可见贡献区首 / 末项，ArkWeb 内部按键不被原生截走。
+  need(addMenu.includes('private readonly contributionFocusBridge: DesktopManagerSlotFocusBridge = new DesktopManagerSlotFocusBridge();') &&
+    addMenu.includes('if (contributed) { return this.contributionFocusBridge.focus(step); }') &&
+    addMenu.includes('focusBridge: this.contributionFocusBridge,'),
+    '✗ 添加菜单原生边界方向键未接贡献区焦点桥（↓ / ↑ 无法进入第三方贡献项）');
+  need(slot.includes('focusBridge?: DesktopManagerSlotFocusBridge = undefined;') &&
+    slot.includes('focusBridge: this.focusBridge,'),
+    '✗ 插件槽位未把焦点桥透传给 DesktopNativePluginSurface');
+
+  // R445：焦点桥必须按实例记录 owner，只解绑自己的处理器；旧实例卸载不得误清新 owner。
+  need(surface.includes('export class DesktopManagerSlotFocusBridge {') &&
+    surface.includes('private focusOwner: Object | undefined = undefined;') &&
+    surface.includes('bind(owner: Object, handler: (step: number) => boolean): void {') &&
+    surface.includes('this.focusOwner = owner;') &&
+    surface.includes('unbind(owner: Object): void {') &&
+    surface.includes('if (this.focusOwner !== owner) { return; }') &&
+    surface.includes('this.focusOwner = undefined;') &&
+    surface.includes('this.focusHandler = undefined;') &&
+    surface.includes('private focusHandler: ((step: number) => boolean) | undefined = undefined;'),
+    '✗ 焦点桥缺少按实例 owner 绑定 / 条件解绑（旧实例卸载不得误清新 owner 的处理器）');
+
+  const appear = methodText(surface, '  aboutToAppear(): void {');
+  need(appear.includes('if (this.focusBridge !== undefined && this.managerSlotMode() && !this.managerSlotProbe) {') &&
+    appear.includes('this.focusBridge.bind(this, (step: number): boolean => this.focusManagerSlotContribution(step));'),
+    '✗ 插件表面未在 aboutToAppear 仅对非探针 plugin-manager-slot 面按实例绑定焦点桥');
+  const disappear = methodText(surface, '  aboutToDisappear(): void {');
+  need(disappear.includes('if (this.focusBridge !== undefined) { this.focusBridge.unbind(this); }') &&
+    disappear.includes('this.managerSlotPendingFocusStep = 0;') &&
+    disappear.includes('this.managerSlotFocusSerial += 1;'),
+    '✗ 插件表面 aboutToDisappear 未按实例解绑焦点桥并清空 pending / 作废旧交接');
+
+  // R445：交接链路每一段都门控 managerSlot 非探针 + webFocusable，不触碰其它模式。
+  const focusManager = methodText(surface, '  private focusManagerSlotContribution(step: number): boolean {');
+  need(focusManager.includes('if (step === 0 || !this.alive || !this.managerSlotMode() || this.managerSlotProbe ||') &&
+    focusManager.includes('!this.webFocusable()) { return false; }') &&
+    focusManager.includes('this.managerSlotPendingFocusStep = step > 0 ? 1 : -1;') &&
+    focusManager.includes('this.getUIContext().getFocusController().requestFocus(this.pageWebFocusId);') &&
+    focusManager.includes('if (this.pageWebFocused) { this.consumePendingManagerSlotFocus(); }'),
+    '✗ 原生边界焦点请求未门控 managerSlot 非探针 / webFocusable，或未走 requestFocus + onFocus 消费');
+  const consume = methodText(surface, '  private consumePendingManagerSlotFocus(): void {');
+  need(consume.includes('if (this.managerSlotPendingFocusStep === 0 || !this.alive || !this.managerSlotMode() ||') &&
+    consume.includes('this.managerSlotProbe || !this.pageWebFocused || !this.webFocusable()) { return; }') &&
+    consume.includes('this.managerSlotPendingFocusStep = 0;') &&
+    consume.includes('setTimeout((): void => { this.runManagerSlotFocusScript(step, serial); }, 0);'),
+    '✗ 待交接焦点消费未门控 managerSlot / webFocusable / Web 持焦状态');
+  const runScript = methodText(surface, '  private runManagerSlotFocusScript(step: number, serial: number): void {');
+  need(runScript.includes('if (!this.alive || serial !== this.managerSlotFocusSerial || !this.managerSlotMode() ||') &&
+    runScript.includes('this.managerSlotProbe || !this.pageWebFocused || !this.webFocusable()) { return; }') &&
+    runScript.includes('this.controller.runJavaScript(this.managerSlotFocusScript(step)).catch((): void => {});'),
+    '✗ 贡献区焦点脚本执行未按存活 / 世代 / managerSlot / Web 持焦状态门控');
+
+  // R445 重点：ArkWeb 的 focusable / tabIndex 真正接到 webFocusable()，onFocus 真正消费待交接焦点，onBlur 清 pending。
+  const webStart = surface.indexOf('      .focusable(this.webFocusable())');
+  const webEnd = surface.indexOf('      .accessibilityLevel(this.webAccessible()', webStart);
+  const webBlock = webStart >= 0 && webEnd > webStart ? surface.slice(webStart, webEnd) : '';
+  need(webBlock.includes('      .focusable(this.webFocusable())\n') &&
+    webBlock.includes('      .tabIndex(this.webFocusable() ? 0 : -1)\n') &&
+    webBlock.includes('      .onFocus((): void => {\n        this.pageWebFocused = true;\n        this.consumePendingManagerSlotFocus();\n      })\n      .onBlur((): void => {\n        this.pageWebFocused = false;\n        this.managerSlotPendingFocusStep = 0;\n        this.managerSlotFocusSerial += 1;\n      })'),
+    '✗ ArkWeb 未真实接线 focusable / tabIndex→webFocusable() 或 onFocus→consumePendingManagerSlotFocus / onBlur 清 pending');
+  const webFocusable = methodText(surface, '  private webFocusable(): boolean {');
+  need(webFocusable.includes('if (this.compatShadowCovering?.() === true) { return false; }') &&
+    webFocusable.includes("if (this.mode === 'shell-slots') { return this.inspectorInteractive(); }") &&
+    webFocusable.includes('if (this.rowProjectionMode()) { return false; }') &&
+    webFocusable.includes('if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0; }'),
+    '✗ webFocusable() 的 managerSlot 分支缺失，或改动了其它模式的可聚焦语义');
+
+  need(surface.includes("document.querySelectorAll('[role=\"menu\"]')") &&
+    surface.includes("if(!m||!m.isConnected)continue;") &&
+    surface.includes("typeof m.getClientRects!=='function'||m.getClientRects().length===0") &&
+    surface.includes("m.querySelector('[data-slot=\"plugins.add.actions\"]')") &&
+    surface.includes('if(!o||!o.isConnected)continue;menu=m;outlet=o;break}') &&
+    surface.includes("outlet.querySelectorAll('button:not(:disabled)')") &&
+    surface.includes("b.closest('[data-slot-item]')") &&
+    surface.includes('b.getClientRects().length>0') &&
+    surface.includes("step > 0 ? 'list[0]' : 'list[list.length-1]'"),
+    '✗ 贡献区焦点脚本必须精确选中含 plugins.add.actions 的可见菜单，并只取该出口内可见真实贡献按钮');
 
   // P0.2 限高链路 + 内部滚动（宽度公式保持 R193 不变）
   need(addMenu.includes('@Prop viewportHeight: number = 0;'), '✗ 添加菜单缺少 viewportHeight prop');
@@ -360,6 +457,70 @@ function selfTestMutations(sources) {
   push('添加菜单弹层去掉 onKeyEvent 按键路径', (src) => src.replace(
     '      .onKeyEvent((event: KeyEvent): boolean => this.popupKey(event))\n', ''));
 
+  // ⑥ 打包未接入 menuButtons 候选过滤：静态契约判红
+  push('pack-core 去掉 add-menu walk 补丁调用', (src) => src.replace(
+    'patchNativePluginAddMenuWalk(STAGE, log);\n', ''));
+
+  // ⑦ 打包未接入隔离菜单首帧 autoFocus 重试点：静态契约判红
+  push('pack-core 去掉 add-menu focus 补丁调用', (src) => src.replace(
+    'patchNativePluginAddMenuFocus(STAGE, log);\n', ''));
+
+  // ⑧ R445：原生边界方向键不再交给贡献区焦点桥 → 静态契约判红
+  push('添加菜单原生边界方向键不转交贡献区', (src) => src.replace(
+    'if (contributed) { return this.contributionFocusBridge.focus(step); }',
+    'if (contributed) { return false; }'));
+
+  // ⑨ R445：Web 获焦后不聚焦首项（DOM 留在 body）→ 静态契约判红
+  push('插件表面 Web onFocus 不消费待交接焦点', (src) => src.replace(
+    'this.pageWebFocused = true;\n        this.consumePendingManagerSlotFocus();',
+    'this.pageWebFocused = true;'));
+
+  // ⑩ R445：焦点脚本选到隐藏 stock 行 → 行为自检判红
+  push('贡献区焦点脚本不过滤隐藏行', (src) => src.replace(
+    'b.getClientRects().length>0', 'true'));
+
+  // ⑪ R445：向下边界选到末项 → 行为自检判红
+  push('贡献区焦点脚本方向首末颠倒', (src) => src.replace(
+    "step > 0 ? 'list[0]' : 'list[list.length-1]'",
+    "step > 0 ? 'list[list.length-1]' : 'list[0]'"));
+
+  // ⑫ R445：aboutToDisappear 忘记解绑焦点桥 → 静态契约判红
+  push('插件表面 aboutToDisappear 不解绑焦点桥', (src) => src.replace(
+    '    if (this.focusBridge !== undefined) { this.focusBridge.unbind(this); }\n', ''));
+
+  // ⑬ R445：解绑不校验 owner，旧实例会清掉新 owner → 静态契约判红
+  push('焦点桥解绑不校验 owner', (src) => src.replace(
+    '    if (this.focusOwner !== owner) { return; }\n', ''));
+
+  // ⑭ R445：aboutToDisappear 不清 pending / 不作废旧交接 → 静态契约判红
+  push('插件表面 aboutToDisappear 未清空待交接焦点', (src) => src.replace(
+    '    this.managerSlotPendingFocusStep = 0;\n    this.managerSlotFocusSerial += 1;\n    this.alive = false;',
+    '    this.alive = false;'));
+
+  // ⑮ R445：焦点脚本不再检查菜单可见且含插件出口 → 静态契约 / 行为自检判红
+  push('贡献区焦点脚本不再限定含插件出口的可见菜单', (src) => src.replace(
+    'if(!o||!o.isConnected)continue;menu=m;outlet=o;break}',
+    'menu=m;outlet=o;break}'));
+
+  // ⑯ R445：焦点脚本从整张菜单取按钮而不是插件出口 → 静态契约判红
+  push('贡献区焦点脚本从整张菜单取按钮', (src) => src.replace(
+    "outlet.querySelectorAll('button:not(:disabled)')",
+    "menu.querySelectorAll('button:not(:disabled)')"));
+
+  // ⑰ R445：焦点脚本不再要求按钮属于真实贡献项 → 行为自检 / 静态契约判红
+  push('贡献区焦点脚本不校验真实贡献项', (src) => src.replace(
+    "if(typeof b.closest!=='function')return false;var item=b.closest('[data-slot-item]');",
+    'var item={isConnected:true};'));
+
+  // ⑱ R445：ArkWeb 的 focusable 不再接 webFocusable() → 静态契约判红
+  push('ArkWeb focusable 未接 webFocusable()', (src) => src.replace(
+    '.focusable(this.webFocusable())', '.focusable(true)'));
+
+  // ⑲ R445：webFocusable() 的 managerSlot 分支被改坏 → 静态契约判红
+  push('webFocusable managerSlot 分支缺失', (src) => src.replace(
+    'if (this.managerSlotMode()) { return !this.managerSlotProbe && this.bodyReady && this.managerSlotHeight > 0; }\n    if (this.shellSlotMode()) { return this.bodyReady; }\n    // 原位通道：',
+    'if (this.managerSlotMode()) { return false; }\n    if (this.shellSlotMode()) { return this.bodyReady; }\n    // 原位通道：'));
+
   const results = [];
   for (const mutation of mutations) {
     const next = { ...sources };
@@ -374,6 +535,144 @@ function selfTestMutations(sources) {
   return results;
 }
 
+/** R445 行为自检：从真实 DesktopNativePluginSurface 提取贡献区焦点脚本，用最小 DOM 替身验证。 */
+export function selfTestMixedEntryBoundary(sources) {
+  const src = sources.surface;
+  const sig = '  private managerSlotFocusScript(step: number): string {';
+  const start = src.indexOf(sig);
+  if (start < 0) throw new Error('managerSlotFocusScript missing');
+  const bodyStart = src.indexOf('{', start) + 1;
+  const bodyEnd = src.indexOf('\n  }\n', bodyStart);
+  if (bodyEnd < 0) throw new Error('managerSlotFocusScript end missing');
+  const body = src.slice(bodyStart, bodyEnd).replace('const pick: string =', 'const pick =');
+  const makeScript = new Function('step', body);
+  const runScript = (step) => new Function(`return ${makeScript(step)}`)();
+
+  const prevDoc = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevSeq = globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__;
+  let cases = 0;
+  const ok = (cond, name) => {
+    if (!cond) throw new Error(`case failed: ${name}`);
+    cases += 1;
+  };
+  const env = ({ visible = true, hasFocus = { value: true }, seq, menusMode = 'mixed' } = {}) => {
+    const frames = [];
+    const focused = [];
+    const scrolled = [];
+    const doc = { activeElement: null, body: { key: 'body' }, hasFocus: () => hasFocus.value };
+    doc.activeElement = doc.body;
+    const item = { isConnected: true };
+    const button = (key, shown, hasItem = true) => ({
+      key, isConnected: true,
+      getClientRects: () => (shown ? [{}] : []),
+      closest: (sel) => {
+        if (sel !== '[data-slot-item]') throw new Error(`unexpected closest ${sel}`);
+        return hasItem ? item : null;
+      },
+      focus() { doc.activeElement = this; focused.push(key); },
+      scrollIntoView() { scrolled.push(key); },
+    });
+    const stock = button('stock', false);
+    const stray = button('stray-no-item', true, false);
+    const first = button('third-first', visible);
+    const last = button('third-last', visible);
+    const makeOutlet = (buttons) => ({
+      isConnected: true,
+      querySelectorAll: (sel) => {
+        if (sel !== 'button:not(:disabled)') throw new Error(`unexpected selector ${sel}`);
+        return buttons;
+      },
+    });
+    const makeMenu = (shown, outlet) => ({
+      isConnected: true,
+      getClientRects: () => (shown ? [{}] : []),
+      querySelector: (sel) => {
+        if (sel !== '[data-slot="plugins.add.actions"]') throw new Error(`unexpected query ${sel}`);
+        return outlet;
+      },
+    });
+    const hiddenMenu = makeMenu(false, makeOutlet([button('hidden-menu-item', true)]));
+    const noOutletMenu = makeMenu(true, null);
+    const targetMenu = makeMenu(true, makeOutlet([stock, first, stray, last]));
+    let menuList = [hiddenMenu, noOutletMenu, targetMenu];
+    if (menusMode === 'noOutlet') menuList = [noOutletMenu];
+    else if (menusMode === 'hiddenOutlet') menuList = [hiddenMenu, noOutletMenu];
+    doc.querySelectorAll = (sel) => {
+      if (sel !== '[role="menu"]') throw new Error(`unexpected query ${sel}`);
+      return menuList;
+    };
+    globalThis.document = doc;
+    globalThis.requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
+    if (seq === undefined) delete globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__;
+    else globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__ = seq;
+    const flush = (limit = 40) => {
+      let n = 0;
+      while (frames.length > 0 && n < limit) { const fn = frames.shift(); fn(); n += 1; }
+      return n;
+    };
+    return { doc, menu: targetMenu, stock, stray, first, last, frames, focused, scrolled, flush };
+  };
+  try {
+    let e = env();
+    ok(runScript(1) === true && e.doc.activeElement === e.first && e.focused.join() === 'third-first',
+      '↓ 到边界只在含 plugins.add.actions 的可见菜单里聚焦首个可见真实贡献项（跳过隐藏菜单 / 无出口菜单 / 隐藏 stock / 非贡献按钮）');
+    ok(e.scrolled.join() === 'third-first', '聚焦后滚动到可见区');
+
+    e = env();
+    ok(runScript(-1) === true && e.doc.activeElement === e.last && e.focused.join() === 'third-last',
+      '↑ 到边界聚焦末个可见真实贡献项（不选出口内非贡献按钮）');
+
+    e = env({ visible: false });
+    ok(runScript(1) === false && e.doc.activeElement === e.doc.body && e.focused.length === 0,
+      '无可聚焦真实贡献按钮时不抢焦');
+
+    e = env({ menusMode: 'noOutlet' });
+    ok(runScript(1) === false && e.focused.length === 0, '没有含 plugins.add.actions 的菜单时不聚焦');
+
+    e = env({ menusMode: 'hiddenOutlet' });
+    ok(runScript(1) === false && e.focused.length === 0 && e.doc.activeElement === e.doc.body,
+      '出口只存在于隐藏菜单时不聚焦');
+
+    const hasFocus = { value: false };
+    e = env({ hasFocus });
+    ok(runScript(1) === false && e.focused.length === 0 && e.frames.length === 1,
+      'Web 文档尚未持焦时先等待，不立即聚焦');
+    hasFocus.value = true;
+    e.flush();
+    ok(e.doc.activeElement === e.first && e.focused.join() === 'third-first',
+      '文档持焦后的下一帧落到首项');
+
+    hasFocus.value = false;
+    e = env({ hasFocus });
+    runScript(1);
+    e.doc.activeElement = { key: 'user-picked' };
+    hasFocus.value = true;
+    e.flush();
+    ok(e.focused.length === 0, '等待期间用户另选焦点时不抢焦');
+
+    e = env({ hasFocus: { value: false } });
+    runScript(1);
+    ok(e.flush(100) <= 13 && e.focused.length === 0 && e.frames.length === 0,
+      '持续无焦点时有界重试后停手');
+
+    hasFocus.value = false;
+    e = env({ hasFocus });
+    runScript(1);
+    runScript(-1);
+    hasFocus.value = true;
+    e.flush();
+    ok(e.doc.activeElement === e.last && e.focused.join() === 'third-last',
+      '新边界请求使旧重试作废');
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document; else globalThis.document = prevDoc;
+    if (prevRaf === undefined) delete globalThis.requestAnimationFrame; else globalThis.requestAnimationFrame = prevRaf;
+    if (prevSeq === undefined) delete globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__;
+    else globalThis.__DSHM_MANAGER_SLOT_FOCUS_SEQ__ = prevSeq;
+  }
+  return { cases };
+}
+
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
 const args = new Set(process.argv.slice(2));
@@ -385,6 +684,24 @@ if (missing.length > 0) {
 
 const sources = Object.fromEntries(Object.entries(FILES).map(([key, file]) => [key, loadSource(file)]));
 const problems = judge(sources);
+try {
+  const walk = selfTestNativePluginAddMenuWalk();
+  console.log(`✓ add-menu walk 行为自检：${walk.cases} 例，负例 ${walk.negative} 条`);
+} catch (error) {
+  problems.push(`✗ add-menu walk 行为自检失败：${error && error.message ? error.message : error}`);
+}
+try {
+  const focus = selfTestNativePluginAddMenuFocus();
+  console.log(`✓ add-menu focus 行为自检：${focus.cases} 例，负例 ${focus.negative} 条`);
+} catch (error) {
+  problems.push(`✗ add-menu focus 行为自检失败：${error && error.message ? error.message : error}`);
+}
+try {
+  const boundary = selfTestMixedEntryBoundary(sources);
+  console.log(`✓ R445 原生边界→第三方焦点行为自检：${boundary.cases} 例`);
+} catch (error) {
+  problems.push(`✗ R445 原生边界→第三方焦点行为自检失败：${error && error.message ? error.message : error}`);
+}
 const replay = replayChecks(sources.client);
 
 for (const record of replay.records) {

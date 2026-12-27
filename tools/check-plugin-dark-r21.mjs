@@ -132,18 +132,25 @@ function replayAddMenuFocus(source) {
 }
 
 /** 方向键 / Home / End：无有效第三方贡献时首尾环绕并跳过禁用；有贡献时边界与 ArkWeb 内方向键放行，不抢焦点。 */
-function replayAddMenuArrowNavigation(source) {
+function replayAddMenuArrowNavigation(source, surfaceSource) {
   const problems = [];
   const need = (cond, msg) => { if (!cond) problems.push('✗ addMenu 离线回放：' + msg); };
   const names = ['nativeRowIds', 'contributionsPresent', 'requestRowFocus', 'noteKeyboardNavigation',
     'moveNativeRowFocus', 'moveNativeRowFocusEdge'];
   const methods = names.map((name) => structMethod(source, name));
   if (methods.some((body) => body.length === 0)) return ['✗ addMenu 离线回放：无法提取方向键行走方法'];
+  // 边界转交使用产品源码里真实的 DesktopManagerSlotFocusBridge（不手写替身），保证成功/失败结果透传按真实实现回放。
+  const bridgeStart = (surfaceSource ?? '').indexOf('export class DesktopManagerSlotFocusBridge {');
+  const bridgeEnd = bridgeStart < 0 ? -1 : surfaceSource.indexOf('\n}', bridgeStart);
+  if (bridgeStart < 0 || bridgeEnd < 0) return ['✗ addMenu 离线回放：无法从 surface 提取 DesktopManagerSlotFocusBridge'];
+  const bridge = surfaceSource.slice(bridgeStart, bridgeEnd + 2).replace(/^export\s+/, '');
   let Fixture;
   try {
-    const src = ['const DesktopPluginCreatorState = { CHECKING: 0, AVAILABLE: 1, UNAVAILABLE: 2, MISSING: 3 };', 'class F {',
+    const src = ['const DesktopPluginCreatorState = { CHECKING: 0, AVAILABLE: 1, UNAVAILABLE: 2, MISSING: 3 };',
+      bridge, 'class F {',
       "  open = true; canAdd = true; keyboard = false; revision = 0; focusTimer = -1; hoverRow = ''; focusRow = ''; focusedRowKey = '';",
       '  contributionsEnabled = true; hasContributions = false; creator = 1; calls = [];',
+      '  contributionFocusBridge = new DesktopManagerSlotFocusBridge();',
       '  getUIContext() { return { getFocusController: () => ({ requestFocus: (id) => this.calls.push(id) }) }; }',
       ...methods, '}', 'F;'].join('\n');
     Fixture = runInNewContext(stripTypeScriptTypes(src, { mode: 'strip' }), { clearTimeout: () => {}, setTimeout: () => 0 });
@@ -185,6 +192,20 @@ function replayAddMenuArrowNavigation(source) {
     const edgeArk = new Fixture(); edgeArk.hasContributions = true; edgeArk.focusedRowKey = '';
     need(edgeArk.moveNativeRowFocusEdge(false) === false && edgeArk.calls.length === 0,
       '有贡献且焦点不在原生行时 Home/End 不得抢焦点');
+    // 有贡献时原生边界经真实贡献桥转交：成功/失败结果必须原样传递，绑定前不得抢占方向键。
+    const bridgeOk = new Fixture(); bridgeOk.hasContributions = true; bridgeOk.focusedRowKey = 'desktopPluginAddCreator';
+    const okSteps = [];
+    bridgeOk.contributionFocusBridge.bind({}, (step) => { okSteps.push(step); return true; });
+    need(bridgeOk.moveNativeRowFocus(1) === true && okSteps.join(',') === '1' && bridgeOk.calls.length === 0,
+      '有贡献时末行 ↓ 边界应把 +1 交给贡献区并以成功结果放行，且不抢原生焦点');
+    const bridgeFail = new Fixture(); bridgeFail.hasContributions = true; bridgeFail.focusedRowKey = 'desktopPluginAddInstall';
+    const failSteps = [];
+    bridgeFail.contributionFocusBridge.bind({}, (step) => { failSteps.push(step); return false; });
+    need(bridgeFail.moveNativeRowFocus(-1) === false && failSteps.join(',') === '-1' && bridgeFail.calls.length === 0,
+      '有贡献时首行 ↑ 边界应把 -1 交给贡献区并把失败结果原样透传（不锁死方向键）');
+    const bridgeUnbound = new Fixture(); bridgeUnbound.hasContributions = true; bridgeUnbound.focusedRowKey = 'desktopPluginAddInstall';
+    need(bridgeUnbound.moveNativeRowFocus(-1) === false && bridgeUnbound.calls.length === 0,
+      '有贡献且贡献桥未绑定时边界不得抢焦点，应放行（不丢 ArkWeb 内部焦点）');
   } catch (error) {
     need(false, '方向键回放异常：' + (error instanceof Error ? error.message : String(error)));
   }
@@ -389,7 +410,7 @@ export function judge(t) {
     }
     problems.push(...replayAddMenuFocus(s));
     problems.push(...replayAddMenuFocusModality(s));
-    problems.push(...replayAddMenuArrowNavigation(s));
+    problems.push(...replayAddMenuArrowNavigation(s, t.surface ?? ''));
     // split group 语义保留（R20 focus-roles）
     need(s.includes(".accessibilityGroup(false).accessibilityLevel('yes').accessibilityText($r('app.string.desktop_plugin_install_add'))"),
       'addMenu：split 分组语义回退');
@@ -595,8 +616,17 @@ if (process.argv.includes('--self-test')) {
       'if (this.focusTimer !== timerId || !this.open || !this.canAdd ||\n        this.revision !== revision) { return; }',
       'if (this.focusTimer !== timerId || !this.open || !this.keyboard || !this.canAdd ||\n        this.revision !== revision) { return; }'), /离线回放/],
     ['AddMenu 方向键边界回锁死不环绕', A, (t) => t.replace(
-      '      if (contributed) { return false; }\n      this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);\n      return true;',
+      '      if (contributed) { return this.contributionFocusBridge.focus(step); }\n      this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);\n      return true;',
       '      return !this.contributionsEnabled;'), /离线回放/],
+    ['AddMenu 有贡献边界丢贡献桥转交', A, (t) => t.replace(
+      'if (contributed) { return this.contributionFocusBridge.focus(step); }',
+      'if (contributed) { return false; }'), /离线回放/],
+    ['FocusBridge 丢失败结果', S, (t) => t.replace(
+      '    return this.focusHandler(step);',
+      '    this.focusHandler(step);\n    return true;'), /离线回放/],
+    ['FocusBridge 未绑定也抢焦点', S, (t) => t.replace(
+      '    if (this.focusHandler === undefined) { return false; }',
+      '    if (this.focusHandler === undefined) { return true; }'), /离线回放/],
     ['Cordis 入口图标丢着色', C, (t) => t.replace(
       "            .colorFilter($r('sys.color.font_primary'))\n            .draggable(false).accessibilityLevel('no')",
       "            .draggable(false).accessibilityLevel('no')"), /折叠入口/],

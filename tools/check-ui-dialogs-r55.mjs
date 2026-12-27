@@ -214,8 +214,8 @@ export function judge(data) {
     removalTop.includes("Text(desktopWorkspaceActionName(this.labels().removeDescription, this.title))") &&
     removalTop.includes(".fontColor($r('app.color.desktop_surface_label_primary')).width('100%')"),
     'RemovalDialog 标题/描述未取 label-primary（头部与描述 gap 12）');
-  need('R397', removal.includes("Text(this.labels().removePending).key('desktopWorkspaceRemovalPending')\n              .fontSize(Fs.CAPTION).lineHeight(18)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))") &&
-    removal.includes("Text(this.problem).key('desktopWorkspaceRemovalProblem')\n            .fontSize(Fs.CAPTION).lineHeight(18)\n            .fontColor($r('app.color.desktop_state_error_primary')).width('100%').margin({ top: 8 })") &&
+  need('R397', removal.includes("Text(this.labels().removePending).key('desktopWorkspaceRemovalPending')\n              .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))") &&
+    removal.includes("Text(this.problem).key('desktopWorkspaceRemovalProblem')\n            .fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)\n            .fontColor($r('app.color.desktop_state_error_primary')).width('100%').margin({ top: 8 })") &&
     !removal.includes('Fs.COMPACT'),
     'RemovalDialog 等待/失败文字未对齐 12/18（label-secondary / error + 8 margin-top）');
   need('R397', removal.includes("}.width('100%').alignItems(HorizontalAlign.Start).margin({ top: 20 })") &&
@@ -352,8 +352,8 @@ export function selfTest(data) {
       name: 'R397 Removal 等待字级回退 Fs.COMPACT',
       expect: /\[R397\]/,
       mutate: (d) => ({ removal: replaceOnce(d.removal,
-        ".fontSize(Fs.CAPTION).lineHeight(18)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))",
-        ".fontSize(Fs.COMPACT).lineHeight(18)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))", 'removal pending size') }),
+        ".fontSize(Fs.CAPTION).lineHeight(Fs.CAPTION * Lh.BODY)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))",
+        ".fontSize(Fs.COMPACT).lineHeight(Fs.CAPTION * Lh.BODY)\n              .fontColor($r('app.color.desktop_surface_label_secondary'))", 'removal pending size') }),
     },
     {
       name: 'R397 Removal 错误文字丢 margin-top 8',

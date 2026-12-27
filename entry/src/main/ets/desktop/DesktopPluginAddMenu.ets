@@ -8,6 +8,7 @@ import { DESKTOP_RADIUS_LG } from './DesktopSurfaceTokens';
 import { actionButtonMaterial } from 'platform';
 import { Fs, Radius } from 'appstate';
 import { DesktopPluginManagerSlot, DESKTOP_PLUGIN_MANAGER_SLOT_ADD_ACTIONS } from './DesktopPluginManagerSlot';
+import { DesktopManagerSlotFocusBridge } from './DesktopNativePluginSurface';
 
 enum DesktopPluginCreatorState {
   CHECKING,
@@ -76,6 +77,8 @@ export struct DesktopPluginAddMenu {
   private moreMaterial?: SystemUiMaterial = undefined;
   private addHoverMaterial?: SystemUiMaterial = undefined;
   private moreHoverMaterial?: SystemUiMaterial = undefined;
+  /** R445：原生行方向键到边界时，经此桥把焦点交给可见贡献区首 / 末项。 */
+  private readonly contributionFocusBridge: DesktopManagerSlotFocusBridge = new DesktopManagerSlotFocusBridge();
 
   aboutToAppear(): void {
     this.addMaterial = actionButtonMaterial($r('app.color.desktop_action_fill'));
@@ -143,7 +146,8 @@ export struct DesktopPluginAddMenu {
 
   /**
    * 方向键在原生行间移动（WebUI Menu 键盘语义）：弹层空焦点 ↓ 进首项 / ↑ 进末项，行间上下移动并跳过禁用项。
-   * 没有有效第三方贡献时在原生行首尾环绕；有贡献时到达边界 / 焦点已在 ArkWeb 内不消费，放行系统焦点链。
+   * 没有有效第三方贡献时在原生行首尾环绕；有贡献时到达边界把焦点交给贡献区首 / 末项，
+   * 已在 ArkWeb 内则原样放行其内部按键。
    */
   private moveNativeRowFocus(step: number): boolean {
     if (!this.open || !this.canAdd) { return false; }
@@ -160,7 +164,7 @@ export struct DesktopPluginAddMenu {
     }
     const next: number = current + step;
     if (next < 0 || next >= ids.length) {
-      if (contributed) { return false; }
+      if (contributed) { return this.contributionFocusBridge.focus(step); }
       this.requestRowFocus(ids[next < 0 ? ids.length - 1 : 0]);
       return true;
     }
@@ -358,6 +362,7 @@ export struct DesktopPluginAddMenu {
             compact: true,
             slotEnabled: this.contributionsEnabled,
             optional: true,
+            focusBridge: this.contributionFocusBridge,
             onManagerSlotClose: (): void => { this.dismissFromContribution(); }
           })
         }.width('100%').onAreaChange((_old: Area, area: Area): void => {
