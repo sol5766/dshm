@@ -103,7 +103,7 @@ import { AboutPanel } from '../view/AboutPanel';
 // 碰一碰接收（2026-11-16，docs/418）：手机轻触本机屏幕 → Share Kit 沙箱接收 →
 // base64 推进官方输入框。仅 PC 档（desktopForced）注册，平板不启用，手机端是发送方。
 import { KnockShareReceiver, KnockFile } from '../system/KnockShareReceiver';
-import { BrowserSurfaceHost, CloudSyncSettings, openCloudBackupSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings, HuaweiAccountPanel, openCloudBackupSettings } from 'platform';
 /*
  * 云同步（2026-10-30，docs/320）：中枢已搬到 platform，与手机壳**共用一份**。
  * 本壳只保留"取上下文 → 挂目录"与"按判定去执行"这两件壳职责。
@@ -5214,6 +5214,10 @@ struct WebApp {
   @State aboutOpen: boolean = false;
   /** 云同步设置页（生产界面，2026-10-30） */
   @State cloudSyncOpen: boolean = false;
+  /** 仅打开「插件恢复」精简面板（Web 的「从云端恢复插件」入口，避免重复整页云备份 UI） */
+  @State cloudSyncPluginOnly: boolean = false;
+  /** 华为账号中心（应用级账号登录/退出入口） */
+  @State huaweiAccountOpen: boolean = false;
   /*
    * 「从顶栏菜单直接登录」的一次性信号：置真后传给 CloudSyncSettings，
    * 后者 aboutToAppear 时自动 showLoginPanel=true，并在拉起后**自行清零**。
@@ -5463,6 +5467,7 @@ struct WebApp {
      * 【为什么是同步返回字符串】javaScriptProxy 只支持同步调用；'ok' 表示面板已置为显示，
      * 其余为拒绝原因（与其它桥保持同一契约）。
      */
+    ,'openHuaweiAccount': (): string => this.openHuaweiAccountPanel()
     ,'openCloudSync': (): string => this.openCloudSyncPanel()
     /* 直达系统「云空间 → 云同步」列表（DSHM 开关所在页）。 */
     ,'openCloudBackupSettings': (): void => this.openCloudBackupPanel()
@@ -5581,9 +5586,10 @@ struct WebApp {
         case CLOUD_ACTION_RESTORE:
           /*
            * 插件恢复要逐项勾选，官方 React 分区里没有现成的多选控件 ⇒
-           * 落到原生面板的「插件」分组（那里有完整闭环）；登录已在手，不必再点登录。
+           * 落到原生面板的「插件恢复」分组；只开精简面板，不重复整页云备份 UI。
            */
           this.cloudSyncAutoLogin = false;
+          this.cloudSyncPluginOnly = true;
           this.cloudSyncOpen = true;
           break;
         default:
@@ -5814,9 +5820,23 @@ struct WebApp {
     });
   }
 
+  private openHuaweiAccountPanel(): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return '';
+    }
+    try {
+      this.attachSyncRoot();
+      this.huaweiAccountOpen = true;
+      return 'ok';
+    } catch (e) {
+      return `fail:${e}`;
+    }
+  }
+
   private openCloudSyncPanel(): string {
     try {
       this.attachSyncRoot();
+      this.cloudSyncPluginOnly = false;
       this.cloudSyncOpen = true;
       return 'ok';
     } catch (e) {
@@ -9089,6 +9109,14 @@ struct WebApp {
       });
       // 原菜单的三个索引始终由网页处理。关于只关闭原菜单，不触发登录或退出。
       items.push({
+        label: '华为账号',
+        startIcon: this.accountMenuUserIcon(),
+        run: (): void => {
+          this.selectWebAccountMenuItem(id, -1);
+          this.huaweiAccountOpen = true;
+        }
+      });
+      items.push({
         label: 'MOSS',
         startIcon: this.accountMenuCompanionIcon(),
         run: (): void => {
@@ -9154,6 +9182,11 @@ struct WebApp {
       return dark ? $r('app.media.dsh_account_logout_dark') : $r('app.media.dsh_account_logout_light');
     }
     return dark ? $r('app.media.dsh_account_user_dark') : $r('app.media.dsh_account_user_light');
+  }
+
+  /** 华为账号图标：与账号菜单其它项同风格 1px 描边用户图标。 */
+  private accountMenuUserIcon(): Resource {
+    return this.themeMode === 'dark' ? $r('app.media.dsh_account_user_dark') : $r('app.media.dsh_account_user_light');
   }
 
   /** 关于DSHM 图标：复用 DSH 原生 info-outline 的 1px 描边风格。 */
@@ -9874,7 +9907,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'openCompanion', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'openCompanion', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openHuaweiAccount', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)
@@ -10354,9 +10387,20 @@ struct WebApp {
       if (this.cloudSyncOpen) {
         CloudSyncSettings({
           autoLogin: this.cloudSyncAutoLogin,
+          pluginOnly: this.cloudSyncPluginOnly,
           onClose: (): void => {
             this.cloudSyncOpen = false;
             this.cloudSyncAutoLogin = false;
+            this.cloudSyncPluginOnly = false;
+          }
+        })
+      }
+
+      /* 华为账号中心：应用级登录/退出，与云同步共用同一份账号状态。 */
+      if (this.huaweiAccountOpen) {
+        HuaweiAccountPanel({
+          onClose: (): void => {
+            this.huaweiAccountOpen = false;
           }
         })
       }

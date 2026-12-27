@@ -52,7 +52,7 @@ function pick(src, name) {
  * `planSessions` 等要真文件系统，在这里用桩替代（它们已被 check-session-sync-scope 覆盖底层扫描）。
  */
 function buildModule(src) {
-  const names = ['isExcludedPath', 'workspaceIdOf', 'displayNameOf'];
+  const names = ['isExcludedPath', 'workspaceIdOf', 'displayNameOf', 'mergePlans'];
   const bodies = names.map((n) => {
     const raw = pick(src, n);
     return raw === '' ? '' : stripTypes(raw.replace(/^export function /, 'function '));
@@ -63,7 +63,7 @@ function buildModule(src) {
     return new Function(`
       ${bodies.join('\n')}
       return { isExcludedPath: isExcludedPath, workspaceIdOf: workspaceIdOf,
-        displayNameOf: displayNameOf };
+        displayNameOf: displayNameOf, mergePlans: mergePlans };
     `)();
   } catch (e) {
     console.error(`模块求值失败：${e.message}`);
@@ -118,6 +118,22 @@ function runSuite(mod) {
   check('C 显示名非空', dn.length > 0);
   check('C 显示名有长度上限', mod.displayNameOf('--' + 'a-'.repeat(80) + '--').length <= 48);
   check('C 空输入退回"工作区"', mod.displayNameOf('') === '工作区');
+
+  // ── D 合并去重与稳定排序 ──────────────────────────────────────────
+  const mk = (unitId, updatedAt, bytes, sourcePath) => ({
+    unitId: unitId, kind: 'session', workspaceId: 'ws-1', sessionId: unitId,
+    version: 0, sourcePath: sourcePath, assetName: '', displayName: unitId,
+    bytes: bytes, updatedAt: updatedAt, deviceForm: '', sourceCwd: '', role: '',
+    inlineContent: ''
+  });
+  const merged = mod.mergePlans([
+    { plans: [mk('b/ws/s', 1, 10, '/x'), mk('a/ws/s', 1, 10, '/a')], skipped: [], workspaces: [] },
+    { plans: [mk('a/ws/s', 9, 20, '/newer'), mk('a/ws/s', 5, 99, '/older')], skipped: [], workspaces: [] }
+  ]);
+  check('D 相同 unitId 只保留一项（重复目录不撞主键）', merged.plans.length === 2, String(merged.plans.length));
+  check('D 按 unitId 稳定排序', merged.plans[0].unitId === 'a/ws/s' && merged.plans[1].unitId === 'b/ws/s');
+  check('D 同 unitId 取修改时间更新的一份',
+    merged.plans[0].sourcePath === '/newer' && merged.plans[0].updatedAt === 9);
 }
 
 const selfTest = process.argv.includes('--self-test');

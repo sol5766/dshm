@@ -25,7 +25,8 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { buildManifest, SyncManifest } from '../system/SessionSyncScope';
 import { maskUnionId, silentSignIn, SilentSignInKind, SilentSignInResult } from '../system/HuaweiCloud';
 import { preferences } from '@kit.ArkData';
-import { initialProgress, TaskProgress, makeUnitId, UnitKind, UnitOutcome } from './SyncModel';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { deviceIdNow, initialProgress, scopeUnitId, TaskProgress, makeUnitId, UnitKind, UnitOutcome } from './SyncModel';
 import {
   mergePlans,
   planAttachments,
@@ -42,7 +43,11 @@ import { runUpload, UploadReport } from './UploadRunner';
 import {
   discoverImportCandidates, ImportCandidate, ImportOutcome, ImportReport, runImport, WorkspaceMapping
 } from './ImportRunner';
-import { enableCloudSync, markSynced, openStore, runCloudSync, statByKind, KindStat, SYNC_TABLE } from './SyncStore';
+import {
+  deleteUnits, enableCloudSync, ensureImportAssetDirs, isLegacySnapshotAssetPath, isStableImportAssetPath,
+  LOCAL_ASSET_TABLE, markSynced, normalizeAssetPath, openStore, runCloudSync, runCloudSyncEx,
+  statByKind, KindStat, SYNC_TABLE
+} from './SyncStore';
 import { relationalStore } from '@kit.ArkData';
 import { PluginManifest, PluginSpec, readPluginManifest, toInstallPayload } from './PluginManifest';
 import { diffPlugins, PluginDiff, PluginRestoreReport, runPluginRestore } from './PluginRestore';
@@ -108,6 +113,11 @@ interface StorePullResult {
   error: string;
 }
 
+interface PullCandidateSplit {
+  supported: ImportCandidate[];
+  legacy: number;
+}
+
 export class SyncEngine {
   /** 登录态：UnionID 原文只在内存，展示时一律脱敏。 */
   private static unionId: string = '';
@@ -115,6 +125,77 @@ export class SyncEngine {
   private static enabled: boolean = false;
   /** 上次同步结果文案。 */
   private static lastSync: string = '';
+  /** 最近一次上传/导入的逐项问题（失败/冲突项 + 原因），供面板显示并持久化到本机文件。 */
+  private static lastIssues: string = '';
+  private static issuesLoaded: boolean = false;
+  private static issuesPath(ctx: common.Context): string {
+    return `${ctx.filesDir}/dshm-sync-last-issues.txt`;
+  }
+  private static loadIssues(ctx: common.Context): string {
+    if (SyncEngine.issuesLoaded) { return SyncEngine.lastIssues; }
+    SyncEngine.issuesLoaded = true;
+    try {
+      const p: string = SyncEngine.issuesPath(ctx);
+      if (fs.accessSync(p)) {
+        SyncEngine.lastIssues = fs.readTextSync(p).slice(0, 6000);
+      }
+    } catch (e) {
+      SyncEngine.lastIssues = '';
+    }
+    return SyncEngine.lastIssues;
+  }
+  private static saveIssues(ctx: common.Context, text: string): void {
+    const value: string = String(text === undefined || text === null ? '' : text).slice(0, 6000);
+    SyncEngine.lastIssues = value;
+    SyncEngine.issuesLoaded = true;
+    try {
+      const p: string = SyncEngine.issuesPath(ctx);
+      const file: fs.File = fs.openSync(p,
+        fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(file.fd, value);
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (e) {
+      /* 诊断持久化失败不影响同步结果 */
+    }
+  }
+  /** 最近一次上传/导入的问题项文本（空串表示最近一次没有失败/冲突）。 */
+  static lastIssuesText(): string {
+    return SyncEngine.lastIssues;
+  }
+  private static uploadIssuesText(report: UploadReport): string {
+    const lines: string[] = [];
+    const results = report.results;
+    if (results !== undefined && results !== null) {
+      for (let i: number = 0; i < results.length; i++) {
+        const r = results[i];
+        if (r.outcome === UnitOutcome.FAILED || r.outcome === UnitOutcome.CONFLICT) {
+          const label: string = r.outcome === UnitOutcome.FAILED ? '失败' : '冲突';
+          lines.push(`${label}：${r.displayName.length > 0 ? r.displayName : r.unitId} — ${r.reason}`);
+        }
+      }
+    }
+    if (report.cloudError.length > 0 && lines.length === 0) {
+      lines.push(`云端同步：${report.cloudError}`);
+    }
+    return lines.slice(0, 12).join('\n');
+  }
+  private static importIssuesText(report: ImportReport): string {
+    const lines: string[] = [];
+    const outcomes = report.outcomes;
+    if (outcomes !== undefined && outcomes !== null) {
+      for (let i: number = 0; i < outcomes.length; i++) {
+        const o: ImportOutcome = outcomes[i];
+        if (o.outcome === UnitOutcome.FAILED || o.outcome === UnitOutcome.CONFLICT) {
+          const label: string = o.outcome === UnitOutcome.FAILED ? '失败' : '冲突';
+          lines.push(`${label}：${o.unitId} — ${o.reason}`);
+        }
+      }
+    }
+    return lines.slice(0, 12).join('\n');
+  }
   /** UI 事件监听器（登录请求 + 诊断路由）。 */
   /** 会话根目录（由宿主在启动时注入，避免本模块自己猜路径）。 */
   private static sessionsRoot: string = '';
@@ -463,6 +544,7 @@ export class SyncEngine {
   }
 
   static attachAccount(ctx: common.UIAbilityContext): void {
+    SyncEngine.loadIssues(ctx);
     try {
       if (SyncEngine.accountPrefs === undefined) {
         SyncEngine.accountPrefs = preferences.getPreferencesSync(ctx, { name: 'dshm_sync_account' });
@@ -659,6 +741,37 @@ export class SyncEngine {
     }
   }
 
+  /** 把所有单元 ID 加上当前设备前缀，保证各设备备份互不覆盖、可各自恢复。 */
+  private static scopePlanForDevice(plan: PlanResult, deviceKey: string): PlanResult {
+    const scoped: UnitPlan[] = [];
+    const srcPlans: UnitPlan[] = (plan === undefined || plan === null || plan.plans === undefined
+      || plan.plans === null) ? [] : plan.plans;
+    for (let i: number = 0; i < srcPlans.length; i++) {
+      const p: UnitPlan = srcPlans[i];
+      scoped.push({
+        unitId: scopeUnitId(deviceKey, p.unitId),
+        kind: p.kind,
+        workspaceId: p.workspaceId,
+        sessionId: p.sessionId,
+        version: p.version,
+        sourcePath: p.sourcePath,
+        assetName: p.assetName,
+        displayName: p.displayName,
+        bytes: p.bytes,
+        updatedAt: p.updatedAt,
+        deviceForm: p.deviceForm,
+        sourceCwd: p.sourceCwd,
+        role: p.role,
+        inlineContent: p.inlineContent
+      });
+    }
+    return {
+      plans: scoped,
+      skipped: (plan === undefined || plan === null || plan.skipped === undefined) ? [] : plan.skipped,
+      workspaces: (plan === undefined || plan === null || plan.workspaces === undefined) ? [] : plan.workspaces
+    };
+  }
+
   /**
    * 立即同步一次（**真实上传链路**，docs/313 批次 B）。
    *
@@ -706,11 +819,22 @@ export class SyncEngine {
         parts.push({ plans: [pm], skipped: [], workspaces: [] });
       }
       const plan: PlanResult = mergePlans(parts);
-      const report: UploadReport = await runUpload(ctx, plan, (p: TaskProgress) => {
+      const scopedPlan: PlanResult = SyncEngine.scopePlanForDevice(plan, deviceIdNow());
+      const report: UploadReport = await runUpload(ctx, scopedPlan, (p: TaskProgress) => {
         if (task.isCurrent()) { SyncEngine.progress = p; }
       }, task);
       task.check();
-      SyncEngine.lastSync = report.summary;
+      const uploadIssues: string = SyncEngine.uploadIssuesText(report);
+      let uploadSummary: string = report.summary;
+      if (uploadIssues.length > 0) {
+        const nl: number = uploadIssues.indexOf('\n');
+        const firstIssue: string = nl >= 0 ? uploadIssues.slice(0, nl) : uploadIssues;
+        uploadSummary += `；首项${firstIssue}`;
+        SyncEngine.saveIssues(ctx, uploadIssues);
+      } else if (report.ok) {
+        SyncEngine.saveIssues(ctx, '');
+      }
+      SyncEngine.lastSync = uploadSummary;
       /* 云服务状态按真实结果更新（不是"登录了就可用"） */
       if (report.cloudError.length > 0) {
         SyncEngine.setCloudService(false, report.cloudError, '异常');
@@ -774,6 +898,66 @@ export class SyncEngine {
     return SyncEngine.failSync('pull', reason);
   }
 
+  /**
+   * 拉取前修复：本地同步表里有稳定路径记录，但对应资产文件缺失或大小不符时，
+   * 系统会把该行当成“已存在”而不重新下载（status 保持 ASSET_NORMAL）。
+   * 在 setDistributedTables 声明之前删除这些本地镜像行，随后 CLOUD_FIRST 会重新下行
+   * 云侧记录并触发资产下载；不触碰用户数据，也不上传删除。
+   */
+  private static async repairMissingLocalAssets(store: relationalStore.RdbStore,
+    ctx: common.Context, task: SyncTask): Promise<void> {
+    const staleIds: string[] = [];
+    try {
+      const rs: relationalStore.ResultSet = await store.querySql(
+        `SELECT unit_id, kind, bytes, payload FROM ${SYNC_TABLE} WHERE device_id = ?`, [deviceIdNow()]);
+      try {
+        while (await rs.goToNextRow()) {
+          task.check();
+          const kind: string = rs.getString(rs.getColumnIndex('kind'));
+          if (kind !== 'session' && kind !== 'attachment' && kind !== 'skill' && kind !== 'workspace') {
+            continue;
+          }
+          const unitId: string = rs.getString(rs.getColumnIndex('unit_id'));
+          const bytes: number = rs.getLong(rs.getColumnIndex('bytes'));
+          let localPath: string = '';
+          try {
+            const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
+            localPath = normalizeAssetPath(
+              asset.path === undefined ? '' : String(asset.path),
+              asset.uri === undefined ? '' : String(asset.uri));
+          } catch (assetError) {
+            localPath = '';
+          }
+          if (localPath.length === 0 || isLegacySnapshotAssetPath(localPath)
+            || !isStableImportAssetPath(ctx, localPath)) {
+            continue;
+          }
+          let ready: boolean = false;
+          try {
+            ready = fs.statSync(localPath).size === bytes;
+          } catch (statError) {
+            ready = false;
+          }
+          if (!ready) {
+            staleIds.push(unitId);
+          }
+        }
+      } finally {
+        await rs.close();
+      }
+    } catch (e) {
+      hilog.warn(0xD5A1, 'platform/sync', 'repairMissingLocalAssets scan failed: %{public}s', String(e));
+      return;
+    }
+    if (staleIds.length === 0) {
+      return;
+    }
+    const del = await deleteUnits(store, staleIds, task);
+    task.check();
+    hilog.warn(0xD5A1, 'platform/sync', 'repairMissingLocalAssets removed=%{public}d ok=%{public}s err=%{public}s',
+      staleIds.length, String(del.ok), del.error);
+  }
+
   static async pullAndImport(ctx: common.Context): Promise<string> {
     if (SyncEngine.unionId.length === 0) {
       return '请先登录华为账号';
@@ -796,11 +980,28 @@ export class SyncEngine {
         return SyncEngine.failPullOrImport(storeRes.error);
       }
       const store: relationalStore.RdbStore = storeRes.value;
+      await SyncEngine.repairMissingLocalAssets(store, ctx, task);
+      task.check();
 
-      /* ── ① 拉取记录与资产 ──────────────────────────────────────── */
+
+      try {
+        const rsCount: relationalStore.ResultSet = await store.querySql(`SELECT COUNT(*) AS n FROM ${SYNC_TABLE}`);
+        try {
+          if (await rsCount.goToFirstRow()) {
+            hilog.warn(0xD5A1, 'platform/sync', 'pullStart rows=%{public}d',
+              rsCount.getLong(rsCount.getColumnIndex('n')));
+          }
+        } finally {
+          await rsCount.close();
+        }
+      } catch (diagError) {
+        /* 仅诊断 */
+      }
+
+      /* ── ① 拉取同步表记录（API 26 先按需，不直接下载未预建目录的资产） ── */
       SyncEngine.progress.stage = 'discover';
       SyncEngine.progress.note = '正在从云端拉取…';
-      const enable = await enableCloudSync(store);
+      const enable = await enableCloudSync(store, true);
       task.check();
       if (!enable.ok) {
         return SyncEngine.failPullOrImport(enable.error);
@@ -811,13 +1012,83 @@ export class SyncEngine {
         return SyncEngine.failPullOrImport(pullRes.error);
       }
 
-      /* ── ② 导入 ─────────────────────────────────────────────────── */
+      /* ── ② 过滤旧版 snapshot 记录 → 预建目录 → 按需下载并校验资产 ── */
+      let rawCandidates: ImportCandidate[] = await discoverImportCandidates(store, [], deviceIdNow());
+      task.check();
+      let split: PullCandidateSplit = SyncEngine.splitImportCandidates(rawCandidates);
+      let legacyCount: number = split.legacy;
+      let candidates: ImportCandidate[] = split.supported;
+      let assetDownloadError: string = '';
+      const candidatePaths: string[] = [];
+      for (let i: number = 0; i < candidates.length; i++) {
+        candidatePaths.push(candidates[i].assetPath);
+      }
+      const dirPrep = ensureImportAssetDirs(ctx, candidatePaths);
+      if (dirPrep.errors.length > 0) {
+        assetDownloadError = dirPrep.errors[0];
+      }
+      const missingIds: string[] = SyncEngine.collectMissingStableIds(ctx, candidates);
+      if (missingIds.length > 0) {
+        SyncEngine.progress.stage = 'fetch_asset';
+        SyncEngine.progress.note = `正在下载云端资产（${missingIds.length} 项）…`;
+        let downloadNote: string = '';
+        if (deviceInfo.sdkApiVersion >= 26) {
+
+          const exRes = await runCloudSyncEx(store, missingIds,
+            (schedule: number, code: number) => {
+              if (task.isCurrent()) {
+                SyncEngine.progress.note = `云端资产下载中（schedule=${schedule} code=${code}）`;
+              }
+            }, 120000, () => task.isCurrent());
+          task.check();
+          if (!exRes.ok) {
+            downloadNote = `按需下载：${exRes.error}`;
+          }
+        }
+        /* 按需下载不可用或未落盘：回退到「预建目录后再做一次 CLOUD_FIRST」
+         * （assetDownloadOnDemand=false，让系统把数据与资产一起同步下来）。 */
+        if (SyncEngine.hasMissingStableAsset(ctx, candidates)) {
+          const off = await enableCloudSync(store, false);
+          task.check();
+          if (!off.ok) {
+            downloadNote += `${downloadNote.length > 0 ? '；' : ''}回退配置：${off.error}`;
+          } else {
+            const second = await SyncEngine.pullCloud(store, task);
+            task.check();
+            if (!second.ok) {
+              downloadNote += `${downloadNote.length > 0 ? '；' : ''}回退拉取：${second.error}`;
+            }
+          }
+        }
+        rawCandidates = await discoverImportCandidates(store, [], deviceIdNow());
+        task.check();
+        split = SyncEngine.splitImportCandidates(rawCandidates);
+        legacyCount = split.legacy;
+        candidates = split.supported;
+        const refreshedPaths: string[] = [];
+        for (let i: number = 0; i < candidates.length; i++) {
+          refreshedPaths.push(candidates[i].assetPath);
+        }
+        const refreshPrep = ensureImportAssetDirs(ctx, refreshedPaths);
+        if (refreshPrep.errors.length > 0 && downloadNote.length === 0) {
+          downloadNote = refreshPrep.errors[0];
+        }
+        const missingAfter: string[] = SyncEngine.collectMissingStableIds(ctx, candidates);
+        if (missingAfter.length > 0) {
+          assetDownloadError = downloadNote.length > 0
+            ? downloadNote
+            : (assetDownloadError.length > 0
+              ? assetDownloadError : '云端资产下载后仍未落盘（请检查云空间/系统日志）');
+        } else {
+          assetDownloadError = '';
+        }
+      }
+
+      /* ── ③ 导入 ─────────────────────────────────────────────────── */
       SyncEngine.progress = initialProgress('import');
       SyncEngine.progress.note = '正在导入…';
       const home: string = SyncEngine.homeOf(SyncEngine.sessionsRoot);
       const mappings: WorkspaceMapping[] = await SyncEngine.resolveWorkspaceMappings(store, home);
-      task.check();
-      const candidates: ImportCandidate[] = await discoverImportCandidates(store, mappings);
       task.check();
       const report: ImportReport = await runImport(ctx, SyncEngine.sessionsRoot, candidates,
         mappings, (p: TaskProgress) => {
@@ -841,9 +1112,22 @@ export class SyncEngine {
         }
       }
       task.check();
-      SyncEngine.setCloudService(report.ok, report.summary, report.ok ? '已连接' : '存在遗漏/失败');
-      if (!report.ok) { return SyncEngine.failSync('pull', report.summary); }
-      SyncEngine.finishProgress(report.summary, false);
+      let summary: string = report.summary;
+      if (legacyCount > 0) {
+        summary += `；旧版快照记录 ${legacyCount} 项已跳过（不再兼容）`;
+      }
+      if (assetDownloadError.length > 0 && !report.ok) {
+        summary += `；资产下载异常：${assetDownloadError}`;
+      }
+      const importIssues: string = SyncEngine.importIssuesText(report);
+      if (importIssues.length > 0) {
+        SyncEngine.saveIssues(ctx, importIssues);
+      } else if (report.ok) {
+        SyncEngine.saveIssues(ctx, '');
+      }
+      SyncEngine.setCloudService(report.ok, summary, report.ok ? '已连接' : '存在遗漏/失败');
+      if (!report.ok) { return SyncEngine.failSync('pull', summary); }
+      SyncEngine.finishProgress(summary, false);
       SyncEngine.journal('');
       return '';
     } catch (e) {
@@ -856,6 +1140,45 @@ export class SyncEngine {
         SyncEngine.task = undefined;
       }
     }
+  }
+
+  private static splitImportCandidates(list: ImportCandidate[]): PullCandidateSplit {
+    const supported: ImportCandidate[] = [];
+    let legacy: number = 0;
+    for (let i: number = 0; i < list.length; i++) {
+      const c: ImportCandidate = list[i];
+      if (isLegacySnapshotAssetPath(c.assetPath)) {
+        legacy++;
+      } else {
+        supported.push(c);
+      }
+    }
+    return { supported: supported, legacy: legacy };
+  }
+
+  /** 返回路径属于稳定 units/ 且文件不存在或大小不符的候选 unit_id。 */
+  private static collectMissingStableIds(ctx: common.Context, list: ImportCandidate[]): string[] {
+    const out: string[] = [];
+    for (let i: number = 0; i < list.length; i++) {
+      const c: ImportCandidate = list[i];
+      if (!isStableImportAssetPath(ctx, c.assetPath)) {
+        continue;
+      }
+      let ready: boolean = false;
+      try {
+        ready = fs.statSync(c.assetPath).size === c.bytes;
+      } catch (e) {
+        ready = false;
+      }
+      if (!ready) {
+        out.push(c.unitId);
+      }
+    }
+    return out;
+  }
+
+  private static hasMissingStableAsset(ctx: common.Context, list: ImportCandidate[]): boolean {
+    return SyncEngine.collectMissingStableIds(ctx, list).length > 0;
   }
 
   /** 触发一次 CLODE_FIRST 拉取（抽出来便于按结果收敛进度文案）。 */
@@ -917,7 +1240,8 @@ export class SyncEngine {
     /* ② 云端工作区元数据（本机没有的工作区映射到 imported-workspaces/<wsId>） */
     try {
       const rs = await store.querySql(
-        `SELECT workspace_id, payload FROM ${SYNC_TABLE} WHERE kind = 'workspace'`);
+        `SELECT workspace_id, payload FROM ${SYNC_TABLE} WHERE kind = 'workspace' AND device_id = ?`,
+        [deviceIdNow()]);
       try {
         while (await rs.goToNextRow()) {
           const wsId: string = rs.getString(rs.getColumnIndex('workspace_id'));
@@ -927,7 +1251,9 @@ export class SyncEngine {
           let title: string = '';
           try {
             const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
-            const p: string = asset.path === undefined ? '' : String(asset.path);
+            const p: string = normalizeAssetPath(
+              asset.path === undefined ? '' : String(asset.path),
+              asset.uri === undefined ? '' : String(asset.uri));
             if (p.length > 0 && fs.accessSync(p)) {
               const metaText: string = fs.readTextSync(p);
               const meta: Record<string, Object> = JSON.parse(metaText) as Record<string, Object>;
@@ -950,6 +1276,30 @@ export class SyncEngine {
       }
     } catch (e) {
       /* 查询失败：用本机注册表已有的映射 */
+    }
+    /* ③ 兜底：会话行引用了未知 workspaceId（旧记录缺 workspace 元数据）时也自动建导入工作区映射 */
+    try {
+      const rs2 = await store.querySql(
+        `SELECT DISTINCT workspace_id FROM ${SYNC_TABLE} WHERE kind = 'session' AND workspace_id != '' AND device_id = ?`,
+        [deviceIdNow()]);
+      try {
+        while (await rs2.goToNextRow()) {
+          const wsId: string = rs2.getString(rs2.getColumnIndex('workspace_id'));
+          if (wsId.length === 0 || byId.has(wsId)) {
+            continue;
+          }
+          const cwd: string = `${home}/imported-workspaces/${wsId}`;
+          const pk: string = projectKeyOf(cwd);
+          if (pk.length === 0) {
+            continue;
+          }
+          byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: cwd, title: wsId });
+        }
+      } finally {
+        await rs2.close();
+      }
+    } catch (e) {
+      /* 兜底失败：仍保留已解析的映射 */
     }
     const out: WorkspaceMapping[] = [];
     byId.forEach((m: WorkspaceMapping) => { out.push(m); });
@@ -988,22 +1338,68 @@ export class SyncEngine {
     if (!storeRes.ok || storeRes.value === null) {
       return '';
     }
+    const store: relationalStore.RdbStore = storeRes.value;
     try {
-      const rs = await storeRes.value.querySql(
-        `SELECT payload FROM ${SYNC_TABLE} WHERE kind = 'plugin_manifest' LIMIT 1`);
+      let unitId: string = '';
+      let expectedBytes: number = 0;
+      let payloadPath: string = '';
+      const rs = await store.querySql(
+        `SELECT unit_id, bytes, payload FROM ${SYNC_TABLE} WHERE kind = 'plugin_manifest' AND device_id = ? LIMIT 1`,
+        [deviceIdNow()]);
       try {
         if (!(await rs.goToFirstRow())) {
           return '';
         }
-        const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
-        const path: string = asset.path === undefined ? '' : String(asset.path);
-        if (path.length === 0 || !fs.accessSync(path)) {
-          return '';
+        unitId = rs.getString(rs.getColumnIndex('unit_id'));
+        expectedBytes = rs.getLong(rs.getColumnIndex('bytes'));
+        try {
+          const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
+          payloadPath = normalizeAssetPath(
+            asset.path === undefined ? '' : String(asset.path),
+            asset.uri === undefined ? '' : String(asset.uri));
+        } catch (assetError) {
+          payloadPath = '';
         }
-        return fs.readTextSync(path);
       } finally {
         await rs.close();
       }
+      const candidates: string[] = [];
+      if (unitId.length > 0) {
+        try {
+          const lrs = await store.querySql(
+            `SELECT path FROM ${LOCAL_ASSET_TABLE} WHERE unit_id = ?`, [unitId]);
+          try {
+            if (await lrs.goToFirstRow()) {
+              const lp: string = lrs.getString(lrs.getColumnIndex('path'));
+              if (lp.length > 0) {
+                candidates.push(lp);
+              }
+            }
+          } finally {
+            await lrs.close();
+          }
+        } catch (ledgerError) {
+          /* 账本读不到时继续尝试 payload 路径 */
+        }
+      }
+      if (payloadPath.length > 0) {
+        candidates.push(payloadPath);
+      }
+      for (let i: number = 0; i < candidates.length; i++) {
+        const path: string = candidates[i];
+        try {
+          if (!fs.accessSync(path)) {
+            continue;
+          }
+          if (expectedBytes > 0 && fs.statSync(path).size !== expectedBytes) {
+            continue;
+          }
+          return fs.readTextSync(path);
+        } catch (readError) {
+          /* 尝试下一个候选路径 */
+        }
+      }
+      return '';
     } catch (e) {
       return '';
     }

@@ -29,8 +29,8 @@ import { relationalStore } from '@kit.ArkData';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { http } from '@kit.NetworkKit';
-import { ImportStage, TaskProgress, UnitOutcome, initialProgress, isValidSha256 } from './SyncModel';
-import { SYNC_TABLE } from './SyncStore';
+import { deviceIdNow, ImportStage, TaskProgress, UnitOutcome, initialProgress, isValidSha256, unscopeUnitId } from './SyncModel';
+import { SYNC_TABLE, isLegacySnapshotAssetPath, isStableImportAssetPath, normalizeAssetPath } from './SyncStore';
 import { encodeSegmentOf, projectKeyOf } from './SyncPlanner';
 import { isExcludedPath } from './SyncPlanner';
 
@@ -47,8 +47,14 @@ export interface ImportCandidate {
   assetPath: string;
   /** 资产声明的字节数（Asset.size 字符串） */
   assetSize: string;
+  /** 资产状态码（诊断：1=NORMAL, 6=DOWNLOADING, 7=TO_DOWNLOAD） */
+  assetStatus: number;
+  assetUri: string;
+  assetName: string;
   /** 记录的 metadata JSON 原文（schema 2：fileName/deviceForm/sourceCwd/role） */
   metadata: string;
+  /** 上传归属设备 ID（用于区分本机已有文件与其他设备待导入数据） */
+  deviceId: string;
 }
 
 /**
@@ -149,9 +155,10 @@ export function isSafeRelativePath(rel: string): boolean {
  */
 export function globalImportRelative(kind: string, workspace: string, id: string): string {
   if (workspace !== 'global' || (kind !== 'attachment' && kind !== 'skill')) { return ''; }
+  const baseId: string = unscopeUnitId(id);
   const prefix: string = `${kind}/global/`;
-  if (!id.startsWith(prefix)) { return ''; }
-  const key: string = id.slice(prefix.length);
+  if (!baseId.startsWith(prefix)) { return ''; }
+  const key: string = baseId.slice(prefix.length);
   if (!isSafeRelativePath(key) || key.includes('\u0000') || key.split('/').some((s: string) => isExcludedPath(s))) { return ''; }
   return (kind === 'attachment' ? 'attachments/' : 'skills/') + key;
 }
@@ -172,20 +179,30 @@ function safeImportAncestors(home: string, rel: string): boolean {
  * 从同步表读出**云端有、本机待导入**的候选（会话 / 附件 / 技能 / 工作区元数据）。
  */
 export async function discoverImportCandidates(store: relationalStore.RdbStore,
-  knownWorkspaces: WorkspaceMapping[]): Promise<ImportCandidate[]> {
+  knownWorkspaces: WorkspaceMapping[], onlyDeviceId: string = ''): Promise<ImportCandidate[]> {
   const out: ImportCandidate[] = [];
-  const rs = await store.querySql(
-    `SELECT unit_id, kind, workspace_id, session_id, version, sha256, bytes, metadata, payload `
-    + `FROM ${SYNC_TABLE} WHERE kind IN ('session', 'attachment', 'skill', 'workspace') ORDER BY kind, unit_id`);
+  const deviceFilter: string = String(onlyDeviceId === undefined || onlyDeviceId === null ? '' : onlyDeviceId).trim();
+  const baseSql: string = `SELECT unit_id, kind, workspace_id, session_id, version, sha256, bytes, metadata, payload, device_id `
+    + `FROM ${SYNC_TABLE} WHERE kind IN ('session', 'attachment', 'skill', 'workspace')`;
+  const rs: relationalStore.ResultSet = deviceFilter.length > 0
+    ? await store.querySql(baseSql + ' AND device_id = ? ORDER BY kind, unit_id', [deviceFilter])
+    : await store.querySql(baseSql + ' ORDER BY kind, unit_id');
   try {
     while (await rs.goToNextRow()) {
       const ws: string = rs.getString(rs.getColumnIndex('workspace_id'));
       let assetPath: string = '';
       let assetSize: string = '';
+      let assetStatus: number = 0;
+      let assetUri: string = '';
+      let assetName: string = '';
       try {
         const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
-        assetPath = asset.path === undefined ? '' : String(asset.path);
+        const rawPath: string = asset.path === undefined ? '' : String(asset.path);
         assetSize = asset.size === undefined ? '' : String(asset.size);
+        assetStatus = asset.status === undefined ? 0 : Number(asset.status);
+        assetUri = asset.uri === undefined ? '' : String(asset.uri);
+        assetName = asset.name === undefined ? '' : String(asset.name);
+        assetPath = normalizeAssetPath(rawPath, assetUri);
       } catch (e) {
         /* Asset 读不到时保留空值，由导入闸②判失败并给出原因 */
         assetPath = '';
@@ -200,7 +217,11 @@ export async function discoverImportCandidates(store: relationalStore.RdbStore,
         bytes: rs.getLong(rs.getColumnIndex('bytes')),
         assetPath: assetPath,
         assetSize: assetSize,
-        metadata: rs.getString(rs.getColumnIndex('metadata'))
+        assetStatus: assetStatus,
+        assetUri: assetUri,
+        assetName: assetName,
+        metadata: rs.getString(rs.getColumnIndex('metadata')),
+        deviceId: rs.getString(rs.getColumnIndex('device_id'))
       });
     }
   } finally {
@@ -342,8 +363,14 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
   task.check();
   const progress: TaskProgress = initialProgress('import');
   progress.stage = ImportStage.VERIFY;
-  progress.total = candidates.length;
-  progress.note = candidates.length === 0 ? '没有需要导入的内容' : `待导入 ${candidates.length} 项`;
+  let importTotal: number = 0;
+  for (let i: number = 0; i < candidates.length; i++) {
+    if (candidates[i].kind !== 'workspace') {
+      importTotal += 1;
+    }
+  }
+  progress.total = importTotal;
+  progress.note = importTotal === 0 ? '没有需要导入的内容' : `待导入 ${importTotal} 项`;
   sink(copyOf(progress));
 
   const byWs: Map<string, WorkspaceMapping> = new Map<string, WorkspaceMapping>();
@@ -374,6 +401,13 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
 
     /* 工作区单元不单独产出 ImportOutcome，只组装去宿主的 workspace 请求（在下方统一处理） */
     if (c.kind === 'workspace') {
+      continue;
+    }
+    /* 旧版 snapshot-* 资产路径不兼容下载/导入：跳过且不计失败（新版本只认稳定 units/ 路径）。 */
+    if (isLegacySnapshotAssetPath(c.assetPath)) {
+      outcomes.push(derive(base, UnitOutcome.SKIPPED, '旧版快照记录不支持恢复（已跳过）', ''));
+      progress.skipped += 1;
+      sink(copyOf(progress));
       continue;
     }
 
@@ -417,6 +451,12 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
     }
     if (c.assetPath.length === 0) {
       outcomes.push(derive(base, UnitOutcome.FAILED, '资产尚未就绪（未从云端下载）', ''));
+      progress.failed += 1;
+      sink(copyOf(progress));
+      continue;
+    }
+    if (!isStableImportAssetPath(ctx, c.assetPath)) {
+      outcomes.push(derive(base, UnitOutcome.FAILED, '资产路径不在稳定导入目录内', ''));
       progress.failed += 1;
       sink(copyOf(progress));
       continue;
@@ -467,7 +507,14 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       sink(copyOf(progress));
       continue;
     }
-    if (fs.accessSync(target)) {
+    /* 本机归属记录且本机文件已存在：本机文件可能已修改，不能被云端旧版覆盖，也不应算导入失败。 */
+    if (c.deviceId.length > 0 && c.deviceId === deviceIdNow() && fs.accessSync(target)) {
+      outcomes.push(derive(base, UnitOutcome.SKIPPED, '本机归属记录且本机文件已存在（保留本机）', target));
+      progress.skipped += 1;
+      sink(copyOf(progress));
+      continue;
+    }
+    if (fs.accessSync(target) && !session) {
       let same: boolean = false;
       try {
         same = fs.statSync(target).size === c.bytes &&
@@ -487,6 +534,8 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       sink(copyOf(progress));
       continue;
     }
+    /* 会话已存在时不能按原始云端 sha 直接拒绝：宿主导入会改写 header cwd，
+     * 必须由宿主把资产重写后再与本机文件比较（相同→跳过，不同→拒绝覆盖）。 */
 
     let deviceForm: string = '';
     try {
@@ -546,12 +595,17 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
       progress.stage = ImportStage.STAGE;
       progress.note = `正在落盘 ${hostItems.length + wsRequest.length} 项…`;
       sink(copyOf(progress));
+      /* 云端 unit_id 带设备前缀（dev/<device>/...）；宿主导入接口只认原始 kind/... 前缀，
+       * 发给 Host 时剥离前缀，回包再映射回带前缀的 unit_id，保证导入/账本主键一致。 */
+      const hostScope: Map<string, string> = new Map<string, string>();
       let payload: string = '{"items":[';
       for (let i: number = 0; i < hostItems.length; i++) {
         if (i > 0) { payload += ','; }
         const h: HostImportItem = hostItems[i];
+        const baseUnitId: string = unscopeUnitId(h.unitId);
+        hostScope.set(baseUnitId, h.unitId);
         payload += JSON.stringify({
-          unitId: h.unitId, kind: h.kind, workspaceId: h.workspaceId, sessionId: h.sessionId,
+          unitId: baseUnitId, kind: h.kind, workspaceId: h.workspaceId, sessionId: h.sessionId,
           version: h.version, sha256: h.sha256, bytes: h.bytes, assetPath: h.assetPath,
           deviceForm: h.deviceForm
         });
@@ -576,10 +630,11 @@ export async function runImport(ctx: common.Context, sessionsRoot: string,
         needsRestartFlag = hostRes.needsRestart;
         for (let i: number = 0; i < hostRes.outcomes.length; i++) {
           const o: HostOutcome = hostRes.outcomes[i];
-          const uid: string = o.unitId === undefined ? '' : o.unitId;
-          if (uid.length === 0) {
+          const rawUid: string = o.unitId === undefined ? '' : o.unitId;
+          if (rawUid.length === 0) {
             continue;
           }
+          const uid: string = hostScope.get(rawUid) ?? rawUid;
           let mapped: UnitOutcome = UnitOutcome.FAILED;
           if (o.outcome === 'ok') {
             mapped = UnitOutcome.OK;

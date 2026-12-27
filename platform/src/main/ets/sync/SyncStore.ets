@@ -25,7 +25,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { SyncUnit, UnitKind, setDeviceId } from './SyncModel';
+import { computeStableDeviceId, deviceIdNow, SyncUnit, UnitKind, setDeviceId } from './SyncModel';
 import { SyncTask } from './SyncTask';
 import {
   contractProblems, contractText, SYNC_COLUMNS, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE,
@@ -64,8 +64,8 @@ export const SYNC_DB: string = SYNC_DB_NAME;
 /** 资产文件落点（`distributedFilesDir` 下的子目录，官方要求资产放分布式文件路径）。 */
 export const ASSET_DIR: string = 'dshm-sync-assets';
 const ownedSnapshots: Set<string> = new Set<string>();
-/** Retained registered/ambiguous snapshots are never auto-deleted. Refuse growth at 512 MiB. */
-export const ASSET_BUDGET_BYTES: number = 512 * 1024 * 1024;
+/** Retained registered/ambiguous snapshots are never auto-deleted. Refuse growth at 2 GiB. */
+export const ASSET_BUDGET_BYTES: number = 2 * 1024 * 1024 * 1024;
 
 /**
  * 稳定路径键：同一 unit_id 永远得到同一目录名（两路 FNV-1a 32 位拼成 16 位十六进制）。
@@ -92,10 +92,91 @@ export function stableKeyOf(text: string): string {
  * （自建 AGC 项目 / 并行测试包）后会把人带偏 —— 提示指向一个根本没装的包。
  */
 let runtimeBundleName: string = '';
+let runtimeDistributedRoot: string = '';
+const DIST_ROOT: string = '/data/storage/el2/distributedfiles';
 
 /** 当前包名（读不到时返回空串，调用方按占位符处理）。 */
 export function syncBundleName(): string {
   return runtimeBundleName;
+}
+
+/**
+ * 把本地绝对资产路径转成云端 Asset.path（相对 distributedFilesDir，含前导 /）。
+ * 官方 Asset 契约：path 是应用沙箱内相对路径，uri 是 file://<bundle>/<绝对路径>；
+ * 上传绝对路径会被云同步再拼一次根目录，下载端落盘成双前缀路径。
+ */
+export function relativeAssetPath(absPath: string): string {
+  const p: string = String(absPath === undefined || absPath === null ? '' : absPath);
+  const root: string = runtimeDistributedRoot;
+  if (root.length > 0 && p.startsWith(root + '/')) {
+    return p.slice(root.length);
+  }
+  if (p.startsWith(DIST_ROOT + '/')) {
+    return p.slice(DIST_ROOT.length);
+  }
+  return p;
+}
+
+/** 构造规范的单前缀 file:// URI（与绝对 sandbox 路径一一对应）。 */
+export function canonicalAssetUri(absPath: string): string {
+  const p: string = String(absPath === undefined || absPath === null ? '' : absPath);
+  if (runtimeBundleName.length > 0 && p.startsWith(DIST_ROOT + '/')) {
+    return `file://${runtimeBundleName}${p}`;
+  }
+  return fileUri.getUriFromPath(p);
+}
+
+/**
+ * 把同步表里读到的 Asset.path / Asset.uri 归一成「本机可 stat 的绝对路径」。
+ * 云端可能下发相对路径（/dshm-sync-assets/...）、历史绝对路径或双前缀 bad uri；
+ * 全部收敛到 distributedFilesDir 下的绝对路径，不改变未知外部路径。
+ */
+export function normalizeAssetPath(rawPath: string, rawUri: string = ''): string {
+  const p: string = String(rawPath === undefined || rawPath === null ? '' : rawPath);
+  const root: string = runtimeDistributedRoot;
+  if (p.length > 0) {
+    if (p.startsWith(DIST_ROOT + '/')) {
+      const second: number = p.indexOf(DIST_ROOT, DIST_ROOT.length);
+      if (second > 0) {
+        return p.slice(second);
+      }
+      return p;
+    }
+    if (root.length > 0) {
+      if (p.startsWith(root + '/')) {
+        return p;
+      }
+      if (p.startsWith(`/${ASSET_DIR}/`)) {
+        return root + p;
+      }
+      if (p.startsWith(`${ASSET_DIR}/`)) {
+        return root + '/' + p;
+      }
+    }
+  }
+  const u: string = String(rawUri === undefined || rawUri === null ? '' : rawUri);
+  if (u.startsWith('file://')) {
+    const rest: string = u.slice('file://'.length);
+    const slash: number = rest.indexOf('/');
+    if (slash >= 0) {
+      const pathPart: string = rest.slice(slash);
+      if (pathPart.startsWith(DIST_ROOT + '/')) {
+        const last: number = pathPart.lastIndexOf(DIST_ROOT);
+        return pathPart.slice(last);
+      }
+      if (root.length > 0 && pathPart.startsWith(`/${ASSET_DIR}/`)) {
+        return root + pathPart;
+      }
+      if (root.length > 0 && pathPart.startsWith(`${ASSET_DIR}/`)) {
+        return root + '/' + pathPart;
+      }
+      const lastRoot: number = pathPart.lastIndexOf(DIST_ROOT);
+      if (root.length > 0 && lastRoot >= 0) {
+        return pathPart.slice(lastRoot);
+      }
+    }
+  }
+  return p;
 }
 
 /** 契约的可照抄文本（排障 / 报告用；内容由 `SyncContract.contractText()` 生成）。 */
@@ -142,7 +223,7 @@ function assetOfPath(path: string, size: string, stat: fs.Stat): relationalStore
   const slash: number = path.lastIndexOf('/');
   return {
     name: path.slice(slash + 1),
-    uri: fileUri.getUriFromPath(path),
+    uri: canonicalAssetUri(path),
     path: path,
     createTime: String(Math.floor(stat.ctime * 1000)),
     modifyTime: String(Math.floor(stat.mtime * 1000)),
@@ -206,12 +287,14 @@ async function legacyPayloadAsset(store: relationalStore.RdbStore, unitId: strin
      * 让它把异常抛给上层会连带打断本该继续的 stageAsset。
      */
     const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
+    const localPath: string = normalizeAssetPath(asset.path, asset.uri === undefined ? '' : String(asset.uri));
     // Only this implementation's immutable snapshot namespaces qualify for reuse.
-    if (asset.path.indexOf(`/${ASSET_DIR}/snapshot-`) < 0) { return undefined; }
-    if (asset.status !== relationalStore.AssetStatus.ASSET_NORMAL || !fs.accessSync(asset.path)) { return undefined; }
-    const digest: string = await sha256OfFile(asset.path);
+    if (localPath.indexOf(`/${ASSET_DIR}/snapshot-`) < 0) { return undefined; }
+    if (asset.status !== relationalStore.AssetStatus.ASSET_NORMAL || !fs.accessSync(localPath)) { return undefined; }
+    const digest: string = await sha256OfFile(localPath);
     task.check();
-    return digest === sha && fs.statSync(asset.path).size === Number(asset.size) ? asset : undefined;
+    if (digest !== sha || fs.statSync(localPath).size !== Number(asset.size)) { return undefined; }
+    return assetOfPath(localPath, asset.size, fs.statSync(localPath));
   } catch (e) {
     return undefined;
   } finally {
@@ -294,6 +377,9 @@ function errText(e: Object): string {
  */
 let storeCache: relationalStore.RdbStore | null = null;
 
+
+
+
 /**
  * 读/建本机设备标识：`<files>/dshm-device-id`，内容形如 `MatePadPro13-3f2a9c1d`。
  *
@@ -302,34 +388,22 @@ let storeCache: relationalStore.RdbStore | null = null;
  */
 function ensureDeviceId(ctx: common.Context): void {
   try {
-    const p: string = `${ctx.filesDir}/dshm-device-id`;
-    if (fs.accessSync(p)) {
-      const raw: string = fs.readTextSync(p).trim();
-      if (raw.length > 0) {
-        setDeviceId(raw);
-        return;
-      }
-    }
-    let model: string = 'DSHM';
-    try {
-      /* ArkTS 不允许把命名空间强转成 Record，只能直取属性 */
-      const m: string = deviceInfo.productModel;
-      if (m !== undefined && m.length > 0) {
-        model = m.replace(/[^A-Za-z0-9]/g, '');
-      }
-    } catch (e) { /* 取不到型号就退回 DSHM */ }
-    const suffix: string = Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
-    const id: string = `${model.slice(0, 20)}-${suffix.slice(0, 8)}`;
-    /* @kit.CoreFileKit 的 fileIo 没有 writeFileSync，只能 open + writeSync + close */
-    const file: fs.File = fs.openSync(p, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE);
-    try {
-      fs.writeSync(file.fd, id + '\n');
-    } finally {
-      fs.closeSync(file);
-    }
+    /* 稳定设备标识：按设备属性计算，跨卸载重装保持不变，用于恢复本设备自己的备份。 */
+    const id: string = computeStableDeviceId();
     setDeviceId(id);
+    const p: string = `${ctx.filesDir}/dshm-device-id`;
+    try {
+      const file: fs.File = fs.openSync(p, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(file.fd, id + '\n');
+      } finally {
+        fs.closeSync(file);
+      }
+    } catch (writeError) {
+      /* 文件只作诊断，写不进去不影响设备标识 */
+    }
   } catch (e) {
-    /* 建不出来就留 unknown：不阻塞同步，只是云端分不出设备 */
+    /* 计算失败：不阻塞同步 */
   }
 }
 
@@ -345,6 +419,9 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
     const name: string = ctx === undefined || ctx === null ? '' : String(ctx.applicationInfo?.name ?? '');
     if (name.length > 0) {
       runtimeBundleName = name;
+    }
+    if (ctx !== undefined && ctx !== null && ctx.distributedFilesDir !== undefined) {
+      runtimeDistributedRoot = String(ctx.distributedFilesDir);
     }
   } catch (e) {
     /* 读不到包名：排障文案退回占位符，不影响同步 */
@@ -423,6 +500,42 @@ export async function openStore(ctx: common.Context): Promise<StoreResult<relati
   } catch (e) {
     /* 建表失败不阻断同步：退化为旧行为（每次重 stage） */
   }
+  /*
+   * 兼容云侧容器里遗留的旧探针数据类型：AGC 生产环境不允许删改已实施的记录类型，
+   * 但分布式数据框架在声明 sync_units 时会按容器全量 schema 解析所有记录类型；
+   * 本地缺少 `sync_probe` / `DSHM` 表会导致 AnalysisSchema errCode[-1003] + Column mismatch，
+   * 进而阻断 sync_units 的资产同步。建空表只用于让 schema 解析通过，不声明为分布式表。
+   * 只做 CREATE IF NOT EXISTS + 补列，绝不 DROP 已有表。
+   */
+  const legacyProbeDdls: string[] = [
+    'CREATE TABLE IF NOT EXISTS sync_probe (' +
+    'unit_id TEXT PRIMARY KEY, workspace TEXT, session_id TEXT, version INTEGER, ' +
+    'sha256 TEXT, bytes INTEGER, updated_at INTEGER, payload BLOB, ' +
+    'device_id TEXT, uploaded_at INTEGER)',
+    'CREATE TABLE IF NOT EXISTS "DSHM" (' +
+    'unit_id TEXT PRIMARY KEY, kind TEXT, workspace_id TEXT, session_id TEXT, ' +
+    'version INTEGER, sha256 TEXT, bytes INTEGER, updated_at INTEGER, metadata TEXT, ' +
+    'payload BLOB, "DSHM" TEXT)'
+  ];
+  for (let i: number = 0; i < legacyProbeDdls.length; i++) {
+    try {
+      await store.executeSql(legacyProbeDdls[i]);
+    } catch (legacyError) {
+      /* 旧表兼容失败不阻断主表：让后续云同步诊断继续暴露真实原因 */
+    }
+  }
+  const legacyProbeAlters: string[] = [
+    'ALTER TABLE sync_probe ADD COLUMN device_id TEXT',
+    'ALTER TABLE sync_probe ADD COLUMN uploaded_at INTEGER',
+    'ALTER TABLE "DSHM" ADD COLUMN "DSHM" TEXT'
+  ];
+  for (let i: number = 0; i < legacyProbeAlters.length; i++) {
+    try {
+      await store.executeSql(legacyProbeAlters[i]);
+    } catch (legacyAlterError) {
+      /* 列已存在：正常路径 */
+    }
+  }
   storeCache = store;
   ensureDeviceId(ctx);
   return okOf(store);
@@ -446,12 +559,21 @@ export function stageAsset(ctx: common.Context, srcPath: string,
   const dir: string = `${ctx.distributedFilesDir}/${ASSET_DIR}`;
   let tmpPath: string = '';
   try {
+    if (runtimeDistributedRoot.length === 0) {
+      runtimeDistributedRoot = String(ctx.distributedFilesDir);
+    }
+    if (runtimeBundleName.length === 0) {
+      const bn: string = String(ctx.applicationInfo?.name ?? '');
+      if (bn.length > 0) {
+        runtimeBundleName = bn;
+      }
+    }
     if (!fs.accessSync(dir)) {
       fs.mkdirSync(dir, true);
     }
     const sourceBytes: number = fs.statSync(srcPath).size;
     if (retainedAssetBytes(dir) + sourceBytes > ASSET_BUDGET_BYTES) {
-      return fail<relationalStore.Asset>('同步资产保留空间预算不足（512 MiB）；已登记资产可能仍被系统引用，不自动删除，请先减少同步范围');
+      return fail<relationalStore.Asset>('同步资产保留空间预算不足（2 GiB）；已登记资产可能仍被系统引用，不自动删除，请先减少同步范围');
     }
     const safe: string = String(assetName === undefined ? '' : assetName)
       .replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120);
@@ -464,14 +586,19 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     tmpPath = `${unitDir}/.${name}.tmp-${Date.now()}-${Math.floor(Math.random() * 1000000)}`;
     fs.copyFileSync(srcPath, tmpPath);
     const stat: fs.Stat = fs.statSync(tmpPath);
-    /* 覆盖旧版本：先删旧目标再 rename（rename 覆盖在部分 FS 上不可靠） */
-    if (fs.accessSync(target)) {
-      fs.unlinkSync(target);
+    /* 优先原子 rename 覆盖旧目标，避免「先 unlink 再 rename」中断时留下表有行、资产缺失的坏行；
+     * 仅在不支持覆盖的文件系统上回退到删除重建。 */
+    try {
+      fs.renameSync(tmpPath, target);
+    } catch (renameError) {
+      if (fs.accessSync(target)) {
+        fs.unlinkSync(target);
+      }
+      fs.renameSync(tmpPath, target);
     }
-    fs.renameSync(tmpPath, target);
     tmpPath = '';
     if (retainedAssetBytes(dir) > ASSET_BUDGET_BYTES) {
-      throw new Error('复制期间源文件增长，资产超过512 MiB预算；本次未登记副本已拒绝');
+      throw new Error('复制期间源文件增长，资产超过2 GiB预算；本次未登记副本已拒绝');
     }
     /* 云同步 Asset.uri 必须是系统 file URI（file://docs/...），不能用 'file://' + 裸路径拼：
      * 拼出来的 URI 在云端/端侧都解析不到真实文件，表现为「文件不存在」。
@@ -479,7 +606,7 @@ export function stageAsset(ctx: common.Context, srcPath: string,
      * 拿不到 URI 就按失败处理（走下方 catch 清理本次副本），避免登记坏资产。 */
     let assetUri: string = '';
     try {
-      assetUri = fileUri.getUriFromPath(target);
+      assetUri = canonicalAssetUri(target);
     } catch (err) {
       const e = err as BusinessError;
       throw new Error(`资产路径转 file URI 失败（code=${e.code}）：${e.message}`);
@@ -505,6 +632,65 @@ export function stageAsset(ctx: common.Context, srcPath: string,
     }
     return fail<relationalStore.Asset>(`暂存资产失败：${errText(e as Object)}`);
   }
+}
+
+/** 稳定导入资产根（新版 units/<key>/<file>；旧版 snapshot-* 不再兼容下载）。 */
+export function stableImportAssetRoot(ctx: common.Context): string {
+  return `${ctx.distributedFilesDir}/${ASSET_DIR}/units`;
+}
+
+/** 是否为旧版 snapshot 资产路径（不兼容恢复，直接跳过）。 */
+export function isLegacySnapshotAssetPath(path: string): boolean {
+  const p: string = String(path === undefined || path === null ? '' : path);
+  return p.indexOf(`/${ASSET_DIR}/snapshot-`) >= 0;
+}
+
+/** 是否为可接受的稳定导入资产路径（严格限制在 dshm-sync-assets/units/ 内）。 */
+export function isStableImportAssetPath(ctx: common.Context, path: string): boolean {
+  const p: string = String(path === undefined || path === null ? '' : path);
+  const root: string = stableImportAssetRoot(ctx);
+  if (!p.startsWith(root + '/') || p.length <= root.length + 1) {
+    return false;
+  }
+  if (p.indexOf('/../') >= 0 || p.indexOf('/./') >= 0 || p.endsWith('/..') || p.endsWith('/.')) {
+    return false;
+  }
+  return true;
+}
+
+/** 预建稳定资产目录：只创建 dshm-sync-assets/units/ 下父目录，绝不触碰 snapshot-* 或越界路径。 */
+export interface AssetDirPrepResult {
+  created: number;
+  errors: string[];
+}
+
+export function ensureImportAssetDirs(ctx: common.Context, paths: string[]): AssetDirPrepResult {
+  const out: AssetDirPrepResult = { created: 0, errors: [] };
+  const root: string = stableImportAssetRoot(ctx);
+  for (let i: number = 0; i < paths.length; i++) {
+    const path: string = String(paths[i] === undefined || paths[i] === null ? '' : paths[i]);
+    if (!isStableImportAssetPath(ctx, path)) {
+      continue;
+    }
+    const slash: number = path.lastIndexOf('/');
+    if (slash <= root.length) {
+      continue;
+    }
+    const parent: string = path.slice(0, slash);
+    if (!parent.startsWith(root + '/') || parent.indexOf('/../') >= 0 || parent.indexOf('/./') >= 0) {
+      out.errors.push(`资产目录路径非法：${parent}`);
+      continue;
+    }
+    try {
+      if (!fs.accessSync(parent)) {
+        fs.mkdirSync(parent, true);
+        out.created += 1;
+      }
+    } catch (e) {
+      out.errors.push(`预建资产目录失败：${parent}（${errText(e as Object)}）`);
+    }
+  }
+  return out;
 }
 
 /** 同步表一行的快照（对账用）。 */
@@ -535,6 +721,19 @@ export interface LedgerRow {
   syncedSha: string;
 }
 
+/** 写库/上云用：path 统一写相对 distributedFilesDir 的稳定路径（本机内存 Asset 仍保留绝对路径）。 */
+function cloudAsset(a: relationalStore.Asset): relationalStore.Asset {
+  return {
+    name: a.name,
+    uri: a.uri,
+    path: relativeAssetPath(a.path),
+    createTime: a.createTime,
+    modifyTime: a.modifyTime,
+    size: a.size,
+    status: a.status
+  };
+}
+
 function rowBucket(unit: SyncUnit, asset: relationalStore.Asset): relationalStore.ValuesBucket {
   return {
     'unit_id': unit.unitId,
@@ -548,7 +747,7 @@ function rowBucket(unit: SyncUnit, asset: relationalStore.Asset): relationalStor
     'metadata': unit.metadata,
     'device_id': unit.deviceId,
     'uploaded_at': unit.uploadedAt,
-    'payload': asset
+    'payload': cloudAsset(asset)
   };
 }
 
@@ -645,7 +844,9 @@ export async function loadUnitSnapshot(store: relationalStore.RdbStore): Promise
         let assetSize: string = '';
         try {
           const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
-          assetPath = asset.path === undefined ? '' : String(asset.path);
+          const rawPath: string = asset.path === undefined ? '' : String(asset.path);
+          const rawUri: string = asset.uri === undefined ? '' : String(asset.uri);
+          assetPath = normalizeAssetPath(rawPath, rawUri);
           assetSize = asset.size === undefined ? '' : String(asset.size);
         } catch (assetError) {
           assetPath = '';
@@ -829,14 +1030,20 @@ export async function loadUnitIndex(store: relationalStore.RdbStore): Promise<St
  * 【为什么每次同步前都要调一次】`setDistributedTables` 是**会话级**的：
  * 应用重启后需要重新声明，否则 `cloudSync` 会报 `DISTRIBUTED_TABLE_NOT_SET(4)`。
  */
-export async function enableCloudSync(store: relationalStore.RdbStore): Promise<StoreResult<boolean>> {
+export async function enableCloudSync(store: relationalStore.RdbStore,
+  onDemand: boolean = false): Promise<StoreResult<boolean>> {
   try {
-    /* 仅手动同步：全量对账逐条写表时避免系统中途自动触发半成品上传/限流 */
-    const config: relationalStore.DistributedConfig = { autoSync: false };
+    /* 仅手动同步：全量对账逐条写表时避免系统中途自动触发半成品上传/限流。
+     * API 26 按需资产下载：先只下行同步表记录，应用预建目录后再用 cloudSyncEx 触发资产下载。 */
+    const config: relationalStore.DistributedConfig = { autoSync: false, asyncDownloadAsset: false };
+    const useOnDemand: boolean = onDemand && deviceInfo.sdkApiVersion >= 26;
+    if (useOnDemand) {
+      config.assetDownloadOnDemand = true;
+    }
     await store.setDistributedTables([SYNC_TABLE],
       relationalStore.DistributedType.DISTRIBUTED_CLOUD, config);
-    hilog.info(DOMAIN, TAG, 'setDistributedTables ok(autoSync=false) table=%{public}s container=%{public}s objectType=%{public}s db=%{public}s',
-      SYNC_TABLE, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE, SYNC_DB_NAME);
+    hilog.info(DOMAIN, TAG, 'setDistributedTables ok(autoSync=false onDemand=%{public}s) table=%{public}s container=%{public}s objectType=%{public}s db=%{public}s',
+      String(useOnDemand), SYNC_TABLE, SYNC_CONTAINER, SYNC_CLOUD_OBJECT_TYPE, SYNC_DB_NAME);
     return okOf(true);
   } catch (e) {
     const be: BusinessError = e as BusinessError;
@@ -886,8 +1093,9 @@ interface SyncAttempt {
  */
 let lastProgressRaw: string = '';
 
-/** 跑一次 cloudSync 并等进度回调给出结论（不做业务判定、不写 notice）。 */
-async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalStore.SyncMode,
+/** 通用 cloudSync / cloudSyncEx 尝试等待器（统一等待进度终态，不做业务判定）。 */
+async function runAttempt(
+  start: (cb: (p: relationalStore.ProgressDetails) => void) => Promise<void>,
   onProgress: (schedule: number, code: number) => void, idleTimeoutMs: number,
   isCurrent: () => boolean): Promise<SyncAttempt> {
   let lastCode: number = -1;
@@ -897,43 +1105,44 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
   let accepted: boolean = false;
   let rejected: string = '';
   lastProgressRaw = '';
+  const callback = (p: relationalStore.ProgressDetails): void => {
+    if (closed || !isCurrent() || lastSchedule === relationalStore.Progress.SYNC_FINISH) { return; }
+    lastCode = p.code;
+    lastSchedule = p.schedule;
+    lastEvent = Date.now();
+    /* 诊断：把整份 ProgressDetails 打出来。API 26 起带 `message`（云侧真实原因），
+     * 端侧旧代码只看 code/schedule，等于把最有用的一句话丢了。 */
+    try {
+      lastProgressRaw = JSON.stringify(p);
+      hilog.warn(DOMAIN, TAG, 'progress schedule=%{public}d code=%{public}d details=%{public}s raw=%{public}s',
+        lastSchedule, lastCode, JSON.stringify(p.details), JSON.stringify(p));
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'progress 日志失败：%{public}s', String(e));
+    }
+    onProgress(lastSchedule, lastCode);
+  };
   try {
-    store.cloudSync(mode, [SYNC_TABLE], (p: relationalStore.ProgressDetails) => {
-      if (closed || !isCurrent() || lastSchedule === relationalStore.Progress.SYNC_FINISH) { return; }
-      lastCode = p.code;
-      lastSchedule = p.schedule;
-      lastEvent = Date.now();
-      /* 诊断：把整份 ProgressDetails 打出来。API 26 起带 `message`（云侧真实原因），
-       * 端侧旧代码只看 code/schedule，等于把最有用的一句话丢了。 */
+    start(callback).then(() => { accepted = true; }).catch((e: BusinessError) => {
       try {
-        lastProgressRaw = JSON.stringify(p);
-        hilog.info(DOMAIN, TAG, 'progress schedule=%{public}d code=%{public}d details=%{public}s raw=%{public}s',
-          lastSchedule, lastCode, JSON.stringify(p.details), JSON.stringify(p));
-      } catch (e) {
-        hilog.warn(DOMAIN, TAG, 'progress 日志失败：%{public}s', String(e));
-      }
-      onProgress(lastSchedule, lastCode);
-    }).then(() => { accepted = true; }).catch((e: BusinessError) => {
-      try {
-        hilog.error(DOMAIN, TAG, 'cloudSync reject raw=%{public}s text=%{public}s',
+        hilog.error(DOMAIN, TAG, 'cloud sync reject raw=%{public}s text=%{public}s',
           JSON.stringify(e), errText(e as Object));
       } catch (le) {
         hilog.warn(DOMAIN, TAG, 'reject 日志失败：%{public}s', String(le));
       }
-      rejected = `cloudSync 调用失败：${errText(e as Object)}`;
+      rejected = `云同步调用失败：${errText(e as Object)}`;
     });
     while (isCurrent() && rejected.length === 0 && Date.now() - lastEvent < idleTimeoutMs) {
       if (accepted && lastSchedule === relationalStore.Progress.SYNC_FINISH) { break; }
       await sleep(200);
     }
   } catch (e) {
-    hilog.error(DOMAIN, TAG, 'runSyncAttempt throw raw=%{public}s text=%{public}s',
+    hilog.error(DOMAIN, TAG, 'runAttempt throw raw=%{public}s text=%{public}s',
       JSON.stringify(e), errText(e as Object));
-    return { finished: false, code: lastCode, schedule: lastSchedule, error: `cloudSync 调用失败：${errText(e as Object)}` };
+    return { finished: false, code: lastCode, schedule: lastSchedule, error: `云同步调用失败：${errText(e as Object)}` };
   } finally {
     closed = true;
   }
-  hilog.info(DOMAIN, TAG, 'attempt done accepted=%{public}s finished=%{public}s schedule=%{public}d code=%{public}d rejected=%{public}s current=%{public}s',
+  hilog.warn(DOMAIN, TAG, 'attempt done accepted=%{public}s finished=%{public}s schedule=%{public}d code=%{public}d rejected=%{public}s current=%{public}s',
     String(accepted), String(accepted && lastSchedule === relationalStore.Progress.SYNC_FINISH),
     lastSchedule, lastCode, rejected, String(isCurrent()));
   if (!isCurrent()) {
@@ -946,6 +1155,14 @@ async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalS
     return { finished: false, code: lastCode, schedule: lastSchedule, error: '等待云端确认超时；未确认数据已同步' };
   }
   return { finished: true, code: lastCode, schedule: lastSchedule, error: '' };
+}
+
+/** 跑一次 cloudSync 并等进度回调给出结论（不做业务判定、不写 notice）。 */
+async function runSyncAttempt(store: relationalStore.RdbStore, mode: relationalStore.SyncMode,
+  onProgress: (schedule: number, code: number) => void, idleTimeoutMs: number,
+  isCurrent: () => boolean): Promise<SyncAttempt> {
+  return runAttempt((cb: (p: relationalStore.ProgressDetails) => void): Promise<void> =>
+    store.cloudSync(mode, [SYNC_TABLE], cb), onProgress, idleTimeoutMs, isCurrent);
 }
 
 /**
@@ -972,6 +1189,62 @@ export async function runCloudSync(store: relationalStore.RdbStore,
   /* 【诊断】把云侧原始 ProgressDetails 附在失败文案后面（API 26 起含 message）。 */
   const diag: string = lastProgressRaw.length > 0 ? `【诊断 raw=${lastProgressRaw}】` : '【诊断 raw=空】';
   return fail<boolean>(`云端同步未成功：code=${syncCodeName(first.code)} schedule=${first.schedule}${syncHint(first.code)}${diag}`);
+}
+
+/**
+ * API 26 按需资产下载：数据先由 cloudSync(CLOUD_FIRST) 下行，应用预建目录后，
+ * 用 cloudSyncEx + 主键谓词（每批最多 50 项）触发指定记录的资产下载。
+ * 官方文档：assetDownloadOnDemand=true 时，需要调用 cloudSyncEx 触发资产下载。
+ */
+export async function runCloudSyncEx(store: relationalStore.RdbStore, unitIds: string[],
+  onProgress: (schedule: number, code: number) => void,
+  idleTimeoutMs: number, isCurrent: () => boolean): Promise<StoreResult<boolean>> {
+  if (deviceInfo.sdkApiVersion >= 26) {
+    try {
+      /* API 26 谓词同步要求 autoSyncSwitch=false（默认 true 会被 RdbServiceImpl 拒绝）；
+       * 只在这个云同步配置期间关闭，普通 cloudSync 路径保持默认。 */
+      const config: relationalStore.DistributedConfig = {
+        autoSync: false,
+        asyncDownloadAsset: false,
+        assetDownloadOnDemand: true,
+        autoSyncSwitch: false
+      };
+      await store.setDistributedTables([SYNC_TABLE], relationalStore.DistributedType.DISTRIBUTED_CLOUD, config);
+    } catch (e) {
+      return fail<boolean>(`谓词同步配置失败：${errText(e as Object)}`);
+    }
+  }
+  const ids: string[] = [];
+  for (let i: number = 0; i < unitIds.length; i++) {
+    const id: string = String(unitIds[i] === undefined || unitIds[i] === null ? '' : unitIds[i]).trim();
+    if (id.length > 0) {
+      ids.push(id);
+    }
+  }
+  if (ids.length === 0) {
+    return okOf(true);
+  }
+  for (let offset: number = 0; offset < ids.length; offset += 50) {
+    const batch: string[] = ids.slice(offset, offset + 50);
+    const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates(SYNC_TABLE);
+    predicates.in('unit_id', batch);
+    const config: relationalStore.CloudSyncConfig = {
+      mode: relationalStore.SyncMode.SYNC_MODE_CLOUD_FIRST,
+      enablePredicate: true,
+      predicate: predicates
+    };
+    const attempt: SyncAttempt = await runAttempt((cb: (p: relationalStore.ProgressDetails) => void): Promise<void> =>
+      store.cloudSyncEx(config, cb), onProgress, idleTimeoutMs, isCurrent);
+    if (attempt.error.length > 0) {
+      return fail<boolean>(attempt.error);
+    }
+    if (attempt.code !== 0) {
+      const diag: string = lastProgressRaw.length > 0 ? `【诊断 raw=${lastProgressRaw}】` : '';
+      return fail<boolean>(
+        `云端资产下载未成功：code=${syncCodeName(attempt.code)} schedule=${attempt.schedule}${syncHint(attempt.code)}${diag}`);
+    }
+  }
+  return okOf(true);
 }
 
 /**
@@ -1038,7 +1311,8 @@ export async function statByKind(store: relationalStore.RdbStore): Promise<Store
   const out: KindStat[] = [];
   try {
     const rs = await store.querySql(
-      `SELECT kind, COUNT(*) AS n, SUM(bytes) AS b FROM ${SYNC_TABLE} GROUP BY kind`);
+      `SELECT kind, COUNT(*) AS n, SUM(bytes) AS b FROM ${SYNC_TABLE} WHERE device_id = ? GROUP BY kind`,
+      [deviceIdNow()]);
     try {
       while (await rs.goToNextRow()) {
         out.push({

@@ -191,6 +191,7 @@ try {
     '({SYNC_CONTAINER,SYNC_DB_NAME,SYNC_TABLE_NAME,SYNC_CLOUD_OBJECT_TYPE,SYNC_COLUMNS,syncMigrationColumns,syncTableDdl,contractProblems,contractText})', {}, 'transform');
   const assetDeps = {
     fileUri: { getUriFromPath: p => require('node:url').pathToFileURL(p).href },
+    hilog: { info() {}, warn() {}, error() {} }, DOMAIN: 0xD5A1, TAG: 'test',
     fs: io, SyncTask: Task, relationalStore: { AssetStatus: {}, ConflictResolution: {} },
     ...contract,
     sha256OfFile: async p => require('node:crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex')
@@ -227,9 +228,9 @@ try {
   assert.equal(staged.value.size, String(binary.length));
   assert.equal(require('node:url').fileURLToPath(staged.value.uri), staged.value.path);
   assets.discardUnregisteredAsset(staged.value);
-  const big = root + '/large'; fs.truncateSync(input, 513 * 1024 * 1024);
+  const big = root + '/large'; fs.truncateSync(input, 2049 * 1024 * 1024);
   const refused = assets.stageAsset(ctx, input, 'large'); assert.equal(refused.ok, false);
-  assert.match(refused.error, /512 MiB/);
+  assert.match(refused.error, /2 GiB/);
   assert(fs.existsSync(second.value.path));
   console.log('R8 actual store unregistered cleanup/registered retention/verified reuse/budget refusal PASS (4)');
   if (process.argv.includes('--self-test')) {
@@ -245,7 +246,7 @@ try {
     assert.match(badBudget(ctx, input, 'large').error, /MUTANT_REACHED_COPY/);
     const safeBudget = ets(storeText, 'stageAsset', { ...assetDeps,
       fs: { ...io, copyFileSync: () => { throw new Error('MUTANT_REACHED_COPY'); } } });
-    assert.match(safeBudget(ctx, input, 'large').error, /512 MiB/);
+    assert.match(safeBudget(ctx, input, 'large').error, /2 GiB/);
     const badReuse = ets(storeText.replace('digest === sha && fs.statSync(asset.path).size === Number(asset.size)', 'true'), 'reusableAsset', assetDeps);
     fs.writeFileSync(second.value.path, 'EDIT');
     const rows = { querySql: async () => ({ goToFirstRow: async () => true, getColumnIndex: p => p,

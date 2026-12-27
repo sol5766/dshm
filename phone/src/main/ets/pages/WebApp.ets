@@ -100,7 +100,7 @@ import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPi
  * 登录/开关/上传/拉取/导入全部由**这一份**中枢（platform）执行 ——
  * 与 PC / 平板壳共用同一份实现与同一套判定，不存在"平板有、手机没有"。
  */
-import { BrowserSurfaceHost, CloudSyncSettings, openCloudBackupSettings } from 'platform';
+import { BrowserSurfaceHost, CloudSyncSettings, HuaweiAccountPanel, openCloudBackupSettings } from 'platform';
 import {
   KEY_ACTIVE_HOST_ID,
   KEY_ACTIVE_HOST_NAME,
@@ -4487,6 +4487,10 @@ struct WebApp {
    * 这两件事都得落到这个原生面板上，其余动作（开关/上传/拉取/退出）在分区里直接完成。
    */
   @State cloudSyncOpen: boolean = false;
+  /** 仅打开「插件恢复」精简面板（Web 的「从云端恢复插件」入口，避免重复整页云备份 UI） */
+  @State cloudSyncPluginOnly: boolean = false;
+  /** 华为账号中心（应用级账号登录/退出入口） */
+  @State huaweiAccountOpen: boolean = false;
   /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
   @State aboutOpen: boolean = false;
   /** 主窗宽度（vp）；0 = 尚未读到。关于面板的 sheet 参数随它重算（见 aboutSheetOptions）。 */
@@ -5123,6 +5127,8 @@ struct WebApp {
     /* 设置横置 / 登录引导共用的“当前只有一块可用屏”判据。 */
     ,'platformSingleScreen': (): boolean => this.phone || isFoldableSingleScreen()
     ,'requestSystemBack': (): void => this.requestWebRootBack()
+    /* 华为账号中心（Web 菜单兜底入口）。 */
+    ,'openHuaweiAccount': (): string => this.openHuaweiAccountPanel()
     /* 直达云备份界面（鸿蒙特性设置 → 云同步）：打开原生云备份面板。 */
     ,'openCloudSync': (): string => this.openCloudSyncPanel()
     /* 直达系统「云空间 → 云同步」列表（DSHM 开关所在页）。 */
@@ -5177,10 +5183,24 @@ struct WebApp {
     }
   }
 
+  private openHuaweiAccountPanel(): string {
+    if (!this.isTrustedBridgeCaller()) {
+      return '';
+    }
+    try {
+      this.attachSyncRoot();
+      this.huaweiAccountOpen = true;
+      return 'ok';
+    } catch (e) {
+      return `fail:${e}`;
+    }
+  }
+
   /** 同步状态 JSON（桥 `cloudSyncState`）。 */
   private openCloudSyncPanel(): string {
     try {
       this.attachSyncRoot();
+      this.cloudSyncPluginOnly = false;
       this.cloudSyncOpen = true;
       return 'ok';
     } catch (e) {
@@ -5275,8 +5295,9 @@ struct WebApp {
           this.runCloudTask(action);
           break;
         case CLOUD_ACTION_RESTORE:
-          /* 逐项勾选在原生面板里做（官方分区没有多选控件） */
+          /* 逐项勾选在原生「插件恢复」精简面板里做（不重复整页云备份 UI） */
           this.cloudSyncAutoLogin = false;
+          this.cloudSyncPluginOnly = true;
           this.cloudSyncOpen = true;
           break;
         default:
@@ -9014,7 +9035,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -9463,8 +9484,13 @@ struct WebApp {
           onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
           onNeedLightChrome: (): void => { this.applyNativeLightChrome(); },
           onOpenCloudSync: (): void => {
+            this.cloudSyncPluginOnly = false;
             this.cloudSyncOpen = true;
             this.cloudSyncAutoLogin = false;
+          },
+          onOpenHuaweiAccount: (): void => {
+            this.attachSyncRoot();
+            this.huaweiAccountOpen = true;
           },
           onOpenRecovery: (): void => {
             this.prepareRecoveryController();
@@ -9487,15 +9513,31 @@ struct WebApp {
         Column() {
           CloudSyncSettings({
             autoLogin: this.cloudSyncAutoLogin,
+            pluginOnly: this.cloudSyncPluginOnly,
             onClose: (): void => {
               this.cloudSyncOpen = false;
               this.cloudSyncAutoLogin = false;
+              this.cloudSyncPluginOnly = false;
             }
           })
         }
         .width('100%')
         .height('100%')
         .zIndex(60)
+      }
+
+      /* 华为账号中心：放在原生壳与云同步面板之上，登录态与云同步共用。 */
+      if (this.huaweiAccountOpen) {
+        Column() {
+          HuaweiAccountPanel({
+            onClose: (): void => {
+              this.huaweiAccountOpen = false;
+            }
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .zIndex(70)
       }
 
       /* 问题反馈（2026-12-23）：DSH 账号菜单「问题反馈」→ 系统 Sheet（与关于DSHM 一致） */

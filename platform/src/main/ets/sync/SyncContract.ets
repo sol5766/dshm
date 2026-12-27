@@ -46,7 +46,7 @@ export const SYNC_TABLE_NAME: string = 'sync_units';
  * 真正与本地表对应的是控制台里的「本地表名称」字段，那里填 {@link SYNC_TABLE_NAME}。
  * 现网实测踩过：容器里多出 `DSHM` / `sync_probe` 这类非法类型就会把整表拖成不可用。
  */
-export const SYNC_CLOUD_OBJECT_TYPE: string = 'dshmsyncunits';
+export const SYNC_CLOUD_OBJECT_TYPE: string = 'syncdshm';
 
 /** 列类型（与 ArkData RDB 列类型逐字一致；云侧同名字段用同一类型）。 */
 export enum SyncColumnType {

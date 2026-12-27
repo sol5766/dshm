@@ -367,6 +367,13 @@ export struct CloudSyncSettings {
    */
   autoLogin: boolean = false;
 
+  /**
+   * 仅显示「插件恢复」分组（Web 的「从云端恢复插件」入口专用）。
+   * 该入口在网页侧已有完整的云备份分区；若再打开全量原生面板，用户会看到一套重复的
+   * 账号 / 备份 / 恢复 / 同步内容界面。此开关把原生浮层收敛为只做插件勾选与安装。
+   */
+  pluginOnly: boolean = false;
+
   @State private engineState: SyncEngineState = SyncEngine.initialState();
   @State private summary: SyncScopeSummary | null = null;
   /** 交互登录进行中（按钮显示"登录中…"并禁用，避免连点）。 */
@@ -386,6 +393,8 @@ export struct CloudSyncSettings {
   @State private pluginSyncOn: boolean = true;
   /** 当前任务进度（上传/拉取/导入任一段；null 表示没有可显示的任务） */
   @State private progress: TaskProgress | null = null;
+  /** 最近一次上传/导入的逐项问题（失败/冲突项 + 原因），由 SyncEngine 持久化。 */
+  @State private issuesText: string = '';
   /** 插件恢复：检查中 / 候选列表 / 已勾选 / 结果文案 */
   @State private checkingPlugins: boolean = false;
   @State private pluginCandidates: PluginSpec[] = [];
@@ -474,6 +483,7 @@ export struct CloudSyncSettings {
   private refreshState(): void {
     this.engineState = SyncEngine.state();
     this.restoreNote = SyncEngine.restoreNote;
+    this.issuesText = SyncEngine.lastIssuesText();
     const current: TaskProgress = SyncEngine.currentProgress();
     this.progress = current.task.length === 0 || current.note.length === 0 ? null : {
       task: current.task,
@@ -702,6 +712,80 @@ export struct CloudSyncSettings {
     }
   }
 
+  /** 插件恢复分组：全量面板与「仅插件恢复」精简面板共用同一份交互与状态。 */
+  @Builder
+  PluginRestoreGroup() {
+    SettingGroup({ title: '插件恢复' }) {
+      SettingLine({
+        title: '本机已装',
+        subtitle: this.engineState.pluginCount > 0
+          ? `${this.engineState.pluginCount} 个用户插件`
+          : '没有安装用户插件',
+        showDivider: true
+      }) {
+        Text('')
+      }
+      SettingLine({
+        title: '从云端恢复插件',
+        subtitle: this.pluginRestoreText,
+        showDivider: this.pluginCandidates.length > 0
+      }) {
+        Button(this.checkingPlugins ? '检查中…' : '检查')
+          .buttonStyle(ButtonStyleMode.TEXTUAL)
+          .fontSize(Fs.SECONDARY)
+          .enabled(!this.busy && !this.checkingPlugins)
+          .onClick((): void => {
+            this.checkPlugins();
+          })
+      }
+      if (this.pluginCandidates.length > 0) {
+        ForEach(this.pluginCandidates, (p: PluginSpec) => {
+          Row({ space: Sp.M }) {
+            Checkbox()
+              .select(this.pluginPicked.has(p.name))
+              .onChange((checked: boolean): void => {
+                if (checked) {
+                  this.pluginPicked.add(p.name);
+                } else {
+                  this.pluginPicked.delete(p.name);
+                }
+                const next: Set<string> = new Set<string>(this.pluginPicked);
+                this.pluginPicked = next;
+              })
+            Column({ space: Sp.XS }) {
+              Text(p.name)
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.font_primary'))
+                .width('100%')
+              Text(p.spec)
+                .fontSize(Fs.CAPTION_XS)
+                .fontColor($r('sys.color.font_tertiary'))
+                .width('100%')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .constraintSize({ minHeight: Sz.TOUCH_MIN })
+          .padding({ left: Sp.L, right: Sp.L })
+        }, (p: PluginSpec) => p.name)
+        SettingLine({
+          title: '安装选中插件',
+          subtitle: this.pluginInstallText,
+          showDivider: false
+        }) {
+          Button('安装')
+            .buttonStyle(ButtonStyleMode.TEXTUAL)
+            .fontSize(Fs.SECONDARY)
+            .enabled(!this.busy && this.pluginPicked.size > 0)
+            .onClick((): void => {
+              this.installPlugins();
+            })
+        }
+      }
+    }
+  }
+
   build() {
     Stack() {
       /* 与官方设置面板同款：居中面板浮在遮罩上，关闭即回到原页面。 */
@@ -723,11 +807,11 @@ export struct CloudSyncSettings {
               this.goBack();
             })
           Column({ space: 2 }) {
-            Text('云备份')
+            Text(this.pluginOnly ? '插件恢复' : '云备份')
               .fontSize(Fs.TITLE_M)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('sys.color.font_primary'))
-            Text('华为账号与云同步')
+            Text(this.pluginOnly ? '从云端插件清单逐项恢复' : '华为账号与云同步')
               .fontSize(Fs.CAPTION_XS)
               .fontColor($r('sys.color.font_tertiary'))
           }
@@ -746,7 +830,7 @@ export struct CloudSyncSettings {
 
         Scroll() {
           Column({ space: Sp.XL }) {
-            if (this.restoreNote.length > 0) {
+            if (!this.pluginOnly && this.restoreNote.length > 0) {
               Text(this.restoreNote)
                 .fontSize(Fs.CAPTION)
                 .fontColor($r('sys.color.font_secondary'))
@@ -771,7 +855,16 @@ export struct CloudSyncSettings {
               .border({ width: 0.5, color: $r('sys.color.comp_divider') })
             }
 
-            if (!this.engineState.signedIn) {
+            if (this.pluginOnly) {
+              if (!this.engineState.signedIn) {
+                Text('请先登录华为账号后再恢复插件')
+                  .fontSize(Fs.CAPTION)
+                  .fontColor($r('sys.color.font_secondary'))
+                  .width('100%')
+              } else {
+                this.PluginRestoreGroup()
+              }
+            } else if (!this.engineState.signedIn) {
               AccountIntro({
                 busy: this.loginBusy,
                 onLogin: (): void => {
@@ -873,6 +966,27 @@ export struct CloudSyncSettings {
                 })
               }
 
+              if (this.issuesText.length > 0) {
+                Column({ space: Sp.XS }) {
+                  Text('最近一次问题项')
+                    .fontSize(Fs.SECONDARY)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('sys.color.font_primary'))
+                    .width('100%')
+                  Text(this.issuesText)
+                    .fontSize(Fs.CAPTION)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .width('100%')
+                    .lineHeight(Fs.CAPTION * 1.6)
+                }
+                .width('100%')
+                .padding(Sp.L)
+                .backgroundColor($r('sys.color.background_secondary'))
+                .borderRadius(Radius.L)
+                .border({ width: 0.5, color: $r('sys.color.comp_divider') })
+                .alignItems(HorizontalAlign.Start)
+              }
+
               /* ── 同步内容 ───────────────────────────────────────── */
               SettingGroup({ title: '同步内容' }) {
                 SettingLine({
@@ -908,99 +1022,33 @@ export struct CloudSyncSettings {
               }
 
               /* ── 插件恢复（逐项勾选，不自动安装）───────────────── */
-              SettingGroup({ title: '插件恢复' }) {
-                SettingLine({
-                  title: '本机已装',
-                  subtitle: this.engineState.pluginCount > 0
-                    ? `${this.engineState.pluginCount} 个用户插件`
-                    : '没有安装用户插件',
-                  showDivider: true
-                }) {
-                  Text('')
-                }
-                SettingLine({
-                  title: '从云端恢复插件',
-                  subtitle: this.pluginRestoreText,
-                  showDivider: this.pluginCandidates.length > 0
-                }) {
-                  Button(this.checkingPlugins ? '检查中…' : '检查')
-                    .buttonStyle(ButtonStyleMode.TEXTUAL)
-                    .fontSize(Fs.SECONDARY)
-                    .enabled(!this.busy && !this.checkingPlugins)
-                    .onClick((): void => {
-                      this.checkPlugins();
-                    })
-                }
-                if (this.pluginCandidates.length > 0) {
-                  ForEach(this.pluginCandidates, (p: PluginSpec) => {
-                    Row({ space: Sp.M }) {
-                      Checkbox()
-                        .select(this.pluginPicked.has(p.name))
-                        .onChange((checked: boolean): void => {
-                          if (checked) {
-                            this.pluginPicked.add(p.name);
-                          } else {
-                            this.pluginPicked.delete(p.name);
-                          }
-                          const next: Set<string> = new Set<string>(this.pluginPicked);
-                          this.pluginPicked = next;
-                        })
-                      Column({ space: Sp.XS }) {
-                        Text(p.name)
-                          .fontSize(Fs.CAPTION)
-                          .fontColor($r('sys.color.font_primary'))
-                          .width('100%')
-                        Text(p.spec)
-                          .fontSize(Fs.CAPTION_XS)
-                          .fontColor($r('sys.color.font_tertiary'))
-                          .width('100%')
-                      }
-                      .layoutWeight(1)
-                      .alignItems(HorizontalAlign.Start)
-                    }
-                    .width('100%')
-                    .constraintSize({ minHeight: Sz.TOUCH_MIN })
-                    .padding({ left: Sp.L, right: Sp.L })
-                  }, (p: PluginSpec) => p.name)
-                  SettingLine({
-                    title: '安装选中插件',
-                    subtitle: this.pluginInstallText,
-                    showDivider: false
-                  }) {
-                    Button('安装')
-                      .buttonStyle(ButtonStyleMode.TEXTUAL)
-                      .fontSize(Fs.SECONDARY)
-                      .enabled(!this.busy && this.pluginPicked.size > 0)
-                      .onClick((): void => {
-                        this.installPlugins();
-                      })
-                  }
-                }
-              }
+              this.PluginRestoreGroup()
             }
 
-            /* ── 同步范围（正反两面写清）────────────────────────── */
-            SettingGroup({ title: '同步范围' }) {
-              Column({ space: Sp.S }) {
-                SyncScopeLine({ text: '会话记录与附件', included: true })
-                SyncScopeLine({ text: '工作区元数据', included: true })
-                SyncScopeLine({ text: '自建技能', included: true })
-                SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
-                Divider()
-                  .color($r('sys.color.comp_divider'))
-                  .margin({ top: Sp.XS, bottom: Sp.XS })
-                SyncScopeLine({ text: '核心运行库与缓存', included: false })
-                SyncScopeLine({ text: '账号凭据与授权码', included: false })
-                SyncScopeLine({ text: '本机绝对路径', included: false })
-                Text('数据归属于你的华为账号；退出登录后本机数据不受影响。')
-                  .fontSize(Fs.CAPTION_XS)
-                  .fontColor($r('sys.color.font_tertiary'))
-                  .width('100%')
-                  .lineHeight(Fs.CAPTION_XS * 1.6)
+            if (!this.pluginOnly) {
+              /* ── 同步范围（正反两面写清）────────────────────────── */
+              SettingGroup({ title: '同步范围' }) {
+                Column({ space: Sp.S }) {
+                  SyncScopeLine({ text: '会话记录与附件', included: true })
+                  SyncScopeLine({ text: '工作区元数据', included: true })
+                  SyncScopeLine({ text: '自建技能', included: true })
+                  SyncScopeLine({ text: '插件清单（只记安装地址）', included: true })
+                  Divider()
+                    .color($r('sys.color.comp_divider'))
+                    .margin({ top: Sp.XS, bottom: Sp.XS })
+                  SyncScopeLine({ text: '核心运行库与缓存', included: false })
+                  SyncScopeLine({ text: '账号凭据与授权码', included: false })
+                  SyncScopeLine({ text: '本机绝对路径', included: false })
+                  Text('数据归属于你的华为账号；退出登录后本机数据不受影响。')
+                    .fontSize(Fs.CAPTION_XS)
+                    .fontColor($r('sys.color.font_tertiary'))
+                    .width('100%')
+                    .lineHeight(Fs.CAPTION_XS * 1.6)
+                }
+                .width('100%')
+                .padding(Sp.L)
+                .alignItems(HorizontalAlign.Start)
               }
-              .width('100%')
-              .padding(Sp.L)
-              .alignItems(HorizontalAlign.Start)
             }
 
             Blank().height(Sp.XL)

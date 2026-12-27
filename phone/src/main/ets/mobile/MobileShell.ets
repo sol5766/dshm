@@ -353,6 +353,8 @@ export struct MobileShell {
   onNeedLightChrome: () => void = (): void => {};
   /** 打开宿主原生云同步/云备份面板 */
   onOpenCloudSync: () => void = (): void => {};
+  /** 打开华为账号中心（应用级账号登录/退出） */
+  onOpenHuaweiAccount: () => void = (): void => {};
   /** 打开原生恢复页（Host 启动失败时仍可用的本地修复入口） */
   onOpenRecovery: () => void = (): void => {};
   /** 打开原生问题反馈面板（与关于DSHM 同一套 Sheet 形态） */
@@ -9384,6 +9386,49 @@ this.ComposerChip('camera', '拍照', false)
             .padding({ left: 14, right: 14, top: 13, bottom: 13 })
             .alignItems(VerticalAlign.Center)
           }
+
+          Divider()
+            .strokeWidth(0.5)
+            .color(Light.DIVIDER)
+            .margin({ left: 14, right: 14 })
+
+          Row({ space: 12 }) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.person_fill'))
+                .fontSize(19)
+                .fontColor([Light.ACCENT])
+            }
+            .width(40)
+            .height(40)
+            .borderRadius(20)
+            .backgroundColor(Light.ACCENT_SOFT)
+            .justifyContent(FlexAlign.Center)
+            Column({ space: 2 }) {
+              Text('华为账号')
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(Light.TEXT)
+              Text('登录、账号管理与云服务')
+                .fontSize(11)
+                .lineHeight(15)
+                .fontColor(Light.TEXT_SECONDARY)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Text('管理')
+              .fontSize(12)
+              .fontWeight(500)
+              .fontColor(Light.ACCENT)
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .alignItems(VerticalAlign.Center)
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
+          .onClick(() => {
+            this.onOpenHuaweiAccount();
+          })
 
           Divider()
             .strokeWidth(0.5)

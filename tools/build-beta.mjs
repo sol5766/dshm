@@ -578,8 +578,9 @@ try {
     if (rel.endsWith('/element/string.json')) {
       text = text.replaceAll(`"value": "${PROD_LABEL}"`, `"value": "${BETA_LABEL}"`);
     }
-    if (rel === 'phone/src/main/module.json5' || rel === 'tablet/src/main/module.json5') {
-      /* Push Kit client_id 必须与包对应的 AGC App ID 一致，否则 getToken 报 1000900010。 */
+    if (rel === 'entry/src/main/module.json5' || rel === 'phone/src/main/module.json5'
+        || rel === 'tablet/src/main/module.json5') {
+      /* Account Kit / Push Kit client_id 必须与包对应的 AGC 应用一致，否则登录超时或 getToken 报 1000900010。 */
       text = text.replaceAll(PROD_APP_ID, BETA_PUSH_CLIENT_ID);
     }
     write(rel, text);
@@ -659,12 +660,12 @@ try {
   }
   assertShortcutSurface(hapSrc, 'phone', true);
   assertShortcutSurface(entrySrc, 'entry', false);
-  for (const [label, path] of [['phone', hapSrc], ['tablet', tabletSrc]]) {
+  for (const [label, path] of [['entry', entrySrc], ['phone', hapSrc], ['tablet', tabletSrc]]) {
     const parsed = JSON.parse(zipText(path, 'module.json'));
     const metadata = Array.isArray(parsed?.module?.metadata) ? parsed.module.metadata : [];
     const clientId = metadata.find((item) => item && item.name === 'client_id');
     if (!clientId || clientId.value !== BETA_PUSH_CLIENT_ID) {
-      throw new Error(`${label} beta HAP 的 Push Kit client_id 必须是 beta App ID ${BETA_PUSH_CLIENT_ID}，实际 ${JSON.stringify(clientId)}`);
+      throw new Error(`${label} beta HAP 的 Account Kit / Push Kit client_id 必须是 beta 应用标识 ${BETA_PUSH_CLIENT_ID}，实际 ${JSON.stringify(clientId)}`);
     }
   }
   for (const hap of [entrySrc, hapSrc]) {

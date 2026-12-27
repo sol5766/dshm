@@ -585,5 +585,27 @@ export function mergePlans(parts: PlanResult[]): PlanResult {
   }
   /* 稳定排序：同样输入产出同样顺序（否则每次同步都"发现变更"） */
   out.plans.sort((a: UnitPlan, b: UnitPlan) => a.unitId < b.unitId ? -1 : (a.unitId > b.unitId ? 1 : 0));
+  /*
+   * 相同 unit_id 去重：历史恢复可能在同一设备留下两个映射到同一 workspaceId 的会话目录
+   * （原始 pc 路径目录 + imported-workspaces/<wsId> 目录），两者会产出同一个 unit_id；
+   * 若不去重，第二个单元会在写库时撞主键（SQLite constraint violation）。
+   * 取内容修改时间更新的一份；相同时间用更大字节数、再按源路径字典序兜底，保证确定性。
+   */
+  const unique: UnitPlan[] = [];
+  for (let i: number = 0; i < out.plans.length; i++) {
+    const cur: UnitPlan = out.plans[i];
+    if (unique.length === 0 || unique[unique.length - 1].unitId !== cur.unitId) {
+      unique.push(cur);
+      continue;
+    }
+    const prev: UnitPlan = unique[unique.length - 1];
+    const better: boolean = cur.updatedAt > prev.updatedAt
+      || (cur.updatedAt === prev.updatedAt && (cur.bytes > prev.bytes
+        || (cur.bytes === prev.bytes && cur.sourcePath < prev.sourcePath)));
+    if (better) {
+      unique[unique.length - 1] = cur;
+    }
+  }
+  out.plans = unique;
   return out;
 }

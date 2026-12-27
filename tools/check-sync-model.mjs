@@ -55,7 +55,8 @@ function buildModule(src) {
   };
   const fns = ['asText', 'decideAction', 'progressRatio', 'hasRemaining',
     'decodeMetadata', 'encodeMetadata', 'isValidSha256', 'parseUnitId', 'makeUnitId',
-    'isKnownKind', 'initialProgress', 'isAutomatic', 'actionLabel'];
+    'isKnownKind', 'initialProgress', 'isAutomatic', 'actionLabel',
+    'scopeUnitId', 'unscopeUnitId', 'unitIdDeviceOf'];
   /*
    * 只剥**函数体**：Node 的 `strip` 模式不支持 TypeScript enum
    * （实测报 `TypeScript enum is not supported in strip-only mode`），
@@ -126,6 +127,7 @@ function buildModule(src) {
         isValidSha256: isValidSha256, parseUnitId: parseUnitId, makeUnitId: makeUnitId,
         isKnownKind: isKnownKind, initialProgress: initialProgress,
         isAutomatic: isAutomatic, actionLabel: actionLabel,
+        scopeUnitId: scopeUnitId, unscopeUnitId: unscopeUnitId, unitIdDeviceOf: unitIdDeviceOf,
         UnitAction: UnitAction, UnitKind: UnitKind,
         UNIT_METADATA_SCHEMA: UNIT_METADATA_SCHEMA };
     `;
@@ -211,6 +213,17 @@ function runSuite(mod) {
   check('E 无分隔符拒绝', mod.parseUnitId('garbage') === null);
   check('E 空 workspace 回退 global', mod.makeUnitId(mod.UnitKind.SKILL, '', 'k') === 'skill/global/k');
   check('E kind 合法性判定', mod.isKnownKind('session') === true && mod.isKnownKind('bogus') === false);
+
+  // ── F 设备作用域 unitId ───────────────────────────────────────────
+  const scoped = mod.scopeUnitId('phone-abc', 'session/ws-1/sid-1');
+  check('F 设备前缀自动生成', scoped === 'dev/phone-abc/session/ws-1/sid-1', scoped);
+  check('F 已带前缀幂等（不重复叠加）',
+    mod.scopeUnitId('other-dev', scoped) === scoped);
+  check('F 空设备不加工', mod.scopeUnitId('', 'skill/global/a') === 'skill/global/a');
+  check('F 去前缀还原 Host 口径', mod.unscopeUnitId(scoped) === 'session/ws-1/sid-1');
+  check('F 无前缀原样返回', mod.unscopeUnitId('skill/global/a') === 'skill/global/a');
+  check('F 读取设备段', mod.unitIdDeviceOf(scoped) === 'phone-abc');
+  check('F 非作用域设备段为空', mod.unitIdDeviceOf('session/ws-1/sid-1') === '');
 }
 
 const selfTest = process.argv.includes('--self-test');

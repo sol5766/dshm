@@ -118,6 +118,38 @@ check('E2 插件清单并入计划', engine.includes('pluginManifestPlan()') && 
 check('E3 引擎自身不再触发上传推送（推送只在 UploadRunner 一次）', !engine.includes('SYNC_MODE_NATIVE_FIRST'));
 check('E4 宿主地址注入与跨端导入使用', engine.includes('attachHostOrigin') && engine.includes('SyncEngine.hostOrigin'));
 check('E5 导入包含工作区/技能/附件/会话', engine.includes("'workspace'") || engine.includes('planWorkspaces('));
+const importRunner = read('platform/src/main/ets/sync/ImportRunner.ets');
+
+// ── 拉取恢复（API 26 按需资产下载）────────────────────────────────────
+check('PE1 拉取前过滤旧 snapshot 并预建稳定资产目录',
+  engine.includes('splitImportCandidates') && engine.includes('ensureImportAssetDirs(ctx') && engine.includes('isLegacySnapshotAssetPath'));
+check('PE2 API 26 按需下载资产 + 回退预建后二次拉取',
+  engine.includes('runCloudSyncEx(store') && engine.includes('enableCloudSync(store, false)')
+  && store.includes('assetDownloadOnDemand = true') && store.includes('store.cloudSyncEx(config'));
+check('PE3 旧 snapshot 不再作为可导入记录',
+  importRunner.includes('旧版快照记录不支持恢复（已跳过）') && importRunner.includes('isLegacySnapshotAssetPath(c.assetPath)'));
+check('PE4 重复拉取会话交宿主比较（不按原始 sha 拒绝）',
+  importRunner.includes('if (fs.accessSync(target) && !session)') && !/if \(fs\.accessSync\(target\)\)\s*\{/.test(importRunner));
+check('PE5 导入进度排除 workspace 元数据',
+  importRunner.includes("candidates[i].kind !== 'workspace'"));
+check('PE6 上传逐项问题持久化/坏行修复',
+  engine.includes('dshm-sync-last-issues.txt') && engine.includes('uploadIssuesText(report)')
+  && uploader.includes('删旧重建') && uploader.includes('row.deviceId === myDevice'));
+const settings = read('platform/src/main/ets/view/CloudSyncSettings.ets');
+const shells = [
+  read('entry/src/main/ets/pages/WebApp.ets'),
+  read('tablet/src/main/ets/pages/WebApp.ets'),
+  read('phone/src/main/ets/pages/WebApp.ets')
+];
+check('PE7 从云端恢复插件只开精简插件面板（不重复整页云备份 UI）',
+  settings.includes('pluginOnly: boolean = false')
+  && settings.includes('if (this.pluginOnly)') && settings.includes('this.PluginRestoreGroup()')
+  && settings.includes('if (!this.pluginOnly && this.restoreNote.length > 0)')
+  && settings.includes("if (!this.pluginOnly) {\n              /* ── 同步范围")
+  && shells.every((x) => x.includes('cloudSyncPluginOnly: boolean = false')
+    && x.includes('this.cloudSyncPluginOnly = true;\n          this.cloudSyncOpen = true;')
+    && x.includes('pluginOnly: this.cloudSyncPluginOnly')
+    && x.includes('this.cloudSyncPluginOnly = false;')));
 
 // ── 对账行为 ────────────────────────────────────────────────────────
 const mod = loadReconcile();

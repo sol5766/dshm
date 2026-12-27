@@ -106,6 +106,44 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
   }
 
   /*
+   * 应用级华为账号入口：三端原生桥都提供 openHuaweiAccount；
+   * 原生菜单已接管时由壳自己渲染，这里只负责 Web 菜单兜底（手机 / 无原生菜单）。
+   */
+  function addHuaweiAccount(trigger, menu) {
+    var b = window.__DSHM_BRIDGES__;
+    if (!b || typeof b.openHuaweiAccount !== 'function' || menu.node.querySelector('[data-dshm-huawei-account]')) return;
+    var last = menu.items[menu.items.length - 1];
+    var item = document.createElement('button');
+    item.type = 'button';
+    item.className = menu.items[0].className;
+    item.setAttribute('role', 'menuitem');
+    item.setAttribute('data-dshm-huawei-account', '');
+    var label = document.createElement('span');
+    var lastLabel = last.querySelector('span[class*="itemLabel"]') || last.querySelector('span');
+    if (lastLabel) { label.className = lastLabel.className; }
+    label.textContent = '华为账号';
+    var sourceIcon = menu.items[0].querySelector('svg');
+    if (sourceIcon) {
+      var icon = sourceIcon.cloneNode(true);
+      icon.setAttribute('viewBox', '0 0 16 16');
+      icon.setAttribute('fill', 'none');
+      icon.setAttribute('stroke-width', '1');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = '<circle vector-effect="non-scaling-stroke" cx="8" cy="5.2" r="2.6" stroke="currentColor"></circle>'
+        + '<path vector-effect="non-scaling-stroke" d="M2.8 13.2c0-2.4 2.3-4 5.2-4s5.2 1.6 5.2 4" stroke="currentColor"></path>';
+      item.appendChild(icon);
+    }
+    item.appendChild(label);
+    item.addEventListener('click', function (event) {
+      event.stopPropagation();
+      if (trigger.getAttribute('aria-expanded') === 'true') trigger.click();
+      b.openHuaweiAccount();
+    });
+    var anchor = menu.node.querySelector('[data-dshm-companion]') || menu.node.querySelector('[data-dshm-about]');
+    if (anchor) { anchor.before(item); } else { last.after(item); }
+  }
+
+  /*
    * PC/2in1 MOSS入口：只有 entry 壳提供 openCompanion 时才追加（phone/tablet 没有该方法）。
    */
   function addCompanion(trigger, menu) {
@@ -234,8 +272,8 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
             Math.max(0, rect.top) / window.innerHeight, menu.labels[0], menu.labels[1], menu.labels[2]) === true;
         } catch (e) { accepted = false; }
       }
-      /* 手机端没有原生账号菜单：走 Web 菜单兜底，追加独立的「关于DSHM」与「界面风格」项。 */
-      if (!accepted) { addAbout(trigger, menu); addCompanion(trigger, menu); addUiStyle(trigger, menu); return; }
+      /* 手机端没有原生账号菜单：走 Web 菜单兜底，追加独立的「华为账号」「关于DSHM」与「界面风格」项。 */
+      if (!accepted) { addAbout(trigger, menu); addHuaweiAccount(trigger, menu); addCompanion(trigger, menu); addUiStyle(trigger, menu); return; }
       active = { id: id, trigger: trigger, menu: menu, visibility: menu.node.style.visibility };
       menu.node.style.visibility = 'hidden';
     }, 90);
@@ -249,7 +287,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       entry.menu.node.style.visibility = entry.visibility;
       if (!entry.trigger.isConnected) { return; }
       if (entry.menu.node.isConnected && entry.trigger.getAttribute('aria-expanded') === 'true') {
-        if (action === -2) { addAbout(entry.trigger, entry.menu); addCompanion(entry.trigger, entry.menu); addUiStyle(entry.trigger, entry.menu); }
+        if (action === -2) { addAbout(entry.trigger, entry.menu); addHuaweiAccount(entry.trigger, entry.menu); addCompanion(entry.trigger, entry.menu); addUiStyle(entry.trigger, entry.menu); }
         else if (action === -1) { entry.trigger.click(); }
         else if (action >= 0) {
           var item = entry.menu.items[action];
@@ -262,7 +300,7 @@ export const ACCOUNT_MENU_SHIM_JS: string = `(function () {
       var before = Array.from(document.querySelectorAll(menuSelector));
       entry.trigger.click();
       if (action === -2) {
-        whenOpen(entry.trigger, before, function (menu) { addAbout(entry.trigger, menu); addCompanion(entry.trigger, menu); addUiStyle(entry.trigger, menu); }, 90);
+        whenOpen(entry.trigger, before, function (menu) { addAbout(entry.trigger, menu); addHuaweiAccount(entry.trigger, menu); addCompanion(entry.trigger, menu); addUiStyle(entry.trigger, menu); }, 90);
       } else if (action >= 0) {
         whenOpen(entry.trigger, before, function (menu) {
           if (requestId === id && menu.labels.join('\\n') === entry.menu.labels.join('\\n') && menu.items[action]) {

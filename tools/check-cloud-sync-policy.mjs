@@ -338,7 +338,7 @@ const arms = [
     (s) => s.replace('return `${c.name} ${c.type}${c.primaryKey ? \' PRIMARY KEY\' : \'\'}`;',
       () => 'return `${c.name} ${c.type} NOT NULL${c.primaryKey ? \' PRIMARY KEY\' : \'\'}`;')],
   ['SyncContract 云侧数据类型名带下划线', CONTRACT,
-    (s) => s.replace("SYNC_CLOUD_OBJECT_TYPE: string = 'dshmsyncunits'", "SYNC_CLOUD_OBJECT_TYPE: string = 'dshm_sync_units'")],
+    (s) => s.replace("SYNC_CLOUD_OBJECT_TYPE: string = 'syncdshm'", "SYNC_CLOUD_OBJECT_TYPE: string = 'dshm_sync_units'")],
 ];
 for (const [label, rel, mutate] of arms) {
   const mutated = mutate(texts[rel]);

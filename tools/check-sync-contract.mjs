@@ -257,7 +257,7 @@ if (process.argv.includes('--self-test')) {
     ['契约删掉 uploaded_at 列', CONTRACT, (s) => s.replace(/name: 'uploaded_at'[\s\S]{0,120}?\n\s*\}/, '}')],
     ['契约把主键挪到 kind', CONTRACT, (s) => s.replace("name: 'unit_id', type: SyncColumnType.TEXT, primaryKey: true", "name: 'unit_id', type: SyncColumnType.TEXT, primaryKey: false").replace("name: 'kind', type: SyncColumnType.TEXT, primaryKey: false", "name: 'kind', type: SyncColumnType.TEXT, primaryKey: true")],
     ['契约给列加 NOT NULL', CONTRACT, (s) => s.replace("return `${c.name} ${c.type}${c.primaryKey ? ' PRIMARY KEY' : ''}`;", "return `${c.name} ${c.type} NOT NULL`;")],
-    ['契约数据类型名带下划线', CONTRACT, (s) => s.replace("SYNC_CLOUD_OBJECT_TYPE: string = 'dshmsyncunits'", "SYNC_CLOUD_OBJECT_TYPE: string = 'dshm_sync_units'")],
+    ['契约数据类型名带下划线', CONTRACT, (s) => s.replace("SYNC_CLOUD_OBJECT_TYPE: string = 'syncdshm'", "SYNC_CLOUD_OBJECT_TYPE: string = 'dshm_sync_units'")],
     ['契约列数改成 11（与实际不符）', CONTRACT, (s) => s.replace('SYNC_COLUMN_COUNT: number = 12', 'SYNC_COLUMN_COUNT: number = 11')],
     ['SyncStore 退回手写 DDL', STORE, (s) => s.replace('const ddl: string = syncTableDdl();', "const ddl: string = `CREATE TABLE IF NOT EXISTS ${SYNC_TABLE} (' + 'unit_id TEXT PRIMARY KEY)';")],
     ['SyncStore 不再跑契约自检', STORE, (s) => s.replace('const problems: string[] = contractProblems();', 'const problems: string[] = [];')],

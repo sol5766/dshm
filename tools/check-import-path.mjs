@@ -118,7 +118,8 @@ if (!selfTest) {
   runSuite(mod);
   const planner = readFileSync(join(ROOT, 'platform/src/main/ets/sync/SyncPlanner.ets'), 'utf8');
   const excluded = pick(planner, 'isExcludedPath');
-  const relative = Function('isSafeRelativePath', 'isExcludedPath', stripTypes(pick(src, 'globalImportRelative').replace('export ', '')) + ';return globalImportRelative;')(mod.isSafeRelativePath, (segment) => segment === 'node_modules');
+  const unscopeUnitId = (u) => String(u).replace(/^dev\/[^/]+\//, '');
+  const relative = Function('isSafeRelativePath', 'isExcludedPath', 'unscopeUnitId', stripTypes(pick(src, 'globalImportRelative').replace('export ', '')) + ';return globalImportRelative;')(mod.isSafeRelativePath, (segment) => segment === 'node_modules', unscopeUnitId);
   check('导入沿用上传排除函数', !!excluded && src.includes("import { isExcludedPath } from './SyncPlanner'"));
   for (const [kind, ws, id, expected] of [
     ['attachment','global','attachment/global/ab/中文.png','attachments/ab/中文.png'],

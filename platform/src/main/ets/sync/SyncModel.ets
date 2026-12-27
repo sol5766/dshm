@@ -18,6 +18,7 @@
  *
  * @module sync/SyncModel
  */
+import { deviceInfo } from '@kit.BasicServicesKit';
 
 /**
  * 同步单元类型。
@@ -206,6 +207,42 @@ export function parseUnitId(raw: string): ParsedUnitId | null {
     return null;
   }
   return { kind: kind, workspaceId: ws, key: key };
+}
+
+/**
+ * 设备级 unit_id 前缀：同一逻辑单元在不同设备上各自保留一行备份。
+ * 例：dev/2in1-a1b2c3d4e5f60712/session/ws-xxx/sess-1
+ */
+export function scopeUnitId(deviceId: string, baseUnitId: string): string {
+  const d: string = asText(deviceId).trim();
+  const b: string = asText(baseUnitId);
+  if (d.length === 0 || b.length === 0 || b.startsWith('dev/')) {
+    return b;
+  }
+  return `dev/${d}/${b}`;
+}
+
+/** 去掉设备前缀，还原给 Host 导入接口使用的原始 unitId。 */
+export function unscopeUnitId(unitId: string): string {
+  const v: string = asText(unitId);
+  if (!v.startsWith('dev/')) {
+    return v;
+  }
+  const second: number = v.indexOf('/', 4);
+  if (second < 0 || second + 1 >= v.length) {
+    return v;
+  }
+  return v.slice(second + 1);
+}
+
+/** 读取 unitId 中的设备段；非设备作用域返回空串。 */
+export function unitIdDeviceOf(unitId: string): string {
+  const v: string = asText(unitId);
+  if (!v.startsWith('dev/')) {
+    return '';
+  }
+  const second: number = v.indexOf('/', 4);
+  return second > 4 ? v.slice(4, second) : '';
 }
 
 // ───────────────────────── ③ 任务与进度 ─────────────────────────
@@ -403,15 +440,58 @@ export function isValidSha256(raw: string): boolean {
 }
 
 /**
- * 本机设备标识（**型号 + 短随机串**，绝不用序列号/IMEI）。
+ * 本机设备标识（**跨卸载重装稳定的设备级标识**）。
  *
- * 【为什么要单独存一份】`unitId` 不含设备、`workspaceId` 是项目路径哈希（跨设备同值），
- * 所以"哪个设备传的"必须自带。这里做成模块级缓存：由 `SyncStore.openStore()` 在拿到
- * `ctx.filesDir` 时读/建 `<files>/dshm-device-id` 并写入，业务代码只取不算。
+ * 生成依据：设备类型 + 厂商/品牌/市场名/型号/硬件型号做双 FNV 哈希，不读取序列号/UDID，
+ * 也不需要敏感权限；与安装目录 `dshm-device-id` 随机文件不同，卸载重装后仍保持一致，
+ * 因此可以恢复"本设备自己的云备份"。
+ * 同一账号下两个完全相同的机型会得到同一标识（平台未提供普通应用可用的跨卸载唯一硬件号）。
  */
+export function computeStableDeviceId(): string {
+  let typeRaw: string = 'dev';
+  let identity: string = 'dshm-device';
+  try {
+    const dt: string = String(deviceInfo.deviceType === undefined ? '' : deviceInfo.deviceType);
+    if (dt.length > 0) {
+      typeRaw = dt;
+    }
+    const parts: string[] = [];
+    const values: string[] = [
+      String(deviceInfo.manufacture === undefined ? '' : deviceInfo.manufacture),
+      String(deviceInfo.brand === undefined ? '' : deviceInfo.brand),
+      String(deviceInfo.marketName === undefined ? '' : deviceInfo.marketName),
+      String(deviceInfo.productModel === undefined ? '' : deviceInfo.productModel),
+      String(deviceInfo.productModelAlias === undefined ? '' : deviceInfo.productModelAlias),
+      String(deviceInfo.hardwareModel === undefined ? '' : deviceInfo.hardwareModel)
+    ];
+    for (let i: number = 0; i < values.length; i++) {
+      if (values[i].length > 0) {
+        parts.push(values[i]);
+      }
+    }
+    if (parts.length > 0) {
+      identity = parts.join('|');
+    }
+  } catch (e) {
+    /* 取不到设备信息（测试桩等）时使用固定兜底，不阻塞同步 */
+  }
+  const type: string = typeRaw.toLowerCase().replace(/[^a-z0-9]/g, '') || 'dev';
+  let h1: number = 0x811c9dc5;
+  let h2: number = 0x9e3779b9 ^ 0x01000193;
+  for (let i: number = 0; i < identity.length; i++) {
+    const c: number = identity.charCodeAt(i);
+    h1 ^= c;
+    h1 = (h1 + ((h1 << 1) + (h1 << 4) + (h1 << 7) + (h1 << 8) + (h1 << 24))) >>> 0;
+    h2 ^= c;
+    h2 = (h2 + ((h2 << 1) + (h2 << 4) + (h2 << 7) + (h2 << 8) + (h2 << 24))) >>> 0;
+  }
+  const hex: string = h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  return `${type}-${hex}`;
+}
+
 let DEVICE_ID_CACHE: string = '';
 
-/** 由 `SyncStore.openStore()` 调用；幂等。 */
+/** 设置本机设备标识（兼容旧调用；稳定版本默认使用 computeStableDeviceId）。 */
 export function setDeviceId(id: string): void {
   const v: string = String(id === undefined || id === null ? '' : id).trim();
   if (v.length > 0) {
@@ -419,9 +499,12 @@ export function setDeviceId(id: string): void {
   }
 }
 
-/** 当前设备标识；尚未初始化时返回 `unknown`（不会崩，但云端会显示 unknown）。 */
+/** 当前设备标识；首次访问时按设备属性稳定计算，保证跨卸载重装不变。 */
 export function deviceIdNow(): string {
-  return DEVICE_ID_CACHE.length > 0 ? DEVICE_ID_CACHE : 'unknown';
+  if (DEVICE_ID_CACHE.length === 0) {
+    DEVICE_ID_CACHE = computeStableDeviceId();
+  }
+  return DEVICE_ID_CACHE;
 }
 
 

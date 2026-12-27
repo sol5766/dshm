@@ -45,6 +45,8 @@ export { sha256OfFile } from '../system/FileDigest';
 /** 进度回调（UI 订阅它刷新页面）。 */
 export type ProgressSink = (p: TaskProgress) => void;
 
+
+
 /** 单个单元的处理结果（用于清单页展示"哪一项失败了、为什么"）。 */
 export interface UnitResult {
   unitId: string;
@@ -208,7 +210,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   progress.note = '正在拉取云端同步记录…';
   progress.currentUnitId = '';
   sink(copyOf(progress));
-  const enable = await enableCloudSync(store);
+  const enable = await enableCloudSync(store, true);
   task.check();
   if (!enable.ok) {
     return finish(`声明云端分布式表失败：${enable.error}`, enable.error, false);
@@ -243,6 +245,7 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   }
   const myDevice: string = deviceIdNow();
 
+
   /* ── RECONCILE + WRITE_DB ────────────────────────────────────────── */
   const planMap: Map<string, UnitPlan> = new Map<string, UnitPlan>();
   for (let i: number = 0; i < plan.plans.length; i++) {
@@ -260,7 +263,22 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
     const ledgerSha: string = ledgerMap.get(p.unitId) ?? '';
     const rowSha: string = row === undefined ? '' : row.sha256;
     const rowDevice: string = row === undefined ? '' : row.deviceId;
-    const action: ReconcileAction = reconcileUnit(localSha, rowSha, ledgerSha, rowDevice, myDevice);
+    let action: ReconcileAction = reconcileUnit(localSha, rowSha, ledgerSha, rowDevice, myDevice);
+    /* 本机行内容 sha 未变但 payload 资产丢失/大小失真（历史坏行或旧路径漂移）：
+     * 不能继续 SKIP，强制走一次 UPDATE 修复资产路径，云端同步后再恢复一致。 */
+    if (action === ReconcileAction.SKIP && row !== undefined && row.deviceId === myDevice) {
+      let assetBroken: boolean = row.assetPath.length === 0;
+      if (!assetBroken) {
+        try {
+          assetBroken = fs.statSync(row.assetPath).size !== row.bytes;
+        } catch (e) {
+          assetBroken = true;
+        }
+      }
+      if (assetBroken) {
+        action = ReconcileAction.UPDATE;
+      }
+    }
 
     if (action === ReconcileAction.SKIP) {
       results.push({ unitId: p.unitId, displayName: p.displayName,
@@ -354,6 +372,27 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
       task.check();
       upOk = up.ok;
       upError = up.error;
+      /*
+       * 更新失败自愈（针对历史坏行：旧资产文件缺失/旧路径失真导致 update 失败）：
+       * 删掉本机旧行后以同一 unit_id 重新插入新资产行；云端同步会把删除+插入合并收敛。
+       * 若重建也失败，本机行缺失，下次上传自然走 ADD 重试。
+       */
+      if (!upOk && action === ReconcileAction.UPDATE && row !== undefined && row.deviceId === myDevice) {
+        const repairDel = await deleteUnits(store, [p.unitId], task);
+        task.check();
+        if (repairDel.ok) {
+          const repairIns = await insertUnit(store, unit, assetRes.value, task);
+          task.check();
+          if (repairIns.ok) {
+            upOk = true;
+            upError = '';
+          } else {
+            upError = `更新失败（${upError}），删旧重建也失败：${repairIns.error}`;
+          }
+        } else {
+          upError = `更新失败（${upError}），删旧失败：${repairDel.error}`;
+        }
+      }
     } finally {
       discardUnregisteredAsset(assetRes.value);
       task.check();
@@ -411,17 +450,24 @@ export async function runUpload(ctx: common.Context, plan: PlanResult,
   progress.note = '正在同步到云端…';
   progress.currentUnitId = '';
   sink(copyOf(progress));
-  const syncRes = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_NATIVE_FIRST,
-    (schedule: number, code: number) => {
-      if (!task.isCurrent()) { return; }
-      progress.note = `云端同步中（schedule=${schedule} code=${code}）`;
-      sink(copyOf(progress));
-    }, 120000, () => task.isCurrent());
+  /* 上传前切换到完整同步配置（assetDownloadOnDemand=false），与既有 NATIVE_FIRST 上传路径保持一致。 */
+  const pushEnable = await enableCloudSync(store, false);
   task.check();
-  if (!syncRes.ok) {
-    cloudError = syncRes.error;
+  if (!pushEnable.ok) {
+    cloudError = pushEnable.error;
   } else {
-    pushed = true;
+    const syncRes = await runCloudSync(store, relationalStore.SyncMode.SYNC_MODE_NATIVE_FIRST,
+      (schedule: number, code: number) => {
+        if (!task.isCurrent()) { return; }
+        progress.note = `云端同步中（schedule=${schedule} code=${code}）`;
+        sink(copyOf(progress));
+      }, 120000, () => task.isCurrent());
+    task.check();
+    if (!syncRes.ok) {
+      cloudError = syncRes.error;
+    } else {
+      pushed = true;
+    }
   }
 
   /* ── VERIFY：读回统计、更新账本「上次同步确认摘要」───────────────── */
