@@ -15,6 +15,8 @@ export interface DesktopCommand {
   checked?: boolean;
   /** 贡献行上游图标键；本地映射未收录时回退 undefined（不显示图标）。 */
   iconKey?: string;
+  /** Host 已着色的原版 SVG 数据 URI（固定前缀 base64，≤12 KiB）；不信任任意路径。 */
+  iconData?: string;
   /** 贡献行在原版命令控制器候选里的稳定 id（`cmd:source:index`），用于点选路由回既有桥。 */
   rowId?: string;
   /** 贡献行所属原版控制器来源（`controller.pick` 的 source 参数）。 */
@@ -33,8 +35,23 @@ export interface DesktopCommandContribution {
   label: string;
   description: string;
   iconKey: string;
+  iconData?: string;
   disabled: boolean;
   checked: boolean;
+}
+
+/** command 插件行原图镜像协议：与 file-actions 同口径，仅接受有界 SVG base64 data URI。 */
+export const DESKTOP_COMMAND_ICON_DATA_PREFIX: string = 'data:image/svg+xml;base64,';
+export const DESKTOP_COMMAND_ICON_DATA_MAX_CHARS: number = 12 * 1024;
+
+export function desktopCommandIconData(value?: string): string {
+  if (value === undefined || value.length <= DESKTOP_COMMAND_ICON_DATA_PREFIX.length ||
+    value.length > DESKTOP_COMMAND_ICON_DATA_MAX_CHARS || !value.startsWith(DESKTOP_COMMAND_ICON_DATA_PREFIX)) {
+    return '';
+  }
+  const payload: string = value.slice(DESKTOP_COMMAND_ICON_DATA_PREFIX.length);
+  if (payload.length % 4 !== 0 || !new RegExp('^[A-Za-z0-9+/]+={0,2}$').test(payload)) { return ''; }
+  return value;
 }
 
 export interface DesktopSlashToken {
@@ -224,6 +241,7 @@ export function commandCandidates(commands: DesktopCommand[], query: string, lea
       disabled: contribution.disabled,
       checked: contribution.checked,
       iconKey: contribution.iconKey,
+      iconData: contribution.iconData,
       rowId: contribution.rowId,
       source: contribution.source
     }));

@@ -18,7 +18,8 @@ import { DESKTOP_ELEVATION_PANEL_OFFSET_Y, DESKTOP_ELEVATION_PANEL_RADIUS, DESKT
   DESKTOP_MENU_BLUR, DESKTOP_RADIUS_LG, DESKTOP_RADIUS_XL } from './DesktopSurfaceTokens';
 import { DESKTOP_SUBMENU_SIDE_RIGHT, DESKTOP_SUBMENU_SIDE_INLINE, DESKTOP_SUBMENU_VIEWPORT_EDGE,
   DesktopSubmenuPlacement, DesktopSubmenuRect, placeDesktopSubmenu } from './DesktopSubmenuLayout';
-import { desktopLauncherIcon } from './DesktopLauncherIcons';
+import { desktopLauncherIcon, desktopLauncherIconKey } from './DesktopLauncherIcons';
+import { DesktopPluginArtwork, desktopPluginArtworkKey } from './DesktopPluginArtwork';
 import { DESKTOP_SETTINGS_LITE_AUTH_DEADLINE_MS, DESKTOP_SETTINGS_LITE_TIMEOUT_MS,
   DESKTOP_SETTINGS_LITE_TIMING_BUDGET, desktopSettingsLiteAuthCookieUrl,
   desktopSettingsLiteAuthExchangeUrl, desktopSettingsLiteEnabled, desktopSettingsLocaleRouteUrl, desktopSettingsLiteReason,
@@ -642,6 +643,10 @@ const MAX_SIDEBAR_PROMPT_CHARS: number = 4096;
 const FILE_ACTION_ICON_DATA_PREFIX: string = 'data:image/svg+xml;base64,';
 /** R262：file-actions 图标数据 URI 整串（含前缀）字符上限 12 KiB，超限整条不接收。 */
 const MAX_FILE_ACTION_ICON_DATA_CHARS: number = 12 * 1024;
+/** command-menu 快照的受控阶段；只有 candidate 候选行可携带插件 SVG，其余阶段不泄漏图标。 */
+const DESKTOP_COMMAND_MENU_STAGE_CANDIDATE: string = 'candidate';
+const DESKTOP_COMMAND_MENU_STAGE_OPTIONS: string = 'options';
+const DESKTOP_COMMAND_MENU_STAGE_CONFIRM: string = 'confirm';
 /** 命令菜单草稿 claim 名的字符上限：它只是"这次写回"的精确命名，超长即畸形请求。 */
 const MAX_COMMAND_DRAFT_KIND_CHARS: number = 64;
 /** 命令菜单 consume 草稿携带的规范命令名长度上限。 */
@@ -747,8 +752,8 @@ export interface DesktopNativePluginMenuItem {
   hasChildren: boolean;
   iconKey: string;
   /**
-   * R262：仅 file-actions 行携带的原版 SVG 数据 URI（`data:image/svg+xml;base64,...`，整串 ≤ 12 KiB）。
-   * 只做前缀 / 字符集 / 长度透传，不在本层解析或净化 SVG 内容；缺失或非 file-actions 省略。
+   * R262/R713：file-actions 与 command-menu 行透传的 Host 已着色 SVG 数据 URI（base64，整串 ≤ 12 KiB）。
+   * 只做前缀 / 字符集 / 长度校验；真正净化由 DesktopPluginArtwork / desktopPluginSvg 负责，其余模式省略。
    */
   iconData?: string;
   /** 可选的内置菜单锚点：目标前 / 后插入；沿用分区锚点的安全 ID 边界，缺省表示无锚点。 */
@@ -1116,6 +1121,8 @@ export interface DesktopNativePluginSnapshot {
   fold: boolean;
   /** 原版菜单是否打开；false 时不画原生行，只保留「原版菜单」兜底控件。 */
   menuOpen: boolean;
+  /** 命令菜单实际阶段（仅 command-menu 快照投影：candidate/options/confirm；其余形态恒为空串）。 */
+  stage: string;
   /** 扁平原版菜单模型，顺序即页面给出的顺序。 */
   menuItems: DesktopNativePluginMenuItem[];
   /** 命令菜单的原版 popup 搜索状态；null 表示当前不可搜索 / 不显示搜索框。仅 command-menu 消费。 */
@@ -1313,7 +1320,7 @@ export function emptyDesktopNativePluginSnapshot(): DesktopNativePluginSnapshot 
   return { ready: false, sections: [], selected: '', closeRequested: false,
     managerTabs: [], managerTabsReady: false,
     details: false, fold: false,
-    menuOpen: false, menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false,
+    menuOpen: false, stage: '', menuItems: [], commandSearch: null, overlayVisible: false, overlayInteractive: false,
     overlayCloseRequested: false, fileRowReady: false, overlayActionRegions: [], error: '',
     status: '', children: 0,
     attachmentRequested: false, commandDraftKind: '', commandDraftText: '', commandDraftContinue: false,
@@ -2122,6 +2129,10 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const sessionPanelDetails: boolean = getBoolean(root, 'details') ?? false;
   const sessionPanelFold: boolean = getBoolean(root, 'fold') ?? false;
   const menuOpen: boolean = getBoolean(root, 'menuOpen') ?? false;
+  const rawStage: string = getString(root, 'stage') ?? '';
+  const stage: string = rawStage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE ||
+    rawStage === DESKTOP_COMMAND_MENU_STAGE_OPTIONS || rawStage === DESKTOP_COMMAND_MENU_STAGE_CONFIRM ?
+    rawStage : '';
   const overlayVisible: boolean = getBoolean(root, 'overlayVisible') ?? false;
   const overlayInteractive: boolean = getBoolean(root, 'overlayInteractive') ?? false;
   const overlayCloseRequested: boolean = getBoolean(root, 'overlayCloseRequested') ?? false;
@@ -2459,7 +2470,7 @@ export function parseDesktopNativePluginSnapshot(text: string): DesktopNativePlu
   const commandSearch: DesktopNativePluginCommandSearch | null = parseCommandSearch(root);
   return { ready: ready, sections: sections, selected: selected, closeRequested: closeRequested,
     details: sessionPanelDetails, fold: sessionPanelFold,
-    menuOpen: menuOpen, menuItems: menuItems, commandSearch: commandSearch, overlayVisible: overlayVisible,
+    menuOpen: menuOpen, stage: stage, menuItems: menuItems, commandSearch: commandSearch, overlayVisible: overlayVisible,
     overlayInteractive: overlayInteractive, overlayCloseRequested: overlayCloseRequested,
     fileRowReady: fileRowReady,
     overlayActionRegions: parseToastActionRegions(root), error: error,
@@ -3251,6 +3262,8 @@ export struct DesktopNativePluginSurface {
   @State private notice: string = '';
   /** 原版菜单模型（native-menu 形态）：是否打开、扁平行、浮层可见 / 可交互。 */
   @State private menuOpen: boolean = false;
+  /** command-menu 快照的实际阶段；只有 candidate + commandId 非空的候选行可显示插件回退 / iconData。 */
+  @State private commandMenuStage: string = '';
   @State private menuItems: DesktopNativePluginMenuItem[] = [];
   /** command-menu 快照给的搜索状态：null 隐藏搜索框；非 null 时显示原生搜索输入。 */
   @State private commandSearch: DesktopNativePluginCommandSearch | null = null;
@@ -5510,7 +5523,7 @@ export struct DesktopNativePluginSurface {
    */
   private inlineMenuActionChanged(): void {
     const actionMode: boolean = this.inlineActionMenuMode() ||
-      (this.commandMenuMode() && this.commandMenuRowsReport);
+      (this.commandMenuSurfaceMode() && this.commandMenuRowsReport);
     if (!actionMode || this.inlineMenuActionConsumed) {
       return;
     }
@@ -5663,6 +5676,7 @@ export struct DesktopNativePluginSurface {
     this.syncDockTabMenuDelegate();
     this.notice = '';
     this.menuOpen = false;
+    this.commandMenuStage = '';
     this.menuItems = [];
     this.overlayVisible = false;
     this.overlayInteractive = false;
@@ -7592,17 +7606,31 @@ export struct DesktopNativePluginSurface {
     const origin: string = JSON.stringify(this.origin);
     const requireFileViewer: string = this.fileViewerMode() ? 'true' : 'false';
     const requireFileActions: string = this.fileActionsMode() ? 'true' : 'false';
-    // R262：只有 file-actions 原版菜单行透传 iconData；非 file-actions 快照不加入该属性。
+    // R713：file-actions 全行透传图标；command-menu 只允许实际 candidate 阶段的 commandId 候选行透传，
+    // popup 选项 / 审核确认 / 重试行在桥接层即剥离，不把 command 图标带到其它行；其它模式不生成此字段。
     // 网页与 ArkTS 解析使用同一有界 base64 正则（先限长），再要求载荷长度为 4 的倍数。
-    const fileActionIconDataAssign: string = this.fileActionsMode() ?
+    const commandMenuSurface: boolean = this.commandMenuSurfaceMode();
+    const iconDataGate: string = this.fileActionsMode() ? '' : (commandMenuSurface ?
+      'value.mode === ' + JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU) +
+      ' && value.stage === ' + JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CANDIDATE) + ' &&\n' +
+      '              typeof entry.commandId === "string" && entry.commandId.length > 0 &&\n' +
+      '              ' : '');
+    const fileActionIconDataAssign: string = (this.fileActionsMode() || commandMenuSurface) ?
       `var rawIconData = entry.iconData;
-          if (typeof rawIconData === "string" && rawIconData.length > ${FILE_ACTION_ICON_DATA_PREFIX.length} &&
+          if (${iconDataGate}typeof rawIconData === "string" && rawIconData.length > ${FILE_ACTION_ICON_DATA_PREFIX.length} &&
               rawIconData.length <= ${MAX_FILE_ACTION_ICON_DATA_CHARS} &&
               rawIconData.indexOf(${JSON.stringify(FILE_ACTION_ICON_DATA_PREFIX)}) === 0 &&
               (rawIconData.length - ${FILE_ACTION_ICON_DATA_PREFIX.length}) % 4 === 0 &&
               /^[A-Za-z0-9+/]+={0,2}$/.test(rawIconData.slice(${FILE_ACTION_ICON_DATA_PREFIX.length}))) {
             preparedMenuItem.iconData = rawIconData;
           }` : '';
+    const commandStageAllowed: string = 'value.stage === ' +
+      JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CANDIDATE) + ' || value.stage === ' +
+      JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_OPTIONS) + ' || value.stage === ' +
+      JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CONFIRM);
+    const commandStageField: string = commandMenuSurface ?
+      '          stage: value.mode === ' + JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU) +
+      ' && (' + commandStageAllowed + ') ? value.stage : "",\n' : '';
     const requireInputOverlay: string = this.inputOverlayMode() ? 'true' : 'false';
     const requireApproval: string = this.approvalSurfaceMode() ? 'true' : 'false';
     const requireForge: string = this.forgeReviewMode() ? 'true' : 'false';
@@ -7642,7 +7670,7 @@ export struct DesktopNativePluginSurface {
       (desktopSidebarPanelFactorySlot(slotId)
         ? '[data-slot-factory="' + slotId + '"]' : '[data-slot="' + slotId + '"]');
     const empty: string = JSON.stringify({ ready: false, sections: [], selected: "", closeRequested: false,
-      menuOpen: false, menuItems: [], overlayVisible: false, overlayInteractive: false,
+      menuOpen: false, stage: "", menuItems: [], overlayVisible: false, overlayInteractive: false,
       overlayCloseRequested: false, error: "",
       attachmentRequested: false, commandDraftKind: "", commandDraftText: "", commandDraftContinue: false,
       sessionId: "", sidebarAction: "", sidebarPrompt: "",
@@ -8222,7 +8250,7 @@ export struct DesktopNativePluginSurface {
           selected: typeof value.selected === "string" ? value.selected : "",
           closeRequested: value.closeRequested === true,
           menuOpen: value.menuOpen === true,
-          menuItems: menuItems,
+${commandStageField}          menuItems: menuItems,
           overlayVisible: value.overlayVisible === true${fileRowModalProbe ? ' || fileRowModalVisible' : ''},
           overlayInteractive: value.overlayInteractive === true${fileRowModalProbe ? ' || fileRowModalVisible' : ''},
 ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: value.overlayCloseRequested === true,\n' : ''}          overlayActionRegions: overlayActionRegions,
@@ -9270,12 +9298,12 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
     if (this.nativeMenuMode() && this.inlineActionMenuMode() && !this.inlineMenuActionConsumed) {
       this.emitInlineMenuRows(snapshot.menuItems);
     }
-    if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {
-      this.emitInlineMenuRows(snapshot.menuItems);
+    if (this.commandMenuSurfaceMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {
+      this.emitInlineMenuRows(this.commandCandidateRows(snapshot.menuItems));
     }
     // R205 P1.1：贡献行发起的命令菜单浮层在挂载时就带上一次性行 id；若 Watch 早于就绪态，
     // 这里在首份 ready 快照落定后补一次 attempt，复用既有 choose/select 通道。
-    if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed &&
+    if (this.commandMenuSurfaceMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed &&
       this.inlineMenuAction.trim().length > 0) {
       this.inlineMenuActionChanged();
     }
@@ -9903,8 +9931,13 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
     if (this.menuOpen !== snapshot.menuOpen) {
       this.menuOpen = snapshot.menuOpen;
     }
-    if (!sameDesktopNativePluginMenuItems(this.menuItems, snapshot.menuItems)) {
-      this.menuItems = snapshot.menuItems;
+    const nextStage: string = this.commandMenuSurfaceMode() ? snapshot.stage : '';
+    if (this.commandMenuStage !== nextStage) {
+      this.commandMenuStage = nextStage;
+    }
+    const nextMenuItems: DesktopNativePluginMenuItem[] = this.overlayMenuItems(snapshot);
+    if (!sameDesktopNativePluginMenuItems(this.menuItems, nextMenuItems)) {
+      this.menuItems = nextMenuItems;
       this.pruneMenuPath();
     }
     if (this.overlayVisible !== snapshot.overlayVisible) {
@@ -10469,8 +10502,8 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
       }
       return this.commandSearchActiveRowHighlighted(item);
     }
-    return this.menuHover === item.id || this.menuFocus === item.id ||
-      this.commandSearchActiveRowHighlighted(item);
+    return !item.disabled && (this.menuHover === item.id || this.menuFocus === item.id ||
+      this.commandSearchActiveRowHighlighted(item));
   }
 
   /** R156：Enter 只认搜索聚焦、查询同步且当前层级有效可用的 active 行。 */
@@ -10775,6 +10808,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
     this.selected = '';
     this.dockTabMenuId = '';
     this.menuOpen = false;
+    this.commandMenuStage = '';
     this.menuItems = [];
     this.overlayVisible = false;
     this.overlayInteractive = false;
@@ -13032,6 +13066,76 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
     }
   }
 
+  private commandMenuSurfaceMode(): boolean {
+    return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU;
+  }
+
+  /** 只在 command-menu 的实际 candidate 阶段认可带 commandId 的候选行；其它模式 / 阶段恒为 false。 */
+  private commandCandidateRowIn(stage: string, item: DesktopNativePluginMenuItem): boolean {
+    return this.commandMenuSurfaceMode() && stage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE &&
+      item.commandId.length > 0;
+  }
+
+  private commandCandidateRow(item: DesktopNativePluginMenuItem): boolean {
+    return this.commandCandidateRowIn(this.commandMenuStage, item);
+  }
+
+  /** command 图标只归属候选行；字符串图标键优先于组件原图，file-actions 保留原 R262 全行图标行为。 */
+  private menuRowUsesIconData(item: DesktopNativePluginMenuItem): boolean {
+    return item.iconData !== undefined && item.iconData.length > 0 &&
+      (this.fileActionsMode() || (this.commandCandidateRow(item) && item.iconKey.length === 0));
+  }
+
+  private menuItemWithoutIconData(item: DesktopNativePluginMenuItem): DesktopNativePluginMenuItem {
+    const copy: DesktopNativePluginMenuItem = {
+      id: item.id, parentId: item.parentId, label: item.label, shortcutLabel: item.shortcutLabel,
+      commandId: item.commandId, detail: item.detail, disabled: item.disabled, checked: item.checked,
+      danger: item.danger, separatorBefore: item.separatorBefore, hasChildren: item.hasChildren,
+      iconKey: item.iconKey
+    };
+    if (item.beforeBuiltinId !== undefined) { copy.beforeBuiltinId = item.beforeBuiltinId; }
+    if (item.afterBuiltinId !== undefined) { copy.afterBuiltinId = item.afterBuiltinId; }
+    if (item.afterContent !== undefined) { copy.afterContent = item.afterContent; }
+    return copy;
+  }
+
+  /** 仅在 command-menu 进入原生行模型前按实际 stage / commandId 剥离非候选 iconData；其它模式原样透传。 */
+  private overlayMenuItems(snapshot: DesktopNativePluginSnapshot): DesktopNativePluginMenuItem[] {
+    if (!this.commandMenuSurfaceMode()) { return snapshot.menuItems; }
+    let changed: boolean = false;
+    const rows: DesktopNativePluginMenuItem[] = [];
+    for (let i = 0; i < snapshot.menuItems.length; i++) {
+      const item: DesktopNativePluginMenuItem = snapshot.menuItems[i];
+      if (item.iconData !== undefined && item.iconData.length > 0 &&
+        !this.commandCandidateRowIn(snapshot.stage, item)) {
+        rows.push(this.menuItemWithoutIconData(item));
+        changed = true;
+      } else {
+        rows.push(item);
+      }
+    }
+    return changed ? rows : snapshot.menuItems;
+  }
+
+  /** 行内贡献探针只交接真正 candidate 候选行，不把 popup 选择 / 审核确认 / 重试行带给加号菜单。 */
+  private commandCandidateRows(rows: DesktopNativePluginMenuItem[]): DesktopNativePluginMenuItem[] {
+    const candidates: DesktopNativePluginMenuItem[] = [];
+    if (!this.commandMenuSurfaceMode() || this.commandMenuStage !== DESKTOP_COMMAND_MENU_STAGE_CANDIDATE) {
+      return candidates;
+    }
+    for (let i = 0; i < rows.length; i++) {
+      if (this.commandCandidateRow(rows[i])) { candidates.push(rows[i]); }
+    }
+    return candidates;
+  }
+
+  /** 行键含 disabled / checked / commandId / 候选资格与原图短指纹；状态或补图变化均换键刷新。 */
+  private menuRowForEachKey(item: DesktopNativePluginMenuItem): string {
+    const artworkKey: string = this.menuRowUsesIconData(item) ? desktopPluginArtworkKey(item.iconData) : '';
+    return item.id + ':' + item.commandId + ':' + (item.disabled ? '1' : '0') + ':' +
+      (item.checked ? '1' : '0') + ':' + (this.commandCandidateRow(item) ? '1' : '0') + ':' + artworkKey;
+  }
+
   /** 仅单色描线模板图标叠加原生菜单着色；非模板或未知键保持原色 / 无图标。 */
   private menuIconTemplate(key: string): boolean {
     switch (key) {
@@ -13053,6 +13157,28 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
     }
   }
 
+  /**
+   * 行图标解析：command-menu 候选行的字符串图标键按原版 ReferenceIconKind（session/file/folder）映射；
+   * command-menu 其它行不画字符串图标；其余模式保持 menuIcon 既有口径。
+   */
+  private menuRowIcon(item: DesktopNativePluginMenuItem): Resource | undefined {
+    if (this.commandMenuSurfaceMode()) {
+      return this.commandCandidateRow(item) ? desktopLauncherIconKey(item.iconKey) : undefined;
+    }
+    return this.menuIcon(item.iconKey);
+  }
+
+  /** command-menu 候选行的 ReferenceIconKind 字形按菜单色着色；其余模式沿用 menuIconTemplate。 */
+  private menuRowIconTemplate(item: DesktopNativePluginMenuItem): boolean {
+    if (this.commandMenuSurfaceMode()) { return this.commandCandidateRow(item); }
+    return this.menuIconTemplate(item.iconKey);
+  }
+
+  /** 候选行带非空字符串图标键（含未知 ReferenceIconKind）时原版只渲染空图标格，不得回退 pinwheel。 */
+  private commandCandidateStringIcon(item: DesktopNativePluginMenuItem): boolean {
+    return this.commandCandidateRow(item) && item.iconKey.length > 0;
+  }
+
   /** 原生菜单行沿用 WebUI 的行距、文字度量和圆角。 */
   @Builder
   private nativeMenuRow(item: DesktopNativePluginMenuItem, index: number) {
@@ -13068,13 +13194,23 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
           // WebUI `Menu.module.css:335-338` `.check`：check 符用 label-primary，不用品牌蓝。
           Text('✓').width(14).fontSize(Fs.COMPACT).fontColor($r('app.color.desktop_surface_label_primary'))
             .accessibilityLevel('no')
-        } else if (this.menuIcon(item.iconKey) !== undefined && this.menuIconTemplate(item.iconKey)) {
-          Image(this.menuIcon(item.iconKey)).width(14).height(14)
+        } else if (this.menuRowIcon(item) !== undefined && this.menuRowIconTemplate(item)) {
+          Image(this.menuRowIcon(item)).width(14).height(14)
             .supportSvg2(true).draggable(false)
             .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
-        } else if (this.menuIcon(item.iconKey) !== undefined) {
-          Image(this.menuIcon(item.iconKey)).width(14).height(14)
+        } else if (this.menuRowIcon(item) !== undefined) {
+          Image(this.menuRowIcon(item)).width(14).height(14)
             .supportSvg2(true).draggable(false).accessibilityLevel('no')
+        } else if (this.menuRowUsesIconData(item)) {
+          DesktopPluginArtwork({ icon: item.iconData ?? '', artworkSize: 14, allowFallback: false,
+            fallbackIcon: this.commandCandidateRow(item) ? $r('app.media.dsh_plugin_pinwheel_outline') : undefined,
+            fallbackTint: $r('app.color.desktop_menu_icon') })
+        } else if (this.commandCandidateStringIcon(item)) {
+          Text(' ').width(14).accessibilityLevel('no')
+        } else if (this.commandCandidateRow(item)) {
+          Image($r('app.media.dsh_plugin_pinwheel_outline')).width(14).height(14)
+            .supportSvg2(true).draggable(false)
+            .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
         } else {
           Text(' ').width(14).accessibilityLevel('no')
         }
@@ -13133,7 +13269,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
     .accessibilitySelected(item.checked)
     .onHover((hovered: boolean): void => {
       if (hovered) {
-        this.menuHover = item.id;
+        if (!item.disabled) { this.menuHover = item.id; }
       } else if (this.menuHover === item.id) {
         this.menuHover = '';
       }
@@ -13304,7 +13440,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
   /** 原生菜单卡片：层级行 + 返回行 + 原版兜底行；材质 / 圆角沿用工作台面板。 */
   @Builder
   private nativeMenuCard() {
-    Column({ space: 2 }) {
+    Column({ space: 0 }) {
       if (this.commandMenuSearchVisible()) {
         this.commandMenuSearchRow()
       }
@@ -13317,9 +13453,10 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
         Scroll(this.menuScroller) {
           Column({ space: 0 }) {
             ForEach(this.currentMenuItems(), (item: DesktopNativePluginMenuItem, index: number): void => {
-              // 行键仍只按 id：label / 快捷键在行内按 id 读回实时模型，换内容不换键、不丢焦点。
+              // 行键含 id、disabled/checked、commandId、候选资格与原图短指纹：label / 快捷键在行内按 id 读回实时模型，
+              // 禁用再启用、勾选变化或异步补图都会换键刷新；图标仍由 DesktopPluginArtwork 随组件生命周期解码/释放。
               this.nativeMenuRow(this.menuItemById(item.id) ?? item, index)
-            }, (item: DesktopNativePluginMenuItem): string => item.id)
+            }, (item: DesktopNativePluginMenuItem): string => this.menuRowForEachKey(item))
           }.width('100%')
         }
         .width('100%').constraintSize({ maxHeight: 360 })
@@ -13365,7 +13502,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
    */
   @Builder
   private nativeMenuSideCard(level: number) {
-    Column({ space: 2 }) {
+    Column({ space: 0 }) {
       if (level === 0 && this.commandMenuSearchVisible()) {
         this.commandMenuSearchRow()
       }
@@ -13374,7 +13511,7 @@ ${fileRowReadyField}${fileRowModalProbe ? '          overlayCloseRequested: valu
           Column({ space: 0 }) {
             ForEach(this.menuLevelRows(level), (item: DesktopNativePluginMenuItem, index: number): void => {
               this.nativeMenuRow(this.menuItemById(item.id) ?? item, index)
-            }, (item: DesktopNativePluginMenuItem): string => item.id)
+            }, (item: DesktopNativePluginMenuItem): string => this.menuRowForEachKey(item))
           }.width('100%')
         }
         .width('100%').constraintSize({ maxHeight: 360 })

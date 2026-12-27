@@ -8214,6 +8214,7 @@ function refreshCommandMenu(controller, popup) {
 		stage = '';
 		selecting = false;
 	}
+	if (closeRequested === true || stage !== 'candidate' || menuOpen !== true) releaseCommandMenuIconState();
 
 	let changed = false;
 	const menuOpenNext = popupOpen || menuOpen;
@@ -8242,6 +8243,123 @@ function refreshCommandMenu(controller, popup) {
 	return changed;
 }
 
+/** 命令候选行 → 原始 React 组件，只留在 Host 内部解析器；绝不写入行对象或快照（input-trigger 共用行投影）。 */
+function commandCandidateIcons(menuState) {
+	const icons = new Map();
+	const groups = isRecord(menuState) && Array.isArray(menuState.groups) ? menuState.groups : [];
+	for (const group of groups) {
+		if (!isRecord(group)) continue;
+		const source = typeof group.source === 'string' ? group.source : '';
+		const items = Array.isArray(group.items) ? group.items : [];
+		for (let index = 0; index < items.length; index += 1) {
+			const item = items[index];
+			if (!isRecord(item)) continue;
+			const name = typeof item.name === 'string' ? item.name : '';
+			if (name.length === 0) continue;
+			const icon = item.icon;
+			if (icon === undefined || icon === null || typeof icon === 'string'
+				|| typeof icon === 'number' || typeof icon === 'boolean') continue;
+			icons.set(commandCandidateId(source, index), { source, name, icon });
+		}
+	}
+	return icons;
+}
+/* R712/R719 · 单次命令菜单打开生命周期内的有界惰性图标解析：
+ *   · 每次打开只有一张按组件引用为唯一键的 records map，最多 COMMAND_ICON_MAX_RENDERS 项（含失败尝试）；
+ *     name/source 只用于同一拍 controller 快照的行身份核对，不再参与缓存分桶；
+ *   · 同一 icon 引用同批重复只占 1 个预算、只渲染 1 次；每次 flush ≤4、单张快照 iconData 总量 ≤ COMMAND_ICON_MAX_TOTAL；
+ *   · 底层 resolver 使用每个组件的稳定 id，主题颜色变化时仅按需失效并重渲染已着色项，不新增组件、不消耗预算；
+ *   · currentColor 按 --dsw-alias-menu-icon 着色；只输出 iconData；
+ *   · 关闭/弹出选项阶段/离开模式即释放 detached root 与全部缓存；候选为空/无图标不清空缓存（搜索恢复不重渲染）。 */
+const COMMAND_ICON_MAX_RENDERS = 24, COMMAND_ICON_MAX_TOTAL = 64 * 1024, COMMAND_ICON_MAX_ROWS = 128;
+let commandMenuIconState = null;
+function releaseCommandMenuIconState() {
+	const state = commandMenuIconState;
+	commandMenuIconState = null;
+	if (state === null) return;
+	try { state.resolver.release(); } catch (error) { /* 丢弃引用 */ }
+}
+/** rows 为 commandMenu.items 的候选行；icons 来自同一拍 controller.menu 的 commandCandidateIcons。返回 row.id → iconData。 */
+function resolveCommandMenuIcons(rows, icons, open) {
+	const resolved = new Map();
+	if (open !== true) {
+		releaseCommandMenuIconState();
+		return resolved;
+	}
+	if (!Array.isArray(rows) || rows.length === 0 || !(icons instanceof Map) || icons.size === 0) return resolved;
+	if (commandMenuIconState === null) {
+		commandMenuIconState = {
+			resolver: createFileActionIconResolver({ component: true }),
+			records: new Map(), nextId: 0
+		};
+	}
+	const state = commandMenuIconState;
+	const pending = [];
+	let color = null;
+	const limit = Math.min(rows.length, COMMAND_ICON_MAX_ROWS);
+	for (let rowIndex = 0; rowIndex < limit; rowIndex += 1) {
+		const row = rows[rowIndex];
+		if (!isRecord(row) || typeof row.name !== 'string' || row.name.length === 0 || typeof row.id !== 'string') continue;
+		const source = typeof row.source === 'string' ? row.source : '';
+		const entry = icons.get(row.id);
+		if (!isRecord(entry) || entry.name !== row.name || entry.source !== source) continue;
+		const icon = entry.icon;
+		if (color === null) color = String(fileActionIconColors(true).primary || '');
+		let record = state.records.get(icon);
+		if (record === undefined) {
+			if (state.records.size >= COMMAND_ICON_MAX_RENDERS) continue;
+			record = { id: 'cmd-icon:' + String(state.nextId), icon, data: '', tinted: false,
+				color, status: 'pending', ids: [row.id] };
+			state.nextId += 1;
+			state.records.set(icon, record);
+			pending.push(record);
+			continue;
+		}
+		if (record.status === 'pending') {
+			record.ids.push(row.id);
+			continue;
+		}
+		if (record.tinted === true && record.data.length > 0 && record.color !== color) {
+			state.resolver.invalidate(record.id);
+			record.status = 'pending';
+			record.color = color;
+			record.ids = [row.id];
+			pending.push(record);
+			continue;
+		}
+		if (record.data.length > 0) resolved.set(row.id, record.data);
+	}
+	for (let offset = 0; offset < pending.length; ) {
+		const batch = pending.slice(offset, offset + FILE_ACTION_ICON_BATCH);
+		offset += batch.length;
+		const items = batch.map((record) => ({ id: record.id }));
+		const actions = new Map();
+		batch.forEach((record, index) => { actions.set(items[index].id, record); });
+		try { state.resolver.resolve(items, actions); }
+		catch (error) { for (const item of items) delete item.iconData; }
+		batch.forEach((record, index) => {
+			const data = typeof items[index].iconData === 'string' ? items[index].iconData : '';
+			const ok = data.length > 0 && data.length <= FILE_ACTION_ICON_MAX_DATA && data.startsWith(FILE_ACTION_ICON_PREFIX);
+			const tinted = ok && state.resolver.tone(record.id) === 'currentColor';
+			record.data = ok ? data : '';
+			record.tinted = tinted;
+			if (!tinted) record.color = '';
+			record.status = 'done';
+			if (ok) for (const id of record.ids) resolved.set(id, data);
+			record.ids = [];
+		});
+	}
+	const bounded = new Map();
+	let total = 0;
+	for (let index = 0; index < limit; index += 1) {
+		const row = rows[index];
+		const data = isRecord(row) && typeof row.id === 'string' ? resolved.get(row.id) : undefined;
+		if (typeof data !== 'string' || data.length === 0 || total + data.length > COMMAND_ICON_MAX_TOTAL) continue;
+		total += data.length;
+		bounded.set(row.id, data);
+	}
+	return bounded;
+}
 /** command-menu 快照：沿用 surface 形状，`menuItems` 字段与 native-menu 一致。 */
 function commandMenuSnapshot() {
 	// 选中之后原版效果的可见性只能从 DOM 现读；原生只在本面存活期间轮询，
@@ -8252,6 +8370,29 @@ function commandMenuSnapshot() {
 	const consumePending = commandMenu.commandDraftKind.length === 0
 		&& commandMenu.pendingConsumeName.length > 0
 		&& commandMenu.closeRequested === true;
+	const iconOpen = commandMenu.stage === 'candidate' && commandMenu.menuOpen === true
+		&& commandMenu.closeRequested !== true;
+	const iconState = iconOpen && activeCommandController !== null ? storeSnapshot(activeCommandController.menu) : null;
+	const resolvedIcons = resolveCommandMenuIcons(iconOpen ? commandMenu.items : [],
+		iconOpen && iconState !== null ? commandCandidateIcons(iconState) : new Map(), iconOpen);
+	const menuItems = commandMenu.items.map((row) => {
+		const item = {
+			id: row.id,
+			parentId: '',
+			label: row.label,
+			commandId: row.name,
+			detail: row.detail,
+			disabled: row.disabled,
+			checked: row.checked,
+			separatorBefore: row.separatorBefore,
+			hasChildren: false,
+			iconKey: row.iconKey,
+			danger: row.danger
+		};
+		const iconData = resolvedIcons.get(row.id);
+		if (typeof iconData === 'string') item.iconData = iconData;
+		return item;
+	});
 	return {
 		mode: MODE_COMMAND_MENU,
 		ready: commandMenu.ready === true,
@@ -8268,19 +8409,7 @@ function commandMenuSnapshot() {
 		menuOpen: commandMenu.menuOpen === true,
 		overlayVisible: commandMenu.overlayVisible === true,
 		overlayInteractive: commandMenu.overlayInteractive === true,
-		menuItems: commandMenu.items.map((row) => ({
-			id: row.id,
-			parentId: '',
-			label: row.label,
-			commandId: row.name,
-			detail: row.detail,
-			disabled: row.disabled,
-			checked: row.checked,
-			separatorBefore: row.separatorBefore,
-			hasChildren: false,
-			iconKey: row.iconKey,
-			danger: row.danger
-		})),
+		menuItems,
 		confirming: commandMenu.stage === 'confirm',
 		confirmTitle: commandMenu.confirmTitle,
 		confirmDescription: commandMenu.confirmDescription,
@@ -9887,6 +10016,7 @@ function applyConversationViewsMode(ctx) {
  */
 function applyCommandMenuMode(ctx) {
 	activeMode = MODE_COMMAND_MENU;
+	releaseCommandMenuIconState();
 	commandMenu.sessionId = readSessionId();
 	commandMenu.opened = false;
 	commandMenu.picked = false;
@@ -10111,6 +10241,7 @@ function applyCommandMenuMode(ctx) {
 			commandMenu.pendingConsumeName = '';
 			commandMenu.overlayVisible = false;
 			commandMenu.overlayInteractive = false;
+			releaseCommandMenuIconState();
 			removeStyles();
 		};
 	}, PKG + ': native command menu entry');
@@ -12251,7 +12382,7 @@ const FILE_ACTION_ICON_ATTRS = new Set(('viewbox width height fill stroke stroke
 const FILE_ACTION_ICON_COLOR = /^(?:#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
 const FILE_ACTION_ICON_UNSAFE = /url\s*\(|(?:https?|ftp|file|blob|data|javascript)\s*:|@import|:\/\/|(?:^|[\s("'])\/\/|\\/i;
 
-function fileActionIconColors() {
+function fileActionIconColors(menuIcon) {
 	let rootStyle = null, bodyStyle = null;
 	try {
 		if (typeof getComputedStyle === 'function' && document?.documentElement) rootStyle = getComputedStyle(document.documentElement);
@@ -12269,8 +12400,8 @@ function fileActionIconColors() {
 		}
 		return '';
 	};
-	const primaryToken = pickToken('--dsw-alias-label-primary');
-	const tertiaryToken = pickToken('--dsw-alias-label-tertiary');
+	const primaryToken = pickToken(menuIcon === true ? '--dsw-alias-menu-icon' : '--dsw-alias-label-primary');
+	const tertiaryToken = menuIcon === true ? primaryToken : pickToken('--dsw-alias-label-tertiary');
 	let fallbackColor = '';
 	try { if (rootStyle && typeof rootStyle.color === 'string') fallbackColor = rootStyle.color.trim(); } catch (error) { /* 无 fallback */ }
 	if (!FILE_ACTION_ICON_COLOR.test(fallbackColor)) {
@@ -12299,9 +12430,78 @@ function fileActionIconEncode(xml) {
 	const data = FILE_ACTION_ICON_PREFIX + btoa(binary);
 	return data.length <= FILE_ACTION_ICON_MAX_DATA ? data : '';
 }
-function fileActionIconData(svg) {
+/* R733: command-menu productIcon resolves only the real frozen ICON_SYMBOLS exported by the loaded primitives module.
+ * The official SVG text is parsed by DOMParser in an inert XML document, then the existing fileActionIconData whitelist sanitizes it.
+ * No page DOM/sprite lookup, no copied artwork table, no custom SVG string/attribute allowance. */
+const STOCK_PRODUCT_ICON_SYMBOL = /^dsw-icon-[a-z0-9-]+-(?:regular|medium)$/;
+let stockProductIconSymbols;
+function readStockProductIconSymbols() {
+	try {
+		if (typeof require !== 'function') return null;
+		const primitives = require('@deepseek-ai/dsh-client-ui-primitives');
+		const symbols = primitives !== null && (typeof primitives === 'object' || typeof primitives === 'function')
+			? primitives.ICON_SYMBOLS : null;
+		return symbols !== null && typeof symbols === 'object' && Object.isFrozen(symbols) ? symbols : null;
+	} catch (error) { return null; }
+}
+function loadStockProductIconSymbols() {
+	if (stockProductIconSymbols !== undefined) return stockProductIconSymbols;
+	const symbols = readStockProductIconSymbols();
+	if (symbols !== null) stockProductIconSymbols = symbols;
+	return symbols;
+}
+loadStockProductIconSymbols();
+function stockProductIconCleanSvg(svg) {
+	try {
+		if (!svg || svg.nodeType !== 1 || svg.namespaceURI !== FILE_ACTION_ICON_SVG_NS || svg.localName !== 'svg') return svg;
+		const attrs = svg.attributes;
+		let dataIcon = null;
+		for (let i = 0; i < attrs.length; i += 1) if (attrs[i].name === 'data-icon') dataIcon = attrs[i].value;
+		if (dataIcon === null) return svg;
+		if (!STOCK_PRODUCT_ICON_SYMBOL.test(dataIcon)) return null;
+		for (let i = 0; i < attrs.length; i += 1) {
+			const name = attrs[i].name;
+			if (name !== 'width' && name !== 'height' && name !== 'data-icon' && name !== 'aria-hidden' && name !== 'class') return null;
+		}
+		const width = svg.getAttribute('width');
+		const height = svg.getAttribute('height');
+		if (!/^\d{1,3}(?:\.\d{1,3})?$/.test(width || '') || !/^\d{1,3}(?:\.\d{1,3})?$/.test(height || '')) return null;
+		const w = Number(width), h = Number(height);
+		if (!(w > 0 && w <= 64 && h > 0 && h <= 64)) return null;
+		if (svg.getAttribute('aria-hidden') !== 'true') return null;
+		const children = svg.childNodes;
+		if (!children || children.length !== 1) return null;
+		const useEl = children[0];
+		if (!useEl || useEl.nodeType !== 1 || useEl.namespaceURI !== FILE_ACTION_ICON_SVG_NS || useEl.localName !== 'use') return null;
+		if (useEl.childNodes && useEl.childNodes.length !== 0) return null;
+		const useAttrs = useEl.attributes;
+		if (!useAttrs || useAttrs.length !== 1 || useAttrs[0].name !== 'href' || useAttrs[0].value !== '#' + dataIcon) return null;
+		if (useAttrs[0].namespaceURI) return null;
+		const symbols = loadStockProductIconSymbols();
+		if (symbols === null || !Object.prototype.hasOwnProperty.call(symbols, dataIcon)) return null;
+		const artwork = symbols[dataIcon];
+		if (typeof artwork !== 'string' || artwork.length === 0 || artwork.length > 8192
+			|| !/^<svg\s/.test(artwork) || !/<\/svg>$/.test(artwork) || /<[!?]|&/.test(artwork)) return null;
+		const Parser = globalThis.DOMParser;
+		if (typeof Parser !== 'function') return null;
+		const parsed = new Parser().parseFromString(artwork, 'image/svg+xml');
+		if (!parsed || typeof parsed.getElementsByTagName !== 'function'
+			|| parsed.getElementsByTagName('parsererror').length !== 0) return null;
+		const clean = parsed.documentElement;
+		if (!clean || clean.nodeType !== 1 || clean.namespaceURI !== FILE_ACTION_ICON_SVG_NS || clean.localName !== 'svg') return null;
+		clean.setAttribute('width', width);
+		clean.setAttribute('height', height);
+		return clean;
+	} catch (error) { return svg; }
+}
+function fileActionIconData(svg, colors, allowStockProductIcon = false) {
 	try {
 		if (!svg || svg.nodeType !== 1 || svg.namespaceURI !== FILE_ACTION_ICON_SVG_NS || svg.localName !== 'svg') return null;
+		if (allowStockProductIcon) {
+			const normalizedSvg = stockProductIconCleanSvg(svg);
+			if (normalizedSvg === null) return null;
+			svg = normalizedSvg;
+		}
 		const stack = [svg];
 		for (let count = 0; stack.length > 0; ) {
 			const node = stack.pop();
@@ -12325,7 +12525,7 @@ function fileActionIconData(svg) {
 			const data = fileActionIconEncode(xml);
 			return data ? { data, idleData: data, hoverData: '', tinted: false } : null;
 		}
-		const palette = fileActionIconColors();
+		const palette = colors || fileActionIconColors();
 		const primary = palette.primary || palette.tertiary;
 		const tertiary = palette.tertiary || palette.primary;
 		const data = fileActionIconEncode(fileActionIconTint(xml, primary));
@@ -12342,18 +12542,20 @@ function loadFileActionIconRuntime() {
 		if (!React || typeof React.createElement !== 'function' || typeof React.Component !== 'function'
 			|| typeof createRoot !== 'function' || typeof flushSync !== 'function') return null;
 		const Host = props => React.createElement(React.Fragment, null,
-			typeof props.icon === 'function' ? props.icon(FILE_ACTION_ICON_SIZE) : props.icon);
+			props.component === true ? React.createElement(props.icon, { size: FILE_ACTION_ICON_SIZE })
+				: typeof props.icon === 'function' ? props.icon(FILE_ACTION_ICON_SIZE) : props.icon);
 		class Boundary extends React.Component {
 			state = { failed: false };
 			static getDerivedStateFromError() { return { failed: true }; }
 			componentDidCatch() {}
-			render() { return this.state.failed ? null : React.createElement(Host, { icon: this.props.icon }); }
+			render() { return this.state.failed ? null : React.createElement(Host, { icon: this.props.icon, component: this.props.component }); }
 		}
 		return { React, createRoot, flushSync, Boundary };
 	} catch (error) { return null; }
 }
 /** 单个 file-actions 菜单生命周期：一个严格 detached 的惰性 root、小批渲染、按动作缓存。 */
-function createFileActionIconResolver() {
+function createFileActionIconResolver(options) {
+	const componentMode = options !== null && typeof options === 'object' && options.component === true;
 	let runtime, root = null, container = null, sequence = 0, released = false;
 	const cache = new Map();
 	const dispose = unmount => {
@@ -12383,13 +12585,15 @@ function createFileActionIconResolver() {
 		try {
 			sequence += 1;
 			const children = entries.map((entry, index) => active.React.createElement('div',
-				{ key: sequence + ':' + index }, active.React.createElement(active.Boundary, { icon: entry.icon })));
+				{ key: sequence + ':' + index }, active.React.createElement(active.Boundary, { icon: entry.icon, component: componentMode })));
 			active.flushSync(() => root.render(active.React.createElement(active.React.Fragment, null, children)));
 			const wrappers = Array.from(container.childNodes || container.children || []);
 			entries.forEach((entry, index) => {
 				const wrapper = wrappers[index];
 				const svg = wrapper && wrapper.childNodes && wrapper.childNodes.length === 1 ? wrapper.childNodes[0] : null;
-				if (svg && svg.nodeType === 1 && svg.namespaceURI === FILE_ACTION_ICON_SVG_NS) result[index] = fileActionIconData(svg);
+				if (svg && svg.nodeType === 1 && svg.namespaceURI === FILE_ACTION_ICON_SVG_NS) {
+					result[index] = fileActionIconData(svg, componentMode ? fileActionIconColors(true) : undefined, componentMode);
+				}
 			});
 		} catch (error) { broken = true; }
 		try { if (root) active.flushSync(() => root.render(null)); } catch (error) { broken = true; }
@@ -12445,6 +12649,10 @@ function createFileActionIconResolver() {
 			const cached = !released && typeof id === 'string' ? cache.get(id) : undefined;
 			if (!cached || !cached.data) return '';
 			return cached.tinted === true ? 'currentColor' : 'fixed';
+		},
+		invalidate(id) {
+			if (released || typeof id !== 'string') return;
+			cache.delete(id);
 		},
 		variants(id) {
 			const cached = !released && typeof id === 'string' ? cache.get(id) : undefined;

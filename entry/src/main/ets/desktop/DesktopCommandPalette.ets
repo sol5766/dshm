@@ -8,6 +8,7 @@ import type { DesktopModelFailure } from './DesktopModelCatalog';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_RADIUS_XS } from './DesktopSurfaceTokens';
 import { desktopFocusBox } from './DesktopFocus';
+import { DesktopPluginArtwork, desktopPluginArtworkKey } from './DesktopPluginArtwork';
 
 /** 本文件局部排版常量：platform/appstate 无等值绝对行高与 8 号徽标 token，锁定原像素值。 */
 const PALETTE_FONT_BADGE: number = 8;
@@ -40,6 +41,7 @@ export interface DesktopPaletteRow {
   alias?: string;
   checked?: boolean;
   icon?: Resource;
+  iconData?: string;
   drill?: boolean;
   userOnly?: boolean;
   groupLabel?: string;
@@ -699,6 +701,10 @@ export struct DesktopCommandPalette {
             if (row.icon !== undefined) {
               Image(row.icon).width(14).height(14).supportSvg2(true).draggable(false)
                 .colorFilter($r('app.color.desktop_menu_icon')).accessibilityLevel('no')
+            } else if (row.iconData !== undefined && row.iconData.length > 0) {
+              DesktopPluginArtwork({ icon: row.iconData, artworkSize: 14, allowFallback: false,
+                fallbackIcon: $r('app.media.dsh_plugin_pinwheel_outline'),
+                fallbackTint: $r('app.color.desktop_menu_icon') })
             }
             Text(row.title).fontSize(Fs.COMPACT).lineHeight(PALETTE_LINE_COMPACT)
               .fontColor($r('app.color.desktop_surface_label_primary')).maxLines(1)
@@ -758,7 +764,7 @@ export struct DesktopCommandPalette {
         .padding(this.optionPadding()).borderRadius(Radius.M)
         .focusBox(this.optionFocusBox(row, index)).focusOnTouch(false)
         .enabled(row.disabled !== true).focusable(row.disabled !== true)
-        .opacity(row.disabled === true ? 0.4 : 1)
+        // R745：系统 disabled 已降低不透明度，禁止再叠乘 opacity（双重灰化）
         .accessibilitySelected(this.highlight === index && row.disabled !== true)
         .backgroundColor(this.highlight === index && row.disabled !== true ?
           $r('app.color.desktop_surface_hover') : Color.Transparent)
@@ -936,8 +942,9 @@ export struct DesktopCommandPalette {
               }
             }, (row: DesktopPaletteRow, index: number): string => index + ':' + row.id + ':' + this.resourceKey(row.title) + ':' +
               row.section + ':' + this.textValue(row.detail) + ':' + row.userOnly + ':' + (row.alias ?? '') + ':' +
-              (row.checked === true ? '1' : '0') + ':' + (row.groupLabel ?? '') + ':' + (row.groupId ?? '') + ':' +
-              this.badgeKey(row.badge) + ':' + this.iconKey(row.icon) + ':' +
+              (row.checked === true ? '1' : '0') + ':' + (row.disabled === true ? '1' : '0') + ':' +
+              (row.drill === true ? '1' : '0') + ':' + (row.groupLabel ?? '') + ':' + (row.groupId ?? '') + ':' +
+              this.badgeKey(row.badge) + ':' + this.iconKey(row.icon) + ':' + desktopPluginArtworkKey(row.iconData) + ':' +
               (index > 0 ? (this.rows[index - 1].section + '|' + (this.rows[index - 1].groupLabel ?? '') + '|' +
                 (this.rows[index - 1].groupId ?? '')) : '') + ':' +
               (this.launcher ? 'launcher' : 'slash'))

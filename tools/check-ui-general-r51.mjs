@@ -171,8 +171,12 @@ export function evaluate(overrides = new Map()) {
   if (permPads < 1) bad('PERM_ROW_PAD', '权限行缺 padding 16');
 
   // ── 按钮度量 / 焦点 / a11y 旧契约 ──
-  for (const [src, name] of [[perm, 'DesktopPermissionDefault'], [lang, 'DesktopLanguagePreference'], [theme, 'DesktopThemeSettings']]) {
-    need(src, /\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/, 'A11Y_FOCUSBOX', `${name} 缺 focusBox(desktopFocusBox()).focusOnTouch(false)`);
+  for (const [src, name, focusBox] of [
+    [perm, 'DesktopPermissionDefault', 'desktopFocusBox'],
+    [lang, 'DesktopLanguagePreference', 'desktopFocusBox'],
+    [theme, 'DesktopThemeSettings', 'outlineFocusBox']
+  ]) {
+    need(src, new RegExp(`\\.focusBox\\(${focusBox}\\(\\)\\)\\.focusOnTouch\\(false\\)`), 'A11Y_FOCUSBOX', `${name} 缺 focusBox(${focusBox}()).focusOnTouch(false)`);
     need(src, /Button\(\{ type: ButtonType\.Normal/, 'BTN_NORMAL', `${name} 按钮应为 ButtonType.Normal`);
   }
   need(perm, /Button\(\$r\('[^']+'\),\s*\{ type: ButtonType\.Normal, buttonStyle: ButtonStyleMode\.NORMAL \}\)[\s\S]{0,400}?\.height\(36\)\.borderRadius\(Radius\.M\)/, 'PERM_BTN_METRICS', '权限确认/取消按钮度量(h36/r12)回归');
@@ -226,6 +230,7 @@ function selfTest() {
   expectRed('lang-divider', 'LANG_ROW_DIVIDER', LANG, (s) => s.replace(".borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('app.color.desktop_hairline_l2'))", ".borderWidth({ bottom: this.divider ? 0.5 : 0 }).borderColor($r('sys.color.comp_divider'))"));
   expectRed('perm-btn-metrics', 'PERM_BTN_METRICS', PERM, (s) => s.replaceAll('.height(36).borderRadius(Radius.M)', '.height(40).borderRadius(Radius.M)'));
   expectRed('focusbox', 'A11Y_FOCUSBOX', LANG, (s) => s.replace(/\.focusBox\(desktopFocusBox\(\)\)\.focusOnTouch\(false\)/g, ''));
+  expectRed('theme-focusbox-anchor', 'A11Y_FOCUSBOX', THEME, (s) => s.replaceAll('.focusBox(outlineFocusBox()).focusOnTouch(false)', '.focusBox(desktopFocusBox()).focusOnTouch(false)'));
   expectRed('r41-residual', 'R41_RESIDUAL', SG, (s) => s.replace('Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL })', 'Button({ type: ButtonType.Capsule, buttonStyle: ButtonStyleMode.TEXTUAL })'));
   if (!ok) { console.error('FAIL R51-5 UI general gate self-test'); process.exit(1); }
   console.log('PASS R51-5 UI general gate self-test');

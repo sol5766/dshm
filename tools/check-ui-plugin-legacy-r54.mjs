@@ -80,7 +80,9 @@ export function judge(d) {
 
   // ── F11 Billing 选择器 ──────────────────────────────────────────────────
   const billingBuilder = slice(billing, 'private Billing(capability: string', '\n  @Builder\n  private WebCard');
-  const billingBtn = slice(billingBuilder, ".key('pluginSetting-' + capability + 'Billing')", '.type(ButtonType.Normal).fontSize(Fs.SECONDARY)');
+  // 结束锚点取按钮链之后的下一语句（R668 起按钮字号由 Fs.SECONDARY 改为 Fs.COMPACT，不锁尾部样式顺序）。
+  const billingBtn = slice(billingBuilder, ".key('pluginSetting-' + capability + 'Billing')",
+    "\n        if (desktopPluginBillingLocked(this.document(WEB_API_SETTINGS), capability) &&");
   need('BILLING', billing.includes('@State private billingHoverField: string = \'\';'),
     'Billing hover 状态字段 billingHoverField 未声明');
   need('BILLING', billing.includes('@State private billingFocusField: string = \'\';'),

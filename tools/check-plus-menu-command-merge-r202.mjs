@@ -48,6 +48,7 @@ const FILES = {
   workspace: 'entry/src/main/ets/pages/DesktopWorkspace.ets',
   client: 'hostcore/plugins/dshm-native-plugin-surface/lib/client.js',
   palette: 'entry/src/main/ets/desktop/DesktopCommandPalette.ets',
+  artwork: 'entry/src/main/ets/desktop/DesktopPluginArtwork.ets',
 };
 
 function loadSource(file) {
@@ -79,9 +80,147 @@ function launcherIconKeyCases(icons) {
   return cases;
 }
 
+/** 提取 ArkTS 片段并去掉轻量类型标注，供 Node 执行真实函数做行为断言。 */
+function stripArkTypes(source) {
+  return source
+    .replace(/^\s*export\s+/gm, '')
+    .replace(/^\s*private\s+/gm, '')
+    .replace(/\b([A-Za-z_$][\w$]*)\?\s*:/g, '$1:')
+    .replace(/:\s*(?:string\[\]|string|number|boolean|Resource|DesktopCommand\[\]|DesktopCommand|DesktopCommandContribution\[\]|DesktopCommandContribution|DesktopPaletteRow|DesktopPluginComponentSearchFactory|DesktopPluginComponentSearchKeys|Set<string>|'add'\s*\|\s*'command'|string\s*\|\s*undefined)(?=\s*(?:=>|[,)=;{]))/g, '');
+}
+
+function functionBody(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker);
+  const end = start < 0 ? -1 : source.indexOf(endMarker, start);
+  return start < 0 || end < 0 ? '' : source.slice(start, end);
+}
+
+/** 从真实源码提取 desktopCommandIconData 并按其常量执行：协议负例/边界直接测函数。 */
+function loadCommandIconDataFn(commands) {
+  const start = commands.indexOf('export function desktopCommandIconData(');
+  const end = start < 0 ? -1 : commands.indexOf('\n}', start);
+  const prefixMatch = commands.match(/DESKTOP_COMMAND_ICON_DATA_PREFIX: string = ('[^']*');/);
+  const maxMatch = commands.match(/DESKTOP_COMMAND_ICON_DATA_MAX_CHARS: number = ([0-9 *]+);/);
+  if (start < 0 || end < 0 || prefixMatch === null || maxMatch === null) return null;
+  try {
+    const prefix = Function('return ' + prefixMatch[1])();
+    const max = Function('return ' + maxMatch[1])();
+    const fn = stripArkTypes(commands.slice(start, end + 2));
+    return Function('DESKTOP_COMMAND_ICON_DATA_PREFIX', 'DESKTOP_COMMAND_ICON_DATA_MAX_CHARS',
+      'return (' + fn + ');')(prefix, max);
+  } catch (_) {
+    return null;
+  }
+}
+
+function commandIconDataCases(fn) {
+  const prefix = 'data:image/svg+xml;base64,';
+  const payload = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M1 1L13 13"/></svg>', 'utf8').toString('base64');
+  const valid = prefix + payload;
+  const maxValid = prefix + 'A'.repeat(12260);
+  const rows = [
+    ['undefined', undefined, ''],
+    ['remote url', 'https://evil.example/i.svg', ''],
+    ['local path', 'file:///tmp/i.svg', ''],
+    ['wrong mime', 'data:image/png;base64,AAAAAAAA', ''],
+    ['raw svg', '<svg/>', ''],
+    ['javascript', 'javascript:alert(1)', ''],
+    ['non-base64', prefix + 'A!AA', ''],
+    ['bad padding length', prefix + 'AAA', ''],
+    ['whitespace payload', prefix + 'AAAA ', ''],
+    ['empty payload', prefix, ''],
+    ['valid svg', valid, valid],
+    ['12 KiB boundary', maxValid, maxValid],
+    ['over limit', prefix + 'A'.repeat(12264), ''],
+    ['over limit unpadded', prefix + 'A'.repeat(12262), ''],
+  ];
+  return rows.map(([name, input, expected]) => {
+    let actual;
+    try { actual = fn(input); } catch (error) { actual = 'THREW:' + error.message; }
+    return { name, ok: actual === expected, actual, expected };
+  });
+}
+
+function loadCommandIconDataMethod(pane, desktopLauncherIcon, desktopLauncherIconKey, desktopCommandIconData) {
+  const start = pane.indexOf('private commandIconData(row: DesktopCommand): string {');
+  const end = start < 0 ? -1 : pane.indexOf('\n  }', start);
+  if (start < 0 || end < 0) return null;
+  try {
+    const src = stripArkTypes(pane.slice(start, end + 4)).trim()
+      .replace(/^commandIconData\s*\(/, 'function commandIconData(');
+    return Function('desktopLauncherIcon', 'desktopLauncherIconKey', 'desktopCommandIconData',
+      src + '\nreturn commandIconData;')(desktopLauncherIcon, desktopLauncherIconKey, desktopCommandIconData);
+  } catch (_) {
+    return null;
+  }
+}
+
+function loadContributionChoicesFn(pane) {
+  const start = pane.indexOf('private commandContributionChoices(): DesktopCommandContribution[] {');
+  const end = start < 0 ? -1 : pane.indexOf('\n  }', start);
+  if (start < 0 || end < 0) return null;
+  try {
+    const src = stripArkTypes(pane.slice(start, end + 4)).trim()
+      .replace(/^commandContributionChoices\s*\(/, 'function commandContributionChoices(');
+    return Function(src + '\nreturn commandContributionChoices;')();
+  } catch (_) {
+    return null;
+  }
+}
+
+function loadArtworkKeyFn(artwork) {
+  const start = artwork.indexOf('export function desktopPluginArtworkKey(');
+  const end = start < 0 ? -1 : artwork.indexOf('\n}', start);
+  if (start < 0 || end < 0) return null;
+  try {
+    const src = stripArkTypes(artwork.slice(start, end + 2)).trim()
+      .replace(/^desktopPluginArtworkKey\s*\(/, 'function desktopPluginArtworkKey(');
+    return Function('return (' + src + ');')();
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 载入候选门禁与行键的真实方法，按模式 / 阶段 / commandId 做合成行为断言。 */
+function loadCommandGateApi(surface, artworkKeyFn) {
+  const fileStart = surface.indexOf('  private fileActionsMode(): boolean {');
+  const fileEnd = fileStart < 0 ? -1 : surface.indexOf('\n  }', fileStart);
+  const start = surface.indexOf('  private commandMenuSurfaceMode(): boolean {');
+  const end = start < 0 ? -1 : surface.indexOf('  /** 仅单色描线模板图标叠加原生菜单着色', start);
+  if (fileStart < 0 || fileEnd < 0 || start < 0 || end < 0 || typeof artworkKeyFn !== 'function') return null;
+  try {
+    const src = (surface.slice(fileStart, fileEnd + 4) + '\n' + surface.slice(start, end))
+      .replace(/^\s*private\s+/gm, '')
+      .replace(/: DesktopNativePluginSnapshot\b/g, '')
+      .replace(/: DesktopNativePluginMenuItem\[\]/g, '')
+      .replace(/: DesktopNativePluginMenuItem\b/g, '')
+      .replace(/:\s*boolean\b/g, '')
+      .replace(/:\s*string\b/g, '');
+    const Gate = Function('desktopNativePluginSurfaceMode', 'DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU',
+      'DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS', 'DESKTOP_COMMAND_MENU_STAGE_CANDIDATE', 'desktopPluginArtworkKey',
+      '"use strict"; return class { ' + src + ' };')(
+      (mode) => mode, 'command-menu', 'file-actions', 'candidate', artworkKeyFn);
+    return new Gate();
+  } catch (_) {
+    return null;
+  }
+}
+
+function loadCommandCandidatesApi(commands) {
+  const start = commands.indexOf('export const PLUS_MENU_ADD_ROWS');
+  const end = start < 0 ? -1 : commands.indexOf('\nexport function observeDesktopCommand', start);
+  if (start < 0 || end < 0) return null;
+  try {
+    const src = stripArkTypes(commands.slice(start, end));
+    return Function(src + '\nreturn { commandCandidates, desktopPlusMenuSection, desktopPlusMenuOrderIndex };')();
+  } catch (_) {
+    return null;
+  }
+}
+
 function judge(sources) {
   const problems = [];
-  const { commands, pane, icons, surface, workspace, client, palette } = sources;
+  const { commands, pane, icons, surface, workspace, client, palette, artwork } = sources;
 
   // ── C1 分组名单与固定顺序（presentation.ts SECTION_ROWS） ────────────────────
   need(problems, 'C1',
@@ -252,12 +391,21 @@ function judge(sources) {
         !pane.includes('return desktopLauncherIcon(row.iconKey);'),
       '贡献行图标键未精确映射 ReferenceIconKind，或缺失/未知键未回落插件通用图标，或未知键被误配为内置图标');
   }
-  // ⑥ checked/disabled 透传；禁用行不可点选、不承接高亮。
+  // ⑥ checked/disabled 透传；禁用行不可点选、不承接高亮；行 key 含 disabled/drill 位与 artwork 短指纹。
   need(problems, 'C9',
     pane.includes('checked: row.checked === true,') &&
       pane.includes('disabled: row.disabled === true };') &&
-      pane.includes('if (row.disabled === true) { return; }'),
-    '贡献行 checked/disabled 未透传，或禁用行仍可点选');
+      pane.includes('if (row.disabled === true) { return; }') &&
+      palette.includes("(row.disabled === true ? '1' : '0')") &&
+      palette.includes("(row.drill === true ? '1' : '0')") &&
+      palette.includes('desktopPluginArtworkKey(row.iconData)') &&
+      !palette.includes('+ row.iconData +'),
+    '贡献行 checked/disabled 未透传，或禁用行仍可点选，或行 key 未含 disabled/drill 位/artwork 短指纹');
+  // ⑥b R745：禁用行只保留 enabled(false) 的 ArkUI 原生单层灰化；再叠 .opacity(0.4) 会双重变暗。
+  need(problems, 'C9',
+    palette.includes('.enabled(row.disabled !== true).focusable(row.disabled !== true)') &&
+      !palette.includes('.opacity(row.disabled === true ? 0.4 : 1)'),
+    '命令面板禁用行叠加 .opacity(0.4) 双重灰化：系统 disabled 已降低不透明度，不得再叠乘');
   // ⑦ 点选只走既有命令菜单表面 select 桥：rowId 随回调交父级，再经 command-menu 浮层既有
   //    inlineMenuAction → choose/select 通道；不新增桥方法、不合成 submit/text；会话归属与
   //    世代/stale 守卫留在表面既有校验。等待就绪后补一次 attempt，避免 Watch 早于 READY 丢失。
@@ -273,9 +421,9 @@ function judge(sources) {
       workspace.includes('this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU ?') &&
       workspace.includes('this.pluginCommandInlineAction : (this.pluginShellMode === DESKTOP_NATIVE_PLUGIN_MODE_FILE_ACTIONS ?') &&
       surface.includes('const actionMode: boolean = this.inlineActionMenuMode() ||') &&
-      surface.includes('(this.commandMenuMode() && this.commandMenuRowsReport);') &&
+      surface.includes('(this.commandMenuSurfaceMode() && this.commandMenuRowsReport);') &&
       surface.includes('this.emitInlineMenuRows(snapshot.menuItems);') &&
-      surface.includes('if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed &&') &&
+      surface.includes('if (this.commandMenuSurfaceMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed &&') &&
       surface.includes('this.inlineMenuActionChanged();'),
     '贡献行点选未路由既有命令菜单表面 select 桥，或隐藏读取面/命令菜单浮层未复用既有快照/动作通道');
   // ⑧ 隐藏读取面生命周期随面板开合：仅 commands 面板、当前会话、宿主兼容时挂载；
@@ -291,6 +439,257 @@ function judge(sources) {
     palette.includes("    if (section === 'skill' || section === 'group') {") &&
       palette.includes("      case 'command':\n      case 'group': return $r('app.string.desktop_palette_section_command');"),
     '查询过滤时的单组标题 group 未复用 groupTitle（11/15、padding 6 8、指令）样式');
+
+  // ── C11 R713 command 贡献行原版 SVG 镜像（Host 已着色）+ 禁用/drill 行键 ─────────
+  {
+    const iconDataFn = loadCommandIconDataFn(commands);
+    const dataOutcomes = iconDataFn === null ? [] : commandIconDataCases(iconDataFn);
+    need(problems, 'C11',
+      iconDataFn !== null && dataOutcomes.length > 0 && dataOutcomes.every((item) => item.ok),
+      'desktopCommandIconData 协议校验缺失或行为不符：仅接受 data:image/svg+xml;base64, + ≤12 KiB + 4 倍数 base64，非法/不可信路径返回空串');
+    need(problems, 'C11',
+      (commands.match(/iconData\?: string;/g) ?? []).length >= 2 &&
+        commands.includes('iconData: contribution.iconData,') &&
+        pane.includes('iconData: row.iconData') &&
+        pane.includes('iconData: item.iconData') &&
+        pane.includes('iconData: this.commandIconData(row),') &&
+        palette.includes('iconData?: string;'),
+      '贡献行 iconData 未从快照透传到候选与面板行');
+    const builtins = { goal: 'builtin:goal' };
+    const keys = { file: 'icon:file', session: 'icon:session' };
+    const pick = loadCommandIconDataMethod(pane, (kind) => builtins[kind], (key) => keys[key], iconDataFn);
+    const validSvg = 'data:image/svg+xml;base64,' +
+      Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M1 1L13 13"/></svg>', 'utf8').toString('base64');
+    const pickRows = [
+      ['contribution 已知 iconKey 优先于 iconData', { kind: 'contribution', iconKey: 'file', iconData: validSvg }, ''],
+      ['contribution 未知 iconKey 使用校验后的 iconData', { kind: 'contribution', iconKey: 'unknown', iconData: validSvg }, validSvg],
+      ['contribution 不可信路径被拒', { kind: 'contribution', iconKey: '', iconData: 'https://evil.example/a.svg' }, ''],
+      ['内置 kind 优先于 iconData', { kind: 'goal', iconData: validSvg }, ''],
+      ['非贡献已知 iconKey 优先于 iconData', { kind: 'host', iconKey: 'session', iconData: validSvg }, ''],
+      ['非贡献未知键使用校验后的 iconData', { kind: 'host', iconKey: 'other', iconData: validSvg }, validSvg],
+    ];
+    const pickCases = pickRows.map(([name, row, expected]) => {
+      let actual;
+      try { actual = pick === null ? 'NO_FN' : pick(row); } catch (error) { actual = 'THREW:' + error.message; }
+      return { name, ok: actual === expected, actual, expected };
+    });
+    need(problems, 'C11',
+      pick !== null && pickCases.every((item) => item.ok),
+      'commandIconData 优先级不符：内置/已知字符串键优先，其余仅用协议校验后的 Host 已着色 SVG，不可信路径回空');
+    const iconBody = functionBody(pane, 'private commandIcon(row: DesktopCommand)', 'private commandIconData(row: DesktopCommand)');
+    need(problems, 'C11',
+      iconBody.includes('if (this.commandIconData(row).length > 0) { return undefined; }') &&
+        iconBody.includes("return $r('app.media.dsh_plugin_pinwheel_outline');") &&
+        !iconBody.includes('desktopPluginIcon(row.iconData)'),
+      '贡献行 artwork 与回退优先级不符：有效 artwork 交 DesktopPluginArtwork，无图/非法回退 pinwheel');
+    const artworkKeyFn = loadArtworkKeyFn(artwork);
+    const longA = validSvg;
+    const longB = 'data:image/svg+xml;base64,' + 'A'.repeat(12260);
+    const keyA = artworkKeyFn === null ? '' : artworkKeyFn(longA);
+    const keyB = artworkKeyFn === null ? '' : artworkKeyFn(longB);
+    need(problems, 'C11',
+      artworkKeyFn !== null && keyA.length > 0 && keyA.length < 48 && keyA !== keyB && !keyA.includes('base64'),
+      'ForEach artwork 短指纹缺失或仍拼入长 data URI');
+    need(problems, 'C11',
+      !palette.includes('private artworkKey(') && !surface.includes('private artworkKey(') &&
+        (artwork.match(/export function desktopPluginArtworkKey\(/g) ?? []).length === 1 &&
+        palette.includes('desktopPluginArtworkKey(row.iconData)') &&
+        surface.includes('desktopPluginArtworkKey(item.iconData)') &&
+        !palette.includes('+ row.iconData') && !surface.includes('+ item.iconData'),
+      '两处重复 artworkKey 未收口到 DesktopPluginArtwork 单一短指纹 helper，或行键仍直接拼长 iconData');
+    need(problems, 'C11',
+      palette.includes("DesktopPluginArtwork({ icon: row.iconData, artworkSize: 14, allowFallback: false,") &&
+        palette.includes("fallbackIcon: $r('app.media.dsh_plugin_pinwheel_outline'),") &&
+        palette.includes("fallbackTint: $r('app.color.desktop_menu_icon') })") &&
+        !palette.includes('reuseDecoded') && !surface.includes('reuseDecoded') && !artwork.includes('reuseDecoded') &&
+        !palette.includes('tinted: true') && !/\btint:\s*\$r/.test(palette) &&
+        palette.includes("(row.disabled === true ? '1' : '0')") &&
+        palette.includes("(row.drill === true ? '1' : '0')") &&
+        palette.includes('desktopPluginArtworkKey(row.iconData)') &&
+        !palette.includes('+ row.iconData +'),
+      '命令面板未用 DesktopPluginArtwork 承载已着色 iconData（禁止重复 tint / 跨组件复用），或行 key 缺 disabled/drill/artwork 短指纹');
+    const buildStart = artwork.indexOf('build() {');
+    const buildText = buildStart < 0 ? '' : artwork.slice(buildStart);
+    const fallbackAt = buildText.indexOf('if (this.picture === undefined && this.fallbackIcon !== undefined) {');
+    const filterAt = buildText.indexOf('.colorFilter(this.fallbackTint)');
+    const elseAt = fallbackAt < 0 ? -1 : buildText.indexOf('} else {', fallbackAt);
+    need(problems, 'C11',
+      artwork.includes('@Prop fallbackIcon: Resource | undefined = undefined;') &&
+        artwork.includes('@Prop fallbackTint: ResourceColor = Color.Transparent;') &&
+        artwork.includes('return this.allowFallback || this.fallbackIcon !== undefined || this.picture !== undefined;') &&
+        artwork.includes('if (this.fallbackIcon !== undefined) { return this.fallbackIcon; }') &&
+        fallbackAt >= 0 && filterAt > fallbackAt && elseAt > filterAt &&
+        buildText.indexOf('.colorFilter(', filterAt + 1) < 0 &&
+        !artwork.includes('tinted: boolean') && !artwork.includes('@Prop tint:'),
+      'DesktopPluginArtwork 仅在等待/失败回退时按菜单色着色，已解码原图不得重复 tint');
+    const disappearStart = artwork.indexOf('aboutToDisappear(): void {');
+    const disappearEnd = disappearStart < 0 ? -1 : artwork.indexOf('\n  }', disappearStart);
+    const disappearBody = disappearStart < 0 || disappearEnd < 0 ? '' : artwork.slice(disappearStart, disappearEnd + 4);
+    const artworkNoCache = !artwork.includes('desktopArtworkDecodeCache') &&
+      !artwork.includes('ARTWORK_DECODE_CACHE_LIMIT') &&
+      !artwork.includes('DesktopArtworkDecodeEntry') &&
+      !artwork.includes('releaseArtworkEntry') &&
+      !artwork.includes('loadSharedArtwork') &&
+      !artwork.includes('sharedEntry') &&
+      !/\bnew Map\s*</.test(artwork) &&
+      disappearBody.includes('this.releasePicture();') &&
+      artwork.includes('const picture = this.picture;') &&
+      artwork.includes('picture?.release().catch((): void => {});') &&
+      artwork.includes('else { picture?.release().catch((): void => {}); }') &&
+      (artwork.match(/if \(!this\.active \|\| this\.generation !== generation\) \{ return undefined; \}/g) ?? []).length === 2;
+    need(problems, 'C11', artworkNoCache,
+      'DesktopPluginArtwork 仍含全局 PixelMap 缓存 / 跨组件复用，或未恢复 R713 按组件生命周期释放与 generation 守卫');
+    const surfaceHasIcon = surface.includes("const DESKTOP_COMMAND_MENU_STAGE_CANDIDATE: string = 'candidate';") &&
+      surface.includes("const DESKTOP_COMMAND_MENU_STAGE_OPTIONS: string = 'options';") &&
+      surface.includes("const DESKTOP_COMMAND_MENU_STAGE_CONFIRM: string = 'confirm';") &&
+      surface.includes('const commandMenuSurface: boolean = this.commandMenuSurfaceMode();') &&
+      surface.includes("const iconDataGate: string = this.fileActionsMode() ? '' : (commandMenuSurface ?") &&
+      surface.includes("' && value.stage === ' + JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CANDIDATE) + ' &&\\n' +") &&
+      surface.includes('typeof entry.commandId === "string" && entry.commandId.length > 0') &&
+      surface.includes('preparedMenuItem.iconData = rawIconData;') &&
+      (surface.match(/var rawIconData = entry\.iconData;/g) ?? []).length === 1 &&
+      surface.includes('const commandStageField: string = commandMenuSurface ?') &&
+      surface.includes('const commandStageAllowed: string =') &&
+      surface.includes('JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_OPTIONS)') &&
+      surface.includes('JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CONFIRM)') &&
+      surface.includes("const rawStage: string = getString(root, 'stage') ?? '';") &&
+      surface.includes('rawStage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE ||') &&
+      surface.includes('stage: stage, menuItems: menuItems') &&
+      surface.includes('private commandMenuSurfaceMode(): boolean {') &&
+      surface.includes('private commandCandidateRowIn(stage: string, item: DesktopNativePluginMenuItem): boolean {') &&
+      surface.includes('private commandCandidateRow(item: DesktopNativePluginMenuItem): boolean {') &&
+      surface.includes('private overlayMenuItems(snapshot: DesktopNativePluginSnapshot): DesktopNativePluginMenuItem[] {') &&
+      surface.includes('if (!this.commandMenuSurfaceMode()) { return snapshot.menuItems; }') &&
+      surface.includes('!this.commandCandidateRowIn(snapshot.stage, item)') &&
+      surface.includes('private commandCandidateRows(rows: DesktopNativePluginMenuItem[]): DesktopNativePluginMenuItem[] {') &&
+      surface.includes('this.commandMenuStage !== DESKTOP_COMMAND_MENU_STAGE_CANDIDATE') &&
+      surface.includes('if (this.commandCandidateRow(rows[i])) { candidates.push(rows[i]); }') &&
+      surface.includes('this.emitInlineMenuRows(this.commandCandidateRows(snapshot.menuItems));') &&
+      surface.includes('if (this.commandMenuSurfaceMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {') &&
+      !surface.includes('this.commandMenuMode() && this.commandMenuRowsReport') &&
+      surface.includes('fallbackIcon: this.commandCandidateRow(item) ? $r(\'app.media.dsh_plugin_pinwheel_outline\') : undefined,') &&
+      surface.includes('} else if (this.commandCandidateRow(item)) {') &&
+      !surface.includes('} else if (this.commandMenuMode() && !this.fileActionsMode()) {') &&
+      surface.includes("(item.disabled ? '1' : '0')") && surface.includes("(item.checked ? '1' : '0')") &&
+      surface.includes('private menuRowForEachKey(item: DesktopNativePluginMenuItem): string {') &&
+      surface.includes("const artworkKey: string = this.menuRowUsesIconData(item) ? desktopPluginArtworkKey(item.iconData) : '';") &&
+      surface.includes("(item: DesktopNativePluginMenuItem): string => this.menuRowForEachKey(item)") &&
+      !surface.includes('reuseDecoded') &&
+      !surface.includes("item.id + ':' + this.artworkKey(item.iconData)");
+    const gateApi = loadCommandGateApi(surface, artworkKeyFn);
+    let gatesOk = false;
+    if (gateApi !== null) {
+      const makeItem = (over = {}) => ({
+        id: 'row', parentId: 'p', label: 'Row', shortcutLabel: '', commandId: 'build', detail: '',
+        disabled: false, checked: true, danger: false, separatorBefore: false, hasChildren: false,
+        iconKey: '', iconData: validSvg, ...over,
+      });
+      const candidate = makeItem({ id: 'candidate', commandId: 'Build' });
+      const noCommand = makeItem({ id: 'option-no-command', commandId: '', disabled: true });
+      const option = makeItem({ id: 'option', commandId: 'Build' });
+      gateApi.mode = 'command-menu';
+      gateApi.commandMenuStage = 'candidate';
+      const snapCandidate = { stage: 'candidate', menuItems: [candidate, noCommand] };
+      const kept = gateApi.overlayMenuItems(snapCandidate);
+      const candidateKept = kept.length === 2 && kept[0] === candidate && kept[0].iconData === validSvg;
+      const noCommandStripped = kept[1] !== noCommand && kept[1].iconData === undefined &&
+        kept[1].commandId === '' && kept[1].disabled === true;
+      const candidateRows = gateApi.commandCandidateRows([candidate, noCommand]);
+      const candRowsOk = candidateRows.length === 1 && candidateRows[0] === candidate;
+      const directGateOk = gateApi.commandCandidateRowIn('candidate', candidate) === true &&
+        gateApi.commandCandidateRowIn('options', candidate) === false &&
+        gateApi.commandCandidateRowIn('candidate', noCommand) === false;
+      gateApi.commandMenuStage = 'options';
+      const optionStripped = gateApi.overlayMenuItems({ stage: 'options', menuItems: [option] });
+      const optionsOk = optionStripped.length === 1 && optionStripped[0] !== option &&
+        optionStripped[0].iconData === undefined && gateApi.commandCandidateRows([option]).length === 0 &&
+        gateApi.menuRowUsesIconData(option) === false;
+      gateApi.commandMenuStage = 'confirm';
+      const confirmStripped = gateApi.overlayMenuItems({ stage: 'confirm', menuItems: [option] });
+      const confirmOk = confirmStripped.length === 1 && confirmStripped[0].iconData === undefined &&
+        gateApi.commandCandidateRows([option]).length === 0;
+      gateApi.mode = 'native-menu';
+      gateApi.commandMenuStage = 'candidate';
+      const nativeSnap = { stage: 'candidate', menuItems: [option] };
+      const nativeKept = gateApi.overlayMenuItems(nativeSnap);
+      const nativeOk = nativeKept === nativeSnap.menuItems && nativeKept[0].iconData === validSvg &&
+        gateApi.commandCandidateRows([option]).length === 0 && gateApi.commandCandidateRow(option) === false &&
+        gateApi.menuRowUsesIconData(option) === false;
+      gateApi.mode = 'file-actions';
+      gateApi.commandMenuStage = 'options';
+      const fileSnap = { stage: 'options', menuItems: [option] };
+      const fileKept = gateApi.overlayMenuItems(fileSnap);
+      const fileOk = fileKept === fileSnap.menuItems && fileKept[0].iconData === validSvg &&
+        gateApi.commandCandidateRow(option) === false && gateApi.menuRowUsesIconData(option) === true &&
+        gateApi.commandCandidateRows([option]).length === 0;
+      gateApi.mode = 'input-trigger-menu';
+      gateApi.commandMenuStage = 'candidate';
+      const otherKept = gateApi.overlayMenuItems(nativeSnap);
+      const otherOk = otherKept === nativeSnap.menuItems && otherKept[0].iconData === validSvg &&
+        gateApi.menuRowUsesIconData(option) === false && gateApi.commandCandidateRows([option]).length === 0;
+      gateApi.mode = 'command-menu';
+      gateApi.commandMenuStage = 'candidate';
+      const baseKey = gateApi.menuRowForEachKey(makeItem({}));
+      const disabledKey = gateApi.menuRowForEachKey(makeItem({ disabled: true }));
+      const checkedKey = gateApi.menuRowForEachKey(makeItem({ checked: false }));
+      const changedIconKey = gateApi.menuRowForEachKey(makeItem({ iconData: longB }));
+      gateApi.mode = 'native-menu';
+      const nativeKey = gateApi.menuRowForEachKey(makeItem({}));
+      const keysOk = baseKey !== disabledKey && baseKey !== checkedKey && baseKey !== changedIconKey &&
+        baseKey.includes(':0:1:1:') && !baseKey.includes('base64') && baseKey.length < 160 &&
+        !nativeKey.includes('base64') && nativeKey !== baseKey;
+      gatesOk = candidateKept && noCommandStripped && candRowsOk && directGateOk && optionsOk && confirmOk &&
+        nativeOk && fileOk && otherOk && keysOk;
+    }
+    need(problems, 'C11', gatesOk,
+      '候选门禁行为不符：仅 command-menu + candidate + commandId 保留图标/交接/回退，options/confirm 与非 command 模式不受影响；或行键缺 disabled/checked/短指纹');
+    const pathWired = pane.includes('mode: DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU, hiddenProbeSurface: true,') &&
+      pane.includes('commandMenuRowsReport: true,') &&
+      pane.includes('this.commandContributionRows = rows;') &&
+      pane.includes('this.commandContributionChoices())') &&
+      pane.includes('@State private commandContributionRows: DesktopNativePluginMenuItem[] = [];');
+    need(problems, 'C11', surfaceHasIcon && pathWired,
+      '真实路径 DesktopNativePluginSurface(command-menu)→commandContributionRows→commandContributionChoices 未贯通 iconData，或 stage/commandId 门禁、行键/生命周期释放缺失');
+    const choicesFn = loadContributionChoicesFn(pane);
+    const rows = [
+      { id: 'cmd:p:0', parentId: 'p', commandId: 'Build', label: 'Build', detail: 'b', iconKey: '', iconData: validSvg, disabled: false, checked: true },
+      { id: 'cmd:p:1', parentId: 'p', commandId: 'build', label: 'Build dup', detail: '', iconKey: '', iconData: longB, disabled: false, checked: false },
+      { id: 'cmd:p:2', parentId: 'p', commandId: '', label: '', detail: '', iconKey: '', iconData: validSvg, disabled: false, checked: false },
+      { id: 'cmd:p:3', parentId: 'p', commandId: '', label: 'Fallback', detail: '', iconKey: 'file', iconData: validSvg, disabled: true, checked: false },
+      { id: 'cmd:p:4', parentId: 'p', commandId: 'Alpha', label: 'Alpha', detail: '', iconKey: '', iconData: 'https://evil.example/a.svg', disabled: false, checked: false },
+    ];
+    const makeState = (over) => ({ sessionId: 's1', pluginCompatible: true, snapshot: { sessionId: 's1' }, commandContributionRows: rows, ...over });
+    const runChoices = (state) => { try { return choicesFn === null ? null : choicesFn.call(state); } catch (_) { return null; } };
+    const normal = runChoices(makeState({}));
+    const filtered = Array.isArray(normal) && normal.length === 3 &&
+      normal[0].rowId === 'cmd:p:0' && normal[0].name === 'Build' && normal[0].iconData === validSvg &&
+      normal[0].checked === true && normal[1].name === 'Fallback' && normal[1].disabled === true &&
+      normal[1].source === 'p' && normal[2].name === 'Alpha' && normal[2].iconData === 'https://evil.example/a.svg';
+    need(problems, 'C11',
+      choicesFn !== null && filtered &&
+        runChoices(makeState({ sessionId: '' })).length === 0 &&
+        runChoices(makeState({ pluginCompatible: false })).length === 0 &&
+        runChoices(makeState({ snapshot: { sessionId: 'other' } })).length === 0,
+      'commandContributionChoices 过滤/去重/透传行为不符（会话归属、兼容守卫、大小写去重、空名过滤、iconData/disabled/checked）');
+    const candidatesApi = loadCommandCandidatesApi(commands);
+    let merged = null;
+    if (candidatesApi !== null && Array.isArray(normal)) {
+      try {
+        merged = candidatesApi.commandCandidates([
+          { name: 'fallback', alias: 'fallback', label: 'fallback', description: '', kind: 'host', attachments: false },
+        ], '', true, undefined, normal);
+      } catch (_) {
+        merged = null;
+      }
+    }
+    need(problems, 'C11',
+      candidatesApi !== null && Array.isArray(merged) &&
+        merged.some((row) => row.name === 'Build' && row.kind === 'contribution' && row.iconData === validSvg) &&
+        !merged.some((row) => row.name.toLowerCase() === 'fallback' && row.kind === 'contribution') &&
+        merged.some((row) => row.name === 'fallback' && row.kind === 'host') &&
+        merged.some((row) => row.name === 'Alpha' && row.kind === 'contribution' && row.iconData === 'https://evil.example/a.svg'),
+      'commandCandidates 合并过滤/去重行为不符：目录同名忽略大小写保留目录行，贡献行 iconData 透传');
+  }
 
   return problems;
 }
@@ -414,6 +813,89 @@ function selfTestMutations(sources) {
   push('快照回传命令名/来源缺失', (src) => src.replace(
     'commandId: row.name,',
     'commandId: \'\','));
+
+  // ⑯ r710/r713：行 key 掉 disabled/drill 位或 artwork 短指纹：C9/C11 判红
+  push('命令行行 key 丢掉 disabled/drill 位', (src) => src.replace(
+    "(row.disabled === true ? '1' : '0') + ':' +\n              (row.drill === true ? '1' : '0')", ''));
+  push('命令行行 key 直接拼 iconData 长串', (src) => src.replace(
+    'desktopPluginArtworkKey(row.iconData)', 'row.iconData'));
+  push('菜单行 key 丢掉 disabled/checked 位', (src) => src.replace(
+    "(item.disabled ? '1' : '0') + ':' +\n      (item.checked ? '1' : '0')", ''));
+
+  // ⑯b R745：在 enabled/focusable 后重新插回显式 .opacity(0.4) 必须判红（双重灰化回归）。
+  push('命令行禁用态叠写 .opacity(0.4) 双重灰化', (src) => src.replace(
+    '        .enabled(row.disabled !== true).focusable(row.disabled !== true)\n',
+    '        .enabled(row.disabled !== true).focusable(row.disabled !== true)\n' +
+      '        .opacity(row.disabled === true ? 0.4 : 1)\n'));
+
+  // ⑰ R713 Host 已着色 SVG 镜像：透传/优先级/协议/回退/不重复 tint：C11 判红
+  push('贡献行 iconData 未透传到候选', (src) => src.replace(
+    '      iconData: contribution.iconData,\n', ''));
+  push('贡献行 iconData 未从快照回传', (src) => src.replace(
+    '        label: row.label, description: row.detail, iconKey: row.iconKey, iconData: row.iconData,',
+    '        label: row.label, description: row.detail, iconKey: row.iconKey,'));
+  push('面板行未写回 commandIconData', (src) => src.replace(
+    '          iconData: this.commandIconData(row),\n', ''));
+  push('iconData 协议放宽为任意 data URI', (src) => src.replace(
+    "!value.startsWith(DESKTOP_COMMAND_ICON_DATA_PREFIX)", "!value.startsWith('data:')"));
+  push('内置 kind 优先被原图旁路', (src) => src.replace(
+    "    if (desktopLauncherIcon(row.kind) !== undefined) { return ''; }\n", ''));
+  push('贡献行无图不再回退 pinwheel', (src) => src.replace(
+    "      return $r('app.media.dsh_plugin_pinwheel_outline');\n    }", "      return undefined;\n    }"));
+  push('贡献行 artwork 不再交 DesktopPluginArtwork', (src) => src.replace(
+    'DesktopPluginArtwork({ icon: row.iconData, artworkSize: 14, allowFallback: false,',
+    "DesktopPluginArtwork({ icon: '', artworkSize: 14, allowFallback: false,"));
+  push('回退分支对已解码原图重复 tint', (src) => src.replace(
+    'if (this.picture === undefined && this.fallbackIcon !== undefined) {',
+    'if (this.fallbackIcon !== undefined) {'));
+  push('command-menu 快照不再限定 candidate 阶段', (src) => src.replace(
+    "      ' && value.stage === ' + JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CANDIDATE) + ' &&\\n' +",
+    "      ' && ' +"));
+  push('stage 字段改为所有模式生成', (src) => src.replace(
+    'const commandStageField: string = commandMenuSurface ?',
+    'const commandStageField: string = true ?'));
+  push('stage 解析放宽任意值', (src) => src.replace(
+    'const stage: string = rawStage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE ||',
+    'const stage: string = true ||'));
+  push('候选行不再要求 commandId', (src) => src.replace(
+    'return this.commandMenuSurfaceMode() && stage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE &&\n      item.commandId.length > 0;',
+    'return this.commandMenuSurfaceMode() && stage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE;'));
+  push('非 command 模式也被候选剥离逻辑改写', (src) => src.replace(
+    'if (!this.commandMenuSurfaceMode()) { return snapshot.menuItems; }',
+    'if (this.fileActionsMode()) { return snapshot.menuItems; }'));
+  push('command 行内报告重新放宽到 file-actions', (src) => src.replace(
+    'if (this.commandMenuSurfaceMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {',
+    'if (this.commandMenuMode() && this.commandMenuRowsReport && !this.inlineMenuActionConsumed) {'));
+  push('iconData 校验在桥脚本中重复生成', (src) => src.replace(
+    'var rawIconData = entry.iconData;',
+    'var rawIconData = entry.iconData;\nvar rawIconData = entry.iconData;'));
+  push('command 回退泄漏到非候选行', (src) => src.replace(
+    "fallbackIcon: this.commandCandidateRow(item) ? $r('app.media.dsh_plugin_pinwheel_outline') : undefined,",
+    "fallbackIcon: this.commandMenuMode() && !this.fileActionsMode() ? $r('app.media.dsh_plugin_pinwheel_outline') : undefined,"));
+  push('菜单行禁用再启用不再换 ForEach key', (src) => src.replace(
+    "(item.disabled ? '1' : '0') + ':' +\n      (item.checked ? '1' : '0')", ''));
+  push('DesktopPluginArtwork 重新引入全局 PixelMap 缓存', (src) => src.replace(
+    'export struct DesktopPluginArtwork {',
+    'const desktopArtworkDecodeCache: Map<string, image.PixelMap> = new Map<string, image.PixelMap>();\nexport struct DesktopPluginArtwork {'));
+  push('DesktopPluginArtwork 恢复跨组件 reuseDecoded', (src) => src.replace(
+    '@State private failed: boolean = false;',
+    '@Prop reuseDecoded: boolean = false;\n  @State private failed: boolean = false;'));
+  push('菜单行图标重新传 reuseDecoded', (src) => src.replace(
+    "fallbackTint: $r('app.color.desktop_menu_icon') })",
+    "fallbackTint: $r('app.color.desktop_menu_icon'), reuseDecoded: true })"));
+  push('DesktopPluginArtwork 销毁不再释放 PixelMap', (src) => src.replace(
+    '    this.generation++;\n    this.releasePicture();\n  }',
+    '    this.generation++;\n  }'));
+  push('贡献行同名去重失效', (src) => src.replace(
+    'if (name.length === 0 || seen.has(key)) { continue; }',
+    'if (name.length === 0) { continue; }'));
+  push('贡献行空名过滤失效', (src) => src.replace(
+    'if (name.length === 0 || seen.has(key)) { continue; }',
+    'if (seen.has(key)) { continue; }'));
+  push('贡献行兼容守卫失效', (src) => src.replace(
+    '!this.pluginCompatible) {', 'false) {'));
+  push('commandCandidates 丢贡献行 iconData', (src) => src.replace(
+    '      iconData: contribution.iconData,\n', ''));
 
   const results = [];
   for (const mutation of mutations) {

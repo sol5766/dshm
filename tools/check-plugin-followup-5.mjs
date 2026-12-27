@@ -349,8 +349,9 @@ export function verifyAll(s) {
     ".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })",
     ".backgroundColor($r('app.color.desktop_surface_warn_tertiary'))",
     ".key('desktopPluginInstallApproveBuilds').width('100%').height(40).borderRadius(Radius.M)",
-    ".backgroundColor($r('app.color.desktop_surface_label_primary'))",
-    ".fontColor($r('app.color.desktop_surface_label_primary_foreground'))"
+    ".backgroundColor(this.primaryFill('approveBuilds',\n          this.installer.canApproveBuilds() && !this.installer.catalogChecking))",
+    ".fontColor($r('app.color.desktop_surface_label_primary_foreground'))",
+    "$r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary');"
   ]);
   need('VIS-build-approval-maintenance', s.maintenanceDialog, [
     ".key('desktopPluginMaintenanceBuildApproval').width('100%').alignItems(HorizontalAlign.Start)",
@@ -421,9 +422,10 @@ export function verifyAll(s) {
 
   // ---------- 视觉 #16 / D8-10 搜索指引链接 ----------
   need('D8-10-search-guide-link', s.settings, [
-    "Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22)",
+    "Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.CAPTION).lineHeight(18)",
     ".fontColor($r('app.color.desktop_state_business_primary'))",
-    '.decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })'
+    '.decoration({ type: this.searchGuideHovered ? TextDecorationType.Underline : TextDecorationType.None })',
+    ".key('pluginSettingWebSearchGuide').height(18)"
   ]);
   need('VIS-market-fact-link', s.factRow, [
     '@State private linkHovered: boolean = false;',
@@ -531,6 +533,8 @@ function selfTest() {
     ['G-15-maintenance-a11y', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".accessibilityGroup(true).accessibilityLevel('yes')", ''); }],
     ['G-15-maintenance-footer', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".key('desktopPluginMaintenanceConfirm').height(36)", ".key('desktopPluginMaintenanceConfirm').height(32)"); }],
     ['VIS-build-approval', (s) => { s.installDialog = s.installDialog.replace(".border({ width: 0.5, color: $r('app.color.desktop_state_warn_border') })", ".border({ width: 0.5, color: $r('sys.color.font_secondary') })"); }],
+    ['VIS-build-approval', (s) => { s.installDialog = s.installDialog.replace("this.primaryFill('approveBuilds',\n          this.installer.canApproveBuilds() && !this.installer.catalogChecking))", "$r('app.color.desktop_state_error_primary'))"); }],
+    ['VIS-build-approval', (s) => { s.installDialog = s.installDialog.replace("$r('app.color.desktop_approval_primary_hover') : $r('app.color.desktop_surface_label_primary');", "$r('app.color.desktop_state_error_primary') : $r('app.color.desktop_surface_label_primary');"); }],
     ['VIS-build-approval-maintenance', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace(".backgroundColor($r('app.color.desktop_surface_layer3'))", ''); }],
     ['VIS-result-detail', (s) => { s.maintenanceDialog = s.maintenanceDialog.replace('fontSize(12.5).lineHeight(18) // token-exempt: WebUI .versionSummarySub 12.5/18', 'fontSize(Fs.CAPTION)'); }],
     ['VIS-footer-buttons', (s) => { s.maintenanceDialog = s.maintenanceDialog.replaceAll('.backgroundColor(Color.Transparent).border({ width: 0.5, color: $r(\'app.color.desktop_hairline_l3\') })', ''); }],
@@ -545,6 +549,8 @@ function selfTest() {
         ".fontColor($r('sys.color.font_secondary')).backgroundColor($r('app.color.workspace_canvas'))\n            .padding({ left: 7, right: 7, top: 3, bottom: 3 }).borderRadius(Radius.PILL)");
     }],
     ['D8-10-search-guide-link', (s) => { s.settings = s.settings.replace(".fontColor($r('app.color.desktop_state_business_primary'))", ".fontColor($r('sys.color.brand'))"); }],
+    ['D8-10-search-guide-link', (s) => { s.settings = s.settings.replace("Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.CAPTION).lineHeight(18)", "Text($r('app.string.desktop_web_search_guide')).fontSize(Fs.COMPACT).lineHeight(22)"); }],
+    ['D8-10-search-guide-link', (s) => { s.settings = s.settings.replace(".key('pluginSettingWebSearchGuide').height(18)", ".key('pluginSettingWebSearchGuide').height(22)"); }],
     ['VIS-market-fact-link', (s) => { s.factRow = s.factRow.replace(".fontColor($r('app.color.desktop_state_business_primary'))", ".fontColor($r('sys.color.font_emphasize'))"); }],
     ['VIS-fact-row', (s) => { s.factRow = s.factRow.replace('@State private linkHovered: boolean = false;', ''); }],
     ['D8-09-source-secondary', (s) => { s.maintenanceDialog = s.maintenanceDialog.replaceAll("fontColor($r('sys.color.font_secondary')).copyOption", "fontColor($r('sys.color.font_primary')).copyOption"); }],

@@ -10631,7 +10631,7 @@ function nodeSnapshotParsers(source, bounds) {
   assert.equal(iconConstants.MAX_FILE_ACTION_ICON_DATA_CHARS, 12 * 1024,
     'file-action icon data must stay capped at 12 KiB on the native boundary');
   return runInNewContext(stripTypeScriptTypes(parser, { mode: 'strip' }), {
-    ...numeric, ...bounds, ...iconConstants,
+    ...numeric, ...bounds, ...iconConstants, ...commandStageConstantsOf(source),
     parseJson(text) { try { return JSON.parse(text); } catch { return undefined; } },
     getString: field('string'), getNumber: field('number'), getBoolean: field('boolean'),
     getRecord: (row, key) => {
@@ -10837,13 +10837,24 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
     assert.equal(Object.prototype.hasOwnProperty.call(placedMenu.menuItems[1], key), false,
       'invalid placement field must be dropped: ' + key);
   }
-  // R262 file-actions 可选 iconData：仅 base64 SVG data URI ≤12 KiB 可过桥；其它模式与非法值必须折叠省略。
+  // R713 command-menu 原图只在真实 candidate 阶段且 commandId 非空的候选行过桥；
+  // file-actions 保持原全行行为；其它阶段 / 空 id / 其它模式一律在脚本层剥离。
   const iconPrefix = 'data:image/svg+xml;base64,';
   const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1L15 15"/></svg>';
   const validIcon = iconPrefix + Buffer.from(iconSvg, 'utf8').toString('base64');
-  const iconPayload = (mode, iconData) => ({ mode, ready: true, menuOpen: true, sessionId: 's', selected: '/work/README.md',
+  const iconPayload = (mode, iconData, options = {}) => ({
+    mode, ready: true, menuOpen: true, sessionId: 's', selected: '/work/README.md',
     overlayVisible: false, overlayInteractive: false, error: '', closeRequested: false,
-    menuItems: [{ id: 'qa.icon', parentId: '', label: 'Icon', iconKey: '', iconData }] });
+    ...(options.stage !== undefined ? { stage: options.stage } : {}),
+    menuItems: [{
+      id: options.id ?? 'qa.icon', parentId: '', label: 'Icon', iconKey: '',
+      commandId: Object.prototype.hasOwnProperty.call(options, 'commandId') ? options.commandId : '',
+      disabled: options.disabled ?? false, iconData,
+    }],
+  });
+  const candidatePayload = (iconData, options = {}) => iconPayload('command-menu', iconData, {
+    stage: 'candidate', commandId: 'qa.command', ...options,
+  });
   const rawSnapshot = (mode, payload) => {
     surface.mode = mode;
     surface.sessionId = 's';
@@ -10854,26 +10865,103 @@ function checkNodeBridgeSnapshots(source, surface, bounds) {
       document: { querySelectorAll: () => [], querySelector: () => null },
     }, { timeout: 1000 });
   };
-  assert.equal(read('file-actions', iconPayload('file-actions', validIcon)).menuItems[0].iconData, validIcon,
-    'file-actions must carry a valid base64 SVG icon across the native bridge');
-  assert.ok(rawSnapshot('file-actions', iconPayload('file-actions', validIcon)).includes(validIcon));
+  // 原版 file-actions：保持全行图标行为，不依赖 command stage / commandId / disabled。
+  for (const options of [{}, { disabled: true, commandId: 'qa.command' }, { stage: 'options' }]) {
+    const parsed = read('file-actions', iconPayload('file-actions', validIcon, options));
+    assert.equal(parsed.menuItems[0].iconData, validIcon,
+      'file-actions must carry a valid base64 SVG icon across the native bridge: ' + JSON.stringify(options));
+    assert.ok(rawSnapshot('file-actions', iconPayload('file-actions', validIcon, options)).includes(validIcon));
+  }
   const maxIcon = iconPrefix + 'A'.repeat(12260);
   assert.equal(read('file-actions', iconPayload('file-actions', maxIcon)).menuItems[0].iconData, maxIcon,
     'the 12 KiB boundary icon must remain accepted');
-  for (const mode of ['native-menu', 'command-menu']) {
-    assert.equal(Object.hasOwn(read(mode, iconPayload(mode, validIcon)).menuItems[0], 'iconData'), false,
-      mode + ' must never project file-action iconData');
-    assert.ok(!rawSnapshot(mode, iconPayload(mode, validIcon)).includes(validIcon),
-      mode + ' snapshot script must strip file-action iconData');
+  // command-menu：真实候选（stage=candidate + commandId 非空）白名单透传。
+  const candidate = read('command-menu', candidatePayload(validIcon));
+  assert.equal(candidate.stage, 'candidate', 'command-menu bridge must project the candidate stage');
+  assert.equal(candidate.menuItems[0].commandId, 'qa.command');
+  assert.equal(candidate.menuItems[0].iconData, validIcon,
+    'command-menu candidate must carry a valid base64 SVG icon across the native bridge');
+  const rawCandidate = rawSnapshot('command-menu', candidatePayload(validIcon));
+  assert.ok(rawCandidate.includes(validIcon), 'command-menu snapshot script must project rendered candidate icons');
+  assert.equal(JSON.parse(rawCandidate).stage, 'candidate');
+  assert.equal(read('command-menu', candidatePayload(maxIcon)).menuItems[0].iconData, maxIcon,
+    'the 12 KiB boundary icon must remain accepted for command-menu candidates');
+  // 禁用候选仍是候选：图标保留，交互禁用由行模型处理；原图更新与回退都严格按同一条候选通道校验。
+  const disabledCandidate = read('command-menu', candidatePayload(validIcon, { disabled: true }));
+  assert.equal(disabledCandidate.menuItems[0].disabled, true);
+  assert.equal(disabledCandidate.menuItems[0].iconData, validIcon,
+    'a disabled command-menu candidate must keep its iconData');
+  const updatedIconSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 2L14 14"/></svg>';
+  const updatedIcon = iconPrefix + Buffer.from(updatedIconSvg, 'utf8').toString('base64');
+  assert.notEqual(updatedIcon, validIcon);
+  const updatedCandidate = read('command-menu', candidatePayload(updatedIcon));
+  assert.equal(updatedCandidate.menuItems[0].iconData, updatedIcon,
+    'command-menu candidate must reflect an updated original artwork');
+  assert.equal(read('command-menu', candidatePayload(validIcon)).menuItems[0].iconData, validIcon);
+  const missingCandidateIcon = candidatePayload(undefined);
+  delete missingCandidateIcon.menuItems[0].iconData;
+  const fallbackCandidate = read('command-menu', missingCandidateIcon);
+  assert.equal(Object.hasOwn(fallbackCandidate.menuItems[0], 'iconData'), false,
+    'a command-menu candidate without original artwork must fall back without iconData');
+  assert.ok(!rawSnapshot('command-menu', missingCandidateIcon).includes(updatedIcon),
+    'fallback candidate snapshot must not retain a stale original artwork');
+  // 空 commandId / 非字符串 commandId 的候选行不得携带图标。
+  for (const commandId of ['', undefined, null, 7]) {
+    const payload = candidatePayload(validIcon, { commandId });
+    const parsed = read('command-menu', payload);
+    assert.equal(Object.hasOwn(parsed.menuItems[0], 'iconData'), false,
+      'command-menu candidate with empty commandId must not project iconData: ' + String(commandId));
+    assert.ok(!rawSnapshot('command-menu', payload).includes(validIcon),
+      'command-menu snapshot script must strip iconData without a commandId: ' + String(commandId));
+  }
+  // popup 选项 / 审核确认 / 重试行（非 candidate 阶段）即使带 commandId 也必须剥离图标。
+  for (const stage of ['options', 'confirm']) {
+    const payload = candidatePayload(validIcon, { stage });
+    const parsed = read('command-menu', payload);
+    assert.equal(parsed.stage, stage, 'command-menu bridge must project the ' + stage + ' stage');
+    assert.equal(Object.hasOwn(parsed.menuItems[0], 'iconData'), false,
+      'command-menu ' + stage + ' rows must not project candidate iconData');
+    assert.ok(!rawSnapshot('command-menu', payload).includes(validIcon),
+      'command-menu ' + stage + ' snapshot script must strip candidate iconData');
+  }
+  for (const stage of ['retry', 'pending', '', undefined]) {
+    const payload = candidatePayload(validIcon, { stage });
+    const parsed = read('command-menu', payload);
+    assert.equal(parsed.stage, '', 'unknown command-menu stage must collapse to empty: ' + String(stage));
+    assert.equal(Object.hasOwn(parsed.menuItems[0], 'iconData'), false,
+      'command-menu non-candidate stage must strip iconData: ' + String(stage));
+    assert.ok(!rawSnapshot('command-menu', payload).includes(validIcon),
+      'command-menu non-candidate snapshot script must strip iconData: ' + String(stage));
+  }
+  // value.mode 必须本身就是 command-menu：仅 API / 容器 mode 匹配但 payload mode 不符时也要剥离。
+  for (const payloadMode of ['native-menu', 'file-actions', 'options-overlay', '']) {
+    const payload = candidatePayload(validIcon);
+    payload.mode = payloadMode;
+    assert.equal(Object.hasOwn(read('command-menu', payload).menuItems[0], 'iconData'), false,
+      'command-menu projection requires value.mode === command-menu, got ' + JSON.stringify(payloadMode));
+    assert.ok(!rawSnapshot('command-menu', payload).includes(validIcon),
+      'command-menu snapshot script must require value.mode === command-menu');
+  }
+  // 其它非菜单模式：即使载荷伪造 candidate / commandId 也不得透传图标。
+  for (const mode of ['native-menu', 'options-overlay', 'input-overlay', 'settings']) {
+    const payload = iconPayload(mode, validIcon, { stage: 'candidate', commandId: 'qa.command' });
+    assert.equal(Object.hasOwn(read(mode, payload).menuItems[0], 'iconData'), false,
+      mode + ' must never project menu iconData');
+    assert.ok(!rawSnapshot(mode, payload).includes(validIcon),
+      mode + ' snapshot script must strip menu iconData');
   }
   for (const bad of ['https://evil.example/icon.svg', 'data:image/png;base64,AAAA', iconSvg,
     'javascript:alert(1)', iconPrefix + 'A'.repeat(12264), iconPrefix + 'A'.repeat(12262), iconPrefix + 'A!AA',
     iconPrefix, 7, null]) {
-    const parsed = read('file-actions', iconPayload('file-actions', bad));
-    assert.equal(Object.hasOwn(parsed.menuItems[0], 'iconData'), false, 'native bridge must reject invalid iconData');
-    if (typeof bad === 'string' && bad.length > 0) {
-      assert.ok(!rawSnapshot('file-actions', iconPayload('file-actions', bad)).includes(bad),
-        'file-actions snapshot script must strip invalid iconData');
+    for (const [mode, payloadFor] of [['file-actions', iconData => iconPayload('file-actions', iconData)],
+      ['command-menu', iconData => candidatePayload(iconData)]]) {
+      const parsed = read(mode, payloadFor(bad));
+      assert.equal(Object.hasOwn(parsed.menuItems[0], 'iconData'), false,
+        mode + ' native bridge must reject invalid iconData');
+      if (typeof bad === 'string' && bad.length > 0) {
+        assert.ok(!rawSnapshot(mode, payloadFor(bad)).includes(bad),
+          mode + ' snapshot script must strip invalid iconData');
+      }
     }
   }
   checkUserSlotDimensions(read, source);
@@ -11012,6 +11100,8 @@ function snapshotSurfaceModel(source) {
   const helperPairs = [
     ['  private generalExtensionsMode(): boolean {', '\n  /** generalInline'],
     ['  private inlineMode(): boolean {', '\n  private inlineInteractive'],
+    ['  private commandMenuMode(): boolean {', '\n  private inputTriggerMode'],
+    ['  private commandMenuSurfaceMode(): boolean {', '\n  /** 只在 command-menu 的实际 candidate 阶段'],
     ['  private inputTriggerMode(): boolean {', '\n  private inputOverlayMode'],
     ['  private inputOverlayMode(): boolean {', '\n  private fileActionsMode'],
     ['  private fileActionsMode(): boolean {', '\n  /** 行内动作菜单'],
@@ -11051,7 +11141,7 @@ function snapshotSurfaceModel(source) {
   const SnapshotSurface = runInNewContext(stripTypeScriptTypes(
     `class InputOverlaySnapshotSurface {\n${fragments.join('\n')}\n}\nInputOverlaySnapshotSurface`, { mode: 'strip' }), {
       ...modeConstants,
-      ...numericConstants, ...fileActionIconConstants, STATE_READY: 'ready',
+      ...numericConstants, ...fileActionIconConstants, ...commandStageConstantsOf(source), STATE_READY: 'ready',
       DESKTOP_SIDEBAR_SLOT_IDS: sidebarSlotIds,
       desktopNativePluginSurfaceMode: nativeModeFunction(source),
     }, { timeout: 1000 });
@@ -12878,6 +12968,18 @@ function nativeModeFunction(source) {
   }, { timeout: 1000 });
 }
 
+function commandStageConstantsOf(source) {
+  const constants = Object.fromEntries([...source.matchAll(
+    /^const (DESKTOP_COMMAND_MENU_STAGE_[A-Z_]+): string = '([^']+)';$/gm,
+  )].map((match) => [match[1], match[2]]));
+  for (const name of ['DESKTOP_COMMAND_MENU_STAGE_CANDIDATE', 'DESKTOP_COMMAND_MENU_STAGE_OPTIONS',
+    'DESKTOP_COMMAND_MENU_STAGE_CONFIRM']) {
+    assert.ok(typeof constants[name] === 'string' && constants[name].length > 0,
+      'command-menu stage constant must stay explicit for replay: ' + name);
+  }
+  return constants;
+}
+
 function runNextTimer(timers) {
   const timer = timers.find((item) => !item.done);
   if (timer === undefined) return false;
@@ -14544,9 +14646,22 @@ function checkForgeReviewEntry(source, nativeSource, page) {
 function checkFileActionArtwork(source, surfaceSource = nativeSurface, pageSource = workspacePage) {
   const read = (name) => readFileSync(new URL('../entry/src/main/ets/desktop/' + name, import.meta.url), 'utf8');
   const filesPane = read('DesktopFilesPane.ets'), menuList = read('DesktopMenuList.ets'), artwork = read('DesktopPluginArtwork.ets');
-  // 网页半边：resolver 只在 file-actions 生命周期创建 / 解析 / 释放，且只在 detached inert host 渲染。
-  assert.equal((source.match(/\bcreateFileActionIconResolver\(\)/g) || []).length, 2,
-    'icon resolver must only be created inside applyFileActionsMode');
+  // 网页半边：factory 唯一；file-actions 保持无参生命周期；命令菜单按单次打开生命周期用组件模式复用同一工厂。
+  assert.equal((source.match(/\bfunction createFileActionIconResolver\(/g) || []).length, 1,
+    'icon resolver factory must stay single');
+  assert.equal((source.match(/\bcreateFileActionIconResolver\(\)/g) || []).length, 1,
+    'file-actions icon resolver must only be created inside applyFileActionsMode');
+  assert.equal((source.match(/\bcreateFileActionIconResolver\(\{ component: true \}\)/g) || []).length, 1,
+    'command menu must reuse the icon resolver factory in component mode');
+  assert.ok(source.includes('props.component === true ? React.createElement(props.icon, { size: FILE_ACTION_ICON_SIZE })'),
+    'command icons must render via React.createElement(icon, { size: 14 }), never by calling the component');
+  const commandIconStart = source.indexOf('function commandCandidateIcons(menuState) {');
+  const commandIconSource = commandIconStart >= 0
+    ? source.slice(commandIconStart, source.indexOf('/** command-menu 快照：', commandIconStart)) : '';
+  assert.ok(commandIconSource.includes('createFileActionIconResolver({ component: true })') &&
+    commandIconSource.includes('fileActionIconColors(true)') &&
+    !commandIconSource.includes('iconTone'),
+  'command icon lifecycle must own the resolver, tint with --dsw-alias-menu-icon and project iconData only');
   const applyStart = source.indexOf('function applyFileActionsMode(ctx) {');
   const applySource = source.slice(applyStart, source.indexOf('\nconst MODE_FILE_VIEWER', applyStart));
   assert.ok(applyStart >= 0 && applySource.includes('const iconResolver = createFileActionIconResolver();') &&
@@ -14580,12 +14695,13 @@ function checkFileActionArtwork(source, surfaceSource = nativeSurface, pageSourc
   assert.ok(artwork.includes('@Prop allowFallback: boolean = true;') &&
     artwork.includes('const sanitized = desktopPluginSvg(input);') &&
     artwork.includes('source = image.createImageSource(sanitized);') &&
-    artwork.includes('return this.allowFallback || this.picture !== undefined;'),
-  'SVG artwork must pass desktopPluginSvg and fallback-free rows must only show decoded pixels');
+    artwork.includes('@Prop fallbackIcon: Resource | undefined = undefined;') &&
+    artwork.includes('return this.allowFallback || this.fallbackIcon !== undefined || this.picture !== undefined;'),
+  'SVG artwork must pass desktopPluginSvg and fallback-free rows must only show decoded pixels or their explicit fallback');
 }
 
 /** R258 / R262 / R265 共用的小型页面 VM：假 DOM、假 React root、SVG 序列化与图标前景，不引入新框架。 */
-function createFileActionPageVm() {
+function createFileActionPageVm(options = {}) {
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
   const icon = { roots: [], unmounts: 0 };
@@ -14612,12 +14728,19 @@ function createFileActionPageVm() {
         return;
       }
       const instance = new type(props);
-      let output;
-      try { output = instance.render(); } catch (error) {
-        instance.state = { ...(instance.state || {}), ...(type.getDerivedStateFromError ? type.getDerivedStateFromError(error) : {}) };
-        output = instance.render();
+      if (typeof type.getDerivedStateFromError !== 'function') {
+        render(instance.render(), parent, ns);
+        return;
       }
-      render(output, parent, ns);
+      const fail = () => {
+        instance.state = { ...(instance.state || {}), ...type.getDerivedStateFromError(new Error('child')) };
+        try { render(instance.render(), parent, ns); } catch (ignored) { /* 边界自身失败保持空 */ }
+      };
+      let output;
+      try { output = instance.render(); } catch (error) { fail(); return; }
+      const scratch = { childNodes: [] };
+      try { render(output, scratch, ns); } catch (error) { fail(); return; }
+      for (const child of scratch.childNodes) parent.childNodes.push(child);
       return;
     }
     if (typeof type !== 'string') return;
@@ -14642,7 +14765,10 @@ function createFileActionPageVm() {
         if (element !== null && element !== undefined) render(element, host, HTML_NS);
       }, unmount: () => { icon.unmounts++; host.childNodes.length = 0; } };
     } }
-    : id === 'react-dom' ? { flushSync: (run) => run() } : undefined;
+    : id === 'react-dom' ? { flushSync: (run) => run() }
+      : id === '@deepseek-ai/dsh-client-ui-primitives' ? (options.stockRequireThrows === true
+        ? (() => { throw new Error('primitives unavailable'); })() : { ICON_SYMBOLS: options.stockIcons })
+      : undefined;
   const rootAttributes = new Map();
   const root = {
     setAttribute: (name, value) => rootAttributes.set(name, value),
@@ -14679,7 +14805,552 @@ function createFileActionPageVm() {
     addEventListener() {},
     removeEventListener() {},
   };
-  return { icon, moduleRequire, document, styles, XMLSerializer, h: React.createElement };
+  class DOMParser {
+    parseFromString(text, type) {
+      const doc = { nodeType: 9, childNodes: [], documentElement: null,
+        getElementsByTagName: (name) => {
+          const found = [];
+          const visit = (node) => {
+            for (const child of node.childNodes || []) {
+              if (child.nodeType === 1) { if (child.localName === name) found.push(child); visit(child); }
+            }
+          };
+          visit(doc); return found;
+        } };
+      const fail = () => {
+        const error = makeNode('parsererror', 'http://www.mozilla.org/newlayout/xml/parsererror.xml');
+        doc.childNodes = [error]; doc.documentElement = error; return doc;
+      };
+      if (type !== 'image/svg+xml' || typeof text !== 'string') return fail();
+      const attrList = (source) => {
+        const attrs = [];
+        const re = /\s+([A-Za-z_:][\w:.-]*)\s*=\s*"([^"]*)"/g;
+        let last = 0, match;
+        while ((match = re.exec(source))) {
+          if (source.slice(last, match.index).trim() !== '') return null;
+          attrs.push([match[1], match[2]]); last = re.lastIndex;
+        }
+        return source.slice(last).trim() === '' ? attrs : null;
+      };
+      const stack = [];
+      const tagRe = /<(\/?)([A-Za-z][\w:-]*)((?:"[^"]*"|[^>"])*?)(\/?)>|([^<]+)/g;
+      let match;
+      while ((match = tagRe.exec(text))) {
+        if (match[2] === undefined) { if ((match[5] || '').trim() !== '') return fail(); continue; }
+        const closing = match[1] === '/', tag = match[2], rawAttrs = match[3] || '', selfClose = match[4] === '/';
+        if (closing) {
+          const open = stack.pop();
+          if (!open || open.localName !== tag || rawAttrs.trim() !== '') return fail();
+          continue;
+        }
+        const attrs = attrList(rawAttrs);
+        if (attrs === null) return fail();
+        const node = makeNode(tag, SVG_NS);
+        for (const [name, value] of attrs) node.setAttribute(name, value);
+        const parent = stack[stack.length - 1] || doc;
+        parent.childNodes.push(node);
+        if (parent === doc) { if (doc.documentElement !== null) return fail(); doc.documentElement = node; }
+        if (!selfClose) stack.push(node);
+      }
+      return stack.length === 0 && doc.documentElement !== null ? doc : fail();
+    }
+  }
+  return { icon, moduleRequire, document, styles, XMLSerializer, DOMParser, h: React.createElement };
+}
+
+/**
+ * R712 命令菜单图标行为测试（Host 生产端离线 VM）：
+ *   · 组件只经真实 React.createElement(icon, { size: 14 }) 渲染，currentColor 用 --dsw-alias-menu-icon（不是 label-primary）；
+ *   · 协议只加 iconData（无 iconTone）；字符串 icon / 非法 SVG / 抛错组件 / 无图标都不产生 iconData；
+ *   · 单次菜单打开生命周期：按稳定 name 缓存、同一 icon 引用去重、轮询不重渲染、主题变化只重渲染着色项、
+ *     icon identity 变化刷新；单次快照按 4 个一批消化 6+ 图标；总渲染数与 iconData 总量有界；
+ *   · 关闭（含进入 options 阶段）与离开模式释放 detached root + 缓存，重开重建；input-trigger 行不泄漏组件也不渲染。
+ */
+function checkCommandMenuIcons(source) {
+  const vm = createFileActionPageVm();
+  const listeners = new Set();
+  const prefix = 'data:image/svg+xml;base64,';
+  const decode = (data) => Buffer.from(data.slice(prefix.length), 'base64').toString('utf8');
+  const theme = { color: '#112233', menuIcon: '#112233' };
+  const calls = [];
+  const glyph = (id, d, stroke = 'currentColor') => (props) => {
+    calls.push(id + ':' + props.size);
+    return vm.h('svg', { viewBox: '0 0 16 16' }, vm.h('path', { d, fill: 'none', stroke }));
+  };
+  class ClassGlyph {
+    constructor(props) { this.props = props; }
+    render() {
+      calls.push('class:' + this.props.size);
+      return vm.h('svg', { viewBox: '0 0 16 16' }, vm.h('path', { d: 'M13 13L14 14', fill: 'none', stroke: 'currentColor' }));
+    }
+  }
+  let menuState = { open: false, hit: null, generation: 0, groups: [], highlight: null };
+  const popupState = { open: false, command: null, status: 'pending', options: [], search: '',
+    searchLabels: null, active: 0, submitting: false, confirming: null, acknowledged: false, error: null };
+  const actx = { bail: () => { throw new Error('command-menu must not dispatch synthetic input'); }, get: () => undefined };
+  const fireMenu = () => { for (const run of Array.from(listeners)) run(); };
+  const setOpen = (open, items) => {
+    menuState = { open, hit: null, generation: 1,
+      groups: open ? [{ source: 'command', status: 'ready', items }] : [], highlight: null };
+    fireMenu();
+  };
+  const g1 = glyph('g1', 'M1 1L2 2'), g2 = glyph('g2', 'M3 3L4 4', '#445566'), shared = glyph('shared', 'M9 9L10 10');
+  const g5 = glyph('g5', 'M5 5L6 6'), g6 = glyph('g6', 'M6 6L7 7'), g7 = glyph('g7', 'M7 7L8 8'), g8 = glyph('g8', 'M8 8L9 9');
+  const initial = [
+    { name: 'alpha', label: 'Alpha', icon: g1 },
+    { name: 'fixed', label: 'Fixed', icon: g2 },
+    { name: 'string-key', label: 'String', icon: 'file' },
+    { name: 'unsafe', label: 'Unsafe', icon: () => vm.h('svg', { viewBox: '0 0 16 16',
+      fill: 'url(https://evil.example/a)' }, vm.h('path', { d: 'M0 0' })) },
+    { name: 'none', label: 'None' },
+    { name: 'goal', label: 'Goal', icon: shared },
+    { name: 'plan', label: 'Plan', icon: shared },
+    { name: 'ext-1', label: 'Ext 1', icon: g5 },
+    { name: 'ext-2', label: 'Ext 2', icon: g6 },
+    { name: 'ext-3', label: 'Ext 3', icon: g7 },
+    { name: 'ext-4', label: 'Ext 4', icon: g8 },
+    { name: 'broken', label: 'Broken', icon: () => { throw new Error('boom'); } },
+    { name: 'classy', label: 'Class', icon: ClassGlyph },
+  ];
+  const controller = {
+    menu: {
+      getSnapshot: () => menuState,
+      subscribe: (run) => { listeners.add(run); return () => { listeners.delete(run); }; },
+    },
+    toggleSource: (name) => { assert.equal(name, 'command'); setOpen(true, initial.slice()); },
+    pick: () => {},
+  };
+  const popup = { state: { getSnapshot: () => popupState, subscribe: () => () => {} } };
+  const state = boot(source, 'command-menu', {
+    globals: {
+      document: vm.document,
+      TextEncoder,
+      btoa: (input) => Buffer.from(input, 'binary').toString('base64'),
+      XMLSerializer: vm.XMLSerializer,
+      getComputedStyle: () => ({
+        color: theme.color,
+        getPropertyValue: (name) => (name === '--dsw-alias-menu-icon' ? theme.menuIcon
+          : name === '--dsw-alias-label-primary' ? '#999999' : ''),
+      }),
+      __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
+      __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+      setTimeout: () => -1,
+      clearTimeout() {},
+    },
+    ctx: {
+      get: (name) => name === 'sessions' ? { scope: () => actx }
+        : name === 'inputTriggers' ? { sessionOf: () => controller }
+          : name === 'commandUi' ? { popupFor: () => popup } : undefined,
+    },
+    moduleRequire: vm.moduleRequire,
+    querySelector: () => null,
+  });
+  const rowOf = (rows, commandId) => rows.find((row) => row.commandId === commandId);
+  const totalIconChars = (rows) => rows.reduce((sum, row) => sum + (typeof row.iconData === 'string' ? row.iconData.length : 0), 0);
+  let snapshot = state.api.snapshot();
+  let rows = snapshot.menuItems;
+  assert.equal(rows.length, initial.length, 'candidate rows must stay intact');
+  assert.equal(JSON.stringify(snapshot).includes('iconTone'), false, 'command protocol carries iconData only, no iconTone');
+  assert.ok(rows.every((row) => !Object.hasOwn(row, 'icon') && !Object.hasOwn(row, 'iconTone')),
+    'snapshot rows must not expose raw components or iconTone');
+  assert.ok(JSON.stringify(snapshot).includes('"iconData"'), 'snapshot must stay JSON serializable');
+  const alpha = rowOf(rows, 'alpha');
+  assert.ok(alpha && typeof alpha.iconData === 'string' && alpha.iconData.startsWith(prefix), 'React component icon must project iconData');
+  assert.ok(alpha.iconData.length <= 12 * 1024, 'single iconData must stay within 12 KiB');
+  const alphaXml = decode(alpha.iconData);
+  assert.ok(alphaXml.includes('M1 1L2 2') && alphaXml.includes('stroke="#112233"') && !/currentcolor/i.test(alphaXml),
+    'currentColor must resolve to the --dsw-alias-menu-icon token');
+  assert.equal(alphaXml.includes('#999999'), false, 'command icons must not use the file-action label-primary token');
+  const withData = rows.filter((row) => Object.hasOwn(row, 'iconData'));
+  // alpha/fixed/goal/plan/ext-1..4/classy = 9 行（共享组件两行只渲染一次，共 10 个不同组件：含 unsafe/broken）。
+  const renderable = ['alpha', 'fixed', 'goal', 'plan', 'ext-1', 'ext-2', 'ext-3', 'ext-4', 'classy'];
+  assert.deepEqual(renderable.filter((name) => !Object.hasOwn(rowOf(rows, name), 'iconData')), [],
+    'every renderable icon beyond a single 4-icon batch must be visible in one snapshot');
+  assert.equal(withData.length, 9);
+  assert.equal(new Set(rows.map((row) => row.commandId)).size, initial.length);
+  assert.ok(new Set(withData.map((row) => row.iconData)).size >= 8);
+  assert.equal(totalIconChars(rows) <= 64 * 1024, true, 'one snapshot must bound total iconData chars');
+  const sharedGoal = rowOf(rows, 'goal'), sharedPlan = rowOf(rows, 'plan');
+  assert.ok(sharedGoal.iconData && sharedGoal.iconData === sharedPlan.iconData, 'identical icon components must share one render');
+  assert.ok(calls.filter((entry) => entry === 'shared:14').length === 1, 'shared icon component renders once per lifecycle');
+  // 记账组件共 8 个（g1/g2/shared/g5..g8/ClassGlyph；unsafe 与 broken 不记账但同样只尝试一次）。
+  assert.ok(calls.length === 8 && calls.every((entry) => entry.endsWith(':14')),
+    'each distinct component renders once with MenuView size 14');
+  assert.ok(rowOf(rows, 'classy').iconData && decode(rowOf(rows, 'classy').iconData).includes('M13 13L14 14'),
+    'class components must render through React.createElement, never called directly');
+  const fixed = rowOf(rows, 'fixed');
+  assert.ok(decode(fixed.iconData).includes('M3 3L4 4') && decode(fixed.iconData).includes('stroke="#445566"'),
+    'fixed colors must stay untouched');
+  const stringKey = rowOf(rows, 'string-key');
+  assert.equal(stringKey.iconKey, 'file', 'string iconKey compatibility stays unchanged');
+  assert.equal(Object.hasOwn(stringKey, 'iconData'), false, 'string icon must never be rendered or executed');
+  for (const skip of ['unsafe', 'broken', 'none']) {
+    assert.equal(Object.hasOwn(rowOf(rows, skip), 'iconData'), false, skip + ' must fail closed without iconData');
+  }
+
+  // 轮询多次：缓存命中，不重新 render。
+  const afterFirst = calls.length;
+  for (let poll = 0; poll < 3; poll += 1) {
+    const again = state.api.snapshot();
+    assert.equal(rowOf(again.menuItems, 'alpha').iconData, alpha.iconData);
+  }
+  assert.equal(calls.length, afterFirst, 'polling a stable candidate list must not re-render icons');
+
+  // 搜索换序 / 裁剪：id 与数组索引变化但 name 稳定 ⇒ 全部缓存命中。
+  setOpen(true, [initial[8], initial[0], initial[10], initial[3]]);
+  snapshot = state.api.snapshot();
+  rows = snapshot.menuItems;
+  assert.equal(calls.length, afterFirst, 'cache must key on stable name, not array index or row id');
+  assert.equal(rowOf(rows, 'alpha').iconData, alpha.iconData);
+  assert.ok(rowOf(rows, 'ext-2') && decode(rowOf(rows, 'ext-2').iconData).includes('M6 6L7 7'));
+  assert.equal(Object.hasOwn(rowOf(rows, 'unsafe'), 'iconData'), false);
+
+  // 搜索新增一个不同组件：只渲染这个新组件。
+  const gNew = glyph('gnew', 'M2 2L3 3');
+  setOpen(true, [initial[0], { name: 'ext-new', label: 'Ext New', icon: gNew }]);
+  snapshot = state.api.snapshot();
+  assert.equal(calls.length, afterFirst + 1, 'only the new component may render during search');
+  assert.equal(calls[calls.length - 1], 'gnew:14');
+  assert.ok(decode(rowOf(snapshot.menuItems, 'ext-new').iconData).includes('M2 2L3 3'));
+  assert.equal(rowOf(snapshot.menuItems, 'alpha').iconData, alpha.iconData, 'cached iconData must be shared with new row objects');
+
+  // 主题 token 变化：只重渲染着色项，固定色项不重渲染；同主题再轮询不重渲染。
+  theme.menuIcon = '#AABBCC';
+  const beforeTheme = calls.length;
+  snapshot = state.api.snapshot();
+  assert.equal(calls.length, beforeTheme + 2, 'theme change must re-render only tinted icons');
+  assert.ok(decode(rowOf(snapshot.menuItems, 'alpha').iconData).includes('stroke="#AABBCC"'));
+  assert.ok(decode(rowOf(snapshot.menuItems, 'ext-new').iconData).includes('stroke="#AABBCC"'));
+  state.api.snapshot();
+  assert.equal(calls.length, beforeTheme + 2, 'stable theme must use the tone cache');
+  setOpen(true, [initial[1], initial[0]]);
+  const beforeMixed = calls.length;
+  snapshot = state.api.snapshot();
+  assert.equal(calls.length, beforeMixed, 'fixed and already re-tinted entries must stay cached');
+  assert.ok(decode(rowOf(snapshot.menuItems, 'fixed').iconData).includes('stroke="#445566"'));
+  assert.ok(decode(rowOf(snapshot.menuItems, 'alpha').iconData).includes('stroke="#AABBCC"'));
+
+  // icon identity 变化：同一 name 的新组件必须刷新。
+  const g1b = glyph('g1b', 'M11 11L12 12');
+  setOpen(true, [{ name: 'alpha', label: 'Alpha', icon: g1b }]);
+  snapshot = state.api.snapshot();
+  assert.ok(decode(rowOf(snapshot.menuItems, 'alpha').iconData).includes('M11 11L12 12'),
+    'icon component identity change must refresh iconData');
+  assert.equal(calls.length, beforeMixed + 1);
+
+  // 空搜索/无图标结果不得释放 root 或清空缓存（否则清空搜索会重渲染并重置预算）。
+  const rootsBeforeEmpty = vm.icon.roots.length, unmountsBeforeEmpty = vm.icon.unmounts;
+  const callsBeforeEmpty = calls.length;
+  setOpen(true, []);
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.menuItems.length, 0);
+  setOpen(true, [{ name: 'string-only', label: 'String', icon: 'file' }]);
+  snapshot = state.api.snapshot();
+  assert.equal(Object.hasOwn(snapshot.menuItems[0], 'iconData'), false);
+  assert.equal(vm.icon.unmounts, unmountsBeforeEmpty, 'empty or iconless search must not unmount the detached root');
+  assert.equal(vm.icon.roots.length, rootsBeforeEmpty, 'empty or iconless search must not recreate the root');
+  assert.equal(calls.length, callsBeforeEmpty, 'empty or iconless search must not render');
+  setOpen(true, [{ name: 'alpha', label: 'Alpha', icon: g1b }]);
+  snapshot = state.api.snapshot();
+  assert.equal(calls.length, callsBeforeEmpty, 'restoring the same candidates after empty search must hit the cache');
+  assert.ok(decode(rowOf(snapshot.menuItems, 'alpha').iconData).includes('M11 11L12 12'));
+
+  // 同名不同组件（同一 source）：按 icon 分桶缓存，轮询不抖动重渲染，也不互相串图标。
+  setOpen(true, [{ name: 'twin', label: 'Twin A', icon: g5 }, { name: 'twin', label: 'Twin B', icon: g6 }]);
+  snapshot = state.api.snapshot();
+  rows = snapshot.menuItems;
+  assert.ok(decode(rows[0].iconData).includes('M5 5L6 6') && decode(rows[1].iconData).includes('M6 6L7 7'),
+    'same-name rows with different components must keep their own iconData');
+  const callsAfterTwin = calls.length;
+  for (let poll = 0; poll < 3; poll += 1) {
+    snapshot = state.api.snapshot();
+    assert.ok(decode(snapshot.menuItems[0].iconData).includes('M5 5L6 6')
+      && decode(snapshot.menuItems[1].iconData).includes('M6 6L7 7'));
+  }
+  assert.equal(calls.length, callsAfterTwin, 'same-name rows with different components must not thrash the cache on polling');
+
+  // 进入 popup 选项阶段（不再是候选）：释放 detached root 与缓存；非候选阶段不再渲染。
+  const beforeClose = calls.length, unmountsBeforeClose = vm.icon.unmounts;
+  popupState.open = true;
+  fireMenu();
+  snapshot = state.api.snapshot();
+  assert.equal(snapshot.stage, 'options');
+  assert.equal(Object.hasOwn(snapshot.menuItems, 'iconData'), false);
+  assert.ok(vm.icon.unmounts > unmountsBeforeClose, 'leaving candidate stage must unmount the detached icon root');
+  state.api.snapshot();
+  assert.equal(calls.length, beforeClose, 'non-candidate stage must not render');
+  // 关闭 popup 回到候选：重建 root，重新解析（缓存不跨菜单生命周期残留）。
+  popupState.open = false;
+  const rootsBeforeReopen = vm.icon.roots.length;
+  setOpen(true, [{ name: 'alpha', label: 'Alpha', icon: g1 }]);
+  snapshot = state.api.snapshot();
+  assert.ok(snapshot.menuItems.every((row) => !Object.hasOwn(row, 'iconTone')));
+  assert.equal(vm.icon.roots.length, rootsBeforeReopen + 1, 'reopened menu must create a fresh detached root');
+  assert.equal(calls.length, beforeClose + 1, 'reopened menu must resolve with the freshly released cache');
+  assert.ok(decode(rowOf(snapshot.menuItems, 'alpha').iconData).includes('stroke="#AABBCC"'));
+
+  // 渲染预算：一次打开最多首解析 24 个不同组件（每批 4）；超出的不回退重试，也不丢整行；主题刷新只重渲染已准入组件。
+  popupState.open = true;
+  fireMenu();
+  state.api.snapshot();
+  popupState.open = false;
+  const beforeBudget = calls.length;
+  const many = Array.from({ length: 30 }, (_, index) => ({ name: 'bulk-' + index, label: 'Bulk ' + index,
+    icon: glyph('bulk' + index, 'M' + index + ' 1L' + index + ' 2') }));
+  setOpen(true, many);
+  snapshot = state.api.snapshot();
+  rows = snapshot.menuItems;
+  const budgetCalls = calls.length - beforeBudget;
+  assert.equal(rows.length, 30, 'exhausting the icon budget must never drop menu rows');
+  assert.equal(budgetCalls, 24, 'one menu open must bound total component renders');
+  assert.equal(rows.filter((row) => Object.hasOwn(row, 'iconData')).length, 24,
+    'all icons within the per-open budget must resolve in one snapshot even past the 4-icon flush batch');
+  assert.ok(totalIconChars(rows) <= 64 * 1024, 'snapshot iconData total must stay bounded');
+  state.api.snapshot();
+  assert.equal(calls.length - beforeBudget, 24, 'polling must not retry budget-skipped icons');
+  // 预算按不同组件计：主题变化只重渲染已准入的 24 个着色图标，不被预算挡住，也不放行被跳过的新组件。
+  theme.menuIcon = '#0F0F0F';
+  const callsBeforeBudgetTheme = calls.length;
+  const recolored = state.api.snapshot().menuItems;
+  assert.equal(calls.length - callsBeforeBudgetTheme, 24,
+    'theme refresh must re-render admitted tinted icons even after the distinct budget is full');
+  assert.equal(recolored.filter((row) => Object.hasOwn(row, 'iconData')
+    && decode(row.iconData).includes('stroke="#0F0F0F"')).length, 24,
+  'every admitted currentColor icon must follow the new theme token');
+  assert.equal(recolored.filter((row) => Object.hasOwn(row, 'iconData')).length, 24,
+    'budget-skipped icon components must stay skipped after a theme refresh');
+  state.api.snapshot();
+  assert.equal(calls.length - callsBeforeBudgetTheme, 24, 'polling after a theme refresh must stay cached');
+
+  // 同批重复组件只占 1 个预算、只渲染 1 次：8 个同引用行 + 23 个不同组件仍能放满 24 个不同组件。
+  popupState.open = true;
+  fireMenu();
+  state.api.snapshot();
+  popupState.open = false;
+  const dupGlyph = glyph('dup', 'M10 10L11 11');
+  const beforeDup = calls.length;
+  const dupRows = [
+    ...Array.from({ length: 8 }, (_, index) => ({ name: 'dup-' + index, label: 'Dup ' + index, icon: dupGlyph })),
+    ...Array.from({ length: 23 }, (_, index) => ({ name: 'uniq-' + index, label: 'Uniq ' + index,
+      icon: glyph('uniq' + index, 'M' + index + ' 3L' + index + ' 4') })),
+  ];
+  setOpen(true, dupRows);
+  snapshot = state.api.snapshot();
+  rows = snapshot.menuItems;
+  assert.equal(calls.length - beforeDup, 24, 'duplicate component refs in one batch must not consume distinct budget');
+  assert.equal(calls.filter((entry) => entry === 'dup:14').length, 1, 'duplicate component refs render once per open');
+  assert.equal(rows.filter((row) => Object.hasOwn(row, 'iconData')).length, dupRows.length,
+    'one repeated component plus 23 distinct components must all resolve within budget');
+
+  // 同一组件引用不断更换 name/source：只渲染一次，不建新桶、不消耗预算。
+  popupState.open = true;
+  fireMenu();
+  state.api.snapshot();
+  popupState.open = false;
+  const churnGlyph = glyph('churn', 'M4 4L5 5');
+  const beforeChurn = calls.length;
+  for (let index = 0; index < 40; index += 1) {
+    menuState = { open: true, hit: null, generation: index + 2,
+      groups: [{ source: 'source-' + index, status: 'ready', items: [{ name: 'alias-' + index, label: 'Alias', icon: churnGlyph }] }],
+      highlight: null };
+    fireMenu();
+    snapshot = state.api.snapshot();
+    assert.ok(rowOf(snapshot.menuItems, 'alias-' + index).iconData, 'renamed alias must resolve from the shared icon record');
+  }
+  assert.equal(calls.length - beforeChurn, 1, 'one component reference must render once regardless of name/source churn');
+  assert.equal(calls[calls.length - 1], 'churn:14');
+  setOpen(true, Array.from({ length: 23 }, (_, index) => ({ name: 'after-' + index, label: 'After ' + index,
+    icon: glyph('after' + index, 'M' + index + ' 5L' + index + ' 6') })));
+  snapshot = state.api.snapshot();
+  rows = snapshot.menuItems;
+  assert.equal(calls.length - beforeChurn, 24, 'name/source churn must not consume distinct icon budget');
+  assert.equal(rows.filter((row) => Object.hasOwn(row, 'iconData')).length, 23,
+    'churned component plus 23 new distinct components must fit the per-open budget');
+  // 主题连续变化：稳定 id 按需失效，只重渲染当前着色项，每次各一次、轮询不回退。
+  theme.menuIcon = '#123456';
+  const beforeChurnTheme = calls.length;
+  snapshot = state.api.snapshot();
+  assert.equal(calls.length - beforeChurnTheme, 23,
+    'theme refresh after churn must render each current tinted component once');
+  assert.ok(snapshot.menuItems.every((row) => Object.hasOwn(row, 'iconData')
+    && decode(row.iconData).includes('stroke="#123456"')));
+  theme.menuIcon = '#654321';
+  const beforeSecondTheme = calls.length;
+  snapshot = state.api.snapshot();
+  assert.equal(calls.length - beforeSecondTheme, 23,
+    'a second theme change must invalidate and refresh every current tinted icon once');
+  assert.ok(snapshot.menuItems.every((row) => Object.hasOwn(row, 'iconData')
+    && decode(row.iconData).includes('stroke="#654321"')), 'no tinted icon may keep a stale theme color');
+  state.api.snapshot();
+  assert.equal(calls.length - beforeSecondTheme, 23, 'polling after repeated theme changes must stay cached');
+  assert.ok(vm.icon.roots.every((root) => root.getAttribute('inert') === '' && root.getAttribute('aria-hidden') === 'true'),
+    'command icon root must stay detached, inert and aria-hidden');
+  const unmountsBeforeCleanup = vm.icon.unmounts;
+  const callsBeforeCleanup = calls.length;
+  state.cleanups.forEach((cleanup) => cleanup());
+  assert.ok(vm.icon.unmounts > unmountsBeforeCleanup, 'leaving command-menu must unmount the detached icon root');
+  assert.equal(calls.length, callsBeforeCleanup, 'leaving command-menu must not render');
+
+  // 复用 commandCandidateRows 的 input-trigger 入口：不泄漏原始组件、不解析 iconData、不渲染组件。
+  const leakCalls = [];
+  const leakGlyph = (props) => {
+    leakCalls.push(props.size);
+    return vm.h('svg', { viewBox: '0 0 16 16' }, vm.h('path', { d: 'M0 0', fill: 'none', stroke: 'currentColor' }));
+  };
+  let inputMenu = { open: false, hit: null, generation: 0, groups: [] };
+  const inputActx2 = { get: () => undefined, on: () => () => {} };
+  const inputController = {
+    menu: { getSnapshot: () => inputMenu, subscribe: () => () => {} },
+    track: (draft, caret, guard, revision) => {
+      inputMenu = { open: true, hit: { trigger: '@', query: 're', position: 'inline',
+        span: { start: 6, end: 8, draftRev: revision } }, generation: revision,
+        groups: [{ source: 'command', status: 'ready', items: [{ name: 'third-party', label: 'Third', icon: leakGlyph }] }] };
+    },
+    pick: () => {},
+  };
+  const inputState = boot(source, 'input-trigger-menu', {
+    globals: { __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'trigger-session', __DSHM_OPEN_WORKSPACE_SESSION__: () => true },
+    ctx: { get: (name) => name === 'sessions' ? { scope: () => inputActx2 }
+      : name === 'inputTriggers' ? { sessionOf: () => inputController } : undefined },
+  });
+  assert.equal(inputState.api.track('draft @re', 9, 3), true);
+  const inputSnapshot = inputState.api.snapshot();
+  assert.equal(inputSnapshot.menuOpen, true);
+  assert.equal(inputSnapshot.menuItems.length, 1);
+  assert.equal(Object.hasOwn(inputSnapshot.menuItems[0], 'icon'), false, 'input rows must not expose raw icon components');
+  assert.equal(Object.hasOwn(inputSnapshot.menuItems[0], 'iconData'), false, 'input rows must not resolve command iconData');
+  assert.equal(leakCalls.length, 0, 'input trigger rows must never render command icon components');
+  inputState.cleanups.forEach((cleanup) => cleanup());
+}
+
+/** R733 command-menu productIcon: real frozen ICON_SYMBOLS via loader require, strict use/data-icon shape, inert DOMParser, unchanged sanitizer. */
+function checkCommandMenuStockProductIcons(source) {
+  const prefix = 'data:image/svg+xml;base64,';
+  const decode = (data) => Buffer.from(data.slice(prefix.length), 'base64').toString('utf8');
+  const stockIcons = Object.freeze({
+    'dsw-icon-search-outline-regular': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1"><path vector-effect="non-scaling-stroke" d="M1 1L9 9" stroke="currentColor"></path></svg>',
+    'dsw-icon-layers-outline-medium': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke-width="1.3"><path vector-effect="non-scaling-stroke" d="M2 2L8 8" stroke="currentColor"></path><path vector-effect="non-scaling-stroke" d="M8 8L14 14" stroke="currentColor"></path></svg>',
+    'dsw-icon-script-outline-regular': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><script>window.__r733=1</script></svg>',
+    'dsw-icon-mask-outline-regular': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><mask id="m"><rect width="16" height="16" fill="#fff"></rect></mask></defs><path d="M0 0" mask="url(#m)"></path></svg>',
+    'dsw-icon-external-outline-regular': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><image href="https://r733.offline.test/x.png"></image></svg>',
+    'dsw-icon-entity-outline-regular': '<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0"></path></svg>',
+  });
+  const product = (vm, id, opts = {}) => vm.h('svg',
+    { width: opts.width ?? '16', height: opts.height ?? '16', 'data-icon': id, 'aria-hidden': opts.aria ?? 'true',
+      ...(opts.className ? { className: opts.className } : {}), ...(opts.extraAttrs || {}) },
+    ...(opts.children || [vm.h('use', { href: opts.href ?? '#' + id, ...(opts.useAttrs || {}) })]));
+  const scenario = (options, makeItems) => {
+    const vm = createFileActionPageVm(options);
+    const built = makeItems(vm).map(([name, make]) => ({ name, label: name, icon: () => make(vm) }));
+    const listeners = new Set();
+    let menuState = { open: false, hit: null, generation: 0, groups: [], highlight: null };
+    const popupState = { open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null,
+      active: 0, submitting: false, confirming: null, acknowledged: false, error: null };
+    const actx = { bail: () => { throw new Error('command-menu must not dispatch synthetic input'); }, get: () => undefined };
+    const fire = () => { for (const run of Array.from(listeners)) run(); };
+    const controller = {
+      menu: { getSnapshot: () => menuState, subscribe: (run) => { listeners.add(run); return () => listeners.delete(run); } },
+      toggleSource: (name) => {
+        assert.equal(name, 'command');
+        menuState = { open: true, hit: null, generation: 1, groups: [{ source: 'command', status: 'ready', items: built }], highlight: null };
+        fire();
+      },
+      pick: () => {},
+    };
+    const popup = { state: { getSnapshot: () => popupState, subscribe: () => () => {} } };
+    const state = boot(source, 'command-menu', {
+      globals: {
+        document: vm.document, DOMParser: vm.DOMParser, TextEncoder,
+        btoa: (input) => Buffer.from(input, 'binary').toString('base64'),
+        XMLSerializer: vm.XMLSerializer,
+        getComputedStyle: () => ({ color: '#112233',
+          getPropertyValue: (name) => (name === '--dsw-alias-menu-icon' ? '#112233' : name === '--dsw-alias-label-primary' ? '#999999' : '') }),
+        __DSHM_NATIVE_PLUGIN_SURFACE_SESSION_ID__: 'fixture-session',
+        __DSHM_OPEN_WORKSPACE_SESSION__: () => true,
+        setTimeout: () => -1, clearTimeout() {},
+      },
+      ctx: { get: (name) => name === 'sessions' ? { scope: () => actx }
+        : name === 'inputTriggers' ? { sessionOf: () => controller }
+          : name === 'commandUi' ? { popupFor: () => popup } : undefined },
+      moduleRequire: vm.moduleRequire, querySelector: () => null,
+    });
+    const rows = state.api.snapshot().menuItems;
+    state.cleanups.forEach((cleanup) => cleanup());
+    return rows;
+  };
+  const rows = scenario({ stockIcons }, (vm) => [
+    ['regular', () => product(vm, 'dsw-icon-search-outline-regular')],
+    ['medium', () => product(vm, 'dsw-icon-layers-outline-medium')],
+    ['with-class', () => product(vm, 'dsw-icon-search-outline-regular', { className: 'dsw-extra' })],
+    ['custom-svg', () => vm.h('svg', { viewBox: '0 0 16 16' }, vm.h('path', { d: 'M3 3L4 4', fill: 'none', stroke: 'currentColor' }))],
+    ['unknown-id', () => product(vm, 'dsw-icon-not-real-outline-regular')],
+    ['bad-id', () => product(vm, 'DSW-ICON-SEARCH-OUTLINE-REGULAR')],
+    ['external-href', () => product(vm, 'dsw-icon-search-outline-regular', { href: 'https://r733.offline.test/s.svg#dsw-icon-search-outline-regular' })],
+    ['mismatch-href', () => product(vm, 'dsw-icon-search-outline-regular', { href: '#dsw-icon-layers-outline-medium' })],
+    ['extra-root-attr', () => product(vm, 'dsw-icon-search-outline-regular', { extraAttrs: { style: 'fill:red' } })],
+    ['extra-use-attr', () => product(vm, 'dsw-icon-search-outline-regular', { useAttrs: { x: '1' } })],
+    ['missing-aria', () => product(vm, 'dsw-icon-search-outline-regular', { aria: 'false' })],
+    ['bad-width', () => product(vm, 'dsw-icon-search-outline-regular', { width: '16px' })],
+    ['zero-height', () => product(vm, 'dsw-icon-search-outline-regular', { height: '0' })],
+    ['two-uses', () => product(vm, 'dsw-icon-search-outline-regular', { children: [
+      vm.h('use', { href: '#dsw-icon-search-outline-regular' }), vm.h('use', { href: '#dsw-icon-search-outline-regular' })] })],
+    ['use-with-text', () => product(vm, 'dsw-icon-search-outline-regular', { children: [
+      vm.h('use', { href: '#dsw-icon-search-outline-regular' }, 'x')] })],
+    ['custom-path-data-icon', () => vm.h('svg', { width: '16', height: '16',
+      'data-icon': 'dsw-icon-search-outline-regular', 'aria-hidden': 'true' }, vm.h('path', { d: 'M0 0' }))],
+    ['table-script', () => product(vm, 'dsw-icon-script-outline-regular')],
+    ['table-mask', () => product(vm, 'dsw-icon-mask-outline-regular')],
+    ['table-external', () => product(vm, 'dsw-icon-external-outline-regular')],
+    ['table-entity', () => product(vm, 'dsw-icon-entity-outline-regular')],
+    ['classic-use', () => vm.h('svg', { viewBox: '0 0 16 16' }, vm.h('use', { href: '#dsw-icon-search-outline-regular' }))],
+  ]);
+  const byName = (name) => rows.find((row) => row.label === name);
+  const expectIcon = (name) => {
+    const row = byName(name);
+    assert.ok(row && typeof row.iconData === 'string' && row.iconData.startsWith(prefix), name + ' must project iconData');
+    const xml = decode(row.iconData);
+    const body = xml.replace(/xmlns="[^"]*"/g, '');
+    assert.equal(/<(?:use|script|mask|image)\b|\bhref\s*=|\bdata-icon\s*=|\bstyle\s*=|url\s*\(/i.test(body), false,
+      name + ' must not emit rejected markup');
+    return xml;
+  };
+  const reject = (name) => {
+    const row = byName(name);
+    assert.ok(row, name + ' row must exist');
+    assert.equal(Object.hasOwn(row, 'iconData'), false, name + ' must fail closed without iconData');
+  };
+  const regularXml = expectIcon('regular');
+  assert.ok(regularXml.includes('M1 1L9 9') && regularXml.includes('width="16"') && regularXml.includes('height="16"'));
+  assert.ok(regularXml.includes('stroke="#112233"') && !/currentcolor/i.test(regularXml) && !regularXml.includes('#999999'));
+  const mediumXml = expectIcon('medium');
+  assert.ok(mediumXml.includes('M2 2L8 8') && mediumXml.includes('M8 8L14 14') && mediumXml.includes('stroke-width="1.3"'));
+  assert.ok(expectIcon('with-class').includes('M1 1L9 9'));
+  assert.ok(expectIcon('custom-svg').includes('M3 3L4 4'));
+  for (const name of ['unknown-id', 'bad-id', 'external-href', 'mismatch-href', 'extra-root-attr', 'extra-use-attr',
+    'missing-aria', 'bad-width', 'zero-height', 'two-uses', 'use-with-text', 'custom-path-data-icon',
+    'table-script', 'table-mask', 'table-external', 'table-entity', 'classic-use']) reject(name);
+
+  const mutable = scenario({ stockIcons: { ...stockIcons } }, (vm) => [
+    ['valid', () => product(vm, 'dsw-icon-search-outline-regular')]]);
+  assert.equal(Object.hasOwn(mutable[0], 'iconData'), false, 'an unfrozen icon table must not be trusted');
+  const throwing = scenario({ stockRequireThrows: true }, (vm) => [
+    ['valid', () => product(vm, 'dsw-icon-search-outline-regular')]]);
+  assert.equal(Object.hasOwn(throwing[0], 'iconData'), false, 'an unavailable primitives module must fall back safely');
+  const missing = scenario({}, (vm) => [
+    ['valid', () => product(vm, 'dsw-icon-search-outline-regular')]]);
+  assert.equal(Object.hasOwn(missing[0], 'iconData'), false, 'an absent ICON_SYMBOLS export must fall back safely');
+
+  assert.ok(source.includes("require('@deepseek-ai/dsh-client-ui-primitives')"),
+    'command productIcon must resolve the real primitives module through the loader require');
+  assert.ok(source.includes('fileActionIconData(svg, componentMode ? fileActionIconColors(true) : undefined, componentMode)'),
+    'stock productIcon resolution must stay scoped to command component mode');
+  const helperStart = source.indexOf('/* R733: command-menu productIcon');
+  const helperEnd = source.indexOf('function fileActionIconData(', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'R733 helper must stay extractable');
+  const helper = source.slice(helperStart, helperEnd);
+  assert.ok(helper.includes('Object.isFrozen(symbols)') && helper.includes("parseFromString(artwork, 'image/svg+xml')"));
+  assert.equal(/document\.|querySelector|getElementById|innerHTML|\beval\s*\(|new\s+Function\b/i.test(helper), false,
+    'helper must not access page document/query APIs or evaluate source strings');
 }
 
 async function checkFileActionsReactive(source) {
@@ -16132,12 +16803,126 @@ if (process.argv.includes('--self-test')) {
 }
 checkNativeMenuErrors(original);
 checkCommandMenu(original);
+checkCommandMenuIcons(original);
+checkCommandMenuStockProductIcons(original);
+if (process.argv.includes('--self-test')) {
+  const unfrozenAccepted = original.replace('Object.isFrozen(symbols)', 'true');
+  assert.notEqual(unfrozenAccepted, original, 'expected frozen table anchor');
+  assert.throws(() => checkCommandMenuStockProductIcons(unfrozenAccepted));
+}
+if (process.argv.includes('--self-test')) {
+  // 直接调用组件函数/构造器而不是 React.createElement ⇒ 类组件图标失败，正例必须判红。
+  const directCall = original.replace('React.createElement(props.icon, { size: FILE_ACTION_ICON_SIZE })', 'props.icon({ size: FILE_ACTION_ICON_SIZE })');
+  assert.notEqual(directCall, original, 'expected command icon createElement anchor');
+  assert.throws(() => checkCommandMenuIcons(directCall));
+  // 协议夹带 iconTone ⇒ 必须判红。
+  const withTone = original.replace("\t\tif (typeof iconData === 'string') item.iconData = iconData;",
+    "\t\tif (typeof iconData === 'string') { item.iconData = iconData; item.iconTone = 'fixed'; }");
+  assert.notEqual(withTone, original, 'expected command icon projection anchor');
+  assert.throws(() => checkCommandMenuIcons(withTone));
+  // 按数组索引/行 id 缓存 ⇒ 搜索换序重渲染并串图标，必须判红。
+  const indexCache = original
+    .replace('let record = state.records.get(icon);', 'let record = state.records.get(row.id);')
+    .replace('state.records.set(icon, record);', 'state.records.set(row.id, record);');
+  assert.notEqual(indexCache, original, 'expected stable component cache anchors');
+  assert.throws(() => checkCommandMenuIcons(indexCache));
+  // 缓存按 name/source 分桶 ⇒ 同组件换名持续重渲染并耗尽预算，必须判红。
+  const namedCache = original
+    .replace('let record = state.records.get(icon);', "let record = state.records.get(icon + '\\u0000' + source + '\\u0000' + row.name);")
+    .replace('state.records.set(icon, record);', "state.records.set(icon + '\\u0000' + source + '\\u0000' + row.name, record);");
+  assert.notEqual(namedCache, original, 'expected component-only record anchors');
+  assert.throws(() => checkCommandMenuIcons(namedCache));
+  // 同批重复组件重复计入准入 ⇒ 24 个不同组件用不满，必须判红。
+  const duplicateBudget = original.replace(
+    "\t\tif (record.status === 'pending') {\n\t\t\trecord.ids.push(row.id);\n\t\t\tcontinue;\n\t\t}\n",
+    "\t\tif (record.status === 'pending') {\n\t\t\tstate.records.delete(icon);\n\t\t\trecord = undefined;\n\t\t}\n"
+    + "\t\tif (record === undefined) {\n\t\t\tif (state.records.size >= COMMAND_ICON_MAX_RENDERS) continue;\n"
+    + "\t\t\trecord = { id: 'cmd-icon:' + String(state.nextId), icon, data: '', tinted: false,\n"
+    + "\t\t\t\tcolor, status: 'pending', ids: [row.id] };\n"
+    + "\t\t\tstate.nextId += 1;\n\t\t\tstate.records.set(icon, record);\n\t\t\tpending.push(record);\n\t\t\tcontinue;\n\t\t}\n");
+  assert.notEqual(duplicateBudget, original, 'expected pending duplicate dedupe anchor');
+  assert.throws(() => checkCommandMenuIcons(duplicateBudget));
+  // 主题变化不失效稳定 id ⇒ 底层 resolver 命中旧色缓存，必须判红。
+  const noInvalidate = original.replace('\t\t\tstate.resolver.invalidate(record.id);\n', '');
+  assert.notEqual(noInvalidate, original, 'expected resolver invalidate anchor');
+  assert.throws(() => checkCommandMenuIcons(noInvalidate));
+  // 每次快照只渲染首批 4 个 ⇒ 4 个以上图标不可见，必须判红。
+  const fourOnly = original.replace('for (let offset = 0; offset < pending.length; ) {',
+    'for (let offset = 0; offset < Math.min(pending.length, FILE_ACTION_ICON_BATCH); ) {');
+  assert.notEqual(fourOnly, original, 'expected batch loop anchor');
+  assert.throws(() => checkCommandMenuIcons(fourOnly));
+  // 离开候选阶段/关闭菜单都不释放 ⇒ detached root 与缓存跨菜单残留，必须判红。
+  const noRelease = original
+    .replace("\tif (closeRequested === true || stage !== 'candidate' || menuOpen !== true) releaseCommandMenuIconState();\n", '')
+    .replace("\tif (open !== true) {\n\t\treleaseCommandMenuIconState();\n\t\treturn resolved;\n\t}\n", "\tif (open !== true) {\n\t\treturn resolved;\n\t}\n");
+  assert.notEqual(noRelease, original, 'expected menu close release anchors');
+  assert.equal(noRelease.includes("releaseCommandMenuIconState();\n\t\treturn resolved;"), false);
+  assert.throws(() => checkCommandMenuIcons(noRelease));
+  // 主题刷新也被首次解析预算挡住（旧行为）⇒ 预算耗尽后换主题图标陈旧，必须判红。
+  const staleTheme = original.replace(
+    '\t\tif (record.tinted === true && record.data.length > 0 && record.color !== color) {',
+    '\t\tif (record.tinted === true && record.data.length > 0 && record.color !== color && state.records.size < COMMAND_ICON_MAX_RENDERS) {');
+  assert.notEqual(staleTheme, original, 'expected theme refresh budget bypass anchor');
+  assert.throws(() => checkCommandMenuIcons(staleTheme));
+  // 空搜索/无图标结果释放 root 与缓存 ⇒ 清空搜索后重渲染并重置预算，必须判红。
+  const emptyRelease = original.replace("\tif (!Array.isArray(rows) || rows.length === 0 || !(icons instanceof Map) || icons.size === 0) return resolved;",
+    "\tif (!Array.isArray(rows) || rows.length === 0 || !(icons instanceof Map) || icons.size === 0) {\n\t\treleaseCommandMenuIconState();\n\t\treturn resolved;\n\t}");
+  assert.notEqual(emptyRelease, original, 'expected empty candidate early return anchor');
+  assert.throws(() => checkCommandMenuIcons(emptyRelease));
+  // 同名不同图标只保留单槽缓存 ⇒ 每次轮询重渲染并互相覆盖，必须判红。
+  const twinSlot = original
+    .replace('let record = state.records.get(icon);', "let record = state.records.get('');")
+    .replace('state.records.set(icon, record);', "state.records.set('', record);");
+  assert.notEqual(twinSlot, original, 'expected per-icon record anchors');
+  assert.throws(() => checkCommandMenuIcons(twinSlot));
+}
 checkCommandPopupOptionReplay(original);
 checkCommandMenuPopupReentry(original);
 checkCommandMenuLateAdoption(original);
 checkCommandMenuDirectEffect(original);
 checkCommandMenuFilePick(original);
 checkCommandMenuSearchInteraction(nativeSurface);
+checkCommandMenuNativeProjection(nativeSurface);
+if (process.argv.includes('--self-test')) {
+  for (const [label, signature, from, to] of [
+    ['file-actions command surface leak', '  private commandMenuSurfaceMode(): boolean {',
+      'return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU;',
+      'return desktopNativePluginSurfaceMode(this.mode) === DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU || this.fileActionsMode();'],
+    ['command surface mode gate', '  private commandCandidateRowIn(stage: string, item: DesktopNativePluginMenuItem): boolean {',
+      'this.commandMenuSurfaceMode() && ', ''],
+    ['candidate stage gate', '  private commandCandidateRowIn(stage: string, item: DesktopNativePluginMenuItem): boolean {',
+      'stage === DESKTOP_COMMAND_MENU_STAGE_CANDIDATE &&', 'true &&'],
+    ['candidate commandId gate', '  private commandCandidateRowIn(stage: string, item: DesktopNativePluginMenuItem): boolean {',
+      'item.commandId.length > 0', 'true'],
+    ['command string icon builtin leak', '  private menuRowIcon(item: DesktopNativePluginMenuItem): Resource | undefined {',
+      'this.commandCandidateRow(item) ? desktopLauncherIconKey(item.iconKey) : undefined', 'desktopLauncherIcon(item.iconKey)'],
+    ['command string icon stage leak', '  private menuRowIcon(item: DesktopNativePluginMenuItem): Resource | undefined {',
+      'this.commandMenuSurfaceMode()', 'false'],
+    ['command string icon candidate gate', '  private menuRowIcon(item: DesktopNativePluginMenuItem): Resource | undefined {',
+      'this.commandCandidateRow(item) ? desktopLauncherIconKey(item.iconKey) : undefined', 'desktopLauncherIconKey(item.iconKey)'],
+    ['command string icon template gate', '  private menuRowIconTemplate(item: DesktopNativePluginMenuItem): boolean {',
+      'this.commandMenuSurfaceMode()', 'false'],
+    ['command string blank branch', '  private commandCandidateStringIcon(item: DesktopNativePluginMenuItem): boolean {',
+      'this.commandCandidateRow(item) && item.iconKey.length > 0', "this.commandCandidateRow(item) && item.iconKey === 'file'"],
+    ['command string iconData precedence', '  private menuRowUsesIconData(item: DesktopNativePluginMenuItem): boolean {',
+      '(this.commandCandidateRow(item) && item.iconKey.length === 0)', 'this.commandCandidateRow(item)'],
+    ['artifact field preservation', '  private menuItemWithoutIconData(item: DesktopNativePluginMenuItem): DesktopNativePluginMenuItem {',
+      'detail: item.detail,', "detail: '',"],
+    ['overlay stage gate', '  private overlayMenuItems(snapshot: DesktopNativePluginSnapshot): DesktopNativePluginMenuItem[] {',
+      '!this.commandCandidateRowIn(snapshot.stage, item)', 'false'],
+    ['artwork row key', '  private menuRowForEachKey(item: DesktopNativePluginMenuItem): string {',
+      "this.menuRowUsesIconData(item) ? desktopPluginArtworkKey(item.iconData) : ''", "''"],
+  ]) {
+    const mutated = replaceInMethod(nativeSurface, signature, from, to);
+    assert.notEqual(mutated, nativeSurface, 'missing command projection mutation anchor: ' + label);
+    assert.throws(() => checkCommandMenuNativeProjection(mutated), { name: 'AssertionError' }, label);
+  }
+  const noFallbackIcon = nativeSurface.replace(
+    "fallbackIcon: this.commandCandidateRow(item) ? $r('app.media.dsh_plugin_pinwheel_outline') : undefined,",
+    'fallbackIcon: undefined,');
+  assert.notEqual(noFallbackIcon, nativeSurface, 'missing native menu fallbackIcon anchor');
+  assert.throws(() => checkCommandMenuNativeProjection(noFallbackIcon), { name: 'AssertionError' });
+}
 checkCommandKeyboardFocusRestore(workspacePage);
 checkSidebarMore(original);
 checkConversationViews(original);
@@ -17054,6 +17839,24 @@ if (process.argv.includes('--self-test')) {
   assert.ok(inputOverlaySnapshotDropsLeft !== nativeSurface,
     'expected input-overlay left-slot passthrough mutation anchor was not found');
   assert.throws(() => checkInputOverlaySnapshotScript(inputOverlaySnapshotDropsLeft));
+  // R713 图标投影负例：去掉 mode / stage / commandId 闸门或让非菜单模式透传，bridge 回放必须判红。
+  for (const [label, from, to] of [
+    ['command icon value.mode gate', "'value.mode === ' + JSON.stringify(DESKTOP_NATIVE_PLUGIN_MODE_COMMAND_MENU) +", "'true' +"],
+    ['command icon stage gate',
+      "' && value.stage === ' + JSON.stringify(DESKTOP_COMMAND_MENU_STAGE_CANDIDATE) + ' &&\\n' +", "' && ' +"],
+    ['command icon commandId gate',
+      "'              typeof entry.commandId === \"string\" && entry.commandId.length > 0 &&\\n' +", "'              ' +"],
+    ['command icon non-menu mode leak',
+      'const fileActionIconDataAssign: string = (this.fileActionsMode() || commandMenuSurface) ?',
+      'const fileActionIconDataAssign: string = true ?'],
+    ['command icon file-actions rejection',
+      "const iconDataGate: string = this.fileActionsMode() ? '' : (commandMenuSurface ?",
+      "const iconDataGate: string = this.fileActionsMode() ? 'false && ' : (commandMenuSurface ?"],
+  ]) {
+    const mutated = nativeSurface.replace(from, to);
+    assert.notEqual(mutated, nativeSurface, 'missing command icon bridge mutation anchor: ' + label);
+    assert.throws(() => checkInputOverlaySnapshotScript(mutated), { name: 'AssertionError' }, label);
+  }
   const inputOverlayLeftAnchorMiswired = nativeSurface.replace(
     "this.pushInputOverlaySideAnchor(this.inputOverlayLeftAnchor, 'setInputLeftAnchor');",
     "this.pushInputOverlaySideAnchor(this.inputOverlayLeftAnchor, 'setInputRightAnchor');");
@@ -25620,6 +26423,244 @@ function checkCommandMenuSearchInteraction(source = nativeSurface) {
   drainFocusTimers();
   assert.deepEqual(closeOnly.focusIds, [closeFocusId],
     'R160 Close fallback must remain when no enabled row can take focus');
+}
+
+/*
+ * R713 命令菜单原生图标投影回放（ArkTS 真实方法，不是 Host 逻辑测试）：
+ *   · commandCandidateRow / menuRowUsesIconData / overlayMenuItems 只认 command-menu + candidate + 非空 commandId；
+ *   · 禁用候选仍保留图标，空 commandId / popup options / 审核 confirm / 重试等非候选阶段一律剥离；
+ *   · 原版 file-actions 保持全行图标行为，其它非菜单模式全部剥离；
+ *   · 原图更新（iconData A→B）改变 ForEach 行键并触发重绘，缺失原图回退到原生 pinwheel；
+ *   · nativeMenuRow 的真实渲染分支与 DesktopPluginArtwork 的回退优先级同源校验。
+ */
+function checkCommandMenuNativeProjection(source = nativeSurface) {
+  const artworkSource = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopPluginArtwork.ets', import.meta.url), 'utf8');
+  const keyStart = artworkSource.indexOf('export function desktopPluginArtworkKey(');
+  const keyEnd = keyStart >= 0 ? artworkSource.indexOf('\n}\n', keyStart) : -1;
+  assert.ok(keyStart >= 0 && keyEnd > keyStart, 'desktopPluginArtworkKey must stay extractable');
+  const desktopPluginArtworkKey = runInNewContext(stripTypeScriptTypes(
+    artworkSource.slice(keyStart, keyEnd + 2).replace(/^export /, '') + '\n;desktopPluginArtworkKey', { mode: 'strip' }));
+  const launcherSource = readFileSync(new URL('../entry/src/main/ets/desktop/DesktopLauncherIcons.ets', import.meta.url), 'utf8');
+  const launcher = runInNewContext(stripTypeScriptTypes(
+    launcherSource.replace(/^export /gm, '') + '\n;({ desktopLauncherIcon, desktopLauncherIconKey })', { mode: 'strip' }),
+  { $r: key => key }, { timeout: 1000 });
+  const methods = projectionMethods(source, [
+    'commandMenuSurfaceMode', 'commandCandidateRowIn', 'commandCandidateRow', 'fileActionsMode',
+    'menuRowUsesIconData', 'menuItemWithoutIconData', 'overlayMenuItems', 'commandCandidateRows', 'menuRowForEachKey',
+    'menuIcon', 'menuIconTemplate', 'menuRowIcon', 'menuRowIconTemplate', 'commandCandidateStringIcon',
+  ]);
+  const Host = runInNewContext(stripTypeScriptTypes(
+    'class CommandIconProjectionHost {\n' + methods + '\n}\nCommandIconProjectionHost'), {
+    ...modeConstants, ...commandStageConstantsOf(source), $r: key => key,
+    desktopNativePluginSurfaceMode: nativeModeFunction(source), desktopPluginArtworkKey,
+    desktopLauncherIcon: launcher.desktopLauncherIcon, desktopLauncherIconKey: launcher.desktopLauncherIconKey,
+  });
+  const iconA = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHBhdGggZD0iTTEgMUwxNSAxNSIvPjwvc3ZnPg==';
+  const iconB = 'data:image/svg+xml;base64,' + Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M2 2L14 14"/></svg>', 'utf8').toString('base64');
+  assert.notEqual(iconA, iconB);
+  const makeRow = (overrides = {}) => ({
+    id: 'cmd:command:0', parentId: '', label: 'Command', commandId: 'qa.command', shortcutLabel: '', detail: '',
+    disabled: false, checked: false, danger: false, separatorBefore: false, hasChildren: false, iconKey: '',
+    iconData: iconA, ...overrides,
+  });
+  const makeHost = (mode, stage = '') => Object.assign(new Host(), { mode, commandMenuStage: stage });
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const candidateRow = makeRow({ id: 'candidate' });
+  const disabledCandidate = makeRow({ id: 'disabled-candidate', disabled: true });
+  const emptyIdRow = makeRow({ id: 'empty-id', commandId: '' });
+  const noIconRow = makeRow({ id: 'no-icon' });
+  delete noIconRow.iconData;
+
+  // 真实候选：候选阶段 + 非空 commandId；禁用不移除候选资格。
+  const candidateHost = makeHost('command-menu', 'candidate');
+  assert.equal(candidateHost.commandMenuSurfaceMode(), true);
+  assert.equal(candidateHost.commandCandidateRowIn('candidate', candidateRow), true,
+    'candidate stage with non-empty commandId must qualify via the stage-aware helper');
+  for (const stage of ['options', 'confirm', '', 'retry']) {
+    assert.equal(candidateHost.commandCandidateRowIn(stage, candidateRow), false,
+      'stage-aware candidate helper must reject non-candidate stage: ' + stage);
+  }
+  assert.equal(candidateHost.commandCandidateRowIn('candidate', emptyIdRow), false,
+    'stage-aware candidate helper must reject an empty commandId');
+  assert.equal(candidateHost.commandCandidateRow(candidateRow), true, 'candidate row must be recognized');
+  assert.equal(candidateHost.commandCandidateRow(disabledCandidate), true, 'disabled candidate must stay a candidate');
+  assert.equal(candidateHost.commandCandidateRow(emptyIdRow), false, 'candidate row with empty commandId must not qualify');
+  assert.equal(candidateHost.menuRowUsesIconData(candidateRow), true, 'candidate with original artwork must use it');
+  assert.equal(candidateHost.menuRowUsesIconData(disabledCandidate), true, 'disabled candidate keeps its original artwork');
+  assert.equal(candidateHost.menuRowUsesIconData(emptyIdRow), false, 'empty commandId must never use original artwork');
+  assert.equal(candidateHost.menuRowUsesIconData(noIconRow), false, 'missing original artwork must take the fallback branch');
+  // 字符串 iconKey：command-menu 候选行精确映射原版 ReferenceIconKind（session/file/folder），
+  // 不把 file 等命令名交给内置 desktopLauncherIcon 画成回形针；其它字符串 / 未知键不得回退 pinwheel。
+  const paperclip = launcher.desktopLauncherIcon('file');
+  assert.notEqual(paperclip, 'app.media.dsh_reference_file', 'built-in file paperclip must stay distinct from ReferenceIconKind file');
+  for (const key of ['session', 'file', 'folder']) {
+    const referenceRow = makeRow({ id: 'ref-' + key, commandId: 'qa.' + key, iconKey: key });
+    assert.equal(candidateHost.menuRowIcon(referenceRow), 'app.media.dsh_reference_' + key,
+      'command candidate string iconKey must map ReferenceIconKind: ' + key);
+    assert.equal(candidateHost.menuRowIconTemplate(referenceRow), true,
+      'ReferenceIconKind glyph must use menu tint: ' + key);
+    assert.equal(candidateHost.commandCandidateStringIcon(referenceRow), true);
+    assert.equal(candidateHost.menuRowUsesIconData(referenceRow), false,
+      'string iconKey must win over component iconData: ' + key);
+  }
+  for (const key of ['goal', 'plan', 'feedback', 'compact', 'permission', 'model', 'export', 'unknown', '']) {
+    const row = makeRow({ id: 'str-' + key, commandId: 'qa.str', iconKey: key });
+    assert.equal(candidateHost.menuRowIcon(row), undefined,
+      'command candidate must not draw a non-ReferenceIconKind string as a built-in glyph: ' + key);
+    assert.equal(candidateHost.menuRowUsesIconData(row), key.length === 0,
+      'string iconKey must take precedence over component iconData: ' + key);
+    assert.equal(candidateHost.commandCandidateStringIcon(row), key.length > 0,
+      'command candidate string iconKey must take the blank icon cell instead of pinwheel: ' + key);
+  }
+  assert.deepEqual(plain(candidateHost.commandCandidateRows([candidateRow, disabledCandidate, emptyIdRow, noIconRow])
+    .map(row => row.id)), ['candidate', 'disabled-candidate', 'no-icon'],
+  'only non-empty commandId candidates may be handed to the contribution probe');
+  const candidateSnapshot = { stage: 'candidate', menuItems: [candidateRow, disabledCandidate, emptyIdRow, noIconRow] };
+  const projectedCandidate = candidateHost.overlayMenuItems(candidateSnapshot);
+  assert.equal(projectedCandidate.length, 4);
+  assert.equal(projectedCandidate[0].iconData, iconA);
+  assert.equal(projectedCandidate[1].iconData, iconA, 'disabled candidate must keep its icon after native projection');
+  assert.equal(projectedCandidate[1].disabled, true);
+  assert.equal(Object.hasOwn(projectedCandidate[2], 'iconData'), false, 'native projection must strip empty commandId artwork');
+  assert.equal(emptyIdRow.iconData, iconA, 'projection must not mutate the parsed source row');
+  assert.equal(Object.hasOwn(projectedCandidate[3], 'iconData'), false);
+  for (const key of ['id', 'commandId', 'label', 'disabled', 'checked', 'danger', 'hasChildren', 'iconKey']) {
+    assert.equal(projectedCandidate[2][key], emptyIdRow[key], 'stripping artwork must preserve row field ' + key);
+  }
+  const richRow = makeRow({ id: 'rich-row', commandId: '', detail: 'detail', disabled: true, checked: true, danger: true,
+    separatorBefore: true, hasChildren: true, parentId: 'parent', shortcutLabel: 'Ctrl+K', beforeBuiltinId: 'before',
+    afterBuiltinId: 'after', afterContent: true });
+  const richProjected = candidateHost.overlayMenuItems({ stage: 'candidate', menuItems: [richRow] })[0];
+  const richExpected = { ...richRow };
+  delete richExpected.iconData;
+  assert.deepEqual(plain(richProjected), plain(richExpected),
+    'stripping command artwork must preserve every row field including gate/options metadata');
+  const gateRow = { id: 'gate:ack', parentId: '', label: 'Acknowledge', shortcutLabel: '', commandId: '', detail: '',
+    disabled: false, checked: true, danger: false, separatorBefore: false, hasChildren: false, iconKey: '' };
+  const optionRow = { ...gateRow, id: 'opt:0', label: 'Option', checked: false, disabled: true };
+  const projectedGate = makeHost('command-menu', 'confirm').overlayMenuItems({ stage: 'confirm', menuItems: [gateRow, optionRow] });
+  assert.equal(projectedGate.length, 2, 'confirm gate rows must never be dropped');
+  assert.equal(projectedGate[0], gateRow, 'confirm row without artwork must pass through untouched');
+  assert.equal(projectedGate[1], optionRow, 'option row without artwork must pass through untouched');
+  // popup options / 审核 confirm / 未知重试阶段：即使 commandId 非空也一律剥离（回退到非候选渲染）。
+  for (const stage of ['options', 'confirm', '']) {
+    const stageHost = makeHost('command-menu', stage);
+    const snapshot = { stage, menuItems: [candidateRow, disabledCandidate, emptyIdRow, noIconRow] };
+    assert.equal(stageHost.commandCandidateRow(candidateRow), false, 'non-candidate stage must not qualify: ' + stage);
+    assert.equal(stageHost.menuRowUsesIconData(candidateRow), false, 'non-candidate stage must not use artwork: ' + stage);
+    assert.deepEqual(plain(stageHost.commandCandidateRows(snapshot.menuItems)), [],
+      'non-candidate stage must not hand rows to the contribution probe: ' + stage);
+    const stripped = stageHost.overlayMenuItems(snapshot);
+    assert.ok(stripped.every(row => !Object.hasOwn(row, 'iconData')),
+      'non-candidate stage must strip every command iconData: ' + stage);
+    const stringRow = makeRow({ id: 'stage-string', commandId: 'qa.stage', iconKey: 'file', iconData: undefined });
+    assert.equal(stageHost.menuRowIcon(stringRow), undefined,
+      'non-candidate command-menu row must not draw a ReferenceIconKind glyph: ' + stage);
+    assert.equal(stageHost.menuRowIconTemplate(stringRow), false);
+    assert.equal(stageHost.commandCandidateStringIcon(stringRow), false,
+      'non-candidate command-menu row must not claim a string icon cell: ' + stage);
+  }
+  // 原版 file-actions：不要求 commandId/stage，保持全行图标；commandCandidateRow 仍排除该模式。
+  const fileActionsHost = makeHost('file-actions', 'candidate');
+  assert.equal(fileActionsHost.fileActionsMode(), true);
+  assert.equal(fileActionsHost.commandMenuSurfaceMode(), false);
+  assert.equal(fileActionsHost.commandCandidateRowIn('candidate', candidateRow), false,
+    'file-actions rows are never command candidates even under a candidate-shaped stage');
+  assert.equal(fileActionsHost.commandCandidateRow(candidateRow), false, 'file-actions rows are never command candidates');
+  assert.equal(fileActionsHost.menuRowUsesIconData(emptyIdRow), true,
+    'file-actions must keep icons on rows with empty commandId');
+  assert.equal(fileActionsHost.menuRowUsesIconData(noIconRow), false);
+  assert.deepEqual(plain(fileActionsHost.commandCandidateRows([candidateRow, emptyIdRow])), []);
+  const fileSnapshot = { stage: 'candidate', menuItems: [candidateRow, disabledCandidate, emptyIdRow, noIconRow] };
+  assert.equal(fileActionsHost.overlayMenuItems(fileSnapshot), fileSnapshot.menuItems,
+    'file-actions must preserve the original menu item list untouched');
+  // 其它非菜单模式：任何行都不能使用或保留 command 图标。
+  for (const mode of ['native-menu', 'options-overlay', 'input-overlay', 'settings']) {
+    const otherHost = makeHost(mode, 'candidate');
+    assert.equal(otherHost.commandMenuSurfaceMode(), false, mode + ' must not be command-menu surface mode');
+    assert.equal(otherHost.commandCandidateRow(candidateRow), false, mode + ' must not qualify command candidates');
+    assert.equal(otherHost.menuRowUsesIconData(candidateRow), false, mode + ' must not use command artwork');
+    assert.deepEqual(plain(otherHost.commandCandidateRows([candidateRow, emptyIdRow])), [],
+      mode + ' must not expose candidates');
+    const otherSnapshot = { stage: 'candidate', menuItems: [candidateRow, disabledCandidate, emptyIdRow, noIconRow] };
+    assert.equal(otherHost.overlayMenuItems(otherSnapshot), otherSnapshot.menuItems,
+      mode + ' native projection must pass rows through untouched; the bridge has already stripped iconData');
+    assert.equal(otherHost.commandCandidateRowIn('candidate', candidateRow), false,
+      mode + ' must not qualify stage-aware command candidates');
+  }
+  // 其它模式保持 menuIcon / menuIconTemplate 既有口径：file 仍是内置回形针，ReferenceIconKind 不泄漏过去。
+  for (const mode of ['native-menu', 'file-actions', 'options-overlay', 'input-overlay', 'settings']) {
+    const otherHost = makeHost(mode, 'candidate');
+    const builtinRow = makeRow({ id: 'builtin-file', iconKey: 'file' });
+    assert.equal(otherHost.menuRowIcon(builtinRow), paperclip,
+      mode + ' must keep the existing menuIcon mapping for string iconKey');
+    assert.equal(otherHost.menuRowIconTemplate(builtinRow), true,
+      mode + ' must keep the existing menuIconTemplate decision');
+    assert.equal(otherHost.menuRowIcon(makeRow({ id: 'reference-key', iconKey: 'session' })), undefined,
+      mode + ' must not apply ReferenceIconKind mapping outside command-menu');
+    assert.equal(otherHost.commandCandidateStringIcon(builtinRow), false);
+  }
+  // 原图更新与回退：行键必须随 iconData 变化；无原图/非候选不携带 artwork 指纹。
+  const keyA = candidateHost.menuRowForEachKey(candidateRow);
+  assert.equal(candidateHost.menuRowForEachKey(makeRow({ id: 'candidate' })), keyA, 'same artwork must keep a stable row key');
+  const keyB = candidateHost.menuRowForEachKey(makeRow({ id: 'candidate', iconData: iconB }));
+  assert.notEqual(keyB, keyA, 'updated original artwork must change the ForEach row key');
+  assert.ok(keyA.endsWith(':' + desktopPluginArtworkKey(iconA)) && keyB.endsWith(':' + desktopPluginArtworkKey(iconB)),
+    'candidate row key must carry the bounded artwork fingerprint');
+  assert.notEqual(candidateHost.menuRowForEachKey(makeRow({ id: 'candidate', disabled: true })), keyA,
+    'disabled state change must rebuild the candidate row');
+  const fallbackKey = candidateHost.menuRowForEachKey(noIconRow);
+  assert.ok(fallbackKey.endsWith(':'), 'candidate without original artwork must clear the artwork fingerprint for fallback');
+  assert.notEqual(fallbackKey, keyA, 'losing original artwork must change the row key so the fallback renders');
+  const emptyIdKey = candidateHost.menuRowForEachKey(emptyIdRow);
+  assert.ok(emptyIdKey.endsWith(':'), 'non-candidate row must not carry an artwork fingerprint');
+  assert.equal(candidateHost.menuRowForEachKey(makeRow({ id: 'empty-id', commandId: '', iconData: iconB })), emptyIdKey,
+    'non-candidate artwork updates must not rebuild command rows around a stripped icon');
+  const fileKeyA = fileActionsHost.menuRowForEachKey(emptyIdRow);
+  const fileKeyB = fileActionsHost.menuRowForEachKey(makeRow({ id: 'empty-id', commandId: '', iconData: iconB }));
+  assert.notEqual(fileKeyB, fileKeyA, 'file-actions original artwork update must rebuild the row');
+  assert.ok(fileKeyA.endsWith(':' + desktopPluginArtworkKey(iconA)) &&
+    fileKeyB.endsWith(':' + desktopPluginArtworkKey(iconB)), 'file-actions row key must carry artwork fingerprint');
+  const nonMenuHost = makeHost('native-menu', 'candidate');
+  assert.equal(nonMenuHost.menuRowForEachKey(candidateRow),
+    nonMenuHost.menuRowForEachKey(makeRow({ id: 'candidate', iconData: iconB })),
+    'non-menu rows must not depend on stripped command artwork');
+  // 原生渲染回退：有原图走非占位 DesktopPluginArtwork（失败/等待显示 pinwheel），无原图走原生 pinwheel。
+  const rowSource = methodBodyOf(source, '  private nativeMenuRow(item: DesktopNativePluginMenuItem, index: number) {');
+  assert.ok(rowSource.length > 0, 'nativeMenuRow body must stay extractable');
+  assert.ok(rowSource.includes('} else if (this.menuRowIcon(item) !== undefined && this.menuRowIconTemplate(item)) {') &&
+    rowSource.includes('} else if (this.menuRowIcon(item) !== undefined) {') &&
+    !rowSource.includes('this.menuIcon(item.iconKey)'),
+  'nativeMenuRow must route row icons through menuRowIcon instead of calling menuIcon directly');
+  const artworkAt = rowSource.indexOf('} else if (this.menuRowUsesIconData(item)) {');
+  const stringAt = rowSource.indexOf('} else if (this.commandCandidateStringIcon(item)) {');
+  const fallbackAt = rowSource.indexOf('} else if (this.commandCandidateRow(item)) {');
+  assert.ok(artworkAt >= 0 && stringAt > artworkAt && fallbackAt > stringAt,
+    'candidate artwork must precede the string-icon blank cell, which must precede the pinwheel fallback');
+  const stringBranch = rowSource.slice(stringAt, fallbackAt);
+  assert.ok(stringBranch.includes("Text(' ').width(14).accessibilityLevel('no')") && !stringBranch.includes('pinwheel'),
+    'unknown ReferenceIconKind string on a candidate must render a blank icon cell, not pinwheel');
+  const artworkBranch = rowSource.slice(artworkAt, stringAt);
+  assert.ok(artworkBranch.includes("DesktopPluginArtwork({ icon: item.iconData ?? '', artworkSize: 14, allowFallback: false,") &&
+    artworkBranch.includes('fallbackIcon: this.commandCandidateRow(item) ? $r(\'app.media.dsh_plugin_pinwheel_outline\') : undefined,') &&
+    artworkBranch.includes("fallbackTint: $r('app.color.desktop_menu_icon') })"),
+  'candidate artwork must keep only the original pixels or explicit pinwheel fallback with menu tint');
+  const fallbackBranch = rowSource.slice(fallbackAt, rowSource.indexOf('} else {', fallbackAt));
+  assert.ok(fallbackBranch.includes("Image($r('app.media.dsh_plugin_pinwheel_outline')).width(14).height(14)") &&
+    fallbackBranch.includes(".colorFilter($r('app.color.desktop_menu_icon'))"),
+  'candidate without original artwork must render the native pinwheel with menu tint');
+  assert.ok(artworkSource.includes("@Prop @Watch('iconChanged') icon: string = '';") &&
+    artworkSource.includes('private showsImage(): boolean {') &&
+    artworkSource.includes('return this.allowFallback || this.fallbackIcon !== undefined || this.picture !== undefined;') &&
+    artworkSource.indexOf('if (this.picture !== undefined) { return this.picture; }') >= 0 &&
+    artworkSource.indexOf('if (this.picture !== undefined) { return this.picture; }') <
+      artworkSource.indexOf('if (this.fallbackIcon !== undefined) { return this.fallbackIcon; }'),
+  'decoded original artwork must win over fallback while missing artwork falls back to the explicit icon');
+  const iconChanged = methodBodyOf(artworkSource, '  private iconChanged(): void {');
+  assert.ok(iconChanged.includes('const generation = ++this.generation;') && iconChanged.includes('this.failed = false;') &&
+    iconChanged.includes('this.releasePicture();') && iconChanged.includes('if (this.active && this.icon.startsWith(SVG_DATA)) {'),
+  'original artwork update must invalidate the previous decode and reset fallback state');
 }
 
 /*

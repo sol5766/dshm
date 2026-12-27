@@ -101,7 +101,7 @@ import type { DesktopCordisWebLocation } from './DesktopWorkspaceHandoff';
 import { DesktopCommandPalette, DesktopPaletteRow } from './DesktopCommandPalette';
 import { desktopLauncherIcon, desktopLauncherIconKey } from './DesktopLauncherIcons';
 import { activeDesktopSlash, commandCandidates, commandInvocation, desktopComposerArgumentToken,
-  desktopPlusMenuSection, resolveDesktopCommand } from './DesktopCommands';
+  desktopCommandIconData, desktopPlusMenuSection, resolveDesktopCommand } from './DesktopCommands';
 import { DesktopSkill, desktopMayHaveSkillReference, desktopSkillCandidates } from './DesktopSkills';
 import { desktopPreparingSkillTool } from './DesktopSkillToolModel';
 import { DesktopSkillToolRow } from './DesktopSkillToolRow';
@@ -3778,7 +3778,9 @@ export struct DesktopConversationPane {
         return item;
       }
       const copy: DesktopCommand = { name: item.name, alias: item.alias, label: face.label,
-        description: face.description, kind: item.kind, hint: item.hint, attachments: item.attachments };
+        description: face.description, kind: item.kind, hint: item.hint, attachments: item.attachments,
+        disabled: item.disabled, checked: item.checked, iconKey: item.iconKey, iconData: item.iconData,
+        rowId: item.rowId, source: item.source };
       return copy;
     });
   }
@@ -3804,7 +3806,7 @@ export struct DesktopConversationPane {
       seen.add(key);
       choices.push({
         rowId: row.id, source: row.parentId, name: name,
-        label: row.label, description: row.detail, iconKey: row.iconKey,
+        label: row.label, description: row.detail, iconKey: row.iconKey, iconData: row.iconData,
         disabled: row.disabled, checked: row.checked
       });
     }
@@ -3849,9 +3851,8 @@ export struct DesktopConversationPane {
   }
 
   /**
-   * 内置行先按 row.kind 取内置字形，Host 同时传入同名 iconKey（file/goal/plan 等）也不覆盖或清空；
-   * 其余非贡献行与贡献行再按上游 ReferenceIconKind 字符串键映射：贡献行缺失/未知键回退插件通用图标
-   * （不冒充内置字形），非贡献未知键回退 undefined。
+   * 内置行先按 row.kind 取内置字形，Host 同名 iconKey 不覆盖；其余已知字符串键优先；
+   * 有效原图镜像由 commandIconData 走 DesktopPluginArtwork，贡献行无图/非法回退 pinwheel。
    */
   private commandIcon(row: DesktopCommand): Resource | undefined {
     if (row.kind === 'contribution') {
@@ -3859,14 +3860,29 @@ export struct DesktopConversationPane {
         const keyed: Resource | undefined = desktopLauncherIconKey(row.iconKey);
         if (keyed !== undefined) { return keyed; }
       }
+      if (this.commandIconData(row).length > 0) { return undefined; }
       return $r('app.media.dsh_plugin_pinwheel_outline');
     }
     const builtin: Resource | undefined = desktopLauncherIcon(row.kind);
     if (builtin !== undefined) { return builtin; }
     if (row.iconKey !== undefined && row.iconKey.length > 0) {
-      return desktopLauncherIconKey(row.iconKey);
+      const keyed: Resource | undefined = desktopLauncherIconKey(row.iconKey);
+      if (keyed !== undefined) { return keyed; }
     }
     return undefined;
+  }
+
+  /** 原图镜像优先级：内置 kind / 已知字符串 iconKey 命中后不再叠 artwork；否则校验 SVG 协议。 */
+  private commandIconData(row: DesktopCommand): string {
+    if (row.kind === 'contribution') {
+      if (row.iconKey !== undefined && row.iconKey.length > 0 &&
+        desktopLauncherIconKey(row.iconKey) !== undefined) { return ''; }
+      return desktopCommandIconData(row.iconData);
+    }
+    if (desktopLauncherIcon(row.kind) !== undefined) { return ''; }
+    if (row.iconKey !== undefined && row.iconKey.length > 0 &&
+      desktopLauncherIconKey(row.iconKey) !== undefined) { return ''; }
+    return desktopCommandIconData(row.iconData);
   }
 
   /** 合法 Host 命令名的面板 token 一律用 canonical name；name 不合规时退回 alias 保留中文输入兼容。 */
@@ -3948,6 +3964,7 @@ export struct DesktopConversationPane {
           title: title, detail: this.commandDetail(row),
           alias: this.commandAlias(row, title),
           icon: this.commandIcon(row),
+          iconData: this.commandIconData(row),
           section: this.query.length > 0 ? 'group' : desktopPlusMenuSection(row.name),
           checked: row.checked === true,
           disabled: row.disabled === true };

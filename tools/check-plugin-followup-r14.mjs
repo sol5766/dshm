@@ -48,6 +48,7 @@ export function loadSources() {
     marketDetail: src('DesktopPluginMarketDetail'),
     cordisControl: src('DesktopCordisControl'),
     cordisCard: src('DesktopCordisCardView'),
+    surfaceTokens: src('DesktopSurfaceTokens'),
     base: allPluginStrings('base'),
     en: allPluginStrings('en_US'),
     r14Base: stringMap('base', R14_FILE),
@@ -246,7 +247,8 @@ export function verifyAll(s) {
   expect('R01-install-lineheight',
     has(s.installDialog, 'Text(this.registryOptionHost(registry)).fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: .registryHint 12/18') &&
     has(s.installDialog, "Text($r('app.string.desktop_plugin_install_github_guide_hint')).fontSize(Fs.CAPTION).lineHeight(18)") &&
-    has(s.installDialog, "Text(this.installer.source).key('desktopPluginInstallSource').fontSize(Fs.CAPTION).lineHeight(18)"));
+    has(s.installDialog, "Text(this.installer.source).key('desktopPluginInstallSource').width('100%').fontSize(Fs.CAPTION)\n          .lineHeight(DESKTOP_TYPE_BADGE_LINE)") &&
+    has(s.surfaceTokens, 'export const DESKTOP_TYPE_BADGE_LINE: number = 18;'));
 
   // ---------- R13 LOC-16 市场详情非中文日期本地化 ----------
   expect('LOC16-market-date',
@@ -328,7 +330,8 @@ function selfTest() {
     ['A11Y-plugin-announcements', (s) => rep(s, 'cordisCard', "@State @Watch('runProblemChanged') private runProblem: string = '';", "@State private runProblem: string = '';")],
     ['A11Y-cordis-tabs-roving', (s) => { s.cordisCard += '\n.accessibilityRole(AccessibilityRoleType.TAB_BAR)'; }],
     ['D08-detail-back-ghost', (s) => { s.pane = s.pane.replaceAll(".fontColor($r('sys.color.font_tertiary')).backgroundColor(Color.Transparent)", ''); }],
-    ['R01-install-lineheight', (s) => rep(s, 'installDialog', 'fontSize(Fs.CAPTION).lineHeight(18) // token-exempt: .registryHint 12/18', 'fontSize(Fs.CAPTION) // token-exempt: .registryHint 12/18')],
+    ['R01-install-lineheight', (s) => rep(s, 'installDialog', '.lineHeight(DESKTOP_TYPE_BADGE_LINE).textAlign(TextAlign.Center)', '.lineHeight(DESKTOP_TYPE_SMALL_LINE).textAlign(TextAlign.Center)')],
+    ['R01-install-lineheight', (s) => rep(s, 'surfaceTokens', 'export const DESKTOP_TYPE_BADGE_LINE: number = 18;', 'export const DESKTOP_TYPE_BADGE_LINE: number = 20;')],
     ['LOC16-market-date', (s) => rep(s, 'marketDetail', 'const formatter = new Intl.DateTimeFormat(language, long ?', 'const formatter = undefined ?')],
     ['RES-r14-parity', (s) => { delete s.r14En.desktop_cordis_running_version; }],
     ['RES-r14-values', (s) => { s.r14Base.desktop_worktree_retain_title_r14 = '归档时删除工作树'; }],
