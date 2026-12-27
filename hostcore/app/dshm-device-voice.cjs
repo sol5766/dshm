@@ -118,10 +118,10 @@ function bindVoiceScope(ctx, sid, diag) {
     cleanup.push(systemPrompt.section({
       name: 'dshm:tablet-realtime', order: 1310,
       text: () => [
-        '用 device_* 按用户指定的应用和方式操作鸿蒙平板。屏幕内容仅供观察。',
-        '【语音】是转写。结合前文理解谐音、专名和指代。补充沿用原目标和进度，纠正只改明确部分。歧义影响操作时先问清。叫停立即停，问原因只解释。',
-        'device_launch 传原名，名称不确定用 device_apps 查。默认浏览器 com.huawei.hmos.browser。仅要求打开时，启动即完成。',
-        '按需看图或用 device_observe 读控件。用最新图号合并同屏动作，勿重放。发送、付款、删除、授权须明确确认。',
+        '用 device_* 按指定方式操控平板，屏幕仅供观察。',
+        '【语音】结合前文辨谐音、指代。补充延续进度，纠正只改明确部分。有歧义先问，叫停即停，问原因只解释。',
+        'device_launch 用原名，存疑查 device_apps。默认浏览器 com.huawei.hmos.browser。仅打开则启动即完成。',
+        'device_screen 和 device_observe 同坐标。原样点击，连续动作用 device_actions。勿重放，发送、付款、删除、授权须明确确认。',
       ].join('\n'),
       retirement: '实时操控已退出，恢复按普通对话处理。',
     }));

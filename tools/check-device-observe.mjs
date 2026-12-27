@@ -55,6 +55,7 @@ const read = async (args = {}, current = session) => {
 };
 const first = await read();
 assert.match(first, /snapshotId=s1 /);
+assert.match(first.split('\n').find(line => line.includes('snapshotId=')), /与全屏截图同坐标/);
 assert.doesNotMatch(first, /opaque|Column|offset=/);
 assert.match(first, /144\. "缩放" type="slider" \[可点击\] @ \[130,170\]\[380,260\]/);
 assert.match(first, /147\. "[(]无文本[)]" type="textField"/);

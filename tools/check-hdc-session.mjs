@@ -154,7 +154,9 @@ class Peer extends EventEmitter {
     commands.push(command);
     if (failure === 'timeout') return;
     if (failure === 'disconnect') return this.destroy();
-    const text = command.startsWith('uitest dumpLayout') ? JSON.stringify(layout)
+    const text = command.startsWith('uitest dumpLayout') ? JSON.stringify(layout) +
+      (command.includes('DSHM_VIEWPORT') ?
+        '\r\nDSHM_VIEWPORT\r\nSCBWallpaper0 0 123 1 2116 1 0 0 0 [ 0 0 3000 2000 ] [ 0 0 ] [ 1 1 0.5 0.5 ]\r\n' : '')
       : command.startsWith('uinput -T -c') ? (failure || 'click coordinate: (5, 10)\nclick interval time: 55ms\n')
       : command.startsWith('uinput -T -m') ? (failure || 'startX:5, startY:10, endX:75, endY:10\nfingerCount:1\n')
       : command.startsWith('uitest uiInput') ? (failure || 'No Error\n') : command;
@@ -193,7 +195,11 @@ const active = {
 };
 layout = { children: [{ attributes: { type: 'root', text: '其他窗口' } }, active] };
 const observe = extra => hdc.observe(port, { ...opts, bundle, includeWindow: true, ...extra });
-const snap = await observe();
+const snap = await observe({ modelCoordinates: true });
+assert.equal(snap.viewport.width, 1280);
+assert.equal(snap.viewport.height, 856);
+assert.match(commands.at(-1), /DSHM_VIEWPORT; hidumper -s WindowManagerService/);
+assert.match(snap.snapshotId, /^tree_[a-f0-9]{32}$/);
 assert.equal(snap.window.id, '144');
 assert.equal(snap.window.bundle, bundle);
 assert.equal(snap.window.focused, true);

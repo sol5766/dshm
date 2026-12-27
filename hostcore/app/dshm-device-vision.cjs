@@ -1,13 +1,9 @@
 'use strict';
 
 // 一张图只授权一次计划。模型使用图片坐标，设备使用物理坐标。
-const { randomBytes, createHash } = require('node:crypto');
+const { randomBytes } = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 const { validateAction, performAction } = require('./dshm-device-input.cjs');
-
-function sameWindow(frame, other) {
-  return !!other?.ok && frame.window === other.window && frame.geometry === other.geometry;
-}
 
 function regionOf(frame, r) {
   if (!r || ![r.left, r.right, r.top, r.bottom].every(Number.isSafeInteger) ||
@@ -59,6 +55,7 @@ function physical(frame, op) {
 }
 
 function covered(op, rects) {
+  if (!rects?.length) return false;
   if (op.action === 'stroke') {
     return op.points.some(([x, y], i) => i && covered({
       x, y, to_x: op.points[i - 1][0], to_y: op.points[i - 1][1],
@@ -66,7 +63,7 @@ function covered(op, rects) {
   }
   if (!('x' in op)) return false;
   const x2 = op.to_x ?? (op.x - (op.dx || 0)), y2 = op.to_y ?? (op.y - (op.dy || 0));
-  return rects?.some(r => Math.max(op.x, x2) >= r.left && Math.min(op.x, x2) < r.right &&
+  return rects.some(r => Math.max(op.x, x2) >= r.left && Math.min(op.x, x2) < r.right &&
     Math.max(op.y, y2) >= r.top && Math.min(op.y, y2) < r.bottom);
 }
 
@@ -78,18 +75,23 @@ function createVision(io) {
   let active;
   function clear(sid) {
     if (!active || (sid && active.sid !== sid)) return;
-    clearTimeout(active.expire);
     active = undefined;
   }
-  function stage(frame, state, sid, port, opts) {
+  // 控件和截图共用最新一次观察的换算参数；不保留节点、图片或采样像素。
+  function registerLayout(layout, id, state, sid, port, opts) {
     clear();
-    const id = randomBytes(10).toString('hex');
-    const { image, ...view } = frame;
-    const job = active = { id, sid, state, port, host: opts.host, view, at: Date.now() };
-    job.expire = setTimeout(() => { if (active === job) clear(); }, 30000);
-    job.expire.unref?.();
-    return { ok: true, frameId: id, width: frame.width, height: frame.height,
-      image: { mediaType: 'image/jpeg', data: image.toString('base64'), width: frame.width, height: frame.height } };
+    if (!layout || typeof id !== 'string' || !id) return;
+    const { left, top, spanX, spanY, width, height, w, h } = layout;
+    const view = state.viewport = { left, top, spanX, spanY, width, height, w, h };
+    active = { id, sid, state, port, host: opts.host, view };
+  }
+  function stage(frame, state, sid, port, opts) {
+    const id = 'img_' + randomBytes(10).toString('hex');
+    const { width, height, image, window, ballRects, exitRects } = frame;
+    registerLayout(frame, id, state, sid, port, opts);
+    Object.assign(active, { window, ballRects, exitRects });
+    return { ok: true, frameId: id, width, height,
+      image: { mediaType: 'image/jpeg', data: image.toString('base64'), width, height } };
   }
 
   async function run(port, opts, p, state, lease, blocked) {
@@ -98,20 +100,19 @@ function createVision(io) {
     const started = Date.now();
     const timing = lease.times = {};
     const job = active;
-    const current = job && job.state === state && job.sid === sid && job.port === port &&
-      job.host === opts.host && Date.now() - job.at < 30000;
+    const current = job && job.state === state && job.sid === sid && job.port === port && job.host === opts.host;
     const scoped = current && job.id === p.frameId;
-    const stale = () => failure('stale_frame', '请使用最新图片的 frameId，不能复用旧坐标。');
+    const stale = () => failure('stale_frame', '请使用最新截图或控件观察的编号和坐标。');
     const options = { ...opts, signal };
-    async function capture(region, expected) {
+    async function capture(region) {
       signal.throwIfAborted();
       const begin = Date.now();
-      const hint = current ? job.view.window : undefined;
+      // 放大按物理区域取当前内容，不把旧焦点窗口当作裁剪条件。
+      const hint = current && !region ? job.window : undefined;
       const frame = await io.captureScreen(port, { ...options, region, window: hint });
       signal.throwIfAborted();
       timing.capture_ms = Date.now() - begin;
       if (!frame?.ok) return failure(frame?.code || 'screen_unavailable', '当前窗口无法安全截图，请使用 device_observe。');
-      if (expected && !sameWindow(expected, frame)) return failure('window_changed', '窗口已变化，请重新观察。');
       state.lastCaptureStart = begin;
       lease.screenSample = frame;
       state.needsObservation = false;
@@ -133,7 +134,7 @@ function createVision(io) {
         const region = regionOf(job.view, p.region);
         if (!region) return failure('invalid_region', '放大区域超出图片范围。');
         clear();
-        return capture(region, job.view);
+        return capture(region);
       }
       clear();
       return capture();
@@ -149,38 +150,32 @@ function createVision(io) {
       plan.push(op);
     }
     clear();
-    // 输入只依赖当前图的坐标映射和焦点归属，不再预读、比较落点像素或限制动作顺序。
-    const key = createHash('sha256').update(JSON.stringify([frame.geometry, plan])).digest('hex');
-    const prev = state.lastVisual;
-    const submission = plan.some(op => op.action === 'type' || op.key === 'ENTER');
-    const digest = submission && frame.samples ? createHash('sha256').update(frame.samples).digest('hex') : null;
-    if (prev?.key === key && Date.now() - prev.at < 8000 && (prev.uncertain || (digest && prev.digest === digest))) {
-      return failure('repeat_blocked', '相同输入已经派发，不能在相同画面重复提交。');
-    }
     let executed = 0, reason;
-    const attempt = { key, at: Date.now(), digest, uncertain: true };
-    const dispatch = () => { lease.sent = true; state.lastVisual = attempt; };
-    async function checkFocus(op) {
-      signal.throwIfAborted();
-      const focus = await io.focusScreen(port, { ...options, window: frame.window });
-      signal.throwIfAborted();
-      if (!sameWindow(frame, focus)) return 'window_changed';
-      if (covered(op, focus.exitRects) || covered(op, frame.exitRects)) return 'realtime_exit';
-      if (covered(op, focus.ballRects)) {
-        const r = focus.ballRects.find(rect => covered(op, [rect]));
+    const dispatch = () => { lease.sent = true; };
+    // 全屏坐标不随焦点切换而改变。整组只查一次自有控件，纯键盘输入不读窗口表。
+    signal.throwIfAborted();
+    const overlays = plan.some(op => op.action === 'stroke' || 'x' in op)
+      ? await io.focusScreen(port, { ...options, overlaysOnly: true }) : undefined;
+    signal.throwIfAborted();
+    const exitRects = overlays?.exitRects ?? job.exitRects;
+    const ballRects = overlays?.ballRects ?? job.ballRects;
+    function checkOverlay(op) {
+      if (covered(op, exitRects)) return 'realtime_exit';
+      const r = ballRects?.find(rect => covered(op, [rect]));
+      if (r) {
         blocked({ contains: () => true }, r.left, r.top);
         return 'floating_blocked';
       }
     }
     const input = { ...options, onDispatch: dispatch,
-      beforeStrokeBatch: points => checkFocus({ action: 'stroke', points }),
+      beforeStrokeBatch: points => checkOverlay({ action: 'stroke', points }),
       onStrokeProgress: progress => { lease.stroke = progress; },
     };
     for (const op of plan) {
-      // 轨迹按批复核前台，其他动作逐步复核。模型只需提交一次完整路径。
+      signal.throwIfAborted();
       lease.stroke = undefined;
       if (op.action !== 'stroke') {
-        reason = await checkFocus(op);
+        reason = checkOverlay(op);
         if (reason) break;
       }
       const result = await performAction(io, port, input, op);
@@ -192,8 +187,6 @@ function createVision(io) {
       lease.executed = executed;
       timing[executed <= 6 ? 'step_' + executed : 'last_step'] = Date.now() - started;
     }
-    attempt.at = Date.now();
-    attempt.uncertain = executed !== plan.length;
     const receipt = { ok: true, executed, total: plan.length, action_sent: lease.sent, reason };
     if (reason && lease.stroke) receipt.stroke = lease.stroke;
     if (reason || !executed) return receipt;
@@ -203,7 +196,7 @@ function createVision(io) {
     if (!after.ok) return { ...receipt, reason: after.code };
     return { ...after, ...receipt };
   }
-  return { run, clear };
+  return { run, clear, registerLayout };
 }
 
-module.exports = { createVision };
+module.exports = { createVision, physical };

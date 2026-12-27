@@ -4,9 +4,9 @@
 const { createHash } = require('node:crypto');
 const { setTimeout: wait } = require('node:timers/promises');
 const { pageIntent, pageNumber, accepts, predict, sampleDelay } = require('./dshm-interaction.cjs');
-const { localTap, browserAddress, addressHit } = require('./dshm-device-local.cjs');
-const { createVision } = require('./dshm-device-vision.cjs');
-const { ALL_WINDOWS, exitButtonRects } = require('./dshm-device-screen.cjs');
+const { browserAddress } = require('./dshm-device-local.cjs');
+const { createVision, physical } = require('./dshm-device-vision.cjs');
+const { ALL_WINDOWS, exitButtonRects, viewport, displayViewport } = require('./dshm-device-screen.cjs');
 
 function rect(bounds) {
   const match = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(bounds);
@@ -57,22 +57,28 @@ function sameWindow(a, b) {
     a.window.bounds === b.window.bounds && a.page === b.page && b.window.focused !== false;
 }
 
-function sameAddress(a, b, p) {
-  return sameWindow(a, b) && addressHit(a, p) && addressHit(b, p) &&
-    webIdBase(a, true) !== null && webIdBase(b, true) !== null && digest(a, true) === digest(b, true);
+// 展示给模型的控件边界与全屏截图同坐标。保留原始节点用于文字定位、条件翻页与系统命令。
+function projectBounds(bounds, view) {
+  const m = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(bounds);
+  if (!m) return bounds;
+  const x = v => Math.round(Number(v) * view.width / view.spanX);
+  const y = v => Math.round(Number(v) * view.height / view.spanY);
+  return `[${x(m[1])},${y(m[2])}][${x(m[3])},${y(m[4])}]`;
 }
 
-// 只用来合并失败，不作为任何点击的授权。地址栏内换坐标不算换目标。
-function tapKey(frame, p) {
-  const hit = p.text ? exact(frame, p.text.trim()) :
-    frame.nodes.findLast(n => n.clickable && rect(n.bounds)?.contains(p.x, p.y));
-  return JSON.stringify([frame.bundle, frame.window.id, frame.page,
-    hit ? [hit.type, hit.componentId, hit.bounds] : [p.x, p.y, p.text]]);
-}
-
-function unstableTarget(state, callId) {
-  return { ...error('stale_target_exhausted', '同一目标连续校验失败，未点击，停止重试。'),
-    conclude_turn: !!callId && state.onlyTap === callId };
+// 与批量动作共用同一套像素中心映射。纯文本、方向滑动以及节点行号不用换算。
+function mapPointer(p, view) {
+  const tap = p.action === 'tap';
+  const coords = tap ? [p.x, p.y] : [p.x1, p.y1, p.x2, p.y2];
+  if (!coords.some(v => v !== undefined)) return p;
+  if (!coords.every(v => Number.isSafeInteger(v) && v >= 0)) return null;
+  if (!view) return p;
+  const point = (x, y) => physical(view, { action: 'click', x, y });
+  const a = point(coords[0], coords[1]);
+  if (!a) return null;
+  if (tap) return { ...p, x: a.x, y: a.y };
+  const b = point(p.x2, p.y2);
+  return b && { ...p, x1: a.x, y1: a.y, x2: b.x, y2: b.y };
 }
 
 function unsafePanel(frame) {
@@ -531,7 +537,7 @@ function createDeviceFast(ctx, io) {
     sessions.clear();
   }
   // 语音有了初步文字才暂停输入。只有真正进入收件箱的新指令才能淘汰已登记的调用。
-  // 空轮释放后仍须走原有的画面复核；中断过写操作时，须先读新画面，不能重放。
+  // 已经下发但回执未知的输入仍需先观察结果，避免重放。
   function holdSpeech(sid) {
     vision.clear(sid);
     sampler.cancel(sid);
@@ -616,10 +622,6 @@ function createDeviceFast(ctx, io) {
     }
     const state = sessions.get(sid);
     if (!state) return;
-    if (event.type === 'assistant/message') {
-      const calls = d.message?.content?.filter?.(part => part.type === 'tool-call') || [];
-      state.onlyTap = calls.length === 1 && calls[0].name === 'device_tap' ? calls[0].id : undefined;
-    }
     if (event.type === 'request/context' || event.type === 'tool/call') {
       // 同型号多轮对话中，只有配置改变时才会再次产生 request/context。
       const route = event.type === 'request/context' ? d : session.requestContext?.();
@@ -675,7 +677,7 @@ function createDeviceFast(ctx, io) {
       if (state?.voice || state?.prefetch) sampler.prime(port, opts, sid, state, frame.bundle, true);
       return;
     }
-    if (!state?.prefetch || unsafePanel(frame)) return;
+    if ((!state?.goal && !state?.repeat) || unsafePanel(frame)) return;
     const deadline = Date.now() + 4000;
     const tick = async () => {
       if (source !== track || Date.now() > deadline) return;
@@ -685,13 +687,10 @@ function createDeviceFast(ctx, io) {
         if (source !== track) return;
         if (!sameWindow(frame, next)) { discard(); return; }
         if (digest(next) !== track.hash) {
-          if (state.goal || state.repeat || unsafePanel(next)) { discard(); return; }
-          // 预读阶段还不知道点击位置。保留差异供派发前核对，不能因随后画面复原便跳过它。
-          track.changed = track.latest = next;
+          discard();
           return;
         }
         track.latest = next;
-        if (!state.goal && !state.repeat) return; // 普通点击最多预读一次。
         track.timer = setTimeout(tick, 120);
         track.timer.unref?.();
       } catch { if (source === track) discard(); }
@@ -715,39 +714,14 @@ function createDeviceFast(ctx, io) {
         started - saved.frame.capturedAt > 30000) return error('stale_frame', '快照已失效，请重新观察');
     discard(); // 单次消费，包括验证失败的尝试。
     const series = p.action === 'tap' && p.beats !== undefined;
-    const key = p.action === 'tap' && !series ? tapKey(saved.frame, p) : null;
-    if (state.misses?.key !== key) state.misses = undefined;
     if (series && !touchPlan(saved.frame, p, state.repeat)) return error('invalid_plan', '只允许用户明确要求的固定低风险面板短序列');
     const opts = { ...saved.opts, signal };
     lease.reads = saved.reads;
     const frame = await (saved.pending || (saved.latest && Date.now() - saved.latest.capturedAt < 150 ?
       saved.latest : refresh(saved, opts)));
     if (!frame.ok || !frame.window) return error('stale_frame', '画面已变化，请重新观察');
-    const canCheckLocal = p.action === 'tap' && !series && !p.doubleClick &&
-      !unsafePanel(saved.frame) && !unsafePanel(frame);
-    let local;
-    if (saved.changed || digest(frame) !== saved.hash) {
-      if (canCheckLocal && (!saved.changed || sameAddress(saved.frame, saved.changed, p)) &&
-          sameAddress(saved.frame, frame, p)) {
-        local = { x: p.x, y: p.y };
-        lease.address = true;
-      } else if (canCheckLocal && (!saved.changed || localTap(saved.frame, saved.changed, p))) {
-        local = localTap(saved.frame, frame, p);
-      }
-      if (!local) {
-        signal.throwIfAborted();
-        if (key) {
-          const miss = state.misses ??= { key, count: 0 };
-          if (miss.snapshot !== p.snapshotId) {
-            miss.snapshot = p.snapshotId;
-            miss.count++;
-          }
-          if (miss.count >= 3) return unstableTarget(state, p.origin?.callId);
-        }
-        return error('stale_frame', '画面已变化，请重新观察');
-      }
-      lease.local = true;
-    }
+    // 仅自动条件翻页及按控件行号生成的节拍序列依赖原始布局。
+    if (digest(frame) !== saved.hash) return error('stale_frame', '条件动作的控件已变化，请重新观察');
     signal.throwIfAborted();
     lease.times = { frame_read: Date.now() - started };
     if (!await active(port, opts, frame)) return error('focus_changed', '前台窗口已变化');
@@ -755,28 +729,15 @@ function createDeviceFast(ctx, io) {
     lease.times.focus_checked = Date.now() - started;
     if (Date.now() - frame.capturedAt > 600) return error('stale_frame', '校验超时，请重新观察');
     const bounds = rect(frame.window.bounds);
-    if (p.action === 'tap') {
-      if (series) {
-        const points = touchPlan(frame, p, state.repeat);
-        if (!points) return error('invalid_plan', '面板或目标发生变化');
-        for (const point of points) {
-          const hit = blocked(opts.ball, point.x, point.y);
-          if (hit) return hit;
-        }
-        state.repeat = null; // 明确的连击次数只消费一次，重新观察也不允许重放。
-        return playTouches(io, port, opts, points, lease);
+    if (series) {
+      const points = touchPlan(frame, p, state.repeat);
+      if (!points) return error('invalid_plan', '面板或目标发生变化');
+      for (const point of points) {
+        const hit = blocked(opts.ball, point.x, point.y);
+        if (hit) return hit;
       }
-      const node = p.text?.trim() ? exact(frame, p.text.trim()) : null;
-      const pos = local || (p.text ? rect(node?.bounds) || (canCheckLocal && localTap(saved.frame, frame, p)) : p);
-      if (!pos || !bounds?.contains(pos.x, pos.y)) return error('uncertain_target', '点击目标不唯一或不在窗口内');
-      const hit = blocked(opts.ball, pos.x, pos.y);
-      if (hit) return hit;
-      lease.sent = true;
-      const result = await io.tap(port, { x: pos.x, y: pos.y, doubleClick: p.doubleClick ?? frame.accessibilityDoubleTap },
-        { ...opts, fastInput: !saved.fullOnly && !unsafePanel(frame) });
-      signal.throwIfAborted();
-      lease.times.tap_end = Date.now() - started;
-      return { ...result, action_sent: true, hit: node?.text || p.text || '', x: pos.x, y: pos.y };
+      state.repeat = null;
+      return playTouches(io, port, opts, points, lease);
     }
 
     const anchor = typeof p.anchor_text === 'string' ? p.anchor_text.trim() : '';
@@ -894,14 +855,12 @@ function createDeviceFast(ctx, io) {
     if (action === 'tap' && io.getExitRect?.() && typeof p.text === 'string' && p.text.trim() === '退出实时操控') {
       return deny('realtime_exit', '实时操控退出按钮由用户操作，未点击。');
     }
-    const latest = matched && source?.sid === sid && source.port === port &&
-      Date.now() - source.frame.capturedAt <= 30000 ? source.frame : null;
-    const directPointer = pointer && p.beats === undefined && p.anchor_text === undefined &&
-      (p.snapshotId === undefined || (action === 'tap' && latest && !latest.window && latest.snapshotId === p.snapshotId));
+    const latest = matched && source?.sid === sid && source.port === port ? source.frame : null;
+    const guardedWrite = pointer && (p.beats !== undefined || p.anchor_text !== undefined);
     const navigation = action === 'key' && (p.name === 'Home' || p.name === 'Back');
     if (state?.needsObservation && !navigation && (pointer || ['input', 'key', 'actions'].includes(action))) {
       if (state.needsObservation === 'sent') return deny('observe_after_steer', '上次输入已派发但结果未知，请先观察，勿重复操作。');
-      if (!directPointer) return deny('observe_after_steer', '请先观察新窗口。返回、回桌面和普通点击滑动可直接操作。');
+      if (guardedWrite) return deny('observe_after_steer', '收到新指令，请先读取条件动作所需的控件。');
     }
     if (state?.pageCommit && ['tap', 'swipe', 'key', 'actions'].includes(p.action)) {
       const { verified } = state.pageCommit;
@@ -910,10 +869,9 @@ function createDeviceFast(ctx, io) {
         : '本轮已派发翻页，结果待核对。此次操作未执行，只能观察当前页面，不可补点。', { verified });
     }
     if (p.beats !== undefined && p.action !== 'tap') return deny('invalid_plan', '仅点击支持短序列');
-    const guardedWrite = pointer && !directPointer;
     if (guardedWrite && !matched) return deny('stale_call', '当前会话的调用已过期，请重新观察');
     const lease = owner = { sid, action, controller: new AbortController(), sent: false };
-    if (!visual && action !== 'apps') vision.clear();
+    if (!visual && action !== 'apps' && action !== 'observe') vision.clear();
     if (action !== 'observe' && action !== 'apps') sampler.cancel();
     const cancel = () => interrupt(lease, 'request_closed');
     response?.once('close', cancel);
@@ -933,16 +891,13 @@ function createDeviceFast(ctx, io) {
         if (result.frameId) sampler.saveReference(sid, state, port, opts, lease.screenSample);
         lease.status = result.reason || result.code || 'ok';
         lease.executed = result.executed;
-        if (lease.sent) {
-          state.misses = undefined;
-          state.needsObservation = result.frameId ? false : 'sent';
-        }
+        if (lease.sent) state.needsObservation = result.frameId ? false : 'sent';
         return result;
       }
       if (p.action === 'observe') {
         if (state?.needsObservation && p.snapshotId) return deny('stale_frame', '插话后需读取新画面，不能翻阅旧快照');
         if (!p.snapshotId) discard();
-        const observationOpts = { ...opts, signal: lease.controller.signal, bundle: p.bundle };
+        const observationOpts = { ...opts, signal: lease.controller.signal, bundle: p.bundle, modelCoordinates: !!matched };
         const result = p.snapshotId ? await io.observe(port, { ...observationOpts, snapshotId: p.snapshotId }) :
           await sampler.read(port, observationOpts, sid, state, p);
         lease.controller.signal.throwIfAborted();
@@ -954,53 +909,78 @@ function createDeviceFast(ctx, io) {
         }
         if (!p.snapshotId) track(matched ? sid : '', result, port, opts, state);
         const field = browserAddress(result);
-        if (field) return { ...result, browserAddressNode: result.nodes.indexOf(field) + 1 };
-        return result;
+        const output = field ? { ...result, browserAddressNode: result.nodes.indexOf(field) + 1 } : result;
+        if (!matched || !result.ok || !result.nodes) return output;
+        const view = result.viewport || viewport(state.viewport?.w, state.viewport?.h);
+        if (!view) {
+          vision.clear(sid);
+          return output;
+        }
+        state.viewport = view;
+        if (result.snapshotId) vision.registerLayout(view, result.snapshotId, state, sid, port, opts);
+        return { ...output, viewport: view, nodes: result.nodes.map(node =>
+          ({ ...node, bounds: projectBounds(node.bounds, view) })) };
       }
+      const hasPoint = pointer && (p.x !== undefined || p.x1 !== undefined);
+      const snapshotTap = matched && action === 'tap' && p.snapshotId !== undefined && !guardedWrite;
+      let view = matched ? state.viewport : undefined;
+      let table;
+      const protect = Date.now() < ballAliveUntil || !!io.getExitRect?.();
+      if (pointer && !guardedWrite && (protect || (hasPoint && matched && !view && io.captureScreen))) {
+        const reply = await io.runShell(port, ALL_WINDOWS, { ...opts, signal: lease.controller.signal });
+        lease.controller.signal.throwIfAborted();
+        if (reply.ok) table = reply.output;
+        if (protect && !table) return deny('window_unknown', '无法核实悬浮窗位置，未操作');
+        if (!view && table && matched) view = state.viewport = displayViewport(table);
+      }
+      const mapped = pointer ? mapPointer(p, view) : p;
+      if (!mapped) return deny('invalid_coordinates', '请使用当前图内的整数坐标。');
       if (guardedWrite) {
-        const result = await guarded(port, p, state, lease);
-        if (lease.sent) {
-          state.misses = undefined;
-          sampler.markAction(state);
-        }
+        const result = await guarded(port, mapped, state, lease);
+        if (lease.sent) sampler.markAction(state);
         lease.status = result.follow_up?.status || result.code || (result.ok ? 'ok' : 'error');
-        // 只有显式快照操作预读反馈。直接 HDC 操作按需验证。
-        if (state.voice && result.ok && !result.follow_up && !result.sequence &&
-            !lease.controller.signal.aborted && sessions.get(sid) === state) {
-          sampler.prime(port, opts, sid, state, state.observed?.bundle);
-        }
         return result;
-      }
-      if (p.action === 'tap' && state?.misses) {
-        // 失败的快照已被消费，不能在下一次调用省略快照直接落到普通点击。
-        const same = source?.sid === sid && source.frame.window && tapKey(source.frame, p) === state.misses.key;
-        if (same && state.misses.count >= 3) return unstableTarget(state, id);
-        if (source?.sid !== sid || same) {
-          return deny('stale_frame', '目标曾发生变化，请附最新快照校验，不能省略 snapshotId');
-        }
       }
       discard();
       const ordinaryOpts = { ...base, session: opts.session, signal: lease.controller.signal };
       if (matched && action === 'tap') ordinaryOpts.accessibilityDoubleTap = latest?.accessibilityDoubleTap === true;
-      if ((Date.now() < ballAliveUntil || io.getExitRect?.()) && ['tap', 'swipe'].includes(p.action)) {
-        const current = await io.runShell(port, ALL_WINDOWS, ordinaryOpts);
-        lease.controller.signal.throwIfAborted();
-        if (!current.ok) return deny('window_unknown', '无法核实悬浮窗位置，未操作');
-        const ball = obstacles(current.output);
-        ordinaryOpts.windowTable = current.output;
+      if (table) {
+        ordinaryOpts.windowTable = table;
+        const ball = obstacles(table);
         ordinaryOpts.blocked = (x, y) => blocked(ball, x, y);
       }
-      const result = await ordinary({ ...ordinaryOpts,
-        onDispatch: () => { if (p.action !== 'observe') lease.sent = true; } });
+      ordinaryOpts.onDispatch = () => { lease.sent = true; };
+      let result;
+      if (snapshotTap) {
+        // 单击不重新读树，不比对焦点、摘要、图龄。文本可直接利用最近一次观察。
+        const text = p.text?.trim();
+        const node = !hasPoint && text && latest?.snapshotId === p.snapshotId ? exact(latest, text) : null;
+        const pos = node && rect(node.bounds);
+        const target = pos ? { x: pos.x, y: pos.y, doubleClick: p.doubleClick } : mapped;
+        const obstacle = target.x !== undefined && ordinaryOpts.blocked?.(target.x, target.y);
+        if (obstacle) return obstacle;
+        result = await io.tap(port, target, ordinaryOpts);
+        result = { ...result, action_sent: lease.sent || result.ok };
+      } else {
+        result = await ordinary(ordinaryOpts, mapped);
+      }
       lease.controller.signal.throwIfAborted();
       if (state && result?.ok) {
-        state.misses = undefined;
+        if (hasPoint && view) {
+          lease.status = 'ok';
+          lease.coordinates = view.left || view.top || view.spanX !== view.w || view.spanY !== view.h ? 'region' : 'screen';
+        }
         if (navigation || action === 'launch') {
           state.observed = null;
           sampler.clearReference(sid);
         } else sampler.markAction(state);
+        if (snapshotTap && state.voice) sampler.prime(port, opts, sid, state, state.observed?.bundle);
       }
       if (!result?.ok) lease.status = ['floating_blocked', 'realtime_exit'].includes(result?.code) ? result.code : 'command_failed';
+      if (action === 'tap' && view && Number.isInteger(result?.x) && Number.isInteger(result?.y)) {
+        return { ...result, x: Math.floor((result.x + 0.5 - view.left) * view.width / view.spanX),
+          y: Math.floor((result.y + 0.5 - view.top) * view.height / view.spanY) };
+      }
       return result;
     } catch {
       if (visual) vision.clear(sid);
@@ -1020,7 +1000,7 @@ function createDeviceFast(ctx, io) {
           ? Math.max(0, Math.min(t.prediction_end, t.swipe_end) - Math.max(t.stream_start, t.swipe_sent)) : null;
         io.diag?.('device-fast ' + JSON.stringify({
           action, status: lease.status, action_sent: lease.sent, reason: lease.interruption,
-          local_check: lease.local, address_check: lease.address, auto_slider: lease.autoSlider,
+          coordinates: lease.coordinates, auto_slider: lease.autoSlider,
           effort: lease.effort, overlap_ms: overlap, timing_ms: t, reads: lease.reads, sequence: lease.sequence,
           executed: lease.executed, stroke: lease.stroke,
         }));

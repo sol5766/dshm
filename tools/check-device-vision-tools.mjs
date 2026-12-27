@@ -133,6 +133,19 @@ try {
   console.log('OK  工具附带可还原的图片，DeepSeek 与 pi-ai 均接收图片块，文本保留坐标映射');
 
   const region = { left: 0, top: 0, right: 40, bottom: 20 };
+  // 控件树与截图的坐标相同，最新编号由宿主按会话匹配。
+  const tree = 'tree_' + 'b'.repeat(32);
+  const point = { action: 'click', x: 30, y: 10 };
+  await run('device_actions', { frameId: tree, actions: [point] }, screenshot);
+  assert.equal(request.frameId, tree);
+  assert.deepEqual(request.actions, [point]);
+  await run('device_tap', { x: 30, y: 10, snapshotId: 'img_' + 'a'.repeat(20) }, { ok: true });
+  assert.equal(request.x, 30);
+  assert.equal(request.y, 10);
+  const wrongPage = await run('device_observe', { snapshotId: 'img_' + 'a'.repeat(20), offset: 60 }, {});
+  assert.equal(request, null);
+  assert.match(wrongPage.text, /frameId.*device_actions/);
+  console.log('OK  控件与图像坐标统一交给宿主处理，图片编号不用于控件翻页');
   for (const frameId of ['', '  ']) {
     const ordinary = await run('device_screen', { frameId, wait_ms: 100 }, screenshot);
     assert.equal(ordinary.message.content[1]?.type, 'image');

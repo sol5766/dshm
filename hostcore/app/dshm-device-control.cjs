@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { createDeviceScreen, validBundleFilter, swipeBounds, ALL_WINDOWS } = require('./dshm-device-screen.cjs');
+const { createDeviceScreen, validBundleFilter, swipeBounds, ALL_WINDOWS, displayViewport } = require('./dshm-device-screen.cjs');
 
 const HANDSHAKE_CMD = 1;
 const AUTH_NONE = 0;
@@ -561,14 +561,18 @@ async function observe(port, options) {
     }
     return entry.result;
   }
-  const snapshotId = crypto.randomBytes(16).toString('hex');
-  const layoutPath = `/data/local/tmp/dshm_layout_${snapshotId}.json`;
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const snapshotId = 'tree_' + nonce;
+  const layoutPath = `/data/local/tmp/dshm_layout_${nonce}.json`;
   const scope = filter ? ` -b ${filter}` : '';
+  // 模型首次读取控件时，在同一次 HDC 请求里取桌面尺寸，避免再抓图或读一次树。
+  const dimensions = opts.modelCoordinates ? `; echo; echo DSHM_VIEWPORT; ${ALL_WINDOWS}` : '';
   const cat = await runShell(port,
-    `uitest dumpLayout${scope} -p ${layoutPath} > /dev/null && toybox cat ${layoutPath}; toybox rm -f ${layoutPath}`, opts);
+    `uitest dumpLayout${scope} -p ${layoutPath} > /dev/null && toybox cat ${layoutPath}; toybox rm -f ${layoutPath}${dimensions}`, opts);
   if (!cat.ok) return cat;
   let root;
-  try { root = JSON.parse(cat.output); } catch (e) { return { ok: false, error: '布局 JSON 解析失败' }; }
+  const [layoutJson, windows] = cat.output.split(/^DSHM_VIEWPORT\r?$/m);
+  try { root = JSON.parse(layoutJson); } catch (e) { return { ok: false, error: '布局 JSON 解析失败' }; }
   const selected = filter || includeWindow ? activeLayoutWindow(root, filter) : null;
   if (filter && !selected) return { ok: false, error: '未找到指定应用唯一的前台窗口' };
   const layout = selected?.root || root;
@@ -582,6 +586,7 @@ async function observe(port, options) {
   const accessibilityDoubleTap = nodes.some((node) =>
     doubleTapHint.test(node.text) || doubleTapHint.test(node.label) || doubleTapHint.test(node.id));
   const result = { ok: true, bundle, page, nodes, snapshotId, capturedAt, accessibilityDoubleTap };
+  if (windows) result.viewport = displayViewport(windows);
   if (includeWindow) {
     result.window = selected ? { bundle: selected.bundle, id: selected.id, focused: true, bounds: selected.bounds } : null;
   }
@@ -684,7 +689,7 @@ async function swipe(port, params, options) {
       table = current.output;
     }
     const box = swipeBounds(table);
-    if (!box) return { ok: false, error: '未确定滑动区域，请给出起止物理坐标。' };
+    if (!box) return { ok: false, error: '未确定滑动区域，请给出起止坐标。' };
     const cx = Math.floor((box.left + box.right) / 2);
     const cy = Math.floor((box.top + box.bottom) / 2);
     const dx = Math.floor((box.right - box.left) / 4);
@@ -1483,10 +1488,10 @@ function registerDeviceControl(ctx, options) {
           const port = authenticatedPort > 0 ? authenticatedPort : savedPort();
           if (port === 0) { sendJson(response, 400, { ok: false, error: '请先在“操控设备”完成端口确认或授权连接' }); return; }
           const options = { keyDir, timeoutMs: DEFAULT_TIMEOUT_MS, commandTimeoutMs: 30000 };
-          const result = await fast.run(port, parsed, options, response, original => {
+          const result = await fast.run(port, parsed, options, response, (original, input = parsed) => {
             switch (parsed.action) {
-              case 'tap': return tap(port, parsed, original);
-              case 'swipe': return swipe(port, parsed, original);
+              case 'tap': return tap(port, input, original);
+              case 'swipe': return swipe(port, input, original);
               case 'key': return key(port, parsed.name, original);
               case 'input': return inputText(port, parsed.text, original);
               case 'apps': return apps(port, parsed.query, original);

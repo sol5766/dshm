@@ -70,8 +70,8 @@ try {
   await ctx.plugin(await import(entry)).await();
   const tap = { snapshotId: 's1', x: 120, y: 40 };
   const stopped = { ok: false, code: 'stale_target_exhausted', action_sent: false, conclude_turn: true, error: '校验未通过' };
-  const message = await run('device_tap', tap, stopped, true);
-  assert.match(message, /^\[stale_target_exhausted\].*未点击/);
+  const message = await run('device_tap', tap, stopped);
+  assert.match(message, /^设备操控失败：校验未通过/);
   for (const change of [
     { code: 'stale_frame' }, { action_sent: true }, { action_sent: undefined },
     { conclude_turn: false }, { conclude_turn: undefined }, { conclude_turn: 'true' },
@@ -92,7 +92,7 @@ try {
   assert.equal(mixed.concluded, false);
   assert.deepEqual(mixed.results.map(r => r.result.value.ok), [false, true]);
   assert.match(await run('device_tap', tap, { ok: true }), /已点击/);
-  console.log('OK  仅明确未派发且宿主要求停止的重复点击结束本轮，普通过期、多目标和后续点击不受影响');
+  console.log('OK  旧宿主的快照校验失败不再强制结束本轮，多目标和后续点击不受影响');
 
   const browser = {
     ok: true, bundle: 'com.huawei.hmos.browser', snapshotId: 's2', browserAddressNode: 2,

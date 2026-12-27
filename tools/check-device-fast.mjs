@@ -25,7 +25,7 @@ async function scenario(options = {}, exercise) {
   let listener, seq = 0, reads = 0, ordinary = 0, requests = 0;
   const sid = 'session';
   const http = new EventEmitter();
-  const actions = [], phases = [], configs = [], logs = [];
+  const actions = [], phases = [], configs = [], logs = [], queries = [], tapModes = [];
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
   const ctx = {
@@ -68,6 +68,7 @@ async function scenario(options = {}, exercise) {
         opts.onDispatch?.();
         return options.shellReply;
       }
+      queries.push(command);
       return options.denied ? { ok: false, error: 'Permission denied' } :
         { ok: true, output: (options.windows || '') + 'Focus window: 5' };
     },
@@ -82,7 +83,14 @@ async function scenario(options = {}, exercise) {
       phases.push('swipe-return');
       return { ok: true };
     },
-    async tap(port, target) { actions.push(target); return { ok: !options.tapUnknown }; },
+    async tap(port, target, opts) {
+      opts.onDispatch?.();
+      actions.push(target);
+      // 底层 tap 若两处都拿不到双击配置，会再次读树查询无障碍状态。
+      tapModes.push(target.doubleClick ?? opts.accessibilityDoubleTap);
+      if (options.onTap) await options.onTap(opts);
+      return { ok: !options.tapUnknown };
+    },
   };
   const fast = createDeviceFast(ctx, io);
   const route = { provider: 'local', model: 'fixture' };
@@ -90,8 +98,8 @@ async function scenario(options = {}, exercise) {
   const emit = (type, data) => listener(session, { type, data });
   const user = value => emit('user/message', { content: [{ type: 'text', text: value }] });
   function invoke(p, callId) {
-    return fast.run(5010, { ...p, origin: { sessionId: sid, callId } }, {}, http, opts => {
-      if (options.ordinary) return options.ordinary(opts);
+    return fast.run(5010, { ...p, origin: { sessionId: sid, callId } }, {}, http, (opts, params) => {
+      if (options.ordinary) return options.ordinary(opts, params);
       ordinary++;
     });
   }
@@ -112,7 +120,7 @@ async function scenario(options = {}, exercise) {
     assert.equal(ordinary, 0, '快速路径失败不能重放为普通操作');
     assert.equal(http.listenerCount('close'), 0);
     assert.equal(fast.busy, false);
-    return { result, requests, configs, actions, phases, logs };
+    return { result, requests, configs, actions, phases, logs, reads, queries, tapModes };
   } finally {
     release.resolve();
     fast.close();
@@ -121,7 +129,8 @@ async function scenario(options = {}, exercise) {
 
 {
   const windows = 'DshFloatingBall      0     27315   200   1001 102  0    122  0     [ 38  146  128  60 ] [ 0    0 ]\n';
-  const { actions, result } = await scenario({ windows }, async s => {
+  const { actions, result, queries, reads } = await scenario({ windows }, async s => {
+    assert.equal(s.takeMove(), false); // 悬浮球已上线。
     const r = await s.run({ action: 'tap', snapshotId: 's1', text: '下一页' });
     assert.equal(s.takeMove(), true);
     assert.equal(s.takeMove(), false);
@@ -129,6 +138,9 @@ async function scenario(options = {}, exercise) {
   });
   assert.equal(result.code, 'floating_blocked');
   assert.deepEqual(actions, []);
+  assert.equal(reads, 1);
+  assert.equal(queries.length, 1, '悬浮球在线时只查一次窗口表');
+  assert.match(queries[0], /WindowManagerService .*'-a'/);
   const auto = await scenario({ windows });
   assert.equal(auto.result.follow_up.status, 'floating_blocked');
   assert.deepEqual(auto.actions, ['swipe']);
@@ -194,7 +206,7 @@ for (const [edge, input, x1, x2] of [
     status: 'page_verified', action_sent: true, verified: true, from_page: 1, page: 2, button: '下一页',
   });
 }
-for (const [name, options, input = endpoint] of [
+for (const [name, options, input = endpoint, expected = 'uncertain_target'] of [
   ['无端点', { goal }],
   ['多个端点', { goal: sliderGoal('最左端再拖到最右端') }],
   ['多个滑块', { change(f) { f.nodes.push({ type: 'Slider', bounds: '[10,260][260,290]' }); } }],
@@ -203,12 +215,12 @@ for (const [name, options, input = endpoint] of [
   ['竖向滑块', { change(f) { f.nodes[2].bounds = '[10,80][40,250]'; } }],
   ['滑块出窗', { change(f) { f.nodes[2].bounds = '[-2,80][260,110]'; } }],
   ['翻页按钮禁用', { change(f) { f.nodes[4].enabled = false; } }],
-  ['坐标残缺', {}, { ...endpoint, x1: 30 }],
+  ['坐标残缺', {}, { ...endpoint, x1: 30 }, 'invalid_coordinates'],
   ['坐标越界', {}, { ...drag, y2: 175 }],
   ['方向相反', {}, { ...drag, x1: 210, x2: 30 }],
 ]) {
   const { result, actions, requests } = await scenario({ goal: sliderGoal('最右边'), ...options }, s => s.run(input));
-  assert.equal(result.code, 'uncertain_target', name);
+  assert.equal(result.code, expected, name);
   assert.deepEqual(actions, [], name);
   assert.equal(requests, 0, name);
 }
@@ -234,10 +246,12 @@ for (const tapUnknown of [false, true]) {
     }
     user('点击下一页');
     const next = await run({ action: 'observe' });
-    const invalid = await run({ action: 'tap', text: '不存在的目标', snapshotId: next.snapshotId });
-    assert.notEqual(invalid.code, 'duplicate_page');
+    const again = await run({ action: 'tap', text: '下一页', snapshotId: next.snapshotId });
+    assert.equal(again.action_sent, true, '收到新的明确指令后允许再次翻页');
+    assert.equal(again.ok, !tapUnknown);
   });
-  assert.equal(actions.length, 2);
+  assert.equal(actions.length, 3);
+  assert.deepEqual([actions[2].x, actions[2].y], [80, 180]);
   assert.equal(logs.filter(line => line.includes('duplicate_page')).length, 4);
 }
 console.log('OK  自动翻页后换帧、普通点击或回执不确定都不补点，新指令解除限制');
@@ -278,11 +292,13 @@ console.log('OK  模型配置复用、内部消息隔离和脱敏时序日志');
   assert.equal(changed.result.code, 'stale_frame');
   assert.deepEqual(changed.actions, []);
 }
-console.log('OK  窗口快速读取不可用时完整复核，控件移动和空白行插入均拒绝旧快照');
+console.log('OK  条件拖动仍核对控件，快速读取不可用时完整复核，节点移动或插行不派发');
 
 {
-  const webTap = change => scenario({ goal: '点击下一页', change(f, i) {
+  // 几次明确的观察间网页可以重排。点击按本轮观察的目标定位，不另取一棵树做对比。
+  const webTap = change => scenario({ goal: '点击下一页', refreshFrame: () => null, change(f, i) {
     f.bundle = 'com.huawei.hmos.browser';
+    f.accessibilityDoubleTap = false;
     const base = BigInt(730 + 6 * i) << 40n;
     const webRootId = String(base + 1n);
     f.nodes = [
@@ -291,27 +307,29 @@ console.log('OK  窗口快速读取不可用时完整复核，控件移动和空
       { ...f.nodes[4], id: String(base + 129n), webRootId, webState: ['true', 'false'] },
     ];
     if (i === 2) change?.(f);
-  } }, s => s.run({ action: 'tap', snapshotId: 's1', text: '下一页' }));
-  const success = await webTap();
-  assert.equal(success.actions.length, 1);
-  assert.ok(success.result.ok);
-  for (const change of [
-    f => { f.window.id = '7'; },
-    f => { f.nodes[0].id = '78'; },
-    f => { f.nodes[2].id = String(BigInt(f.nodes[2].id) + 1n); },
-    f => { f.nodes[2].id = f.nodes[1].id; },
-    f => { f.nodes[2].webState[1] = 'true'; },
-    f => { f.nodes[2].bounds = '[0,0][100,100]'; },
-    f => { f.nodes[2].text = '提交'; },
-    f => { f.nodes[2].clickable = false; },
-    f => { f.nodes.unshift({ ...f.nodes[1] }); },
+  } }, async s => {
+    const { snapshotId } = await s.run({ action: 'observe' });
+    return s.run({ action: 'tap', snapshotId, text: '下一页' });
+  });
+  for (const [name, change, x = 80, y = 180] of [
+    ['网页根换号'],
+    ['切换窗口', f => { f.window.id = '7'; }],
+    ['原生节点换号', f => { f.nodes[0].id = '78'; }],
+    ['网页节点换号', f => { f.nodes[2].id = String(BigInt(f.nodes[2].id) + 1n); }],
+    ['网页节点重复编号', f => { f.nodes[2].id = f.nodes[1].id; }],
+    ['网页状态变化', f => { f.nodes[2].webState[1] = 'true'; }],
+    ['目标移动', f => { f.nodes[2].bounds = '[10,20][100,100]'; }, 55, 60],
+    ['重复网页根', f => { f.nodes.unshift({ ...f.nodes[1] }); }],
   ]) {
-    const denied = await webTap(change);
-    assert.equal(denied.result.code, 'stale_frame');
-    assert.deepEqual(denied.actions, []);
+    const { result, actions, reads, queries, tapModes } = await webTap(change);
+    assert.ok(result.ok && result.action_sent, name);
+    assert.deepEqual(actions.map(a => [a.x, a.y]), [[x, y]], name);
+    assert.deepEqual(tapModes, [false], name);
+    assert.equal(reads, 2, '仅执行两次明确的观察');
+    assert.deepEqual(queries, [], '文字定位后不查窗口或控件');
   }
 }
-console.log('OK  同一网页节点编号前缀变化可复核，内部编号、原生节点、状态或窗口变化拒绝点击');
+console.log('OK  网页重排、节点换号或切窗后按最近一次观察的文字中心点击，不再读树');
 
 // 平板电脑桌面的原生地址栏右侧越出窗口，网页树只返回一个随读帧换号的空根。
 function browserScenario(change, exercise) {
@@ -334,64 +352,86 @@ function browserScenario(change, exercise) {
 }
 
 {
-  const tap = (x, y, change) => browserScenario(change, async s => {
-    const observed = await s.run({ action: 'observe' });
-    if (!change) assert.equal(observed.browserAddressNode, 3);
-    return s.run({ action: 'tap', snapshotId: observed.snapshotId, x, y });
-  });
-  for (const [x, y] of [[1500, 200], [1000, 198]]) {
-    const { actions, result } = await tap(x, y);
-    assert.equal(result.action_sent, true);
-    assert.deepEqual(actions, [{ x, y, doubleClick: false }]);
-  }
-  for (const [reason, change, y = 200] of [
-    ['网页区', undefined, 350],
+  for (const [reason, change, x = 1500, y = 200] of [
+    ['地址栏'],
+    ['非中心点', undefined, 1000, 198],
+    ['网页空白区', undefined, 1500, 350],
     ['非地址栏', f => { f.nodes[1].componentId = 'other'; }],
-    ['输入框移动', (f, i) => { if (i === 2) f.nodes[2].bounds = '[434,169][2649,230]'; }],
-    ['窗口失焦', (f, i) => { if (i === 2) f.window.focused = false; }],
-    ['新增遮挡', (f, i) => { if (i === 2) f.nodes.push({ type: 'Button', clickable: true, bounds: '[1400,180][1600,220]' }); }],
+    ['输入框移开', f => { f.nodes[2].bounds = '[434,169][500,230]'; }],
+    ['窗口失焦', f => { f.window.focused = false; }],
+    ['重叠控件', f => { f.nodes.push({ type: 'Button', clickable: true, bounds: '[1400,180][1600,220]' }); }],
     ['弹窗', f => f.nodes.push({ type: 'Dialog', bounds: '[0,300][300,600]' })],
-    ['输入内容变化', (f, i) => { if (i === 2) f.nodes[2].text = '新内容'; }],
+    ['无可定位节点', f => { f.nodes = []; }],
+    ['过期观察', f => { f.capturedAt -= 31000; }],
+    ['应用窗口外的系统栏', undefined, 1500, 32],
     ['重复网页根', f => f.nodes.push({ ...f.nodes[3] })],
     ['网页根前缀未对齐', f => { const root = f.nodes[3]; root.webRootId = root.id = String(BigInt(root.id) + 1n); }],
   ]) {
-    const { actions, result } = await tap(1500, y, change);
-    assert.equal(result.code, 'stale_frame', reason);
-    assert.equal(result.action_sent, false, reason);
-    assert.deepEqual(actions, [], reason);
+    const { actions, result, reads, queries, tapModes } = await browserScenario(change, async s => {
+      const observed = await s.run({ action: 'observe' });
+      if (!change) assert.equal(observed.browserAddressNode, 3);
+      return s.run({ action: 'tap', snapshotId: observed.snapshotId, x, y });
+    });
+    assert.ok(result.ok && result.action_sent, reason);
+    assert.deepEqual(actions.map(a => [a.x, a.y]), [[x, y]], reason);
+    assert.deepEqual(tapModes, [false], reason);
+    assert.equal(reads, 1, reason);
+    assert.deepEqual(queries, [], reason);
   }
 }
-console.log('OK  仅空网页根换号时放行原生地址栏单击，网页区、遮挡和结构变化仍拦截');
+console.log('OK  普通坐标不受图龄、网页结构、窗口范围或控件重叠影响，保留原始落点');
 
 for (const mode of ['single', 'wrong-id', 'multiple', 'missing', 'wrong-name']) {
-  const { actions } = await browserScenario((f, i) => {
-    if (i % 2 === 0) f.nodes[2].text = '校验时已变化';
+  const { actions, reads, queries } = await browserScenario((f, i) => {
+    f.nodes[2].text = '已变化 ' + i;
+    f.window.id = String(5 + i);
   }, async s => {
-    const snapshots = new Set();
+    let firstId;
     for (let i = 1; i <= 4; i++) {
       if (i === 4) s.user('重新打开浏览器');
       const { snapshotId } = await s.run({ action: 'observe' });
-      snapshots.add(snapshotId);
+      firstId ??= snapshotId;
+      if (i > 1) assert.notEqual(snapshotId, firstId);
       const callId = 'tap-' + i;
       const content = [{ type: 'tool-call', id: mode === 'wrong-id' ? callId + '-other' : callId,
         name: mode === 'wrong-name' ? 'device_observe' : 'device_tap' }];
       if (mode === 'multiple') content.push({ type: 'tool-call', id: 'other', name: 'device_observe' });
       if (mode !== 'missing') s.emit('assistant/message', { message: { content } });
       s.emit('tool/call', { name: 'device_tap', callId });
-      const result = await s.invoke({ action: 'tap', snapshotId, x: i === 2 ? 1000 : 1500, y: 200 }, callId);
-      assert.equal(result.code, i === 3 ? 'stale_target_exhausted' : 'stale_frame', mode);
-      assert.equal(result.action_sent, false);
-      assert.equal(result.conclude_turn === true, i === 3 && mode === 'single', mode);
-      if (i === 1) {
-        const retry = await s.run({ action: 'tap', x: 1500, y: 200 });
-        assert.equal(retry.code, 'stale_frame', '省略快照不能跳过刚失败的安全检查');
-      }
+      const op = { action: 'tap', snapshotId: firstId, x: i === 2 ? 1000 : 1500, y: 200 };
+      const result = await s.invoke(op, callId);
+      assert.ok(result.ok && result.action_sent, mode);
+      assert.notEqual(result.conclude_turn, true, mode);
+      assert.equal((await s.invoke(op, callId)).code, 'stale_call', '同一调用不能重复派发');
     }
-    assert.equal(snapshots.size, 4);
   });
-  assert.deepEqual(actions, []);
+  assert.equal(reads, 4, '每次只读明确请求的画面');
+  assert.deepEqual(queries, []);
+  assert.deepEqual(actions.map(a => [a.x, a.y]), [[1500, 200], [1000, 200], [1500, 200], [1500, 200]], mode);
 }
-console.log('OK  同目标三次新快照校验失败后停止，仅单个匹配的点击调用可结束本轮，新用户指令重置');
+console.log('OK  旧快照编号不影响新坐标指令，连续调用不提前结束会话，同一调用只派发一次');
+
+for (const doubleClick of [undefined, false]) {
+  const { result, actions, reads, queries, tapModes } = await scenario({
+    goal: '点击标记',
+    change(f, i) { f.accessibilityDoubleTap = i === 2; },
+  }, async s => {
+    await s.run({ action: 'observe' });
+    const point = { action: 'tap', snapshotId: 's1', x: 71, y: 239, doubleClick };
+    for (const x of [undefined, -1, 1.5, '71']) {
+      const invalid = await s.run({ ...point, x });
+      assert.equal(invalid.code, 'invalid_coordinates');
+      assert.equal(invalid.action_sent, false);
+    }
+    return s.run(point);
+  });
+  assert.ok(result.ok);
+  assert.equal(reads, 2);
+  assert.deepEqual(queries, []);
+  assert.deepEqual(actions.map(a => [a.x, a.y]), [[71, 239]]);
+  assert.deepEqual(tapModes, [doubleClick ?? true], '旧编号不覆盖最新无障碍设置，显式单击优先');
+}
+console.log('OK  无效坐标不派发，点击沿用最近一次观察的无障碍设置，显式单击优先');
 
 for (const opts of [{ late: true }, { modelError: true }, { reasoning: true }, { effort: 'low' },
   { plan: { ...plan, page_button: '上一页' } }]) {
@@ -448,11 +488,15 @@ const observe = { action: 'observe' };
 const tap = { action: 'tap', text: '标记 0', snapshotId: 's1', doubleClick: false };
 {
   const correction = message('direct', '先返回，然后点开应用');
-  let writes = 0, reads = 0;
-  await scenario({
+  const writes = [];
+  const { actions, reads, queries } = await scenario({
     noObserve: true,
-    change(f) { reads++; f.window = null; f.bundle = 'com.ohos.sceneboard'; },
-    ordinary: async opts => { writes++; opts.onDispatch(); return { ok: true }; },
+    change(f) { f.window = null; f.bundle = 'com.ohos.sceneboard'; },
+    ordinary: async (opts, p) => {
+      writes.push([p.action, p.name ?? p.direction ?? p.text ?? [p.x, p.y]]);
+      opts.onDispatch();
+      return { ok: true };
+    },
   }, async s => {
     const back = { action: 'key', name: 'Back' };
     s.emit('tool/call', { name: 'device_key', callId: 'old' });
@@ -460,20 +504,20 @@ const tap = { action: 'tap', text: '标记 0', snapshotId: 's1', doubleClick: fa
     assert.equal((await s.run(back)).code, 'instruction_pending');
     s.emit('user/message', correction);
     assert.equal((await s.invoke(back, 'old')).code, 'stale_call');
-    for (const op of [back, { action: 'key', name: 'Home' }, { action: 'swipe', direction: 'up' },
+    for (const op of [back, { action: 'key', name: 'Home' }, { action: 'key', name: 'Enter' }, { action: 'swipe', direction: 'up' },
       { action: 'tap', x: 50, y: 100 }, { action: 'tap', text: '应用' }]) {
       assert.ok((await s.run(op)).ok);
     }
-    assert.equal(reads, 0, '普通动作不强制预读窗口');
     const frame = await s.run(observe);
     assert.equal(frame.window, null);
-    assert.equal((await s.run({ ...tap, snapshotId: 'old' })).code, 'stale_frame');
-    assert.ok((await s.run({ ...tap, snapshotId: frame.snapshotId })).ok);
-    assert.equal((await s.run({ ...tap, snapshotId: frame.snapshotId })).code, 'stale_frame');
-    assert.equal(reads, 1);
-    assert.equal(writes, 6);
+    assert.ok((await s.run({ action: 'tap', x: 39, y: 97, snapshotId: 'old' })).ok);
   });
-  console.log('OK  纠偏后直发导航、滑动和普通点击，桌面无独立窗口也能操作，旧调用和已消费快照仍失效');
+  assert.equal(reads, 1, '只读取显式请求的画面');
+  assert.deepEqual(queries, []);
+  assert.deepEqual(writes, [['key', 'Back'], ['key', 'Home'], ['key', 'Enter'], ['swipe', 'up'],
+    ['tap', [50, 100]], ['tap', '应用']]);
+  assert.deepEqual(actions.map(a => [a.x, a.y]), [[39, 97]]);
+  console.log('OK  纠偏后导航、键盘、滑动和点击直发，桌面无独立窗口也能点击，旧调用仍失效');
 }
 {
   const correction = message('m1', '改成点击标记');
@@ -529,7 +573,9 @@ const tap = { action: 'tap', text: '标记 0', snapshotId: 's1', doubleClick: fa
 console.log('OK  插话打断拖动后的预测点击，消息领取不解锁，作废旧调用并要求新画面，排队或内部消息不抢占');
 
 {
-  const { actions, logs } = await scenario({}, async s => {
+  const { actions, logs, reads } = await scenario({
+    ordinary: (opts, p) => { opts.onDispatch(); return { ok: true, key: p.name }; },
+  }, async s => {
     const first = message('m1', '请暂停操作！');
     const second = message('m2', '继续');
     steer(s, [first, second]);
@@ -540,30 +586,35 @@ console.log('OK  插话打断拖动后的预测点击，消息领取不解锁，
     s.emit('user/message', message('internal', '继续', 'runtime-context'));
     assert.equal((await s.run(tap)).code, 'instruction_pending');
     s.user('继续');
-    assert.equal((await s.run(tap)).code, 'observe_after_steer');
-    assert.ok((await s.run(observe)).ok);
+    assert.equal((await s.run({ action: 'key', name: 'Enter' })).key, 'Enter');
   });
+  assert.equal(reads, 1, '没有在途输入时继续操作不要求重新观察');
   assert.deepEqual(actions, []);
   assert.deepEqual(logs.map(line => JSON.parse(line.slice('device-fast '.length))).filter(e => e.action === 'steer')
     .map(e => [e.status, e.pending]),
     [['pending', 2], ['paused', 0]]);
 }
 for (const start of [0, 1]) {
-  const { actions } = await scenario({}, async s => {
+  const { actions, reads } = await scenario({
+    ordinary: (opts, p) => { opts.onDispatch(); return { ok: true, point: [p.x, p.y] }; },
+  }, async s => {
     if (start === 1) {
       // 初始用户上下文尚未建立时，内部消息也可能占据 next-step 队列下标 0。
       s.emit('turn/end');
       steer(s, [message('internal', '上下文', 'runtime-context')]);
       s.user('点击标记');
     }
+    s.emit('tool/call', { name: 'device_tap', callId: 'before-cancel' });
     steer(s, [message('pending', '改用另一页')], { start });
     steer(s, [], { start, removedCount: 1, outcome: 'canceled' });
-    assert.equal((await s.run(tap)).code, 'observe_after_steer');
-    assert.ok((await s.run(observe)).ok);
+    const point = { action: 'tap', x: 70, y: 239 };
+    assert.equal((await s.invoke(point, 'before-cancel')).code, 'stale_call');
+    assert.deepEqual((await s.run(point)).point, [70, 239]);
   });
+  assert.equal(reads, 1);
   assert.deepEqual(actions, []);
 }
-console.log('OK  多条插话可单独撤销，暂停后需明确继续，撤销最后一条也不能沿用旧快照');
+console.log('OK  多条插话可单独撤销，暂停后需明确继续，撤销后旧调用作废、新坐标直发');
 
 {
   const sent = Promise.withResolvers();
@@ -597,7 +648,32 @@ console.log('OK  多条插话可单独撤销，暂停后需明确继续，撤销
   assert.deepEqual(actions, []);
 }
 {
-  const { actions } = await scenario({}, async s => {
+  const sent = Promise.withResolvers(), done = Promise.withResolvers();
+  const { actions, reads } = await scenario({ goal: '点击标记', onTap: async opts => {
+    sent.resolve(opts.signal);
+    await done.promise;
+  } }, async s => {
+    const point = { action: 'tap', snapshotId: 's1', x: 50, y: 238 };
+    const active = s.run(point);
+    const signal = await sent.promise;
+    const release = s.holdSpeech();
+    assert.ok(signal.aborted);
+    done.resolve();
+    const interrupted = await active;
+    assert.equal(interrupted.code, 'interaction_cancelled');
+    assert.equal(interrupted.action_sent, true);
+    release();
+    assert.equal((await s.run(point)).code, 'observe_after_steer', '已发送但回执未知时不可立即补点');
+    assert.ok((await s.run(observe)).ok);
+    assert.equal((await s.invoke(point, 'call-2')).code, 'stale_call');
+  });
+  assert.equal(reads, 2);
+  assert.deepEqual(actions.map(a => [a.x, a.y]), [[50, 238]], '中断后不重放坐标点击');
+}
+{
+  const { actions, reads } = await scenario({
+    ordinary: (opts, p) => { opts.onDispatch(); return { ok: true, point: [p.x, p.y] }; },
+  }, async s => {
     const oldRelease = s.holdSpeech();
     const release = s.holdSpeech();
     oldRelease();
@@ -609,41 +685,45 @@ console.log('OK  多条插话可单独撤销，暂停后需明确继续，撤销
     assert.equal((await s.run(observe)).code, 'instruction_pending', '识别结束后仍需等待指令入上下文');
     steer(s, [], { removedCount: 1 });
     s.emit('user/message', correction);
-    assert.equal((await s.run(tap)).code, 'observe_after_steer');
-    assert.ok((await s.run(observe)).ok);
+    assert.deepEqual((await s.run({ action: 'tap', x: 75, y: 240 })).point, [75, 240]);
   });
+  assert.equal(reads, 2);
   assert.deepEqual(actions, []);
 }
-console.log('OK  语音立即中止在途普通输入，迟到的释放不干扰新语音，收件箱接管后需重新观察');
+console.log('OK  语音中止在途键盘和点击，已派发且回执未知才要求新画面，迟到释放不干扰新语音');
 
 for (const during of [false, true]) {
-  const { actions, logs } = await scenario({ goal: '标记' }, async s => {
+  const { actions, logs, reads, queries } = await scenario({ goal: '标记' }, async s => {
     const call = () => s.emit('tool/call', { name: 'device_tap', callId: 'pending-tap' });
     if (!during) call();
     const release = s.holdSpeech();
     if (during) call();
     assert.equal((await s.invoke(tap, 'pending-tap')).code, 'instruction_pending');
     release();
-    assert.ok((await s.invoke(tap, 'pending-tap')).ok, '静音释放不能丢失未派发的调用或跳过画面复核');
+    assert.ok((await s.invoke(tap, 'pending-tap')).ok, '静音释放不能丢失未派发的调用');
     assert.equal((await s.invoke(tap, 'pending-tap')).code, 'stale_call');
   });
-  assert.equal(actions.length, 1);
+  assert.deepEqual(actions.map(a => [a.x, a.y]), [[80, 240]]);
+  assert.equal(reads, 1, '静音释放不重新读树');
+  assert.deepEqual(queries, []);
   const events = logs.map(line => JSON.parse(line.slice('device-fast '.length)));
-  assert.deepEqual(events.map(e => e.status), ['instruction_pending', 'ok', 'stale_call']);
+  assert.deepEqual(events.filter(e => e.status !== 'ok').map(e => e.status), ['instruction_pending', 'stale_call']);
   assert.equal(events[0].reason, 'speech');
   assert.equal(events[0].action_sent, false);
-  assert.equal(events[1].reads.full, 1);
 }
 {
-  const { result, actions } = await scenario({
+  const { result, actions, reads, queries } = await scenario({
     goal: '标记', change(f, i) { if (i === 2) f.nodes[5].bounds = '[100,100][200,200]'; },
   }, async s => {
     const release = s.holdSpeech();
+    const latest = await s.run(observe);
     release();
-    return s.run(tap);
+    return s.run({ ...tap, snapshotId: latest.snapshotId });
   });
-  assert.equal(result.code, 'stale_frame', '静音释放后不得使用已变化的画面');
-  assert.deepEqual(actions, []);
+  assert.ok(result.ok);
+  assert.deepEqual(actions.map(a => [a.x, a.y]), [[150, 150]], '暂挂中主动观察后按新文字位置点击');
+  assert.equal(reads, 2);
+  assert.deepEqual(queries, []);
 }
 {
   const reading = Promise.withResolvers(), done = Promise.withResolvers();
@@ -712,7 +792,7 @@ for (const during of [false, true]) {
   assert.ok(logs.some(line => line.includes('"reason":"steer"')));
   assert.deepEqual(actions, []);
 }
-console.log('OK  语音暂挂保留读操作和未派发调用，静音后复核，正式纠偏作废，拒绝日志不含用户信息');
+console.log('OK  语音暂挂保留读操作和未派发调用，静音后直发，正式纠偏作废，拒绝日志不含用户信息');
 
 const repeated = '在固定面板连续点击标记 4 次';
 const beats = [0, 120, 240, 360].map(at_ms => ({ node: 6, at_ms }));

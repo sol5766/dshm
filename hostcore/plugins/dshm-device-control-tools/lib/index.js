@@ -22,7 +22,6 @@ const name = 'dshm-device-control-tools';
 const inject = ['tools'];
 const TOOL_PATH = '/dshm-device-control/tool';
 const MAX_TEXT = 12000;
-class StaleTargetExhausted extends Error {}
 
 async function hostConnection() {
   const home = String(process.env.DSHM_HOME ?? '').trim();
@@ -80,11 +79,6 @@ function postJson(baseUrl, body, token, signal, timeoutMs = 60000) {
           return;
         }
         if (response.statusCode < 200 || response.statusCode >= 300 || parsed === null || parsed.ok !== true) {
-          if (body.action === 'tap' && parsed?.code === 'stale_target_exhausted' &&
-              parsed.action_sent === false && parsed.conclude_turn === true) {
-            finish(rejectPromise, new StaleTargetExhausted());
-            return;
-          }
           const message = typeof parsed?.error === 'string' ? parsed.error : parsed?.message || `HTTP ${response.statusCode}`;
           const detail = parsed?.sequence ? formatSequence(parsed.sequence)
             : parsed?.follow_up ? formatFollowUp(parsed) : parsed?.action_sent === true
@@ -112,6 +106,9 @@ function requestTimeout(actions) {
 }
 
 async function call(action, params, exec) {
+  if (action === 'observe' && typeof params.snapshotId === 'string' && params.snapshotId.trim().startsWith('img_')) {
+    throw new Error('图片 frameId 请配合 device_actions 使用。控件 snapshotId 来自 device_observe。');
+  }
   const { baseUrl, token } = await hostConnection();
   // 仅信任工具执行上下文，不接受模型参数中的会话或调用标识。
   const session = exec?.agent?.session;
@@ -180,7 +177,8 @@ function formatNodes(result, offset, limit, full = false, sameSummary) {
   const list = Array.isArray(result.nodes) ? result.nodes : [];
   const bundle = result.window?.bundle || result.bundle;
   const focus = [bundle ? `应用=${bundle}` : '', result.page ? `页面=${result.page}` : ''].filter(Boolean).join(' ').slice(0, 300);
-  let header = `${focus ? focus + '\n' : ''}界面节点 ${list.length} 个；snapshotId=${result.snapshotId || ''} capturedAt=${result.capturedAt || 0}`;
+  const size = result.viewport ? `${result.viewport.width}×${result.viewport.height}，` : '';
+  let header = `${focus ? focus + '\n' : ''}界面节点 ${list.length} 个；snapshotId=${result.snapshotId || ''} capturedAt=${result.capturedAt || 0}；${size}左上原点，与全屏截图同坐标`;
   if (result.verification || result.screen_only === true) {
     const { reason, polls, wait_ms, changed, stable, baseline, pictures, trees } = result.verification || {};
     const reasons = {
@@ -391,7 +389,7 @@ function registerVisionTools(ctx) {
     name: 'device_actions',
     description: '按最新图片像素顺序执行同屏动作，自动回图。可合并点击、输入、回车或多笔绘制。敏感操作先确认。',
     parameters: {
-      frameId: { type: 'string', required: true },
+      frameId: { type: 'string', required: true, description: '最新截图的 frameId 或控件树的 snapshotId。' },
       actions: {
         type: 'array', required: true,
         items: {
@@ -441,7 +439,7 @@ function apply(ctx) {
   const summaries = new WeakMap();
   ctx.tools.register(defineTool({
     name: 'device_observe',
-    description: '读取控件、行号、物理坐标和 snapshotId。30秒内可用同包同快照翻页。动作后按需等画面或文字，等待时不传快照和分页参数。',
+    description: '读取控件、行号、全屏图坐标和 snapshotId。30秒内可用同包同快照翻页。动作后按需等画面或文字，等待时不传快照和分页参数。',
     parameters: {
       bundle: { type: 'string', description: '仅观察此包名对应的前台应用，例如 com.example.app' },
       verify_change: { type: 'boolean', description: '查画面变化和稳定性。screen_only 无坐标，不能确认完成。' },
@@ -487,12 +485,12 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'device_tap',
-    description: '直接点击可见文字或物理像素坐标，无需截图。文字优先精确匹配。危险操作先确认。',
+    description: '按文字或最近截图、控件树的原坐标点击，无需换算。危险操作先确认。',
     parameters: {
-      snapshotId: { type: 'string', description: '普通点击省略。需复核应用窗口或连击时传最新控件快照。' },
+      snapshotId: { type: 'string', description: '普通点击可省略，按节点连击时传控件快照。' },
       text: { type: 'string', description: '目标文字或无障碍标签' },
-      x: { type: 'integer', description: '物理像素 x（与 text 二选一）' },
-      y: { type: 'integer', description: '物理像素 y（与 text 二选一）' },
+      x: { type: 'integer', description: '图上 x（与 text 二选一）' },
+      y: { type: 'integer', description: '图上 y（与 text 二选一）' },
       double_click: { type: 'boolean', description: '双击；默认单击，已知双击激活模式除外' },
       beats: {
         type: 'array',
@@ -535,11 +533,6 @@ function apply(ctx) {
         const mode = result.doubleClick === true ? '（双击）' : '';
         return okText(`已点击${mode}${hit}\n${String(result.output || '').trim()}`);
       } catch (error) {
-        if (error instanceof StaleTargetExhausted) {
-          // DSH 只在工具正常返回时保留本轮结束标记，后续语音仍由收件箱处理。
-          exec?.concludeTurn?.();
-          return { ok: false, text: '[stale_target_exhausted] 目标连续校验失败，未点击，已停止重试。' };
-        }
         return failText(error);
       }
     },
@@ -547,7 +540,7 @@ function apply(ctx) {
 
   ctx.tools.register(defineTool({
     name: 'device_swipe',
-    description: '按方向或起止物理坐标滑动。仅文档条件翻页传 snapshotId 和 anchor_text，坐标须在滑块内，唯一水平滑块拖到端点可省略坐标。follow_up.verified=true 时已翻页，直接报页码。',
+    description: '按方向或最近图中的起止坐标滑动。仅文档条件翻页传 snapshotId 和 anchor_text，坐标须在滑块内，唯一水平滑块拖到端点可省略坐标。follow_up.verified=true 时已翻页，直接报页码。',
     parameters: {
       snapshotId: { type: 'string', description: '文档条件翻页时与 anchor_text 一起使用的最新快照编号' },
       anchor_text: { type: 'string', description: '同一画面中唯一且拖动后位置稳定的文档标题原文，与 snapshotId 成对使用' },
@@ -560,7 +553,7 @@ function apply(ctx) {
     output,
     async execute(args, exec) {
       try {
-        const follow = args.snapshotId !== undefined || args.anchor_text !== undefined;
+        const follow = args.anchor_text !== undefined;
         const coords = [args.x1, args.y1, args.x2, args.y2];
         if (follow && (typeof args.snapshotId !== 'string' || !args.snapshotId.trim()
           || typeof args.anchor_text !== 'string' || !args.anchor_text.trim()
@@ -568,7 +561,7 @@ function apply(ctx) {
           return failText(new Error('条件翻页需要最新 snapshotId 和 anchor_text，起止坐标需全部提供或全部省略'));
         }
         const result = await call('swipe', {
-          snapshotId: args.snapshotId,
+          snapshotId: follow ? args.snapshotId : undefined,
           anchor_text: args.anchor_text?.trim(),
           direction: !follow && typeof args.direction === 'string' ? args.direction : undefined,
           x1: Number.isInteger(args.x1) ? args.x1 : undefined,

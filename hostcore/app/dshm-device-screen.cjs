@@ -70,6 +70,22 @@ function exitButtonRects(table, exitRect) {
   return exitRect ? exitBoxes(table.split('\n').map(windowRow).filter(r => r?.display === '0'), exitRect) : [];
 }
 
+// 全屏截图与控件树共用相同的缩放与四像素对齐。分窗尺寸不能代替整个显示屏。
+function viewport(w, h, area) {
+  if (!(w > 0 && h > 0 && w * h <= MAX_PIXELS)) return;
+  const edge = area ? Math.max(area.right - area.left, area.bottom - area.top) : Math.max(w, h);
+  const scale = Math.min(1, 1280 / edge);
+  return { left: 0, top: 0, spanX: w, spanY: h, w, h,
+    width: Math.ceil(w * scale / 4) * 4, height: Math.ceil(h * scale / 4) * 4 };
+}
+
+function displayViewport(table) {
+  const roots = table.split('\n').map(windowRow).filter(r => r?.display === '0' && r.z >= 0 &&
+    background.test(r.name) && !r.transformed && !r.box.left && !r.box.top);
+  const box = roots[0]?.box;
+  return box && viewport(box.right, box.bottom);
+}
+
 function screenRegion(windows, bundlePid, header, exitRect) {
   const focus = [...windows.matchAll(/^Focus window:[ \t]*(\d+)[ \t]*\r?$/gm)];
   if (focus.length > 1) return null;
@@ -264,9 +280,8 @@ function createDeviceScreen({ runShell, loadSharp, getExitRect }) {
     const area = visual && areaOf(before, opts.region);
     if (visual && !area) return fail('screen_region');
     // 选择足够的物理分辨率，局部放大时增大源图。小图采样只读 300×200。
-    const scale = visual && Math.min(1, 1280 / Math.max(area.right - area.left, area.bottom - area.top));
-    const width = visual ? Math.ceil(before.w * scale / 4) * 4 : SAMPLE_WIDTH;
-    const height = visual ? Math.ceil(before.h * scale / 4) * 4 : SAMPLE_HEIGHT;
+    const { width, height } = visual ? viewport(before.w, before.h, area) :
+      { width: SAMPLE_WIDTH, height: SAMPLE_HEIGHT };
     const limit = visual ? 5 * 1024 * 1024 : 131072;
     const cmd = captureCommand(width, height, limit) +
       (visual ? ' && echo DSHM_DETAIL && ' + detailCommand(before.id) : '') + scopeCommand(opts.bundle);
@@ -315,6 +330,11 @@ function createDeviceScreen({ runShell, loadSharp, getExitRect }) {
     sampleScreen: protect((port, opts) => read(port, opts, false)),
     captureScreen: protect((port, opts) => read(port, opts, true)),
     focusScreen: protect(async (port, opts) => {
+      if (opts.overlaysOnly) {
+        const table = await shell(port, ALL_WINDOWS, opts);
+        const rows = table.split('\n').map(windowRow).filter(r => r?.display === '0' && r.z >= 0);
+        return { ok: true, ballRects: rows.filter(floating).map(r => r.box), exitRects: exitBoxes(rows, getExitRect?.()) };
+      }
       const current = await inspect(port, opts);
       return current ? metadata(current, opts.bundle) : fail('screen_window');
     }),
@@ -329,4 +349,5 @@ function swipeBounds(table) {
   return desktops.length === 1 ? desktops[0].box : undefined;
 }
 
-module.exports = { createDeviceScreen, validBundleFilter, swipeBounds, exitButtonRects, ALL_WINDOWS };
+module.exports = { createDeviceScreen, validBundleFilter, swipeBounds, exitButtonRects, ALL_WINDOWS,
+  viewport, displayViewport };
