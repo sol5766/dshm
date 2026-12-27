@@ -6745,21 +6745,24 @@ export struct DesktopConversationPane {
         .parallelGesture(TapGesture().allowedTypes([SourceTool.Finger, SourceTool.Pen])
           .onAction((): void => { if (this.touchedActionRow !== item.id) { this.touchedActionRow = item.id; } }))
     } else if (item.inheritedHistory === true) {
-      // WebUI 的 MessageItem.module.css：.inheritedHistoryRow 是 gap 12、padding 2 0 20 的
-      // 分隔行；.inheritedHistoryLabel 为 secondary/`24+delta` tertiary，图标 `14+delta`。底部 20 让分隔行不贴住下一条消息。
+      // WebUI MessageItem.module.css：`.inheritedHistoryRow` gap 12 / padding 2 0 20；
+      // 发丝线 flex 1 1 0 / min-width 16 / border-l2，caption 内 gap 6、tertiary，label 单行省略。
       Row({ space: 12 }) {
-        // 发丝线 .5px（MessageItem.module.css:44 border-top 0.5px）；ArkUI 的 Divider 默认 1vp，须显式给值。
-        Divider().layoutWeight(1).strokeWidth(0.5).color($r('app.color.workspace_border'))
-        Image($r('app.media.dsh_session_branch_outline'))
-          .width(14 + desktopContentFontDelta(this.typography.textSize))
-          .height(14 + desktopContentFontDelta(this.typography.textSize))
-          .supportSvg2(true).draggable(false).accessibilityLevel('no')
-        Text(this.conversationCopy.inheritedHistory).key('desktopInheritedHistory')
-          .fontSize(desktopSecondaryFontSize(this.typography.textSize))
-          .lineHeight(24 + desktopContentFontDelta(this.typography.textSize))
-          .fontColor($r('sys.color.font_tertiary'))
-        // 发丝线 .5px（MessageItem.module.css:44 border-top 0.5px）；ArkUI 的 Divider 默认 1vp，须显式给值。
-        Divider().layoutWeight(1).strokeWidth(0.5).color($r('app.color.workspace_border'))
+        Divider().layoutWeight(1).constraintSize({ minWidth: 16 })
+          .strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.desktop_hairline_l2'))
+        Row({ space: 6 }) {
+          Image($r('app.media.dsh_session_branch_outline'))
+            .width(14 + desktopContentFontDelta(this.typography.textSize))
+            .height(14 + desktopContentFontDelta(this.typography.textSize))
+            .supportSvg2(true).draggable(false).accessibilityLevel('no')
+          Text(this.conversationCopy.inheritedHistory).key('desktopInheritedHistory')
+            .fontSize(desktopSecondaryFontSize(this.typography.textSize))
+            .lineHeight(24 + desktopContentFontDelta(this.typography.textSize))
+            .fontColor($r('app.color.desktop_surface_label_tertiary'))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)
+        }.constraintSize({ minWidth: 0 }).flexShrink(1).alignItems(VerticalAlign.Center)
+        Divider().layoutWeight(1).constraintSize({ minWidth: 16 })
+          .strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.desktop_hairline_l2'))
       }.width('100%').padding({ top: 2, bottom: 20 })
         .constraintSize({ maxWidth: this.transcriptContentWidth() })
     } else if (item.message !== undefined) {

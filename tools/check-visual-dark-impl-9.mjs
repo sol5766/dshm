@@ -144,7 +144,7 @@ function judge(t) {
     need('compaction', "private summaryShader(): ShaderStyle {",
       'CompactionRow 摘要扫光 summaryShader() 保留');
     need('compaction',
-      "Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)\n          .fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)\n          .shaderStyle(this.titleShader())",
+      "Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize))\n          .lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontFamily(this.fontFamily)\n          .fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)\n          .shaderStyle(this.titleShader())",
       'CompactionRow 运行态标题取 desktop_chat_running_label + titleShader 扫光');
     need('compaction',
       ".fontColor($r('app.color.desktop_chat_running_label')).shaderStyle(this.summaryShader())",

@@ -3,7 +3,8 @@ import { copyText, motionDuration } from 'platform';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { desktopUserMessageClipboardText } from './DesktopUserMessageActionsModel';
 import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
-import { Fs, Radius } from 'appstate';
+import { DESKTOP_TYPE_BODY_LINE } from './DesktopSurfaceTokens';
+import { Fs, Radius, Sp } from 'appstate';
 import { desktopFocusBox } from './DesktopFocus';
 import { desktopMessageChromeCopy, desktopMessageClockText, observeDesktopMessageClock,
   releaseDesktopMessageClock } from './DesktopMessageChrome';
@@ -16,6 +17,9 @@ const TOOLTIP_DELAY_MS: number = 350;
 const ACTION_BAR_GAP: number = 8;
 const ACTION_PROBE_SIDE: number = 1;
 const ACTION_MAX_HEIGHT: number = 120;
+/** QuestionReplyView.module.css：actions 高 28、复制钮 28×28、图标 15。 */
+const QUESTION_REPLY_ACTION_SIDE: number = 28;
+const QUESTION_REPLY_GLYPH_SIDE: number = 15;
 
 /**
  * 四个用户子槽动作的**唯一来源**：顺序、模式与标题都只在这里定义一次。
@@ -90,6 +94,7 @@ export struct DesktopUserMessageActions {
   @Prop messageHovered: boolean = false;
   @Prop bodySize: number = 14;
   @Prop clockOnly: boolean = false;
+  @Prop questionReplyStyle: boolean = false;
   @Prop locale: string = 'en';
   /**
    * 用户节点四个子槽的逐行可用性：由面板按「当前会话真实外部注册 + 这条消息的内容」判定。
@@ -131,6 +136,26 @@ export struct DesktopUserMessageActions {
 
   private clock(): string {
     return desktopMessageClockText(this.timestamp, this.now, this.locale, this.clockOnly);
+  }
+
+  private clockFontSize(): number {
+    return this.questionReplyStyle ? Fs.COMPACT : desktopSecondaryFontSize(this.bodySize);
+  }
+
+  private clockLineHeight(): number {
+    return this.questionReplyStyle ? DESKTOP_TYPE_BODY_LINE : 24 + desktopContentFontDelta(this.bodySize);
+  }
+
+  private clockMarginRight(): number {
+    return this.questionReplyStyle ? Sp.XS : Sp.M;
+  }
+
+  private actionSide(): number {
+    return this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14;
+  }
+
+  private glyphSide(): number {
+    return this.questionReplyStyle ? QUESTION_REPLY_GLYPH_SIDE : this.bodySize + 1;
   }
 
   private actionLabel(): string {
@@ -246,10 +271,10 @@ export struct DesktopUserMessageActions {
     Row({ space: ACTION_BAR_GAP }) {
       if (this.clock() !== '') {
         Text(this.clock()).key('desktopUserMessageTime-' + this.messageId)
-          .fontSize(desktopSecondaryFontSize(this.bodySize))
-          .lineHeight(24 + desktopContentFontDelta(this.bodySize))
+          .fontSize(this.clockFontSize())
+          .lineHeight(this.clockLineHeight())
           .fontColor($r('app.color.desktop_surface_label_tertiary'))
-          .margin({ right: 12 }).maxLines(1)
+          .margin({ right: this.clockMarginRight() }).maxLines(1)
       }
       if (this.hasExtensionRows()) {
         Button($r('app.string.desktop_native_plugin_user_before_title'))
@@ -270,13 +295,13 @@ export struct DesktopUserMessageActions {
       Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
         Image(this.copied ? $r('app.media.dsh_dock_check') : $r('app.media.dsh_session_copy'))
           .key((this.copied ? 'desktopUserCopied-' : 'desktopUserCopyGlyph-') + this.messageId)
-          .width(this.bodySize + 1).height(this.bodySize + 1).supportSvg2(true)
+          .width(this.glyphSide()).height(this.glyphSide()).supportSvg2(true)
           // 保留 SVG 描边与透明孔，随主题切换原版图标前景。
           .colorFilter(this.actionHovered ? $r('app.color.desktop_surface_label_secondary') :
             $r('app.color.desktop_surface_label_tertiary'))
           .draggable(false).accessibilityLevel('no')
       }.key('desktopUserCopy-' + this.messageId)
-        .width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)
+        .width(this.actionSide()).height(this.actionSide()).padding(0).borderRadius(Radius.S)
         .backgroundColor(this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent)
         .stateEffect(false).enabled(this.text.length > 0).focusOnTouch(false).focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())
         .opacity(this.text.length > 0 ? 1 : 0.4)
@@ -338,7 +363,8 @@ export struct DesktopUserMessageActions {
         this.actionOnScreen = visible && ratio > 0;
         if (!this.actionOnScreen) { this.resetActionSize(); }
       })
-      .height(Math.max(this.bodySize + 14, this.slotHeight)).opacity(this.revealed() ? 1 : 0)
+      .height(Math.max(this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14, this.slotHeight))
+      .padding({ right: this.questionReplyStyle ? Sp.XS : 0 }).opacity(this.revealed() ? 1 : 0)
       .onHover((hovered: boolean): void => {
         this.hoverTransition((): void => { this.barHovered = hovered; });
       }).hoverEffect(HoverEffect.None)

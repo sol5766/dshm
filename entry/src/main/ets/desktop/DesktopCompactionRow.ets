@@ -1,5 +1,5 @@
 import type { DesktopCompactionRow as DesktopCompactionRowData } from './DesktopCompactionModel';
-import { desktopSecondaryFontSize } from './DesktopTheme';
+import { desktopContentFontDelta, desktopSecondaryFontSize } from './DesktopTheme';
 import { desktopMenuOptions } from './DesktopMenuOptions';
 import { Fs, Radius } from 'appstate';
 import { DESKTOP_HAIRLINE_BORDER } from './DesktopSurfaceTokens';
@@ -365,6 +365,11 @@ export struct DesktopCompactionRow {
     return !this.opening && (this.hovered || this.focused || this.pressing);
   }
 
+  /** WebUI 仅 :hover 升到 label-secondary / 垫 interactive-bg-hover；focus-visible 只换图标。 */
+  private hoverActive(): boolean {
+    return this.hovered || this.pressing;
+  }
+
   private leadingIcon(): Resource {
     if (this.details() !== undefined && this.expanded) { return $r('app.media.dsh_queue_chevron_down_outline'); }
     if (this.active() && (this.canOpen() || this.details() !== undefined)) {
@@ -383,7 +388,8 @@ export struct DesktopCompactionRow {
       }.width(this.bodySize + 2).justifyContent(FlexAlign.Center).margin({ right: 6 })
       if (this.running()) {
         // TextShimmer：标题与摘要共用同一条 105° 线性渐变扫光带，基色/亮色取自运行态令牌。
-        Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
+        Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize))
+          .lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontFamily(this.fontFamily)
           .fontColor($r('app.color.desktop_chat_running_label')).maxLines(1)
           .shaderStyle(this.titleShader())
           .onVisibleAreaChange([0], (visible: boolean, ratio: number): void => {
@@ -395,8 +401,10 @@ export struct DesktopCompactionRow {
             if (Math.abs(this.titleWidth - width) > 0.1) { this.titleWidth = width; }
           })
       } else {
-        Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize)).fontFamily(this.fontFamily)
-          .fontColor(this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary')).maxLines(1)
+        Text(this.title()).fontSize(desktopSecondaryFontSize(this.bodySize))
+          .lineHeight(24 + desktopContentFontDelta(this.bodySize)).fontFamily(this.fontFamily)
+          .fontColor(this.hoverActive() ? $r('app.color.desktop_surface_label_secondary')
+            : $r('app.color.desktop_surface_label_tertiary')).maxLines(1)
       }
       // MessageItem.module.css:170-177 `.compactionSep` 取 --dsw-alias-label-caption。
       Circle({ width: 2, height: 2 }).fill($r('app.color.desktop_surface_label_caption')).margin({ left: 8, right: 8 })
@@ -404,6 +412,7 @@ export struct DesktopCompactionRow {
       if (this.running()) {
         Text(this.summary()).key('desktopCompactionSummary-' + this.row.id)
           .fontSize(desktopSecondaryFontSize(this.bodySize))
+          .lineHeight(24 + desktopContentFontDelta(this.bodySize))
           .fontFamily(this.fontFamily).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           .fontColor($r('app.color.desktop_chat_running_label')).shaderStyle(this.summaryShader())
           .onAreaChange((_previous: Area, current: Area): void => {
@@ -413,10 +422,12 @@ export struct DesktopCompactionRow {
       } else {
         Text(this.summary()).key('desktopCompactionSummary-' + this.row.id)
           .fontSize(desktopSecondaryFontSize(this.bodySize))
+          .lineHeight(24 + desktopContentFontDelta(this.bodySize))
           .fontFamily(this.fontFamily).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
           // 失败摘要取 state-error-primary（CommandStatusRow.module.css:33-36；MessageItem.module.css:277-281）。
           .fontColor(this.failed() ? $r('app.color.desktop_state_error_primary')
-            : this.active() ? $r('sys.color.font_secondary') : $r('sys.color.font_tertiary'))
+            : this.hoverActive() ? $r('app.color.desktop_surface_label_secondary')
+              : $r('app.color.desktop_surface_label_tertiary'))
       }
     }.width('100%').height(this.bodySize + 10).alignItems(VerticalAlign.Center)
   }
@@ -428,7 +439,7 @@ export struct DesktopCompactionRow {
   }
 
   build() {
-    Column({ space: 4 }) {
+    Column() {
       if (this.canOpen() || this.details() !== undefined) {
         Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
           this.Header()
@@ -438,7 +449,8 @@ export struct DesktopCompactionRow {
           .enabled(!this.opening).accessibilityGroup(true)
           .accessibilityDescription(this.actionDescription())
           .accessibilitySelected(this.expanded)
-          .backgroundColor(this.active() ? $r('app.color.workspace_selection') : Color.Transparent)
+          .backgroundColor(!this.opening && this.hoverActive()
+            ? $r('app.color.desktop_surface_hover') : Color.Transparent)
           .onHover((hovered: boolean): void => {
             this.hovered = hovered;
             this.syncTooltip();

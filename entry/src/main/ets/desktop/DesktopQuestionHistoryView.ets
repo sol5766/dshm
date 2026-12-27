@@ -277,7 +277,8 @@ export struct DesktopQuestionHistoryView {
           .borderRadius(Radius.L).backgroundColor($r('app.color.workspace_panel'))
         if (!this.review) {
           DesktopUserMessageActions({ messageId: this.row.id, timestamp: this.row.time,
-            text: this.clipboard(), bodySize: this.bodySize, clockOnly: true, locale: this.locale })
+            text: this.clipboard(), bodySize: this.bodySize, clockOnly: true, locale: this.locale,
+            questionReplyStyle: true })
         }
       }
     }.key(this.review ? 'desktopQuestionHistoryReview' : 'desktopQuestionReply-' + (this.row?.callId ?? ''))

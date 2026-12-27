@@ -25,7 +25,9 @@ const TARGETS = {
   pane: D + 'DesktopConversationPane.ets',
   compaction: D + 'DesktopCompactionRow.ets',
   toast: D + 'DesktopRemoteFeedbackToast.ets',
-  usage: D + 'DesktopChatUsage.ets'
+  usage: D + 'DesktopChatUsage.ets',
+  question: D + 'DesktopQuestionHistoryView.ets',
+  actions: D + 'DesktopUserMessageActions.ets'
 };
 const norm = (text) => text.replace(/\r\n/g, '\n');
 const count = (text, needle) => text.split(needle).length - 1;
@@ -149,7 +151,7 @@ export function judge(src) {
       && compaction.includes('desktop_question_collapse') && compaction.includes('focusBox(desktopFocusBox()).focusOnTouch(false)')
       && compaction.includes('height(this.bodySize + 10)')
       && compaction.includes('Circle({ width: 2, height: 2 })')
-      && compaction.includes("$r('sys.color.font_tertiary')"),
+      && compaction.includes("$r('app.color.desktop_surface_label_tertiary')"),
       '压缩行旧回归（24px 行 / 焦点 / a11y / 无 comp_divider）丢失');
     const leading = slice(compaction, 'private leadingIcon(): Resource {', '@Builder');
     const header = slice(compaction, 'private Header()', 'private PreviewTooltip()');
@@ -173,6 +175,62 @@ export function judge(src) {
       && compaction.includes("return this.row.status === 'running';")
       && compaction.includes('.enabled(!this.opening)'),
       '压缩行 running() 判定或打开中禁用守卫丢失');
+  }
+
+  // ---- R611 历史条：独立提问时间 / 继承历史分隔条 / 折叠压缩标记 ----
+  {
+    const pane = src.pane;
+    const divider = slice(pane, '} else if (item.inheritedHistory === true) {', '} else if (item.message !== undefined) {');
+    need('R611', divider.length > 0, '未找到 inheritedHistory 分隔条分支');
+    need('R611', count(divider, "strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.desktop_hairline_l2'))") === 2
+      && count(divider, '.constraintSize({ minWidth: 16 })') === 2,
+      '继承历史分隔线应为 .5px border-l2 且两端 min-width 16');
+    need('R611', divider.includes('Row({ space: 6 })') && divider.includes('Row({ space: 12 })'),
+      '继承历史分隔：行 gap 12、caption 内 gap 6');
+    need('R611', divider.includes("$r('app.color.desktop_surface_label_tertiary')")
+      && divider.includes('.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)'),
+      '继承历史标题应取 label-tertiary 且单行省略');
+    need('R611', divider.includes('desktopContentFontDelta(this.typography.textSize)') && !divider.includes('workspace_border'),
+      '继承历史标题应随正文缩放且不再借 workspace_border');
+
+    const compaction = src.compaction;
+    const header = slice(compaction, 'private Header()', 'private PreviewTooltip()');
+    need('R611', !compaction.includes('Column({ space: 4 })') && compaction.includes('Column() {'),
+      '压缩标记行与展开/错误内容之间不得额外叠加 4px gap');
+    need('R611', count(header, "$r('app.color.desktop_surface_label_tertiary')") >= 2
+      && count(header, "$r('app.color.desktop_surface_label_secondary')") >= 2
+      && !header.includes('sys.color.font_tertiary') && !header.includes('sys.color.font_secondary'),
+      '压缩标记正常/hover 前景应取 label-tertiary / label-secondary 令牌');
+    need('R611', compaction.includes("!this.opening && this.hoverActive()\n            ? $r('app.color.desktop_surface_hover') : Color.Transparent")
+      && !header.includes('workspace_selection'),
+      '压缩标记 hover 底色应为 desktop_surface_hover，禁用时不铺底');
+    need('R611', count(compaction, '.lineHeight(24 + desktopContentFontDelta(this.bodySize))') >= 4,
+      '压缩标记标题/摘要行高应为 24 + 正文增量');
+
+    const question = src.question;
+    need('R613', question.length > 0, '未找到 DesktopQuestionHistoryView');
+    need('R613', question.includes('DesktopUserMessageActions({') && question.includes('questionReplyStyle: true'),
+      '提问回复必须复用 DesktopUserMessageActions 并传 questionReplyStyle: true');
+    need('R613', !question.includes('copyGeneration') && !question.includes('tooltipTimer') && !question.includes('private ReplyActions('),
+      '提问回复不得另抄复制/提示/计时器样式实现');
+    const actions = src.actions;
+    need('R613', actions.includes('@Prop questionReplyStyle: boolean = false;'),
+      'DesktopUserMessageActions 缺少默认关闭的 questionReplyStyle 样式参数');
+    need('R613', actions.includes('this.questionReplyStyle ? Fs.COMPACT : desktopSecondaryFontSize(this.bodySize)')
+      && actions.includes('this.questionReplyStyle ? DESKTOP_TYPE_BODY_LINE : 24 + desktopContentFontDelta(this.bodySize)')
+      && actions.includes('this.questionReplyStyle ? Sp.XS : Sp.M')
+      && actions.includes('private actionSide(): number {\n    return this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14;')
+      && actions.includes('this.questionReplyStyle ? QUESTION_REPLY_GLYPH_SIDE : this.bodySize + 1')
+      && actions.includes('Math.max(this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14, this.slotHeight)')
+      && actions.includes('.padding({ right: this.questionReplyStyle ? Sp.XS : 0 })'),
+      '提问回复样式参数未选择调整 time 13/24/右距4、按钮28、图标15、行高28/右内距4（默认消息样式不变）');
+    need('R613', actions.includes('.width(this.actionSide()).height(this.actionSide()).padding(0).borderRadius(Radius.S)')
+      && actions.includes('.width(this.glyphSide()).height(this.glyphSide())')
+      && actions.includes('.focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())')
+      && actions.includes('.enabled(this.text.length > 0)')
+      && actions.includes('this.actionHovered = hovered && this.text.length > 0;')
+      && actions.includes("this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent"),
+      '复用后复制钮、焦点/无障碍、禁用态与 hover 语义丢失');
   }
 
   // ---- B06 远程反馈 toast ----
@@ -298,7 +356,52 @@ const MUTANTS = [
     '.accessibilityGroup(true).accessibilityText(this.title)', '.accessibilityGroup(true)') })],
   ['B10', 'trigger hover 底退回 workspace_selection 实色', (s) => ({ ...s, usage: s.usage.replace(
     "this.popupVisible || this.hovering ? $r('app.color.desktop_surface_hover') : Color.Transparent",
-    "this.popupVisible || this.hovering ? $r('app.color.workspace_selection') : Color.Transparent") })]
+    "this.popupVisible || this.hovering ? $r('app.color.workspace_selection') : Color.Transparent") })],
+  ['R611', '继承历史分隔线回 workspace_border', (s) => ({ ...s, pane: s.pane.replaceAll(
+    "strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.desktop_hairline_l2'))",
+    "strokeWidth(DESKTOP_HAIRLINE_BORDER).color($r('app.color.workspace_border'))") })],
+  ['R611', '继承历史 caption gap 回 12', (s) => ({ ...s, pane: s.pane.replace(
+    'Row({ space: 6 }) {\n          Image($r(\'app.media.dsh_session_branch_outline\'))',
+    'Row({ space: 12 }) {\n          Image($r(\'app.media.dsh_session_branch_outline\'))') })],
+  ['R611', '继承历史 label 丢单行省略', (s) => ({ ...s, pane: s.pane.replace(
+    '.maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1)', '') })],
+  ['R611', '压缩标记 hover 底回 workspace_selection', (s) => ({ ...s, compaction: s.compaction.replace(
+    "!this.opening && this.hoverActive()\n            ? $r('app.color.desktop_surface_hover') : Color.Transparent",
+    "this.active() ? $r('app.color.workspace_selection') : Color.Transparent") })],
+  ['R611', '压缩标记行间多 4px gap', (s) => ({ ...s, compaction: s.compaction.replace(
+    'Column() {', 'Column({ space: 4 }) {') })],
+  ['R611', '压缩标记正常/hover 前景回 sys 色', (s) => ({ ...s, compaction: s.compaction.replaceAll(
+    "$r('app.color.desktop_surface_label_tertiary')", "$r('sys.color.font_tertiary')") })],
+  ['R611', '压缩标记丢 24 行高', (s) => ({ ...s, compaction: s.compaction.replaceAll(
+    '.lineHeight(24 + desktopContentFontDelta(this.bodySize))', '') })],
+  ['R613', '提问回复退回另抄 actions（不再复用传参）', (s) => ({ ...s, question: s.question.replace(
+    'DesktopUserMessageActions({', 'private ReplyActions(row: DesktopQuestionHistoryRow) { DesktopUserMessageActions({')
+    .replace(',\n            questionReplyStyle: true', '') })],
+  ['R613', '提问回复重新引入计时/提示逻辑', (s) => ({ ...s, question: s.question + '\n  private copyGeneration: number = 0;' })],
+  ['R613', '样式参数默认值改为开启（污染普通消息）', (s) => ({ ...s, actions: s.actions.replace(
+    '@Prop questionReplyStyle: boolean = false;', '@Prop questionReplyStyle: boolean = true;') })],
+  ['R613', '提问时间字号随正文轴', (s) => ({ ...s, actions: s.actions.replace(
+    'this.questionReplyStyle ? Fs.COMPACT : desktopSecondaryFontSize(this.bodySize)',
+    'this.questionReplyStyle ? Fs.CAPTION : desktopSecondaryFontSize(this.bodySize)') })],
+  ['R613', '提问时间行高脱离 24', (s) => ({ ...s, actions: s.actions.replace(
+    'this.questionReplyStyle ? DESKTOP_TYPE_BODY_LINE : 24 + desktopContentFontDelta(this.bodySize)',
+    'this.questionReplyStyle ? 20 : 24 + desktopContentFontDelta(this.bodySize)') })],
+  ['R613', '提问时间右距回 8', (s) => ({ ...s, actions: s.actions.replace(
+    'this.questionReplyStyle ? Sp.XS : Sp.M', 'this.questionReplyStyle ? Sp.S : Sp.M') })],
+  ['R613', '提问复制钮脱离固定 28', (s) => ({ ...s, actions: s.actions.replace(
+    'private actionSide(): number {\n    return this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14;',
+    'private actionSide(): number {\n    return this.questionReplyStyle ? this.bodySize + 14 : this.bodySize + 14;') })],
+  ['R613', '提问复制图标脱离固定 15', (s) => ({ ...s, actions: s.actions.replace(
+    'this.questionReplyStyle ? QUESTION_REPLY_GLYPH_SIDE : this.bodySize + 1',
+    'this.questionReplyStyle ? this.bodySize + 1 : this.bodySize + 1') })],
+  ['R613', '提问 actions 丢右内距 4', (s) => ({ ...s, actions: s.actions.replace(
+    '.padding({ right: this.questionReplyStyle ? Sp.XS : 0 })', '') })],
+  ['R613', '提问复制禁用态不抑制 hover', (s) => ({ ...s, actions: s.actions.replace(
+    'this.actionHovered = hovered && this.text.length > 0;', 'this.actionHovered = hovered;') })],
+  ['R613', '提问复制钮丢无障碍名称', (s) => ({ ...s, actions: s.actions.replace(
+    '.focusBox(desktopFocusBox()).accessibilityText(this.actionLabel())', '.focusBox(desktopFocusBox())') })],
+  ['R613', '普通消息时间字号退化', (s) => ({ ...s, actions: s.actions.replace(
+    'desktopSecondaryFontSize(this.bodySize)', 'this.bodySize - 1') })]
 ];
 
 export function selfTest(src) {

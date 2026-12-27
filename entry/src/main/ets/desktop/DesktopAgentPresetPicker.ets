@@ -197,7 +197,7 @@ export struct DesktopAgentPresetPicker {
 
   @Builder
   private Caption($$: DesktopPresetCaptionArgs) {
-    Image($r('app.media.dsh_agent_preset_outline')).width(14).height(14).supportSvg2(true)
+    Image($r('app.media.dsh_agent_preset_outline')).width(16).height(16).supportSvg2(true)
       .draggable(false).accessibilityLevel('no')
     Text(this.currentName()).fontSize(Fs.COMPACT).lineHeight(DESKTOP_TYPE_SMALL_LINE).fontWeight(FontWeight.Medium)
       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -209,6 +209,7 @@ export struct DesktopAgentPresetPicker {
       if (this.editable) {
         if (this.choices.length > 0 && this.currentId()) {
           Button({ type: ButtonType.Normal, buttonStyle: ButtonStyleMode.TEXTUAL }) {
+            // WebUI AgentPresetSeat + PresetPicker.tsx:139-141（图标 agent-preset-outline 16、chevron-down-outline 14）：
             // WebUI 的 AgentPresetSeat（AgentPresetSeat.module.css:13-50,119-122）：
             // 锚点 min-width 54；seat 13/20、500、label-primary、gap 4、min-height 28、
             // padding 0 8、radius-sm 8、max-width min(100%,240px)；展开/悬停底 interactive-bg-hover；

@@ -11,6 +11,8 @@
  *   - `.seat:disabled:47-50` color label-quaternary（随包 design-platform.css 未定义该变量，局部落回
  *     继承；原生取既有弱化档 `desktop_surface_label_tertiary`）；
  *   - `.chevron:119-122` color label-caption（原生镜像 `desktop_surface_label_caption`）。
+ *   - 图标尺寸：`PresetPicker.tsx:139-141` 两个图标不传 size，取 `dsh-client-ui-primitives/src/client/icons/artwork.ts`
+ *     默认 `agent-preset-outline` 16、`chevron-down-outline` 14（原生 Caption 图标 16×16、chevron 14×14）。
  * 交互/无障碍/协议不回退：focusOnTouch(false)、accessibilityGroup/Selected/Text、
  * bindMenu + desktopMenuOptions(Placement.BottomLeft, DESKTOP_RADIUS_LG) 沉浸材质入口
  * （PresetPicker.tsx:104 <Menu> 不传 compact → MenuSurface 默认 --dsw-radius-lg 16 外框）、
@@ -161,6 +163,9 @@ export function judge(texts) {
   req(/\.width\(14\)\.height\(14\)/.test(chev), 'chevron 尺寸应为 14×14');
   req(/\.colorFilter\(\$r\('app\.color\.desktop_surface_label_caption'\)\)/.test(chev),
     'chevron 需使用 label-caption（desktop_surface_label_caption）');
+  const iconAt = caption.indexOf('dsh_agent_preset_outline');
+  const icon = iconAt < 0 ? '' : caption.slice(iconAt, iconAt + 160);
+  req(/\.width\(16\)\.height\(16\)/.test(icon), '预设图标尺寸应为 16×16（artwork.ts agent-preset-outline default 16）');
 
   // ── 状态 / 颜色 ──────────────────────────────────────────────
   req(/@State private hovered: boolean = false;/.test(src),
@@ -262,6 +267,7 @@ if (process.argv.includes('--self-test')) {
     [PICKER, rep(PICKER, "$r('app.color.desktop_surface_label_tertiary')", "$r('sys.color.font_tertiary')"), /禁用色应为弱化档/],
     [PICKER, rep(PICKER, '.fontColor(this.captionColor($$.disabled))', '.fontColor(this.captionColor(false))'), /按禁用态取色/],
     [PICKER, rep(PICKER, ".colorFilter($r('app.color.desktop_surface_label_caption'))", ".colorFilter($r('sys.color.font_tertiary'))"), /chevron 需使用 label-caption/],
+    [PICKER, rep(PICKER, ".dsh_agent_preset_outline')).width(16).height(16)", ".dsh_agent_preset_outline')).width(14).height(14)"), /预设图标尺寸应为 16×16/],
     [PICKER, rep(PICKER, ".dsh_queue_chevron_down_outline')).width(14).height(14)", ".dsh_queue_chevron_down_outline')).width(12).height(12)"), /chevron 尺寸应为 14×14/],
     [PICKER, rep(PICKER, '@State private hovered: boolean = false;\n', ''), /hovered 状态/],
     [PICKER, rep(PICKER, 'this.hovered = hovered && !this.pickerDisabled();', 'this.hovered = hovered;'), /onHover 受控状态/],

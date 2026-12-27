@@ -69,10 +69,18 @@ function check({ actions, message, plain, rich, theme, maxWidth, attachments }) 
   assert.ok(body.includes('HorizontalAlign.End : HorizontalAlign.Start'))
   assert.doesNotMatch(body + row, /onOriginalUserBefore|showOriginalUserBefore/)
   for (const kind of ['Images', 'Text', 'TextNode', 'Content']) assert.ok(body.includes('showUserSlot' + kind + ':'))
-  assert.ok(row.includes('.fontSize(desktopSecondaryFontSize(this.bodySize)) .lineHeight(24 + desktopContentFontDelta(this.bodySize))'))
-  assert.ok(row.includes('.margin({ right: 12 }).maxLines(1)') && row.includes('ACTION_BAR_GAP: number = 8;'))
-  assert.ok(row.includes('.width(this.bodySize + 14).height(this.bodySize + 14).padding(0).borderRadius(Radius.S)'))
-  assert.ok(row.includes('.width(this.bodySize + 1).height(this.bodySize + 1)'))
+  assert.ok(row.includes('@Prop questionReplyStyle: boolean = false;'), 'question reply style must default off')
+  assert.ok(row.includes('.fontSize(this.clockFontSize()) .lineHeight(this.clockLineHeight())'))
+  assert.ok(row.includes('this.questionReplyStyle ? Fs.COMPACT : desktopSecondaryFontSize(this.bodySize)'))
+  assert.ok(row.includes('this.questionReplyStyle ? DESKTOP_TYPE_BODY_LINE : 24 + desktopContentFontDelta(this.bodySize)'))
+  assert.ok(row.includes('.margin({ right: this.clockMarginRight() }).maxLines(1)') && row.includes('ACTION_BAR_GAP: number = 8;'))
+  assert.ok(row.includes('this.questionReplyStyle ? Sp.XS : Sp.M'))
+  assert.ok(row.includes('.width(this.actionSide()).height(this.actionSide()).padding(0).borderRadius(Radius.S)'))
+  assert.ok(row.includes('private actionSide(): number { return this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14; }'))
+  assert.ok(row.includes('.width(this.glyphSide()).height(this.glyphSide())'))
+  assert.ok(row.includes('private glyphSide(): number { return this.questionReplyStyle ? QUESTION_REPLY_GLYPH_SIDE : this.bodySize + 1; }'))
+  assert.ok(row.includes('Math.max(this.questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14, this.slotHeight)'))
+  assert.ok(row.includes('.padding({ right: this.questionReplyStyle ? Sp.XS : 0 })'))
   assert.ok(row.includes("this.actionHovered ? $r('app.color.desktop_surface_hover') : Color.Transparent"))
   assert.ok(row.includes('.opacity(this.text.length > 0 ? 1 : 0.4)'), 'empty user text copy must use the 0.4 disabled opacity')
   assert.ok(row.includes('this.actionHovered = hovered && this.text.length > 0;'), 'disabled copy must suppress hover background and foreground')
@@ -108,6 +116,10 @@ if (process.argv.includes('--self-test')) {
     ['plain', '22 + desktopContentFontDelta(this.typography.textSize)', '22'],
     ['rich', '22 + desktopContentFontDelta(this.bodySize)', '22'],
     ['actions', 'desktopSecondaryFontSize(this.bodySize)', 'this.bodySize - 1'],
+    ['actions', 'questionReplyStyle ? Fs.COMPACT :', 'questionReplyStyle ? Fs.CAPTION :'],
+    ['actions', 'questionReplyStyle ? QUESTION_REPLY_ACTION_SIDE : this.bodySize + 14;', 'questionReplyStyle ? this.bodySize + 14 : this.bodySize + 14;'],
+    ['actions', 'questionReplyStyle ? QUESTION_REPLY_GLYPH_SIDE : this.bodySize + 1;', 'questionReplyStyle ? this.bodySize + 1 : this.bodySize + 1;'],
+    ['actions', '.padding({ right: this.questionReplyStyle ? Sp.XS : 0 })', ''],
     ['actions', 'desktop_surface_hover', 'workspace_selection'],
     ['actions', '.opacity(this.text.length > 0 ? 1 : 0.4)', ''],
     ['actions', 'this.actionHovered = hovered && this.text.length > 0;', 'this.actionHovered = hovered;'],
