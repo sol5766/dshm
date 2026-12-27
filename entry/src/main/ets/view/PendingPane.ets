@@ -20,6 +20,7 @@ import {
   Border
 } from 'appstate';
 import { NativeButton } from './NativePrimitives';
+import { controlMaterial } from 'platform';
 
 @Component
 export struct PendingPane {
@@ -256,6 +257,10 @@ export struct PendingPane {
         .onChange((checked: boolean) => {
           this.chosen = this.toggle(this.chosen, choice.id, checked);
         })
+        .width(24)
+        .height(24)
+        .borderRadius(12)
+        .systemMaterial(controlMaterial())
       Column({ space: 2 }) {
         Text(choice.label)
           .fontSize(Fs.SECONDARY)

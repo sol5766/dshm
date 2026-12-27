@@ -143,6 +143,17 @@ export function mayChangeTurnState(name: string): boolean {
   return name.indexOf(EVENT_PREFIX_TURN) === 0;
 }
 
+/**
+ * 该事件是否可能改变父会话的子智能体目录（`subagentCatalog` 投影）。
+ *
+ * `subagent/catalog` 是父会话里追加的持久事实（新委派一个子智能体），
+ * `subagent/descriptor` 补回模型等信息；两者都不属于 turn 前缀，
+ * 若不单独判定，任务页的子智能体列表不会随委派及时刷新。
+ */
+export function mayChangeSubagentRoster(name: string): boolean {
+  return name === 'subagent/catalog' || name === 'subagent/descriptor';
+}
+
 // ── 轨迹事件归类（把任意上游事件名映射到「呈现家族」） ──
 //
 // 归类规则是**实测清单**（`SESSION_EVENT_FAMILY`，见 D2 §8.7.7 的 32 种类型），

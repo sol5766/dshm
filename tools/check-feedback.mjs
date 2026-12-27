@@ -41,6 +41,7 @@ const sync = read('tools/assert-resfile-sync.mjs');
 const platformTypes = read('platform/src/main/ets/feedback/FeedbackTypes.ets');
 const controller = read('hostruntime/src/main/ets/feedback/FeedbackController.ets');
 const view = read('platform/src/main/ets/view/FeedbackView.ets');
+const aboutPanel = read('phone/src/main/ets/view/AboutPanel.ets');
 const shim = read('dshcompat/src/main/ets/WebAccountMenu.ets');
 const platformIndex = read('platform/src/main/ets/Index.ets');
 const hostIndex = read('hostruntime/src/main/ets/Index.ets');
@@ -77,6 +78,7 @@ check('ArkTS 契约/控制器/原生视图仅抓日志并打开飞书表单',
   && !controller.includes('async submit(') && controller.includes('async prepareReport(): Promise<FeedbackReportPreview>')
   && controller.includes('publicDownloadFolder') && controller.includes('readDeviceFacts')
   && controller.includes('readAppVersionText')
+  && controller.includes("header['content-length'] = String(body.length)")
   && view.includes("Text('问题反馈')") && view.includes('抓取本地日志') && view.includes('打开飞书反馈表单')
   && view.includes('重新抓取日志') && view.includes('复制日志路径') && view.includes('prepareReport()')
   && view.includes('captureLogs') && !view.includes('TextArea(') && !view.includes('TextInput(')
@@ -111,9 +113,26 @@ for (const mod of ['entry', 'tablet', 'phone']) {
       && web.includes('dragHandle: this.aboutSheetIsBottom()')
       && web.includes('solidSurface: this.aboutSheetMaterial() === undefined')
       && web.includes('opts.width = 360;'));
+    const aboutOpts = web.substring(web.indexOf('private aboutSheetOptions()'),
+      web.indexOf('private aboutMaterialBuilt'));
+    const feedbackOpts = web.substring(web.indexOf('private feedbackSheetOptions()'),
+      web.indexOf('private recoverySheetOptions()'));
+    check('phone: 关于/问题反馈 Sheet 为固定高度底部浮窗（不设 detents，不可拖动拉大）',
+      aboutOpts.length > 0 && feedbackOpts.length > 0
+      && !aboutOpts.includes('detents') && !feedbackOpts.includes('detents')
+      && aboutOpts.includes('preferType: wide ? SheetType.CENTER : SheetType.BOTTOM')
+      && aboutOpts.includes('height: wide ? 448 : 600')
+      && feedbackOpts.includes('preferType: wide ? SheetType.CENTER : SheetType.BOTTOM')
+      && feedbackOpts.includes('height: wide ? 620 : 600'));
   }
 }
 const mobileShell = read('phone/src/main/ets/mobile/MobileShell.ets');
+const aboutMobileOpts = mobileShell.substring(mobileShell.indexOf('private aboutSheetOptions()'),
+  mobileShell.indexOf('private openAboutFromSettings()'));
+check('phone: 关于 DSHM 浮层为固定高度底部半模态（不设 detents，高度对齐其他浮窗）',
+  aboutMobileOpts.length > 0 && !aboutMobileOpts.includes('detents')
+  && aboutMobileOpts.includes('preferType: SheetType.BOTTOM')
+  && aboutMobileOpts.includes('height: 600'));
 check('phone: 原生设置「关于」分组新增问题反馈入口并打开同一 Sheet',
   mobileShell.includes('onOpenFeedback: () => void')
   && mobileShell.includes("MeFeatureRow('feedback', '问题反馈'")
@@ -124,15 +143,35 @@ check('FeedbackView 采用关于式标题栏/关闭按钮/透明材质底与可�
   view.includes('dragHandle') && view.includes('solidSurface')
   && view.includes("Text('问题反馈')") && view.includes("SymbolGlyph($r('sys.symbol.xmark'))")
   && view.includes('Scroll()') && view.includes('Color.Transparent'));
-check('FeedbackView 按钮与设备与连接/生成二维码同款黑底白字紧凑样式（36vp/14字号/12圆角）',
+check('FeedbackView 次要操作按钮沿用黑底白字紧凑样式（36vp/14字号/12圆角）',
   view.includes('themeDark')
-  && view.includes('private webButton(label: string, enabled: boolean, onTap: () => void)')
+  && view.includes('private captureButton()') && view.includes('private copyPathButton()')
+  && view.includes("Button(this.capturing ? '抓取中…' : (this.preview.ok ? '重新抓取日志' : '抓取日志'))")
+  && view.includes('private previewStateText()') && view.includes("'本地日志尚未生成'")
   && view.includes('.height(36)') && view.includes('.padding({ left: 14, right: 14 })')
   && view.includes('.fontSize(Fs.SECONDARY)') && view.includes(".fontColor('#FFFFFF')")
   && view.includes(".backgroundColor('#1F2329')") && view.includes('.borderRadius(12)')
+  && view.includes('Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center })'));
+check('FeedbackView 关闭按钮与底部主操作改用沉浸光感材质（HdsTabs 承载）',
+  view.includes("import { HdsTabs } from '@kit.UIDesignKit'")
+  && view.includes('immersiveMaterialSupported()') && view.includes('actionButtonMaterial(')
+  && view.includes('tintedMaterial(') && view.includes('barBackgroundBlurStyle(BlurStyle.NONE)')
+  && view.includes('private SheetCloseTabBar()') && view.includes('private BottomActionTabBar()')
   && view.includes('private primaryActionBar()') && view.includes("Text('打开飞书反馈表单')")
-  && view.includes('Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center })')
-  && !view.includes('HdsTabs') && !view.includes('actionButtonMaterial('));
+  && view.includes('dragHandle: boolean') && view.includes("Text('问题反馈')"));
+check('问题反馈/关于 DSHM 标题行距浮窗顶部对齐其他浮窗（拖拽条后留 10vp）',
+  aboutPanel.includes('.margin({ top: 8, bottom: 10 })')
+  && view.includes('.margin({ top: Sp.S, bottom: 10 })')
+  && mobileShell.includes('Column({ space: 10 })'));
+check('FeedbackView 内嵌飞书表单并在附件选择时自动附带本地日志',
+  view.includes("import { webview } from '@kit.ArkWeb'")
+  && view.includes("import { uriFromPath } from '../system/FilePreview'")
+  && view.includes('Web({ src: this.webUrl, controller: this.webController })')
+  && view.includes('.javaScriptAccess(true)') && view.includes('.domStorageAccess(true)')
+  && view.includes('onShowFileSelector') && view.includes('event.result.handleFileList([uri])')
+  && view.includes('FEISHU_AUTO_ATTACH_JS') && view.includes('runJavaScript(FEISHU_AUTO_ATTACH_JS)')
+  && view.includes('private logFileUri()') && view.includes('uriFromPath(this.preview.localPath)')
+  && view.includes('private async openFormExternal()') && view.includes("Button('浏览器打开')"));
 
 // ── 纯函数与路由功能测试 ────────────────────────────────────────────────
 const fb = require(join(ROOT, 'hostcore/app/dshm-feedback.cjs'));

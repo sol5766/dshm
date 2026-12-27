@@ -4073,6 +4073,12 @@ const stopped: OpResult = await host.stop(`Index 核心操作：${id}`);
     if (n.code === 'permission.session.empty') {
       return '没有选择要切换到的权限预设。';
     }
+    if (n.code === 'permission.session.set') {
+      return `会话权限已切换为「${n.params.preset}」。`;
+    }
+    if (n.code === 'permission.session.failed') {
+      return `切换会话权限失败：${n.params.reason}`;
+    }
     if (n.code === 'workspace.deleted') {
       return this.localized($r('app.string.note_workspace_deleted'));
     }

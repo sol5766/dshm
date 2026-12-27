@@ -1,0 +1,11 @@
+{
+  "string": [
+    { "name": "mobile_question_single", "value": "单选" },
+    { "name": "mobile_question_multi", "value": "可多选" },
+    { "name": "mobile_question_input", "value": "输入回答" },
+    { "name": "mobile_question_extra", "value": "补充说明或自定义回答" },
+    { "name": "mobile_question_submit", "value": "提交回答" },
+    { "name": "mobile_question_sending", "value": "正在提交…" },
+    { "name": "mobile_question_failed", "value": "提交失败，回答已保留，请重试。" }
+  ]
+}

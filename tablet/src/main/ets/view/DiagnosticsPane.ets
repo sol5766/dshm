@@ -17,7 +17,7 @@ import {
   Sp,
   Sz
 } from 'appstate';
-import { LiveViewDebugPanel } from 'platform';
+import { LiveViewDebugPanel, toggleSystemMaterial } from 'platform';
 
 @Component
 export struct DiagnosticsPane {
@@ -301,6 +301,7 @@ export struct DiagnosticsPane {
           .onChange((on: boolean) => {
             this.onToggleTrace(on);
           })
+          .systemMaterial(toggleSystemMaterial())
       }
       .width('100%')
 
