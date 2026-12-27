@@ -5,7 +5,8 @@
  * 默认：校验 MobileShell 接线、文案资源、ArkTS 约束，并用离线桩运行
  *       MobileDictation.ets PURE 区间的状态机（权限、采集分块、去重、超时、
  *       取消/迟到回调、并发编辑草稿保护等）。
- * 用法：node tools/check-mobile-dictation.mjs [--self-test]
+ * 用法：node tools/check-mobile-dictation.mjs [--self-test] [--shell=<MobileShell.ets 路径>]
+ *   默认校验仓库内 MobileShell.ets；验证待应用补丁（mic.patch）时可传 --shell 指向补丁后的副本。
  */
 
 import fs from 'node:fs';
@@ -158,10 +159,16 @@ function loadPure(source, clock) {
     'MOBILE_DICTATION_CODE_EMPTY',
     'MOBILE_DICTATION_CODE_BUSY',
     'MOBILE_DICTATION_CODE_PERMISSION_DENIED',
+    'MOBILE_DICTATION_CODE_PERMISSION_BLOCKED',
     'MOBILE_DICTATION_CODE_PERMISSION_FAILED',
     'MOBILE_DICTATION_CODE_UNAVAILABLE',
     'MOBILE_DICTATION_CODE_ERROR',
     'MOBILE_DICTATION_CODE_TIMEOUT',
+    'MOBILE_DICTATION_PERMISSION_GRANTED',
+    'MOBILE_DICTATION_PERMISSION_NOT_DETERMINED',
+    'MOBILE_DICTATION_PERMISSION_DENIED',
+    'MOBILE_DICTATION_PERMISSION_INVALID',
+    'MOBILE_DICTATION_PERMISSION_BLOCKED',
   ];
   const script = new vm.Script(js + '\n;({' + exports.join(',') + '});');
   const sandbox = {
@@ -264,6 +271,7 @@ function createHarness(source, options = {}) {
   const clock = createClock();
   const mod = loadPure(source, clock);
   const record = {
+    permissionChecks: 0,
     permissionRequests: 0,
     states: [],
     transcripts: [],
@@ -275,10 +283,19 @@ function createHarness(source, options = {}) {
     isEngineBusy() {
       return options.busy === true;
     },
+    checkMicPermission() {
+      record.permissionChecks++;
+      if (options.permissionCheckThrow) throw new Error('check-sync');
+      if (options.permissionState === 'granted') return mod.MOBILE_DICTATION_PERMISSION_GRANTED;
+      if (options.permissionState === 'denied') return mod.MOBILE_DICTATION_PERMISSION_DENIED;
+      if (options.permissionState === 'invalid') return mod.MOBILE_DICTATION_PERMISSION_INVALID;
+      return mod.MOBILE_DICTATION_PERMISSION_NOT_DETERMINED;
+    },
     requestMicPermission() {
       record.permissionRequests++;
       if (options.permissionThrow) throw new Error('perm-sync');
-      if (options.permission === 'deny') return Promise.resolve(false);
+      if (options.permission === 'deny') return Promise.resolve(mod.MOBILE_DICTATION_PERMISSION_DENIED);
+      if (options.permission === 'blocked') return Promise.resolve(mod.MOBILE_DICTATION_PERMISSION_BLOCKED);
       if (options.permission === 'reject') return Promise.reject(new Error('perm-async'));
       if (options.permission === 'gate') {
         return new Promise((resolve, reject) => {
@@ -286,7 +303,7 @@ function createHarness(source, options = {}) {
           record.rejectPermission = reject;
         });
       }
-      return Promise.resolve(true);
+      return Promise.resolve(mod.MOBILE_DICTATION_PERMISSION_GRANTED);
     },
     createRecognizer(events) {
       const r = new StubRecognizer(events);
@@ -368,10 +385,71 @@ async function runRuntimeCases(source, fails) {
     same(asyncErr.record.finished, [['', false, 'permission-failed']], '异步异常');
   });
 
+  await test('已授权直用不弹权限框', async () => {
+    const h = createHarness(source, { permissionState: 'granted' });
+    h.controller.start();
+    await flush();
+    same(h.record.permissionChecks, 1, '先查询权限状态');
+    same(h.record.permissionRequests, 0, '已授权不得再发起权限申请');
+    same(h.record.states.map((s) => s[0]), ['requesting', 'starting', 'recording'], '直接进入录音');
+    same(h.controller.currentState(), 'recording', '录音中');
+    h.controller.cancel();
+  });
+
+  await test('首次未决定才申请一次', async () => {
+    const h = createHarness(source);
+    h.controller.start();
+    await flush();
+    same(h.record.permissionChecks, 1, '查询一次状态');
+    same(h.record.permissionRequests, 1, '未决定时申请一次');
+    same(h.controller.currentState(), 'recording', '授权后开始录音');
+    h.controller.cancel();
+  });
+
+  await test('已拒绝不连弹且不启动引擎', async () => {
+    const h = createHarness(source, { permissionState: 'denied' });
+    h.controller.start();
+    await flush();
+    same(h.record.finished, [['', false, 'permission-blocked']], '永久拒绝返回可重新授权状态');
+    same(h.record.permissionRequests, 0, '已拒绝不得再调用首次授权弹窗');
+    same(h.record.recognizers.length, 0, '不创建引擎');
+    same(h.controller.currentState(), 'idle', '回到 idle');
+    h.controller.start();
+    await flush();
+    same(h.record.permissionRequests, 0, '再次点按仍不连弹首次授权框');
+    same(h.record.finished.length, 2, '每次点按只结束一次');
+    same(h.clock.pending().length, 0, '无残留计时器');
+  });
+
+  await test('首次弹窗未展示判定永久拒绝', async () => {
+    const h = createHarness(source, { permission: 'blocked' });
+    h.controller.start();
+    await flush();
+    same(h.record.permissionRequests, 1, '仅首次申请一次');
+    same(h.record.finished, [['', false, 'permission-blocked']], '弹窗未展示返回可重新授权状态');
+    same(h.record.recognizers.length, 0, '不创建引擎');
+    same(h.controller.currentState(), 'idle', '回到 idle');
+  });
+
+  await test('权限状态无效或查询异常', async () => {
+    const invalid = createHarness(source, { permissionState: 'invalid' });
+    invalid.controller.start();
+    await flush();
+    same(invalid.record.finished, [['', false, 'permission-blocked']], '无效状态可重新授权');
+    same(invalid.record.permissionRequests, 0, '无效状态不调用首次申请');
+    const failed = createHarness(source, { permissionCheckThrow: true });
+    failed.controller.start();
+    await flush();
+    same(failed.record.finished, [['', false, 'permission-failed']], '查询异常');
+    same(failed.record.permissionRequests, 0, '查询异常不继续申请');
+    same(failed.controller.currentState(), 'idle', '回到 idle');
+  });
+
   await test('互斥占用', async () => {
     const h = createHarness(source, { busy: true });
     h.controller.start();
     same(h.record.finished, [['', false, 'busy']], '占用提示');
+    same(h.record.permissionChecks, 0, '占用时不查询权限');
     same(h.record.permissionRequests, 0, '占用时不申请权限');
     same(h.controller.currentState(), 'idle', '回到 idle');
   });
@@ -467,7 +545,7 @@ async function runRuntimeCases(source, fails) {
     h.controller.stop();
     same(h.record.finished, [['', true, '']], '取消不产出文本');
     same(h.controller.currentState(), 'idle', '立即 idle');
-    h.record.resolvePermission(true);
+    h.record.resolvePermission(h.mod.MOBILE_DICTATION_PERMISSION_GRANTED);
     await flush();
     same(h.record.recognizers.length, 0, '迟到授权不得启动引擎');
     same(h.record.finished.length, 1, '不重复结束');
@@ -652,7 +730,7 @@ async function runRuntimeCases(source, fails) {
 // 静态接线 / 文案 / ArkTS 约束检查
 // ---------------------------------------------------------------------------
 
-function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech) {
+function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireMicPatch = false) {
   const fails = [];
   const need = (cond, label) => {
     if (!cond) fails.push(label);
@@ -665,14 +743,22 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech) {
 
   const surface = extractMethod(shell, 'ConversationBarSurface');
   need(surface.length > 0, 'S5 找不到 ConversationBarSurface');
-  need(surface.includes("this.onComposerChip('attach')"), 'S6 展开态保留原有附件按钮');
+  const tools = extractMethod(shell, 'conversationTools');
+  need(surface.includes('.bindMenu(this.conversationTools()') && tools.includes("this.onComposerChip('attach')"),
+    'S6 附件仍可通过加号工具菜单添加');
   need(surface.includes("this.onComposerChip('model')") && surface.includes("this.onComposerChip('permission')"),
     'S7 展开态保留模型与权限');
   need(surface.includes('ConversationSendButton({'), 'S8 展开态保留发送按钮');
-  need(surface.includes('this.dictationActive()'), 'S9 听写中需切换停止按钮');
+  need(/ConversationSendButton\(\{[\s\S]*?ready:[^\n]*!this\.dictationActive\(\)/.test(surface),
+    'S8b 听写中发送按钮必须禁用');
+  const dictationButton = extractMethod(shell, 'ConversationDictationButton');
+  need(dictationButton.includes('sys.symbol.square_fill') && dictationButton.includes('this.dictationActive()'),
+    'S9 听写中同一语音按钮切换为停止');
   const buttonUses = (surface.match(/this\.ConversationDictationButton\(\)/g) || []).length;
-  need(buttonUses >= 2, 'S10 收起/展开两种形态都要保持停止按钮可达');
-  need(shell.includes('ConversationDictationButton()') && shell.includes('.onClick(() => { this.toggleDictation(); })'),
+  need(buttonUses === 1, 'S10 收起/展开仅显示一个语音按钮，不得重复渲染');
+  need(!surface.includes('sys.symbol.paperclip') && !surface.includes("this.onComposerChip('attach')"),
+    'S10b 展开态原独立回形针按钮须由语音按钮替换');
+  need(dictationButton.includes('.onClick(() => { this.toggleDictation(); })'),
     'S11 语音按钮回调缺失');
   need(surface.includes('tintedMaterial('), 'S12 未保留沉浸光感材质');
   need(surface.includes("tintedMaterial('regular', false,"), 'S13 输入栏材质参数被破坏');
@@ -735,6 +821,46 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech) {
     && dictationSource.includes('.finally((): void => {'), 'D17 启动未落定取消时缺少迟到引擎回收/启动互斥保护');
   need(oldSpeech.includes('online: 1'), 'D15 旧 SystemSpeechRecognizer 离线参数被改动');
   need(oldSpeech.includes('let speechEngineBusy: boolean = false'), 'D16 旧语音互斥实现被改动');
+  need(dictationSource.includes('getSelfPermissionStatus'), 'D18 未先查询当前麦克风权限状态');
+  need(dictationSource.includes('abilityAccessCtrl.PermissionStatus.GRANTED')
+    && dictationSource.includes('abilityAccessCtrl.PermissionStatus.NOT_DETERMINED')
+    && dictationSource.includes('abilityAccessCtrl.PermissionStatus.DENIED'), 'D19 未按权限状态分支');
+  need(dictationSource.includes('dialogShownResults'), 'D20 未区分授权弹窗是否展示');
+  need(dictationSource.includes('requestPermissionOnSetting('), 'D21 缺少系统重新授权接口');
+  need(dictationSource.includes('requestMicPermissionOnSetting(): Promise<boolean>'), 'D22 重新授权入口签名不匹配');
+  const pureStart = dictationSource.indexOf('// ==== MOBILE_DICTATION_PURE_BEGIN ====');
+  const pureEnd = dictationSource.indexOf('// ==== MOBILE_DICTATION_PURE_END ====');
+  const purePart = pureStart >= 0 && pureEnd > pureStart ? dictationSource.slice(pureStart, pureEnd) : '';
+  const pureCode = purePart.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  need(pureCode.length > 0 && !pureCode.includes('requestPermissionOnSetting'), 'D23 状态机不得自动调用重新授权');
+  need(pureCode.length > 0 && !pureCode.includes('requestPermissionsFromUser'), 'D24 状态机不得直接调用系统首次申请');
+  const statusIdx = dictationSource.indexOf('this.env.checkMicPermission()');
+  const requestIdx = dictationSource.indexOf('this.env.requestMicPermission()');
+  need(statusIdx > 0 && requestIdx > statusIdx, 'D25 必须先查询权限状态再决定是否发起首次申请');
+  need(dictationSource.includes("return MOBILE_DICTATION_PERMISSION_BLOCKED;")
+    && dictationSource.includes('if (shown) {'), 'D26 弹窗未展示需判定为永久拒绝');
+  need(!dictationSource.includes('openPermissionOnSetting'), 'D27 不得自动跳系统权限设置页');
+
+  if (requireMicPatch) {
+    need(shell.includes('MOBILE_DICTATION_CODE_PERMISSION_BLOCKED'), 'S28 补丁未处理永久拒绝状态');
+    const prompt = extractMethod(shell, 'promptDictationPermission');
+    need(prompt.length > 0 && prompt.includes('this.reauthorizeDictation()'), 'S29 补丁缺少重新授权确认弹窗');
+    need(prompt.includes("app.string.mobile_dictation_permission_reauth"), 'S30 补丁确认按钮未使用独立文案资源');
+    const startBody = extractMethod(shell, 'startDictation');
+    need(/if \(this\.dictationPermissionBlocked\) \{\s*this\.promptDictationPermission\(\);\s*return;\s*\}/.test(startBody),
+      'S31 永久拒绝后须由用户再次点按触发确认，不得自动连弹');
+    const reauth = extractMethod(shell, 'reauthorizeDictation');
+    need(reauth.includes('env.requestMicPermissionOnSetting()'), 'S32 重新授权未调用系统设置引导接口');
+    need(reauth.includes('this.dictationPermissionBusy = true'), 'S33 重新授权需防重入');
+    need(reauth.includes('token !== this.dictationPermissionToken'), 'S34 重新授权期间切换/后台须丢弃迟到结果');
+    need(reauth.includes('this.startDictation()'), 'S35 重新授权成功后应继续本次听写');
+    const finishedBody = extractMethod(shell, 'onDictationFinished');
+    need(finishedBody.includes('MOBILE_DICTATION_CODE_PERMISSION_BLOCKED'), 'S36 听写结束未记录永久拒绝状态');
+    need(!finishedBody.includes('promptDictationPermission') && !finishedBody.includes('requestMicPermissionOnSetting'),
+      'S37 听写结束不得自动弹窗或自动拉起设置');
+    need(shell.includes('this.dictationPermissionToken++;') && shell.includes('private dictationPermissionToken'),
+      'S38 取消/切换/后台需使在途重新授权失效');
+  }
 
   let strings = [];
   try {
@@ -759,27 +885,33 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech) {
     if (!map.has(name)) fails.push(`R4 缺少文案资源: ${name}`);
   }
   for (const name of ['mobile_dictation_start', 'mobile_dictation_stop', 'mobile_dictation_listening',
-    'mobile_dictation_permission_denied', 'mobile_dictation_busy', 'mobile_dictation_timeout',
+    'mobile_dictation_permission_denied', 'mobile_dictation_permission_blocked',
+    'mobile_dictation_permission_title', 'mobile_dictation_permission_message',
+    'mobile_dictation_permission_cancel', 'mobile_dictation_permission_reauth',
+    'mobile_dictation_busy', 'mobile_dictation_timeout',
     'mobile_dictation_empty', 'mobile_dictation_no_session', 'mobile_dictation_draft_changed']) {
     if (!map.has(name)) fails.push(`R5 缺少必需文案: ${name}`);
   }
   return fails;
 }
 
-async function verify(shell, dictationSource, stringsRaw, oldSpeech) {
-  const fails = runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech);
+async function verify(shell, dictationSource, stringsRaw, oldSpeech, requireMicPatch = false) {
+  const fails = runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireMicPatch);
   await runRuntimeCases(dictationSource, fails);
   return fails;
 }
 
 async function main() {
   const selfTest = process.argv.includes('--self-test');
-  const shell = read(SHELL);
+  const shellArg = process.argv.find((arg) => arg.startsWith('--shell='));
+  const shellOverride = shellArg ? path.resolve(ROOT, shellArg.slice('--shell='.length)) : '';
+  const shell = shellOverride ? fs.readFileSync(shellOverride, 'utf8') : read(SHELL);
+  const requireMicPatch = true;
   const dictationSource = read(DICTATION);
   const stringsRaw = read(STRINGS);
   const oldSpeech = read(OLD_SPEECH);
 
-  const fails = await verify(shell, dictationSource, stringsRaw, oldSpeech);
+  const fails = await verify(shell, dictationSource, stringsRaw, oldSpeech, requireMicPatch);
   if (fails.length > 0) {
     console.error(`check-mobile-dictation FAIL (${fails.length})`);
     for (const fail of fails) console.error(' - ' + fail);
@@ -811,7 +943,7 @@ async function main() {
       {
         label: '切换会话不取消听写',
         shell: shell.replace(
-          "    if (this.dictation !== undefined) {\n      this.cancelDictation();\n    }\n    if (this.composerKey.length > 0",
+          "    if (this.dictation !== undefined || this.dictationPermissionBusy) {\n      this.cancelDictation();\n    }\n    if (this.composerKey.length > 0",
           '    if (this.composerKey.length > 0'),
         dictation: dictationSource,
         strings: stringsRaw,
@@ -823,15 +955,49 @@ async function main() {
         strings: stringsRaw.replace('mobile_dictation_stop', 'mobile_dictation_stop_removed'),
       },
       {
+        label: '展开态重复渲染语音按钮',
+        shell: shell.replace(
+          '          this.ConversationDictationButton()\n          if (this.expandedComposer()) {\n            ConversationSendButton({',
+          '          this.ConversationDictationButton()\n          if (this.expandedComposer()) {\n            this.ConversationDictationButton()\n            ConversationSendButton({'),
+        dictation: dictationSource,
+        strings: stringsRaw,
+      },
+      {
         label: '取消启动中缺少迟到引擎回收',
         shell,
         dictation: dictationSource.replace('return isSystemSpeechBusy() || mobileDictationStartPending;',
           'return isSystemSpeechBusy();'),
         strings: stringsRaw,
       },
+      {
+        label: '已拒绝仍连弹首次授权申请',
+        shell,
+        dictation: dictationSource.replace('if (status !== MOBILE_DICTATION_PERMISSION_NOT_DETERMINED) {',
+          "if (status === 'never') {"),
+        strings: stringsRaw,
+      },
+      {
+        label: '弹窗未展示仍判定用户拒绝',
+        shell,
+        dictation: dictationSource.replace('if (shown) {', 'if (!shown) {'),
+        strings: stringsRaw,
+      },
+      {
+        label: '状态机自动拉起重新授权',
+        shell,
+        dictation: dictationSource.replace("this.setState(MOBILE_DICTATION_REQUESTING, '');",
+          "this.setState(MOBILE_DICTATION_REQUESTING, ''); this.env.requestMicPermissionOnSetting();"),
+        strings: stringsRaw,
+      },
+      {
+        label: '缺少重新授权文案资源',
+        shell,
+        dictation: dictationSource,
+        strings: stringsRaw.replace('mobile_dictation_permission_reauth', 'mobile_dictation_permission_reauth_removed'),
+      },
     ];
     for (const mutant of mutants) {
-      const mutantFails = await verify(mutant.shell, mutant.dictation, mutant.strings, oldSpeech);
+      const mutantFails = await verify(mutant.shell, mutant.dictation, mutant.strings, oldSpeech, requireMicPatch);
       if (mutantFails.length === 0) {
         console.error(`check-mobile-dictation SELF-TEST FAIL: 变异未被捕获 -> ${mutant.label}`);
         process.exit(1);

@@ -36,9 +36,9 @@ function checkView(page) {
 }
 
 function checkLogic(page) {
-  const functions = ['pathKey', 'workspaceTail', 'isSubagentSession', 'sessionTitle', 'compactHomeViewport',
+  const functions = ['sessionListBlankFlag', 'sessionHasStartedEvidence', 'sessionIsBlankNotStarted', 'sessionVisibleInMobileList', 'pathKey', 'workspaceTail', 'isSubagentSession', 'sessionTitle', 'compactHomeViewport',
     'homeComposerTopY'].map(name => block(helpers, 'function ' + name + '(', '\n}'));
-  const methods = ['workspaceTitleFor', 'findOrCreateGroup', 'rebuildGroups', 'sameSessionGroupRow',
+  const methods = ['sessionLocallyStarted', 'sessionLocalDraftExists', 'workspaceTitleFor', 'findOrCreateGroup', 'rebuildGroups', 'sameSessionGroupRow',
     'syncSessionGroupRows', 'sessionGroupLazyKey', 'sessionItemLazyKey', 'sessionGroupKey',
     'isGroupCollapsed', 'toggleGroupCollapsed', 'setShowArchived', 'cancelSessionSearchTimers',
     'applySessionQuery', 'onSessionQueryChanged', 'compactHome', 'homeComposerHasExtras',
@@ -49,6 +49,7 @@ function checkLogic(page) {
   const timers = new Map();
   let serial = 0;
   const clock = {
+    getRecord: (obj, key) => obj?.[key], getBoolean: (obj, key) => obj?.[key],
     TAB_SESSIONS: 'sessions',
     setTimeout(fn) { timers.set(++serial, fn); return serial; },
     clearTimeout(id) { timers.delete(id); }
@@ -62,6 +63,7 @@ function checkLogic(page) {
     { path: '/empty', title: 'empty' }];
   const archived = ['a', 'b'];
   Object.assign(state, {
+    composerHost: '', sessionDrafts: new Map(), locallyStartedSessions: [],
     tab: 'sessions', detailOpen: false, sessionSearchOpen: true, sessionQueryTimer: -1, sessionFocusTimer: -1,
     sessionQuery: '', appliedSessionQuery: '', groupsVersion: 0, sessionGroups: [], archivedGroups: [],
     showArchived: false, collapsedGroupKeys: [], pendingArchivedIds: ['b'], pendingUnarchivedIds: ['a', 'b'],

@@ -126,9 +126,9 @@ function conversationChecks(page) {
     '原生输入框独立覆盖在 HDS 底栏上，保留编辑和键盘提交'],
     [surface.includes('.bindMenu(this.conversationTools()') && surface.includes('ConversationSendButton({')
       && surface.includes('this.sendDraft()') && surface.includes(".systemMaterial(tintedMaterial('regular',false,")
-      && ['model', 'permission', 'attach'].every(k => surface.includes("this.onComposerChip('" + k + "')")) &&
+      && surface.includes('this.ConversationDictationButton()') && ['model', 'permission'].every(k => surface.includes("this.onComposerChip('" + k + "')")) &&
       ['attach', 'camera', 'files', 'commands', 'plan'].every(k => tools.includes("this.onComposerChip('" + k + "')")),
-    '消息输入栏保留模型、权限、附件和发送，系统菜单提供五项工具'],
+    '消息输入栏保留模型、权限、语音和发送，系统菜单提供附件等五项工具'],
     [row.includes('Text(entry.body)') && row.includes('.fontSize(this.chatBodyFontSize)')
       && row.includes(".backgroundColor(this.nativeDark?'#292929':'#F0F3F9')")
       && row.includes('.copyOption(CopyOptions.LocalDevice)') && !row.includes('.maxLines(')

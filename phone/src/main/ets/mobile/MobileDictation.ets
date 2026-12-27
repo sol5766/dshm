@@ -6,7 +6,9 @@
  * 因此这里没有云端兜底，也不新增任何权限清单或旧语音文件改动。
  *
  * 本文件只负责：
- *   · 运行时申请 ohos.permission.MICROPHONE；
+ *   · 运行时按需获取 ohos.permission.MICROPHONE：先用 getSelfPermissionStatus 查询，
+ *     已授权直接使用；仅未决定（NOT_DETERMINED）时调用一次 requestPermissionsFromUser；
+ *     已拒绝/受限时绝不再重复弹窗，交由上层由用户主动调用 requestPermissionOnSetting；
  *   · AudioCapturer 按 16k / 单声道 / S16LE(RAW) 采集，按 640B 对齐送入引擎；
  *   · 显式状态（requesting → starting → recording → finishing → idle）与超时释放；
  *   · 代际令牌丢弃迟到回调：取消、切换会话/主机、后台、返回时绝不写入草稿；
@@ -31,7 +33,19 @@ export const MOBILE_DICTATION_FINISHING: string = 'finishing';
 export const MOBILE_DICTATION_CODE_EMPTY: string = 'empty';
 export const MOBILE_DICTATION_CODE_BUSY: string = 'busy';
 export const MOBILE_DICTATION_CODE_PERMISSION_DENIED: string = 'permission-denied';
+export const MOBILE_DICTATION_CODE_PERMISSION_BLOCKED: string = 'permission-blocked';
 export const MOBILE_DICTATION_CODE_PERMISSION_FAILED: string = 'permission-failed';
+
+/** 权限查询结果（getSelfPermissionStatus）：已授权直接使用。 */
+export const MOBILE_DICTATION_PERMISSION_GRANTED: string = 'granted';
+/** 权限查询结果：尚未申请过，可调用一次 requestPermissionsFromUser。 */
+export const MOBILE_DICTATION_PERMISSION_NOT_DETERMINED: string = 'not-determined';
+/** 权限查询结果：已被拒绝，系统不会再弹首次授权框。 */
+export const MOBILE_DICTATION_PERMISSION_DENIED: string = 'denied';
+/** 权限查询结果：无效或受限（未声明/系统策略），无法走首次授权框。 */
+export const MOBILE_DICTATION_PERMISSION_INVALID: string = 'invalid';
+/** 首次申请结果：弹窗未能展示（永久拒绝/受限），只能由用户主动去设置重新授权。 */
+export const MOBILE_DICTATION_PERMISSION_BLOCKED: string = 'blocked';
 export const MOBILE_DICTATION_CODE_UNAVAILABLE: string = 'unavailable';
 export const MOBILE_DICTATION_CODE_ERROR: string = 'error';
 export const MOBILE_DICTATION_CODE_TIMEOUT: string = 'timeout';
@@ -68,7 +82,10 @@ export interface MobileDictationCapture {
 }
 
 export interface MobileDictationEnv {
-  requestMicPermission(): Promise<boolean>;
+  /** 同步查询当前麦克风权限状态（不触发任何系统弹窗）。 */
+  checkMicPermission(): string;
+  /** 仅在未决定时发起一次系统首次授权弹窗，返回授权结果状态。 */
+  requestMicPermission(): Promise<string>;
   isEngineBusy(): boolean;
   createRecognizer(events: MobileDictationEvents): MobileDictationRecognizer;
   createCapture(): MobileDictationCapture;
@@ -133,7 +150,23 @@ export class MobileDictationController {
       return;
     }
     this.setState(MOBILE_DICTATION_REQUESTING, '');
-    let permission: Promise<boolean>;
+    let status: string;
+    try {
+      status = this.env.checkMicPermission();
+    } catch (e) {
+      this.failBeforeStart(gen, MOBILE_DICTATION_CODE_PERMISSION_FAILED);
+      return;
+    }
+    if (status === MOBILE_DICTATION_PERMISSION_GRANTED) {
+      this.beginEngine(gen);
+      return;
+    }
+    if (status !== MOBILE_DICTATION_PERMISSION_NOT_DETERMINED) {
+      // 已拒绝/受限：不再调用首次授权接口（会被系统立即拒绝），等待用户主动重新授权。
+      this.failBeforeStart(gen, MOBILE_DICTATION_CODE_PERMISSION_BLOCKED);
+      return;
+    }
+    let permission: Promise<string>;
     try {
       permission = this.env.requestMicPermission();
     } catch (e) {
@@ -141,15 +174,19 @@ export class MobileDictationController {
       return;
     }
     permission
-      .then((granted: boolean): void => {
+      .then((result: string): void => {
         if (gen !== this.generation || this.finished || this.state !== MOBILE_DICTATION_REQUESTING) {
           return;
         }
-        if (!granted) {
-          this.failBeforeStart(gen, MOBILE_DICTATION_CODE_PERMISSION_DENIED);
+        if (result === MOBILE_DICTATION_PERMISSION_GRANTED) {
+          this.beginEngine(gen);
           return;
         }
-        this.beginEngine(gen);
+        if (result === MOBILE_DICTATION_PERMISSION_BLOCKED) {
+          this.failBeforeStart(gen, MOBILE_DICTATION_CODE_PERMISSION_BLOCKED);
+          return;
+        }
+        this.failBeforeStart(gen, MOBILE_DICTATION_CODE_PERMISSION_DENIED);
       })
       .catch((_err: Object): void => {
         if (gen !== this.generation || this.finished || this.state !== MOBILE_DICTATION_REQUESTING) {
@@ -722,7 +759,7 @@ export class SystemDictationCapture implements MobileDictationCapture {
   }
 }
 
-/** 真实环境装配：麦克风运行时授权（不修改权限清单）+ 离线识别 + 采集。 */
+/** 真实环境装配：麦克风运行时按需授权（不修改权限清单）+ 离线识别 + 采集。 */
 export class MobileDictationSystemEnv implements MobileDictationEnv {
   private readonly context: common.Context;
 
@@ -730,12 +767,48 @@ export class MobileDictationSystemEnv implements MobileDictationEnv {
     this.context = context;
   }
 
-  requestMicPermission(): Promise<boolean> {
+  checkMicPermission(): string {
+    const manager = abilityAccessCtrl.createAtManager();
+    const status: abilityAccessCtrl.PermissionStatus = manager.getSelfPermissionStatus(MOBILE_MIC_PERMISSION);
+    if (status === abilityAccessCtrl.PermissionStatus.GRANTED) {
+      return MOBILE_DICTATION_PERMISSION_GRANTED;
+    }
+    if (status === abilityAccessCtrl.PermissionStatus.NOT_DETERMINED) {
+      return MOBILE_DICTATION_PERMISSION_NOT_DETERMINED;
+    }
+    if (status === abilityAccessCtrl.PermissionStatus.DENIED) {
+      return MOBILE_DICTATION_PERMISSION_DENIED;
+    }
+    return MOBILE_DICTATION_PERMISSION_INVALID;
+  }
+
+  requestMicPermission(): Promise<string> {
     const manager = abilityAccessCtrl.createAtManager();
     return manager.requestPermissionsFromUser(this.context, [MOBILE_MIC_PERMISSION])
-      .then((result: PermissionRequestResult): boolean => {
-        // authResults: 0 = 已授权（GRANTED），其余为拒绝/未授权。
-        return result.authResults.length > 0 && result.authResults[0] === 0;
+      .then((result: PermissionRequestResult): string => {
+        // authResults: 0 = 已授权（GRANTED），-1 = 未授权，2 = 无效请求（未声明等）。
+        if (result.authResults.length > 0 && result.authResults[0] === 0) {
+          return MOBILE_DICTATION_PERMISSION_GRANTED;
+        }
+        let shown: boolean = true;
+        const shownResults: Array<boolean> | undefined = result.dialogShownResults;
+        if (shownResults !== undefined && shownResults.length > 0) {
+          shown = shownResults[0];
+        }
+        // 弹窗已展示仍被拒绝：用户本次明确拒绝；弹窗未能展示：系统不会再弹（永久拒绝/受限）。
+        if (shown) {
+          return MOBILE_DICTATION_PERMISSION_DENIED;
+        }
+        return MOBILE_DICTATION_PERMISSION_BLOCKED;
+      });
+  }
+
+  /** 仅在用户主动确认重新授权后调用：拉起系统权限设置引导弹窗，不自动跳转设置。 */
+  requestMicPermissionOnSetting(): Promise<boolean> {
+    const manager = abilityAccessCtrl.createAtManager();
+    return manager.requestPermissionOnSetting(this.context, [MOBILE_MIC_PERMISSION])
+      .then((results: Array<abilityAccessCtrl.GrantStatus>): boolean => {
+        return results.length > 0 && results[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
       });
   }
 

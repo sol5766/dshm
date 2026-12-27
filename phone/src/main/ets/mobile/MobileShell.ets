@@ -147,11 +147,13 @@ import { permissionWebGlyph, WebUiGlyph, WebUiIcon } from './WebUiIcon';
 import {
   MOBILE_DICTATION_CODE_BUSY,
   MOBILE_DICTATION_CODE_EMPTY,
+  MOBILE_DICTATION_CODE_PERMISSION_BLOCKED,
   MOBILE_DICTATION_CODE_PERMISSION_DENIED,
   MOBILE_DICTATION_CODE_PERMISSION_FAILED,
   MOBILE_DICTATION_CODE_TIMEOUT,
   MOBILE_DICTATION_CODE_UNAVAILABLE,
   MOBILE_DICTATION_IDLE,
+  MOBILE_DICTATION_PERMISSION_DENIED,
   MOBILE_DICTATION_REQUESTING,
   MobileDictationController,
   MobileDictationSystemEnv
@@ -246,7 +248,9 @@ import {
   sameConversationEntry,
   samePermissionOptionList,
   sessionCwdLabel,
+  sessionHasStartedEvidence,
   sessionTitle,
+  sessionVisibleInMobileList,
   setAccountBrowserLogin,
   speechText,
   subagentItemTitle,
@@ -430,6 +434,8 @@ export struct MobileShell {
   private composerKey: string = '';
   private composerHost: string = '';
   private composerSession: string = '';
+  /** 本端已确认发出首条提示词（含离线待发）的会话：Host 列表刷新前也立即出现在列表。 */
+  private locallyStartedSessions: string[] = [];
   /** 会话输入栏语音听写：识别中的文本只在内存预览，停止后一次性写入草稿。 */
   @State private dictationState: string = MOBILE_DICTATION_IDLE;
   @State private dictationPreview: string = '';
@@ -440,6 +446,10 @@ export struct MobileShell {
   private dictationTargetSession: string = '';
   private dictationTargetKey: string = '';
   private dictationTargetDraft: MobileTextDraft | undefined = undefined;
+  /** 麦克风权限被拒/受限后置位：下次点按语音按钮由用户主动确认重新授权，不连弹、不自动跳设置。 */
+  private dictationPermissionBlocked: boolean = false;
+  private dictationPermissionBusy: boolean = false;
+  private dictationPermissionToken: number = 0;
   @State private sending: boolean = false;
   @State private notice: string = '';
   @State private sessionGroups: SessionGroup[] = [];
@@ -847,6 +857,7 @@ export struct MobileShell {
   private lastGroupsQuery: string = '';
   private lastGroupsOverride: string = '';
   private lastGroupsArchivedKey: string = '';
+  private lastGroupsLocalKey: string = '';
   private archiveSnackBar: HdsSnackBar | undefined = undefined;
   private connectedKey: string = '';
   private cachedLocalWorkspace: string = '';
@@ -1159,6 +1170,9 @@ export struct MobileShell {
     this.stopReadAloud();
     this.detailOpen = false;
     this.notice = '';
+    if (typeof this.rebuildGroups === 'function') {
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    }
   }
 
   private onNativeDarkChanged(): void {
@@ -2486,7 +2500,7 @@ export struct MobileShell {
     } else if (this.sessionSearchOpen) {
       this.onSessionQueryChanged(true);
     }
-    if (!this.detailOpen && this.dictation !== undefined) {
+    if (!this.detailOpen && (this.dictation !== undefined || this.dictationPermissionBusy)) {
       this.cancelDictation();
     }
     if (this.detailOpen) {
@@ -2691,6 +2705,15 @@ export struct MobileShell {
 
   private conversationBarHeight(): number {
     return (this.expandedComposer() ? 102 : 56) + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();
+  }
+
+  /**
+   * 消息列表底部渐隐长度：从列表底边向上延伸到浮动输入区（含目标条）上沿，与输入框自然衔接。
+   * 计入收起/展开高度、键盘避让与底部安全区；ArkUI fadingEdge 上下共用同一长度，
+   * 顶部由 HDS 沉浸标题栏与既有 80vp 遮罩覆盖，不额外叠加手工渐隐。
+   */
+  private conversationFadeLength(): number {
+    return Math.max(28, this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM);
   }
 
   /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
@@ -2938,13 +2961,52 @@ export struct MobileShell {
   }
 
   private rebuildGroups(sessions: SessionListItem[], archivedIds: string[]): void {
+    let localStarted: string[] = this.locallyStartedSessions || [];
+    if (localStarted.length > 0) {
+      const kept: string[] = [];
+      for (let i: number = 0; i < localStarted.length; i++) {
+        const startedId: string = localStarted[i];
+        let hostConfirmed: boolean = false;
+        for (let j: number = 0; j < sessions.length; j++) {
+          const candidate: SessionListItem = sessions[j];
+          if (candidate.id === startedId && sessionHasStartedEvidence(candidate)) {
+            hostConfirmed = true;
+            break;
+          }
+        }
+        if (!hostConfirmed) {
+          kept.push(startedId);
+        }
+      }
+      if (kept.length !== localStarted.length) {
+        this.locallyStartedSessions = kept;
+      }
+      localStarted = kept;
+    }
+    const selectedId: string = this.snap.selectedSessionId || '';
+    const selectedRunning: boolean = this.snap.running === true;
+    let localDraftKey: string = '';
+    const drafts: Map<string, MobileTextDraft> | undefined = this.sessionDrafts;
+    if (drafts !== undefined) {
+      drafts.forEach((draft: MobileTextDraft, key: string): void => {
+        if (draft.text.trim().length > 0) {
+          localDraftKey += `${key};`;
+        }
+      });
+    }
+    const activeComposer: string = this.composerSession || '';
+    if (activeComposer.length > 0 && this.sessionHasText === true) {
+      localDraftKey += `active:${activeComposer};`;
+    }
+    const localKey: string = `${this.composerHost}|${selectedId}|${selectedRunning ? '1' : '0'}|${localStarted.join(',')}|${localDraftKey}`;
     const overrideKey: string = `${this.pendingArchivedIds.join(',')}|${this.pendingUnarchivedIds.join(',')}`;
     const archivedKey: string = archivedIds.join('|');
     if (this.lastGroupsSessions === sessions && this.lastGroupsArchived === archivedIds
       && this.lastGroupsWorkspace === this.snap.workspaceRows
       && this.lastGroupsQuery === this.appliedSessionQuery
       && this.lastGroupsOverride === overrideKey
-      && this.lastGroupsArchivedKey === archivedKey) {
+      && this.lastGroupsArchivedKey === archivedKey
+      && this.lastGroupsLocalKey === localKey) {
       return;
     }
     this.lastGroupsSessions = sessions;
@@ -2953,6 +3015,7 @@ export struct MobileShell {
     this.lastGroupsQuery = this.appliedSessionQuery;
     this.lastGroupsOverride = overrideKey;
     this.lastGroupsArchivedKey = archivedKey;
+    this.lastGroupsLocalKey = localKey;
     const activeGroups: SessionGroup[] = [];
     const archivedGroups: SessionGroup[] = [];
     const query: string = this.appliedSessionQuery;
@@ -2977,6 +3040,11 @@ export struct MobileShell {
     for (let i: number = 0; i < sessions.length; i++) {
       const item: SessionListItem = sessions[i];
       if (isSubagentSession(item)) {
+        continue;
+      }
+      if (!sessionVisibleInMobileList(item,
+        this.sessionLocallyStarted(item.id), this.sessionLocalDraftExists(item.id),
+        selectedId === item.id && selectedRunning)) {
         continue;
       }
       if (query.length > 0 && `${sessionTitle(item)} ${item.cwd}`.toLowerCase().indexOf(query) < 0) {
@@ -3007,6 +3075,28 @@ export struct MobileShell {
       this.sessionGroupSource.setData(this.showArchived ? archivedGroups : activeGroups);
     }
     this.groupsVersion++;
+  }
+
+  private sessionLocallyStarted(id: string): boolean {
+    const started: string[] = this.locallyStartedSessions || [];
+    for (let i: number = 0; i < started.length; i++) {
+      if (started[i] === id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private sessionLocalDraftExists(id: string): boolean {
+    if (id.length === 0) {
+      return false;
+    }
+    if (this.composerSession === id && this.sessionInput.text.trim().length > 0) {
+      return true;
+    }
+    const key: string = `${this.composerHost.length}:${this.composerHost}:${id}`;
+    const draft: MobileTextDraft | undefined = this.sessionDrafts.get(key);
+    return draft !== undefined && draft.text.trim().length > 0;
   }
 
   private sameSessionGroupRow(a: SessionListItem, b: SessionListItem): boolean {
@@ -4413,6 +4503,7 @@ export struct MobileShell {
       this.homeGoalDraft = '';
       this.newPermissionPreset = '';
       this.detailOpen = false;
+      this.locallyStartedSessions = [];
       this.selectComposer('');
     }
   }
@@ -4422,7 +4513,7 @@ export struct MobileShell {
     if (this.composerKey === key) {
       return;
     }
-    if (this.dictation !== undefined) {
+    if (this.dictation !== undefined || this.dictationPermissionBusy) {
       this.cancelDictation();
     }
     if (this.composerKey.length > 0 && this.sessionInput.text.length > 0) {
@@ -4474,6 +4565,7 @@ export struct MobileShell {
     const input: MobileTextDraft = this.sessionInput;
     const text: string = input.text.trim();
     const version: number = input.version;
+    const sendHost: string = this.composerHost;
     const sid: string = this.composerSession;
     if (!text || !sid || this.sending || this.attachBusy || this.connectBusy ||
       sid !== this.snap.selectedSessionId || sid !== this.hub.snapshot().selectedSessionId) {
@@ -4497,6 +4589,9 @@ export struct MobileShell {
       const ok: boolean = await this.hub.sendPrompt(text, this.busySendSteers(), input.promptId(this.hub, attachments));
       if (ok || this.hub.promptWasQueuedOffline()) {
         this.acknowledgeSessionInput(input, version);
+        if (this.composerHost === sendHost && this.locallyStartedSessions && this.locallyStartedSessions.indexOf(sid) < 0) {
+          this.locallyStartedSessions.push(sid);
+        }
       }
       if (!ok && this.sessionInput === input) {
         this.showSendFailure();
@@ -4661,6 +4756,9 @@ export struct MobileShell {
         this.showSendFailure();
       }
       return;
+    }
+    if (this.homeInput === input && this.locallyStartedSessions && this.locallyStartedSessions.indexOf(id) < 0) {
+      this.locallyStartedSessions.push(id);
     }
     input.acknowledge(version);
     input.files = input.files.filter((file: PickedFile): boolean => files.indexOf(file) < 0);
@@ -7284,6 +7382,9 @@ export struct MobileShell {
     this.tab = tab;
     this.detailOpen = false;
     this.notice = '';
+    if (tab === TAB_SESSIONS && typeof this.rebuildGroups === 'function') {
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+    }
     if (tab === TAB_TASKS) {
       this.hub.refreshSessions().catch((_err: Object): void => {});
     }
@@ -9229,6 +9330,9 @@ export struct MobileShell {
   }
 
   private dictationNoticeResource(code: string): Resource {
+    if (code === MOBILE_DICTATION_CODE_PERMISSION_BLOCKED) {
+      return $r('app.string.mobile_dictation_permission_blocked');
+    }
     if (code === MOBILE_DICTATION_CODE_PERMISSION_DENIED) {
       return $r('app.string.mobile_dictation_permission_denied');
     }
@@ -9283,6 +9387,21 @@ export struct MobileShell {
       this.showDictationNotice('no-session');
       return;
     }
+    if (this.dictationPermissionBusy) {
+      return;
+    }
+    // 用户可能已在系统设置里改过权限，每次主动点击都以系统当前状态为准。
+    try {
+      const env: MobileDictationSystemEnv = new MobileDictationSystemEnv(getContext(this));
+      this.dictationPermissionBlocked = env.checkMicPermission() === MOBILE_DICTATION_PERMISSION_DENIED;
+    } catch (e) {
+      this.showDictationNotice(MOBILE_DICTATION_CODE_PERMISSION_FAILED);
+      return;
+    }
+    if (this.dictationPermissionBlocked) {
+      this.promptDictationPermission();
+      return;
+    }
     this.notice = '';
     this.dictationToken++;
     const token: number = this.dictationToken;
@@ -9320,7 +9439,67 @@ export struct MobileShell {
     controller.start();
   }
 
+  private promptDictationPermission(): void {
+    if (this.dictationPermissionBusy) {
+      return;
+    }
+    const ctx: common.Context = getContext(this);
+    this.getUIContext().showAlertDialog({
+      title: localized(ctx, $r('app.string.mobile_dictation_permission_title')),
+      message: localized(ctx, $r('app.string.mobile_dictation_permission_message')),
+      autoCancel: true,
+      systemMaterial: dialogMaterial(),
+      primaryButton: {
+        value: localized(ctx, $r('app.string.mobile_dictation_permission_cancel')),
+        action: (): void => {
+        }
+      },
+      secondaryButton: {
+        value: localized(ctx, $r('app.string.mobile_dictation_permission_reauth')),
+        action: (): void => {
+          this.reauthorizeDictation();
+        }
+      }
+    });
+  }
+
+  private reauthorizeDictation(): void {
+    if (this.dictationPermissionBusy) {
+      return;
+    }
+    if (!this.active || !this.appForegroundActive || !this.detailOpen) {
+      return;
+    }
+    this.dictationPermissionBusy = true;
+    this.dictationPermissionToken++;
+    const token: number = this.dictationPermissionToken;
+    const env: MobileDictationSystemEnv = new MobileDictationSystemEnv(getContext(this));
+    env.requestMicPermissionOnSetting()
+      .then((granted: boolean): void => {
+        this.dictationPermissionBusy = false;
+        if (token !== this.dictationPermissionToken) {
+          return;
+        }
+        if (!granted) {
+          this.showDictationNotice(MOBILE_DICTATION_CODE_PERMISSION_BLOCKED);
+          return;
+        }
+        this.dictationPermissionBlocked = false;
+        if (this.active && this.appForegroundActive && this.detailOpen
+          && this.dictation === undefined && !this.dictationActive()) {
+          this.startDictation();
+        }
+      })
+      .catch((_err: Object): void => {
+        this.dictationPermissionBusy = false;
+        if (token === this.dictationPermissionToken) {
+          this.showDictationNotice(MOBILE_DICTATION_CODE_PERMISSION_FAILED);
+        }
+      });
+  }
+
   private cancelDictation(): void {
+    this.dictationPermissionToken++;
     const active: MobileDictationController | undefined = this.dictation;
     if (active === undefined && this.dictationState === MOBILE_DICTATION_IDLE && this.dictationPreview.length === 0) {
       return;
@@ -9347,6 +9526,9 @@ export struct MobileShell {
       return;
     }
     if (text.length === 0) {
+      if (code === MOBILE_DICTATION_CODE_PERMISSION_DENIED || code === MOBILE_DICTATION_CODE_PERMISSION_BLOCKED) {
+        this.dictationPermissionBlocked = true;
+      }
       this.showDictationNotice(code.length > 0 ? code : MOBILE_DICTATION_CODE_EMPTY);
       return;
     }
@@ -9442,7 +9624,7 @@ export struct MobileShell {
     }
   }
 
-  /** 收起的会话输入栏把原附件位改为语音输入；听写中同一位置变成显式停止按钮。 */
+  /** 收起/展开共用唯一语音输入按钮；听写中同一按钮变为显式停止按钮，发送按钮同步禁用。 */
   @Builder
   ConversationDictationButton() {
     Button({ type: ButtonType.Circle }) {
@@ -9529,33 +9711,13 @@ export struct MobileShell {
             .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
             .onClick(() => { this.onComposerChip('model'); })
           }
+          this.ConversationDictationButton()
           if (this.expandedComposer()) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.paperclip'))
-                .fontSize(19)
-                .fontColor([this.snap.attachments.length > 0 ? Light.ACCENT : Light.TEXT])
-            }
-            .width(38)
-            .height(38)
-            .backgroundColor(this.materialSupported ? Color.Transparent : Light.SURFACE_ALT)
-            .systemMaterial(tintedMaterial('thin', true, Light.GLASS_FILL, false, topControlLightColor(this.nativeDark)))
-            .enabled(!this.attachBusy && !this.sending && !this.connectBusy)
-            .accessibilityText($r('app.string.chat_attach'))
-            .responseRegion({ x: -2, y: -3, width: 43, height: 44 })
-            .onClick(() => { this.onComposerChip('attach'); })
-          } else {
-            this.ConversationDictationButton()
-          }
-          if (this.expandedComposer()) {
-            if (this.dictationActive()) {
-              this.ConversationDictationButton()
-            } else {
-              ConversationSendButton({
-                ready: this.sessionHasText && !this.sending && !this.attachBusy && !this.connectBusy,
-                tint: this.systemAccentTint(),
-                submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
-              })
-            }
+            ConversationSendButton({
+              ready: this.sessionHasText && !this.dictationActive() && !this.sending && !this.attachBusy && !this.connectBusy,
+              tint: this.systemAccentTint(),
+              submit: (): void => { this.sendDraft().catch((_err: Object) => {}); }
+            })
           }
         }
         .width('100%')
@@ -9730,7 +9892,7 @@ export struct MobileShell {
         .contentStartOffset(68)
         .cachedCount(4)
         .maintainVisibleContentPosition(true)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(this.conversationFadeLength()) })
         .scrollBar(BarState.Auto)
         .onAreaChange((oldArea: Area, newArea: Area) => {
           // RESIZE 会先缩短列表再通知键盘高度；仅手动滚动可以解除贴底。

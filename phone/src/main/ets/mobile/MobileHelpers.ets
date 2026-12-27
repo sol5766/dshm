@@ -19,7 +19,7 @@ import type {
   SettingItem,
   TrajectoryItem
 } from 'appstate';
-import { getArray, getString, isStringArray, parseJson, toStringArray } from 'connection';
+import { getArray, getBoolean, getRecord, getString, isStringArray, parseJson, toStringArray } from 'connection';
 import { HeadsetVoiceController, KEY_ACCOUNT_BROWSER_LOGIN, localized } from 'platform';
 import type { CachedPermissionOption, PickedFile } from 'platform';
 import { Light } from './MobileTheme';
@@ -172,6 +172,82 @@ export function samePermissionOptionList(a: PermissionOption[], b: PermissionOpt
 
 export function isSubagentSession(item: SessionListItem): boolean {
   return item.origin === 'subagent' || item.parentSessionId.length > 0;
+}
+
+/**
+ * 读取 Host 会话列表投影里的「空白/未开始」显式标记。
+ *
+ * 协议线形（hostcore/thirdparty/ds-harness-remote 的 sessionSummary）：
+ * 顶层 `blank` 与 `projections.values.sessionListMetadata.blank` 同源；
+ * 新会话在未发出首条提示词前为 true，首条提示词进入后置 false（失败回滚才恢复）。
+ * 字段缺失/类型不符返回 undefined（未知状态，不能当空白隐藏）；
+ * 任一显式 false 都是「已有消息/活动」证据，优先于另一处的 true，避免误伤真实会话。
+ * 绝不读取标题判断空白——真实会话标题也可能为空、回退为工作区名或「新会话」。
+ */
+function sessionListBlankFlag(item: SessionListItem): boolean | undefined {
+  const topLevel: boolean | undefined = getBoolean(item.raw, 'blank');
+  let metadata: boolean | undefined = undefined;
+  const projections: Object | undefined = getRecord(item.raw, 'projections');
+  if (projections !== undefined) {
+    const values: Object | undefined = getRecord(projections, 'values');
+    if (values !== undefined) {
+      const listMetadata: Object | undefined = getRecord(values, 'sessionListMetadata');
+      if (listMetadata !== undefined) {
+        metadata = getBoolean(listMetadata, 'blank');
+      }
+    }
+  }
+  if (topLevel === false || metadata === false) {
+    return false;
+  }
+  if (topLevel === true || metadata === true) {
+    return true;
+  }
+  return undefined;
+}
+
+/** Host 是否给出可靠的「已开始」证据：显式非空白、或运行中的活动状态。 */
+export function sessionHasStartedEvidence(item: SessionListItem): boolean {
+  if (item.running) {
+    return true;
+  }
+  if (sessionListBlankFlag(item) === false) {
+    return true;
+  }
+  if (getBoolean(item.raw, 'running') === true) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 是否为可靠的「未开始空白会话」：
+ * 仅在 Host 显式空白且无活动证据时成立；未知状态（字段缺失）或投影为 false 一律不隐藏。
+ */
+export function sessionIsBlankNotStarted(item: SessionListItem): boolean {
+  if (sessionHasStartedEvidence(item)) {
+    return false;
+  }
+  const flag: boolean | undefined = sessionListBlankFlag(item);
+  if (flag !== undefined) {
+    return flag;
+  }
+  return item.blank === true;
+}
+
+/**
+ * 手机端会话列表行是否展示：
+ * · 真会话与未知状态始终保留；
+ * · 明确未开始的空白会话隐藏，但本地仍有草稿、刚发出首条消息或处于选中运行态时保留，
+ *   确保草稿可达、创建进入不受影响、首发后立即出现在列表且不丢会话；
+ * · 不以标题作为过滤依据，搜索/分组统一消费同一份可见列表。
+ */
+export function sessionVisibleInMobileList(item: SessionListItem, locallyStarted: boolean,
+  hasLocalDraft: boolean, selectedRunning: boolean): boolean {
+  if (locallyStarted || hasLocalDraft || selectedRunning) {
+    return true;
+  }
+  return !sessionIsBlankNotStarted(item);
 }
 
 export function pathKey(path: string): string {
