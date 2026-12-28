@@ -127,7 +127,7 @@ import {
   pickFolder,
   takePhoto,
   ReadAloud,
-  WatchDialog, HeadsetVoiceController,
+  HeadsetVoiceController,
   shareText,
   PickOutcome,
   adaptiveMaterial,
@@ -481,14 +481,7 @@ struct MobileAttachmentPreview {
 @Component
 export struct MobileShell {
   @StorageProp('dshmWatchSummary') watchSummary: string = '配对与语音输入';
-  private scannedWatchCode: string = '';
-  private watchDialog: CustomDialogController = new CustomDialogController({
-    builder: WatchDialog({ initialCode: this.scannedWatchCode }),
-    customStyle: true,
-    alignment: DialogAlignment.Bottom,
-    offset: { dx: 0, dy: -12 },
-    autoCancel: true
-  });
+  onOpenWatch: (code: string) => void = () => {};
 
   /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
   @Prop @Watch('onActiveChanged') active: boolean = false;
@@ -2212,8 +2205,7 @@ export struct MobileShell {
       const watchCode = text.match(/^dshm-watch:([0-9]{8}(?::[0-7]:[0-9.]+:[A-Za-z0-9_-]{43})?)$/);
       if (watchCode) {
         this.pairingNote = '';
-        this.scannedWatchCode = watchCode[1];
-        this.watchDialog.open();
+        this.onOpenWatch(watchCode[1]);
         return;
       }
       await this.handlePairingText(text);
@@ -2372,7 +2364,7 @@ export struct MobileShell {
   }
 
   private openDevicePage(page: string): void {
-    if (page === 'watch') { this.scannedWatchCode = ''; this.watchDialog.open(); return; }
+    if (page === 'watch') { this.onOpenWatch(''); return; }
     this.devicePage = page;
     this.deviceNote = '';
   }
@@ -16661,7 +16653,7 @@ export struct MobileShell {
       .alignItems(VerticalAlign.Center)
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
-        if (page === 'watch') { this.scannedWatchCode = ''; this.watchDialog.open(); return; }
+        if (page === 'watch') { this.onOpenWatch(''); return; }
         this.openPairingPage(page);
       })
 

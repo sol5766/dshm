@@ -326,6 +326,20 @@ export struct WatchDialog {
   controller?: CustomDialogController;
   desktop: boolean = false;
   initialCode: string = '';
+
+  build() {
+    WatchPanel({ desktop: this.desktop, initialCode: this.initialCode, onClose: (): void => { this.controller?.close(); } })
+  }
+}
+
+@Component
+export struct WatchPanel {
+  desktop: boolean = false;
+  initialCode: string = '';
+  sheet: boolean = false;
+  dragHandle: boolean = false;
+  onClose: () => void = () => {};
+  onEdit: (editing: boolean) => void = () => {};
   @State private manual: boolean = false;
   @State private digits: string = '';
   @State private code: string = '';
@@ -406,7 +420,7 @@ export struct WatchDialog {
           this.note = '本次已停用，系统保存的配置未确认删除';
         }
       }
-      this.edit = false;
+      this.setEditing(false);
       this.secret = '';
     } catch (_) { this.note = '请检查本机服务和 API 设置'; }
     finally { this.busy = false; }
@@ -449,7 +463,7 @@ export struct WatchDialog {
         Text(title).fontSize(16).fontWeight(600).fontColor(danger ? '#D43847' : $r('sys.color.font_primary'))
         if (detail) { Text(detail).fontSize(12).fontColor($r('sys.color.font_secondary')) }
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      Text('›').fontSize(21).fontColor($r('sys.color.font_secondary'))
+      SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(14).fontColor([$r('sys.color.font_secondary')])
     }.width('100%').padding({ left: 18, right: 18, top: 15, bottom: 15 })
       .onClick(action).enabled(!this.busy)
   }
@@ -470,21 +484,47 @@ export struct WatchDialog {
         Text(title).fontSize(16).fontWeight(600).fontColor($r('sys.color.font_primary'))
         Text(detail).fontSize(13).fontColor($r('sys.color.font_secondary'))
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-      if (this.provider === provider) {
-        Text('✓').fontSize(20).fontWeight(600).fontColor('#4685F5')
-          .accessibilityText('已选中')
-      }
-    }.width('100%').padding({ left: 18, right: 18, top: 13, bottom: 13 })
+      Radio({ value: provider || 'custom', group: 'watch-asr-provider' })
+        .checked(this.provider === provider)
+        .radioStyle({ checkedBackgroundColor: $r('sys.color.brand'),
+          uncheckedBorderColor: $r('sys.color.font_tertiary'), indicatorColor: Color.White })
+        .width(24).height(24).hitTestBehavior(HitTestMode.None)
+    }.width('100%').constraintSize({ minHeight: 64 })
+      .padding({ left: 16, right: 14, top: 10, bottom: 10 })
       .enabled(!this.busy).onClick(() => this.chooseVoice(provider))
   }
 
+  private setEditing(editing: boolean): void {
+    if (this.edit === editing) return;
+    this.edit = editing;
+    this.secret = '';
+    this.onEdit(editing);
+  }
+
+  @Builder
+  headerButton(back: boolean) {
+    Button({ type: ButtonType.Circle }) {
+      SymbolGlyph(back ? $r('sys.symbol.chevron_left') : $r('sys.symbol.xmark'))
+        .fontSize(back ? 20 : 16).fontWeight(FontWeight.Bold).fontColor([$r('sys.color.font_secondary')])
+    }.width(40).height(40).backgroundColor($r('sys.color.comp_background_primary'))
+      .accessibilityText(back ? '返回' : '关闭')
+      .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
+      .onClick(() => {
+        if (back) { this.note = ''; this.setEditing(false); }
+        else this.onClose();
+      })
+  }
+
   build() {
-    Column({ space: 16 }) {
-      Row() {
-        Text(this.edit ? '手表语音转写' : '手表遥控').fontSize(22).fontWeight(700).layoutWeight(1)
-        Button('×').width(40).height(40).fontSize(24).fontColor($r('sys.color.font_secondary'))
-          .backgroundColor($r('sys.color.comp_background_primary'))
-          .onClick(() => { if (this.edit) { this.edit = false; this.secret = ''; } else this.controller?.close(); })
+    Column({ space: 12 }) {
+      if (this.dragHandle) {
+        Row().width(36).height(4).borderRadius(2).backgroundColor($r('sys.color.font_tertiary'))
+      }
+      Row({ space: 12 }) {
+        if (this.edit) { this.headerButton(true) }
+        Text(this.edit ? '手表语音转写' : '手表遥控').fontSize(22).fontWeight(700)
+          .fontColor($r('sys.color.font_primary')).maxLines(1).layoutWeight(1)
+        this.headerButton(false)
       }.width('100%').padding({ left: 4, right: 4 })
       Scroll() {
         Column({ space: 16 }) {
@@ -539,14 +579,17 @@ export struct WatchDialog {
               this.menuRow('语音输入', this.voice ? this.savedModel : '配置语音 API', () => {
                 this.chooseVoice(!this.savedUrl ? BAILIAN_ASR :
                   this.savedUrl === BAILIAN_ASR || this.savedUrl === DEEPSEEK_ASR ? this.savedUrl : '');
-                this.edit = true;
+                this.setEditing(true);
               })
             }.width('100%').borderRadius(22).backgroundColor($r('sys.color.comp_background_primary'))
           }
           if (this.note) { Text(this.note).fontSize(13).fontColor($r('sys.color.font_secondary')) }
         }.width('100%')
-      }.constraintSize({ maxHeight: '74%' }).scrollBar(BarState.Off)
-    }.width('100%').constraintSize({ maxWidth: 540 }).padding({ left: 16, right: 16, top: 20, bottom: 28 })
-      .backgroundColor($r('sys.color.background_secondary')).borderRadius(28)
+      }.width('100%').layoutWeight(this.sheet ? 1 : 0).align(Alignment.TopStart)
+        .constraintSize({ maxHeight: this.sheet ? '100%' : '74%' }).scrollBar(BarState.Off)
+    }.width('100%').height(this.sheet ? '100%' : 'auto').constraintSize({ maxWidth: 540 })
+      .padding({ left: 16, right: 16, top: this.dragHandle ? 8 : 20, bottom: 28 })
+      .backgroundColor(this.sheet ? Color.Transparent : $r('sys.color.background_secondary'))
+      .borderRadius(this.sheet ? 0 : 28)
   }
 }

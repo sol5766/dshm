@@ -79,7 +79,7 @@ import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@ki
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, WatchDialog, HeadsetVoiceController, ImmersiveBars } from 'platform';
+import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, WatchPanel, HeadsetVoiceController, ImmersiveBars } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -4452,13 +4452,9 @@ class StartupWebFrameCallback extends FrameCallback {
 @Entry
 @Component
 struct WebApp {
-  private watchDialog: CustomDialogController = new CustomDialogController({
-    builder: WatchDialog(),
-    customStyle: true,
-    alignment: DialogAlignment.Bottom,
-    offset: { dx: 0, dy: -12 },
-    autoCancel: true
-  });
+  @State private watchSheetOpen: boolean = false;
+  @State private watchEditing: boolean = false;
+  private scannedWatchCode: string = '';
 
   @StorageProp(KEY_HOST_LAUNCH_URL) @Watch('onLaunchUrlChanged') launchUrl: string = '';
   @StorageProp(KEY_HOST_BOOT_ERROR) @Watch('onHostBootErrorChanged') hostBootError: string = '';
@@ -5086,7 +5082,7 @@ struct WebApp {
           return 'ok';
         },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
-    'openWatchDialog': (): void => { this.watchDialog.open(); },
+    'openWatchDialog': (): void => { this.openWatchSheet(''); },
     'headsetVoiceState': (): string => HeadsetVoiceController.sharedInstance().stateJson(),
     'headsetVoiceToggle': (value: string): string => HeadsetVoiceController.sharedInstance().toggle(value),
     'setHorizontalGesture': (blocked: string): string => {
@@ -5604,6 +5600,34 @@ struct WebApp {
       });
     } catch (e) {
       hilog.warn(DOMAIN, TAG, '同步 Web 主机异常');
+    }
+  }
+
+  private openWatchSheet(code: string): void {
+    if (this.watchSheetOpen) return;
+    this.scannedWatchCode = code;
+    this.watchEditing = false;
+    this.watchSheetOpen = true;
+  }
+
+  private watchSheetOptions(): SheetOptions {
+    const opts = this.styleSheetOptions();
+    opts.height = this.watchEditing ? 556 : 398;
+    opts.onDisappear = (): void => {
+      this.watchSheetOpen = false;
+      this.scannedWatchCode = '';
+    };
+    return opts;
+  }
+
+  @Builder
+  WatchRemoteSheet() {
+    WithTheme({ colorMode: this.aboutSheetDark() ? ThemeColorMode.DARK : ThemeColorMode.LIGHT }) {
+      WatchPanel({
+        sheet: true, dragHandle: this.aboutSheetIsBottom(), initialCode: this.scannedWatchCode,
+        onEdit: (editing: boolean): void => { this.watchEditing = editing; },
+        onClose: (): void => { this.watchSheetOpen = false; }
+      })
     }
   }
 
@@ -9469,6 +9493,12 @@ struct WebApp {
         .id('dshm-ui-style-anchor')
         .bindSheet($$this.styleSheetOpen, this.UiStyleSheet(), this.styleSheetOptions())
 
+      Column()
+        .width(1).height(1).position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
+        .id('dshm-watch-anchor')
+        .bindSheet($$this.watchSheetOpen, this.WatchRemoteSheet(), this.watchSheetOptions())
+
       /* 问题反馈 / 恢复模式 Sheet：与关于DSHM 同一套系统材质与 Sheet 形态。 */
       Column()
         .width(1)
@@ -9517,6 +9547,7 @@ struct WebApp {
             this.prepareRecoveryController();
             this.recoveryOpen = true;
           },
+          onOpenWatch: (code: string): void => { this.openWatchSheet(code); },
           onOpenFeedback: (): void => {
             this.prepareFeedbackController();
             this.feedbackOpen = true;
