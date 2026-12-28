@@ -1719,17 +1719,19 @@ window.__ModuleLoader__.load({
 						)
 					)
 				) : null;
+				const hasWatch = typeof globalThis.__DSHM_BRIDGES__?.openWatchDialog === 'function';
 				const planTabs = jsx('div', {
 					className: 'dshm-segmented', role: 'tablist',
 				},
 					...[
-						['native', '鸿蒙设备间（原生）'],
-						['oss', '开源方案（扫码配对）']
+						['native', hasWatch ? '鸿蒙设备' : '鸿蒙设备间（原生）'],
+						['oss', hasWatch ? '开源方案' : '开源方案（扫码配对）'],
+						...(hasWatch ? [['watch', '手表配对']] : [])
 					].map((pair) => jsx('button', {
 						key: pair[0], type: 'button', role: 'tab',
 						'aria-selected': activePlan === pair[0],
 						className: 'dshm-segBtn' + (activePlan === pair[0] ? ' dshm-segBtnActive' : ''),
-						onClick: () => setActivePlan(pair[0] === 'oss' ? 'oss' : 'native'),
+						onClick: () => pair[0] === 'watch' ? globalThis.__DSHM_BRIDGES__.openWatchDialog() : setActivePlan(pair[0] === 'oss' ? 'oss' : 'native'),
 					}, pair[1]))
 				);
 				const openLocal = (location) => {
@@ -1912,6 +1914,11 @@ window.__ModuleLoader__.load({
 				const browserExtSection = desktopForm ? jsx(BrowserExtensionCard, null) : null;
 				const controlPane = jsx('div', { className: 'dshm-stack', role: 'tabpanel', 'aria-label': '控制设备' },
 					jsx(HeadsetVoiceCard, null),
+					typeof globalThis.__DSHM_BRIDGES__?.openWatchDialog === 'function' ? HCard({
+						title: '手表遥控',
+						children: HRow({ title: '连接附近手表', desc: '管理已配对的手表和语音输入',
+							onClick: () => globalThis.__DSHM_BRIDGES__.openWatchDialog() }),
+					}) : null,
 					cuaSection,
 					browserExtSection,
 					hostInner,

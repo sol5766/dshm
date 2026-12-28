@@ -201,6 +201,7 @@ function readStringEntries(stringJson = STRING_JSON) {
 
 function selfTest() {
   const reasonKeys = [
+    'perm_watch_nearby',
     'perm_writable_code_memory_reason',
     'perm_internet_reason',
     'perm_keep_background_reason',
@@ -279,6 +280,7 @@ function selfTest() {
    * 2026-11-04：17/9 收口后又漏了 GET_NETWORK_INFO / RUNNING_LOCK，自检再次判红。
    */
   const phoneStrEntries = new Map([
+    ['perm_watch_nearby', 'x'],
     ['perm_internet_reason', 'x'], ['perm_keep_background_reason', 'x'],
     ['perm_file_access_persist_reason', 'x'], ['perm_store_persist_reason', 'x'],
     ['perm_vibrate_reason', 'x'], ['perm_read_pasteboard_reason', 'x'],
@@ -290,7 +292,7 @@ function selfTest() {
   ])
   const phoneSynth = (names) => synth(names, (i) => [...phoneStrEntries.keys()][i])
   const phoneCases = [
-    { name: 'phone 真·11 条（必须判绿）', text: phoneSynth(PHONE_EXPECTED), want: 0 },
+    { name: 'phone 真·12 条（必须判绿）', text: phoneSynth(PHONE_EXPECTED), want: 0 },
     { name: 'phone 少一条（删 RUNNING_LOCK ⇒ 必须判红）', text: phoneSynth(PHONE_EXPECTED.slice(0, -1)), want: 1 },
     { name: 'phone 多一条（再加一条 ⇒ 必须判红）', text: phoneSynth([...PHONE_EXPECTED, 'ohos.permission.ACCESS_BLUETOOTH']), want: 1 },
     {

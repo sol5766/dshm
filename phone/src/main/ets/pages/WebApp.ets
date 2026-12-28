@@ -79,7 +79,7 @@ import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@ki
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
 // 【不含权限申请】本路线**不申请任何权限**（权限零差异铁律 + ACL 白名单只有 5 条，
 // 见 FilePicker.ets 顶部权限说明注释）⇒ 上一版的权限申请函数已整体删除。
-import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, HeadsetVoiceController, ImmersiveBars } from 'platform';
+import { PickOutcome, takePhoto, probePathWritable, publicDownloadFolder, requestPublicDirectoryPermission, folderSelectionAvailable, shouldAutoFallbackFolderPicker, isHandheldForm, isPhoneForm, isFoldableDevice, isFoldableSingleScreen, isPathWithin, readDeviceFacts, windowChromeFor, statusBarOwnedByApp, SYSTEM_BAR_HANDOFF_BG, installWebDownloadDelegate, ReadAloud, shareText, WatchDialog, HeadsetVoiceController, ImmersiveBars } from 'platform';
 import type { DeviceFacts } from 'platform';
 // 目录授权的持久化与跨启动恢复（手持档"选完能读、重启也能读"的唯一开关，见 docs/105）
 import { rememberFolderGrant, clearUmlWorkspaceRootOnConflict } from 'platform';
@@ -4452,6 +4452,14 @@ class StartupWebFrameCallback extends FrameCallback {
 @Entry
 @Component
 struct WebApp {
+  private watchDialog: CustomDialogController = new CustomDialogController({
+    builder: WatchDialog(),
+    customStyle: true,
+    alignment: DialogAlignment.Bottom,
+    offset: { dx: 0, dy: -12 },
+    autoCancel: true
+  });
+
   @StorageProp(KEY_HOST_LAUNCH_URL) @Watch('onLaunchUrlChanged') launchUrl: string = '';
   @StorageProp(KEY_HOST_BOOT_ERROR) @Watch('onHostBootErrorChanged') hostBootError: string = '';
   @StorageProp(KEY_RECOVERY_MODE) @Watch('onRecoveryModeChanged') private recoveryForced: boolean = false;
@@ -5078,6 +5086,7 @@ struct WebApp {
           return 'ok';
         },
     'reportActiveSession': (sid: string, title: string): string => this.reportActiveSession(sid, title),
+    'openWatchDialog': (): void => { this.watchDialog.open(); },
     'headsetVoiceState': (): string => HeadsetVoiceController.sharedInstance().stateJson(),
     'headsetVoiceToggle': (value: string): string => HeadsetVoiceController.sharedInstance().toggle(value),
     'setHorizontalGesture': (blocked: string): string => {
@@ -9047,7 +9056,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle', 'openWatchDialog'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)

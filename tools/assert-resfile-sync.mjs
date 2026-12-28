@@ -32,6 +32,7 @@ const FILES = [
   'dshm-floating.cjs',
 'dshm-cloud-import.cjs',
   'dshm-remote.cjs',
+  'dshm-watch.cjs',
   // 主界面多主机（2026-12-19）：注册表 / OSS 主机凭据 / 同源代理 / 管理接口。
   'dshm-host-registry.cjs',
   'dshm-oss-host-store.cjs',

@@ -24,6 +24,11 @@
     ],
     "requestPermissions": [
       {
+        "name": "ohos.permission.DISTRIBUTED_DATASYNC",
+        "reason": "$string:perm_watch_nearby",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
         "name": "ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY",
         "reason": "$string:perm_writable_code_memory_reason",
         "usedScene": {

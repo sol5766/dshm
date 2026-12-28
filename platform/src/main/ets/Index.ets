@@ -307,3 +307,5 @@ export type { ScanPersistedFile } from './system/DocumentScan';
 export { StartupPhase, startupMarks } from './diagnostics/StartupMarks';
 export { Border, Breakpoint, Dur, Fs, Lh, Radius, SemanticColor, Sp, Sz } from './ui/Tokens';
 export { WEB_TITLE_SURFACE_JS } from './window/WebTitleSurface';
+
+export { WatchDialog, restoreWatch } from './voice/WatchDialog';

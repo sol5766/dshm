@@ -127,7 +127,7 @@ import {
   pickFolder,
   takePhoto,
   ReadAloud,
-  HeadsetVoiceController,
+  WatchDialog, HeadsetVoiceController,
   shareText,
   PickOutcome,
   adaptiveMaterial,
@@ -480,6 +480,16 @@ struct MobileAttachmentPreview {
 
 @Component
 export struct MobileShell {
+  @StorageProp('dshmWatchSummary') watchSummary: string = '配对与语音输入';
+  private scannedWatchCode: string = '';
+  private watchDialog: CustomDialogController = new CustomDialogController({
+    builder: WatchDialog({ initialCode: this.scannedWatchCode }),
+    customStyle: true,
+    alignment: DialogAlignment.Bottom,
+    offset: { dx: 0, dy: -12 },
+    autoCancel: true
+  });
+
   /** 当前是否显示原生界面（由 WebApp 按界面风格传入）；隐藏时保留状态 */
   @Prop @Watch('onActiveChanged') active: boolean = false;
   /** 本机 Host 启动 URL（含 token；由 WebApp 透传，不落盘、不打印） */
@@ -2199,6 +2209,13 @@ export struct MobileShell {
         }
         return;
       }
+      const watchCode = text.match(/^dshm-watch:([0-9]{8}(?::[0-7]:[0-9.]+:[A-Za-z0-9_-]{43})?)$/);
+      if (watchCode) {
+        this.pairingNote = '';
+        this.scannedWatchCode = watchCode[1];
+        this.watchDialog.open();
+        return;
+      }
       await this.handlePairingText(text);
     } catch (e) {
       this.scanning = false;
@@ -2355,6 +2372,7 @@ export struct MobileShell {
   }
 
   private openDevicePage(page: string): void {
+    if (page === 'watch') { this.scannedWatchCode = ''; this.watchDialog.open(); return; }
     this.devicePage = page;
     this.deviceNote = '';
   }
@@ -5327,7 +5345,7 @@ export struct MobileShell {
       if (this.devicePage === 'wireless') {
         return '通过无线调试授权操作本机';
       }
-      return '选择耳机语音或无线调试';
+      return '管理耳机、手表和无线调试';
     }
     if (this.sheet === 'harmony') {
       if (this.harmonyPage === 'cloud') {
@@ -16643,6 +16661,7 @@ export struct MobileShell {
       .alignItems(VerticalAlign.Center)
       .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
       .onClick(() => {
+        if (page === 'watch') { this.scannedWatchCode = ''; this.watchDialog.open(); return; }
         this.openPairingPage(page);
       })
 
@@ -16687,6 +16706,7 @@ export struct MobileShell {
           this.PairingMethodRow('扫码配对', '扫描其他设备「被远程连接」的二维码', 'scan', false)
           this.PairingMethodRow('粘贴配对链接',
             '粘贴 dshkit:// 或 https:// 配对链接', 'link', false)
+          this.PairingMethodRow('手表遥控', this.watchSummary, 'watch', false)
           this.PairingMethodRow('本机配对码',
             '让其他设备扫描二维码或输入配对码连接本机', 'local', true)
         }
@@ -17071,7 +17091,9 @@ export struct MobileShell {
             .fontColor(Light.TEXT)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (page === 'headset') {
+          if (page === 'watch') {
+            Text(this.watchSummary).fontSize(12).fontColor(Light.TEXT_SECONDARY)
+          } else if (page === 'headset') {
             Text(headsetVoiceText(this.headsetVoiceStatus))
               .fontSize(12)
               .fontColor(Light.TEXT_SECONDARY)
@@ -17133,6 +17155,7 @@ export struct MobileShell {
       Column({ space: 12 }) {
         Column() {
           this.DeviceMethodRow('耳机语音', 'headset', false)
+          this.DeviceMethodRow('手表遥控', 'watch', false)
           this.DeviceMethodRow('无线调试', 'wireless', true)
         }
         .width('100%')

@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "perm_watch_nearby", "value": "与已互信的附近手表收发 DSHM 会话消息" },
     {
       "name": "perm_float_ball_reason",
       "value": "用于在其他应用上方展示 DSHM 的任务状态悬浮球"

@@ -157,6 +157,7 @@ FILES.push('dshm-headset.cjs');
 FILES.push('dshm-floating.cjs');
 FILES.push('dshm-cloud-import.cjs');
 FILES.push('dshm-remote.cjs');
+FILES.push('dshm-watch.cjs');
 FILES.push('dshm-oss-pair.cjs');
 FILES.push('dshm-oss-connect.cjs');
 FILES.push('dshm-oss-host.cjs');

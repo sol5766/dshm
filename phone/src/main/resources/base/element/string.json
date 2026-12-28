@@ -1,5 +1,6 @@
 {
   "string": [
+    { "name": "perm_watch_nearby", "value": "与已互信的附近手表收发 DSHM 会话消息" },
     {
       "name": "chat_goal_label",
       "value": "目标"

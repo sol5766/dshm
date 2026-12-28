@@ -1,0 +1,9 @@
+export const LIST_END_PADDING = 40;
+export const BG_BLACK = '#000000';
+export const CARD_BG = '#141A26';
+export const TEXT_PRIMARY = '#F8FAFC';
+export const TEXT_SECONDARY = '#94A3B8';
+export const ACCENT_BLUE = '#2563EB';
+export const ACCENT_GREEN = '#34D399';
+export const ACCENT_AMBER = '#FBBF24';
+export const ACCENT_RED = '#EF4444';

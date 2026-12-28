@@ -18,6 +18,30 @@ import type { PickedFile } from './FilePicker';
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'platform/camera-picker';
 
+async function captureAt(context: common.UIAbilityContext, position: camera.CameraPosition,
+  path: string): Promise<cameraPicker.PickerResult> {
+  const profile: cameraPicker.PickerProfile = {
+    cameraPosition: position,
+    saveUri: fileUri.getUriFromPath(path)
+  };
+  return cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
+}
+
+// Pairing photos never enter the attachment path. Only our own temporary file is removed.
+export async function readFrontPhoto(context: common.UIAbilityContext,
+  decode: (uri: string) => Promise<string>): Promise<string> {
+  const path = context.cacheDir + '/watch-' + util.generateRandomUUID() + '.jpg';
+  const file = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.READ_WRITE);
+  fs.closeSync(file);
+  try {
+    const result = await captureAt(context, camera.CameraPosition.CAMERA_POSITION_FRONT, path);
+    if (result.resultCode !== 0) return '';
+    return await decode(result.resultUri || fileUri.getUriFromPath(path));
+  } finally {
+    try { fs.unlinkSync(path); } catch (_) { /* Cache already cleared. */ }
+  }
+}
+
 function failed(outcome: PickOutcome, uri: string, name: string, reason: string): PickedFile {
   return {
     outcome: outcome, uri: uri, name: name, mediaType: 'image/jpeg',
@@ -59,14 +83,7 @@ export async function takePhoto(context: common.UIAbilityContext): Promise<Picke
   }
 
   try {
-    /* PickerProfile 在运行时不可写（new 出来的实例字段只读，赋属性会抛
-       "Cannot assign to read only property"），按官方示例用对象字面量构造。 */
-    const profile: cameraPicker.PickerProfile = {
-      cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK,
-      saveUri: fileUri.getUriFromPath(path)
-    };
-    const result: cameraPicker.PickerResult =
-      await cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
+    const result = await captureAt(context, camera.CameraPosition.CAMERA_POSITION_BACK, path);
     if (result.resultCode !== 0) {
       try { fs.unlinkSync(path); } catch (_e) { /* ignore */ }
       return failed(PickOutcome.CANCELLED, '', '', '');
@@ -76,7 +93,7 @@ export async function takePhoto(context: common.UIAbilityContext): Promise<Picke
      * 保证后续 handleFileList / base64 读取都不依赖媒体库授权。
      */
     const resultUri: string = result.resultUri !== undefined ? result.resultUri : '';
-    if (resultUri.length > 0 && resultUri !== profile.saveUri) {
+    if (resultUri.length > 0 && resultUri !== fileUri.getUriFromPath(path)) {
       let src: fs.File | undefined = undefined;
       let dst: fs.File | undefined = undefined;
       try {

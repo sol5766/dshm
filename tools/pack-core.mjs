@@ -1466,7 +1466,7 @@ function assertDshmPeerPinsMatchRuntime() {
  *
  * 【为什么走 npm 包原样内置】2026-12-09 用户裁决接入该 MIT 协议栈。它本来就是标准 DSH 插件
  * （package.json 带 dsh.client / dsh.bundle.patch，cordis.patch.yml 自带 insert 行），
- * 内置后宿主侧（host 角色）与 Web 客户端（设置 → 远程连接）都由上游实现，我们不做改写。
+ * 宿主和登录流程沿用上游实现，仅在打包副本的两个登录菜单增加原生手表配对入口。
  *
  * 【依赖面】dist/index.js 已把 ws/qrcode/zod/schemastery/xterm 打进 bundle，唯一外部
  * bare import 是 @noble/curves（→ @noble/hashes），因此把这两个包一并落进 node_modules；
@@ -1492,6 +1492,18 @@ function embedOssRemotePlugin() {
   }
   const nm = join(STAGE, 'node_modules');
   cpSync(OSS_REMOTE_DIR, join(nm, 'ds-harness-remote'), { recursive: true, force: true });
+  // 设置页和远程工作台弹窗共用原生配对页，不切换登录方式，也不向授权服务发送配对码。
+  const clientPath = join(nm, 'ds-harness-remote', 'dist', 'client.js');
+  const client = readFileSync(clientPath, 'utf8');
+  const anchor = /\}, t\("pairingLoginTab"\)\) : null,\n( +)(?=\.\.\.orderedQrProviders\.map\(qrLoginTab\))/g;
+  if (client.match(anchor)?.length !== 2) die('请核对远程工作台和设置页的手表配对入口');
+  writeFileSync(clientPath, client.replace(anchor, `$&typeof globalThis.__DSHM_BRIDGES__?.openWatchDialog === "function" ? React.createElement("button", {
+$1  type: "button",
+$1  key: "dshm-watch-pairing",
+$1  "aria-haspopup": "dialog",
+$1  onClick: () => globalThis.__DSHM_BRIDGES__.openWatchDialog()
+$1}, "手表配对") : null,
+$1`));
   mkdirSync(join(nm, '@noble'), { recursive: true });
   for (const dir of ['curves', 'hashes']) {
     cpSync(join(nobleRoot, dir), join(nm, '@noble', dir), { recursive: true, force: true });

@@ -10099,6 +10099,11 @@ async function start() {
   } catch (e) {
     diag('实时视觉：注册异常 ' + String(e && e.message ? e.message : e));
   }
+  try {
+    require('./dshm-watch.cjs').registerWatch(ctx, HOME_DIR);
+  } catch (e) {
+    diag('手表遥控：注册异常 ' + String(e && e.message ? e.message : e));
+  }
   /* 耳机语音助手（2026-12-23，三端）：/dshm-headset/status|control。 */
   try {
     headset.registerHeadset(ctx, { home: HOME_DIR, diag });

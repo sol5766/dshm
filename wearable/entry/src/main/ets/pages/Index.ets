@@ -1,0 +1,984 @@
+import { Answer, Question, WatchQuestions } from '../components/WatchQuestions';
+import { WatchChatMenu } from '../components/WatchChatMenu';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { companion } from '../remote/WatchWear';
+import { SecretLoadState, SecretStore } from '../remote/SecretStore';
+import { WatchLan } from '../remote/WatchLan';
+import { WatchPairCode } from '../components/WatchPairCode';
+import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { distributedDataObject, preferences } from '@kit.ArkData';
+import { util } from '@kit.ArkTS';
+import { audio } from '@kit.AudioKit';
+
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { ArcList, ArcListItem, LengthMetrics } from '@kit.ArkUI';
+import { Folder, orderedFolders, moveFolder, Session } from '../remote/Folder';
+import { FolderOrder } from './FolderOrder';
+import { WatchSessionPage } from './WatchSessionPage';
+import { WatchConversation, DshrcModelOption } from '../remote/WatchConversation';
+import { WatchReplyBar } from '../components/WatchReplyBar';
+import { buildWatchMessageRow } from '../components/WatchMessageRow';
+import { WatchArcRow, buildArcFeedRows } from '../remote/WatchMarkdown';
+import { WatchHaptics } from '../remote/WatchHaptics';
+
+interface Channel extends distributedDataObject.DataObject {
+  request: string;
+  response: string;
+}
+class Fields {
+  request: string = '';
+  response: string = '';
+}
+interface Item {
+  id: string;
+  title: string;
+  text: string;
+}
+interface Reply {
+  reasoningEffort?: string;
+  push?: boolean;
+  stream: string;
+  callId: string;
+  questions: Question[];
+  change: number;
+  models: DshrcModelOption[];
+  provider: string;
+  remember?: string;
+  device?: string;
+  seq: number;
+  ok: boolean;
+  voice: boolean;
+  text: string;
+  items: Item[];
+  folders: Folder[];
+  running: boolean;
+  id: string;
+}
+class Command {
+  callId: string = '';
+  answers: Answer[] = [];
+  device: string = deviceInfo.marketName || deviceInfo.productModel || '鸿蒙手表';
+  reasoningEffort: string = '';
+  provider: string = '';
+  model: string = '';
+  attempt: number = 0;
+  seq: number = 0;
+  action: string = '';
+  id: string = '';
+  text: string = '';
+  audio: string = '';
+}
+
+@Entry
+@ComponentV2
+struct Index {
+  @Local questions: Question[] = [];
+  @Local answering: boolean = false;
+  private callId: string = '';
+  private answered: string = '';
+  private submitted: string = '';
+  private history: WatchArcRow[] = [];
+  private stream: string = '';
+  private lastAssistant: string = '';
+  private change: number = 0;
+  private refreshTimer: number = -1;
+  private lastMessage: number = -1;
+  private echo: string = '';
+  @Local restoring: boolean = true;
+  @Local syncing: boolean = false;
+  @Local pull: number = 0;
+  @Local devices: boolean = false;
+  @Local transports: string[] = [];
+  @Local names: string[] = [];
+  @Local online: number[] = [];
+  @Local slot: number = 0;
+  private lanes: Map<number, WatchLan> = new Map();
+  private credentials: Map<number, string> = new Map();
+  private stopped: boolean = false;
+  @Local paired: boolean = false;
+  private retry: number = -1;
+  @Local suffix: string = '';
+  private lan?: WatchLan;
+  @Local code: string = '';
+  @Local note: string = '';
+  @Local connected: boolean = false;
+  @Local busy: boolean = false;
+  @Local chat: WatchConversation = new WatchConversation();
+  @Local title: string = '';
+  @Local folders: Folder[] = [];
+  @Local deck: number = 1;
+  @Local ordering: boolean = false;
+  @Local following: boolean = true;
+  @Local menu: boolean = false;
+  private prefs?: preferences.Preferences;
+  private scroll: Scroller = new Scroller();
+  private poll: number = -1;
+  private tick: number = -1;
+  private retries: number = 0;
+  private direct: boolean = false;
+  private focusTimer: number = -1;
+  private followTimer: number = -1;
+  private peer: string = '';
+  private visible: boolean = true;
+  @Local sessionId: string = '';
+  private channel?: Channel;
+  private handshake: number = -1;
+  private seq: number = 0;
+  private seqCounter: number = 0;
+  private action: string = '';
+  private timeout: number = -1;
+  private recorder?: audio.AudioCapturer;
+  private pcm: Uint8Array = new Uint8Array(256000);
+  private pcmSize: number = 0;
+  private stopTimer: number = -1;
+  private generation: number = 0;
+
+  aboutToAppear(): void {
+    try {
+      this.prefs = preferences.getPreferencesSync(this.getUIContext().getHostContext() as common.UIAbilityContext,
+        { name: 'dshm_watch' });
+    } catch (_) { this.note = '排序存储不可用'; }
+    companion.start(this.getUIContext().getHostContext() as common.UIAbilityContext);
+    this.stopped = false;
+    this.restoreDevices();
+  }
+  aboutToDisappear(): void {
+    this.stopped = true;
+    this.leave();
+    this.lanes.forEach((lane: WatchLan) => lane.close());
+    this.lanes.clear();
+  }
+  onPageShow(): void { this.visible = true; this.schedule(); }
+  onBackPress(): boolean {
+    if (this.answering) { this.answering = false; return true; }
+    if (this.devices && this.connected) { this.devices = false; return true; }
+    if (this.code && this.names.length) { this.leave(); this.devices = true; return true; }
+    if (this.ordering) { this.ordering = false; this.focus('watch_sessions_arclist'); return true; }
+    if (this.chat.recording || this.chat.starting) { this.finish(false); return true; }
+    if (this.chat.pendingModel) { this.chat.pendingModel = undefined; return true; }
+    if (this.menu) { this.menu = false; return true; }
+    if (this.chat.composerOpen) { this.chat.closeComposer(); return true; }
+    if (this.sessionId) { this.back(); return true; }
+    return false;
+  }
+
+  private focus(id: string): void {
+    clearTimeout(this.focusTimer);
+    this.focusTimer = setTimeout(() => {
+      try { this.getUIContext().getFocusController().requestFocus(id); } catch (_) {}
+    }, 60);
+  }
+
+  private latest(): void {
+    clearTimeout(this.followTimer);
+    this.followTimer = setTimeout(() => {
+      this.followTimer = -1;
+      if (!this.sessionId || !this.following) return;
+      try { this.scroll.scrollToIndex(this.chat.feedRows.length, false, ScrollAlign.CENTER); } catch (_) {}
+    }, 48);
+  }
+
+  private schedule(): void {
+    clearTimeout(this.poll);
+    if (!this.sessionId || !this.visible || (!this.chat.chatRunning && this.retries <= 0)) return;
+    this.poll = setTimeout(() => {
+      if (this.busy || this.chat.recording || this.chat.starting || this.menu) { this.schedule(); return; }
+      this.retries--;
+      this.send('page');
+    }, 2400);
+  }
+
+  private resetFeed(): void {
+    clearTimeout(this.refreshTimer);
+    this.history = [];
+    this.stream = '';
+    this.lastAssistant = '';
+    this.change = 0;
+    this.questions = [];
+    this.callId = '';
+    this.answered = '';
+    this.submitted = '';
+    this.answering = false;
+  }
+
+  private renderFeed(): void {
+    let rows = this.history;
+    if (this.echo) rows = rows.concat(buildArcFeedRows('pending-' + this.lastMessage, 'user', this.echo, rows.length > 0));
+    if (this.stream && this.stream.trim() !== this.lastAssistant) {
+      rows = rows.concat(buildArcFeedRows('stream-' + this.stream.length, 'assistant', this.stream, rows.length > 0));
+    }
+    this.chat.feedRows = rows;
+    if (this.following && !this.answering) this.latest();
+  }
+
+  private refreshHistory(): void {
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = setTimeout(() => {
+      if (!this.sessionId || !this.visible) return;
+      if (this.busy || this.menu || this.chat.recording || this.chat.starting) { this.refreshHistory(); return; }
+      this.send('page');
+    }, 220);
+  }
+
+  private applyPush(frame: Reply): void {
+    if (!this.sessionId || frame.id !== this.sessionId || !this.connected) return;
+    if (frame.callId !== this.callId) {
+      this.callId = frame.callId;
+      this.questions = frame.callId && frame.callId !== this.answered ? frame.questions : [];
+      this.answering = this.questions.length > 0 && !this.chat.recording && !this.chat.composerOpen && !this.menu;
+      if (this.answering) { this.focus('watch_questions'); WatchHaptics.tap(); }
+    }
+    if (frame.stream !== this.stream) {
+      this.stream = frame.stream;
+      if (this.stream) { this.chat.chatRunning = true; this.renderFeed(); }
+    }
+    if (this.change !== frame.change) {
+      this.change = frame.change;
+      this.refreshHistory();
+    }
+  }
+
+  private back(): void {
+    if (this.busy && this.action !== 'page') return;
+    clearTimeout(this.timeout);
+    clearTimeout(this.poll);
+    this.busy = false;
+    this.finish(false);
+    this.menu = false;
+    this.pull = 0;
+    this.title = '';
+    this.resetFeed();
+    this.sessionId = '';
+    this.chat.feedRows = [];
+    this.chat.closeComposer();
+    this.chat.draftText = '';
+    this.send('list');
+    this.focus('watch_sessions_arclist');
+  }
+
+  private open(id: string, name: string, running: boolean): void {
+    if (this.busy || this.ordering || !id) return;
+    this.echo = '';
+    this.lastMessage = -1;
+    this.resetFeed();
+    this.sessionId = id;
+    this.title = this.chat.title = name;
+    this.chat.modelChoices = [];
+    this.chat.activeModel = '';
+    this.chat.activeProvider = '';
+    this.chat.activeEffort = '';
+    this.chat.pendingModel = undefined;
+    this.chat.back = () => {
+      if (this.chat.pendingModel) this.chat.pendingModel = undefined;
+      else { this.menu = false; this.focus('watch_chat_arclist'); }
+    };
+    this.chat.reload = () => {
+      if (!this.busy) { this.menu = false; this.send('page'); }
+    };
+    this.chat.select = (model: DshrcModelOption, effort: string) => {
+      if (!this.busy) this.send('selectModel', '', model, effort);
+    };
+    this.chat.chatRunning = running;
+    this.following = true;
+    this.retries = 0;
+    this.chat.sendText = (text: string) => {
+      if (!this.busy && text.trim()) this.send('send');
+    };
+    this.chat.stopCurrentChat = () => this.send('stop');
+    this.chat.beginVoiceRecord = () => { if (!this.busy) this.record(); };
+    this.chat.finishVoiceRecord = (action: string) => {
+      this.direct = action === 'send';
+      this.finish(action !== 'cancel');
+    };
+    this.send('page');
+    this.focus('watch_chat_arclist');
+  }
+
+  private move(id: string, delta: number): void {
+    const current = this.folders[this.deck - 1]?.id;
+    this.folders = moveFolder(this.folders, id, delta);
+    this.deck = this.folders.findIndex(f => f.id === current) + 1;
+    try {
+      this.prefs?.putSync('folderOrder-' + this.slot, JSON.stringify(this.folders.map(f => f.id)));
+      this.prefs?.flush().catch(() => { this.note = '排序保存失败'; });
+    } catch (_) { this.note = '排序保存失败'; }
+  }
+
+  private sortFolders(): void {
+    if (this.busy || this.deck === 0) return;
+    WatchHaptics.tap();
+    this.ordering = true;
+    this.focus('watch_folders_arclist');
+  }
+  onPageHide(): void { this.visible = false; clearTimeout(this.poll); this.finish(false); }
+
+  private leave(): void {
+    this.generation++;
+    this.syncing = false;
+    this.pull = 0;
+    clearTimeout(this.retry);
+    this.chat.pendingModel = undefined;
+    this.echo = '';
+    this.lastMessage = -1;
+    this.finish(false);
+    clearTimeout(this.timeout);
+    clearInterval(this.handshake);
+    if (this.lan && this.lanes.get(this.slot) !== this.lan) this.lan.close();
+    this.lan = undefined;
+    this.suffix = '';
+    companion.code = '';
+    companion.offer = '';
+    const old = this.channel;
+    this.channel = undefined;
+    if (old) {
+      old.off('change');
+      old.off('status');
+      old.setSessionId('').catch(() => {});
+    }
+    this.connected = false;
+    this.busy = false;
+    clearTimeout(this.focusTimer);
+    clearTimeout(this.followTimer);
+    clearTimeout(this.poll);
+    this.folders = [];
+    this.chat = new WatchConversation();
+    this.peer = '';
+    this.deck = 1;
+    this.ordering = false;
+    this.menu = false;
+    this.resetFeed();
+    this.sessionId = '';
+    this.title = '';
+    this.note = '';
+    this.code = '';
+  }
+
+  private async restoreDevices(): Promise<void> {
+    const records = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map((slot: number) =>
+      SecretStore.load('watch-peer-' + slot)));
+    if (this.stopped) return;
+    for (let i = 0; i < records.length; i++) {
+      const saved = records[i];
+      if (saved.state === SecretLoadState.UNAVAILABLE) {
+        this.note = '请解锁手表';
+        this.retry = setTimeout(() => this.restoreDevices(), 4000);
+        return;
+      }
+      if (saved.state !== SecretLoadState.FOUND) continue;
+      this.credentials.set(i, saved.value);
+      this.names[i] = this.prefs?.getSync('device-' + i, '主机 ' + (i + 1)) as string;
+    }
+    this.restoring = false;
+    this.note = '';
+    if (!this.credentials.size) { this.join(); return; }
+    this.paired = true;
+    this.slot = Number(this.prefs?.getSync('activeHost', 0));
+    this.devices = !this.credentials.has(this.slot);
+    this.credentials.forEach((key: string, i: number) => this.listen(i, key));
+  }
+
+  private addDevice(): void {
+    if (this.credentials.size >= 8) return;
+    this.leave();
+    let free = 0;
+    while (this.credentials.has(free)) free++;
+    this.slot = free;
+    this.devices = false;
+    this.paired = false;
+    this.join();
+  }
+
+  private async unpair(i: number): Promise<void> {
+    const lane = this.lanes.get(i);
+    this.lanes.delete(i);
+    this.credentials.delete(i);
+    lane?.close();
+    this.online = this.online.filter(n => n !== i);
+    this.names[i] = '';
+    if (i === this.slot) this.leave();
+    await SecretStore.remove('watch-peer-' + i);
+    if (!this.credentials.size) { this.names = []; this.addDevice(); }
+  }
+
+  private switchHost(i: number): void {
+    const lane = this.lanes.get(i);
+    if (!lane?.ready) return;
+    this.leave();
+    this.slot = i;
+    this.paired = true;
+    this.devices = false;
+    this.lan = lane;
+    this.prefs?.putSync('activeHost', i);
+    this.prefs?.flush();
+    this.send('list');
+  }
+
+  private async listen(i: number, saved: string, hello?: Command): Promise<void> {
+    if (this.stopped || (saved && this.credentials.get(i) !== saved)) return;
+    const lane = new WatchLan();
+    if (saved) this.lanes.set(i, lane);
+    else this.lan = lane;
+    lane.receive = (raw: string): void => {
+      if (!raw) {
+        this.transports[i] = lane.transport();
+        if (saved) {
+          this.online = this.online.filter(n => n !== i).concat([i]);
+          if (!this.connected && !this.code && !this.busy && (i === this.slot || !this.credentials.has(this.slot))) {
+            this.switchHost(i);
+          } else {
+            const probe = new Command();
+            probe.action = 'list';
+            probe.seq = ++this.seqCounter;
+            lane.send(JSON.stringify(probe)).catch(() => lane.fail());
+          }
+        } else if (hello && this.lan === lane) {
+          clearInterval(this.handshake);
+          this.syncing = true;
+          clearTimeout(this.timeout);
+          this.timeout = setTimeout(() => lane.fail(), 30000);
+          lane.send(JSON.stringify(hello)).catch(() => lane.fail());
+        }
+        return;
+      }
+      if (this.lan === lane) this.receive(raw);
+      else {
+        try {
+          const reply = JSON.parse(raw) as Reply;
+          if (reply.device && this.lanes.get(i) === lane) this.updateDevice(i, reply.device);
+        } catch (_) {}
+      }
+    };
+    lane.lost = (): void => {
+      if (this.stopped) return;
+      if (this.lanes.get(i) === lane) this.lanes.delete(i);
+      this.online = this.online.filter(n => n !== i);
+      if (this.lan === lane) {
+        this.leave();
+        this.devices = this.credentials.size > 0;
+        if (!this.devices) this.retry = setTimeout(() => this.join(), 2000);
+        this.note = '连接已断开';
+      }
+      const key = this.credentials.get(i);
+      if (key) setTimeout(() => this.listen(i, key), 2500);
+    };
+    try {
+      const suffix = await lane.listen(saved, i, this.getUIContext().getHostContext() as common.UIAbilityContext);
+      if (!saved && this.lan === lane) {
+        companion.code = this.code;
+        companion.offer = this.suffix = suffix;
+      }
+    } catch (_) {
+      if (saved) lane.fail();
+      else lane.close();
+      console.warn('[WatchLink] LAN unavailable');
+    }
+  }
+
+  private async join(): Promise<void> {
+    this.busy = true;
+    const gen = this.generation;
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const bytes = cryptoFramework.createRandom().generateRandomSync(4).data;
+      this.code = (new DataView(bytes.buffer).getUint32(0) % 100000000).toString().padStart(8, '0');
+      this.note = '';
+      this.timeout = setTimeout(() => {
+        this.leave();
+        if (this.credentials.size) this.devices = true;
+        else this.note = '配对码已过期';
+      }, 120000);
+      const hello = new Command();
+      hello.action = this.action = 'list';
+      hello.seq = this.seq = ++this.seqCounter;
+      await this.listen(this.slot, '', hello);
+      if (gen !== this.generation || this.connected) return;
+      // The optional distributed object must never block a companion or Wi-Fi connection.
+      const p = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(ctx,
+        ['ohos.permission.DISTRIBUTED_DATASYNC']);
+      if (gen !== this.generation || this.connected || p.authResults[0] !== 0) return;
+      const link = distributedDataObject.create(ctx, new Fields()) as Channel;
+      this.channel = link;
+      link.on('change', (_s: string, fields: string[]) => {
+        if (!this.lan?.ready && this.channel === link && fields.includes('response')) this.receive(link.response);
+      });
+      link.on('status', (_s: string, net: string, status: string) => {
+        if (this.channel !== link || this.lan?.ready) return;
+        if (status === 'offline' || (this.peer && this.peer !== net)) {
+          if (!this.connected) { this.syncing = false; return; }
+          this.leave();
+          this.note = '主机已断开';
+        } else if (status === 'online') {
+          this.peer = net;
+          this.syncing = true;
+          console.info('[WatchLink] peer online');
+        }
+      });
+      await link.setSessionId('dshm_watch_' + this.code);
+      if (this.channel !== link || this.lan?.ready) return;
+      const announce = (): void => {
+        if (this.channel !== link || this.connected) return;
+        hello.attempt++;
+        link.request = JSON.stringify(hello);
+        if (hello.attempt === 1) console.info('[WatchLink] sent discovery');
+      };
+      this.handshake = setInterval(announce, 2500);
+      announce();
+    } catch (_) {
+      if (this.generation === gen && !this.suffix) {
+        this.leave();
+        this.note = '请检查附近设备连接';
+      }
+    }
+  }
+
+  private setFollowing(next: boolean): void {
+    if (next === this.following) return;
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      this.following = next;
+    });
+  }
+
+  private endPull(open: boolean): void {
+    this.getUIContext().animateTo({ duration: 180, curve: Curve.EaseOut }, () => {
+      this.pull = 0;
+    });
+    if (open) this.openMenu();
+  }
+
+  private openMenu(): void {
+    if (this.menu || this.chat.recording || this.chat.sending) return;
+    WatchHaptics.tap();
+    this.menu = true;
+    this.focus('watch_menu_arclist');
+    if (!this.busy) this.send('models');
+  }
+
+  private send(action: string, audioData: string = '', model?: DshrcModelOption, effort: string = '', answers: Answer[] = []): void {
+    if ((!this.channel && !this.lan?.ready) || (this.busy && this.connected)) return;
+    if (this.chat.recording || this.chat.starting) return;
+    clearTimeout(this.timeout);
+    const cmd = new Command();
+    cmd.seq = this.seq = ++this.seqCounter;
+    cmd.action = action;
+    cmd.id = action === 'create' ? this.folders[this.deck-1].id : this.sessionId;
+    cmd.audio = audioData;
+    if (model) { cmd.provider = model.provider; cmd.model = model.model; cmd.reasoningEffort = effort; this.chat.selectingModel = true; }
+    if (action === 'answer') {
+      this.submitted = cmd.callId = this.callId;
+      cmd.answers = answers;
+    }
+    if (action === 'send') cmd.text = this.chat.draftText;
+    this.action = action;
+    this.busy = true;
+    this.chat.transcribing = action === 'voice';
+    this.chat.sending = action === 'send' || action === 'stop';
+    this.note = '';
+    const lan = this.lan;
+    if (lan?.ready) lan.send(JSON.stringify(cmd)).catch(() => lan.fail());
+    else if (this.channel) this.channel.request = JSON.stringify(cmd);
+    this.timeout = setTimeout(() => {
+      if (!this.connected && this.paired) { this.lan?.fail(); return; }
+      if (!this.connected) this.leave();
+      this.busy = false;
+      this.chat.transcribing = false;
+      this.chat.sending = false;
+      this.chat.selectingModel = false;
+      this.note = action === 'send' ? '发送结果未知，请先刷新' : '请求超时';
+    }, 30000);
+  }
+
+  private updateDevice(i: number, name: string): void {
+    if (!name || this.names[i] === name) return;
+    this.names[i] = name;
+    this.prefs?.putSync('device-' + i, name);
+    this.prefs?.flush();
+  }
+
+  private receive(raw: string): void {
+    let reply: Reply;
+    try { reply = JSON.parse(raw) as Reply; } catch (_) { return; }
+    if (reply.push) { this.applyPush(reply); return; }
+    if (reply.seq !== this.seq || !this.busy) return;
+    clearTimeout(this.timeout);
+    this.busy = false;
+    this.chat.transcribing = false;
+    this.chat.sending = false;
+    this.chat.selectingModel = false;
+    if (this.action === 'list' && reply.device) {
+      this.updateDevice(this.slot, reply.device);
+      this.transports[this.slot] = this.lan?.transport() || '鸿蒙多设备协同';
+    }
+    if (reply.remember && this.lan?.ready && /^[A-Za-z0-9_-]{43}$/.test(reply.remember)) {
+      const i = this.slot;
+      const key = reply.remember;
+      this.credentials.set(i, key);
+      this.lanes.set(i, this.lan);
+      this.online = this.online.filter(n => n !== i).concat([i]);
+      if (!reply.device) this.updateDevice(i, '主机 ' + (i + 1));
+      this.prefs?.putSync('activeHost', i);
+      this.prefs?.flush();
+      SecretStore.save('watch-peer-' + i, key).then((ok: boolean) => {
+        console.info('[WatchLink] watch remembered ' + ok);
+        if (!ok) this.note = '未能保存配对';
+      });
+      this.paired = true;
+    }
+    if (!reply.ok) {
+      this.menu = false;
+      this.chat.pendingModel = undefined;
+      if (!this.connected && this.paired) { this.lan?.fail(); return; }
+      if (!this.connected) this.leave();
+      this.note = '操作失败，请检查主机';
+      return;
+    }
+    clearInterval(this.handshake);
+    if (!this.lan?.ready) this.lan?.close();
+    this.syncing = false;
+    this.connected = true;
+    this.code = '';
+    this.suffix = '';
+    companion.code = '';
+    companion.offer = '';
+    this.note = '';
+    if (this.action === 'answer') {
+      this.answered = this.submitted;
+      if (this.callId === this.answered) { this.answering = false; this.questions = []; }
+      this.retries = 5;
+      this.send('page');
+    } else if (this.action === 'create') {
+      this.open(reply.id, '新对话', false);
+    } else if (this.action === 'send' || this.action === 'stop') {
+      if (this.action === 'send') {
+        this.echo = this.chat.draftText.trim();
+        this.following = true;
+        this.renderFeed();
+        this.chat.draftText = '';
+        this.chat.closeComposer();
+        this.following = true;
+      }
+      this.retries = 5;
+      this.send('page');
+    } else if (this.action === 'models') {
+      this.chat.modelChoices = reply.models;
+      this.chat.activeModel = reply.text;
+      this.chat.activeProvider = reply.provider;
+      this.chat.activeEffort = reply.reasoningEffort || '';
+    } else if (this.action === 'selectModel') {
+      this.chat.activeModel = reply.text;
+      this.chat.activeProvider = reply.provider;
+      this.chat.activeEffort = reply.reasoningEffort || '';
+      this.chat.pendingModel = undefined;
+      WatchHaptics.success();
+      this.menu = false;
+      this.schedule();
+    } else if (this.action === 'voice') {
+      this.chat.draftText += reply.text;
+      this.chat.composerOpen = true;
+      if (this.direct) this.send('send');
+    } else if (this.action === 'list') {
+      this.chat.hasAsr = reply.voice && canIUse('SystemCapability.Multimedia.Audio.Capturer');
+      const current = this.folders[this.deck - 1]?.id;
+      let ids: string[] = [];
+      try { ids = JSON.parse(this.prefs?.getSync('folderOrder-' + this.slot, '[]') as string) as string[]; } catch (_) {}
+      this.folders = orderedFolders(reply.folders, ids);
+      this.deck = Math.max(1, this.folders.findIndex(f => f.id === current) + 1);
+    } else {
+      this.chat.hasAsr = reply.voice && canIUse('SystemCapability.Multimedia.Audio.Capturer');
+      this.chat.chatRunning = reply.running;
+      let rows: WatchArcRow[] = [];
+      for (const item of reply.items) {
+        if (item.title === '我' && Number(item.id) > this.lastMessage && item.text.trim() === this.echo) this.echo = '';
+        this.lastMessage = Math.max(this.lastMessage, Number(item.id));
+        rows = rows.concat(buildArcFeedRows(item.id, item.title === '我' ? 'user' : 'assistant',
+          item.text, rows.length > 0));
+      }
+      this.history = rows;
+      const last = reply.items[reply.items.length - 1];
+      this.lastAssistant = last?.title === 'DSHM' ? last.text.trim() : '';
+      this.renderFeed();
+      if (this.menu) this.send('models');
+      this.schedule();
+    }
+  }
+
+  private async record(): Promise<void> {
+    const gen = this.generation;
+    this.chat.starting = true;
+    this.direct = false;
+    this.chat.recordSeconds = 0;
+    try {
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const p = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(ctx, ['ohos.permission.MICROPHONE']);
+      if (p.authResults[0] !== 0 || gen !== this.generation) throw new Error();
+      if (!this.chat.starting) return;
+      const cap = await audio.createAudioCapturer({
+        streamInfo: { samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000, channels: audio.AudioChannel.CHANNEL_1,
+          sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE, encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW },
+        capturerInfo: { source: audio.SourceType.SOURCE_TYPE_MIC, capturerFlags: 0 }
+      });
+      if (gen !== this.generation || !this.chat.starting) { await cap.release(); return; }
+      this.recorder = cap;
+      this.pcmSize = 0;
+      cap.on('readData', (buf: ArrayBuffer) => {
+        if (cap !== this.recorder) return;
+        const data = new Uint8Array(buf).slice(0, this.pcm.length - this.pcmSize);
+        this.pcm.set(data, this.pcmSize);
+        this.pcmSize += data.length;
+      });
+      await cap.start();
+      if (cap !== this.recorder) return;
+      this.chat.recording = true;
+      this.tick = setInterval(() => { this.chat.recordSeconds++; }, 1000);
+      this.stopTimer = setTimeout(() => this.finish(true), 8000);
+    } catch (_) {
+      this.finish(false);
+      this.note = '麦克风不可用';
+    } finally { this.chat.starting = false; }
+  }
+
+  private finish(submit: boolean): void {
+    this.chat.starting = false;
+    clearInterval(this.tick);
+    clearTimeout(this.stopTimer);
+    const cap = this.recorder;
+    this.recorder = undefined;
+    this.chat.recording = false;
+    if (!cap) return;
+    cap.stop().catch(() => {}).then(() => cap.release()).catch(() => {});
+    if (submit && this.pcmSize) this.send('voice', new util.Base64Helper().encodeToStringSync(this.pcm.slice(0, this.pcmSize)));
+    this.pcm.fill(0);
+  }
+
+  private deviceStatus(i: number): string {
+    if (!this.online.includes(i)) return '等待连接';
+    const state = this.connected && this.slot === i ? '当前' : '已连接';
+    return this.transports[i] ? state + ' · ' + this.transports[i] : state;
+  }
+
+  private manageDevice(i: number): void {
+    WatchHaptics.tap();
+    this.getUIContext().showAlertDialog({
+      title: '解除配对？', message: this.names[i],
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '解除', action: () => this.unpair(i) }
+    });
+  }
+
+  @Builder
+  deviceCard(name: string, i: number) {
+    Row({ space: 3 }) {
+      Row({ space: 10 }) {
+        Stack() {
+          Image($r('app.media.ic_host_devices')).width(23).height(23)
+        }.width(35).height(35).borderRadius(18).backgroundColor('#243D5B')
+        Column({ space: 3 }) {
+          Text(name).fontColor('#F8FAFC').fontSize(14).fontWeight(FontWeight.Medium)
+            .textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          Row({ space: 4 }) {
+            if (this.online.includes(i)) {
+              Row().width(6).height(6).borderRadius(6).backgroundColor('#40D9A4')
+            } else {
+              LoadingProgress().width(11).height(11).color('#93BFFD')
+            }
+            Text(this.deviceStatus(i)).fontColor(this.online.includes(i) ? '#78E5C3' : '#AFBFD5')
+              .textAlign(TextAlign.Start).fontSize(10.5).minFontSize(9).maxFontSize(10.5).maxLines(1).layoutWeight(1)
+          }.width('100%')
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.layoutWeight(1).height('100%')
+        .onClick(() => {
+          if (!this.online.includes(i)) {
+            this.getUIContext().getPromptAction().showToast({ message: '请在主机上打开 DSHM' });
+            return;
+          }
+          WatchHaptics.tap();
+          if (this.connected && this.slot === i) this.devices = false;
+          else this.switchHost(i);
+        })
+      Button({ type: ButtonType.Circle }) {
+        Row({ space: 2.5 }) {
+          Row().width(3).height(3).borderRadius(3).backgroundColor('#C7D4E5')
+          Row().width(3).height(3).borderRadius(3).backgroundColor('#C7D4E5')
+          Row().width(3).height(3).borderRadius(3).backgroundColor('#C7D4E5')
+        }
+      }.width(32).height(32).backgroundColor('#14FFFFFF')
+        .accessibilityText('管理 ' + name).onClick(() => this.manageDevice(i))
+    }.width('100%').height(64).padding({ left: 12, right: 10 }).borderRadius(24)
+      .linearGradient({ angle: 115, colors: [['#1A293E', 0], ['#141B28', 1]] })
+      .border({ width: 0.5, color: '#20FFFFFF' })
+  }
+
+  @Builder
+  deviceList() {
+    Column({ space: 12 }) {
+      Text('我的设备').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#F8FAFC')
+      List({ space: 6 }) {
+        ForEach(this.names, (name: string, i: number) => {
+          if (name) {
+            ListItem() { this.deviceCard(name, i) }
+          }
+        }, (name: string, i: number) => i + '-' + name)
+      }.width('84%').height(this.names.filter((n: string) => !!n).length > 1 ? '43%' : 64)
+        .scrollBar(BarState.Off).focusable(true).defaultFocus(true)
+        .digitalCrownSensitivity(CrownSensitivity.HIGH)
+      if (this.credentials.size < 8) {
+        Button({ type: ButtonType.Capsule }) {
+          Row({ space: 5 }) {
+            Text('＋').fontSize(17).fontColor('#90C6FF')
+            Text('添加设备').fontSize(13).fontWeight(FontWeight.Medium).fontColor('#A4D2FF')
+          }
+        }.height(36).width('54%').backgroundColor('#102640')
+          .onClick(() => { WatchHaptics.tap(); this.addDevice(); })
+      }
+    }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.95, y: 0.95 }))
+        .animation({ duration: 180, curve: Curve.EaseOut }))
+  }
+
+  @Builder
+  pairing() {
+    if (this.restoring || this.syncing || this.paired) {
+      Column({ space: 8 }) {
+        LoadingProgress().width(36).height(36).color('#70C7FF')
+        Text(this.note || (this.restoring ? '正在查找设备' : '连接中…')).fontColor(Color.White).fontSize(15)
+        if (!this.restoring) {
+          Text(this.syncing || this.busy ? '正在同步项目' : this.names[this.slot]).fontColor('#94A3B8').fontSize(12).maxLines(1)
+          if (this.paired) {
+            Button('切换设备').height(30).fontSize(12).onClick(() => { this.devices = true; })
+          } else {
+            Button('取消').height(30).fontSize(12).onClick(() => this.leave())
+          }
+        }
+      }.width('78%')
+        .transition(TransitionEffect.OPACITY.animation({ duration: 160, curve: Curve.EaseOut }))
+    } else if (this.code && this.suffix) {
+      WatchPairCode({ uri: 'dshm-watch:' + this.code + this.suffix, code: this.code })
+    } else {
+      Column({ space: 10 }) {
+        if (this.busy) {
+          LoadingProgress().width(28).height(28).color('#70C7FF')
+        }
+        Text('DSHM').fontColor(Color.White).fontWeight(700).fontSize(16)
+        Text(this.note || '准备配对…').fontColor('#94A3B8').fontSize(12).textAlign(TextAlign.Center)
+        Button(this.busy ? '取消' : '重新配对').height(30).fontSize(12).onClick(() => {
+          if (this.busy) this.leave(); else this.join();
+        })
+      }.width('78%')
+    }
+  }
+
+  @Builder
+  directory() {
+    Swiper() {
+      Column({ space: 8 }) {
+        Text(this.names[this.slot] || '手表遥控').fontColor(Color.White).fontWeight(700).fontSize(15).maxLines(1).width('72%').textAlign(TextAlign.Center)
+        Text('已连接 · ' + this.transports[this.slot]).fontColor('#94A3B8').fontSize(11)
+        Button('项目排序').height(30).fontSize(12).backgroundColor('#1D3856')
+          .onClick(() => { this.deck = 1; this.sortFolders(); })
+        Button('切换设备').height(30).fontSize(12).backgroundColor('#1D3856').onClick(() => { this.devices = true; })
+      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+      Repeat(this.folders).each((cell: RepeatItem<Folder>) => {
+        WatchSessionPage({
+          tab: cell.item, active: this.deck === cell.index + 1, busy: this.busy,
+          refresh: () => this.send('list'), order: () => this.sortFolders(),
+          createChat: () => { if (!this.ordering) this.send('create'); },
+          openChat: (item: Session) => this.open(item.id, item.title, item.running)
+        })
+      }).key((folder: Folder) => folder.id)
+    }.index(this.deck).loop(false).disableSwipe(this.ordering)
+      .priorityGesture(LongPressGesture({ duration: 480, repeat: false }).onAction(() => this.sortFolders()))
+      .indicator(this.deck === 0 ? false : new DotIndicator()
+        .itemWidth(4).itemHeight(4).selectedItemWidth(10).selectedItemHeight(4)
+        .color('#44FFFFFF').selectedColor('#38BDF8').bottom(8).maxDisplayCount(7))
+      .width('100%').height('100%')
+      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.95, y: 0.95 }))
+        .animation({ duration: 200, curve: Curve.EaseOut }))
+      .onChange((idx: number) => {
+        if (this.ordering) return;
+        this.deck = idx;
+        WatchHaptics.tap();
+        if (idx) this.focus('watch_sessions_arclist');
+      })
+    if (this.ordering) {
+      FolderOrder({ initialId: this.folders[this.deck - 1]?.id, folders: this.folders,
+        move: (id: string, delta: number) => this.move(id, delta),
+        done: () => { this.ordering = false; this.focus('watch_sessions_arclist'); }
+      })
+    }
+    if (this.note) {
+      Text(this.note).fontColor('#FCA5A5').fontSize(11).backgroundColor(Color.Black)
+        .onClick(() => { this.note = ''; })
+    }
+  }
+
+  @Builder
+  conversation() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      ArcList({ scroller: this.scroll }) {
+        Repeat(this.chat.feedRows).each((cell: RepeatItem<WatchArcRow>) => {
+          ArcListItem() { buildWatchMessageRow(cell.item) }
+        }).key((row: WatchArcRow) => row.id)
+        ArcListItem() {
+          Text(this.note || (this.chat.chatRunning ? '执行中…' : (!this.chat.feedRows.length ? '开始对话' : '')))
+            .fontSize(11).fontColor(this.note ? '#FCA5A5' : '#94A3B8')
+        }
+      }.id('watch_chat_arclist').space(LengthMetrics.vp(1)).width('100%').height('100%')
+        .onScrollIndex((_start: number, _end: number, center: number) => {
+          if (this.followTimer === -1 && center >= 0) this.setFollowing(center >= this.chat.feedRows.length - 1);
+        })
+        .enableScrollInteraction(!this.chat.recording && !this.menu)
+        .scrollBar(BarState.Off).fadingEdge(false).focusable(true).focusOnTouch(true).defaultFocus(true)
+        .digitalCrownSensitivity(CrownSensitivity.HIGH)
+      Column({ space: 1 }) {
+        Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
+          .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.folders[this.deck-1]?.name + ' ▾').fontSize(10.5).width('72%').fontColor('#94A3B8')
+          .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
+      }.width('100%').height(48).padding({ top: 14 }).position({ x: 0, y: 0 })
+        .linearGradient({ direction: GradientDirection.Bottom,
+          colors: [['#000000', 0], ['#000000', 0.86], ['#00000000', 1]] })
+        .translate({ y: this.pull })
+        .onClick(() => this.openMenu())
+        .priorityGesture(PanGesture({ direction: PanDirection.Down, distance: 12 })
+          .onActionUpdate((event: GestureEvent) => {
+            if (!this.chat.recording && !this.chat.sending) this.pull = Math.min(32, Math.max(0, event.offsetY * 0.62));
+          })
+          .onActionEnd((event: GestureEvent) => this.endPull(event.offsetY >= 22 || event.velocityY > 480))
+          .onActionCancel(() => this.endPull(false)))
+      WatchReplyBar({ chat: this.chat, following: this.following,
+        focusKeyboard: () => this.focus('watch_composer_input'),
+        onLatest: () => { this.setFollowing(true); this.latest(); }
+      })
+      if (this.questions.length && !this.menu && !this.answering && !this.chat.composerOpen) {
+        Button('回答提问').height(29).fontSize(12).backgroundColor('#175743')
+          .margin({ bottom: 46 }).onClick(() => { this.answering = true; this.focus('watch_questions'); })
+      }
+      if (this.answering && this.questions.length) {
+        WatchQuestions({ questions: this.questions, busy: this.busy, error: this.note,
+          dismiss: () => { this.answering = false; },
+          submit: (answers: Answer[]) => this.send('answer', '', undefined, '', answers)
+        }).transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: 28 }))
+          .animation({ duration: 180, curve: Curve.EaseOut }))
+      } else if (this.menu) {
+        WatchChatMenu({ chat: this.chat, closeChat: () => this.back() })
+          .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ y: -32 }))
+            .animation({ duration: 180, curve: Curve.EaseOut }))
+      }
+    }.width('100%').height('100%')
+      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.translate({ x: 36 }))
+        .animation({ duration: 200, curve: Curve.EaseOut }))
+  }
+
+  build() {
+    Stack() {
+      if (this.devices) {
+        this.deviceList()
+      } else if (!this.connected) {
+        this.pairing()
+      } else if (this.sessionId) {
+        this.conversation()
+      } else {
+        this.directory()
+      }
+    }.width('100%').height('100%').backgroundColor(Color.Black)
+  }
+}

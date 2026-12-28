@@ -1,0 +1,6 @@
+build/
+.hvigor/
+.idea/
+oh_modules/
+local.properties
+/build-profile.json5
