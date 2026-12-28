@@ -34,6 +34,7 @@ class Fields {
   response: string = '';
 }
 interface Reply {
+  prefix?: number;
   requestId?: string;
   reasoningEffort?: string;
   push?: boolean;
@@ -55,6 +56,7 @@ interface Reply {
   id: string;
 }
 class Command {
+  since?: number;
   callId: string = '';
   answers: Answer[] = [];
   device: string = deviceInfo.marketName || deviceInfo.productModel || '鸿蒙手表';
@@ -256,6 +258,13 @@ struct Index {
       this.questions = frame.callId && frame.callId !== this.answered ? frame.questions : [];
       this.answering = this.questions.length > 0 && !this.chat.recording && !this.chat.composerOpen && !this.menu;
       if (this.answering) { this.focus('watch_questions'); WatchHaptics.tap(); }
+    }
+    if (frame.prefix !== undefined) {
+      if (frame.prefix !== this.stream.length) {
+        this.refreshHistory();
+        return;
+      }
+      frame.stream = this.stream + frame.stream;
     }
     if (frame.stream !== this.stream) {
       this.stream = frame.stream;
@@ -693,7 +702,14 @@ struct Index {
     this.chat.sending = action === 'send' || action === 'stop';
     this.note = '';
     const lan = this.lan;
-    if (lan?.ready) lan.send(JSON.stringify(cmd)).catch(() => lan.fail());
+    if (lan?.ready) {
+      if (lan.transport() === '星闪直连' && action === 'page' && this.credentials.has(this.slot)) {
+        cmd.since = this.lastMessage;
+      }
+      const raw = action === 'page' || action === 'send' ?
+        JSON.stringify({ seq: cmd.seq, action: cmd.action, id: cmd.id, text: cmd.text, since: cmd.since }) : JSON.stringify(cmd);
+      lan.send(raw).catch(() => lan.fail());
+    }
     else if (this.channel) this.channel.request = JSON.stringify(cmd);
     this.timeout = setTimeout(() => {
       if (!this.connected && this.paired) { this.lan?.fail(); return; }

@@ -221,6 +221,7 @@ try {
   const dialog = readFileSync(new URL('../platform/src/main/ets/voice/WatchDialog.ets',import.meta.url),'utf8');
   const follow = dialog.slice(dialog.indexOf('  private follow(id:'),dialog.indexOf('  private busy:',dialog.indexOf('  private follow(id:')));
   const writes = [];
+  const snapshots = [];
   const tick = () => new Promise(resolve => setImmediate(resolve));
   const queue = [];
   let unblock;
@@ -231,19 +232,44 @@ try {
       callHost:async cmd => ({revision:cmd.revision+1,stream:'字'.repeat(cmd.revision+1)})
     });
   Object.assign(phone,{approved:true,followGeneration:0,lan:{
-    async send(raw){writes.push(JSON.parse(raw).revision); if(writes.length===1) await held;}
+    async send(raw){snapshots.push(JSON.parse(raw)); writes.push(JSON.parse(raw).revision); if(writes.length===1) await held;}
   }});
-  phone.follow('s');
+  phone.follow('s', true);
   await tick();
   for(let i=0;i<9;i++) {queue.shift()();await tick();}
   assert.deepEqual(writes,[1]);
   unblock();
   await tick();
+  assert.equal(snapshots[1].prefix,1);
+  assert.equal(snapshots[0].stream + snapshots[1].stream, '字'.repeat(10));
   assert.deepEqual(writes,[1,10]);
   phone.follow('');
   queue.shift()();
   await tick();
   assert.deepEqual(writes,[1,10]);
+  // Use the actual watch reducer, including a missed update and a complete replacement.
+  const reducer = pageSource.slice(pageSource.indexOf('  private applyPush('), pageSource.indexOf('  private back('));
+  const watchView = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+reducer+' }'));
+  Object.assign(watchView,{sessionId:'s',connected:true,chat:{},stream:'',renderFeed(){},schedule(){},
+    refreshHistory(){this.refreshes=(this.refreshes||0)+1;}});
+  for (const item of snapshots) watchView.applyPush({...item,id:'s'});
+  assert.equal(watchView.stream,'字'.repeat(10));
+  watchView.applyPush({id:'s',prefix:11,stream:'stale'});
+  assert.equal(watchView.refreshes,1);
+  watchView.applyPush({id:'s',stream:'new turn'});
+  assert.equal(watchView.stream,'new turn');
+  const forward = dialog.slice(dialog.indexOf('  private async forward('), dialog.indexOf('\n}',dialog.indexOf('  private async forward(')));
+  let page;
+  const historyHost = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+forward+' }'),{
+      Reply:class {}, callHost:async()=>({ok:true,items:[{id:'5'},{id:'12'}]})
+    });
+  Object.assign(historyHost,{approved:true,follow(){},lan:{ready:true,async send(raw){page=JSON.parse(raw);}}});
+  await historyHost.forward({action:'page',since:5});
+  assert.deepEqual(page.items,[{id:'12'}]);
+  await historyHost.forward({action:'page'});
+  assert.equal(page.items.length,2);
   // Exercise the wearable cache itself across process restarts with fileIo backed by a temp directory.
   const io = await import('node:fs');
   const source = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchCache.ets',import.meta.url),'utf8');

@@ -25,6 +25,7 @@ interface Channel extends distributedDataObject.DataObject {
   response: string;
 }
 class Command {
+  since?: number;
   revision: number = -1;
   device: string = '';
   action: string = '';
@@ -36,7 +37,13 @@ class Command {
   model: string = '';
   key: string = '';
 }
+interface HistoryItem {
+  id: string;
+}
 class Reply {
+  items?: HistoryItem[];
+  stream?: string;
+  prefix?: number;
   running?: boolean;
   revision: number = 0;
   remember: string = '';
@@ -231,7 +238,7 @@ class WatchHost {
   private timer: number = -1;
   private following: string = '';
   private followGeneration: number = 0;
-  private follow(id: string): void {
+  private follow(id: string, incremental: boolean = false): void {
     if (id === this.following) return;
     this.following = id;
     this.streamActive = false;
@@ -242,6 +249,7 @@ class WatchHost {
     cmd.id = id;
     cmd.action = 'follow';
     // Each revision is a full snapshot. While one is in flight retain just the newest.
+    let delivered = '';
     let pending: Reply | undefined;
     let sending = false;
     const drain = async (): Promise<void> => {
@@ -251,7 +259,13 @@ class WatchHost {
         while (pending && generation === this.followGeneration && lan === this.lan) {
           const next: Reply = pending;
           pending = undefined;
+          const full = next.stream || '';
+          if (incremental && delivered && full.startsWith(delivered)) {
+            next.prefix = delivered.length;
+            next.stream = full.slice(delivered.length);
+          }
           await lan.send(JSON.stringify(next));
+          delivered = full;
         }
       } catch (_) { if (lan === this.lan) lan.fail(); }
       finally { sending = false; }
@@ -413,7 +427,7 @@ class WatchHost {
     const lan = this.lan;
     if ((!link && !lan?.ready) || !this.approved) return;
     if (cmd.action === 'list') this.follow('');
-    if (cmd.action === 'page') this.follow(cmd.id);
+    if (cmd.action === 'page') this.follow(cmd.id, cmd.since !== undefined);
     this.busy = true;
     this.lastSeq = cmd.seq;
     let result = new Reply();
@@ -443,7 +457,13 @@ class WatchHost {
         }
       }
     }
-    if (result.ok && cmd.action === 'page') this.streamActive = result.running === true;
+    if (result.ok && cmd.action === 'page') {
+      this.streamActive = result.running === true;
+      const since = cmd.since ?? -1;
+      if (since >= 0 && Number.isSafeInteger(since) && result.items) {
+        result.items = result.items.filter((item: HistoryItem) => Number(item.id) > since);
+      }
+    }
     if (result.ok && cmd.action === 'send') this.streamActive = true;
     if (result.ok && cmd.action === 'stop') this.streamActive = false;
     this.idleSince = Date.now();
