@@ -6,6 +6,7 @@ import { WatchChatMenu } from '../components/WatchChatMenu';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { companion } from '../remote/WatchWear';
 import { SecretLoadState, SecretStore } from '../remote/SecretStore';
+import { near } from '../remote/WatchNear';
 import { WatchLan } from '../remote/WatchLan';
 import { WatchPairCode } from '../components/WatchPairCode';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
@@ -15,7 +16,7 @@ import { audio } from '@kit.AudioKit';
 
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { ArcList, ArcListItem, LengthMetrics } from '@kit.ArkUI';
-import { Folder, orderedFolders, moveFolder, Session } from '../remote/Folder';
+import { allConversations, Folder, orderedFolders, moveFolder, Session } from '../remote/Folder';
 import { FolderOrder } from './FolderOrder';
 import { WatchSessionPage } from './WatchSessionPage';
 import { WatchConversation, DshrcModelOption } from '../remote/WatchConversation';
@@ -154,7 +155,7 @@ struct Index {
     this.lanes.forEach((lane: WatchLan) => lane.close());
     this.lanes.clear();
   }
-  onPageShow(): void { this.visible = true; this.schedule(); }
+  onPageShow(): void { near.visible(true).catch(() => {}); this.visible = true; this.schedule(); }
   onBackPress(): boolean {
     if (this.answering) { this.answering = false; return true; }
     if (this.devices && (this.connected || this.folders.length)) { this.devices = false; return true; }
@@ -378,7 +379,7 @@ struct Index {
     this.ordering = true;
     this.focus('watch_folders_arclist');
   }
-  onPageHide(): void { this.visible = false; clearTimeout(this.poll); this.finish(false); }
+  onPageHide(): void { near.visible(false).catch(() => {}); this.visible = false; clearTimeout(this.poll); this.finish(false); }
 
   private leave(): void {
     this.generation++;
@@ -703,7 +704,7 @@ struct Index {
       this.chat.selectingModel = false;
       if (action === 'send') this.sendFailed();
       this.note = action === 'send' ? '发送结果未知，请先刷新' : '请求超时';
-    }, 30000);
+    }, action === 'voice' && lan?.transport() === '星闪直连' ? 240000 : 30000);
   }
 
   private updateDevice(i: number, name: string): void {
@@ -894,14 +895,6 @@ struct Index {
     return records;
   }
 
-  private overview(): Folder {
-    const projects: Session[] = this.folders.map((folder: Folder): Session => {
-      return { id: folder.id, title: folder.name, running: folder.sessions.some(s => s.running),
-        updatedAt: 0, count: folder.sessions.length };
-    });
-    return { id: 'overview', name: '全部项目', sessions: projects };
-  }
-
   private chooseHost(i: number): void {
     if (this.busy && this.action !== 'list') return;
     if (!this.credentials.has(i)) return;
@@ -968,12 +961,9 @@ struct Index {
     Swiper() {
       this.deviceList()
       WatchSessionPage({
-        tab: this.overview(), active: this.deck === 1, busy: this.busy || !this.connected, reconnecting: !this.connected,
+        tab: allConversations(this.folders), active: this.deck === 1, busy: this.busy || !this.connected, reconnecting: !this.connected,
         refresh: () => this.send('list'), order: () => this.sortFolders(),
-        openChat: (item: Session) => {
-          const index = this.folders.findIndex(folder => folder.id === item.id);
-          if (index >= 0) this.deck = index + 2;
-        }
+        openChat: (item: Session) => this.open(item.id, item.title, item.running)
       })
       Repeat(this.folders).each((cell: RepeatItem<Folder>) => {
         WatchSessionPage({
@@ -1045,7 +1035,7 @@ struct Index {
       Column({ space: 1 }) {
         Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.folders[this.deck-2]?.name || '项目').fontSize(10.5).width('72%').fontColor('#94A3B8')
+        Text(this.folders.find(f => f.sessions.some(s => s.id === this.sessionId))?.name || this.folders[this.deck-2]?.name || '全部项目').fontSize(10.5).width('72%').fontColor('#94A3B8')
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').height(48).padding({ top: 14 }).position({ x: 0, y: 0 })
         .linearGradient({ direction: GradientDirection.Bottom,

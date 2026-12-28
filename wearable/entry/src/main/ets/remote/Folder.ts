@@ -33,7 +33,7 @@ export interface Session {
   title: string;
   running: boolean;
   updatedAt: number;
-  count?: number;
+  project?: string;
 }
 export interface Folder {
   id: string;
@@ -56,4 +56,16 @@ export function moveFolder(folders: Folder[], id: string, delta: number): Folder
   const to = from + delta;
   if (from >= 0 && to >= 0 && to < copy.length) copy.splice(to, 0, copy.splice(from, 1)[0]);
   return copy;
+}
+
+export function allConversations(folders: Folder[]): Folder {
+  const sessions: Session[] = [];
+  for (const folder of folders) {
+    for (const chat of folder.sessions) {
+      sessions.push({ id: chat.id, title: chat.title, running: chat.running,
+        updatedAt: chat.updatedAt, project: folder.name });
+    }
+  }
+  sessions.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  return { id: 'overview', name: '全部项目', sessions };
 }

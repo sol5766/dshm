@@ -12,12 +12,47 @@ function warn(stage: string, error: BusinessError): void {
   console.warn('[DSNear] ' + stage + ' code=' + error.code);
 }
 
+class WindowParts {
+  token: string = '';
+  parts: string[] = [];
+  complete: boolean = false;
+}
+
 class WatchNear {
+  private counter: number = 0;
+  private windows: Map<string, WindowParts> = new Map();
+  private pending: Map<string, () => void> = new Map();
+
   private peers: Map<string, number> = new Map();
   private routes: Map<string, Reader> = new Map();
   private attempts: Map<string, number> = new Map();
   private scanning: boolean = false;
   private adv: number = -1;
+  private listening?: common.Context;
+  private restart: number = -1;
+  private foreground: boolean = true;
+
+  private async stopAd(id: number): Promise<void> {
+    // A revoked advertising handle throws synchronously before returning a Promise.
+    try { await advertising.stopAdvertising(id); } catch (e) { warn('stop ad', e as BusinessError); }
+  }
+
+  private async disconnect(address: string): Promise<void> {
+    try { await dataTransfer.disconnect({ address: address, uuid: UUID }); } catch (_) {}
+  }
+
+  async visible(show: boolean): Promise<void> {
+    this.foreground = show;
+    const ctx = this.listening;
+    if (!show || !ctx || !this.routes.size) return;
+    if (this.adv >= 0 && !this.peers.size) {
+      const id = this.adv;
+      this.adv = -1;
+      await this.stopAd(id);
+    }
+    if (this.foreground) await this.listen(ctx);
+  }
+
   private ready: boolean = false;
   private opening?: Promise<boolean>;
   private asked: boolean = false;
@@ -41,6 +76,7 @@ class WatchNear {
           this.peers.set(event.address, event.mtu);
         } else if (event.state === nearlinkConstant.ConnectionState.STATE_DISCONNECTED) {
           this.peers.delete(event.address);
+          this.windows.delete(event.address);
           Array.from(this.routes.values()).forEach((reader: Reader) => reader(event.address, ''));
         }
       });
@@ -49,7 +85,16 @@ class WatchNear {
         const data = utf8Decode(new Uint8Array(packet.data));
         const end = data.indexOf(':');
         if (end < 1 || end > 36 || end === data.length - 1) return;
-        this.routes.get(data.slice(0, end))?.(packet.address, data.slice(end + 1));
+        this.accept(packet.address, data.slice(0, end), data.slice(end + 1));
+      });
+      advertising.onAdvertisingStateChange((event: advertising.AdvertisingStateChangeInfo) => {
+        if (event.state !== advertising.AdvertisingState.STOPPED || this.adv !== event.advertisingId) return;
+        this.adv = -1;
+        console.info('[DSNear] advertising stopped');
+        clearTimeout(this.restart);
+        this.restart = setTimeout(() => {
+          if (this.foreground && this.listening && this.routes.size) this.listen(this.listening).catch(() => {});
+        }, 2000);
       });
       this.ready = true;
       return true;
@@ -68,24 +113,31 @@ class WatchNear {
     this.routes.delete(route);
     if (!this.routes.size && !this.scanning) {
       this.peers.forEach((mtu: number, address: string) => {
-        dataTransfer.disconnect({ address: address, uuid: UUID }).catch(() => {});
+        void this.disconnect(address);
       });
       this.peers.clear();
+      this.windows.clear();
     }
-    if (!this.routes.size && this.adv >= 0) {
-      advertising.stopAdvertising(this.adv).catch(() => {});
-      this.adv = -1;
+    if (!this.routes.size) {
+      this.listening = undefined;
+      clearTimeout(this.restart);
+      if (this.adv >= 0) {
+        const id = this.adv;
+        this.adv = -1;
+        void this.stopAd(id);
+      }
     }
   }
 
   async listen(ctx: common.Context): Promise<void> {
+    this.listening = ctx;
     if (!await this.open(ctx) || this.adv !== -1 || !this.routes.size) return;
     this.adv = -2;
     try {
       const id = await advertising.startAdvertising({ advertisingSettings: { isConnectable: true, interval: 800 },
         advertisingData: { serviceUuids: [UUID] } });
       if (this.routes.size) this.adv = id;
-      else { this.adv = -1; advertising.stopAdvertising(id).catch(() => {}); }
+      else { this.adv = -1; await this.stopAd(id); }
     } catch (error) { this.adv = -1; warn('advertise', error as BusinessError); }
   }
 
@@ -111,13 +163,17 @@ class WatchNear {
     let started = false;
     try {
       scan.onDeviceFound(this.found);
-      const sent = new Set<string>();
+      // Port readiness is asynchronous on each device. A first probe can arrive
+      // before the remote read callback accepts this peer. Retry only discovery.
+      const sent = new Map<string, number>();
+      const writing = new Set<string>();
       const end = Date.now() + 4500;
-      while (!peer && Date.now() < end) {
+      while (!peer && Date.now() < end + (this.attempts.size ? 1500 : 0)) {
         this.peers.forEach((mtu: number, id: string) => {
-          if (sent.has(id)) return;
-          sent.add(id);
-          this.send(id, route, request).catch(() => {});
+          if (writing.has(id) || Date.now() - (sent.get(id) || 0) < 450) return;
+          sent.set(id, Date.now());
+          writing.add(id);
+          this.send(id, route, request).catch(() => {}).finally(() => { writing.delete(id); });
         });
         if (!started && (!sent.size || Date.now() > end - 3400)) {
           await scan.startScan(null, { scanMode: scan.ScanMode.SCAN_MODE_BALANCED });
@@ -127,32 +183,94 @@ class WatchNear {
       }
     } catch (error) { warn('scan', error as BusinessError); }
     finally {
-      if (started) await scan.stopScan().catch(() => {});
+      if (started) { try { await scan.stopScan(); } catch (_) {} }
       try { scan.offDeviceFound(this.found); } catch (_) {}
       this.off(reply, ack);
       this.scanning = false;
     }
     this.peers.forEach((mtu: number, address: string) => {
       if (peer !== address) {
-        dataTransfer.disconnect({ address: address, uuid: UUID }).catch(() => {});
+        void this.disconnect(address);
         this.peers.delete(address);
       }
     });
-    if (!peer) this.retryAt = Date.now() + 8000;
+    if (!peer) {
+      console.info('[DSNear] discovery timeout candidates=' + this.attempts.size);
+      this.retryAt = Date.now() + 8000;
+    }
     return peer;
   }
 
   backOff(): void { this.retryAt = Date.now() + 15000; }
 
+  private async write(id: string, route: string, value: string): Promise<void> {
+    if (!this.peers.has(id)) throw new Error('NearLink disconnected');
+    const bytes = utf8Encode(route + ':' + value);
+    await dataTransfer.writeData({ address: id, uuid: UUID, data: bytes.buffer as ArrayBuffer });
+  }
+
+  // One bounded window per peer. Receipts only control pacing, never authorize a command.
+  private accept(id: string, route: string, value: string): void {
+    if (value.startsWith('!')) {
+      this.pending.get(id + '/' + route + '/' + value.slice(1))?.();
+      return;
+    }
+    const reader = this.routes.get(route);
+    if (!reader) return;
+    if (value.startsWith('?')) { reader(id, value); return; }
+    if (!/^#[0-9a-z]{12}[0-5][1-6]/.test(value) || value.length <= 15 || value.length > 768) return;
+    const index = Number(value[13]);
+    const count = Number(value[14]);
+    if (index >= count) return;
+    const token = value.slice(1, 13);
+    let win = this.windows.get(id);
+    if (!win || win.token !== token) {
+      if (index !== 0) return;
+      win = new WindowParts();
+      win.token = token;
+      this.windows.set(id, win);
+    }
+    if (!win.complete && index === win.parts.length) win.parts.push(value.slice(15));
+    if (index + 1 !== count || win.parts.length !== count) return;
+    this.write(id, route, '!' + token).catch(() => {});
+    if (win.complete) return;
+    win.complete = true;
+    reader(id, win.parts.join(''));
+  }
+
   async send(id: string, route: string, value: string): Promise<void> {
-    // WATCH 6 Pro -> MatePad Edge can stall on long writes even with a negotiated MTU of 32736.
-    const limit = deviceInfo.deviceType === 'wearable' ? 128 : 16384;
-    const size = Math.min(limit, this.peers.get(id) || 0) - route.length - 1;
+    if (value.startsWith('?')) { await this.write(id, route, value); return; }
+    // WATCH 6 Pro -> MatePad Edge stalls on long writes despite MTU 32736.
+    const limit = deviceInfo.deviceType === 'wearable' ? 128 : 768;
+    const size = Math.min(limit, this.peers.get(id) || 0) - route.length - 16;
     if (size <= 0) throw new Error('NearLink disconnected');
-    // Route and encrypted, newline-delimited payload are both ASCII.
-    for (let i = 0; i < value.length; i += size) {
-      const bytes = utf8Encode(route + ':' + value.slice(i, i + size));
-      await dataTransfer.writeData({ address: id, uuid: UUID, data: bytes.buffer as ArrayBuffer });
+    for (let start = 0; start < value.length; start += size * 6) {
+      const count = Math.min(6, Math.ceil((value.length - start) / size));
+      const token = Date.now().toString(36).padStart(8, '0').slice(-8) +
+        (++this.counter % 1679616).toString(36).padStart(4, '0');
+      const key = id + '/' + route + '/' + token;
+      let confirmed = false;
+      try {
+        for (let attempt = 0; attempt < 4 && !confirmed; attempt++) {
+          if (!this.peers.has(id)) break;
+          let wake: () => void = () => {};
+          const ack = new Promise<void>(resolve => { wake = resolve; });
+          this.pending.set(key, () => { confirmed = true; wake(); });
+          try {
+            for (let i = 0; i < count && !confirmed; i++) {
+              const offset = start + i * size;
+              if (i > 0) await new Promise<void>(resolve => setTimeout(resolve, 18));
+              await this.write(id, route, '#' + token + i + count + value.slice(offset, offset + size));
+            }
+          } catch (e) { warn('write', e as BusinessError); }
+          if (!confirmed) {
+            const timer = setTimeout(wake, 1300 * (attempt + 1));
+            await ack;
+            clearTimeout(timer);
+          }
+        }
+        if (!confirmed) throw new Error('NearLink receipt timeout');
+      } finally { this.pending.delete(key); }
     }
   }
 }

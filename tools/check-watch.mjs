@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerWatch } from '../hostcore/app/dshm-watch.cjs';
-import { orderedFolders, watchBrowseIndex, moveFolder, watchDropIndex, watchPreviewSlot } from '../wearable/entry/src/main/ets/remote/Folder.ts';
+import { allConversations, orderedFolders, watchBrowseIndex, moveFolder, watchDropIndex, watchPreviewSlot } from '../wearable/entry/src/main/ets/remote/Folder.ts';
 
 const home = mkdtempSync(join(tmpdir(), 'watch-'));
 const token = 'test-only';
@@ -75,6 +75,13 @@ try {
   await call('list', {}, 403, '192.168.1.2');
   const {folders} = await call('list');
   assert.deepEqual(folders.map(f => f.sessions.map(s => s.id)), [['a'], ['b'], ['c']]);
+  const all = allConversations([
+    {name:'A',sessions:[{id:'a',updatedAt:3},{id:'b',updatedAt:1}]},
+    {name:'B',sessions:[{id:'c',updatedAt:2,running:true}]},
+    {name:'空',sessions:[]}
+  ]);
+  assert.deepEqual(all.sessions.map(s => [s.id,s.project]), [['a','A'],['c','B'],['b','A']]);
+  assert.equal(all.sessions[1].running, true);
   const moved = moveFolder(folders, 'ws-a', 1);
   assert.deepEqual(moved.map(f => f.id), ['ws-b','ws-a','other']);
   assert.deepEqual(orderedFolders(folders, ['gone','ws-b']), moved);
@@ -284,25 +291,50 @@ try {
     const link = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchNear.ets', import.meta.url), 'utf8');
     assert.equal(link, readFileSync(new URL('../platform/src/main/ets/voice/WatchNear.ets', import.meta.url), 'utf8'));
     const packets = [];
+    let dropAck = false, dropPart = false, output = '';
     const platform = { sdkApiVersion: 24 };
     const source = link.replace(/^import .*$/gm, '').replace('export const near', 'const near');
     const channel = (await import('node:vm')).runInNewContext(
       (await import('node:module')).stripTypeScriptTypes(source + '\nnear'), {
-        deviceInfo: platform, utf8Encode: s => new Uint8Array(Buffer.from(s)),
-        dataTransfer: { writeData: async ({data}) => packets.push(Buffer.from(data).toString()) }
+        deviceInfo: platform, clearTimeout, setTimeout: fn => fn(),
+        advertising: {stopAdvertising(){ throw Object.assign(Error('Invalid advertising ID'), {code:36100099}); }},
+        utf8Encode: s => new Uint8Array(Buffer.from(s)),
+        dataTransfer: { writeData: async ({data}) => {
+          const raw = Buffer.from(data).toString();
+          const value = raw.slice(5);
+          if (value.startsWith('!')) {
+            if (dropAck) {dropAck = false; return;}
+          } else {
+            packets.push(raw);
+            if (dropPart && value[13] === '1') {dropPart = false; return;}
+          }
+          channel.accept('peer','test',value);
+        } }
       });
     assert.equal(await channel.find({}, 'test', '?nonce'), '');
+    const reader = () => {};
+    channel.on('old',reader);
+    channel.adv = 1;
+    channel.off('old',reader);
+    assert.equal(channel.adv,-1);
+    channel.on('test', (id, piece) => {output += piece;});
     channel.peers.set('peer', 96);
     const frame = 'x'.repeat(300) + '\n';
     await channel.send('peer', 'test', frame);
-    assert.equal(packets.map(p => p.slice(5)).join(''), frame);
+    assert.equal(output, frame);
     assert.ok(packets.every(p => p.startsWith('test:') && p.length <= 96));
-    packets.length = 0;
+    output = ''; packets.length = 0;
     platform.deviceType = 'wearable';
     channel.peers.set('peer', 32736);
     await channel.send('peer', 'test', frame);
-    assert.deepEqual(packets.map(p => p.length), [128, 128, 60]);
-    assert.equal(packets.map(p => p.slice(5)).join(''), frame);
+    assert.deepEqual(packets.map(p => p.length), [128, 128, 105]);
+    assert.equal(output, frame);
+    dropAck = dropPart = true;
+    output = '';
+    const large = 'abcxyz'.repeat(6000);
+    await channel.send('peer','test',large);
+    assert.equal(output,large);
+    assert.equal(channel.pending.size,0);
     await assert.rejects(channel.send('missing', 'test', frame));
   }
   const lan = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchLan.ets', import.meta.url), 'utf8');
@@ -329,9 +361,35 @@ try {
   assert.equal(fast.sent,fast.challenge);
   assert.equal(fast.ready,undefined);
   assert.equal(await fast.dial('8.8.8.8',0,650),undefined);
-  await fast.connect('192.168.43.7','test',0,{},{},true);
-  await fast.connect('192.168.43.6','test',0,{},{},false);
+  await fast.connect('192.168.43.7','test',0,{},{},'局域网优先');
+  await fast.connect('192.168.43.6','test',0,{},{},'星闪优先');
   assert.deepEqual(dialed,['192.168.43.8','192.168.43.7','near','192.168.43.6']);
+  fast.resolveAddress = async address => address;
+  dialed.length = 0;
+  await assert.rejects(fast.connect('192.168.43.5','test',0,{},{},'仅星闪'), /NearLink unavailable/);
+  assert.deepEqual(dialed,['near']);
+  await fast.connect('192.168.43.5','test',0,{},{},'仅局域网');
+  await assert.rejects(fast.connect('8.8.8.8','test',0,{},{},'仅局域网'), /Private LAN unavailable/);
+  assert.deepEqual(dialed,['near','192.168.43.5']);
+  // Automatic return must leave a working LAN connection alone during a reply.
+  const upgrade = dialog.slice(dialog.indexOf('  private scheduleUpgrade'), dialog.indexOf('  private streamActive:'));
+  const tasks = [];
+  const probe = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+upgrade+' }'),{
+      NEAR_FIRST:'星闪优先', clearTimeout(){}, setTimeout(fn,ms){ tasks.push([fn,ms]); }
+    });
+  let probes=0, switches=0;
+  Object.assign(probe,{mode:'星闪优先', transport:'局域网', approved:true, context:{}, remembered:'key',
+    streamActive:true, idleSince:0, lan:{async probeNear(){return ++probes>1;}}, stop(){}, retry(){switches++;}});
+  probe.scheduleUpgrade();
+  await tasks.shift()[0]();
+  assert.equal(probes,0);
+  probe.streamActive=false;
+  await tasks.shift()[0]();
+  assert.equal(switches,0);
+  assert.equal(tasks[0][1],90000);
+  await tasks.shift()[0]();
+  assert.equal(switches,1);
   console.log('Watch: cache persistence and host isolation, model selection, LAN bounds, folder grouping, reorder, session control, local isolation and mock ASR passed');
 } finally {
   globalThis.fetch = originalFetch;

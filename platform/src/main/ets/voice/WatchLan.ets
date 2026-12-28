@@ -65,11 +65,13 @@ export class WatchLan {
       return;
     }
     if (value.startsWith('?')) {
-      if (!this.host && !this.closed && !this.nativePeer && !this.peer && /^\?[A-Za-z0-9_-]{16}$/.test(value)) {
-        near.send(address, 'ack' + this.route, value).catch(() => {});
+      if (!this.host && !this.closed && !this.nativePeer && /^\?[A-Za-z0-9_-]{16}$/.test(value)) {
+        near.send(address, 'ackv2' + this.route, value).catch(() => {});
       }
       return;
     }
+    // Long audio uploads span many receipt windows before the complete authenticated frame.
+    if (this.ready && this.nativePeer === id && !this.closed) this.last = Date.now();
     this.nativeRead(id, value);
   };
 
@@ -107,7 +109,7 @@ export class WatchLan {
     this.route = this.name();
     companion.on(this.route, this.nativeRead);
     this.context = ctx;
-    near.on(this.route, this.nearRead);
+    near.on('v2' + this.route, this.nearRead);
     near.listen(ctx).catch(() => {});
     const suffix = ':' + slot.toString() + ':' + (address || '0.0.0.0') + ':' + base64UrlEncode(this.key);
     if (!address) {
@@ -163,14 +165,23 @@ export class WatchLan {
     return undefined;
   }
 
-  async connect(address: string, secret: string, slot: number, ctx?: common.Context, nearbyContext?: common.Context, lanFirst: boolean = false): Promise<void> {
-    if ( !Number.isInteger(slot) || slot < 0 || slot > 7) throw new Error('Not a LAN address');
+  async probeNear(ctx: common.Context): Promise<boolean> {
+    if (!this.host || !this.peer || this.closed || !this.ready) return false;
+    const id = await near.find(ctx, 'v2' + this.route, '?' + base64UrlEncode(randomBytes(12)));
+    return !!id && !this.closed;
+  }
+
+  async connect(address: string, secret: string, slot: number, ctx?: common.Context, nearbyContext?: common.Context, mode: string = '星闪优先'): Promise<void> {
+    if (!Number.isInteger(slot) || slot < 0 || slot > 7) throw new Error('Not a LAN address');
     this.host = true;
     this.key = base64UrlDecode(secret);
     if (this.key.length !== 32) throw new Error('Invalid QR');
     this.route = this.name();
     const nonce = base64UrlEncode(randomBytes(12));
-    const resolved = this.resolveAddress(address, slot, ctx);
+    const nearOnly = mode === '仅星闪';
+    const lanOnly = mode === '仅局域网';
+    const lanFirst = mode === '局域网优先' || lanOnly;
+    const resolved = nearOnly ? Promise.resolve('') : this.resolveAddress(address, slot, ctx);
     let client: socket.TCPSocket | undefined;
     if (lanFirst) {
       client = await this.dial(address, slot, 700);
@@ -179,18 +190,20 @@ export class WatchLan {
         if (updated !== address) client = await this.dial(updated, slot, 700);
       }
     }
+    if (!client && lanOnly) throw new Error('Private LAN unavailable');
     if (!client && !this.closed && nearbyContext) {
-      const addressNL = await near.find(nearbyContext, this.route, '?' + nonce).catch(() => '');
+      const addressNL = await near.find(nearbyContext, 'v2' + this.route, '?' + nonce).catch(() => '');
       if (this.closed) return;
       if (addressNL) {
         this.nativePeer = 'nl:' + addressNL;
-        near.on(this.route, this.nearRead);
+        near.on('v2' + this.route, this.nearRead);
         this.timer = setTimeout(() => this.fail(), 8000);
         this.challenge = base64UrlEncode(randomBytes(16));
         await this.send(this.challenge);
         return;
       }
     }
+    if (nearOnly) throw new Error('NearLink unavailable');
     if (!client && !lanFirst && ctx && privateIp(address)) client = await this.dial(address, slot, 650);
     if (!client && !this.closed) {
       const native = await companion.find(this.route, '?' + nonce, 'ack' + this.route);
@@ -279,7 +292,7 @@ export class WatchLan {
     if (this.closed) return;
     const frame = await seal(this.key, this.host ? 'host' : 'watch', ++this.tx, raw, undefined, this.session);
     if (this.closed) return;
-    if (this.nativePeer.startsWith('nl:')) await near.send(this.nativePeer.slice(3), this.route, frame + '\n');
+    if (this.nativePeer.startsWith('nl:')) await near.send(this.nativePeer.slice(3), 'v2' + this.route, frame + '\n');
     else if (this.nativePeer) await companion.send(this.nativePeer, this.route, frame + '\n');
     else if (client) await client.send({ data: frame + '\n' });
   }
@@ -294,7 +307,7 @@ export class WatchLan {
   close(): void {
     this.closed = true;
     companion.off(this.route, this.nativeRead);
-    near.off(this.route, this.nearRead);
+    near.off('v2' + this.route, this.nearRead);
     clearInterval(this.health);
     if (this.context && this.endpoint) mdns.removeLocalService(this.context, this.endpoint).catch(() => {});
     clearTimeout(this.timer);

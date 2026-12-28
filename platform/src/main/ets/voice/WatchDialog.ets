@@ -77,27 +77,69 @@ async function savedVoice(): Promise<Command | undefined> {
   return config;
 }
 
+const NEAR_FIRST = '星闪优先';
+const LAN_FIRST = '局域网优先';
+const NEAR_ONLY = '仅星闪';
+const LAN_ONLY = '仅局域网';
+
 class WatchHost {
-  lanFirst: boolean = false;
+  mode: string = NEAR_FIRST;
+  private upgrade: number = -1;
+  private idleSince: number = 0;
+
+  private scheduleUpgrade(wait: number = 45000): void {
+    clearTimeout(this.upgrade);
+    const lane = this.lan;
+    if (!lane || !this.approved || this.mode !== NEAR_FIRST || this.transport !== '局域网') return;
+    this.upgrade = setTimeout(async () => {
+      if (this.lan !== lane || this.mode !== NEAR_FIRST || !this.context) return;
+      if (!this.remembered || this.busy || this.streamActive || Date.now() - this.idleSince < 15000) {
+        this.scheduleUpgrade();
+        return;
+      }
+      const found = await lane.probeNear(this.context).catch(() => false);
+      if (this.lan !== lane || this.mode !== NEAR_FIRST) return;
+      if (!found || this.busy || this.streamActive || Date.now() - this.idleSince < 15000) {
+        this.scheduleUpgrade(Math.min(wait * 2, 300000));
+        return;
+      }
+      // Give the watch time to release the TCP session before re-authenticating.
+      this.stop();
+      this.retryDelay = 1200;
+      this.retry();
+    }, wait);
+  }
+
   private streamActive: boolean = false;
   private reroute: number = -1;
 
   loadPreference(ctx: common.Context): void {
     try {
       const store = preferences.getPreferencesSync(ctx, { name: 'watch_transport' });
-      this.lanFirst = store.getSync('lanFirst', false) === true;
+      const mode = store.getSync('mode', '');
+      this.mode = mode === LAN_FIRST || mode === NEAR_ONLY || mode === LAN_ONLY ? mode :
+        mode === '' && store.getSync('lanFirst', false) === true ? LAN_FIRST : NEAR_FIRST;
     } catch (_) {}
   }
 
-  async prefer(ctx: common.Context, lanFirst: boolean): Promise<void> {
+  async prefer(ctx: common.Context, mode: string): Promise<void> {
     const store = preferences.getPreferencesSync(ctx, { name: 'watch_transport' });
-    store.putSync('lanFirst', lanFirst);
+    store.putSync('mode', mode);
     await store.flush();
-    this.lanFirst = lanFirst;
+    this.mode = mode;
+    clearTimeout(this.upgrade);
     this.publish();
     const reselect = (): void => {
-      if (!this.approved || !this.lan || !this.remembered ||
-        this.transport === (this.lanFirst ? '局域网' : '星闪直连')) return;
+      if (!this.remembered) {
+        if (this.code && !this.approved) this.stop();
+        return;
+      }
+      if (this.approved &&
+        this.transport === (this.mode === LAN_FIRST || this.mode === LAN_ONLY ? '局域网' : '星闪直连')) return;
+      if (this.approved && this.mode === NEAR_FIRST && this.transport === '局域网') {
+        this.scheduleUpgrade(500);
+        return;
+      }
       if (this.busy || this.streamActive) {
         this.reroute = setTimeout(reselect, 1000);
         return;
@@ -113,9 +155,23 @@ class WatchHost {
   remembered: string = '';
   device: string = '';
   transport: string = '';
+  private savedModel(value?: string): string {
+    if (!this.context) return '';
+    try {
+      const prefs = preferences.getPreferencesSync(this.context, { name: 'watch_transport' });
+      if (value !== undefined) {
+        prefs.putSync('pairedModel', value);
+        prefs.flush().catch(() => {});
+        return value;
+      }
+      const model = prefs.getSync('pairedModel', '');
+      return typeof model === 'string' ? model : '';
+    } catch (_) { return ''; }
+  }
+
   private publish(): void {
     const summary = this.approved ? this.device + ' · ' + this.transport :
-      this.remembered ? (this.device || '已配对') + ' · 等待连接' : '配对与语音输入';
+      this.remembered ? (this.device || '已配对') + (this.mode === NEAR_ONLY ? ' · 等待星闪' : this.mode === LAN_ONLY ? ' · 等待局域网' : ' · 等待连接') : '配对与语音输入';
     AppStorage.setOrCreate<boolean>('dshmWatchConnected', this.approved);
     AppStorage.setOrCreate<string>('dshmWatchSummary', summary);
     this.changed();
@@ -137,6 +193,7 @@ class WatchHost {
         return;
       }
       this.remembered = saved.value;
+      if (!this.device) this.device = this.savedModel();
       this.publish();
       if (!AppStorage.get<string>('dshLastHostToken')) { this.retry(); return; }
       await this.start(undefined, this.remembered, true);
@@ -158,8 +215,10 @@ class WatchHost {
     AppStorage.setOrCreate<number>('dshmWatchRetryUntil', 0);
     this.remembered = '';
     this.device = '';
+    this.savedModel('');
     this.stop();
     await SecretStore.remove('dshm-watch-peer');
+    if (this.context) await this.prefer(this.context, NEAR_FIRST);
   }
 
   pending: boolean = false;
@@ -221,6 +280,7 @@ class WatchHost {
   changed: () => void = () => {};
 
   stop(): void {
+    clearTimeout(this.upgrade);
     clearTimeout(this.reroute);
     this.streamActive = false;
     clearTimeout(this.reconnectTimer);
@@ -251,6 +311,7 @@ class WatchHost {
     this.stop();
     const gen = this.generation;
     if (/^[0-9]{8}$/.test(code)) {
+      if (this.mode === NEAR_ONLY || this.mode === LAN_ONLY) throw new Error('Scan watch QR');
       const peer = await companion.find('pair', code, 'offer');
       if (gen !== this.generation) return;
       if (peer.length) code = peer[1];
@@ -267,7 +328,10 @@ class WatchHost {
           if (cmd.action !== 'list') return;
           clearInterval(this.discovery);
           console.info('[WatchLink] received discovery');
-          this.device = (typeof cmd.device === 'string' && cmd.device.trim()) ? cmd.device.trim().slice(0, 64) : '鸿蒙手表';
+          const model = typeof cmd.device === 'string' ? cmd.device.trim().slice(0, 64) : '';
+          if (model && model !== '鸿蒙手表') this.device = model;
+          else if (!resume || !this.device) this.device = '鸿蒙手表';
+          if (resume && this.device !== this.savedModel()) this.savedModel(this.device);
           this.transport = this.lan?.transport() || '鸿蒙多设备协同';
           this.first = cmd;
           this.pending = true;
@@ -295,7 +359,7 @@ class WatchHost {
       this.endpoint = 'saved:' + parts[1] + ':' + parts[2] + ':';
       this.code = parts[0];
       this.timer = setTimeout(() => this.stop(), 120000);
-      await lan.connect(parts[2], parts[3], Number(parts[1]), resume ? this.context : undefined, ctx ?? this.context, this.lanFirst);
+      await lan.connect(parts[2], parts[3], Number(parts[1]), resume ? this.context : undefined, ctx ?? this.context, this.mode);
       if (this.lan === lan) this.publish();
       return;
     }
@@ -340,6 +404,7 @@ class WatchHost {
     clearTimeout(this.timer);
 
     this.publish();
+    this.scheduleUpgrade();
     this.forward(this.first);
   }
 
@@ -372,6 +437,7 @@ class WatchHost {
         if (await SecretStore.save('dshm-watch-peer', record)) {
           if (lan !== this.lan) return;
           this.remembered = record;
+          this.savedModel(this.device);
           result.remember = key;
           this.publish();
         }
@@ -380,6 +446,7 @@ class WatchHost {
     if (result.ok && cmd.action === 'page') this.streamActive = result.running === true;
     if (result.ok && cmd.action === 'send') this.streamActive = true;
     if (result.ok && cmd.action === 'stop') this.streamActive = false;
+    this.idleSince = Date.now();
     this.busy = false;
     result.seq = cmd.seq;
     if (lan) lan.send(JSON.stringify(result)).catch(() => lan.fail());
@@ -414,7 +481,8 @@ export struct WatchPanel {
   dragHandle: boolean = false;
   onClose: () => void = () => {};
   onEdit: (editing: boolean) => void = () => {};
-  @State private lanFirst: boolean = host.lanFirst;
+  @State private mode: string = host.mode;
+  @State private routes: boolean = false;
   @State private savingRoute: boolean = false;
   @State private manual: boolean = false;
   @State private digits: string = '';
@@ -437,7 +505,7 @@ export struct WatchPanel {
 
   aboutToAppear(): void {
     host.changed = () => {
-      this.lanFirst = host.lanFirst;
+      this.mode = host.mode;
       this.code = host.code;
       this.pending = host.pending;
       this.remembered = !!host.remembered;
@@ -528,24 +596,24 @@ export struct WatchPanel {
     } catch (e) {
       host.stop();
       console.warn('[WatchLink] connect failed ' + (e as BusinessError).code);
-      this.note = scanned.includes(':') ? '未连上手表，请检查星闪或连接同一 Wi-Fi 后重试' : '请检查配对码及多设备协同权限';
+      this.note = host.mode === NEAR_ONLY ? '请开启两端星闪并扫描手表圆码' : host.mode === LAN_ONLY ? '请连接同一局域网并扫描手表圆码' : scanned.includes(':') ? '未连上手表，请检查星闪或连接同一 Wi-Fi 后重试' : '请检查配对码及多设备协同权限';
     }
     finally { this.busy = false; }
   }
 
   @Builder
-  routeRow(lan: boolean, title: string) {
+  routeRow(title: string) {
     Row({ space: 12 }) {
       Text(title).fontSize(16).fontWeight(500).layoutWeight(1).fontColor($r('sys.color.font_primary'))
-      Radio({ value: lan ? 'lan' : 'near', group: 'watch-transport' })
-        .checked(this.lanFirst === lan).width(24).height(24).hitTestBehavior(HitTestMode.None)
+      Radio({ value: title, group: 'watch-transport' })
+        .checked(this.mode === title).width(24).height(24).hitTestBehavior(HitTestMode.None)
     }.width('100%').height(54).padding({ left: 18, right: 16 })
       .enabled(!this.savingRoute)
       .onClick(() => {
-        if (this.lanFirst === lan) return;
+        if (this.mode === title) return;
         this.savingRoute = true;
         this.note = '';
-        host.prefer(this.getUIContext().getHostContext() as common.UIAbilityContext, lan)
+        host.prefer(this.getUIContext().getHostContext() as common.UIAbilityContext, title)
           .catch(() => { this.note = '连接偏好保存失败'; })
           .finally(() => { this.savingRoute = false; })
       })
@@ -589,6 +657,19 @@ export struct WatchPanel {
       .enabled(!this.busy).onClick(() => this.chooseVoice(provider))
   }
 
+  private deviceStatus(): string {
+    if (this.active) return '已连接 · ' + this.method;
+    if (this.mode === NEAR_ONLY) return '已配对 · 等待星闪';
+    if (this.mode === LAN_ONLY) return '已配对 · 等待局域网';
+    return '已配对 · 等待连接';
+  }
+
+  private openDevice(): void {
+    this.routes = true;
+    this.note = '';
+    this.setEditing(true);
+  }
+
   private setEditing(editing: boolean): void {
     if (this.edit === editing) return;
     this.edit = editing;
@@ -605,7 +686,7 @@ export struct WatchPanel {
       .accessibilityText(back ? '返回' : '关闭')
       .responseRegion({ x: -6, y: -6, width: 52, height: 52 })
       .onClick(() => {
-        if (back) { this.note = ''; this.setEditing(false); }
+        if (back) { this.note = ''; this.routes = false; this.setEditing(false); }
         else this.onClose();
       })
   }
@@ -617,13 +698,25 @@ export struct WatchPanel {
       }
       Row({ space: 12 }) {
         if (this.edit) { this.headerButton(true) }
-        Text(this.edit ? '手表语音转写' : '手表遥控').fontSize(22).fontWeight(700)
+        Text(this.routes ? (this.watchName || '鸿蒙手表') : this.edit ? '手表语音转写' : '手表遥控').fontSize(22).fontWeight(700)
           .fontColor($r('sys.color.font_primary')).maxLines(1).layoutWeight(1)
         this.headerButton(false)
       }.width('100%').padding({ left: 4, right: 4 })
       Scroll() {
         Column({ space: 16 }) {
-          if (this.edit) {
+          if (this.routes) {
+            Text(this.deviceStatus()).width('100%').padding({ left: 16 })
+              .fontSize(14).fontColor($r('sys.color.font_secondary'))
+            Column() {
+              this.routeRow(NEAR_FIRST)
+              Divider().margin({ left: 18, right: 18 }).opacity(0.35)
+              this.routeRow(LAN_FIRST)
+              Divider().margin({ left: 18, right: 18 }).opacity(0.35)
+              this.routeRow(NEAR_ONLY)
+              Divider().margin({ left: 18, right: 18 }).opacity(0.35)
+              this.routeRow(LAN_ONLY)
+            }.width('100%').borderRadius(22).backgroundColor($r('sys.color.comp_background_primary'))
+          } else if (this.edit) {
             Column() {
               this.voiceOption(BAILIAN_ASR, '阿里云百炼', '千问 3.1 ASR Flash · 北京')
               Divider().margin({ left: 18, right: 18 }).opacity(0.35)
@@ -646,7 +739,7 @@ export struct WatchPanel {
           } else {
             Column() {
               if (this.active || this.remembered) {
-                this.menuRow(this.watchName || '鸿蒙手表', this.active ? '已连接 · ' + this.method : '已配对 · 等待连接', () => host.restore())
+                this.menuRow(this.watchName || '鸿蒙手表', this.deviceStatus(), () => this.openDevice())
                 Divider().margin({ left: 18, right: 18 }).opacity(0.35)
                 this.menuRow('解除配对', '', () => host.forget(), true)
               } else if (this.code) {
@@ -659,24 +752,19 @@ export struct WatchPanel {
                 }.padding(18)
               } else {
                 this.menuRow(this.desktop ? '前置摄像头扫码' : '扫码配对', '扫描手表上的圆码', () => this.connect(true))
-                Divider().margin({ left: 18, right: 18 }).opacity(0.35)
-                this.menuRow('输入配对码', '使用 8 位数字', () => { this.manual = !this.manual; })
-                if (this.manual) {
-                  Row({ space: 8 }) {
-                    TextInput({ placeholder: '8 位配对码', text: this.digits }).type(InputType.Number)
-                      .maxLength(8).onChange(v => { this.digits = v; }).layoutWeight(1)
-                    Button('连接').enabled(!this.busy && this.digits.length === 8).onClick(() => this.connect(false))
-                  }.padding({ left: 14, right: 14, bottom: 14 })
+                if (this.mode !== NEAR_ONLY && this.mode !== LAN_ONLY) {
+                  Divider().margin({ left: 18, right: 18 }).opacity(0.35)
+                  this.menuRow('输入配对码', '使用 8 位数字', () => { this.manual = !this.manual; })
+                  if (this.manual) {
+                    Row({ space: 8 }) {
+                      TextInput({ placeholder: '8 位配对码', text: this.digits }).type(InputType.Number)
+                        .maxLength(8).onChange(v => { this.digits = v; }).layoutWeight(1)
+                      Button('连接').enabled(!this.busy && this.digits.length === 8).onClick(() => this.connect(false))
+                    }.padding({ left: 14, right: 14, bottom: 14 })
+                  }
                 }
               }
             }.width('100%').borderRadius(22).backgroundColor($r('sys.color.comp_background_primary'))
-            Column() {
-              this.routeRow(false, '星闪优先')
-              Divider().margin({ left: 18, right: 18 }).opacity(0.35)
-              this.routeRow(true, '局域网优先')
-            }.width('100%').borderRadius(22).backgroundColor($r('sys.color.comp_background_primary'))
-            Text('仅对本机生效。首选方式不可用时自动尝试其他附近连接。')
-              .width('100%').padding({ left: 16, right: 16 }).fontSize(12).fontColor($r('sys.color.font_secondary'))
             Column() {
               this.menuRow('语音输入', this.voice ? this.savedModel : '配置语音 API', () => {
                 this.chooseVoice(!this.savedUrl ? BAILIAN_ASR :

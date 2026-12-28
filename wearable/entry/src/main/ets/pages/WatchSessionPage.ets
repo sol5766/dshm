@@ -51,7 +51,7 @@ export struct WatchSessionPage {
   private sessionsScroller: Scroller = new Scroller();
 
   private header(): Header {
-    return { title: this.tab.name, subtitle: this.reconnecting ? '正在重连…' : this.tab.sessions.length + (this.tab.id === 'overview' ? ' 个项目' : ' 个会话') };
+    return { title: this.tab.name, subtitle: this.reconnecting ? '正在重连…' : this.tab.sessions.length + ' 个会话' };
   }
 
   aboutToAppear(): void {
@@ -62,11 +62,11 @@ export struct WatchSessionPage {
   aboutToDisappear(): void { this.sessionsHeader?.dispose(); }
 
   private sessionCaption(item: Session): string {
-    if (item.count !== undefined) return item.count + ' 个会话' + (item.running ? ' · 执行中' : '');
-    if (item.running) return 'DSHM · 执行中';
-    if (!item.updatedAt) return 'DSHM';
+    const label = item.project || 'DSHM';
+    if (item.running) return label + ' · 执行中';
+    if (!item.updatedAt) return label;
     const date = new Date(item.updatedAt);
-    return 'DSHM · ' + (date.getMonth()+1) + '/' + date.getDate() + ' ' +
+    return label + ' · ' + (date.getMonth()+1) + '/' + date.getDate() + ' ' +
       date.getHours() + ':' + date.getMinutes().toString().padStart(2, '0');
   }
 
@@ -92,6 +92,7 @@ export struct WatchSessionPage {
                   .textAlign(TextAlign.Start)
                 Text(this.sessionCaption(cell.item))
                   .fontSize(10)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .fontColor(cell.item.running ? ACCENT_GREEN : TEXT_SECONDARY)
                   .maxLines(1)
                   .width('100%')
@@ -108,11 +109,11 @@ export struct WatchSessionPage {
               })
               .smartGestureShortcut({ enabled: this.active, selectable: this.active })
             }
-          }).key((chat: Session) => chat.id + '/' + chat.title + '/' + chat.count + '/' + chat.running + '/' + chat.updatedAt)
+          }).key((chat: Session) => chat.id + '/' + chat.title + '/' + chat.project + '/' + chat.running + '/' + chat.updatedAt)
 
           if (this.tab.sessions.length === 0) {
             ArcListItem() {
-              Text(this.busy ? '同步中…' : this.tab.id === 'overview' ? '暂无项目' : '暂无对话')
+              Text(this.busy ? '同步中…' : '暂无对话')
                 .width('78%')
                 .fontSize(11)
                 .fontColor('#94A3B8')

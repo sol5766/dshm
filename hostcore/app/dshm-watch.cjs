@@ -45,7 +45,7 @@ async function dispatch(ctx, config, body) {
   if (body.action === 'list') {
     const { workspaces, ungroupedSessions } = await localOverview(ctx, 4500);
     const summarize = sessions => sessions.filter(s => !s.blank)
-      .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(s => ({ id: s.sessionId, title: (s.title || '未命名会话').slice(0, 60),
         running: s.running, updatedAt: s.updatedAt }));
     const folders = workspaces.map(w => ({
