@@ -65,7 +65,7 @@ export struct WatchVoiceHalo {
       Text(
         this.input.voiceSlideAction === 'cancel'
           ? '松开取消'
-          : (this.input.voiceSlideAction === 'send' ? '松开发送' : '录音中 ' + this.formatSeconds(this.input.recordSeconds))
+          : (this.input.voiceSlideAction === 'send' ? '松开发送' : '松开转文字 ' + this.formatSeconds(this.input.recordSeconds))
       )
         .fontSize(10.5)
         .fontWeight(FontWeight.Medium)

@@ -1,3 +1,4 @@
+import { WatchMessage, WatchPending, unconfirmed, watchTime } from '../remote/WatchDelivery';
 import { Answer, Question, WatchQuestions } from '../components/WatchQuestions';
 import { WatchChatMenu } from '../components/WatchChatMenu';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -29,12 +30,8 @@ class Fields {
   request: string = '';
   response: string = '';
 }
-interface Item {
-  id: string;
-  title: string;
-  text: string;
-}
 interface Reply {
+  requestId?: string;
   reasoningEffort?: string;
   push?: boolean;
   stream: string;
@@ -49,7 +46,7 @@ interface Reply {
   ok: boolean;
   voice: boolean;
   text: string;
-  items: Item[];
+  items: WatchMessage[];
   folders: Folder[];
   running: boolean;
   id: string;
@@ -83,7 +80,9 @@ struct Index {
   private change: number = 0;
   private refreshTimer: number = -1;
   private lastMessage: number = -1;
-  private echo: string = '';
+  private pendingMessages: WatchPending[] = [];
+  private outgoing: string = '';
+  private pendingId: string = '';
   @Local restoring: boolean = true;
   @Local syncing: boolean = false;
   @Local pull: number = 0;
@@ -169,12 +168,21 @@ struct Index {
     }, 60);
   }
 
+  private chatStatus(): string {
+    return this.note || (this.chat.transcribing ? '正在转写…' : this.chat.sending ? '正在发送…' :
+      this.chat.chatRunning ? '正在回复…' : !this.chat.feedRows.length ? (this.busy ? '加载对话…' : '开始对话') : '');
+  }
+
+  private lastChatIndex(): number {
+    return Math.max(0, this.chat.feedRows.length - (this.chatStatus() ? 0 : 1));
+  }
+
   private latest(): void {
     clearTimeout(this.followTimer);
     this.followTimer = setTimeout(() => {
       this.followTimer = -1;
       if (!this.sessionId || !this.following) return;
-      try { this.scroll.scrollToIndex(this.chat.feedRows.length, false, ScrollAlign.CENTER); } catch (_) {}
+      try { this.scroll.scrollToIndex(this.lastChatIndex(), false, ScrollAlign.CENTER); } catch (_) {}
     }, 48);
   }
 
@@ -191,6 +199,11 @@ struct Index {
   private resetFeed(): void {
     clearTimeout(this.refreshTimer);
     this.history = [];
+    this.pendingMessages = [];
+    this.lastMessage = -1;
+    this.outgoing = '';
+    this.pendingId = '';
+    this.direct = false;
     this.stream = '';
     this.lastAssistant = '';
     this.change = 0;
@@ -203,9 +216,12 @@ struct Index {
 
   private renderFeed(): void {
     let rows = this.history;
-    if (this.echo) rows = rows.concat(buildArcFeedRows('pending-' + this.lastMessage, 'user', this.echo, rows.length > 0));
+    for (const item of this.pendingMessages) {
+      rows = rows.concat(buildArcFeedRows(item.id, 'user', item.text, rows.length > 0,
+        item.id === this.pendingId ? '发送中…' : '已送达主机'));
+    }
     if (this.stream && this.stream.trim() !== this.lastAssistant) {
-      rows = rows.concat(buildArcFeedRows('stream-' + this.stream.length, 'assistant', this.stream, rows.length > 0));
+      rows = rows.concat(buildArcFeedRows('stream', 'assistant', this.stream, rows.length > 0, 'DSHM · 回复中'));
     }
     this.chat.feedRows = rows;
     if (this.following && !this.answering) this.latest();
@@ -258,8 +274,6 @@ struct Index {
 
   private open(id: string, name: string, running: boolean): void {
     if (this.busy || this.ordering || !id) return;
-    this.echo = '';
-    this.lastMessage = -1;
     this.resetFeed();
     this.sessionId = id;
     this.title = this.chat.title = name;
@@ -282,12 +296,13 @@ struct Index {
     this.following = true;
     this.retries = 0;
     this.chat.sendText = (text: string) => {
-      if (!this.busy && text.trim()) this.send('send');
+      if (!this.busy && text.trim()) this.sendMessage(text, false);
     };
     this.chat.stopCurrentChat = () => this.send('stop');
     this.chat.beginVoiceRecord = () => { if (!this.busy) this.record(); };
     this.chat.finishVoiceRecord = (action: string) => {
       this.direct = action === 'send';
+      this.chat.voiceSlideAction = 'none';
       this.finish(action !== 'cancel');
     };
     this.send('page');
@@ -318,8 +333,6 @@ struct Index {
     this.pull = 0;
     clearTimeout(this.retry);
     this.chat.pendingModel = undefined;
-    this.echo = '';
-    this.lastMessage = -1;
     this.finish(false);
     clearTimeout(this.timeout);
     clearInterval(this.handshake);
@@ -553,6 +566,29 @@ struct Index {
     if (!this.busy) this.send('models');
   }
 
+  private sendMessage(text: string, fromVoice: boolean): void {
+    if (!text.trim() || this.busy || !this.connected) return;
+    this.direct = fromVoice;
+    this.outgoing = text.trim();
+    this.pendingId = 'pending-' + (++this.seqCounter);
+    this.pendingMessages.push({ id: this.pendingId, text: this.outgoing, after: this.lastMessage, requestId: '' });
+    this.following = true;
+    this.chat.closeComposer();
+    this.renderFeed();
+    this.send('send');
+  }
+
+  private sendFailed(): void {
+    this.pendingMessages = this.pendingMessages.filter(m => m.id !== this.pendingId);
+    this.pendingId = '';
+    if (this.direct) {
+      this.chat.draftText = [this.chat.draftText, this.outgoing].filter(t => !!t).join(' ');
+    }
+    this.outgoing = '';
+    this.direct = false;
+    this.renderFeed();
+  }
+
   private send(action: string, audioData: string = '', model?: DshrcModelOption, effort: string = '', answers: Answer[] = []): void {
     if ((!this.channel && !this.lan?.ready) || (this.busy && this.connected)) return;
     if (this.chat.recording || this.chat.starting) return;
@@ -567,7 +603,7 @@ struct Index {
       this.submitted = cmd.callId = this.callId;
       cmd.answers = answers;
     }
-    if (action === 'send') cmd.text = this.chat.draftText;
+    if (action === 'send') cmd.text = this.outgoing;
     this.action = action;
     this.busy = true;
     this.chat.transcribing = action === 'voice';
@@ -583,6 +619,7 @@ struct Index {
       this.chat.transcribing = false;
       this.chat.sending = false;
       this.chat.selectingModel = false;
+      if (action === 'send') this.sendFailed();
       this.note = action === 'send' ? '发送结果未知，请先刷新' : '请求超时';
     }, 30000);
   }
@@ -628,7 +665,9 @@ struct Index {
       this.chat.pendingModel = undefined;
       if (!this.connected && this.paired) { this.lan?.fail(); return; }
       if (!this.connected) this.leave();
-      this.note = '操作失败，请检查主机';
+      if (this.action === 'send') this.sendFailed();
+      this.note = this.action === 'voice' ? '转写失败，请检查主机语音设置' :
+        this.action === 'send' ? '发送失败，已保留草稿' : '操作失败，请检查主机';
       return;
     }
     clearInterval(this.handshake);
@@ -649,12 +688,13 @@ struct Index {
       this.open(reply.id, '新对话', false);
     } else if (this.action === 'send' || this.action === 'stop') {
       if (this.action === 'send') {
-        this.echo = this.chat.draftText.trim();
-        this.following = true;
+        const item = this.pendingMessages.find(m => m.id === this.pendingId);
+        if (item) item.requestId = reply.requestId || '';
+        if (!this.direct && this.chat.draftText.trim() === this.outgoing) this.chat.draftText = '';
+        this.pendingId = '';
+        this.outgoing = '';
+        this.direct = false;
         this.renderFeed();
-        this.chat.draftText = '';
-        this.chat.closeComposer();
-        this.following = true;
       }
       this.retries = 5;
       this.send('page');
@@ -672,9 +712,12 @@ struct Index {
       this.menu = false;
       this.schedule();
     } else if (this.action === 'voice') {
-      this.chat.draftText += reply.text;
-      this.chat.composerOpen = true;
-      if (this.direct) this.send('send');
+      if (this.direct) {
+        this.sendMessage(reply.text, true);
+      } else {
+        this.chat.draftText = [this.chat.draftText, reply.text].filter(t => !!t).join(' ');
+        this.chat.composerOpen = true;
+      }
     } else if (this.action === 'list') {
       this.chat.hasAsr = reply.voice && canIUse('SystemCapability.Multimedia.Audio.Capturer');
       const current = this.folders[this.deck - 1]?.id;
@@ -686,11 +729,11 @@ struct Index {
       this.chat.hasAsr = reply.voice && canIUse('SystemCapability.Multimedia.Audio.Capturer');
       this.chat.chatRunning = reply.running;
       let rows: WatchArcRow[] = [];
+      this.pendingMessages = unconfirmed(this.pendingMessages, reply.items);
       for (const item of reply.items) {
-        if (item.title === '我' && Number(item.id) > this.lastMessage && item.text.trim() === this.echo) this.echo = '';
         this.lastMessage = Math.max(this.lastMessage, Number(item.id));
         rows = rows.concat(buildArcFeedRows(item.id, item.title === '我' ? 'user' : 'assistant',
-          item.text, rows.length > 0));
+          item.text, rows.length > 0, item.title + watchTime(item.time)));
       }
       this.history = rows;
       const last = reply.items[reply.items.length - 1];
@@ -729,7 +772,7 @@ struct Index {
       if (cap !== this.recorder) return;
       this.chat.recording = true;
       this.tick = setInterval(() => { this.chat.recordSeconds++; }, 1000);
-      this.stopTimer = setTimeout(() => this.finish(true), 8000);
+      this.stopTimer = setTimeout(() => this.chat.finishVoiceRecord(this.chat.voiceSlideAction), 8000);
     } catch (_) {
       this.finish(false);
       this.note = '麦克风不可用';
@@ -913,17 +956,20 @@ struct Index {
   @Builder
   conversation() {
     Stack({ alignContent: Alignment.Bottom }) {
-      ArcList({ scroller: this.scroll }) {
-        Repeat(this.chat.feedRows).each((cell: RepeatItem<WatchArcRow>) => {
-          ArcListItem() { buildWatchMessageRow(cell.item) }
-        }).key((row: WatchArcRow) => row.id)
-        ArcListItem() {
-          Text(this.note || (this.chat.chatRunning ? '执行中…' : (!this.chat.feedRows.length ? '开始对话' : '')))
-            .fontSize(11).fontColor(this.note ? '#FCA5A5' : '#94A3B8')
+      ArcList({ initialIndex: this.lastChatIndex(), scroller: this.scroll }) {
+        ForEach(this.chat.feedRows, (row: WatchArcRow) => {
+          ArcListItem() { buildWatchMessageRow(row) }
+        }, (row: WatchArcRow) => row.id.startsWith('stream:') ? JSON.stringify(row) : row.id + ':' + (row.timeText || '') + ':' + row.gapBefore)
+        if (this.chatStatus()) {
+          ArcListItem() {
+            Text(this.chatStatus()).width('84%').textAlign(TextAlign.Start)
+              .fontSize(11.5).fontColor(this.note ? '#FCA5A5' : '#94A3B8')
+          }
         }
       }.id('watch_chat_arclist').space(LengthMetrics.vp(1)).width('100%').height('100%')
+        .onAppear(() => this.latest())
         .onScrollIndex((_start: number, _end: number, center: number) => {
-          if (this.followTimer === -1 && center >= 0) this.setFollowing(center >= this.chat.feedRows.length - 1);
+          if (this.followTimer === -1 && center >= 0) this.setFollowing(center >= this.lastChatIndex());
         })
         .enableScrollInteraction(!this.chat.recording && !this.menu)
         .scrollBar(BarState.Off).fadingEdge(false).focusable(true).focusOnTouch(true).defaultFocus(true)
@@ -931,7 +977,7 @@ struct Index {
       Column({ space: 1 }) {
         Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.folders[this.deck-1]?.name + ' ▾').fontSize(10.5).width('72%').fontColor('#94A3B8')
+        Text((this.folders[this.deck-1]?.name || '项目') + ' · ' + (this.names[this.slot] || '主机') + ' ▾').fontSize(10.5).width('72%').fontColor('#94A3B8')
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').height(48).padding({ top: 14 }).position({ x: 0, y: 0 })
         .linearGradient({ direction: GradientDirection.Bottom,

@@ -113,24 +113,37 @@ async function dispatch(ctx, config, body) {
     return { stopped: true };
   }
   if (body.action === 'send' && typeof body.text === 'string' && body.text.trim() && body.text.length <= 4000) {
-    const result = await sc.prompt({ sessionId, requestId: 'watch-' + crypto.randomUUID(),
+    const requestId = 'watch-' + crypto.randomUUID();
+    const result = await sc.prompt({ sessionId, requestId,
       mode: 'queue', content: [{ type: 'text', text: body.text.trim() }] }, signal);
     if (result?.accepted === false) throw Error();
-    return { sent: true };
+    return { sent: true, requestId };
   }
   if (body.action !== 'page') throw Error();
   // Omit throughSeq to use the controller's observed end. -1 selects empty history.
   const page = await sc.page({ address: { kind: 'session', sessionId }, maxMessages: 30 }, signal);
   const items = [];
+  // History pages may overlap or arrive newest first. Sequence is scoped to the session.
+  const events = new Map();
   for (const { event } of page.records) {
+    if (Number.isSafeInteger(event?.seq)) events.set(event.seq, event);
+  }
+  let running = false;
+  for (const event of [...events.values()].sort((a,b) => a.seq - b.seq)) {
+    if (event.type === 'turn/start' || event.type === 'turn/end') running = event.type === 'turn/start';
     if (!['user/message', 'assistant/message'].includes(event?.type)) continue;
     if (event.data?.source?.kind === 'user-question-reply') continue;
     const blocks = event.data?.message?.content ?? event.data?.content;
-    const text = Array.isArray(blocks) ? blocks.filter(b => b.type === 'text').map(b => b.text).join('\n') : '';
-    if (text) items.push({ id: String(event.seq), time: event.time, title: event.type === 'user/message' ? '我' : 'DSHM', text: text.slice(0, 4000) });
+    const raw = Array.isArray(blocks) ? blocks.filter(b => b.type === 'text').map(b => b.text).join('\n') : '';
+    const text = event.type === 'user/message' ? visibleUserText(raw) : raw;
+    if (!text) continue;
+    const rpcId = event.type === 'user/message' ? event.data?.source?.rpcId : undefined;
+    const requestId = typeof rpcId === 'string' && /^watch-[a-f0-9-]{36}$/.test(rpcId) ? rpcId : undefined;
+    const time = typeof event.time === 'number' ? event.time : Date.parse(event.time);
+    items.push({ id: String(event.seq), time: Number.isFinite(time) ? time : 0, requestId,
+      title: event.type === 'user/message' ? '我' : 'DSHM', text: text.slice(0, 4000) });
   }
-  const lastTurn = page.records.map(r => r.event?.type).filter(t => t === 'turn/start' || t === 'turn/end').at(-1);
-  return { items: items.slice(-12), running: lastTurn === 'turn/start', voice: !!config };
+  return { items: items.slice(-12), running, voice: !!config };
 }
 
 async function read(req, limit) {
@@ -263,7 +276,7 @@ function watchEvents(ctx) {
           } else continue;
         } else if (item.type === 'event') {
           const type = item.event.type;
-          if (type === 'assistant/message' || type === 'turn/end') text = '';
+          if (type === 'user/message' || type === 'assistant/message' || type === 'turn/end') text = '';
           change++;
         } else continue;
         feed.notify();
@@ -325,3 +338,10 @@ function registerWatch(ctx, home) {
   });
 }
 module.exports = { registerWatch };
+
+// HMOS-Remote injected.ts: remove host context before truncating the watch history.
+function visibleUserText(raw) {
+  const text = raw.replace(/<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-caveat|task-notification)(?=[>\s])[\s\S]*?(?:<\/\1>|$)/g, '').trim();
+  return text.startsWith('Current runtime context. This snapshot supersedes') ||
+    text.startsWith('Time sampled while preparing turn') ? '' : text;
+}

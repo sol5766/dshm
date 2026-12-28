@@ -34,8 +34,12 @@ export function buildWatchMessageRow(row: WatchArcRow) {
         .lineHeight(18)
         .fontColor('#EFF6FF')
         .textAlign(TextAlign.Start)
-        .padding({ left: 11, right: 11, top: 6, bottom: 6 })
-        .borderRadius(14)
+        .padding({ left: 11, right: 11, top: row.isFirstOfBlock ? 6 : 0, bottom: row.isLastOfBlock ? 6 : 0 })
+        .width(row.isFirstOfBlock && row.isLastOfBlock ? 'auto' : '86%')
+        .borderRadius({
+          topLeft: row.isFirstOfBlock ? 14 : 0, topRight: row.isFirstOfBlock ? 14 : 0,
+          bottomLeft: row.isLastOfBlock ? 14 : 0, bottomRight: row.isLastOfBlock ? 14 : 0
+        })
         .backgroundColor('#172554')
         .constraintSize({ maxWidth: '86%' })
       if (row.timeText) {

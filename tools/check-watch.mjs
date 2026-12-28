@@ -1,4 +1,6 @@
 // node --experimental-strip-types tools/check-watch.mjs
+import { buildArcFeedRows } from '../wearable/entry/src/main/ets/remote/WatchMarkdown.ts';
+import { unconfirmed, voiceGesture, watchTime } from '../wearable/entry/src/main/ets/remote/WatchDelivery.ts';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
@@ -80,9 +82,75 @@ try {
   assert.equal(watchPreviewSlot(1,0,1),0);
   assert.equal((await call('create',{id:moved[0].id})).id, 'new');
   assert.deepEqual(created,{workspaceId:'b'});
-  await call('send',{id:'new',text:'hello'});
+  const firstSend = await call('send',{id:'new',text:'hello'});
+  assert.equal(firstSend.requestId,prompted.requestId);
   assert.equal(prompted.sessionId,'new');
   assert.deepEqual((await call('page',{id:'new'})).items.map(i=>i.text),['hello','world']);
+  const secondSend = await call('send',{id:'new',text:'hello'});
+  assert.notEqual(firstSend.requestId,secondSend.requestId);
+  const user = (seq, rpcId) => ({event:{seq,type:'user/message',time:1700000000000,
+    data:{source:{kind:'user',rpcId},content:[{type:'text',text:'hello'}]}}});
+  const originalPage = sc.page;
+  sc.page = () => ({records:[
+    {event:{seq:12,type:'turn/end'}},user(10,secondSend.requestId),user(2,firstSend.requestId),
+    {event:{seq:9,type:'assistant/message',data:{message:{content:[{type:'text',text:'world'}]}}}},
+    user(2,firstSend.requestId), {event:{seq:3,type:'turn/start'}}
+  ]});
+  const history = await call('page',{id:'new'});
+  assert.deepEqual(history.items.map(x=>x.id),['2','9','10']);
+  assert.equal(history.running,false);
+  const pendingSends = [firstSend,secondSend].map(({requestId})=>({requestId,text:'hello',after:1}));
+  assert.deepEqual(unconfirmed(pendingSends,[history.items[2]]),[pendingSends[0]]);
+  assert.deepEqual(unconfirmed(pendingSends,history.items),[]);
+  assert.match(watchTime(history.items[0].time),/ · [0-9]{2}:[0-9]{2}/);
+  assert.equal(voiceGesture(1,1),'none');
+  assert.equal(voiceGesture(0,50),'none');
+  assert.equal(voiceGesture(38,42),'send');
+  assert.equal(voiceGesture(-38,42),'cancel');
+  const message = (seq,text) => ({event:{seq,type:'user/message',data:{content:[{type:'text',text}]}}});
+  sc.page = () => ({records:[
+    message(1,'问题<system-reminder>' + 'x'.repeat(4200) + '</system-reminder>正文'),
+    message(2,'保留<system-reminder id="1">截断'),
+    message(3,'Time sampled while preparing turn ...'),
+    ...Array.from({length:14},(_,i)=>message(i+4,'<system-reminder>timezone</system-reminder>'))
+  ]});
+  assert.deepEqual((await call('page',{id:'new'})).items.map(x=>x.text),['问题正文','保留']);
+  const long = '一二三四五六七八九十😀'.repeat(5);
+  const rows = buildArcFeedRows('test','user',long,true,'我 · 08:00');
+  assert.ok(rows.length > 1);
+  assert.equal(new Set(rows.map(r=>r.id)).size,rows.length);
+  assert.equal(rows.map(r=>r.plainText).join(''),long);
+  assert.ok(rows.every(r=>!/[\uD800-\uDFFF]/u.test(r.plainText)));
+  assert.deepEqual(rows.filter(r=>r.timeText),[rows.at(-1)]);
+  sc.page = originalPage;
+
+  // Run the actual ArkTS reply handler against a local channel with no microphone or network.
+  const pageSource = readFileSync(new URL('../wearable/entry/src/main/ets/pages/Index.ets', import.meta.url),'utf8');
+  const methods = pageSource.slice(pageSource.indexOf('  private sendMessage('),pageSource.indexOf('  private async record('));
+  const watch = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+methods+' }'), {
+      Command: class {}, companion: {}, clearInterval() {}, clearTimeout() {}, setTimeout() { return 1; }
+    });
+  for (const direct of [false,true]) {
+    let opened = false;
+    Object.assign(watch,{action:'voice',direct,busy:true,connected:true,seq:3,seqCounter:3,sessionId:'new',
+      pendingMessages:[],channel:{},renderFeed(){},chat:{ draftText:'原稿',closeComposer(){},
+        set composerOpen(open){opened = open;} }});
+    watch.receive(JSON.stringify({ok:true,seq:3,text:'语音'}));
+    assert.equal(opened,!direct);
+    if (direct) {
+      const sent = JSON.parse(watch.channel.request);
+      assert.equal(sent.action,'send');
+      assert.equal(sent.text,'语音');
+      assert.equal(watch.pendingMessages[0].text,'语音');
+      watch.receive(JSON.stringify({ok:true,seq:sent.seq,requestId:firstSend.requestId}));
+      assert.equal(watch.pendingMessages[0].requestId,firstSend.requestId);
+      assert.equal(watch.chat.draftText,'原稿');
+    } else {
+      assert.equal(watch.chat.draftText,'原稿 语音');
+      assert.equal(watch.channel.request,undefined);
+    }
+  }
   await call('stop',{id:'new'});
   assert.equal(cancelled.sessionId,'new');
   await call('voice',{audio:'AAA='},400);

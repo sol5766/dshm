@@ -1,3 +1,4 @@
+import { voiceGesture } from '../remote/WatchDelivery';
 import { BG_BLACK } from '../components/WatchColors';
 import { WatchConversation } from '../remote/WatchConversation';
 import { WatchHaptics } from '../remote/WatchHaptics';
@@ -35,10 +36,7 @@ export struct WatchReplyBar {
     const curY = event.touches[0].windowY;
     const dy = this.voiceStartY - curY;
     const dx = curX - this.voiceStartX;
-    let nextAction: string = 'none';
-    if (dx < -22 || (dy > 24 && dx < -10)) nextAction = 'cancel';
-    else if (dx > 22 || (dy > 24 && dx > 10)) nextAction = 'send';
-    else if (dy > 32) nextAction = this.chat.voiceSlideAction === 'send' ? 'send' : 'cancel';
+    const nextAction = voiceGesture(dx, dy);
     if (nextAction !== this.chat.voiceSlideAction) {
       this.getUIContext().animateTo({ duration: 150, curve: Curve.EaseOut }, () => {
         this.chat.voiceSlideAction = nextAction;

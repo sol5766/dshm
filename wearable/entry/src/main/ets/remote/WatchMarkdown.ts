@@ -635,7 +635,7 @@ function wrapSpansToLines(spans: MdSpan[], maxUnits: number): MdSpan[][] {
 
   for (let sIdx = 0; sIdx < spans.length; sIdx++) {
     const sp = spans[sIdx];
-    const txt = sp.text;
+    const txt = Array.from(sp.text);
     for (let i = 0; i < txt.length; i++) {
       const ch = txt[i];
       if (ch === '\n') {
@@ -665,20 +665,24 @@ export function buildArcFeedRows(
   const rows: WatchArcRow[] = [];
   if (lineKind === 'user') {
     const clean = cleanLatexInText(rawText.trim());
-    rows.push({
-      id: lineId + ':u',
-      isUser: true,
-      isError: false,
-      kind: 'paragraph',
-      level: 0,
-      marker: '',
-      spans: [],
-      plainText: clean,
-      timeText: timeText,
-      isFirstOfBlock: true,
-      isLastOfBlock: true,
-      gapBefore: prevLineExists ? 10 : 4
-    });
+    const lines = wrapSpansToLines([{ text: clean, bold: false, italic: false, code: false, link: false }], 21);
+    for (let i = 0; i < lines.length; i++) {
+      const last = i === lines.length - 1;
+      rows.push({
+        id: lineId + ':u' + i,
+        isUser: true,
+        isError: false,
+        kind: 'paragraph',
+        level: 0,
+        marker: '',
+        spans: [],
+        plainText: lines[i][0].text,
+        timeText: last ? timeText : '',
+        isFirstOfBlock: i === 0,
+        isLastOfBlock: last,
+        gapBefore: i === 0 ? (prevLineExists ? 10 : 4) : 0
+      });
+    }
     return rows;
   }
 

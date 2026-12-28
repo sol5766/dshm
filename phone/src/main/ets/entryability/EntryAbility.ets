@@ -2622,10 +2622,11 @@ export default class EntryAbility extends UIAbility {
     return AppStorage.get<boolean>(KEY_ACCOUNT_BROWSER_LOGIN) === true;
   }
 
-  /** 手持档是否需要保活：有在跑的任务，或正在等待系统浏览器登录回调。 */
+  /** 手持档是否需要保活：有在跑的任务、已授权的手表连接或系统浏览器登录回调。 */
   private handheldKeepAliveWanted(): boolean | undefined {
     const taskRunning: boolean | undefined = this.readCardStateRunning();
-    if (this.accountBrowserLoginPending()) {
+    if (this.accountBrowserLoginPending() ||
+      (BackgroundTransfer.enabled() && AppStorage.get<boolean>('dshmWatchConnected') === true)) {
       return true;
     }
     return taskRunning;

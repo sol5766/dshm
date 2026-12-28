@@ -83,6 +83,7 @@ class WatchHost {
   private publish(): void {
     const summary = this.approved ? this.device + ' · ' + this.transport :
       this.remembered ? (this.device || '已配对') + ' · 等待连接' : '配对与语音输入';
+    AppStorage.setOrCreate<boolean>('dshmWatchConnected', this.approved);
     AppStorage.setOrCreate<string>('dshmWatchSummary', summary);
     this.changed();
   }

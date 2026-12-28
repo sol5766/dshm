@@ -79,11 +79,18 @@ Object.assign(ability, {
   reconcileHandheldKeepAlive: value => observations.push(value),
 });
 env.writeAppLifecycle = () => {};
+store.set('dshmWatchConnected', true);
 ability.onBackground();
 assert.equal(timers.size, 0);
 assert.deepEqual(observations, []);
 row().props.onClick();
 dialog.secondaryButton.action();
+ability.onBackground();
+assert.equal(observations.pop(), true, 'idle session with a connected watch still transfers data');
+store.set('dshmWatchConnected', false);
+timers.get(1500)();
+assert.equal(observations.pop(), false, 'disconnected watch releases background transfer');
+ability.stopCardStateWatch();
 ability.onBackground();
 assert.deepEqual(observations, [false]);
 running = true;
