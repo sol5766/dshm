@@ -98,9 +98,20 @@ export struct FolderOrder {
     this.scrollX = edge ? offset * 0.22 : offset;
   }
 
-  private endPan(cancelled: boolean): void {
-    if (this.from >= 0) this.finish(cancelled);
+  private endPan(cancelled: boolean, offset: number = 0): void {
+    if (this.from >= 0) {
+      this.finish(cancelled);
+      return;
+    }
     if (!this.browsing) return;
+    // Use raw displacement, before the carousel applies its edge resistance.
+    if (!cancelled && this.center === 0 && offset >= 32) {
+      this.browsing = false;
+      this.scrollX = 0;
+      WatchHaptics.tap();
+      this.done();
+      return;
+    }
     if (!cancelled) {
       const next = watchBrowseIndex(this.center, this.scrollX, this.folders.length, STEP);
       if (next !== this.center) WatchHaptics.tap();
@@ -199,7 +210,7 @@ export struct FolderOrder {
     .priorityGesture(PanGesture({ direction: PanDirection.Horizontal, distance: 5 })
       .onActionStart((event: GestureEvent) => this.pan(event.offsetX))
       .onActionUpdate((event: GestureEvent) => this.pan(event.offsetX))
-      .onActionEnd(() => this.endPan(false))
+      .onActionEnd((event: GestureEvent) => this.endPan(false, event.offsetX))
       .onActionCancel(() => this.endPan(true)))
     .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 1.15, y: 1.15 }))
       .animation({ duration: 200, curve: Curve.EaseOut }))

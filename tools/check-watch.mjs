@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerWatch } from '../hostcore/app/dshm-watch.cjs';
-import { orderedFolders, moveFolder, watchDropIndex, watchPreviewSlot } from '../wearable/entry/src/main/ets/remote/Folder.ts';
+import { orderedFolders, watchBrowseIndex, moveFolder, watchDropIndex, watchPreviewSlot } from '../wearable/entry/src/main/ets/remote/Folder.ts';
 
 const home = mkdtempSync(join(tmpdir(), 'watch-'));
 const token = 'test-only';
@@ -261,6 +261,25 @@ try {
   assert.equal(restart.history(0,'s').length,0);
   assert.equal(restart.directory(0).length,0);
   assert.equal(restart.history(1,'s')[0].text,'其他主机');
+  const orderSource = readFileSync(new URL('../wearable/entry/src/main/ets/pages/FolderOrder.ets',import.meta.url),'utf8');
+  const pan = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+orderSource.slice(
+      orderSource.indexOf('  private pan('),orderSource.indexOf('  private begin('))+' }'),
+    {watchBrowseIndex,STEP:76,WatchHaptics:{tap(){}}});
+  let exits=0, drops=0;
+  Object.assign(pan,{center:1,from:-1,folders:[{},{}],cancelHold(){},snapCrown(){},done(){exits++;},
+    finish(){drops++;},update(){}});
+  pan.pan(90); pan.endPan(false,90);
+  assert.equal(pan.center,0);
+  assert.equal(exits,0);
+  pan.pan(20); pan.endPan(false,20);
+  pan.pan(90); pan.endPan(true);
+  assert.equal(exits,0);
+  pan.pan(90); pan.endPan(false,90);
+  assert.equal(exits,1);
+  pan.from=0; pan.pan(90); pan.endPan(false,90);
+  assert.equal(drops,1);
+  assert.equal(exits,1);
   const lan = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchLan.ets', import.meta.url), 'utf8');
   const privateIp = (await import('node:vm')).runInNewContext(
     '(' + (await import('node:module')).stripTypeScriptTypes(lan.slice(lan.indexOf('function privateIp'), lan.indexOf('function wifiIp'))) + ')');

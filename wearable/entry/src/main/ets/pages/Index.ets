@@ -159,7 +159,7 @@ struct Index {
     if (this.answering) { this.answering = false; return true; }
     if (this.devices && (this.connected || this.folders.length)) { this.devices = false; return true; }
     if (this.code && this.names.length) { this.leave(); this.devices = true; return true; }
-    if (this.ordering) { this.ordering = false; this.focus('watch_sessions_arclist'); return true; }
+    if (this.ordering) { this.closeOrder(); return true; }
     if (this.chat.recording || this.chat.starting) { this.finish(false); return true; }
     if (this.chat.pendingModel) { this.chat.pendingModel = undefined; return true; }
     if (this.menu) { this.menu = false; return true; }
@@ -372,8 +372,13 @@ struct Index {
     } catch (_) { this.note = '排序保存失败'; }
   }
 
+  private closeOrder(): void {
+    this.ordering = false;
+    this.focus(this.deck === 0 ? 'watch_settings_arclist' : 'watch_sessions_arclist');
+  }
+
   private sortFolders(): void {
-    if (this.busy || this.deck === 0) return;
+    if (this.busy || !this.folders.length) return;
     WatchHaptics.tap();
     this.ordering = true;
     this.focus('watch_folders_arclist');
@@ -911,7 +916,7 @@ struct Index {
       hosts: this.hosts(), activeHostId: this.slot, selected: this.devices || this.deck === 0,
       connected: this.connected, pairBusy: this.busy,
       switchHost: (i: number) => this.chooseHost(i),
-      openOrder: () => { this.devices = false; this.deck = 1; this.sortFolders(); },
+      openOrder: () => { this.devices = false; this.sortFolders(); },
       openShare: () => this.addDevice(),
       removeCurrent: () => this.unpair(this.slot)
     })
@@ -962,7 +967,7 @@ struct Index {
         })
       }).key((folder: Folder) => folder.id)
     }.index(this.deck).loop(false).disableSwipe(this.ordering)
-      .priorityGesture(LongPressGesture({ duration: 480, repeat: false }).onAction(() => this.sortFolders()))
+      .priorityGesture(LongPressGesture({ duration: 480, repeat: false }).onAction(() => { if (this.deck > 0) this.sortFolders(); }))
       .indicator(this.deck === 0 ? false : new DotIndicator()
         .itemWidth(4).itemHeight(4).selectedItemWidth(10).selectedItemHeight(4)
         .color('#44FFFFFF').selectedColor('#38BDF8').bottom(8).maxDisplayCount(7))
@@ -978,7 +983,7 @@ struct Index {
     if (this.ordering) {
       FolderOrder({ initialId: this.folders[this.deck - 1]?.id, folders: this.folders,
         move: (id: string, delta: number) => this.move(id, delta),
-        done: () => { this.ordering = false; this.focus('watch_sessions_arclist'); }
+        done: () => this.closeOrder()
       })
     }
     if (this.note) {
