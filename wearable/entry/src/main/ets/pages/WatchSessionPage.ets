@@ -51,7 +51,7 @@ export struct WatchSessionPage {
   private sessionsScroller: Scroller = new Scroller();
 
   private header(): Header {
-    return { title: this.tab.name, subtitle: this.reconnecting ? '正在重连…' : this.tab.sessions.length + ' 个会话' };
+    return { title: this.tab.name, subtitle: this.reconnecting ? '正在重连…' : this.tab.sessions.length + (this.tab.id === 'overview' ? ' 个项目' : ' 个会话') };
   }
 
   aboutToAppear(): void {
@@ -62,6 +62,7 @@ export struct WatchSessionPage {
   aboutToDisappear(): void { this.sessionsHeader?.dispose(); }
 
   private sessionCaption(item: Session): string {
+    if (item.count !== undefined) return item.count + ' 个会话' + (item.running ? ' · 执行中' : '');
     if (item.running) return 'DSHM · 执行中';
     if (!item.updatedAt) return 'DSHM';
     const date = new Date(item.updatedAt);
@@ -107,11 +108,11 @@ export struct WatchSessionPage {
               })
               .smartGestureShortcut({ enabled: this.active, selectable: this.active })
             }
-          }).key((chat: Session) => chat.id)
+          }).key((chat: Session) => chat.id + '/' + chat.title + '/' + chat.count + '/' + chat.running + '/' + chat.updatedAt)
 
           if (this.tab.sessions.length === 0) {
             ArcListItem() {
-              Text(this.busy ? '同步中…' : '暂无对话')
+              Text(this.busy ? '同步中…' : this.tab.id === 'overview' ? '暂无项目' : '暂无对话')
                 .width('78%')
                 .fontSize(11)
                 .fontColor('#94A3B8')
@@ -158,38 +159,40 @@ export struct WatchSessionPage {
           this.refresh();
         })
 
-      // 顶部柔和渐变淡出层：不拦截触摸，让上滑的标题和卡片自然融入顶弧，消除硬切线
-      Column()
-        .width('100%')
-        .height(58)
-        .linearGradient({
-          direction: GradientDirection.Bottom,
-          colors: [['#EB000000', 0.0], ['#B3000000', 0.45], ['#00000000', 1.0]]
-        })
-        .hitTestBehavior(HitTestMode.None)
+      if (this.tab.id !== 'overview') {
+        // 顶部柔和渐变淡出层：不拦截触摸，让上滑的标题和卡片自然融入顶弧，消除硬切线
+        Column()
+          .width('100%')
+          .height(58)
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [['#EB000000', 0.0], ['#B3000000', 0.45], ['#00000000', 1.0]]
+          })
+          .hitTestBehavior(HitTestMode.None)
 
-      // 顶部左右分裂圆角弓形按钮：左半边切换项目，右半边新建对话（不挂智慧手势焦点，避免矩形白框闪烁）
-      Row() {
-        Image($r('app.media.ic_arc_left_projects'))
-          .id(this.active ? 'watch_projects' : 'projects_' + this.tab.id).accessibilityText('项目排序')
-          .width('50%')
-          .height('72px')
-          .objectFit(ImageFit.Contain)
-          .onClick(() => {
-            this.order();
-          })
-        Image($r('app.media.ic_arc_right_plus_dshm'))
-          .id(this.active ? 'watch_new_session' : 'new_' + this.tab.id).accessibilityText('新建对话')
-          .opacity(!this.busy ? 1 : 0.5)
-          .width('50%')
-          .height('72px')
-          .objectFit(ImageFit.Contain)
-          .onClick(() => {
-            this.createChat();
-          })
+        // 顶部左右分裂圆角弓形按钮：左半边切换项目，右半边新建对话（不挂智慧手势焦点，避免矩形白框闪烁）
+        Row() {
+          Image($r('app.media.ic_arc_left_projects'))
+            .id(this.active ? 'watch_projects' : 'projects_' + this.tab.id).accessibilityText('项目排序')
+            .width('50%')
+            .height('72px')
+            .objectFit(ImageFit.Contain)
+            .onClick(() => {
+              this.order();
+            })
+          Image($r('app.media.ic_arc_right_plus_dshm'))
+            .id(this.active ? 'watch_new_session' : 'new_' + this.tab.id).accessibilityText('新建对话')
+            .opacity(!this.busy ? 1 : 0.5)
+            .width('50%')
+            .height('72px')
+            .objectFit(ImageFit.Contain)
+            .onClick(() => {
+              this.createChat();
+            })
+        }
+        .width('100%')
+        .height('72px')
       }
-      .width('100%')
-      .height('72px')
     }
     .width('100%')
     .height('100%')

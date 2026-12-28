@@ -280,6 +280,31 @@ try {
   pan.from=0; pan.pan(90); pan.endPan(false,90);
   assert.equal(drops,1);
   assert.equal(exits,1);
+  {
+    const link = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchNear.ets', import.meta.url), 'utf8');
+    assert.equal(link, readFileSync(new URL('../platform/src/main/ets/voice/WatchNear.ets', import.meta.url), 'utf8'));
+    const packets = [];
+    const platform = { sdkApiVersion: 24 };
+    const source = link.replace(/^import .*$/gm, '').replace('export const near', 'const near');
+    const channel = (await import('node:vm')).runInNewContext(
+      (await import('node:module')).stripTypeScriptTypes(source + '\nnear'), {
+        deviceInfo: platform, utf8Encode: s => new Uint8Array(Buffer.from(s)),
+        dataTransfer: { writeData: async ({data}) => packets.push(Buffer.from(data).toString()) }
+      });
+    assert.equal(await channel.find({}, 'test', '?nonce'), '');
+    channel.peers.set('peer', 96);
+    const frame = 'x'.repeat(300) + '\n';
+    await channel.send('peer', 'test', frame);
+    assert.equal(packets.map(p => p.slice(5)).join(''), frame);
+    assert.ok(packets.every(p => p.startsWith('test:') && p.length <= 96));
+    packets.length = 0;
+    platform.deviceType = 'wearable';
+    channel.peers.set('peer', 32736);
+    await channel.send('peer', 'test', frame);
+    assert.deepEqual(packets.map(p => p.length), [128, 128, 60]);
+    assert.equal(packets.map(p => p.slice(5)).join(''), frame);
+    await assert.rejects(channel.send('missing', 'test', frame));
+  }
   const lan = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchLan.ets', import.meta.url), 'utf8');
   const privateIp = (await import('node:vm')).runInNewContext(
     '(' + (await import('node:module')).stripTypeScriptTypes(lan.slice(lan.indexOf('function privateIp'), lan.indexOf('function wifiIp'))) + ')');
@@ -293,7 +318,7 @@ try {
   const dialSource = lan.slice(lan.indexOf('  private async dial('),lan.indexOf('  private attach('));
   const fast = (await import('node:vm')).runInNewContext(
     (await import('node:module')).stripTypeScriptTypes('new class { '+dialSource+' }'),{
-      privateIp, PORT:39665, base64UrlDecode:()=>new Uint8Array(32), randomBytes:n=>n,
+      near: {find: async () => {dialed.push('near'); return '';}}, privateIp, PORT:39665, base64UrlDecode:()=>new Uint8Array(32), randomBytes:n=>n,
       base64UrlEncode:String, companion:{find:()=>new Promise(()=>{})},
       socket:{constructTCPSocketInstance:()=>({async bind(){}, async connect(o){dialed.push(o.address.address);}})}
     });
@@ -304,7 +329,9 @@ try {
   assert.equal(fast.sent,fast.challenge);
   assert.equal(fast.ready,undefined);
   assert.equal(await fast.dial('8.8.8.8',0,650),undefined);
-  assert.deepEqual(dialed,['192.168.43.8']);
+  await fast.connect('192.168.43.7','test',0,{},{},true);
+  await fast.connect('192.168.43.6','test',0,{},{},false);
+  assert.deepEqual(dialed,['192.168.43.8','192.168.43.7','near','192.168.43.6']);
   console.log('Watch: cache persistence and host isolation, model selection, LAN bounds, folder grouping, reorder, session control, local isolation and mock ASR passed');
 } finally {
   globalThis.fetch = originalFetch;

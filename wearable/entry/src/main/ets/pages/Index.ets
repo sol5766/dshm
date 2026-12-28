@@ -293,11 +293,11 @@ struct Index {
   }
 
   private showFolders(folders: Folder[]): void {
-    const current = this.folders[this.deck - 1]?.id || this.prefs?.getSync('project-' + this.slot, '') as string;
+    const current = this.folders[this.deck - 2]?.id;
     let ids: string[] = [];
     try { ids = JSON.parse(this.prefs?.getSync('folderOrder-' + this.slot, '[]') as string) as string[]; } catch (_) {}
     this.folders = orderedFolders(folders, ids);
-    if (this.deck !== 0) this.deck = Math.max(1, this.folders.findIndex(f => f.id === current) + 1);
+    if (this.deck > 1) this.deck = this.folders.findIndex(f => f.id === current) + 2;
   }
 
   private showHistory(items: WatchMessage[]): void {
@@ -319,11 +319,6 @@ struct Index {
     if ((this.busy && this.action !== 'list') || this.ordering || !id || this.sessionId) return;
     this.resetFeed();
     this.sessionId = id;
-    const folder = this.folders[this.deck - 1];
-    if (folder) {
-      this.prefs?.putSync('project-' + this.slot, folder.id);
-      this.prefs?.flush().catch(() => {});
-    }
     this.title = this.chat.title = name;
     this.chat.modelChoices = [];
     this.chat.activeModel = '';
@@ -363,9 +358,9 @@ struct Index {
   }
 
   private move(id: string, delta: number): void {
-    const current = this.folders[this.deck - 1]?.id;
+    const current = this.folders[this.deck - 2]?.id;
     this.folders = moveFolder(this.folders, id, delta);
-    this.deck = this.folders.findIndex(f => f.id === current) + 1;
+    if (this.deck > 1) this.deck = this.folders.findIndex(f => f.id === current) + 2;
     try {
       this.prefs?.putSync('folderOrder-' + this.slot, JSON.stringify(this.folders.map(f => f.id)));
       this.prefs?.flush().catch(() => { this.note = '排序保存失败'; });
@@ -534,6 +529,7 @@ struct Index {
     };
     lane.lost = (): void => {
       if (this.stopped) return;
+      if (this.lanes.get(i) !== lane && this.lan !== lane) return;
       if (this.lanes.get(i) === lane) this.lanes.delete(i);
       this.online = this.online.filter(n => n !== i);
       if (this.lan === lane) {
@@ -682,7 +678,7 @@ struct Index {
     const cmd = new Command();
     cmd.seq = this.seq = ++this.seqCounter;
     cmd.action = action;
-    cmd.id = action === 'create' ? this.folders[this.deck-1].id : this.sessionId;
+    cmd.id = action === 'create' ? this.folders[this.deck-2].id : this.sessionId;
     cmd.audio = audioData;
     if (model) { cmd.provider = model.provider; cmd.model = model.model; cmd.reasoningEffort = effort; this.chat.selectingModel = true; }
     if (action === 'answer') {
@@ -882,32 +878,45 @@ struct Index {
     this.pcm.fill(0);
   }
 
-  private deviceStatus(i: number): string {
-    if (!this.online.includes(i)) return '等待连接';
-    const state = this.connected && this.slot === i ? '当前' : '已连接';
-    return this.transports[i] ? state + ' · ' + this.transports[i] : state;
-  }
-
   private hosts(): WatchHostRecord[] {
     const records: WatchHostRecord[] = [];
+    const online = this.online;
+    const selected = this.slot;
     this.names.forEach((name: string, i: number) => {
-      if (name) records.push({ id: i, name: name, status: this.deviceStatus(i), online: this.online.includes(i) });
+      if (!name) return;
+      const current = selected === i;
+      const active = online.includes(i) && !!this.lanes.get(i)?.ready;
+      const method = active ? this.lanes.get(i)?.transport() || this.transports[i] : '';
+      const state = active ? (method || '已连接') : '正在重连';
+      records.push({ id: i, name: name, status: (current ? '当前 · ' : active ? '已连接 · ' : '') + state,
+        online: active, current: current });
     });
     return records;
   }
 
+  private overview(): Folder {
+    const projects: Session[] = this.folders.map((folder: Folder): Session => {
+      return { id: folder.id, title: folder.name, running: folder.sessions.some(s => s.running),
+        updatedAt: 0, count: folder.sessions.length };
+    });
+    return { id: 'overview', name: '全部项目', sessions: projects };
+  }
+
   private chooseHost(i: number): void {
-    if (this.busy) return;
+    if (this.busy && this.action !== 'list') return;
+    if (!this.credentials.has(i)) return;
+    this.leave();
+    this.slot = i;
+    this.prefs?.putSync('activeHost', i);
+    this.prefs?.flush().catch(() => {});
+    this.paired = true;
+    this.devices = false;
+    this.showFolders(this.cache.directory(i));
+    this.deck = 1;
     if (this.lanes.get(i)?.ready) {
       this.switchHost(i);
       return;
     }
-    if (!this.credentials.has(i)) return;
-    this.leave();
-    this.slot = i;
-    this.devices = false;
-    this.paired = true;
-    this.showFolders(this.cache.directory(i));
   }
 
   @Builder
@@ -958,14 +967,22 @@ struct Index {
   directory() {
     Swiper() {
       this.deviceList()
+      WatchSessionPage({
+        tab: this.overview(), active: this.deck === 1, busy: this.busy || !this.connected, reconnecting: !this.connected,
+        refresh: () => this.send('list'), order: () => this.sortFolders(),
+        openChat: (item: Session) => {
+          const index = this.folders.findIndex(folder => folder.id === item.id);
+          if (index >= 0) this.deck = index + 2;
+        }
+      })
       Repeat(this.folders).each((cell: RepeatItem<Folder>) => {
         WatchSessionPage({
-          tab: cell.item, active: this.deck === cell.index + 1, busy: this.busy || !this.connected, reconnecting: !this.connected,
+          tab: cell.item, active: this.deck === cell.index + 2, busy: this.busy || !this.connected, reconnecting: !this.connected,
           refresh: () => this.send('list'), order: () => this.sortFolders(),
           createChat: () => { if (!this.ordering) this.send('create'); },
           openChat: (item: Session) => this.open(item.id, item.title, item.running)
         })
-      }).key((folder: Folder) => folder.id)
+      }).key((folder: Folder) => this.slot + '/' + folder.id)
     }.index(this.deck).loop(false).disableSwipe(this.ordering)
       .priorityGesture(LongPressGesture({ duration: 480, repeat: false }).onAction(() => { if (this.deck > 0) this.sortFolders(); }))
       .indicator(this.deck === 0 ? false : new DotIndicator()
@@ -981,7 +998,7 @@ struct Index {
         if (idx) this.focus('watch_sessions_arclist');
       })
     if (this.ordering) {
-      FolderOrder({ initialId: this.folders[this.deck - 1]?.id, folders: this.folders,
+      FolderOrder({ initialId: this.folders[this.deck - 2]?.id, folders: this.folders,
         move: (id: string, delta: number) => this.move(id, delta),
         done: () => this.closeOrder()
       })
@@ -1028,7 +1045,7 @@ struct Index {
       Column({ space: 1 }) {
         Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.folders[this.deck-1]?.name || '项目').fontSize(10.5).width('72%').fontColor('#94A3B8')
+        Text(this.folders[this.deck-2]?.name || '项目').fontSize(10.5).width('72%').fontColor('#94A3B8')
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').height(48).padding({ top: 14 }).position({ x: 0, y: 0 })
         .linearGradient({ direction: GradientDirection.Bottom,

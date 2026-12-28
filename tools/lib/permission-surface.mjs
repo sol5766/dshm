@@ -27,7 +27,7 @@ const entry = [...largeScreen, 'ALLOW_EXTERNAL_NATIVE_CODE', 'FILE_ACCESS_PERSIS
   'kernel.IGNORE_LIBRARY_VALIDATION', 'kernel.EXEMPT_ANONYMOUS_EXECUTABLE_MEMORY', ...entryTools, ...floatingBall,
   'DETECT_GESTURE', ...entryOnlyComputerControl, ...screenCapture, 'SET_WINDOW_TRANSPARENT', ...entryOnlyDevDebug,
   ...entryOnlyCliTool];
-const qualify = names => ['DISTRIBUTED_DATASYNC', ...names].map(name => `ohos.permission.${name}`);
+const qualify = names => ['ACCESS_NEARLINK', 'DISTRIBUTED_DATASYNC', ...names].map(name => `ohos.permission.${name}`);
 export const permissions = { entry: qualify(entry), tablet: qualify(tablet), phone: qualify(phone), hostruntime: [] };
 
 export function assertPermissions(name, module) {

@@ -3074,7 +3074,9 @@ export default class EntryAbility extends UIAbility {
        */
       const refs: number = this.workloadRefs();
       const schedules: number = this.workloadSchedules();
-      busy = snap.running === true || snap.pending.length > 0
+      const watchBusy = BackgroundTransfer.enabled() && (AppStorage.get<boolean>('dshmWatchConnected') === true ||
+        (AppStorage.get<number>('dshmWatchRetryUntil') ?? 0) > Date.now());
+      busy = watchBusy || snap.running === true || snap.pending.length > 0
         || snap.activeStreams > 0 || snap.outbox > 0 || refs > 0 || schedules > 0;
       needNote = `running=${snap.running === true} pending=${snap.pending.length}`
         + ` streams=${snap.activeStreams} outbox=${snap.outbox} workloadRefs=${refs}`

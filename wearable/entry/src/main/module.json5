@@ -7,6 +7,8 @@
       { "name": "ohos.permission.INTERNET" },
       { "name": "ohos.permission.GET_NETWORK_INFO" },
       { "name": "ohos.permission.VIBRATE" },
+      { "name": "ohos.permission.ACCESS_NEARLINK", "reason": "$string:nearby",
+        "usedScene": { "abilities": ["WatchAbility"], "when": "inuse" } },
       { "name": "ohos.permission.DISTRIBUTED_DATASYNC", "reason": "$string:nearby",
         "usedScene": { "abilities": ["WatchAbility"], "when": "inuse" } },
       { "name": "ohos.permission.MICROPHONE", "reason": "$string:mic",

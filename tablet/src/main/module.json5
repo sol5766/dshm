@@ -45,6 +45,11 @@
     ],
     "requestPermissions": [
       {
+        "name": "ohos.permission.ACCESS_NEARLINK",
+        "reason": "$string:perm_watch_nearby",
+        "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+      },
+      {
         "name": "ohos.permission.DISTRIBUTED_DATASYNC",
         "reason": "$string:perm_watch_nearby",
         "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }

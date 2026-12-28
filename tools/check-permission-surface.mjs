@@ -242,7 +242,9 @@ function selfTest() {
     'perm_exec_public_cli_tool_reason',
   ]
   const strEntries = new Map(reasonKeys.map((key) => [key, 'x']))
-  const reason = (i) => [...strEntries.keys()][i]
+  // Both nearby channels share the same permission explanation.
+  const reasonIndex = i => Math.max(0, i - 1)
+  const reason = (i) => [...strEntries.keys()][reasonIndex(i)]
   const synth = (names, reasonOf = (i) => reason(i)) => {
     const items = names.map((n, i) =>
       `{ "name": ${JSON.stringify(n)}, "reason": "$string:${reasonOf(i)}", "usedScene": { "abilities": ["EntryAbility"], "when": "always" } }`)
@@ -290,9 +292,9 @@ function selfTest() {
     ['perm_float_ball_reason', 'x'],
     ['perm_privacy_window_reason', 'x'],
   ])
-  const phoneSynth = (names) => synth(names, (i) => [...phoneStrEntries.keys()][i])
+  const phoneSynth = (names) => synth(names, (i) => [...phoneStrEntries.keys()][reasonIndex(i)])
   const phoneCases = [
-    { name: 'phone 真·12 条（必须判绿）', text: phoneSynth(PHONE_EXPECTED), want: 0 },
+    { name: 'phone 真·13 条（必须判绿）', text: phoneSynth(PHONE_EXPECTED), want: 0 },
     { name: 'phone 少一条（删 RUNNING_LOCK ⇒ 必须判红）', text: phoneSynth(PHONE_EXPECTED.slice(0, -1)), want: 1 },
     { name: 'phone 多一条（再加一条 ⇒ 必须判红）', text: phoneSynth([...PHONE_EXPECTED, 'ohos.permission.ACCESS_BLUETOOTH']), want: 1 },
     {

@@ -1,3 +1,4 @@
+import { preferences } from '@kit.ArkData';
 import { companion } from './WatchWear';
 import { base64UrlEncode, randomBytes } from './WatchCipher';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -36,6 +37,7 @@ class Command {
   key: string = '';
 }
 class Reply {
+  running?: boolean;
   revision: number = 0;
   remember: string = '';
   device: string = '';
@@ -76,6 +78,37 @@ async function savedVoice(): Promise<Command | undefined> {
 }
 
 class WatchHost {
+  lanFirst: boolean = false;
+  private streamActive: boolean = false;
+  private reroute: number = -1;
+
+  loadPreference(ctx: common.Context): void {
+    try {
+      const store = preferences.getPreferencesSync(ctx, { name: 'watch_transport' });
+      this.lanFirst = store.getSync('lanFirst', false) === true;
+    } catch (_) {}
+  }
+
+  async prefer(ctx: common.Context, lanFirst: boolean): Promise<void> {
+    const store = preferences.getPreferencesSync(ctx, { name: 'watch_transport' });
+    store.putSync('lanFirst', lanFirst);
+    await store.flush();
+    this.lanFirst = lanFirst;
+    this.publish();
+    const reselect = (): void => {
+      if (!this.approved || !this.lan || !this.remembered ||
+        this.transport === (this.lanFirst ? '局域网' : '星闪直连')) return;
+      if (this.busy || this.streamActive) {
+        this.reroute = setTimeout(reselect, 1000);
+        return;
+      }
+      this.stop();
+      this.retry();
+    };
+    clearTimeout(this.reroute);
+    this.reroute = setTimeout(reselect, 500);
+  }
+
   code: string = '';
   remembered: string = '';
   device: string = '';
@@ -142,6 +175,7 @@ class WatchHost {
   private follow(id: string): void {
     if (id === this.following) return;
     this.following = id;
+    this.streamActive = false;
     const generation = ++this.followGeneration;
     const lan = this.lan;
     if (!lan || !id) return;
@@ -187,6 +221,8 @@ class WatchHost {
   changed: () => void = () => {};
 
   stop(): void {
+    clearTimeout(this.reroute);
+    this.streamActive = false;
     clearTimeout(this.reconnectTimer);
     this.follow('');
     this.generation++;
@@ -259,7 +295,7 @@ class WatchHost {
       this.endpoint = 'saved:' + parts[1] + ':' + parts[2] + ':';
       this.code = parts[0];
       this.timer = setTimeout(() => this.stop(), 120000);
-      await lan.connect(parts[2], parts[3], Number(parts[1]), resume ? this.context : undefined);
+      await lan.connect(parts[2], parts[3], Number(parts[1]), resume ? this.context : undefined, ctx ?? this.context, this.lanFirst);
       if (this.lan === lan) this.publish();
       return;
     }
@@ -341,6 +377,9 @@ class WatchHost {
         }
       }
     }
+    if (result.ok && cmd.action === 'page') this.streamActive = result.running === true;
+    if (result.ok && cmd.action === 'send') this.streamActive = true;
+    if (result.ok && cmd.action === 'stop') this.streamActive = false;
     this.busy = false;
     result.seq = cmd.seq;
     if (lan) lan.send(JSON.stringify(result)).catch(() => lan.fail());
@@ -351,6 +390,7 @@ class WatchHost {
 const host = new WatchHost();
 export function restoreWatch(ctx: common.Context): void {
   host.context = ctx;
+  host.loadPreference(ctx);
   companion.start(ctx);
   host.restore();
 }
@@ -374,6 +414,8 @@ export struct WatchPanel {
   dragHandle: boolean = false;
   onClose: () => void = () => {};
   onEdit: (editing: boolean) => void = () => {};
+  @State private lanFirst: boolean = host.lanFirst;
+  @State private savingRoute: boolean = false;
   @State private manual: boolean = false;
   @State private digits: string = '';
   @State private code: string = '';
@@ -395,6 +437,7 @@ export struct WatchPanel {
 
   aboutToAppear(): void {
     host.changed = () => {
+      this.lanFirst = host.lanFirst;
       this.code = host.code;
       this.pending = host.pending;
       this.remembered = !!host.remembered;
@@ -485,9 +528,27 @@ export struct WatchPanel {
     } catch (e) {
       host.stop();
       console.warn('[WatchLink] connect failed ' + (e as BusinessError).code);
-      this.note = scanned.includes(':') ? '未连上手表，请确认在同一 Wi-Fi 或热点并重新扫码' : '请检查配对码及多设备协同权限';
+      this.note = scanned.includes(':') ? '未连上手表，请检查星闪或连接同一 Wi-Fi 后重试' : '请检查配对码及多设备协同权限';
     }
     finally { this.busy = false; }
+  }
+
+  @Builder
+  routeRow(lan: boolean, title: string) {
+    Row({ space: 12 }) {
+      Text(title).fontSize(16).fontWeight(500).layoutWeight(1).fontColor($r('sys.color.font_primary'))
+      Radio({ value: lan ? 'lan' : 'near', group: 'watch-transport' })
+        .checked(this.lanFirst === lan).width(24).height(24).hitTestBehavior(HitTestMode.None)
+    }.width('100%').height(54).padding({ left: 18, right: 16 })
+      .enabled(!this.savingRoute)
+      .onClick(() => {
+        if (this.lanFirst === lan) return;
+        this.savingRoute = true;
+        this.note = '';
+        host.prefer(this.getUIContext().getHostContext() as common.UIAbilityContext, lan)
+          .catch(() => { this.note = '连接偏好保存失败'; })
+          .finally(() => { this.savingRoute = false; })
+      })
   }
 
   @Builder
@@ -609,6 +670,13 @@ export struct WatchPanel {
                 }
               }
             }.width('100%').borderRadius(22).backgroundColor($r('sys.color.comp_background_primary'))
+            Column() {
+              this.routeRow(false, '星闪优先')
+              Divider().margin({ left: 18, right: 18 }).opacity(0.35)
+              this.routeRow(true, '局域网优先')
+            }.width('100%').borderRadius(22).backgroundColor($r('sys.color.comp_background_primary'))
+            Text('仅对本机生效。首选方式不可用时自动尝试其他附近连接。')
+              .width('100%').padding({ left: 16, right: 16 }).fontSize(12).fontColor($r('sys.color.font_secondary'))
             Column() {
               this.menuRow('语音输入', this.voice ? this.savedModel : '配置语音 API', () => {
                 this.chooseVoice(!this.savedUrl ? BAILIAN_ASR :

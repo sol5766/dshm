@@ -33,6 +33,7 @@ export interface Session {
   title: string;
   running: boolean;
   updatedAt: number;
+  count?: number;
 }
 export interface Folder {
   id: string;

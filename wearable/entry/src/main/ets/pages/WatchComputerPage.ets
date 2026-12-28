@@ -7,6 +7,7 @@ export interface WatchHostRecord {
   name: string;
   status: string;
   online: boolean;
+  current: boolean;
 }
 
 @ComponentV2
@@ -51,13 +52,17 @@ export struct WatchComputerPage {
       Repeat(this.hosts).each((cell: RepeatItem<WatchHostRecord>) => {
         ArcListItem() {
           Row({ space: 7 }) {
-            Circle({ width: 6, height: 6 })
-              .fill(cell.item.online ? ACCENT_GREEN : ACCENT_AMBER)
+            if (cell.item.current) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(17).fontColor(['#65B3FF'])
+                .accessibilityText('当前设备')
+            } else {
+              Circle({ width: 6, height: 6 }).fill(cell.item.online ? ACCENT_GREEN : ACCENT_AMBER)
+            }
             Column({ space: 2 }) {
               Text(cell.item.name)
                 .fontSize(12)
-                .fontWeight(cell.item.id === this.activeHostId ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(cell.item.id === this.activeHostId ? '#F8FAFC' : '#CBD5E1')
+                .fontWeight(cell.item.current ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(cell.item.current ? '#F8FAFC' : '#CBD5E1')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(cell.item.status)
@@ -70,16 +75,16 @@ export struct WatchComputerPage {
           .width('84%')
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
           .borderRadius(16)
-          .backgroundColor(cell.item.id === this.activeHostId ? '#14262E' : '#141A26')
+          .backgroundColor(cell.item.current ? '#102D50' : '#141A26')
           .border({
-            width: 0.5,
-            color: cell.item.id === this.activeHostId ? '#5560A5FA' : '#1FFFFFFF'
+            width: cell.item.current ? 1.5 : 0.5,
+            color: cell.item.current ? '#54A7FF' : '#1FFFFFFF'
           })
           .onClick(() => {
             void this.switchHost(cell.item.id);
           })
         }
-      }).key((h: WatchHostRecord) => h.id.toString())
+      }).key((h: WatchHostRecord) => h.id + '/' + h.current + '/' + h.name + '/' + h.status)
 
       ArcListItem() {
         Button('项目排序').width('84%').height(32).fontSize(12).backgroundColor(CARD_BG)
