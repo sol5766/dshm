@@ -118,6 +118,7 @@ class WatchHost {
   }
 
   async forget(): Promise<void> {
+    AppStorage.setOrCreate<number>('dshmWatchRetryUntil', 0);
     this.remembered = '';
     this.device = '';
     this.stop();
@@ -224,7 +225,15 @@ class WatchHost {
       const lan = new WatchLan();
       this.lan = lan;
       lan.receive = accept;
-      lan.lost = () => { if (this.lan === lan) { this.stop(); this.retry(); } };
+      lan.lost = () => {
+        if (this.lan !== lan) return;
+        // Only a previously authenticated connection can start a bounded retry window.
+        if (this.approved && this.remembered) {
+          AppStorage.setOrCreate<number>('dshmWatchRetryUntil', Date.now() + 90000);
+        }
+        this.stop();
+        this.retry();
+      };
       this.endpoint = 'saved:' + parts[1] + ':' + parts[2] + ':';
       this.code = parts[0];
       this.timer = setTimeout(() => this.stop(), 120000);
@@ -268,6 +277,7 @@ class WatchHost {
     if (!this.first || !this.pending || (!this.link && !this.lan?.ready)) return;
     this.pending = false;
     this.approved = true;
+    AppStorage.setOrCreate<number>('dshmWatchRetryUntil', 0);
     clearTimeout(this.timer);
 
     this.publish();

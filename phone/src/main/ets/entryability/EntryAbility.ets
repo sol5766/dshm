@@ -2626,7 +2626,8 @@ export default class EntryAbility extends UIAbility {
   private handheldKeepAliveWanted(): boolean | undefined {
     const taskRunning: boolean | undefined = this.readCardStateRunning();
     if (this.accountBrowserLoginPending() ||
-      (BackgroundTransfer.enabled() && AppStorage.get<boolean>('dshmWatchConnected') === true)) {
+      (BackgroundTransfer.enabled() && (AppStorage.get<boolean>('dshmWatchConnected') === true ||
+        (AppStorage.get<number>('dshmWatchRetryUntil') ?? 0) > Date.now()))) {
       return true;
     }
     return taskRunning;

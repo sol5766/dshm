@@ -977,7 +977,7 @@ struct Index {
       Column({ space: 1 }) {
         Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text((this.folders[this.deck-1]?.name || '项目') + ' · ' + (this.names[this.slot] || '主机') + ' ▾').fontSize(10.5).width('72%').fontColor('#94A3B8')
+        Text((this.folders[this.deck-1]?.name || '项目') + ' ▾').fontSize(10.5).width('72%').fontColor('#94A3B8')
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').height(48).padding({ top: 14 }).position({ x: 0, y: 0 })
         .linearGradient({ direction: GradientDirection.Bottom,

@@ -1,5 +1,4 @@
 import { voiceGesture } from '../remote/WatchDelivery';
-import { BG_BLACK } from '../components/WatchColors';
 import { WatchConversation } from '../remote/WatchConversation';
 import { WatchHaptics } from '../remote/WatchHaptics';
 import { WatchDraftField } from './WatchDraftField';
@@ -93,11 +92,6 @@ export struct WatchReplyBar {
       if (this.chat.composerOpen) {
         WatchDraftField({ chat: this.chat, onPillTouch: (event: TouchEvent): void => this.onPillTouch(event) })
       } else {
-        Column()
-          .width('100%').height(64)
-          .linearGradient({ direction: GradientDirection.Bottom,
-            colors: [['#00000000', 0], [BG_BLACK, 0.3], [BG_BLACK, 1]] })
-          .hitTestBehavior(HitTestMode.None)
         // 底部操作：短按展开输入栏并预热语音；长按直接开始语音（双翼弧形左滑取消、右滑发送）
         Column({ space: 8 }) {
           if (this.chat.recording) {
