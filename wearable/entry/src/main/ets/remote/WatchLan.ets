@@ -116,23 +116,7 @@ export class WatchLan {
     return saved ? '' : suffix;
   }
 
-  async connect(address: string, secret: string, slot: number, ctx?: common.Context): Promise<void> {
-    if ( !Number.isInteger(slot) || slot < 0 || slot > 7) throw new Error('Not a LAN address');
-    this.host = true;
-    this.key = base64UrlDecode(secret);
-    if (this.key.length !== 32) throw new Error('Invalid QR');
-    this.route = this.name();
-    const nonce = base64UrlEncode(randomBytes(12));
-    const native = await companion.find(this.route, '?' + nonce, 'ack' + this.route);
-    if (this.closed) return;
-    if (native.length) {
-      this.nativePeer = native[0];
-      companion.on(this.route, this.nativeRead);
-      this.timer = setTimeout(() => this.fail(), 8000);
-      this.challenge = base64UrlEncode(randomBytes(16));
-      await this.send(this.challenge);
-      return;
-    }
+  private async resolveAddress(address: string, slot: number, ctx?: common.Context): Promise<string> {
     if (ctx && canIUse('SystemCapability.Communication.NetManager.MDNS')) {
       const info: mdns.LocalServiceInfo = { serviceType: '_dshm-w._tcp', serviceName: this.route };
       try {
@@ -141,12 +125,54 @@ export class WatchLan {
         if (remote.port === PORT + slot && remote.host && privateIp(remote.host.address)) address = remote.host.address;
       } catch (_) {}
     }
-    if (!privateIp(address) || this.closed) throw new Error('No private LAN');
+    return address;
+  }
+
+  // A previously paired watch may still be on the same LAN. Probe only the saved
+  // private endpoint; the normal authenticated challenge is required on every path.
+  private async dial(address: string, slot: number, timeout: number): Promise<socket.TCPSocket | undefined> {
+    if (!privateIp(address) || this.closed) return undefined;
     const client = socket.constructTCPSocketInstance();
-    await client.bind({ address: '0.0.0.0', family: 1, port: 0 });
-    if (this.closed) { await client.close(); return; }
+    try {
+      await client.bind({ address: '0.0.0.0', family: 1, port: 0 });
+      if (!this.closed) {
+        await client.connect({ address: { address, port: PORT + slot, family: 1 }, timeout });
+        if (!this.closed) return client;
+      }
+    } catch (_) {}
+    client.close().catch(() => {});
+    return undefined;
+  }
+
+  async connect(address: string, secret: string, slot: number, ctx?: common.Context): Promise<void> {
+    if ( !Number.isInteger(slot) || slot < 0 || slot > 7) throw new Error('Not a LAN address');
+    this.host = true;
+    this.key = base64UrlDecode(secret);
+    if (this.key.length !== 32) throw new Error('Invalid QR');
+    this.route = this.name();
+    const nonce = base64UrlEncode(randomBytes(12));
+    const resolved = this.resolveAddress(address, slot, ctx);
+    const nearby = companion.find(this.route, '?' + nonce, 'ack' + this.route);
+    let client: socket.TCPSocket | undefined;
+    if (ctx && privateIp(address)) client = await this.dial(address, slot, 650);
+    if (!client) {
+      const native = await nearby;
+      if (this.closed) return;
+      if (native.length) {
+        this.nativePeer = native[0];
+        companion.on(this.route, this.nativeRead);
+        this.timer = setTimeout(() => this.fail(), 8000);
+        this.challenge = base64UrlEncode(randomBytes(16));
+        await this.send(this.challenge);
+        return;
+      }
+      address = await resolved;
+      if (!privateIp(address) || this.closed) throw new Error('No private LAN');
+      client = await this.dial(address, slot, 2500);
+      if (!client) throw new Error('Watch unavailable');
+    }
+    if (this.closed) { client.close().catch(() => {}); return; }
     this.attach(client);
-    await client.connect({ address: { address, port: PORT + slot, family: 1 }, timeout: 4000 });
     this.challenge = base64UrlEncode(randomBytes(16));
     await this.send(this.challenge);
   }

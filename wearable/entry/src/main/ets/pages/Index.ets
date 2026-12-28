@@ -1,3 +1,5 @@
+import { WatchCache } from '../remote/WatchCache';
+import { WatchComputerPage, WatchHostRecord } from './WatchComputerPage';
 import { WatchMessage, WatchPending, unconfirmed, watchTime } from '../remote/WatchDelivery';
 import { Answer, Question, WatchQuestions } from '../components/WatchQuestions';
 import { WatchChatMenu } from '../components/WatchChatMenu';
@@ -96,6 +98,7 @@ struct Index {
   private stopped: boolean = false;
   @Local paired: boolean = false;
   private retry: number = -1;
+  private syncDelay: number = 350;
   @Local suffix: string = '';
   private lan?: WatchLan;
   @Local code: string = '';
@@ -109,6 +112,9 @@ struct Index {
   @Local ordering: boolean = false;
   @Local following: boolean = true;
   @Local menu: boolean = false;
+  private cache: WatchCache = new WatchCache();
+  private windowSize: number = 24;
+  @Local older: boolean = false;
   private prefs?: preferences.Preferences;
   private scroll: Scroller = new Scroller();
   private poll: number = -1;
@@ -136,6 +142,7 @@ struct Index {
     try {
       this.prefs = preferences.getPreferencesSync(this.getUIContext().getHostContext() as common.UIAbilityContext,
         { name: 'dshm_watch' });
+      this.cache = new WatchCache((this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir);
     } catch (_) { this.note = '排序存储不可用'; }
     companion.start(this.getUIContext().getHostContext() as common.UIAbilityContext);
     this.stopped = false;
@@ -150,7 +157,7 @@ struct Index {
   onPageShow(): void { this.visible = true; this.schedule(); }
   onBackPress(): boolean {
     if (this.answering) { this.answering = false; return true; }
-    if (this.devices && this.connected) { this.devices = false; return true; }
+    if (this.devices && (this.connected || this.folders.length)) { this.devices = false; return true; }
     if (this.code && this.names.length) { this.leave(); this.devices = true; return true; }
     if (this.ordering) { this.ordering = false; this.focus('watch_sessions_arclist'); return true; }
     if (this.chat.recording || this.chat.starting) { this.finish(false); return true; }
@@ -169,21 +176,23 @@ struct Index {
   }
 
   private chatStatus(): string {
+    if (!this.connected) return '正在重连…';
     return this.note || (this.chat.transcribing ? '正在转写…' : this.chat.sending ? '正在发送…' :
       this.chat.chatRunning ? '正在回复…' : !this.chat.feedRows.length ? (this.busy ? '加载对话…' : '开始对话') : '');
   }
 
   private lastChatIndex(): number {
-    return Math.max(0, this.chat.feedRows.length - (this.chatStatus() ? 0 : 1));
+    return Math.max(0, this.chat.feedRows.length + (this.older ? 1 : 0) - (this.chatStatus() ? 0 : 1));
   }
 
   private latest(): void {
-    clearTimeout(this.followTimer);
+    // More tokens must not postpone an already scheduled scroll.
+    if (this.followTimer !== -1) return;
     this.followTimer = setTimeout(() => {
       this.followTimer = -1;
       if (!this.sessionId || !this.following) return;
       try { this.scroll.scrollToIndex(this.lastChatIndex(), false, ScrollAlign.CENTER); } catch (_) {}
-    }, 48);
+    }, 16);
   }
 
   private schedule(): void {
@@ -199,6 +208,8 @@ struct Index {
   private resetFeed(): void {
     clearTimeout(this.refreshTimer);
     this.history = [];
+    this.older = false;
+    this.windowSize = 24;
     this.pendingMessages = [];
     this.lastMessage = -1;
     this.outgoing = '';
@@ -223,8 +234,9 @@ struct Index {
     if (this.stream && this.stream.trim() !== this.lastAssistant) {
       rows = rows.concat(buildArcFeedRows('stream', 'assistant', this.stream, rows.length > 0, 'DSHM · 回复中'));
     }
+    const lineCountChanged = rows.length !== this.chat.feedRows.length;
     this.chat.feedRows = rows;
-    if (this.following && !this.answering) this.latest();
+    if (this.following && !this.answering && (lineCountChanged || !this.stream)) this.latest();
   }
 
   private refreshHistory(): void {
@@ -233,7 +245,7 @@ struct Index {
       if (!this.sessionId || !this.visible) return;
       if (this.busy || this.menu || this.chat.recording || this.chat.starting) { this.refreshHistory(); return; }
       this.send('page');
-    }, 220);
+    }, 65);
   }
 
   private applyPush(frame: Reply): void {
@@ -246,7 +258,12 @@ struct Index {
     }
     if (frame.stream !== this.stream) {
       this.stream = frame.stream;
-      if (this.stream) { this.chat.chatRunning = true; this.renderFeed(); }
+      if (this.stream) {
+        this.chat.chatRunning = true;
+        this.renderFeed();
+        // Push is live. Defer the fallback history poll until there is a gap.
+        this.schedule();
+      }
     }
     if (this.change !== frame.change) {
       this.change = frame.change;
@@ -255,10 +272,13 @@ struct Index {
   }
 
   private back(): void {
-    if (this.busy && this.action !== 'page') return;
-    clearTimeout(this.timeout);
+    if (this.busy && this.action !== 'page' && this.action !== 'list') return;
+    const listing = this.busy && this.action === 'list';
+    if (!listing) {
+      clearTimeout(this.timeout);
+      this.busy = false;
+    }
     clearTimeout(this.poll);
-    this.busy = false;
     this.finish(false);
     this.menu = false;
     this.pull = 0;
@@ -268,14 +288,42 @@ struct Index {
     this.chat.feedRows = [];
     this.chat.closeComposer();
     this.chat.draftText = '';
-    this.send('list');
+    if (!listing && this.connected) this.send('list');
     this.focus('watch_sessions_arclist');
   }
 
+  private showFolders(folders: Folder[]): void {
+    const current = this.folders[this.deck - 1]?.id || this.prefs?.getSync('project-' + this.slot, '') as string;
+    let ids: string[] = [];
+    try { ids = JSON.parse(this.prefs?.getSync('folderOrder-' + this.slot, '[]') as string) as string[]; } catch (_) {}
+    this.folders = orderedFolders(folders, ids);
+    if (this.deck !== 0) this.deck = Math.max(1, this.folders.findIndex(f => f.id === current) + 1);
+  }
+
+  private showHistory(items: WatchMessage[]): void {
+    this.older = items.length > this.windowSize;
+    let rows: WatchArcRow[] = [];
+    this.pendingMessages = unconfirmed(this.pendingMessages, items);
+    for (const item of items.slice(-this.windowSize)) {
+      this.lastMessage = Math.max(this.lastMessage, Number(item.id));
+      rows = rows.concat(buildArcFeedRows(item.id, item.title === '我' ? 'user' : 'assistant',
+        item.text, rows.length > 0, item.title + watchTime(item.time)));
+    }
+    this.history = rows;
+    const last = items[items.length - 1];
+    this.lastAssistant = last?.title === 'DSHM' ? last.text.trim() : '';
+    this.renderFeed();
+  }
+
   private open(id: string, name: string, running: boolean): void {
-    if (this.busy || this.ordering || !id) return;
+    if ((this.busy && this.action !== 'list') || this.ordering || !id || this.sessionId) return;
     this.resetFeed();
     this.sessionId = id;
+    const folder = this.folders[this.deck - 1];
+    if (folder) {
+      this.prefs?.putSync('project-' + this.slot, folder.id);
+      this.prefs?.flush().catch(() => {});
+    }
     this.title = this.chat.title = name;
     this.chat.modelChoices = [];
     this.chat.activeModel = '';
@@ -305,7 +353,12 @@ struct Index {
       this.chat.voiceSlideAction = 'none';
       this.finish(action !== 'cancel');
     };
-    this.send('page');
+    const items = this.cache.history(this.slot, id);
+    if (items.length) {
+      this.showHistory(items);
+      console.info('[WatchCache] restored conversation');
+    }
+    if (this.connected && !this.busy) this.send('page');
     this.focus('watch_chat_arclist');
   }
 
@@ -352,6 +405,7 @@ struct Index {
     this.busy = false;
     clearTimeout(this.focusTimer);
     clearTimeout(this.followTimer);
+    this.followTimer = -1;
     clearTimeout(this.poll);
     this.folders = [];
     this.chat = new WatchConversation();
@@ -386,7 +440,10 @@ struct Index {
     if (!this.credentials.size) { this.join(); return; }
     this.paired = true;
     this.slot = Number(this.prefs?.getSync('activeHost', 0));
-    this.devices = !this.credentials.has(this.slot);
+    if (!this.credentials.has(this.slot)) this.slot = this.names.findIndex(name => !!name);
+    this.devices = false;
+    this.showFolders(this.cache.directory(this.slot));
+    if (this.folders.length) console.info('[WatchCache] restored directory');
     this.credentials.forEach((key: string, i: number) => this.listen(i, key));
   }
 
@@ -405,19 +462,28 @@ struct Index {
     const lane = this.lanes.get(i);
     this.lanes.delete(i);
     this.credentials.delete(i);
+    this.cache.clear(i);
+    this.prefs?.deleteSync('folderOrder-' + i);
+    this.prefs?.deleteSync('device-' + i);
+    this.prefs?.deleteSync('project-' + i);
+    this.prefs?.flush().catch(() => {});
     lane?.close();
     this.online = this.online.filter(n => n !== i);
     this.names[i] = '';
     if (i === this.slot) this.leave();
     await SecretStore.remove('watch-peer-' + i);
     if (!this.credentials.size) { this.names = []; this.addDevice(); }
+    else if (i === this.slot) this.chooseHost(this.names.findIndex(name => !!name));
   }
 
   private switchHost(i: number): void {
     const lane = this.lanes.get(i);
     if (!lane?.ready) return;
-    this.leave();
-    this.slot = i;
+    if (i !== this.slot || this.connected) {
+      this.leave();
+      this.slot = i;
+      this.showFolders(this.cache.directory(i));
+    }
     this.paired = true;
     this.devices = false;
     this.lan = lane;
@@ -466,13 +532,28 @@ struct Index {
       if (this.lanes.get(i) === lane) this.lanes.delete(i);
       this.online = this.online.filter(n => n !== i);
       if (this.lan === lane) {
-        this.leave();
-        this.devices = this.credentials.size > 0;
-        if (!this.devices) this.retry = setTimeout(() => this.join(), 2000);
-        this.note = '连接已断开';
+        if (this.credentials.has(i) && this.folders.length) {
+          this.lan = undefined;
+          this.connected = false;
+          clearTimeout(this.timeout);
+          clearTimeout(this.poll);
+          this.busy = false;
+          this.finish(false);
+          this.chat.sending = false;
+          this.chat.transcribing = false;
+          this.chat.selectingModel = false;
+          this.menu = false;
+          this.answering = false;
+          if (this.pendingId) this.sendFailed();
+        } else {
+          this.leave();
+          this.devices = this.credentials.size > 0;
+          if (!this.devices) this.retry = setTimeout(() => this.join(), 2000);
+          this.note = '连接已断开';
+        }
       }
       const key = this.credentials.get(i);
-      if (key) setTimeout(() => this.listen(i, key), 2500);
+      if (key) setTimeout(() => this.listen(i, key), 600);
     };
     try {
       const suffix = await lane.listen(saved, i, this.getUIContext().getHostContext() as common.UIAbilityContext);
@@ -559,7 +640,7 @@ struct Index {
   }
 
   private openMenu(): void {
-    if (this.menu || this.chat.recording || this.chat.sending) return;
+    if (!this.connected || this.menu || this.chat.recording || this.chat.sending) return;
     WatchHaptics.tap();
     this.menu = true;
     this.focus('watch_menu_arclist');
@@ -648,6 +729,7 @@ struct Index {
     if (reply.remember && this.lan?.ready && /^[A-Za-z0-9_-]{43}$/.test(reply.remember)) {
       const i = this.slot;
       const key = reply.remember;
+      this.cache.clear(i);
       this.credentials.set(i, key);
       this.lanes.set(i, this.lan);
       this.online = this.online.filter(n => n !== i).concat([i]);
@@ -659,6 +741,19 @@ struct Index {
         if (!ok) this.note = '未能保存配对';
       });
       this.paired = true;
+    }
+    if (!reply.ok && this.action === 'list' && !this.connected && this.paired && this.lan?.ready) {
+      // Authenticated transport is healthy even when the host has not started its session service yet.
+      const lane = this.lan;
+      const seq = this.seq;
+      this.syncing = true;
+      this.note = '等待主机就绪…';
+      clearTimeout(this.retry);
+      this.retry = setTimeout(() => {
+        if (this.lan === lane && lane.ready && this.seq === seq && !this.busy) this.send('list');
+      }, this.syncDelay);
+      this.syncDelay = Math.min(5000, this.syncDelay * 2);
+      return;
     }
     if (!reply.ok) {
       this.menu = false;
@@ -674,6 +769,7 @@ struct Index {
     if (!this.lan?.ready) this.lan?.close();
     this.syncing = false;
     this.connected = true;
+    this.syncDelay = 350;
     this.code = '';
     this.suffix = '';
     companion.code = '';
@@ -720,25 +816,14 @@ struct Index {
       }
     } else if (this.action === 'list') {
       this.chat.hasAsr = reply.voice && canIUse('SystemCapability.Multimedia.Audio.Capturer');
-      const current = this.folders[this.deck - 1]?.id;
-      let ids: string[] = [];
-      try { ids = JSON.parse(this.prefs?.getSync('folderOrder-' + this.slot, '[]') as string) as string[]; } catch (_) {}
-      this.folders = orderedFolders(reply.folders, ids);
-      this.deck = Math.max(1, this.folders.findIndex(f => f.id === current) + 1);
+      this.showFolders(reply.folders);
+      if (this.credentials.has(this.slot)) this.cache.saveDirectory(this.slot, reply.folders);
+      if (this.sessionId) this.send('page');
     } else {
       this.chat.hasAsr = reply.voice && canIUse('SystemCapability.Multimedia.Audio.Capturer');
       this.chat.chatRunning = reply.running;
-      let rows: WatchArcRow[] = [];
-      this.pendingMessages = unconfirmed(this.pendingMessages, reply.items);
-      for (const item of reply.items) {
-        this.lastMessage = Math.max(this.lastMessage, Number(item.id));
-        rows = rows.concat(buildArcFeedRows(item.id, item.title === '我' ? 'user' : 'assistant',
-          item.text, rows.length > 0, item.title + watchTime(item.time)));
-      }
-      this.history = rows;
-      const last = reply.items[reply.items.length - 1];
-      this.lastAssistant = last?.title === 'DSHM' ? last.text.trim() : '';
-      this.renderFeed();
+      this.showHistory(this.credentials.has(this.slot) ?
+        this.cache.merge(this.slot, this.sessionId, reply.items) : reply.items);
       if (this.menu) this.send('models');
       this.schedule();
     }
@@ -798,83 +883,38 @@ struct Index {
     return this.transports[i] ? state + ' · ' + this.transports[i] : state;
   }
 
-  private manageDevice(i: number): void {
-    WatchHaptics.tap();
-    this.getUIContext().showAlertDialog({
-      title: '解除配对？', message: this.names[i],
-      primaryButton: { value: '取消', action: () => {} },
-      secondaryButton: { value: '解除', action: () => this.unpair(i) }
+  private hosts(): WatchHostRecord[] {
+    const records: WatchHostRecord[] = [];
+    this.names.forEach((name: string, i: number) => {
+      if (name) records.push({ id: i, name: name, status: this.deviceStatus(i), online: this.online.includes(i) });
     });
+    return records;
   }
 
-  @Builder
-  deviceCard(name: string, i: number) {
-    Row({ space: 3 }) {
-      Row({ space: 10 }) {
-        Stack() {
-          Image($r('app.media.ic_host_devices')).width(23).height(23)
-        }.width(35).height(35).borderRadius(18).backgroundColor('#243D5B')
-        Column({ space: 3 }) {
-          Text(name).fontColor('#F8FAFC').fontSize(14).fontWeight(FontWeight.Medium)
-            .textAlign(TextAlign.Start).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-          Row({ space: 4 }) {
-            if (this.online.includes(i)) {
-              Row().width(6).height(6).borderRadius(6).backgroundColor('#40D9A4')
-            } else {
-              LoadingProgress().width(11).height(11).color('#93BFFD')
-            }
-            Text(this.deviceStatus(i)).fontColor(this.online.includes(i) ? '#78E5C3' : '#AFBFD5')
-              .textAlign(TextAlign.Start).fontSize(10.5).minFontSize(9).maxFontSize(10.5).maxLines(1).layoutWeight(1)
-          }.width('100%')
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      }.layoutWeight(1).height('100%')
-        .onClick(() => {
-          if (!this.online.includes(i)) {
-            this.getUIContext().getPromptAction().showToast({ message: '请在主机上打开 DSHM' });
-            return;
-          }
-          WatchHaptics.tap();
-          if (this.connected && this.slot === i) this.devices = false;
-          else this.switchHost(i);
-        })
-      Button({ type: ButtonType.Circle }) {
-        Row({ space: 2.5 }) {
-          Row().width(3).height(3).borderRadius(3).backgroundColor('#C7D4E5')
-          Row().width(3).height(3).borderRadius(3).backgroundColor('#C7D4E5')
-          Row().width(3).height(3).borderRadius(3).backgroundColor('#C7D4E5')
-        }
-      }.width(32).height(32).backgroundColor('#14FFFFFF')
-        .accessibilityText('管理 ' + name).onClick(() => this.manageDevice(i))
-    }.width('100%').height(64).padding({ left: 12, right: 10 }).borderRadius(24)
-      .linearGradient({ angle: 115, colors: [['#1A293E', 0], ['#141B28', 1]] })
-      .border({ width: 0.5, color: '#20FFFFFF' })
+  private chooseHost(i: number): void {
+    if (this.busy) return;
+    if (this.lanes.get(i)?.ready) {
+      this.switchHost(i);
+      return;
+    }
+    if (!this.credentials.has(i)) return;
+    this.leave();
+    this.slot = i;
+    this.devices = false;
+    this.paired = true;
+    this.showFolders(this.cache.directory(i));
   }
 
   @Builder
   deviceList() {
-    Column({ space: 12 }) {
-      Text('我的设备').fontSize(17).fontWeight(FontWeight.Bold).fontColor('#F8FAFC')
-      List({ space: 6 }) {
-        ForEach(this.names, (name: string, i: number) => {
-          if (name) {
-            ListItem() { this.deviceCard(name, i) }
-          }
-        }, (name: string, i: number) => i + '-' + name)
-      }.width('84%').height(this.names.filter((n: string) => !!n).length > 1 ? '43%' : 64)
-        .scrollBar(BarState.Off).focusable(true).defaultFocus(true)
-        .digitalCrownSensitivity(CrownSensitivity.HIGH)
-      if (this.credentials.size < 8) {
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 5 }) {
-            Text('＋').fontSize(17).fontColor('#90C6FF')
-            Text('添加设备').fontSize(13).fontWeight(FontWeight.Medium).fontColor('#A4D2FF')
-          }
-        }.height(36).width('54%').backgroundColor('#102640')
-          .onClick(() => { WatchHaptics.tap(); this.addDevice(); })
-      }
-    }.width('100%').height('100%').justifyContent(FlexAlign.Center)
-      .transition(TransitionEffect.OPACITY.combine(TransitionEffect.scale({ x: 0.95, y: 0.95 }))
-        .animation({ duration: 180, curve: Curve.EaseOut }))
+    WatchComputerPage({
+      hosts: this.hosts(), activeHostId: this.slot, selected: this.devices || this.deck === 0,
+      connected: this.connected, pairBusy: this.busy,
+      switchHost: (i: number) => this.chooseHost(i),
+      openOrder: () => { this.devices = false; this.deck = 1; this.sortFolders(); },
+      openShare: () => this.addDevice(),
+      removeCurrent: () => this.unpair(this.slot)
+    })
   }
 
   @Builder
@@ -912,16 +952,10 @@ struct Index {
   @Builder
   directory() {
     Swiper() {
-      Column({ space: 8 }) {
-        Text(this.names[this.slot] || '手表遥控').fontColor(Color.White).fontWeight(700).fontSize(15).maxLines(1).width('72%').textAlign(TextAlign.Center)
-        Text('已连接 · ' + this.transports[this.slot]).fontColor('#94A3B8').fontSize(11)
-        Button('项目排序').height(30).fontSize(12).backgroundColor('#1D3856')
-          .onClick(() => { this.deck = 1; this.sortFolders(); })
-        Button('切换设备').height(30).fontSize(12).backgroundColor('#1D3856').onClick(() => { this.devices = true; })
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+      this.deviceList()
       Repeat(this.folders).each((cell: RepeatItem<Folder>) => {
         WatchSessionPage({
-          tab: cell.item, active: this.deck === cell.index + 1, busy: this.busy,
+          tab: cell.item, active: this.deck === cell.index + 1, busy: this.busy || !this.connected, reconnecting: !this.connected,
           refresh: () => this.send('list'), order: () => this.sortFolders(),
           createChat: () => { if (!this.ordering) this.send('create'); },
           openChat: (item: Session) => this.open(item.id, item.title, item.running)
@@ -957,6 +991,18 @@ struct Index {
   conversation() {
     Stack({ alignContent: Alignment.Bottom }) {
       ArcList({ initialIndex: this.lastChatIndex(), scroller: this.scroll }) {
+        if (this.older) {
+          ArcListItem() {
+            Button('更早的消息').fontSize(11).height(28).backgroundColor('#141A26')
+              .onClick(() => {
+                const count = this.chat.feedRows.length;
+                this.setFollowing(false);
+                this.windowSize += 24;
+                this.showHistory(this.cache.history(this.slot, this.sessionId));
+                this.scroll.scrollToIndex(this.chat.feedRows.length - count, false, ScrollAlign.CENTER);
+              })
+          }
+        }
         ForEach(this.chat.feedRows, (row: WatchArcRow) => {
           ArcListItem() { buildWatchMessageRow(row) }
         }, (row: WatchArcRow) => row.id.startsWith('stream:') ? JSON.stringify(row) : row.id + ':' + (row.timeText || '') + ':' + row.gapBefore)
@@ -977,7 +1023,7 @@ struct Index {
       Column({ space: 1 }) {
         Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text((this.folders[this.deck-1]?.name || '项目') + ' ▾').fontSize(10.5).width('72%').fontColor('#94A3B8')
+        Text(this.folders[this.deck-1]?.name || '项目').fontSize(10.5).width('72%').fontColor('#94A3B8')
           .maxLines(1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.width('100%').height(48).padding({ top: 14 }).position({ x: 0, y: 0 })
         .linearGradient({ direction: GradientDirection.Bottom,
@@ -990,10 +1036,12 @@ struct Index {
           })
           .onActionEnd((event: GestureEvent) => this.endPull(event.offsetY >= 22 || event.velocityY > 480))
           .onActionCancel(() => this.endPull(false)))
-      WatchReplyBar({ chat: this.chat, following: this.following,
-        focusKeyboard: () => this.focus('watch_composer_input'),
-        onLatest: () => { this.setFollowing(true); this.latest(); }
-      })
+      if (this.connected) {
+        WatchReplyBar({ chat: this.chat, following: this.following,
+          focusKeyboard: () => this.focus('watch_composer_input'),
+          onLatest: () => { this.setFollowing(true); this.latest(); }
+        })
+      }
       if (this.questions.length && !this.menu && !this.answering && !this.chat.composerOpen) {
         Button('回答提问').height(29).fontSize(12).backgroundColor('#175743')
           .margin({ bottom: 46 }).onClick(() => { this.answering = true; this.focus('watch_questions'); })
@@ -1018,7 +1066,7 @@ struct Index {
     Stack() {
       if (this.devices) {
         this.deviceList()
-      } else if (!this.connected) {
+      } else if (!this.connected && !this.folders.length && !this.sessionId) {
         this.pairing()
       } else if (this.sessionId) {
         this.conversation()

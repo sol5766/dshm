@@ -665,7 +665,7 @@ export function buildArcFeedRows(
   const rows: WatchArcRow[] = [];
   if (lineKind === 'user') {
     const clean = cleanLatexInText(rawText.trim());
-    const lines = wrapSpansToLines([{ text: clean, bold: false, italic: false, code: false, link: false }], 21);
+    const lines = wrapSpansToLines([{ text: clean, bold: false, italic: false, code: false, link: false }], 26);
     for (let i = 0; i < lines.length; i++) {
       const last = i === lines.length - 1;
       rows.push({

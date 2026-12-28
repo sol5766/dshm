@@ -210,6 +210,57 @@ try {
   const manifest = JSON.parse(readFileSync(new URL('../wearable/entry/src/main/module.json5',import.meta.url)));
   // LAN sockets require INTERNET. Exercise the exact address guard in the app.
   assert.ok(manifest.module.requestPermissions.some(p => p.name.endsWith('.INTERNET')));
+  // Hold the first transport write while the real phone follow loop reads newer snapshots.
+  const dialog = readFileSync(new URL('../platform/src/main/ets/voice/WatchDialog.ets',import.meta.url),'utf8');
+  const follow = dialog.slice(dialog.indexOf('  private follow(id:'),dialog.indexOf('  private busy:',dialog.indexOf('  private follow(id:')));
+  const writes = [];
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const queue = [];
+  let unblock;
+  const held = new Promise(resolve => { unblock = resolve; });
+  const phone = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+follow+' }'), {
+      Command:class {revision=0;}, setTimeout(fn){queue.push(fn);},
+      callHost:async cmd => ({revision:cmd.revision+1,stream:'字'.repeat(cmd.revision+1)})
+    });
+  Object.assign(phone,{approved:true,followGeneration:0,lan:{
+    async send(raw){writes.push(JSON.parse(raw).revision); if(writes.length===1) await held;}
+  }});
+  phone.follow('s');
+  await tick();
+  for(let i=0;i<9;i++) {queue.shift()();await tick();}
+  assert.deepEqual(writes,[1]);
+  unblock();
+  await tick();
+  assert.deepEqual(writes,[1,10]);
+  phone.follow('');
+  queue.shift()();
+  await tick();
+  assert.deepEqual(writes,[1,10]);
+  // Exercise the wearable cache itself across process restarts with fileIo backed by a temp directory.
+  const io = await import('node:fs');
+  const source = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchCache.ets',import.meta.url),'utf8');
+  const Cache = (await import('node:vm')).runInNewContext((await import('node:module')).stripTypeScriptTypes(
+    source.replace(/^import .*$/gm,'').replace('export class','class')+'\nWatchCache'), {
+    fs: { ...io, OpenMode:{CREATE:1,WRITE_ONLY:2,TRUNC:4}, accessSync:io.existsSync,
+      readTextSync:path=>io.readFileSync(path,'utf8'), openSync:path=>({fd:io.openSync(path,'w')}),
+      closeSync:file=>io.closeSync(file.fd), rmdirSync:path=>io.rmSync(path,{recursive:true}) }
+  });
+  const cache = new Cache(home);
+  cache.saveDirectory(0,[{id:'a',name:'项目',sessions:[]}]);
+  for(let i=0;i<25;i++) cache.merge(0,'session'+i,history.items);
+  for(let i=0;i<50;i++) cache.merge(0,'s',[{id:String(i),title:'我',text:'问题'+i}]);
+  cache.merge(0,'s',[{id:'2',title:'我',text:'校正'}]);
+  cache.merge(1,'s',[{id:'2',title:'我',text:'其他主机'}]);
+  const restart = new Cache(home);
+  assert.equal(restart.directory(0)[0].name,'项目');
+  assert.equal(restart.history(0,'session0').length,3);
+  assert.equal(restart.history(0,'s').length,50);
+  assert.equal(restart.history(0,'s')[2].text,'校正');
+  restart.clear(0);
+  assert.equal(restart.history(0,'s').length,0);
+  assert.equal(restart.directory(0).length,0);
+  assert.equal(restart.history(1,'s')[0].text,'其他主机');
   const lan = readFileSync(new URL('../wearable/entry/src/main/ets/remote/WatchLan.ets', import.meta.url), 'utf8');
   const privateIp = (await import('node:vm')).runInNewContext(
     '(' + (await import('node:module')).stripTypeScriptTypes(lan.slice(lan.indexOf('function privateIp'), lan.indexOf('function wifiIp'))) + ')');
@@ -217,7 +268,25 @@ try {
   for (const ip of ['8.8.8.8','example.com','172.32.1.1','0.0.0.0','192.168.256.5','10.1.1.000','127.0.0.1']) assert.equal(privateIp(ip), false);
   assert.match(lan, /!privateIp\(address\)/);
   assert.match(lan, /!privateIp\(info.remoteInfo.address\)/);
-  console.log('Watch: model selection, LAN bounds, folder grouping, reorder, session control, local isolation and mock ASR passed');
+  assert.equal(lan,readFileSync(new URL('../platform/src/main/ets/voice/WatchLan.ets', import.meta.url),'utf8'));
+  // Saved private address succeeds without waiting for either discovery provider.
+  const dialed = [];
+  const dialSource = lan.slice(lan.indexOf('  private async dial('),lan.indexOf('  private attach('));
+  const fast = (await import('node:vm')).runInNewContext(
+    (await import('node:module')).stripTypeScriptTypes('new class { '+dialSource+' }'),{
+      privateIp, PORT:39665, base64UrlDecode:()=>new Uint8Array(32), randomBytes:n=>n,
+      base64UrlEncode:String, companion:{find:()=>new Promise(()=>{})},
+      socket:{constructTCPSocketInstance:()=>({async bind(){}, async connect(o){dialed.push(o.address.address);}})}
+    });
+  Object.assign(fast,{name:()=>'watch',resolveAddress:()=>new Promise(()=>{}),
+    attach(){this.attached=true;},async send(raw){this.sent=raw;}});
+  await fast.connect('192.168.43.8','test',0,{});
+  assert.equal(fast.attached,true);
+  assert.equal(fast.sent,fast.challenge);
+  assert.equal(fast.ready,undefined);
+  assert.equal(await fast.dial('8.8.8.8',0,650),undefined);
+  assert.deepEqual(dialed,['192.168.43.8']);
+  console.log('Watch: cache persistence and host isolation, model selection, LAN bounds, folder grouping, reorder, session control, local isolation and mock ASR passed');
 } finally {
   globalThis.fetch = originalFetch;
   rmSync(home, {recursive:true, force:true});

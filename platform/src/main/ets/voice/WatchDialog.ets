@@ -112,9 +112,13 @@ class WatchHost {
     } finally { this.restoring = false; }
   }
 
+  private retryDelay: number = 600;
+
   private retry(): void {
     clearTimeout(this.reconnectTimer);
-    if (this.remembered) this.reconnectTimer = setTimeout(() => this.restore(), 5000);
+    if (!this.remembered) return;
+    this.reconnectTimer = setTimeout(() => this.restore(), this.retryDelay);
+    this.retryDelay = Math.min(5000, this.retryDelay * 2);
   }
 
   async forget(): Promise<void> {
@@ -144,16 +148,34 @@ class WatchHost {
     const cmd = new Command();
     cmd.id = id;
     cmd.action = 'follow';
+    // Each revision is a full snapshot. While one is in flight retain just the newest.
+    let pending: Reply | undefined;
+    let sending = false;
+    const drain = async (): Promise<void> => {
+      if (sending) return;
+      sending = true;
+      try {
+        while (pending && generation === this.followGeneration && lan === this.lan) {
+          const next: Reply = pending;
+          pending = undefined;
+          await lan.send(JSON.stringify(next));
+        }
+      } catch (_) { if (lan === this.lan) lan.fail(); }
+      finally { sending = false; }
+    };
     const read = async (): Promise<void> => {
       if (generation !== this.followGeneration || lan !== this.lan || !this.approved) return;
       try {
         const reply = await callHost(cmd);
         if (generation !== this.followGeneration || lan !== this.lan) return;
-        if (reply.revision !== cmd.revision) await lan.send(JSON.stringify(reply));
+        if (reply.revision !== cmd.revision) {
+          pending = reply;
+          void drain();
+        }
         cmd.revision = reply.revision;
-        setTimeout(() => read(), 10);
+        setTimeout(() => read(), 0);
       } catch (_) {
-        if (generation === this.followGeneration) setTimeout(() => read(), 2000);
+        if (generation === this.followGeneration) setTimeout(() => read(), 500);
       }
     };
     read();
@@ -277,6 +299,7 @@ class WatchHost {
     if (!this.first || !this.pending || (!this.link && !this.lan?.ready)) return;
     this.pending = false;
     this.approved = true;
+    this.retryDelay = 600;
     AppStorage.setOrCreate<number>('dshmWatchRetryUntil', 0);
     clearTimeout(this.timer);
 

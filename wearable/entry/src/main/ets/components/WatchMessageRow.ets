@@ -27,29 +27,21 @@ function renderRichSpans(spans: MdSpan[], baseSize: number, baseColor: string, i
 @Builder
 export function buildWatchMessageRow(row: WatchArcRow) {
   if (row.isUser) {
-    // 只有用户发的消息带气泡，下方轻巧展示发送时间
+    // ArcList scales each row independently. Use text color instead of a multi-row background.
     Column({ space: 2 }) {
       Text(row.plainText)
-        .fontSize(12.5)
-        .lineHeight(18)
-        .fontColor('#EFF6FF')
-        .textAlign(TextAlign.Start)
-        .padding({ left: 11, right: 11, top: row.isFirstOfBlock ? 6 : 0, bottom: row.isLastOfBlock ? 6 : 0 })
-        .width(row.isFirstOfBlock && row.isLastOfBlock ? 'auto' : '86%')
-        .borderRadius({
-          topLeft: row.isFirstOfBlock ? 14 : 0, topRight: row.isFirstOfBlock ? 14 : 0,
-          bottomLeft: row.isLastOfBlock ? 14 : 0, bottomRight: row.isLastOfBlock ? 14 : 0
-        })
-        .backgroundColor('#172554')
-        .constraintSize({ maxWidth: '86%' })
+        .fontSize(13)
+        .lineHeight(19)
+        .fontColor('#78B8FF')
+        .width('100%')
+        .textAlign(TextAlign.End)
       if (row.timeText) {
         Text(row.timeText)
           .fontSize(9.5)
           .fontColor('#64748B')
-          .padding({ right: 4 })
       }
     }
-    .width('88%')
+    .width('84%')
     .alignItems(HorizontalAlign.End)
     .padding({ top: row.gapBefore })
   } else if (row.timeText && !row.plainText && row.spans.length === 0 && row.kind === 'paragraph') {

@@ -233,7 +233,7 @@ function watchEvents(ctx) {
           feed.change = change;
           feed.revision++;
           for (const done of [...waiters]) done();
-        }, 100);
+        }, 40);
       },
       close() {
         if (feeds.get(id) !== feed) return;
@@ -276,7 +276,8 @@ function watchEvents(ctx) {
           } else continue;
         } else if (item.type === 'event') {
           const type = item.event.type;
-          if (type === 'user/message' || type === 'assistant/message' || type === 'turn/end') text = '';
+          if (!['user/message', 'assistant/message', 'turn/start', 'turn/end'].includes(type)) continue;
+          if (type !== 'turn/start') text = '';
           change++;
         } else continue;
         feed.notify();

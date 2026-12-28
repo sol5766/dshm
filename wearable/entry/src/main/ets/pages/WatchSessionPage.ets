@@ -11,7 +11,7 @@ interface Header {
 @Builder
 function folderHeader(params: Header) {
   Column({ space: 3 }) {
-    Text(params.title).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+    Text(params.title).width('100%').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
       .fontSize(16)
       .fontWeight(FontWeight.Bold)
       .fontColor('#F8FAFC')
@@ -35,6 +35,7 @@ function folderHeader(params: Header) {
 export struct WatchSessionPage {
   @Require @Param tab: Folder;
   @Param active: boolean = false;
+  @Param reconnecting: boolean = false;
   @Param busy: boolean = false;
   @Event openChat: (item: Session) => void = () => {};
   @Event refresh: () => void = () => {};
@@ -50,13 +51,13 @@ export struct WatchSessionPage {
   private sessionsScroller: Scroller = new Scroller();
 
   private header(): Header {
-    return { title: this.tab.name, subtitle: this.tab.sessions.length + ' 个会话' };
+    return { title: this.tab.name, subtitle: this.reconnecting ? '正在重连…' : this.tab.sessions.length + ' 个会话' };
   }
 
   aboutToAppear(): void {
     this.sessionsHeader = new ComponentContent<Header>(this.getUIContext(), wrapBuilder(folderHeader), this.header());
   }
-  @Monitor('tab')
+  @Monitor('tab', 'reconnecting')
   updateHeader(): void { this.sessionsHeader?.update(this.header()); }
   aboutToDisappear(): void { this.sessionsHeader?.dispose(); }
 
