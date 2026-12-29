@@ -110,13 +110,7 @@ function patchFsLocal(coreDir, diag) {
 }
 
 
-/**
- * ③ dsh-sandbox-local：手机/平板没有 bubblewrap/Landlock；真正的隔离由 dshm-vm-bash 的
- *    UML guest hostfs（仅挂授权工作区）承担。默认权限「工作区内修改」若走外层
- *    sandbox.prepare 会直接报 "no sandbox backend is usable"，bash / python / 工具链全部不可用。
- *    这里仅对 phone/tablet 的 workspace-write 返回透传 argv，让 dsh-bash-sandbox 继续调用
- *    ctx.subprocess.spawn（被 dshm-vm-bash 改派 UML）；PC 仍走原生 bwrap/landlock。
- */
+// 工作区写入必须在 confine 阶段标明使用 guest。下游 spawn 不再携带权限模式。
 function patchSandboxLocal(coreDir, diag) {
   const file = path.join(coreDir, 'node_modules', '@deepseek-ai', 'dsh-sandbox-local', 'lib', 'index.js');
   try {
@@ -126,20 +120,20 @@ function patchSandboxLocal(coreDir, diag) {
     if (!source.includes(anchor)) { diag('[patch] 锚点未命中，保持原样：' + file); return; }
     const newCount = source.split('DSHM 端侧补丁 2026-12-20（desktop 2026-12-22）').length - 1;
     if (newCount === 1 && !source.includes('DSHM 端侧补丁 2026-12-20：') &&
-        source.includes('globalThis.__DSHM_HOST_SHELL__?.active')) return true;
+        source.includes('if (!host?.workspaceArgv)')) return true;
     /* 旧版补丁每启动会重复注入（marker 与实际注释不一致）；这里先剥掉历史块再写单份。 */
     const stale = /\t\t\/\* DSHM 端侧补丁 2026-12-20(?:：|（desktop 2026-12-22）：)[\s\S]*?\n\t\t\}\n/g;
     let cleaned = source.replace(stale, '\n');
     const block = [
-      '\t\t/* DSHM 端侧补丁 2026-12-20（desktop 2026-12-22）：手机/平板由 UML guest hostfs 做工作区隔离，',
-      '\t\t * workspace-write 透传给 dshm-vm-bash；PC/2in1 的 HarmonyOS 沙箱无 bwrap/landlock，',
-      '\t\t * workspace-write 透传并由应用沙箱兜底（enforcement 如实标 none，不虚报 full）。 */',
+      '\t\t/* DSHM 端侧补丁 2026-12-20（desktop 2026-12-22）：手持端 workspace-write 由 UML hostfs 隔离。 */',
       '\t\tif (policy && policy.mode === "workspace-write") {',
-      '\t\t\tif (globalThis.__DSHM_HOST_SHELL__?.active) {',
-      '\t\t\t\tthrow new Error("当前仅有本机 Shell，无法提供工作区隔离。请安装包含 UML 的版本。");',
-      '\t\t\t}',
       '\t\t\tconst form = String(process.env.DSHM_DEVICE_FORM || "").trim().toLowerCase();',
-      '\t\t\tif (["phone", "tablet"].includes(form) && String(process.env.DSHM_NATIVE_TERMINAL_ONLY || "") !== "1") {',
+      '\t\t\tconst entry = process.env.DSHM_ENTRY_MODULE;',
+      '\t\t\tconst handheld = ["phone", "tablet"].includes(entry) || (entry !== "entry" && ["phone", "tablet"].includes(form));',
+      '\t\t\tif (handheld && process.env.DSHM_NATIVE_TERMINAL_ONLY !== "1") {',
+      '\t\t\t\tconst host = globalThis.__DSHM_HOST_SHELL__;',
+      '\t\t\t\tif (!host?.workspaceArgv) throw new Error("本机 Shell 无法提供工作区隔离，请检查 UML 组件和设置。");',
+      '\t\t\t\targv = host.workspaceArgv(argv);',
       '\t\t\t\treturn Promise.resolve({ argv, enforcement: "full", denialSignatures: [], runnerFailureRules: [] });',
       '\t\t\t}',
       '\t\t\tif (form === "desktop" && String(process.env.DSHM_PLATFORM || "").trim().toLowerCase() === "ohos") {',

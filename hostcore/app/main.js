@@ -7997,7 +7997,7 @@ if (shellGuardReady && PROFILE === 'ondevice' && process.env.DSHM_PLATFORM === '
  *       就能被接力起来；
  *   (2) HAP `libs/arm64/` 里的 ELF 能不能被直接 execve：若可以，就能把 shell 装成
  *       `libX.so` 随包发（该目录的 `dlopen` 已证可用，见 jitless-env.cjs 的 E18）。
- *   仅在缺失 UML 时使用已验证的本机 Shell。侧栏仍需可用的原生 PTY。
+ *   原生 Bash/zsh 和 UML 均不可用时才将系统 sh 作为默认值。侧栏仍需可用的原生 PTY。
  */
 function probeShellCapability() {
   const { spawnSync } = require('node:child_process');

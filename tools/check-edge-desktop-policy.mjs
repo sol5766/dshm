@@ -6,10 +6,9 @@
  *   A. DeviceFacts derives form only from the system rawType (install/current
  *      form). The Edge/Pro Max/MateBook model whitelist is diagnostic only and
  *      must never force a tablet into desktop.
- *   B. The ArkTS -> Host env carries the product model and an explicit
- *      native-terminal-only policy.
- *   C. The tablet/phone HAPs use UML; native execution belongs to the desktop
- *      entry package only.
+ *   B. The entry package selects the preference for zsh, never a hard VM ban.
+ *   C. Automatic routing supports UML fallback on all entries, while explicit
+ *      native-only overrides are preserved.
  */
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -84,23 +83,15 @@ function judgeForm(text) {
 for (const item of judgeForm(DEVICE)) fails.push(item);
 
 /* B. ArkTS -> Host environment */
-ok(RUNTIME_PORT.includes('deviceModel') && RUNTIME_PORT.includes('nativeTerminalOnly'),
-  'B1 buildHostEnv accepts model and terminal policy');
+ok(RUNTIME_PORT.includes('deviceModel') && RUNTIME_PORT.includes('preferZsh'),
+  'B1 buildHostEnv accepts model and shell preference');
 ok(RUNTIME_PORT.includes('DSHM_DEVICE_MODEL='), 'B2 model env key is emitted');
-ok(RUNTIME_PORT.includes('DSHM_NATIVE_TERMINAL_ONLY='),
-  'B2 native-terminal env key is emitted');
-ok(RUNTIME_PORT.includes('DSHM_VM_BASH=off') && RUNTIME_PORT.includes('DSHM_BASH_EXECUTABLE=/usr/bin/zsh'),
-  'B2 native desktop disables guest VM and selects the native shell');
+ok(!RUNTIME_PORT.includes('DSHM_NATIVE_TERMINAL_ONLY=') && !RUNTIME_PORT.includes('DSHM_VM_BASH=off') &&
+    RUNTIME_PORT.includes('DSHM_BASH_EXECUTABLE=/usr/bin/zsh'),
+  'B2 desktop prefers zsh without disabling UML fallback');
 ok(RUNTIME_PORT.includes('DSHM_DEVICE_FAMILY=') && RUNTIME_PORT.includes('DSHM_NATIVE_LIBS='),
   'B2 product family and shared HSP native libs are forwarded');
-/*
- * B3（2026-12-07）：入口模块决定终端后端，且模块名读不到时桌面形态必须兜底到原生。
- *
- * 用户口径：**只有平板和手机用 UML**，PC / 2in1 必须原生 PTY。旧实现只认
- * `entryModule === 'entry'`，一旦 abilityInfo 缺失（模块名空串）PC 会静默回落 UML
- * ——这里把「手机/平板 HAP 一律 UML + 其余（含读不到模块名的桌面形态）一律原生」
- * 钉成源码契约，任何一半丢了都判红。
- */
+// B3 仅区分探测顺序，入口模块缺失时用设备形态判断是否优先探测 zsh。
 function judgeRuntimeRouting(text) {
   const out = [];
   if (!text.includes('abilityInfo.moduleName')) {
@@ -110,12 +101,12 @@ function judgeRuntimeRouting(text) {
     out.push('B3 entry HAP（PC / 2in1）的原生终端判据丢了');
   }
   if (!text.includes("entryModule === 'phone' || entryModule === 'tablet'")) {
-    out.push('B3 手机 / 平板 HAP 一律 UML 的判据丢了');
+    out.push('B3 手机 / 平板 HAP 的 Shell 偏好丢了');
   }
   if (!text.includes('facts.form === FormFactor.DESKTOP')) {
-    out.push('B3 模块名读不到时的桌面形态原生兜底丢了（PC 会回落 UML）');
+    out.push('B3 模块名读不到时的桌面形态zsh 偏好丢了');
   }
-  if (!text.includes('facts.form, facts.productModel, nativeTerminalOnly')) {
+  if (!text.includes('facts.form, facts.productModel, preferZsh')) {
     out.push('B3 NodeRuntime 未把原始形态与终端策略分开转交 Host');
   }
   return out;
@@ -149,6 +140,9 @@ if (vm !== null && typeof vm.terminalTakeoverEnabled === 'function') {
   const tablet = { DSHM_PLATFORM: 'ohos', DSHM_DEVICE_FORM: 'tablet', DSHM_ENTRY_MODULE: 'tablet', DSHM_DEVICE_MODEL: 'QXS-W00', DSHM_NATIVE_TERMINAL_ONLY: '0' };
   ok(vm.terminalTakeoverEnabled(tablet) && vm.enabled(tablet, { assets: () => ({ ok: true }) }).enabled,
     'C3 tablet package gets both UML terminal and command routes');
+  const pc = { DSHM_PLATFORM: 'ohos', DSHM_ENTRY_MODULE: 'entry', DSHM_DEVICE_FORM: 'desktop', DSHM_BASH_EXECUTABLE: '/usr/bin/zsh' };
+  ok(vm.terminalTakeoverEnabled(pc) && vm.enabled(pc, { assets: () => ({ ok: true }) }).enabled,
+    'C3 desktop can fall back to UML when no native shell works');
   ok(vm.terminalTakeoverEnabled({}) === true,
     'C3 missing policy keeps backward-compatible guest terminal route');
   ok(vm.terminalTakeoverEnabled({ DSHM_DEVICE_FORM: 'desktop' }) === false,
@@ -208,9 +202,9 @@ if (process.argv.includes('--self-test')) {
   }
   /* B3 对照臂：终端分流的两半都必须被钉住，去掉任一半都要判红。 */
   const routeArms = [
-    ['去掉桌面形态原生兜底（PC 模块名缺失时会回落 UML，必须判红）',
+    ['去掉桌面形态 zsh 偏好（PC 模块名缺失时，必须判红）',
       NODE_RUNTIME.replace(' || facts.form === FormFactor.DESKTOP', '')],
-    ['去掉手机/平板 UML 判据（平板/手机会误走原生，必须判红）',
+    ['去掉手机/平板入口判断（会误用 PC 的 zsh 偏好，必须判红）',
       NODE_RUNTIME.replace("entryModule === 'phone' || entryModule === 'tablet'", 'false')],
   ];
   for (const [name, mutated] of routeArms) {
@@ -228,7 +222,7 @@ if (process.argv.includes('--self-test')) {
 }
 
 if (fails.length === 0) {
-  console.log('PASS  PC entry uses native PTY; phone and tablet entries use UML, including desktop-form tablets');
+  console.log('PASS  PC prefers zsh, all entries allow UML fallback, explicit native-only overrides are preserved');
   process.exit(0);
 }
 

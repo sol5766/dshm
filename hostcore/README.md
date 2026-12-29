@@ -13,17 +13,17 @@
 | `app/` | 端侧 Host 的入口脚本（`main.js`、`fetch` 垫片、`undici` 解析钩子、插件安装器等）。由 `tools/place-host-app.mjs` 同步到 `hostruntime/src/main/resources/resfile/resources/app/`，两处须逐字节一致（`tools/assert-resfile-sync.mjs`） |
 | `plugins/` | 随包的 DSHM 插件（`dshm-vm-bash`、`dshm-boot-rescue`、`dshm-market-bridge` 等），随核心树打包 |
 
-## PC 侧栏终端
+## 终端与 Agent 命令
 
-在 PC 入口打开侧栏终端，原生 PTY 默认启动 `/usr/bin/zsh -i`。需要 bash 时，展开「新建终端」旁的 shell 菜单并选择 `bash`。菜单通过当前会话的 PATH 查找随包 bash wrapper，并将解析出的绝对路径用于启动。进入会话后可运行 `echo "$BASH_VERSION"` 确认 GNU bash 版本。
+侧栏终端和 Agent 普通命令共用一次选择。PC 优先探测 `/usr/bin/zsh`，手机和平板优先探测随包 Bash。探针验证解释器版本、管道和外部 grep 的回显，避免把转发到 ash 的垫片识别成 Bash。
 
-已有对应版本的 `dist/core/work` 时，运行 `node tools/check-pc-shell-menu.mjs` 可回读侧栏菜单项并检查点击后的启动参数。
+1. 优先使用通过探测的原生 Bash 或 zsh，侧栏默认打开对应的 PTY。
+2. 原生环境不可用时使用支持 hostfs 的 UML。工作区尚未授权时仍需授权。
+3. 缺少可用的 UML 组件时尝试系统 sh，直接启动失败再探测 toybox。sh 和 zsh 对 Bash 专用语法的支持有差异。
 
-## 手机和平板终端
+本机 Shell 使用应用自身权限，适用于用户打开的终端和已获完全访问权限的 Agent。手机和平板的工作区写入仍需 UML 隔离，PC 保留原有应用沙箱策略。不会将命令转交无线调试，也不会在命令失败后自动换 Shell 重跑。
 
-手机和平板优先使用 UML。缺少 UML 组件时，宿主会实际执行探针，优先选用能运行的 Bash，其次是系统 sh。侧栏显示实际选中的 Shell。只有 sh 时，Agent 的单次命令使用 sh 语法，Bash 专有语法可能失败。
-
-本机 Shell 使用应用自身权限，适用于用户打开的终端和已获完全访问权限的 Agent。工作区隔离仍需要 UML。不会将命令转交无线调试，也不会在命令失败后自动换 Shell 重跑。
+准备好对应版本的 `dist/core/work` 后，运行 `node tools/check-pc-shell-menu.mjs` 可用核心包的侧栏和终端控制器检查默认启动、手动选 Bash 和用户配置保留。
 
 ## 用法
 

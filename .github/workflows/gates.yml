@@ -419,7 +419,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-uml-terminal.mjs && node tools/check-uml-terminal.mjs --self-test
 
-      - name: 门禁 · 缺少 UML 时的本机 Shell 选择与权限隔离
+      - name: 门禁 · 原生 Shell、UML、系统 sh 优先级与工作区隔离
         if: ${{ !cancelled() }}
         run: node --test hostcore/plugins/dshm-vm-bash/test/host-shell.test.mjs
 
@@ -427,7 +427,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-tools-syntax.mjs && node tools/check-tools-syntax.mjs --self-test
 
-      - name: 门禁 · check-edge-desktop-policy（MatePad Edge / QXS-* 永久 desktop · 终端只走原生 · bash 仍可用 guest）
+      - name: 门禁 · check-edge-desktop-policy（设备形态、原生 Shell 偏好与 UML 回退）
         if: ${{ !cancelled() }}
         run: node tools/check-edge-desktop-policy.mjs
 

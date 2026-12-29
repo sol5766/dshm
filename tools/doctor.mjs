@@ -206,7 +206,7 @@ const vmPaths = [
 const vmLeft = vmPaths.filter((rel) => existsSync(join(ROOT, rel)));
 out(vmLeft.length > 0 ? 'ok' : 'warn', 'Guest VM 共享资产',
   vmLeft.length > 0
-    ? `${vmLeft.join(', ')}；统一工程保留给手机/平板，PC 运行时由 DSHM_NATIVE_TERMINAL_ONLY 禁用`
+    ? `${vmLeft.join(', ')}；原生 Shell 不可用时可回退到 UML`
     : '未找到；手机/平板的 VM 通道可能缺失');
 const legacyDeviceVm = hdcShell(`du -sh ${filesDir}/vm 2>/dev/null`).trim();
 out(legacyDeviceVm ? 'warn' : 'ok', '设备旧 VM 数据',
