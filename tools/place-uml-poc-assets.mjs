@@ -11,10 +11,8 @@
  *   · `hostruntime/src/main/resources/resfile/vm/` —— initramfs 是被当文件读的（fd 借给
  *     worker 复制成 initrd=），与 kernel_aarch64 / rootfs 同性质 ⇒ 放 resfile。
  *
- * 【来源与许可证】工件由 uml-ohos（本机 P0 构建，GPL-2.0-or-later）产出，先归档进
- * `third_party/uml-ohos/`（字节不进库、方法进库，与 third_party/vmhish 同一纪律；
- * 出处与构建方式见该目录 NOTICE.md）。内核镜像就是 vmlinux ELF 原档换名 ——
- * uml-ohos 自己的 stage 脚本（app/scripts/stage-shell.sh:75）就是这么装的。
+ * 发行版可把 HSP 使用的成套文件放在 prebuilt/uml-ohos/，清单见 README。
+ * 显式指定 DSHM_UML_BUILD_SRC 时仍走本机编译与镜像合成流程。
  *
  * 【为什么逐个校验 sha256】与 place-vm-assets.mjs 同因：抄错/截断不会在编译期暴露，
  * 只会在真机上表现成"VM 起不来"，而"是不是同一份"只有字节级能回答。
@@ -30,16 +28,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-/*
- * 【构建产物源覆盖（2026-12-01）】third_party/uml-ohos 是"字节不进库"的原始素材归档，
- * 受文件系统保护、不可原地替换。用上游配方在构建机重编 worker 后，把新 .so 归档到
- * dist/ 下的构建产物目录，再用 DSHM_UML_BUILD_SRC 指向它即可走同一套 sha256 校验与
- * 放置流程。未设置时仍从 third_party/uml-ohos 取源（原纪律不变）。
- */
 const BUILD_SOURCE = String(process.env.DSHM_UML_BUILD_SRC || '').trim();
-const SRC = BUILD_SOURCE.length > 0
-  ? resolve(ROOT, BUILD_SOURCE)
-  : join(ROOT, 'dist', 'acceptance', 'uml-network-round23');
+const PREBUILT = join(ROOT, 'prebuilt', 'uml-ohos');
 const LEGACY_SRC = join(ROOT, 'third_party', 'uml-ohos');
 const LIBS_DEST = join(ROOT, 'hostruntime', 'libs', 'arm64-v8a');
 const RESFILE_DEST = join(ROOT, 'hostruntime', 'src', 'main', 'resources', 'resfile', 'vm');
@@ -67,6 +57,20 @@ const ASSETS = {
     sha256: '3474b0e8bf2de70b811ea575f66817a96bd9793e6c1e890e7a39d6dd21e5f184',
   },
 };
+
+// 预构建镜像已含文档依赖。整组选择来源，避免把不同版本的内核、worker 和镜像混装。
+const usePrebuilt = !BUILD_SOURCE && Object.keys(ASSETS).some(name => existsSync(join(PREBUILT, name)));
+const SRC = usePrebuilt ? PREBUILT : (BUILD_SOURCE
+  ? resolve(ROOT, BUILD_SOURCE)
+  : join(ROOT, 'dist', 'acceptance', 'uml-network-round23'));
+const imageDir = usePrebuilt ? PREBUILT : LEGACY_SRC;
+const notices = [
+  [usePrebuilt ? join(PREBUILT, 'NOTICE-UML-OHOS.md') : join(LEGACY_SRC, 'NOTICE.md'), 'NOTICE-UML-OHOS.md'],
+  [join(ROOT, 'hostcore', 'plugins', 'dshm-vm-bash', 'licenses', 'GPL-2.0.txt'), 'LICENSE.UML-OHOS.GPL-2.0.txt'],
+  [usePrebuilt ? join(PREBUILT, 'LICENSE.UML-BASH.GPL-3.0.txt')
+    : join(ROOT, 'entry', 'src', 'main', 'resources', 'resfile', 'toolchain', 'ffmpeg', 'COPYING.GPLv3'),
+    'LICENSE.UML-BASH.GPL-3.0.txt'],
+];
 
 function sha256(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -103,13 +107,13 @@ if (existsSync(kernel)) {
 }
 
 for (const [name, meta] of Object.entries(ASSETS)) {
-  const source = join(name === 'initramfs.cpio.gz' ? LEGACY_SRC : SRC, name);
+  const source = join(name === 'initramfs.cpio.gz' ? imageDir : SRC, name);
   if (!existsSync(source)) {
-    problems.push(`源缺失：${source}（先备齐 third_party/uml-ohos/ 或 DSHM_UML_BUILD_SRC，见该目录 NOTICE.md）`);
+    problems.push(`源缺失：${source}（预构建组件清单见 README 的 UML 一行）`);
     continue;
   }
   const actualSize = statSync(source).size;
-  const base = name === 'initramfs.cpio.gz';
+  const base = !usePrebuilt && name === 'initramfs.cpio.gz';
   const expectedSize = base ? 86654663 : meta.size;
   if (actualSize !== expectedSize) {
     problems.push(`源大小不符：${name} ${actualSize} ≠ 登记 ${expectedSize}`);
@@ -123,10 +127,15 @@ for (const [name, meta] of Object.entries(ASSETS)) {
     continue;
   }
 }
+for (const [source] of notices) {
+  if (!existsSync(source) || !statSync(source).isFile() || !statSync(source).size) {
+    problems.push(`缺少署名或许可证文件：${source}`);
+  }
+}
 if (problems.length) die(problems.join('\n'));
 
 for (const [name, meta] of Object.entries(ASSETS)) {
-  const source = join(name === 'initramfs.cpio.gz' ? LEGACY_SRC : SRC, name);
+  const source = join(name === 'initramfs.cpio.gz' ? imageDir : SRC, name);
   const destDir = meta.dest === 'libs' ? LIBS_DEST : RESFILE_DEST;
   const dest = join(destDir, name);
   if (checkOnly) {
@@ -148,7 +157,7 @@ for (const [name, meta] of Object.entries(ASSETS)) {
     const staging = mkdtempSync(join(destDir, '.uml-'));
     try {
       const staged = join(staging, name);
-      if (name === 'initramfs.cpio.gz') {
+      if (!usePrebuilt && name === 'initramfs.cpio.gz') {
         execFileSync('python3', ['-B', join(ROOT, 'tools/guest-document-image.py'), source,
           join(ROOT, 'third_party/uml-ohos/python-documents.pack'), staged], { stdio: 'inherit' });
       } else copyFileSync(source, staged);
@@ -161,21 +170,12 @@ for (const [name, meta] of Object.entries(ASSETS)) {
   console.log(`[place-uml-poc-assets] 放置 ${name} → ${meta.dest === 'libs' ? 'hostruntime/libs/arm64-v8a' : 'hostruntime resfile/vm'}（${meta.size} B）`);
 }
 
-/* GPL-2.0-or-later 的署名与许可证文本必须随包（与 place-vm-assets.mjs ④ 同一条纪律）。 */
-{
-  const sourceNotice = join(LEGACY_SRC, 'NOTICE.md');
-  if (!existsSync(sourceNotice)) {
-    problems.push(`缺 ${sourceNotice}（出处与许可证说明，必须随包）`);
-  } else if (checkOnly) {
-    if (!existsSync(join(RESFILE_DEST, 'NOTICE-UML-OHOS.md'))) {
-      problems.push(`目标缺失：${join(RESFILE_DEST, 'NOTICE-UML-OHOS.md')}`);
-    }
+for (const [source, name] of notices) {
+  const dest = join(RESFILE_DEST, name);
+  if (checkOnly) {
+    if (!existsSync(dest) || sha256(dest) !== sha256(source)) problems.push(`署名或许可证缺失或不匹配：${dest}`);
   } else {
-    mkdirSync(RESFILE_DEST, { recursive: true });
-    copyFileSync(sourceNotice, join(RESFILE_DEST, 'NOTICE-UML-OHOS.md'));
-    copyFileSync(join(ROOT, 'hostcore', 'plugins', 'dshm-vm-bash', 'licenses', 'GPL-2.0.txt'), join(RESFILE_DEST, 'LICENSE.UML-OHOS.GPL-2.0.txt'));
-    copyFileSync(join(ROOT, 'entry', 'src', 'main', 'resources', 'resfile', 'toolchain', 'ffmpeg', 'COPYING.GPLv3'), join(RESFILE_DEST, 'LICENSE.UML-BASH.GPL-3.0.txt'));
-    console.log('[place-uml-poc-assets] 放置 UML 署名与许可证 → hostruntime resfile/vm/');
+    copyFileSync(source, dest);
   }
 }
 

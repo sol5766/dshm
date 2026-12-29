@@ -158,6 +158,7 @@ WASM 因果证据），注册后必须全过，且**跨源跳转仍须被拒**�
 | git 兼容垫片 | `entry/libs/arm64-v8a/libdshm-gitcompat.so` | 由 CMake 从 `entry/src/main/cpp/gitcompat.c`（**源码在库里**）编出；git 子进程类命令的 `LD_PRELOAD` 垫片 |
 | 核心包 | `hostruntime/src/main/resources/resfile/*.zip` | 首启解包出端侧核心树 |
 | 工具链归档 | `hostruntime/src/main/resources/resfile/toolchain/`（python、git、bash、tmux、gh、node、npm、pnpm） | 由 `node tools/place-toolchain.mjs` 从 `third_party/` 放置并**自签名**（端侧 execve 只放行带 `.codesign` 的 ELF） |
+| 手机和平板 UML 终端 | `prebuilt/uml-ohos/` | 可随项目提供同一版本的 `libuml_shell_worker.so`、`libuml_kernel_image.so`、已含文档依赖的 `initramfs.cpio.gz`、`NOTICE-UML-OHOS.md`（含对应源码获取方式）和 `LICENSE.UML-BASH.GPL-3.0.txt`。齐备后运行 `node tools/place-uml-poc-assets.mjs` 放入共享 HSP。显式设置 `DSHM_UML_BUILD_SRC` 时沿用本地构建流程。 |
 | 入口脚本 | `hostruntime/src/main/resources/resfile/resources/app/`（生成物，**不入库**） | 由 `node tools/place-host-app.mjs` 从 `hostcore/app/` 生成，构建与 CI 前必须先运行；`node tools/assert-resfile-sync.mjs` 保证生成副本与 `hostcore/app/` 一致 |
 | 顶栏按钮 SVG | `entry/src/main/resources/base/media/sidebar_toggle.svg` | 顶栏左上角侧栏开关图标（`Image.fillColor` 按主题着色）。同目录原有的 `fish_logo.svg`（官方鲸鱼）已不在仓库中，`node tools/gen-fish-logo.mjs` 仅保留脚本 |
 
