@@ -79,6 +79,8 @@ export struct WatchQuestions {
             }
           }.padding(9).width('100%').borderRadius(18)
             .backgroundColor(this.checked.includes(option.label) ? '#14262E' : CARD_BG)
+            .id('watch_option_' + this.index + '_' + option.label)
+            .smartGestureShortcut({ enabled: !this.busy, selectable: !this.busy })
             .onClick(() => this.pick(option.label))
         }, (option: Option) => this.questions[this.index].id + ':' + option.label)
         TextInput({ text: this.text, placeholder: '输入其他回答' }).height(35).fontSize(12)
@@ -93,6 +95,6 @@ export struct WatchQuestions {
         Button('稍后回答').height(30).fontSize(12).backgroundColor(CARD_BG).onClick(() => this.dismiss())
       }.width('78%').padding({ top: 30, bottom: 38 })
     }.id('watch_questions').width('100%').height('100%').backgroundColor(Color.Black)
-      .focusable(true).defaultFocus(true).scrollBar(BarState.Off).digitalCrownSensitivity(CrownSensitivity.HIGH)
+      .focusable(true).focusOnTouch(true).defaultFocus(true).scrollBar(BarState.Off).digitalCrownSensitivity(CrownSensitivity.HIGH)
   }
 }

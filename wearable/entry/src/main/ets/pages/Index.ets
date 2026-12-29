@@ -1,3 +1,4 @@
+import { WatchGestures } from '../remote/WatchGestures';
 import { WatchCache } from '../remote/WatchCache';
 import { WatchComputerPage, WatchHostRecord } from './WatchComputerPage';
 import { WatchMessage, WatchPending, unconfirmed, watchTime } from '../remote/WatchDelivery';
@@ -152,12 +153,30 @@ struct Index {
     this.restoreDevices();
   }
   aboutToDisappear(): void {
+    WatchGestures.disable();
     this.stopped = true;
     this.leave();
     this.lanes.forEach((lane: WatchLan) => lane.close());
     this.lanes.clear();
   }
-  onPageShow(): void { near.visible(true).catch(() => {}); this.visible = true; this.schedule(); }
+  onPageShow(): void {
+    WatchGestures.enable(this.getUIContext());
+    this.restoreCrown();
+    near.visible(true).catch(() => {});
+    this.visible = true;
+    this.schedule();
+  }
+
+  @Monitor('menu', 'answering', 'chat.composerEditing', 'chat.composerOpen', 'devices', 'sessionId', 'ordering', 'chat.pendingModel')
+  restoreCrown(): void {
+    if (this.devices) this.focus('watch_settings_arclist');
+    else if (this.sessionId) {
+      if (this.answering) this.focus('watch_questions');
+      else if (this.menu) this.focus('watch_menu_arclist');
+      else if (!this.chat.composerEditing) this.focus('watch_chat_arclist');
+    } else if (this.ordering) this.focus('watch_folders_arclist');
+    else this.focus(this.deck === 0 ? 'watch_settings_arclist' : 'watch_sessions_arclist');
+  }
   onBackPress(): boolean {
     if (this.answering) { this.answering = false; return true; }
     if (this.devices && (this.connected || this.folders.length)) { this.devices = false; return true; }
@@ -174,7 +193,16 @@ struct Index {
   private focus(id: string): void {
     clearTimeout(this.focusTimer);
     this.focusTimer = setTimeout(() => {
-      try { this.getUIContext().getFocusController().requestFocus(id); } catch (_) {}
+      if (!this.visible || this.stopped) return;
+      try {
+        this.getUIContext().getFocusController().requestFocus(id);
+      } catch (_) {
+        // 过场动画期间目标可能尚未挂载，新页面申请焦点会取消这次重试。
+        this.focusTimer = setTimeout(() => {
+          if (!this.visible || this.stopped) return;
+          try { this.getUIContext().getFocusController().requestFocus(id); } catch (_) {}
+        }, 180);
+      }
     }, 60);
   }
 
@@ -388,7 +416,7 @@ struct Index {
     this.ordering = true;
     this.focus('watch_folders_arclist');
   }
-  onPageHide(): void { near.visible(false).catch(() => {}); this.visible = false; clearTimeout(this.poll); this.finish(false); }
+  onPageHide(): void { WatchGestures.disable(); near.visible(false).catch(() => {}); this.visible = false; clearTimeout(this.poll); this.finish(false); }
 
   private leave(): void {
     this.generation++;
@@ -1001,7 +1029,7 @@ struct Index {
         if (this.ordering) return;
         this.deck = idx;
         WatchHaptics.tap();
-        if (idx) this.focus('watch_sessions_arclist');
+        this.restoreCrown();
       })
     if (this.ordering) {
       FolderOrder({ initialId: this.folders[this.deck - 2]?.id, folders: this.folders,
@@ -1041,12 +1069,13 @@ struct Index {
           }
         }
       }.id('watch_chat_arclist').space(LengthMetrics.vp(1)).width('100%').height('100%')
-        .onAppear(() => this.latest())
+        .onAppear(() => { this.restoreCrown(); this.latest(); })
         .onScrollIndex((_start: number, _end: number, center: number) => {
           if (this.followTimer === -1 && center >= 0) this.setFollowing(center >= this.lastChatIndex());
         })
         .enableScrollInteraction(!this.chat.recording && !this.menu)
-        .scrollBar(BarState.Off).fadingEdge(false).focusable(true).focusOnTouch(true).defaultFocus(true)
+        .scrollBar(BarState.Off).fadingEdge(false).focusable(!this.answering && !this.menu && !this.chat.composerEditing)
+        .focusOnTouch(true).defaultFocus(!this.answering && !this.menu && !this.chat.composerEditing)
         .digitalCrownSensitivity(CrownSensitivity.HIGH)
       Column({ space: 1 }) {
         Text(this.title).fontSize(12).width('56%').fontColor('#F8FAFC').fontWeight(700)
@@ -1065,9 +1094,9 @@ struct Index {
           .onActionEnd((event: GestureEvent) => this.endPull(event.offsetY >= 22 || event.velocityY > 480))
           .onActionCancel(() => this.endPull(false)))
       if (this.connected) {
-        WatchReplyBar({ chat: this.chat, following: this.following,
+        WatchReplyBar({ chat: this.chat, shortcuts: !this.answering && !this.menu, following: this.following,
           focusKeyboard: () => this.focus('watch_composer_input'),
-          onLatest: () => { this.setFollowing(true); this.latest(); }
+          onLatest: () => { this.setFollowing(true); this.latest(); this.restoreCrown(); }
         })
       }
       if (this.questions.length && !this.menu && !this.answering && !this.chat.composerOpen) {

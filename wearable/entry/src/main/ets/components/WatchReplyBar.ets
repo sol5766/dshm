@@ -7,6 +7,7 @@ import { WatchVoiceHalo } from './WatchVoiceHalo';
 @ComponentV2
 export struct WatchReplyBar {
   @Require @Param chat: WatchConversation;
+  @Param shortcuts: boolean = true;
   @Param following: boolean = true;
   @Event onLatest: () => void = (): void => {};
   @Event focusKeyboard: () => void = (): void => {};
@@ -107,6 +108,7 @@ export struct WatchReplyBar {
                 .transition(TransitionEffect.OPACITY
                   .combine(TransitionEffect.scale({ x: 0.55, y: 0.55 }))
                   .combine(TransitionEffect.translate({ x: 9 })))
+                .smartGestureShortcut({ enabled: this.shortcuts, selectable: this.shortcuts })
                 .accessibilityText('回到最新消息')
                 .onClick(() => {
                   WatchHaptics.tap();
@@ -146,15 +148,20 @@ export struct WatchReplyBar {
               )
               .border({ width: this.chat.recording ? 1.2 : 0.6, color: '#55FFFFFF' })
               .scale({ x: this.chat.recording ? 1.08 : 1.0, y: this.chat.recording ? 1.08 : 1.0 })
-              .smartGestureShortcut({ enabled: true, selectable: true, action: GestureShortcut.PRIMARY })
+              .smartGestureShortcut({ enabled: this.shortcuts && !this.chat.recording && !this.chat.starting &&
+                !this.chat.transcribing && !this.chat.sending && !this.chat.chatRunning,
+                selectable: this.shortcuts, action: GestureShortcut.PRIMARY })
               .accessibilityText(this.chat.chatRunning ? '停止任务' : '回复')
               .onTouch((event: TouchEvent) => {
                 if (!this.chat.chatRunning) this.onPillTouch(event);
               })
-              .onClick(() => {
+              .onClick((event: ClickEvent) => {
                 if (this.chat.chatRunning) {
                   WatchHaptics.tap();
                   void this.chat.stopCurrentChat();
+                } else if (event.source !== SourceType.TouchScreen && this.shortcuts && !this.chat.recording &&
+                  !this.chat.starting && !this.chat.sending && !this.chat.transcribing) {
+                  this.openKeyboard();
                 }
               })
           }
