@@ -684,6 +684,7 @@ struct Index {
 
   // ── 交互状态 ──
   @State draft: string = '';
+  private sendingDraft: boolean = false;
   @State attachments: PendingAttachment[] = [];
   /** Host 侧待发队列（与会话一一对应，由 `session/control` 驱动） */
   @State queued: QueuedItem[] = [];
@@ -3368,7 +3369,7 @@ struct Index {
     sessionWorkspaceName: this.selectedSessionWorkspaceName(),
     sessionUpdatedAt: this.selectedSessionUpdatedAt(),
     selection: this.selection,
-    sendDraft: () => this.sendDraft(),
+    sendDraft: (steer: boolean) => this.sendDraft(steer),
     sessionStats: this.sessionStats,
     settingWriteNote: this.settingWriteNote,
     settingWriteDomain: this.settingsWriteDomain,
@@ -3429,25 +3430,43 @@ struct Index {
     SessionHub.shared().answerQuestion(item.id, selected, custom);
   }
 
-  /**
-   * 发送当前草稿。
-   *
-   * 连上 Host 时交给中枢（它负责构造兼容面要求的 prompt 载荷、
-   * 维护乐观回显对账用的 requestId，以及离线时进待发队列）。
-   * 未连接时只清空输入框——**不伪造成功**，否则用户会以为消息发出去了。
-   */
-  private sendDraft(): void {
-    const text: string = this.draft.trim();
-    if (text.length === 0) {
+  /** 插话不能离线补发。回执到达时仅清空同一会话中未被继续编辑的草稿。 */
+  private sendDraft(steer: boolean = false): void {
+    const original: string = this.draft;
+    const sessionId: string = this.selectedSessionId;
+    if (this.sendingDraft || original.trim().length === 0) {
       return;
     }
-    this.draft = '';
-    // 【附件列表**不在这里**清空】它由中枢拥有：回执只在 Host 确认接受这次提示词后
-    // 才会被回收，那时中枢清空并广播。在这里乐观清空会让「发送失败」时
-    // 附件条目凭空消失——用户既发不出去，也看不到自己加过什么。
-    if (this.hubConnected) {
-      SessionHub.shared().sendPrompt(text);
+    if (steer && (!this.hubConnected || this.offline)) {
+      this.attachNotice = '当前离线，无法插话，草稿已保留。';
+      return;
     }
+    const hub = SessionHub.shared();
+    if (sessionId.length === 0 || sessionId !== hub.snapshot().selectedSessionId) {
+      this.attachNotice = '会话已切换，请确认当前会话后重新发送。';
+      return;
+    }
+    this.sendingDraft = true;
+    const sending: Promise<boolean> = steer ? hub.sendSteeringPrompt(original.trim()) : hub.sendPrompt(original.trim());
+    sending.then((ok: boolean) => {
+      if (sessionId !== this.selectedSessionId) {
+        return;
+      }
+      if (ok || (!steer && hub.promptWasQueuedOffline())) {
+        if (this.draft === original) {
+          this.draft = '';
+        }
+        this.attachNotice = ok ? '' : hub.snapshot().lastError;
+      } else {
+        this.attachNotice = hub.snapshot().lastError || '发送未获确认，草稿已保留。';
+      }
+    }).catch(() => {
+      if (sessionId === this.selectedSessionId) {
+        this.attachNotice = '发送未获确认，草稿已保留。';
+      }
+    }).finally(() => {
+      this.sendingDraft = false;
+    });
   }
 
   /** 旁路日志尾部（最多 4 行）：状态条只展示最近发生的几步，完整日志在诊断页 */

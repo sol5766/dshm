@@ -5154,6 +5154,17 @@ export class SessionHub {
 
   // ───────────────────────── 发送与取消 ─────────────────────────
 
+  /** 平板显式插话只针对当前轮次，断线或轮次已结束时保留草稿，不能降级为排队发送。 */
+  async sendSteeringPrompt(text: string): Promise<boolean> {
+    if (!this.unaryReady || !this.running) {
+      this.promptQueuedOffline = false;
+      this.lastError = this.unaryReady ? '当前轮次已结束，无法插话' : '当前离线，无法插话';
+      this.notify();
+      return false;
+    }
+    return this.sendPrompt(text, true);
+  }
+
   /**
    * 发送提示词。
    *

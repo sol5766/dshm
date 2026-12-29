@@ -107,7 +107,7 @@ export interface MainShellFacade {
   /** 选中会话的最近活动时间（毫秒；0 = 不知道 ⇒ 不显示「多久没动」） */
   sessionUpdatedAt: number;
   selection: ModelSelection;
-  sendDraft: () => void;
+  sendDraft: (steer: boolean) => void;
   sessionStats: SessionStatsInput;
   settingWriteNote: string;
   /** 这条设置写入回执属于哪个分区（E347；空串 = 判不出来） */
@@ -360,8 +360,8 @@ export struct MainShell {
         onDraftChange: (text: string) => {
           this.f.setDraft(text);
         },
-        onSend: () => {
-          this.f.sendDraft();
+        onSend: (steer: boolean) => {
+          this.f.sendDraft(steer);
         },
         onStop: () => {
           // 连上后停止 = 真的取消当前轮次；未连接时只熄灭本地指示

@@ -303,6 +303,11 @@ export class MobileHostClient {
     return this.callJson('/dshm-device-control/discover', true, {}, 32000);
   }
 
+  async startRealtime(sessionId: string): Promise<MobileJsonResult> {
+    const body: Record<string, Object> = { 'enabled': true, 'sessionId': sessionId };
+    return this.callJson('/dshm-floating/api/realtime', true, body);
+  }
+
   async floatingStatus(): Promise<MobileJsonResult> {
     return this.callJson('/dshm-floating/api/status', false);
   }

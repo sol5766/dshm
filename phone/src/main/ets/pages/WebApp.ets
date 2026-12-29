@@ -71,7 +71,7 @@ import {
   WEB_MOUSE_SELECTION_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
+import { FloatingBallService, OcrService, RealtimeBall } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
@@ -4759,6 +4759,8 @@ struct WebApp {
   private handheld: boolean = isHandheldForm();
   /** 平板自由窗口的 PC 模式；由 EntryAbility 发布，Edge 还会因 handheld=false 直接进入 desktop。 */
   @StorageProp('dshPcMode') private pcMode: boolean = false;
+  @StorageProp('dshRealtimeInline') private realtimeInline: boolean = false;
+  @StorageProp('dshRealtimeCardVisible') private realtimeCardVisible: boolean = false;
   /**
    * 能力层转发的「返回」请求（2026-11-07）：手机壳与平板同款。
    * 侧滑在部分机型不经过页面 `onBackPress()` ⇒ 系统直接回桌面；能力层先接住再转给这里。
@@ -5095,6 +5097,11 @@ struct WebApp {
     ,'nativeCaptureState': (): string => this.nativeCaptureState()
     ,'takeNativeCapture': (): string => this.takeNativeCapture()
     ,'cancelNativeCapture': (generation: string): string => this.cancelNativeCapture(generation)
+    ,'blockRealtimeMic': (blocked: string): void => {
+      if (!this.isTrustedBridgeCaller() || (blocked !== '1' && blocked !== '0')) return;
+      // 只控制实时操控的收音禁用状态。重新接入仍需悬浮球拿到宿主授权的语音目标。
+      AppStorage.setOrCreate<boolean>('dshRealtimeMicBlocked', blocked === '1');
+    }
     ,'openExternal': (url: string, mode: string): void => this.openExternal(url, mode)
     ,'openFilePreview': (path: string): string => this.openFilePreview(path)
     ,'probeOfficePreview': (path: string, id: string): string => this.probeOfficePreview(path, id)
@@ -7488,7 +7495,7 @@ struct WebApp {
     if (this.launchUrl.length === 0) return;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
-    FloatingBallService.startPolling(ctx, this.launchUrl);
+    FloatingBallService.startPolling(ctx, this.launchUrl, '', true);
   }
 
   private onLaunchUrlChanged(): void {
@@ -9047,7 +9054,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'blockRealtimeMic', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -9479,6 +9486,18 @@ struct WebApp {
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
+
+      // 前后台共用录音会话；切后台只隐藏卡片，交给系统闪控球。
+      if (this.realtimeInline) {
+        RealtimeBall({ embedded: true })
+          .width('calc(100% - 24vp)')
+          .constraintSize({ maxWidth: 288 })
+          .height(76)
+          .visibility(this.realtimeCardVisible ? Visibility.Visible : Visibility.Hidden)
+          .position({ x: '50%', y: '22%' })
+          .translate({ x: '-50%', y: -38 })
+          .zIndex(90)
+      }
 
       /*
        * 移动端鸿蒙原生界面（2026-12-19）：像本地遥控器一样直接驱动 Host。

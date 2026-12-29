@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { webSteeringSource } from './web-steering.mjs';
 
 export const webCancellationClient = 'node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js';
 
@@ -64,6 +65,6 @@ export function webCancellationSource(source) {
 export function patchWebCancellation(stage) {
   const file = join(stage, webCancellationClient);
   const source = readFileSync(file, 'utf8');
-  const patched = webCancellationSource(source);
+  const patched = webSteeringSource(webCancellationSource(source));
   if (patched !== source) writeFileSync(file, patched, 'utf8');
 }

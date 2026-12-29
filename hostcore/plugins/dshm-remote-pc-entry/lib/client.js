@@ -33,6 +33,15 @@ window.__ModuleLoader__.load({
 		 */
 		const UI_STYLE_ID = 'dshm-remote-native-ui';
 		const UI_CSS = `
+[data-slot="sidebar.footer.action"]:has(.dshm-realtime){display:flex!important;flex-direction:column;align-items:center;width:100%;min-width:0}
+.dshm-realtime{box-sizing:border-box;align-items:center;display:flex;gap:9px;width:100%;min-width:0;height:38px;margin:4px 3px;padding:0 10px;font:inherit;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary,inherit);background:transparent;border:0;border-radius:var(--dsw-radius-md,12px);cursor:pointer;text-align:start}
+.dshm-realtime>svg{flex:none}
+.dshm-realtime>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dshm-realtime[data-rail]{flex:none;justify-content:center;width:36px;height:36px;padding:0;margin:4px 0}
+.dshm-realtime:is(:hover,:active){background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.dshm-realtime[aria-pressed=true]{color:var(--dsw-alias-brand-primary,#4176e6);background:color-mix(in srgb,currentColor 11%,transparent)}
+.dshm-realtime:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4176e6);outline-offset:-2px}
+.dshm-realtime:disabled{cursor:wait;opacity:.65}
 .dshm-page{box-sizing:border-box;height:100%;min-height:100%;padding:0 clamp(20px,4vw,48px) 48px;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2329)}
 .dshm-pageInner{display:flex;flex-direction:column;gap:28px;width:100%;max-width:760px;min-width:0;margin:0 auto;color:var(--dsw-alias-label-primary,#1f2329)}
 .dshm-pageHead{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:calc(28px + var(--dsh-frame-top-clearance,0px));padding-bottom:28px}
@@ -376,6 +385,146 @@ window.__ModuleLoader__.load({
 					reportCloseFailure(String(error && error.message ? error.message : error));
 				}
 			};
+
+			// 实时操控只由用户显式启停，不读写普通悬浮球偏好。
+			function blockRealtimeMic(blocked) {
+				// 退出先切断本机收音，不能等 HTTP 或悬浮球轮询。只有用户重新开启成功才解除。
+				try { globalThis.__DSHM_BRIDGES__?.blockRealtimeMic?.(blocked ? '1' : '0'); }
+				catch { /* 旧壳层仍通过宿主状态关闭 */ }
+			}
+
+			// 与 DSH 的工作区快捷键读取同一个主会话。空白聊天也有 ID，不猜最近访问的会话。
+			function realtimeSessionId() {
+				// 远端工作区只转发 /api，实时操控接口仍在本机。
+				if (globalThis.__DSHM_HOST_TRANSPORT__?.activeHostId) throw new Error('请切回平板本机聊天开启实时操控');
+				const rows = Object.values(ctx.sessions.list.getSnapshot().byId)
+					.filter(row => row.retainedBy?.mainView > 0);
+				const current = rows.length === 1 && rows[0];
+				if (!current?.id || current.origin === 'side' || current.origin === 'subagent') {
+					throw new Error('请先选中一个聊天，再开启实时操控');
+				}
+				return current.id;
+			}
+
+			// 按钮和视口统一使用 CSS 像素，只报当前屏内可见部分。
+			function realtimeExitRect(button) {
+				if (document.hidden || !button?.isConnected) return;
+				const box = button.getBoundingClientRect();
+				const vw = window.innerWidth, vh = window.innerHeight;
+				if (![box.left, box.top, box.right, box.bottom, vw, vh].every(Number.isFinite)) return;
+				const left = Math.max(0, Math.round(box.left)), top = Math.max(0, Math.round(box.top));
+				const right = Math.min(vw, Math.round(box.right)), bottom = Math.min(vh, Math.round(box.bottom));
+				if (right > left && bottom > top) return { left, top, right, bottom, vw, vh };
+			}
+
+			function RealtimeFooter({ wide }) {
+				const [enabled, setEnabled] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [error, setError] = React.useState('');
+				const pending = React.useRef(null);
+				const button = React.useRef(null);
+				const reported = React.useRef('');
+				const request = async (next, layoutOnly = false) => {
+					const writing = typeof next === 'boolean';
+					if (pending.current) {
+						if (!writing || pending.current.writing) return;
+						pending.current.controller.abort();
+					}
+					const exitRect = (writing ? next : enabled) ? realtimeExitRect(button.current) : undefined;
+					const moved = exitRect && JSON.stringify(exitRect) !== reported.current;
+					if (layoutOnly && !moved) return;
+					const controller = new AbortController();
+					pending.current = { writing, controller };
+					if (writing) setBusy(true);
+					if (next === false) blockRealtimeMic(true);
+					const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+					try {
+						if (next && !exitRect) throw new Error('请先显示侧栏中的实时操控按钮，再重试');
+						const data = writing
+							? (next ? { enabled: true, sessionId: realtimeSessionId(), exitRect } : { enabled: false })
+							: (moved ? { exitRect } : undefined);
+						const response = await fetch('/dshm-floating/api/realtime', {
+							method: data ? 'POST' : 'GET', cache: 'no-store', mode: 'same-origin',
+							headers: data ? { 'Content-Type': 'application/json' } : undefined,
+							body: JSON.stringify(data),
+							signal: controller.signal,
+						});
+						const result = response.status === 404 ? { available: false } : await response.json();
+						if (pending.current?.controller !== controller) return;
+						if (result.available === false) { setEnabled(null); setError(''); return; }
+						if (!response.ok || !result.ok || result.available !== true || typeof result.enabled !== 'boolean') {
+							throw new Error(result.error || result.message || '无法确认实时操控状态，请重试');
+						}
+						if (!result.enabled) reported.current = '';
+						else if (data?.exitRect) reported.current = JSON.stringify(data.exitRect);
+						if (next === true && result.enabled) blockRealtimeMic(false);
+						setEnabled(result.enabled);
+						setError('');
+					} catch (err) {
+						if (pending.current?.controller === controller) {
+							setError(controller.signal.aborted ? '请求超时，请重新确认实时操控状态' : String(err.message || err));
+						}
+					} finally {
+						clearTimeout(timer);
+						if (pending.current?.controller === controller) {
+							pending.current = null;
+							if (writing) setBusy(false);
+						}
+					}
+				};
+				React.useEffect(() => {
+					if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) return;
+					const refresh = () => { if (!document.hidden) void request(); };
+					refresh();
+					window.addEventListener('focus', refresh);
+					document.addEventListener('visibilitychange', refresh);
+					return () => {
+						window.removeEventListener('focus', refresh);
+						document.removeEventListener('visibilitychange', refresh);
+						pending.current?.controller.abort();
+						pending.current = null;
+					};
+				}, []);
+				// 置顶窗的退出按钮不抢焦点，不能只依赖 focus 刷新开启状态。
+				React.useEffect(() => {
+					if (!enabled) return;
+					// 收展动画和窗口调整结束后合并上报；仅位置变化则由原有轮询兜底。
+					let delay;
+					const resize = () => {
+						clearTimeout(delay);
+						delay = setTimeout(() => void request(undefined, true), 120);
+					};
+					const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+					if (button.current) observer?.observe(button.current);
+					window.addEventListener('resize', resize);
+					resize();
+					const timer = setInterval(() => { if (!document.hidden) void request(); }, 1200);
+					return () => {
+						clearInterval(timer);
+						clearTimeout(delay);
+						window.removeEventListener('resize', resize);
+						observer?.disconnect();
+					};
+				}, [enabled, wide]);
+				if (enabled === null && !error) return null;
+				const action = enabled ? '退出实时操控' : '开启实时操控';
+				const label = error && !enabled ? '重试实时操控' : action;
+				const hint = enabled ? '退出实时操控并停止收音' : '在当前聊天开启实时操控，持续收音，每句话识别完成后自动发送';
+				return jsx('button', {
+					ref: button, type: 'button', className: 'dshm-realtime', disabled: busy,
+					'data-rail': wide ? undefined : '', 'aria-pressed': enabled ?? undefined,
+					'aria-label': label, title: error || hint, 'aria-description': error || hint,
+					onClick: () => request(enabled === null ? undefined : !enabled),
+				},
+					jsx('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none',
+						stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true },
+						jsx('path', { d: 'M2 10v4m5-9v14M12 2v20M17 7v10m5-8v6' })),
+					wide && jsx('span', null, busy ? '切换中…' : error ? label : enabled ? '退出实时操控' : '实时操控'),
+					wide && jsx('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'currentColor',
+						opacity: enabled ? 1 : 0.65, 'aria-hidden': true },
+						enabled ? jsx('rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 })
+							: jsx('path', { d: 'M4 3a1 1 0 0 1 1.5-.86l8 5a1 1 0 0 1 0 1.72l-8 5A1 1 0 0 1 4 13Z' })));
+			}
 
 			/**
 			 * PC / 2in1 的「设备与连接 → 本机控制」：新原生 CUA。
@@ -2735,6 +2884,10 @@ window.__ModuleLoader__.load({
 			};
 			registerFloating();
 
+			ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+				name: 'sidebar.footer.action', id: 'dshm-realtime', order: 1,
+			}, RealtimeFooter)), PKG + ': realtime footer');
+
 			const registerControl = () => {
 				if (controlRegistered) return;
 				controlRegistered = true;
@@ -2782,7 +2935,7 @@ window.__ModuleLoader__.load({
 			}, PKG + ': office pc');
 		}
 
-		const inject = ['slots', 'layout'];
+		const inject = ['slots', 'layout', 'sessions'];
 		exports.apply = apply;
 		exports.inject = inject;
 		return module.exports;

@@ -45,6 +45,7 @@ import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
 import { patchWebCancellation } from './lib/web-cancellation.mjs';
+import { patchWebReasoning } from './lib/web-reasoning.mjs';
 /*
  * 【语法检查子进程的启动标志（2026-10-31，2026-11-30 复核）】检测用的 `node --check`
  * 是**子进程**，不继承父进程的标志。纯解析不需要 JIT，固定带 `--jitless` 的结果与带
@@ -6315,6 +6316,7 @@ patchTerminalFont(STAGE);
 /* 设置页隐藏「打开配置文件」（2026-12-07）：鸿蒙没有可用的外部打开通道。 */
 patchSettingsNoDocumentAction(STAGE);
 patchWebCancellation(STAGE);
+patchWebReasoning(STAGE);
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的

@@ -649,15 +649,53 @@ async function checkAuthRetry(source) {
   }
 }
 
-function checkPetAbilityLaunch(source, moduleName) {
-  const method = between(source, '  private startPetAbility(): void {', '  private ensureWindowShown(): void {');
-  assert.ok(method.includes(`moduleName: ${moduleName}`), 'PetAbility must target its own module');
-  // 桌宠必须与 EntryAbility 同进程启动：StartOptions.startupVisibility 需要 processMode，
-  // 而 ProcessMode 会新开进程或绑定托盘，破坏 AppStorage 的宿主 URL/Token 传递。
-  assert.match(method, /this\.context\.startAbility\(want\)\.then\(/,
-    'pet host must start with a bare Want (startupVisibility requires processMode)');
-  assert.match(method, /\.catch\(\(e: BusinessError\): void => \{\s*this\.petStarted = false;/);
-  assert.match(method, /catch \(e\) \{\s*this\.petStarted = false;/);
+async function checkPetAbilityLaunch(source, moduleName) {
+  const method = between(source, '  private startPetAbility(): void {', '  private ensureWindowShown(): void {')
+    .replace('private ', '');
+  const host = runInNewContext(stripTypeScriptTypes(`
+    class EntryAbility { ${method} }
+    new EntryAbility()
+  `), {
+    isHandheldForm: () => false, hilog: { info() {}, warn() {} }, DOMAIN: 0, TAG: '',
+  });
+  const calls = [];
+  host.petStarted = false;
+  host.context = {
+    abilityInfo: { bundleName: 'com.example.app', moduleName },
+    startAbility(want, options) {
+      calls.push({ want, options });
+      return Promise.resolve();
+    },
+  };
+  host.startPetAbility();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(host.petStarted, true, 'successful launch must keep petStarted set');
+  host.startPetAbility();
+  assert.equal(calls.length, 1, 'pet host must launch once');
+  const [{ want, options }] = calls;
+  assert.equal(want.bundleName, host.context.abilityInfo.bundleName);
+  assert.equal(want.abilityName, 'PetAbility');
+  assert.equal(want.moduleName, moduleName, 'PetAbility must target its own module');
+  // 允许窗口创建参数，同时保持与 EntryAbility 同进程共享 AppStorage。
+  assert.equal(options?.startupVisibility, undefined, 'pet host must not set startupVisibility');
+  assert.equal(options?.processMode, undefined, 'pet host must not set processMode');
+  const params = options?.windowCreateParams;
+  assert.equal(params?.minimizeOnStart, true, 'pet host must start minimized');
+  assert.equal(params.needAnimation, false);
+  assert.equal(params.excludeFromDock, true);
+  assert.equal(params.excludeFromRecent, true);
+
+  for (const mode of ['sync', 'async']) {
+    host.petStarted = false;
+    host.context.startAbility = () => {
+      const error = new Error('launch failed');
+      if (mode === 'sync') throw error;
+      return Promise.reject(error);
+    };
+    host.startPetAbility();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(host.petStarted, false, `${mode} launch failure must allow retry`);
+  }
 }
 
 checkProgress(web);
@@ -670,8 +708,8 @@ checkEarlyWorkbenchPaint(common);
 await checkConsoleSink(web);
 await checkPolling(node);
 await checkAuthRetry(node);
-checkPetAbilityLaunch(entryAbility, "'entry'");
-checkPetAbilityLaunch(tabletAbility, 'this.context.abilityInfo.moduleName');
+await checkPetAbilityLaunch(entryAbility, 'entry');
+await checkPetAbilityLaunch(tabletAbility, 'tablet-test');
 if (process.argv.includes('--self-test')) {
   assert.throws(() => checkWebPreparation(web.replace("this.rawDeviceType === 'tablet'", 'false')));
   assert.throws(() => checkProgressMotion(common.replace('limit: 63.8', 'limit: 64')));
@@ -692,10 +730,19 @@ if (process.argv.includes('--self-test')) {
   await assert.rejects(() => checkConsoleSink(web.replace('first ? fileIo.OpenMode.TRUNC', 'first ? fileIo.OpenMode.APPEND')));
   await assert.rejects(() => checkPolling(node.replace('foreground ? FOREGROUND_READY_POLL_INTERVAL_MS : READY_POLL_INTERVAL_MS', 'FOREGROUND_READY_POLL_INTERVAL_MS')));
   await assert.rejects(() => checkAuthRetry(node.replace('[12, 12, 16, 16, 20, 20, 24]', '[16, 24, 40]')));
-  assert.throws(() => checkPetAbilityLaunch(tabletAbility.replace('moduleName: this.context.abilityInfo.moduleName', "moduleName: 'entry'"), 'this.context.abilityInfo.moduleName'));
-  assert.throws(() => checkPetAbilityLaunch(entryAbility.replace(
-    '      this.context.startAbility(want).then((): void => {',
-    "      this.context.startAbility(want, { startupVisibility: 0 }).then((): void => {"), "'entry'"));
-  assert.throws(() => checkPetAbilityLaunch(entryAbility.replace('this.petStarted = false;\n        hilog.warn(DOMAIN, TAG, \'dsh-pet 桌面宿主启动失败', 'hilog.warn(DOMAIN, TAG, \'dsh-pet 桌面宿主启动失败'), "'entry'"));
+  await assert.rejects(checkPetAbilityLaunch(tabletAbility.replace(
+    'moduleName: this.context.abilityInfo.moduleName', "moduleName: 'entry'"), 'tablet-test'), /target its own module/);
+  await assert.rejects(checkPetAbilityLaunch(entryAbility.replace(
+    'this.petStarted || isHandheldForm()', 'isHandheldForm()'), 'entry'), /must launch once/);
+  for (const field of ['startupVisibility', 'processMode']) {
+    const changed = entryAbility.replace('windowCreateParams: {', `${field}: 0, windowCreateParams: {`);
+    await assert.rejects(checkPetAbilityLaunch(changed, 'entry'), new RegExp('must not set ' + field));
+  }
+  await assert.rejects(checkPetAbilityLaunch(entryAbility.replace(
+    'minimizeOnStart: true', 'minimizeOnStart: false'), 'entry'), /must start minimized/);
+  await assert.rejects(checkPetAbilityLaunch(entryAbility.replace(
+    /this\.petStarted = false;(?=\s*hilog\.warn\(DOMAIN, TAG, 'dsh-pet 桌面宿主启动失败)/, ''), 'entry'), /async launch failure/);
+  await assert.rejects(checkPetAbilityLaunch(entryAbility.replace(
+    /this\.petStarted = false;(?=\s*const err = e as BusinessError;\s*hilog\.warn\(DOMAIN, TAG, 'dsh-pet 桌面宿主启动异常)/, ''), 'entry'), /sync launch failure/);
 }
 console.log('PASS desktop startup progress, paint fallback, retries and bounded foreground polling');

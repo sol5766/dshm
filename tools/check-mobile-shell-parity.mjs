@@ -74,7 +74,6 @@ const KNOWN_DIVERGENT = new Set([
   'insightintents/QueryTaskStatusImpl.ets', // filesDir 路径按壳写死
   'pages/WebApp.ets',                      // 移动端主壳，形态适配
   'speech/HmsSpeechBridge.ets',            // 语音桥形态适配
-  'speech/SystemSpeechRecognizer.ets',
   'system/LegacyStorageMigration.ets',     // 迁移版本不同（tablet=v2 / phone=v1），历史包袱
 ]);
 

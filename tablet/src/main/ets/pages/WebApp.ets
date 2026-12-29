@@ -78,7 +78,7 @@ import {
   WEB_MOUSE_SELECTION_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
+import { FloatingBallService, OcrService, RealtimeBall } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。
@@ -5239,6 +5239,8 @@ struct WebApp {
    * PC 模式下隐藏系统标题栏装饰、保留三键，页面按三键状态做沉浸让位。
    */
   @StorageProp('dshPcMode') private pcMode: boolean = false;
+  @StorageProp('dshRealtimeInline') private realtimeInline: boolean = false;
+  @StorageProp('dshRealtimeCardVisible') private realtimeCardVisible: boolean = false;
   /**
    * 能力层转发过来的「返回」请求（2026-11-07）。
    *
@@ -5590,6 +5592,11 @@ struct WebApp {
     ,'nativeCaptureState': (): string => this.nativeCaptureState()
     ,'takeNativeCapture': (): string => this.takeNativeCapture()
     ,'cancelNativeCapture': (generation: string): string => this.cancelNativeCapture(generation)
+    ,'blockRealtimeMic': (blocked: string): void => {
+      if (!this.isTrustedBridgeCaller() || (blocked !== '1' && blocked !== '0')) return;
+      // 只控制实时操控的收音禁用状态。重新接入仍需悬浮球拿到宿主授权的语音目标。
+      AppStorage.setOrCreate<boolean>('dshRealtimeMicBlocked', blocked === '1');
+    }
     ,'openExternal': (url: string, mode: string): void => this.openExternal(url, mode)
     ,'openFilePreview': (path: string): string => this.openFilePreview(path)
     ,'probeOfficePreview': (path: string, id: string): string => this.probeOfficePreview(path, id)
@@ -7494,7 +7501,7 @@ struct WebApp {
   aboutToDisappear(): void {
     this.nativeCaptureDisposed = true;
     this.cancelNativeCapture();
-    FloatingBallService.stopPolling();
+    if (this.startupMainWindow) FloatingBallService.stopPolling();
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
     this.physicalKeyboard = false;
@@ -8307,10 +8314,14 @@ struct WebApp {
     }
   }
   private startFloatingBallService(): void {
-    if (this.launchUrl.length === 0) return;
+    if (!this.startupMainWindow || this.launchUrl.length === 0) return;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
-    FloatingBallService.startPolling(ctx, this.launchUrl);
+    if (/^http:\/\/127\.0\.0\.1:\d+\//.test(this.launchUrl)) {
+      FloatingBallService.startPolling(ctx, this.launchUrl, 'FloatingBallAbility');
+    } else {
+      FloatingBallService.startPolling(ctx, this.launchUrl);
+    }
   }
 
   private onLaunchUrlChanged(): void {
@@ -10218,7 +10229,7 @@ struct WebApp {
              * entry 侧是迁移遗漏。bridge 对象本体（'platformPcMode': …）一直在
              * bridges 里定义着，只是名单漏登记。
              */
-            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'tabletSafeArea', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openHuaweiAccount', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'headsetVoiceState', 'headsetVoiceToggle'],
+            methodList: ['startPick', 'startCamera', 'onThemeMode', 'titleButtonInset', 'tabletSafeArea', 'allowTitleDrag', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'blockRealtimeMic', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'writeGlassDiag', 'openWebAccountMenu', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'requestSystemBack', 'openHuaweiAccount', 'openCloudSync', 'openCloudBackupSettings', 'cloudSyncState', 'cloudSyncAction', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'reportActiveSession', 'headsetVoiceState', 'headsetVoiceToggle'],
             controller: this.controller
           })          // 官方 web UI 自己按 prefers-color-scheme 适配暗色：跟随系统、不强制反色
           .darkMode(WebDarkMode.Auto)
@@ -10722,6 +10733,17 @@ struct WebApp {
 
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
+
+      // 平板全屏不能缩放独立窗口。前台沿用同一套字幕和停止按钮，切到其他应用后由系统闪控球显示状态。
+      if (this.startupMainWindow && this.realtimeInline) {
+        RealtimeBall({ embedded: true })
+          .width(288)
+          .height(76)
+          .visibility(this.realtimeCardVisible ? Visibility.Visible : Visibility.Hidden)
+          .position({ x: '100%', y: '62%' })
+          .translate({ x: -304, y: -38 })
+          .zIndex(90)
+      }
 
       /* 问题反馈（2026-12-23）：DSH 账号菜单「问题反馈」→ 系统 Sheet（与关于DSHM 一致） */
       /* 原生恢复页（2026-12-23）：仅强制恢复模式（Host 未启动）使用全屏覆盖；常规入口走系统 Sheet */

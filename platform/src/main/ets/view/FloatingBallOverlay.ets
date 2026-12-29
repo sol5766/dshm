@@ -7,12 +7,11 @@
  * Host 下发的 bgColor/fgColor/opacity 纯色胶囊（与手机系统闪控球一致），不再挂材质；
  * 沉浸光感仍保留在顶栏/弹窗/原生控件等已验证场景。
  *
- * 【前台隐藏】主应用在前台时不应显示悬浮球：EntryAbility 通过 AppStorage 的
- * FLOATING_MAIN_FOREGROUND_KEY 通知；前台时自行结束，后台由 FloatingBallService 重新拉起。
+ * 平板语音球在主窗前台先创建，避免从后台启动 Ability。常听状态在切换窗口时保持可见。
  */
 import { common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { FLOATING_MAIN_FOREGROUND_KEY, fetchFloatingStatus } from '../system/FloatingBall';
+import { FLOATING_MAIN_FOREGROUND_KEY, FloatingBallService, FloatingStatus, fetchFloatingStatus } from '../system/FloatingBall';
 
 const DOMAIN: number = 0xD5A2;
 const TAG: string = 'platform/floating-overlay';
@@ -26,6 +25,16 @@ function originOfUrl(raw: string): string {
 
 @Component
 export struct FloatingBallOverlay {
+  voiceControl: boolean = false;
+  embedded: boolean = false;
+  @Prop micNote: string = '';
+  @Prop micActive: boolean = false;
+  @Prop hearing: boolean = false;
+  @Prop caption: string = '';
+  onVoiceTarget: (key: string) => void = (_key: string): void => {};
+  onStopTask: () => void = (): void => {};
+  onExitMode: () => void = (): void => {};
+  @State private running: boolean = false;
   @StorageProp(FLOATING_MAIN_FOREGROUND_KEY) @Watch('onMainForegroundChanged')
   private mainForeground: boolean = false;
   @State private title: string = '空闲';
@@ -38,18 +47,32 @@ export struct FloatingBallOverlay {
   private closed: boolean = false;
 
   aboutToAppear(): void {
-    if (this.mainForeground) {
+    if (this.embedded) {
+      // 主界面复用 FloatingBallService 的轮询，不再启动第二个定时器。
+      FloatingBallService.setInlineHandler((status: FloatingStatus | null): string => {
+        if (!status || this.closed) {
+          this.onVoiceTarget('');
+          return '';
+        }
+        this.acceptStatus(status);
+        return this.voiceLine();
+      }, this.onExitMode);
+      return;
+    }
+    if (this.mainForeground && !this.voiceControl) {
       this.closeSelf();
       return;
     }
     this.tick().catch((_err: Object) => {});
     this.timer = setInterval((): void => {
       this.tick().catch((_err: Object) => {});
-    }, 2000);
+    }, this.voiceControl ? 400 : 2000);
   }
 
   aboutToDisappear(): void {
     this.closed = true;
+    if (this.embedded) FloatingBallService.setInlineHandler();
+    this.onVoiceTarget('');
     if (this.timer >= 0) {
       clearInterval(this.timer);
       this.timer = -1;
@@ -57,6 +80,7 @@ export struct FloatingBallOverlay {
   }
 
   private onMainForegroundChanged(): void {
+    if (this.voiceControl) return;
     if (this.mainForeground) {
       this.closeSelf();
     }
@@ -71,18 +95,25 @@ export struct FloatingBallOverlay {
       const raw: string = AppStorage.get<string>('dshLastHostUrl') ?? '';
       const origin: string = originOfUrl(raw);
       if (origin.length === 0) {
+        this.onVoiceTarget('');
         return;
       }
-      const status = await fetchFloatingStatus(origin);
-      if (this.closed || status === null) {
+      const status = await fetchFloatingStatus(origin, this.voiceControl);
+      if (this.closed) return;
+      if (status === null) {
+        this.onVoiceTarget('');
         return;
       }
-      if (status.enabled !== true) {
+      if (this.voiceControl ? status.realtime !== true || AppStorage.get<boolean>('dshRealtimeInline') === true :
+        status.enabled !== true) {
         this.closeSelf();
         return;
       }
-      this.title = status.title !== undefined && status.title.length > 0 ? status.title : '空闲';
-      this.content = status.content !== undefined ? status.content : '';
+      this.acceptStatus(status);
+      if (status.moveAside === true && this.voiceControl) {
+        FloatingBallService.moveAside();
+      }
+      if (this.voiceControl) return;
       if (status.bgColor !== undefined && HEX_RE.test(status.bgColor)) {
         this.bgColor = status.bgColor;
       }
@@ -99,11 +130,24 @@ export struct FloatingBallOverlay {
     }
   }
 
+  private acceptStatus(status: FloatingStatus): void {
+    const switching: boolean = this.embedded && AppStorage.get<boolean>('dshFloatingCustomAlive') === true;
+    this.onVoiceTarget(switching ? '' : (status.voiceTarget ?? ''));
+    this.running = status.deviceRunning === true;
+    this.title = status.deviceIntent || status.title || '空闲';
+    this.content = status.deviceHint || status.content || '';
+  }
+
+  private voiceLine(): string {
+    return this.caption || this.micNote || (this.micActive ? '常听中 · ' : '') + this.content;
+  }
+
   private closeSelf(): void {
-    if (this.closed) {
+    if (this.closed || this.embedded) {
       return;
     }
     this.closed = true;
+    this.onVoiceTarget('');
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       ctx.terminateSelf().catch((_err: Object): void => {});
@@ -111,10 +155,17 @@ export struct FloatingBallOverlay {
   }
 
   private openMain(): void {
-    if (this.closed) {
+    if (this.closed || this.embedded) {
+      return;
+    }
+    if (this.voiceControl) {
+      const ctx = getContext(this) as common.UIAbilityContext;
+      ctx.startAbility({ bundleName: ctx.abilityInfo.bundleName, moduleName: ctx.abilityInfo.moduleName,
+        abilityName: 'EntryAbility' }).catch((_e: Object): void => {});
       return;
     }
     this.closed = true;
+    this.onVoiceTarget('');
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       const want: Want = {
@@ -138,8 +189,30 @@ export struct FloatingBallOverlay {
     return '#' + alpha + this.bgColor.slice(1).toUpperCase();
   }
 
+  @Builder
+  soundBar(h: number) {
+    Column()
+      .width(3)
+      .height(this.micActive ? (this.hearing ? h : Math.ceil(h * 0.52)) : 3)
+      .borderRadius(2)
+      .backgroundColor(this.fgColor)
+      .opacity(this.micActive ? 1 : 0.45)
+      .animation({ duration: 160 })
+  }
+
   build() {
-    Stack({ alignContent: Alignment.Center }) {
+    Row({ space: 8 }) {
+      if (this.voiceControl) {
+        Row({ space: 3 }) {
+          this.soundBar(12)
+          this.soundBar(22)
+          this.soundBar(31)
+          this.soundBar(19)
+          this.soundBar(11)
+        }
+        .margin({ right: 4 })
+        .accessibilityText(this.micActive ? '正在收音' : '未收音')
+      }
       Column({ space: 2 }) {
         Text(this.title)
           .fontSize(14)
@@ -148,27 +221,46 @@ export struct FloatingBallOverlay {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-        Text(this.content)
-          .fontSize(11)
+        Text(this.voiceLine())
+          .fontSize(this.caption.length > 0 ? 13 : 11)
           .fontColor(this.fgColor)
-          .opacity(0.82)
-          .maxLines(1)
+          .opacity(this.caption.length > 0 ? 1 : 0.82)
+          .maxLines(this.caption.length > 0 ? 2 : 1)
+          .ellipsisMode(this.caption.length > 0 ? EllipsisMode.START : EllipsisMode.END)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
       }
-      .width('100%')
+      .layoutWeight(1)
       .height('100%')
-      .padding({ left: 18, right: 18, top: 10, bottom: 10 })
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Start)
+      .onClick((): void => { this.openMain(); })
+      if (this.voiceControl && this.running) {
+        Button({ type: ButtonType.Circle }) {
+          Column().width(14).height(14).borderRadius(3).backgroundColor(this.fgColor)
+        }
+          .backgroundColor('#30FFFFFF')
+          .width(40)
+          .height(40)
+          .accessibilityText('停止当前任务')
+          .onClick((): void => { this.onStopTask(); })
+      }
+      if (this.voiceControl) {
+        Button('×', { type: ButtonType.Circle })
+          .fontColor(this.fgColor)
+          .fontSize(24)
+          .backgroundColor('#30FFFFFF')
+          .width(40)
+          .height(40)
+          .accessibilityText('退出实时操控')
+          .onClick((): void => { this.onExitMode(); })
+      }
     }
     .width('100%')
     .height('100%')
+    .padding({ left: 18, right: 14, top: 10, bottom: 10 })
     .borderRadius(24)
     .backgroundColor(this.cardBackground())
     .clip(true)
-    .onClick(() => {
-      this.openMain();
-    })
   }
 }

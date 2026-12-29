@@ -125,9 +125,10 @@ export type SystemSpeechMode = 'short' | 'long';
  *
  * @param live 当前分句（未定稿部分）
  * @param text 合并后的完整文本（已定稿 + 当前分句）
+ * @param isFinal 原生分句结束标记。空结果沿用上一帧文本，不能只从 live 推断此标记。
  */
 export interface SystemSpeechEvents {
-  onTranscript(live: string, text: string): void;
+  onTranscript(live: string, text: string, isFinal?: boolean): void;
   onState(state: string, detail: string): void;
 }
 
@@ -429,7 +430,7 @@ export class SystemSpeechRecognizer {
       },
       onResult: (sid: string, result: speechRecognizer.SpeechRecognitionResult): void => {
         this.state = updateSpeechTranscript(this.state, result.result, result.isFinal === true);
-        this.events.onTranscript(this.state.live, this.state.text);
+        this.events.onTranscript(this.state.live, this.state.text, result.isFinal === true);
       },
       onComplete: (sid: string, msg: string): void => {
         this.finished = true;
