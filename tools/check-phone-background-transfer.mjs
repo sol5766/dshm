@@ -54,8 +54,10 @@ restarted.init();
 assert.equal(restarted.enabled(), false, 'do not overwrite saved choice');
 
 const timers = new Map();
+let backgroundNotifications = 0;
 const env = {
   BackgroundTransfer, isHandheldForm: () => true, HANDHELD_CARD_STATE_POLL_MS: 1500,
+  FloatingBallService: { noteMainBackground() { backgroundNotifications++; } },
   AppStorage: {
     get(key) { return store.get(key); },
     setOrCreate(key, value) { store.set(key, value); },
@@ -80,11 +82,13 @@ Object.assign(ability, {
 });
 env.writeAppLifecycle = () => {};
 ability.onBackground();
+assert.equal(backgroundNotifications, 1, 'notify the floating ball even when background transfer is disabled');
 assert.equal(timers.size, 0);
 assert.deepEqual(observations, []);
 row().props.onClick();
 dialog.secondaryButton.action();
 ability.onBackground();
+assert.equal(backgroundNotifications, 2, 'notify the floating ball once per background transition');
 assert.deepEqual(observations, [false]);
 running = true;
 const early = timers.get(650);
