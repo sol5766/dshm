@@ -49,6 +49,29 @@ export struct WatchSessionPage {
 
   private sessionsHeader?: ComponentContent<Header>;
   private sessionsScroller: Scroller = new Scroller();
+  private restoreTimer: number = -1;
+  private restoringScroll: boolean = false;
+  @Param savedIndex: number = 0;
+  @Event onSaveScrollIndex: (index: number) => void = () => {};
+
+  private initialListIndex(): number {
+    if (!this.active || this.tab.sessions.length === 0) return 0;
+    return Math.min(Math.max(0, Math.floor(this.savedIndex)), this.tab.sessions.length - 1);
+  }
+
+  private restoreListPosition(): void {
+    const target = this.initialListIndex();
+    if (target <= 0) return;
+    this.restoringScroll = true;
+    clearTimeout(this.restoreTimer);
+    this.restoreTimer = setTimeout(() => {
+      this.restoreTimer = -1;
+      if (this.active && this.tab.sessions.length > target) {
+        try { this.sessionsScroller.scrollToIndex(target, false, ScrollAlign.CENTER); } catch (_) {}
+      }
+      this.restoringScroll = false;
+    }, 32);
+  }
 
   private header(): Header {
     return { title: this.tab.name, subtitle: this.reconnecting ? '正在重连…' : this.tab.sessions.length + ' 个会话' };
@@ -59,7 +82,10 @@ export struct WatchSessionPage {
   }
   @Monitor('tab', 'reconnecting')
   updateHeader(): void { this.sessionsHeader?.update(this.header()); }
-  aboutToDisappear(): void { this.sessionsHeader?.dispose(); }
+  aboutToDisappear(): void {
+    clearTimeout(this.restoreTimer);
+    this.sessionsHeader?.dispose();
+  }
 
   private sessionCaption(item: Session): string {
     const label = item.project || 'DSHM';
@@ -75,7 +101,7 @@ export struct WatchSessionPage {
       Refresh({ refreshing: $$this.refreshing }) {
         // 使用官方 ArcList({ header })：标题直接填进 ArcList 顶部弧区，首张卡片自然紧跟在标题下方
         ArcList({
-          initialIndex: 0,
+          initialIndex: this.initialListIndex(),
           scroller: this.sessionsScroller,
           header: this.sessionsHeader
         }) {
@@ -105,6 +131,8 @@ export struct WatchSessionPage {
               .backgroundColor('#141A26')
               .border({ width: 0.5, color: '#1FFFFFFF' })
               .onClick(() => {
+                const idx = this.tab.sessions.indexOf(cell.item);
+                if (this.active && idx >= 0) this.onSaveScrollIndex(idx);
                 this.openChat(cell.item);
               })
               .smartGestureShortcut({ enabled: this.active, selectable: this.active })
@@ -142,6 +170,14 @@ export struct WatchSessionPage {
           }
         }
         .id(this.active ? 'watch_sessions_arclist' : 'preview_' + this.tab.id)
+        .onAppear(() => {
+          if (this.active) this.restoreListPosition();
+        })
+        .onScrollIndex((_start: number, _end: number, center: number) => {
+          if (this.active && !this.restoringScroll && center >= 0 && center < this.tab.sessions.length) {
+            this.onSaveScrollIndex(center);
+          }
+        })
         .space(LengthMetrics.vp(6))
         .width('100%')
         .height('100%')

@@ -113,6 +113,22 @@ struct Index {
   @Local title: string = '';
   @Local folders: Folder[] = [];
   @Local deck: number = 1;
+  private listScrollPositions: Map<string, number> = new Map<string, number>();
+
+  private listScrollKey(folderId: string): string {
+    return this.slot.toString() + '|' + folderId;
+  }
+
+  private savedListIndex(folderId: string): number {
+    return this.listScrollPositions.get(this.listScrollKey(folderId)) ?? 0;
+  }
+
+  private saveListIndex(folderId: string, index: number): void {
+    const safe = Math.max(0, Math.floor(index));
+    const key = this.listScrollKey(folderId);
+    if (safe === 0) this.listScrollPositions.delete(key);
+    else this.listScrollPositions.set(key, safe);
+  }
   @Local ordering: boolean = false;
   @Local following: boolean = true;
   @Local menu: boolean = false;
@@ -446,6 +462,7 @@ struct Index {
     this.followTimer = -1;
     clearTimeout(this.poll);
     this.folders = [];
+    this.listScrollPositions.clear();
     this.chat = new WatchConversation();
     this.peer = '';
     this.deck = 1;
@@ -1006,12 +1023,16 @@ struct Index {
       this.deviceList()
       WatchSessionPage({
         tab: allConversations(this.folders), active: this.deck === 1, busy: this.busy || !this.connected, reconnecting: !this.connected,
+        savedIndex: this.savedListIndex('overview'),
+        onSaveScrollIndex: (idx: number) => this.saveListIndex('overview', idx),
         refresh: () => this.send('list'), order: () => this.sortFolders(),
         openChat: (item: Session) => this.open(item.id, item.title, item.running)
       })
       Repeat(this.folders).each((cell: RepeatItem<Folder>) => {
         WatchSessionPage({
           tab: cell.item, active: this.deck === cell.index + 2, busy: this.busy || !this.connected, reconnecting: !this.connected,
+          savedIndex: this.savedListIndex(cell.item.id),
+          onSaveScrollIndex: (idx: number) => this.saveListIndex(cell.item.id, idx),
           refresh: () => this.send('list'), order: () => this.sortFolders(),
           createChat: () => { if (!this.ordering) this.send('create'); },
           openChat: (item: Session) => this.open(item.id, item.title, item.running)
