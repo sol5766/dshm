@@ -18,6 +18,7 @@
       "name": "WatchAbility", "srcEntry": "./ets/entryability/WatchAbility.ets",
       "icon": "$media:layered_image", "label": "$string:app_name",
       "startWindowBackground": "$color:background", "startWindowIcon": "$media:foreground", "exported": true,
+      "continuable": true, "continueType": ["EntryAbility"],
       "skills": [{ "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }]
     }]
   }

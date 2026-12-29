@@ -158,7 +158,14 @@ struct Index {
   private stopTimer: number = -1;
   private generation: number = 0;
 
+  @Monitor('sessionId', 'title')
+  private syncContinueTarget(): void {
+    AppStorage.setOrCreate('dshActiveSessionId', this.sessionId);
+    AppStorage.setOrCreate('dshActiveSessionTitle', this.sessionId ? this.title : '');
+  }
+
   aboutToAppear(): void {
+    this.syncContinueTarget();
     try {
       this.prefs = preferences.getPreferencesSync(this.getUIContext().getHostContext() as common.UIAbilityContext,
         { name: 'dshm_watch' });
