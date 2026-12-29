@@ -54,7 +54,7 @@ import {
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
 // 桌面卡片推送器（docs/178）：轮询宿主写出的 card-state.json → formProvider.updateForm
-import { BackgroundTransfer } from 'platform';
+import { BackgroundTransfer, FloatingBallService } from 'platform';
 import { startCardStateWatcher } from '../system/CardStateWatcher';
 import {
   ensureLegacyEntryStorageMigration,
@@ -2380,6 +2380,7 @@ export default class EntryAbility extends UIAbility {
     this.decorForeground = true;
     this.refreshDecorCaps(this.mainWindow);
     if (this.launchParams.kind === WindowKind.MAIN) {
+      FloatingBallService.noteMainForeground();
       writeAppLifecycle(this.context.filesDir, true, 'onForeground');
       AppStorage.setOrCreate<boolean>(KEY_APP_FOREGROUND_ACTIVE, true);
       // 通知原生壳刷新当前会话：后台期间 WebSocket/事件流可能挂起，回前台必须补拉历史。
@@ -2834,6 +2835,7 @@ export default class EntryAbility extends UIAbility {
     this.appBackgrounded = true;
     if (this.launchParams.kind === WindowKind.MAIN) {
       AppStorage.setOrCreate<boolean>(KEY_APP_FOREGROUND_ACTIVE, false);
+      FloatingBallService.noteMainBackground();
       writeAppLifecycle(this.context.filesDir, false, 'onBackground');
     }
     // 任务卡片取的是"切后台那一刻"的窗口快照 ⇒ 先按当前外观把三件套收敛一次（见方法注释）

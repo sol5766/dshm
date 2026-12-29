@@ -20,8 +20,8 @@
 import { audio } from '@kit.AudioKit';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import type { PermissionRequestResult, Permissions } from '@kit.AbilityKit';
-import { isSystemSpeechBusy, SystemSpeechRecognizer } from '../speech/SystemSpeechRecognizer';
-import type { SystemSpeechEvents } from '../speech/SystemSpeechRecognizer';
+import { isSystemSpeechBusy, SystemSpeechRecognizer } from 'platform';
+import type { SystemSpeechEvents } from 'platform';
 
 // ==== MOBILE_DICTATION_PURE_BEGIN ====
 export const MOBILE_DICTATION_IDLE: string = 'idle';

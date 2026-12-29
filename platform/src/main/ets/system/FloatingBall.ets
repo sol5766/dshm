@@ -99,11 +99,12 @@ export class FloatingBallService {
   /** 本服务主动停止的时间：紧随其后的 STOPPED 事件不当作“用户删除”。 */
   private static lastSelfStopAt: number = 0;
   /** PC/平板应用自绘悬浮球 Ability 名（空 = 使用系统闪控球模板） */
+  private static realtimeAvailable: boolean = false;
   private static customAbilityName: string = '';
   private static customLaunchAt: number = 0;
   private static customTried: boolean = false;
   private static trackedWindow: window.Window | undefined = undefined;
-  // 全屏平板由主界面接入语音，主界面前台显示卡片，后台由系统闪控球承接。
+  // 手机和平板全屏由主界面接入语音，主界面前台显示卡片，后台由系统闪控球承接。
   private static inlineRefresh: ((status: FloatingStatus | null) => string) | undefined = undefined;
   private static inlineExit: (() => void) | undefined = undefined;
   private static inline: boolean = false;
@@ -175,14 +176,20 @@ export class FloatingBallService {
 
   /**
    * 传入 UIAbilityContext 与宿主 launchUrl（形如 http://127.0.0.1:3120/?token=…）。
-   * 只有本机平板启动实时操控时才拉起自绘窗，普通悬浮球仍走原系统模板。
+   * 本机实时操控默认使用内嵌卡片。只有提供独立窗口的入口才可在自由窗口模式切换到子窗。
    */
   static startPolling(context: common.UIAbilityContext, launchUrl: string,
-    customAbilityName: string = ''): void {
+    customAbilityName: string = '', inlineOnly: boolean = false): void {
     if (context === undefined || launchUrl.length === 0) return;
     const match: RegExpMatchArray | null = launchUrl.match(/^https?:\/\/[^/]+/);
     if (match === null) return;
-    if (FloatingBallService.origin !== match[0] || !customAbilityName) FloatingBallService.setInline(false);
+    const available = (inlineOnly || customAbilityName.length > 0) && /^http:\/\/127\.0\.0\.1:\d+$/.test(match[0]);
+    if (FloatingBallService.origin !== match[0] || !available) FloatingBallService.setInline(false);
+    if (FloatingBallService.timer >= 0 && FloatingBallService.realtimeAvailable !== available) {
+      clearInterval(FloatingBallService.timer);
+      FloatingBallService.timer = -1;
+    }
+    FloatingBallService.realtimeAvailable = available;
     FloatingBallService.ctx = context;
     FloatingBallService.origin = match[0];
     FloatingBallService.bundleName = context.abilityInfo.bundleName;
@@ -191,7 +198,7 @@ export class FloatingBallService {
     try {
       FloatingBallService.watchFocus(customAbilityName ? context.windowStage.getMainWindowSync() : undefined);
     } catch (_e) { /* 窗口重建中 */ }
-    if (customAbilityName.length > 0) {
+    if (available) {
       /* 首次启动未收到生命周期回调前按前台处理：避免应用内先弹出自绘球。 */
       if (AppStorage.get<boolean>(FLOATING_MAIN_FOREGROUND_KEY) === undefined) {
         AppStorage.setOrCreate<boolean>(FLOATING_MAIN_FOREGROUND_KEY, true);
@@ -200,7 +207,7 @@ export class FloatingBallService {
     if (FloatingBallService.timer >= 0) return;
     void FloatingBallService.tick();
     FloatingBallService.timer = setInterval((): void => { void FloatingBallService.tick(); },
-      customAbilityName.length > 0 ? 700 : 3000);
+      available ? 700 : 3000);
   }
 
   static stopPolling(): void {
@@ -253,9 +260,9 @@ export class FloatingBallService {
        * 再决定是否启停闪控球。
        */
       if (typeof status.privacy === 'boolean') await FloatingBallService.applyPrivacy(status.privacy);
-      const realtime = FloatingBallService.customAbilityName.length > 0 && status.realtime === true;
+      const realtime = FloatingBallService.realtimeAvailable && status.realtime === true;
       const alive = AppStorage.get<boolean>('dshFloatingCustomAlive') === true;
-      if (realtime && !FloatingBallService.freeWindowMode()) {
+      if (realtime && (!FloatingBallService.customAbilityName || !FloatingBallService.freeWindowMode())) {
         FloatingBallService.customTried = false;
         FloatingBallService.customLaunchAt = 0;
         // 先收起系统球再显示卡片。旧电脑子窗收到 inline 后自行退出，销毁前不展示第二个球。

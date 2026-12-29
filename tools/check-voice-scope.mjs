@@ -66,8 +66,9 @@ const requestMessages = agent => agent.buildRequest(route, undefined, [], { turn
 const imageOwners = messages => messages.filter(m => m.content.some(b => b.type === 'image'))
   .map(m => m.toolCallId ?? m.role);
 
-process.env.DSHM_DEVICE_FORM = 'tablet';
-process.env.DSHM_ENTRY_MODULE = 'tablet';
+const handheld = process.argv.includes('--phone') ? 'phone' : 'tablet';
+process.env.DSHM_DEVICE_FORM = handheld;
+process.env.DSHM_ENTRY_MODULE = handheld;
 process.env.DSHM_BROWSER_TOOLS = 'on';
 try {
   await ctx.plugin(SessionDataService).await();
@@ -119,7 +120,7 @@ try {
     assert.equal(ctx.tools.get(name, voice.agent), undefined);
     assert.equal(ctx.tools.get(name, normal.agent), ctx.tools.get(name));
   }
-  const section = active.sections.find(s => s.name === 'dshm:tablet-realtime');
+  const section = active.sections.find(s => s.name === 'dshm:device-realtime');
   assert.match(section.text, /device_observe/);
   assert.match(section.text, /【语音】.*前文.*纠正/);
   assert.doesNotMatch(section.text, /以最新语音为准/);
@@ -266,7 +267,7 @@ try {
 
   await voice.dispose();
   await normal.dispose();
-  console.log('OK  实时语音会话隐藏阻塞提问和内嵌浏览器，保留平板工具，普通会话隔离，退出后恢复工具和系统提示');
+  console.log('OK  实时语音会话隐藏阻塞提问和内嵌浏览器，保留本机工具，普通会话隔离，退出后恢复工具和系统提示');
 } finally {
   await ctx.fiber.dispose();
 }

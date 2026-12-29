@@ -709,6 +709,8 @@ export struct MobileShell {
   private goalRequest: number = 0;
   @State private homeToolsVisible: boolean = false;
   @State private chatToolsVisible: boolean = false;
+  @State private realtimeStarting: boolean = false;
+  @StorageProp('dshRealtimeInline') private realtimeInline: boolean = false;
   /** 添加菜单逐项入场进度（0..6）。 */
   @State private composerRevealStep: number = 0;
   private composerRevealTimer: number = -1;
@@ -2538,6 +2540,32 @@ export struct MobileShell {
     const privacy: boolean | undefined = getBoolean(body, 'privacy');
     if (privacy !== undefined) {
       this.floatingPrivacy = privacy;
+    }
+  }
+
+  private showRealtimeStart(): boolean {
+    return this.activeHostId.length === 0 && this.snap.selectedSessionId.length > 0 &&
+      !this.realtimeInline && /^http:\/\/127\.0\.0\.1:\d+\//.test(this.launchUrl);
+  }
+
+  private async startRealtime(): Promise<void> {
+    if (!this.active || this.realtimeStarting || !this.showRealtimeStart()) return;
+    if (this.dictationActive() || this.dictationPermissionBusy) {
+      this.notice = '请先结束语音听写';
+      return;
+    }
+    this.realtimeStarting = true;
+    try {
+      const result = await this.hostClient.startRealtime(this.snap.selectedSessionId);
+      if (result.ok && result.body !== undefined && getBoolean(result.body, 'enabled') === true) {
+        AppStorage.setOrCreate<boolean>('dshRealtimeMicBlocked', false);
+      } else {
+        this.notice = result.error || '实时操控未开启';
+      }
+    } catch (_e) {
+      this.notice = '实时操控未开启';
+    } finally {
+      this.realtimeStarting = false;
     }
   }
 
@@ -10384,6 +10412,21 @@ export struct MobileShell {
           .onClick(() => { this.chatToolsVisible = true; })
           .bindPopup(this.chatToolsVisible, this.addMenuOptions(false))
 
+          if (this.showRealtimeStart()) {
+            Button('实时', { type: ButtonType.Circle })
+              .width(38)
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Light.TEXT)
+              .backgroundColor(Light.GLASS_FILL)
+              .focusOnTouch(false)
+              .accessibilityText('实时操控')
+              .enabled(!this.realtimeStarting)
+              .onTouch((event: TouchEvent): void => { this.onComposerControlTouch(false, event); })
+              .onClick(() => { void this.startRealtime(); })
+          }
+
           if (this.expandedComposer()) {
             Button({ type: ButtonType.Circle }) {
               WebUiIcon({ glyph: this.currentPermissionGlyph(), iconSize: 19,
@@ -10417,7 +10460,7 @@ export struct MobileShell {
                 .fontColor(Light.TEXT)
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: Math.max(50, Math.min(210, this.shellWidth - 266)) })
+                .constraintSize({ maxWidth: Math.max(50, Math.min(210, this.shellWidth - (this.showRealtimeStart() ? 309 : 266))) })
               SymbolGlyph($r('sys.symbol.chevron_down'))
                 .fontSize(10)
                 .fontColor([Light.TEXT_SECONDARY])
@@ -10508,9 +10551,10 @@ export struct MobileShell {
         .borderRadius(0)
         .padding({ left: 3, right: 3 })
         .onSubmit(() => { this.sendDraft().catch((_err: Object) => {}); })
-        .width(this.expandedComposer() ? 'calc(100% - 52vp)' : 'calc(100% - 128vp)')
+        .width(this.expandedComposer() ? 'calc(100% - 52vp)' :
+          (this.showRealtimeStart() ? 'calc(100% - 171vp)' : 'calc(100% - 128vp)'))
         .height(44)
-        .position({ x: this.expandedComposer() ? 26 : 64,
+        .position({ x: this.expandedComposer() ? 26 : (this.showRealtimeStart() ? 107 : 64),
           y: COMPOSER_SHADOW_TOP_ROOM + this.goalStripHeight() + 6 +
             (this.expandedComposer() ? this.conversationAttachmentStripExtra() : 0) })
     }

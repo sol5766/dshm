@@ -2,10 +2,13 @@ import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import type { PermissionRequestResult } from '@kit.AbilityKit';
 import { audio } from '@kit.AudioKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { HMS_CHUNK_BYTES } from 'appstate';
-import { HeadsetVoiceController, ReadAloud } from 'platform';
+import { HeadsetVoiceController } from './HeadsetVoiceController';
+import { ReadAloud } from '../system/ReadAloud';
 import { isSystemSpeechBusy, SystemSpeechRecognizer } from './SystemSpeechRecognizer';
 import type { SystemSpeechEvents } from './SystemSpeechRecognizer';
+
+// 16 kHz 单声道 PCM16，每帧 20 ms，与普通听写的帧长一致。
+const PCM_FRAME_BYTES: number = 16 * 2 * 20;
 
 interface VoiceCallbacks {
   speech: () => void;
@@ -196,7 +199,7 @@ export class FloatingVoice {
       return false;
     }
     round.ready = true;
-    if (this.pending.length >= HMS_CHUNK_BYTES) this.feed(cb, new ArrayBuffer(0));
+    if (this.pending.length >= PCM_FRAME_BYTES) this.feed(cb, new ArrayBuffer(0));
     return true;
   }
 
@@ -215,9 +218,9 @@ export class FloatingVoice {
       return;
     }
     let offset: number = 0;
-    while (offset + HMS_CHUNK_BYTES <= pcm.length && !round.completed && !round.engine.needsRotate()) {
-      round.engine.writePcm(pcm.subarray(offset, offset + HMS_CHUNK_BYTES));
-      offset += HMS_CHUNK_BYTES;
+    while (offset + PCM_FRAME_BYTES <= pcm.length && !round.completed && !round.engine.needsRotate()) {
+      round.engine.writePcm(pcm.subarray(offset, offset + PCM_FRAME_BYTES));
+      offset += PCM_FRAME_BYTES;
     }
     this.pending = pcm.slice(offset);
     // 静音时提前换会话。长句到达引擎上限时先收尾拿定稿，未消费的 PCM 留给下一轮。

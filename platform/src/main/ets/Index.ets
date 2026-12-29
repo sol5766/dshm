@@ -288,6 +288,9 @@ export { CloudSyncSettings } from './view/CloudSyncSettings';
 // 华为账号中心（三端共用；与云同步共用账号状态与持久化）
 export { HuaweiAccountPanel } from './view/HuaweiAccountPanel';
 export { FloatingBallOverlay } from './view/FloatingBallOverlay';
+export { RealtimeBall } from './view/RealtimeBall';
+export { SystemSpeechRecognizer, isSystemSpeechBusy } from './voice/SystemSpeechRecognizer';
+export type { SystemSpeechEvents } from './voice/SystemSpeechRecognizer';
 // 应用内 ArkWeb 浏览器面（browser_* 的端侧后端）：三端共享同一份实现。
 export { BrowserSurfaceHost } from './view/BrowserSurface';
 export { RecoveryView } from './view/RecoveryView';

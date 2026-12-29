@@ -254,7 +254,7 @@ function registerFloatingBall(ctx, options) {
         if (voice) current.realtime = realtime;
         if (realtime && voice.authorized(request)) {
           refreshRealtime();
-          if (!nativeLinked) diag('悬浮球：平板常听入口已接入');
+          if (!nativeLinked) diag('悬浮球：本机常听入口已接入');
           nativeLinked = true;
           Object.assign(current, voice.status());
           if (opts.takeBallMove?.()) current.moveAside = true;

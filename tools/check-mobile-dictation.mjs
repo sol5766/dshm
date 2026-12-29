@@ -19,7 +19,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DICTATION = 'phone/src/main/ets/mobile/MobileDictation.ets';
 const SHELL = 'phone/src/main/ets/mobile/MobileShell.ets';
 const STRINGS = 'phone/src/main/resources/base/element/mobile_dictation.json';
-const OLD_SPEECH = 'phone/src/main/ets/speech/SystemSpeechRecognizer.ets';
+const OLD_SPEECH = 'platform/src/main/ets/voice/SystemSpeechRecognizer.ets';
 
 function read(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -858,7 +858,7 @@ function runStaticChecks(shell, dictationSource, stringsRaw, oldSpeech, requireM
   const noBlock = dictationSource.replace(/\/\*[\s\S]*?\*\//g, '');
   need(!/\bas\s+[A-Za-z_$]/.test(noBlock), 'D2 含类型断言 as');
   need(!/\.prototype\b/.test(noBlock), 'D3 含原型访问');
-  need(dictationSource.includes("import { isSystemSpeechBusy, SystemSpeechRecognizer } from '../speech/SystemSpeechRecognizer'"),
+  need(dictationSource.includes("import { isSystemSpeechBusy, SystemSpeechRecognizer } from 'platform'"),
     'D4 未复用 SystemSpeechRecognizer 离线引擎与互斥');
   need(!dictationSource.includes('speechRecognizer.createEngine'), 'D5 不得绕过旧离线引擎自建识别');
   need(!/https?:\/\/|fetch\(|axios|http\.createHttp/.test(noBlock), 'D6 不得存在云端兜底/联网');

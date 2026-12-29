@@ -44,8 +44,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
-import { SystemSpeechRecognizer } from './SystemSpeechRecognizer';
-import type { SystemSpeechEvents } from './SystemSpeechRecognizer';
+import { SystemSpeechRecognizer } from 'platform';
+import type { SystemSpeechEvents } from 'platform';
 import {
   HMS_SAMPLE_RATE,
   HMS_CHUNK_BYTES,

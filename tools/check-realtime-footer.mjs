@@ -205,3 +205,54 @@ for (const options of [{ available: false }, { status: 404 }, { hostname: 'remot
   else assert.ok(page.requests.length && page.requests.every(r => r.method === 'GET'));
 }
 console.log('OK  不可用、接口缺失和远程页面隐藏入口，远程页面不请求本机状态');
+
+// 同一个按钮桥接到手机和平板。手机的原生壳复用 Host 认证客户端和同一聊天 ID。
+{
+  const read = f => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  const shell = read('phone/src/main/ets/mobile/MobileShell.ets');
+  const client = read('phone/src/main/ets/mobile/MobileHostClient.ets');
+  const phoneWeb = read('phone/src/main/ets/pages/WebApp.ets');
+  assert.match(phoneWeb, /methodList: \[[^\]]*'blockRealtimeMic'/);
+  assert.equal(phoneWeb.slice(phoneWeb.indexOf("'blockRealtimeMic':"),
+    phoneWeb.indexOf(",'openExternal':", phoneWeb.indexOf("'blockRealtimeMic':"))).replaceAll('\r', ''), native.replaceAll('\r', ''));
+  const actions = [];
+  const nativeModule = shell.slice(shell.indexOf('  private showRealtimeStart()'), shell.indexOf('  private async refreshFloating()'));
+  const startRequest = client.slice(client.indexOf('  async startRealtime('), client.indexOf('  async floatingStatus('));
+  const [Shell, Client] = new Function('getBoolean', 'AppStorage',
+    stripTypeScriptTypes('class Shell { ' + nativeModule + ' } class Client { ' + startRequest + ' }') +
+    '\nreturn [Shell,Client]')((o,k)=>o[k], { setOrCreate(k,v){actions.push([k,v]);} });
+  const calls=[];
+  const hostClient = Object.assign(new Client(), {
+    async callJson(...args) { calls.push(args); return { ok: true, body: { enabled: true } }; }
+  });
+  const page=Object.assign(new Shell(), {
+    launchUrl: 'http://127.0.0.1:3100/?token=mock', active: true, activeHostId: '',
+    snap: { selectedSessionId: 'current' }, hostClient, dictationActive: () => false,
+  });
+  for (const override of [{activeHostId: 'remote'}, {snap:{selectedSessionId: ''}}, {launchUrl:'https://remote.example/'},
+    {realtimeInline:true}, {dictationActive:()=>true}, {active:false}]) {
+    await Object.assign(new Shell(), page, override).startRealtime();
+  }
+  assert.deepEqual(calls, []);
+  await Promise.all([page.startRealtime(),page.startRealtime()]);
+  assert.deepEqual(calls, [[endpoint,true,{enabled:true,sessionId:'current'}]]);
+  assert.deepEqual(actions, [['dshRealtimeMicBlocked',false]]);
+  console.log('OK  手机原生入口绑定当前本机会话，过滤远端及空会话，重复点击只提交一次');
+}
+
+{
+  const main = readFileSync(new URL('../hostcore/app/main.js', import.meta.url), 'utf8');
+  const register = main.slice(main.indexOf('  const handheldEntry = '),main.indexOf('  } else {',main.indexOf('  const handheldEntry = '))) + '  }';
+  const bind = main.match(/floatingBall\.registerFloatingBall\(ctx, \{[^;]*?\}\);/)[0];
+  for(const mod of ['phone','tablet','entry']){
+    for (const form of ['desktop', 'phone','tablet','foldable']) {
+      let opts;
+      const holdSpeech = () => {};
+      runInNewContext(register+'\n'+bind, {process:{env:{DSHM_ENTRY_MODULE:mod,DSHM_DEVICE_FORM:form}},
+        ctx:{},HOME_DIR:'',diag:assert.fail, deviceControl:{registerDeviceControl(){return {holdSpeech};}},
+        floatingBall:{registerFloatingBall(ctx,value){opts=value;}} });
+      assert.equal(opts.holdSpeech, mod==='entry' ? undefined : holdSpeech);
+    }
+  }
+  console.log('OK  手机和平板按入口模块接入本机语音，桌面形态不影响，电脑入口保持原样');
+}

@@ -1,4 +1,4 @@
-import { RealtimeBall } from '../view/RealtimeBall';
+import { RealtimeBall } from 'platform';
 
 @Entry
 @Component

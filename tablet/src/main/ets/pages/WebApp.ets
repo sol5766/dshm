@@ -78,8 +78,7 @@ import {
   WEB_MOUSE_SELECTION_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
-import { RealtimeBall } from '../view/RealtimeBall';
+import { FloatingBallService, OcrService, RealtimeBall } from 'platform';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
 // platform/src/main/ets/system/FilePicker.ets 的注释，与
 // dsh-移植研究/30-DSHM文件能力植入-侦察与设计.md §5.3）。

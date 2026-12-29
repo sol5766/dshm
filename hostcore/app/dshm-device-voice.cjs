@@ -116,9 +116,9 @@ function bindVoiceScope(ctx, sid, diag) {
       cleanup.push(systemPrompt.section({ name: 'tool:' + name, order: 0, text: () => '' }));
     }
     cleanup.push(systemPrompt.section({
-      name: 'dshm:tablet-realtime', order: 1310,
+      name: 'dshm:device-realtime', order: 1310,
       text: () => [
-        '用 device_* 按指定方式操控平板，屏幕仅供观察。',
+        '用 device_* 按指定方式操控本机，屏幕仅供观察。',
         '【语音】结合前文辨谐音、指代。补充延续进度，纠正只改明确部分。有歧义先问，叫停即停，问原因只解释。',
         'device_launch 用原名，存疑查 device_apps。默认浏览器 com.huawei.hmos.browser。仅打开则启动即完成。',
         'device_screen 和 device_observe 同坐标。原样点击，连续动作用 device_actions。勿重放，发送、付款、删除、授权须明确确认。',
@@ -127,7 +127,7 @@ function bindVoiceScope(ctx, sid, diag) {
     }));
     const restoreHistory = bindRealtimeHistory(agent);
     if (restoreHistory) cleanup.push(restoreHistory);
-    diag?.('device-voice scope=tablet');
+    diag?.('device-voice scope=handheld');
     return dispose;
   } catch (error) {
     dispose();
@@ -250,7 +250,7 @@ function createDeviceVoice(ctx, { home, holdSpeech, diag }) {
       task.title = action;
       task.unstable = false;
       task.call = d.callId;
-      task.hint = '正在操作平板';
+      task.hint = '正在操作本机';
     } else if (type === 'tool/result' && d.message?.source?.callId === task.call) {
       task.unstable = d.message.content?.some(part => part.type === 'text' &&
         part.text?.startsWith('[stale_target_exhausted]')) === true;
@@ -294,7 +294,7 @@ function createDeviceVoice(ctx, { home, holdSpeech, diag }) {
   }
   function status() {
     const task = target();
-    if (!task) return otherDevices.size ? { deviceIntent: '其他会话正在操作平板', deviceHint: '结束后恢复当前聊天收音' } : {};
+    if (!task) return otherDevices.size ? { deviceIntent: '其他会话正在操作本机', deviceHint: '结束后恢复当前聊天收音' } : {};
     const ready = !!nativeInput();
     if (ready !== linked) {
       linked = ready;

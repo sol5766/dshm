@@ -1,10 +1,10 @@
-import { FloatingBallOverlay } from 'platform';
+import { FloatingBallOverlay } from './FloatingBallOverlay';
 import { common, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
-import { FloatingVoice } from '../speech/FloatingVoice';
+import { FloatingVoice } from '../voice/FloatingVoice';
 
 // 语音只回本机 Host，远程连接继续走原有的 session/prompt。
 async function postVoice(target: string, id: string, action: string, text: string): Promise<boolean> {
@@ -29,7 +29,7 @@ async function postVoice(target: string, id: string, action: string, text: strin
   }
 }
 
-// 电脑模式由独立子窗挂载，平板模式由主页面挂载。两种模式共用同一套收音和指令队列。
+// 电脑模式由独立子窗挂载，手机和平板全屏由主页面挂载。两种模式共用同一套收音和指令队列。
 @Component
 export struct RealtimeBall {
   embedded: boolean = false;

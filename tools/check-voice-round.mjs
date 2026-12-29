@@ -5,7 +5,8 @@ import { stripTypeScriptTypes } from 'node:module';
 import { setImmediate as flush } from 'node:timers/promises';
 
 function source(name) {
-  return readFileSync(new URL('../tablet/src/main/ets/' + name + '.ets', import.meta.url), 'utf8')
+  const module = name.startsWith('pages/') ? 'tablet' : 'platform';
+  return readFileSync(new URL('../' + module + '/src/main/ets/' + name + '.ets', import.meta.url), 'utf8')
     .replace(/^import .*;$/gm, '').replace(/^export /gm, '');
 }
 
@@ -21,18 +22,18 @@ const speechRecognizer = {
   },
 };
 // 显式推进每次断句。引擎超时场景只推进虚拟时钟，避免真实等待。
-const speech = source('speech/SystemSpeechRecognizer') + '\n' + source('speech/FloatingVoice');
+const speech = source('voice/SystemSpeechRecognizer') + '\n' + source('voice/FloatingVoice');
 const audio = {
   SourceType: { SOURCE_TYPE_LIVE: 'live', SOURCE_TYPE_VOICE_COMMUNICATION: 'comm', SOURCE_TYPE_MIC: 'mic' },
   AudioSamplingRate: { SAMPLE_RATE_16000: 16000 }, AudioChannel: { CHANNEL_1: 1 },
   AudioSampleFormat: { SAMPLE_FORMAT_S16LE: 1 }, AudioEncodingType: { ENCODING_TYPE_RAW: 0 },
   getAudioManager: () => ({ getStreamManager: () => audio }),
 };
-const FloatingVoice = new Function('speechRecognizer', 'HeadsetVoiceController', 'Date', 'HMS_CHUNK_BYTES',
+const FloatingVoice = new Function('speechRecognizer', 'HeadsetVoiceController', 'Date',
   'audio', 'ReadAloud', 'abilityAccessCtrl', 'hilog',
   stripTypeScriptTypes(speech) + '\nreturn FloatingVoice;')(
   speechRecognizer, { sharedInstance: () => ({ isEnabled: () => false }) },
-  { now: () => timeout ? (now += 3000) : now++ }, 640,
+  { now: () => timeout ? (now += 3000) : now++ },
   audio, { sharedInstance: () => ({ stop() {} }) },
   { createAtManager: () => ({ requestPermissionsFromUser: async () => ({ authResults: [0] }) }) },
   { info() {}, warn() {} });
@@ -417,7 +418,41 @@ console.log('OK  主窗和悬浮球退出立即停麦，迟到状态和销毁后
   assert.deepEqual(overlap, [], '所有显示和收起事件中最多一个球可见');
   assert.deepEqual(posts, [], '切换显示不回写普通悬浮球的偏好');
   Service.stopPolling();
+
+  // 手机即使在自由窗口下也没有平板的子窗 Ability。进入后台只换展示，收音保持。
+  desktop = true;
+  realtime = true;
+  state.set('dshFloatingMainForeground', true);
+  const previousLaunch = launch;
+  Service.startPolling(ctx, 'http://127.0.0.1:3100/', '', true);
+  await flush();
+  assert.equal(state.get('dshRealtimeInline'), true);
+  assert.equal(state.get('dshRealtimeCardVisible'), true);
+  const phone = Object.assign(new Card(), {
+    embedded: true, voiceControl: true, onVoiceTarget: key => targets.push(key), onExitMode: () => closed++,
+  });
+  phone.aboutToAppear();
+  await Service.tick();
+  assert.equal(targets.at(-1), 'target');
+  Service.noteMainBackground();
+  await flush();
+  assert.equal(systemBall, true);
+  assert.equal(state.get('dshRealtimeCardVisible'), false);
+  assert.equal(auth.at(-1), 'mock-voice');
+  Service.noteMainForeground();
+  await flush();
+  assert.equal(systemBall, false);
+  assert.equal(state.get('dshRealtimeCardVisible'), true);
+  assert.equal(launch, previousLaunch);
+  assert.deepEqual(overlap, []);
+  Service.startPolling(ctx, 'https://remote.example/', '', true);
+  await Service.tick();
+  assert.equal(state.get('dshRealtimeInline'), false);
+  assert.equal(auth.at(-1), undefined);
+  phone.aboutToDisappear();
+  Service.stopPolling();
   assert.deepEqual(errors, []);
+  console.log('OK  手机只在本机挂载，后台系统球和字幕卡共用收音，远程不起麦');
   console.log('OK  平板前后台、电脑子窗和普通悬浮球始终互斥，切换保持心跳和原偏好');
 }
 

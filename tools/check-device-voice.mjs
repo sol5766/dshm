@@ -14,7 +14,7 @@ import { hmsApply } from '../hostcore/speech-provider/index.js';
 
 // 读取真实壳层事件处理代码。引擎用受控中间结果驱动，不打开测试机麦克风。
 {
-  const src = readFileSync(new URL('../tablet/src/main/ets/speech/FloatingVoice.ets', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../platform/src/main/ets/voice/FloatingVoice.ets', import.meta.url), 'utf8');
   const roundCode = src.slice(src.indexOf('class VoiceRound '), src.indexOf('export class FloatingVoice'));
   const Round = new Function('SystemSpeechRecognizer', stripTypeScriptTypes(roundCode) + '\nreturn VoiceRound;')(class {});
   const previews = [];
