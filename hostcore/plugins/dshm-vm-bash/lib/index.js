@@ -12,8 +12,7 @@
  * 把 `ctx.subprocess.spawn` 与 `spawnTerminal` 改派到随包 UML（User-Mode Linux）
  * guest：命令与侧边栏终端都跑在 guest 的真 bash 里，工作区经 hostfs 映射。
  * 本插件只做三件事：
- *   ① 判据：本档是不是"真的没有可用的 spawn"（与 dshm-market-bridge /
- *      dshm-profile-pnpm **同源判据**：同步探随包假壳能不能跑）；
+ *   ① 判据：手持端优先 UML，缺少资产时可由宿主探测本机 Shell；
  *   ② 接管 `ctx.subprocess.spawn` / 终端：把 `["bash","-c",cmd]` 改派到 guest；
  *   ③ 生命周期：会话按需冷启动（首条命令/终端），可选延迟预热
  *      （`DSHM_UML_PREWARM=on` + `DSHM_UML_PREWARM_SEC`，默认不预热）。
@@ -163,7 +162,7 @@ export function enabled(env = process.env, deps = {}) {
     for (const m of present.mismatches || []) {
       detail.push(`尺寸漂移 ${m.path}（期望 ${m.expected} 实际 ${m.actual}）`);
     }
-    return { enabled: false, reason: `UML 资产未就位（${detail.join('、')}）` };
+    return { enabled: false, missingAssets: true, reason: `UML 资产未就位（${detail.join('、')}）` };
   }
   return { enabled: true, reason: '鸿蒙端侧且 UML 资产齐备（bash/终端统一走 UML）' };
 }
@@ -275,6 +274,11 @@ export function apply(ctx) {
   const decision = enabled();
   if (!decision.enabled) {
     log(`不接管：${decision.reason}`);
+    const entry = process.env.DSHM_ENTRY_MODULE;
+    const handheld = ['phone', 'tablet'].includes(entry || process.env.DSHM_DEVICE_FORM);
+    if (decision.missingAssets && handheld) {
+      globalThis.__DSHM_HOST_SHELL__?.install(ctx, log);
+    }
     return;
   }
   const runtime = ctx.subprocess;
@@ -611,9 +615,10 @@ export function apply(ctx) {
 /** 机器可读诊断（进宿主自检，不必靠用户复现）。 */
 export function vmDiagnostics() {
   const decision = enabled();
-  /* 【UML-only · 2026-12-11】QEMU 后端已移除：诊断面只报后端与 UML 资产就位情况。 */
+  const host = globalThis.__DSHM_HOST_SHELL__?.active;
+  const backend = host ? 'host-' + host.name : decision.enabled ? 'uml-command-mode' : 'default';
   return { plugin: name, enabled: decision.enabled, reason: decision.reason,
-    vm: { backend: 'uml', assets: umlAssetsPresent() }, terminal: { backend: 'uml-command-mode' } };
+    vm: { backend: 'uml', assets: umlAssetsPresent() }, terminal: { backend } };
 }
 
 /** 宿主退出时的收尾（由宿主调用；幂等）。返回 Promise，宿主必须等它 settle。 */

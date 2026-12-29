@@ -125,7 +125,8 @@ function patchSandboxLocal(coreDir, diag) {
     const anchor = '\tasync confine(argv, policy, signal) {\n\t\tsignal?.throwIfAborted();\n';
     if (!source.includes(anchor)) { diag('[patch] 锚点未命中，保持原样：' + file); return; }
     const newCount = source.split('DSHM 端侧补丁 2026-12-20（desktop 2026-12-22）').length - 1;
-    if (newCount === 1 && !source.includes('DSHM 端侧补丁 2026-12-20：')) return;
+    if (newCount === 1 && !source.includes('DSHM 端侧补丁 2026-12-20：') &&
+        source.includes('globalThis.__DSHM_HOST_SHELL__?.active')) return true;
     /* 旧版补丁每启动会重复注入（marker 与实际注释不一致）；这里先剥掉历史块再写单份。 */
     const stale = /\t\t\/\* DSHM 端侧补丁 2026-12-20(?:：|（desktop 2026-12-22）：)[\s\S]*?\n\t\t\}\n/g;
     let cleaned = source.replace(stale, '\n');
@@ -134,6 +135,9 @@ function patchSandboxLocal(coreDir, diag) {
       '\t\t * workspace-write 透传给 dshm-vm-bash；PC/2in1 的 HarmonyOS 沙箱无 bwrap/landlock，',
       '\t\t * workspace-write 透传并由应用沙箱兜底（enforcement 如实标 none，不虚报 full）。 */',
       '\t\tif (policy && policy.mode === "workspace-write") {',
+      '\t\t\tif (globalThis.__DSHM_HOST_SHELL__?.active) {',
+      '\t\t\t\tthrow new Error("当前仅有本机 Shell，无法提供工作区隔离。请安装包含 UML 的版本。");',
+      '\t\t\t}',
       '\t\t\tconst form = String(process.env.DSHM_DEVICE_FORM || "").trim().toLowerCase();',
       '\t\t\tif (["phone", "tablet"].includes(form) && String(process.env.DSHM_NATIVE_TERMINAL_ONLY || "") !== "1") {',
       '\t\t\t\treturn Promise.resolve({ argv, enforcement: "full", denialSignatures: [], runnerFailureRules: [] });',
@@ -151,6 +155,7 @@ function patchSandboxLocal(coreDir, diag) {
       fs.renameSync(tmp, file);
       diag('[patch] 已应用：' + file);
     }
+    return true;
   } catch (e) {
     diag('[patch] 运行时补丁失败（忽略）：' + file + ' ' + String(e).slice(0, 160));
   }
@@ -221,10 +226,11 @@ function patchCoreRuntimeFixes(options) {
   const diag = options && typeof options.diag === 'function' ? options.diag : () => {};
   if (!coreDir) return;
   patchFsLocal(coreDir, diag);
-  patchSandboxLocal(coreDir, diag);
+  const shellGuardReady = patchSandboxLocal(coreDir, diag) === true;
   patchCuaToolsGate(coreDir, diag);
   patchPiAiDefaultInput(coreDir, diag);
   patchOfficeSkillForPhone(coreDir, diag);
+  return shellGuardReady;
 }
 
 module.exports = { patchCoreRuntimeFixes };

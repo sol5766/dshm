@@ -15,9 +15,15 @@
 
 ## PC 侧栏终端
 
-在 PC 入口打开侧栏终端，原生 PTY 默认启动 `/usr/bin/zsh -i`。需要 bash 时，展开「新建终端」旁的 shell 菜单并选择 `bash`。菜单通过当前会话的 PATH 查找随包 bash wrapper，并将解析出的绝对路径用于启动。进入会话后可运行 `echo "$BASH_VERSION"` 确认 GNU bash 版本。手机和平板入口使用 UML 内的 shell。
+在 PC 入口打开侧栏终端，原生 PTY 默认启动 `/usr/bin/zsh -i`。需要 bash 时，展开「新建终端」旁的 shell 菜单并选择 `bash`。菜单通过当前会话的 PATH 查找随包 bash wrapper，并将解析出的绝对路径用于启动。进入会话后可运行 `echo "$BASH_VERSION"` 确认 GNU bash 版本。
 
 已有对应版本的 `dist/core/work` 时，运行 `node tools/check-pc-shell-menu.mjs` 可回读侧栏菜单项并检查点击后的启动参数。
+
+## 手机和平板终端
+
+手机和平板优先使用 UML。缺少 UML 组件时，宿主会实际执行探针，优先选用能运行的 Bash，其次是系统 sh。侧栏显示实际选中的 Shell。只有 sh 时，Agent 的单次命令使用 sh 语法，Bash 专有语法可能失败。
+
+本机 Shell 使用应用自身权限，适用于用户打开的终端和已获完全访问权限的 Agent。工作区隔离仍需要 UML。不会将命令转交无线调试，也不会在命令失败后自动换 Shell 重跑。
 
 ## 用法
 
