@@ -11,15 +11,15 @@ import { apply, enabled, vmDiagnostics } from '../lib/index.js';
 const ok = stdout => ({ status: 0, stdout: stdout + '\n' });
 const denied = { status: null, error: { code: 'EPERM' } };
 function setup(t, spawn) {
-  const home = mkdtempSync(join(tmpdir(), 'dshm-shell-'));
+  const fixtureDir = mkdtempSync(join(tmpdir(), 'dshm-shell-'));
   const cleanups = [];
   const env = process.env;
-  const host = createHostShell(home, spawn);
+  const host = createHostShell(fixtureDir, spawn);
   const original = globalThis.__DSHM_HOST_SHELL__;
   globalThis.__DSHM_HOST_SHELL__ = host;
   process.env = { ...env, DSHM_PLATFORM: 'ohos', DSHM_ENTRY_MODULE: 'tablet',
     DSHM_DEVICE_FORM: 'desktop', DSHM_NATIVE_TERMINAL_ONLY: '0', DSHM_VM_BASH: '',
-    DSHM_VM_LIBS: home, DSHM_VM_RESFILE: home };
+    DSHM_VM_LIBS: fixtureDir, DSHM_VM_RESFILE: fixtureDir };
   const runtime = {
     spawn: spec => spec, spawnTerminal: async spec => spec,
     terminalEnvironment: async () => ({ defaultShell: 'original' }),
@@ -31,9 +31,9 @@ function setup(t, spawn) {
     process.env = env;
     if (original) globalThis.__DSHM_HOST_SHELL__ = original;
     else delete globalThis.__DSHM_HOST_SHELL__;
-    rmSync(home, { recursive: true, force: true });
+    rmSync(fixtureDir, { recursive: true, force: true });
   });
-  return { host, home, runtime, dispose,
+  return { host, fixtureDir, runtime, dispose,
     start: () => apply({ subprocess: runtime, effect: fn => cleanups.push(fn()) }) };
 }
 
@@ -71,7 +71,7 @@ test('tablet: reuse the verified relay for commands and the default PTY', async 
 
 test('phone: verified Bash wins, otherwise direct sh; never replay a failed command', t => {
   let bash = true;
-  const { host, runtime, start, dispose, home } = setup(t, file => {
+  const { host, runtime, start, dispose, fixtureDir } = setup(t, file => {
     if (file === '/system/bin/sh') return ok('DSHM-SYSTEM-SH-OK');
     return bash ? ok('DSHM-BASH-OK') : denied;
   });
@@ -79,7 +79,7 @@ test('phone: verified Bash wins, otherwise direct sh; never replay a failed comm
   let calls = 0;
   runtime.spawn = () => { calls++; throw new Error('launch failed'); };
   start();
-  assert.equal(host.active.path, join(home, 'bin', 'bash'));
+  assert.equal(host.active.path, join(fixtureDir, 'bin', 'bash'));
   assert.throws(() => runtime.spawn({ argv: ['bash', '-c', 'echo test'] }), /launch failed/);
   assert.equal(calls, 1);
   dispose();
@@ -107,15 +107,15 @@ test('native PC, disabled VM, installed UML and unverified probes are left alone
 });
 
 test('workspace confinement cannot silently become host access when UML is missing', async t => {
-  const { home, start, dispose } = setup(t, () => ok('DSHM-SYSTEM-SH-OK'));
+  const { fixtureDir, start, dispose } = setup(t, () => ok('DSHM-SYSTEM-SH-OK'));
   process.env.DSHM_DEVICE_FORM = 'tablet';
-  const dir = join(home, 'node_modules/@deepseek-ai/dsh-sandbox-local/lib');
+  const dir = join(fixtureDir, 'node_modules/@deepseek-ai/dsh-sandbox-local/lib');
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'index.js');
   writeFileSync(file, '({\n\tasync confine(argv, policy, signal) {\n\t\tsignal?.throwIfAborted();\n\t\treturn "provider";\n\t}\n})');
-  assert.equal(patchCoreRuntimeFixes({ coreDir: home }), true);
+  assert.equal(patchCoreRuntimeFixes({ coreDir: fixtureDir }), true);
   const code = readFileSync(file, 'utf8');
-  assert.equal(patchCoreRuntimeFixes({ coreDir: home }), true);
+  assert.equal(patchCoreRuntimeFixes({ coreDir: fixtureDir }), true);
   assert.equal(readFileSync(file, 'utf8'), code);
   const sandbox = runInNewContext(code, { process, globalThis });
   const request = mode => sandbox.confine(['bash', '-c', 'pwd'], { mode });
