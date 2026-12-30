@@ -48,6 +48,7 @@ const FILES = [
   'dshm-hosts-api.cjs',
   'dshm-hosts-overview.cjs',
   'main.js',
+  'host-shell.cjs',
   'startup-work.cjs',
   'dshm-plugin-state.js',
   'tar-gz.cjs',

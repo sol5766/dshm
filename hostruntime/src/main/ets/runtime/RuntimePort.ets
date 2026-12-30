@@ -203,7 +203,7 @@ export function buildHostArgv(entryScript: string, jitless: boolean = false): st
  */
 export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: string,
   port: number, profile: string, publicDownload: string = '', deviceForm: string = 'unknown',
-  deviceModel: string = '', nativeTerminalOnly: boolean = false, deviceFamily: string = '',
+  deviceModel: string = '', preferZsh: boolean = false, deviceFamily: string = '',
   nativeLibsDir: string = '', hostResourceDir: string = '',
   pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = '',
   entryModule: string = '', pcMode: boolean = false,
@@ -220,7 +220,6 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
     /* 本进程由哪个 HAP 模块启动：entry=2in1/PC、tablet、phone。
        电脑控制只允许 entry 安装包；device_* 在手持包或非 entry 的回退形态注册。 */
     `DSHM_ENTRY_MODULE=${entryModule.length > 0 ? entryModule : 'unknown'}`,
-    `DSHM_NATIVE_TERMINAL_ONLY=${nativeTerminalOnly ? '1' : '0'}`,
     /* 双形态平板 PC 模式：deviceForm 仍可能上报 tablet，但窗口已是桌面形态。
        仅用于 CUA 能力门禁（不改变平板 UI 形态/终端路线）。 */
     `DSHM_PC_MODE=${pcMode ? '1' : '0'}`,
@@ -234,14 +233,9 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
     // 这里保留变量只为防御上游未来改变读取位置。
     'UV_USE_IO_URING=0',
   ];
-  /*
-   * 原生终端档同时用语义开关和插件强制关闭口关门。任一设备事实漏判时，
-   * `DSHM_VM_BASH=off` 仍能阻止 PC / Edge 自启 UML；bash 工具改用系统 shell。
-   */
-  if (nativeTerminalOnly) {
-    env.push('DSHM_VM_BASH=off');
+  // PC 优先探测 zsh。可用性和回退由 Host 统一判断，不能提前关闭 UML。
+  if (preferZsh) {
     env.push('DSHM_BASH_EXECUTABLE=/usr/bin/zsh');
-    env.push('SHELL=/usr/bin/zsh');
   }
   // 【为什么只在非空时追加】见上方说明：空值绝不写进去（Host 靠"这一项不存在"来判定回退）。
   if (publicDownload.length > 0) {

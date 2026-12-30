@@ -1,46 +1,7 @@
 /*
- * DSHM 端侧「UML 执行通道」。
- *
- * ── 要解决什么 ────────────────────────────────────────────────────────────
- * 手持档（手机/平板）的应用沙箱里**没有任何可 execve 的 shell**：真机读数
- * `system-sh=缺` / `ash=denied` / `bash=denied` / `realShell=no`（docs/104）。
- * 于是链 1（模型的 `bash` 工具 = `tool-bash` → `ctx.shell`(`dsh-bash-local`) →
- * `ctx.subprocess` → 本机 `execve`）在本档**结构性不可用**：命令一条都跑不了。
- * 上游把这条链的最后一跳收在 `ctx.subprocess` 上，而这一跳是**可以换实现**的。
- *
- * ── 换什么（2026-12-11 起端侧 UML-only）────────────────────────────────────
- * 把 `ctx.subprocess.spawn` 与 `spawnTerminal` 改派到随包 UML（User-Mode Linux）
- * guest：命令与侧边栏终端都跑在 guest 的真 bash 里，工作区经 hostfs 映射。
- * 本插件只做三件事：
- *   ① 判据：本档是不是"真的没有可用的 spawn"（与 dshm-market-bridge /
- *      dshm-profile-pnpm **同源判据**：同步探随包假壳能不能跑）；
- *   ② 接管 `ctx.subprocess.spawn` / 终端：把 `["bash","-c",cmd]` 改派到 guest；
- *   ③ 生命周期：会话按需冷启动（首条命令/终端），可选延迟预热
- *      （`DSHM_UML_PREWARM=on` + `DSHM_UML_PREWARM_SEC`，默认不预热）。
- *
- * ── 会话工作区（2026-12-11）────────────────────────────────────────────────
- * **会话工作区 = UML 授权根（rw）**：bash/终端/python 带绝对 cwd 启动时，授权根取
- * 该目录（仅限用户授权根或应用 Download/<包名> 内，只收不扩），guest 以 rw 挂载；
- * 不再让陈旧授权文件/注册表里的旧目录当根，也不存在"宿主能写、guest 只读"。
- *
- * ── 刻意不做的（写在这里，免得被当成"漏了"）────────────────────────────
- *   · **`spawnTerminal` 的拒绝面与 spawn 逐条一致**：只有能过 `translateProgram`
- *     的 argv[0]（bash/sh/ash/dash/zsh）才改派到 guest；端侧 profile 给 `terminal-bash`
- *     配的 `/usr/bin/zsh`（本档不存在）**不接管**，与今天一致 —— 不假装能跑。
- *   · **宿主随包假壳（`bin/pnpm` / `python3` / `git`…）不进白名单**：它们的逻辑是
- *     "在宿主上做事"（探 execve 白名单、转发 127.0.0.1 的 Python 桥），搬进 guest
- *     只会得到看不懂的失败（guest 的 `127.0.0.1` 是它自己的回环）。
- *   · **`stdio.control === 'pipe'` 不接管**：control pipe 是 subprocess-local 的
- *     私有协议，用伪 handle 假装实现会静默改变调用方语义 ⇒ 如实退回"本档跑不了"。
- *   · **不新增权限、不碰用户数据**：只用包内资产 + 沙箱内的 `vm/` 运行目录。
- *
- * ── 纪律 ──────────────────────────────────────────────────────────────────
- *   · **三端分工**：手机/平板走 UML guest；PC/2in1 走宿主原生 PTY。端侧不再有
- *     QEMU 后端、不保留任何 QEMU 回退分支。
- *   · **失败 fail-open 到原实现**：不管哪一步失败，都退回原来的 `spawn`
- *     （也就是"本档跑不了"这一既有事实），绝不返回一个假的成功 handle。
- *   · **UML 起来之前不许伪装**：UML 会话启动失败的情形（资产缺失/dlopen 失败/内核不就绪）
- *     会把原因写进 `done` 的失败里，报文是中文、可行动。
+ * Agent 命令和交互终端共享同一条执行路线。宿主探测 Bash/Zsh 和系统 sh，
+ * 插件负责选择与派发。受限工作区只能交给有 hostfs 的 UML 会话。
+ * 保留原 subprocess 的控制管道、自定义程序和取消语义。用户命令只提交一次。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -92,16 +53,8 @@ function log(message) {
   } catch { /* ignore */ }
 }
 
-/**
- * 随包假壳能不能**真的**被 spawn 起来 —— 本插件唯一的"这档需不需要接管"判据。
- *
- * 与 `hostcore/plugins/dshm-market-bridge/lib/index.js:105` 的实现逐字同源：
- * 用 `spawnSync` 而不是异步探针（apply 期需要同步结论）；被拒时 `status === null`
- * 且 `error` 置位，几毫秒返回；能跑时是假壳自己打印版本号后退出 0。
- * 假壳缺失（未布置 / 非端侧部署）同样返回 false —— 那种场合"没有可用 spawn 链路"
- * 是更该有的默认（随后由 `DSHM_PLATFORM` 与资产预检把关）。
- */
-function spawnProbeOk() {
+// 旧版 pnpm 垫片探针仅供独立诊断，不参与终端选择。
+export function hostSpawnProbe() {
   const sandbox = String(process.env.DSHM_SANDBOX_HOME || '').trim();
   if (sandbox.length === 0) {
     return false;
@@ -118,36 +71,19 @@ function spawnProbeOk() {
   }
 }
 
-/**
- * 调试用：确认当前宿主是否真的能 spawn 随包假壳。
- * release 应用域下 PC/手机/平板都会返回 false，因此 enabled() 不再以它分档；
- * 保留这个探针是为了诊断和与旧口径对照，不影响产品行为。
- */
-export function hostSpawnProbe() {
-  return spawnProbeOk();
-}
-
-/** 设备事实已选择宿主原生执行路线（仅 2in1 / PC 形态的 entry 安装包）。 */
+// 尊重显式策略。旧版桌面宿主没有传递入口模块或终端策略。
 export function nativeExecutionOnly(env = process.env) {
   const policy = String(env.DSHM_NATIVE_TERMINAL_ONLY ?? '').trim();
   if (policy === '0' || policy === '1') return policy === '1';
-  // Older hosts did not always send a terminal policy.
-  return String(env.DSHM_DEVICE_FORM || '').trim().toLowerCase() === 'desktop';
+  return !env.DSHM_ENTRY_MODULE && env.DSHM_DEVICE_FORM === 'desktop';
 }
 
-/**
- * 本档要不要接管（纯函数，离线门禁直接对三种档位下断言）。
- *
- * @param env 环境变量表（默认 `process.env`）
- * @param deps `{probe, assets}` —— 测试注入点，默认真实现
- * @returns `{enabled, reason}`
- */
+/** 判断 UML 是否允许接管。实际选择还取决于宿主探针与 hostfs 能力。 */
 export function enabled(env = process.env, deps = {}) {
-  const probe = deps.probe ?? spawnProbeOk;
   const assets = deps.assets ?? umlAssetsPresent;
   const mode = String(env.DSHM_VM_BASH || '').trim().toLowerCase();
   if (mode === 'off') return { enabled: false, reason: 'DSHM_VM_BASH=off（显式关闭）' };
-  if (mode === 'force') return { enabled: true, reason: 'DSHM_VM_BASH=force（显式接管）' };
+  if (mode === 'force') return { enabled: true, forced: true, reason: 'DSHM_VM_BASH=force（显式接管）' };
   if (nativeExecutionOnly(env)) {
     return { enabled: false, reason: '系统原生执行路线（DSHM_NATIVE_TERMINAL_ONLY=1）' };
   }
@@ -163,16 +99,12 @@ export function enabled(env = process.env, deps = {}) {
     for (const m of present.mismatches || []) {
       detail.push(`尺寸漂移 ${m.path}（期望 ${m.expected} 实际 ${m.actual}）`);
     }
-    return { enabled: false, reason: `UML 资产未就位（${detail.join('、')}）` };
+    return { enabled: false, missingAssets: true, reason: `UML 资产未就位（${detail.join('、')}）` };
   }
-  return { enabled: true, reason: '鸿蒙端侧且 UML 资产齐备（bash/终端统一走 UML）' };
+  return { enabled: true, reason: '鸿蒙端侧且 UML 资产齐备' };
 }
 
-/**
- * 终端是否仍由 guest VM 接管。
- *
- * The PC entry keeps its native PTY. The phone and tablet entries use UML.
- */
+// 显式仅原生的旧宿主即使强制启用 UML 命令，也保留原生终端。
 export function terminalTakeoverEnabled(env = process.env) {
   return !nativeExecutionOnly(env);
 }
@@ -253,14 +185,25 @@ export function shouldTakeOver(spec) {
   return { take: true, reason: 'guest shell' };
 }
 
-/**
- * 把 ctx.subprocess 的 spawn 换掉。
- *
- * 【为什么是"换方法"而不是"换服务"】`ctx.subprocess` 是 `LocalSubprocessRuntime`
- * 的实例（`@deepseek-ai/dsh-subprocess-local`），它之外的链路（terminal / LSP /
- * workspace-changes / deliverables）都持有**同一个实例引用**。只换 `spawn` 这一个
- * 方法，别的行为逐字保留（这些链路在本档该失败还是失败，语义不变）。
- */
+// 只在装载时选择。尚未授权工作区不代表 UML 缺失，交给启动时的授权检查。
+function selectRoute(host) {
+  const decision = enabled();
+  if (!host || decision.forced || (!decision.enabled && !decision.missingAssets)) return decision;
+  const shell = host.nativeShell();
+  if (shell) return { ...decision, shell, reason: '原生 Shell 探测通过' };
+  const startup = decision.enabled ? umlExecModule.umlStartupDecision() : null;
+  if (startup?.diagnostic || startup?.artifacts?.profile === 'hostfs') return { ...decision, startup };
+  return { enabled: false, shell: host.fallbackShell(), reason: startup?.reason ?? decision.reason };
+}
+
+// workspace-write 的原始命令也是 bash -c。在权限信息仍可见时指定 guest 绝对路径，
+// 避免和完全访问的裸 bash 混淆，也不使用会被并发请求覆盖的全局权限标志。
+function workspaceArgv(argv, shell) {
+  const path = argv[0] === shell?.path ? '/bin/bash' : guestShellPath(argv[0]);
+  if (!path) throw new Error('此程序无法通过 UML 提供工作区隔离');
+  return [path, ...argv.slice(1)];
+}
+
 export function apply(ctx) {
   /*
    * 【P0-1 / docs/388】宿主退出前必须能找到 QMP 优雅关机入口。宿主 main.js 是
@@ -272,11 +215,6 @@ export function apply(ctx) {
     || (globalThis.__DSHM_HOST_SHUTDOWN_HOOKS__ = new Set());
   hooks.add(shutdown);
   ctx.effect(() => () => { hooks.delete(shutdown); });
-  const decision = enabled();
-  if (!decision.enabled) {
-    log(`不接管：${decision.reason}`);
-    return;
-  }
   const runtime = ctx.subprocess;
   if (runtime === undefined || runtime === null || typeof runtime.spawn !== 'function') {
     log('不接管：ctx.subprocess 上没有 spawn（上游结构变化？）');
@@ -286,8 +224,35 @@ export function apply(ctx) {
     log('已接管（跳过重复包装）');
     return;
   }
+  const host = globalThis.__DSHM_HOST_SHELL__;
+  const decision = selectRoute(host);
+  const { shell, enabled: uml } = decision;
+  if (!uml && !shell) {
+    log(`不接管：${decision.reason}`);
+    return;
+  }
   runtime[WRAPPED] = true;
-  if (!nativeExecutionOnly() && ['phone', 'tablet'].includes(process.env.DSHM_DEVICE_FORM)) {
+  const restore = [];
+  function replace(key, method) {
+    const original = runtime[key];
+    runtime[key] = method;
+    restore.push(() => {
+      if (runtime[key] === method) runtime[key] = original;
+    });
+  }
+  if (host) {
+    host.route = decision;
+    if (uml) host.workspaceArgv = argv => workspaceArgv(argv, shell);
+  }
+  ctx.effect(() => () => {
+    for (const undo of restore) undo();
+    delete runtime[WRAPPED];
+    if (host?.route === decision) {
+      host.route = null;
+      delete host.workspaceArgv;
+    }
+  });
+  if (uml && !nativeExecutionOnly() && ['phone', 'tablet'].includes(process.env.DSHM_ENTRY_MODULE || process.env.DSHM_DEVICE_FORM)) {
     const acquire = async (root, signal) => {
       const plan = umlExecModule.umlStartupDecision(process.env, root);
       /*
@@ -336,26 +301,25 @@ export function apply(ctx) {
       if (globalThis.__DSHM_PYTHON_UML__ === acquire) delete globalThis.__DSHM_PYTHON_UML__;
     });
   }
+  // 有原生默认值时，仅 /bin 下的 guest 入口需要改派，其他程序沿用原实现。
+  const guestProgram = program => uml && (!shell || guestShellPath(program) === program);
   const originalSpawn = runtime.spawn.bind(runtime);
   let taken = 0;
   let delegated = 0;
-  runtime.spawn = (spec) => {
-    const choice = shouldTakeOver(spec);
-    if (!choice.take) {
+  replace('spawn', (spec) => {
+    const argv = spec?.argv;
+    if (shell && spec?.stdio?.control !== 'pipe' && Array.isArray(argv) &&
+        argv.length === 3 && argv[0] === 'bash' && argv[1] === '-c') {
+      return originalSpawn({ ...spec, argv: [...shell.argv, '-c', argv[2]] });
+    }
+    if (!guestProgram(argv?.[0]) || !shouldTakeOver(spec).take) {
       delegated += 1;
       return originalSpawn(spec);
     }
     taken += 1;
-    /*
-     * 【2026-12-01：UML-only】QEMU 后端已移除。所有接管的 spawn 只走 UML：
-     *   · 已就绪的 UML 会话 → 直接改派；
-     *   · 未就绪但 hostfs 工件 + 授权根齐备 → 冷启动 UML；
-     *   · 其余 → 返回可行动错误（不再静默回落 QEMU，也不假装成功）。
-     * 命令尚未执行时的失败必须如实抛出，让上层把错误显示给用户。
-     */
     const execOff = ['off', '0', 'false', 'no'].includes(String(process.env.DSHM_UML_EXEC ?? '').toLowerCase());
     if (execOff) {
-      throw new Error('bash 工具不可用：DSHM_UML_EXEC=off（UML 是唯一执行后端）');
+      throw new Error('bash 工具不可用：DSHM_UML_EXEC=off');
     }
     /*
      * 【2026-12-01 手机真机修复】cwd 是授权根的祖先（如 .../Download 包含
@@ -417,16 +381,9 @@ export function apply(ctx) {
         ? `cwd 不在授权工作区（${startup.root || '未知'}）内`
         : (umlChoice.reason || 'UML 会话未就绪');
     throw new Error(`bash 工具不可用：${why}。请在设置里选择并授权工作区后重试。`);
-  };
-  log(`已接管 ctx.subprocess.spawn（${decision.reason}）；后端=UML-only`);
+  });
+  log(`终端与命令默认使用 ${shell?.path ?? 'UML'}（${decision.reason}）`);
 
-  // ── 侧边栏终端：`spawnTerminal` + 两个 shell 解析入口 ────────────────────────
-  //
-  // 【为什么是三个方法而不是一个】终端链路在到达 `spawnTerminal` 之前要先**解析 shell**：
-  // `dsh-api-terminal-controller` 的 `resolveShell()` = `subprocess.terminalEnvironment()`
-  // 取默认 shell → `subprocess.resolveExecutable(path)` 验它真的在。这两步在宿主沙箱里
-  // 必然失败（没有 /bin/sh）⇒ 只包 `spawnTerminal` 的话，终端连"有哪些 shell"都问不出来，
-  // 会话永远到不了我们这一跳。三个方法同生同死，判据都是上面那个 `decision`。
   let takenTerminal = 0;
   let delegatedTerminal = 0;
   if (terminalTakeoverEnabled(process.env)) {
@@ -445,9 +402,12 @@ export function apply(ctx) {
     };
     if (typeof runtime.spawnTerminal === 'function') {
       const originalSpawnTerminal = runtime.spawnTerminal.bind(runtime);
-      runtime.spawnTerminal = async (spec) => {
-        const choice = shouldTakeOverTerminal(spec);
-        if (!choice.take) {
+      replace('spawnTerminal', async (spec) => {
+        const program = spec?.argv?.[0];
+        if (shell && (program === shell.path || program === 'bash')) {
+          return originalSpawnTerminal({ ...spec, argv: [...shell.argv, ...spec.argv.slice(1)] });
+        }
+        if (!guestProgram(program) || !shouldTakeOverTerminal(spec).take) {
           delegatedTerminal += 1;
           return originalSpawnTerminal(spec);
         }
@@ -495,40 +455,37 @@ export function apply(ctx) {
           log(`终端接管请求 #${takenTerminal} 失败：${msg}`);
           throw error;
         }
-      };
+      });
       log(`已接管 ctx.subprocess.spawnTerminal（${decision.reason}）`);
     } else {
       log('未接管 spawnTerminal：ctx.subprocess 上没有它（上游结构变化？）');
     }
     if (typeof runtime.terminalEnvironment === 'function') {
-      // 默认 shell 指向 guest 的 /bin/sh：调用方随后一定会拿它去 resolveExecutable，
-      // 而那个入口也由本插件回答（见下）⇒ 两步一致，不会自相矛盾。
-      runtime.terminalEnvironment = async (signal) => {
+      replace('terminalEnvironment', async (signal) => {
         signal?.throwIfAborted();
-        return { platform: 'posix', defaultShell: '/bin/sh' };
-      };
+        return { platform: 'posix', defaultShell: shell?.path ?? '/bin/sh' };
+      });
     }
     if (typeof runtime.resolveExecutable === 'function') {
-      const originalResolveExecutable = runtime.resolveExecutable.bind(runtime);
-      runtime.resolveExecutable = async (command, env, signal) => {
-        const mapped = guestShellPath(command);
-        if (mapped === null) return originalResolveExecutable(command, env, signal);
+      const resolve = runtime.resolveExecutable.bind(runtime);
+      replace('resolveExecutable', async (command, env, signal) => {
         signal?.throwIfAborted();
-        return mapped;
-      };
+        if (shell && (command === shell.path || command === shell.name)) return shell.path;
+        if (shell?.name === 'sh' && command === 'bash') {
+          const error = new Error('本机没有可执行的 Bash');
+          error.name = 'SubprocessExecutableNotFoundError';
+          throw error;
+        }
+        return (!shell && guestShellPath(command)) || resolve(command, env, signal);
+      });
     }
   } else {
     log('不接管终端：系统原生终端路线（DSHM_NATIVE_TERMINAL_ONLY=1）');
   }
-  /* 【UML-only】QEMU 延迟预热已删除。UML 是按需冷启动（首条命令/终端），不做后台预热。 */
-  /*
-   * 【UML PoC（A 线 P1，2026-11-29）】旁路测量：进程内起一台 UML（uml-ohos）量
-   * 「UmlAppShellRun 进入 → UML_SHELL_READY」的冷启动读数，与 QEMU TCG 基线
-   * （8~13 s / RSS +1.22 GB）对照。三级门控默认全关：DSHM_UML_POC=on / 运行目录标记
-   * 文件 UML_POC_ON / PoC 资产齐备，缺一即静默。生产路径（UML）不受影响。详见 uml-poc.js 头注。
-   */
+  // 原生环境不主动启动或校验整套镜像，受限请求仍按需使用 UML。
+  if (shell) return;
   const poc = umlPocPlan();
-  const umlStartup = umlExecModule.umlStartupDecision();
+  const umlStartup = decision.startup || umlExecModule.umlStartupDecision();
   if (poc.enabled) {
     // 测量为显式旁路；生产模式缺少已验证共享能力时不安排 UML 启动。
     const measurement = String(process.env.DSHM_UML_POC ?? '').toLowerCase() === 'poc';
@@ -610,10 +567,10 @@ export function apply(ctx) {
 
 /** 机器可读诊断（进宿主自检，不必靠用户复现）。 */
 export function vmDiagnostics() {
-  const decision = enabled();
-  /* 【UML-only · 2026-12-11】QEMU 后端已移除：诊断面只报后端与 UML 资产就位情况。 */
-  return { plugin: name, enabled: decision.enabled, reason: decision.reason,
-    vm: { backend: 'uml', assets: umlAssetsPresent() }, terminal: { backend: 'uml-command-mode' } };
+  const route = globalThis.__DSHM_HOST_SHELL__?.route ?? enabled();
+  const backend = route.shell ? 'host-' + route.shell.name : route.enabled ? 'uml-command-mode' : 'default';
+  return { plugin: name, enabled: Boolean(route.shell || route.enabled), reason: route.reason,
+    vm: { backend: 'uml', assets: umlAssetsPresent() }, terminal: { backend } };
 }
 
 /** 宿主退出时的收尾（由宿主调用；幂等）。返回 Promise，宿主必须等它 settle。 */

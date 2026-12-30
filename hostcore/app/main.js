@@ -2086,7 +2086,7 @@ function patchOpenInAppRevealRuntime() {
 
 patchOpenInAppRevealRuntime();
 /* 核心树运行时补丁（2026-12-09 复测 P0）：apply_patch 覆盖回退 + bash/python 授权根收缩。 */
-require('./dshm-runtime-fixes.cjs').patchCoreRuntimeFixes({ coreDir: CORE_DIR, diag });
+const shellGuardReady = require('./dshm-runtime-fixes.cjs').patchCoreRuntimeFixes({ coreDir: CORE_DIR, diag });
 
 
 
@@ -7975,6 +7975,12 @@ function execProbeTargets() {
   ];
 }
 
+// 插件加载可能早于后台诊断。共享本进程的真实回显，避免启动时序决定能否使用终端。
+const hostShell = require('./host-shell.cjs').createHostShell(SANDBOX_HOME);
+if (shellGuardReady && PROFILE === 'ondevice' && process.env.DSHM_PLATFORM === 'ohos') {
+  globalThis.__DSHM_HOST_SHELL__ = hostShell;
+}
+
 /**
  * 终端能力判据（手机 / 平板档"还有没有真 shell"）：每次启动留一份机器可读读数。
  *
@@ -7991,9 +7997,7 @@ function execProbeTargets() {
  *       就能被接力起来；
  *   (2) HAP `libs/arm64/` 里的 ELF 能不能被直接 execve：若可以，就能把 shell 装成
  *       `libX.so` 随包发（该目录的 `dlopen` 已证可用，见 jitless-env.cjs 的 E18）。
- *   两条都为否 = 手机 / 平板的"真 shell 进程"无解（只能走纯 JS 命令翻译层）；
- *   任一条为是 = 侧边栏终端可以做真 shell。故此函数是**产品判据**，
- *   与一次性排障脚本不同：OS 升级后 sh 是否放行、libs 是否可以 exec 都由它发现。
+ *   原生 Bash/zsh 和 UML 均不可用时才将系统 sh 作为默认值。侧栏仍需可用的原生 PTY。
  */
 function probeShellCapability() {
   const { spawnSync } = require('node:child_process');
@@ -8020,7 +8024,8 @@ function probeShellCapability() {
     }
     let r = null;
     try {
-      r = spawnSync(file, args, Object.assign({ encoding: 'utf8', timeout: 10000 }, opts || {}));
+      r = typeof args === 'function' ? args()
+        : spawnSync(file, args, Object.assign({ encoding: 'utf8', timeout: 10000 }, opts || {}));
     } catch (e) {
       diag(`终端能力 ${label}：抛错 ${String(e).slice(0, 100)}`);
       readings.push({ label, status: '抛错', stdout: '', stderr: '' });
@@ -8047,7 +8052,7 @@ function probeShellCapability() {
   // (c) toybox 能不能 stat 到 /system/bin/sh（宿主自己 stat 的读数是"缺"）
   lines.push(run('toybox-stat-sh', tb, ['ls', '-l', '/system/bin/sh']));
   // (d) 路径 (1)：toybox 当启动器 exec 系统 sh
-  lines.push(run('toybox-exec-sh', tb, ['env', '/system/bin/sh', '-c', 'echo DSHM-RELAY-SH-OK']));
+  lines.push(run('toybox-exec-sh', tb, hostShell.relayProbe));
   // (e) 路径 (1) 的另一半：toybox 当启动器 exec 随包 ELF
   lines.push(run('toybox-exec-ash', tb, ['env', path.join(shimDir, 'ash'), '-c', 'echo DSHM-RELAY-ASH-OK']));
   // (f) 路径 (2)：libs/arm64 里的 ELF 直执（取存在的第一个候选；cwd 挪到 tmp 避免

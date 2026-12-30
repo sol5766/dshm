@@ -987,13 +987,14 @@ function carryForeignTopLevelEntries(seedText, prevText, io, options) {
     if (seedKeys.has(key)) {
       // Settings saves can reserialize the entire seed, including its arrays.
       // Carry edited PC terminal rows, but let shipped rows migrate on upgrade.
-      if (process.env.DSHM_NATIVE_TERMINAL_ONLY === '1' && ['terminal-controller', 'terminal-bash'].includes(key)) {
+      if ((process.env.DSHM_NATIVE_TERMINAL_ONLY === '1' || process.env.DSHM_BASH_EXECUTABLE === '/usr/bin/zsh') &&
+          ['terminal-controller', 'terminal-bash'].includes(key)) {
         try {
           const yaml = require(require.resolve('js-yaml', { paths: [process.env.DSHM_CORE_DIR || __dirname] }));
           const [row] = yaml.load(entry);
           const cfg = row.config || {};
           const known = key === 'terminal-bash'
-            ? ['/usr/bin/zsh', '/bin/bash'].includes(cfg.shellPath) && JSON.stringify(cfg.shellArgs) === '["-i"]'
+            ? ['/usr/bin/zsh', '/bin/bash', 'bash'].includes(cfg.shellPath) && JSON.stringify(cfg.shellArgs) === '["-i"]'
               && Object.keys(cfg).length === 2
             : [['bash', 'sh'], ['sh', 'zsh', 'bash'], ['/usr/bin/zsh', 'sh'], ['/usr/bin/zsh', 'bash', 'sh']]
               .some(list => JSON.stringify(list) === JSON.stringify(cfg.shellCandidates))
@@ -1517,8 +1518,9 @@ function composeUserRows(profileDir, io) {
   }
   // Normalize only the known shipped seed values, before merging user rows.
   const policy = process.env.DSHM_NATIVE_TERMINAL_ONLY;
-  if (policy === '1' || policy === '0') {
-    const shell = policy === '1' ? '/usr/bin/zsh' : '/bin/bash';
+  if (policy === '1' || policy === '0' || globalThis.__DSHM_HOST_SHELL__) {
+    // 裸 bash 交给插件选路。仅旧版强制原生配置需要固定 zsh。
+    const shell = policy === '1' ? '/usr/bin/zsh' : globalThis.__DSHM_HOST_SHELL__ ? 'bash' : '/bin/bash';
     const guestCandidates = "['bash', 'sh']";
     const nativeShell = "    shell: { path: /usr/bin/zsh, name: zsh, args: ['-i'] }";
     const nativeCandidates = "['/usr/bin/zsh', 'bash', 'sh']";

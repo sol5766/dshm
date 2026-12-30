@@ -485,23 +485,11 @@ export class NodeRuntime implements RuntimePort {
     hilog.info(DOMAIN, TAG, 'startHost：JIT=%{public}s（%{public}s）',
       jitless ? 'off' : 'on', jitless ? '回退 --jitless' : '原生执行');
     const facts = readDeviceFacts();
-    // The caller's HAP identifies the terminal backend even on desktop-form tablets.
+    // 入口模块只决定原生 Shell 的探测顺序。桌面模式的平板仍使用平板偏好。
     const entryModule: string = this.abilityContext?.abilityInfo.moduleName ?? '';
-    /*
-     * 【2026-12-07：PC 兜底仍走原生 PTY】原先只认 `entryModule === 'entry'`；
-     * 一旦调用方拿不到 HAP 模块名（abilityInfo 缺失 / 上下文不完整），桌面形态的 PC
-     * 会静默回落到 UML 终端。用户口径：**只有平板和手机用 UML**，PC / 2in1 必须原生 PTY。
-     * 因此：手机 / 平板 HAP 一律 UML（它们没有原生 shell）；其余（entry / 模块名读不到
-     * 的桌面形态设备）一律原生。模块名读不到时按形态兜底，绝不让 PC 掉进 UML。
-     */
     const handheldShell: boolean = entryModule === 'phone' || entryModule === 'tablet';
-    const nativeTerminalOnly: boolean = !handheldShell
+    const preferZsh: boolean = !handheldShell
       && (entryModule === 'entry' || facts.form === FormFactor.DESKTOP);
-    /*
-     * 型号族（`deviceInfo.model`）单独读一次：它不参与 DeviceFacts 快照（那份是 UI 断点用的），
-     * 只作为 Host 侧设备事实的兜底 —— `dshm-vm-bash` 拿它判「这条设备走原生 PTY、不该拉起 UML」。
-     * 读失败一律空串，绝不影响启动（docs/262）。
-     */
     const familyModel: string = readFamilyModel();
     // UML 授权根状态文件与 FolderGrants.setUmlWorkspaceRoot() 写的是同一个 `filesDir`。
     // env 在 spawn 前定死，Host 读到的一定是本次进程已由 activatePermission 恢复的授权。
@@ -511,13 +499,13 @@ export class NodeRuntime implements RuntimePort {
     const recoveryDir: string = this.sandboxHome.length > 0
       ? `${this.sandboxHome}/dsh/recovery` : '';
     const env: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
-      publicDownload, facts.form, facts.productModel, nativeTerminalOnly,
+      publicDownload, facts.form, facts.productModel, preferZsh,
       familyModel, this.resolvedNativeLibsDir, this.resolvedResourceDir, this.pcResfileDir,
       this.compileCacheDir, umlRootFile, entryModule, pcMode, recoveryDir, safeMode);
     hilog.info(DOMAIN, TAG,
-      'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s nativeTerminalOnly=%{public}s pcMode=%{public}s',
+      'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s preferZsh=%{public}s pcMode=%{public}s',
       facts.form, facts.productModel, facts.model, familyModel.length > 0 ? familyModel : '(空)',
-      entryModule.length > 0 ? entryModule : '(空)', nativeTerminalOnly ? 'true' : 'false',
+      entryModule.length > 0 ? entryModule : '(空)', preferZsh ? 'true' : 'false',
       pcMode ? 'true' : 'false');
     hilog.info(DOMAIN, TAG, 'startHost：入口=%{public}s 核心=%{public}s home=%{public}s profile=%{public}s 端口=%{public}d safeMode=%{public}s',
       this.entryScript, coreDir, homeDir, profile, port, safeMode ? '1' : '0');

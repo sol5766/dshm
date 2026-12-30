@@ -148,17 +148,8 @@
 #     `rg -c 9278` = 0），按 xterm 规范未注册的 OSC 被**静默丢弃**（不乱码、不污染屏幕）。
 #     后果 = 补全下拉/命令块/退出码标记失效，**zsh 本身照常可用**。
 #     要拿到它们需注册 handler（改前端 bundle），属后续增强，不在本次范围。
-#   · 无真 bash（`/system/bin/bash`、`/bin/bash`、`/usr/bin/bash` 全不存在）—— 与本次无关。
-#  【2026-12-01 真机诊断修正：原来钉 /usr/bin/zsh 是死路】
-#  UML-only 之后终端链路变成「宿主 → dshm-vm-bash → guest」，判据全在 guest 里：
-#    · guest 有 /bin/sh 与 /bin/bash，**没有 zsh**（/usr/bin/zsh、/usr/local/bin/zsh 都不存在）；
-#    · handle.js 的 translateProgram 只把 `/bin/` 前缀转成裸名，'/usr/bin/zsh' 不匹配 ⇒ null；
-#    · index.js 的 guestShellPath 表只有 sh/ash/bash，zsh 查不到 ⇒ null；
-#    · 于是 resolveShell() 阶段就失败，永远到不了 spawnTerminal（真机：终端打不开）。
-#  改成 /bin/bash：同时满足 translateProgram（/bin/ 前缀 → 裸名 bash 在白名单）
-#  与 guestShellPath（表内精确值），终端才能走通。
-#  代价是它仍是 UML「命令式终端」（无 PTY/作业控制），-i 会打一行
-#  no job control in this shell —— 属平台限制（forkpty 被拒 E15），见诊断报告 T-2。
+#  SDK 保留 guest 的 /bin/bash 种子。接入自动选路的宿主启动时将其归一化为裸 bash，
+#  受限命令则由 confine 指定 guest 绝对路径。
 - id: terminal-bash
   config:
     shellPath: /bin/bash
@@ -174,11 +165,7 @@
 # rc.2 的持久终端改由 panel 共用 terminal-controller；不得复活旧 bash backend，
 # 否则与新 panel 同占 shell backend，且模型终端不再显示于现有侧栏。
 # terminal-bash 上面的配置仍保留给独立 SDK 链，不用于 optional group。
-# 侧栏从 terminal-controller.shells 读取菜单。PC 启动时配置默认 /usr/bin/zsh，
-# 并通过宿主 PATH 解析随包 bash wrapper。手机和平板使用下方 UML 种子。
-#  【2026-12-01】候选表去掉 zsh（guest 里只有 /bin/sh 与 /bin/bash，zsh 全路径都不存在）；
-#  顺序改为 bash 优先：guest 的 /bin/bash 是 GNU bash 5.2.37（完整语法/数组/关联数组/
-#  [[ ]]/进程替换），而 sh 是 busybox ash（裁剪版）。既然两者都在，就用能力更强的那个。
+# 侧栏默认值来自 terminalEnvironment()，其余菜单项按可用性解析。
 - id: terminal-controller
   config:
     shellCandidates: ['bash', 'sh']
@@ -907,9 +894,7 @@
       name: '@deepseek-ai/dshm-read-aloud'
 
 
-# ⑬b 手持档 guest bash / 侧边栏终端（与 PC 共用同一棵核心）
-#    PC 原生 shell 可执行时插件完全惰性；只有进程内假壳 spawn 不起来且 VM
-#    资产齐备时才接管。资产目录由 ArkTS 从公共 hostruntime HSP 显式传入。
+# ⑬b 终端与普通命令共用原生 Shell → UML → 系统 sh 的选择顺序。
 - insert:
     - id: dshm-vm-bash
       name: '@deepseek-ai/dshm-vm-bash'

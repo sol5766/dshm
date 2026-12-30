@@ -4,24 +4,34 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { runInNewContext } from 'node:vm';
+import { pathToFileURL } from 'node:url';
+import { createHostShell } from '../hostcore/app/host-shell.cjs';
+import * as plugin from '../hostcore/plugins/dshm-vm-bash/lib/index.js';
 import rows from '../hostcore/app/dshm-user-rows.js';
 
 const root = new URL('../', import.meta.url);
 const recipe = JSON.parse(readFileSync(new URL('hostcore/core-recipe.json', root)));
-const core = createRequire(new URL(`dist/core/work/dsh-core-${recipe.coreVersion}/package.json`, root));
-const { TerminalController } = await import(core.resolve('@deepseek-ai/dsh-api-terminal-controller'));
+const core = createRequire(process.env.DSHM_CORE_DIR ? join(process.env.DSHM_CORE_DIR, 'package.json')
+  : new URL(`dist/core/work/dsh-core-${recipe.coreVersion}/package.json`, root));
+const { TerminalController } = await import(pathToFileURL(core.resolve('@deepseek-ai/dsh-api-terminal-controller')));
 const sidebar = core.resolve('@deepseek-ai/dsh-client-ui-sidebar-terminal/client');
 const yaml = core('js-yaml');
+// Read Cordis expressions as inert strings.
+const schema = yaml.DEFAULT_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js', { kind: 'scalar' }));
 const dir = mkdtempSync(join(tmpdir(), 'shell-menu-'));
 const patch = join(dir, 'cordis.patch.yml');
 const realGuest = process.argv.includes('--guest');
-const plugin = realGuest ? await import('../hostcore/plugins/dshm-vm-bash/lib/index.js') : null;
+delete process.env.DSHM_NATIVE_TERMINAL_ONLY;
 try {
   for (const native of [true, false]) {
-    process.env.DSHM_NATIVE_TERMINAL_ONLY = native ? '1' : '0';
+    process.env.DSHM_PLATFORM = 'ohos';
+    process.env.DSHM_ENTRY_MODULE = native ? 'entry' : 'tablet';
+    process.env.DSHM_BASH_EXECUTABLE = native ? '/usr/bin/zsh' : '';
+    globalThis.__DSHM_HOST_SHELL__ = createHostShell(dir, file => native && file === '/usr/bin/zsh'
+      ? { status: 0, stdout: 'DSHM-ZSH-OK' } : { status: 1 });
     writeFileSync(patch, readFileSync(new URL('hostcore/profile/ondevice/cordis.patch.yml', root)));
     rows.composeUserRows(dir);
-    const config = yaml.load(readFileSync(patch, 'utf8')).find(row => row.id === 'terminal-controller').config;
+    const config = yaml.load(readFileSync(patch, 'utf8'), { schema }).find(row => row.id === 'terminal-controller').config;
     const controller = Object.create(TerminalController.prototype);
     controller.config = config;
     const bash = native ? '/sandbox/bin/bash' : '/bin/bash';
@@ -35,7 +45,11 @@ try {
         return command;
       },
     };
-    if (realGuest && !native) {
+    if (native) {
+      subprocess.spawn = () => assert.fail('unexpected command');
+      subprocess.spawnTerminal = async spec => spec;
+      plugin.apply({ subprocess, effect() {} });
+    } else if (realGuest) {
       Object.assign(process.env, { DSHM_PLATFORM: 'ohos', DSHM_PUBLIC_DOWNLOAD: dir,
         DSHM_VM_DIR: join(dir, 'vm'), DSHM_UML_PREWARM: 'off',
         DSHM_VM_LIBS: new URL('hostruntime/libs/arm64-v8a', root).pathname,
@@ -47,7 +61,7 @@ try {
     let guide, injected, menu, opened;
     const states = []; let cursor, pending;
     const jsx = (type, props) => { if (type === 'Menu') menu = props; return props; };
-    const react = { lazy: () => {}, useState(initial) {
+    const react = { lazy: () => {}, useCallback: fn => fn, useState(initial) {
       const index = cursor++;
       states[index] ??= initial;
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }];
@@ -72,6 +86,11 @@ try {
     menu.onSelect(items.find(([name]) => name === 'bash')[1]);
     const launch = await controller.userLaunch({ id: 'session' }, opened, new AbortController().signal);
     assert.deepEqual(launch.argv, [bash, '-i']);
+    if (native) {
+      const preferred = await controller.userLaunch({ id: 'session' }, {}, new AbortController().signal);
+      assert.deepEqual((await subprocess.spawnTerminal(preferred)).argv, ['/usr/bin/zsh', '-i']);
+      assert.deepEqual((await subprocess.spawnTerminal(launch)).argv, [bash, '-i']);
+    }
     if (realGuest && !native) {
       const terminal = await subprocess.spawnTerminal({ ...launch, cwd: dir });
       let output = '';
@@ -102,7 +121,7 @@ try {
     }
     console.log(native ? 'PC' : 'UML', JSON.stringify(items), launch.argv);
   }
-  process.env.DSHM_NATIVE_TERMINAL_ONLY = '1';
+  process.env.DSHM_BASH_EXECUTABLE = '/usr/bin/zsh';
   process.env.DSHM_CORE_DIR = dirname(core.resolve('./package.json'));
   const seed = readFileSync(new URL('hostcore/profile/ondevice/cordis.patch.yml', root));
   const custom = { id: 'terminal-controller', config: { shellCandidates: ['fish'], maxTerminals: 3 } };
@@ -111,8 +130,8 @@ try {
     writeFileSync(patch, seed);
     rows.composeUserRows(dir, { prevPatchText: previous });
     previous = readFileSync(patch, 'utf8');
-    const overrides = yaml.load(previous).filter(row => row.id === custom.id);
+    const overrides = yaml.load(previous, { schema }).filter(row => row.id === custom.id);
     assert.equal(overrides.length, 2);
     assert.deepEqual(overrides.at(-1), custom);
   }
-} finally { await plugin?.shutdown(); rmSync(dir, { recursive: true, force: true }); }
+} finally { await plugin.shutdown(); rmSync(dir, { recursive: true, force: true }); }
