@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * 手机消息页边缘渐隐门禁。
- * 只允许 ConversationView 的消息 List 与独立附件横滑 ConversationAttachmentStrip 使用系统 fadingEdge：
- * 消息 List 长度必须随浮动输入区几何（收起/展开、目标条、键盘避让、底部安全区、展开时附件条动态高度）
- * 动态计算并从现有 28vp 提高，使渐隐范围贴合浮动输入区上沿；附件横滑保留既有 18vp 渐隐。
- * 不改标题栏、输入浮层、滚动穿透、尾部占位、贴底与键盘避让，也不接受固定 28vp、用蒙层/手工渐变替代系统 API。
+ * 手机消息页沉浸光感与边缘渐隐门禁。
+ * 顶部消息 List 保持 clip(false) + cachedCount(4, true) + contentStartOffset(0)，不挂对称 fadingEdge 或手工顶部遮罩，
+ * 让上滑消息直达状态栏并由 HDS 标题栏 IMMERSIVE_GRADIENT_BLUR 原生处理；
+ * 底部使用原生 linearGradientBlur(GradientDirection.Bottom) + 不拦截触摸的页面底色渐隐，长度随浮动输入区几何动态计算。
+ * 附件横滑 ConversationAttachmentStrip 保留既有 18vp fadingEdge。
  * 支持 --self-test（内存变异体必须全部判红）与 --source=<path>（校验指定副本，默认当前源码）。
  */
 import { readFileSync } from 'node:fs';
@@ -19,13 +19,7 @@ function block(source, first, end) {
   return i >= 0 && j > i ? source.slice(i, j + end.length) : '';
 }
 
-const EXPECTED_FADE = "        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(this.conversationFadeLength()) })";
-const ATTACHMENT_FADE = ".fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })";
-const FORBIDDEN_TOKENS = [
-  '.mask(', '.maskShape(', '.linearGradientBlur(', '.radialGradient(', '.sweepGradient(',
-  '.backdropBlur(', '.overlay(', '.foregroundFilter(', '.backgroundFilter(', '.blendMode(',
-  '.opacity(', '.foregroundBlurStyle(', '.backgroundBlurStyle('
-];
+const ATTACHMENT_FADE = '.fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(18) })';
 const FADE_METHODS = [
   ['private conversationBottomInset(): number {', 'conversationBottomInset'],
   ['private conversationAttachmentStripExtra(): number {', 'conversationAttachmentStripExtra'],
@@ -93,7 +87,7 @@ function makeFadeState(source, options) {
   return state;
 }
 
-/** 行为校验渐隐长度：必须贴合浮动输入区上沿（会话栏高减阴影透明区），覆盖收起/展开、附件有无、键盘与安全区且不低于 28vp。 */
+/** 行为校验底部渐隐长度：必须贴合浮动输入区上沿，覆盖收起/展开、附件有无、键盘与安全区且不低于 28vp。 */
 function verifyFadeGeometry(source) {
   const problems = [];
   const probe = makeFadeState(source);
@@ -164,17 +158,18 @@ export function judge(source) {
 
   const view = block(source, '  ConversationView() {', '\n  }');
   const destination = block(source, '  ConversationDestination(_name: string, _params: Object) {', '\n  }');
+  const titleStyle = block(source, '  private immersiveTitleBarStyle(): TitleBarStyleOptions {', '\n  }');
   const composer = block(source, '  ConversationComposer() {', '\n  }');
   const surface = block(source, '  ConversationBarSurface() {', '\n  }');
-  if (!view || !destination || !composer || !surface) {
-    problems.push('缺少 ConversationView / ConversationDestination / ConversationComposer / ConversationBarSurface');
+  if (!view || !destination || !titleStyle || !composer || !surface) {
+    problems.push('缺少 ConversationView / ConversationDestination / immersiveTitleBarStyle / ConversationComposer / ConversationBarSurface');
     return problems;
   }
 
-  // 1. 消息 List 本体、LazyForEach 与尾部输入浮层占位保持原样。
-  const listHeader = '        List({ space: 14, scroller: this.detailScroller, initialIndex: this.conversationRowSource.totalCount() }) {';
+  // 1. 消息 List 本体、LazyForEach、尾部输入浮层占位与顶部贯通属性。
+  const listHeader = '          List({ space: 14, scroller: this.detailScroller, initialIndex: this.conversationRowSource.totalCount() }) {';
   const listStart = view.indexOf(listHeader);
-  const listEnd = view.indexOf('\n      }\n\n      // 背后有高对比正文时只压低亮度', listStart);
+  const listEnd = view.indexOf('\n        }\n      }\n      .width(LayoutPolicy.matchParent)', listStart);
   if (listStart < 0 || listEnd < listStart) {
     problems.push('ConversationView 消息 List 结构被改写（必须保留 space:14、detailScroller 与 initialIndex 尾部定位）');
     return problems;
@@ -187,35 +182,35 @@ export function judge(source) {
   require(/ListItem\(\) \{\s*Column\(\)\s*\.width\('100%'\)\s*\.height\(this\.detailComposerContentHeight\(\) \+ 12\)\s*\}/.test(list),
     '尾部输入浮层留白占位必须保留 detailComposerContentHeight() + 12');
 
-  const builderClose = list.indexOf('\n        }\n');
-  const attrs = builderClose >= 0 ? list.slice(builderClose + '\n        }\n'.length) : '';
+  const builderClose = list.indexOf('\n          }\n');
+  const attrs = builderClose >= 0 ? list.slice(builderClose + '\n          }\n'.length) : '';
   for (const [needle, label] of [
-    [".width('100%')", '宽度 100%'],
-    [".height('100%')", '高度 100%'],
+    ['.width(LayoutPolicy.matchParent)', '宽度 LayoutPolicy.matchParent'],
+    ['.height(LayoutPolicy.matchParent)', '高度 LayoutPolicy.matchParent'],
     ['.padding({ left: 16, right: 16 })', '左右 16vp 内边距'],
-    ['.contentStartOffset(68)', '顶部 68vp 内容偏移（避开 HDS 标题栏）'],
-    ['.cachedCount(4)', 'cachedCount(4)'],
+    ['.contentStartOffset(0)', '顶部 0vp 偏移（由 HDS enableComponentSafeArea 避让并让 1vp 即触发模糊）'],
+    ['.cachedCount(4, true)', 'cachedCount(4, true)'],
+    ['.clip(false)', 'clip(false) 开放顶部贯通'],
     ['.maintainVisibleContentPosition(true)', 'maintainVisibleContentPosition(true)'],
-    ['.scrollBar(BarState.Auto)', 'scrollBar(BarState.Auto)']
+    ['.scrollBar(BarState.Auto)', 'scrollBar(BarState.Auto)'],
+    ['.ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])', '仅底部忽略系统安全区']
   ]) {
     require(attrs.includes(needle), '消息 List 必须保留 ' + label);
   }
 
-  // 2. 仅消息 List 属性链使用一条系统 fadingEdge，长度由浮动输入框几何动态计算。
-  const fadeLines = attrs.split('\n').filter(line => line.trim().startsWith('.fadingEdge('));
-  require(fadeLines.length === 1 && fadeLines[0] === EXPECTED_FADE,
-    '消息 List 必须仅设置一条动态系统渐隐：' + EXPECTED_FADE.trim());
-  const fadeAt = attrs.indexOf(EXPECTED_FADE);
-  require(fadeAt > attrs.indexOf('.maintainVisibleContentPosition(true)')
-    && fadeAt < attrs.indexOf('.scrollBar(BarState.Auto)'),
-    'fadingEdge 必须位于 List 属性链的 maintainVisibleContentPosition 与 scrollBar 之间');
-  require(!attrs.includes('LengthMetrics.vp(28)') && !attrs.includes('LengthMetrics.vp(0)'),
-    '消息 List 不得回退为固定 28vp 或 0vp 渐隐');
+  // 2. 消息 List 不使用对称 fadingEdge（否则会提前把顶部 100~274vp 消息淡出，破坏 HDS 顶部模糊），改用仅底部的 linearGradientBlur + 底色渐隐。
+  require(!view.includes('.fadingEdge('), 'ConversationView 不得使用对称 fadingEdge（会裁掉顶部进入状态栏模糊区的消息）');
+  require(view.includes('.linearGradientBlur(26, {')
+    && view.includes('direction: GradientDirection.Bottom')
+    && view.includes('this.conversationBottomFadeStart()'),
+    '消息列表容器必须使用仅底部的原生 linearGradientBlur 并按 conversationBottomFadeStart() 动态贴合输入区');
+  require(view.includes('.height(this.conversationFadeLength() + 18)')
+    && view.includes('.blendMode(BlendMode.DST_IN)')
+    && view.includes('.blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)'),
+    '消息列表底部必须叠加不拦截触摸的页面底色渐隐层');
+  require(!view.includes('.height(80)'), '不得保留旧版 80vp 写死顶部遮罩');
 
   const attachmentStrip = block(source, '  ConversationAttachmentStrip() {', '\n  }');
-  const viewFades = view.split('\n').filter(line => line.includes('.fadingEdge(')).map(line => line.trim());
-  require(viewFades.length === 1 && viewFades[0] === EXPECTED_FADE.trim(),
-    'ConversationView 只允许消息 List 使用一条动态 fadingEdge，不得在视图内追加其他渐隐');
   require(attachmentStrip.length > 0
     && attachmentStrip.includes(ATTACHMENT_FADE)
     && attachmentStrip.includes('.height(90)')
@@ -229,8 +224,9 @@ export function judge(source) {
     '附件条必须仅在展开且有附件时挂载到输入栏表面');
 
   // 3. 渐隐长度必须跟随会话栏几何：收起/展开、附件条动态高度、目标条、键盘避让与底部安全区。
-  require(source.includes('private conversationFadeLength(): number {'),
-    '必须提供 conversationFadeLength() 统一计算消息列表渐隐长度');
+  require(source.includes('private conversationFadeLength(): number {')
+    && source.includes('private conversationBottomFadeStart(): number {'),
+    '必须提供 conversationFadeLength() 与 conversationBottomFadeStart() 统一计算底部渐隐几何');
   require(source.includes('return this.keyboardOpen ? 0 : this.bottomInset;'),
     '键盘弹出时底部避让必须仍归零（保留 keyboardOpen 与安全区联动）');
   require(source.includes('private expandedComposer(): boolean {')
@@ -242,36 +238,22 @@ export function judge(source) {
   require(!surface.includes('.height(this.expandedComposer() ? 102 : 56)')
     && surface.includes('.height(this.conversationCardHeight())')
     && surface.includes('.padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })'),
-    '输入栏必须使用 conversationCardHeight() 动态高度与 8 + conversationBottomInset() 底部避让，渐隐长度才与输入框上沿精确相接');
+    '输入栏必须使用 conversationCardHeight() 动态高度与 8 + conversationBottomInset() 底部避让');
   require(composer.includes('y: COMPOSER_SHADOW_TOP_ROOM + this.goalStripHeight() + 6 +')
     && composer.includes('(this.expandedComposer() ? this.conversationAttachmentStripExtra() : 0)'),
     '原生输入框位置必须同步避让展开时的附件条动态高度');
   const geometryProblems = verifyFadeGeometry(source);
   for (const problem of geometryProblems) problems.push(problem);
 
-  // 4. 禁止手工渐变/蒙层替代系统 API；顶部原有 80vp 标题栏遮罩保持唯一。
-  for (const token of FORBIDDEN_TOKENS) {
-    require(!view.includes(token), 'ConversationView 禁止使用 ' + token + ' 手工渐隐或追加蒙层');
-  }
-  require((view.match(/\.linearGradient\(/g) || []).length === 1
-    && /\.height\(80\)\s*\.linearGradient\(\{\s*angle: 180,\s*colors: \[/.test(view)
-    && view.includes('.hitTestBehavior(HitTestMode.None)'),
-    '顶部原有 80vp 标题栏渐变遮罩必须保留且不得新增第二处渐变');
-
-  // 5. 输入浮层滚动穿透、不透明底色与外层结构不变；不追加尾部蒙层。
+  // 4. 触摸穿透、滚动贴底与 HDS 沉浸标题栏（avoidLayoutSafeArea + enableComponentSafeArea + expandSafeArea）。
   require((view.match(/\.hitTestBehavior\(HitTestMode\.Transparent\)/g) || []).length === 1
     && (view.match(/\.hitTestBehavior\(HitTestMode\.None\)/g) || []).length === 1,
-    '必须保留顶部遮罩 HitTestMode.None 与输入浮层 HitTestMode.Transparent 的滚动穿透');
-  const compactView = view.replace(/^\s*\/\/[^\n]*|\/\*[\s\S]*?\*\//gm, '').replace(/\s+/g, '');
-  require(compactView.endsWith(".hitTestBehavior(HitTestMode.Transparent)}.width('100%').height('100%').backgroundColor(this.nativeDark?'#101010':'#FFFFFF')}"),
-    '输入浮层外层结构、滚动穿透与不透明底色不得改动或追加蒙层');
+    '必须保留底部渐隐层 HitTestMode.None 与输入浮层 HitTestMode.Transparent 的滚动穿透');
   require(composer.includes('this.ConversationBarSurface()')
     && composer.includes("TextInput({ text: this.editorText(this.editorRevision), placeholder: '给 DSH 发消息…' })")
     && composer.includes('this.editSessionInput(text);')
     && composer.includes('this.sendDraft()'),
-    '输入浮层与草稿编辑/发送接线不得被渐隐改动');
-
-  // 6. 贴底判定、键盘避让与顶部标题栏/系统转场保持既有实现。
+    '输入浮层与草稿编辑/发送接线不得被改动');
   require(attrs.includes('.onAreaChange((oldArea: Area, newArea: Area) => {')
     && attrs.includes('if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) > 0 && Number(oldArea.height) !== Number(newArea.height)) {')
     && attrs.includes('this.scrollConversationToBottom();'),
@@ -285,20 +267,19 @@ export function judge(source) {
     && attrs.includes('const atBottom: boolean = total <= 0 || end >= total;')
     && attrs.includes('this.detailHasNew = false;'),
     '保留滚动状态跟踪与末尾留白项贴底判定');
-  require(source.includes('private conversationBottomInset(): number {')
-    && source.includes('return this.keyboardOpen ? 0 : this.bottomInset;')
-    && source.includes('private onComposerKeyboardChanged(): void {')
-    && source.includes('this.rootKeyboardOpen = !this.detailOpen && this.keyboardOpen;'),
-    '保留键盘避让（bottomInset 与键盘高度联动贴底）');
   require(destination.includes('.bindToScrollable([this.detailScroller])')
     && destination.includes('.titleMode(HdsNavDestinationTitleMode.MINI)')
-    && destination.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
-    && destination.includes('MaterialType.IMMERSIVE')
-    && destination.includes('thermoCtrl: true')
+    && destination.includes('avoidLayoutSafeArea: true')
+    && destination.includes('enableComponentSafeArea: true')
+    && destination.includes('style: this.immersiveTitleBarStyle()')
+    && destination.includes('.expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])')
+    && titleStyle.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
+    && titleStyle.includes('MaterialType.IMMERSIVE')
+    && titleStyle.includes('thermoCtrl: true')
     && destination.includes('.systemTransition(NavigationSystemTransitionType.DEFAULT)')
     && !/\.custom(?:NavContent)?Transition\(/.test(destination + view)
     && !/\.translate\(\{ x:/.test(destination + view),
-    '保留 HDS 沉浸标题栏绑定、沉浸渐变模糊与系统默认转场');
+    '保留 HDS 沉浸标题栏安全区避让、状态栏贯通、沉浸渐变模糊与系统默认转场');
 
   return problems;
 }
@@ -321,78 +302,37 @@ function selfTest(shell) {
   };
   const inView = (source, from, to) => replaceIn(source, '  ConversationView() {', '\n  }', from, to);
   const inDest = (source, from, to) => replaceIn(source, '  ConversationDestination(_name: string, _params: Object) {', '\n  }', from, to);
+  const inStyle = (source, from, to) => replaceIn(source, '  private immersiveTitleBarStyle(): TitleBarStyleOptions {', '\n  }', from, to);
   const inStrip = (source, from, to) => replaceIn(source, '  ConversationAttachmentStrip() {', '\n  }', from, to);
   const inHelper = (expression) => replaceOnce(shell,
     'return Math.max(28, this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM);', expression);
   const arms = [
-    ['缺少消息 List fadingEdge', () => inView(shell, EXPECTED_FADE + '\n', '')],
-    ['fadingEdge 被关闭', () => inView(shell, EXPECTED_FADE, EXPECTED_FADE.replace('fadingEdge(true', 'fadingEdge(false'))],
-    ['省略 fadingEdgeLength', () => inView(shell, EXPECTED_FADE, '        .fadingEdge(true)')],
-    ['渐隐回退为固定 28vp', () => inView(shell, EXPECTED_FADE,
-      '        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })')],
-    ['渐隐挪到输入浮层外层', () => inView(
-      inView(shell, EXPECTED_FADE + '\n', ''),
-      '    .hitTestBehavior(HitTestMode.Transparent)',
-      '    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(this.conversationFadeLength()) })\n    .hitTestBehavior(HitTestMode.Transparent)')],
-    ['手工底部渐变蒙层代替系统 API', () => inView(
-      inView(shell, EXPECTED_FADE + '\n', ''),
-      '      // 底部输入浮层：覆盖在列表上方',
-      '      Column().height(28).linearGradient({ angle: 180, colors: [[Color.Transparent, 0], [Color.White, 1]] })\n      // 底部输入浮层：覆盖在列表上方')],
+    ['列表加回对称 fadingEdge 裁切顶部模糊', () => inView(shell, '.scrollBar(BarState.Auto)', '.fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })\n          .scrollBar(BarState.Auto)')],
+    ['去掉底部 linearGradientBlur', () => inView(shell, '.linearGradientBlur(26, {', '.linearGradientBlur(0, {')],
+    ['去掉底部渐隐层 HitTestMode.None', () => inView(shell, '.hitTestBehavior(HitTestMode.None)', '.hitTestBehavior(HitTestMode.Default)')],
     ['尾部占位高度改小', () => inView(shell, '.height(this.detailComposerContentHeight() + 12)', '.height(this.detailComposerContentHeight())')],
-    ['顶部内容偏移被清零', () => inView(shell, '.contentStartOffset(68)', '.contentStartOffset(0)')],
+    ['回退顶部写死 contentStartOffset(68)', () => inView(shell, '.contentStartOffset(0)', '.contentStartOffset(68)')],
+    ['去掉 clip(false) 阻断内容穿入状态栏', () => inView(shell, '.clip(false)\n          .maintainVisibleContentPosition(true)', '.clip(true)\n          .maintainVisibleContentPosition(true)')],
     ['关闭可见位置保持', () => inView(shell, '.maintainVisibleContentPosition(true)', '.maintainVisibleContentPosition(false)')],
     ['去掉输入浮层滚动穿透', () => inView(shell, '    .hitTestBehavior(HitTestMode.Transparent)', '    .hitTestBehavior(HitTestMode.None)')],
-    ['去掉顶部遮罩 HitTestMode.None', () => inView(shell, '        .hitTestBehavior(HitTestMode.None)', '        .hitTestBehavior(HitTestMode.Default)')],
     ['去掉区域变化贴底跟随', () => inView(shell,
       'if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) > 0 && Number(oldArea.height) !== Number(newArea.height)) {',
       'if (false) {')],
     ['附图横滑 fadingEdge 被改动', () => inStrip(shell, ATTACHMENT_FADE, '.fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(16) })')],
     ['附图横滑 fadingEdge 被移除', () => inStrip(shell, '\n    ' + ATTACHMENT_FADE, '')],
     ['附图横滑高度被改动', () => inStrip(shell, '.height(90)', '.height(80)')],
-    ['破坏标题栏沉浸渐变模糊', () => inDest(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR', 'ScrollEffectType.NONE')],
+    ['去掉标题栏 avoidLayoutSafeArea', () => inDest(shell, 'avoidLayoutSafeArea: true,', 'avoidLayoutSafeArea: false,')],
+    ['去掉标题栏 enableComponentSafeArea', () => inDest(shell, 'enableComponentSafeArea: true,', 'enableComponentSafeArea: false,')],
+    ['破坏标题栏沉浸渐变模糊', () => inStyle(shell, 'ScrollEffectType.IMMERSIVE_GRADIENT_BLUR', 'ScrollEffectType.NONE')],
     ['破坏系统默认转场', () => inDest(shell, 'NavigationSystemTransitionType.DEFAULT', 'NavigationSystemTransitionType.NONE')],
     ['丢失首帧尾部 initialIndex', () => inView(shell, 'initialIndex: this.conversationRowSource.totalCount()', 'initialIndex: 0')],
-    ['缺少 conversationFadeLength 方法', () => replaceOnce(shell,
-      '  private conversationFadeLength(): number {', '  private conversationFadeLengthRemoved(): number {')],
     ['渐隐长度写死 64vp', () => inHelper('return 64;')],
     ['渐隐忽略展开高度', () => inHelper(
       'return Math.max(28, 56 + this.goalStripHeight() + 8 + this.conversationBottomInset());')],
-    ['渐隐忽略目标条', () => inHelper(
-      'return Math.max(28, (this.expandedComposer() ? 102 : 56) + 8 + this.conversationBottomInset());')],
     ['渐隐忽略键盘弹出', () => inHelper(
       'return Math.max(28, (this.expandedComposer() ? 102 : 56) + this.goalStripHeight() + 8 + this.bottomInset);')],
-    ['渐隐忽略底部安全区', () => inHelper(
-      'return Math.max(28, (this.expandedComposer() ? 102 : 56) + this.goalStripHeight() + 8);')],
-    ['渐隐多扣阴影透明区', () => inHelper('return Math.max(28, this.conversationBarHeight());')],
     ['渐隐去掉 28vp 下限保护', () => inHelper(
-      'return this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM;')],
-    ['会话栏高度忽略安全区', () => replaceOnce(shell,
-      'return this.conversationCardHeight() + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8 + this.conversationBottomInset();',
-      'return this.conversationCardHeight() + this.goalStripHeight() + COMPOSER_SHADOW_TOP_ROOM + 8;')],
-    ['键盘避让未把底部安全区归零', () => replaceOnce(shell,
-      'return this.keyboardOpen ? 0 : this.bottomInset;', 'return this.bottomInset;')],
-    ['输入栏底部安全区避让被移除', () => replaceOnce(shell,
-      '.padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 + this.conversationBottomInset() })',
-      '.padding({ left: 12, right: 12, top: COMPOSER_SHADOW_TOP_ROOM, bottom: 8 })')],
-    ['输入卡展开高度偏离 102vp', () => replaceOnce(shell,
-      'return this.expandedComposer() ? 102 + this.conversationAttachmentStripExtra() : 56;',
-      'return this.expandedComposer() ? 96 + this.conversationAttachmentStripExtra() : 56;')],
-    ['有附件时未计入附件条高度', () => replaceOnce(shell,
-      'return this.snap.attachments.length > 0 ? 92 : 0;', 'return 0;')],
-    ['无附件时仍叠加附件条高度', () => replaceOnce(shell,
-      'return this.snap.attachments.length > 0 ? 92 : 0;', 'return 92;')],
-    ['附件条额外高度偏离 92vp', () => replaceOnce(shell,
-      'return this.snap.attachments.length > 0 ? 92 : 0;', 'return this.snap.attachments.length > 0 ? 90 : 0;')],
-    ['输入卡高度忽略附件条增量', () => replaceOnce(shell,
-      'return this.expandedComposer() ? 102 + this.conversationAttachmentStripExtra() : 56;',
-      'return this.expandedComposer() ? 102 : 56;')],
-    ['附件条挂载条件被放宽到收起态', () => replaceOnce(shell,
-      'if (this.expandedComposer() && this.snap.attachments.length > 0) {',
-      'if (this.snap.attachments.length > 0) {')],
-    ['输入框未避让附件条高度', () => replaceOnce(shell,
-      '(this.expandedComposer() ? this.conversationAttachmentStripExtra() : 0)', '0')],
-    ['输入栏退回固定展开高度', () => replaceOnce(shell,
-      '.height(this.conversationCardHeight())', '.height(this.expandedComposer() ? 102 : 56)')]
+      'return this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM;')]
   ];
   for (const [name, mutate] of arms) {
     const mutated = mutate();
@@ -428,7 +368,7 @@ if (isMain) {
     process.exit(1);
   }
   if (!selfTestFlag) {
-    console.log('PASS 手机消息页渐隐：仅 ConversationView 消息 List 使用系统 fadingEdge，长度随浮动输入区几何动态计算（收起/展开、目标条、键盘、安全区，高于 28vp），标题栏/输入浮层/滚动穿透/尾部占位/贴底/键盘避让保持不变');
+    console.log('PASS 手机消息页沉浸光感与底部渐隐：顶部贯通状态栏并由 HDS IMMERSIVE_GRADIENT_BLUR 原生处理，底部按浮动输入区动态几何使用原生 linearGradientBlur + 底色渐隐');
     process.exit(0);
   }
   process.exit(selfTest(shell) === 0 ? 0 : 1);

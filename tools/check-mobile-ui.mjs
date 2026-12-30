@@ -86,6 +86,11 @@ function conversationChecks(page) {
   const conversationMenu = get('conversationTools');
   const composerChip = get('onComposerChip');
   const menuOptions = get('addMenuOptions');
+  const titleStyle = get('immersiveTitleBarStyle');
+  const homeTab = get('HomeTab');
+  const sessionsTab = get('SessionsTab');
+  const tasksTab = get('TasksTab');
+  const meTab = get('MeTab');
   return [
     [root.includes('HdsNavigation(this.hdsStack){') && root.includes('.mode(NavigationMode.Stack)')
       && root.includes('.navDestination(this.ConversationDestination)') && root.includes('.hideTitleBar(true,false)')
@@ -107,15 +112,24 @@ function conversationChecks(page) {
       && destination.includes('.bindToScrollable([this.detailScroller])'),
     '根页和详情标题各自绑定滚动容器'],
     [destination.includes('.titleMode(HdsNavDestinationTitleMode.MINI)')
-      && destination.includes('.titleBar({') && destination.includes('content:this.detailTitleBarContent()')
-      && destination.includes('MaterialType.IMMERSIVE') && destination.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
-      && destination.includes('maskExtraHeight:0') && destination.includes('BlurStrategy.ENABLE'),
+      && destination.includes('.titleBar({') && destination.includes('avoidLayoutSafeArea:true')
+      && destination.includes('enableComponentSafeArea:true')
+      && destination.includes('content:this.detailTitleBarContent()')
+      && destination.includes('style:this.immersiveTitleBarStyle()')
+      && titleStyle.includes('MaterialType.IMMERSIVE') && titleStyle.includes('ScrollEffectType.IMMERSIVE_GRADIENT_BLUR')
+      && titleStyle.includes('maskExtraHeight:0') && titleStyle.includes('BlurStrategy.ENABLE'),
     '详情使用 HDS 小标题、沉浸材质和无黑边的滚动渐变模糊'],
-    [view.includes('.contentStartOffset(68)') && !view.includes('this.detailGoalHeight')
-      && destination.includes('thermoCtrl:true') && destination.includes('materialLevel:hdsMaterial.MaterialLevel.ADAPTIVE')
-      && destination.split('systemMaterialEffect:').length === 2
+    [view.includes('.contentStartOffset(0)') && view.includes('.clip(false)') && view.includes('.cachedCount(4,true)')
+      && !view.includes('this.detailGoalHeight')
+      && titleStyle.includes('thermoCtrl:true') && titleStyle.includes('materialLevel:hdsMaterial.MaterialLevel.ADAPTIVE')
+      && titleStyle.split('systemMaterialEffect:').length === 2
       && !(view + destination + composer + surface).includes('.backdropBlur('),
     '消息滚到标题下方，顶部系统自适应材质只模糊一次'],
+    [tabs.includes('LayoutPolicy.matchParent') && tabs.includes('.clip(false)')
+      && tabs.includes('.ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM],[LayoutSafeAreaEdge.TOP,LayoutSafeAreaEdge.BOTTOM])')
+      && [homeTab, sessionsTab, tasksTab, meTab].every(tabView => tabView.includes('HdsNavigation(){')
+        && tabView.includes('avoidLayoutSafeArea:true') && tabView.includes('style:this.immersiveTitleBarStyle()')),
+    '根页签全屏贯通且四个页签各自接入原生 HDS 标题栏沉浸光感'],
     [!view.includes('this.ConversationGoalBanner()') && /Column\(\)\{this\.ConversationGoalBanner\(\)Column\(\{[^}]*\}\)\{/.test(surface)
       && banner.includes('if(this.snap.planActive)') && banner.includes("this.onComposerChip('plan')")
       && banner.includes('Text(this.snap.goalText)') && banner.includes('this.showGoalText()')
@@ -271,7 +285,8 @@ if (process.argv.includes('--self-test')) {
     ['this.hdsStack.pop(true)', 'this.hdsStack.pop(false)'],
     ['.barHeight(this.rootKeyboardOpen', '.barHeight(this.keyboardOpen'],
     ['.bindToScrollable([this.detailScroller])', ''],
-    ['.contentStartOffset(68)', '.contentStartOffset(0)'],
+    ['.contentStartOffset(0)\n          .cachedCount(4, true)', '.contentStartOffset(68)\n          .cachedCount(4)'],
+    ['avoidLayoutSafeArea: true,\n      enableComponentSafeArea: true,\n      content: this.detailTitleBarContent(),', 'avoidLayoutSafeArea: false,\n      enableComponentSafeArea: true,\n      content: this.detailTitleBarContent(),'],
     ['this.ConversationGoalBanner()', ''],
     ['this.showGoalText()', ''],
     ['keyboardAvoidMode: KeyboardAvoidMode.DEFAULT', 'keyboardAvoidMode: KeyboardAvoidMode.NONE'],
@@ -369,7 +384,7 @@ must(has(shell, 'this.mainRunningSessions()') && has(shell, 'buildSubagentRoster
   '任务页展示运行中会话、子智能体名册与轨迹');
 must(has(shell, 'SettingsGeneralContent') && has(shell, 'SettingsPermissionsContent') && has(shell, 'SettingsUsageContent') && has(shell, 'SettingsDiagnosticsContent'), '设置中心接入通用设置、权限、用量与诊断');
 const header = shell.slice(shell.indexOf('  SessionsHeaderRow() {'), shell.indexOf('  SessionsHeaderTabBar() {'));
-must(has(shell, '.tabBar(this.SessionsHeaderTabBar())') && has(shell, 'this.SessionsHeaderRow()')
+must(has(shell, 'stackBuilder: (): void => { this.SessionsHeaderTabBar(); }') && has(shell, 'this.SessionsHeaderRow()')
   && has(header, 'TextInput({ text: this.sessionQuery') && has(header, 'SessionAddButton({')
   && has(shell, "Image($r('app.media.logo_dark'))"), '会话页独立承载搜索和新建控件');
 const invalidMaterialUses = shell.split('\n').filter((line) => line.includes('.systemMaterial(this.')
@@ -390,7 +405,7 @@ must(has(shell, "MeFeatureRow('appearance'") && has(shell, "MeFeatureRow('preset
 must(has(shell, "from './MobileTheme'") && has(shell, 'setNativeDark(this.nativeDark)')
   && ['BG', 'GRAD_1'].every(name => has(theme, 'static get ' + name + "(): string { return nativeDarkValue ? '#000000'"))
   && has(theme, "static get SURFACE(): string { return nativeDarkValue ? '#14151A'"), '原生暗黑主题使用纯黑 OLED 背景与中性深灰表面');
-must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedMaterial(') && has(shell, 'TopGlassOverlay') && has(shell, 'immersiveMaterialSupported'), '全局沉浸光感：顶栏/输入区/会话面板接入 API 26 systemMaterial 并有兼容兜底');
+must(has(shell, 'this.materialSupported') && has(shell, '.systemMaterial(tintedMaterial(') && has(shell, 'immersiveTitleBarStyle') && has(shell, 'immersiveMaterialSupported') && !has(shell, 'TopGlassOverlay'), '全局沉浸光感：顶栏/输入区/会话面板接入 API 26 HDS 与 systemMaterial 并移除旧 TopGlassOverlay');
 must(has(shell, 'linearGradient') && has(shell, 'radialGradient'), '背景氛围层为悬浮页签与顶部玻璃提供可透视色层');
 must(has(shell, 'detectHosts') && has(shell, 'hostsChecking') && has(shell, '检测在线并连接'), '远端主机支持在线检测并自动连接');
 must(has(shell, 'visiblePlugins') && has(shell, 'experimentalPluginModules') && has(shell, '用户自行安装'), '插件列表只显示官方实验性插件与用户自行安装插件');

@@ -5538,7 +5538,7 @@ struct WebApp {
   /** 鸿蒙原生界面首期固定明亮主题：状态栏/窗口底色同步为浅色壳 */
   private applyNativeLightChrome(): void {
     const dark: boolean = AppStorage.get<boolean>(KEY_NATIVE_DARK) === true;
-    const bg: string = dark ? '#000000' : '#F4F7FB';
+    const bg: string = dark ? '#000000' : '#F4F5F8';
     this.windowBg = bg;
     AppStorage.setOrCreate<string>(KEY_APPEARANCE_MODE, dark ? 'dark' : 'light');
     const win: window.Window | undefined = this.decorWin;
@@ -9510,6 +9510,7 @@ struct WebApp {
           active: this.uiStyle === 'harmony',
           launchUrl: this.launchUrl,
           hostBootError: this.hostBootError,
+          topInset: this.topInsetVp,
           bottomInset: this.bottomInsetVp,
           keyboardOpen: this.shellKeyboardOpen,
           onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
@@ -9533,8 +9534,10 @@ struct WebApp {
           }
         })
       }
-      .width('100%')
-      .height('100%')
+      .width(LayoutPolicy.matchParent)
+      .height(LayoutPolicy.matchParent)
+      .clip(false)
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
       .visibility(this.uiStyle === 'harmony' ? Visibility.Visible : Visibility.None)
       .hitTestBehavior(this.uiStyle === 'harmony' ? HitTestMode.Default : HitTestMode.None)
       .zIndex(50)
@@ -9554,6 +9557,7 @@ struct WebApp {
         }
         .width('100%')
         .height('100%')
+        .padding({ top: this.uiStyle === 'harmony' ? this.topInsetVp : 0 })
         .zIndex(60)
       }
 
@@ -9568,6 +9572,7 @@ struct WebApp {
         }
         .width('100%')
         .height('100%')
+        .padding({ top: this.uiStyle === 'harmony' ? this.topInsetVp : 0 })
         .zIndex(70)
       }
 
@@ -9587,6 +9592,7 @@ struct WebApp {
         }
         .width('100%')
         .height('100%')
+        .padding({ top: this.uiStyle === 'harmony' ? this.topInsetVp : 0 })
         .zIndex(100)
       }
 
@@ -9621,9 +9627,17 @@ struct WebApp {
        * 【为什么这里现算而不是读一个 @State 结论】三键可见性由能力层在 loadContent 回调里
        * 发布（页面首帧之后才有）—— 渲染期求值天然跟上，不必再往状态里存第二份结论。
        */
-      /* 顶部让位 = 三键区（自由窗口）+ 状态栏（layout-fullscreen 后的沉浸让位）。
-         两者互斥：全屏时 decorTopInsetNow()=0，自由窗口时 topInsetVp=0。 */
-      .padding({ top: this.decorTopInsetNow() + this.topInsetVp })
+      /* 顶部让位：官方 Web 壳按三键区 + 状态栏下移；鸿蒙原生界面让内容贯通至状态栏下方，
+         仅自由窗口三键可见时按 decorTopInsetNow() 让位，状态栏避让与模糊交由 HDS 标题栏接管。 */
+      .padding({
+        top: this.uiStyle === 'harmony'
+          ? this.decorTopInsetNow()
+          : this.decorTopInsetNow() + this.topInsetVp
+      })
+      .clip(false)
+      .ignoreLayoutSafeArea(
+        this.uiStyle === 'harmony' ? [LayoutSafeAreaType.SYSTEM] : [],
+        this.uiStyle === 'harmony' ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
       // 底部手势区沉浸（docs/130）：Stack 是"把扩下去的额度接力给子组件"的那一环 ——
       // expandSafeArea 不向子组件传播，父容器的框不伸，子组件就还是被它框在安全区上沿。
       .expandSafeArea(
@@ -9634,6 +9648,9 @@ struct WebApp {
     .height('100%')
     // 让位那一条的底色：与自绘顶栏同源（手持档没有顶栏，这条就是"顶栏"的替身）。
     .backgroundColor(this.windowBg)
+    .ignoreLayoutSafeArea(
+      this.uiStyle === 'harmony' ? [LayoutSafeAreaType.SYSTEM] : [],
+      this.uiStyle === 'harmony' ? [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
 
     /*
      * 底部手势区沉浸（2026-10-09，docs/130）：把根容器向下扩进「系统安全区」的底边，

@@ -27,7 +27,7 @@ function fixture(shell, data, helperSource = helpers) {
   assert.match(view, /LazyForEach\(this\.conversationRowSource,/);
   assert.match(view, /this\.detailHasNew[\s\S]*this\.scrollConversationToBottomNow\(\)/);
   for (const handler of ['onAreaChange', 'onScrollStart', 'onScrollStop', 'onScrollIndex']) {
-    const callback = block(view, '.' + handler + '(', '\n        })');
+    const callback = block(view, '.' + handler + '(', '\n          })');
     logic.push(handler + ' = ' + callback.slice(handler.length + 2, -1) + ';');
   }
   const util = ['newConversationEntry', 'joinConversationText', 'sameConversationItem', 'sameConversationEntry',

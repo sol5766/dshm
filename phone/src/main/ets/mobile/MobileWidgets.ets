@@ -97,9 +97,9 @@ export function DefaultAccountAvatar(size: number) {
     .clip(true)
 }
 
-/** 应用氛围背景：根页与消息页各自持有一份，消息页滑入时可完整盖住原页面，保持视觉连续。 */
+/** 应用氛围背景：铺满含状态栏与手势条的整块窗口，随明暗主题响应式重绘。 */
 @Builder
-export function AmbientBackdrop() {
+export function AmbientBackdrop(dark: boolean = false) {
   Column() {
     Column()
       .width(460)
@@ -108,7 +108,7 @@ export function AmbientBackdrop() {
       .radialGradient({
         center: ['50%', '50%'],
         radius: 230,
-        colors: [[Light.CIRCLE_1, 0], [Light.CIRCLE_1_END, 1]]
+        colors: [[dark ? '#1E3E7DFF' : Light.CIRCLE_1, 0], [dark ? '#003E7DFF' : Light.CIRCLE_1_END, 1]]
       })
       .position({ x: -140, y: -150 })
     Column()
@@ -118,7 +118,7 @@ export function AmbientBackdrop() {
       .radialGradient({
         center: ['50%', '50%'],
         radius: 215,
-        colors: [[Light.CIRCLE_2, 0], [Light.CIRCLE_2_END, 1]]
+        colors: [[dark ? '#14A78BFA' : Light.CIRCLE_2, 0], [dark ? '#00A78BFA' : Light.CIRCLE_2_END, 1]]
       })
       .position({ x: 220, y: 20 })
     Column()
@@ -128,7 +128,7 @@ export function AmbientBackdrop() {
       .radialGradient({
         center: ['50%', '50%'],
         radius: 210,
-        colors: [[Light.CIRCLE_3, 0], [Light.CIRCLE_3_END, 1]]
+        colors: [[dark ? '#1200A3FF' : Light.CIRCLE_3, 0], [dark ? '#0000A3FF' : Light.CIRCLE_3_END, 1]]
       })
       .position({ x: 170, y: 900 })
     Column()
@@ -138,16 +138,22 @@ export function AmbientBackdrop() {
       .radialGradient({
         center: ['50%', '50%'],
         radius: 210,
-        colors: [[Light.CIRCLE_4, 0], [Light.CIRCLE_4_END, 1]]
+        colors: [[dark ? '#10FF9A76' : Light.CIRCLE_4, 0], [dark ? '#00FF9A76' : Light.CIRCLE_4_END, 1]]
       })
       .position({ x: -160, y: 1360 })
   }
-  .width('100%')
-  .height('100%')
-  .backgroundColor(Light.BG)
+  .width(LayoutPolicy.matchParent)
+  .height(LayoutPolicy.matchParent)
+  .backgroundColor(dark ? '#000000' : Light.BG)
   .linearGradient({
     angle: 150,
-    colors: [[Light.GRAD_1, 0], [Light.GRAD_2, 0.32], [Light.GRAD_3, 0.62], [Light.GRAD_4, 1]]
+    colors: [
+      [dark ? '#000000' : Light.GRAD_1, 0],
+      [dark ? '#000000' : Light.GRAD_2, 0.32],
+      [dark ? '#000000' : Light.GRAD_3, 0.62],
+      [dark ? '#000000' : Light.GRAD_4, 1]
+    ]
   })
+  .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   .hitTestBehavior(HitTestMode.None)
 }
