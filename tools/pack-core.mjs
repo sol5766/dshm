@@ -28,6 +28,7 @@ import { prepareZodLocales } from './lib/zod-locales.mjs';
 import { isBundledZodBenchmarks, prepareZodFactories } from './lib/zod-factories-startup.mjs';
 import { bundledDevelopmentFiles, bundledEmptyDevelopmentDirectories } from './lib/bundled-development-files.mjs';
 import { deferPluginSubprocessImports } from './lib/plugin-startup.mjs';
+import { patchRemoteUpgradeProbe } from './lib/remote-upgrade-scope.mjs';
 import { patchRuntimeScopeStartup } from './lib/runtime-scope-startup.mjs';
 import { deferProfilePluginImports } from './lib/profile-plugin-startup.mjs';
 import { patchCredentialsLocalStartup } from './lib/credentials-local-startup.mjs';
@@ -6261,6 +6262,7 @@ if (terminalUiPatched !== terminalUiSource) writeFileSync(terminalUiFile, termin
  */
 embedDshmToolPackages();
 embedOssRemotePlugin();
+patchRemoteUpgradeProbe(STAGE);
 embedTreeInfo();
 verifyTreeInfoContract();
 patchSensevoiceForHms();

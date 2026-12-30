@@ -407,6 +407,10 @@ jobs:
         run: node tools/check-mobile-shell-parity.mjs && node tools/check-mobile-shell-parity.mjs --self-test
 
 
+      - name: 门禁 · 远控插件后台升级探测只查询自身
+        if: ${{ !cancelled() }}
+        run: node tools/check-remote-upgrade-scope.mjs
+
       - name: 门禁 · check-oss-pair（开源档 ds-harness-remote：双档 UI + 同意门槛 + 自研配对链路 X25519 proof · 4 个变异体）
         if: ${{ !cancelled() }}
         run: node tools/check-oss-pair.mjs && node tools/check-oss-pair.mjs --self-test
