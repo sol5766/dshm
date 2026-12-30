@@ -69,8 +69,8 @@ const BUNDLED_CATALOG = Object.freeze({
     "en": "DSHM Exclusive"
   },
   "url": "https://github.com/sol5766/dshm-market",
-  "updated": "2026-12-24",
-  "count": 4,
+  "updated": "2026-12-30",
+  "count": 5,
   "categories": {
     "theme": {
       "zh": "主题与外观",
@@ -137,6 +137,20 @@ const BUNDLED_CATALOG = Object.freeze({
       "version": "0.1.0",
       "install": "dsh plugin --profile web add github:sol5766/dshm-animal-pet",
       "added": "2026-12-24"
+    },
+    {
+      "name": "dsh-purge-community",
+      "owner": "sol5766",
+      "url": "https://github.com/sol5766/dshm-purge",
+      "category": "fun",
+      "description": {
+        "zh": "DSHM 适配版 dsh-purge Community 1.9.4：状态自检、提示词与规则管理、本机备份与回滚、演练台；已适配鸿蒙端侧宿主定位、Web 布局、冷启动重启与 0.4.0-rc.1 补丁锚点。仅限 DSHM 安装。",
+        "en": "DSHM-adapted dsh-purge Community 1.9.4: self-check, prompt and rule management, local backup and rollback, and a redteam playground. Adapted for DSHM's on-device host detection, web layout, cold restart, and 0.4.0-rc.1 patch anchors. DSHM only."
+      },
+      "npm": null,
+      "version": "1.9.4",
+      "install": "dsh plugin --profile web add github:sol5766/dshm-purge",
+      "added": "2026-12-30"
     }
   ]
 });
@@ -148,7 +162,7 @@ const BUNDLED_CATALOG = Object.freeze({
  * 如果不补回，随应用发布的本地插件会在刷新后从市场里“消失”。这里只钉名字：
  * 远端一旦收录同名条目就不再重复追加。
  */
-const PINNED_BUNDLED_PLUGINS = Object.freeze(['dshm-animal-pet']);
+const PINNED_BUNDLED_PLUGINS = Object.freeze(['dshm-animal-pet', 'dsh-purge-community']);
 
 /** 把随包固定插件补进远端目录（按 name 去重）；结构不对时原样返回交给校验。 */
 function mergePinnedBundled(doc) {
