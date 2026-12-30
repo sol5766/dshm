@@ -36,6 +36,26 @@ const fastServiceRead = `${serviceRead}
 				}
 			}`;
 
+// The service store spans the whole context tree. A fiber with no
+// provisions cannot own any entries. For one provision verify the live
+// isolation key. Leave the ordered scan intact for multiple services.
+const scan = 'for (const key of Reflect.ownKeys(this.ctx.reflect.store)) {';
+const owned = `if (globalThis.__dshmProfileMount) {
+			if (!this.provisions.size) return;
+			if (this.provisions.size === 1) {
+				const impl = this.provisions.values().next().value;
+				if (this.ctx.reflect.store[impl.isolate] === impl && impl.ctx.fiber === this) {
+					this.ctx.isolate(impl.name, impl.isolate).reflect.notify([impl.name]);
+				}
+				return;
+			}
+		}
+		${scan}`;
+const notify = 'for (const runtime of this.ctx.registry.values()) for (const fiber of runtime.fibers) {';
+const skipEmpty = `if (globalThis.__dshmProfileMount && Array.isArray(names) && !names.length) return;
+		${notify}`;
+const mountEdits = [[scan, owned], [notify, skipEmpty]];
+
 const edits = [[originalSpecialProperty, fastSpecialProperty], [serviceRead, fastServiceRead]];
 
 export function cordisStartupSource(source, enabled = true) {
@@ -44,6 +64,16 @@ export function cordisStartupSource(source, enabled = true) {
     const current = edit[Number(patched)];
     if (source.split(current).length !== 2) throw new Error('Review Cordis startup anchor');
     if (patched !== enabled) source = source.replace(current, () => edit[Number(enabled)]);
+  }
+  return serviceMountSource(source, enabled);
+}
+
+export function serviceMountSource(source, enabled = true) {
+  const mounted = source.includes('globalThis.__dshmProfileMount');
+  for (const edit of mountEdits) {
+    const current = edit[Number(mounted)];
+    if (source.split(current).length !== 2) throw new Error('Review Cordis service notification anchor');
+    if (mounted !== enabled) source = source.replace(current, () => edit[Number(enabled)]);
   }
   return source;
 }

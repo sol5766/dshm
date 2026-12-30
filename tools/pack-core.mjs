@@ -38,6 +38,7 @@ import { patchWorkbenchStartupMode } from './lib/workbench-startup-mode.mjs';
 import { patchWorkbenchStartup } from './lib/workbench-startup.mjs';
 import { patchSettingsStartup } from './lib/settings-startup.mjs';
 import { patchSettingsController } from './lib/settings-controller.mjs';
+import { patchProfileMount } from './lib/profile-mount.mjs';
 import { patchCordisStartup } from './lib/cordis-startup.mjs';
 import { patchPostStartupImports } from './lib/post-startup-imports.mjs';
 import { patchOpenInAppReveal } from './lib/open-in-app-reveal.mjs';
@@ -6304,6 +6305,7 @@ patchWorkbenchStartup(STAGE);
 patchSettingsStartup(STAGE);
 patchSettingsController(STAGE);
 patchCordisStartup(STAGE);
+patchProfileMount(STAGE);
 patchPostStartupImports(STAGE);
 // 「在文件夹显示」移动端可用性（2026-11-26）：客户端菜单在 desktop=false 时
 // 改走壳层 __DSHM_BRIDGES__.openFileLocation；纯客户端补丁，不进启动路径。

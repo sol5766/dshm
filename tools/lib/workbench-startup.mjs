@@ -77,6 +77,10 @@ const comboSourceOptimized = String.raw`	let sourceUrl;
 		sourceUrl = SOURCE_URL_TRAILER.exec(source)?.[1];
 		source = source.replace(SOURCE_URL_TRAILER, "").replace(SOURCE_MAP_TRAILER, "");
 	}`;
+// Combo responses use /plugins/??... and can never be package-local
+// chunks. Skip URL construction and a full registry scan for these rows.
+const chunk = 'if (this.chunkRequest(new URL(resourceUrl, "http://x")) !== void 0)';
+const skipCombo = 'if ((!globalThis.__dshmProfileMount || !resourceUrl.startsWith(PLUGIN_ROUTE + "/??")) && this.chunkRequest(new URL(resourceUrl, "http://x")) !== void 0)';
 const comboEdits = [[comboSourceOriginal, comboSourceOptimized]];
 
 /*
@@ -100,6 +104,8 @@ export function workbenchSource(file, source, installed = true) {
   let edits;
   let isKnownOriginal;
   if (file === hostFile) {
+    // Normalize both old and new packages before checking the upstream hash.
+    source = source.replace(skipCombo, chunk);
     /* 0.3.0-rc.1 上游移除了 prepareSource 的 combo 快路径（SOURCE_URL_TRAILER 已不存在）⇒
      * 该优化无需再打；已核对的整包哈希在册时原样放行。 */
     if (!source.includes(comboSourceOriginal) && !source.includes(comboSourceOptimized)
@@ -122,6 +128,7 @@ export function workbenchSource(file, source, installed = true) {
   let patched = original;
   for (const [before, after] of edits) patched = replaceOne(patched, before, after);
   if (source !== original && source !== patched) throw new Error('Incomplete workbench patch: ' + file);
+  if (installed && file === hostFile && patched.includes(chunk)) return replaceOne(patched, chunk, skipCombo);
   return installed ? patched : original;
 }
 

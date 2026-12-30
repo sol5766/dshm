@@ -9873,6 +9873,7 @@ async function start() {
     && ['desktop', 'phone'].includes(process.env.DSHM_DEVICE_FORM);
   if (refreshSettingsRevisionsOnly) {
     globalThis.__dshmStartupSettingsRevisions = true;
+    if (process.env.DSHM_PROFILE_MOUNT !== '0') globalThis.__dshmProfileMount = true;
   }
   stage('BOOT_45_PROFILE_START');
   const result = await profileBoot.runProfile({
@@ -9882,6 +9883,7 @@ async function start() {
     args: args,
   }).finally(() => {
     if (refreshSettingsRevisionsOnly) {
+      delete globalThis.__dshmProfileMount;
       delete globalThis.__dshmStartupSettingsRevisions;
     }
   });

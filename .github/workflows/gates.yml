@@ -363,6 +363,10 @@ jobs:
           node tools/check-pc-settings-chrome.mjs --self-test
           node tools/check-pc-about-menu.mjs --self-test
 
+      - name: 门禁 · runProfile 服务通知与插件挂载
+        if: ${{ !cancelled() }}
+        run: node tools/check-profile-mount.mjs
+
       - name: 门禁 · 启动诊断就绪后调度
         if: ${{ !cancelled() }}
         run: node tools/check-startup-work.mjs --self-test
