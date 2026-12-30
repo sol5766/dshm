@@ -931,8 +931,8 @@ try {
  */
 try {
   const fsProbeCache = require('./fs-probe-cache.cjs');
-  fsProbeCacheHandle = fsProbeCache;
   const fsProbeState = fsProbeCache.installFsProbeCache({ log: diag });
+  fsProbeCacheHandle = fsProbeState;
   if (fsProbeState.enabled) {
     // 这行的字面量（含白名单清单）由 tools/check-fs-probe-cache.mjs 钉住：
     // 它必须与 fs-probe-cache.cjs 的 WHITELIST_LABEL 逐字一致，否则检索/统计会漏。
@@ -9874,6 +9874,8 @@ async function start() {
   if (refreshSettingsRevisionsOnly) {
     globalThis.__dshmStartupSettingsRevisions = true;
   }
+  const finishManifestReads = archiveStamp && PROFILE === 'ondevice' && process.env.DSHM_PLATFORM === 'ohos'
+    && process.env.DSHM_CORE_MANIFEST_CACHE !== '0' && fsProbeCacheHandle?.startManifestReads(CORE_DIR);
   stage('BOOT_45_PROFILE_START');
   const result = await profileBoot.runProfile({
     environment,
@@ -9881,6 +9883,7 @@ async function start() {
     patchFiles: [],
     args: args,
   }).finally(() => {
+    if (finishManifestReads) diag('DSHM-MANIFEST reused=' + finishManifestReads());
     if (refreshSettingsRevisionsOnly) {
       delete globalThis.__dshmStartupSettingsRevisions;
     }

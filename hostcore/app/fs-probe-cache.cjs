@@ -1,4 +1,5 @@
 'use strict';
+
 /**
  * fs-probe-cache.cjs —— 同步 fs「探测型」调用的**负结果**缓存（LOOP-GAP 治理，2026-10-19）
  *
@@ -22,7 +23,7 @@
  * 每次都要穿透到慢存储。答案本身在秒级内不会变 ⇒ 只对**负结果**做短 TTL 缓存即可砍掉绝大部分。
  *
  * ═══════════════════════════════════════════════════════════════════════════
- * 二、它只做三件事（其余 fs 一个字节都不碰）
+ * 二、常规负结果缓存的三个读入口（随包清单快照另见第四节）
  * ═══════════════════════════════════════════════════════════════════════════
  *
  *   fs.existsSync   —— 负结果（返回 false）⇒ 可缓存
@@ -34,7 +35,7 @@
  *  会改变"目录内容"的语义 —— 收益远小于风险，刻意不做。）
  *
  * ═══════════════════════════════════════════════════════════════════════════
- * 三、保守规则（每一行都是"宁可少省，也不许改语义"）
+ * 三、负结果缓存的保守规则（每一行都是"宁可少省，也不许改语义"）
  * ═══════════════════════════════════════════════════════════════════════════
  *
  *  ① **只缓存负结果**，默认 TTL 30s。正结果（存在 / 读到了内容）**一律不缓存** ——
@@ -57,20 +58,13 @@
  * errno，那正是本层最该避免的事）。代价是 `stack` 停在首次抛出点，见 docs/199。
  *
  * ═══════════════════════════════════════════════════════════════════════════
- * 四、为什么没有"小文件内容缓存"（对 256KB 这条口径的如实交代）
+ * 四、独立的随包只读清单快照（仅在 runProfile 期间生效）
  * ═══════════════════════════════════════════════════════════════════════════
  *
- * 需求里写的是"`readFileSync` 仅小文件 ≤256KB 且路径特征匹配才加缓存"。落到保守规则 ① 上，
- * **正结果一律不缓存** ⇒ 不存在"把某份文件内容缓存在内存里"这回事，也就没有"缓存了 256KB
- * 以上内容"的风险面；`readFileSync` 这条通道**只缓存 ENOENT 负结果**（那时一个字节都没读到，
- * 大小无从谈起，也与大小无关）。
- *
- * 于是本层**刻意不写**一个 256KB 的常量：写了也没人读（`docs/199` §4「不要忠实转发没人要的
- * 字段」那条教训）。这条口径改为由门禁的**行为断言**守住：一个 300KB 的文件连续读两次，
- * 底层必须被调用**两次**（证明大文件内容从不进缓存）。
- *
- * 若将来真要开内容缓存：上限常量、失效判据（mtime/size）、安装窗口的显式失效三件必须一起加，
- * 并同步扩门禁。**现在不做。**
+ * 仅对带 SHA-256 安装标记的随包核心启用。快照随核心 ZIP 一起替换，来自装包时
+ * 的 node_modules，和用户插件、安装队列、配置及之前运行时的状态无关。只复用
+ * 精确路径的 existsSync 和 utf8 文本读取。文件缺失、损坏或过大时走普通 fs。
+ * 退出初始化或探测到核心写入立即卸载。DSHM_CORE_MANIFEST_CACHE=0 单独关闭。
  *
  * ═══════════════════════════════════════════════════════════════════════════
  * 五、已知边界（如实记，不假装更全）
@@ -94,6 +88,7 @@
  */
 
 const fs = require('node:fs');
+const { resolve } = require('node:path');
 
 /** 关闭开关（`off`/`false`/`0`/`no` 都认，大小写无关）。 */
 const ENV_OFF = 'DSHM_FS_PROBE_CACHE';
@@ -265,8 +260,36 @@ function createRuntime(now, ttlMs) {
 
 /* ─────────────────────────────── 三个包装 ─────────────────────────────── */
 
+function startManifestReads(runtime, core) {
+  if (!runtime || runtime.manifests || typeof core !== 'string' || !core.startsWith('/') || core !== resolve(core)) return;
+  const files = new Map();
+  try {
+    const file = core + '/dshm-manifests-v1.bin';
+    if (fs.statSync(file).size > 4 * 1024 * 1024) return;
+    const bytes = fs.readFileSync(file);
+    const body = bytes.subarray(32);
+    const digest = require('node:crypto').createHash('sha256').update(body).digest();
+    if (!digest.equals(bytes.subarray(0, 32))) return;
+    const entries = JSON.parse(body.toString('utf8'));
+    if (!Array.isArray(entries) || entries.length > 2048) return;
+    for (const [relative, text] of entries) {
+      if (typeof relative !== 'string' || typeof text !== 'string' || text.length > 65536 ||
+          !/^(?:node_modules\/(?:@[\w.-]+\/)?[\w-][\w.-]*\/)+package\.json$/.test(relative)) return;
+      files.set(core + '/' + relative, text);
+    }
+  } catch { return; }
+  const scope = { core, files, hits: 0 };
+  runtime.manifests = scope;
+  return () => {
+    if (runtime.manifests === scope) runtime.manifests = undefined;
+    files.clear();
+    return scope.hits;
+  };
+}
+
 function wrapExists(runtime, fsImpl, orig, now) {
   return function existsSync(p) {
+    if (runtime.manifests?.files.has(p)) return true;
     let key = null;
     try {
       if (isCacheablePath(p)) key = 'exists\u0000' + p;
@@ -350,6 +373,14 @@ function wrapStat(runtime, fsImpl, orig, now) {
 
 function wrapRead(runtime, fsImpl, orig, now) {
   return function readFileSync(p, options) {
+    const scope = runtime.manifests;
+    if (scope && options === 'utf8') {
+      const cached = scope.files.get(p);
+      if (cached !== undefined) {
+        scope.hits++;
+        return cached;
+      }
+    }
     let key = null;
     try {
       if (isCacheablePath(p)) key = 'read\u0000' + p;
@@ -384,7 +415,7 @@ function wrapRead(runtime, fsImpl, orig, now) {
       }
       throw err;
     }
-    /* 正结果不缓存 —— 与文件大小无关（没有内容缓存这回事，见文件头 §四）。 */
+    /* 真实读取的内容不写入快照。 */
     return result;
   };
 }
@@ -402,10 +433,22 @@ function wrapRead(runtime, fsImpl, orig, now) {
  * 【为什么不按路径精确失效】代价不对等：写操作远少于读探测，整表清空是 O(1) 语义且
  * 绝不漏（漏一次就是 30s 的假阴性）。清空只影响缓存条目，不动计数与统计。
  */
-function wrapInvalidate(runtime, fsImpl, orig) {
+function wrapInvalidate(runtime, fsImpl, orig, name) {
+  const twoPaths = ['renameSync', 'copyFileSync', 'linkSync', 'symlinkSync'].includes(name);
   return function (...args) {
     try {
       runtime.store.clear();
+      // Profile locks live outside the bundled core. Drop the snapshot on a
+      // core/ancestor write or an opaque target (fd, Buffer, URL).
+      const scope = runtime.manifests;
+      if (scope) {
+        const touchesCore = p => {
+          if (typeof p !== 'string') return true;
+          const file = resolve(p);
+          return file === scope.core || file.startsWith(scope.core + '/') || scope.core.startsWith(file + '/');
+        };
+        if (touchesCore(args[0]) || (twoPaths && touchesCore(args[1]))) runtime.manifests = undefined;
+      }
     } catch (e) { /* 缓存清空失败不影响真实写操作 */ }
     return orig.apply(fsImpl, args);
   };
@@ -439,6 +482,7 @@ function makeHandle(fields) {
     patched: (fields.patched || []).slice(),
     /** 被接了"写前清缓存"的操作名（诊断面；不参与缓存命中口径）。 */
     invalidateWrites: (fields.invalidateWrites || []).slice(),
+    startManifestReads(core) { return startManifestReads(fields.runtime, core); },
     stats() {
       try {
         if (fields.runtime === null || fields.runtime === undefined) {
@@ -452,7 +496,10 @@ function makeHandle(fields) {
     },
     clear() {
       try {
-        if (fields.runtime !== null && fields.runtime !== undefined) fields.runtime.clear();
+        if (fields.runtime) {
+          fields.runtime.manifests = undefined;
+          fields.runtime.clear();
+        }
       } catch (e) { /* 清缓存失败不影响任何语义 */ }
     },
   };
@@ -531,7 +578,7 @@ function installFsProbeCache(options) {
     const orig = fsImpl[name];
     if (typeof orig !== 'function') continue;
     try {
-      fsImpl[name] = wrapInvalidate(runtime, fsImpl, orig);
+      fsImpl[name] = wrapInvalidate(runtime, fsImpl, orig, name);
       invalidateWrites.push(name);
     } catch (e) { /* 冻结对象：跳过 */ }
   }

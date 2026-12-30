@@ -701,6 +701,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-fs-probe-cache.mjs
 
+      - name: 门禁 · 随包清单启动快照与失效
+        if: ${{ !cancelled() }}
+        run: node tools/check-startup-manifests.mjs
+
       # LOOP-GAP 除根（2026-10-19，docs/199 §8）：收窄 Node 全局模块搜索路径。
       # 判据：只摘 /storage/Users/currentUser 那一类项（沙箱项必须保留）/ 活路径表真的变窄
       # （走 Module._initPaths 重算，splice Module.globalPaths 无效）/ HOME 与 NODE_PATH 逐字还原 /

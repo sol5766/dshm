@@ -26,6 +26,7 @@ import { patchManagerLifecycle } from './lib/manager-lifecycle.mjs';
 import { wireBundledNodeBindings } from './lib/bundled-node-bindings.mjs';
 import { prepareZodLocales } from './lib/zod-locales.mjs';
 import { isBundledZodBenchmarks, prepareZodFactories } from './lib/zod-factories-startup.mjs';
+import { bundledManifests } from './lib/bundled-manifests.mjs';
 import { bundledDevelopmentFiles, bundledEmptyDevelopmentDirectories } from './lib/bundled-development-files.mjs';
 import { deferPluginSubprocessImports } from './lib/plugin-startup.mjs';
 import { patchRuntimeScopeStartup } from './lib/runtime-scope-startup.mjs';
@@ -5738,6 +5739,7 @@ const DOS_TIME = (12 << 11);
 const DOS_DATE = (((2026 - 1980) << 9) | (1 << 5) | 1);
 
 function writeZip(zipPath, baseDir, topName) {
+  const manifests = bundledManifests();
   const omissions = bundledDevelopmentFiles(baseDir, log);
   const emptyDevelopmentDirectories = bundledEmptyDevelopmentDirectories(baseDir, log);
   const fd = openSync(zipPath, 'w');
@@ -5807,8 +5809,10 @@ function writeZip(zipPath, baseDir, topName) {
         const shim = '#!/usr/bin/env node\nprocess.argv[1] = require("node:path").resolve(__dirname, '
           + JSON.stringify(target) + ');\nrequire("node:module").runMain();\n';
         addEntry(`${topName}/${r}`, Buffer.from(shim), false, true);
-      } else if (!omissions.has(r)) {
-        addEntry(`${topName}/${r}`, readFileSync(full), false);
+      } else if (r !== 'dshm-manifests-v1.bin' && !omissions.has(r)) {
+        const data = readFileSync(full);
+        manifests.add(r, data);
+        addEntry(`${topName}/${r}`, data, false);
       }
     }
   };
@@ -5816,6 +5820,7 @@ function writeZip(zipPath, baseDir, topName) {
   // 顶层目录自身的条目
   addEntry(`${topName}/`, Buffer.alloc(0), true);
   walk(baseDir, '');
+  addEntry(`${topName}/dshm-manifests-v1.bin`, manifests.encode(), false);
 
   const cdStart = offset;
   for (const c of central) {
