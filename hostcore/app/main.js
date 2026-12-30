@@ -9697,6 +9697,42 @@ function maybeExportBootSeed(opts) {
   }
 }
 
+// Reuse only the parsed declarations of the two shipped bundles during
+// runProfile. Plugin instances, compatibility decisions and settings stay live.
+function installPluginSnapshot(core, stamp) {
+  if (!stamp || PROFILE !== 'ondevice' || process.env.DSHM_PLATFORM !== 'ohos' ||
+      process.env.DSHM_WORKBENCH_STARTUP !== '1' || process.env.DSHM_PLUGIN_SNAPSHOT === '0') return;
+  const entries = new Map();
+  try {
+    const file = path.join(core, 'dshm-plugin-init-v1.bin');
+    if (fs.statSync(file).size > 1024 * 1024) return;
+    const bytes = fs.readFileSync(file);
+    const body = bytes.subarray(32);
+    if (!crypto.createHash('sha256').update(body).digest().equals(bytes.subarray(0, 32))) return;
+    for (const [key, source, json] of JSON.parse(body.toString('utf8'))) {
+      if (!/^node_modules\/@deepseek-ai\/dsh-(?:base|web-app)\/(?:presets\/)?[\w-]+\.patch\.yml$/.test(key)
+          || typeof source !== 'string' || typeof json !== 'string') return;
+      entries.set(core + '/' + key, { source, json });
+    }
+  } catch { return; } // Older or damaged core. Keep the normal parser.
+  let hits = 0;
+  const lookup = (file, content) => {
+    const entry = entries.get(file);
+    if (!entry || entry.source !== content) return;
+    try {
+      // Each consumer may mutate its copy (anchoring, composition, etc.).
+      const rows = JSON.parse(entry.json);
+      hits++;
+      return rows;
+    } catch { return; }
+  };
+  lookup.finish = () => {
+    delete globalThis.__dshmPluginSnapshot;
+    diag('DSHM-PLUGIN-SNAPSHOT hits=' + hits + ' files=' + entries.size);
+  };
+  globalThis.__dshmPluginSnapshot = lookup;
+}
+
 async function start() {
   const missing = reportConfigError();
   if (missing.length > 0) {
@@ -9868,6 +9904,7 @@ async function start() {
   diag(`bootIdentity=${JSON.stringify(bootIdentity)}`);
   runtimeFacts();
   stage('BOOT_42_NATIVE_READY');
+  installPluginSnapshot(CORE_DIR, archiveStamp);
   const refreshSettingsRevisionsOnly = process.env.DSHM_PLATFORM === 'ohos'
     && PROFILE === 'ondevice' && process.env.DSHM_WORKBENCH_STARTUP === '1'
     && ['desktop', 'phone'].includes(process.env.DSHM_DEVICE_FORM);
@@ -9884,6 +9921,7 @@ async function start() {
     if (refreshSettingsRevisionsOnly) {
       delete globalThis.__dshmStartupSettingsRevisions;
     }
+    globalThis.__dshmPluginSnapshot?.finish();
   });
   stage('BOOT_50_DSH_INIT', 'runProfile 已返回');
   /*

@@ -33,6 +33,7 @@ import { deferProfilePluginImports } from './lib/profile-plugin-startup.mjs';
 import { patchCredentialsLocalStartup } from './lib/credentials-local-startup.mjs';
 import { useScheduleOutputPrecompile } from './lib/schedule-tool-startup.mjs';
 import { patchHmrObserveStartup } from './lib/hmr-observe-startup.mjs';
+import { preparePluginSnapshot } from './lib/plugin-init-snapshot.mjs';
 import { patchHmrStartupSnapshot } from './lib/hmr-startup-snapshot.mjs';
 import { patchWorkbenchStartupMode } from './lib/workbench-startup-mode.mjs';
 import { patchWorkbenchStartup } from './lib/workbench-startup.mjs';
@@ -6317,6 +6318,7 @@ patchTerminalFont(STAGE);
 patchSettingsNoDocumentAction(STAGE);
 patchWebCancellation(STAGE);
 patchWebReasoning(STAGE);
+log('[pack-core] Bundled plugin initialization snapshots: ' + await preparePluginSnapshot(STAGE));
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的
