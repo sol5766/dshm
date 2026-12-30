@@ -237,3 +237,63 @@ ArkTS 侧是**可单测的纯函数**（`hostruntime/.../RuntimePort.ets` 的 `b
 2. 交叉编译需要 `CC_host`/`CXX_host`（脚本用系统 gcc/g++），且 OHOS clang 要带 `-fno-emulated-tls`。
 3. 构建本身只证明"能编译出产物"；**产物能否被 HAP 加载、能否起 Host，必须上设备才算数**。
 4. 未签名或签名不匹配的 `.so` 在商用鸿蒙上会被拦（XPM），所以签名是**验收项**而不是收尾工作。
+
+## 手机 Node 启动快照
+
+实验选项，默认不放置。限 `phone`、arm64、OpenHarmony、Node 26.13.0、`--jitless`。不改 Node 或 DSH 源码。使用 Node 自带的 [默认快照生成入口](https://github.com/nodejs/node/blob/v26.13.0/src/node.cc#L1429-L1478)，生成期间不执行 Host 的 `main.js`，不恢复账号、插件状态、句柄或监听端口。
+
+### 生成一次
+
+用隔离的调试工程副本和专用的 arm64 手机模拟器。准备已签名的 `hostruntime/libs/arm64-v8a/libnode.so.147`，先正常安装一次匹配的调试 HAP 与 HSP，并确保已完成首次启动。以下示例在工程副本根目录运行，要求 `hdc` 能读取这台调试模拟器的应用文件。只使用自己从可信构建生成的快照。快照包含可执行内容，摘要只能检查传输和后续打包是否一致。
+
+```bash
+set -eu
+# TARGET 和 BUNDLE 分别是专用模拟器地址和调试应用包名
+: "${TARGET:?}" "${BUNDLE:?}"
+tool=tools/node-runtime/startup-snapshot.cjs
+runtime=hostruntime/src/main/ets/runtime/NodeStartupSnapshot.ets
+hsp=hostruntime/build/default/outputs/default/hostruntime-default-signed.hsp
+lib=hostruntime/libs/arm64-v8a/libnode.so.147
+blob=node-$(shasum -a 256 "$lib" | cut -d' ' -f1).blob
+remote=/data/app/el2/100/base/$BUNDLE/haps/phone/files/$blob
+mkdir -p dist/node-startup
+(
+  # 生成器会取代本次 Node 入口，只在临时副本里构建，结束即还原源码
+  saved=$(mktemp)
+  cp "$runtime" "$saved"
+  trap 'cp "$saved" "$runtime" && rm "$saved"' EXIT
+  node "$tool" generator > "$runtime"
+  devecocli build --modules hostruntime --build-mode debug
+  hdc -t "$TARGET" install -r "$hsp"
+)
+hdc -t "$TARGET" shell aa start -a EntryAbility -b "$BUNDLE" -m phone
+```
+
+此时 Node 仅写出快照，调试应用不会正常进入会话。等生成进程退出且文件大小稳定后，在同一终端继续执行。若安装或导出失败，使用正常源码重新构建并覆盖安装 HSP，切勿分发生成器包。
+
+```bash
+sha=$(hdc -t "$TARGET" shell sha256sum "$remote" | awk 'NR == 1 {print $1}')
+hdc -t "$TARGET" file recv "$remote" "dist/node-startup/$blob"
+node "$tool" stage "dist/node-startup/$blob" "$sha"
+node "$tool" verify
+devecocli build --modules hostruntime --build-mode debug
+hdc -t "$TARGET" install -r "$hsp"
+hdc -t "$TARGET" shell aa start -a EntryAbility -b "$BUNDLE" -m phone
+```
+
+### 精简快照对照实验
+
+如果要测不含内置模块代码缓存的版本，使用另一份隔离工程，在生成器包的 `hostruntime/src/main/resources/resfile/node-snapshot-config.json` 放入以下配置。这个配置只用于生成阶段。
+
+```json
+{"builder":"node:generate_default_snapshot","withoutCodeCache":true}
+```
+
+把上面临时生成的 ArkTS 中 `'--build-snapshot', 'node:generate_default_snapshot'` 两个参数替换为 `'--build-snapshot-config=' + resources + '/node-snapshot-config.json'`，再构建生成器。导出后移除配置文件，正常包沿用相同的 `stage` 与校验流程。两种快照要分开放置，避免同名文件混淆。[Node 的生成参数解析](https://github.com/nodejs/node/blob/v26.13.0/src/node_snapshotable.cc#L894-L924)
+
+### 生效与回退
+
+- `stage` 要求保留由生成器命名的文件。文件名绑定库的 SHA-256，导入时检查生成端摘要、默认快照头和架构。快照和清单均为构建产物，不进 Git。其他构建机只在使用完全相同的已签名库时才可复用。
+- HSP 构建校验库、快照、清单。缺少整个可选目录时正常构建。更换库或启动参数后重新生成，或执行 `node tools/node-runtime/startup-snapshot.cjs clear` 后重新构建。
+- 真正传入快照时 HiLog 输出 `启用随包 Node 启动快照`。只从签名 HSP 的固定路径读取。安全模式、其他入口和参数不匹配时跳过。若上次在监听前异常退出或被强停，后续对该端口和快照摘要停用恢复。换一份新快照可再次尝试。
+- 回归用 `node tools/check-node-startup-snapshot.mjs`（Node 24）。性能对照应固定应用、核心与缓存状态，杀进程后从启动 Ability 测到原生会话列表首次成功，另记进入 Host JS 的耗时。安装后的首次解包单列。
