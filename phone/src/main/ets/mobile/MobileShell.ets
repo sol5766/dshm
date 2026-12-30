@@ -27,7 +27,9 @@ import {
   hdsMaterial,
   ScrollEffectType,
   BlurStrategy,
+  DividerShowType,
   TitleBarContentOptions,
+  TitleBarStyleOptions,
   HdsSnackBar,
   SnackBarIconOptions,
   SnackBarMessageOptions,
@@ -197,7 +199,20 @@ import {
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry, ConversationPart, ConversationRow, FileTreeRow, MeRow, ModelProviderGroup, SessionGroup, SettingRow, TaskRow } from './MobileModels';
+import type {
+  ConversationEntry,
+  ConversationPart,
+  ConversationRow,
+  FileTreeRow,
+  MeRow,
+  ModelProviderGroup,
+  SessionGroup,
+  SessionGroupLimit,
+  SessionGroupPage,
+  SessionGroupPageAction,
+  SettingRow,
+  TaskRow
+} from './MobileModels';
 import { HomeSendButton, PressSurface, SessionAddButton } from './MobileControls';
 import {
   AmbientBackdrop,
@@ -248,7 +263,16 @@ import {
   permissionOptionsFromCache,
   sameConversationEntry,
   samePermissionOptionList,
+  SESSION_PAGE_SIZE,
+  SESSION_SHOW_ALL,
   sessionCwdLabel,
+  sessionFolderChildTransition,
+  sessionGroupCanShowLess,
+  sessionGroupHasFooter,
+  sessionGroupLessLabel,
+  sessionGroupMoreLabel,
+  sessionGroupNextLimit,
+  sessionGroupPage,
   sessionHasStartedEvidence,
   sessionTitle,
   sessionVisibleInMobileList,
@@ -486,6 +510,8 @@ export struct MobileShell {
   @Prop @Watch('onLaunchUrlChanged') launchUrl: string = '';
   @Prop hostBootError: string = '';
   /** 应用外观是否深色（仅作占位，视觉主要用系统语义色） */
+  /** 顶部状态栏系统避让高度（vp）；用于首页无标题栏滚动首段与浮层定位 */
+  @Prop topInset: number = 0;
   /** 底部系统避让高度（vp）；WebApp 已持有该读数，原生壳沿用同一安全区 */
   @Prop bottomInset: number = 0;
   /** 软键盘是否打开（由 WebApp 的 avoidAreaChange 同步）；打开时隐藏底部四页签 */
@@ -535,6 +561,7 @@ export struct MobileShell {
   private detailAtBottom: boolean = true;
   private detailScrolling: boolean = false;
   @State private detailHasNew: boolean = false;
+  @State private detailViewportHeight: number = 800;
   // IME 已经持有编辑中的正文。逐键只写草稿，避免把文本再送回 TextInput 触发第二次布局。
   private sessionInput: MobileTextDraft = new MobileTextDraft();
   @State private editorRevision: number = 0;
@@ -900,9 +927,13 @@ export struct MobileShell {
   @State private sessionSearchOpen: boolean = false;
   @State private pendingArchivedIds: string[] = [];
   @State private pendingUnarchivedIds: string[] = [];
+  @State private pendingPinnedIds: string[] = [];
+  @State private pendingUnpinnedIds: string[] = [];
   @State private showArchived: boolean = false;
   /** 会话页各工作区分组的折叠状态 key（会话/归档分开记）。 */
   @State private collapsedGroupKeys: string[] = [];
+  /** 会话页各工作区分组当前的展示条数上限（默认 5 条，支持 +5 / -5 / 展开全部 / 收起）。 */
+  @State private groupLimits: SessionGroupLimit[] = [];
   @State private openedGroupCwd: string = '';
   @State private openedGroupArchived: boolean = false;
   @State private archivedGroups: SessionGroup[] = [];
@@ -988,10 +1019,12 @@ export struct MobileShell {
   private fileTreeVersion: number = -1;
   private lastGroupsSessions: SessionListItem[] | undefined = undefined;
   private lastGroupsArchived: string[] | undefined = undefined;
+  private lastGroupsPinned: string[] | undefined = undefined;
   private lastGroupsWorkspace: WorkspaceRow[] | undefined = undefined;
   private lastGroupsQuery: string = '';
   private lastGroupsOverride: string = '';
   private lastGroupsArchivedKey: string = '';
+  private lastGroupsPinnedKey: string = '';
   private lastGroupsLocalKey: string = '';
   private archiveSnackBar: HdsSnackBar | undefined = undefined;
   private connectedKey: string = '';
@@ -2904,6 +2937,57 @@ export struct MobileShell {
     return Math.max(28, this.conversationBarHeight() - COMPOSER_SHADOW_TOP_ROOM);
   }
 
+  private conversationBottomFadeStart(): number {
+    const viewport: number = Math.max(1, this.detailViewportHeight);
+    return Math.max(0.01, 1 - (this.conversationFadeLength() + 18) / viewport);
+  }
+
+  /**
+   * 统一 HDS 标题栏沉浸光感样式（页签页与会话详情共用）：
+   * 静止全透明不画色带，轻滑 1vp 起触发原生 IMMERSIVE_GRADIENT_BLUR 贯穿至状态栏时钟后方。
+   */
+  private immersiveTitleBarStyle(): TitleBarStyleOptions {
+    return {
+      scrollEffectOpts: {
+        enableScrollEffect: true,
+        scrollEffectType: ScrollEffectType.IMMERSIVE_GRADIENT_BLUR,
+        blurEffectiveStartOffset: LengthMetrics.vp(0),
+        blurEffectiveEndOffset: LengthMetrics.vp(1)
+      },
+      blurStrategy: BlurStrategy.ENABLE,
+      thermoCtrl: true,
+      originalStyle: {
+        backgroundStyle: {
+          backgroundColor: Color.Transparent,
+          maskExtraHeight: 0,
+          blurRadius: 0
+        },
+        contentStyle: {
+          titleStyle: {
+            mainTitleColor: Light.TEXT,
+            subTitleColor: Light.TEXT_SECONDARY
+          },
+          menuStyle: {
+            iconColor: Light.ICON
+          },
+          backIconStyle: {
+            iconColor: Light.ICON
+          }
+        }
+      },
+      scrollEffectStyle: {
+        backgroundStyle: {
+          backgroundColor: Color.Transparent,
+          maskExtraHeight: 0
+        }
+      },
+      systemMaterialEffect: {
+        materialType: hdsMaterial.MaterialType.IMMERSIVE,
+        materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
+      }
+    };
+  }
+
   /** 输入浮层占位高度：扣除承载层顶部为阴影预留的透明区，保持列表末尾位置不变。 */
   private detailComposerContentHeight(): number {
     return this.detailComposerHeight > 0 ? Math.max(0, this.detailComposerHeight - COMPOSER_SHADOW_TOP_ROOM)
@@ -3141,11 +3225,83 @@ export struct MobileShell {
       cwd: cwd,
       label: title.length > 0 ? title : this.workspaceTitleFor(cwd),
       sessions: [],
+      pinnedSig: '',
       rows: new RowListDataSource<SessionListItem>()
     };
     groups.push(created);
     index.set(key, created);
     return created;
+  }
+
+  private effectivePinnedOrder(): string[] {
+    const base: string[] = this.snap.pinnedSessionIds || [];
+    const pendingUnpin: string[] = this.pendingUnpinnedIds || [];
+    const pendingPin: string[] = this.pendingPinnedIds || [];
+    const out: string[] = [];
+    for (let i: number = 0; i < pendingPin.length; i++) {
+      const id: string = pendingPin[i];
+      if (pendingUnpin.indexOf(id) < 0 && out.indexOf(id) < 0) {
+        out.push(id);
+      }
+    }
+    for (let i: number = 0; i < base.length; i++) {
+      const id: string = base[i];
+      if (pendingUnpin.indexOf(id) < 0 && out.indexOf(id) < 0) {
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
+  private isSessionPinned(sessionId: string): boolean {
+    if (sessionId.length === 0 || this.showArchived) {
+      return false;
+    }
+    const pendingUnpin: string[] = this.pendingUnpinnedIds || [];
+    if (pendingUnpin.indexOf(sessionId) >= 0) {
+      return false;
+    }
+    const pendingPin: string[] = this.pendingPinnedIds || [];
+    if (pendingPin.indexOf(sessionId) >= 0) {
+      return true;
+    }
+    const base: string[] = this.snap.pinnedSessionIds || [];
+    return base.indexOf(sessionId) >= 0;
+  }
+
+  private sortGroupSessionsWithPins(sessions: SessionListItem[], pinOrder: string[]): void {
+    if (sessions.length <= 1 || pinOrder.length === 0) {
+      return;
+    }
+    const pinRank: Map<string, number> = new Map<string, number>();
+    for (let i: number = 0; i < pinOrder.length; i++) {
+      pinRank.set(pinOrder[i], i);
+    }
+    const pinned: SessionListItem[] = [];
+    const normal: SessionListItem[] = [];
+    for (let i: number = 0; i < sessions.length; i++) {
+      const item: SessionListItem = sessions[i];
+      if (pinRank.has(item.id)) {
+        pinned.push(item);
+      } else {
+        normal.push(item);
+      }
+    }
+    if (pinned.length === 0) {
+      return;
+    }
+    pinned.sort((a: SessionListItem, b: SessionListItem): number => {
+      const ra: number = pinRank.get(a.id) ?? 999999;
+      const rb: number = pinRank.get(b.id) ?? 999999;
+      return ra - rb;
+    });
+    let idx: number = 0;
+    for (let i: number = 0; i < pinned.length; i++) {
+      sessions[idx++] = pinned[i];
+    }
+    for (let i: number = 0; i < normal.length; i++) {
+      sessions[idx++] = normal[i];
+    }
   }
 
   private rebuildGroups(sessions: SessionListItem[], archivedIds: string[]): void {
@@ -3188,23 +3344,31 @@ export struct MobileShell {
     }
     const attachHub: SessionHub | undefined = this.hub;
     const attachRevision: number = attachHub !== undefined ? attachHub.mobileAttachmentDraftRevision() : 0;
+    const pinnedIds: string[] = this.snap.pinnedSessionIds || [];
+    const pendingPin: string[] = this.pendingPinnedIds || [];
+    const pendingUnpin: string[] = this.pendingUnpinnedIds || [];
     const localKey: string = `${this.composerHost}|${selectedId}|${selectedRunning ? '1' : '0'}|${localStarted.join(',')}|${localDraftKey}|${attachRevision}`;
-    const overrideKey: string = `${this.pendingArchivedIds.join(',')}|${this.pendingUnarchivedIds.join(',')}`;
+    const overrideKey: string = `${this.pendingArchivedIds.join(',')}|${this.pendingUnarchivedIds.join(',')}|${pendingPin.join(',')}|${pendingUnpin.join(',')}`;
     const archivedKey: string = archivedIds.join('|');
+    const pinnedKey: string = pinnedIds.join('|');
     if (this.lastGroupsSessions === sessions && this.lastGroupsArchived === archivedIds
+      && this.lastGroupsPinned === pinnedIds
       && this.lastGroupsWorkspace === this.snap.workspaceRows
       && this.lastGroupsQuery === this.appliedSessionQuery
       && this.lastGroupsOverride === overrideKey
       && this.lastGroupsArchivedKey === archivedKey
+      && this.lastGroupsPinnedKey === pinnedKey
       && this.lastGroupsLocalKey === localKey) {
       return;
     }
     this.lastGroupsSessions = sessions;
     this.lastGroupsArchived = archivedIds;
+    this.lastGroupsPinned = pinnedIds;
     this.lastGroupsWorkspace = this.snap.workspaceRows;
     this.lastGroupsQuery = this.appliedSessionQuery;
     this.lastGroupsOverride = overrideKey;
     this.lastGroupsArchivedKey = archivedKey;
+    this.lastGroupsPinnedKey = pinnedKey;
     this.lastGroupsLocalKey = localKey;
     const activeGroups: SessionGroup[] = [];
     const archivedGroups: SessionGroup[] = [];
@@ -3248,8 +3412,21 @@ export struct MobileShell {
         activeCount++;
       }
     }
-    const activeChanged: boolean = this.syncSessionGroupRows(activeGroups, this.sessionGroups);
-    const archiveChanged: boolean = this.syncSessionGroupRows(archivedGroups, this.archivedGroups);
+    const pinOrder: string[] = this.effectivePinnedOrder();
+    const pinSet: Set<string> = new Set<string>(pinOrder);
+    for (let i: number = 0; i < activeGroups.length; i++) {
+      const g: SessionGroup = activeGroups[i];
+      this.sortGroupSessionsWithPins(g.sessions, pinOrder);
+      let sig: string = '';
+      for (let j: number = 0; j < g.sessions.length; j++) {
+        if (pinSet.has(g.sessions[j].id)) {
+          sig += `${g.sessions[j].id},`;
+        }
+      }
+      g.pinnedSig = sig;
+    }
+    const activeChanged: boolean = this.syncSessionGroupRows(activeGroups, this.sessionGroups, 's');
+    const archiveChanged: boolean = this.syncSessionGroupRows(archivedGroups, this.archivedGroups, 'a');
     if (!activeChanged && !archiveChanged) {
       return;
     }
@@ -3302,8 +3479,8 @@ export struct MobileShell {
       && a.parentSessionId === b.parentSessionId;
   }
 
-  /** 仅在行发生变化时通知组内数据源，外层的吸顶分组不依赖全部标题拼接而成的长键。 */
-  private syncSessionGroupRows(next: SessionGroup[], prev: SessionGroup[]): boolean {
+  /** 仅在可见行或置顶集发生变化时通知组内数据源，默认按每组当前分页上限截取可见行。 */
+  private syncSessionGroupRows(next: SessionGroup[], prev: SessionGroup[], scope: string = 's'): boolean {
     const previous: Map<string, SessionGroup> = new Map<string, SessionGroup>();
     for (let i: number = 0; i < prev.length; i++) {
       previous.set(prev[i].cwd, prev[i]);
@@ -3311,9 +3488,18 @@ export struct MobileShell {
     let changed: boolean = next.length !== prev.length;
     for (let i: number = 0; i < next.length; i++) {
       const group: SessionGroup = next[i];
+      const limit: number = this.groupLimitByKey(`${scope}:${group.cwd.length > 0 ? group.cwd : '__default__'}`);
+      const page: SessionGroupPage = sessionGroupPage(group.sessions.length, limit);
+      const visible: SessionListItem[] = group.sessions.slice(0, page.visible);
       const old: SessionGroup | undefined = previous.get(group.cwd);
-      if (old === undefined || old.label !== group.label || old.sessions.length !== group.sessions.length) {
-        group.rows.setData(group.sessions);
+      if (old === undefined || old.label !== group.label
+        || old.sessions.length !== group.sessions.length
+        || old.pinnedSig !== group.pinnedSig
+        || old.rows.totalCount() !== visible.length) {
+        if (old !== undefined) {
+          group.rows = old.rows;
+        }
+        group.rows.setData(visible);
         changed = true;
         continue;
       }
@@ -3321,11 +3507,22 @@ export struct MobileShell {
         changed = true;
       }
       group.rows = old.rows;
-      for (let j: number = 0; j < group.sessions.length; j++) {
-        if (!this.sameSessionGroupRow(group.sessions[j], old.sessions[j])) {
-          group.rows.setData(group.sessions);
-          changed = true;
+      let rowChanged: boolean = false;
+      for (let j: number = 0; j < visible.length; j++) {
+        if (!this.sameSessionGroupRow(visible[j], old.rows.getData(j))) {
+          rowChanged = true;
           break;
+        }
+      }
+      if (rowChanged) {
+        group.rows.setData(visible);
+        changed = true;
+      } else {
+        for (let j: number = 0; j < group.sessions.length; j++) {
+          if (!this.sameSessionGroupRow(group.sessions[j], old.sessions[j])) {
+            changed = true;
+            break;
+          }
         }
       }
     }
@@ -3333,11 +3530,11 @@ export struct MobileShell {
   }
 
   private sessionGroupLazyKey(group: SessionGroup): string {
-    return `${this.sessionGroupKey(group)}|${group.label}|${group.sessions.length}|${this.isGroupCollapsed(group)}`;
+    return `${this.sessionGroupKey(group)}|${group.label}|${group.sessions.length}`;
   }
 
-  private sessionItemLazyKey(item: SessionListItem, index: number, count: number): string {
-    return `${item.id}|${item.updatedAt}|${item.blank}|${item.running}|${index === 0}|${index === count - 1}|${item.title}`;
+  private sessionItemLazyKey(item: SessionListItem): string {
+    return `${item.id}|${item.updatedAt}|${item.blank}|${item.running}|${this.isSessionPinned(item.id) ? '1' : '0'}|${item.title}`;
   }
 
   /** 同步任务页三个懒加载列表：按内容签名判断是否需要重建，避免流式快照触发整表刷新。 */
@@ -3627,6 +3824,11 @@ export struct MobileShell {
   private setShowArchived(value: boolean): void {
     if (this.showArchived === value) {
       return;
+    }
+    if (this.sessionsScroller !== undefined) {
+      try {
+        this.sessionsScroller.closeAllSwipeActions();
+      } catch (_err) {}
     }
     this.showArchived = value;
     this.sessionGroupSource.setData(value ? this.archivedGroups : this.sessionGroups);
@@ -8068,12 +8270,25 @@ export struct MobileShell {
     }
   }
 
-  /** 会话页分组列表的单行：仅标题与相对时间，首尾行圆角拼成整组卡片。 */
+  /** 会话页分组卡片内的单行：置顶标、运行态、标题与相对时间（外层 ListItemGroup 统一承载圆角卡片）。 */
   @Builder
-  SessionCompactRow(item: SessionListItem, first: boolean, last: boolean) {
-    Row({ space: 10 }) {
+  SessionCompactRow(item: SessionListItem) {
+    Row({ space: 8 }) {
+      if (this.isSessionPinned(item.id)) {
+        SymbolGlyph($r('sys.symbol.pin_fill'))
+          .fontSize(12)
+          .fontColor([Light.ACCENT])
+          .flexShrink(0)
+      }
+      if (item.running) {
+        LoadingProgress()
+          .width(14)
+          .height(14)
+          .color(Light.ACCENT)
+          .flexShrink(0)
+      }
       Text(sessionTitle(item))
-        .fontSize(15)
+        .fontSize(14.5)
         .fontWeight(500)
         .letterSpacing(0.1)
         .fontColor(item.blank ? Light.TEXT_SECONDARY : Light.TEXT)
@@ -8093,6 +8308,7 @@ export struct MobileShell {
       Text(timeLabel(item.updatedAt))
         .fontSize(12)
         .fontColor(Light.TEXT_SECONDARY)
+        .fontFeature('"tnum" on')
         .maxLines(1)
     }
     .width('100%')
@@ -8100,40 +8316,11 @@ export struct MobileShell {
     .padding({ left: 16, right: 16 })
     .alignItems(VerticalAlign.Center)
     .backgroundColor(Light.SURFACE)
-    .border({ width: 0.5, color: Light.BORDER })
-    .borderRadius({
-      topLeft: first ? 22 : 0,
-      topRight: first ? 22 : 0,
-      bottomLeft: last ? 22 : 0,
-      bottomRight: last ? 22 : 0
-    })
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .onTouch((event: TouchEvent): void => { this.onSessionRowTouch(item.id, event); })
     .onClick(() => {
       this.clickSessionRow(item);
     })
-  }
-
-  @Builder
-  TopGlassOverlay() {
-    if (this.materialSupported) {
-      Row()
-        .width('100%')
-        .height(72)
-        .systemMaterial(tintedMaterial('thin', false,
-          Light.GLASS_FILL, false))
-        .hitTestBehavior(HitTestMode.None)
-    } else {
-      Row()
-        .width('100%')
-        .height(72)
-        .backdropBlur(24)
-        .linearGradient({
-          angle: 180,
-          colors: [[Light.OVERLAY_1, 0], [Light.OVERLAY_2, 0.55], [Light.OVERLAY_3, 1]]
-        })
-        .hitTestBehavior(HitTestMode.None)
-    }
   }
 
   @Builder
@@ -8472,7 +8659,7 @@ export struct MobileShell {
       .width('100%')
       .height(this.homeComposerBarHeight())
       .justifyContent(FlexAlign.Center)
-      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : homeComposerTopY(this.compactHome() ? 18 : 193) })
+      .position({ x: 0, y: this.homeComposerY >= 0 ? this.homeComposerY : homeComposerTopY(this.compactHome() ? 18 + this.topInset : 193 + this.topInset) })
       .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
@@ -8640,114 +8827,131 @@ export struct MobileShell {
 
   @Builder
   HomeTab() {
-    Stack({ alignContent: Alignment.TopStart }) {
-    Scroll(this.homeScroller) {
-      Column({ space: 20 }) {
-        if (!this.compactHome()) {
-          // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
-          Column({ space: 8 }) {
-            Text(`${greetingForHour(new Date().getHours())}，想完成什么？`)
-              .fontSize(27)
-              .fontWeight(600)
-              .letterSpacing(0.4)
-              .fontColor(Light.TEXT)
-            Text('对话、文件与任务，一个入口完成')
-              .fontSize(14)
-              .letterSpacing(0.3)
-              .fontColor(Light.TEXT_SECONDARY)
+    HdsNavigation() {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Scroll(this.homeScroller) {
+          Column({ space: 20 }) {
+            if (!this.compactHome()) {
+              // 无品牌标识的简洁首页：留白、分时问候与清晰的输入卡构成主视觉
+              Column({ space: 8 }) {
+                Text(`${greetingForHour(new Date().getHours())}，想完成什么？`)
+                  .fontSize(27)
+                  .fontWeight(600)
+                  .letterSpacing(0.4)
+                  .fontColor(Light.TEXT)
+                Text('对话、文件与任务，一个入口完成')
+                  .fontSize(14)
+                  .letterSpacing(0.3)
+                  .fontColor(Light.TEXT_SECONDARY)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+              .padding({ top: 100, bottom: 4 })
+            }
+
+            // 输入区由横向页签底栏承载层渲染，保持原高度占位
+            Column()
+              .width('100%')
+              .height(this.homeComposerBlockHeight())
+              .onAreaChange((_oldArea: Area, newArea: Area): void => {
+                // position 相对于滚动内容，滚动偏移仅由外层 translate 处理一次。
+                const nextY: number = homeComposerTopY(Number(newArea.position.y));
+                if (this.homeComposerY < 0) {
+                  this.homeComposerY = nextY;
+                } else if (Math.abs(nextY - this.homeComposerY) > 0.5) {
+                  this.getUIContext().animateTo({ duration: 240, curve: Curve.FastOutSlowIn }, (): void => {
+                    this.homeComposerY = nextY;
+                  });
+                }
+              })
+
+            if (this.launchUrl.length === 0) {
+              this.HomeBootStatusCard()
+            }
+
+            this.StatusHint()
+
+            if (this.snap.pending.length > 0 || this.runningSessions().length > 0) {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                    .fontSize(19)
+                    .fontColor([Light.ICON])
+                }
+                .width(40)
+                .height(40)
+                .borderRadius(13)
+                .backgroundColor(Light.TILE_BG)
+                .border({ width: 0.5, color: Light.TILE_BORDER })
+                Column({ space: 3 }) {
+                  Text(this.snap.pending.length > 0 ? `有 ${this.snap.pending.length} 项待处理` : `${this.runningSessions().length} 个会话运行中`)
+                    .fontSize(15)
+                    .fontWeight(500)
+                    .fontColor(Light.TEXT)
+                  Text('点按查看任务进度并处理审批')
+                    .fontSize(12)
+                    .fontColor(Light.TEXT_SECONDARY)
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_right'))
+                  .fontSize(12)
+                  .fontColor([Light.TEXT_TERTIARY])
+              }
+              .width('100%')
+              .padding(14)
+              .borderRadius(RADIUS_CARD)
+              .backgroundColor(Light.CARD_STRONG)
+              .border({ width: 0.5, color: Light.CARD_BORDER })
+              .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
+              .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
+              .onClick(() => {
+                this.switchTab(TAB_TASKS);
+              })
+            }
+
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Center)
-          .padding({ top: 100, bottom: 4 })
+          .padding({ left: 16, right: 16, top: 18 + this.topInset, bottom: 132 + this.bottomInset })
         }
-
-        // 输入区由横向页签底栏承载层渲染，保持原高度占位
-        Column()
-          .width('100%')
-          .height(this.homeComposerBlockHeight())
-          .onAreaChange((_oldArea: Area, newArea: Area): void => {
-            // position 相对于滚动内容，滚动偏移仅由外层 translate 处理一次。
-            const nextY: number = homeComposerTopY(Number(newArea.position.y));
-            if (this.homeComposerY < 0) {
-              this.homeComposerY = nextY;
-            } else if (Math.abs(nextY - this.homeComposerY) > 0.5) {
-              this.getUIContext().animateTo({ duration: 240, curve: Curve.FastOutSlowIn }, (): void => {
-                this.homeComposerY = nextY;
-              });
-            }
-          })
-
-        if (this.launchUrl.length === 0) {
-          this.HomeBootStatusCard()
-        }
-
-        this.StatusHint()
-
-        if (this.snap.pending.length > 0 || this.runningSessions().length > 0) {
-          Row({ space: 12 }) {
-            Stack({ alignContent: Alignment.Center }) {
-              SymbolGlyph($r('sys.symbol.checkmark_circle'))
-                .fontSize(19)
-                .fontColor([Light.ICON])
-            }
-            .width(40)
-            .height(40)
-            .borderRadius(13)
-            .backgroundColor(Light.TILE_BG)
-            .border({ width: 0.5, color: Light.TILE_BORDER })
-            Column({ space: 3 }) {
-              Text(this.snap.pending.length > 0 ? `有 ${this.snap.pending.length} 项待处理` : `${this.runningSessions().length} 个会话运行中`)
-                .fontSize(15)
-                .fontWeight(500)
-                .fontColor(Light.TEXT)
-              Text('点按查看任务进度并处理审批')
-                .fontSize(12)
-                .fontColor(Light.TEXT_SECONDARY)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.chevron_right'))
-              .fontSize(12)
-              .fontColor([Light.TEXT_TERTIARY])
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .clip(false)
+        .align(Alignment.TopStart)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        .scrollBar(BarState.Off)
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
+        .onDidScroll((_xOffset: number, _yOffset: number): void => {
+          const current: number = this.homeScroller.currentOffset().yOffset;
+          const scrolled: boolean = current > 6;
+          if (scrolled !== this.homeScrolled) {
+            this.homeScrolled = scrolled;
           }
-          .width('100%')
-          .padding(14)
-          .borderRadius(RADIUS_CARD)
-          .backgroundColor(Light.CARD_STRONG)
-          .border({ width: 0.5, color: Light.CARD_BORDER })
-          .shadow({ radius: 18, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 6 })
-          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
-          .onClick(() => {
-            this.switchTab(TAB_TASKS);
-          })
-        }
-
+          if (Math.abs(current - this.homeScrollY) > 0.25) {
+            this.homeScrollY = current;
+          }
+        })
+        this.HomeComposerOverlay()
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 18, bottom: 132 })
+      .width(LayoutPolicy.matchParent)
+      .height(LayoutPolicy.matchParent)
+      .clip(false)
     }
-    .width('100%')
-    .height('100%')
-    .align(Alignment.TopStart)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
-    .scrollBar(BarState.Off)
-    .onScroll((_xOffset: number, yOffset: number): void => {
-      const scrolled: boolean = yOffset > 6;
-      if (scrolled !== this.homeScrolled) {
-        this.homeScrolled = scrolled;
-      }
-      const current: number = this.homeScroller.currentOffset().yOffset;
-      if (Math.abs(current - this.homeScrollY) > 0.25) {
-        this.homeScrollY = current;
-      }
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavigationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: true,
+      enableComponentSafeArea: false,
+      style: this.immersiveTitleBarStyle(),
+      content: { divider: { showType: DividerShowType.OFF } }
     })
-    if (this.homeScrolled) {
-      this.TopGlassOverlay()
-    }
-    this.HomeComposerOverlay()
-    }
-    .width('100%')
-    .height('100%')
+    .bindToScrollable([this.homeScroller])
+    .backgroundColor(Color.Transparent)
   }
 
   // ───────────────────────── 会话列表 ─────────────────────────
@@ -9146,7 +9350,8 @@ export struct MobileShell {
       })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 6 + SESSIONS_HEADER_SHADOW_ROOM, bottom: 6 + SESSIONS_HEADER_SHADOW_ROOM })
+    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
+    .clip(false)
     .alignItems(VerticalAlign.Center)
   }
 
@@ -9157,6 +9362,7 @@ export struct MobileShell {
     }
     .width('100%')
     .height('100%')
+    .clip(false)
     .justifyContent(FlexAlign.Center)
   }
   private archiveSnackBarInstance(): HdsSnackBar {
@@ -9192,17 +9398,28 @@ export struct MobileShell {
   private async archiveSessionFromList(item: SessionListItem): Promise<void> {
     const sid: string = item.id;
     const title: string = sessionTitle(item);
+    this.folderLightHaptic();
+    let applied: boolean = false;
     const applyOptimisticHide = (): void => {
-      this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
-      if (this.pendingArchivedIds.indexOf(sid) < 0) {
-        this.pendingArchivedIds = this.pendingArchivedIds.concat([sid]);
+      if (applied) {
+        return;
       }
-      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+      applied = true;
+      this.runSessionSpring((): void => {
+        this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+        if (this.pendingArchivedIds.indexOf(sid) < 0) {
+          this.pendingArchivedIds = this.pendingArchivedIds.concat([sid]);
+        }
+        this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+      });
     };
     this.sessionsScroller.closeAllSwipeActions({ onFinish: applyOptimisticHide });
     setTimeout(applyOptimisticHide, 200);
     const note: ActionNotice = await this.hub.archiveSession(sid);
     if (note.code === 'session.archived') {
+      this.snap = this.hub.snapshot();
+      this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
+      this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
       this.showArchiveUndoToast(sid, title);
     } else {
       this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
@@ -9236,19 +9453,115 @@ export struct MobileShell {
       this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
     });
   }
-  private sessionSwipeAction(item: SessionListItem): SwipeActionOptions {
-    if (this.showArchived) {
-      return {};
+  private folderLightHaptic(): void {
+    try {
+      const effect: vibrator.VibratePreset = {
+        type: 'preset',
+        effectId: vibrator.HapticFeedback.EFFECT_SOFT
+      };
+      vibrator.startVibration(effect, { usage: 'touch' }).catch((_err: Object): void => {});
+    } catch (_err) {
+      /* 无振动能力或单测环境静默跳过 */
     }
+  }
+
+  private runSessionSpring(fn: () => void): void {
+    try {
+      const ui = this.getUIContext();
+      if (ui !== undefined) {
+        ui.animateTo({ curve: curves.springMotion(0.34, 0.90) }, fn);
+        return;
+      }
+    } catch (_err) {
+      /* 离屏或单测环境直接执行 */
+    }
+    fn();
+  }
+
+  private async togglePinSession(item: SessionListItem): Promise<void> {
+    const sid: string = item.id;
+    if (sid.length === 0) {
+      return;
+    }
+    const currentlyPinned: boolean = this.isSessionPinned(sid);
+    this.folderLightHaptic();
+    let applied: boolean = false;
+    const applyOptimistic = (): void => {
+      if (applied) {
+        return;
+      }
+      applied = true;
+      this.runSessionSpring((): void => {
+        if (currentlyPinned) {
+          this.pendingPinnedIds = this.pendingPinnedIds.filter((id: string): boolean => id !== sid);
+          if (this.pendingUnpinnedIds.indexOf(sid) < 0) {
+            this.pendingUnpinnedIds = this.pendingUnpinnedIds.concat([sid]);
+          }
+        } else {
+          this.pendingUnpinnedIds = this.pendingUnpinnedIds.filter((id: string): boolean => id !== sid);
+          this.pendingPinnedIds = [sid].concat(
+            this.pendingPinnedIds.filter((id: string): boolean => id !== sid)
+          );
+        }
+        this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+      });
+    };
+    this.sessionsScroller.closeAllSwipeActions({ onFinish: applyOptimistic });
+    setTimeout(applyOptimistic, 200);
+    const note: ActionNotice = currentlyPinned
+      ? await this.hub.unpinSession(sid)
+      : await this.hub.pinSession(sid);
+    const expectedCode: string = currentlyPinned ? 'session.unpinned' : 'session.pinned';
+    if (note.code === expectedCode) {
+      this.snap = this.hub.snapshot();
+    } else {
+      const reason: string = note.params['reason'] ?? note.code;
+      this.notice = `${currentlyPinned ? '取消置顶' : '置顶'}失败：${reason}`;
+    }
+    this.pendingPinnedIds = this.pendingPinnedIds.filter((id: string): boolean => id !== sid);
+    this.pendingUnpinnedIds = this.pendingUnpinnedIds.filter((id: string): boolean => id !== sid);
+    this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+  }
+
+  private async unarchiveSessionFromList(item: SessionListItem): Promise<void> {
+    const sid: string = item.id;
+    if (sid.length === 0) {
+      return;
+    }
+    this.folderLightHaptic();
+    let applied: boolean = false;
+    const applyOptimistic = (): void => {
+      if (applied) {
+        return;
+      }
+      applied = true;
+      this.runSessionSpring((): void => {
+        this.pendingArchivedIds = this.pendingArchivedIds.filter((id: string): boolean => id !== sid);
+        if (this.pendingUnarchivedIds.indexOf(sid) < 0) {
+          this.pendingUnarchivedIds = this.pendingUnarchivedIds.concat([sid]);
+        }
+        this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+      });
+    };
+    this.sessionsScroller.closeAllSwipeActions({ onFinish: applyOptimistic });
+    setTimeout(applyOptimistic, 200);
+    const note: ActionNotice = await this.hub.unarchiveSession(sid);
+    if (note.code === 'session.unarchived') {
+      this.snap = this.hub.snapshot();
+    } else {
+      const reason: string = note.params['reason'] ?? note.code;
+      this.notice = `恢复失败：${reason}`;
+    }
+    this.pendingUnarchivedIds = this.pendingUnarchivedIds.filter((id: string): boolean => id !== sid);
+    this.rebuildGroups(this.snap.sessions, this.snap.archivedSessionIds);
+  }
+
+  private sessionSwipeAction(item: SessionListItem): SwipeActionOptions {
     return {
       end: {
         builder: (): void => {
-          this.SessionArchiveAction(item);
-        },
-        onAction: (): void => {
-          this.archiveSessionFromList(item).catch((_err: Object): void => {});
-        },
-        actionAreaDistance: 76
+          this.SessionSwipeActions(item);
+        }
       }
     };
   }
@@ -9258,54 +9571,144 @@ export struct MobileShell {
     return `${scope}:${group.cwd.length > 0 ? group.cwd : '__default__'}`;
   }
 
+  private groupLimitByKey(key: string): number {
+    const limits: SessionGroupLimit[] = this.groupLimits || [];
+    for (let i: number = 0; i < limits.length; i++) {
+      if (limits[i].key === key) {
+        return limits[i].limit;
+      }
+    }
+    return SESSION_PAGE_SIZE;
+  }
+
+  private groupLimitOf(group: SessionGroup): number {
+    return this.groupLimitByKey(this.sessionGroupKey(group));
+  }
+
+  private groupPageOf(group: SessionGroup): SessionGroupPage {
+    return sessionGroupPage(group.sessions.length, this.groupLimitOf(group));
+  }
+
+  private groupHasFooter(group: SessionGroup): boolean {
+    return sessionGroupHasFooter(this.groupPageOf(group));
+  }
+
+  private groupHasRunningSession(group: SessionGroup): boolean {
+    for (let i: number = 0; i < group.sessions.length; i++) {
+      if (group.sessions[i].running) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private isGroupCollapsed(group: SessionGroup): boolean {
     return this.collapsedGroupKeys.indexOf(this.sessionGroupKey(group)) >= 0;
   }
 
-  private toggleGroupCollapsed(group: SessionGroup): void {
+  private expandSessionGroup(group: SessionGroup, action: SessionGroupPageAction): void {
+    this.folderLightHaptic();
     const key: string = this.sessionGroupKey(group);
-    if (this.collapsedGroupKeys.indexOf(key) >= 0) {
-      this.collapsedGroupKeys = this.collapsedGroupKeys.filter((k: string): boolean => k !== key);
-    } else {
-      this.collapsedGroupKeys = this.collapsedGroupKeys.concat([key]);
+    const current: number = this.groupLimitByKey(key);
+    const nextLimit: number = sessionGroupNextLimit(group.sessions.length, current, action);
+    const nextPage: SessionGroupPage = sessionGroupPage(group.sessions.length, nextLimit);
+    const nextVisible: SessionListItem[] = group.sessions.slice(0, nextPage.visible);
+    this.runSessionSpring((): void => {
+      const limits: SessionGroupLimit[] = this.groupLimits || [];
+      this.groupLimits = limits.filter((g: SessionGroupLimit): boolean => g.key !== key)
+        .concat([{ key: key, limit: nextLimit }]);
+      group.rows.syncPagedTail(nextVisible);
+    });
+  }
+
+  private toggleGroupCollapsed(group: SessionGroup): void {
+    this.folderLightHaptic();
+    if (this.sessionsScroller !== undefined) {
+      try {
+        this.sessionsScroller.closeAllSwipeActions();
+      } catch (_err) {}
     }
-    // 折叠状态参与分组懒加载键，主动刷新可见分组只重建被切换的那一组。
-    this.sessionGroupSource.setData(this.showArchived ? this.archivedGroups : this.sessionGroups);
+    const key: string = this.sessionGroupKey(group);
+    const collapsing: boolean = this.collapsedGroupKeys.indexOf(key) < 0;
+    this.runSessionSpring((): void => {
+      if (collapsing) {
+        this.collapsedGroupKeys = this.collapsedGroupKeys.concat([key]);
+        const limits: SessionGroupLimit[] = this.groupLimits || [];
+        if (limits.some((g: SessionGroupLimit): boolean => g.key === key)) {
+          this.groupLimits = limits.filter((g: SessionGroupLimit): boolean => g.key !== key);
+          const resetPage: SessionGroupPage = sessionGroupPage(group.sessions.length, SESSION_PAGE_SIZE);
+          group.rows.setData(group.sessions.slice(0, resetPage.visible));
+        }
+      } else {
+        this.collapsedGroupKeys = this.collapsedGroupKeys.filter((k: string): boolean => k !== key);
+      }
+    });
+  }
+
+  /** 分组卡片内相邻子行之间的固定细线（挂在 ListItem.overlay 上，左滑行内容时细线不动）。 */
+  @Builder
+  SessionRowDivider() {
+    Divider()
+      .strokeWidth(0.5)
+      .color(Light.DIVIDER)
+      .width('100%')
+      .padding({ left: 16, right: 16 })
   }
 
   @Builder
   SessionGroupHeader(group: SessionGroup) {
-    Row({ space: 8 }) {
-      SymbolGlyph($r('sys.symbol.folder'))
-        .fontSize(14)
-        .fontColor([Light.ACCENT])
+    Row({ space: 10 }) {
+      Stack({ alignContent: Alignment.Center }) {
+        SymbolGlyph($r('sys.symbol.folder_fill'))
+          .fontSize(14)
+          .fontColor([Light.ACCENT])
+      }
+      .width(28)
+      .height(28)
+      .borderRadius(9)
+      .backgroundColor(Light.ACCENT_SOFT)
+      .flexShrink(0)
+
       Text(group.label)
-        .fontSize(13)
+        .fontSize(15)
         .fontWeight(600)
-        .letterSpacing(0.2)
+        .letterSpacing(0.1)
         .fontColor(Light.TEXT)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .ellipsisMode(EllipsisMode.CENTER)
         .layoutWeight(1)
+
+      if (this.isGroupCollapsed(group) && this.groupHasRunningSession(group)) {
+        LoadingProgress()
+          .width(14)
+          .height(14)
+          .color(Light.ACCENT)
+          .flexShrink(0)
+      }
+
       Text(`${group.sessions.length}`)
         .fontSize(12)
         .fontWeight(500)
         .fontColor(Light.TEXT_SECONDARY)
+        .fontFeature('"tnum" on')
         .padding({ left: 7, right: 7, top: 2, bottom: 2 })
         .borderRadius(9)
-        .backgroundColor(this.nativeDark ? '#24FFFFFF' : '#12000000')
+        .backgroundColor(Light.TILE_BG)
+        .flexShrink(0)
+
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(12)
         .fontWeight(FontWeight.Bold)
         .fontColor([Light.TEXT_TERTIARY])
         .rotate({ angle: this.isGroupCollapsed(group) ? 0 : 90 })
-        .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+        .animation({ curve: curves.springMotion(0.32, 0.92) })
+        .flexShrink(0)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-    .borderRadius(RADIUS_PILL)
-    .backgroundColor(Light.BG)
-    .systemMaterial(tintedMaterial('thin', true, this.nativeDark ? '#B3000000' : '#CCFFFFFF', false))
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .backgroundColor(Color.Transparent)
     .alignItems(VerticalAlign.Center)
     .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_ROW })
     .accessibilityText(`${group.label}，${group.sessions.length} 个会话，${this.isGroupCollapsed(group) ? '已折叠' : '已展开'}`)
@@ -9314,26 +9717,132 @@ export struct MobileShell {
     })
   }
 
+  /** 分组底部展开/收起条：对齐随行鸭，支持再显示 5 条、少显示 5 条、展开全部与收起。 */
   @Builder
-  SessionArchiveAction(item: SessionListItem) {
-    Row({ space: 5 }) {
-      SymbolGlyph($r('sys.symbol.archivebox'))
-        .fontSize(16)
-        .fontColor([Light.ON_ACCENT])
-      Text('归档')
-        .fontSize(13)
-        .fontWeight(600)
-        .fontColor(Light.ON_ACCENT)
+  SessionGroupFooterRow(group: SessionGroup) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) }
+    }) {
+      if (this.groupPageOf(group).remaining > 0) {
+        Button(sessionGroupMoreLabel(this.groupPageOf(group).remaining), { type: ButtonType.Capsule })
+          .fontSize(12)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+          .backgroundColor(Light.TILE_BG)
+          .height(30)
+          .padding({ left: 12, right: 12 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+          .onClick(() => {
+            this.expandSessionGroup(group, 'more');
+          })
+      }
+      if (sessionGroupCanShowLess(this.groupPageOf(group))) {
+        Button(sessionGroupLessLabel(this.groupPageOf(group).visible), { type: ButtonType.Capsule })
+          .fontSize(12)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+          .backgroundColor(Light.TILE_BG)
+          .height(30)
+          .padding({ left: 12, right: 12 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+          .onClick(() => {
+            this.expandSessionGroup(group, 'less');
+          })
+      }
+      if (this.groupPageOf(group).remaining > 0) {
+        Button('展开全部', { type: ButtonType.Capsule })
+          .fontSize(12)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+          .backgroundColor(Light.TILE_BG)
+          .height(30)
+          .padding({ left: 12, right: 12 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+          .onClick(() => {
+            this.expandSessionGroup(group, 'all');
+          })
+      } else {
+        Button('收起', { type: ButtonType.Capsule })
+          .fontSize(12)
+          .fontWeight(500)
+          .fontColor(Light.TEXT_SECONDARY)
+          .backgroundColor(Light.TILE_BG)
+          .height(30)
+          .padding({ left: 12, right: 12 })
+          .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+          .onClick(() => {
+            this.expandSessionGroup(group, 'reset');
+          })
+      }
     }
-    .width(76)
-    .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .borderRadius(RADIUS_CARD)
-    .backgroundColor(Light.ACCENT)
-    .alignItems(VerticalAlign.Center)
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+    .backgroundColor(Light.SURFACE)
+  }
+
+  /** 左滑菜单单个圆形功能按钮（40×40vp，垂直居中，与行内容和屏幕边界保持对称留白）。 */
+  @Builder
+  SessionSwipeButton(icon: Resource, label: string, bg: string, fg: string, bordered: boolean, onTap: () => void) {
+    Stack({ alignContent: Alignment.Center }) {
+      SymbolGlyph(icon)
+        .fontSize(18)
+        .fontColor([fg])
+    }
+    .width(40)
+    .height(40)
+    .borderRadius(20)
+    .backgroundColor(bg)
+    .border(bordered ? { width: 0.5, color: Light.TILE_BORDER } : { width: 0, color: Color.Transparent })
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: PRESS_SCALE_SMALL })
+    .accessibilityText(label)
     .onClick(() => {
-      this.archiveSessionFromList(item).catch((_err: Object): void => {});
+      onTap();
     })
+  }
+
+  /** 从右往左滑菜单：置顶/取消置顶、归档/恢复；左右与按钮间距均对齐卡片边距（16vp）。 */
+  @Builder
+  SessionSwipeActions(item: SessionListItem) {
+    Row({ space: 16 }) {
+      if (!this.showArchived) {
+        this.SessionSwipeButton(
+          this.isSessionPinned(item.id) ? $r('sys.symbol.pin_slash') : $r('sys.symbol.pin'),
+          this.isSessionPinned(item.id) ? '取消置顶' : '置顶',
+          this.isSessionPinned(item.id) ? Light.ACCENT_SOFT : Light.TILE_BG,
+          this.isSessionPinned(item.id) ? Light.ACCENT : Light.ICON,
+          true,
+          (): void => {
+            this.togglePinSession(item).catch((_err: Object): void => {});
+          }
+        )
+        this.SessionSwipeButton(
+          $r('sys.symbol.archivebox'),
+          '归档',
+          Light.ACCENT,
+          Light.ON_ACCENT,
+          false,
+          (): void => {
+            this.archiveSessionFromList(item).catch((_err: Object): void => {});
+          }
+        )
+      } else {
+        this.SessionSwipeButton(
+          $r('sys.symbol.arrow_counterclockwise'),
+          '恢复会话',
+          Light.ACCENT,
+          Light.ON_ACCENT,
+          false,
+          (): void => {
+            this.unarchiveSessionFromList(item).catch((_err: Object): void => {});
+          }
+        )
+      }
+    }
+    .height('100%')
+    .padding({ left: 16, right: 16 })
+    .alignItems(VerticalAlign.Center)
   }
 
   /** 会话页空态卡：直接读 @State（全局 @Builder 按值传参不会随状态变化重绘）。 */
@@ -9371,76 +9880,98 @@ export struct MobileShell {
 
   @Builder
   SessionsTab() {
-    Stack({ alignContent: Alignment.TopStart }) {
-    if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
-      Scroll(this.sessionsScroller) {
-        Column({ space: 12 }) {
-          this.StatusHint()
-          if (this.sessionSearching()) {
-            EmptyCard($r('sys.symbol.magnifyingglass'), '没有匹配的会话',
-              '换个关键词试试，或清空搜索查看全部会话。')
-          } else {
-            this.SessionsEmptyCard()
-          }
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 78, bottom: 110 })
-      }
-      .width('100%')
-      .height('100%')
-      .align(Alignment.TopStart)
-      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
-      .scrollBar(BarState.Off)
-    } else {
-      List({ space: 10, scroller: this.sessionsScroller }) {
-        if (this.notice.length > 0) {
-          ListItem() {
+    HdsNavigation() {
+      if ((this.showArchived ? this.archivedGroups : this.sessionGroups).length === 0) {
+        Scroll(this.sessionsScroller) {
+          Column({ space: 12 }) {
             this.StatusHint()
-          }
-        }
-        LazyForEach(this.sessionGroupSource, (group: SessionGroup) => {
-          ListItemGroup({ header: this.SessionGroupHeader(group) }) {
-            if (!this.isGroupCollapsed(group)) {
-              LazyForEach(group.rows, (item: SessionListItem, index: number) => {
-                ListItem() {
-                  this.SessionCompactRow(item, index === 0, index === group.sessions.length - 1)
-                }
-                .swipeAction(this.sessionSwipeAction(item))
-              }, (item: SessionListItem, index: number) => this.sessionItemLazyKey(item, index, group.sessions.length))
+            if (this.sessionSearching()) {
+              EmptyCard($r('sys.symbol.magnifyingglass'), '没有匹配的会话',
+                '换个关键词试试，或清空搜索查看全部会话。')
+            } else {
+              this.SessionsEmptyCard()
             }
           }
-        }, (group: SessionGroup) => this.sessionGroupLazyKey(group))
-      }
-      .width('100%')
-      .height('100%')
-      .padding({ left: 16, right: 16 })
-      .cachedCount(3)
-      // 用 contentStart/EndOffset 预留悬浮控件空间，避免 padding 收缩绘制区把内容裁在 HdsTabs 上方
-      .contentStartOffset(78)
-      .contentEndOffset(110)
-      .sticky(StickyStyle.Header)
-      .onScrollStart((): void => { this.cancelSessionPressPrefetch(); })
-      .edgeEffect(EdgeEffect.Spring)
-      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
-      .scrollBar(BarState.Off)
-    }
-      HdsTabs() {
-        TabContent() {
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 12, bottom: 110 + this.bottomInset })
         }
-        .tabBar(this.SessionsHeaderTabBar())
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .clip(false)
+        .align(Alignment.TopStart)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        .scrollBar(BarState.Off)
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
+      } else {
+        List({ space: 12, scroller: this.sessionsScroller }) {
+          if (this.notice.length > 0) {
+            ListItem() {
+              this.StatusHint()
+            }
+          }
+          LazyForEach(this.sessionGroupSource, (group: SessionGroup) => {
+            ListItemGroup({ space: 0 }) {
+              ListItem() {
+                this.SessionGroupHeader(group)
+              }
+              if (!this.isGroupCollapsed(group) && group.sessions.length > 0) {
+                LazyForEach(group.rows, (item: SessionListItem) => {
+                  ListItem() {
+                    this.SessionCompactRow(item)
+                  }
+                  .clip(true)
+                  .overlay(this.SessionRowDivider(), { align: Alignment.Top })
+                  .transition(sessionFolderChildTransition())
+                  .swipeAction(this.sessionSwipeAction(item))
+                }, (item: SessionListItem) => this.sessionItemLazyKey(item))
+                if (this.groupHasFooter(group)) {
+                  ListItem() {
+                    this.SessionGroupFooterRow(group)
+                  }
+                  .clip(true)
+                  .overlay(this.SessionRowDivider(), { align: Alignment.Top })
+                  .transition(sessionFolderChildTransition())
+                }
+              }
+            }
+            .borderRadius(RADIUS_CARD)
+            .backgroundColor(Light.SURFACE)
+            .border({ width: 0.5, color: Light.BORDER })
+            .shadow({ radius: 14, color: Light.SHADOW_SOFT, offsetX: 0, offsetY: 4 })
+            .clip(true)
+          }, (group: SessionGroup) => this.sessionGroupLazyKey(group))
+        }
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .padding({ left: 16, right: 16 })
+        .cachedCount(3, true)
+        .clip(false)
+        .contentStartOffset(0)
+        .contentEndOffset(110 + this.bottomInset)
+        .onScrollStart((): void => { this.cancelSessionPressPrefetch(); })
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        .scrollBar(BarState.Off)
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
       }
-      .width('100%')
-      .height(56 + SESSIONS_HEADER_SHADOW_ROOM * 2)
-      .translate({ y: -SESSIONS_HEADER_SHADOW_ROOM })
-      .vertical(false)
-      .scrollable(false)
-      .barPosition(BarPosition.End)
-      .barHeight(56 + SESSIONS_HEADER_SHADOW_ROOM * 2)
-      .barBackgroundColor(Color.Transparent)
-      .barBackgroundBlurStyle(BlurStyle.NONE)
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavigationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: true,
+      enableComponentSafeArea: true,
+      style: this.immersiveTitleBarStyle(),
+      content: {
+        stackBuilder: (): void => { this.SessionsHeaderTabBar(); },
+        divider: { showType: DividerShowType.OFF }
+      }
+    })
+    .bindToScrollable([this.sessionsScroller])
+    .backgroundColor(Color.Transparent)
   }
 
   // ───────────────────────── 会话详情 ─────────────────────────
@@ -10579,36 +11110,13 @@ export struct MobileShell {
     .titleMode(HdsNavDestinationTitleMode.MINI)
     .bindToScrollable([this.detailScroller])
     .titleBar({
+      avoidLayoutSafeArea: true,
+      enableComponentSafeArea: true,
       content: this.detailTitleBarContent(),
-      style: {
-        scrollEffectOpts: {
-          enableScrollEffect: true,
-          scrollEffectType: ScrollEffectType.IMMERSIVE_GRADIENT_BLUR,
-          blurEffectiveStartOffset: LengthMetrics.vp(0),
-          blurEffectiveEndOffset: LengthMetrics.vp(24)
-        },
-        blurStrategy: BlurStrategy.ENABLE,
-        thermoCtrl: true,
-        originalStyle: {
-          backgroundStyle: {
-            backgroundColor: Color.Transparent,
-            maskExtraHeight: 0,
-            blurRadius: 0
-          }
-        },
-        scrollEffectStyle: {
-          backgroundStyle: {
-            backgroundColor: this.nativeDark ? '#99080A10' : '#ADFFFFFF',
-            maskExtraHeight: 0,
-            blurRadius: 24
-          }
-        },
-        systemMaterialEffect: {
-          materialType: hdsMaterial.MaterialType.IMMERSIVE,
-          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE
-        }
-      }
+      style: this.immersiveTitleBarStyle()
     })
+    .backgroundColor(this.nativeDark ? '#101010' : '#FFFFFF')
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
     .systemTransition(NavigationSystemTransitionType.DEFAULT)
     .onShown((): void => { this.onNeedLightChrome(); })
     .onBackPressed((): boolean => {
@@ -10624,106 +11132,116 @@ export struct MobileShell {
 
   @Builder
   ConversationView() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      // 独立不透明底色，避免转场透出上一页。
+    Stack({ alignContent: Alignment.Bottom }) {
+      // 消息流占满整页并开放顶部绘制，上滑内容直达状态栏由 HDS 标题栏渐变模糊；底部仅对列表容器加原生 linearGradientBlur。
       Stack({ alignContent: Alignment.TopStart }) {
-      if (this.snap.historyLoading === true && this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
-        LoadingProgress()
-          .width(26)
-          .height(26)
-          .color(Light.TEXT_TERTIARY)
-          .position({ x: '50%', y: '45%' })
-          .markAnchor({ x: '50%', y: '50%' })
-      } else if (this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
-        Column({ space: 12 }) {
-          Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph($r('sys.symbol.doc_text'))
-              .fontSize(28)
-              .fontColor([Light.ACCENT])
-          }
-          .width(64)
-          .height(64)
-          .borderRadius(RADIUS_CARD)
-          .backgroundColor(Light.ACCENT_SOFT)
-          Text('这个会话还没有消息')
-            .fontSize(16)
-            .fontWeight(600)
-            .fontColor(Light.TEXT)
-          Text('在下方输入任务开始对话。')
-            .fontSize(12)
-            .fontColor(Light.TEXT_SECONDARY)
-        }
-        .width('100%')
-        .height('100%')
-        .padding({ bottom: this.detailComposerContentHeight() })
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      } else {
-        List({ space: 14, scroller: this.detailScroller, initialIndex: this.conversationRowSource.totalCount() }) {
-          LazyForEach(this.conversationRowSource, (row: ConversationRow) => {
-            ListItem() {
-              this.ConversationRowItem(row)
+        if (this.snap.historyLoading === true && this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
+          LoadingProgress()
+            .width(26)
+            .height(26)
+            .color(Light.TEXT_TERTIARY)
+            .position({ x: '50%', y: '45%' })
+            .markAnchor({ x: '50%', y: '50%' })
+        } else if (this.snap.trajectory.length === 0 && this.pendingForSelected().length === 0) {
+          Column({ space: 12 }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.doc_text'))
+                .fontSize(28)
+                .fontColor([Light.ACCENT])
             }
-          }, (row: ConversationRow) => row.key)
-          // 底部输入浮层占位：用尾部留白项撑起滚动空间，避免 List padding 裁掉输入卡下方内容
-          ListItem() {
-            Column()
-              .width('100%')
-              .height(this.detailComposerContentHeight() + 12)
+            .width(64)
+            .height(64)
+            .borderRadius(RADIUS_CARD)
+            .backgroundColor(Light.ACCENT_SOFT)
+            Text('这个会话还没有消息')
+              .fontSize(16)
+              .fontWeight(600)
+              .fontColor(Light.TEXT)
+            Text('在下方输入任务开始对话。')
+              .fontSize(12)
+              .fontColor(Light.TEXT_SECONDARY)
           }
+          .width('100%')
+          .height('100%')
+          .padding({ bottom: this.detailComposerContentHeight() })
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          List({ space: 14, scroller: this.detailScroller, initialIndex: this.conversationRowSource.totalCount() }) {
+            LazyForEach(this.conversationRowSource, (row: ConversationRow) => {
+              ListItem() {
+                this.ConversationRowItem(row)
+              }
+            }, (row: ConversationRow) => row.key)
+            // 底部输入浮层占位：用尾部留白项撑起滚动空间，避免 List padding 裁掉输入卡下方内容
+            ListItem() {
+              Column()
+                .width('100%')
+                .height(this.detailComposerContentHeight() + 12)
+            }
+          }
+          .width(LayoutPolicy.matchParent)
+          .height(LayoutPolicy.matchParent)
+          // 顶部由 HDS 标题栏 enableComponentSafeArea 自动避让，列表保持 clip(false) 让内容穿入标题与状态栏模糊区
+          .padding({ left: 16, right: 16 })
+          .contentStartOffset(0)
+          .cachedCount(4, true)
+          .clip(false)
+          .maintainVisibleContentPosition(true)
+          .scrollBar(BarState.Auto)
+          .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
+          .onAreaChange((oldArea: Area, newArea: Area) => {
+            // RESIZE 会先缩短列表再通知键盘高度；仅手动滚动可以解除贴底。
+            if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) > 0 && Number(oldArea.height) !== Number(newArea.height)) {
+              this.scrollConversationToBottom();
+            }
+          })
+          .onScrollStop(() => {
+            this.detailScrolling = false;
+          })
+          .onScrollStart(() => {
+            this.detailScrolling = true;
+            this.detailScrollFrame = undefined;
+          })
+          .onScrollIndex((_start: number, end: number, _center: number) => {
+            const total: number = this.conversationRowSource.totalCount();
+            // 末尾还有一项输入浮层留白占位（下标为 total）
+            const atBottom: boolean = total <= 0 || end >= total;
+            if (atBottom !== this.detailAtBottom && (atBottom || this.detailScrolling)) {
+              this.detailAtBottom = atBottom;
+            }
+            if (atBottom && this.detailHasNew) {
+              this.detailHasNew = false;
+            }
+          })
         }
-        .width('100%')
-        .height('100%')
-        // 顶部始终由原有 HDS 标题栏处理；目标与计划纳入底部浮层的实测高度。
-        .padding({ left: 16, right: 16 })
-        .contentStartOffset(68)
-        .cachedCount(4)
-        .maintainVisibleContentPosition(true)
-        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(this.conversationFadeLength()) })
-        .scrollBar(BarState.Auto)
-        .onAreaChange((oldArea: Area, newArea: Area) => {
-          // RESIZE 会先缩短列表再通知键盘高度；仅手动滚动可以解除贴底。
-          if (this.detailAtBottom && !this.detailScrolling && Number(oldArea.height) > 0 && Number(oldArea.height) !== Number(newArea.height)) {
-            this.scrollConversationToBottom();
-          }
-        })
-        .onScrollStop(() => {
-          this.detailScrolling = false;
-        })
-        .onScrollStart(() => {
-          this.detailScrolling = true;
-          this.detailScrollFrame = undefined;
-        })
-        .onScrollIndex((_start: number, end: number, _center: number) => {
-          const total: number = this.conversationRowSource.totalCount();
-          // 末尾还有一项输入浮层留白占位（下标为 total）
-          const atBottom: boolean = total <= 0 || end >= total;
-          if (atBottom !== this.detailAtBottom && (atBottom || this.detailScrolling)) {
-            this.detailAtBottom = atBottom;
-          }
-          if (atBottom && this.detailHasNew) {
-            this.detailHasNew = false;
-          }
-        })
-
       }
+      .width(LayoutPolicy.matchParent)
+      .height(LayoutPolicy.matchParent)
+      .clip(false)
+      .linearGradientBlur(26, {
+        direction: GradientDirection.Bottom,
+        fractionStops: [
+          [0, this.conversationBottomFadeStart()],
+          [1, Math.min(0.99, this.conversationBottomFadeStart() + 56 / Math.max(1, this.detailViewportHeight))],
+          [1, 1]
+        ]
+      })
 
-      // 背后有高对比正文时只压低亮度，不再叠加第二层实时模糊。
-      Column()
-        .width('100%')
-        .height(80)
-        .linearGradient({
-          angle: 180,
-          colors: [
-            [this.nativeDark ? '#AA090B11' : '#C7F6F8FF', 0],
-            [this.nativeDark ? '#BF090B11' : '#CCF6F8FF', 0.63],
-            [this.nativeDark ? '#00090B11' : '#00F6F8FF', 1]
-          ]
-        })
-        .hitTestBehavior(HitTestMode.None)
+      // 底部不拦截触摸的页面底色渐隐：只覆盖输入框下方区域，不削弱顶部 HDS 沉浸模糊。
+      Stack() {
+        Column().width('100%').height('100%').backgroundColor(this.nativeDark ? '#101010' : '#FFFFFF')
+        Column().width('100%').height('100%')
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [[Color.Transparent, 0], [Color.White, 0.72], [Color.White, 1]]
+          })
+          .blendMode(BlendMode.DST_IN)
       }
       .width('100%')
-      .height('100%')
+      .height(this.conversationFadeLength() + 18)
+      .blendMode(BlendMode.SRC_OVER, BlendApplyType.OFFSCREEN)
+      .hitTestBehavior(HitTestMode.None)
 
       // 底部输入浮层：覆盖在列表上方，让消息内容延伸到输入卡下方
       Column() {
@@ -10852,9 +11370,16 @@ export struct MobileShell {
     .alignItems(HorizontalAlign.Center)
     .hitTestBehavior(HitTestMode.Transparent)
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
     .backgroundColor(this.nativeDark ? '#101010' : '#FFFFFF')
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      const nextHeight: number = Number(newArea.height);
+      if (nextHeight > 0 && Math.abs(nextHeight - this.detailViewportHeight) > 0.5) {
+        this.detailViewportHeight = nextHeight;
+      }
+    })
   }
 
   /** 朗读文本预处理：剥离 Markdown 标记与代码块，避免读出符号。 */
@@ -11059,138 +11584,150 @@ export struct MobileShell {
   /** 任务页：无会话时只展示空态图标与描述；有任务时展示分区计数与关键行信息。 */
   @Builder
   TasksTab() {
-    Stack({ alignContent: Alignment.TopStart }) {
-    if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
-      Column({ space: 14 }) {
-        SymbolGlyph($r('sys.symbol.doc_text'))
-          .fontSize(72)
-          .fontColor([Light.TEXT_TERTIARY])
-        Text('无运行中会话、子智能体')
-          .fontSize(14)
-          .fontColor(Light.TEXT_SECONDARY)
-      }
-      .width('100%')
-      .height('100%')
-      .padding({ left: 24, right: 24, bottom: 96 })
-      .alignItems(HorizontalAlign.Center)
-      .justifyContent(FlexAlign.Center)
-    } else {
-    List({ scroller: this.tasksScroller }) {
-      if (this.notice.length > 0) {
-        ListItem() {
-          Column() {
-            this.StatusHint()
-          }
-          .width('100%')
-          .padding({ bottom: 14 })
+    HdsNavigation() {
+      if (this.taskRunningCount === 0 && this.taskSubagentRowCount === 0) {
+        Column({ space: 14 }) {
+          SymbolGlyph($r('sys.symbol.doc_text'))
+            .fontSize(72)
+            .fontColor([Light.TEXT_TERTIARY])
+          Text('无运行中会话、子智能体')
+            .fontSize(14)
+            .fontColor(Light.TEXT_SECONDARY)
         }
-      }
-        ListItem() {
-          Column() {
-            this.TaskSectionHeader('run')
-          }
-          .width('100%')
-          .padding({ bottom: 14 })
-        }
-        if (this.taskRunningCount === 0) {
-          ListItem() {
-            Text('暂无运行中的会话')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .width('100%')
-              .padding({ left: 4, bottom: 14 })
-          }
-        } else {
-          LazyForEach(this.taskRunSource, (row: TaskRow) => {
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .padding({ left: 24, right: 24, bottom: 96 + this.bottomInset })
+        .alignItems(HorizontalAlign.Center)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        List({ scroller: this.tasksScroller }) {
+          if (this.notice.length > 0) {
             ListItem() {
               Column() {
-                this.TaskSessionRow(row, 'run')
+                this.StatusHint()
               }
               .width('100%')
-              .padding({ bottom: row.gapAfter })
+              .padding({ bottom: 14 })
             }
-          }, (row: TaskRow) => row.key)
-        }
-        ListItem() {
-          Column() {
-            this.TaskSectionHeader('sub')
           }
-          .width('100%')
-          .padding({ bottom: 14 })
-        }
-        if (this.taskSubagentRowCount === 0) {
           ListItem() {
-            Text('暂无活跃的子智能体')
-              .fontSize(12)
-              .fontColor(Light.TEXT_SECONDARY)
-              .width('100%')
-              .padding({ left: 4, bottom: 14 })
+            Column() {
+              this.TaskSectionHeader('run')
+            }
+            .width('100%')
+            .padding({ bottom: 14 })
           }
-        } else {
-          if (this.taskSubagentListCount > 0) {
-            LazyForEach(this.taskSubSource, (row: TaskRow) => {
+          if (this.taskRunningCount === 0) {
+            ListItem() {
+              Text('暂无运行中的会话')
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+                .width('100%')
+                .padding({ left: 4, bottom: 14 })
+            }
+          } else {
+            LazyForEach(this.taskRunSource, (row: TaskRow) => {
               ListItem() {
                 Column() {
-                  this.TaskSessionRow(row, 'sub')
+                  this.TaskSessionRow(row, 'run')
                 }
                 .width('100%')
                 .padding({ bottom: row.gapAfter })
               }
             }, (row: TaskRow) => row.key)
           }
-          if (this.taskTrajectoryCount > 0) {
-            ListItem() {
-              Column() {
-                Row({ space: 6 }) {
-                  Text('当前会话')
-                    .fontSize(12)
-                    .fontWeight(500)
-                    .fontColor(Light.TEXT_SECONDARY)
-                  Blank()
-                  Text('运行中')
-                    .fontSize(12)
-                    .fontColor(Light.SUCCESS)
-                }
-                .width('100%')
-                .padding({ left: 4, right: 4 })
-                .alignItems(VerticalAlign.Center)
-              }
-              .width('100%')
-              .padding({ bottom: 8 })
+          ListItem() {
+            Column() {
+              this.TaskSectionHeader('sub')
             }
-            LazyForEach(this.taskTrajSource, (row: TaskRow) => {
+            .width('100%')
+            .padding({ bottom: 14 })
+          }
+          if (this.taskSubagentRowCount === 0) {
+            ListItem() {
+              Text('暂无活跃的子智能体')
+                .fontSize(12)
+                .fontColor(Light.TEXT_SECONDARY)
+                .width('100%')
+                .padding({ left: 4, bottom: 14 })
+            }
+          } else {
+            if (this.taskSubagentListCount > 0) {
+              LazyForEach(this.taskSubSource, (row: TaskRow) => {
+                ListItem() {
+                  Column() {
+                    this.TaskSessionRow(row, 'sub')
+                  }
+                  .width('100%')
+                  .padding({ bottom: row.gapAfter })
+                }
+              }, (row: TaskRow) => row.key)
+            }
+            if (this.taskTrajectoryCount > 0) {
               ListItem() {
                 Column() {
-                  this.TaskTrajectoryRow(row)
+                  Row({ space: 6 }) {
+                    Text('当前会话')
+                      .fontSize(12)
+                      .fontWeight(500)
+                      .fontColor(Light.TEXT_SECONDARY)
+                    Blank()
+                    Text('运行中')
+                      .fontSize(12)
+                      .fontColor(Light.SUCCESS)
+                  }
+                  .width('100%')
+                  .padding({ left: 4, right: 4 })
+                  .alignItems(VerticalAlign.Center)
                 }
                 .width('100%')
-                .padding({ bottom: row.gapAfter })
+                .padding({ bottom: 8 })
               }
-            }, (row: TaskRow) => row.key)
+              LazyForEach(this.taskTrajSource, (row: TaskRow) => {
+                ListItem() {
+                  Column() {
+                    this.TaskTrajectoryRow(row)
+                  }
+                  .width('100%')
+                  .padding({ bottom: row.gapAfter })
+                }
+              }, (row: TaskRow) => row.key)
+            }
           }
         }
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .padding({ left: 16, right: 16 })
+        .contentStartOffset(0)
+        .contentEndOffset(110 + this.bottomInset)
+        .clip(false)
+        .cachedCount(4, true)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+        .scrollBar(BarState.Off)
+        .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
+        .onDidScroll((_offset: number, _state: ScrollState): void => {
+          const scrolled: boolean = this.tasksScroller.currentOffset().yOffset > 6;
+          if (scrolled !== this.tasksScrolled) {
+            this.tasksScrolled = scrolled;
+          }
+        })
       }
-    .width('100%')
-    .height('100%')
-    .padding({ left: 16, right: 16 })
-    .contentStartOffset(16)
-    .contentEndOffset(110)
-    .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
-    .scrollBar(BarState.Off)
-    .cachedCount(4)
-    .onDidScroll((_offset: number, _state: ScrollState): void => {
-      const scrolled: boolean = this.tasksScroller.currentOffset().yOffset > 6;
-      if (scrolled !== this.tasksScrolled) {
-        this.tasksScrolled = scrolled;
-      }
+    }
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavigationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: true,
+      enableComponentSafeArea: true,
+      style: this.immersiveTitleBarStyle(),
+      content: { title: { mainTitle: '任务' }, divider: { showType: DividerShowType.OFF } }
     })
-    if (this.tasksScrolled) {
-      this.TopGlassOverlay()
-    }
-    }
-    }
-    .width('100%')
-    .height('100%')
+    .bindToScrollable([this.tasksScroller])
+    .backgroundColor(Color.Transparent)
     .onAppear(() => {
       this.hub.refreshSessions().catch((_err: Object): void => {});
     })
@@ -12205,7 +12742,7 @@ export struct MobileShell {
 
   @Builder
   MeTab() {
-    Stack({ alignContent: Alignment.TopStart }) {
+    HdsNavigation() {
       List({ scroller: this.meScroller }) {
         ListItem() {
           Column() {
@@ -12541,26 +13078,38 @@ export struct MobileShell {
           .width('100%')
         }
       }
-      .width('100%')
-      .height('100%')
+      .width(LayoutPolicy.matchParent)
+      .height(LayoutPolicy.matchParent)
       .padding({ left: 16, right: 16 })
-      .contentStartOffset(18)
-      .contentEndOffset(110)
-      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(28) })
+      .contentStartOffset(0)
+      .contentEndOffset(110 + this.bottomInset)
+      .clip(false)
+      .cachedCount(4, true)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .scrollBar(BarState.Off)
-      .cachedCount(4)
+      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.BOTTOM])
       .onDidScroll((_offset: number, _state: ScrollState): void => {
         const scrolled: boolean = this.meScroller.currentOffset().yOffset > 6;
         if (scrolled !== this.meScrolled) {
           this.meScrolled = scrolled;
         }
       })
-      if (this.meScrolled) {
-        this.TopGlassOverlay()
-      }
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
+    .mode(NavigationMode.Stack)
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavigationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: true,
+      enableComponentSafeArea: true,
+      style: this.immersiveTitleBarStyle(),
+      content: { title: { mainTitle: '我的' }, divider: { showType: DividerShowType.OFF } }
+    })
+    .bindToScrollable([this.meScroller])
+    .backgroundColor(Color.Transparent)
   }
 
   /** 加号菜单统一选项：系统真 systemMaterial 自适应材质，低版本回退纯色底。 */
@@ -19242,6 +19791,8 @@ export struct MobileShell {
       TabContent() {
         this.HomeTab()
       }
+      .clip(false)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.house_fill'))
           .fontColor([tabBarIconColor(false, dark)])
@@ -19254,6 +19805,8 @@ export struct MobileShell {
       TabContent() {
         this.SessionsTab()
       }
+      .clip(false)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.message_fill'))
           .fontColor([tabBarIconColor(false, dark)])
@@ -19266,6 +19819,8 @@ export struct MobileShell {
       TabContent() {
         this.TasksTab()
       }
+      .clip(false)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.list_bullet_square_fill'))
           .fontColor([tabBarIconColor(false, dark)])
@@ -19278,6 +19833,8 @@ export struct MobileShell {
       TabContent() {
         this.MeTab()
       }
+      .clip(false)
+      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       .tabBar(new BottomTabBarStyle({
         normal: new SymbolGlyphModifier($r('sys.symbol.person_fill'))
           .fontColor([tabBarIconColor(false, dark)])
@@ -19287,14 +19844,16 @@ export struct MobileShell {
           .renderingStrategy(SymbolRenderingStrategy.SINGLE)
       }, '我的'))
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
     .barOverlap(true)
     .vertical(false)
     .barPosition(BarPosition.End)
     .barHeight(this.rootKeyboardOpen ? 0 : 56)
     .barFloatingStyle(this.rootKeyboardOpen ? undefined : {
-      barBottomMargin: 14,
+      barBottomMargin: 28,
       adaptToHandedness: true,
       lightColor: dark ? '#808080' : '#FFFFFF',
       systemMaterialEffect: {
@@ -19328,8 +19887,9 @@ export struct MobileShell {
         })
     }
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
     .onAreaChange((_oldArea: Area, newArea: Area) => {
       this.tabBarMonitorWidth = Number(newArea.width);
     })
@@ -19342,8 +19902,8 @@ export struct MobileShell {
   /** 应用氛围背景：根页与消息页各自持有一份，消息页滑入时可完整盖住原页面，保持视觉连续。 */
   build() {
     Stack() {
-      // 氛围背景层：落在内容下方，为 HDS 标题栏/悬浮页签和顶部玻璃提供可透视内容
-      AmbientBackdrop()
+      // 氛围背景层：铺满含状态栏与手势条的整块窗口，为 HDS 标题栏/悬浮页签提供可透视内容
+      AmbientBackdrop(this.nativeDark)
 
       Column() {
         HdsNavigation(this.hdsStack) {
@@ -19353,28 +19913,33 @@ export struct MobileShell {
               this.RootTabsStack(dark)
             }, (dark: boolean): string => dark ? 'root-tabs-dark' : 'root-tabs-light')
           }
-          .width('100%')
-          .height('100%')
+          .width(LayoutPolicy.matchParent)
+          .height(LayoutPolicy.matchParent)
+          .clip(false)
         }
-        .width('100%')
-        .height('100%')
+        .width(LayoutPolicy.matchParent)
+        .height(LayoutPolicy.matchParent)
+        .clip(false)
         .mode(NavigationMode.Stack)
         .hideBackButton(true)
         .hideTitleBar(true, false)
+        .hideToolBar(true)
         .titleMode(HdsNavigationTitleMode.MINI)
         .bindToScrollable([this.homeScroller, this.sessionsScroller, this.tasksScroller, this.meScroller])
         .navDestination(this.ConversationDestination)
       }
-      .width('100%')
-      .height('100%')
+      .width(LayoutPolicy.matchParent)
+      .height(LayoutPolicy.matchParent)
+      .clip(false)
       .backgroundColor(Color.Transparent)
 
       // 功能浮层自带页面内蒙层（配合 enableOutsideInteractive: true 避免弹出瞬间被连续点击误关）
       if (this.featureSheetVisible) {
         Row()
-          .width('100%')
-          .height('100%')
-          .backgroundColor(isNativeDark() ? '#66000000' : '#33000000')
+          .width(LayoutPolicy.matchParent)
+          .height(LayoutPolicy.matchParent)
+          .backgroundColor(this.nativeDark ? '#66000000' : '#33000000')
+          .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
           .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
           .onClick((): void => {
             if (Date.now() - this.featureSheetShownAt < 420) {
@@ -19439,8 +20004,10 @@ export struct MobileShell {
         .hitTestBehavior(HitTestMode.None)
         .bindSheet($$this.aboutOpen, this.ProjectAboutSheet(), this.aboutSheetOptions())
     }
-    .width('100%')
-    .height('100%')
+    .width(LayoutPolicy.matchParent)
+    .height(LayoutPolicy.matchParent)
+    .clip(false)
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
       .onAreaChange((_oldArea: Area, newArea: Area) => {
         const next: number = Number(newArea.width);
         if (next > 0 && Math.abs(next - this.shellWidth) > 0.5) {

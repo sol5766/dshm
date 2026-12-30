@@ -102,6 +102,8 @@ import {
   WORKSPACE_DELETE_ENDPOINT,
   WORKSPACE_ARCHIVE_SESSION_ENDPOINT,
   WORKSPACE_UNARCHIVE_SESSION_ENDPOINT,
+  WORKSPACE_PIN_SESSION_ENDPOINT,
+  WORKSPACE_UNPIN_SESSION_ENDPOINT,
   SKILLS_LIST_ENDPOINT,
   WORKSPACE_FILES_CHANGES_ENDPOINT,
   GOALS_GET_ENDPOINT,
@@ -402,6 +404,8 @@ export interface HubSnapshot {
   workspaceRows: WorkspaceRow[];
   /** 注册表全局归档集合（E132）：常规列表按它过滤，归档视图按它列出 */
   archivedSessionIds: string[];
+  /** 注册表全局置顶集合：分组内按它把置顶会话排到顶部 */
+  pinnedSessionIds: string[];
   /** 技能清单（E135）与其读取结论（结论非空时界面必须显示它，不能假装"没有技能"） */
   skills: SkillRow[];
   skillNote: string;
@@ -765,6 +769,8 @@ export class SessionHub {
   private workspaceRows: WorkspaceRow[] = [];
   /** 注册表全局的**归档集合**（`workspace/follow` 基线与 `workspace/archiveSession` 回复都给） */
   private archivedIds: string[] = [];
+  /** 注册表全局的**置顶集合**（`workspace/follow` 基线与 `workspace/pinSession` 回复都给） */
+  private pinnedIds: string[] = [];
   private cancelWorkspace: (() => void) | undefined = undefined;
   /** 技能清单（E135：来自 `skills/list`；失败或形状未知时为空 + 一条诊断记录） */
   private skillRows: SkillRow[] = [];
@@ -1273,6 +1279,7 @@ export class SessionHub {
       agentPreset: this.agentPresetId,
       workspaceRows: this.workspaceRows,
       archivedSessionIds: this.archivedIds,
+      pinnedSessionIds: this.pinnedIds,
       skills: this.skillRows,
       skillNote: this.skillNote,
       presets: this.presetRows,
@@ -3854,6 +3861,7 @@ export class SessionHub {
       }
       this.workspaceRows = projectWorkspaceRows(baseline);
       this.archivedIds = getStringArray(baseline, 'archivedSessionIds');
+      this.pinnedIds = getStringArray(baseline, 'pinnedSessionIds');
       /*
        * E166：**把 id 打出来**，而不是只报个数。
        * 反馈②（归档会话仍出现在工作区）卡在"分组里那些行到底在不在归档集里"——
@@ -3861,6 +3869,7 @@ export class SessionHub {
        * （E164 修好了 hilog 通道，记账才真正可用于排障）。
        */
       this.record(`workspace baseline items=${this.workspaceRows.length} archived=${this.archivedIds.length}`
+        + ` pinned=${this.pinnedIds.length}`
         + ` ids=${this.archivedIds.map((v: string) => v.substring(0, 12)).join(',')}`);
       this.notify();
       return;
@@ -3888,6 +3897,18 @@ export class SessionHub {
         next.push(row);
       }
       this.workspaceRows = next;
+      this.notify();
+      return;
+    }
+    if (type === 'archived') {
+      this.archivedIds = getStringArray(value, 'archivedSessionIds');
+      this.record(`workspace archived update count=${this.archivedIds.length}`);
+      this.notify();
+      return;
+    }
+    if (type === 'pinned') {
+      this.pinnedIds = getStringArray(value, 'pinnedSessionIds');
+      this.record(`workspace pinned update count=${this.pinnedIds.length}`);
       this.notify();
     }
   }
@@ -4000,6 +4021,72 @@ export class SessionHub {
     this.record(`unarchive ok ${sessionId.substring(0, 12)}（归档集 ${this.archivedIds.length}）`);
     this.notify();
     return notice('session.unarchived');
+  }
+
+  /**
+   * 置顶一个会话：请求 {sessionId}，回复完整置顶集合。
+   */
+  async pinSession(sessionId: string): Promise<ActionNotice> {
+    if (sessionId.length === 0) {
+      return notice('pin.no-session');
+    }
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'session.pin');
+    }
+    const inner: Record<string, Object> = {};
+    inner['sessionId'] = sessionId;
+    const args: Object | undefined = argsFor(WORKSPACE_PIN_SESSION_ENDPOINT, inner as Object);
+    if (args === undefined) {
+      return noticeWith('contract.missing', 'endpoint', WORKSPACE_PIN_SESSION_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(WORKSPACE_PIN_SESSION_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      this.record(`workspace/pinSession fail ${code}`);
+      return noticeWith('pin.failed', 'reason',
+        friendlyFailure(code, f === undefined ? '' : f.message));
+    }
+    const value: Object | undefined = result.value;
+    if (value !== undefined) {
+      this.pinnedIds = getStringArray(value, 'pinnedSessionIds');
+    }
+    this.record(`pin ok ${sessionId.substring(0, 12)}（置顶集 ${this.pinnedIds.length}）`);
+    this.notify();
+    return notice('session.pinned');
+  }
+
+  /**
+   * 取消置顶一个会话：请求 {sessionId}，回复完整置顶集合。
+   */
+  async unpinSession(sessionId: string): Promise<ActionNotice> {
+    if (sessionId.length === 0) {
+      return notice('unpin.no-session');
+    }
+    if (!this.unaryReady) {
+      return noticeWith('offline', 'action', 'session.unpin');
+    }
+    const inner: Record<string, Object> = {};
+    inner['sessionId'] = sessionId;
+    const args: Object | undefined = argsFor(WORKSPACE_UNPIN_SESSION_ENDPOINT, inner as Object);
+    if (args === undefined) {
+      return noticeWith('contract.missing', 'endpoint', WORKSPACE_UNPIN_SESSION_ENDPOINT);
+    }
+    const result: RpcResult = await this.conn.call(WORKSPACE_UNPIN_SESSION_ENDPOINT, args);
+    if (!result.ok) {
+      const f = result.error;
+      const code: string = f === undefined ? 'unknown' : f.code;
+      this.record(`workspace/unpinSession fail ${code}`);
+      return noticeWith('unpin.failed', 'reason',
+        friendlyFailure(code, f === undefined ? '' : f.message));
+    }
+    const value: Object | undefined = result.value;
+    if (value !== undefined) {
+      this.pinnedIds = getStringArray(value, 'pinnedSessionIds');
+    }
+    this.record(`unpin ok ${sessionId.substring(0, 12)}（置顶集 ${this.pinnedIds.length}）`);
+    this.notify();
+    return notice('session.unpinned');
   }
 
   /**

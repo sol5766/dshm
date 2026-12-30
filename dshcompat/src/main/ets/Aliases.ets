@@ -181,6 +181,14 @@ export const WORKSPACE_ARCHIVE_SESSION_ENDPOINT: string = 'workspace/archiveSess
  * 取消归档一个会话（请求 {sessionId}，回复 {archivedSessionIds}——完整归档集合）。
  */
 export const WORKSPACE_UNARCHIVE_SESSION_ENDPOINT: string = 'workspace/unarchiveSession';
+/**
+ * 置顶一个会话（请求 {sessionId}，回复 {pinnedSessionIds}——完整置顶集合）。
+ */
+export const WORKSPACE_PIN_SESSION_ENDPOINT: string = 'workspace/pinSession';
+/**
+ * 取消置顶一个会话（请求 {sessionId}，回复 {pinnedSessionIds}——完整置顶集合）。
+ */
+export const WORKSPACE_UNPIN_SESSION_ENDPOINT: string = 'workspace/unpinSession';
 
 /**
  * 技能清单（E135）。请求 `{request:{scope?}}`（REQUEST 形态），回复为技能摘要列表。

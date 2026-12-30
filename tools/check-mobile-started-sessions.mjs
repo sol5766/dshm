@@ -112,10 +112,11 @@ function checkProtocolEvidence(helpersSource) {
 function buildShell(shellSource, helpersSource, modelsSource) {
   const helperFuncs = [
     'sessionListBlankFlag', 'sessionHasStartedEvidence', 'sessionIsBlankNotStarted', 'sessionVisibleInMobileList',
-    'pathKey', 'workspaceTail', 'isSubagentSession', 'sessionTitle'
+    'pathKey', 'workspaceTail', 'isSubagentSession', 'sessionTitle', 'sessionGroupPage'
   ].map((name) => block(helpersSource, 'function ' + name + '(', '\n}'));
   const methods = [
-    'workspaceTitleFor', 'findOrCreateGroup', 'sessionLocallyStarted', 'sessionLocalDraftExists',
+    'workspaceTitleFor', 'findOrCreateGroup', 'effectivePinnedOrder', 'sortGroupSessionsWithPins',
+    'groupLimitByKey', 'sessionLocallyStarted', 'sessionLocalDraftExists',
     'rebuildGroups', 'sameSessionGroupRow', 'syncSessionGroupRows'
   ].map((name) => method(shellSource, name));
   const source = [
@@ -129,6 +130,8 @@ function buildShell(shellSource, helpersSource, modelsSource) {
     '({ shell: new Shell(), groups: new SessionGroupDataSource() })'
   ].join('\n');
   return runInNewContext(stripTypeScriptTypes(source), {
+    SESSION_PAGE_SIZE: 5,
+    SESSION_SHOW_ALL: -1,
     DataOperationType: { ADD: 'add', DELETE: 'delete', CHANGE: 'change', RELOAD: 'reload' }
   });
 }

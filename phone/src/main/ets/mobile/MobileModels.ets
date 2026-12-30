@@ -98,9 +98,25 @@ export interface SessionGroup {
   cwd: string;
   label: string;
   sessions: SessionListItem[];
+  /** 分组内可见行的置顶签名，用于单行置顶切换时触发可见列表刷新。 */
+  pinnedSig: string;
   /** 分组下的可见行由 ListItemGroup 按需创建，数据源随同一分组复用。 */
   rows: RowListDataSource<SessionListItem>;
 }
+
+/** 单个工作区分组当前的展示条数上限（与随行鸭一致，默认 5 条，-1 表示展开全部）。 */
+export interface SessionGroupLimit {
+  key: string;
+  limit: number;
+}
+
+/** 分组分页计算结果：当前展示条数与剩余未展示条数。 */
+export interface SessionGroupPage {
+  visible: number;
+  remaining: number;
+}
+
+export type SessionGroupPageAction = 'more' | 'less' | 'all' | 'reset';
 
 /** 会话分组列表的懒加载数据源：分组重建时统一通知 LazyForEach 刷新。 */
 export class SessionGroupDataSource implements IDataSource {
@@ -310,6 +326,48 @@ export class RowListDataSource<T> implements IDataSource {
 
   setData(items: T[]): void {
     this.items = items;
+    for (let i: number = 0; i < this.listeners.length; i++) {
+      this.listeners[i].onDataReloaded();
+    }
+  }
+
+  /** 分页增删尾部项：前缀相同时发 ADD/DELETE 增量通知，保留已展示行并仅动画新进/退出行。 */
+  syncPagedTail(items: T[]): void {
+    const old: T[] = this.items;
+    const common: number = Math.min(old.length, items.length);
+    let prefixMatch: boolean = common > 0;
+    for (let i: number = 0; i < common; i++) {
+      if (old[i] !== items[i]) {
+        prefixMatch = false;
+        break;
+      }
+    }
+    this.items = items;
+    if (prefixMatch && items.length > old.length) {
+      const op: DataOperation = {
+        type: DataOperationType.ADD,
+        index: old.length,
+        count: items.length - old.length
+      };
+      for (let i: number = 0; i < this.listeners.length; i++) {
+        this.listeners[i].onDatasetChange([op]);
+      }
+      return;
+    }
+    if (prefixMatch && items.length < old.length) {
+      const op: DataOperation = {
+        type: DataOperationType.DELETE,
+        index: items.length,
+        count: old.length - items.length
+      };
+      for (let i: number = 0; i < this.listeners.length; i++) {
+        this.listeners[i].onDatasetChange([op]);
+      }
+      return;
+    }
+    if (prefixMatch && items.length === old.length) {
+      return;
+    }
     for (let i: number = 0; i < this.listeners.length; i++) {
       this.listeners[i].onDataReloaded();
     }

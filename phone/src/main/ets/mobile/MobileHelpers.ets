@@ -30,7 +30,7 @@ import {
   TAB_SESSIONS,
   TAB_TASKS
 } from './MobileModels';
-import type { ConversationEntry, ConversationPart } from './MobileModels';
+import type { ConversationEntry, ConversationPart, SessionGroupPage } from './MobileModels';
 import {
   busyEnterSteers as pureBusyEnterSteers,
   conversationBodyFontSize as pureConversationBodyFontSize,
@@ -814,4 +814,68 @@ export function bottomActionTransition(): TransitionEffect {
       duration: 320,
       curve: curves.springMotion(0.34, 0.86)
     }));
+}
+
+/** 文件夹每次默认展示 / 增减的会话条数（对齐随行鸭侧边栏）。 */
+export const SESSION_PAGE_SIZE: number = 5;
+export const SESSION_SHOW_ALL: number = -1;
+
+/** 计算当前文件夹展开的可见条数与剩余条数。 */
+export function sessionGroupPage(total: number, limit: number = SESSION_PAGE_SIZE): SessionGroupPage {
+  if (total <= 0) {
+    return { visible: 0, remaining: 0 };
+  }
+  const visible: number = limit === SESSION_SHOW_ALL ? total : Math.min(total, Math.max(SESSION_PAGE_SIZE, limit));
+  return { visible: visible, remaining: Math.max(0, total - visible) };
+}
+
+/** 是否显示底部“再显示 / 少显示 / 展开全部 / 收起”操作栏。 */
+export function sessionGroupHasFooter(page: SessionGroupPage): boolean {
+  return page.remaining > 0 || page.visible > SESSION_PAGE_SIZE;
+}
+
+/** 是否显示“少显示 N 条”按钮（避免与“收起”效果重复时同时出现）。 */
+export function sessionGroupCanShowLess(page: SessionGroupPage): boolean {
+  const removable: number = page.visible - SESSION_PAGE_SIZE;
+  return removable > 0 && (page.remaining > 0 || removable > SESSION_PAGE_SIZE);
+}
+
+/** “再显示 N 条”文案。 */
+export function sessionGroupMoreLabel(remaining: number): string {
+  return `再显示 ${Math.min(SESSION_PAGE_SIZE, Math.max(0, remaining))} 条`;
+}
+
+/** “少显示 N 条”文案。 */
+export function sessionGroupLessLabel(visible: number): string {
+  const removable: number = Math.max(0, visible - SESSION_PAGE_SIZE);
+  return `少显示 ${Math.min(SESSION_PAGE_SIZE, removable)} 条`;
+}
+
+/** 根据分页动作计算文件夹下一次的展示上限。 */
+export function sessionGroupNextLimit(total: number, current: number, action: string): number {
+  if (action === 'all') {
+    return SESSION_SHOW_ALL;
+  }
+  if (action === 'reset') {
+    return SESSION_PAGE_SIZE;
+  }
+  const page: SessionGroupPage = sessionGroupPage(total, current);
+  if (action === 'more') {
+    const next: number = page.visible + SESSION_PAGE_SIZE;
+    return next >= total ? SESSION_SHOW_ALL : next;
+  }
+  const reduced: number = page.visible - SESSION_PAGE_SIZE;
+  return Math.max(SESSION_PAGE_SIZE, reduced);
+}
+
+/** 文件夹子行与底部展开条的非对称弹簧进出场动效（对齐随行鸭）。 */
+export function sessionFolderChildTransition(): TransitionEffect {
+  return TransitionEffect.asymmetric(
+    TransitionEffect.OPACITY
+      .combine(TransitionEffect.translate({ y: -6 }))
+      .animation({ curve: curves.springMotion(0.34, 0.90) }),
+    TransitionEffect.OPACITY
+      .combine(TransitionEffect.translate({ y: -6 }))
+      .animation({ duration: 180, curve: Curve.FastOutSlowIn })
+  );
 }
