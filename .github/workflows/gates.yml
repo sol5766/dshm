@@ -836,6 +836,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: node tools/check-node-runtime-startup.mjs --self-test
 
+      - name: 门禁 · 手机 Node 启动快照与失败回退
+        if: ${{ !cancelled() }}
+        run: node tools/check-node-startup-snapshot.mjs
+
       # ── 2026-11-18 碰一碰：把台账里唯一缺门禁的在版功能补上
       - name: 门禁 · check-knock-share-wiring（仅 PC 档注册 · 一窗一实例 · 能力面 object+file · 页面销毁只 detach · 垫片注入）
         if: ${{ !cancelled() }}

@@ -127,6 +127,7 @@ Thumbs.db
 /hostruntime/src/main/resources/resfile/*.zip
 /hostruntime/src/main/resources/resfile/toolchain/
 /hostruntime/src/main/resources/resfile/vm/
+/hostruntime/src/main/resources/resfile/node-startup/
 
 # ── 推送前整理（2026-11-26）：本地备份 / 证据快照 / POC 构建产物 ──────────
 # 【本地备份】`backup/<时间戳>-<主题>/` 是升级前的手工副本，可再生，不入库。

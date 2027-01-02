@@ -35,6 +35,7 @@ import {
   UML_RESOURCE_FILENAME,
   UmlResourceConfig
 } from './RuntimePort';
+import { prepareNodeSnapshot, confirmNodeSnapshot } from './NodeStartupSnapshot';
 import { HostModulePaths, resolveHostModulePaths } from './HostModules';
 
 const DOMAIN = 0x0000;
@@ -556,6 +557,8 @@ export class NodeRuntime implements RuntimePort {
     }
     hilog.info(DOMAIN, TAG, 'startHost：网络=%{public}s（GET_NETWORK_INFO 消费点）', netState);
     this.holdStartupLock();
+    const pendingSnapshot: string = prepareNodeSnapshot(argv, entryModule, safeMode,
+      this.resolvedResourceDir, this.sandboxHome, port);
     const res = dshhost.startHost(argv, env);
     hilog.info(DOMAIN, TAG, 'startHost 返回：started=%{public}s envApplied=%{public}d note=%{public}s',
       res.started ? 'true' : 'false', res.envApplied, res.note);
@@ -591,6 +594,7 @@ export class NodeRuntime implements RuntimePort {
       throw new Error(`Node 已启动，但 ${budgetMs} ms 内 ${port} 端口未应答`
         + `（Node 线程${alive ? '仍在运行' : '已经退出'}）`);
     }
+    confirmNodeSnapshot(pendingSnapshot);
     hilog.info(DOMAIN, TAG, 'Host 已就绪：127.0.0.1:%{public}d', port);
     const onListening = this.startupListeningCallback;
     this.startupListeningCallback = undefined;

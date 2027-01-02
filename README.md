@@ -154,6 +154,7 @@ WASM 因果证据），注册后必须全过，且**跨源跳转仍须被拒**�
 | 产物 | 路径 | 说明 |
 |---|---|---|
 | Node 头文件 | `hostruntime/src/main/cpp/node-headers/`（已入库；`phone/src/main/cpp/node-headers/` 另有一份相同副本） | 编 `libdshhost` 只需要它（`libnode` **不参与链接**） |
+| 手机 Node 启动快照（可选实验） | `hostruntime/src/main/resources/resfile/node-startup/` | [在隔离的 arm64 手机模拟器上生成](tools/node-runtime/README.md#手机-node-启动快照)，未提供时按原路径启动 |
 | 原生库 | `hostruntime/libs/<abi>/` | 运行期需要（含 `libnode.so.147`）；也是"编不编 koffi/flock"的门 |
 | git 兼容垫片 | `entry/libs/arm64-v8a/libdshm-gitcompat.so` | 由 CMake 从 `entry/src/main/cpp/gitcompat.c`（**源码在库里**）编出；git 子进程类命令的 `LD_PRELOAD` 垫片 |
 | 核心包 | `hostruntime/src/main/resources/resfile/*.zip` | 首启解包出端侧核心树 |
