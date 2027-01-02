@@ -64,6 +64,12 @@ const frontendLayouts = [
     hash: '8cd8eaa92c5606b35547a0117ea3414abf91daaa0e56aff7fb93bacf9fb49031',
     edits: syntaxEdits,
   },
+  {
+    /* 0.4.0-rc.1：上游再次把 eager 语法预热移出主包，前端无需补丁，仅钉整包哈希。 */
+    asset: 'index-BhM5BQUM.js',
+    hash: '2855205142c538b2ec5ba7c41ae7c828717f49bb4f2fc0c34949d2d42736bb54',
+    edits: [],
+  },
 ];
 
 const comboSourceOriginal = `	const sourceUrl = SOURCE_URL_TRAILER.exec(source)?.[1];
@@ -78,6 +84,20 @@ const comboSourceOptimized = String.raw`	let sourceUrl;
 		source = source.replace(SOURCE_URL_TRAILER, "").replace(SOURCE_MAP_TRAILER, "");
 	}`;
 const comboEdits = [[comboSourceOriginal, comboSourceOptimized]];
+const comboSourceOriginalNew = `	let source = resource.bundle.toString("utf8");
+	const sourceUrl = SOURCE_URL_TRAILER.exec(source)?.[1];
+	source = source.replace(SOURCE_URL_TRAILER, "").replace(SOURCE_MAP_TRAILER, "");`;
+const comboSourceOptimizedNew = String.raw`	let source = resource.bundle.toString("utf8");
+	let sourceUrl;
+	const bundledMap = "\n//# sourceMappingURL=client.js.map";
+	if (source.endsWith(bundledMap)) {
+		const end = source.length - bundledMap.length;
+		source = source.slice(0, source.charCodeAt(end - 1) === 13 ? end - 1 : end);
+	} else {
+		sourceUrl = SOURCE_URL_TRAILER.exec(source)?.[1];
+		source = source.replace(SOURCE_URL_TRAILER, "").replace(SOURCE_MAP_TRAILER, "");
+	}`;
+const comboEditsNew = [[comboSourceOriginalNew, comboSourceOptimizedNew]];
 
 /*
  * dsh-client-modules（combo 走 prepareSource 快路径）：
@@ -94,19 +114,24 @@ const hostHashes = new Set([
   '69d8114394c526ad62b32c775c8caedde31d782beadef872d22e4d913ec1188d',
   // 0.3.0-rc.5：rc.4 基础上有少量改动（仍保留 combo 快路径锚点）。
   '9d03bec09236710c4d0fa395cec11419230ba494d75ca8b94d8f088e4ac02012',
+  // 0.4.0-rc.1：prepareSource 保留 combo 快路径锚点但缩进/释放形态更新（2026-12-27 实算）。
+  '59b27f0517c1f40e468034ddb0121df594cbd88245e686ed4257f8917cd28703',
 ]);
 
 export function workbenchSource(file, source, installed = true) {
   let edits;
   let isKnownOriginal;
   if (file === hostFile) {
+    const useNewCombo = source.includes('let source = resource.bundle.toString("utf8");');
+    const comboOrig = useNewCombo ? comboSourceOriginalNew : comboSourceOriginal;
+    const comboOpt = useNewCombo ? comboSourceOptimizedNew : comboSourceOptimized;
     /* 0.3.0-rc.1 上游移除了 prepareSource 的 combo 快路径（SOURCE_URL_TRAILER 已不存在）⇒
      * 该优化无需再打；已核对的整包哈希在册时原样放行。 */
-    if (!source.includes(comboSourceOriginal) && !source.includes(comboSourceOptimized)
+    if (!source.includes(comboOrig) && !source.includes(comboOpt)
       && hostHashes.has(digest(source))) {
       return source;
     }
-    edits = comboEdits;
+    edits = useNewCombo ? comboEditsNew : comboEdits;
     isKnownOriginal = original => hostHashes.has(digest(original));
   } else {
     const layout = frontendLayouts.find(candidate => file === 'dsh-web-frontend/dist/assets/' + candidate.asset);

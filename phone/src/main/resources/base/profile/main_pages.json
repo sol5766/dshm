@@ -1,5 +1,7 @@
 {
   "src": [
-    "pages/WebApp"
+    "pages/WebApp",
+    "pages/AgentSessionCard",
+    "pages/PetWeb"
   ]
 }

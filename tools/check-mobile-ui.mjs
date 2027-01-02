@@ -383,6 +383,8 @@ must(has(shell, "SectionTitle('外观与个性化'") && has(shell, 'this.ThemeSh
   && has(shell, 'this.openAboutFromSettings()') && has(shell, '.bindSheet($$this.aboutOpen, this.ProjectAboutSheet()')
   && has(shell, 'AboutPanel({'), '设置中心含外观与个性化分类与独立关于页');
 const modelStack = shell.match(/  ModelsSettingsStack\(\) \{[\s\S]*?\n  \}/)?.[0] ?? '';
+must(has(shell, "TextInput({ text: this.addModelKey") && has(shell, '.enableAutoFill(false)'),
+  '原生添加模型表单的 API 密钥输入关闭系统自动填充（避免按序填写聚焦时卡死/重载，飞书 #147）');
 must(has(shell, "MeFeatureRow('appearance'") && has(shell, "MeFeatureRow('presets'") && has(shell, "MeFeatureRow('model'")
   && /this\.ModelsHomeRow\([^\n]*'credentials',/.test(shell) && has(shell, 'this.openModelsPage(action)')
   && has(modelStack, 'this.SettingsCredentialsContent()') && has(modelStack, ".hitTestBehavior(this.modelsSubActive('credentials')")
@@ -470,9 +472,9 @@ must(has(menu, "label.textContent = '界面风格'") && has(menu, 'b.openUiStyle
 must(has(menu, "button[data-collapsed][aria-haspopup=\"menu\"]") && !has(menu, "button[data-signed-out][data-collapsed]"), '账号菜单触发匹配同时覆盖已登录/未登录态');
 must(has(menu, 'items.length < 2 || items.length > 8') && has(menu, 'looksAccount'), '账号菜单项数量不写死并校验账号语义');
 const remotePlugin = read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js');
-must(has(remotePlugin, "UI_STYLE_PANEL_ID = 'dshm-ui-style'") && has(remotePlugin, 'function UiStylePanel'), 'DSH 侧栏插件提供界面风格面板');
-must(has(remotePlugin, "label: () => '界面风格'") && has(remotePlugin, 'openUiStyleSwitch'), 'DSH 侧栏界面可直达原生风格切换');
-must(has(remotePlugin, 'if (!uiStyleBridgeAvailable()) return;'), '界面风格侧栏项仅手机桥可用时注册');
+must(!has(remotePlugin, "UI_STYLE_PANEL_ID = 'dshm-ui-style'") && !has(remotePlugin, 'function UiStylePanel')
+  && !has(remotePlugin, "label: () => '界面风格'") && !has(remotePlugin, 'registerUiStyle'),
+  '手机端侧栏不保留界面风格入口（统一走左下角账号菜单）');
 
 const proxy = read('hostcore/app/dshm-host-proxy.cjs');
 must(has(proxy, "split(',')") && has(proxy, '.some((item) => item === allowed)'), '远端代理接受 ArkTS 追加的逗号 Origin 列表');

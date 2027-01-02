@@ -67,7 +67,6 @@ const VISIBLE_STRING_FILES = [
   'tablet/src/main/resources/en_US/element/string.json',
   'phone/src/main/resources/base/element/string.json',
   'phone/src/main/resources/en_US/element/string.json',
-  'entry/src/main/resources/base/profile/agent_config.json',
   'tablet/src/main/resources/base/profile/agent_config.json',
   'phone/src/main/resources/base/profile/agent_config.json',
   'entry/src/main/ets/insightintents/StartNewSessionImpl.ets',

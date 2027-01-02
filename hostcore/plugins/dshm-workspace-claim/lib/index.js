@@ -57,6 +57,29 @@ function claimedDirectory() {
 }
 
 /**
+ * 取一个工作区的主目录。
+ * 官方 0.4.0 的 `Workspace` 实体已不再暴露 `.path`，目录在注册表 environment
+ * 里，经 `registry.environments.mainDirectory(defaultEnvironmentId)` 读取；
+ * 这里保留 `.path` 作为旧核心/测试桩兼容分支。
+ */
+function workspacePathOf(registry, workspace) {
+	if (!workspace) return "";
+	if (typeof workspace.path === "string" && workspace.path.length > 0) return workspace.path;
+	const envId = workspace.defaultEnvironmentId;
+	if (typeof envId !== "string" || envId.length === 0) return "";
+	try {
+		const environments = registry && registry.environments;
+		if (environments && typeof environments.mainDirectory === "function") {
+			const path = environments.mainDirectory(envId);
+			return typeof path === "string" ? path : "";
+		}
+	} catch {
+		/* environment 不可用时按无路径处理（不阻断启动） */
+	}
+	return "";
+}
+
+/**
  * 注册表里某条记录，是不是**本插件认领的那个目录**。
  *
  * 【为什么不直接比字符串】注册表存的是 `realpath` 规范形
@@ -123,8 +146,9 @@ async function repairMembership(registry, persistence) {
 	const byPath = new Map();
 	const accounted = new Set();
 	for (const workspace of workspaces) {
-		if (!workspace || typeof workspace.path !== "string") continue;
-		byPath.set(workspace.path, workspace);
+		const workspacePath = workspacePathOf(registry, workspace);
+		if (typeof workspacePath !== "string" || workspacePath.length === 0) continue;
+		byPath.set(workspacePath, workspace);
 		let ids = [];
 		try {
 			ids = Array.isArray(workspace.sessionIds) ? workspace.sessionIds : [];
@@ -200,7 +224,7 @@ function reconcile(registry, target) {
 	const normalized = String(target || "").replace(/[\\/]+$/, "");
 	const base = normalized.length === 0 ? "" : normalized.split(/[\\/]+/).pop();
 	const titleOf = (w) => String((w && w.title) || "").trim();
-	const ours = list.filter((w) => isOurRow(w && w.path, target));
+	const ours = list.filter((w) => isOurRow(workspacePathOf(registry, w), target));
 	// 历史"我们自建"那条：标题是 `下载`（旧插件写死的）。没有 title 字段的记录
 	// 只可能来自门禁用例/异常形态 —— 也按"我们那条"处理（宁可少留一条脏记录）。
 	const legacy = ours.filter((w) => {

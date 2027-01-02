@@ -4,7 +4,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { http } from '@kit.NetworkKit';
 import fs from '@ohos.file.fs';
-import { PetWindowHolder, PET_VIEW_SCALE } from '../pages/PetWindowHolder';
+import { PetWindowHolder, PET_VIEW_SCALE } from 'platform';
 
 const DOMAIN: number = 0xD004;
 const TAG: string = 'entry/pet';
@@ -69,9 +69,9 @@ export default class PetAbility extends UIAbility {
     try {
       win.setWindowTitle('DSHM 桌宠').catch((_e: BusinessError): void => {});
     } catch (e) { /* ignore */ }
-    /* 缩窗必须先于其它异步设置：拿到 forcible 最小尺寸后立刻 24×24。 */
+    /* 缩窗必须先于其它异步设置：forcible 最小尺寸为 40vp，平板端不能缩到 24（会被窗口服务拒绝）。 */
     return win.setWindowLimits({ minWidth: 40, minHeight: 40 }, true).then((): Promise<void> => {
-      return win.resize(24, 24);
+      return win.resize(40, 40);
     }).catch((_e: BusinessError): void => {});
   }
 
@@ -290,7 +290,8 @@ export default class PetAbility extends UIAbility {
       const petY: number = Math.max(0, d.height - petSize - Math.round(d.height * 0.12));
 
       // 宿主主窗只作「topmost 父窗 + 子窗跟随」用，不应被看见：
-      // 用 forcible 限制把系统最小尺寸压到 40 步长，再缩成 70×70px 的小块，
+      // 用 forcible 限制把系统最小尺寸压到 40 步长，再缩成 40×40px 的小块（平板端
+      // 低于 40vp 的 resize 会被 CheckAndModifyWindowRect 拒绝 1300002），
       // 由 syncHostUnderPet 钉在宠物本体包围盒中心 → 被宠物不透明像素完全覆盖。
       try {
         await host.setWindowLimits({ minWidth: 40, minHeight: 40 }, true);
@@ -298,7 +299,15 @@ export default class PetAbility extends UIAbility {
         const err = e as BusinessError;
         hilog.warn(DOMAIN, TAG, 'setWindowLimits failed: %{public}d', err.code);
       }
-      await host.resize(24, 24);
+      // 平板端 minimizeOnStart 创建的宿主窗处于 HIDDEN/MINIMIZE 时，窗口服务会拒绝
+      // resize（CheckAndModifyWindowRect failed 1300002）；这里先跳过，revealPet 里
+      // restore 后再缩到 40×40，宿主在此之前保持最小化/不可见。
+      try {
+        await host.resize(40, 40);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.warn(DOMAIN, TAG, 'host.resize before reveal skipped: %{public}d %{public}s', err.code, err.message);
+      }
       // 宿主主窗尽量不可见：关阴影/容器底色（需 SET_WINDOW_TRANSPARENT，失败忽略）。
       try {
         await host.setWindowShadowEnabled(false);
@@ -313,11 +322,26 @@ export default class PetAbility extends UIAbility {
           PetWindowHolder.hostH = hr.height;
         }
       } catch (e) {
-        // 读不到就按设计值 24×24 兜底
+        // 读不到就按设计值 40×40 兜底
       }
-      host.setWindowDecorVisible(false);
-      host.setWindowTitleButtonVisible(false, false, false);
-      await host.setWindowTopmost(true);
+      try {
+        host.setWindowDecorVisible(false);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.info(DOMAIN, TAG, 'host setWindowDecorVisible skipped: %{public}d', err.code);
+      }
+      try {
+        host.setWindowTitleButtonVisible(false, false, false);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.info(DOMAIN, TAG, 'host setWindowTitleButtonVisible skipped: %{public}d', err.code);
+      }
+      try {
+        await host.setWindowTopmost(true);
+      } catch (e) {
+        const err = e as BusinessError;
+        hilog.warn(DOMAIN, TAG, 'host setWindowTopmost failed: %{public}d %{public}s', err.code, err.message);
+      }
       /*
        * 【Alt+Tab 修复，2026-11-23】桌宠窗口 Focusable=true + PetAbility 独立 mission
        * ⇒ 切换器里会出现一张没有画面的 PetAbility 卡片，切过去键盘事件还被桌宠 webview 吃掉。
@@ -536,9 +560,9 @@ export default class PetAbility extends UIAbility {
       try {
         await host.setWindowLimits({ minWidth: 40, minHeight: 40 }, true);
       } catch (e) { /* ignore */ }
-      await host.resize(24, 24).catch((_e: BusinessError): void => {});
-      let hw: number = 24;
-      let hh: number = 24;
+      await host.resize(40, 40).catch((_e: BusinessError): void => {});
+      let hw: number = 40;
+      let hh: number = 40;
       try {
         const hr: window.Rect = host.getWindowProperties().windowRect;
         if (hr.width > 0 && hr.height > 0) {

@@ -84,11 +84,11 @@ export function decideCloudAction(action: string, facts: CloudActionFacts): Clou
      * 官方登录面板只能渲染在 ArkTS 页面里，所以必须先把面板拉起来。
      * 改成静默授权后这条前提已经不存在：`silentSignIn()` 在**当前进程内**就能完成，
      * 不需要任何界面。而用户的原话是「点击登录的时候会跳转一个二级菜单，不需要这样，
-     * 直接在设置 UI 里面完成」—— 壳若还置 `cloudSyncOpen = true`，整屏面板照旧盖下来，
-     * 诉求就没被真正满足。
+     * 直接在设置 UI 里面完成」—— 壳若还打开整页面板，诉求就没被真正满足。
      *
-     * ⇒ 现在 login 的语义是"**就地静默登录**"：壳只调 `silentSignIn()`，
-     * 成功后状态经 `cloudSyncState()` 回流，分区自然变成已登录态；失败就地显示原因。
+     * ⇒ 现在 login 的语义是"**就地确认并登录**"：三端统一由 `HuaweiAccountCenter` 弹确认框
+     * 并调用 `silentSignIn()`，成功后状态经 `cloudSyncState()` 回流，分区自然变成已登录态；
+     * 失败就地显示原因。
      */
     return { ok: true, code: CloudActionCode.ACCEPTED, message: '正在登录华为账号…' };
   }

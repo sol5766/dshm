@@ -344,6 +344,15 @@
         ]
       },
       {
+        /* 端侧 A2A：AgentUIExtensionAbility（小艺拉起常驻 UI 卡片） */
+        "name": "AgentUIExtAbility",
+        "srcEntry": "./ets/agentuiextability/AgentUIExtAbility.ets",
+        "icon": "$media:app_icon",
+        "description": "$string:agent_ui_ext_desc",
+        "type": "agentUI",
+        "exported": true
+      },
+      {
         /*
          * 桌面服务卡片（Form Kit，docs/178）：会话进度 + 余额/ token 用量。
          * 标准桌面卡片不走实况窗那套 AGC 权益审批；锁屏/待机卡片才需要另申请。

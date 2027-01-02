@@ -30,6 +30,7 @@ const WEBAPP_FILE = 'entry/src/main/ets/pages/WebApp.ets';
 /* 2026-11-19 扩：手机壳的同一份垫片此前**没有门禁**，两次落后于 entry
    （target=_blank、rc.3 账号封套）⇒ 手机端点登录不跳浏览器。现在两侧一起钉。 */
 const PHONE_FILE = 'phone/src/main/ets/pages/WebApp.ets';
+const TABLET_FILE = 'tablet/src/main/ets/pages/WebApp.ets';
 
 /** 对一组源码文本跑全部判据；返回 {pass, fail, notes}。 */
 function inspect(files) {
@@ -45,6 +46,7 @@ function inspect(files) {
   const plugin = files.plugin;
   const webapp = files.webapp;
   const phone = files.phone;
+  const tablet = files.tablet;
   /* 反引号用 fromCharCode 取，免得本判据自己把源码搅乱 */
   const TICK = String.fromCharCode(96);
 
@@ -161,6 +163,21 @@ function inspect(files) {
   ok(phone.includes('function isSameOriginAsApp(') && phone.includes('isSameOriginAsApp(href)'),
     'H3 phone 垫片有同源判据（应用自身页面的导航要放行给 WebView）');
 
+  /* ── I. 外链点击只处理一次（飞书 #149）──────────────────────────────────
+   * DSH 的 MarkdownAnchor 自己会在 onClick 里 preventDefault 后调用 openExternalLink：
+   * 侧栏模式开侧栏浏览器 tab，默认浏览器模式走 window.open（本垫片已重写）。
+   * 垫片若在 document 捕获阶段再 out 一次 ⇒ 默认浏览器双确认、侧栏模式确认框+侧栏。
+   * 判据：三端垫片都在冒泡阶段监听，且回调开头跳过 defaultPrevented。 */
+  for (const [label, src] of [['entry', webapp], ['tablet', tablet], ['phone', phone]]) {
+    const start = src.indexOf("document.addEventListener('click', function (ev) {");
+    const end = start >= 0 ? src.indexOf('/* window.open', start) : -1;
+    const block = start >= 0 && end > start ? src.slice(start, end) : '';
+    ok(block.length > 0
+      && block.includes('if (ev.defaultPrevented) { return; }')
+      && !/,\s*true\s*\);\s*$/.test(block.replace(/\s+$/, '').slice(-60)),
+    'I1 ' + label + ' 外链点击垫片走冒泡且尊重 defaultPrevented（避免与页面 openExternalLink 重复）');
+  }
+
   return { pass, fail, notes };
 }
 
@@ -171,6 +188,7 @@ const files = {
   plugin: readFileSync(PLUGIN_FILE, 'utf8'),
   webapp: readFileSync(WEBAPP_FILE, 'utf8'),
   phone: readFileSync(PHONE_FILE, 'utf8'),
+  tablet: readFileSync(TABLET_FILE, 'utf8'),
 };
 
 console.log('== 主体：外开桥三侧接线 ==');
@@ -262,6 +280,10 @@ arms.push(
   {
     name: 'N：手机垫片去掉 rc.3 账号封套剥离（手机点登录又不跳浏览器）',
     files: { ...files, phone: files.phone.replace('view = view.state;', '/* removed */') },
+  },
+  {
+    name: 'O：外链点击垫片不再检查 defaultPrevented（与页面 MarkdownAnchor 重复外开）',
+    files: { ...files, webapp: files.webapp.replace('if (ev.defaultPrevented) { return; }', '/* removed */') },
   },
 );
 

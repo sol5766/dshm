@@ -63,12 +63,14 @@ const env = {
   KEY_APP_FOREGROUND_ACTIVE: 'dshForegroundActive',
   KEY_ACCOUNT_BROWSER_LOGIN: 'dshAccountBrowserLogin',
   WindowKind: { MAIN: 1 }, hilog: { info() {}, warn() {} }, DOMAIN: 1, TAG: 'test',
+  // 本地新增：onBackground 通知悬浮球主窗口退后台；此测试只关心保活调度，给空实现。
+  FloatingBallService: { noteMainBackground() {} },
   setTimeout(fn, ms) { timers.set(ms, fn); return ms; },
   setInterval(fn, ms) { timers.set(ms, fn); return ms; },
   clearTimeout(id) { timers.delete(id); }, clearInterval(id) { timers.delete(id); },
 };
 const ability = vm.runInNewContext(ts('new class {\n' + ['onBackground', 'private accountBrowserLoginPending',
-  'private handheldKeepAliveWanted', 'private maybeAcquireHandheldKeepAlive',
+  'private workloadBusy', 'private handheldKeepAliveWanted', 'private maybeAcquireHandheldKeepAlive',
   'private startCardStateWatch', 'private stopCardStateWatch'].map(n => method(entry, n)).join('\n') + '\n}'), env);
 let running = false;
 const observations = [];

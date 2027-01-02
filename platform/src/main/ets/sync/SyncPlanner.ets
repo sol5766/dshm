@@ -26,6 +26,7 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { buildManifest, SessionEntry, SessionGeneration, SyncManifest } from '../system/SessionSyncScope';
 import { makeUnitId, UnitKind, canonicalSessionFileName } from './SyncModel';
+import { parseWorkspaceRegistryView, WorkspaceRegistryEntry, WorkspaceRegistryView } from './WorkspaceRegistryView';
 
 /** 一个待处理单元的来源描述（**只在内存里用**，不写进云端）。 */
 export interface UnitPlan {
@@ -434,8 +435,8 @@ export function planSkills(skillsRoot: string, builtinNames: string[] = [], devi
 /**
  * 读取工作区注册表，生成工作区元数据单元（每工作区一条，`workspace/<wsId>/meta`）。
  *
- * 注册表是核心 `workspace` 域的 single 布局 `$DSH_HOME/storages/workspace.json`
- * （`{version:2, global, tables:{workspaces:{<id>:{path,title,sessionIds,createdAt,updatedAt}}}}`）。
+ * 兼容官方 DSH 0.4.0 的 workspace v3（目录在 `tables.environments[defaultEnvironmentId]`）
+ * 与旧版 v2（记录直接带 `path`）——统一由 {@link parseWorkspaceRegistryView} 解析。
  * 云侧只保存显示所需的最小信息：标题、原路径（用于对端映射提示）、会话顺序、归档/置顶标记。
  */
 export function planWorkspaces(sessionsRoot: string, registryPath: string): PlanResult {
@@ -455,42 +456,32 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
     out.skipped.push('工作区注册表不可读');
     return out;
   }
-  let parsed: Record<string, Object> | null = null;
+  let parsedOk: boolean = true;
   try {
-    parsed = JSON.parse(text) as Record<string, Object>;
+    const parsedValue: Object | null = JSON.parse(text) as Object | null;
+    if (parsedValue === null || typeof parsedValue !== 'object') {
+      out.skipped.push('工作区注册表结构异常');
+      parsedOk = false;
+    }
   } catch (e) {
     out.skipped.push('工作区注册表不是合法 JSON');
+    parsedOk = false;
+  }
+  if (!parsedOk) {
     return out;
   }
-  if (parsed === null || typeof parsed !== 'object') {
-    out.skipped.push('工作区注册表结构异常');
-    return out;
-  }
-  const globalObj: Object | undefined = parsed['global'];
-  const tablesObj: Object | undefined = parsed['tables'];
-  if (globalObj === undefined || globalObj === null || tablesObj === undefined || tablesObj === null) {
-    return out;
-  }
-  const globalRec: Record<string, Object> = globalObj as Record<string, Object>;
-  const tablesRec: Record<string, Object> = tablesObj as Record<string, Object>;
-  const workspacesObj: Object | undefined = tablesRec['workspaces'];
-  if (workspacesObj === undefined || workspacesObj === null) {
-    return out;
-  }
-  const table: Record<string, Object> = workspacesObj as Record<string, Object>;
-  const archivedAll: string[] = readStringArray(globalRec['archivedSessionIds']);
-  const pinnedAll: string[] = readStringArray(globalRec['pinnedSessionIds']);
+  const view: WorkspaceRegistryView = parseWorkspaceRegistryView(text);
+  const archivedAll: string[] = view.archivedSessionIds;
+  const pinnedAll: string[] = view.pinnedSessionIds;
   const mtime: number = mtimeMsOf(regPath);
-  const keys: string[] = Object.keys(table);
-  for (let i: number = 0; i < keys.length; i++) {
-    const recObj: Object = table[keys[i]];
-    if (recObj === undefined || recObj === null || typeof recObj !== 'object') {
-      continue;
-    }
-    const rec: Record<string, Object> = recObj as Record<string, Object>;
-    const pathText: string = rec['path'] === undefined ? '' : String(rec['path']);
-    const titleText: string = rec['title'] === undefined ? '' : String(rec['title']);
+  for (let i: number = 0; i < view.entries.length; i++) {
+    const entry: WorkspaceRegistryEntry = view.entries[i];
+    const pathText: string = entry.path;
+    const titleText: string = entry.title;
     if (pathText.length === 0) {
+      if (titleText.length > 0) {
+        out.skipped.push(`跳过工作区 ${titleText}（缺少目录路径）`);
+      }
       continue;
     }
     const pk: string = projectKeyOf(pathText);
@@ -499,7 +490,7 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
       continue;
     }
     const wsId: string = workspaceIdOfProjectKey(pk);
-    const sessionIds: string[] = readStringArray(rec['sessionIds']);
+    const sessionIds: string[] = entry.sessionIds;
     const archived: string[] = [];
     const pinned: string[] = [];
     for (let a: number = 0; a < archivedAll.length; a++) {
@@ -535,24 +526,6 @@ export function planWorkspaces(sessionsRoot: string, registryPath: string): Plan
       role: '',
       inlineContent: payload
     });
-  }
-  return out;
-}
-
-/** 把任意 JSON 值安全读成字符串数组（过滤非字符串项）。 */
-function readStringArray(value: Object | undefined): string[] {
-  const out: string[] = [];
-  if (value === undefined || value === null) {
-    return out;
-  }
-  if (!Array.isArray(value)) {
-    return out;
-  }
-  const arr: Object[] = value as Object[];
-  for (let i: number = 0; i < arr.length; i++) {
-    if (typeof arr[i] === 'string') {
-      out.push(arr[i] as string);
-    }
   }
   return out;
 }

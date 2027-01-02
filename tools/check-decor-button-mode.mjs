@@ -131,14 +131,13 @@ function inspectProductionThemePath(src, requireEntryShims) {
   const gateAt = src.indexOf('if (this.systemBarApplied === mode) {', sysbarAt);
   const secondDecorAt = src.indexOf(decorCall, firstDecorAt + decorCall.length);
   const glassAt = src.indexOf('const GLASS_SKIN_JS: string =');
-  const cloudAt = src.indexOf('static readonly CLOUD_MENU_SHIM', glassAt);
-  const shimsOk = !requireEntryShims || (glassAt >= 0 && cloudAt > glassAt);
+  const shimsOk = !requireEntryShims || glassAt >= 0;
   const ok = shimAt >= 0 && schemeAt > shimAt && bridgeAt > schemeAt
     && themeAt > bridgeAt && applyAt > themeAt && sysbarAt > applyAt
     && firstDecorAt > sysbarAt && gateAt > firstDecorAt && secondDecorAt > gateAt && shimsOk;
   console.log('  ' + (ok ? 'PASS' : 'FAIL')
     + ' 生产色彩方案桥、状态栏/三键同步'
-    + (requireEntryShims ? '、GLASS 与 CLOUD_MENU_SHIM 保留' : ''));
+    + (requireEntryShims ? '、GLASS 保留' : ''));
   return ok;
 }
 

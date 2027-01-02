@@ -12,14 +12,15 @@ import { runInNewContext } from 'node:vm';
  * - dsh-tools 上游重构（候选/包含系统），shared chunk 换名 shared-B6s8-yfD.js。
  * - valueSchemaSpecToJsonSchema 的四份输出投影与 a2 **逐字节一致** ⇒ projectionsHash 不变。
  */
-const scheduleHash = '250dd597be2c9c0e4b948d3261e691030ef2dea4f2611f30bccd3d46c5282a77';
+/* 0.4.0-rc.1：dsh-tool-schedule 输出 schema 与 dsh-tools 编译器随发布更新（2026-12-27 复核）。 */
+const scheduleHash = 'ffdeba4c04f76d4a5effba0b5e211a5488fbfcf23113ca7508888c6c394a59d0';
 const toolsHashes = {
-  /* 0.3.0-rc.4：仅 package.json 的 version 随发布递增；lib 编译器与 shared chunk 逐字节不变。 */
-  'package.json': '947aa12224f0991f3840fae3572c35802bb8ec22dc614326442d57a94b6e3ab4',
-  'lib/index.js': '836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2',
-  'lib/shared-DQyaYz78.js': '163e5775bcdec353b2a5065e8adcb2f2fdcc24cb9b1c65c852693f2c73fe77a8',
+  /* 0.4.0-rc.1：发布版本与 shared chunk 哈希（2026-12-27 实算）。 */
+  'package.json': '67a87fa449860c638a19b7c25fee5038d47b0a9c1767a8147d13cb576ea5d5c5',
+  'lib/index.js': 'eb3d4e10ef64681bb37c9a21d3756e58034779292d3a10f4b962e93da9950c87',
+  'lib/shared-C64KO75P.js': '5b7366be0566dc6e0da1d0356aec0dfee8554750f3f17592aff3512cf5fb555b',
 };
-const projectionsHash = '1dacb3433a94e8d6942feb2a15137337588b6aac1e0b505248ac08a66c633479';
+const projectionsHash = '12a5a0a808f78221ef543ca4e2286553f269f322f632e3af4234f92f9b5e0a22';
 const names = ['create', 'list', 'view', 'edit'];
 const originalCall = 'ctx.tools.register(defineTool({';
 const patchedCall = 'ctx.tools.register(dshmDefineScheduleTool({';

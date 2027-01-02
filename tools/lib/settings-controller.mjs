@@ -3,7 +3,8 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const controllerFile = 'node_modules/@deepseek-ai/dsh-api-settings-controller/lib/index.js';
-const upstreamHash = 'b52eee8c4fd9045ebcecf3f0d78666311e48a23dc2cd8f23fc30f170beebfa7f';
+/* 0.4.0-rc.1：descriptor 锚点与写回响应结构不变，仅整包哈希随发布更新（2026-12-27 实算）。 */
+const upstreamHash = 'b1414569a0ce551dd62bd2f35fb164a17a4d8fe210d025c1c6d7767970d33adc';
 const marker = 'settings.describeNamespace === void 0';
 const descriptorLine = '\t\t\tconst descriptor = settings.describe({ redactSecrets: true }).find((candidate) => candidate.ns === namespace);';
 

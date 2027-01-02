@@ -124,6 +124,9 @@ export type RtcSignal = {
     type: 'ice';
     candidate: RtcIceCandidateInit;
 };
+export interface RtcSendOptions {
+    signal?: AbortSignal;
+}
 export interface RtcDataChannelTransportOptions {
     role: RtcRole;
     iceServers?: RtcIceServer[];
@@ -140,6 +143,34 @@ export interface RtcDataChannelTransportOptions {
      * some werift versions retain a positive value after data was delivered.
      */
     sendTimeoutMs?: number;
+    /**
+     * High-water mark in bytes for DataChannel send backpressure. When
+     * `bufferedAmount` exceeds this threshold, `send()` pauses until the buffer
+     * drains to `sendLowWaterBytes`. Set to `0` to disable backpressure.
+     * Defaults to 512 KiB.
+     */
+    sendHighWaterBytes?: number;
+    /**
+     * Low-water mark in bytes to resume sending after hitting `sendHighWaterBytes`.
+     * Defaults to half of `sendHighWaterBytes` (256 KiB by default).
+     */
+    sendLowWaterBytes?: number;
+    /**
+     * Maximum time in ms without `bufferedAmount` decreasing while paused on
+     * backpressure before failing the transport with `RTC_SEND_TIMEOUT`.
+     * Defaults to 15_000.
+     */
+    sendStallTimeoutMs?: number;
+    /**
+     * Maximum total time in ms a single backpressure wait may take before failing
+     * the transport with `RTC_SEND_TIMEOUT`. Defaults to 30_000.
+     */
+    sendMaxWaitMs?: number;
+    /**
+     * Fallback poll interval in ms while waiting for `bufferedAmount` to drop
+     * (for RTC backends that do not emit `onbufferedamountlow`). Defaults to 10.
+     */
+    sendPollIntervalMs?: number;
     /** Human-readable diagnostic label; never logged with sensitive content. */
     label?: string;
     /** Candidate/state telemetry hook. Events never contain SDP, credentials, or payload bytes. */
@@ -161,6 +192,11 @@ export declare class RtcDataChannelTransport {
     private readonly negotiateTimeoutMs;
     private readonly channelLabel;
     private readonly sendTimeoutMs?;
+    private readonly sendHighWaterBytes;
+    private readonly sendLowWaterBytes;
+    private readonly sendStallTimeoutMs;
+    private readonly sendMaxWaitMs;
+    private readonly sendPollIntervalMs;
     private readonly label?;
     private readonly onDiagnostic?;
     private channel?;
@@ -179,6 +215,9 @@ export declare class RtcDataChannelTransport {
     private negotiateTimer?;
     private removeAbort?;
     private watchdogTimer?;
+    private sending;
+    private readonly sendWaiters;
+    private sendDrainCheck?;
     private readonly outgoing;
     private readonly incoming;
     private bytesSent;
@@ -198,7 +237,7 @@ export declare class RtcDataChannelTransport {
     /** Begin negotiation; resolves when the DataChannel is open. */
     connect(signal?: AbortSignal): Promise<void>;
     handleSignal(signal: RtcSignal): void;
-    send(data: Uint8Array): Promise<void>;
+    send(data: Uint8Array, options?: RtcSendOptions): Promise<void>;
     onMessage(handler: (data: Uint8Array) => void): () => void;
     onClose(handler: () => void): () => void;
     onError(handler: (error: Error) => void): () => void;
@@ -228,6 +267,10 @@ export declare class RtcDataChannelTransport {
     private failOpen;
     private clearNegotiation;
     private requireOpenChannel;
+    private waitForSendTurn;
+    private releaseSendTurn;
+    private rejectPendingSends;
+    private waitForSendCapacity;
     private armWatchdog;
     private clearWatchdog;
     private refreshStatsDiagnostics;

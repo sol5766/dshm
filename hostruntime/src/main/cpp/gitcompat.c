@@ -67,12 +67,19 @@ static void resolve_real(void) {
   real_sigmask = (sigmask_fn)dlsym(RTLD_NEXT, "pthread_sigmask");
 }
 
-/* 只把已确认的 EPERM 映射为成功，其余错误保持原样。 */
+/*
+ * 只把已确认的 EPERM 映射为成功，其余错误保持原样。
+ * 真机实测两种错误返回约定都存在：POSIX/musl 直接返回 EPERM；部分实现
+ * 返回 -1 并设置 errno=EPERM。git 的 CHECK_BUG 用 errno 拼文案，所以两种
+ * 都必须识别；不匹配时保留原始 rc / errno，绝不吞真错误。
+ */
 int pthread_setcancelstate(int state, int *oldstate) {
   resolve_real();
   if (real_setcancelstate == NULL) { errno = ENOSYS; return ENOSYS; }
+  errno = 0;
   int rc = real_setcancelstate(state, oldstate);
-  if (rc != EPERM) return rc;
+  int saved = errno;
+  if (rc != EPERM && !(rc == -1 && saved == EPERM)) return rc;
   if (oldstate != NULL) {
     *oldstate = PTHREAD_CANCEL_ENABLE;
   }
@@ -83,8 +90,10 @@ int pthread_setcancelstate(int state, int *oldstate) {
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *oldset) {
   resolve_real();
   if (real_sigmask == NULL) { errno = ENOSYS; return ENOSYS; }
+  errno = 0;
   int rc = real_sigmask(how, set, oldset);
-  if (rc != EPERM) return rc;
+  int saved = errno;
+  if (rc != EPERM && !(rc == -1 && saved == EPERM)) return rc;
   if (oldset != NULL) {
     /* 无从得知真实掩码；填空集（= "原来没有屏蔽任何信号"）。
      * 还原点同样被本垫片接管，故这个值只用于让 git 的读取有定义。 */

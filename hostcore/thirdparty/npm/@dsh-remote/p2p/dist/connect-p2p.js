@@ -4,7 +4,7 @@ import { authenticate, pairingKey } from './shared-key.js';
 export function asPeer(transport) {
     const decoder = new TextDecoder();
     return {
-        send: data => transport.send(typeof data === 'string' ? new TextEncoder().encode(data) : data),
+        send: (data, options) => transport.send(typeof data === 'string' ? new TextEncoder().encode(data) : data, options),
         onText: handler => transport.onMessage(bytes => handler(decoder.decode(bytes))),
         onMessage: handler => transport.onMessage(handler),
         onClose: handler => transport.onClose(handler),

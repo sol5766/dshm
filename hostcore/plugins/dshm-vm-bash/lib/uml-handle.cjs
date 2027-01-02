@@ -4,7 +4,9 @@
  * 与原生 spawn 的关键差别：
  *   · 没有 guest PID、没有 QGA ⇒ 不提供 stdin/kill(pid)；取消分两态：还在排队的命令
  *     只从队列摘除（会话无伤），已在途的命令只能停共享会话（console 无单命令中断手段）；
- *   · console 是合并流 ⇒ stdout/stderr 都写同一份输出（如实标注，不假装能分离）；
+ *   · console 是合并流 ⇒ 无法区分 stdout/stderr；优先写 stdout 收集面，避免
+ *     dsh-tool-bash 再拼一个 `[stderr]` 段导致同一段输出出现两次（只有调用方
+ *     只要 stderr 时才写 stderr）；
  *   · 脚本必须**内联**：guest 看不到宿主的 tmp 目录（hostfs 是 P3），所以不能把
  *     脚本写到宿主再让 guest 去读，只能随命令一起写进 console。
  */
@@ -172,11 +174,15 @@ function createUmlHandle(spec, acquire) {
     .then((result) => {
       if (completed || result === null) return;
       completed = true;
-      /* console 合并流：两份收集器写同一份输出；这是 UML 的物理限制，不假装分离。 */
-      collected.stdout?.push(result.stdout);
-      collected.stderr?.push(result.stdout);
-      stdout?.write(result.stdout);
-      stderr?.write(result.stdout);
+      /* console 合并流：只投递到一个输出面，避免 stdout/stderr 两段重复同一份文本。
+       * bash-local 同时请求 stdout+stderr 收集；有 stdout 面时优先 stdout。 */
+      if (collected.stdout !== undefined || stdout !== undefined) {
+        collected.stdout?.push(result.stdout);
+        stdout?.write(result.stdout);
+      } else {
+        collected.stderr?.push(result.stdout);
+        stderr?.write(result.stdout);
+      }
       resolveDone({ exitCode: result.code, signal: null });
     }, (error) => {
       if (!completed) {

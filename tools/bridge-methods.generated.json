@@ -89,6 +89,7 @@
   },
   "phone": {
     "defined": [
+      "blockRealtimeMic",
       "cancelNativeCapture",
       "cloudSyncAction",
       "cloudSyncState",
@@ -136,6 +137,7 @@
       "takeNativeCapture"
     ],
     "registered": [
+      "blockRealtimeMic",
       "cancelNativeCapture",
       "cloudSyncAction",
       "cloudSyncState",

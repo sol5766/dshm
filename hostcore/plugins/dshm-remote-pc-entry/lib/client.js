@@ -8,8 +8,7 @@ window.__ModuleLoader__.load({
 
 		const PKG = '@deepseek-ai/dshm-remote-pc-entry';
 		const CONTROL_ID = 'dshm-device-control';
-		const UI_STYLE_PANEL_ID = 'dshm-ui-style';
-		const REQUEST_TIMEOUT_MS = 10000;
+				const REQUEST_TIMEOUT_MS = 10000;
 		const jsx = React.createElement;
 		/*
 		 * 开源方案（ds-harness-remote）风险告知——用户裁决 2026-12-09（恢复开源/原生双档）。
@@ -33,6 +32,22 @@ window.__ModuleLoader__.load({
 		 */
 		const UI_STYLE_ID = 'dshm-remote-native-ui';
 		const UI_CSS = `
+[data-slot="sidebar.footer.action"]:has(.dshm-realtime){display:flex!important;flex-direction:column;align-items:center;width:100%;min-width:0}
+.dshm-realtime{box-sizing:border-box;align-items:center;display:flex;gap:9px;width:100%;min-width:0;height:38px;margin:4px 3px;padding:0 10px;font:inherit;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary,inherit);background:transparent;border:0;border-radius:var(--dsw-radius-md,12px);cursor:pointer;text-align:start}
+.dshm-realtime>svg{flex:none}
+.dshm-realtime>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dshm-realtime[data-rail]{flex:none;justify-content:center;width:36px;height:36px;padding:0;margin:4px 0}
+.dshm-realtime:is(:hover,:active){background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.dshm-realtime[aria-pressed=true]{color:var(--dsw-alias-brand-primary,#4176e6);background:color-mix(in srgb,currentColor 11%,transparent)}
+.dshm-realtime:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4176e6);outline-offset:-2px}
+.dshm-realtime:disabled{cursor:wait;opacity:.65}
+[data-slot="sidebar.footer.action"]:has(.dshm-moss){display:flex!important;flex-direction:column;align-items:center;width:100%;min-width:0}
+.dshm-moss{box-sizing:border-box;align-items:center;display:flex;gap:9px;width:100%;min-width:0;height:38px;margin:4px 3px;padding:0 10px;font:inherit;font-size:14px;line-height:22px;color:var(--dsw-alias-label-primary,inherit);background:transparent;border:0;border-radius:var(--dsw-radius-md,12px);cursor:pointer;text-align:start}
+.dshm-moss>svg{flex:none}
+.dshm-moss>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dshm-moss[data-rail]{flex:none;justify-content:center;width:36px;height:36px;padding:0;margin:4px 0}
+.dshm-moss:is(:hover,:active){background:var(--dsw-alias-interactive-bg-hover,rgba(38,49,72,.06))}
+.dshm-moss:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4176e6);outline-offset:-2px}
 .dshm-page{box-sizing:border-box;height:100%;min-height:100%;padding:0 clamp(20px,4vw,48px) 48px;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1f2329)}
 .dshm-pageInner{display:flex;flex-direction:column;gap:28px;width:100%;max-width:760px;min-width:0;margin:0 auto;color:var(--dsw-alias-label-primary,#1f2329)}
 .dshm-pageHead{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-top:calc(28px + var(--dsh-frame-top-clearance,0px));padding-bottom:28px}
@@ -376,6 +391,179 @@ window.__ModuleLoader__.load({
 					reportCloseFailure(String(error && error.message ? error.message : error));
 				}
 			};
+
+			// 实时操控只由用户显式启停，不读写普通悬浮球偏好。
+			function blockRealtimeMic(blocked) {
+				// 退出先切断本机收音，不能等 HTTP 或悬浮球轮询。只有用户重新开启成功才解除。
+				try { globalThis.__DSHM_BRIDGES__?.blockRealtimeMic?.(blocked ? '1' : '0'); }
+				catch { /* 旧壳层仍通过宿主状态关闭 */ }
+			}
+
+			// 与 DSH 的工作区快捷键读取同一个主会话。空白聊天也有 ID，不猜最近访问的会话。
+			function realtimeSessionId() {
+				// 远端工作区只转发 /api，实时操控接口仍在本机。
+				if (globalThis.__DSHM_HOST_TRANSPORT__?.activeHostId) throw new Error('请切回平板本机聊天开启MOSS伴随');
+				const rows = Object.values(ctx.sessions.list.getSnapshot().byId)
+					.filter(row => row.retainedBy?.mainView > 0);
+				const current = rows.length === 1 && rows[0];
+				if (!current?.id || current.origin === 'side' || current.origin === 'subagent') {
+					throw new Error('请先选中一个聊天，再开启MOSS伴随');
+				}
+				return current.id;
+			}
+
+			// 按钮和视口统一使用 CSS 像素，只报当前屏内可见部分。
+			function realtimeExitRect(button) {
+				if (document.hidden || !button?.isConnected) return;
+				const box = button.getBoundingClientRect();
+				const vw = window.innerWidth, vh = window.innerHeight;
+				if (![box.left, box.top, box.right, box.bottom, vw, vh].every(Number.isFinite)) return;
+				const left = Math.max(0, Math.round(box.left)), top = Math.max(0, Math.round(box.top));
+				const right = Math.min(vw, Math.round(box.right)), bottom = Math.min(vh, Math.round(box.bottom));
+				if (right > left && bottom > top) return { left, top, right, bottom, vw, vh };
+			}
+
+			// 桌面快捷方式/原生壳触发的 MOSS伴随：由侧栏插件按当前主会话直接开启实时操控（同源 Cookie）。
+			globalThis.__DSHM_REALTIME_START__ = function () {
+				try {
+					const sid = realtimeSessionId();
+					void fetch('/dshm-floating/api/realtime', {
+						method: 'POST', cache: 'no-store', mode: 'same-origin',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ enabled: true, sessionId: sid }),
+					}).catch(() => {});
+					return 'ok';
+				} catch (_) {
+					return 'error';
+				}
+			};
+
+			function RealtimeFooter({ wide }) {
+				const [enabled, setEnabled] = React.useState(null);
+				const [busy, setBusy] = React.useState(false);
+				const [error, setError] = React.useState('');
+				const pending = React.useRef(null);
+				const button = React.useRef(null);
+				const reported = React.useRef('');
+				const request = async (next, layoutOnly = false) => {
+					const writing = typeof next === 'boolean';
+					if (pending.current) {
+						if (!writing || pending.current.writing) return;
+						pending.current.controller.abort();
+					}
+					const exitRect = (writing ? next : enabled) ? realtimeExitRect(button.current) : undefined;
+					const moved = exitRect && JSON.stringify(exitRect) !== reported.current;
+					if (layoutOnly && !moved) return;
+					const controller = new AbortController();
+					pending.current = { writing, controller };
+					if (writing) setBusy(true);
+					if (next === false) blockRealtimeMic(true);
+					const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+					try {
+						if (next && !exitRect) throw new Error('请先显示侧栏中的MOSS伴随按钮，再重试');
+						const data = writing
+							? (next ? { enabled: true, sessionId: realtimeSessionId(), exitRect } : { enabled: false })
+							: (moved ? { exitRect } : undefined);
+						const response = await fetch('/dshm-floating/api/realtime', {
+							method: data ? 'POST' : 'GET', cache: 'no-store', mode: 'same-origin',
+							headers: data ? { 'Content-Type': 'application/json' } : undefined,
+							body: JSON.stringify(data),
+							signal: controller.signal,
+						});
+						const result = response.status === 404 ? { available: false } : await response.json();
+						if (pending.current?.controller !== controller) return;
+						if (result.available === false) { setEnabled(null); setError(''); return; }
+						if (!response.ok || !result.ok || result.available !== true || typeof result.enabled !== 'boolean') {
+							throw new Error(result.error || result.message || '无法确认MOSS伴随状态，请重试');
+						}
+						if (!result.enabled) reported.current = '';
+						else if (data?.exitRect) reported.current = JSON.stringify(data.exitRect);
+						if (next === true && result.enabled) blockRealtimeMic(false);
+						setEnabled(result.enabled);
+						setError('');
+					} catch (err) {
+						if (pending.current?.controller === controller) {
+							setError(controller.signal.aborted ? '请求超时，请重新确认MOSS伴随状态' : String(err.message || err));
+						}
+					} finally {
+						clearTimeout(timer);
+						if (pending.current?.controller === controller) {
+							pending.current = null;
+							if (writing) setBusy(false);
+						}
+					}
+				};
+				React.useEffect(() => {
+					if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) return;
+					const refresh = () => { if (!document.hidden) void request(); };
+					refresh();
+					window.addEventListener('focus', refresh);
+					document.addEventListener('visibilitychange', refresh);
+					return () => {
+						window.removeEventListener('focus', refresh);
+						document.removeEventListener('visibilitychange', refresh);
+						pending.current?.controller.abort();
+						pending.current = null;
+					};
+				}, []);
+				// 置顶窗的退出按钮不抢焦点，不能只依赖 focus 刷新开启状态。
+				React.useEffect(() => {
+					if (!enabled) return;
+					// 收展动画和窗口调整结束后合并上报；仅位置变化则由原有轮询兜底。
+					let delay;
+					const resize = () => {
+						clearTimeout(delay);
+						delay = setTimeout(() => void request(undefined, true), 120);
+					};
+					const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+					if (button.current) observer?.observe(button.current);
+					window.addEventListener('resize', resize);
+					resize();
+					const timer = setInterval(() => { if (!document.hidden) void request(); }, 1200);
+					return () => {
+						clearInterval(timer);
+						clearTimeout(delay);
+						window.removeEventListener('resize', resize);
+						observer?.disconnect();
+					};
+				}, [enabled, wide]);
+				if (enabled === null && !error) return null;
+				const action = enabled ? '退出MOSS伴随' : '开启MOSS伴随';
+				const label = error && !enabled ? '重试MOSS伴随' : action;
+				const hint = enabled ? '退出MOSS伴随并停止收音' : '在当前聊天开启MOSS伴随，持续收音，每句话识别完成后自动发送';
+				return jsx('button', {
+					ref: button, type: 'button', className: 'dshm-realtime', disabled: busy,
+					'data-rail': wide ? undefined : '', 'aria-pressed': enabled ?? undefined,
+					'aria-label': label, title: error || hint, 'aria-description': error || hint,
+					onClick: () => request(enabled === null ? undefined : !enabled),
+				},
+					jsx('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none',
+						stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', 'aria-hidden': true },
+						jsx('path', { d: 'M2 10v4m5-9v14M12 2v20M17 7v10m5-8v6' })),
+					wide && jsx('span', null, busy ? '切换中…' : error ? label : enabled ? '退出MOSS伴随' : 'MOSS伴随'),
+					wide && jsx('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'currentColor',
+						opacity: enabled ? 1 : 0.65, 'aria-hidden': true },
+						enabled ? jsx('rect', { x: 3, y: 3, width: 10, height: 10, rx: 2 })
+							: jsx('path', { d: 'M4 3a1 1 0 0 1 1.5-.86l8 5a1 1 0 0 1 0 1.72l-8 5A1 1 0 0 1 4 13Z' })));
+			}
+
+			// MOSS 伴随入口：左侧边栏底部直接拉起三端共用的 MOSS 胶囊/面板。
+			function CompanionFooter({ wide }) {
+				const open = () => {
+					try {
+						const bridge = globalThis.__DSHM_BRIDGES__;
+						if (bridge && typeof bridge.openCompanion === 'function') bridge.openCompanion();
+					} catch { /* 旧壳层无该桥时保持无操作 */ }
+				};
+				return jsx('button', {
+					type: 'button', className: 'dshm-moss', 'data-rail': wide ? undefined : '',
+					'aria-label': 'MOSS伴随', title: '打开 MOSS 伴随', onClick: open,
+				},
+					jsx('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none',
+						stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+						jsx('path', { d: 'M2 10v4m5-9v14M12 2v20M17 7v10m5-8v6' })),
+					wide && jsx('span', null, 'MOSS伴随'));
+			}
 
 			/**
 			 * PC / 2in1 的「设备与连接 → 本机控制」：新原生 CUA。
@@ -2374,6 +2562,9 @@ window.__ModuleLoader__.load({
 				const [fgColor, setFgColor] = React.useState('#ffffff');
 				const [opacity, setOpacity] = React.useState(100);
 				const [privacy, setPrivacy] = React.useState(false);
+				/* 实况窗开关（2026-12-29 权益获批恢复）：写宿主 settings；PC/2in1 不支持，不显示入口。 */
+				const [liveView, setLiveView] = React.useState(false);
+				const [lvBusy, setLvBusy] = React.useState(false);
 				const [ocrBusy, setOcrBusy] = React.useState(false);
 				const [ocrText, setOcrText] = React.useState('');
 				const ocrPage = React.useRef('');
@@ -2392,6 +2583,7 @@ window.__ModuleLoader__.load({
 					if (typeof s.fgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.fgColor)) setFgColor(s.fgColor);
 					if (typeof s.opacity === 'number' && Number.isFinite(s.opacity)) setOpacity(Math.min(100, Math.max(10, Math.round(s.opacity))));
 					setPrivacy(s.privacy === true);
+					setLiveView(s.liveViewEnabled === true);
 				};
 				const load = async () => {
 					setTransfer(transferSnapshot('read'));
@@ -2482,6 +2674,24 @@ window.__ModuleLoader__.load({
 						setText('防截屏设置保存失败：' + String(error && error.message ? error.message : error));
 					}
 				};
+				const saveLiveView = async (value) => {
+					if (lvBusy) return;
+					setLvBusy(true);
+					try {
+						const response = await fetch('/dshm-floating/api/settings', {
+							method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ liveViewEnabled: value === true })
+						});
+						let result = null;
+						try { result = await response.json(); } catch (_) { result = null; }
+						if (!response.ok || !result || result.ok !== true) throw new Error(String((result && result.error) || ('HTTP ' + response.status)));
+						setLiveView(result.liveViewEnabled === true);
+						setText(result.liveViewEnabled === true ? '已开启：任务执行时系统状态栏胶囊/通知中心会显示进度（需系统实况窗开关已打开）。' : '已关闭实况窗。');
+					} catch (error) {
+						setText('实况窗设置保存失败：' + String(error && error.message ? error.message : error));
+					} finally {
+						setLvBusy(false);
+					}
+				};
 				const runOcr = () => {
 					const bridge = globalThis.__DSHM_BRIDGES__;
 					if (bridge === null || typeof bridge !== 'object' || typeof bridge.platformOcrStart !== 'function') {
@@ -2561,6 +2771,39 @@ window.__ModuleLoader__.load({
 						if (/^#[0-9a-fA-F]{6}$/.test(v)) void saveColor(kind, v);
 					},
 				});
+				let form = '';
+				try {
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					if (bridge !== null && typeof bridge === 'object' && typeof bridge.platformForm === 'function') {
+						form = String(bridge.platformForm() || '');
+					}
+				} catch (_) { form = ''; }
+				const showLiveView = form === 'phone' || form === 'tablet' || form === 'foldable';
+				const displayRows = [
+					HRow({
+						title: '悬浮球',
+						desc: '在其他应用上方显示任务状态',
+						checked: enabled,
+						trailing: HSwitch({ on: enabled, disabled: busy }),
+						disabled: busy,
+						onClick: toggle,
+					}),
+					...(showLiveView ? [HRow({
+						title: '实况窗',
+						desc: '任务执行时在状态栏胶囊/通知中心显示进度；点击回到 DSHM（需系统实况窗开关已打开）',
+						checked: liveView,
+						trailing: HSwitch({ on: liveView, disabled: lvBusy }),
+						disabled: lvBusy,
+						onClick: () => { void saveLiveView(!liveView); },
+					})] : []),
+					HRow({
+						title: '会话防截屏',
+						desc: '截屏与录屏显示黑屏',
+						checked: privacy,
+						trailing: HSwitch({ on: privacy }),
+						onClick: () => { void savePrivacy(!privacy); },
+					}),
+				];
 				return jsx('section', { className: 'dshm-page' },
 					jsx('div', { className: 'dshm-pageInner' },
 						jsx('header', { className: 'dshm-pageHead' },
@@ -2591,27 +2834,7 @@ window.__ModuleLoader__.load({
 						}),
 						HCard({
 							title: '显示',
-							children: [
-								HRow({
-									title: '悬浮球',
-									desc: '在其他应用上方显示任务状态',
-									checked: enabled,
-									trailing: HSwitch({ on: enabled, disabled: busy }),
-									disabled: busy,
-									onClick: toggle,
-								}),
-								HRow({
-									title: '实况窗',
-									desc: '权限申请中，后续开放',
-								}),
-								HRow({
-									title: '会话防截屏',
-									desc: '截屏与录屏显示黑屏',
-									checked: privacy,
-									trailing: HSwitch({ on: privacy }),
-									onClick: () => { void savePrivacy(!privacy); },
-								}),
-							],
+							children: displayRows,
 						}),
 						HCard({
 							title: '外观',
@@ -2680,59 +2903,6 @@ window.__ModuleLoader__.load({
 					jsx('path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }),
 					jsx('path', { d: 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z' }));
 			}
-			/*
-			 * 手机端：DSH 官方 Web 界面里的「界面风格」入口。
-			 * 只有提供了 openUiStyleSwitch 原生桥的手机壳才注册，桌面/平板保持原侧栏。
-			 */
-			function uiStyleBridgeAvailable() {
-				try {
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					return bridge !== null && typeof bridge === 'object'
-						&& typeof bridge.openUiStyleSwitch === 'function';
-				} catch (_) { return false; }
-			}
-			function UiStylePanel() {
-				const openStyleSheet = () => {
-					try {
-						const bridge = globalThis.__DSHM_BRIDGES__;
-						if (bridge && typeof bridge.openUiStyleSwitch === 'function') bridge.openUiStyleSwitch();
-					} catch (_) { /* 桥不可用忽略 */ }
-				};
-				return jsx('div', { className: 'dshm-page' },
-					jsx('div', { className: 'dshm-pageInner' },
-						jsx('div', { className: 'dshm-pageHead' },
-							jsx('h2', { className: 'dshm-pageTitle' }, '界面风格')),
-						HCard({
-							title: '界面风格',
-							children: [
-								HRow({
-									title: '鸿蒙原生界面',
-									desc: '更轻快的 ArkUI 原生移动界面，适合手机日常使用；点击切换到鸿蒙原生',
-									trailing: jsx('span', { className: 'dshm-link', style: { fontSize: 13, whiteSpace: 'nowrap' } }, '切换'),
-									onClick: openStyleSheet,
-								}),
-								HRow({
-									title: '官方 DSH 网页',
-									desc: '当前正在使用的官方 Web 界面，保留完整桌面端能力',
-									trailing: jsx('span', { className: 'dshm-rowDesc', style: { fontSize: 12, whiteSpace: 'nowrap' } }, '当前'),
-								}),
-							],
-						}),
-						jsx('p', { className: 'dshm-hint' }, '切换界面风格不会重启 Host，也不会丢失当前会话；每台设备独立保存。')
-					));
-			}
-			const registerUiStyle = () => {
-				if (!uiStyleBridgeAvailable()) return;
-				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: UI_STYLE_PANEL_ID }, UiStylePanel)), PKG + ': ui style main');
-				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-					name: 'sidebar.panellist', id: UI_STYLE_PANEL_ID, order: 4, label: () => '界面风格',
-				}, ({ size, active }) => {
-					void active;
-					return PanelGlyph('style', size);
-				})), PKG + ': ui style sidebar');
-			};
-			registerUiStyle();
-
 			const registerFloating = () => {
 				ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'dshm-floating-ball' }, FloatingPanel)), PKG + ': floating main');
 				ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: 'dshm-floating-ball', order: 3, label: () => '鸿蒙特性设置' }, ({ size, active }) => {
@@ -2742,6 +2912,27 @@ window.__ModuleLoader__.load({
 			};
 			registerFloating();
 
+			const readForm = () => {
+				try {
+					const bridge = globalThis.__DSHM_BRIDGES__;
+					const form = bridge !== null && typeof bridge === 'object'
+						&& typeof bridge.platformForm === 'function' ? bridge.platformForm() : '';
+					return typeof form === 'string' ? form : '';
+				} catch (_) { return ''; }
+			};
+			// 移动端实时操控（MOSS伴随）只在非桌面形态注册；PC/2in1 走原生伴随浮窗，避免 404 轮询。
+			if (readForm() !== 'desktop') {
+				ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+					name: 'sidebar.footer.action', id: 'dshm-realtime', order: 1,
+				}, RealtimeFooter)), PKG + ': realtime footer');
+			}
+			// MOSS伴随：PC/2in1 走原生伴随浮窗；移动端只有一个独立入口——侧栏「实时操控」已改名 MOSS伴随。
+			if (readForm() === 'desktop') {
+				ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+					name: 'sidebar.footer.action', id: 'dshm-companion', order: 0,
+				}, CompanionFooter)), PKG + ': companion footer');
+			}
+
 			const registerControl = () => {
 				if (controlRegistered) return;
 				controlRegistered = true;
@@ -2750,14 +2941,6 @@ window.__ModuleLoader__.load({
 					void active;
 					return PanelGlyph('device', size);
 				})), PKG + ': control sidebar');
-			};
-			const readForm = () => {
-				try {
-					const bridge = globalThis.__DSHM_BRIDGES__;
-					const form = bridge !== null && typeof bridge === 'object'
-						&& typeof bridge.platformForm === 'function' ? bridge.platformForm() : '';
-					return typeof form === 'string' ? form : '';
-				} catch (_) { return ''; }
 			};
 			const shellSupportsControl = () => {
 				try {
@@ -2789,7 +2972,7 @@ window.__ModuleLoader__.load({
 			}, PKG + ': office pc');
 		}
 
-		const inject = ['slots', 'layout'];
+		const inject = ['slots', 'layout', 'sessions'];
 		exports.apply = apply;
 		exports.inject = inject;
 		return module.exports;

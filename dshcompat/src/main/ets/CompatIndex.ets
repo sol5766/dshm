@@ -177,6 +177,7 @@ export interface VersionCheck {
  *                 证据：.research/protocol/contracts-0.3.0-rc.5.json（compat-drift 零漂移）。
  */
 const SUPPORTED_VERSIONS: string[] = [
+  '0.4.0-rc.1', // 335 个端点、48 个流式，新增 worktreeUi/session searchStream/workspace checkResources 等
   '0.3.0-rc.5', // 328 个端点、44 个流式，与 rc.4 协议零漂移
   '0.3.0-rc.4', // 328 个端点、44 个流式，新增 userQuestions 超时端点
   '0.3.0-rc.2', // 326 个端点、43 个流式，与 rc.1 调用契约逐条一致

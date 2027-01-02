@@ -33,12 +33,14 @@ const CONTROL_DEVICE_PERMISSION: Permissions = 'ohos.permission.CONTROL_DEVICE';
 const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CAPTURE';
 const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
 const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS';
+const ACCESS_USER_FULL_DISK_PERMISSION: Permissions = 'ohos.permission.ACCESS_USER_FULL_DISK';
 
 interface PermissionProbe {
   controlDevice: boolean;
   screenCapture: boolean;
   allowUseBm: boolean;
   localDebugOtherApps: boolean;
+  fullDisk: boolean;
 }
 
 interface PermissionProbeFile {
@@ -46,6 +48,7 @@ interface PermissionProbeFile {
   permissions: PermissionProbe;
   permission: string;
   devPermission: string;
+  fullDiskPermission: string;
 }
 
 interface PermissionRequestFile {
@@ -59,7 +62,7 @@ let cachedAccessTokenId: number = -1;
 
 function probePermissions(): PermissionProbe {
   const denied: PermissionProbe = {
-    controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false,
+    controlDevice: false, screenCapture: false, allowUseBm: false, localDebugOtherApps: false, fullDisk: false,
   };
   try {
     if (cachedAccessTokenId < 0) {
@@ -74,6 +77,7 @@ function probePermissions(): PermissionProbe {
       screenCapture: atManager.checkAccessTokenSync(tokenId, SCREEN_CAPTURE_PERMISSION) === 0,
       allowUseBm: atManager.checkAccessTokenSync(tokenId, ALLOW_USE_BM_PERMISSION) === 0,
       localDebugOtherApps: atManager.checkAccessTokenSync(tokenId, LOCAL_DEBUG_OTHER_APPS_PERMISSION) === 0,
+      fullDisk: atManager.checkAccessTokenSync(tokenId, ACCESS_USER_FULL_DISK_PERMISSION) === 0,
     };
   } catch (err) {
     hilog.warn(DOMAIN, TAG, 'probe permissions failed: %{public}s', JSON.stringify(err));
@@ -87,6 +91,7 @@ function writeProbeFile(probePath: string, probe: PermissionProbe): void {
     permissions: probe,
     permission: probe.controlDevice && probe.screenCapture ? 'granted' : 'needs-grant',
     devPermission: probe.allowUseBm && probe.localDebugOtherApps ? 'granted' : 'needs-grant',
+    fullDiskPermission: probe.fullDisk ? 'granted' : 'needs-grant',
   };
   const text: string = `${JSON.stringify(payload)}\n`;
   const tmp: string = `${probePath}.tmp`;
@@ -128,12 +133,37 @@ function openControlPermissionPage(ctx: common.UIAbilityContext): void {
   }
 }
 
+function openFullDiskPermissionPage(ctx: common.UIAbilityContext): void {
+  const atManager = abilityAccessCtrl.createAtManager();
+  try {
+    atManager.openPermissionOnSetting(ctx, ACCESS_USER_FULL_DISK_PERMISSION)
+      .then((): void => {
+        hilog.info(DOMAIN, TAG, 'openPermissionOnSetting(fullDisk) resolved');
+      })
+      .catch((err: BusinessError): void => {
+        hilog.warn(DOMAIN, TAG, 'openPermissionOnSetting(fullDisk) failed: %{public}s', err.message ?? String(err));
+        openAppSettingsPage(ctx, 'full disk permission fallback');
+      });
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'openPermissionOnSetting(fullDisk) threw: %{public}s', JSON.stringify(err));
+    openAppSettingsPage(ctx, 'full disk permission fallback');
+  }
+}
+
 function openPermissionPage(ctx: common.UIAbilityContext, requested: string): void {
   const granted = probePermissions();
   hilog.info(DOMAIN, TAG,
-    'permission request: control=%{public}s capture=%{public}s requested=%{public}s',
-    `${granted.controlDevice}`, `${granted.screenCapture}`, requested);
+    'permission request: control=%{public}s capture=%{public}s fullDisk=%{public}s requested=%{public}s',
+    `${granted.controlDevice}`, `${granted.screenCapture}`, `${granted.fullDisk}`, requested);
   // 已授权就不再跳系统设置页（避免旧 UI 快照或重复请求把用户反复带去设置）。
+  if (requested === 'fullDisk') {
+    if (granted.fullDisk) {
+      hilog.info(DOMAIN, TAG, 'full disk already granted; skip settings');
+      return;
+    }
+    openFullDiskPermissionPage(ctx);
+    return;
+  }
   if (requested === 'screen') {
     if (granted.screenCapture) {
       hilog.info(DOMAIN, TAG, 'screen capture already granted; skip settings');
@@ -226,7 +256,7 @@ export function startCuaLauncher(filesDir: string, abilityCtx: common.UIAbilityC
   let lastWriteAt: number = 0;
   const refreshProbe = (): void => {
     const probe = probePermissions();
-    const key = `${probe.controlDevice}|${probe.screenCapture}|${probe.allowUseBm}|${probe.localDebugOtherApps}`;
+    const key = `${probe.controlDevice}|${probe.screenCapture}|${probe.allowUseBm}|${probe.localDebugOtherApps}|${probe.fullDisk}`;
     const now: number = Date.now();
     if (key === lastProbe && now - lastWriteAt < PERMISSION_PROBE_REFRESH_MS) {
       return;

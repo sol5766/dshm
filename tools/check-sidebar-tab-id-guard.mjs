@@ -54,15 +54,27 @@ if (!full.includes('DSHM_TAB_ID_GUARD')) {
   process.exit(1);
 }
 
-const from = full.indexOf('const RANKS = {');
-const docMark = full.indexOf('* Observe low-frequency registry changes.', from);
-const to = docMark < 0 ? -1 : full.lastIndexOf('/**', docMark);
+let from = full.indexOf('const RANKS = {');
+let to = -1;
+let sliceSuffix = '\n\t\t};\n';
+if (from >= 0) {
+  const docMark = full.indexOf('* Observe low-frequency registry changes.', from);
+  to = docMark < 0 ? -1 : full.lastIndexOf('/**', docMark);
+} else {
+  /* 0.4.0-rc.1：上游前端重排后 RANKS/类均为紧凑形态（无空格），class 直接写到 refresh(){...}。 */
+  from = full.indexOf('const RANKS={');
+  const refreshAt = from >= 0 ? full.indexOf('refresh(){this.cached=', from) : -1;
+  if (from >= 0 && refreshAt > from) {
+    to = refreshAt;
+    sliceSuffix = '\n};\n';
+  }
+}
 if (from < 0 || to <= from) {
   console.error('FAIL  抽不出注册表源码段（RANKS…subscribe 之间）。上游结构已变，门禁需要同步。');
   process.exit(1);
 }
 
-const slice = full.slice(from, to) + '\n\t\t};\n';
+const slice = full.slice(from, to) + sliceSuffix;
 
 // 反向还原成上游原样，作为对照组 —— 否则"测试通过"可能只是测试没在测东西
 const PATCHED_BODY = `\t\t\t\tconst dispose = this.ctx.effect(() => {

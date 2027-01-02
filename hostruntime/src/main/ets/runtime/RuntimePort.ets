@@ -115,9 +115,12 @@ export const HOST_DEFAULT_PORT: number = 3120;
 /**
  * V8 old-space 上限（MiB）：防止堆内对象无限增长拖垮整机（反馈 #6）。
  * 只是第一道硬上限；堆外 Buffer/ArrayBuffer 由 main.js 内存看门狗与
- * ArkTS onMemoryLevel 共同兜底。典型会话目标 ≤400MB，1024 留足余量。
+ * ArkTS onMemoryLevel 共同兜底。
+ * 2026-12-29 飞书 #165/#167：PC/手机长会话+多任务在 1024MiB 触发
+ * `Ineffective mark-compacts near heap limit` 崩退（old-space 1012–1017MiB），
+ * 上调到 2048MiB；仍受内存看门狗（avail/heap 外部阈值）约束。
  */
-export const HOST_MAX_OLD_SPACE_MB: number = 1024;
+export const HOST_MAX_OLD_SPACE_MB: number = 2048;
 
 export function buildHostArgv(entryScript: string, jitless: boolean = false): string[] {
   const argv: string[] = [];
@@ -208,6 +211,9 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
   pcResfileDir: string = '', compileCacheDir: string = '', umlRootFile: string = '',
   entryModule: string = '', pcMode: boolean = false,
   recoveryDir: string = '', safeMode: boolean = false): string[] {
+  const rawRemoteName: string = String(deviceModel || '').trim();
+  const remoteDeviceName: string = rawRemoteName.length > 0 && rawRemoteName.toLowerCase() !== 'unknown'
+    ? `DSHM ${rawRemoteName}`.slice(0, 80) : 'DSHM';
   const env: string[] = [
     `DSHM_CORE_DIR=${coreDir}`,
     `DSHM_HOME=${homeDir}`,
@@ -217,6 +223,9 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
     `DSHM_DEVICE_FORM=${deviceForm.length > 0 ? deviceForm : 'unknown'}`,
     `DSHM_DEVICE_MODEL=${deviceModel.length > 0 ? deviceModel : 'unknown'}`,
     `DSHM_DEVICE_FAMILY=${deviceFamily.length > 0 ? deviceFamily : 'unknown'}`,
+    /* 远端/受控端展示名：鸿蒙 os.hostname() 返回 localhost，必须给上游 ds-harness-remote 稳定名字。 */
+    `DSH_REMOTE_DEVICE_NAME=${remoteDeviceName}`,
+    `DSHM_DEVICE_NAME=${remoteDeviceName}`,
     /* 本进程由哪个 HAP 模块启动：entry=2in1/PC、tablet、phone。
        电脑控制只允许 entry 安装包；device_* 在手持包或非 entry 的回退形态注册。 */
     `DSHM_ENTRY_MODULE=${entryModule.length > 0 ? entryModule : 'unknown'}`,
@@ -304,4 +313,49 @@ export function buildHostEnv(coreDir: string, homeDir: string, sandboxHome: stri
 export function isWellFormedEnvPair(pair: string): boolean {
   const eq: number = pair.indexOf('=');
   return eq > 0;
+}
+
+/**
+ * 移动端 UML 资源设置（2026-12-29）。
+ *
+ * Host 侧 /dshm-uml/settings 把用户选择写入 $DSHM_HOME/dshm-uml-resources.json；
+ * NodeRuntime 在 spawn 之前读同一份文件，经 buildHostEnv 追加下面两个环境变量。
+ * 插件 uml-resources.cjs 消费它们并夹在 1..6 核 / 512..3072 MiB；改动只能在
+ * 下次 Host 启动时生效（VM 启动参数不可热改）。PC 不读取、不注入。
+ */
+export const UML_RESOURCE_FILENAME: string = 'dshm-uml-resources.json';
+export const UML_MIN_CPUS: number = 1;
+export const UML_MAX_CPUS: number = 6;
+export const UML_MIN_MEMORY_MIB: number = 512;
+export const UML_MAX_MEMORY_MIB: number = 3072;
+
+export interface UmlResourceConfig {
+  cpus: number;
+  memoryMib: number;
+}
+
+/** 解析并严格校验持久化配置；坏值/非整数/越界一律返回 null（回退默认）。 */
+export function parseUmlResourceConfig(raw: string): UmlResourceConfig | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, number>;
+    const cpus: number = Number(parsed.cpus);
+    const memoryMib: number = Number(parsed.memoryMib);
+    if (!Number.isInteger(cpus) || cpus < UML_MIN_CPUS || cpus > UML_MAX_CPUS) {
+      return null;
+    }
+    if (!Number.isInteger(memoryMib) || memoryMib < UML_MIN_MEMORY_MIB || memoryMib > UML_MAX_MEMORY_MIB) {
+      return null;
+    }
+    return { cpus, memoryMib };
+  } catch (_e) {
+    return null;
+  }
+}
+
+/** 把持久化配置转成 Host 环境变量；null 返回空数组（由插件使用默认 4 vCPU / 1024 MiB）。 */
+export function buildUmlResourceEnv(config: UmlResourceConfig | null): string[] {
+  if (config === null) {
+    return [];
+  }
+  return [`DSHM_UML_CPUS=${config.cpus}`, `DSHM_UML_MEMORY_MIB=${config.memoryMib}`];
 }

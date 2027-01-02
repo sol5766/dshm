@@ -150,27 +150,60 @@ async function runEngine(text) {
   return 5;
 }
 console.log(`E04 production engine async cancellation/lock/root: ${await runEngine(engineSource)} assertions PASS`);
+const registryViewSource = fs.readFileSync('platform/src/main/ets/sync/WorkspaceRegistryView.ets', 'utf8');
+const registryViewCode = stripTypeScriptTypes(
+  registryViewSource.replace(/^import[\s\S]*?from '[^']+';\n/gm, '').replaceAll('export ', ''),
+  { mode: 'strip' }
+);
+const registryView = vm.runInNewContext(`${registryViewCode}\n({ parseWorkspaceRegistryView })`);
 async function runMappings(text) {
   let keys = ['--first--'];
+  let registryText = '';
+  const setKeys = () => {
+    registryText = JSON.stringify({
+      tables: { workspaces: Object.fromEntries(keys.map(k => [k, { path: '/p/' + k, title: k }])) }
+    });
+  };
+  setKeys();
   const emptyStore = {
     querySql: async () => ({ goToNextRow: async () => false, close: async () => {} })
   };
   const Engine = loadEngine(text, {
     SyncTask: Task, initialProgress: () => ({}),
+    parseWorkspaceRegistryView: registryView.parseWorkspaceRegistryView,
+    decodeMetadata: () => null,
     fs: {
       accessSync: p => p === '/home/storages/workspace.json',
-      readTextSync: () => JSON.stringify({
-        tables: { workspaces: Object.fromEntries(keys.map(k => [k, { path: '/p/' + k, title: k }])) }
-      })
+      readTextSync: () => registryText
     },
     projectKeyOf: p => 'pk-' + p.split('/').pop(),
     workspaceIdOfProjectKey: pk => 'ws-' + pk
   });
   assert.equal((await Engine.resolveWorkspaceMappings(emptyStore, '/home')).length, 1);
   keys = ['--first--', '--second--'];
+  setKeys();
   assert.equal((await Engine.resolveWorkspaceMappings(emptyStore, '/home')).length, 2);
   keys = [];
+  setKeys();
   assert.equal((await Engine.resolveWorkspaceMappings(emptyStore, '/home')).length, 0);
+  registryText = JSON.stringify({
+    unit: { name: 'workspace', version: 3 },
+    global: { initialized: true, workspaceIds: ['w1'], archivedSessionIds: [], pinnedSessionIds: [] },
+    tables: {
+      workspaces: { w1: { title: 'V3 项目', defaultEnvironmentId: 'env-1', sessionIds: [] } },
+      environments: {
+        'env-1': {
+          resources: [{ kind: 'dir', path: '/p/v3' }],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z'
+        }
+      }
+    }
+  });
+  const v3 = await Engine.resolveWorkspaceMappings(emptyStore, '/home');
+  assert.equal(v3.length, 1);
+  assert.equal(v3[0].cwd, '/p/v3');
+  assert.equal(v3[0].title, 'V3 项目');
 }
 await runMappings(engineSource);
 console.log('E02 production mapping refresh: initial/new-directory/empty PASS (3)');

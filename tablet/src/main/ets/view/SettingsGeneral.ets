@@ -29,7 +29,14 @@ import {
 } from 'appstate';
 import { SettingRow } from './SettingRow';
 import { SettingsUsage } from './SettingsUsage';
-import { controlMaterial } from 'platform';
+import {
+  AppIconOption,
+  AppIconQueryResult,
+  controlMaterial,
+  disableDynamicIconSafe,
+  queryDynamicIconsSafe,
+  selectDynamicIconSafe
+} from 'platform';
 
 
 /**
@@ -82,6 +89,65 @@ export struct SettingsGeneral {
   /** 待确认的风险默认权限（空串=未在确认） */
   @State pendingPreset: string = '';
   @State pendingAck: boolean = false;
+
+  /** 应用图标（AppGallery 动态图标）验证状态 */
+  @State appIcons: AppIconOption[] = [];
+  @State appIconNote: string = '尚未查询动态图标';
+  @State appIconBusy: boolean = false;
+
+  aboutToAppear(): void {
+    this.refreshAppIcons();
+  }
+
+  /** 查询 AppGallery 动态图标列表 */
+  private refreshAppIcons(): void {
+    if (this.appIconBusy) {
+      return;
+    }
+    this.appIconBusy = true;
+    this.appIconNote = '正在查询动态图标…';
+    queryDynamicIconsSafe().then((res: AppIconQueryResult) => {
+      this.appIcons = res.icons;
+      this.appIconNote = res.message;
+      this.appIconBusy = false;
+    });
+  }
+
+  /** 切换动态图标 */
+  private selectAppIcon(iconId: string): void {
+    if (this.appIconBusy) {
+      return;
+    }
+    this.appIconBusy = true;
+    this.appIconNote = `正在切换到 ${iconId}…`;
+    selectDynamicIconSafe(iconId).then((errorText: string) => {
+      this.appIconBusy = false;
+      if (errorText.length === 0) {
+        this.appIconNote = `切换成功：${iconId}`;
+        this.refreshAppIcons();
+      } else {
+        this.appIconNote = `切换失败：${errorText}`;
+      }
+    });
+  }
+
+  /** 恢复默认图标 */
+  private restoreDefaultAppIcon(): void {
+    if (this.appIconBusy) {
+      return;
+    }
+    this.appIconBusy = true;
+    this.appIconNote = '正在恢复默认图标…';
+    disableDynamicIconSafe().then((errorText: string) => {
+      this.appIconBusy = false;
+      if (errorText.length === 0) {
+        this.appIconNote = '已恢复默认图标';
+        this.refreshAppIcons();
+      } else {
+        this.appIconNote = `恢复默认失败：${errorText}`;
+      }
+    });
+  }
 
   // 【ArkUI 约束】组件的 build() 只能有一个根节点 ⇒ 多段内容包进 Column
   build() {
@@ -231,9 +297,95 @@ export struct SettingsGeneral {
             .width('100%')
           }, (group: SettingGroup) => group.title)
 
+          this.dynamicIconSection()
           this.diagnosticsEntry()
     }
     .width('100%')
+  }
+
+  /** 应用图标验证入口（AppGallery 动态图标） */
+  @Builder
+  dynamicIconSection() {
+    Column({ space: Sp.XS }) {
+      Row({ space: Sp.XS }) {
+        Text('应用图标')
+          .fontSize(Fs.BODY)
+          .fontWeight(FontWeight.Medium)
+          .layoutWeight(1)
+        Text(this.appIconBusy ? '查询中…' : '刷新')
+          .fontSize(Fs.CAPTION)
+          .fontColor(this.appIconBusy ? $r('sys.color.font_tertiary') : $r('sys.color.brand'))
+          .onClick(() => {
+            this.refreshAppIcons();
+          })
+      }
+      .width('100%')
+
+      Text(this.appIconNote)
+        .fontSize(Fs.CAPTION)
+        .fontColor($r('sys.color.font_secondary'))
+        .width('100%')
+
+      if (this.appIcons.length > 0) {
+        ForEach(this.appIcons, (icon: AppIconOption) => {
+          Row({ space: Sp.S }) {
+            if (icon.iconUrl.length > 0) {
+              Image(icon.iconUrl)
+                .width(40)
+                .height(40)
+                .borderRadius(Radius.S)
+                .objectFit(ImageFit.Cover)
+                .backgroundColor($r('sys.color.background_primary'))
+            }
+            Column({ space: 2 }) {
+              Text(icon.iconId)
+                .fontSize(Fs.SECONDARY)
+                .fontColor($r('sys.color.font_primary'))
+                .width('100%')
+              Text(icon.iconUrl)
+                .fontSize(Fs.CAPTION_XS)
+                .fontColor($r('sys.color.font_tertiary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            .layoutWeight(1)
+
+            if (icon.enabled) {
+              Text('当前')
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.brand'))
+            } else {
+              Text('使用')
+                .fontSize(Fs.CAPTION)
+                .fontColor($r('sys.color.brand'))
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .onClick(() => {
+                  this.selectAppIcon(icon.iconId);
+                })
+            }
+          }
+          .width('100%')
+          .padding(Sp.S)
+          .borderRadius(Radius.S)
+          .backgroundColor($r('sys.color.background_primary'))
+        }, (icon: AppIconOption) => icon.iconId)
+      }
+
+      Row({ space: Sp.S }) {
+        Text('恢复默认图标')
+          .fontSize(Fs.CAPTION)
+          .fontColor($r('sys.color.brand'))
+          .onClick(() => {
+            this.restoreDefaultAppIcon();
+          })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(Sp.M)
+    .borderRadius(Radius.M)
+    .backgroundColor($r('sys.color.background_secondary'))
   }
 
   /** 风险默认权限的确认（与官方 PermissionRow 一致：勾选风险确认后才可启用） */

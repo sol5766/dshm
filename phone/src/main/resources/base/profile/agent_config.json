@@ -3,12 +3,12 @@
     {
       "agentId": "dshm_session_agent_phone",
       "name": "DSHM",
-      "description": "DSHM 端侧会话智能体：通过小艺接收用户指令，在 DSHM 中执行会话操作（当前支持新建会话）。",
+      "description": "在 DSHM 中新建 AI 编码会话",
       "provider": {
         "organization": "DSHM Open Source",
         "url": "https://github.com/sol5766/dshm"
       },
-      "version": "1.1.0",
+      "version": "1.2.4",
       "capabilities": {
         "streaming": false,
         "pushNotifications": false,
@@ -24,15 +24,17 @@
       "skills": [
         {
           "id": "new-session",
-          "name": "新建会话",
-          "description": "在 DSHM 中新建一个 AI 会话。",
+          "name": "新建 AI 会话",
+          "description": "在 DSHM 中新建 AI 会话。",
           "tags": [
             "DSHM",
             "会话",
             "新建"
           ],
           "examples": [
-            "打开 DSHM 新建会话"
+            "新建会话",
+            "打开 DSHM 新建会话",
+            "帮我新建一个 AI 会话"
           ],
           "inputModes": [
             "text/plain"
@@ -46,7 +48,7 @@
       ],
       "iconUrl": "common/dshm_agent_icon.png",
       "category": "productivity",
-      "extension": "{\"opening\":\"你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。\"}",
+      "extension": "{\"protocolVersion\":\"1.0\",\"introduction\":\"你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。\",\"opening\":\"你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。\"}",
       "appInfo": {
         "bundleName": "com.dshm.dshclient",
         "moduleName": "phone",

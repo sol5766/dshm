@@ -45,6 +45,7 @@ import { patchWorkspaceRemoteSlot } from './lib/workspace-remote-slot.mjs';
 import { patchTerminalFont } from './lib/terminal-font.mjs';
 import { patchSettingsNoDocumentAction } from './lib/settings-no-doc.mjs';
 import { patchWebCancellation } from './lib/web-cancellation.mjs';
+import { patchWebReasoning } from './lib/web-reasoning.mjs';
 /*
  * 【语法检查子进程的启动标志（2026-10-31，2026-11-30 复核）】检测用的 `node --check`
  * 是**子进程**，不继承父进程的标志。纯解析不需要 JIT，固定带 `--jitless` 的结果与带
@@ -1478,7 +1479,7 @@ function embedOssRemotePlugin() {
   /* 2026-12-09（第二次裁决）：恢复开源方案——上游 MIT 插件原样内置（宿主侧 + 官方 Web 客户端）。
      自研完整客户端进行中；本期先落地配对链路。vendor 在 hostcore/thirdparty/。 */
   const OSS_REMOTE_DIR = join(ROOT, 'hostcore', 'thirdparty', 'ds-harness-remote');
-  const OSS_REMOTE_VERSION = '0.6.12';
+  const OSS_REMOTE_VERSION = '0.6.13';
   log('\n[pack-core] ④c 第三方协议栈 ds-harness-remote（MIT）');
   const manifestPath = join(OSS_REMOTE_DIR, 'package.json');
   if (!existsSync(manifestPath)) die('ds-harness-remote vendor 缺失：' + manifestPath);
@@ -1495,7 +1496,7 @@ function embedOssRemotePlugin() {
   // 设置页和远程工作台弹窗共用原生配对页，不切换登录方式，也不向授权服务发送配对码。
   const clientPath = join(nm, 'ds-harness-remote', 'dist', 'client.js');
   const client = readFileSync(clientPath, 'utf8');
-  const anchor = /\}, t\("pairingLoginTab"\)\) : null,\n( +)(?=\.\.\.orderedQrProviders\.map\(qrLoginTab\))/g;
+  const anchor = /\}, t\("pairingLoginTab"\)\) : qrLoginTab\(provider\)\),\n( +)(?=providersLoading \? null : React\.createElement\("button")/g;
   if (client.match(anchor)?.length !== 2) die('请核对远程工作台和设置页的手表配对入口');
   writeFileSync(clientPath, client.replace(anchor, `$&typeof globalThis.__DSHM_BRIDGES__?.openWatchDialog === "function" ? React.createElement("button", {
 $1  type: "button",
@@ -2849,6 +2850,8 @@ async function dshmPublishExclusive(fsImpl, from, to) {
     return;
   }
   const importBefore = 'import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, truncate } from "node:fs/promises";';
+  /* 0.4.0-rc.1 上游已自行引入 rename，这里只补 access。 */
+  const importBeforeWithRename = 'import { link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate } from "node:fs/promises";';
   const importAfter = 'import { access, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, stat, truncate } from "node:fs/promises";';
   const callSites = [
     ['\t\tawait internals.fs.link(staged, currentPath);',
@@ -2856,7 +2859,7 @@ async function dshmPublishExclusive(fsImpl, from, to) {
     ['\t\t\tawait link(tmp, finalPath);',
       '\t\t\tawait dshmPublishExclusive({ access, rename }, tmp, finalPath);'],
   ];
-  if (!text.includes(importBefore)) {
+  if (!text.includes(importBefore) && !text.includes(importBeforeWithRename)) {
     die('link 沙箱补丁：上游 import 行已变化（未找到待替换片段），拒绝静默跳过');
   }
   for (const [before] of callSites) {
@@ -2864,7 +2867,7 @@ async function dshmPublishExclusive(fsImpl, from, to) {
       die(`link 沙箱补丁：未找到调用点 ${JSON.stringify(before.trim())}，拒绝静默跳过`);
     }
   }
-  text = text.replace(importBefore, `${importAfter}\n${helper}`);
+  text = text.replace(text.includes(importBefore) ? importBefore : importBeforeWithRename, `${importAfter}\n${helper}`);
   for (const [before, after] of callSites) {
     text = text.replace(before, after);
   }
@@ -3076,6 +3079,21 @@ function patchAgentPresetWorkflow() {
     }
   }
   if (touched === 0 && alreadyDone === 0) {
+    /* 0.4.0-rc.1 起 upstream 从 presets 移除了 workflow-ptc / tool-workflow 条目（PTC 改用
+     * tool-registry-ptc）；此时没有需要禁用的目标，放行并留痕。若条目仍在但结构认不出，
+     * 仍按下一条判红。 */
+    let hasWorkflowEntry = false;
+    for (const name of files) {
+      const text = readFileSync(join(dir, name), 'utf8');
+      if (/^\s*- id: (workflow-ptc|tool-workflow)\s*$/m.test(text)) {
+        hasWorkflowEntry = true;
+        break;
+      }
+    }
+    if (!hasWorkflowEntry) {
+      log('[pack-core]   agent preset 补丁：上游已无 workflow-ptc / tool-workflow 条目，无需禁用');
+      return;
+    }
     // 既没改到、也没有已打标记的文件 ⇒ 上游 preset 结构变了：报错而不是静默通过。
     die('agent preset 补丁：没有任何 preset 文件被改到（上游结构变化？），拒绝静默跳过');
   }
@@ -3245,6 +3263,10 @@ function patchPtcPresetWorkflowDisabled() {
         + nameIndent + '# ' + MARK + ': 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用\n';
     });
   if (hits !== 2) {
+    if (hits === 0 && !/^\s*- id: (workflow-ptc|tool-workflow)\s*$/m.test(text)) {
+      log('[pack-core]   PTC preset workflow 补丁：上游已改用 tool-registry-ptc（无 workflow-ptc / tool-workflow 条目），无需禁用');
+      return;
+    }
     die(`PTC preset workflow 补丁：只命中 ${hits}/2 行（上游结构变化），拒绝静默跳过`);
   }
   if (next === text) {
@@ -3274,7 +3296,7 @@ function patchTerminalBundleRows() {
    * 其余 5 处新/旧布局分支同样按此处理；若上游 0.2.3 的锚点与 rc.5 不符，
    * 下面的严格核对会显式 die，不会静默跳过。
    */
-  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0]);
+  const wantsPanel = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0]);
   if (hasPanel !== wantsPanel) die('终端 bundle 行补丁：配方版本与新旧终端布局不符');
   // rc.2 把两个 shell 后端合并为 terminal-panel；只接受已确认的新布局，未知变更仍判死。
   if (hasPanel) {
@@ -4396,7 +4418,7 @@ function patchFsLocalPermissionHint() {
    *   · 旧的 readFileAbortable 已不存在；
    *   · 共享层仍有 EACCES→FS_PERMISSION_DENIED 的映射。
    */
-  if (['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0])) {
+  if (['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0])) {
     const text = readFileSync(target, 'utf8');
     const shared = readFileSync(join(STAGE, 'node_modules/@deepseek-ai/dsh-fs/lib/index.js'), 'utf8');
     const statRouted = /info = await fs\.stat\(target\.targetKey\);[\s\S]{0,200}?fsErrorFromErrno\("read", target\.displayPath, error\)/.test(text);
@@ -4408,7 +4430,7 @@ function patchFsLocalPermissionHint() {
     log('[pack-core]   fs-local 权限文案：0.3.0-rc.1 已由 fsErrorFromErrno 统一归一化，无需注入');
     return;
   }
-  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0])) {
+  if (['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0])) {
     const text = readFileSync(target, 'utf8');
     /*
      * 0.2.3-alpha.2 upstream trimmed dsh-fs-local import (removed unused FsTargetKey /
@@ -4869,7 +4891,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PROTOCOL')) {
       log('[pack-core]   资源地址补丁（client-resources.protocolOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0])
         ? 'if(parsed.protocol!==`${`dsh-resource`}:`)return void 0;return parsed.hostname===``?void 0:parsed.hostname.toLowerCase()'
         : '\t\t\tif (parsed.protocol !== `dsh-resource:`) return void 0;\n'
         + '\t\t\treturn parsed.hostname === "" ? void 0 : parsed.hostname.toLowerCase();\n';
@@ -4899,7 +4921,7 @@ function patchResourceAddressArmor() {
     if (text.includes('DSHM_RESOURCE_ARMOR_PATH')) {
       log('[pack-core]   资源地址补丁（sidebar-right.pathOf）已存在（跳过）');
     } else {
-      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0])
+      const before = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0])
         ? 'function pathOf(address){try{return new URL(address).pathname}catch{return}}'
         : '\t\tfunction pathOf(address) {\n'
         + '\t\t\ttry {\n'
@@ -4949,7 +4971,7 @@ function patchResourceAddressArmor() {
        * The patch below preserves upstream's decode step and only redirects the query source
        * to the armor-extracted value.
        */
-      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0]);
+      const isV3 = ['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0]);
       const before = isV3
         ? 'if(url.protocol!==`dsh-resource:`||url.hostname.toLowerCase()!==`subagentchat`)return void 0;const parts=url.pathname.split(`/`).filter(Boolean);if(parts.length!==2||parts[0]!==`session`)return void 0;let sessionId;try{sessionId=decodeURIComponent(parts[1])}catch(_invalidEncoding){return}if(url.search===``)return sessionId;const parentSessionId=url.searchParams.get(`parent`);const mode=url.searchParams.get(`mode`);'
         : ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5'].includes(recipe.coreVersion.split('+')[0])
@@ -5452,7 +5474,7 @@ function patchTerminalKeyboardResizeGuard() {
     log('[pack-core]   终端键盘 resize 守卫已存在（跳过）');
     return;
   }
-  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(recipe.coreVersion.split('+')[0])
+  const anchor = ['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(recipe.coreVersion.split('+')[0])
     ? 'const measure=()=>{if(!current.current.visible'
     : 'const measure = () => {\n\t\t\t\t\tif (!current.current.visible';
   const count = src.split(anchor).length - 1;
@@ -6327,6 +6349,7 @@ patchTerminalFont(STAGE);
 /* 设置页隐藏「打开配置文件」（2026-12-07）：鸿蒙没有可用的外部打开通道。 */
 patchSettingsNoDocumentAction(STAGE);
 patchWebCancellation(STAGE);
+patchWebReasoning(STAGE);
 /*
  * 【报告 3 ③】构建期自签名**必须放在最后、pack() 之前**。
  * 踩过的坑：最初放在 replaceKoffiJs() 之后，结果签名被后续的

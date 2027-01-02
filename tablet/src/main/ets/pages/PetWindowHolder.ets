@@ -15,8 +15,8 @@ export class PetWindowHolder {
   /** 宿主主窗句柄：PetWeb 每次窗口落位同帧移动它，不再等 100ms 定时器追赶。 */
   static host: window.Window | undefined = undefined;
   /** 宿主主窗当前尺寸（物理像素）：移动宿主时按中心对齐宠物本体包围盒。 */
-  static hostW: number = 24;
-  static hostH: number = 24;
+  static hostW: number = 40;
+  static hostH: number = 40;
   /** 最近一次向宿主下发的中心坐标：相同目标不重复调用窗口系统；NaN = 未知（由兜底定时器校准）。 */
   static hostCx: number = Number.NaN;
   static hostCy: number = Number.NaN;

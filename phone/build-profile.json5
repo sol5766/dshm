@@ -1,6 +1,18 @@
 {
   "apiType": "stageMode",
   "buildOption": {
+    "nativeLib": {
+      "debugSymbol": {
+        "strip": true,
+        "exclude": [
+          "**/libdshm-gitcompat.so",
+          "**/libdshm_lxml__elementpath.so",
+          "**/libdshm_lxml_etree.so",
+          "**/libpython_runner.so",
+          "**/libc++_shared.so"
+        ]
+      }
+    },
     "externalNativeOptions": {
       "path": "./src/main/cpp/picker/CMakeLists.txt",
       "abiFilters": ["arm64-v8a"]

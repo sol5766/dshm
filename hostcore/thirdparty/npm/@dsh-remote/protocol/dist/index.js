@@ -353,6 +353,8 @@ export const controlCapabilities = [
  */
 export const WORKSPACE_DOWNLOAD_CAPABILITY = 'workspace.download.binary.v1';
 export const WORKSPACE_OFFICE_DOWNLOAD_CAPABILITY = 'workspace.download.office.v1';
+export const WORKSPACE_DOWNLOAD_WINDOW_CAPABILITY = 'workspace.download.window.4.v1';
+export const WORKSPACE_DOWNLOAD_WINDOW = 4;
 export const WORKSPACE_DOWNLOAD_LARGE_CHUNK_CAPABILITY = 'workspace.download.chunk.1m.v1';
 export const AGENT_BACKENDS_CAPABILITY = 'agent.backends.v1';
 export const DSH_GO_AGENTS_CAPABILITY = 'dsh.go.agents.v1';
@@ -364,6 +366,7 @@ export const workspaceDownloadFileSchema = z.object({
 }).strict();
 export const workspaceDownloadOpenSchema = workspaceDownloadFileSchema.extend({
     chunkBytes: z.literal(WORKSPACE_DOWNLOAD_LARGE_CHUNK_BYTES).optional(),
+    window: z.literal(WORKSPACE_DOWNLOAD_WINDOW).optional(),
     office: z.enum(['officeKit', 'officeToPdf']).optional(),
 });
 export const workspaceOfficeMetadataSchema = z.object({
@@ -376,6 +379,7 @@ export const workspaceDownloadDescriptorSchema = z.object({
     transferId: z.string().uuid(),
     totalBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     chunkBytes: z.literal(WORKSPACE_DOWNLOAD_LARGE_CHUNK_BYTES).optional(),
+    window: z.literal(WORKSPACE_DOWNLOAD_WINDOW).optional(),
     office: workspaceOfficeMetadataSchema.strict().optional(),
 }).strict();
 // Filtered pages may have no remaining events. A boundary must still move
@@ -411,6 +415,7 @@ export const harnessCapabilityValues = [
     'harness.remote.stream.transfer.v1',
     WORKSPACE_DOWNLOAD_CAPABILITY,
     WORKSPACE_OFFICE_DOWNLOAD_CAPABILITY,
+    WORKSPACE_DOWNLOAD_WINDOW_CAPABILITY,
     WORKSPACE_DOWNLOAD_LARGE_CHUNK_CAPABILITY,
     'workspace.read.binary.v1',
     'codex.appserver.v1',
@@ -439,9 +444,33 @@ export function acceptNegotiatedCapabilities(offered, negotiated) {
     return [...accepted];
 }
 export const MEMBER_RELAY_UPLOAD_CAPABILITY = 'workspace.upload.relay.100m.v1';
-export function workspaceUploadMaxBytes(mode, member = false) {
+export const MAX_WORKSPACE_UPLOAD_BYTES = 1024 ** 3;
+export const WORKSPACE_UPLOAD_RELAY_MAX_CAPABILITY_PREFIX = 'workspace.upload.relay.max.';
+export function workspaceUploadRelayMaxCapability(bytes) {
+    if (!Number.isSafeInteger(bytes) || bytes <= 0)
+        return undefined;
+    return `${WORKSPACE_UPLOAD_RELAY_MAX_CAPABILITY_PREFIX}${Math.min(bytes, MAX_WORKSPACE_UPLOAD_BYTES)}.v1`;
+}
+export function parseWorkspaceUploadRelayMaxBytes(capabilities) {
+    let limit;
+    for (const capability of capabilities) {
+        const match = /^workspace\.upload\.relay\.max\.(\d+)\.v1$/u.exec(capability);
+        if (!match)
+            continue;
+        const bytes = Number(match[1]);
+        if (!Number.isSafeInteger(bytes) || bytes <= 0)
+            continue;
+        const clamped = Math.min(bytes, MAX_WORKSPACE_UPLOAD_BYTES);
+        limit = limit === undefined ? clamped : Math.min(limit, clamped);
+    }
+    return limit;
+}
+export function workspaceUploadMaxBytes(mode, member = false, maxUploadBytes) {
     if (mode === 'LAN' || mode === 'P2P')
-        return 1024 ** 3;
+        return MAX_WORKSPACE_UPLOAD_BYTES;
+    if (maxUploadBytes !== undefined && Number.isSafeInteger(maxUploadBytes) && maxUploadBytes > 0) {
+        return Math.min(maxUploadBytes, MAX_WORKSPACE_UPLOAD_BYTES);
+    }
     return (member && (mode === 'TURN' || mode === 'Relay') ? 100 : 20) * 1024 ** 2;
 }
 /** Exact registration key, never a URL, prefix, query or caller-selected authority. */

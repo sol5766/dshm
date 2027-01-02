@@ -76,16 +76,24 @@ check('ArkTS 契约/控制器/原生视图仅抓日志并打开飞书表单',
   && controller.includes('export class FeedbackController implements FeedbackControllerApi')
   && controller.includes('/dshm-feedback/prepare') && !controller.includes('/dshm-feedback/submit')
   && !controller.includes('async submit(') && controller.includes('async prepareReport(): Promise<FeedbackReportPreview>')
-  && controller.includes('publicDownloadFolder') && controller.includes('readDeviceFacts')
+  && controller.includes('publicDownloadFolder(this.context, false)') && controller.includes('readDeviceFacts')
   && controller.includes('readAppVersionText')
   && controller.includes("header['content-length'] = String(body.length)")
   && view.includes("Text('问题反馈')") && view.includes('抓取本地日志') && view.includes('打开飞书反馈表单')
   && view.includes('重新抓取日志') && view.includes('复制日志路径') && view.includes('prepareReport()')
+  && view.includes('prepareWithTimeout') && view.includes('FEEDBACK_CAPTURE_TIMEOUT_MS')
+  && view.includes('抓取超时')
   && view.includes('captureLogs') && !view.includes('TextArea(') && !view.includes('TextInput(')
   && !view.includes('提交到飞书') && !view.includes('描述出现问题当时的场景')
   && !view.includes('请填写设备机型') && !view.includes('请选择系统版本')
   && platformIndex.includes("export { FeedbackView } from './view/FeedbackView'")
   && hostIndex.includes("export { FeedbackController } from './feedback/FeedbackController'"));
+const picker = read('platform/src/main/ets/system/FilePicker.ets');
+check('公共下载目录支持非交互调用（反馈抓日志不弹权限/系统 picker，避免永久卡抓取中）',
+  picker.includes('allowInteractive: boolean = true')
+  && picker.includes('if (!allowInteractive)')
+  && picker.includes('非交互调用跳过授权'));
+
 check('Web 账号菜单 shim 把「意见反馈」规范化为「问题反馈」并拦截为原生反馈',
   shim.includes('isFeedbackLabel') && shim.includes('nativeFeedbackLabel')
   && shim.includes("return text.replace('意见反馈', '问题反馈')")

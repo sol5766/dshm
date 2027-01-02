@@ -114,6 +114,8 @@ FILES.push('dshm-browser-cdp.cjs');
 FILES.push('dshm-pc-shell-env.cjs');
 FILES.push('dshm-pc-toolchain.cjs');
 FILES.push('dshm-pc-deveco-env.cjs');
+// 移动端 UML 虚拟机资源设置（2026-12-29）：main.js 顶层 require；漏掉会丢 /dshm-uml/settings。
+FILES.push('dshm-uml-settings.cjs');
 FILES.push('dshm-deveco-cli.cjs');
 FILES.push('dshm-hdc-local.cjs');
 // PC CLI 工具桥（2026-12-23）：main.js 顶层 require；生成 aa/bm 包装器并交给 ArkTS cliManager。
@@ -143,10 +145,18 @@ FILES.push('dshm-profile-writer.cjs');
 FILES.push('startup-work.cjs');
 FILES.push('dshm-plugin-state.js');
 FILES.push('dshm-device-control.cjs');
+FILES.push('dshm-device-fast.cjs');
+FILES.push('dshm-device-input.cjs');
+FILES.push('dshm-device-screen.cjs');
+FILES.push('dshm-device-vision.cjs');
+FILES.push('dshm-device-local.cjs');
+FILES.push('dshm-device-voice.cjs');
+FILES.push('dshm-device-inspector.cjs');
 // 电脑控制 CUA 宿主编排（2026-12-16）：漏掉它 main.js 顶层 require 直接 MODULE_NOT_FOUND。
 FILES.push('dshm-computer-control.cjs');
 // 语音/屏幕伴随模式（2026-12-22）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag，伴随模式静默不可用。
 FILES.push('dshm-companion.cjs');
+FILES.push('dshm-interaction.cjs');
 // 实时屏幕视觉（2026-12-25）：main.js 顶层 require；漏掉会被 try/catch 吞成 diag，
 // 悬浮条「视觉」开关永远 404 / 状态不可用（静默白修），必须进清单。
 FILES.push('dshm-live-vision.cjs');

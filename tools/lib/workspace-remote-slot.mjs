@@ -29,6 +29,12 @@ export function workspaceRemoteSlotSource(source) {
   if (source.includes(MARKER)) return source;
   let out = edit(source, DECL_ANCHOR,
     DECL_ANCHOR.slice(0, -1) + `,"sidebar.workspaces.remoteHosts":{kind:\`list\`,scope:\`root\`},/*${MARKER}*/`);
+  if (source.includes('"data-sidebar-list-area":``,children:[')) {
+    /* 0.4.0-rc.1：listArea 的 children 改为数组，直接在末尾追加 remoteHosts 槽位。 */
+    const tailNew = 'onSessionRevealed:acknowledgeSessionReveal,home,t}))]}),workspaceActionRequest!==null';
+    return edit(out, tailNew,
+      'onSessionRevealed:acknowledgeSessionReveal,home,t})),wide&&normalizedQuery===``&&renderSlot(\`sidebar.workspaces.remoteHosts\`,{wide})]}),workspaceActionRequest!==null');
+  }
   out = edit(out, LIST_ANCHOR,
     `"data-sidebar-list-area":\`\`,children:[wide&&(normalizedQuery!==\`\`?`);
   out = edit(out, LIST_TAIL_ANCHOR,

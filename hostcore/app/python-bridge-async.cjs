@@ -11,11 +11,58 @@ function inside(root, value) {
 function create({ executable, env, roots, workspace }) {
   let active;
   let stopped = false;
-  async function run({ argv, cwd, sessionRoot, timeoutMs, signal }) {
+  let locked = false;
+  const waiters = [];
+  function acquireSlot(signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(Error('Python request cancelled')); return; }
+      const waiter = { done: false, onAbort: null, reject, signal };
+      waiter.onAbort = () => {
+        if (waiter.done) return;
+        waiter.done = true;
+        signal?.removeEventListener('abort', waiter.onAbort);
+        const index = waiters.indexOf(waiter);
+        if (index >= 0) waiters.splice(index, 1);
+        reject(Error('Python request cancelled'));
+      };
+      waiter.grant = () => {
+        if (waiter.done) return;
+        waiter.done = true;
+        signal?.removeEventListener('abort', waiter.onAbort);
+        resolve();
+      };
+      signal?.addEventListener('abort', waiter.onAbort, { once: true });
+      if (!locked) {
+        locked = true;
+        waiter.grant();
+      } else {
+        waiters.push(waiter);
+      }
+    });
+  }
+  function releaseSlot() {
+    const next = waiters.shift();
+    if (next) next.grant();
+    else locked = false;
+  }
+  async function run(request) {
+    try {
+      if (stopped) throw Error('Python host stopped');
+      if (request.signal?.aborted) throw Error('Python request cancelled');
+      await acquireSlot(request.signal);
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+    try {
+      return await runExclusive(request);
+    } finally {
+      releaseSlot();
+    }
+  }
+  async function runExclusive({ argv, cwd, sessionRoot, timeoutMs, signal }) {
     try {
       if (stopped) throw Error('Python host stopped');
       if (signal?.aborted) throw Error('Python request cancelled');
-      if (active) throw Error('Python busy');
       /*
        * 【2026-12-11 P0-1】端侧 UML 是唯一后端时，root 必须取 UML 授权根：
        * 会话沿用的旧工作区（如 Documents/Test）在宿主侧"存在且位于 ORIGINAL_HOME"，
@@ -165,6 +212,19 @@ function create({ executable, env, roots, workspace }) {
       }
     } catch (e) { return { ok: false, error: e.message }; }
   }
-  return { run, shutdown() { stopped = true; active?.('host stopped'); } };
+  return {
+    run,
+    shutdown() {
+      stopped = true;
+      active?.('host stopped');
+      while (waiters.length > 0) {
+        const waiter = waiters.shift();
+        if (waiter.done) continue;
+        waiter.done = true;
+        waiter.signal?.removeEventListener('abort', waiter.onAbort);
+        waiter.reject(Error('Python host stopped'));
+      }
+    },
+  };
 }
 module.exports = { create };

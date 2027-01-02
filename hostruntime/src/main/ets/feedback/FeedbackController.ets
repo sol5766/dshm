@@ -237,7 +237,8 @@ export class FeedbackController implements FeedbackControllerApi {
       return source;
     }
     try {
-      const folder = await publicDownloadFolder(this.context);
+      /* 抓日志不能弹权限框/系统 picker：只复用已可写的公共下载目录，拿不到就保留沙箱副本 */
+      const folder = await publicDownloadFolder(this.context, false);
       if (folder.path.length > 0) {
         const dest: string = `${folder.path}/${name}`;
         fs.copyFileSync(source, dest);

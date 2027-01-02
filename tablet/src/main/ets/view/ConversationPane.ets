@@ -60,7 +60,7 @@ export struct ConversationPane {
 
   onDraftChange: (text: string) => void = () => {
   };
-  onSend: () => void = () => {
+  onSend: (steer: boolean) => void = () => {
   };
   onStop: () => void = () => {
   };
@@ -928,11 +928,11 @@ export struct ConversationPane {
         commands: this.commands,
         notice: this.notice,
         onDraftChange: this.onDraftChange,
-        onSend: () => {
+        onSend: (steer: boolean) => {
           // 用户发消息 = 他在等回答 ⇒ 恢复跟随（否则上翻过历史时，回答会出现在看不到的地方）
           this.stickToBottom = nextFollowing(this.stickToBottom, FollowSignal.USER_SENT);
           this.scrollToLatest();
-          this.onSend();
+          this.onSend(steer);
         },
         onStop: this.onStop,
         onAddAttachment: this.onAddAttachment,

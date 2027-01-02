@@ -109,7 +109,9 @@ try {
   const wrapper = readFileSync(join(bin, 'node'), 'utf8');
   check('wrapper 注入 DSHM_NODE_LIBNODE', wrapper.includes('DSHM_NODE_LIBNODE="$LIBNODE"')
     && wrapper.includes('for VER in 147 137 127'));
-  check('wrapper 注入 LD_LIBRARY_PATH', wrapper.includes('LD_LIBRARY_PATH="$LIBS'));
+  check('wrapper 注入 LD_LIBRARY_PATH（系统库优先，随包 libs 兜底）',
+    wrapper.includes('SYSCLASS=/system/lib64')
+      && wrapper.includes('LD_LIBRARY_PATH="$SYSCLASS:$LIBS'));
   check('wrapper 关闭 io_uring', wrapper.includes('UV_USE_IO_URING=0'));
   check('子进程 Node 不强制 jitless', wrapper.includes('exec "$CLI" "$@"')
     && !wrapper.includes('exec "$CLI" --jitless "$@"'));

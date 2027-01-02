@@ -60,6 +60,7 @@ const profileApi = runInNewContext([
   parsePatchList: (_bin, _file, contents) => JSON.parse(contents),
   readBundlePatches: (_bin, _context, initial) => initial.layers.flatMap(layer => layer.patches),
   resolveTelemetryPatch: () => undefined, composeEntries: () => [], structuredClone,
+  telemetrySelection: () => ({ feedback: true, product: true }),
 });
 files.set('/signed/base/package.json', '{"dsh":{"bundle":{}}}');
 const load = (opts = {}) => profileApi.loadProfileDirectory('dsh', profileDir, coreDir + '/package.json', opts);

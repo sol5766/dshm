@@ -6,6 +6,7 @@
     "pages/PetHost",
     "pages/PetWeb",
     "pages/FloatingBallHost",
-    "pages/FloatingBall"
+    "pages/FloatingBall",
+    "pages/AgentSessionCard"
   ]
 }

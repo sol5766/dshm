@@ -20,6 +20,7 @@ export declare class HarnessQuestions {
     projection(sessionId: string, value: unknown, seq?: number): void;
     answer(id: string, sessionId: string, answer: HarnessQuestionAnswer): Promise<boolean>;
     republish(sessionId: string): void;
+    detachEvents(): void;
     close(notifyRemote: boolean): void;
     private claim;
     private current;

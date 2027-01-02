@@ -824,7 +824,39 @@ function readConfigScalar(entryText, field) {
 }
 
 /** 把上一份 patch 里用户改过的白名单配置合并进当前种子条目；无变化返回空串。 */
+function carryHostControlEnabled(seedEntry, prevEntry, iLog) {
+  /* ds-harness-remote：用户在官方 Remote 界面开关「允许控制本机」后写回 hostControl.enabled；
+   * 该字段是种子行 config 的嵌套布尔值，原有标量 carry 表覆盖不到，重启会被 seed=false 覆盖，
+   * 表现为飞书 #164「设备重启离线、要重新开关且名字变 localhost」。这里只继承这一个嵌套布尔。 */
+  const valueOf = (text) => {
+    const block = /\bhostControl:[ \t]*\n(?:[ \t]*(?:#.*)?\n)*[ \t]*enabled:[ \t]*(true|false)\b/.exec(text);
+    if (block !== null) return block[1];
+    const flow = /\bhostControl:[ \t]*\{[^}]*\benabled:[ \t]*(true|false)\b[^}]*\}/.exec(text);
+    return flow !== null ? flow[1] : '';
+  };
+  const prev = valueOf(prevEntry);
+  if (prev.length === 0) return '';
+  const seed = valueOf(seedEntry);
+  if (seed === prev) return '';
+  const blockRe = /(\n[ \t]*hostControl:[ \t]*\n(?:[ \t]*(?:#.*)?\n)*[ \t]*enabled:[ \t]*)(?:true|false)\b/;
+  if (blockRe.test(seedEntry)) return seedEntry.replace(blockRe, `$1${prev}`);
+  const flowRe = /(\bhostControl:[ \t]*\{[^}]*\benabled:[ \t]*)(?:true|false)\b/;
+  if (flowRe.test(seedEntry)) return seedEntry.replace(flowRe, `$1${prev}`);
+  const configRe = /^(\s*)config:\s*$/m;
+  const m = configRe.exec(seedEntry);
+  if (m !== null) {
+    const indent = ' '.repeat(m[1].length + 2);
+    const insertAt = m.index + m[0].length;
+    return seedEntry.slice(0, insertAt) + `\n${indent}hostControl:\n${indent}  enabled: ${prev}` + seedEntry.slice(insertAt);
+  }
+  iLog('Could not carry ds-harness-remote.hostControl.enabled user configuration');
+  return '';
+}
+
 function carrySeedConfigOverrides(key, seedEntry, prevEntry, iLog) {
+  if (key === 'ds-harness-remote') {
+    return carryHostControlEnabled(seedEntry, prevEntry, iLog);
+  }
   const fields = SEED_ROW_CONFIG_CARRY.get(key);
   if (fields === undefined || fields.length === 0) return '';
   const baseLines = seedEntry.split('\n');

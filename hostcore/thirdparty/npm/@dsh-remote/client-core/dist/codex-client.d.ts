@@ -1,6 +1,7 @@
 import type { CodexAppFrameData, CodexAppStreamClosedData } from '@dsh-remote/protocol';
 import type { RemoteClientCore } from './index.js';
 export type AgentBackend = 'harness' | 'codex';
+export declare const CODEX_THREAD_LIST_SOURCE_KINDS: readonly ["cli", "vscode", "exec", "appServer", "unknown"];
 declare const codexGoalStatuses: readonly ["active", "paused", "blocked", "usageLimited", "budgetLimited", "complete"];
 type CodexGoalStatus = typeof codexGoalStatuses[number];
 export interface CodexThreadGoal {
@@ -62,6 +63,15 @@ export interface DisplayHistoryItem {
 export interface CodexThreadListPage {
     sessions: DisplaySession[];
     nextCursor?: string;
+    /**
+     * Effective paging parameters of the successful attempt. Echo both
+     * fields verbatim (with `nextCursor`) on the next `threads()` call so
+     * degraded scans never mix cursor families or silently regain a
+     * rejected filter. `sourceKinds: []` means the filled lineage default
+     * was withdrawn for this scan.
+     */
+    useStateDbOnly?: boolean;
+    sourceKinds?: readonly string[];
 }
 export interface CodexHistoryView {
     session: DisplaySession;
@@ -94,6 +104,13 @@ export declare class CodexRemoteClient {
     request(method: string, params: unknown, signal?: AbortSignal): Promise<unknown>;
     account(signal?: AbortSignal): Promise<unknown>;
     models(signal?: AbortSignal): Promise<unknown>;
+    /**
+     * List Codex threads from the complete state-db catalog across every
+     * lineage by default. Stateless: the caller owns pagination state and
+     * must echo the returned `useStateDbOnly`/`sourceKinds` (with the
+     * cursor) on later pages so a degraded scan never mixes cursor
+     * families or regains a rejected filter.
+     */
     threads(params?: Record<string, unknown>, signal?: AbortSignal): Promise<CodexThreadListPage>;
     history(threadId: string, signal?: AbortSignal): Promise<CodexHistoryView>;
     start(cwd: string, model?: string, signal?: AbortSignal): Promise<DisplaySession>;

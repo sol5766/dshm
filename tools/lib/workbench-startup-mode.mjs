@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const upstreamHash = '2c332b1ed36583c102549a73ae8d5c6b92f88f978d024963772189ed3ba006c9';
+/* 0.4.0-rc.1：frontend-static 认证 fallback 文案与结构不变，仅整包哈希随发布更新（2026-12-27 实算）。 */
+const upstreamHash = 'ff259e2b2deb19974508514ae2de6c482b734b7a4c2785766b5da5a2b3942b49';
 const renderHead = '(open) => `${open}<base href="./">`';
 const modeHead = '(open) => `${open}<base href="./">${workbenchStartupTags()}`';
 const apply = 'function apply(ctx, config) {';

@@ -19,7 +19,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DICTATION = 'phone/src/main/ets/mobile/MobileDictation.ets';
 const SHELL = 'phone/src/main/ets/mobile/MobileShell.ets';
 const STRINGS = 'phone/src/main/resources/base/element/mobile_dictation.json';
-const OLD_SPEECH = 'phone/src/main/ets/speech/SystemSpeechRecognizer.ets';
+const OLD_SPEECH = 'platform/src/main/ets/voice/SystemSpeechRecognizer.ets';
 
 function read(rel) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');

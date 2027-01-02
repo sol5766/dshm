@@ -26,7 +26,10 @@ import { buildManifest, SyncManifest } from '../system/SessionSyncScope';
 import { maskUnionId, silentSignIn, SilentSignInKind, SilentSignInResult } from '../system/HuaweiCloud';
 import { preferences } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { deviceIdNow, initialProgress, scopeUnitId, TaskProgress, makeUnitId, UnitKind, UnitOutcome } from './SyncModel';
+import {
+  deviceIdNow, decodeMetadata, initialProgress, scopeUnitId, TaskProgress, makeUnitId, UnitKind, UnitMetadata,
+  UnitOutcome
+} from './SyncModel';
 import {
   mergePlans,
   planAttachments,
@@ -51,6 +54,9 @@ import {
 import { relationalStore } from '@kit.ArkData';
 import { PluginManifest, PluginSpec, readPluginManifest, toInstallPayload } from './PluginManifest';
 import { diffPlugins, PluginDiff, PluginRestoreReport, runPluginRestore } from './PluginRestore';
+import {
+  parseWorkspaceRegistryView, WorkspaceRegistryEntry, WorkspaceRegistryView
+} from './WorkspaceRegistryView';
 
 /**
  * 登录"进行中"状态的硬上限（毫秒）。
@@ -1202,36 +1208,25 @@ export class SyncEngine {
   private static async resolveWorkspaceMappings(store: relationalStore.RdbStore,
     home: string): Promise<WorkspaceMapping[]> {
     const byId: Map<string, WorkspaceMapping> = new Map<string, WorkspaceMapping>();
-    /* ① 本机注册表 */
+    /* ① 本机注册表（官方 v3：目录在 environments；旧版 v2 兼容 record.path） */
     try {
       const regPath: string = `${home}/storages/workspace.json`;
       if (fs.accessSync(regPath)) {
-        const text: string = fs.readTextSync(regPath);
-        const parsed: Record<string, Object> = JSON.parse(text) as Record<string, Object>;
-        if (parsed !== null && parsed['tables'] !== undefined && parsed['tables'] !== null) {
-          const tables: Record<string, Object> = parsed['tables'] as Record<string, Object>;
-          if (tables['workspaces'] !== undefined && tables['workspaces'] !== null) {
-            const table: Record<string, Object> = tables['workspaces'] as Record<string, Object>;
-            const keys: string[] = Object.keys(table);
-            for (let i: number = 0; i < keys.length; i++) {
-              const recObj: Object = table[keys[i]];
-              if (recObj === undefined || recObj === null || typeof recObj !== 'object') {
-                continue;
-              }
-              const rec: Record<string, Object> = recObj as Record<string, Object>;
-              const pathText: string = rec['path'] === undefined ? '' : String(rec['path']);
-              if (pathText.length === 0) {
-                continue;
-              }
-              const pk: string = projectKeyOf(pathText);
-              if (pk.length === 0) {
-                continue;
-              }
-              const wsId: string = workspaceIdOfProjectKey(pk);
-              const title: string = rec['title'] === undefined ? '' : String(rec['title']);
-              byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: pathText, title: title });
-            }
+        const view: WorkspaceRegistryView = parseWorkspaceRegistryView(fs.readTextSync(regPath));
+        for (let i: number = 0; i < view.entries.length; i++) {
+          const entry: WorkspaceRegistryEntry = view.entries[i];
+          const pathText: string = entry.path;
+          if (pathText.length === 0) {
+            continue;
           }
+          const pk: string = projectKeyOf(pathText);
+          if (pk.length === 0) {
+            continue;
+          }
+          const wsId: string = workspaceIdOfProjectKey(pk);
+          byId.set(wsId, {
+            workspaceId: wsId, projectKey: pk, cwd: pathText, title: entry.title
+          });
         }
       }
     } catch (e) {
@@ -1240,7 +1235,7 @@ export class SyncEngine {
     /* ② 云端工作区元数据（本机没有的工作区映射到 imported-workspaces/<wsId>） */
     try {
       const rs = await store.querySql(
-        `SELECT workspace_id, payload FROM ${SYNC_TABLE} WHERE kind = 'workspace' AND device_id = ?`,
+        `SELECT workspace_id, payload, metadata FROM ${SYNC_TABLE} WHERE kind = 'workspace' AND device_id = ?`,
         [deviceIdNow()]);
       try {
         while (await rs.goToNextRow()) {
@@ -1250,6 +1245,15 @@ export class SyncEngine {
           }
           let title: string = '';
           try {
+            const metaRaw: string = rs.getString(rs.getColumnIndex('metadata'));
+            const decoded: UnitMetadata | null = decodeMetadata(metaRaw);
+            if (decoded !== null && decoded.displayName.length > 0) {
+              title = decoded.displayName;
+            }
+          } catch (rowMetaError) {
+            title = '';
+          }
+          try {
             const asset: relationalStore.Asset = rs.getAsset(rs.getColumnIndex('payload'));
             const p: string = normalizeAssetPath(
               asset.path === undefined ? '' : String(asset.path),
@@ -1257,19 +1261,20 @@ export class SyncEngine {
             if (p.length > 0 && fs.accessSync(p)) {
               const metaText: string = fs.readTextSync(p);
               const meta: Record<string, Object> = JSON.parse(metaText) as Record<string, Object>;
-              if (meta !== null && meta['title'] !== undefined) {
+              if (meta !== null && meta['title'] !== undefined && String(meta['title']).length > 0) {
                 title = String(meta['title']);
               }
             }
           } catch (metaError) {
-            title = '';
+            /* 保留 row metadata 里的 displayName */
           }
           const cwd: string = `${home}/imported-workspaces/${wsId}`;
           const pk: string = projectKeyOf(cwd);
           if (pk.length === 0) {
             continue;
           }
-          byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: cwd, title: title });
+          const displayTitle: string = title.length > 0 ? title : '导入的工作区';
+          byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: cwd, title: displayTitle });
         }
       } finally {
         await rs.close();
@@ -1293,7 +1298,7 @@ export class SyncEngine {
           if (pk.length === 0) {
             continue;
           }
-          byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: cwd, title: wsId });
+          byId.set(wsId, { workspaceId: wsId, projectKey: pk, cwd: cwd, title: '导入的工作区' });
         }
       } finally {
         await rs2.close();

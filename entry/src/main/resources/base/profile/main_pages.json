@@ -7,6 +7,8 @@
     "pages/PetWeb",
     "pages/FloatingBallHost",
     "pages/FloatingBall",
-    "pages/CompanionOverlay"
+    "pages/CompanionOverlay",
+    "pages/HachiPetTest",
+    "pages/HachiPetHost"
   ]
 }

@@ -47,6 +47,7 @@ import { preverifyBundledCore } from 'hostruntime';
 import type { BundledCoreVerification, HostModulePaths, HostStartResult, OpResult } from 'hostruntime';
 // HMS 语音识别桥（ArkTS 侧）：轮询 Host 写的请求文件并调 speechRecognizer
 import { startHmsSpeechBridge, requestSpeechProbe } from '../speech/HmsSpeechBridge';
+import { HachiPetHolder } from '../pages/HachiPetHolder';
 // 外开桥（ArkTS 侧）：轮询 Host 写的请求文件并调 openLink —— browser 工具在浏览器未启动时
 // 经它拉起浏览器（与登录"外开授权页"同一条系统路径，见 ../system/OpenLinkBridge.ets 头注）
 import { startOpenLinkBridge } from '../system/OpenLinkBridge';
@@ -537,36 +538,6 @@ function readWindowStatusOf(win: window.Window): number | undefined {
  *
  * 事件 id 与载荷键来自 `platform`（唯一的契约定义处，见那里为何不能各写一份）。
  */
-
-/** 工作区注册表（$DSH_HOME/storages/workspace.json）的最小投影。 */
-interface ContinueWorkspaceRecord {
-  path?: string;
-  title?: string;
-  sessionIds?: string[];
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-interface ContinueWorkspaceGlobal {
-  workspaceIds?: string[];
-  archivedSessionIds?: string[];
-  pinnedSessionIds?: string[];
-}
-
-interface ContinueWorkspaceTables {
-  workspaces?: Record<string, ContinueWorkspaceRecord>;
-}
-
-interface ContinueWorkspaceUnit {
-  name?: string;
-  version?: number;
-}
-
-interface ContinueWorkspaceState {
-  unit?: ContinueWorkspaceUnit;
-  global?: ContinueWorkspaceGlobal;
-  tables?: ContinueWorkspaceTables;
-}
 
 /** 应用接续·会话文件定位结果 */
 interface ContinueSessionFile {
@@ -1123,13 +1094,13 @@ export default class EntryAbility extends UIAbility {
     }
     this.setupContinueImport(want);
     /*
-     * 启动期自愈（幂等，宿主启动前执行）：
-     * ① 隔离上一版遗留的非法落点 sessions/workspace；
-     * ② 校验工作区注册表结构，损坏则旁路备份（不改、不删任何会话日志）。
+     * 启动期清理（幂等，宿主启动前执行）：隔离上一版遗留的非法落点 sessions/workspace。
+     * 工作区注册表（含 0.4.0 的 v3 结构与 v2→v3 迁移）一律交还官方核心校验，
+     * 这里绝不再按私有 schema 判定或改名 workspace.json——历史上这段自愈会把
+     * 合法 v3 注册表误判为损坏，导致归档/置顶/工作区每次重启丢失。
      */
     const startupHome: string = resolveHostDataDir(this.context.filesDir, !isHandheldForm()) + '/dsh/home';
     this.quarantineStaleContinueDir(startupHome);
-    this.healWorkspaceRegistry(startupHome);
     // 先于 onWindowStageCreate 发布：窗口标签与「是否主窗」的判断都依赖它
     this.applyLaunchParams(want);
     if (this.launchParams.kind === WindowKind.MAIN) {
@@ -2155,87 +2126,6 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     }
   }
 
-  /**
-   * 自愈：启动时校验工作区注册表结构，损坏即旁路备份（不改、不删任何会话日志）。
-   *
-   * 【为什么需要】事故复盘：上一版在热启动路径直接改写 workspace.json，与宿主内存态
-   * 竞态后结构不一致 ⇒ 核心 validateStoredState 抛错 ⇒ 注册表整表加载失败 ⇒
-   * workspaceController 不可用、会话列表全空。自愈包把坏文件改名旁路，核心随后以
-   * 空注册表启动；用户在手机上重新"选择工作区"即可，会话日志与文件原样还在。
-   */
-  private healWorkspaceRegistry(home: string): void {
-    const file: string = home + '/storages/workspace.json';
-    if (!fs.accessSync(file)) {
-      return;
-    }
-    let text: string = '';
-    try {
-      text = fs.readTextSync(file);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：workspace.json 不可读');
-      return;
-    }
-    let broken: string = '';
-    let state: ContinueWorkspaceState | undefined = undefined;
-    try {
-      state = JSON.parse(text) as ContinueWorkspaceState;
-    } catch (e) {
-      broken = '无法解析';
-    }
-    if (broken.length === 0 && state !== undefined) {
-      const unitName: string = state.unit?.name ?? '';
-      const ids: string[] = state.global?.workspaceIds ?? [];
-      const table: Record<string, ContinueWorkspaceRecord> | undefined = state.tables?.workspaces;
-      if (unitName !== 'workspace') {
-        broken = 'unit.name 异常';
-      } else if (table === undefined) {
-        broken = 'tables.workspaces 缺失';
-      } else {
-        const paths: Set<string> = new Set<string>();
-        const accounted: Set<string> = new Set<string>();
-        for (let i: number = 0; i < ids.length; i++) {
-          const rec: ContinueWorkspaceRecord | undefined = table[ids[i]];
-          if (rec === undefined) {
-            broken = 'workspaceIds 引用缺失工作区';
-            break;
-          }
-          const p: string = rec.path ?? '';
-          if (p.length === 0) {
-            broken = '工作区 path 为空';
-            break;
-          }
-          if (paths.has(p)) {
-            broken = '工作区 path 重复';
-            break;
-          }
-          paths.add(p);
-          const sids: string[] = rec.sessionIds ?? [];
-          for (let j: number = 0; j < sids.length; j++) {
-            if (accounted.has(sids[j])) {
-              broken = '会话重复归属';
-              break;
-            }
-            accounted.add(sids[j]);
-          }
-          if (broken.length > 0) {
-            break;
-          }
-        }
-      }
-    }
-    if (broken.length === 0) {
-      return;
-    }
-    const backup: string = file + '.broken-' + Date.now();
-    try {
-      fs.renameSync(file, backup);
-      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：workspace.json 结构异常（%{public}s），已旁路备份 %{public}s',
-        broken, backup);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：旁路失败（%{public}s）', broken);
-    }
-  }
-
   /** onWindowStageCreate / onWindowStageRestore 共用的窗口阶段初始化（接续目的端不重复建 UI）。 */
   private setupWindowStage(windowStage: window.WindowStage): void {
     this.windowStageReady = true;
@@ -2357,7 +2247,7 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
     // 每个 WindowStage 各有一份，后开的会话窗不会覆盖主窗的启动角色。
     const pageStorage: LocalStorage = new LocalStorage();
     pageStorage.setOrCreate<boolean>('dshStartupMainWindow', this.launchParams.kind === WindowKind.MAIN);
-    windowStage.loadContent('pages/WebApp', pageStorage, (err) => {
+    windowStage.loadContent('pages/HachiPetHost', pageStorage, (err) => {
       if (this.decorStage !== windowStage) {
         return;
       }
@@ -2382,6 +2272,76 @@ const dataDir: string = resolveHostDataDir(ctx.filesDir, !isHandheldForm());
         this.scheduleDesktopNotifyPreflight(windowStage, !err.code, logTaskWatchStart);
       }
     });
+    /*
+     * POC：HachiPet 桌宠画在透明子窗里（子窗无系统容器白底，失焦不闪白）；
+     * 主窗缩成 24×24、透明、无装饰，藏在桌宠下面（避免主窗 inactive 白底露出来）。
+     * 正式接入时应复用 PetAbility 的 PetWeb 子窗方案。
+     */
+    {
+      windowStage.getMainWindow().then((win: window.Window): void => {
+        HachiPetHolder.host = win;
+        try {
+          win.setWindowBackgroundColor('#00000000');
+        } catch (e) { /* ignore */ }
+        try {
+          win.setWindowDecorVisible(false);
+          win.setWindowTitleButtonVisible(false, false, false);
+        } catch (e) { /* ignore */ }
+        try {
+          win.setWindowContainerColor('#00000000', '#00000000');
+          hilog.warn(DOMAIN, TAG, 'POC containerColor both transparent accepted');
+        } catch (e) {
+          const e1 = e as BusinessError;
+          hilog.warn(DOMAIN, TAG, 'POC containerColor both transparent rejected: %{public}d', e1.code);
+          try {
+            win.setWindowContainerColor('#00000000', '#FFFFFFFF');
+          } catch (e2) { /* ignore */ }
+        }
+        try {
+          win.setWindowShadowRadius(0);
+        } catch (e) { /* ignore */ }
+        win.setWindowTopmost(true).catch((e: BusinessError): void => {
+          hilog.warn(DOMAIN, TAG, 'POC topmost failed: %{public}d %{public}s', e.code, e.message);
+        });
+        /* restoreMainGeometry 是异步的、会把主窗恢复成记忆几何；所以缩小要延迟并重试几次压住它。 */
+        let hpTry: number = 0;
+        const shrinkMain = (): void => {
+          hpTry += 1;
+          win.setWindowLimits({ minWidth: 40, minHeight: 40 }, true).then((): void => {
+            win.resize(24, 24).then((): void => {
+              HachiPetHolder.placeHost();
+              if (hpTry < 4) {
+                setTimeout(shrinkMain, 800);
+              }
+            }).catch((e: BusinessError): void => {
+              hilog.warn(DOMAIN, TAG, 'POC resize failed: %{public}d %{public}s', e.code, e.message);
+            });
+          }).catch((e: BusinessError): void => {
+            hilog.warn(DOMAIN, TAG, 'POC limits failed: %{public}d %{public}s', e.code, e.message);
+          });
+        };
+        setTimeout(shrinkMain, 600);
+      }).catch((_e: BusinessError): void => {});
+      const hpOpts: window.SubWindowOptions = { title: 'HachiPet', decorEnabled: false, outlineEnabled: false };
+      windowStage.createSubWindowWithOptions('HachiPet', hpOpts).then((sub: window.Window): void => {
+        HachiPetHolder.sub = sub;
+        sub.setUIContent('pages/HachiPetTest').then((): void => {
+          try {
+            sub.setWindowBackgroundColor('#00000000');
+          } catch (e) { /* ignore */ }
+          try {
+            sub.setWindowShadowRadius(0);
+          } catch (e) { /* ignore */ }
+          sub.setWindowCornerRadius(0).catch((_e: BusinessError): void => {});
+          sub.setWindowFocusable(false).catch((_e: BusinessError): void => {});
+          sub.resize(560, 352).then((): void => {
+            sub.moveWindowTo(1817, 1368).then((): void => {
+              sub.showWindow().catch((_e: BusinessError): void => {});
+            }).catch((_e: BusinessError): void => {});
+          }).catch((_e: BusinessError): void => {});
+        }).catch((_e: BusinessError): void => {});
+      }).catch((_e: BusinessError): void => {});
+    }
   }
 
   /**

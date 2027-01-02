@@ -188,6 +188,7 @@ JD/**/*-evidence/
 /DevEcoStudio闪退问题分析报告_20261204.md
 /libkoffi-smoke-test.node
 /.hst-probe
+/.zcode/
 /docs/plans/
 /docs/uml-network-round23.md
 /tablet/src/main/resources/resfile/toolchain/
@@ -195,6 +196,7 @@ JD/**/*-evidence/
 
 # 独立插件仓库（自己的 .git 与远端），不并入本应用仓库
 /dshm-animal-pet/
+/dshm-purge/
 
 # 证书/密钥材料通配：放在仓库任何目录都不入库
 *.p12

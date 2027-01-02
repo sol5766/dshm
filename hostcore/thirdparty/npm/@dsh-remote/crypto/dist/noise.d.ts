@@ -5,6 +5,8 @@ export interface NoiseIkSessionOptions {
     localPublicKey: string;
     remotePublicKey: string;
     prologue: Uint8Array;
+    /** Optional platform X25519 implementation. Selected once, before the handshake. */
+    x25519?: (secret: Uint8Array, peer: Uint8Array) => Uint8Array;
     random?: (length: number) => Uint8Array;
     /** Optional byte-identical ChaChaPoly accelerator. Nonces remain owned by Noise. */
     encryptChaChaPoly?: (key: Uint8Array, nonce: bigint, ad: Uint8Array, plaintext: Uint8Array) => Uint8Array | undefined;

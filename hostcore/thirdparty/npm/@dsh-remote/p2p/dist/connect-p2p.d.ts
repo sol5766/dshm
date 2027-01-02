@@ -1,5 +1,5 @@
 import { type RtcPeerConnectionFactory } from './rtc-adapter.js';
-import { RtcDataChannelTransport, type RtcSignal } from './rtc-data-channel.js';
+import { RtcDataChannelTransport, type RtcSendOptions, type RtcSignal } from './rtc-data-channel.js';
 import { type Negotiation } from './shared-key.js';
 export interface ConnectOptions {
     /** Node-only LAN discovery, or server signaling (default). */
@@ -19,7 +19,7 @@ export interface ConnectOptions {
     factory?: RtcPeerConnectionFactory;
 }
 export type Peer = Pick<RtcDataChannelTransport, 'onMessage' | 'close' | 'onClose' | 'onError' | 'getStats' | 'connectionDetails'> & {
-    send(data: string | Uint8Array): Promise<void>;
+    send(data: string | Uint8Array, options?: RtcSendOptions): Promise<void>;
     onText(handler: (text: string) => void): () => void;
 };
 export declare function asPeer(transport: RtcDataChannelTransport): Peer;

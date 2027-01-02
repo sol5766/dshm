@@ -31,14 +31,10 @@ const SHARED = [
 const SHARED_COUNT = 7;
 
 /**
- * 2026-12-09：agentextability/AgentExtAbility.ets 移出共享清单——**平台支持面不同**：
- * 官方 A2A 协议（@kit.AgentFrameworkKit 的 createA2AServer，syscap
- * SystemCapability.AI.Agent.AgentKit）仅 phone 26+ / tablet 26+，2in1 无该 syscap
- * （真机 param 实测不存在，仅有 Ability.AgentRuntime.Core）。entry 保持
- * AgentRuntime 简版实现，phone/tablet 用标准 A2A 协议栈——职责一致、实现按平台分叉，
- * 不做逐字节比对；两端存在性由 E3 兜底（单侧消失 = 登记过期）。
+ * 2026-12-29：小艺端 A2A 仅支持手机/平板，2in1 不支持 A2A。
+ * entry（2in1）已移除 AgentExtAbility / agent_config，不再要求 entry 侧存在该文件；
+ * phone/tablet 的标准 A2A 实现由 check-mobile-shell-parity 守护。
  */
-const DIVERGENT_EXIST = ['agentextability/AgentExtAbility.ets'];
 
 /** 纯判据：入参是两壳的相对路径 → sha256 映射，返回失败原因数组。 */
 function evaluate({ entryHashes, phoneHashes, shared = SHARED }) {
@@ -51,17 +47,13 @@ function evaluate({ entryHashes, phoneHashes, shared = SHARED }) {
     need(typeof a === 'string' && typeof b === 'string', `E1 ${rel} 在一侧缺失`);
     need(typeof a === 'string' && typeof b === 'string' && a === b, `E2 ${rel} 两壳内容漂移`);
   }
-  for (const rel of DIVERGENT_EXIST) {
-    need(typeof entryHashes[rel] === 'string', `E3 ${rel} 在 entry 缺失（平台分叉文件登记过期）`);
-    need(typeof phoneHashes[rel] === 'string', `E3 ${rel} 在 phone 缺失（平台分叉文件登记过期）`);
-  }
   return fails;
 }
 
 function hashes(side) {
   const base = join(ROOT, side, 'src/main/ets');
   const out = {};
-  for (const rel of [...SHARED, ...DIVERGENT_EXIST]) {
+  for (const rel of SHARED) {
     const p = join(base, rel);
     if (existsSync(p)) {
       out[rel] = createHash('sha256').update(readFileSync(p)).digest('hex');
@@ -82,7 +74,6 @@ if (SELF_TEST) {
     ['M2 单侧删掉一个共享文件', (f) => ({ ...f, phoneHashes: Object.fromEntries(Object.entries(f.phoneHashes).filter(([k]) => k !== SHARED[2])) })],
     ['M3 两侧同时缺失', (f) => ({ ...f, entryHashes: {}, phoneHashes: {} })],
     ['M4 偷偷缩短共享清单', (f) => ({ ...f, shared: SHARED.slice(0, SHARED_COUNT - 1) })],
-    ['M5 平台分叉文件单侧消失', (f) => ({ ...f, entryHashes: Object.fromEntries(Object.entries(f.entryHashes).filter(([k]) => !DIVERGENT_EXIST.includes(k))) })],
   ];
   let passed = 0;
   for (const [label, mutate] of mutations) {

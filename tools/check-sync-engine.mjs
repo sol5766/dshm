@@ -7,24 +7,30 @@ import { runInNewContext } from 'node:vm';
 const engineSource = readFileSync(new URL('../platform/src/main/ets/sync/SyncEngine.ets', import.meta.url), 'utf8');
 const taskSource = readFileSync(new URL('../platform/src/main/ets/sync/SyncTask.ets', import.meta.url), 'utf8');
 const panelSource = readFileSync(new URL('../platform/src/main/ets/view/CloudSyncSettings.ets', import.meta.url), 'utf8');
+const centerSource = readFileSync(new URL('../platform/src/main/ets/account/HuaweiAccountCenter.ets', import.meta.url), 'utf8');
 const eraseTypes = (source) => stripTypeScriptTypes(source, { mode: 'strip' }).replace(/^export /gm, '');
 const engineCode = eraseTypes(engineSource.replace(/^import[\s\S]*?;\r?\n/gm, ''));
 const taskCode = eraseTypes(taskSource);
-const panelMethod = (name) => {
-  const match = new RegExp(`^  (?:private )?(?:async )?${name}\\(`, 'm').exec(panelSource);
-  assert.ok(match, `Missing native settings method: ${name}`);
-  const end = panelSource.indexOf('\n  }', match.index);
+const extractMethod = (source, name, label) => {
+  const match = new RegExp(`^  (?:private )?(?:static )?(?:async )?${name}\\(`, 'm').exec(source);
+  assert.ok(match, `Missing ${label} method: ${name}`);
+  const end = source.indexOf('\n  }', match.index);
   assert.ok(end > match.index);
-  return panelSource.slice(match.index, end + 4);
+  return source.slice(match.index, end + 4);
 };
+const panelMethod = (name) => extractMethod(panelSource, name, 'native settings');
+const centerMethod = (name) => extractMethod(centerSource, name, 'shared account center');
 const panelCode = eraseTypes(`class NativeSettingsHarness {
   loginBusy = false;
-  autoLogin = false;
   refreshTimer = -1;
   notice = '';
+  noticeIsError = false;
   setNotice(text, isError) { this.notice = text; this.noticeIsError = isError; }
-  confirmSignIn() { this.confirmed = true; }
-  ${['signIn', 'refresh', 'refreshState', 'aboutToAppear', 'aboutToDisappear'].map(panelMethod).join('\n')}
+  getUIContext() { return { getHostContext: () => ({}) }; }
+  ${['refresh', 'refreshState', 'aboutToAppear', 'aboutToDisappear'].map(panelMethod).join('\n')}
+}`);
+const centerCode = eraseTypes(`class HuaweiAccountCenter {
+  ${['abilityContext', 'attachAccount', 'signIn'].map(centerMethod).join('\n')}
 }`);
 const deferred = () => {
   let resolve;
@@ -133,10 +139,16 @@ function fixture(seed = {}) {
     setInterval: (callback) => { const id = env.timers.size + 1; env.timers.set(id, callback); return id; },
     clearInterval: (id) => { env.timers.delete(id); }
   };
-  const classes = runInNewContext(`${taskCode}\n${engineCode}\n${panelCode}\n({ SyncEngine, NativeSettingsHarness });`, sandbox);
+  const classes = runInNewContext(`${centerCode}\n${taskCode}\n${engineCode}\n${panelCode}\n({ SyncEngine, HuaweiAccountCenter, NativeSettingsHarness });`, sandbox);
   const engine = classes.SyncEngine;
   engine.attachSessionsRoot('/home/sessions');
-  return { engine, env, disk: () => disk, panel: () => new classes.NativeSettingsHarness() };
+  let feedback = null;
+  const signIn = async () => {
+    feedback = null;
+    await classes.HuaweiAccountCenter.signIn({ getHostContext: () => ({}) }, (result) => { feedback = result; });
+    return feedback;
+  };
+  return { engine, env, disk: () => disk, panel: () => new classes.NativeSettingsHarness(), signIn };
 }
 
 test('Preferences reopen after failure even after login, retaining account and pending action', async () => {
@@ -315,8 +327,7 @@ for (const change of ['unchanged', 'signOut', 'switchAccount']) {
     const f = fixture();
     const profile = deferred();
     f.env.profile = () => profile.promise;
-    const panel = f.panel();
-    await panel.signIn();
+    await f.signIn();
     if (change === 'signOut') { f.engine.signOut(); }
     else if (change === 'switchAccount') { f.engine.adoptLogin('account-b'); }
     profile.resolve({ ok: true, label: 'Original label' });
@@ -331,45 +342,35 @@ test('Interactive same-account login wins over background restore and keeps sett
   f.env.signIn = () => stale.promise;
   f.engine.attachAccount({});
   f.env.signIn = async () => ({ kind: 'ok', unionId: saved.account });
-  await f.panel().signIn();
+  await f.signIn();
   stale.resolve({ kind: 'ok', unionId: 'other' });
   await drain();
   assert.deepEqual(f.disk(), saved);
   assert.equal(f.engine.authExpired, false);
 });
 
-for (const form of ['entry', 'phone', 'tablet', 'panel']) {
-  test(`${form} drops login result after sign-out`, async () => {
-    const f = fixture();
-    const late = deferred();
-    f.env.signIn = () => late.promise;
-    if (form === 'panel') { f.panel().signIn(); }
-    else {
-      const src = readFileSync(new URL(`../${form}/src/main/ets/pages/WebApp.ets`, import.meta.url), 'utf8');
-      const method = src.match(/^  private runSilentLogin\(\)[\s\S]*?^  }/m)[0];
-      runInNewContext(eraseTypes(`class Shell { ${method} }\nnew Shell().runSilentLogin()`), {
-        SyncEngine: f.engine, getContext: () => ({}), silentSignIn: f.env.signIn,
-        SilentSignInKind: { OK: 'ok' }
-      });
-    }
-    f.engine.signOut();
-    late.resolve({ kind: 'ok', unionId: saved.account });
-    await drain();
-    assert.equal(f.engine.state().signedIn, false);
-  });
-}
+test('Shared account center drops login result after sign-out', async () => {
+  const f = fixture();
+  const late = deferred();
+  f.env.signIn = () => late.promise;
+  const pending = f.signIn();
+  f.engine.signOut();
+  late.resolve({ kind: 'ok', unionId: saved.account });
+  await pending;
+  await drain();
+  assert.equal(f.engine.state().signedIn, false);
+});
 
 test('Unreadable account settings leave the disk snapshot available for a later login', async () => {
   const f = fixture(saved);
   f.env.unreadableKey = 'label';
   f.engine.attachAccount({});
-  const panel = f.panel();
-  await panel.signIn();
-  assert.equal(panel.noticeIsError, true);
+  const failed = await f.signIn();
+  assert.equal(failed.isError, true);
   assert.equal(f.engine.state().signedIn, false);
   assert.deepEqual(f.disk(), saved);
   f.env.unreadableKey = undefined;
-  await panel.signIn();
+  await f.signIn();
   await drain();
   assert.equal(f.engine.state().signedIn, true);
   assert.deepEqual(f.disk(), saved);

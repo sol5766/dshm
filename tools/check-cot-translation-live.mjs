@@ -70,7 +70,7 @@ const SELF_TEST = process.argv.includes('--self-test');
 const PEER_ALIAS = [
   'cordis', 'schemastery', 'dsh-timeout', 'dsh-util-values', 'dsh-session',
   'dsh-session-persistence', 'dsh-session-store', 'dsh-llm', 'dsh-credentials', 'dsh-launch-environment',
-  'cordis-plugin-loader', 'dsh-brand',
+  'cordis-plugin-loader', 'dsh-brand', 'dsh-session-data', 'dsh-auxiliary-model',
 ];
 
 /**

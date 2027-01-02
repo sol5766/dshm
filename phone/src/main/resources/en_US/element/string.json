@@ -25,6 +25,10 @@
       "value": "DSHM on-device A2A agent service"
     },
     {
+      "name": "agent_ui_ext_desc",
+      "value": "DSHM on-device agent UI service"
+    },
+    {
       "name": "perm_internet_reason",
       "value": "Connect to the DSHM host you specify (on this device, or a LAN/tunnel address) to exchange sessions and events"
     },
@@ -243,6 +247,10 @@
     {
       "name": "shortcut_task_status",
       "value": "Task status"
+    },
+    {
+      "name": "shortcut_companion",
+      "value": "MOSS Companion"
     },
     {
       "name": "shortcut_recovery_mode",

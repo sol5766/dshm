@@ -585,7 +585,7 @@ export struct Composer {
           })
           .width(24)
           .height(24)
-          .borderRadius(12)
+          .borderRadius(Radius.M)
           .systemMaterial(controlMaterial())
         Text(permissionConfirmCopy(this.permissionPending).ack)
           .fontSize(Fs.CAPTION)

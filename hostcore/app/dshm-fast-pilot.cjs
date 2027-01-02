@@ -50,8 +50,43 @@ function truncate(text, max) {
   return value.slice(0, max) + '…';
 }
 
+/** 基础指令直通：打开/启动/切换已知应用无需截屏或模型识别。 */
+function parseDirectOpenApp(text) {
+  const value = String(text || '').trim().replace(/[。！!？?]+$/u, '');
+  const match = value.match(/^(?:请|帮我|麻烦)?(?:打开|启动|运行|切到|切换到|切回|回到)(?:一下|下)?\s*([^\s，。,；;：:]{1,16}?)(?:应用|软件|程序|吧)?$/u);
+  if (match === null) return '';
+  const name = match[1].trim().replace(/["“”']/g, '');
+  if (name.length === 0 || name === '桌面') return '';
+  if (/搜索|查找|输入|点击|然后|并|之后|文件|网页|网站|了吗|没有/.test(value)) return '';
+  return name;
+}
+
+/**
+ * 基础输入/回车直通：不调用视觉模型识别截图，只在定位输入焦点所需时取一帧新鲜画面后直接执行。
+ * 返回 { kind: 'type'|'enter'|'type_enter', text?: string } 或 null。
+ */
+function parseDirectBasicAction(text) {
+  const value = String(text || '').trim().replace(/[。！!]+$/, '');
+  if (value.length === 0) return null;
+  if (/^(?:请|帮我)?(?:按|按下|敲|点)?(?:一下)?回车(?:键)?$/u.test(value)) return { kind: 'enter' };
+  const typed = value.match(/^(?:请|帮我)?(?:在输入框)?(?:输入|填写|键入|打字)(?:文字|内容)?[：:]?\s*(.+)$/u);
+  if (typed === null) return null;
+  let body = typed[1].trim();
+  let enter = false;
+  const withEnter = body.match(/^(.+?)(?:然后|再|并)?(?:按)?回车$/u);
+  if (withEnter !== null) { body = withEnter[1].trim(); enter = true; }
+  if (body.length >= 2 && ((body.startsWith('"') && body.endsWith('"'))
+    || (body.startsWith('“') && body.endsWith('”')))) {
+    body = body.slice(1, -1).trim();
+  }
+  if (body.length === 0 || body.length > 200 || /[\r\n]/.test(body)) return null;
+  if (/(点击|打开|切换|搜索|查找|关闭|退出|删除|发送|支付|转账|密码|验证码|授权|登录)/.test(body)) return null;
+  return enter ? { kind: 'type_enter', text: body } : { kind: 'type', text: body };
+}
+
 /** 只对短、明确、非数据/文件/云端的桌面动作短指令尝试 Fast Pilot；其余直接走 DSH Agent。 */
 function shouldTryFastPilot(text) {
+  if (parseDirectOpenApp(text).length > 0 || parseDirectBasicAction(text) !== null) return true;
   const value = String(text || '').trim();
   if (value.length === 0 || value.length > 80) return false;
   if (/[\r\n`]/.test(value)) return false;
@@ -259,6 +294,48 @@ function registerFastPilot(ctx, options) {
     if (text.length > 80) return { status: 'escalate', reason: 'too_long' };
     if (!supported) return { status: 'escalate', reason: 'unsupported' };
     if (running) return { status: 'busy' };
+    const directApp = parseDirectOpenApp(text);
+    if (directApp.length > 0) {
+      const directAt = Date.now();
+      try {
+        await invokeTool('computer_get_state', { app_ref: { name: directApp }, skip_window_layout: true }, FAST_CUA_TIMEOUT_MS);
+        lastOutcome = 'done';
+        return { status: 'done', say: '已打开' + directApp, direct: true, elapsedMs: Date.now() - directAt };
+      } catch (error) {
+        if (error && error.code === 'permission_needed') throw error;
+        diag(`Fast Pilot：基础打开失败 ${truncate(String(error && error.message ? error.message : error), 160)}`);
+        return { status: 'escalate', reason: 'direct_open_failed', detail: truncate(String(error && error.message ? error.message : error), 160) };
+      }
+    }
+    const directBasic = parseDirectBasicAction(text);
+    if (directBasic !== null) {
+      const directAt = Date.now();
+      try {
+        /* CUA 动作契约要求画面新鲜度；这里只取帧不送模型识别，省掉一次视觉模型往返。 */
+        const stateData = await invokeTool('computer_get_state', { include_screenshot: true }, FAST_CUA_TIMEOUT_MS);
+        const shotSeq = Number(stateData && stateData.shot_seq) || 0;
+        if (!(shotSeq > 0)) return { status: 'escalate', reason: 'no_screenshot', detail: 'direct_basic_no_shot' };
+        if (directBasic.kind === 'enter') {
+          await invokeTool('computer_key', { text: 'Enter', shot_seq: shotSeq, max_age_ms: 15000 }, FAST_CUA_TIMEOUT_MS);
+          lastOutcome = 'done';
+          return { status: 'done', say: '已按回车', direct: true, elapsedMs: Date.now() - directAt };
+        }
+        const actions = [{ kind: 'type', text: directBasic.text }];
+        if (directBasic.kind === 'type_enter') actions.push({ kind: 'key', text: 'Enter' });
+        await invokeTool('computer_actions', {
+          actions,
+          shot_seq: shotSeq,
+          max_age_ms: 15000,
+          command_id: `fast-direct-${randomUUID()}`,
+        }, FAST_CUA_TIMEOUT_MS);
+        lastOutcome = 'done';
+        return { status: 'done', say: directBasic.kind === 'type_enter' ? '已输入并回车' : '已输入文字', direct: true, elapsedMs: Date.now() - directAt };
+      } catch (error) {
+        if (error && error.code === 'permission_needed') throw error;
+        diag(`Fast Pilot：基础输入失败 ${truncate(String(error && error.message ? error.message : error), 160)}`);
+        return { status: 'escalate', reason: 'direct_basic_failed', detail: truncate(String(error && error.message ? error.message : error), 160) };
+      }
+    }
     const llm = serviceOf(ctx, 'llm');
     if (!llm || typeof llm.stream !== 'function') return { status: 'escalate', reason: 'not_ready' };
     const attachments = serviceOf(ctx, 'attachments');
@@ -466,6 +543,8 @@ function sendJson(response, code, body) {
 
 module.exports = {
   registerFastPilot,
+  parseDirectOpenApp,
+  parseDirectBasicAction,
   shouldTryFastPilot,
   parseFastPlan,
   FAST_SYSTEM,

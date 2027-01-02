@@ -1,6 +1,6 @@
 import { compactPageBoundary, imageFrameReceiver } from '@dsh-remote/protocol';
 import { isImageBase64 } from './inline-image.js';
-import { ACP_FORK_MESSAGE_CAPABILITY, ACP_HISTORY_PAGE_CAPABILITY, AGENT_ACP_TRANSFER_CHUNK_BYTES, MAX_AGENT_ACP_TRANSFER_BYTES, } from '@dsh-remote/protocol';
+import { ACP_FORK_MESSAGE_CAPABILITY, ACP_HISTORY_PAGE_CAPABILITY, ACP_SESSION_TOOLS_CAPABILITY, AGENT_ACP_TRANSFER_CHUNK_BYTES, MAX_AGENT_ACP_TRANSFER_BYTES, } from '@dsh-remote/protocol';
 import { createRemoteId, RemoteGatewayError } from './remote-gateway.js';
 const REPLAYABLE_WORKSPACE_READS = new Set([
     'workspaceFiles/list', 'workspaceFiles/stat', 'workspaceFiles/read', 'workspaceFiles/readBytes', 'workspaceFiles/readAll',
@@ -32,6 +32,9 @@ export class AgentAcpClient {
     }
     supportsArchive(backend) {
         return backend === 'opencode' && this.capabilities.includes('agent.acp.opencode.archive.v1');
+    }
+    supportsSessionListPagination() {
+        return this.capabilities.includes(ACP_SESSION_TOOLS_CAPABILITY);
     }
     supportsHistoryPagination() {
         return this.capabilities.includes(ACP_HISTORY_PAGE_CAPABILITY);
@@ -160,9 +163,10 @@ export class AgentAcpClient {
     }
     async reorderWorkspaces(backend, paths, signal) {
         const result = await this.call('dsh/workspaceReorder', { backend, paths }, signal);
-        return isRecord(result) && Array.isArray(result.paths)
-            ? result.paths.filter((item) => typeof item === 'string')
-            : paths;
+        if (!isRecord(result) || !Array.isArray(result.paths) || !result.paths.every(item => typeof item === 'string')) {
+            throw new RemoteGatewayError('INVALID_RESPONSE', 'ACP did not confirm the workspace order.');
+        }
+        return result.paths;
     }
     async pinSession(sessionId, backend, signal) {
         const result = await this.call('dsh/sessionPin', { backend, sessionId }, signal);
@@ -305,10 +309,13 @@ export class AgentAcpClient {
         const sessionId = readString(result, 'sessionId');
         if (sessionId === undefined)
             throw new RemoteGatewayError('INVALID_RESPONSE', 'ACP session/new did not return sessionId.');
+        // OpenCode can ignore the requested mode and start in build. Never
+        // present an input hint as an acknowledgement from the agent.
+        const current = backend === 'opencode' ? readString(result, 'currentModeId') : mode;
         return {
             sessionId,
             cwd,
-            ...(mode === undefined ? {} : { mode }),
+            ...(current === 'agent' || current === 'plan' || current === 'ask' || current === 'build' ? { mode: current } : {}),
         };
     }
     async prompt(sessionId, text, signal, images = [], backend) {

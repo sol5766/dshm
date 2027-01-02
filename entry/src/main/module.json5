@@ -505,20 +505,6 @@
         ]
       },
       {
-        "name": "AgentExtAbility",
-        "description": "$string:agent_ext_desc",
-        "icon": "$media:app_icon",
-        "type": "agent",
-        "exported": true,
-        "srcEntry": "./ets/agentextability/AgentExtAbility.ets",
-        "metadata": [
-          {
-            "name": "ohos.extension.agent",
-            "resource": "$profile:agent_config"
-          }
-        ]
-      },
-      {
         "name": "UsageFormAbility",
         "srcEntry": "./ets/form/UsageFormAbility.ets",
         "label": "$string:UsageFormAbility_label",

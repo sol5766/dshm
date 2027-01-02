@@ -49,10 +49,12 @@ ok(existsSync(join(ROOT, 'platform/src/main/ets/system/CameraPicker.ets')), 'Cam
     '相机使用 cameraPicker 且不申请 CAMERA 权限');
   /* PickerProfile 实测运行时字段只读：new + 属性赋值会在拉相机前抛
      "Cannot assign to read only property"（表现为点拍照按钮完全没反应）。按官方对象字面量构造。 */
-  ok(cam.includes('cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK')
+  ok(cam.includes('camera.CameraPosition.CAMERA_POSITION_BACK')
+    && cam.includes('camera.CameraPosition.CAMERA_POSITION_FRONT')
     && cam.includes('saveUri: fileUri.getUriFromPath(path)')
+    && cam.includes('const profile: cameraPicker.PickerProfile = {')
     && !cam.includes('new cameraPicker.PickerProfile()'),
-    'PickerProfile 用对象字面量构造（不写只读字段）');
+    'PickerProfile 用对象字面量构造（不写只读字段），并区分前后摄');
 }
 for (const mod of mods) {
   const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
@@ -123,12 +125,15 @@ for (const mod of mods) {
     `${mod} AI 标识扫描已节流到 250ms`);
 }
 
-// 闪控球回归：恢复最初版本（系统 floatingBall 模板，不拉起自绘 Ability）
+// 仅本机 tablet 允许启用带语音的自绘球；其它端和远程模式保留模板。
 for (const mod of ['entry', 'tablet', 'phone']) {
   const web = read(`${mod}/src/main/ets/pages/WebApp.ets`);
-  ok(web.includes('FloatingBallService.startPolling(ctx, this.launchUrl);')
-    && !web.includes("startPolling(ctx, this.launchUrl, 'FloatingBallAbility')"),
-    `${mod} 使用系统闪控球模板（最初版本）`);
+  const expected = mod === 'tablet'
+    ? web.includes("startPolling(ctx, this.launchUrl, 'FloatingBallAbility')")
+    : mod === 'phone'
+      ? web.includes("startPolling(ctx, this.launchUrl, '', true)")
+      : web.includes('FloatingBallService.startPolling(ctx, this.launchUrl);');
+  ok(expected, `${mod} 悬浮球实时操控接线正确（平板自绘/手机内嵌/PC 普通）`);
 }
 
 console.log(fail === 0 ? '\nRESULT: PASS —— 全部批次断言通过' : `\nRESULT: FAIL —— ${fail} 项失败`);

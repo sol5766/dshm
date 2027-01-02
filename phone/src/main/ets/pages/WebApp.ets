@@ -71,7 +71,7 @@ import {
   WEB_MOUSE_SELECTION_SHIM_JS
 } from 'platform';
 import type { WebClipboardPayload } from 'platform';
-import { FloatingBallService, OcrService } from 'platform';
+import { FloatingBallService, LiveViewService, OcrService, RealtimeBall } from 'platform';
 // 会话区「加号」：Vision Kit 文档扫描 / 表格提取（DocScan 能力不可用时走系统文件选择器）
 import { DocumentScanner, DocumentScannerConfig, DocType, SaveOption } from '@kit.VisionKit';
 // 【2026-10-03】"用户可见目录 + agent 可读写删"的两件设备能力（见
@@ -96,11 +96,17 @@ import { isOpenableUrl, openExternalUrl } from 'platform';
 // 见 platform/src/main/ets/system/FilePreview.ets。
 import { canPreviewFile, mimeTypeForName, openFileLocation as openFileLocationPicker, openSystemPreview, uriFromPath } from 'platform';
 /*
- * 云同步（2026-10-30，docs/320）：接口在官方设置面板里，由网页插件渲染；
- * 登录/开关/上传/拉取/导入全部由**这一份**中枢（platform）执行 ——
- * 与 PC / 平板壳共用同一份实现与同一套判定，不存在"平板有、手机没有"。
+ * 华为账号与云同步（三端共用）：登录确认、同步动作分派、云备份跳转与浮层调度
+ * 全部收口在 platform 的 HuaweiAccountCenter / HuaweiAccountOverlay，本壳只保留
+ * 一个浮层模式状态与桥方法委托。
  */
-import { BrowserSurfaceHost, CloudSyncSettings, HuaweiAccountPanel, openCloudBackupSettings } from 'platform';
+import {
+  BrowserSurfaceHost,
+  HuaweiAccountOverlay,
+  HuaweiAccountCenter,
+  ACCOUNT_PANEL_ACCOUNT,
+  ACCOUNT_PANEL_CLOUD
+} from 'platform';
 import {
   KEY_ACTIVE_HOST_ID,
   localized,
@@ -111,12 +117,6 @@ import {
   KEY_UI_STYLE_NOTICE,
   LocalPrefs,
   UiStyle
-} from 'platform';
-import {
-  SyncEngine, SyncEngineState, SyncRoot, encodeCloudState, hostOriginOf, decideCloudAction, encodeCloudActionReply,
-  CloudActionDecision, silentSignIn, SilentSignInKind, fetchAccountDisplayName,
-  CLOUD_ACTION_LOGIN, CLOUD_ACTION_SIGNOUT, CLOUD_ACTION_UPLOAD, CLOUD_ACTION_PULL, CLOUD_ACTION_ENABLE,
-  CLOUD_ACTION_DISABLE, CLOUD_ACTION_RESTORE
 } from 'platform';
 // 方案 B：在 WebView 请求麦克风的时刻同步启动 ArkTS 侧环形采集。
 // 依据：真机实测官方那路（getUserMedia→MediaRecorder→重采样）音频识别不准，
@@ -189,10 +189,6 @@ interface DshmRecognizerModeVariant {
 }
 const DOMAIN: number = 0xD5D5;
 const TAG: string = 'DshWebApp';
-
-/** 云同步清单统计的最小刷新间隔（ms）：见 refreshCloudStats 的注释。 */
-const CLOUD_STATS_MIN_GAP_MS: number = 3000;
-
 
 /**
  * `files/diag-web-console` 的单次冷启动行数上限。
@@ -948,7 +944,14 @@ const OPEN_LINK_SHIM_JS: string = `(function () {
 
   /* ---- 路径 2：用户点击的外链 ---- */
   try {
+    /* 冒泡阶段接管（不是捕获）：DSH 自己的 MarkdownAnchor 在 onClick 里先
+       preventDefault 再调用 openExternalLink（侧栏模式开侧栏浏览器 tab；默认浏览器
+       模式走 window.open → 本垫片 out）。若在 document 捕获阶段先 out，就会与页面
+       自己的处理重复：默认浏览器弹两次确认，侧栏模式则是「确认框 + 侧栏」同时出现
+       （飞书 #149）。改为冒泡 + 先看 defaultPrevented：页面已处理的点击不再碰；
+       没有页面处理器的普通外链锚点仍由这里交给系统浏览器并阻止 WebView 默认导航。 */
     document.addEventListener('click', function (ev) {
+      if (ev.defaultPrevented) { return; }
       try {
         var node = ev.target;
         var anchor = null;
@@ -968,14 +971,12 @@ const OPEN_LINK_SHIM_JS: string = `(function () {
          */
         if (isSameOriginAsApp(href)) { return; }
         /* 只有真正投出去了才 preventDefault：桥未就位时放行，交由 WebView 默认行为
-           （仍是丢弃，与改动前一致），绝不制造新的「点了没反应」。
-           不 stopPropagation —— 页面前端自己挂在 <a> 上的回调照旧该跑，我们在捕获
-           阶段只做「顺带把 URL 交给系统」，不该改变页面的行为。 */
+           （仍是丢弃，与改动前一致），绝不制造新的「点了没反应」。 */
         if (out(href, isAuthorizeUrl(href))) {
           ev.preventDefault();
         }
       } catch (e) { /* 拦截失败：交给 WebView 默认行为（仍是丢弃，不劣化） */ }
-    }, true);
+    });
   } catch (e) { /* 无 document：忽略 */ }
 
   /* window.open（官方的「联系我们」；授权页若用这条也一并接住） */
@@ -4484,28 +4485,12 @@ struct WebApp {
   private startupControllerAttached: boolean = false;
   private preparedLaunchUrl: string = '';
   /** ERROR 覆盖层展示的原因（不含任何凭据） */
-  /**
-   * 云同步面板是否显示（docs/320）。
-   *
-   * 网页侧的「设置 → 云同步」分区点「登录」或「从云端恢复插件」时才需要它：
-   * 官方 `LoginPanel` 只能渲染在原生页面里（SDK 原文），插件恢复要逐项勾选 ——
-   * 这两件事都得落到这个原生面板上，其余动作（开关/上传/拉取/退出）在分区里直接完成。
-   */
-  @State cloudSyncOpen: boolean = false;
-  /** 仅打开「插件恢复」精简面板（Web 的「从云端恢复插件」入口，避免重复整页云备份 UI） */
-  @State cloudSyncPluginOnly: boolean = false;
-  /** 华为账号中心（应用级账号登录/退出入口） */
-  @State huaweiAccountOpen: boolean = false;
+  /** 华为账号/云同步统一浮层模式（'' 关闭；account / cloud / plugins 由 platform 统一解释） */
+  @State private accountCenterMode: string = '';
   /** 左下角账号菜单 → 关于本项目（与 entry/tablet 同一份 AboutPanel）。 */
   @State aboutOpen: boolean = false;
   /** 主窗宽度（vp）；0 = 尚未读到。关于面板的 sheet 参数随它重算（见 aboutSheetOptions）。 */
   @State windowWidthVp: number = 0;
-  /** 打开面板时是否**落地即弹**官方登录面板（一次性；由 CloudSyncSettings 自己消费并清零）。 */
-  @State cloudSyncAutoLogin: boolean = false;
-  /** 云同步清单统计是否在刷新（同步桥 + 异步统计的并发去重，见 refreshCloudStats）。 */
-  private cloudStatsInFlight: boolean = false;
-  /** 上一次清单统计的时间戳（`CLOUD_STATS_MIN_GAP_MS` 的判据）。 */
-  private cloudStatsAt: number = 0;
   @State errorText: string = '';
   // ── 会话区加号：文档扫描 / 表格提取（2026-11-25）──────────────────────
   /** -1 = 不显示扫描组件；0 = 文档扫描；1 = 表格提取 */
@@ -4763,6 +4748,9 @@ struct WebApp {
   private handheld: boolean = isHandheldForm();
   /** 平板自由窗口的 PC 模式；由 EntryAbility 发布，Edge 还会因 handheld=false 直接进入 desktop。 */
   @StorageProp('dshPcMode') private pcMode: boolean = false;
+  /* 手机端实时操控接入悬浮球：前台内嵌卡片，后台由系统闪控球显示状态。 */
+  @StorageProp('dshRealtimeInline') private realtimeInline: boolean = false;
+  @StorageProp('dshRealtimeCardVisible') private realtimeCardVisible: boolean = false;
   /**
    * 能力层转发的「返回」请求（2026-11-07）：手机壳与平板同款。
    * 侧滑在部分机型不经过页面 `onBackPress()` ⇒ 系统直接回桌面；能力层先接住再转给这里。
@@ -5100,6 +5088,11 @@ struct WebApp {
     ,'nativeCaptureState': (): string => this.nativeCaptureState()
     ,'takeNativeCapture': (): string => this.takeNativeCapture()
     ,'cancelNativeCapture': (generation: string): string => this.cancelNativeCapture(generation)
+    ,'blockRealtimeMic': (blocked: string): void => {
+      if (!this.isTrustedBridgeCaller() || (blocked !== '1' && blocked !== '0')) return;
+      // 只控制实时操控的收音禁用状态。重新接入仍需悬浮球拿到宿主授权的语音目标。
+      AppStorage.setOrCreate<boolean>('dshRealtimeMicBlocked', blocked === '1');
+    }
     ,'openExternal': (url: string, mode: string): void => this.openExternal(url, mode)
     ,'openFilePreview': (path: string): string => this.openFilePreview(path)
     ,'probeOfficePreview': (path: string, id: string): string => this.probeOfficePreview(path, id)
@@ -5136,19 +5129,15 @@ struct WebApp {
     /* 华为账号中心（Web 菜单兜底入口）。 */
     ,'openHuaweiAccount': (): string => this.openHuaweiAccountPanel()
     /* 直达云备份界面（鸿蒙特性设置 → 云同步）：打开原生云备份面板。 */
-    ,'openCloudSync': (): string => this.openCloudSyncPanel()
+    ,'openCloudSync': (): string => this.openAccountCenter(ACCOUNT_PANEL_CLOUD)
     /* 直达系统「云空间 → 云同步」列表（DSHM 开关所在页）。 */
-    ,'openCloudBackupSettings': (): void => this.openCloudBackupPanel()
-    /*
-     * 云同步状态读数（docs/320）：鸿蒙特性设置 → 云同步 每秒读一次。
-     * 拼 JSON 的口径在 platform 的 `encodeCloudState()` —— 与 PC / 平板壳**逐字同一份**。
-     */
-    ,'cloudSyncState': (): string => this.cloudSyncStateJson()
-    /*
-     * 云同步动作入口（docs/320）：**受理即返回**，长任务的结果由下一次 `cloudSyncState()` 反映。
-     * 受理/拒绝/文案全在 `decideCloudAction()`（两个壳共用），这里只按判定去执行。
-     */
-    ,'cloudSyncAction': (action: string): string => this.cloudSyncAction(action)
+    ,'openCloudBackupSettings': (): void => HuaweiAccountCenter.openCloudBackup(this.getUIContext())
+    /* 云同步状态读数：委托三端共享的 HuaweiAccountCenter（状态序列化与统计节流都在那里）。 */
+    ,'cloudSyncState': (): string => HuaweiAccountCenter.stateJson(this.getUIContext(), this.launchUrl)
+    /* 云同步动作入口：受理即返回，结果由下一次 cloudSyncState() 反映；分派逻辑在共享账号中心。 */
+    ,'cloudSyncAction': (action: string): string => HuaweiAccountCenter.dispatchCloudAction(
+      action, this.getUIContext(), this.launchUrl,
+      (mode: string): void => { this.accountCenterMode = mode; })
     /* 原生朗读（2026-11-15）：Web 侧只传纯文本，合成/播放/面板/后台全在 ArkTS。 */
     ,'readAloud': (text: string): string => this.startReadAloud(text)
     ,'stopReadAloud': (): void => this.readAloud.stop()
@@ -5170,150 +5159,18 @@ struct WebApp {
     ,'platformSetActiveHost': (id: string, name: string): void => this.onWebActiveHost(id, name)
   };
 
-  /**
-   * 把会话根目录挂到同步中枢（docs/320）。
-   *
-   * 【路径口径只写一次】在 platform 的 `SyncRoot` 里（与 PC / 平板壳共用）——
-   * 拼错一层不会报错，只会让分区显示"0 个会话"，所以不在这里重写一遍。
-   */
-  private attachSyncRoot(): void {
-    try {
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      SyncRoot.attach(ctx === undefined || ctx === null ? '' : ctx.filesDir);
-      if (ctx !== undefined && ctx !== null) {
-        SyncEngine.attachAccount(ctx);
-        SyncEngine.attachHostOrigin(hostOriginOf(this.launchUrl));
-      }
-    } catch (e) {
-      /* 读不到就留空：分区会显示"尚未统计"，不伪造数字 */
-    }
-  }
-
+  /** 打开华为账号中心；仅信任本机官方页面调用。 */
   private openHuaweiAccountPanel(): string {
     if (!this.isTrustedBridgeCaller()) {
       return '';
     }
-    try {
-      this.attachSyncRoot();
-      this.huaweiAccountOpen = true;
-      return 'ok';
-    } catch (e) {
-      return `fail:${e}`;
-    }
+    return this.openAccountCenter(ACCOUNT_PANEL_ACCOUNT);
   }
 
-  /** 同步状态 JSON（桥 `cloudSyncState`）。 */
-  private openCloudSyncPanel(): string {
-    try {
-      this.attachSyncRoot();
-      this.cloudSyncPluginOnly = false;
-      this.cloudSyncOpen = true;
-      return 'ok';
-    } catch (e) {
-      return `fail:${e}`;
-    }
-  }
-  private openCloudBackupPanel(): void {
-    try {
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      if (ctx === undefined || ctx === null) {
-        this.showCloudBackupFallback();
-        return;
-      }
-      openCloudBackupSettings(ctx).then((ok: boolean): void => {
-        if (!ok) {
-          this.showCloudBackupFallback();
-        }
-      }).catch((): void => {
-        this.showCloudBackupFallback();
-      });
-    } catch (e) {
-      this.showCloudBackupFallback();
-    }
-  }
-
-  private showCloudBackupFallback(): void {
-    try {
-      this.getUIContext().showAlertDialog({
-        title: '开启云备份',
-        message: '请前往：设置 → 华为账号 → 云空间 → 云同步 → 打开 DSHM 开关。',
-        confirm: {
-          value: '知道了',
-          action: (): void => {
-          }
-        }
-      });
-    } catch (e) {
-      /* 没有 UI 上下文：静默忽略 */
-    }
-  }
-
-  private cloudSyncStateJson(): string {
-    this.attachSyncRoot();
-    this.refreshCloudStats();
-    return encodeCloudState();
-  }
-
-  /**
-   * 同步动作（桥 `cloudSyncAction`）：按共用判定分派。
-   *
-   * 【登录为什么不在这里弹 LoginPanel】`startAbility` 拉起承载页（`pages/WebApp`）并带上
-   * `autoLogin` 参数，由那个实例在 `aboutToAppear` 里把面板与登录一起打开 ——
-   * 与"在手背上再叠一层面板"相比，这条路的生命周期最干净（关掉就整个收回）。
-   *
-   * @param action 网页侧发来的动作名
-   * @returns `{"ok":…,"message":"…"}`
-   */
-  private cloudSyncAction(action: string): string {
-    try {
-      this.attachSyncRoot();
-      const st: SyncEngineState = SyncEngine.state();
-      const decision: CloudActionDecision = decideCloudAction(action,
-        { signedIn: st.signedIn, enabled: st.enabled, running: SyncEngine.isRunning() });
-      if (!decision.ok) {
-        return encodeCloudActionReply(decision);
-      }
-      switch (action) {
-        case CLOUD_ACTION_LOGIN:
-          /*
-           * 【2026-10-31 修复（docs/323）】**就地静默登录，不打开任何面板**。
-           *
-           * 旧实现在这里置 `cloudSyncOpen = true`，于是点一下登录就整屏盖上
-           * `CloudSyncSettings`（800×min(800,vh-48) + 遮罩），再在面板里静默登录 ——
-           * 用户看到的仍是"跳了个二级菜单"，正是他明确要求去掉的割裂（docs/322 §7）。
-           * 静默授权本来就**不需要界面**：直接调、成功后由状态回流驱动分区刷新。
-           */
-          this.confirmCloudLogin();
-          break;
-        case 'cancel':
-          SyncEngine.cancelCurrent();
-          break;
-        case CLOUD_ACTION_SIGNOUT:
-          SyncEngine.signOut();
-          this.cloudSyncAutoLogin = false;
-          break;
-        case CLOUD_ACTION_ENABLE:
-        case CLOUD_ACTION_DISABLE:
-          this.applyCloudEnabled(action === CLOUD_ACTION_ENABLE);
-          break;
-        case CLOUD_ACTION_UPLOAD:
-        case CLOUD_ACTION_PULL:
-          this.runCloudTask(action);
-          break;
-        case CLOUD_ACTION_RESTORE:
-          /* 逐项勾选在原生「插件恢复」精简面板里做（不重复整页云备份 UI） */
-          this.cloudSyncAutoLogin = false;
-          this.cloudSyncPluginOnly = true;
-          this.cloudSyncOpen = true;
-          break;
-        default:
-          break;
-      }
-      return encodeCloudActionReply(decision);
-    } catch (e) {
-      const msg: string = e === undefined || e === null ? '未知错误' : String((e as BusinessError).message);
-      return JSON.stringify({ ok: false, message: '执行失败：' + msg });
-    }
+  /** 三端统一的账号/云同步浮层入口：状态只记模式，其余交给 platform。 */
+  private openAccountCenter(mode: string): string {
+    return HuaweiAccountCenter.openPanel(this.getUIContext(), this.launchUrl, mode,
+      (next: string): void => { this.accountCenterMode = next; });
   }
 
   /** 原生朗读入口（2026-11-15）：Web 侧已剥掉 Markdown，ArkTS 只做合成/播放。 */
@@ -5337,100 +5194,6 @@ struct WebApp {
       hilog.warn(DOMAIN, TAG, '系统分享失败：%{public}s', err.message);
     });
     return 'started';
-  }
-
-  /**
-   * 就地静默登录（docs/323）。
-   *
-   * 【为什么不用面板】`silentSignIn()` 是纯进程内调用，零界面。旧实现把它塞进
-   * `CloudSyncSettings.aboutToAppear`，导致"点登录 → 先整屏盖一块原生面板 → 再登录"，
-   * 与用户「直接在设置 UI 里面完成」的要求相悖。
-   *
-   * 【结果怎么回到界面】`cloudSyncState()` 是网页分区每秒轮询的状态源：
-   * 登录成功只需 `SyncEngine.adoptLogin()`，分区下一拍就变成已登录态，不需要额外回执。
-   * 失败则 toast 一条（分区里此刻没有 notice 位，用户可能正看着设置页）。
-   */
-  /**
-   * 登录前的二次确认（2026-10-31 用户口径）：
-   * 「云同步里面账户登录还是弹出确认一下，界面与设置 UI 一致」。
-   *
-   * 【为什么要确认】静默登录会**直接读取本机华为账号的 UnionID**，这是账号级信息，
-   * 不打招呼就拿走不合适；先问一句，用户随时可以反悔。
-   *
-   * 【为什么用 showAlertDialog 而不是自绘】它由系统渲染，主题、圆角、按钮排布与本机
-   * 其它系统弹窗完全一致 —— "界面与设置 UI 一致"靠它最稳，不必自己描一套。
-   *
-   * 【2026-11-05 / docs/378 文案订正】旧文案承诺「不会获取头像、昵称等资料」，
-   * 但用户要求登录成功后显示自己认识的账号（手机号/邮箱而非 `****abcd`）。
-   * 现在确实会再请求一次 account profile 授权 ⇒ **必须如实告知**，不能留旧承诺。
-   */
-  private confirmCloudLogin(): void {
-    try {
-      this.getUIContext().showAlertDialog({
-        title: '登录华为账号',
-        message: '登录后可把会话、附件与插件清单同步到华为账号。'
-          + '继续后将使用华为账号登录以确定同步归属；若尚未登录，系统会打开华为账号登录/授权页面，'
-          + '完成后返回本应用。应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。',
-        autoCancel: true,
-        primaryButton: {
-          value: '取消',
-          action: (): void => {
-            /* 取消：什么都不做（弹窗自动关闭） */
-          }
-        },
-        secondaryButton: {
-          value: '登录',
-          action: (): void => {
-            this.runSilentLogin();
-          }
-        }
-      });
-    } catch (e) {
-      /* 弹不出确认框时不静默登录：宁可这次不登录，也不绕过用户确认 */
-    }
-  }
-
-  private runSilentLogin(): void {
-    const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    const request: number = SyncEngine.beginLogin();
-    silentSignIn(ctx).then((result): void => {
-      if (request !== SyncEngine.currentGeneration()) { return; }
-      if (result.kind === SilentSignInKind.CANCELED) {
-        /* 取消也要给用户一句回执：否则分区停在"正在登录…"直到下一次动作 */
-        SyncEngine.noteLoginResult(result.reason);
-        this.toast(result.reason);
-        return;
-      }
-      if (result.kind === SilentSignInKind.OK) {
-        SyncEngine.adoptLogin(result.unionId);
-        const generation: number = SyncEngine.currentGeneration();
-        this.toast('已登录华为账号');
-        /*
-         * docs/378：登录成功后**尽力**读取账号展示名（昵称 / 匿名手机号 / 匿名邮箱）。
-         * 这是独立的一步：拒绝授权、设备不支持、Client ID 未生效都不影响已登录态，
-         * 账号卡会退回「已登录」，绝不退回显示 `****abcd`。
-         */
-        fetchAccountDisplayName(ctx).then((profile): void => {
-          if (profile.ok && generation === SyncEngine.currentGeneration()) {
-            SyncEngine.adoptAccountLabel(profile.label);
-          }
-        }).catch((): void => {
-          /* 资料读取失败不弹提示、不阻断同步：保持「已登录」即可 */
-        });
-      } else {
-        /*
-         * 失败（含新增的 TIMEOUT）：把原因写进状态，分区下一拍就显示，
-         * 不再出现"系统已返回、应用侧无限转圈"的悬空态。
-         */
-        SyncEngine.noteLoginResult(result.reason);
-        this.toast(result.reason);
-      }
-    }).catch((): void => {
-      if (request === SyncEngine.currentGeneration()) {
-        SyncEngine.noteLoginResult('登录失败');
-        this.toast('登录失败');
-      }
-    }).finally((): void => { SyncEngine.endLogin(request); });
   }
 
   /** 轻量提示（失败原因不能只写进状态：用户此刻可能没盯着面板）。 */
@@ -5755,70 +5518,6 @@ struct WebApp {
         ? HarmonyAppColor.surface(this.aboutSheetDark()) : Color.Transparent)
     }
   }
-  /** 开关落地（异步，不阻塞桥）。 */
-  private applyCloudEnabled(on: boolean): void {
-    SyncEngine.setEnabled(on).then((reason: string): void => {
-      if (reason.length > 0) {
-        this.toast(reason);
-      }
-    }).catch((): void => {
-      /* 状态里已记录，不做假成功 */
-    });
-  }
-
-  /**
-   * 跑一段同步任务（上传 / 拉取+导入）。
-   *
-   * 结果由 `SyncEngine` 写进状态（`lastSync` / 云服务 / 进度），分区每秒读一次就会看到；
-   * 失败原因额外 toast 一条，避免"用户走开了就不知道发生了什么"。
-   */
-  private runCloudTask(which: string): void {
-    const generation: number = SyncEngine.currentGeneration();
-    const ctx: common.Context = getContext(this) as common.Context;
-    const task: Promise<string> = which === CLOUD_ACTION_UPLOAD
-      ? SyncEngine.syncNow(ctx)
-      : SyncEngine.pullAndImport(ctx);
-    task.then((result: string): void => {
-      if (generation !== SyncEngine.currentGeneration()) { return; }
-      if (result.length > 0) {
-        this.toast(result);
-      }
-    }).catch((e: BusinessError): void => {
-      if (generation !== SyncEngine.currentGeneration()) { return; }
-      this.toast(`同步失败：${e === undefined || e === null ? '未知错误' : e.message}`);
-    });
-  }
-
-  /**
-   * 刷新同步清单统计（会话/附件/技能/插件在同步表里的真实记录数）。
-   *
-   * 桥是同步契约、拿不到异步结果 ⇒ "发起刷新 + 下次读状态时拿到上次结果"，
-   * 面板每秒轮询，最多一秒后显示；并发去重避免叠出一串在途查询。
-   */
-  private refreshCloudStats(): void {
-    if (this.cloudStatsInFlight) {
-      return;
-    }
-    /*
-     * 【时间节流（2026-10-31 docs/322）】只做并发去重不够：面板轮询会让
-     * "上一查刚结束、下一次又发" —— 实测在长任务期间形成连续的 RDB 查询。
-     * 加一个最小间隔：`cloudStatsMinGapMs` 内直接跳过，返回**上一次**的结果
-     * （面板显示的是缓存值，语义不变，最多旧这么多毫秒）。
-     */
-    const now: number = Date.now();
-    if (now - this.cloudStatsAt < CLOUD_STATS_MIN_GAP_MS) {
-      return;
-    }
-    this.cloudStatsAt = now;
-    this.cloudStatsInFlight = true;
-    const ctx: common.Context = getContext(this) as common.Context;
-    SyncEngine.refreshStat(ctx).then((): void => {
-      this.cloudStatsInFlight = false;
-    }).catch((): void => {
-      this.cloudStatsInFlight = false;
-    });
-  }
-
   /**
    * 外开入口（OPEN_LINK_SHIM_JS 的同步桥目标，2026-09-28）。
    *
@@ -6587,12 +6286,10 @@ struct WebApp {
       installWebDownloadDelegate(downloadCtx);
     }
     /*
-     * 云同步华为账号启动恢复（2026-12-09）：attachAccount() 此前只有 web 侧读
-     * cloudSyncState 时才被触发（attachSyncRoot ← cloudSyncStateJson），设置面板
-     * 不打开就永不恢复 ⇒ 「每次启动都要重新登录云同步」。启动时主动触发一次；
-     * attachAccount 内部有完整护栏（没登录过直接返回、失败 30s 退避、authExpired
-     * 熔断），重复调用无副作用。
+     * 华为账号与云同步启动恢复：三端统一走 platform 的 HuaweiAccountCenter.attach()，
+     * 内部有完整护栏（没登录过直接返回、失败 30s 退避、authExpired 熔断），重复调用无副作用。
      */
+    HuaweiAccountCenter.attach(this.getUIContext(), this.launchUrl);
     if (!this.glassCapabilityDeclared) {
       this.glassCapabilityDeclared = true;
       this.dirPickerBridge.writeDiagMarkerPublic('diag-glass',
@@ -6650,6 +6347,25 @@ struct WebApp {
    * 消费即清空 ⇒ 幂等，重复触发无副作用。
    * 同类先例：`onLaunchUrlChanged` / `onDecorKeysVisibleChanged` 均为 @StorageProp+@Watch。
    */
+  /** 注入 MOSS伴随开启脚本（改名的移动端实时操控；侧栏插件按当前主会话发起）。 */
+  private runRealtimeCompanionAction(attempt: number = 0): void {
+    try {
+      this.controller.runJavaScript("typeof globalThis.__DSHM_REALTIME_START__ === 'function' ? globalThis.__DSHM_REALTIME_START__() : 'not-ready'",
+        (err: BusinessError, result: string): void => {
+          if (err) {
+            hilog.warn(DOMAIN, TAG, 'MOSS伴随开启脚本失败：%{public}s', err.message);
+            return;
+          }
+          if (result !== 'ok' && attempt < 20 && this.webReady) {
+            setTimeout((): void => { this.runRealtimeCompanionAction(attempt + 1); }, 300);
+          }
+          hilog.info(DOMAIN, TAG, 'DSHM-ACTION MOSS伴随脚本结果=%{public}s', String(result));
+        });
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'MOSS伴随开启脚本异常：%{public}s', (e as BusinessError).message ?? String(e));
+    }
+  }
+
   private onLaunchActionChanged(): void {
     this.applyLaunchAction();
   }
@@ -6859,6 +6575,10 @@ struct WebApp {
       return;
     }
     AppStorage.setOrCreate<string>('dshLaunchAction', '');
+    if (id === 'companion') {
+      this.dispatchWebAction(id);
+      return;
+    }
     if (id === 'recovery') {
       this.prepareRecoveryController();
       this.recoveryOpen = true;
@@ -6939,6 +6659,10 @@ struct WebApp {
     }
     if (id === 'stop-task') {
       this.runStopTaskAction(this.pendingOpenSessionTitle, this.pendingOpenSessionId);
+      return;
+    }
+    if (id === 'companion') {
+      this.runRealtimeCompanionAction();
       return;
     }
     this.runNewSessionAction();
@@ -7040,6 +6764,7 @@ struct WebApp {
     this.nativeCaptureDisposed = true;
     this.cancelNativeCapture();
     FloatingBallService.stopPolling();
+    LiveViewService.stopPolling();
     /* 物理键盘探测收尾（反馈 1010036）：摘监听、废掉在途异步拍，与 tablet 壳同源。 */
     this.keyboardMonitoring = false;
     this.keyboardRevision++;
@@ -7521,7 +7246,13 @@ struct WebApp {
     if (this.launchUrl.length === 0) return;
     const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext;
     if (ctx === undefined) return;
-    FloatingBallService.startPolling(ctx, this.launchUrl);
+    if (/^http:\/\/127\.0\.0\.1:\d+\//.test(this.launchUrl)) {
+      FloatingBallService.startPolling(ctx, this.launchUrl, '', true);
+    } else {
+      FloatingBallService.startPolling(ctx, this.launchUrl);
+    }
+    /* 实况窗（Live View Kit）：与闪控球同数据链，仅 Phone / Tablet 生效；PC/2in1 不接线。 */
+    LiveViewService.startPolling(ctx, this.launchUrl);
   }
 
   private onLaunchUrlChanged(): void {
@@ -9080,7 +8811,7 @@ struct WebApp {
           .javaScriptProxy({
             object: this.bridges,
             name: '__DSHM_BRIDGES__',
-            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle', 'openWatchDialog'],
+            methodList: ['startPick', 'startCamera', 'startScan', 'onThemeMode', 'startNativeCapture', 'nativeCaptureState', 'takeNativeCapture', 'cancelNativeCapture', 'blockRealtimeMic', 'openExternal', 'openFilePreview', 'probeOfficePreview', 'openFileLocation', 'platformHandheld', 'platformForm', 'platformViewWidth', 'platformPcMode', 'platformSingleScreen', 'requestSystemBack', 'openHuaweiAccount', 'cloudSyncState', 'cloudSyncAction', 'openCloudSync', 'openCloudBackupSettings', 'readAloud', 'stopReadAloud', 'shareText', 'deviceControlDiscover', 'deviceControlProbe', 'deviceControlScanQr', 'platformPhysicalKeyboard', 'platformBackgroundTransfer', 'platformNetworkType', 'platformOcrStart', 'openProjectAbout', 'openProblemFeedback', 'openRecoveryPanel', 'reportActiveSession', 'openUiStyleSwitch', 'platformActiveHost', 'platformActiveHostName', 'platformSetActiveHost', 'setHorizontalGesture', 'headsetVoiceState', 'headsetVoiceToggle', 'openWatchDialog'],
             controller: this.controller
           })
           .editMenuOptions(this.webEditMenuOptions)
@@ -9462,15 +9193,6 @@ struct WebApp {
       if (this.workspaceBrowserOpen) {
         this.WorkspaceBrowserOverlay()
       }
-      /*
-       * 华为账号与云同步（2026-10-29，docs/299/300）。
-       * 页内浮层，**不跳路由** —— 顶栏与 Web 都保持在场，关闭即收起。
-       *
-       * 【2026-10-31 恢复（docs/328）】剥离会议模式时，删「会议浮层 + 胶囊」那段的
-       * 收尾标记与这段的结尾长得一样，正则多吃了一段，把云同步面板的**渲染挂载**
-       * 一并删掉了（动作分支与 import 都还在）。门禁 `check-cloud-sync-plugin`
-       * 的「原生壳必须有 CloudSyncSettings({」当场判红 —— 这条判据救了一次。
-       */
 /* 关于本项目 Sheet（账号菜单回调打开）。
          【sheet 外框管不到主题】sheet 页（材质 / 系统拖拽条）建在系统主题作用域里：锚点外再包一层
          WithTheme 也不跟应用外观（2026-12-21 手机真机验证过，浅色面板顶上仍是一条系统深色的拖拽条区）。
@@ -9519,6 +9241,17 @@ struct WebApp {
       /* 应用内 ArkWeb 浏览器面（2026-12-16）：挂在根 Stack 最后，空闲时不可见且不拦截触点。 */
       BrowserSurfaceHost()
 
+      /* 手机全屏实时操控接入悬浮球：前台显示卡片，后台由系统闪控球承接。 */
+      if (this.realtimeInline) {
+        RealtimeBall({ embedded: true })
+          .width(288)
+          .height(76)
+          .visibility(this.realtimeCardVisible ? Visibility.Visible : Visibility.Hidden)
+          .position({ x: '100%', y: '100%' })
+          .translate({ x: -304, y: -(112 + this.bottomInsetVp) })
+          .zIndex(90)
+      }
+
       /*
        * 移动端鸿蒙原生界面（2026-12-19）：像本地遥控器一样直接驱动 Host。
        * 原生模式不挂载主 ArkWeb（卸载 Web 组件，不孵化 render 进程）；
@@ -9534,14 +9267,8 @@ struct WebApp {
           keyboardOpen: this.shellKeyboardOpen,
           onSwitchStyle: (style: string): void => { this.applyUiStyle(style); },
           onNeedLightChrome: (): void => { this.applyNativeLightChrome(); },
-          onOpenCloudSync: (): void => {
-            this.cloudSyncPluginOnly = false;
-            this.cloudSyncOpen = true;
-            this.cloudSyncAutoLogin = false;
-          },
-          onOpenHuaweiAccount: (): void => {
-            this.attachSyncRoot();
-            this.huaweiAccountOpen = true;
+          onOpenHuaweiAccountCenter: (mode: string): void => {
+            this.openAccountCenter(mode);
           },
           onOpenRecovery: (): void => {
             this.prepareRecoveryController();
@@ -9560,36 +9287,19 @@ struct WebApp {
       .hitTestBehavior(this.uiStyle === 'harmony' ? HitTestMode.Default : HitTestMode.None)
       .zIndex(50)
 
-      /* 云同步设置页（生产界面）：放在原生壳之上，原生/Web 两种界面都能打开 */
-      if (this.cloudSyncOpen) {
+      /* 华为账号与云同步统一浮层：放在原生壳之上，原生/Web 两种界面都能打开 */
+      if (this.accountCenterMode.length > 0) {
         Column() {
-          CloudSyncSettings({
-            autoLogin: this.cloudSyncAutoLogin,
-            pluginOnly: this.cloudSyncPluginOnly,
+          HuaweiAccountOverlay({
+            mode: this.accountCenterMode,
             onClose: (): void => {
-              this.cloudSyncOpen = false;
-              this.cloudSyncAutoLogin = false;
-              this.cloudSyncPluginOnly = false;
+              this.accountCenterMode = '';
             }
           })
         }
         .width('100%')
         .height('100%')
         .zIndex(60)
-      }
-
-      /* 华为账号中心：放在原生壳与云同步面板之上，登录态与云同步共用。 */
-      if (this.huaweiAccountOpen) {
-        Column() {
-          HuaweiAccountPanel({
-            onClose: (): void => {
-              this.huaweiAccountOpen = false;
-            }
-          })
-        }
-        .width('100%')
-        .height('100%')
-        .zIndex(70)
       }
 
       /* 问题反馈（2026-12-23）：DSH 账号菜单「问题反馈」→ 系统 Sheet（与关于DSHM 一致） */

@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
 			'.dshmExt button:disabled{opacity:.5;cursor:default}',
 			'.dshmExtForm{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;border:1px dashed var(--dsw-alias-border-l2)}',
 			'.dshmExtForm label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dsw-alias-label-secondary)}',
-			'.dshmExtForm input,.dshmExtForm textarea{box-sizing:border-box;width:100%;border:1px solid var(--dsw-alias-border-l2,#8886);border-radius:8px;padding:8px;font:inherit;font-size:13px;line-height:1.5;color:inherit;background:transparent}',
+			'.dshmExtForm input,.dshmExtForm select,.dshmExtForm textarea{box-sizing:border-box;width:100%;border:1px solid var(--dsw-alias-border-l2,#8886);border-radius:8px;padding:8px;font:inherit;font-size:13px;line-height:1.5;color:inherit;background:transparent}',
 			'.dshmExtForm textarea{min-height:84px;resize:vertical}',
 			'.dshmExtError{margin:0;color:#c62828;font-size:12px;white-space:pre-wrap}',
 			'.dshmExtNotice{margin:0;color:#2e7d32;font-size:12px;white-space:pre-wrap}',
@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
 			const [error, setError] = React.useState('');
 			const [notice, setNotice] = React.useState('');
 			const [busy, setBusy] = React.useState(false);
+			const [awaitingGrant, setAwaitingGrant] = React.useState(false);
 			const load = React.useCallback(() => request('/dshm-pc-env/status').then((result) => {
 				setData(result);
 				setError('');
@@ -109,6 +110,47 @@ window.__ModuleLoader__.load({
 					.catch((failure) => setError(String(failure && failure.message ? failure.message : failure)))
 					.finally(() => setBusy(false));
 			};
+			const openFullDisk = () => {
+				if (busy) return;
+				setBusy(true); setError(''); setNotice('');
+				post('/dshm-pc-env/request-permission', { permission: 'fullDisk' })
+					.then(() => {
+						setNotice('已请求打开系统「全盘文件」权限设置页；请开启后返回，应用会自动刷新环境与探针。');
+						setAwaitingGrant(true);
+					})
+					.catch((failure) => setError(String(failure && failure.message ? failure.message : failure)))
+					.finally(() => setBusy(false));
+			};
+			React.useEffect(() => {
+				if (!awaitingGrant) return undefined;
+				let cancelled = false;
+				let tries = 0;
+				const timer = setInterval(() => {
+					tries += 1;
+					if (tries > 40) {
+						clearInterval(timer);
+						setAwaitingGrant(false);
+						setNotice('尚未检测到全盘文件权限；请在系统设置中开启后点击「刷新环境与探针」。');
+						return;
+					}
+					request('/dshm-pc-env/status').then((result) => {
+						if (cancelled) return;
+						setData(result);
+						const p = result.permissions;
+						if (p && p.fresh === true && p.fullDisk === true) {
+							clearInterval(timer);
+							setAwaitingGrant(false);
+							setBusy(true);
+							setNotice('已检测到全盘文件权限，正在刷新登录 shell、工具链与包装器…');
+							request('/dshm-pc-env/refresh', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+								.then(() => { if (!cancelled) { setNotice('全盘权限已生效，已刷新登录 shell、工具链与包装器。'); return load(); } })
+								.catch((failure) => { if (!cancelled) setError(String(failure && failure.message ? failure.message : failure)); })
+								.finally(() => { if (!cancelled) setBusy(false); });
+						}
+					}).catch(() => {});
+				}, 1500);
+				return () => { cancelled = true; clearInterval(timer); };
+			}, [awaitingGrant, load]);
 			const tc = data && data.toolchain ? data.toolchain : null;
 			const shell = data && data.shellEnv ? data.shellEnv : null;
 			const perms = data && data.permissions ? data.permissions : (tc && tc.permissions ? tc.permissions : null);
@@ -134,6 +176,7 @@ window.__ModuleLoader__.load({
 				return card(label, ok ? ('可用' + ver) : ('不可用' + ver), detail, ok);
 			};
 			const sdk = tc ? tc.sdk : null;
+			const fullDiskGranted = Boolean(perms && perms.fresh === true && perms.fullDisk === true);
 			return h('div', { className: 'dshmExt' },
 				error ? h('p', { className: 'dshmExtError', role: 'alert' }, error) : null,
 				notice ? h('p', { className: 'dshmExtNotice', role: 'status' }, notice) : null,
@@ -141,7 +184,7 @@ window.__ModuleLoader__.load({
 					h('div', { className: 'dshmExtCardHead' },
 						h('strong', null, '开发环境（PC / 2in1）'),
 						h('button', { type: 'button', className: 'primary', disabled: busy, onClick: refresh }, busy ? '刷新中…' : '刷新环境与探针')),
-					h('p', { className: 'dshmExtHint' }, '诊断登录 shell 快照、DevEco CLT、devecocli 签名状态、Harmonybrew、PC 开发权限与运行时包装器；刷新会重新捕获 .zshenv / .zshrc、重跑探针并读取权限心跳。'),
+					h('p', { className: 'dshmExtHint' }, '诊断登录 shell 快照、DevEco CLT、devecocli 签名状态、Harmonybrew、PC 开发权限与运行时包装器；刷新会重新捕获 .zshenv / .zshrc、重跑探针并读取权限心跳。全盘文件权限属于系统 manual_settings 权限，需在系统设置页手动开启。'),
 					shell ? card('登录 shell 环境',
 						shell.ok ? ('已加载（' + (shell.source || 'unknown') + '）') : '未加载',
 						(shell.snapshot && shell.snapshot.capturedAt ? '捕获于 ' + shell.snapshot.capturedAt + '；' : '')
@@ -161,10 +204,24 @@ window.__ModuleLoader__.load({
 						toolCard('devecocli', tc ? tc.devecocli : null),
 						card('SDK', sdk ? (sdk.apiVersion ? 'API ' + sdk.apiVersion : '未识别') : '尚未探测',
 							sdk ? ((sdk.version || '') + (sdk.source ? ' · ' + sdk.source : '') + (sdk.error ? ' · ' + sdk.error : '')) : '', sdk ? Boolean(sdk.apiVersion) : null),
-						card('Harmonybrew', tc && tc.brew && tc.brew.exists ? '已发现' : (tc ? '未发现' : '尚未探测'),
-							tc && tc.brew ? (tc.brew.prefix + (tc.brew.bin ? ' · bin ' + tc.brew.bin.entryCount + ' 项 / 可执行 ' + tc.brew.bin.executableCount : '')) : '', tc && tc.brew ? tc.brew.exists : null),
+						card('Harmonybrew', tc && tc.brew && tc.brew.exists ? (tc.brew.readable ? '已发现且可读' : '已发现但不可读') : (tc ? '未发现' : '尚未探测'),
+							tc && tc.brew ? (tc.brew.prefix + (tc.brew.bin ? ' · bin ' + tc.brew.bin.entryCount + ' 项 / 可执行 ' + tc.brew.bin.executableCount : '') + (tc.brew.exists && tc.brew.readable === false ? ' · 需开启全盘文件权限' : '')) : '', tc && tc.brew ? (tc.brew.exists && tc.brew.readable === true) : null),
+						tc && tc.brew && tc.brew.tools ? toolCard('brew', tc.brew.tools.brew) : null,
+						tc && tc.brew && tc.brew.tools ? toolCard('brew git', tc.brew.tools.git) : null,
+						tc && tc.brew && tc.brew.tools ? toolCard('brew node', tc.brew.tools.node) : null,
+						tc && tc.brew && tc.brew.tools ? toolCard('brew python3', tc.brew.tools.python3) : null,
 						card('hdc', tc && tc.hdc ? (tc.hdc.available ? '已有包装器/命令' : '未检测到') : '尚未探测', tc && tc.hdc ? tc.hdc.note : '', tc && tc.hdc ? tc.hdc.available : null)
 					),
+					h('div', { className: 'dshmExtRow' },
+						h('div', { className: 'dshmExtRowHead' },
+							h('span', { className: 'dshmExtRowName' }, 'ACCESS_USER_FULL_DISK'),
+							h('span', { className: 'dshmExtBadge' }, permValue(perms && perms.fullDisk))),
+						h('div', { className: 'dshmExtRowDesc' }, permDetail('PC 端最大环境权限：允许读取主目录 Git 仓库、~/.zshrc、~/.harmonybrew 与 ~/.npm-global；未授权时这些路径与本地 brew 工具均不可读/不可执行。')),
+						h('div', { className: 'dshmExtActions', style: { marginLeft: 0 } },
+							h('button', { type: 'button', className: 'primary',
+								disabled: busy || fullDiskGranted,
+								onClick: openFullDisk },
+								fullDiskGranted ? '已授予' : (awaitingGrant ? '等待系统设置返回…' : '去开启全盘文件权限')))),
 					wrappers.length > 0 ? h('div', null,
 						h('div', { className: 'dshmExtRowName', style: { marginBottom: '6px' } }, '运行时包装器'),
 						h('div', { className: 'dshmDevGrid' },
@@ -176,6 +233,90 @@ window.__ModuleLoader__.load({
 									!item.available ? false : (probe ? probe.ok === true : null));
 							}))) : null,
 					h('p', { className: 'dshmExtHint' }, '包装器位于应用 bin 目录，仅 PC 生效；手机 / 平板不注册该分区。') )
+			);
+		}
+
+		function UmlResourceSection() {
+			const [data, setData] = React.useState(null);
+			const [cpus, setCpus] = React.useState(4);
+			const [memoryMib, setMemoryMib] = React.useState(1024);
+			const [error, setError] = React.useState('');
+			const [notice, setNotice] = React.useState('');
+			const [busy, setBusy] = React.useState(false);
+			const applyData = React.useCallback((result) => {
+				setData(result);
+				if (result && typeof result.cpus === 'number') setCpus(result.cpus);
+				if (result && typeof result.memoryMib === 'number') setMemoryMib(result.memoryMib);
+			}, []);
+			const load = React.useCallback(() => request('/dshm-uml/settings').then((result) => {
+				applyData(result);
+				setError('');
+			}).catch((failure) => setError(String(failure && failure.message ? failure.message : failure))), [applyData]);
+			React.useEffect(() => { void load(); }, [load]);
+			const save = () => {
+				if (busy) return;
+				setBusy(true); setError(''); setNotice('');
+				post('/dshm-uml/settings', { cpus: Number(cpus), memoryMib: Number(memoryMib) })
+					.then((result) => {
+						applyData(result);
+						setNotice(result.notice || '已保存；重启 Host 或应用后生效。');
+					})
+					.catch((failure) => setError(String(failure && failure.message ? failure.message : failure)))
+					.finally(() => setBusy(false));
+			};
+			const reset = () => {
+				if (busy) return;
+				setBusy(true); setError(''); setNotice('');
+				post('/dshm-uml/settings', { reset: true })
+					.then((result) => {
+						applyData(result);
+						setNotice(result.notice || '已恢复默认；重启 Host 或应用后生效。');
+					})
+					.catch((failure) => setError(String(failure && failure.message ? failure.message : failure)))
+					.finally(() => setBusy(false));
+			};
+			if (!data) {
+				return h('div', { className: 'dshmExt' },
+					error ? h('p', { className: 'dshmExtError', role: 'alert' }, error) : h('p', { className: 'dshmExtHint' }, '正在读取 UML 资源设置…'));
+			}
+			const cpuOptions = [];
+			for (let n = data.minCpus; n <= data.maxCpus; n += 1) cpuOptions.push(n);
+			const memoryOptions = [512, 1024, 1536, 2048, 2560, 3072]
+				.filter((n) => n >= data.minMemoryMib && n <= data.maxMemoryMib);
+			if (memoryOptions.indexOf(Number(memoryMib)) < 0) memoryOptions.push(Number(memoryMib));
+			memoryOptions.sort((a, b) => a - b);
+			const dirty = Number(cpus) !== data.cpus || Number(memoryMib) !== data.memoryMib;
+			return h('div', { className: 'dshmExt' },
+				error ? h('p', { className: 'dshmExtError', role: 'alert' }, error) : null,
+				notice ? h('p', { className: 'dshmExtNotice', role: 'status' }, notice) : null,
+				h('div', { className: 'dshmExtCard' },
+					h('div', { className: 'dshmExtCardHead' },
+						h('strong', null, '终端虚拟机资源（UML）'),
+						h('button', { type: 'button', disabled: busy, onClick: load }, '刷新')),
+					h('p', { className: 'dshmExtHint' }, '手机 / 平板上的 bash 与终端运行在 UML 虚拟机中。修改 CPU 核心数或内存后，需要重启 Host（或完整重启应用）才生效；虚拟机运行中不支持热调整。设置过高可能导致应用被系统回收或 Host 被终止。'),
+					h('div', { className: 'dshmExtRow' },
+						h('div', { className: 'dshmExtRowHead' },
+							h('span', { className: 'dshmExtRowName' }, '当前 Host 生效'),
+							h('span', { className: 'dshmExtBadge' }, data.activeCpus + ' vCPU · ' + data.activeMemoryMib + ' MiB')),
+						h('div', { className: 'dshmExtRowMeta' }, data.pendingRestart
+							? '已保存设置与当前生效值不同：重启 Host / 应用后生效。'
+							: '当前生效值与已保存设置一致。')),
+					h('div', { className: 'dshmExtForm' },
+						h('label', null, 'CPU 核心数（' + data.minCpus + '–' + data.maxCpus + '）',
+							h('select', { value: String(cpus), disabled: busy,
+								onChange: (event) => setCpus(Number(event.target.value)) },
+								...cpuOptions.map((n) => h('option', { key: 'cpu:' + n, value: String(n) }, n + ' vCPU')))),
+						h('label', null, '内存（' + data.minMemoryMib + '–' + data.maxMemoryMib + ' MiB）',
+							h('select', { value: String(memoryMib), disabled: busy,
+								onChange: (event) => setMemoryMib(Number(event.target.value)) },
+								...memoryOptions.map((n) => h('option', { key: 'mem:' + n, value: String(n) }, n + ' MiB')))),
+						h('div', { className: 'dshmExtActions', style: { marginLeft: 0 } },
+							h('button', { type: 'button', className: 'primary', disabled: busy || !dirty, onClick: save },
+								busy ? '保存中…' : '保存设置'),
+							h('button', { type: 'button', disabled: busy, onClick: reset },
+								'恢复默认（' + data.defaultCpus + ' vCPU / ' + data.defaultMemoryMib + ' MiB）'))),
+					h('p', { className: 'dshmExtHint' }, '持久化到 $DSHM_HOME/dshm-uml-resources.json，经 Host 环境变量 DSHM_UML_CPUS / DSHM_UML_MEMORY_MIB 传入 UML；PC 端不使用 UML，不显示此分区。')
+				)
 			);
 		}
 
@@ -371,6 +512,7 @@ window.__ModuleLoader__.load({
 				label: () => '技能与命令',
 				locale: NS
 			}, UserExtensionsSection)), 'dshm-user-extensions: settings section');
+			const form = readForm();
 			if (readForm() === 'desktop') {
 				ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
 					name: 'settings.section',
@@ -379,6 +521,15 @@ window.__ModuleLoader__.load({
 					label: () => '开发环境',
 					locale: NS
 				}, DevEnvSection)), 'dshm-user-extensions: dev env settings section (desktop only)');
+			}
+			if (form === 'phone' || form === 'tablet' || form === 'foldable') {
+				ctx.effect(() => ctx.slots.inject('settings.section', () => ctx.slots.register({
+					name: 'settings.section',
+					id: 'dshm-uml-resources',
+					order: 57,
+					label: () => '终端虚拟机',
+					locale: NS
+				}, UmlResourceSection)), 'dshm-user-extensions: UML resources settings section (handheld only)');
 			}
 		}
 

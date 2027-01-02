@@ -75,7 +75,7 @@ const CAPABILITIES = [
   {
     id: 'sessions', label: '会话',
     requires: ['session/list', 'session/create', 'session/prompt', 'session/follow'],
-    optional: ['session/page', 'session/search', 'session/rename', 'session/cancel', 'session/fork',
+    optional: ['session/searchStream', 'session/resumeQueue', 'session/rename', 'session/cancel', 'session/fork',
       'session/updateQueue', 'models/catalog', 'session/selectModel'],
     missingHint: '该 Host 未提供会话读写端点，无法收发对话'
   },

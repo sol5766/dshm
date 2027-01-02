@@ -400,13 +400,21 @@ export declare class HarnessAlphaClient {
     private readonly latestAppliedSessionListSeqByFilter;
     private readonly settledSessionLists;
     private readonly pendingSessionLists;
+    private refreshAfterEventsRestart;
     private eventClientId?;
     private eventHostHome?;
     private hasLoadedSessionList;
+    /** Local notification. The follow guard is for matching the active view only. */
+    onStreamEnd?: (stream: 'events' | 'control' | 'follow', outcome: 'completed' | 'failed', code?: string, context?: {
+        matchesFollow?: (sessionId: string) => boolean;
+        retryable?: boolean;
+    }) => void;
+    /** A live follow can still deliver its durable result while a snapshot repair is pending. */
+    onAssistantGap?: (sessionId: string, matches: (id: string) => boolean) => void;
     constructor(core: RemoteClientCore, host?: HarnessAlphaHostInfo, onFrame?: ((frame: HarnessClientFrame) => void) | undefined, compactionPersistence?: RemoteCompactionPersistence | undefined, 
     /** Large detail projection owned by the active view, never by the catalog cache. */
     followOnlyProjection?: string | undefined);
-    start(): void;
+    start(only?: 'events' | 'control'): void;
     close(notifyRemote?: boolean): Promise<void>;
     private invalidateSessionListInFlight;
     supportsSessionListArchiveFilter(): boolean;
@@ -576,6 +584,7 @@ export declare class HarnessAlphaClient {
     private emitCatalogChanged;
     private applyProjectionBaseline;
     private applyProjection;
+    private reportStreamEnd;
     private emitStreamFailure;
     private emitFrame;
     private closeSessionFollow;

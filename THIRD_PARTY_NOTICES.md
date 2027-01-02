@@ -58,3 +58,15 @@ The authoritative upstream project is:
 
 https://github.com/deepseek-ai/deepseek-harness
 
+
+## dsh-pet character assets
+
+DSHM Live View whale-girl sprites are derived from the MIT-licensed
+`dsh-pet` desktop pet project:
+
+Copyright (c) 2026 PC2005-cloud
+
+The MIT License text above applies to these derived image assets as well.
+Source file mapping and derivation notes are recorded in
+`third_party/dsh-pet/NOTICE.md`; the upstream license copy is at
+`third_party/dsh-pet/LICENSE`.

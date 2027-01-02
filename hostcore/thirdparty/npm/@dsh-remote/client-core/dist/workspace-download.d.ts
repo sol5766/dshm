@@ -13,7 +13,9 @@ export declare class WorkspaceDownloads {
     private readonly client;
     readonly binary: boolean;
     readonly office: boolean;
+    private readonly windowed;
     private readonly member;
+    private readonly maxUploadBytes?;
     private readonly chunkBytes?;
     constructor(client: Pick<RemoteClientCore, 'rpc' | 'getStats'>, capabilities: readonly string[]);
     maxBytes(): number;

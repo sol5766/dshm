@@ -811,8 +811,9 @@ class OssHostControl {
         const payload = isRecord(params) ? params.payload : undefined;
         if (typeof endpoint !== 'string' || endpoint.length === 0) throw new RpcError('INVALID_MESSAGE', 'The RPC endpoint is invalid.');
         if (!isRecord(payload) || !isRecord(payload.args)) throw new RpcError('INVALID_MESSAGE', 'The RPC payload is invalid.');
-        /* DSHM 扩展只读端点：给主界面主机切换做兼容性/显示名握手（不暴露路径/密钥）。 */
-        if (endpoint === 'dshmHostInfo') {
+        /* DSHM 扩展只读端点：给主界面主机切换做兼容性/显示名握手（不暴露路径/密钥）。
+         * 新客户端使用符合 Gateway endpointSchema 的 `dshm/hostInfo`；保留旧名兼容旧客户端。 */
+        if (endpoint === 'dshm/hostInfo' || endpoint === 'dshmHostInfo') {
           const info = this.hostInfo !== null ? this.hostInfo() : null;
           return {
             ok: true,
@@ -1084,11 +1085,13 @@ function registerOssHost(ctx, options) {
       Object.assign(tokensRef, json); // OssHostControl 持有同一 tokens 对象
       return json.accessToken;
     };
-    let deviceName = '';
-    try {
-      deviceName = os.hostname && os.hostname() !== 'localhost' ? os.hostname() : '';
-    } catch (e) { deviceName = ''; }
-    if (deviceName.length === 0) deviceName = String(opts.deviceName || process.env.DSHM_DEVICE_NAME || 'DSHM');
+    let deviceName = String(opts.deviceName || process.env.DSHM_DEVICE_NAME || '').trim();
+    if (deviceName.length === 0) {
+      try {
+        deviceName = os.hostname && os.hostname() !== 'localhost' ? os.hostname() : '';
+      } catch (e) { deviceName = ''; }
+    }
+    if (deviceName.length === 0) deviceName = 'DSHM';
     let coreVersion = '';
     try {
       const coreMeta = readJson(path.join(path.dirname(CORE_MODULES), 'dshm-core.json'));

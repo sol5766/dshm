@@ -138,8 +138,9 @@ import {
   isOpenableUrl,
   openExternalUrl,
   tintedMaterial,
-  LiveViewDebugPanel,
-  UiStyle
+  UiStyle,
+  ACCOUNT_PANEL_ACCOUNT,
+  ACCOUNT_PANEL_CLOUD
 } from 'platform';
 import type { PickedFile, PickedFolder } from 'platform';
 import { MobileHostClient } from './MobileHostClient';
@@ -497,10 +498,8 @@ export struct MobileShell {
   onSwitchStyle: (style: string) => void = (_style: string): void => {};
   /** 通知宿主重新断言状态栏外观（明亮/暗黑主题切换后同步系统栏） */
   onNeedLightChrome: () => void = (): void => {};
-  /** 打开宿主原生云同步/云备份面板 */
-  onOpenCloudSync: () => void = (): void => {};
-  /** 打开华为账号中心（应用级账号登录/退出） */
-  onOpenHuaweiAccount: () => void = (): void => {};
+  /** 打开共享华为账号/云同步浮层（mode 由 platform 的 ACCOUNT_PANEL_* 定义） */
+  onOpenHuaweiAccountCenter: (mode: string) => void = (_mode: string): void => {};
   /** 打开原生恢复页（Host 启动失败时仍可用的本地修复入口） */
   onOpenRecovery: () => void = (): void => {};
   /** 打开原生问题反馈面板（与关于DSHM 同一套 Sheet 形态） */
@@ -2583,7 +2582,7 @@ export struct MobileShell {
   private openNativeCloudSync(): void {
     this.closeSheet();
     setTimeout(() => {
-      this.onOpenCloudSync();
+      this.onOpenHuaweiAccountCenter(ACCOUNT_PANEL_CLOUD);
     }, 120);
   }
 
@@ -12298,7 +12297,7 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Center)
           .clickEffect({ level: ClickEffectLevel.LIGHT, scale: 0.98 })
           .onClick(() => {
-            this.onOpenHuaweiAccount();
+            this.onOpenHuaweiAccountCenter(ACCOUNT_PANEL_ACCOUNT);
           })
 
           Divider()
@@ -15785,7 +15784,6 @@ export struct MobileShell {
           .alignItems(VerticalAlign.Top)
           .transition(TransitionEffect.OPACITY.animation({ duration: 220, curve: Curve.EaseOut }))
         }
-        LiveViewDebugPanel()
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 2, bottom: 24 })
@@ -18348,6 +18346,8 @@ export struct MobileShell {
             .width('100%')
           TextInput({ text: this.addModelKey, placeholder: '留空可稍后在凭据中配置' })
             .type(InputType.Password)
+            /* 飞书 #147：关闭系统自动填充联动，按序填到密钥栏聚焦时不再触发整页卡死/重载 */
+            .enableAutoFill(false)
             .fontSize(14)
             .fontColor(Light.TEXT)
             .backgroundColor(Light.SURFACE_MUTED)

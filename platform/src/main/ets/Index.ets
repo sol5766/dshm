@@ -19,6 +19,10 @@ export type { NotificationDraft, NotifyFacts, NotifyRoute } from './notify/Notif
 
 // ── 耳机语音（AVSession + Core Speech Kit + 自动播报） ──
 export { HeadsetVoiceController } from './voice/HeadsetVoiceController';
+export { FloatingVoice } from './voice/FloatingVoice';
+export { forceReleaseSystemSpeech } from './voice/SystemSpeechRecognizer';
+export { emptySpeechTranscript, updateSpeechTranscript, isSystemSpeechBusy, SystemSpeechRecognizer } from './voice/SystemSpeechRecognizer';
+export type { SpeechTranscriptState, SystemSpeechMode, SystemSpeechEvents } from './voice/SystemSpeechRecognizer';
 export type { HeadsetVoiceStatus } from './voice/HeadsetVoiceController';
 
 // ── 后台保活 ──
@@ -27,10 +31,11 @@ export { gripHandednessSupported, watchGripHandedness } from './system/GripHande
 export type { GripSide } from './system/GripHandedness';
 export { KeepAlive } from './notify/KeepAlive';
 export type { KeepAliveFacts } from './notify/KeepAlive';
-// 实况窗（Live View Kit）调试接入：进度类型卡片的创建 / 更新 / 结束，仅 Phone / Tablet 生效
-export { LiveViewDebug } from './notify/LiveViewDebug';
-export type { LiveViewDebugFacts } from './notify/LiveViewDebug';
-export { LiveViewDebugPanel } from './view/LiveViewDebugPanel';
+// 实况窗（Live View Kit）：聚合单卡常驻服务（仅 Phone / Tablet 接线，PC/2in1 不启用）
+export { LiveViewService } from './system/LiveView';
+export { PetFloatWindow } from './system/PetFloatWindow';
+export { PetFloatView } from './system/PetFloatView';
+export { PetWindowHolder, PET_VIEW_SCALE } from './system/PetWindowHolder';
 
 // ── 系统能力 ──
 export { clearClipboard, copyText, readText } from './system/Clipboard';
@@ -52,6 +57,13 @@ export { ImmersiveBars } from './system/ImmersiveBars';
 export { ReadAloud } from './system/ReadAloud';
 export { shareText } from './system/ShareBoard';
 export type { ShareText } from './system/ShareBoard';
+export {
+  disableDynamicIconSafe,
+  dynamicIconErrorText,
+  queryDynamicIconsSafe,
+  selectDynamicIconSafe
+} from './system/AppIconSwitch';
+export type { AppIconOption, AppIconQueryResult } from './system/AppIconSwitch';
 export { SecretLoadState, SecretStore } from './system/SecretStore';
 export type { SecretLoadResult } from './system/SecretStore';
 export { HostStore } from './system/HostStore';
@@ -244,14 +256,11 @@ export type { WindowLayoutState, WindowRect } from './window/WindowMemory';
 export { registerWindow, relabelWindow, runtimeFacts, runtimeId, unregisterWindow, windowCount } from './runtime/RuntimeSingleton';
 export type { RuntimeFacts, WindowLedgerEntry } from './runtime/RuntimeSingleton';
 
-// ── 云同步（2026-10-30，docs/319/320：入口是官方设置里的「云同步」分区，
-//    数据与动作在两个原生壳（entry / phone）之间**共用一份**）─────────────────
+// ── 华为账号与云同步（三端共用：entry / tablet / phone 只保留薄壳挂载）──────────
 //
-// 【为什么在 platform 而不在 entry】`entry`（PC/平板）与 `phone`（手机）是两个 HAP，
-// 各自有自己的 `pages/WebApp.ets`。同步中枢（`SyncEngine` + 落盘/上传/导入/插件恢复）
-// 原先住在 entry 私有目录里 ⇒ 手机壳根本没有这套能力，表现就是"平板上设置里有云同步、
-// 手机上连分区都不出现"。搬到 platform（两个 HAP 都依赖它）之后，同一份实现给两个壳用，
-// 判据（`SyncActions`）与快照口径（`SyncState`）也都只有一处，不可能漂移。
+// 同步中枢（`SyncEngine` + 落盘/上传/导入/插件恢复）与账号调度（`HuaweiAccountCenter`）
+// 都在 platform：判据（`SyncActions`）、快照口径（`SyncState`）、登录确认/退出与浮层
+// 开关（`HuaweiAccountOverlay`）各自只有一处，三端不再分别写一套调度。
 export { SyncEngine } from './sync/SyncEngine';
 export type { SyncEngineState, SyncScopeSummary } from './sync/SyncEngine';
 export { initialProgress, progressRatio, makeUnitId, encodeMetadata, UNIT_METADATA_SCHEMA, UnitKind, UnitOutcome, ReconcileAction, reconcileUnit, canonicalSessionFileName } from './sync/SyncModel';
@@ -283,11 +292,24 @@ export {
 } from './sync/SyncActions';
 export type { CloudActionDecision, CloudActionFacts } from './sync/SyncActions';
 export { SyncRoot, encodeCloudState, encodePlugins, encodeUnits, cloudScopeReady, hostOriginOf } from './sync/SyncState';
-// 云同步的原生面板（官方 LoginPanel 只能渲染在页面里；两个壳共用同一份界面）
+// 云同步的原生面板（官方 LoginPanel 只能渲染在页面里；三端共用同一份界面）
 export { CloudSyncSettings } from './view/CloudSyncSettings';
 // 华为账号中心（三端共用；与云同步共用账号状态与持久化）
 export { HuaweiAccountPanel } from './view/HuaweiAccountPanel';
+export { HuaweiAccountOverlay } from './view/HuaweiAccountOverlay';
+// 三端唯一的账号/云同步调度入口：登录确认、bridge 分派、状态读数与面板打开都在这里
+export {
+  HuaweiAccountCenter,
+  ACCOUNT_PANEL_NONE,
+  ACCOUNT_PANEL_ACCOUNT,
+  ACCOUNT_PANEL_CLOUD,
+  ACCOUNT_PANEL_PLUGIN_RESTORE
+} from './account/HuaweiAccountCenter';
+export type { HuaweiSignInFeedback } from './account/HuaweiAccountCenter';
 export { FloatingBallOverlay } from './view/FloatingBallOverlay';
+export { RealtimeBall } from './view/RealtimeBall';
+export { CompanionOverlay } from './companion/CompanionOverlay';
+export { CompanionWindowHolder } from './companion/CompanionWindowHolder';
 // 应用内 ArkWeb 浏览器面（browser_* 的端侧后端）：三端共享同一份实现。
 export { BrowserSurfaceHost } from './view/BrowserSurface';
 export { RecoveryView } from './view/RecoveryView';

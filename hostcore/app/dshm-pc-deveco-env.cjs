@@ -56,14 +56,48 @@ function wrapperEnvLines(tech, userHome) {
     lines.push(`export HOME=${shQuote(userHome)}`);
     lines.push('export USERPROFILE="$HOME"');
   }
-  lines.push(`export DEVECO_HOME=${shQuote(tech.root)}`);
-  lines.push(`export DEVECO_CLI_CLT_PATH=${shQuote(tech.root)}`);
-  lines.push(`export COMMAND_LINE_TOOL_PATH=${shQuote(tech.root)}`);
-  lines.push(`export DEVECO_SDK_HOME=${shQuote(tech.sdkRoot)}`);
-  lines.push(`export OHOS_BASE_SDK_HOME=${shQuote(tech.sdkRoot)}`);
-  lines.push(`export NODE_HOME=${shQuote(tech.nodeDir)}`);
-  const pathParts = [tech.nodeDir, path.join(tech.root, 'bin'), path.join(tech.root, 'hvigor', 'bin'), path.join(tech.root, 'ohpm', 'bin')];
-  lines.push(`export PATH=${shQuote(pathParts.join(':'))}:"$PATH"`);
+  if (tech.root) {
+    lines.push(`export DEVECO_HOME=${shQuote(tech.root)}`);
+    lines.push(`export DEVECO_CLI_CLT_PATH=${shQuote(tech.root)}`);
+    lines.push(`export COMMAND_LINE_TOOL_PATH=${shQuote(tech.root)}`);
+  }
+  if (tech.sdkRoot) {
+    lines.push(`export DEVECO_SDK_HOME=${shQuote(tech.sdkRoot)}`);
+    lines.push(`export OHOS_BASE_SDK_HOME=${shQuote(tech.sdkRoot)}`);
+  }
+  if (tech.nodeDir) lines.push(`export NODE_HOME=${shQuote(tech.nodeDir)}`);
+  const pathParts = [];
+  const addPath = (value) => {
+    const dir = String(value || '').trim();
+    if (dir.length > 0 && !pathParts.includes(dir)) pathParts.push(dir);
+  };
+  addPath(tech.nodeDir);
+  if (tech.root) {
+    addPath(path.join(tech.root, 'bin'));
+    addPath(path.join(tech.root, 'hvigor', 'bin'));
+    addPath(path.join(tech.root, 'ohpm', 'bin'));
+  }
+  if (tech.hvigor && tech.hvigor.path) addPath(path.dirname(tech.hvigor.path));
+  if (tech.ohpm && tech.ohpm.path) addPath(path.dirname(tech.ohpm.path));
+  if (tech.devecocli && tech.devecocli.wrapper) addPath(path.dirname(tech.devecocli.wrapper));
+  if (pathParts.length > 0) lines.push(`export PATH=${shQuote(pathParts.join(':'))}:"$PATH"`);
+  const libDirs = [];
+  const addLib = (value) => {
+    const dir = String(value || '').trim();
+    if (dir.length > 0 && !libDirs.includes(dir)) libDirs.push(dir);
+  };
+  /* 系统库优先：bundle libs 里的 libc++ 可能未签名/版本不同；系统 libc++ 已验证可用，
+     同时把随包目录放在后面兜底，避免 CLT node 先命中 bundle 内被 strip 的库。 */
+  for (const dir of ['/system/lib64', '/system/lib64/platformsdk', '/system/lib64/chipset-pub-sdk', '/system/lib64/ndk']) addLib(dir);
+  addLib(tech.nativeLibs);
+  if (libDirs.length > 0) {
+    const prefix = shQuote(libDirs.join(':'));
+    lines.push('if [ -n "${LD_LIBRARY_PATH:-}" ]; then');
+    lines.push(`  export LD_LIBRARY_PATH=${prefix}:"$LD_LIBRARY_PATH"`);
+    lines.push('else');
+    lines.push(`  export LD_LIBRARY_PATH=${prefix}`);
+    lines.push('fi');
+  }
   return lines;
 }
 
@@ -114,30 +148,59 @@ function buildWrapper(name, shebang, tech, userHome) {
   return lines.join('\n') + '\n';
 }
 
+/**
+ * 包装器/探针使用的原生库搜索路径。
+ *
+ * PC 上 CLT node 依赖 libc++_shared.so，真机打包后它在共享 HSP 的 libs/arm64
+ * （由 ArkTS 通过 DSHM_NATIVE_LIBS 传入）；而 NATIVE_LIBS 指向应用 bundle 根 libs，
+ * 两者不是同一个目录。之前 options.nativeLibs 覆盖了 env.DSHM_NATIVE_LIBS，导致
+ * 直接探针能过、包装器一执行就报 libc++_shared.so 缺失。这里把运行时目录排在前面，
+ * 应用 libs 作为兜底一起带上。
+ */
+function resolvePcNativeLibs(options) {
+  const env = options.env || process.env;
+  const dirs = [];
+  const add = (value) => {
+    const raw = String(value || '').trim();
+    if (!raw) return;
+    for (const part of raw.split(':')) {
+      const dir = part.trim();
+      if (dir.length > 0 && !dirs.includes(dir)) dirs.push(dir);
+    }
+  };
+  add(env.DSHM_NATIVE_LIBS);
+  add(options.nativeLibs);
+  return dirs.join(':');
+}
+
 function resolvePcTech(options) {
   const env = options.env || process.env;
   const userHome = String(options.userHome || '').trim();
-  const clt = toolchain.resolveClt({ env, cltBase: options.cltBase });
-  const root = clt.root;
-  if (!root) return { ok: false, error: '未解析到 DevEco CLT 安装根' };
+  const clt = toolchain.resolveClt({ env, cltBase: options.cltBase, userHome });
+  const root = clt.root || '';
   const nodeRef = toolchain.resolveNode(root, env, userHome);
-  if (!nodeRef.path) return { ok: false, error: '未解析到 CLT node' };
-  const sdk = toolchain.resolveSdk(root, env);
+  if (!nodeRef.path) return { ok: false, error: '未解析到可用 node' };
+  const sdk = toolchain.resolveSdk(root, env, userHome);
   const devecocli = toolchain.resolveDevecocli(root, env, userHome);
   const hvigor = toolchain.resolveHvigor(root, env);
-  const ohpm = toolchain.resolveOhpm(root);
-  const hdcPath = path.join(root, 'sdk', 'default', 'openharmony', 'toolchains', 'hdc');
-  const hdcInfo = toolchain.pathInfo(hdcPath);
+  const ohpm = toolchain.resolveOhpm(root, env);
+  let hdcPath = '';
+  if (root) {
+    const candidate = path.join(root, 'sdk', 'default', 'openharmony', 'toolchains', 'hdc');
+    const info = toolchain.pathInfo(candidate);
+    if (info.exists && info.readable) hdcPath = candidate;
+  }
   return {
     ok: true,
     root,
-    sdkRoot: sdk.root || path.join(root, 'sdk'),
+    sdkRoot: sdk.root || (root ? path.join(root, 'sdk') : ''),
     nodePath: nodeRef.path,
     nodeDir: path.dirname(nodeRef.path),
+    nativeLibs: resolvePcNativeLibs(options),
     devecocli: { realPath: devecocli.realPath || '', wrapper: devecocli.wrapper || '' },
     hvigor: { path: hvigor.path || '' },
     ohpm: { path: ohpm || '' },
-    hdc: { path: hdcInfo.exists && hdcInfo.readable ? hdcPath : '' },
+    hdc: { path: hdcPath },
     devecoCli: String(options.devecoCli || '').trim(),
   };
 }
@@ -250,7 +313,10 @@ async function probeAndRecordPcDevecoWrappers(options = {}) {
   const home = String(options.home || env.DSHM_HOME || '').trim();
   const userHome = String(options.userHome || '').trim();
   const cwd = toolchain.probeWorkingDir(env, { cwd: options.cwd, home, userHome });
-  const probeEnv = toolchain.probeSpawnEnv(env, '', cwd);
+  const probeBaseEnv = Object.assign({}, env, {
+    DSHM_NATIVE_LIBS: resolvePcNativeLibs(options),
+  });
+  const probeEnv = toolchain.probeSpawnEnv(probeBaseEnv, '', cwd);
   if (installed.binDir) probeEnv.PATH = [installed.binDir, probeEnv.PATH || ''].filter(Boolean).join(':');
   const wrappers = [];
   for (const item of installed.wrappers || []) {
@@ -290,6 +356,7 @@ module.exports = {
   installPcDevecoWrappers,
   probeAndRecordPcDevecoWrappers,
   readWrapperStatus,
+  resolvePcNativeLibs,
   resolvePcTech,
   wrapperStatusFile,
 };

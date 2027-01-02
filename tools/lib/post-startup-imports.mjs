@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 
 // 已登记布局的上游核心版本。升级版本必须先复核上游 diff、登记新哈希对，否则
 // patchPostStartupImports 会显式拒绝（die on drift，不许静默跳过）。
-const KNOWN_CORE_VERSIONS = new Set(['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5']);
+const KNOWN_CORE_VERSIONS = new Set(['0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1']);
 
 const changes = new Map();
 
@@ -62,6 +62,10 @@ function hostRunnerCatalogRegion(bundle) {
 }
 
 register('dsh-cordis-host-runner/lib/index.js', {
+  '0.4.0-rc.1': {
+    original: 'fc703c1c6103f96de60012c60ec7ec7f99a669cf8bfee70a9a218ad9e134a42a',
+    patched: '4a7b8d2bfce12fab28115afc3dd37d0605194d175a4df6e4e0b70209667d016e',
+  },
   '0.3.0-rc.5': {
     original: 'f9e1917a680299f4ec9b045337a9de4541e182bcaebad37bbc8f1c06394a301a',
     patched: '658f584ed70709de2c5d0cdf9f18b49a01565bd48deabe75f7d558859750c435',
@@ -113,6 +117,10 @@ register('dsh-cordis-host-runner/lib/index.js', {
 // patchPostStartupImports 校验期 bundle 尚为 pristine；幂等重跑时本文件已 patched，
 // 提前返回不会触发 transform；混合态会因找不到区段 die，fail-loud 可接受）。
 register('dsh-cordis-host-runner/lib/types/api-catalog.js', {
+  '0.4.0-rc.1': {
+    original: '714ca118e3855927e8d378c1ca8ca09967745dddfe651bc54bd45776600b526f',
+    patched: 'ab8bebdb77314c5798c9db0b5b8a4d51c0839ee40d042f865908f498b3bcaa85',
+  },
   '0.3.0-rc.5': {
     original: 'f96c53f1a60a5c67e179b22e14b1aefe2481e68edd5076ba9bd1daba7ef44a42',
     patched: '04190fd855995a5de1370bb5d452802f2a2721292658bd4e9718d303d4b6cbf1',
@@ -152,6 +160,10 @@ register('dsh-cordis-host-runner/lib/types/api-catalog.js', {
 
 // Keep the synchronous formatter and initialize the converter on the first eligible HTML result.
 register('dsh-tool-web/lib/index.js', {
+  '0.4.0-rc.1': {
+    original: '855293fa1390036c3511290019165bcffa71222c63b8a94d1a306980c4ef2761',
+    patched: 'ba33f87ee8279a0ef40e11dbbf86c1fb95fc06a88f3e8004daa043a7c949b026',
+  },
   '0.3.0-rc.5': {
     original: '424f62cfd8285c34cf376775b443aaaf661cb0192e42bc7e2c9e448539415b59',
     patched: '35396395e6e9a3cdf1eaf92204bcbe6e953f20de057c5862249a699500803451',
@@ -199,6 +211,10 @@ function webConverter() {
 });
 // Keep the route and its stream contract. The producer loads the ZIP implementation.
 register('dsh-session-log-export/lib/index.js', {
+  '0.4.0-rc.1': {
+    original: 'c6c048198b1448022b4182912dd17efa7a27b9d217fdbee8bdafe41a2d37a33a',
+    patched: '47c59a822a447cefeea6980a677ebe9d98b91244d7321afa23ed5896a47efb28',
+  },
   '0.3.0-rc.5': {
     original: '97260702610fc2e99ad59b65a1a53a42a35d34791af36c715da6d8c457b86a60',
     patched: '567b6939b03cae116c9ecddba077a2788efe8e0529a58a5ef310b0da425e3047',
@@ -254,6 +270,10 @@ function calendarTemporal() {
 }
 
 register('dsh-util-time/lib/index.js', {
+  '0.4.0-rc.1': {
+    original: '670095b9710a4af9c09dbe27424e27e7eca69385392ed330a3aaa2dd404df398',
+    patched: 'd5681f2f9e701c1c6fd07de2ef23c3dcf9428cbfb34cc89854a1a4a060e90178',
+  },
   '0.3.0-rc.5': {
     original: '01a46863c3857b09172e80be271f61ad27d269bf1b933e20d852f46581fd9562',
     patched: '7fd08385b60c7a123b5a7d08bf976bc6152b687109f58be6297ba51145ac694d',
@@ -292,6 +312,10 @@ function recurrenceRules() {
 });
 
 register('dsh-schedule/lib/index.js', {
+  '0.4.0-rc.1': {
+    original: 'e3a9135f0ba7397b307bab50b77a09a17a9be8b572dedbdb6772e140802e9977',
+    patched: 'b278df2f71fc5dd60b11cd08e959c1a1065ab30df247b695d50e6a5729f3428d',
+  },
   '0.3.0-rc.5': {
     original: '0f088872a0f7295565b90c6eb7e93f6c5afd810b2904b41df795cecc0403c52f',
     patched: '42db25316b7b3c68f562ed16977b9b2ef98b644670b8f27438d0449fc87ac9bf',

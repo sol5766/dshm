@@ -401,13 +401,15 @@ async function createBackupInner(runtime, kind, options) {
     var registry = registryRead.registry;
     if (registry && fmt.isObject(registry.tables) && fmt.isObject(registry.tables.workspaces)) {
       var table = registry.tables.workspaces;
+      var environments = fmt.isObject(registry.tables.environments) ? registry.tables.environments : null;
       for (var wsId in table) {
         if (!Object.prototype.hasOwnProperty.call(table, wsId)) continue;
         var record = table[wsId];
-        if (!fmt.isObject(record) || !fmt.isAbsolutePosixPath(record.path)) continue;
+        var workspacePath = fmt.workspacePathOfRecord(record, environments);
+        if (!fmt.isAbsolutePosixPath(workspacePath)) continue;
         manifestWorkspaces.push({
-          path: record.path,
-          title: typeof record.title === "string" ? record.title : record.path.split("/").pop(),
+          path: workspacePath,
+          title: typeof record.title === "string" ? record.title : workspacePath.split("/").pop(),
           sessionIds: Array.isArray(record.sessionIds) ? record.sessionIds.filter(function (sid) { return typeof sid === "string"; }) : [],
           createdAt: typeof record.createdAt === "string" ? record.createdAt : "",
           updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : "",

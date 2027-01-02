@@ -14,7 +14,7 @@
  * `agentOnData(method, context)` 按 A2A 消息指令分发：
  *   - Execute            → 白名单匹配「新建会话」→ 复用已验证通道
  *                          （AppStorage 'dshLaunchAction' → WebApp 消费 → 注入点击前端按钮），
- *                          产物 application/json；未命中 → REJECTED（fail-closed，不自作主张执行）
+ *                          产物 application/json；未命中 → COMPLETED + 能力提示（不出答复会被平台判失败）
  *   - Cancel             → 当前无长任务可取消，仅记日志
  *   - PerceptionSuggest  → 感知建议 chips（小艺初始化期间询问推荐词）
  *   - GetOpening         → 应用开场白（与 agent_config.json 的 extension.opening 保持一致）
@@ -43,7 +43,6 @@ import { AgentExtensionAbility, common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
-import fs from '@ohos.file.fs';
 import {
   createA2AServer,
   Message,
@@ -60,16 +59,35 @@ import {
 const DOMAIN: number = 0xD5A1;
 const TAG: string = 'DSHM-A2A';
 
-interface AgentPairHandshake {
-  token?: string;
-}
 /** 应用开场白 —— ⚠ 与 agent_config.json 的 extension.opening 逐字一致（两处手工同步） */
 const OPENING: string = '你好，我是 DSHM 智能体，可以帮你新建 AI 会话，开始一段对话。';
+const OPENING_QUESTIONS: string[] = ['新建会话', '帮我新建一个 AI 会话'];
+const UI_CARD_RENDER_GRACE_MS: number = 800;
 
-/** Execute 产物负载（application/json） */
-interface ExecuteResult {
-  code: number;
-  msg: string;
+/** 动态开场白数据（Part.data.openingTexts） */
+interface OpeningTexts {
+  openingText?: string;
+  openingQuestions?: string[];
+}
+
+interface OpeningData {
+  openingTexts: OpeningTexts;
+}
+
+/** UI 卡片数据（Part.data.uiExtensionCard） */
+interface UIExtensionCardInfo {
+  cardId: string;
+  bundleName: string;
+  moduleName: string;
+  abilityName: string;
+  payload: string;
+  dimension: string;
+  encrypted: boolean;
+  summary: string;
+}
+
+interface UIExtensionCardData {
+  uiExtensionCard: UIExtensionCardInfo;
 }
 
 /** PerceptionSuggest chips 候选（小艺 AgentChips 报文格式） */
@@ -135,28 +153,14 @@ export default class AgentExtAbility extends AgentExtensionAbility {
 
   onAuth(proxy: common.AgentHostProxy, handshakeData: string): void {
     hilog.info(DOMAIN, TAG, 'onAuth len=%{public}d', handshakeData.length);
-    let expected: string = '';
     try {
-      const path: string = `${this.context.filesDir}/agentext-pair-token`;
-      if (fs.accessSync(path)) {
-        expected = fs.readTextSync(path).trim();
+      /* 标准 A2A 协议：由协议栈生成密钥协商应答，经 authorize 回传。 */
+      const reply: string = this.server?.onAuth(handshakeData) ?? '';
+      if (reply.length === 0) {
+        hilog.warn(DOMAIN, TAG, 'onAuth 无协商应答');
+        return;
       }
-    } catch (err) {
-      expected = '';
-    }
-    let provided: string = '';
-    try {
-      const parsed = JSON.parse(handshakeData) as AgentPairHandshake;
-      provided = typeof parsed.token === 'string' ? parsed.token : '';
-    } catch (err) {
-      provided = '';
-    }
-    if (expected.length < 16 || provided !== expected) {
-      hilog.warn(DOMAIN, TAG, 'onAuth 拒绝：缺少或错误的配对令牌');
-      return;
-    }
-    try {
-      proxy.authorize('{"code":0,"msg":"accepted"}');
+      proxy.authorize(reply);
     } catch (err) {
       const e = err as BusinessError;
       hilog.warn(DOMAIN, TAG, 'authorize 失败 code=%{public}d msg=%{public}s', e.code, e.message);
@@ -187,7 +191,7 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     this.server?.stop();
   }
 
-  /** Execute：白名单唯一动作 = 新建会话（fail-closed，识别不出就 REJECTED） */
+  /** Execute：白名单唯一动作 = 新建会话；其他问题返回能力提示，保证有答复 */
   private handleExecute(context: RequestContext): void {
     const taskId: string = context.getTaskId() ?? '';
     if (taskId.length === 0) {
@@ -199,25 +203,45 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       userInput.indexOf('新建') >= 0;
     this.server?.updateStatus(taskId, this.buildStatus(TaskState.WORKING, 'DSHM 收到指令，正在处理…'));
     if (!hit) {
+      /* 未命中白名单也要给出明确回复，避免小艺侧显示“不出答复”。 */
       this.server?.updateStatus(taskId,
-        this.buildStatus(TaskState.REJECTED, '暂不支持该指令，当前仅支持「新建会话」。'));
-      hilog.info(DOMAIN, TAG, 'Execute 未命中白名单，已 REJECTED');
+        this.buildStatus(TaskState.COMPLETED,
+          '我是 DSHM 智能体，可以在 DSHM 中新建 AI 会话。请说「新建会话」或「打开 DSHM 新建会话」。'));
+      hilog.info(DOMAIN, TAG, 'Execute 未命中新建会话，已返回能力提示');
       return;
     }
     // 复用桌面快捷方式/意图框架验证过的通道：页面侧消费点接住后注入点击
     AppStorage.setOrCreate<string>('dshLaunchAction', 'new-session');
     hilog.info(DOMAIN, TAG, '命中新建会话，已发布 dshLaunchAction');
-    const payload: ExecuteResult = { code: 0, msg: 'session creation started' };
-    const part: Part = { mediaType: 'application/json', data: payload };
+    const cardData: UIExtensionCardData = {
+      uiExtensionCard: {
+        cardId: this.newUuid(),
+        bundleName: 'com.dshm.dshclient',
+        moduleName: this.moduleName(),
+        abilityName: 'AgentUIExtAbility',
+        payload: JSON.stringify({ view: 'newSession', query: userInput }),
+        dimension: '2x4',
+        encrypted: false,
+        summary: 'DSHM 新建 AI 会话'
+      }
+    };
+    const textPart: Part = {
+      mediaType: 'text/plain',
+      text: '已准备在 DSHM 中新建会话，请点击下方卡片打开 DSHM。'
+    };
+    const cardPart: Part = { data: cardData };
     const artifact: TaskArtifactParam = {
       artifactId: this.newUuid(),
       name: 'new-session-result',
-      parts: [part],
+      parts: [textPart, cardPart],
       append: false,
       lastChunk: true
     };
     this.server?.addArtifact(taskId, artifact);
-    this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '已在 DSHM 中新建会话。'));
+    /* 保持 WORKING 到卡片被接收并拉起，避免终态取消尚在队列中的 CardPart。 */
+    setTimeout(() => {
+      this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '已在 DSHM 中新建会话。'));
+    }, UI_CARD_RENDER_GRACE_MS);
   }
 
   /** PerceptionSuggest：小艺初始化期间来询推荐 chips（AgentChips 报文格式） */
@@ -251,7 +275,12 @@ export default class AgentExtAbility extends AgentExtensionAbility {
       hilog.warn(DOMAIN, TAG, 'GetOpening 无 taskId，忽略');
       return;
     }
-    const part: Part = { mediaType: 'text/plain', text: OPENING };
+    const openingTexts: OpeningTexts = {
+      openingText: OPENING,
+      openingQuestions: OPENING_QUESTIONS
+    };
+    const openingData: OpeningData = { openingTexts };
+    const part: Part = { data: openingData };
     const artifact: TaskArtifactParam = {
       artifactId: this.newUuid(),
       name: 'opening',
@@ -261,6 +290,17 @@ export default class AgentExtAbility extends AgentExtensionAbility {
     };
     this.server?.addArtifact(taskId, artifact);
     this.server?.updateStatus(taskId, this.buildStatus(TaskState.COMPLETED, '开场白已返回'));
+  }
+
+  /** 当前 AgentExtAbility 所在模块名（phone / tablet），用于 uiExtensionCard.moduleName。 */
+  private moduleName(): string {
+    try {
+      const info = this.context.extensionAbilityInfo;
+      if (info && typeof info.moduleName === 'string' && info.moduleName.length > 0) {
+        return info.moduleName;
+      }
+    } catch (e) { /* ignore */ }
+    return '';
   }
 
   /** 构造状态更新（AGENT 角色 + 单文本 part） */

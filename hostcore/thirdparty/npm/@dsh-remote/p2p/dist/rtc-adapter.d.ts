@@ -54,6 +54,7 @@ export interface RtcDataChannel {
     readonly ordered: boolean;
     readyState: 'connecting' | 'open' | 'closing' | 'closed';
     bufferedAmount: number;
+    bufferedAmountLowThreshold?: number;
     binaryType: string;
     onopen: (() => void) | null;
     onmessage: ((event: {

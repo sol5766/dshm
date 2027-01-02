@@ -1,6 +1,27 @@
 {
   "apiType": "stageMode",
   "buildOption": {
+    /*
+     * 【飞书 #146：不要 strip libdshm-gitcompat.so】entry HAP 的 CMake 也会编出这份
+     * LD_PRELOAD 垫片；hvigor 默认 strip 会一并剥掉构建期自签的 `.codesign` 段，加载器
+     * 随后跳过预加载 ⇒ git clone/fetch/push 仍以 rc=134 中止。与 hostruntime HSP 同样
+     * 排除，签名才能活到设备上。
+     *
+     * 【libc++_shared / libpython_runner / lxml 同样保留 .codesign】子进程 Node /
+     * Python 通过 dlopen 加载随包库时按签名放行；strip 会让这些库失去 `.codesign`。
+     */
+    "nativeLib": {
+      "debugSymbol": {
+        "strip": true,
+        "exclude": [
+          "**/libdshm-gitcompat.so",
+          "**/libdshm_lxml__elementpath.so",
+          "**/libdshm_lxml_etree.so",
+          "**/libpython_runner.so",
+          "**/libc++_shared.so"
+        ]
+      }
+    },
     "resOptions": {
       "copyCodeResource": {
         "enable": false

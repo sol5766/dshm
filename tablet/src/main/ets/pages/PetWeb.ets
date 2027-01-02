@@ -3,7 +3,7 @@ import { window, display } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { common } from '@kit.AbilityKit';
-import { PetWindowHolder, PET_VIEW_SCALE } from './PetWindowHolder';
+import { PetWindowHolder, PET_VIEW_SCALE } from 'platform';
 
 const DOMAIN: number = 0xD004;
 const TAG: string = 'entry/pet';
@@ -570,8 +570,13 @@ struct PetWeb {
         .onHttpErrorReceive((event: OnHttpErrorReceiveEvent): void => {
           // 插件未安装 / 路由未注册：主文档 4xx 直接收起宿主，不留空白窗。
           if (event.request.isMainFrame() && event.response.getResponseCode() >= 400) {
-            hilog.warn(DOMAIN, TAG, 'pet page http %{public}d，退出 PetAbility',
+            hilog.warn(DOMAIN, TAG, 'pet page http %{public}d，关闭桌宠',
               event.response.getResponseCode());
+            const closeRequest: (() => void) | undefined = PetWindowHolder.onCloseRequest;
+            if (closeRequest !== undefined) {
+              closeRequest();
+              return;
+            }
             (getContext(this) as common.UIAbilityContext).terminateSelf()
               .catch((_e: BusinessError): void => {});
           }

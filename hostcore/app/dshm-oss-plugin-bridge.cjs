@@ -106,7 +106,8 @@ async function syncRole(dir, ctx, log) {
     log('上游插件 ' + ctx.role + ' 存储为旧自建身份，已接管为配对身份 ' + ctx.deviceId.slice(0, 8));
   }
   const raws = ctx.rawPrivate;
-  const deviceRecord = JSON.stringify({ schemaVersion: 1, deviceId: ctx.deviceId, name: 'DSHM', publicKey: ctx.publicKey }) + '\n';
+  const deviceDisplayName = String(process.env.DSH_REMOTE_DEVICE_NAME || process.env.DSHM_DEVICE_NAME || 'DSHM').trim().slice(0, 80) || 'DSHM';
+  const deviceRecord = JSON.stringify({ schemaVersion: 1, deviceId: ctx.deviceId, name: deviceDisplayName, publicKey: ctx.publicKey }) + '\n';
   if (!sameContent(deviceFile, deviceRecord)) writePrivate(deviceFile, deviceRecord);
   const keyFile = path.join(dir, 'device.key');
   if (!sameContent(keyFile, raws)) writePrivate(keyFile, raws);
@@ -234,7 +235,7 @@ async function adoptHostFromPlugin(opts) {
   if (mobile !== null) {
     writePrivate(path.join(controlDir, 'oss-host-peer.json'), JSON.stringify({
       origin: found.cred.serverUrl,
-      hostDevice: { deviceId: found.device.deviceId, name: 'DSHM', identityKey: found.device.publicKey, platform: 'ohos' },
+      hostDevice: { deviceId: found.device.deviceId, name: String(process.env.DSH_REMOTE_DEVICE_NAME || process.env.DSHM_DEVICE_NAME || 'DSHM').trim().slice(0, 80) || 'DSHM', identityKey: found.device.publicKey, platform: 'ohos' },
       mobile: { deviceId: mobile.deviceId, name: String(mobile.name || 'DSHM'), identityKey: mobile.publicKey, platform: String(mobile.platform || 'ohos') },
       completedAt: Date.now(),
     }));

@@ -534,6 +534,9 @@ const APP_ALIASES = new Map([
   ['qq', 'com.tencent.harmonyqq'],
   ['default browser', 'com.huawei.hmos.browser'],
   ['browser', 'com.huawei.hmos.browser'],
+  ['华为浏览器', 'com.huawei.hmos.browser'],
+  ['系统设置', 'com.huawei.hmos.settings'],
+  ['文件管理', 'com.huawei.hmos.files'],
   ['浏览器', 'com.huawei.hmos.browser'],
   ['默认浏览器', 'com.huawei.hmos.browser'],
   ['chromium', 'com.huawei.ohos_chromium'],
@@ -2592,6 +2595,15 @@ function registerComputerControl(ctx, options) {
     supported,
     /* 进程内直连入口（Fast Pilot 等宿主模块用）：避免在 HTTP 路由处理中再次请求同一 webServer 造成自锁。 */
     callTool: async (toolName, args) => executeWithAudit(toolName, args),
+    /* 预热执行端：MOSS 开启时提前拉起 :cua，避免首次基础操作等 1s 启动轮询。 */
+    warm: () => {
+      try {
+        if (!loadSettings().enabled) return false;
+        if (aliveToken().length > 0) return true;
+        writeStartRequest();
+        return true;
+      } catch { return false; }
+    },
   };
 }
 

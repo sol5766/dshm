@@ -136,20 +136,46 @@ check('PE6 上传逐项问题持久化/坏行修复',
   engine.includes('dshm-sync-last-issues.txt') && engine.includes('uploadIssuesText(report)')
   && uploader.includes('删旧重建') && uploader.includes('row.deviceId === myDevice'));
 const settings = read('platform/src/main/ets/view/CloudSyncSettings.ets');
+const overlay = read('platform/src/main/ets/view/HuaweiAccountOverlay.ets');
+const center = read('platform/src/main/ets/account/HuaweiAccountCenter.ets');
 const shells = [
   read('entry/src/main/ets/pages/WebApp.ets'),
   read('tablet/src/main/ets/pages/WebApp.ets'),
   read('phone/src/main/ets/pages/WebApp.ets')
 ];
-check('PE7 从云端恢复插件只开精简插件面板（不重复整页云备份 UI）',
+check('PE7 从云端恢复插件只开精简插件面板（不重复整页云备份 UI，三端统一由共享浮层调度）',
   settings.includes('pluginOnly: boolean = false')
   && settings.includes('if (this.pluginOnly)') && settings.includes('this.PluginRestoreGroup()')
   && settings.includes('if (!this.pluginOnly && this.restoreNote.length > 0)')
   && settings.includes("if (!this.pluginOnly) {\n              /* ── 同步范围")
-  && shells.every((x) => x.includes('cloudSyncPluginOnly: boolean = false')
-    && x.includes('this.cloudSyncPluginOnly = true;\n          this.cloudSyncOpen = true;')
-    && x.includes('pluginOnly: this.cloudSyncPluginOnly')
-    && x.includes('this.cloudSyncPluginOnly = false;')));
+  && center.includes('onOpenPanel(ACCOUNT_PANEL_PLUGIN_RESTORE)')
+  && overlay.includes('ACCOUNT_PANEL_PLUGIN_RESTORE') && overlay.includes('pluginOnly: true')
+  && overlay.includes('pluginOnly: false')
+  && shells.every((x) => x.includes('HuaweiAccountOverlay')
+    && x.includes('HuaweiAccountCenter.dispatchCloudAction(')
+    && x.includes('mode: this.accountCenterMode')
+    && !x.includes('cloudSyncPluginOnly')
+    && !x.includes('@State cloudSyncOpen')
+    && !x.includes('@State huaweiAccountOpen')));
+
+// ── 三端按设备独立备份/恢复（备份自己设备，拉取自己设备）──────────────
+check('D1 上传计划统一加本机设备前缀并写入本机 device_id',
+  engine.includes('SyncEngine.scopePlanForDevice(plan, deviceIdNow())')
+  && engine.includes('unitId: scopeUnitId(deviceKey, p.unitId)')
+  && uploader.includes('deviceId: myDevice'));
+check('D2 拉取只发现本机设备行（两轮发现均按当前 deviceId 过滤）',
+  (engine.match(/discoverImportCandidates\(store, \[\], deviceIdNow\(\)\)/g) || []).length >= 2
+  && importRunner.includes('AND device_id = ? ORDER BY kind, unit_id')
+  && importRunner.includes('deviceFilter.length > 0'));
+check('D3 本机映射/统计/修复查询都限定 device_id = 当前设备',
+  engine.includes("WHERE kind = 'workspace' AND device_id = ?")
+  && engine.includes("WHERE kind = 'plugin_manifest' AND device_id = ?")
+  && engine.includes('WHERE device_id = ?`, [deviceIdNow()]')
+  && store.includes('WHERE device_id = ? GROUP BY kind'));
+check('D4 恢复按钮按本设备口径且不被云备份开关误禁用',
+  settings.includes("title: '从云端恢复'")
+  && settings.includes('仅拉取本设备自己的云端备份并导入')
+  && settings.includes('.enabled(this.engineState.signedIn && !this.busy)'));
 
 // ── 对账行为 ────────────────────────────────────────────────────────
 const mod = loadReconcile();

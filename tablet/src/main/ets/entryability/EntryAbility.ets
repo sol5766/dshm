@@ -1,4 +1,4 @@
-import { restoreWatch } from 'platform';
+import { restoreWatch, PetFloatWindow } from 'platform';
 /*
  * Copyright (c) 2026 Huawei Device Co., Ltd.
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -80,6 +80,7 @@ import {
   releaseFoldableOrientation,
   HostStore,
   isHandheldForm,
+  isPhoneForm,
   FormFactor,
   KeepAlive,
   HeadsetVoiceController,
@@ -545,36 +546,6 @@ interface PetWindowCreateParams extends window.WindowCreateParams {
   minimizeOnStart: boolean;
   excludeFromDock: boolean;
   excludeFromRecent: boolean;
-}
-
-/** 工作区注册表（$DSH_HOME/storages/workspace.json）的最小投影。 */
-interface ContinueWorkspaceRecord {
-  path?: string;
-  title?: string;
-  sessionIds?: string[];
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-interface ContinueWorkspaceGlobal {
-  workspaceIds?: string[];
-  archivedSessionIds?: string[];
-  pinnedSessionIds?: string[];
-}
-
-interface ContinueWorkspaceTables {
-  workspaces?: Record<string, ContinueWorkspaceRecord>;
-}
-
-interface ContinueWorkspaceUnit {
-  name?: string;
-  version?: number;
-}
-
-interface ContinueWorkspaceState {
-  unit?: ContinueWorkspaceUnit;
-  global?: ContinueWorkspaceGlobal;
-  tables?: ContinueWorkspaceTables;
 }
 
 /** 应用接续·会话文件定位结果 */
@@ -1137,13 +1108,13 @@ export default class EntryAbility extends UIAbility {
     }
     this.setupContinueImport(want);
     /*
-     * 启动期自愈（幂等，宿主启动前执行）：
-     * ① 隔离上一版遗留的非法落点 sessions/workspace；
-     * ② 校验工作区注册表结构，损坏则旁路备份（不改、不删任何会话日志）。
+     * 启动期清理（幂等，宿主启动前执行）：隔离上一版遗留的非法落点 sessions/workspace。
+     * 工作区注册表（含 0.4.0 的 v3 结构与 v2→v3 迁移）一律交还官方核心校验，
+     * 这里绝不再按私有 schema 判定或改名 workspace.json——历史上这段自愈会把
+     * 合法 v3 注册表误判为损坏，导致归档/置顶/工作区每次重启丢失。
      */
     const startupHome: string = resolveHostDataDir(this.context.filesDir, !isHandheldForm()) + '/dsh/home';
     this.quarantineStaleContinueDir(startupHome);
-    this.healWorkspaceRegistry(startupHome);
     // 先于 onWindowStageCreate 发布：窗口标签与「是否主窗」的判断都依赖它
     this.applyLaunchParams(want);
     if (this.launchParams.kind === WindowKind.MAIN) {
@@ -2142,87 +2113,6 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, TAG, 'DSHM-CONTINUE 已隔离旧落点目录 sessions/workspace（修复列表/工作区服务）');
     } catch (e) {
       hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 隔离旧落点失败（继续）');
-    }
-  }
-
-  /**
-   * 自愈：启动时校验工作区注册表结构，损坏即旁路备份（不改、不删任何会话日志）。
-   *
-   * 【为什么需要】事故复盘：上一版在热启动路径直接改写 workspace.json，与宿主内存态
-   * 竞态后结构不一致 ⇒ 核心 validateStoredState 抛错 ⇒ 注册表整表加载失败 ⇒
-   * workspaceController 不可用、会话列表全空。自愈包把坏文件改名旁路，核心随后以
-   * 空注册表启动；用户在手机上重新"选择工作区"即可，会话日志与文件原样还在。
-   */
-  private healWorkspaceRegistry(home: string): void {
-    const file: string = home + '/storages/workspace.json';
-    if (!fs.accessSync(file)) {
-      return;
-    }
-    let text: string = '';
-    try {
-      text = fs.readTextSync(file);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：workspace.json 不可读');
-      return;
-    }
-    let broken: string = '';
-    let state: ContinueWorkspaceState | undefined = undefined;
-    try {
-      state = JSON.parse(text) as ContinueWorkspaceState;
-    } catch (e) {
-      broken = '无法解析';
-    }
-    if (broken.length === 0 && state !== undefined) {
-      const unitName: string = state.unit?.name ?? '';
-      const ids: string[] = state.global?.workspaceIds ?? [];
-      const table: Record<string, ContinueWorkspaceRecord> | undefined = state.tables?.workspaces;
-      if (unitName !== 'workspace') {
-        broken = 'unit.name 异常';
-      } else if (table === undefined) {
-        broken = 'tables.workspaces 缺失';
-      } else {
-        const paths: Set<string> = new Set<string>();
-        const accounted: Set<string> = new Set<string>();
-        for (let i: number = 0; i < ids.length; i++) {
-          const rec: ContinueWorkspaceRecord | undefined = table[ids[i]];
-          if (rec === undefined) {
-            broken = 'workspaceIds 引用缺失工作区';
-            break;
-          }
-          const p: string = rec.path ?? '';
-          if (p.length === 0) {
-            broken = '工作区 path 为空';
-            break;
-          }
-          if (paths.has(p)) {
-            broken = '工作区 path 重复';
-            break;
-          }
-          paths.add(p);
-          const sids: string[] = rec.sessionIds ?? [];
-          for (let j: number = 0; j < sids.length; j++) {
-            if (accounted.has(sids[j])) {
-              broken = '会话重复归属';
-              break;
-            }
-            accounted.add(sids[j]);
-          }
-          if (broken.length > 0) {
-            break;
-          }
-        }
-      }
-    }
-    if (broken.length === 0) {
-      return;
-    }
-    const backup: string = file + '.broken-' + Date.now();
-    try {
-      fs.renameSync(file, backup);
-      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：workspace.json 结构异常（%{public}s），已旁路备份 %{public}s',
-        broken, backup);
-    } catch (e) {
-      hilog.warn(DOMAIN, TAG, 'DSHM-CONTINUE 自愈：旁路失败（%{public}s）', broken);
     }
   }
 
@@ -3268,9 +3158,33 @@ export default class EntryAbility extends UIAbility {
    *
    * 两者都失败时只记日志：此时窗口仍是用户自己的状态，不会比"唤不回来"更糟。
    */
-  /** 轮询 dsh-pet 配置：只有存在 desktop/both 宠物才启动桌面宿主，避免无宠时多出黑框。 */
+  /**
+   * 轮询 dsh-pet 配置：只有存在 desktop/both 宠物才启动桌面宿主，避免无宠时多出黑框。
+   *
+   * 【2026-12-30 平板桌宠适配】门从 isHandheldForm()（拦 PHONE+TABLET）放宽为 isPhoneForm()
+   * （只拦直板手机）。平板复用 PC/2in1 的桌宠链路（PetAbility + 置顶透明子窗），
+   * 仅直板手机仍走未来的闪控窗方案、此处不放行。
+   */
+  private isBetaFloatPet(): boolean {
+    return this.context.abilityInfo.bundleName === 'com.dshm.dshmbeta';
+  }
+
+  private petAlive(): boolean {
+    if (this.isBetaFloatPet()) {
+      return PetFloatWindow.isOpen();
+    }
+    return AppStorage.get<boolean>('dshPetAlive') !== false;
+  }
+
+  private stopPet(): void {
+    this.petStarted = false;
+    if (this.isBetaFloatPet()) {
+      PetFloatWindow.close().catch((_e: BusinessError): void => {});
+    }
+  }
+
   private startPetWatcher(): void {
-    if (isHandheldForm() || this.petWatchTimer >= 0) {
+    if (isPhoneForm() || this.petWatchTimer >= 0) {
       return;
     }
     this.pollPetConfig();
@@ -3326,9 +3240,8 @@ export default class EntryAbility extends UIAbility {
       if (hostReady && localHasDesktop && !this.petStarted) {
         this.startPetAbility();
       } else if (!localHasDesktop && this.petStarted) {
-        this.petStarted = false;
-      } else if (hostReady && localHasDesktop && this.petStarted
-        && AppStorage.get<boolean>('dshPetAlive') === false) {
+        this.stopPet();
+      } else if (hostReady && localHasDesktop && this.petStarted && !this.petAlive()) {
         // PetAbility 已退出（启动竞态/被系统回收）：复位标记并重新拉起，避免桌宠永久消失。
         this.petStarted = false;
         this.startPetAbility();
@@ -3361,9 +3274,8 @@ export default class EntryAbility extends UIAbility {
         this.startPetAbility();
       } else if (!hasDesktop && this.petStarted) {
         // PetAbility 自己也会轮询并在无桌面宠物时退出；这里复位，便于用户再次开启。
-        this.petStarted = false;
-      } else if (hostReady && hasDesktop && this.petStarted
-        && AppStorage.get<boolean>('dshPetAlive') === false) {
+        this.stopPet();
+      } else if (hostReady && hasDesktop && this.petStarted && !this.petAlive()) {
         // PetAbility 已退出：复位并重新拉起。
         this.petStarted = false;
         this.startPetAbility();
@@ -3373,12 +3285,31 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
-  /** 启动 dsh-pet 桌面宿主 Ability（仅 PC/2in1）。 */
+  /** 启动 dsh-pet 桌面宿主 Ability（PC/2in1 与平板；直板手机走闪控窗、此处不放行）。 */
   private startPetAbility(): void {
-    if (this.petStarted || isHandheldForm()) {
+    if (this.petStarted || isPhoneForm()) {
       return;
     }
     this.petStarted = true;
+    if (this.isBetaFloatPet()) {
+      /*
+       * Beta 测试专用：平板无法使用 setWindowTopmost（801 Device not support），
+       * 改为申请 SYSTEM_FLOAT_WINDOW 后用 TYPE_FLOAT 全局浮窗承载桌宠。
+       * 正式包不声明该权限，不会走此分支。
+       */
+      PetFloatWindow.open(this.context, 'pages/PetWeb').then((ok: boolean): void => {
+        if (!ok) {
+          this.petStarted = false;
+          hilog.warn(DOMAIN, TAG, 'PetFloatWindow 启动失败');
+        } else {
+          hilog.info(DOMAIN, TAG, 'PetFloatWindow 已启动');
+        }
+      }).catch((e: BusinessError): void => {
+        this.petStarted = false;
+        hilog.warn(DOMAIN, TAG, 'PetFloatWindow 启动异常：%{public}d %{public}s', e.code, e.message);
+      });
+      return;
+    }
     try {
       const want: Want = {
         bundleName: this.context.abilityInfo.bundleName,

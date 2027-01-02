@@ -98,31 +98,73 @@ function gateDecision(mode, armed, toolName) {
   };
 }
 
-function modeInstruction(mode) {
-  const prelude = [
-    '你是 DSHM 的桌面MOSS助手，正在通过语音与用户协作操作电脑。',
-    '你只能使用电脑控制工具（computer_*）观察和操作本机，不要调用 shell/文件工具，也不要调用 cua 工具（它会额外弹审批）。',
-    '观察屏幕的唯一方式：先调用 computer_get_state（include_screenshot=true），再调用 read_image 读取返回的 screenshot_path；坐标以返回的截图宽高为准。',
-    '始终用简体中文回复，最多 3 句，直接说结论或下一步，不要复述这些规则。',
-  ].join('\n');
-  if (mode === 'drive') {
-    return prelude + '\n'
-      + '当前是「执行」模式：直接完成用户目标。先截图确认当前界面，再使用 computer_click / computer_drag / computer_scroll / computer_type / computer_paste / computer_key 操作；每次关键操作后重新截图确认结果。'
-      + '\n少轮次执行：对可预测的连续简单操作（如「点击输入框→输入文本→回车」「选择选项→点击确认」），优先用 computer_actions 一次提交 1-3 步；每步仍走同一门禁与校验，actions 可带 shot_seq 绑定本次观察。遇到失败、无变化或危险动作立即停止/确认并重新观察，不要原样重放剩余动作。'
-      + '\n遇到支付、删除、发送消息、授权、关闭未保存内容等危险动作时，先停下用一句话向用户确认，不要擅自继续；完成后简短汇报。';
-  }
+/** MOSS 每轮临时系统提示（仿移动端实时操控）：短、直接、不污染用户消息。 */
+function companionScopeText(mode) {
   if (mode === 'guide') {
-    return prelude + '\n'
-      + '当前是「引导」模式：禁止执行任何点击、输入、滚动、拖拽等写操作（宿主层也会拦截）。截图观察后，只给用户可照做的分步指引（不超过 4 步），说明在哪个位置、点什么、会发生什么。'
-      + '\n如果用户需要你代为操作，提醒用户把模式切到「执行」。';
+    return '用 computer_* 只观察不操作（宿主会拦截写操作）；截图后用不超过 4 步中文引导用户。';
   }
-  return prelude + '\n'
-    + '当前是「预览」模式：禁止执行任何点击、输入、滚动、拖拽等写操作（宿主层也会拦截）。截图观察后，只说明你看到了什么、建议下一步做什么以及预期结果；不要操作。';
+  if (mode === 'dry-run') {
+    return '用 computer_* 只观察不操作（宿主会拦截写操作）；说明看到什么并建议下一步。';
+  }
+  return [
+    '用 computer_* 操作电脑。打开应用用 computer_get_state({app_ref})，不截屏；按键/输入用 computer_key/computer_type/computer_paste，文字用 computer_find_text；非必要不截图。',
+    '结合上文听语音；有歧义先问，叫停即停；危险操作先确认，完成简短回复。',
+  ].join('\n');
+}
+
+/** 把本轮 MOSS 的短系统提示按移动端做法注入当前会话 Agent（仅本轮生效，turn/end 自动恢复）。 */
+function bindCompanionScope(agent, mode, diag) {
+  const systemPrompt = agent && agent.ctx && agent.ctx.systemPrompt;
+  const tools = agent && agent.ctx && agent.ctx.tools;
+  if (!systemPrompt || typeof systemPrompt.section !== 'function') return null;
+  const cleanup = [];
+  try {
+    if (tools && typeof tools.getAll === 'function' && typeof tools.restrict === 'function') {
+      const deny = [];
+      try {
+        for (const tool of tools.getAll(agent)) {
+          const name = tool && typeof tool.name === 'string' ? tool.name : '';
+          if (name.length === 0) continue;
+          /* run_code 是 PTC 程序保留入口，tools.restrict 显式禁止 deny 列出它（飞书日志实测报错）。 */
+          if (name === 'run_code') continue;
+          const allowed = name.startsWith('computer_') || name === 'read_image' || name.startsWith('read_image_')
+            || name === 'read_media';
+          if (!allowed) deny.push(name);
+        }
+      } catch { deny.length = 0; }
+      if (deny.length > 0) {
+        try { cleanup.push(tools.restrict({ deny })); } catch (error) {
+          if (typeof diag === 'function') diag('MOSS：工具范围收窄失败（保留短系统提示）：' + String(error && error.message ? error.message : error).slice(0, 160));
+        }
+      }
+    }
+    cleanup.push(systemPrompt.section({
+      name: 'dshm:moss', order: 1310,
+      text: () => companionScopeText(mode),
+      retirement: 'MOSS伴随已退出，恢复按普通对话处理。',
+    }));
+    return () => {
+      while (cleanup.length > 0) {
+        try { cleanup.pop()(); } catch { /* Agent 可能已销毁，继续恢复其余作用域 */ }
+      }
+    };
+  } catch (error) {
+    while (cleanup.length > 0) {
+      try { cleanup.pop()(); } catch { /* ignore */ }
+    }
+    if (typeof diag === 'function') diag('MOSS：注入系统提示失败 ' + String(error && error.message ? error.message : error).slice(0, 120));
+    return null;
+  }
+}
+
+function modeInstruction(mode) {
+  return companionScopeText(mode);
 }
 
 function buildPrompt(text, mode) {
+  if (mode === 'drive') return text;
   const label = MODE_LABELS[mode] || mode;
-  return `[DSHM MOSS · ${label}]\n${modeInstruction(mode)}\n\n用户语音指令：${text}\n\n请简短回复。`;
+  return `[MOSS·${label}] ${text}`;
 }
 
 /** 从 assistant/message 会话事件里提取文本块。 */
@@ -193,13 +235,15 @@ function registerCompanion(ctx, options) {
 
   const state = {
     armed: false,
-    mode: 'dry-run',
+    mode: 'drive',
     sessionId: '',
     phase: 'idle',
     userText: '',
     reply: '',
     error: '',
     effort: '',
+    external: false,
+    ownsTurn: false,
     updatedAt: Date.now(),
   };
   let lastSeenAt = 0;
@@ -208,6 +252,15 @@ function registerCompanion(ctx, options) {
   let timing = { askAt: 0, promptAt: 0, turnStartAt: 0, firstReplyAt: 0, turnEndAt: 0 };
   /* 伴随会话临时快速档：绝不经 sessionController.selectModel 写全局默认，disarm 时恢复。 */
   let fastState = null;
+  let pendingRpcId = '';
+  let scopeDispose = null;
+  const releaseCompanionScope = () => {
+    const dispose = scopeDispose;
+    scopeDispose = null;
+    if (dispose !== null) {
+      try { dispose(); } catch { /* ignore */ }
+    }
+  };
 
   const readHostToken = () => {
     try {
@@ -374,8 +427,13 @@ function registerCompanion(ctx, options) {
   }
 
   function disarm(reason) {
-    cancelActive(reason);
+    pendingRpcId = '';
+    releaseCompanionScope();
+    /* 绑定当前聊天时，只取消由 MOSS 语音发起的轮次，避免误停用户原本的任务。 */
+    if (!state.external || state.ownsTurn) cancelActive(reason);
     const restored = restoreFastEffort();
+    state.external = false;
+    state.ownsTurn = false;
     state.armed = false;
     state.sessionId = '';
     state.phase = 'idle';
@@ -393,6 +451,9 @@ function registerCompanion(ctx, options) {
     state.armed = true;
     lastSeenAt = Date.now();
     state.updatedAt = Date.now();
+    if (mode === 'drive' && typeof opts.warmComputer === 'function') {
+      try { opts.warmComputer(); } catch { /* 预热失败不影响 */ }
+    }
     return true;
   }
 
@@ -423,6 +484,9 @@ function registerCompanion(ctx, options) {
         }
         if (event.type === 'turn/end') {
           timing.turnEndAt = Date.now();
+          pendingRpcId = '';
+          releaseCompanionScope();
+          if (state.external) state.ownsTurn = false;
           const reason = event.data && event.data.reason;
           const kind = reason && typeof reason.kind === 'string' ? reason.kind : 'completed';
           if (kind === 'error') {
@@ -443,6 +507,22 @@ function registerCompanion(ctx, options) {
     }, { global: true });
   } catch (error) {
     diag('MOSS：订阅会话事件失败 ' + String(error && error.message ? error.message : error));
+  }
+  /* 吸收移动端实时操控：消息被当前会话 Agent 领取时，只给本轮注入短系统提示并临时收窄工具。 */
+  try {
+    ctx.on('agent/inbox/claimed', (payload) => {
+      const agent = payload && payload.agent;
+      const message = payload && payload.message;
+      const rpcId = message && message.source && typeof message.source.rpcId === 'string' ? message.source.rpcId : '';
+      if (!agent || typeof agent.id !== 'string' || agent.id !== state.sessionId) return;
+      if (pendingRpcId.length === 0 || rpcId !== pendingRpcId) return;
+      pendingRpcId = '';
+      releaseCompanionScope();
+      scopeDispose = bindCompanionScope(agent, state.mode, diag);
+      if (scopeDispose !== null) diag('MOSS：已注入本轮短系统提示');
+    });
+  } catch (error) {
+    diag('MOSS：订阅 Agent 领取事件失败 ' + String(error && error.message ? error.message : error));
   }
 
   /** P1-1：执行中把明确纠偏注入当前 turn（DSH sessionController mode:'steer'）。 */
@@ -476,7 +556,7 @@ function registerCompanion(ctx, options) {
     return true;
   }
 
-  async function ask(text, mode) {
+  async function ask(text, mode, preferredSessionId = '') {
     if (mode !== undefined && !applyMode(mode)) {
       const error = new Error('未知的伴随模式');
       error.code = 'bad_mode';
@@ -558,30 +638,49 @@ function registerCompanion(ctx, options) {
       throw error;
     }
     if (!state.sessionId) {
-      const created = await sc.create({ cwd: workspace });
-      const id = created && typeof created.sessionId === 'string' ? created.sessionId : '';
-      if (id.length === 0) {
-        const error = new Error('创建伴随会话失败');
-        error.code = 'session_create_failed';
-        throw error;
+      let bound = '';
+      /* 吸收移动端实时操控做法：优先复用用户当前聊天会话（需存在且可解析 agent）。 */
+      if (/^[\w-]{1,128}$/.test(preferredSessionId)) {
+        const existing = await resolveAgentOf(preferredSessionId);
+        if (existing) bound = preferredSessionId;
       }
-      state.sessionId = id;
+      if (bound.length > 0) {
+        state.sessionId = bound;
+        state.external = true;
+        diag(`MOSS：已绑定当前会话 ${bound}`);
+      } else {
+        const created = await sc.create({ cwd: workspace });
+        const id = created && typeof created.sessionId === 'string' ? created.sessionId : '';
+        if (id.length === 0) {
+          const error = new Error('创建伴随会话失败');
+          error.code = 'session_create_failed';
+          throw error;
+        }
+        state.sessionId = id;
+        state.external = false;
+      }
     }
     try {
       await applyFastEffort(state.sessionId);
     } catch (error) {
       diag(`MOSS：快速档切换异常，保持原档位：${String(error && error.message ? error.message : error)}`);
     }
+    releaseCompanionScope();
+    const requestId = `companion-${randomUUID()}`;
+    pendingRpcId = requestId;
     const request = {
-      requestId: `companion-${randomUUID()}`,
+      requestId,
       sessionId: state.sessionId,
       mode: 'queue',
       content: [{ type: 'text', text: buildPrompt(text, state.mode) }],
     };
     try {
       await sc.prompt(request, new AbortController().signal);
+      if (state.external) state.ownsTurn = true;
       timing.promptAt = Date.now();
     } catch (error) {
+      pendingRpcId = '';
+      releaseCompanionScope();
       state.phase = 'error';
       state.error = truncate(error instanceof Error ? error.message : String(error), 500);
       state.updatedAt = Date.now();
@@ -646,7 +745,7 @@ function registerCompanion(ctx, options) {
               sendJson(response, 400, { ok: false, code: 'bad_mode', message: '未知的伴随模式' }); return;
             }
             try {
-              await ask(text, body.mode);
+              await ask(text, body.mode, typeof body.sessionId === 'string' ? body.sessionId.trim() : '');
               sendJson(response, 200, snapshot());
             } catch (error) {
               const code = typeof error?.code === 'string' && error.code.length > 0 ? error.code : 'prompt_failed';
@@ -706,6 +805,8 @@ module.exports = {
   gateDecision,
   classifyBusyUtterance,
   modeInstruction,
+  companionScopeText,
+  bindCompanionScope,
   buildPrompt,
   extractAssistantText,
   supportsFastReasoningEffort,

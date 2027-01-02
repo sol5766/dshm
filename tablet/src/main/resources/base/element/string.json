@@ -30,6 +30,10 @@
       "value": "DSHM端侧 A2A 智能体服务"
     },
     {
+      "name": "agent_ui_ext_desc",
+      "value": "DSHM端侧智能体界面服务"
+    },
+    {
       "name": "perm_internet_reason",
       "value": "连接你指定的DSHM Host（本机或局域网/隧道地址）以收发会话与事件"
     },
@@ -304,6 +308,10 @@
     {
       "name": "shortcut_task_status",
       "value": "任务状态"
+    },
+    {
+      "name": "shortcut_companion",
+      "value": "MOSS伴随"
     },
     {
       "name": "shortcut_recovery_mode",

@@ -21,6 +21,18 @@ export class NoiseIkSession {
         const initiator = options.role === 'initiator';
         const encryptChaChaPoly = options.encryptChaChaPoly ?? defaultNodeChaChaEncryptor();
         const decryptChaChaPoly = options.decryptChaChaPoly ?? defaultNodeChaChaDecryptor();
+        const rng = options.random ?? randomBytes;
+        const provider = options.x25519;
+        // Keep Noise in charge of the transcript. The optional clatterjs hook only
+        // replaces scalar multiplication, including generation of the ephemeral public key.
+        const dh = provider && ((secret, peer) => {
+            const result = provider(secret, peer);
+            if (!(result instanceof Uint8Array) || result.byteLength !== 32 || constantTimeEqual(result, new Uint8Array(32))) {
+                throw new NoiseSessionError('INVALID_DH_OUTPUT', 'Invalid X25519 output.');
+            }
+            return result;
+        });
+        const ephemeral = dh ? rng(32) : undefined;
         this.handshake = new NqHandshake(noiseIk(), {
             prologue: Uint8Array.from(options.prologue),
             initiator,
@@ -55,7 +67,11 @@ export class NoiseIkSession {
                 } : {}),
             } : chachaPoly,
             hash: sha256H,
-            rng: options.random ?? randomBytes,
+            rng,
+            ...(dh && ephemeral ? {
+                dh,
+                e: { secretKey: ephemeral, publicKey: dh(ephemeral, Uint8Array.of(9, ...new Uint8Array(31))) },
+            } : {}),
         });
         if (this.handshake.getName() !== NOISE_IK_PROTOCOL) {
             throw new NoiseSessionError('NOISE_SUITE_MISMATCH', 'The Noise provider selected an unexpected cipher suite.');

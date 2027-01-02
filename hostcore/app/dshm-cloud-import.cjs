@@ -8,8 +8,9 @@
  *           写到 `$DSH_HOME/sessions/<projectKey(cwd)>/<encodeSegment(sessionId)>/session[.vN].jsonl.zstd`；
  *   · 附件 / 技能：内容寻址/相对路径落位；目标已存在同内容跳过，不同内容**绝不覆盖**；
  *   · 技能按平台形态过滤（metadata.deviceForm 与本机不一致则跳过）；
- *   · 工作区：合并 `$DSH_HOME/storages/workspace.json`（新增记录、追加会话 ID、合并归档/置顶），
- *           写前备份、写失败回滚；成功后提示冷重启。
+ *   · 工作区：按官方 DSH workspace v3 结构合并 `$DSH_HOME/storages/workspace.json`
+ *           （workspace 记录 + environments 目录记录；兼容旧 v2 并升级；追加会话 ID、
+ *           合并归档/置顶），写前备份、写失败回滚；成功后提示冷重启。
  *
  * 纪律：只新增/跳过/拒绝，从不删除或覆盖用户已有文件；所有路径做穿越/排除面校验；
  * 与 `dshm-boot-rescue` 插件无关（不 require、不共享任何模块）。
@@ -283,6 +284,158 @@ function safeTitle(raw) {
 
 /* ────────────────────────── 工作区注册表合并 ────────────────────────── */
 
+function isRecordObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 兼容官方 workspace v3（目录在 environments）与旧版 v2（记录直接带 path）。 */
+function workspacePathOfRecord(record, environments) {
+  if (!isRecordObject(record)) return '';
+  if (typeof record.path === 'string' && record.path.length > 0) return record.path;
+  const envId = record.defaultEnvironmentId;
+  if (typeof envId !== 'string' || envId.length === 0 || !isRecordObject(environments)) return '';
+  const env = environments[envId];
+  if (!isRecordObject(env) || !Array.isArray(env.resources)) return '';
+  for (const resource of env.resources) {
+    if (isRecordObject(resource) && typeof resource.path === 'string' && resource.path.length > 0
+      && (resource.kind === undefined || resource.kind === 'dir')) {
+      return resource.path;
+    }
+  }
+  return '';
+}
+
+/** 路径 → 本机工作区 ID（与 SyncPlanner.workspaceIdOf(projectKey(path)) 逐字同款）。 */
+function workspaceIdOfPath(targetPath) {
+  const pk = projectKey(targetPath);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < pk.length; i += 1) {
+    h ^= pk.charCodeAt(i);
+    h = (h + ((h << 1) + (h << 4) + (h << 7) + (h << 8) + (h << 24))) >>> 0;
+  }
+  return `ws-${h.toString(16).padStart(8, '0')}`;
+}
+
+function nonEmptyDir(dir) {
+  try {
+    if (!fs.statSync(dir).isDirectory()) return false;
+    return fs.readdirSync(dir).length > 0;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** dshm-boot-rescue 重映射后的工作区目录（Download/<包名>/dshm-backup-restored/<name>）。 */
+function restoredWorkspaceCandidates(publicDownload) {
+  const base = String(publicDownload || '').trim();
+  if (!base) return [];
+  const root = path.join(base, 'dshm-backup-restored');
+  try {
+    return fs.readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(root, entry.name))
+      .filter((dir) => nonEmptyDir(dir));
+  } catch (_) {
+    return [];
+  }
+}
+
+/**
+ * 旧版恢复（boot-rescue 把工作区落到 Download/.../dshm-backup-restored/<name>）后，
+ * 云端拉取又按 wsId 在 imported-workspaces/<wsId> 建了空目录。若注册表里该 workspace
+ * 的 id 正好等于某个恢复目录的路径哈希（恢复上传后确实如此），且 imported 目录为空，
+ * 就把 environment 路径修回有文件的恢复目录。只做唯一精确匹配，歧义则不动。
+ * @returns {{changed: boolean, repaired: string[]}}
+ */
+function repairRestoredWorkspacePaths(options) {
+  const opts = options || {};
+  const home = String(opts.home || '');
+  const publicDownload = String(opts.publicDownload || '');
+  const diag = typeof opts.diag === 'function' ? opts.diag : () => {};
+  const result = { changed: false, repaired: [] };
+  if (!home || !publicDownload) return result;
+  const importedRoot = path.join(home, 'imported-workspaces');
+  const candidates = restoredWorkspaceCandidates(publicDownload);
+  if (candidates.length === 0) return result;
+  const loaded = loadWorkspaceRegistry(home);
+  if (!loaded.exists) return result;
+  const reg = loaded.registry;
+  const table = reg.tables.workspaces;
+  const environments = reg.tables.environments;
+  const nowIso = new Date().toISOString();
+  for (const id of Object.keys(table)) {
+    const record = table[id];
+    if (!isRecordObject(record)) continue;
+    const oldPath = workspacePathOfRecord(record, environments);
+    if (typeof oldPath !== 'string' || oldPath.length === 0) continue;
+    if (!oldPath.startsWith(importedRoot + path.sep)) continue;
+    if (nonEmptyDir(oldPath)) continue;
+    /* 云端导入记录可能保留随机 UUID 作为 workspace id，而目录名/title 是 ws-<hash>；
+     * 优先用 id 匹配，其次用 imported-workspaces/<ws-hash> 的末段匹配。 */
+    const baseSegment = path.basename(oldPath);
+    const wsKey = /^ws-[0-9a-f]{8}$/.test(id) ? id
+      : (/^ws-[0-9a-f]{8}$/.test(baseSegment) ? baseSegment
+        : (/^ws-[0-9a-f]{8}$/.test(String(record.title || '')) ? String(record.title) : ''));
+    if (!wsKey) continue;
+    const matches = candidates.filter((dir) => workspaceIdOfPath(dir) === wsKey);
+    if (matches.length !== 1) continue;
+    const target = matches[0];
+    let updated = false;
+    const env = isRecordObject(environments[record.defaultEnvironmentId])
+      ? environments[record.defaultEnvironmentId] : null;
+    if (env && Array.isArray(env.resources)) {
+      const resource = env.resources.find((item) => isRecordObject(item)
+        && item.path === oldPath && (item.kind === undefined || item.kind === 'dir'))
+        || env.resources.find((item) => isRecordObject(item)
+          && typeof item.path === 'string' && (item.kind === undefined || item.kind === 'dir'));
+      if (resource) {
+        resource.path = target;
+        updated = true;
+      }
+    } else if (typeof record.path === 'string' && record.path === oldPath) {
+      record.path = target;
+      updated = true;
+    }
+    if (!updated) continue;
+    record.updatedAt = nowIso;
+    result.repaired.push(`${id}: ${oldPath} -> ${target}`);
+    diag(`云同步恢复：工作区 ${id} 路径修正为恢复目录 ${target}`);
+  }
+  if (result.repaired.length > 0) {
+    try {
+      fs.writeFileSync(loaded.regPath + '.pre-restored-path-repair', loaded.originalText, 'utf8');
+    } catch (_) { /* best-effort 备份 */ }
+    writeFileAtomic(loaded.regPath, JSON.stringify(reg, null, 2) + '\n');
+    result.changed = true;
+  }
+  return result;
+}
+
+/** 云端工作区 cwd 映射到 imported-workspaces/<wsId> 时，若本机存在同名哈希恢复目录则改指恢复目录。 */
+function resolveRestoredCwd(home, publicDownload, wsId, cwd) {
+  const importedRoot = path.join(home, 'imported-workspaces');
+  if (!cwd.startsWith(importedRoot + path.sep)) return cwd;
+  const rel = cwd.slice(importedRoot.length + 1);
+  if (rel.includes(path.sep) || rel !== wsId) return cwd;
+  const matches = restoredWorkspaceCandidates(publicDownload).filter((dir) => workspaceIdOfPath(dir) === wsId);
+  return matches.length === 1 ? matches[0] : cwd;
+}
+
+function uniqueEnvironmentId(environments) {
+  for (let i = 0; i < 32; i += 1) {
+    const candidate = `env-${crypto.randomUUID()}`;
+    if (!Object.prototype.hasOwnProperty.call(environments, candidate)) return candidate;
+  }
+  return `env-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+}
+
+/**
+ * 读取并规范化工作区注册表到官方 v3 形状：
+ *   { unit:{name:'workspace',version:3},
+ *     global:{...}, tables:{ workspaces:{...}, environments:{...} } }
+ * 旧版 v2 记录（带 path）会补建对应 environment 并升级成 defaultEnvironmentId 形态，
+ * 避免把 v2 记录直接混写进 v3 文件或生成缺 unit 头的非法文件。
+ */
 function loadWorkspaceRegistry(home) {
   const regPath = path.join(home, 'storages', 'workspace.json');
   let exists = false;
@@ -293,6 +446,7 @@ function loadWorkspaceRegistry(home) {
   } catch (_) {
     exists = false;
   }
+  const nowIso = new Date().toISOString();
   let registry;
   if (exists) {
     let parsed;
@@ -301,22 +455,55 @@ function loadWorkspaceRegistry(home) {
     } catch (e) {
       throw new Error('workspace.json 不是合法 JSON，拒绝写入');
     }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('workspace.json 顶层非法');
-    if (!parsed.tables || typeof parsed.tables !== 'object') parsed.tables = {};
-    if (!parsed.tables.workspaces || typeof parsed.tables.workspaces !== 'object') parsed.tables.workspaces = {};
-    if (!parsed.global || typeof parsed.global !== 'object') parsed.global = {};
+    if (!isRecordObject(parsed)) throw new Error('workspace.json 顶层非法');
+    if (!isRecordObject(parsed.tables)) parsed.tables = {};
+    if (!isRecordObject(parsed.tables.workspaces)) parsed.tables.workspaces = {};
+    if (!isRecordObject(parsed.tables.environments)) parsed.tables.environments = {};
+    if (!isRecordObject(parsed.global)) parsed.global = {};
     if (!Array.isArray(parsed.global.workspaceIds)) parsed.global.workspaceIds = [];
     if (!Array.isArray(parsed.global.archivedSessionIds)) parsed.global.archivedSessionIds = [];
     if (!Array.isArray(parsed.global.pinnedSessionIds)) parsed.global.pinnedSessionIds = [];
     if (typeof parsed.global.initialized !== 'boolean') parsed.global.initialized = true;
-    if (typeof parsed.version !== 'number') parsed.version = 2;
     registry = parsed;
   } else {
     registry = {
-      version: 2,
+      unit: { name: 'workspace', version: 3 },
       global: { initialized: true, workspaceIds: [], archivedSessionIds: [], pinnedSessionIds: [] },
-      tables: { workspaces: {} },
+      tables: { workspaces: {}, environments: {} },
     };
+  }
+  /* 统一升级为 v3（官方 storageDomain 接受兼容 v2，但写入端不再产生旧结构）。 */
+  registry.unit = { name: 'workspace', version: 3 };
+  delete registry.version;
+  const environments = registry.tables.environments;
+  const table = registry.tables.workspaces;
+  for (const id of Object.keys(table)) {
+    const rec = table[id];
+    if (!isRecordObject(rec)) continue;
+    if (!Array.isArray(rec.sessionIds)) rec.sessionIds = [];
+    if (typeof rec.title !== 'string') rec.title = '';
+    if (typeof rec.createdAt !== 'string') rec.createdAt = nowIso;
+    if (typeof rec.updatedAt !== 'string') rec.updatedAt = nowIso;
+    const envOk = typeof rec.defaultEnvironmentId === 'string'
+      && rec.defaultEnvironmentId.length > 0
+      && isRecordObject(environments[rec.defaultEnvironmentId])
+      && workspacePathOfRecord(rec, environments).length > 0;
+    if (envOk) continue;
+    if (typeof rec.path === 'string' && rec.path.length > 0) {
+      const envId = uniqueEnvironmentId(environments);
+      environments[envId] = {
+        resources: [{ kind: 'dir', path: rec.path }],
+        createdAt: rec.createdAt,
+        updatedAt: rec.updatedAt,
+      };
+      table[id] = {
+        title: rec.title,
+        defaultEnvironmentId: envId,
+        sessionIds: rec.sessionIds,
+        createdAt: rec.createdAt,
+        updatedAt: rec.updatedAt,
+      };
+    }
   }
   return { regPath, exists, originalText, registry };
 }
@@ -355,6 +542,7 @@ function executeCloudImport(options) {
   const wsInputList = Array.isArray(body.workspaces) ? body.workspaces : [];
   if (items.length > MAX_ITEMS) throw new Error('导入条目超过上限');
   const localForm = normalizeDeviceForm(options.deviceForm || process.env.DSHM_DEVICE_FORM || '');
+  const publicDownload = String(options.publicDownload || process.env.DSHM_PUBLIC_DOWNLOAD || '');
   const outcomes = [];
   let needsRestart = false;
 
@@ -363,7 +551,8 @@ function executeCloudImport(options) {
   for (const raw of wsInputList) {
     if (!raw || typeof raw !== 'object') continue;
     const wsId = String(raw.workspaceId || '');
-    const cwd = String(raw.cwd || '');
+    let cwd = String(raw.cwd || '');
+    cwd = resolveRestoredCwd(home, publicDownload, wsId, cwd);
     if (!wsId || !isAbsolutePosix(cwd)) {
       if (wsId) workspaces.set(wsId, { workspaceId: wsId, ok: false, reason: '目标目录非法', cwd: '', title: '' });
       continue;
@@ -515,6 +704,7 @@ function executeCloudImport(options) {
       const loaded = loadWorkspaceRegistry(home);
       const reg = loaded.registry;
       const table = reg.tables.workspaces;
+      const environments = reg.tables.environments;
       const global = reg.global;
       const nowIso = new Date().toISOString();
       let changed = false;
@@ -530,22 +720,30 @@ function executeCloudImport(options) {
         for (const id of ws.importedSessionIds) {
           if (!ordered.includes(id)) ordered.push(id);
         }
-        /* 在本机找到同 path 的记录（或同 wsId 记录） */
+        /* 在本机找到同目录的记录（v3 从 environments 解析路径，v2 兼容 path） */
         let recordId = '';
         for (const id of Object.keys(table)) {
-          const rec = table[id];
-          if (rec && rec.path === ws.cwd) { recordId = id; break; }
+          if (workspacePathOfRecord(table[id], environments) === ws.cwd) { recordId = id; break; }
         }
-        if (!recordId && table[ws.workspaceId] && table[ws.workspaceId].path === ws.cwd) recordId = ws.workspaceId;
+        if (!recordId && isRecordObject(table[ws.workspaceId])
+          && workspacePathOfRecord(table[ws.workspaceId], environments) === ws.cwd) {
+          recordId = ws.workspaceId;
+        }
         if (!recordId) {
-          /* 选一个不冲突的 id */
+          /* 选一个不冲突的 id，并按官方 v3 同时建 workspace + environment 记录 */
           let candidate = ws.workspaceId;
           let n = 2;
           while (Object.prototype.hasOwnProperty.call(table, candidate)) candidate = `${ws.workspaceId}-${n++}`;
           recordId = candidate;
+          const envId = uniqueEnvironmentId(environments);
+          environments[envId] = {
+            resources: [{ kind: 'dir', path: ws.cwd }],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
           table[recordId] = {
-            path: ws.cwd,
             title: ws.title || path.basename(ws.cwd),
+            defaultEnvironmentId: envId,
             sessionIds: [],
             createdAt: nowIso,
             updatedAt: nowIso,
@@ -561,7 +759,6 @@ function executeCloudImport(options) {
         }
         if (rec.sessionIds.length !== beforeSessions) { rec.updatedAt = nowIso; changed = true; }
         if (ws.title && rec.title !== ws.title) { rec.title = ws.title; changed = true; }
-        if (rec.path !== ws.cwd) { rec.path = ws.cwd; changed = true; }
         if (!global.workspaceIds.includes(recordId)) { global.workspaceIds.push(recordId); changed = true; }
         const archived = Array.isArray(ws.meta.archived) ? ws.meta.archived.filter((x) => typeof x === 'string') : [];
         for (const id of archived) {
@@ -723,6 +920,9 @@ module.exports = {
   rewriteSessionHeader,
   executeCloudImport,
   registerCloudImport,
+  repairRestoredWorkspacePaths,
+  resolveRestoredCwd,
+  workspaceIdOfPath,
   normalizeDeviceForm,
   MAX_BODY_BYTES,
 };

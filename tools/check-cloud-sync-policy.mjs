@@ -3,9 +3,10 @@
  * 门禁：云同步的**产品口径**不许被改回去。
  *
  * ① **不默认登录**：登录必须先弹确认框，用户点"登录"后才可拉起华为账号登录/授权页。
- *    entry / phone 两个壳的 `WebApp.ets` 都必须有 `confirmCloudLogin()`，
- *    且其内部是 `showAlertDialog` + 「取消 / 登录」两个按钮；确认文案须说明系统登录页与返回应用，
+ *    三端共享的 `HuaweiAccountCenter` 统一承担 `confirmSignIn()` / `signIn()`；
+ *    其内部必须是 `showAlertDialog` + 「取消 / 登录」两个按钮；确认文案须说明系统登录页与返回应用，
  *    Account Kit 请求必须使用 `forceLogin=true` 并校验 state，用户取消不得按登录失败提示。
+ *    三端壳不得再各自保留 `confirmCloudLogin()` 或直接调用 `silentSignIn()`。
  *
  * ② **恢复不覆盖本机**：`ImportRunner` 遇到目标已存在时必须
  *    "同内容幂等跳过 / 不同内容拒绝覆盖"，即"合并、按会话去重、保留本机"。
@@ -39,10 +40,10 @@ import { fileURLToPath } from 'node:url';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SHELLS = [
   'entry/src/main/ets/pages/WebApp.ets',
+  'tablet/src/main/ets/pages/WebApp.ets',
   'phone/src/main/ets/pages/WebApp.ets',
-  /* 2026-11-12：pc 独立壳已于 2026-11-08 并入 entry（tablet+2in1），不再存在 pc/ 目录；
-     留在这里会让本门禁 ENOENT 崩溃、整条云同步口径失去判据。 */
 ];
+const CENTER = 'platform/src/main/ets/account/HuaweiAccountCenter.ets';
 const IMPORT = 'platform/src/main/ets/sync/ImportRunner.ets';
 const ENGINE = 'platform/src/main/ets/sync/SyncEngine.ets';
 const STATE = 'platform/src/main/ets/sync/SyncState.ets';
@@ -52,18 +53,18 @@ const STORE = 'platform/src/main/ets/sync/SyncStore.ets';
 const CONTRACT = 'platform/src/main/ets/sync/SyncContract.ets';
 const REMOTE_PANEL = 'hostcore/plugins/dshm-remote-pc-entry/lib/client.js';
 const UI_FILES = [PANEL, REMOTE_PANEL];
-const ALL = [...SHELLS, IMPORT, ENGINE, STATE, ACCOUNT, STORE, CONTRACT, ...UI_FILES];
+const ALL = [...SHELLS, CENTER, IMPORT, ENGINE, STATE, ACCOUNT, STORE, CONTRACT, ...UI_FILES];
 
-function judgeShell(rel, src) {
+function judgeCenter(rel, src) {
   const out = [];
-  const tag = rel.split('/')[0];
-  const at = src.indexOf('private confirmCloudLogin(');
+  const tag = 'HuaweiAccountCenter';
+  const at = src.indexOf('static confirmSignIn(');
   if (at < 0) {
-    out.push(`[${tag}] 缺 confirmCloudLogin()：登录必须在用户点击后弹确认框`);
+    out.push(`[${tag}] 缺 confirmSignIn()：登录必须在用户点击后弹确认框`);
     return out;
   }
   const body = src.slice(at, at + 1800);
-  if (!/showAlertDialog\s*\(/.test(body)) out.push(`[${tag}] confirmCloudLogin 没有弹确认框`);
+  if (!/showAlertDialog\s*\(/.test(body)) out.push(`[${tag}] confirmSignIn 没有弹确认框`);
   if (!/'取消'/.test(body)) out.push(`[${tag}] 确认框缺「取消」按钮（用户必须能反悔）`);
   if (!/'登录'/.test(body)) out.push(`[${tag}] 确认框缺「登录」按钮`);
   /* ⑥ 文案如实：旧承诺与 docs/378 的实际行为矛盾 */
@@ -83,6 +84,21 @@ function judgeShell(rel, src) {
   }
   if (!/SyncEngine\.adoptAccountLabel\s*\(/.test(src)) {
     out.push(`[${tag}] 未把账号展示名回填 SyncEngine`);
+  }
+  return out;
+}
+
+function judgeShell(rel, src) {
+  const out = [];
+  const tag = rel.split('/')[0];
+  for (const needed of ['HuaweiAccountCenter.openPanel(', 'HuaweiAccountCenter.stateJson(',
+    'HuaweiAccountCenter.dispatchCloudAction(', 'HuaweiAccountCenter.attach(']) {
+    if (!src.includes(needed)) out.push(`[${tag}] 未委托共享账号中心：${needed}`);
+  }
+  /* 三端壳不得保留分立登录/确认流程或自建面板状态 */
+  for (const stale of ['private confirmCloudLogin(', 'silentSignIn(', 'confirmCloudLogin(',
+    '@State cloudSyncOpen', '@State huaweiAccountOpen', 'cloudSyncAutoLogin']) {
+    if (src.includes(stale)) out.push(`[${tag}] 仍有分立账号/云同步调度残留：${stale}`);
   }
   return out;
 }
@@ -122,23 +138,18 @@ function judgeState(src) {
 function judgePanelLogin(src) {
   const out = [];
   const at = src.indexOf('private confirmSignIn(): void {');
-  const body = at < 0 ? '' : src.slice(at, at + 1400);
-  if (at < 0 || !/showAlertDialog\s*\(/.test(body) || !/value: '取消'/.test(body)
-    || !/value: '登录'/.test(body) || !/系统会打开华为账号登录\/授权页面/.test(body)
-    || !/返回本应用/.test(body)) {
-    out.push('[CloudSyncSettings] 原生登录入口缺少交互式告知与可取消确认框');
+  const body = at < 0 ? '' : src.slice(at, at + 900);
+  if (at < 0 || !body.includes('HuaweiAccountCenter.confirmSignIn(this.getUIContext()')) {
+    out.push('[CloudSyncSettings] 原生登录入口未委托共享账号中心确认框');
   }
   if (!/onLogin:\s*\(\): void => \{\s*this\.confirmSignIn\(\);/.test(src)) {
     out.push('[CloudSyncSettings] 原生登录按钮绕过确认框');
   }
-  if (!/result\.kind !== SilentSignInKind\.CANCELED/.test(src)) {
-    out.push('[CloudSyncSettings] 原生面板没有静默处理用户取消');
+  if (src.includes('silentSignIn(') || src.includes('SyncEngine.adoptLogin(')) {
+    out.push('[CloudSyncSettings] 原生面板仍自行实现登录流程');
   }
-  const appearAt = src.indexOf('aboutToAppear(): void {');
-  const appearEnd = appearAt < 0 ? -1 : src.indexOf('\n  }', appearAt);
-  const appearBody = appearAt < 0 || appearEnd < 0 ? '' : src.slice(appearAt, appearEnd);
-  if (appearBody.includes('this.signIn();') || !appearBody.includes('this.confirmSignIn();')) {
-    out.push('[CloudSyncSettings] autoLogin 信号绕过交互确认框');
+  if (/autoLogin\s*:/.test(src)) {
+    out.push('[CloudSyncSettings] 仍保留废弃 autoLogin 信号');
   }
   return out;
 }
@@ -251,6 +262,7 @@ function judgeContract(src) {
 
 function judgeFile(rel, src) {
   if (SHELLS.includes(rel)) return judgeShell(rel, src);
+  if (rel === CENTER) return judgeCenter(rel, src);
   if (rel === PANEL) return [...judgePanelLogin(src), ...judgeUi(rel, src)];
   if (rel === IMPORT) return judgeImport(src);
   if (rel === ENGINE) return judgeEngine(src);
@@ -285,27 +297,27 @@ console.log(`  基线：${problems.length} 处问题（应为 0）`);
 for (const p of problems) console.log(`     · ${p}`);
 
 const arms = [
-  ['entry 去掉确认框（改成启动即登录）', SHELLS[0],
-    (s) => s.replace('private confirmCloudLogin(', 'private confirmCloudLoginRemoved(')],
-  ['entry 去掉「取消」按钮（用户无法反悔）', SHELLS[0],
+  ['共享中心去掉确认框（改成启动即登录）', CENTER,
+    (s) => s.replace('static confirmSignIn(', 'static confirmSignInRemoved(')],
+  ['共享中心去掉「取消」按钮（用户无法反悔）', CENTER,
     (s) => {
-      const at = s.indexOf('private confirmCloudLogin(');
+      const at = s.indexOf('static confirmSignIn(');
       return s.slice(0, at) + s.slice(at).replace("value: '取消'", "value: '关闭'");
     }],
   ['ImportRunner 把"拒绝覆盖"改成"覆盖"', IMPORT,
     (s) => s.replace("derive(base, UnitOutcome.FAILED, '本机已有内容不同的文件（不覆盖）'",
       "derive(base, UnitOutcome.OK, '覆盖本机文件'")],
-  ['确认框恢复「不获取资料」的旧承诺（说谎）', SHELLS[0],
+  ['确认框恢复「不获取资料」的旧承诺（说谎）', CENTER,
     (s) => s.replace('应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；',
       '本应用不会获取头像、昵称等资料；')],
   ['原生面板把账号显示退回 ****abcd', PANEL,
     (s) => s.replace('`华为账号 ${this.engineState.accountLabel}`',
       '`华为账号 ${this.engineState.maskedUnionId}`')],
-  ['原生面板 autoLogin 绕过确认框', PANEL,
-    (s) => {
-      const at = s.indexOf('aboutToAppear(): void {');
-      return s.slice(0, at) + s.slice(at).replace('this.confirmSignIn();', 'this.signIn();');
-    }],
+  ['原生面板仍自行实现登录', PANEL,
+    (s) => s.replace(/HuaweiAccountCenter\.confirmSignIn\(/g, 'this.signIn(')],
+  ['壳恢复分立登录确认框', SHELLS[0],
+    (s) => s.replace('private openHuaweiAccountPanel(): string {',
+      "private confirmCloudLogin(): void {}\n\n  private openHuaweiAccountPanel(): string {")],
   ['网页面板把账号显示退回 ****abcd', REMOTE_PANEL,
     (s) => s.replace("'华为账号 ' + (state.accountLabel || '已登录')",
       "'华为账号 ' + state.maskedUnionId")],
@@ -315,7 +327,7 @@ const arms = [
     (s) => s.replace('request.forceLogin = true;', 'request.forceLogin = false;')],
   ['华为登录删除响应 state 校验', ACCOUNT,
     (s) => s.replace('if (returnedState !== String(request.state)) {', 'if (returnedState === String(request.state)) {')],
-  ['entry 确认框隐去登录页返回路径', SHELLS[0],
+  ['共享中心确认框隐去登录页返回路径', CENTER,
     (s) => s.replace('完成后返回本应用。', '完成后继续。')],
   ['HuaweiCloud 顺手取 authorizationCode', ACCOUNT,
     (s) => s.replace("request.scopes = ['profile'];", "request.scopes = ['profile'];\n    request.permissions = ['serviceauthcode'];")],

@@ -26,9 +26,14 @@ export class HarnessAlphaClient {
     latestAppliedSessionListSeqByFilter = new Map();
     settledSessionLists = new Map();
     pendingSessionLists = new Map();
+    refreshAfterEventsRestart = false;
     eventClientId;
     eventHostHome;
     hasLoadedSessionList = false;
+    /** Local notification. The follow guard is for matching the active view only. */
+    onStreamEnd;
+    /** A live follow can still deliver its durable result while a snapshot repair is pending. */
+    onAssistantGap;
     constructor(core, host = {}, onFrame, compactionPersistence, 
     /** Large detail projection owned by the active view, never by the catalog cache. */
     followOnlyProjection) {
@@ -39,13 +44,13 @@ export class HarnessAlphaClient {
         this.gateway = new RemoteTypertGateway(core);
         this.questions = new HarnessQuestions(this.gateway, (id, outcome) => this.respondEvent(id, outcome), frame => this.emitFrame(frame));
     }
-    start() {
-        if (this.events === undefined) {
+    start(only) {
+        if (only !== 'control' && this.events === undefined) {
             const handle = { controller: new AbortController() };
             this.events = handle;
             void this.pumpEvents(handle).catch(error => this.emitStreamFailure(handle, this.events, error));
         }
-        if (this.control === undefined) {
+        if (only !== 'events' && this.control === undefined) {
             const handle = { controller: new AbortController() };
             this.control = handle;
             void this.pumpControl(handle).catch(error => this.emitStreamFailure(handle, this.control, error));
@@ -54,6 +59,7 @@ export class HarnessAlphaClient {
     async close(notifyRemote = true) {
         this.invalidateSessionListInFlight();
         ++this.followGeneration;
+        this.followCursors.clear();
         this.questions.close(notifyRemote);
         const follow = this.sessionFollow;
         const events = this.events;
@@ -581,6 +587,8 @@ export class HarnessAlphaClient {
         }
         if (cursor !== undefined)
             this.followCursors.set(sessionId, cursor);
+        else
+            this.followCursors.delete(sessionId);
         handle.durableCursor = cursor ?? -1;
         handle.transientInGap = 0;
         if (this.host.sessionFormat === 3) {
@@ -904,7 +912,21 @@ export class HarnessAlphaClient {
     }
     async respondApproval(frameRpcId, sessionId, approvalId, outcome) {
         const eventId = this.pendingEvents.has(frameRpcId) ? frameRpcId : approvalId;
-        await this.respondEvent(eventId, { kind: 'result', value: outcome });
+        const pending = this.pendingEvents.get(eventId);
+        if (pending?.event !== 'approval/request' || pending.sessionId !== sessionId || pending.answering) {
+            throw new RemoteGatewayError('PERMISSION_NOT_PENDING', 'That approval is no longer pending.');
+        }
+        pending.answering = true;
+        try {
+            await this.respondEvent(eventId, { kind: 'result', value: outcome });
+        }
+        catch (error) {
+            if (this.pendingEvents.get(eventId) === pending)
+                this.cancelRemoteEvent(eventId);
+            throw error;
+        }
+        if (this.pendingEvents.get(eventId) !== pending)
+            return;
         this.pendingEvents.delete(eventId);
         this.emitFrame({
             rpcId: '',
@@ -972,12 +994,14 @@ export class HarnessAlphaClient {
                 if (this.events === handle) {
                     this.events = undefined;
                     if (!handle.controller.signal.aborted) {
+                        this.reportStreamEnd('events', 'completed');
                         this.emitFrame({ rpcId: '', payload: { type: 'stream/closed', reason: 'completed' } });
                     }
                 }
                 return;
             }
-            this.routeEventFrame(next.value);
+            if (this.events === handle && !handle.controller.signal.aborted)
+                this.routeEventFrame(next.value);
         }
     }
     async pumpControl(handle) {
@@ -991,22 +1015,30 @@ export class HarnessAlphaClient {
                 if (this.control === handle) {
                     this.control = undefined;
                     if (!handle.controller.signal.aborted) {
+                        this.reportStreamEnd('control', 'completed');
                         this.emitFrame({ rpcId: '', payload: { type: 'stream/closed', reason: 'completed' } });
                     }
                 }
                 return;
             }
-            this.routeControlFrame(next.value);
+            if (this.control === handle && !handle.controller.signal.aborted)
+                this.routeControlFrame(next.value);
         }
     }
     async pumpSessionFollow(handle, iterator) {
+        // This follow owns its own cut. A re-open after rollback can have a lower
+        // cursor; a replay from within the snapshot must not restore removed rows.
+        const snapshotCursor = handle.durableCursor;
         while (this.sessionFollow === handle) {
             const next = await iterator.next();
             if (this.sessionFollow !== handle || handle.controller.signal.aborted)
                 return;
-            if (next.done)
+            if (next.done) {
+                this.sessionFollow = undefined;
+                this.reportStreamEnd('follow', 'completed', undefined, handle);
                 return;
-            for (const entry of this.entriesFromSessionFollow(handle, next.value)) {
+            }
+            for (const entry of this.entriesFromSessionFollow(handle, next.value, snapshotCursor)) {
                 this.emitFrame({
                     rpcId: '',
                     payload: {
@@ -1019,10 +1051,15 @@ export class HarnessAlphaClient {
             }
         }
     }
-    entriesFromSessionFollow(handle, value) {
+    entriesFromSessionFollow(handle, value, snapshotCursor) {
         if (this.host.sessionFormat !== 3 || !isRecord(value) || value.type !== 'assistant-stream') {
-            const entries = entriesFromFollowValue(value);
+            const entries = entriesFromFollowValue(value).filter(entry => entry.event.seq > snapshotCursor);
             for (const entry of entries) {
+                const attempt = handle.assistant;
+                if (attempt && entry.event.type === 'assistant/message'
+                    && entry.event.data.turn === attempt.turn && entry.event.data.step === attempt.step) {
+                    handle.assistant = undefined;
+                }
                 handle.durableCursor = Math.max(handle.durableCursor, entry.event.seq);
                 handle.transientInGap = 0;
             }
@@ -1055,11 +1092,26 @@ export class HarnessAlphaClient {
         }
         if (frame.type !== 'chunk' || attempt === undefined
             || frame.attemptId !== attempt.attemptId
-            || frame.index !== attempt.nextIndex
+            || typeof frame.index !== 'number' || !Number.isSafeInteger(frame.index) || frame.index < attempt.nextIndex
             || typeof frame.time !== 'number'
             || !isRecord(frame.chunk))
             return [];
+        if (frame.index > attempt.nextIndex) {
+            // A skipped delta cannot be appended out of order. Coalesce the entire
+            // missing range until it is covered by a snapshot or contiguous frames.
+            if (attempt.gap) {
+                attempt.gap.through = Math.max(attempt.gap.through, frame.index);
+                return [];
+            }
+            const gap = { through: frame.index };
+            attempt.gap = gap;
+            this.onAssistantGap?.(handle.sessionId, id => this.sessionFollow === handle
+                && id === handle.sessionId && handle.assistant === attempt && attempt.gap === gap);
+            return [];
+        }
         attempt.nextIndex += 1;
+        if (attempt.gap && attempt.nextIndex > attempt.gap.through)
+            attempt.gap = undefined;
         handle.transientInGap += 1;
         return [{
                 event: {
@@ -1077,6 +1129,11 @@ export class HarnessAlphaClient {
             this.eventClientId = typeof value.clientId === 'string' ? value.clientId : undefined;
             const host = isRecord(value.host) ? value.host : undefined;
             this.eventHostHome = typeof host?.home === 'string' ? host.home : undefined;
+            if (this.refreshAfterEventsRestart) {
+                this.refreshAfterEventsRestart = false;
+                this.invalidateSessionListInFlight();
+                this.emitCatalogChanged('events-restarted');
+            }
             return;
         }
         if (value.type === 'emit' && typeof value.event === 'string' && Array.isArray(value.args)) {
@@ -1376,7 +1433,32 @@ export class HarnessAlphaClient {
             payload: { type: 'session/projection', sessionId, key, value: projectedValue, ...(seq === undefined ? {} : { seq }) },
         });
     }
+    reportStreamEnd(stream, outcome, code, handle, retryable) {
+        if (stream === 'events') {
+            // A replacement subscription has a new clientId. Never submit an old
+            // approval or question against that new event client.
+            this.eventClientId = undefined;
+            for (const id of this.pendingEvents.keys())
+                this.cancelRemoteEvent(id);
+            this.questions.detachEvents();
+            this.refreshAfterEventsRestart = true;
+            this.invalidateSessionListInFlight();
+        }
+        try {
+            if (handle || retryable !== undefined) {
+                const generation = this.followGeneration;
+                this.onStreamEnd?.(stream, outcome, code, {
+                    retryable,
+                    matchesFollow: handle && (id => generation === this.followGeneration && id === handle.sessionId),
+                });
+            }
+            else
+                this.onStreamEnd?.(stream, outcome, code);
+        }
+        catch { /* A local observer must not prevent stream/closed delivery. */ }
+    }
     emitStreamFailure(handle, active, error) {
+        const stream = this.events === handle ? 'events' : this.control === handle ? 'control' : 'follow';
         if (this.events === handle)
             this.events = undefined;
         if (this.control === handle)
@@ -1386,6 +1468,9 @@ export class HarnessAlphaClient {
         if (active !== handle || handle.controller.signal.aborted)
             return;
         const failure = this.gateway.failure(error);
+        const retryable = error instanceof Error && 'retryable' in error && typeof error.retryable === 'boolean'
+            ? error.retryable : undefined;
+        this.reportStreamEnd(stream, 'failed', failure.code, stream === 'follow' ? handle : undefined, retryable);
         this.emitFrame({ rpcId: '', payload: { type: 'stream/closed', reason: 'failed', error: failure } });
     }
     emitFrame(frame) {

@@ -56,6 +56,7 @@ const SCREEN_CAPTURE_PERMISSION: Permissions = 'ohos.permission.CUSTOM_SCREEN_CA
 // PC 开发全流程权限：状态只用于诊断/环境检测展示，不参与电脑控制门禁。
 const ALLOW_USE_BM_PERMISSION: Permissions = 'ohos.permission.ALLOW_USE_BM';
 const LOCAL_DEBUG_OTHER_APPS_PERMISSION: Permissions = 'ohos.permission.LOCAL_DEBUG_OTHER_APPS';
+const ACCESS_USER_FULL_DISK_PERMISSION: Permissions = 'ohos.permission.ACCESS_USER_FULL_DISK';
 // 拉起应用时的默认 entry ability（鸿蒙应用约定；可用 launch 参数覆盖）。
 const DEFAULT_LAUNCH_ABILITY: string = 'EntryAbility';
 // 需要显式 EntryAbility 启动的浏览器包：走 launcher home want 会得到不开放 9222 CDP 的实例。
@@ -1723,6 +1724,10 @@ export class ComputerControlService {
       'permission panel: control=%{public}s capture=%{public}s requested=%{public}s',
       `${granted.controlDevice}`, `${granted.screenCapture}`, requested ?? '');
     // 面板上点名哪一项就跳哪一项；旧请求（无 requested）继续按缺失项自动分流。
+    if (requested === 'fullDisk') {
+      this.openFullDiskPermissionSetting(context);
+      return;
+    }
     if (requested === 'screen') {
       this.openAppSettingsPage('screen capture permission');
       return;
@@ -1736,6 +1741,27 @@ export class ComputerControlService {
       return;
     }
     this.openControlPermissionSetting(context);
+  }
+
+  // 全盘文件（manual_settings，入口 HAP 已声明）：优先专用设置页，失败回退应用信息页。
+  private openFullDiskPermissionSetting(context: common.Context): void {
+    const atManager = abilityAccessCtrl.createAtManager();
+    const fallback = (reason: string): void => {
+      hilog.warn(0x0000, TAG, 'openPermissionOnSetting(fullDisk) unavailable: %{public}s', reason);
+      this.openAppSettingsPage('full disk permission (manual_settings)');
+    };
+    try {
+      atManager.openPermissionOnSetting(context, ACCESS_USER_FULL_DISK_PERMISSION)
+        .then((result: abilityAccessCtrl.SelectedResult): void => {
+          hilog.info(0x0000, TAG, 'openPermissionOnSetting(fullDisk) resolved: %{public}s',
+            JSON.stringify(result));
+        })
+        .catch((err: BusinessError): void => {
+          fallback(`code=${err.code}`);
+        });
+    } catch (err) {
+      fallback(JSON.stringify(err));
+    }
   }
 
   // 辅助操作（CONTROL_DEVICE，manual_settings）：优先专用设置页，失败回退应用信息页。

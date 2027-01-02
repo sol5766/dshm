@@ -6,15 +6,15 @@
  *   node tools/gen-compat-endpoints.mjs
  * 漂移检测：node tools/compat-drift.mjs（对当前安装/checkout 的上游重新提取并比对）
  *
- * 采集对象：@deepseek-ai/dsh 0.3.0-rc.5 · 328 个 endpoint
+ * 采集对象：@deepseek-ai/dsh 0.4.0-rc.1 · 335 个 endpoint
  */
 
 import { ArgsShape, DshCapability, DshEndpoint, UpstreamIdentity } from './CompatTypes';
 
 export const UPSTREAM_IDENTITY: UpstreamIdentity = {
-  corePackage: '0.3.0-rc.5',
-  capturedAt: '2026-12-26T07:05:15.594Z',
-  endpointCount: 328
+  corePackage: '0.4.0-rc.1',
+  capturedAt: '2026-12-27T04:16:06.453Z',
+  endpointCount: 335
 };
 
 /** 全部 endpoint 调用契约（按 endpoint 名排序） */
@@ -183,7 +183,19 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentId'],
     stream: false,
     cancellable: false,
-    source: 'packages/preset/agent-preset-registry/src/index.ts:367',
+    source: 'packages/preset/agent-preset-registry/src/index.ts:368',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-agent-preset-registry#agentPresets/label',
+    ns: 'agentPresets',
+    method: 'label',
+    shape: ArgsShape.NAMED,
+    params: ['agentId'],
+    stream: false,
+    cancellable: false,
+    source: 'packages/preset/agent-preset-registry/src/index.ts:377',
     capability: '',
     capabilities: []
   },
@@ -195,7 +207,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/preset/agent-preset-registry/src/index.ts:237',
+    source: 'packages/preset/agent-preset-registry/src/index.ts:238',
     capability: 'agentPresets',
     capabilities: ['agentPresets']
   },
@@ -207,7 +219,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentPreset'],
     stream: false,
     cancellable: false,
-    source: 'packages/preset/agent-preset-registry/src/index.ts:261',
+    source: 'packages/preset/agent-preset-registry/src/index.ts:262',
     capability: 'agentPresets',
     capabilities: ['agentPresets']
   },
@@ -219,7 +231,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentId', 'agentPreset'],
     stream: false,
     cancellable: false,
-    source: 'packages/preset/agent-preset-registry/src/index.ts:404',
+    source: 'packages/preset/agent-preset-registry/src/index.ts:422',
     capability: 'agentPresets',
     capabilities: ['agentPresets']
   },
@@ -231,7 +243,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentId', 'enabled'],
     stream: false,
     cancellable: true,
-    source: 'packages/team/agent-team/src/index.ts:112',
+    source: 'packages/team/agent-team/src/index.ts:114',
     capability: '',
     capabilities: []
   },
@@ -339,7 +351,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['picks'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/client-ui-connectors/src/index.ts:268',
+    source: 'packages/experimental/client-ui-connectors/src/index.ts:273',
     capability: '',
     capabilities: []
   },
@@ -375,7 +387,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/client-ui-connectors/src/index.ts:250',
+    source: 'packages/experimental/client-ui-connectors/src/index.ts:255',
     capability: '',
     capabilities: []
   },
@@ -411,7 +423,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-cot-translation/src/index.ts:47',
+    source: 'packages/experimental/client-ui-cot-translation/src/index.ts:49',
     capability: '',
     capabilities: []
   },
@@ -423,7 +435,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-cot-translation/src/index.ts:64',
+    source: 'packages/experimental/client-ui-cot-translation/src/index.ts:67',
     capability: '',
     capabilities: []
   },
@@ -471,7 +483,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:210',
+    source: 'packages/computer-use/cua/src/access.ts:209',
     capability: '',
     capabilities: []
   },
@@ -483,7 +495,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:257',
+    source: 'packages/computer-use/cua/src/access.ts:254',
     capability: '',
     capabilities: []
   },
@@ -495,7 +507,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:241',
+    source: 'packages/computer-use/cua/src/access.ts:238',
     capability: '',
     capabilities: []
   },
@@ -507,7 +519,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:228',
+    source: 'packages/computer-use/cua/src/access.ts:226',
     capability: '',
     capabilities: []
   },
@@ -519,7 +531,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['permission', 'locale'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:283',
+    source: 'packages/computer-use/cua/src/access.ts:280',
     capability: '',
     capabilities: []
   },
@@ -531,7 +543,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:204',
+    source: 'packages/computer-use/cua/src/access.ts:203',
     capability: '',
     capabilities: []
   },
@@ -543,7 +555,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:216',
+    source: 'packages/computer-use/cua/src/access.ts:215',
     capability: '',
     capabilities: []
   },
@@ -555,7 +567,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['permission', 'locale'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:271',
+    source: 'packages/computer-use/cua/src/access.ts:268',
     capability: '',
     capabilities: []
   },
@@ -567,7 +579,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:353',
+    source: 'packages/computer-use/cua/src/access.ts:350',
     capability: '',
     capabilities: []
   },
@@ -579,7 +591,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['id'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:294',
+    source: 'packages/computer-use/cua/src/access.ts:291',
     capability: '',
     capabilities: []
   },
@@ -591,7 +603,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'id'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:303',
+    source: 'packages/computer-use/cua/src/access.ts:300',
     capability: '',
     capabilities: []
   },
@@ -603,7 +615,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: true,
     cancellable: true,
-    source: 'packages/computer-use/cua/src/access.ts:321',
+    source: 'packages/computer-use/cua/src/access.ts:318',
     capability: '',
     capabilities: []
   },
@@ -615,7 +627,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['blocked'],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:193',
+    source: 'packages/computer-use/cua/src/access.ts:192',
     capability: '',
     capabilities: []
   },
@@ -627,7 +639,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:182',
+    source: 'packages/computer-use/cua/src/access.ts:181',
     capability: '',
     capabilities: []
   },
@@ -639,7 +651,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/computer-use/cua/src/access.ts:248',
+    source: 'packages/computer-use/cua/src/access.ts:245',
     capability: '',
     capabilities: []
   },
@@ -651,7 +663,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: true,
-    source: 'packages/account/deepseek-chat-import/src/index.ts:156',
+    source: 'packages/account/deepseek-chat-import/src/index.ts:172',
     capability: '',
     capabilities: []
   },
@@ -932,14 +944,26 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     capabilities: []
   },
   {
-    id: '@deepseek-ai/dsh-client-ui-exec-host#execHostOption/clearSelection',
+    id: '@deepseek-ai/dsh-client-ui-exec-host#execHostOption/connect',
     ns: 'execHostOption',
-    method: 'clearSelection',
+    method: 'connect',
     shape: ArgsShape.NAMED,
-    params: ['sessionId'],
+    params: ['handle'],
+    stream: true,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-exec-host/src/index.ts:214',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-exec-host#execHostOption/createWorkspace',
+    ns: 'execHostOption',
+    method: 'createWorkspace',
+    shape: ArgsShape.NAMED,
+    params: ['handle', 'cwd'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-exec-host/src/index.ts:252',
+    source: 'packages/experimental/client-ui-exec-host/src/index.ts:306',
     capability: '',
     capabilities: []
   },
@@ -951,31 +975,19 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['handle', 'path'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-exec-host/src/index.ts:180',
+    source: 'packages/experimental/client-ui-exec-host/src/index.ts:260',
     capability: '',
     capabilities: []
   },
   {
-    id: '@deepseek-ai/dsh-client-ui-exec-host#execHostOption/setSelection',
+    id: '@deepseek-ai/dsh-client-ui-exec-host#execHostOption/watchHosts',
     ns: 'execHostOption',
-    method: 'setSelection',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId', 'handle', 'cwd'],
-    stream: false,
+    method: 'watchHosts',
+    shape: ArgsShape.NONE,
+    params: [],
+    stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-exec-host/src/index.ts:229',
-    capability: '',
-    capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-client-ui-exec-host#execHostOption/state',
-    ns: 'execHostOption',
-    method: 'state',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/experimental/client-ui-exec-host/src/index.ts:158',
+    source: 'packages/experimental/client-ui-exec-host/src/index.ts:184',
     capability: '',
     capabilities: []
   },
@@ -1004,18 +1016,6 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     capabilities: ['fileUploads']
   },
   {
-    id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/cancelWorktree',
-    ns: 'forgePanel',
-    method: 'cancelWorktree',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1455',
-    capability: '',
-    capabilities: []
-  },
-  {
     id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/changeRequestChecks',
     ns: 'forgePanel',
     method: 'changeRequestChecks',
@@ -1023,7 +1023,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'headSha'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1018',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:966',
     capability: '',
     capabilities: []
   },
@@ -1035,7 +1035,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1034',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:982',
     capability: '',
     capabilities: []
   },
@@ -1047,7 +1047,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'commits'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1068',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1016',
     capability: '',
     capabilities: []
   },
@@ -1059,7 +1059,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'headSha', 'fresh'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1242',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1190',
     capability: '',
     capabilities: []
   },
@@ -1071,7 +1071,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'write'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1276',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1224',
     capability: '',
     capabilities: []
   },
@@ -1083,7 +1083,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:310',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:290',
     capability: '',
     capabilities: []
   },
@@ -1095,7 +1095,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'commit', 'path'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1096',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1044',
     capability: '',
     capabilities: []
   },
@@ -1107,7 +1107,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'headSha', 'fresh'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1199',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1147',
     capability: '',
     capabilities: []
   },
@@ -1119,19 +1119,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'request'],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1142',
-    capability: '',
-    capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/continueInProject',
-    ns: 'forgePanel',
-    method: 'continueInProject',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1539',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1090',
     capability: '',
     capabilities: []
   },
@@ -1143,7 +1131,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'head', 'query'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:839',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:787',
     capability: '',
     capabilities: []
   },
@@ -1155,7 +1143,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:871',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:819',
     capability: '',
     capabilities: []
   },
@@ -1167,7 +1155,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1122',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1070',
     capability: '',
     capabilities: []
   },
@@ -1179,7 +1167,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:293',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:273',
     capability: '',
     capabilities: []
   },
@@ -1191,7 +1179,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['forge', 'host'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:396',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:376',
     capability: '',
     capabilities: []
   },
@@ -1203,7 +1191,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'head', 'base'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:946',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:894',
     capability: '',
     capabilities: []
   },
@@ -1215,7 +1203,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'scope'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:921',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:869',
     capability: '',
     capabilities: []
   },
@@ -1227,7 +1215,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'scope', 'path'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:970',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:918',
     capability: '',
     capabilities: []
   },
@@ -1239,7 +1227,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'write'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:992',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:940',
     capability: '',
     capabilities: []
   },
@@ -1251,7 +1239,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1293',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1241',
     capability: '',
     capabilities: []
   },
@@ -1263,7 +1251,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'method', 'headSha'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1312',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1260',
     capability: '',
     capabilities: []
   },
@@ -1275,7 +1263,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:356',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:336',
     capability: '',
     capabilities: []
   },
@@ -1287,7 +1275,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:884',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:832',
     capability: '',
     capabilities: []
   },
@@ -1299,7 +1287,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'reviewers'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1368',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1316',
     capability: '',
     capabilities: []
   },
@@ -1308,10 +1296,10 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'forgePanel',
     method: 'requestWorktree',
     shape: ArgsShape.NAMED,
-    params: ['sessionId', 'from', 'name'],
+    params: ['sessionId'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1431',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1393',
     capability: '',
     capabilities: []
   },
@@ -1323,7 +1311,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1350',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1298',
     capability: '',
     capabilities: []
   },
@@ -1335,19 +1323,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1508',
-    capability: '',
-    capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/retryWorktree',
-    ns: 'forgePanel',
-    method: 'retryWorktree',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId', 'fetch'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1487',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1370',
     capability: '',
     capabilities: []
   },
@@ -1359,7 +1335,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:485',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:465',
     capability: '',
     capabilities: []
   },
@@ -1371,7 +1347,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url'],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:431',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:411',
     capability: '',
     capabilities: []
   },
@@ -1383,7 +1359,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'change'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:673',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:653',
     capability: '',
     capabilities: []
   },
@@ -1395,7 +1371,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'headSha'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:520',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:500',
     capability: '',
     capabilities: []
   },
@@ -1407,7 +1383,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'body'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:502',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:482',
     capability: '',
     capabilities: []
   },
@@ -1419,7 +1395,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:593',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:573',
     capability: '',
     capabilities: []
   },
@@ -1431,7 +1407,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:342',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:322',
     capability: '',
     capabilities: []
   },
@@ -1443,7 +1419,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:468',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:448',
     capability: '',
     capabilities: []
   },
@@ -1455,7 +1431,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'commits'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:579',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:559',
     capability: '',
     capabilities: []
   },
@@ -1467,7 +1443,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'query'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1386',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1334',
     capability: '',
     capabilities: []
   },
@@ -1479,7 +1455,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['query'],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:329',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:309',
     capability: '',
     capabilities: []
   },
@@ -1491,7 +1467,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:657',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:637',
     capability: '',
     capabilities: []
   },
@@ -1503,7 +1479,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'method', 'headSha'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:689',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:669',
     capability: '',
     capabilities: []
   },
@@ -1515,7 +1491,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:415',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:395',
     capability: '',
     capabilities: []
   },
@@ -1527,7 +1503,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:380',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:360',
     capability: '',
     capabilities: []
   },
@@ -1539,7 +1515,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'reviewers'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:735',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:715',
     capability: '',
     capabilities: []
   },
@@ -1551,7 +1527,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:720',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:700',
     capability: '',
     capabilities: []
   },
@@ -1563,7 +1539,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'query'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:750',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:730',
     capability: '',
     capabilities: []
   },
@@ -1575,7 +1551,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:705',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:685',
     capability: '',
     capabilities: []
   },
@@ -1587,7 +1563,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:644',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:624',
     capability: '',
     capabilities: []
   },
@@ -1599,7 +1575,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:782',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:762',
     capability: '',
     capabilities: []
   },
@@ -1611,7 +1587,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:564',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:544',
     capability: '',
     capabilities: []
   },
@@ -1623,7 +1599,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'commit', 'path'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:611',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:591',
     capability: '',
     capabilities: []
   },
@@ -1635,7 +1611,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'headSha', 'fresh'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:536',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:516',
     capability: '',
     capabilities: []
   },
@@ -1647,7 +1623,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'write'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:550',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:530',
     capability: '',
     capabilities: []
   },
@@ -1659,7 +1635,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'method', 'headSha'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:765',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:745',
     capability: '',
     capabilities: []
   },
@@ -1671,7 +1647,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['url', 'headSha', 'fresh'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:630',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:610',
     capability: '',
     capabilities: []
   },
@@ -1683,7 +1659,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:899',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:847',
     capability: '',
     capabilities: []
   },
@@ -1695,7 +1671,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1331',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1279',
     capability: '',
     capabilities: []
   },
@@ -1707,19 +1683,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1218',
-    capability: '',
-    capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/stopCreation',
-    ns: 'forgePanel',
-    method: 'stopCreation',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1471',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1166',
     capability: '',
     capabilities: []
   },
@@ -1731,7 +1695,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1257',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1205',
     capability: '',
     capabilities: []
   },
@@ -1743,7 +1707,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:856',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:804',
     capability: '',
     capabilities: []
   },
@@ -1755,31 +1719,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['sessionId', 'url', 'method', 'headSha'],
     stream: false,
     cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:1405',
-    capability: '',
-    capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/worktreeBases',
-    ns: 'forgePanel',
-    method: 'worktreeBases',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId', 'query'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:814',
-    capability: '',
-    capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-experimental-client-ui-forge#forgePanel/worktreeCleanup',
-    ns: 'forgePanel',
-    method: 'worktreeCleanup',
-    shape: ArgsShape.NAMED,
-    params: ['sessionId', 'revision'],
-    stream: false,
-    cancellable: false,
-    source: 'packages/experimental/client-ui-forge/src/index.ts:799',
+    source: 'packages/experimental/client-ui-forge/src/index.ts:1353',
     capability: '',
     capabilities: []
   },
@@ -2127,7 +2067,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['settingsNs', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/llm/llm/src/index.ts:625',
+    source: 'packages/llm/llm/src/index.ts:633',
     capability: 'llm',
     capabilities: ['llm']
   },
@@ -2139,7 +2079,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/llm/llm/src/index.ts:537',
+    source: 'packages/llm/llm/src/index.ts:545',
     capability: 'llm',
     capabilities: ['llm']
   },
@@ -2151,7 +2091,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/llm/llm/src/index.ts:465',
+    source: 'packages/llm/llm/src/index.ts:473',
     capability: 'llm',
     capabilities: ['llm']
   },
@@ -2163,7 +2103,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['name'],
     stream: false,
     cancellable: true,
-    source: 'packages/mcp/mcp-manager/src/index.ts:280',
+    source: 'packages/mcp/mcp-manager/src/index.ts:264',
     capability: '',
     capabilities: []
   },
@@ -2175,7 +2115,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['name'],
     stream: false,
     cancellable: false,
-    source: 'packages/mcp/mcp-manager/src/index.ts:264',
+    source: 'packages/mcp/mcp-manager/src/index.ts:248',
     capability: '',
     capabilities: []
   },
@@ -2187,7 +2127,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/mcp/mcp-manager/src/index.ts:211',
+    source: 'packages/mcp/mcp-manager/src/index.ts:195',
     capability: '',
     capabilities: []
   },
@@ -2235,7 +2175,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/api/settings-controller/src/models.ts:144',
+    source: 'packages/api/settings-controller/src/models.ts:153',
     capability: 'sessions',
     capabilities: ['sessions', 'settings']
   },
@@ -2247,7 +2187,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/api/settings-controller/src/models.ts:122',
+    source: 'packages/api/settings-controller/src/models.ts:130',
     capability: '',
     capabilities: []
   },
@@ -2475,7 +2415,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/interaction/permission-presets/src/index.ts:323',
+    source: 'packages/interaction/permission-presets/src/index.ts:314',
     capability: '',
     capabilities: []
   },
@@ -2487,7 +2427,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/interaction/permission-presets/src/index.ts:349',
+    source: 'packages/interaction/permission-presets/src/index.ts:340',
     capability: '',
     capabilities: []
   },
@@ -2775,7 +2715,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/client/product-analytics/src/index.ts:67',
+    source: 'packages/client/product-analytics/src/index.ts:68',
     capability: '',
     capabilities: []
   },
@@ -2787,7 +2727,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['event'],
     stream: false,
     cancellable: false,
-    source: 'packages/client/product-analytics/src/index.ts:100',
+    source: 'packages/client/product-analytics/src/index.ts:101',
     capability: '',
     capabilities: []
   },
@@ -2799,7 +2739,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/client/product-analytics/src/index.ts:75',
+    source: 'packages/client/product-analytics/src/index.ts:76',
     capability: '',
     capabilities: []
   },
@@ -2955,7 +2895,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/schedule/schedule/src/index.ts:484',
+    source: 'packages/schedule/schedule/src/index.ts:530',
     capability: '',
     capabilities: []
   },
@@ -2967,7 +2907,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/schedule/schedule/src/index.ts:406',
+    source: 'packages/schedule/schedule/src/index.ts:452',
     capability: '',
     capabilities: []
   },
@@ -2979,7 +2919,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/schedule/schedule/src/index.ts:563',
+    source: 'packages/schedule/schedule/src/index.ts:609',
     capability: '',
     capabilities: []
   },
@@ -2991,7 +2931,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: false,
-    source: 'packages/schedule/schedule/src/index.ts:395',
+    source: 'packages/schedule/schedule/src/index.ts:441',
     capability: '',
     capabilities: []
   },
@@ -3003,7 +2943,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/schedule/schedule/src/index.ts:580',
+    source: 'packages/schedule/schedule/src/index.ts:626',
     capability: '',
     capabilities: []
   },
@@ -3015,7 +2955,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/schedule/schedule/src/index.ts:521',
+    source: 'packages/schedule/schedule/src/index.ts:567',
     capability: '',
     capabilities: []
   },
@@ -3027,7 +2967,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/schedule/schedule/src/index.ts:471',
+    source: 'packages/schedule/schedule/src/index.ts:517',
     capability: '',
     capabilities: []
   },
@@ -3039,7 +2979,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/schedule/schedule/src/index.ts:538',
+    source: 'packages/schedule/schedule/src/index.ts:584',
     capability: '',
     capabilities: []
   },
@@ -3051,7 +2991,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/schedule/schedule/src/index.ts:494',
+    source: 'packages/schedule/schedule/src/index.ts:540',
     capability: '',
     capabilities: []
   },
@@ -3063,7 +3003,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:314',
+    source: 'packages/api/session-controller/src/index.ts:349',
     capability: '',
     capabilities: []
   },
@@ -3075,7 +3015,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:334',
+    source: 'packages/api/session-controller/src/index.ts:379',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3087,7 +3027,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:445',
+    source: 'packages/api/session-controller/src/index.ts:478',
     capability: 'approvals',
     capabilities: ['approvals']
   },
@@ -3099,7 +3039,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:239',
+    source: 'packages/api/session-controller/src/index.ts:258',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3111,7 +3051,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:357',
+    source: 'packages/api/session-controller/src/index.ts:390',
     capability: '',
     capabilities: []
   },
@@ -3123,7 +3063,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: true,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:424',
+    source: 'packages/api/session-controller/src/index.ts:457',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3135,7 +3075,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:271',
+    source: 'packages/api/session-controller/src/index.ts:290',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3147,7 +3087,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['_request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:214',
+    source: 'packages/api/session-controller/src/index.ts:227',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3159,7 +3099,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: true,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:368',
+    source: 'packages/api/session-controller/src/index.ts:401',
     capability: '',
     capabilities: []
   },
@@ -3171,7 +3111,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: true,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:379',
+    source: 'packages/api/session-controller/src/index.ts:412',
     capability: '',
     capabilities: []
   },
@@ -3183,21 +3123,9 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: true,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:401',
+    source: 'packages/api/session-controller/src/index.ts:434',
     capability: '',
     capabilities: []
-  },
-  {
-    id: '@deepseek-ai/dsh-api-session-controller#session/page',
-    ns: 'session',
-    method: 'page',
-    shape: ArgsShape.REQUEST,
-    params: ['request'],
-    stream: false,
-    cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:346',
-    capability: 'sessions',
-    capabilities: ['sessions']
   },
   {
     id: '@deepseek-ai/dsh-api-session-controller#session/projections',
@@ -3207,7 +3135,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:435',
+    source: 'packages/api/session-controller/src/index.ts:468',
     capability: '',
     capabilities: []
   },
@@ -3219,7 +3147,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:282',
+    source: 'packages/api/session-controller/src/index.ts:317',
     capability: 'approvals',
     capabilities: ['approvals', 'sessions']
   },
@@ -3231,19 +3159,31 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:259',
+    source: 'packages/api/session-controller/src/index.ts:278',
     capability: 'sessions',
     capabilities: ['sessions']
   },
   {
-    id: '@deepseek-ai/dsh-api-session-controller#session/search',
+    id: '@deepseek-ai/dsh-api-session-controller#session/resumeQueue',
     ns: 'session',
-    method: 'search',
+    method: 'resumeQueue',
     shape: ArgsShape.REQUEST,
     params: ['request'],
     stream: false,
+    cancellable: false,
+    source: 'packages/api/session-controller/src/index.ts:369',
+    capability: 'sessions',
+    capabilities: ['sessions']
+  },
+  {
+    id: '@deepseek-ai/dsh-api-session-controller#session/searchStream',
+    ns: 'session',
+    method: 'searchStream',
+    shape: ArgsShape.REQUEST,
+    params: ['request'],
+    stream: true,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:228',
+    source: 'packages/api/session-controller/src/index.ts:241',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3255,7 +3195,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:249',
+    source: 'packages/api/session-controller/src/index.ts:268',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3267,7 +3207,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:390',
+    source: 'packages/api/session-controller/src/index.ts:423',
     capability: '',
     capabilities: []
   },
@@ -3279,7 +3219,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/session-controller/src/index.ts:324',
+    source: 'packages/api/session-controller/src/index.ts:359',
     capability: 'sessions',
     capabilities: ['sessions']
   },
@@ -3291,7 +3231,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/session-controller/src/index.ts:412',
+    source: 'packages/api/session-controller/src/index.ts:445',
     capability: '',
     capabilities: []
   },
@@ -3303,7 +3243,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['decision'],
     stream: false,
     cancellable: false,
-    source: 'packages/experimental/session-auto-resume/src/index.ts:205',
+    source: 'packages/experimental/session-auto-resume/src/index.ts:196',
     capability: '',
     capabilities: []
   },
@@ -3315,7 +3255,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/experimental/session-auto-resume/src/index.ts:176',
+    source: 'packages/experimental/session-auto-resume/src/index.ts:167',
     capability: '',
     capabilities: []
   },
@@ -3327,7 +3267,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/feedback/command-feedback/src/index.ts:103',
+    source: 'packages/feedback/command-feedback/src/index.ts:89',
     capability: 'sessionFeedback',
     capabilities: ['sessionFeedback']
   },
@@ -3339,7 +3279,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['agentId', 'query'],
     stream: false,
     cancellable: true,
-    source: 'packages/context/session-reference/src/index.ts:298',
+    source: 'packages/context/session-reference/src/index.ts:284',
     capability: '',
     capabilities: []
   },
@@ -3519,7 +3459,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['childSessionId'],
     stream: false,
     cancellable: false,
-    source: 'packages/subagent/subagent/src/index.ts:542',
+    source: 'packages/subagent/subagent/src/index.ts:515',
     capability: 'subagents',
     capabilities: ['subagents']
   },
@@ -3531,7 +3471,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/subagent/subagent/src/index.ts:489',
+    source: 'packages/subagent/subagent/src/index.ts:462',
     capability: 'subagents',
     capabilities: ['subagents']
   },
@@ -3543,7 +3483,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: true,
-    source: 'packages/subagent/subagent/src/index.ts:564',
+    source: 'packages/subagent/subagent/src/index.ts:537',
     capability: '',
     capabilities: []
   },
@@ -3747,7 +3687,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:184',
+    source: 'packages/api/workspace-controller/src/index.ts:219',
     capability: '',
     capabilities: []
   },
@@ -3759,7 +3699,19 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:162',
+    source: 'packages/api/workspace-controller/src/index.ts:197',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-api-workspace-controller#workspace/checkResources',
+    ns: 'workspace',
+    method: 'checkResources',
+    shape: ArgsShape.REQUEST,
+    params: ['request'],
+    stream: false,
+    cancellable: false,
+    source: 'packages/api/workspace-controller/src/index.ts:157',
     capability: '',
     capabilities: []
   },
@@ -3771,7 +3723,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:93',
+    source: 'packages/api/workspace-controller/src/index.ts:98',
     capability: 'workspaces',
     capabilities: ['workspaces']
   },
@@ -3783,7 +3735,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:132',
+    source: 'packages/api/workspace-controller/src/index.ts:167',
     capability: 'workspaces',
     capabilities: ['workspaces']
   },
@@ -3795,7 +3747,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: true,
     cancellable: true,
-    source: 'packages/api/workspace-controller/src/index.ts:222',
+    source: 'packages/api/workspace-controller/src/index.ts:266',
     capability: 'workspaces',
     capabilities: ['workspaces']
   },
@@ -3807,7 +3759,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: [],
     stream: false,
     cancellable: true,
-    source: 'packages/api/workspace-controller/src/index.ts:106',
+    source: 'packages/api/workspace-controller/src/index.ts:111',
     capability: '',
     capabilities: []
   },
@@ -3819,7 +3771,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:142',
+    source: 'packages/api/workspace-controller/src/index.ts:177',
     capability: '',
     capabilities: []
   },
@@ -3831,7 +3783,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:152',
+    source: 'packages/api/workspace-controller/src/index.ts:187',
     capability: '',
     capabilities: []
   },
@@ -3843,7 +3795,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:196',
+    source: 'packages/api/workspace-controller/src/index.ts:231',
     capability: '',
     capabilities: []
   },
@@ -3855,7 +3807,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:122',
+    source: 'packages/api/workspace-controller/src/index.ts:127',
     capability: 'workspaces',
     capabilities: ['workspaces']
   },
@@ -3867,7 +3819,7 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:172',
+    source: 'packages/api/workspace-controller/src/index.ts:207',
     capability: '',
     capabilities: []
   },
@@ -3879,7 +3831,19 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     params: ['request'],
     stream: false,
     cancellable: false,
-    source: 'packages/api/workspace-controller/src/index.ts:206',
+    source: 'packages/api/workspace-controller/src/index.ts:241',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-api-workspace-controller#workspace/updateEnvironment',
+    ns: 'workspace',
+    method: 'updateEnvironment',
+    shape: ArgsShape.REQUEST,
+    params: ['request'],
+    stream: false,
+    cancellable: false,
+    source: 'packages/api/workspace-controller/src/index.ts:142',
     capability: '',
     capabilities: []
   },
@@ -3888,10 +3852,10 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'workspaceFiles',
     method: 'changes',
     shape: ArgsShape.NAMED,
-    params: ['workspaceFileScopeId', 'path'],
+    params: ['workspaceFileScopeId', 'location'],
     stream: true,
     cancellable: true,
-    source: 'packages/api/workspace-files/src/index.ts:437',
+    source: 'packages/api/workspace-files/src/index.ts:357',
     capability: 'workspaceFiles',
     capabilities: ['workspaceFiles']
   },
@@ -3900,10 +3864,10 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'workspaceFiles',
     method: 'list',
     shape: ArgsShape.NAMED,
-    params: ['workspaceFileScopeId', 'path'],
+    params: ['workspaceFileScopeId', 'location'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/workspace-files/src/index.ts:353',
+    source: 'packages/api/workspace-files/src/index.ts:384',
     capability: 'workspaceFiles',
     capabilities: ['workspaceFiles']
   },
@@ -3912,10 +3876,10 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'workspaceFiles',
     method: 'read',
     shape: ArgsShape.NAMED,
-    params: ['workspaceFileScopeId', 'path', 'range'],
+    params: ['workspaceFileScopeId', 'location', 'range'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/workspace-files/src/index.ts:280',
+    source: 'packages/api/workspace-files/src/index.ts:253',
     capability: 'workspaceFiles',
     capabilities: ['workspaceFiles']
   },
@@ -3924,10 +3888,10 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'workspaceFiles',
     method: 'readBytes',
     shape: ArgsShape.NAMED,
-    params: ['workspaceFileScopeId', 'path', 'options'],
+    params: ['workspaceFileScopeId', 'location', 'options'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/workspace-files/src/index.ts:304',
+    source: 'packages/api/workspace-files/src/index.ts:279',
     capability: 'workspaceFiles',
     capabilities: ['workspaceFiles']
   },
@@ -3936,10 +3900,10 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'workspaceFiles',
     method: 'search',
     shape: ArgsShape.NAMED,
-    params: ['workspaceFileScopeId', 'request'],
+    params: ['workspaceFileScopeId', 'location', 'request'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/workspace-files/src/index.ts:395',
+    source: 'packages/api/workspace-files/src/index.ts:433',
     capability: '',
     capabilities: []
   },
@@ -3948,12 +3912,132 @@ export const DSH_ENDPOINTS: DshEndpoint[] = [
     ns: 'workspaceFiles',
     method: 'stat',
     shape: ArgsShape.NAMED,
-    params: ['workspaceFileScopeId', 'path'],
+    params: ['workspaceFileScopeId', 'location'],
     stream: false,
     cancellable: true,
-    source: 'packages/api/workspace-files/src/index.ts:337',
+    source: 'packages/api/workspace-files/src/index.ts:335',
     capability: 'workspaceFiles',
     capabilities: ['workspaceFiles']
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/cancelWorktree',
+    ns: 'worktreeUi',
+    method: 'cancelWorktree',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:174',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/continueInProject',
+    ns: 'worktreeUi',
+    method: 'continueInProject',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:242',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/follow',
+    ns: 'worktreeUi',
+    method: 'follow',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId'],
+    stream: true,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:93',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/requestWorktree',
+    ns: 'worktreeUi',
+    method: 'requestWorktree',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId', 'from', 'name'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:150',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/restoreWorktree',
+    ns: 'worktreeUi',
+    method: 'restoreWorktree',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:218',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/retryWorktree',
+    ns: 'worktreeUi',
+    method: 'retryWorktree',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId', 'fetch'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:201',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/revisit',
+    ns: 'worktreeUi',
+    method: 'revisit',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:105',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/stopCreation',
+    ns: 'worktreeUi',
+    method: 'stopCreation',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:186',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/worktreeBases',
+    ns: 'worktreeUi',
+    method: 'worktreeBases',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId', 'query'],
+    stream: false,
+    cancellable: true,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:133',
+    capability: '',
+    capabilities: []
+  },
+  {
+    id: '@deepseek-ai/dsh-client-ui-worktree#worktreeUi/worktreeCleanup',
+    ns: 'worktreeUi',
+    method: 'worktreeCleanup',
+    shape: ArgsShape.NAMED,
+    params: ['sessionId', 'revision'],
+    stream: false,
+    cancellable: false,
+    source: 'packages/experimental/client-ui-worktree/src/index.ts:117',
+    capability: '',
+    capabilities: []
   },
 ];
 
@@ -3963,7 +4047,7 @@ export const DSH_CAPABILITIES: DshCapability[] = [
     id: 'sessions',
     label: '会话',
     requires: ['session/list', 'session/create', 'session/prompt', 'session/follow'],
-    optional: ['session/page', 'session/search', 'session/rename', 'session/cancel', 'session/fork', 'session/updateQueue', 'models/catalog', 'session/selectModel'],
+    optional: ['session/searchStream', 'session/resumeQueue', 'session/rename', 'session/cancel', 'session/fork', 'session/updateQueue', 'models/catalog', 'session/selectModel'],
     missingHint: '该 Host 未提供会话读写端点，无法收发对话'
   },
   {

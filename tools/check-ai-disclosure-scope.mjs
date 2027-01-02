@@ -72,12 +72,12 @@ function productionContract(read) {
   }
   for (const [site, text] of Object.entries(renderSources)) console.log(`RENDER ${site} sha256=${createHash('sha256').update(text).digest('hex')}`)
   for (const [pkg, hash, tokens] of [
-    ['dsh-client-ui-chat', 'e5d7810390247698b94119560f46708b095d2c3901925c7118b583634f322e7a', ['data-turn-tail', 'data-actions-reveal', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-chat-flow']],
-    ['dsh-client-ui-conversation', '0da8be15c5b2d14e1561139fe1d59c6af4818f82dac62e95c61807d2b0f16403', ['data-conversation-session', 'data-content-phase', 'data-conversation-scroll']],
+    ['dsh-client-ui-chat', '06e144a1cec8444a52e6ecf34089c5d969e9e89e19f75074c6129c7ef31026ef', ['data-turn-tail', 'data-actions-reveal', 'data-chat-node-key', 'data-chat-flow-kind', 'data-chat-turn', 'data-chat-flow']],
+    ['dsh-client-ui-conversation', 'c133d4fde7e40e703eb5795721676aeb8af5fbee4577be9713238d083d6043f9', ['data-conversation-session', 'data-content-phase', 'data-conversation-scroll']],
   ]) {
     const bundle = source(pkg, 'lib/client.js')
     for (const token of tokens) assert.ok(bundle.includes(token), `${pkg} production bundle missing ${token}`)
-    assert.equal(createHash('sha256').update(bundle).digest('hex'), hash, pkg + ': frozen 0.2.3-alpha.3 bundle drift')
+    assert.equal(createHash('sha256').update(bundle).digest('hex'), hash, pkg + ': frozen production bundle drift')
     console.log(`CONTRACT ${pkg}/lib/client.js sha256=${hash}`)
   }
 }

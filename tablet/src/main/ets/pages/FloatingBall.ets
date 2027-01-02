@@ -1,11 +1,11 @@
-import { FloatingBallOverlay } from 'platform';
+import { RealtimeBall } from 'platform';
 
 @Entry
 @Component
 struct FloatingBall {
   build() {
-    Column() {
-      FloatingBallOverlay()
+    Stack() {
+      RealtimeBall()
     }
     .width('100%')
     .height('100%')

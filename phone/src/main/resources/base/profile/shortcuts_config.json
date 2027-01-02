@@ -52,6 +52,23 @@
       ]
     },
     {
+      "shortcutId": "id_companion",
+      "label": "$string:shortcut_companion",
+      "icon": "$media:ic_moss_companion",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "com.dshm.dshclient",
+          "moduleName": "phone",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "dshWindow": "main",
+            "dshAction": "companion"
+          }
+        }
+      ]
+    },
+    {
       "shortcutId": "id_recovery_mode",
       "label": "$string:shortcut_recovery_mode",
       "icon": "$media:startIcon",

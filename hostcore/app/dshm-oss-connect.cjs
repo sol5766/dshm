@@ -340,12 +340,16 @@ function createOssConnector(home, options) {
     const conn = await ensureHostConnection(hostId);
     let info = null;
     try {
-      const value = await conn.gateway.call('dshmHostInfo', { args: {} }, AbortSignal.timeout(10000));
+      /* 远端 Gateway 的 endpointSchema 只接受 `$events` 或 `namespace/method`，
+       * 旧写法 `dshmHostInfo` 没有斜杠会在客户端本地被 Zod 判为 INVALID_MESSAGE，
+       * 表现为“RPC 参数不可用”。这里改用符合 schema 的 `dshm/hostInfo`；
+       * 旧受控端不认识该端点时按 METHOD_NOT_ALLOWED 走兼容降级。 */
+      const value = await conn.gateway.call('dshm/hostInfo', { args: {} }, AbortSignal.timeout(10000));
       if (value && typeof value === 'object') info = value;
     } catch (error) {
       const code = error && typeof error.code === 'string' ? error.code : '';
       if (code !== 'METHOD_NOT_FOUND' && code !== 'METHOD_NOT_ALLOWED') throw error;
-      /* 旧版受控端没有 dshmHostInfo：连接已成功，按兼容版本处理。 */
+      /* 旧版受控端没有 dshm/hostInfo：连接已成功，按兼容版本处理。 */
       info = { protocolVersion: 1, name: conn.host.name || '', coreVersion: '', capabilities: [] };
     }
     const hostName = info && typeof info.name === 'string' && info.name.trim().length > 0

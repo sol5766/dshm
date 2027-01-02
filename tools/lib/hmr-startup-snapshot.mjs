@@ -8,7 +8,22 @@ function replaceOnce(source, from, to) {
   return source.replace(from, () => to);
 }
 
-const appEdits = [
+function appEditsFor(source) {
+  const hasWarnArg = source.includes('function readProfilePatches(binName, context, initialProfile, warn) {');
+  const readPatchesBefore = hasWarnArg
+    ? 'function readProfilePatches(binName, context, initialProfile, warn) {'
+    : 'function readProfilePatches(binName, context, initialProfile) {';
+  const readPatchesAfter = readPatchesBefore + '\n'
+    + '\tconst snapshot = context.overlayPaths.length === 0 ? initialProfile?.dshmStartupSnapshot : undefined;\n'
+    + '\tlet homePatch = null;\n'
+    + '\tconst captureHomePatch = snapshot && ((text) => { homePatch = text; });';
+  const endBefore = hasWarnArg
+    ? '\t\t\tid,\n\t\t\tdisabled: true\n\t\t});\n\t}\n\treturn patches;'
+    : '\tif (telemetryPatch !== void 0) patches.push(telemetryPatch);\n\treturn patches;';
+  const endAfter = hasWarnArg
+    ? '\t\t\tid,\n\t\t\tdisabled: true\n\t\t});\n\t}\n\tif (snapshot) context.dshmStartupSnapshot = { ...snapshot, homePatch };\n\treturn patches;'
+    : '\tif (telemetryPatch !== void 0) patches.push(telemetryPatch);\n\tif (snapshot) context.dshmStartupSnapshot = { ...snapshot, homePatch };\n\treturn patches;';
+  return [
   ['function readProfileManifest(binName, dir) {', 'function readProfileManifest(binName, dir, capture) {'],
   ["\treturn parsed;\n}\n/**\n* Write a profile's manifest",
     "\tcapture?.(raw);\n\treturn parsed;\n}\n/**\n* Write a profile's manifest"],
@@ -32,17 +47,12 @@ const appEdits = [
       + '\tconst patches = options.userLayer !== false && existsSync(patchPath)\n'
       + '\t\t? loadOverlayPatches(binName, patchPath, capturePatch) : [];'],
   ['\t\tpatches,\n\t\tskippedBundles\n\t};', '\t\tpatches,\n\t\tskippedBundles,\n\t\tdshmStartupSnapshot: snapshot\n\t};'],
-  ['function readProfilePatches(binName, context, initialProfile) {',
-    'function readProfilePatches(binName, context, initialProfile) {\n'
-    + '\tconst snapshot = context.overlayPaths.length === 0 ? initialProfile?.dshmStartupSnapshot : undefined;\n'
-    + '\tlet homePatch = null;\n'
-    + '\tconst captureHomePatch = snapshot && ((text) => { homePatch = text; });'],
+  [readPatchesBefore, readPatchesAfter],
   ['...loadOptionalPatches(binName, join(context.home, "cordis.patch.yml")) ?? [],',
     '...loadOptionalPatches(binName, join(context.home, "cordis.patch.yml"), captureHomePatch) ?? [],'],
-  ['\tif (telemetryPatch !== void 0) patches.push(telemetryPatch);\n\treturn patches;',
-    '\tif (telemetryPatch !== void 0) patches.push(telemetryPatch);\n'
-    + '\tif (snapshot) context.dshmStartupSnapshot = { ...snapshot, homePatch };\n\treturn patches;'],
-];
+  [endBefore, endAfter],
+  ];
+}
 
 function canReuseStartupConfig(snapshot, manifest, patchTexts, bundles, startedBundles, profileDir, resolution) {
   const core = process.env.DSHM_CORE_DIR;
@@ -103,7 +113,7 @@ const hmrEdits = [
 ];
 
 export function startupSnapshotSource(source, kind, enabled = true) {
-  const edits = kind === 'app' ? appEdits : hmrEdits;
+  const edits = kind === 'app' ? appEditsFor(source) : hmrEdits;
   const marker = kind === 'app' ? 'DSHM_HMR_STARTUP_SNAPSHOT' : 'function canReuseStartupConfig(';
   let upstream = source;
   if (source.includes(marker)) {

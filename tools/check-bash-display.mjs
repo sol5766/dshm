@@ -36,7 +36,8 @@ console.log('PASS persistent Bash: 200/201/300/600 lines, spill contents and exi
 let tool;
 apply({ tools: { register: (definition) => { tool = definition; } },
   systemPrompt: { section() {}, getSectionOrder: () => 0 }, shellEnv: { collect: () => ({}) },
-  shell: { resolve: request => ({ ...request, workdir: process.cwd() }), execute(spec) {
+  inject: () => {}, effect: () => {}, get: () => undefined,
+  shell: { sandboxMode: undefined, resolve: request => ({ ...request, workdir: process.cwd() }), execute(spec) {
     const p = spawnSync('sh', ['-c', spec.command], { encoding: 'utf8', cwd: spec.workdir });
     if (p.error) throw p.error;
     return { result: () => Promise.resolve({ stdout: { text: p.stdout, truncated: false },

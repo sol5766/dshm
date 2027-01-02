@@ -20,7 +20,7 @@ test('非 -c 形态还原为命令行', () => {
   assert.match(s, /'\/bin\/sh' 'script\.sh' 'arg'/);
 });
 
-test('handle done 带 exitCode，stdout/stderr 同一份输出', async () => {
+test('handle done 带 exitCode，合并流只写 stdout 面（不重复 stderr）', async () => {
   const h = createUmlHandle(
     { argv: ['bash', '-c', 'echo hi'], stdio: { stdout: 'pipe', stderr: 'pipe' } },
     async () => ({ exec: async () => ({ stdout: 'hi\n', code: 7 }) }),
@@ -28,7 +28,7 @@ test('handle done 带 exitCode，stdout/stderr 同一份输出', async () => {
   const r = await h.done;
   assert.deepEqual(r, { exitCode: 7, signal: null });
   assert.equal(h.collected.stdout.readFrom().text, 'hi\n');
-  assert.equal(h.collected.stderr.readFrom().text, 'hi\n');
+  assert.equal(h.collected.stderr.readFrom().text, '');
 });
 
 test('UML 未就绪时 acquire 失败 → done reject', async () => {

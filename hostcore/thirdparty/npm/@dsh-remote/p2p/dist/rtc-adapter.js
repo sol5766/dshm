@@ -161,6 +161,8 @@ function adaptDataChannel(raw, sendBinary) {
         get ordered() { return raw.ordered; },
         get readyState() { return raw.readyState; },
         get bufferedAmount() { return raw.bufferedAmount; },
+        get bufferedAmountLowThreshold() { return raw.bufferedAmountLowThreshold; },
+        set bufferedAmountLowThreshold(value) { raw.bufferedAmountLowThreshold = value; },
         get binaryType() { return raw.binaryType; },
         set binaryType(value) { raw.binaryType = value; },
         set onopen(value) { raw.onopen = value; },

@@ -20,6 +20,8 @@ export interface RemoteHostFeatures {
     agentBackends?: true;
     agentsOnly?: true;
     capabilities: readonly string[];
+    /** Server-provided TURN/Relay file-transfer limit advertised by the Host. */
+    maxUploadBytes?: number;
     workspaceTypes?: readonly RemoteWorkspaceTypeDescription[];
     sameLinkIpv6Endpoints?: readonly string[];
     sameLinkIpv6PairProbe?: true;

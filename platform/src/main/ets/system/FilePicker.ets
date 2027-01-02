@@ -628,9 +628,13 @@ export async function ensurePublicDownloadPermission(context: common.Context): P
   }
 }
 
-export async function publicDownloadFolder(context: common.Context): Promise<PickedFolder> {
-  // 先补 user_grant 再探写：否则全新安装必然走 ②，而 ② 在无授权时也拿不到写权。
-  await ensurePublicDownloadPermission(context);
+/**
+ * @param allowInteractive false 时只复用当前已可写的 Download/<包名>/：不申请权限、
+ *   不拉起 picker。问题反馈抓日志等后台路径使用该模式，避免系统授权/选择器不返回
+ *   把「抓取中」永久卡住（飞书 #146）。
+ */
+export async function publicDownloadFolder(context: common.Context,
+  allowInteractive: boolean = true): Promise<PickedFolder> {
   const bundleName: string = readBundleName();
   if (bundleName.length === 0) {
     return {
@@ -640,9 +644,22 @@ export async function publicDownloadFolder(context: common.Context): Promise<Pic
   }
   const dirUri: string = `file://docs/storage/Users/currentUser/Download/${bundleName}`;
   let path: string = pathOfUri(dirUri);
-  // ① 已存在且可写 ⇒ 直接用（不碰 save()，不产生多余文件）
+  // ① 已存在且可写 ⇒ 直接用（不碰权限弹窗 / save()，不产生多余文件）
   if (path.length > 0 && probePathWritable(path)) {
     hilog.info(DOMAIN, TAG, '公共目录：命中已存在的应用专属目录 %{public}s', path);
+    return { outcome: PickOutcome.PICKED, uri: dirUri, path: path, name: bundleName, reason: '' };
+  }
+  if (!allowInteractive) {
+    hilog.info(DOMAIN, TAG, '公共目录：非交互调用跳过授权与建目录（当前路径不可写或不存在）');
+    return {
+      outcome: PickOutcome.FAILED, uri: dirUri, path: '', name: bundleName,
+      reason: '公共下载目录当前不可写（非交互调用跳过授权）。'
+    };
+  }
+  // 未命中可写目录时才补 user_grant：否则全新安装必然走 ②，而 ② 在无授权时也拿不到写权。
+  await ensurePublicDownloadPermission(context);
+  if (path.length > 0 && probePathWritable(path)) {
+    hilog.info(DOMAIN, TAG, '公共目录：补授权后可写 %{public}s', path);
     return { outcome: PickOutcome.PICKED, uri: dirUri, path: path, name: bundleName, reason: '' };
   }
   // ② 用 DOWNLOAD 模式建立归属（自动创建 Download/<包名>/，跳过文件选择界面）

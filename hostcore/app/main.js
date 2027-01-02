@@ -71,6 +71,8 @@ const officeContent = require('./dshm-office-content.cjs');
 const extensions = require('./dshm-extensions.cjs');
 const browserArkWeb = require('./dshm-browser-arkweb.cjs');
 const browserCdp = require('./dshm-browser-cdp.cjs');
+// 移动端 UML 虚拟机资源设置（2026-12-29）：持久化 + /dshm-uml/settings；PC 不显示/不消费。
+const umlSettings = require('./dshm-uml-settings.cjs');
 // PC（2in1）开发环境对齐（P0）：登录 shell 环境快照 + 工具链分级探针；非 desktop 不执行。
 const pcShellEnv = require('./dshm-pc-shell-env.cjs');
 const pcToolchain = require('./dshm-pc-toolchain.cjs');
@@ -5294,6 +5296,15 @@ function toolchainWrapperScript(name) {
       'for d in "$PY_SITE"/*.libs "$PY_SITE"/*/*.libs; do',
       '  [ -d "$d" ] && export LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
       'done',
+      /* 端侧系统/随包 CA：Python 默认 HTTPS 校验需要显式信任库。 */
+      `for f in "${GIT_ROOT}/etc/ssl/certs/ca-certificates.crt" /etc/ssl/certs/cacert.pem; do`,
+      '  [ -f "$f" ] && PY_CA="$f" && break',
+      'done',
+      'if [ -n "${PY_CA:-}" ]; then',
+      '  export SSL_CERT_FILE="${SSL_CERT_FILE:-$PY_CA}"',
+      '  export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$PY_CA}"',
+      '  export REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-$PY_CA}"',
+      'fi',
       'if [ ! -x "$P/bin/python3.12" ]; then',
       '  echo "python3：解释器尚未就位（首次启动解包中），稍后重试" >&2',
       '  exit 127',
@@ -5321,6 +5332,14 @@ function toolchainWrapperScript(name) {
       'for d in "$PY_SITE"/*.libs "$PY_SITE"/*/*.libs; do',
       '  [ -d "$d" ] && export LD_LIBRARY_PATH="$d${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
       'done',
+      `for f in "${GIT_ROOT}/etc/ssl/certs/ca-certificates.crt" /etc/ssl/certs/cacert.pem; do`,
+      '  [ -f "$f" ] && PY_CA="$f" && break',
+      'done',
+      'if [ -n "${PY_CA:-}" ]; then',
+      '  export SSL_CERT_FILE="${SSL_CERT_FILE:-$PY_CA}"',
+      '  export CURL_CA_BUNDLE="${CURL_CA_BUNDLE:-$PY_CA}"',
+      '  export REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-$PY_CA}"',
+      'fi',
       /*
        * 【端侧 pip 口径，2026-11-24】
        * ① 随包 CPython 的 platform tag 是 `harmonyos_hongmeng_kernel_..._aarch64`，
@@ -5379,15 +5398,14 @@ function toolchainWrapperScript(name) {
    * `pthread_setcancelstate` 变成成功返回，那就真能跑通——能跑就跑，跑不通再提示。
    * 这样"垫片是否生效"由实测决定，不靠猜。
    */
-  const SUBPROC_CMDS = 'clone|fetch|pull|push|ls-remote|remote|submodule|worktree|archive|gc|repack|prune|fsck';
   /*
    * 垫片路径：与 koffi/python_runner 同一个投放口（HAP 的 libs/arm64/，见 NATIVE_LIBS
    * 的注释——只有这里 dlopen/加载才被系统放行）。NATIVE_LIBS 为空（PC 侧离线跑）时
    * 退化成相对名，那条分支只在设备上才有意义。
    */
-  const gitCompatLib = NATIVE_LIBS.length > 0
-    ? path.join(NATIVE_LIBS, 'libdshm-gitcompat.so')
-    : '';
+  const gitCompatLib = GIT_COMPAT_RUNTIME_LIB.length > 0
+    ? GIT_COMPAT_RUNTIME_LIB
+    : (NATIVE_LIBS.length > 0 ? path.join(NATIVE_LIBS, 'libdshm-gitcompat.so') : '');
   return [
     '#!/system/bin/sh',
     '# DSHM git wrapper：Alpine git + 自带 so + CA 证书（LD_LIBRARY_PATH 自举）',
@@ -5411,45 +5429,85 @@ function toolchainWrapperScript(name) {
     `  ${unavailable('git')}`,
     '  exit 126',
     'fi',
-    // 子命令分流：先摘出子命令名（跳过 -c key=val / --flags）。
-    'skipnext=0',
-    'needshim=0',
-    'for a in "$@"; do',
-    '  if [ $skipnext -eq 1 ]; then skipnext=0; continue; fi',
-    '  case "$a" in',
-    '    -c|-C|--config-env) skipnext=1 ;;',
-    `    ${SUBPROC_CMDS}) needshim=1; break ;;`,
-    '    -*) ;;',
-    '    *) break ;;',
-    '  esac',
-    'done',
-    'if [ "$needshim" -eq 1 ]; then',
-    // 子进程类命令无论位于选项之前还是之后都必须经过垫片。
-    `  P="${gitCompatLib}"`,
-    '  if [ -n "$P" ] && [ -f "$P" ]; then',
+    // 所有子命令统一经过垫片（commit 也会起子进程；按子命令分流会让 commit 漏垫片）。
+    `P="${gitCompatLib}"`,
+    'if [ -n "$P" ] && [ -f "$P" ]; then',
     // 【Issue #24】垫片 DT_NEEDED 是 libc.so（鸿蒙 musl 名），Alpine git 只有
     // libc.musl-aarch64.so.1；缺 libc.so 时加载器会跳过这次 LD_PRELOAD ⇒ 134 依旧。
     // 在 $G/usr/lib 补 soname 软链；DSHM_GIT_DEBUG=1 时打印垫片/软链与预加载自检。
-    '    mkdir -p "$G/usr/lib" 2>/dev/null || true',
-    '    if [ ! -e "$G/usr/lib/libc.so" ]; then',
-    '      ln -s libc.musl-aarch64.so.1 "$G/usr/lib/libc.so" 2>/dev/null',
-    '      LNR=$?',
-    '      if [ -n "$DSHM_GIT_DEBUG" ] && [ "$LNR" != "0" ]; then echo "git-wrapper: ln libc.so failed rc=$LNR (dir=$( [ -d "$G/usr/lib" ] && echo yes || echo no ))" >&2; fi',
-    '    fi',
-    '    if [ -n "$DSHM_GIT_DEBUG" ]; then',
-    '      echo "git-wrapper: shim=$P" >&2',
-    '      echo "git-wrapper: libc.so=$( [ -e "$G/usr/lib/libc.so" ] && echo yes || echo no )" >&2',
-    '      LD_PRELOAD="$P" "$G/usr/bin/git" --version >&2 || true',
-    '    fi',
-    '    LD_PRELOAD="$P" exec "$G/usr/bin/git" "$@"',
+    '  mkdir -p "$G/usr/lib" 2>/dev/null || true',
+    // 旧版本可能留下了指向不存在的 libc.musl-aarch64.so.1 的悬空软链；此时 [ -e ] 为假、
+    // 直接 ln -s 又会因 EEXIST 失败（飞书 #146 调试读数 libc.so=no）。先清掉悬空链接，
+    // 且只在真实存在候选目标时创建，避免再造悬空链接。
+    '  if [ -L "$G/usr/lib/libc.so" ] && [ ! -e "$G/usr/lib/libc.so" ]; then',
+    '    rm -f "$G/usr/lib/libc.so" 2>/dev/null || true',
     '  fi',
-    '  echo "git：该子命令在端侧不可用——它需要 git 起子进程，而平台 libc 不支持" >&2',
-    '  echo "     取消点控制（pthread_setcancelstate 返回 EPERM ⇒ git abort，rc=134）" >&2',
-    '  echo "     本地命令（init/add/commit/log/status/diff）正常，远端操作请在 PC 侧执行。" >&2',
-    '  exit 126',
+    '  if [ ! -e "$G/usr/lib/libc.so" ]; then',
+    '    LIBC_TARGET=""',
+    '    if [ -e "$G/usr/lib/libc.musl-aarch64.so.1" ]; then',
+    '      LIBC_TARGET="$G/usr/lib/libc.musl-aarch64.so.1"',
+    '    elif [ -e /system/lib64/libc.so ]; then',
+    '      LIBC_TARGET=/system/lib64/libc.so',
+    '    fi',
+    '    if [ -n "$LIBC_TARGET" ]; then',
+    '      ln -s "$LIBC_TARGET" "$G/usr/lib/libc.so" 2>/dev/null',
+    '      LNR=$?',
+    '      if [ -n "$DSHM_GIT_DEBUG" ] && [ "$LNR" != "0" ]; then echo "git-wrapper: ln libc.so failed rc=$LNR target=$LIBC_TARGET (dir=$( [ -d "$G/usr/lib" ] && echo yes || echo no ))" >&2; fi',
+    '    fi',
+    '  fi',
+    '  if [ -n "$DSHM_GIT_DEBUG" ]; then',
+    '    echo "git-wrapper: shim=$P" >&2',
+    '    echo "git-wrapper: libc.so=$( [ -e "$G/usr/lib/libc.so" ] && echo yes || echo no )" >&2',
+    '    LD_PRELOAD="$P" "$G/usr/bin/git" --version >&2 || true',
+    '  fi',
+    '  LD_PRELOAD="$P" exec "$G/usr/bin/git" "$@"',
     'fi',
     'exec "$G/usr/bin/git" "$@"',
   ];
+}
+
+/**
+ * gitcompat 垫片必须在沙盒内用 selfsign.js 重签后才被动态加载器真正接受为 LD_PRELOAD；
+ * 直接预加载 bundle 里的 CMake 产物会被静默忽略（实测 maps 里没有该库，git 仍 rc=134）。
+ * 这里复制 32KB 垫片到 files/git-compat 并原子重签；仅 desktop 需要（移动端 git 走 guest）。
+ */
+let GIT_COMPAT_RUNTIME_LIB = '';
+function ensureGitCompatRuntime() {
+  try {
+    const src = NATIVE_LIBS.length > 0 ? path.join(NATIVE_LIBS, 'libdshm-gitcompat.so') : '';
+    if (!src || !fs.existsSync(src)) return '';
+    const dir = path.join(SANDBOX_HOME, 'git-compat');
+    const dst = path.join(dir, 'libdshm-gitcompat.so');
+    const markerFile = path.join(dir, 'shim-copy.json');
+    fs.mkdirSync(dir, { recursive: true });
+    const st = fs.statSync(src);
+    let marker = null;
+    try { marker = JSON.parse(fs.readFileSync(markerFile, 'utf8')); } catch (_) { marker = null; }
+    let copied = false;
+    if (!marker || marker.src !== src || marker.size !== st.size || marker.mtimeMs !== st.mtimeMs
+      || marker.ino !== st.ino || !fs.existsSync(dst) || fs.statSync(dst).size !== st.size) {
+      const tmp = dst + '.tmp-' + process.pid + '-' + Date.now();
+      fs.copyFileSync(src, tmp);
+      try { fs.chmodSync(tmp, 0o755); } catch (_) { /* ignore */ }
+      fs.renameSync(tmp, dst);
+      copied = true;
+    }
+    const selfsignPath = path.join(RES_ROOT, 'toolchain', 'python', 'selfsign.js');
+    const selfsign = require(selfsignPath);
+    let signedOk = true;
+    try { signedOk = selfsign.checkSelfsign(fs.readFileSync(dst)).ok; } catch (_) { signedOk = false; }
+    if (copied || !signedOk) {
+      selfsign.signFileAtomic(dst, true);
+      try { fs.chmodSync(dst, 0o755); } catch (_) { /* ignore */ }
+      fs.writeFileSync(markerFile, JSON.stringify({ src, size: st.size, mtimeMs: st.mtimeMs, ino: st.ino }), 'utf8');
+      diag(`gitcompat：已复制并 selfsign 到沙盒 ${dst}`);
+    }
+    GIT_COMPAT_RUNTIME_LIB = dst;
+    return dst;
+  } catch (e) {
+    diag(`gitcompat：沙盒自签失败（回退 bundle 路径）：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+    return '';
+  }
 }
 
 /**
@@ -5655,13 +5713,27 @@ function startupDiagnosticCompanion(key) {
   return undefined;
 }
 
+/** Python/HTTPS 默认信任库：系统 CA 优先，其次随包 gitroot CA。 */
+function pythonDefaultCaFile() {
+  for (const file of [process.env.SSL_CERT_FILE, '/etc/ssl/certs/cacert.pem', path.join(GIT_ROOT, 'etc/ssl/certs/ca-certificates.crt')]) {
+    if (typeof file !== 'string' || file.length === 0) continue;
+    try { if (fs.existsSync(file)) return file; } catch (e) { /* 继续候选 */ }
+  }
+  return '/etc/ssl/certs/cacert.pem';
+}
+
 let pythonStatus = { ready: false, initialized: false, bridge: false };
 let pythonProbe = null;
+const pythonCaFile = pythonDefaultCaFile();
+const pythonEnv = { ...process.env, PYTHONHOME: PYTHON_PREFIX, PYTHONPATH: path.join(SANDBOX_HOME, 'py-site'),
+  SSL_CERT_FILE: process.env.SSL_CERT_FILE || pythonCaFile,
+  CURL_CA_BUNDLE: process.env.CURL_CA_BUNDLE || process.env.SSL_CERT_FILE || pythonCaFile,
+  REQUESTS_CA_BUNDLE: process.env.REQUESTS_CA_BUNDLE || process.env.SSL_CERT_FILE || pythonCaFile,
+  LD_LIBRARY_PATH: [path.join(PYTHON_PREFIX, 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') };
 const pythonProcess = pythonBridgeAsync.create({
   executable: path.join(PYTHON_PREFIX, 'bin/python3.12'),
   workspace: WORKSPACE_DIR, roots: [WORKSPACE_DIR, ORIGINAL_HOME, SANDBOX_HOME].filter(Boolean),
-  env: { ...process.env, PYTHONHOME: PYTHON_PREFIX, PYTHONPATH: path.join(SANDBOX_HOME, 'py-site'),
-    LD_LIBRARY_PATH: [path.join(PYTHON_PREFIX, 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':') },
+  env: pythonEnv,
 });
 
 async function ensurePythonBridge() {
@@ -5743,6 +5815,9 @@ function pyBridgeTimeoutSec(url) {
  * 手机/平板不注册、不暴露任何新面。
  */
 let PC_TOOLCHAIN_BG_PROBE = null;
+let PC_DEVECO_WRAPPERS_PROBE = null;
+let PC_ENV_REFRESH_PROMISE = null;
+let PC_FULL_DISK_WATCH = null;
 /**
  * 立即发起 PC 工具链探针（单飞）。
  *
@@ -5769,6 +5844,92 @@ function ensurePcToolchainProbe() {
     })
     .finally(() => { PC_TOOLCHAIN_BG_PROBE = null; });
   return PC_TOOLCHAIN_BG_PROBE;
+}
+
+/** 立即探测 PC 包装器（单飞）：设置页/状态端点发现尚未验证时兜底，避免 startupWork 空闲队列被轮询饿死。 */
+function ensurePcDevecoWrappersProbe() {
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') return null;
+  if (PC_DEVECO_WRAPPERS_PROBE !== null) return PC_DEVECO_WRAPPERS_PROBE;
+  PC_DEVECO_WRAPPERS_PROBE = Promise.resolve()
+    .then(() => pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      binDir: path.join(SANDBOX_HOME, 'bin'),
+      nativeLibs: NATIVE_LIBS,
+      devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+      diag,
+    }))
+    .then((value) => {
+      if (value) PC_DEVECO_WRAPPERS_STATUS = value;
+      return value;
+    })
+    .catch((e) => {
+      diag('PC DevEco wrappers 探针异常：' + String(e && e.message ? e.message : e).slice(0, 200));
+      return null;
+    })
+    .finally(() => { PC_DEVECO_WRAPPERS_PROBE = null; });
+  return PC_DEVECO_WRAPPERS_PROBE;
+}
+
+/**
+ * PC 环境热刷新（单飞）：重新捕获登录 shell、重生成/探测包装器、重跑工具链探针。
+ * 手动刷新与“全盘权限从无到有”的自动回流共用同一条路径，避免两套顺序。
+ */
+function refreshPcEnvNow(reason) {
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop') return Promise.resolve(null);
+  if (PC_ENV_REFRESH_PROMISE !== null) return PC_ENV_REFRESH_PROMISE;
+  PC_ENV_REFRESH_PROMISE = (async () => {
+    PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      shell: process.env.DSHM_USER_SHELL || '/usr/bin/zsh',
+      diag,
+    });
+    PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
+      env: process.env,
+      home: HOME_DIR,
+      userHome: ORIGINAL_HOME,
+      nativeLibs: NATIVE_LIBS,
+      devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
+      diag,
+    });
+    const toolchain = await pcToolchain.probePcToolchain({
+      env: process.env, home: HOME_DIR, userHome: ORIGINAL_HOME,
+    });
+    recordRuntimeProbe('toolchain', toolchain);
+    diag(`PC shell env：刷新完成（${reason || 'manual'}，来源 ${PC_SHELL_ENV_STATUS.source}，`
+      + `fullDisk=${toolchain.permissions && toolchain.permissions.fullDisk ? 'OK' : 'NO'}）`);
+    return toolchain;
+  })().finally(() => { PC_ENV_REFRESH_PROMISE = null; });
+  return PC_ENV_REFRESH_PROMISE;
+}
+
+/**
+ * PC 全盘文件权限 watcher：系统 manual_settings 权限只能由用户在设置页开启，
+ * 开启后 CuaLauncher 的 permission-probe.json 会变为 fullDisk=true。这里检测到
+ * false→true 的变化就自动刷新 shell 环境/包装器/探针，用户无需再手动点刷新。
+ */
+function startPcFullDiskWatcher() {
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop' || PC_FULL_DISK_WATCH !== null) return;
+  let lastFullDisk = null;
+  const initial = pcToolchain.readDevPermissionProbe(HOME_DIR);
+  if (initial.fresh) lastFullDisk = initial.fullDisk === true;
+  PC_FULL_DISK_WATCH = setInterval(() => {
+    const probe = pcToolchain.readDevPermissionProbe(HOME_DIR);
+    if (!probe.fresh) return;
+    const granted = probe.fullDisk === true;
+    if (granted && lastFullDisk !== true) {
+      lastFullDisk = true;
+      refreshPcEnvNow('full-disk-granted').catch((e) => {
+        diag('PC 全盘权限自动刷新失败（忽略）：' + String(e && e.message ? e.message : e).slice(0, 160));
+      });
+    } else if (!granted) {
+      lastFullDisk = false;
+    }
+  }, 2000);
+  if (typeof PC_FULL_DISK_WATCH.unref === 'function') PC_FULL_DISK_WATCH.unref();
 }
 
 function registerPcEnvHttp(ctx) {
@@ -5811,6 +5972,11 @@ function registerPcEnvHttp(ctx) {
       // 会修改宿主环境并重跑探针的 /dshm-pc-env/refresh 仍要求宿主 token。
       // 若首次启动探针还未落盘，这里非阻塞兜底触发（不阻塞本次响应）。
       if (!PENDING_RUNTIME_PROBES.toolchain) void ensurePcToolchainProbe();
+      const wrappersNow = PC_DEVECO_WRAPPERS_STATUS || pcDevecoEnv.readWrapperStatus(HOME_DIR);
+      if (!wrappersNow || !Array.isArray(wrappersNow.wrappers)
+        || wrappersNow.wrappers.some((item) => item && item.available === true && item.probe && item.probe.ok === undefined)) {
+        void ensurePcDevecoWrappersProbe();
+      }
       send(response, 200, {
         ok: true,
         form: 'desktop',
@@ -5828,6 +5994,42 @@ function registerPcEnvHttp(ctx) {
     },
   });
   ctx.webServer.register({
+    kind: 'exact', path: '/dshm-pc-env/request-permission', auth: 'anonymous',
+    handler: async (request, response) => {
+      if (request.method !== 'POST') { response.writeHead(405, { allow: 'POST' }); response.end(); return; }
+      if (!tokenOk(request) && !sameOrigin(request)) {
+        send(response, 401, { ok: false, error: 'token or same-origin required' }); return;
+      }
+      let raw = '';
+      try {
+        for await (const chunk of request) {
+          raw += chunk.toString('utf8');
+          if (Buffer.byteLength(raw) > 2048) { send(response, 413, { ok: false, error: '请求体过大' }); return; }
+        }
+      } catch (e) {
+        send(response, 400, { ok: false, error: '读取请求失败' }); return;
+      }
+      let parsed = null;
+      try { parsed = JSON.parse(raw || '{}'); } catch { parsed = null; }
+      const permission = parsed && typeof parsed.permission === 'string' ? parsed.permission : 'fullDisk';
+      if (permission !== 'fullDisk') {
+        send(response, 400, { ok: false, error: '仅支持 fullDisk 权限引导' }); return;
+      }
+      try {
+        const dir = path.join(SANDBOX_HOME, 'computer-control');
+        fs.mkdirSync(dir, { recursive: true });
+        const target = path.join(dir, 'permission.request');
+        const tmp = `${target}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify({ requestedAt: Date.now(), permission: 'fullDisk' }), { encoding: 'utf8', mode: 0o600 });
+        fs.renameSync(tmp, target);
+        diag('PC 全盘文件权限：已提交系统设置页打开请求（CuaLauncher 消费）');
+        send(response, 200, { ok: true, requested: true, permission: 'fullDisk' });
+      } catch (e) {
+        send(response, 500, { ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) });
+      }
+    },
+  });
+  ctx.webServer.register({
     kind: 'exact', path: '/dshm-pc-env/refresh', auth: 'anonymous',
     handler: async (request, response) => {
       if (request.method !== 'POST') { response.writeHead(405, { allow: 'POST' }); response.end(); return; }
@@ -5835,25 +6037,7 @@ function registerPcEnvHttp(ctx) {
         send(response, 401, { ok: false, error: 'token or same-origin required' }); return;
       }
       try {
-        PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({
-          env: process.env,
-          home: HOME_DIR,
-          userHome: ORIGINAL_HOME,
-          shell: process.env.DSHM_USER_SHELL || '/usr/bin/zsh',
-          diag,
-        });
-        PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
-          env: process.env,
-          home: HOME_DIR,
-          userHome: ORIGINAL_HOME,
-          devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
-          diag,
-        });
-        const toolchain = await pcToolchain.probePcToolchain({
-          env: process.env, home: HOME_DIR, userHome: ORIGINAL_HOME,
-        });
-        recordRuntimeProbe('toolchain', toolchain);
-        diag(`PC shell env：手动刷新完成（${PC_SHELL_ENV_STATUS.source}）`);
+        const toolchain = await refreshPcEnvNow('manual');
         send(response, 200, {
           ok: PC_SHELL_ENV_STATUS.ok === true,
           shellEnv: PC_SHELL_ENV_STATUS,
@@ -8847,9 +9031,64 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
   // 【P0 真机回归修复】bash/hush 文本垫片：busybox 未编入 bash applet，
   // 若仍按 applet 复制会被 `bash -c` 报 applet not found（exit 127）。
   ensureBashShim(binDir);
+  if (process.env.DSHM_DEVICE_FORM === 'desktop') ensureGitCompatRuntime();
   ensureToolchainWrappers(binDir, resRoot);
   /* 最后一步：把 node/npm/npx/pnpm/dsh 覆盖成 ELF 启动器（手机档唯一能跑的形态）。 */
   installElfLaunchers(binDir, resRoot);
+  /*
+   * Python 预设（py-site）必须直接触发，不走 startupWork 的 idle 队列：Web UI 心跳会持续
+   * 调 activity()，idle 队列可能永远饿死它（升级后旧 lxml 加载器就永远不迁移）。
+   * 该函数自带 pending 去重与 marker 幂等，重复调用无副作用。
+   */
+  try { ensurePythonSitePreset(); } catch (e) { diag(`python 预设启动触发失败（忽略）：${String(e).slice(0, 160)}`); }
+  /*
+   * 飞书 #136 / GH#19 + #148/#151/#154：nodecli 与外部 CLT node 都动态依赖 libc++_shared.so。
+   * 必须早于 DevEco 包装器生成/探针执行，且同时带系统库目录（只带 bundle libs 时
+   * spawn 出的 node 在部分设备找不到 libc++_shared.so）。
+   */
+  try {
+    const libsDir = String(NATIVE_LIBS || '').trim();
+    const libDirs = [];
+    const addLibDir = (value) => {
+      const dir = String(value || '').trim();
+      if (dir.length > 0 && !libDirs.includes(dir)) libDirs.push(dir);
+    };
+    /* 系统库优先：CLT node / nodecli 先命中系统已签名的 libc++_shared.so；
+       bundle/HSP libs 放后面兜底，避免被未签名或旧版随包 libc++ 抢先命中。 */
+    for (const dir of ['/system/lib64', '/system/lib64/platformsdk', '/system/lib64/chipset-pub-sdk', '/system/lib64/ndk']) {
+      addLibDir(dir);
+    }
+    addLibDir(process.env.DSHM_NATIVE_LIBS);
+    addLibDir(libsDir);
+    if (libDirs.length > 0) {
+      const current = String(process.env.LD_LIBRARY_PATH || '').split(path.delimiter).filter((item) => item.length > 0);
+      const merged = libDirs.concat(current.filter((item) => !libDirs.includes(item)));
+      process.env.LD_LIBRARY_PATH = merged.join(path.delimiter);
+      if (process.env.DSHM_DEVICE_FORM === 'desktop' && libsDir.length > 0) {
+        const sandboxLibnode = nodeRuntimeProvision.ensureSandboxLibnode({
+          nativeLibs: libsDir, sandboxHome: SANDBOX_HOME, diag,
+        });
+        if (sandboxLibnode.ok) process.env.DSHM_NODE_LIBNODE = sandboxLibnode.path;
+      }
+      if (!process.env.DSHM_NODE_LIBNODE && libsDir.length > 0) {
+        for (const ver of ['147', '137', '127']) {
+          const candidate = path.join(libsDir, 'libnode.so.' + ver);
+          if (fs.existsSync(candidate)) {
+            process.env.DSHM_NODE_LIBNODE = candidate;
+            break;
+          }
+        }
+      }
+      diag(`子进程 Node 库环境：LD_LIBRARY_PATH=${process.env.LD_LIBRARY_PATH || ''} DSHM_NODE_LIBNODE=${process.env.DSHM_NODE_LIBNODE || ''}`);
+      /* pythonProcess 在模块加载早期创建，其 env 是 process.env 的浅拷贝；此处补齐
+         后来注入的 busybox PATH、系统优先的库路径与沙盒 libnode。 */
+      pythonEnv.PATH = process.env.PATH || pythonEnv.PATH;
+      pythonEnv.LD_LIBRARY_PATH = [path.join(PYTHON_PREFIX, 'lib'), process.env.LD_LIBRARY_PATH].filter(Boolean).join(':');
+      if (process.env.DSHM_NODE_LIBNODE) pythonEnv.DSHM_NODE_LIBNODE = process.env.DSHM_NODE_LIBNODE;
+    }
+  } catch (e) {
+    diag(`子进程 Node 库环境设置失败（忽略）：${String(e && e.message ? e.message : e)}`);
+  }
   /*
    * PC DevEco 运行时包装器（P1）：devecocli/hvigorw/ohpm/hdc → 写进 busybox bin，
    * 让 bash 工具/终端无需自行 export CLT 环境。手机/平板不进入该分支。
@@ -8861,6 +9100,7 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
         home: HOME_DIR,
         userHome: ORIGINAL_HOME,
         binDir,
+        nativeLibs: NATIVE_LIBS,
         devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
         diag,
       });
@@ -8870,6 +9110,7 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
           home: HOME_DIR,
           userHome: ORIGINAL_HOME,
           binDir,
+          nativeLibs: NATIVE_LIBS,
           devecoCli: path.join(__dirname, 'dshm-deveco-cli.cjs'),
           diag,
         });
@@ -8909,36 +9150,6 @@ if (process.env.DSHM_DEVICE_FORM === 'desktop') {
    * `bin/node`（路径不变，只是内容从脚本变 ELF），子进程 Node 走随包 libnode（JIT 可用）。
    */
   installElfLaunchers(binDir, resRoot);
-  /*
-   * 飞书 #136 / GH#19：插件用 child_process 直接 spawn PATH 上的 files/bin/node 时，
-   * 不再是上面的 shell wrapper（它已按 P0-2 换成 ELF nodecli），因此 wrapper 里导出
-   * 的 LD_LIBRARY_PATH / DSHM_NODE_LIBNODE 不再生效。nodecli 动态依赖 libc++_shared.so，
-   * 子进程拿不到库目录会在 --version 探测阶段直接失败，插件（billion-context）遂判定
-   * 没有可用 Node runtime。把库目录写进宿主进程环境，子进程自动继承。
-   */
-  try {
-    const libsDir = String(NATIVE_LIBS || '').trim();
-    if (libsDir.length > 0) {
-      const current = String(process.env.LD_LIBRARY_PATH || '');
-      const parts = current.split(path.delimiter).filter((item) => item.length > 0);
-      if (!parts.includes(libsDir)) {
-        parts.unshift(libsDir);
-        process.env.LD_LIBRARY_PATH = parts.join(path.delimiter);
-      }
-      if (!process.env.DSHM_NODE_LIBNODE) {
-        for (const ver of ['147', '137', '127']) {
-          const candidate = path.join(libsDir, 'libnode.so.' + ver);
-          if (fs.existsSync(candidate)) {
-            process.env.DSHM_NODE_LIBNODE = candidate;
-            break;
-          }
-        }
-      }
-      diag(`子进程 Node 库环境：LD_LIBRARY_PATH=${process.env.LD_LIBRARY_PATH || ''} DSHM_NODE_LIBNODE=${process.env.DSHM_NODE_LIBNODE || ''}`);
-    }
-  } catch (e) {
-    diag(`子进程 Node 库环境设置失败（忽略）：${String(e && e.message ? e.message : e)}`);
-  }
   /*
    * CLI 工具桥包装器（2026-12-23，仅 desktop）：在 busybox bin 前置生成 aa/bm 包装器，
    * 由随包 Node 客户端写入 <filesDir>/cli-bridge/request.json，交给 ArkTS 侧
@@ -9875,6 +10086,16 @@ async function start() {
     globalThis.__dshmStartupSettingsRevisions = true;
   }
   stage('BOOT_45_PROFILE_START');
+  /* 修复历史恢复遗留：boot-rescue 落盘目录与 cloud 导入生成的空 imported-workspaces 映射。 */
+  try {
+    require('./dshm-cloud-import.cjs').repairRestoredWorkspacePaths({
+      home: HOME_DIR,
+      publicDownload: process.env.DSHM_PUBLIC_DOWNLOAD || '',
+      diag,
+    });
+  } catch (e) {
+    diag(`恢复工作区路径修复跳过：${String(e && e.message ? e.message : e).slice(0, 160)}`);
+  }
   const result = await profileBoot.runProfile({
     environment,
     profile: PROFILE,
@@ -10003,8 +10224,14 @@ async function start() {
   registerPythonHttpBridge(ctx);
   try {
     registerPcEnvHttp(ctx);
+    startPcFullDiskWatcher();
   } catch (e) {
     diag('PC 环境端点：注册异常 ' + String(e && e.message ? e.message : e));
+  }
+  try {
+    umlSettings.registerUmlSettings(ctx, { home: HOME_DIR, diag });
+  } catch (e) {
+    diag('UML 资源设置：注册异常 ' + String(e && e.message ? e.message : e));
   }
   try {
     officeContent.register(ctx, pythonProcess, {
@@ -10031,9 +10258,15 @@ async function start() {
    * 这里不再为 desktop 注册 HDC 通道；模块与代码保留作为手机/折叠屏/平板通道，
    * PC 无线调试操控的恢复入口也仍在 dshm-device-control.cjs（备份，未删除）。
    */
-  if (process.env.DSHM_DEVICE_FORM !== 'desktop') {
+  // tablet 安装包在电脑桌面可能上报 desktop；此时仍只有 device_*，与工具注册条件保持一致。
+  // 手机/平板共用同一条本机 HDC 设备操控与实时语音链路。
+  let tabletControl;
+  if (process.env.DSHM_DEVICE_FORM !== 'desktop' || process.env.DSHM_ENTRY_MODULE === 'tablet') {
     try {
-      deviceControl.registerDeviceControl(ctx, { home: HOME_DIR, diag });
+      tabletControl = deviceControl.registerDeviceControl(ctx, {
+        home: HOME_DIR, diag,
+        loadSharp: () => require(path.join(CORE_DIR, 'node_modules', 'sharp')),
+      });
     } catch (e) {
       diag('设备操控：注册异常 ' + String(e && e.message ? e.message : e));
     }
@@ -10080,6 +10313,8 @@ async function start() {
       workspace: WORKSPACE_DIR,
       diag,
       fastPilot: fastPilotBridge,
+      warmComputer: () => (computerControlBridge && typeof computerControlBridge.warm === 'function'
+        ? computerControlBridge.warm() : false),
     });
   } catch (e) {
     diag('MOSS：注册异常 ' + String(e && e.message ? e.message : e));
@@ -10140,7 +10375,10 @@ async function start() {
   }
   /* 悬浮球（闪控球）状态服务（2026-12-07）：/dshm-floating/api/*。 */
   try {
-    floatingBall.registerFloatingBall(ctx, { home: HOME_DIR, diag });
+    floatingBall.registerFloatingBall(ctx, { home: HOME_DIR, diag, takeBallMove: tabletControl?.takeBallMove,
+      setExitRect: tabletControl?.setExitRect,
+      holdSpeech: (process.env.DSHM_ENTRY_MODULE === 'tablet' || process.env.DSHM_ENTRY_MODULE === 'phone')
+        ? tabletControl?.holdSpeech : undefined });
   } catch (e) {
     diag('悬浮球：注册异常 ' + String(e && e.message ? e.message : e));
   }
@@ -10281,9 +10519,10 @@ async function start() {
     }
   }
   /* 【第17轮 D3】READY 之后补一份普通启动摘要（阶段耗时 / loader 失败条目 / UML 降级）。
-     放在 markReady 之后、延后队列里：不占首屏临界路径，也绝不影响 READY 语义。 */
+     摘要只写一个小 JSON，不进 idle 延后队列：Web UI 心跳会持续触发 startupWork.activity()，
+     idle 队列可能永远排不到它（真机实测 boot-summary 长期停留在上一次进程 pid）。 */
   const readyElapsedMs = Date.now() - BOOT_T0;
-  startupWork.request('boot-summary', () => writeBootSummaryAfterReady(readyElapsedMs), () => true);
+  try { writeBootSummaryAfterReady(readyElapsedMs); } catch (e) { /* 摘要失败不影响运行 */ }
   scheduleNativeRuntimeFacts(startupWork);
   if (process.env.DSHM_DEVICE_FORM === 'desktop') {
     startupWork.request('pc-toolchain', () => pcToolchain.probeAndRecordPcToolchain({
@@ -10297,6 +10536,7 @@ async function start() {
   startupWork.markReady();
   /* READY 后独立触发工具链探针，不再依赖 startupWork 空闲窗口（见 ensurePcToolchainProbe）。 */
   void ensurePcToolchainProbe();
+  void ensurePcDevecoWrappersProbe();
   /*
    * 持久解析缓存落盘检查点：到这里模块图已装载完毕（BOOT_50 之后、核心树全部
    * import 已发生），本轮采集的解析结果已完整 —— 现在落一次盘，之后即使进程被

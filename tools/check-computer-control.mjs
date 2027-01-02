@@ -194,7 +194,7 @@ function evaluate(f) {
 
   // ⑤ Profile / 构建配置
   if (f.buildProfile.length > 0) {
-    need(f.buildProfile.includes('./signing/release/DSHM1222Release.p7b'), 'E1 release signingConfig 未指向新 Profile');
+    need(f.buildProfile.includes('./signing/release/DSHM1229LiveViewRelease.p7b'), 'E1 release signingConfig 未指向新 Profile');
   }
   if (f.profileRaw.length > 0) {
     need(f.profileRaw.includes('CONTROL_DEVICE'), 'E2 新发布 Profile 的 allowed-acls 不含 CONTROL_DEVICE');

@@ -41,10 +41,22 @@ function check(name, ok, detail) {
   }
 }
 
-/** 假注册表：记录调用，不落盘。 */
+/** 假注册表：记录调用，不落盘；兼容 v3 environment 主目录查询。 */
 function fakeRegistry(rows, log) {
+  const envPaths = new Map();
+  for (const row of rows) {
+    if (row && typeof row.defaultEnvironmentId === 'string' && typeof row.envPath === 'string') {
+      envPaths.set(row.defaultEnvironmentId, row.envPath);
+    }
+  }
   return {
     list: () => rows,
+    environments: {
+      mainDirectory: (envId) => {
+        if (!envPaths.has(envId)) throw new Error('unknown environment');
+        return envPaths.get(envId);
+      },
+    },
     create: (p, t) => {
       log.push(`create(${p}, ${t})`);
       return Promise.resolve({ id: 'created-id' });
@@ -91,6 +103,18 @@ const mineAuto = (sessions) => ({
   },
 });
 const user = { id: 'u1', path: '/storage/Users/currentUser/harness', sessionIds: ['s1'] };
+/** 官方 0.4.0 v3：Workspace 实体没有 path，目录从 environments.mainDirectory 读取。 */
+const mineV3 = (sessions) => ({
+  id: 'mine-v3',
+  defaultEnvironmentId: 'env-mine',
+  envPath: claimed,
+  sessionIds: sessions,
+  title: 'com.dshm.dshclient',
+  setTitle: (t) => {
+    activeLog.push(`retitle(mine-v3:${t})`);
+    return Promise.resolve(true);
+  },
+});
 const user2 = { id: 'u2', path: '/storage/Users/currentUser/other', sessionIds: [] };
 
 const cases = [
@@ -103,6 +127,7 @@ const cases = [
   ['注册表为空（全新安装）⇒ 一条都不建', [], ''],
   ['我们那条有 2 个会话 + 用户 1 条 ⇒ 仍然撤我们那条', [user, mine(['a', 'b'])], 'delete(mine)'],
   ['记录 path 被 realpath 解析过、且名下有会话 ⇒ 仍认得出来并撤', [user, mineReal(['husk'])], 'delete(mine)'],
+  ['v3 工作区（无 path、经 environments 解析目录）⇒ 同样只改标题不撤', [mineV3([])], 'retitle(mine-v3:应用专属目录)'],
   ['我们那条 0 会话 + 用户 2 条 ⇒ 只撤我们那条', [user, user2, mine([])], 'delete(mine)'],
   ['两条都是我们的 ⇒ 两条都撤', [mine([]), mineB([])], 'delete(mine) | delete(mine2)'],
   ['两条都是我们的、其中一条名下有会话 ⇒ 仍然两条都撤', [mine(['husk']), mineB([])], 'delete(mine) | delete(mine2)'],
@@ -158,8 +183,23 @@ console.log('【B：从会话 header 补回缺失的工作区成员】');
         return Promise.resolve(true);
       },
     };
+    const v3Workspace = {
+      id: 'u1',
+      defaultEnvironmentId: 'env-u1',
+      sessionIds: [...sessionIds],
+      attachSession: (id) => {
+        attached.push(id);
+        return Promise.resolve(true);
+      },
+    };
     const registry = {
-      list: () => [workspace],
+      list: () => [process.env.DSHM_CLAIM_TEST_V3 === '1' ? v3Workspace : workspace],
+      environments: {
+        mainDirectory: (envId) => {
+          if (envId !== 'env-u1') throw new Error('unknown environment');
+          return workspacePath;
+        },
+      },
       create: (p, t) => {
         created.push(`create(${p}, ${t})`);
         return Promise.resolve({ id: 'created' });
@@ -200,6 +240,16 @@ console.log('【B：从会话 header 补回缺失的工作区成员】');
     `实际 attach=${JSON.stringify(mismatch.attached)}`);
   check('没有匹配工作区的孤儿会话也不新建工作区', mismatch.created.length === 0,
     `实际 create=${JSON.stringify(mismatch.created)}`);
+
+  delete process.env.DSHM_CLAIM_TEST_V3;
+  process.env.DSHM_CLAIM_TEST_V3 = '1';
+  const recoveredV3 = await runRepair([], [
+    { header: { id: 's-recover-v3', cwd: canonicalHarness } },
+  ]);
+  delete process.env.DSHM_CLAIM_TEST_V3;
+  check('v3 工作区（经 environments 解析目录）同样能补回缺失成员',
+    recoveredV3.attached.join(',') === 's-recover-v3',
+    `实际 attach=${JSON.stringify(recoveredV3.attached)}`);
 
   const unavailable = await runRepair([], [
     { header: { id: 's-missing', cwd: join(base, 'does-not-exist') } },

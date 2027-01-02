@@ -67,6 +67,7 @@ async function readTargetState(paths) {
     hasPendingMutation = fmt.isObject(global.pendingMutation);
     if (fmt.isObject(registryRead.registry.tables) && fmt.isObject(registryRead.registry.tables.workspaces)) {
       var table = registryRead.registry.tables.workspaces;
+      var environments = fmt.isObject(registryRead.registry.tables.environments) ? registryRead.registry.tables.environments : null;
       for (var id in table) {
         if (!Object.prototype.hasOwnProperty.call(table, id)) continue;
         var record = table[id];
@@ -74,8 +75,9 @@ async function readTargetState(paths) {
           workspaces[id] = { path: null, title: null, sessionIds: null };
           continue;
         }
+        var workspacePath = fmt.workspacePathOfRecord(record, environments);
         workspaces[id] = {
-          path: typeof record.path === "string" ? record.path : null,
+          path: fmt.isAbsolutePosixPath(workspacePath) ? workspacePath : null,
           title: typeof record.title === "string" ? record.title : null,
           sessionIds: Array.isArray(record.sessionIds) ? record.sessionIds.slice() : null,
           createdAt: typeof record.createdAt === "string" ? record.createdAt : null,
@@ -1430,11 +1432,13 @@ async function verifyRestore(runtime, manifest, mapping, restoredSessionIds, sta
       }
     }
     var table = registry.tables.workspaces;
+    var environments = fmt.isObject(registry.tables.environments) ? registry.tables.environments : null;
     for (var id in table) {
       if (!Object.prototype.hasOwnProperty.call(table, id)) continue;
       var record = table[id];
-      if (!fmt.isAbsolutePosixPath(record.path)) errors.push("工作区路径非法：" + id);
-      else if (!(await util.isDirectory(record.path))) warnings.push("工作区目录尚不存在（会话目录会在首次使用前由系统创建）：" + record.path);
+      var recordPath = fmt.workspacePathOfRecord(record, environments);
+      if (!fmt.isAbsolutePosixPath(recordPath)) errors.push("工作区路径非法：" + id);
+      else if (!(await util.isDirectory(recordPath))) warnings.push("工作区目录尚不存在（会话目录会在首次使用前由系统创建）：" + recordPath);
       if (!Array.isArray(record.sessionIds)) errors.push("工作区 sessionIds 缺失：" + id);
     }
   }

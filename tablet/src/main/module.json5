@@ -177,7 +177,8 @@
         "reason": "$string:perm_microphone_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "FloatingBallAbility"
           ],
           "when": "always"
         }
@@ -207,7 +208,8 @@
         "reason": "$string:pet_topmost_reason",
         "usedScene": {
           "abilities": [
-            "EntryAbility"
+            "EntryAbility",
+            "FloatingBallAbility"
           ],
           "when": "always"
         }
@@ -506,6 +508,15 @@
             "resource": "$profile:agent_config"
           }
         ]
+      },
+      {
+        /* 端侧 A2A：AgentUIExtensionAbility（小艺拉起常驻 UI 卡片） */
+        "name": "AgentUIExtAbility",
+        "srcEntry": "./ets/agentuiextability/AgentUIExtAbility.ets",
+        "icon": "$media:app_icon",
+        "description": "$string:agent_ui_ext_desc",
+        "type": "agentUI",
+        "exported": true
       },
       {
         /*

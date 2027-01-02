@@ -253,8 +253,13 @@ await (async () => {
     write(fakeCli, 'console.log("1.2.3")\n');
     const wrapper = join(userHome, '.deveco', 'bin', 'devecocli');
     write(wrapper, '#!/bin/sh\n# ' + fakeCli + '\n');
+    const runtimeLibs = join(root, 'runtime-libs');
+    const appLibs = join(root, 'app-libs');
+    mkdirSync(runtimeLibs, { recursive: true });
+    mkdirSync(appLibs, { recursive: true });
     const env = {
       DSHM_DEVICE_FORM: 'desktop', DSHM_HOME: home, DSHM_SANDBOX_HOME: root,
+      DSHM_NATIVE_LIBS: runtimeLibs,
       PATH: '/usr/bin:/bin',
     };
     const skipped = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
@@ -262,13 +267,17 @@ await (async () => {
     });
     check('非 desktop 不生成包装器', skipped.skipped === true && !existsSync(join(binDir, 'devecocli')));
     const result = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({
-      env, home, userHome, binDir, cltBase: base, devecoCli: fakeCli,
+      env, home, userHome, binDir, cltBase: base, devecoCli: fakeCli, nativeLibs: appLibs,
     });
     const names = (result.wrappers || []).map((item) => item.name).sort();
     check('desktop 生成 devecocli/deveco/hvigorw/ohpm/hdc 五个包装器',
       result.skipped === false && names.join(',') === 'deveco,devecocli,hdc,hvigorw,ohpm',
       JSON.stringify({ skipped: result.skipped, names, error: result.error }));
     const devecocliText = existsSync(join(binDir, 'devecocli')) ? readFileSync(join(binDir, 'devecocli'), 'utf8') : '';
+    check('wrapper 原生库路径系统库优先、随包 runtime/app libs 兜底',
+      pcDevecoEnv.resolvePcNativeLibs({ env, nativeLibs: appLibs }) === `${runtimeLibs}:${appLibs}`
+        && devecocliText.includes(`export LD_LIBRARY_PATH='/system/lib64:/system/lib64/platformsdk:/system/lib64/chipset-pub-sdk:/system/lib64/ndk:${runtimeLibs}:${appLibs}':`),
+      devecocliText.split('\n').filter((line) => line.includes('LD_LIBRARY_PATH')).join(' | '));
     check('wrapper 注入 CLT/SDK/HOME 环境并使用显式 node',
       devecocliText.includes(`export DEVECO_HOME='${clt}'`)
         && devecocliText.includes(`export DEVECO_CLI_CLT_PATH='${clt}'`)
@@ -298,27 +307,28 @@ await (async () => {
     write(probeFile, JSON.stringify({
       updatedAt: Date.now(),
       permissions: {
-        controlDevice: true, screenCapture: true, allowUseBm: true, localDebugOtherApps: true,
+        controlDevice: true, screenCapture: true, allowUseBm: true, localDebugOtherApps: true, fullDisk: true,
       },
     }));
     const fresh = toolchain.readDevPermissionProbe(home);
-    check('权限探针新鲜且两项已授权',
+    check('权限探针新鲜且两项已授权（含全盘文件）',
       fresh.available === true && fresh.fresh === true
         && fresh.allowUseBm === true && fresh.localDebugOtherApps === true
+        && fresh.fullDisk === true && fresh.fullDiskPermission === 'granted'
         && fresh.devPermission === 'granted' && fresh.probeFile === probeFile,
       JSON.stringify(fresh));
 
     write(probeFile, JSON.stringify({
       updatedAt: Date.now() - 31000,
       permissions: {
-        controlDevice: true, screenCapture: true, allowUseBm: true, localDebugOtherApps: true,
+        controlDevice: true, screenCapture: true, allowUseBm: true, localDebugOtherApps: true, fullDisk: true,
       },
     }));
     const stale = toolchain.readDevPermissionProbe(home);
     check('权限探针超过 30 秒按陈旧处理且不报已授权',
       stale.available === true && stale.fresh === false
-        && stale.allowUseBm === false && stale.localDebugOtherApps === false
-        && stale.devPermission === 'stale',
+        && stale.allowUseBm === false && stale.localDebugOtherApps === false && stale.fullDisk === false
+        && stale.devPermission === 'stale' && stale.fullDiskPermission === 'stale',
       JSON.stringify(stale));
 
     write(probeFile, JSON.stringify({
@@ -340,6 +350,43 @@ await (async () => {
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+// 6b) PATH 反推 CLT/SDK/devecocli + 跳过旧自生成包装器（#148/#151/#154）
+await (async () => {
+  const root = tmp('path-clt');
+  try {
+    const home = join(root, 'home');
+    const clt = join(home, 'usr/local/commandline-tools/current');
+    write(join(clt, 'node/bin/node'), '#!/bin/sh\necho v24.0.0\n', 0o755);
+    write(join(clt, 'hvigor/bin/hvigorw.js'), 'console.log("1.2.3")\n');
+    write(join(clt, 'ohpm/bin/ohpm'), '#!/bin/sh\necho 1.2.3\n', 0o755);
+    write(join(clt, 'sdk/default/openharmony/ets/oh-uni-package.json'),
+      JSON.stringify({ apiVersion: '26', version: '26.0.0' }));
+    const npmCli = join(home, 'npm/lib/node_modules/@deveco/deveco-code/node_modules/@deveco/deveco-cli-openharmony-arm64/dist/cli.js');
+    write(npmCli, 'console.log("1.3.4")\n');
+    const sandbox = join(root, 'sandbox');
+    const stale = join(sandbox, 'bin/devecocli');
+    write(stale, "#!/system/bin/sh\n# DSHM PC devecocli wrapper（自动生成，源：dshm-pc-deveco-env.cjs）\nexec '/bin/node' '/missing/cli.js' \"$@\"\n", 0o755);
+    const env = { DSHM_DEVICE_FORM: 'desktop', DSHM_HOME: join(root, 'home-dsh'), DSHM_SANDBOX_HOME: sandbox,
+      DSHM_NATIVE_LIBS: '/system/lib64',
+      PATH: [join(sandbox, 'bin'), join(clt, 'hvigor/bin'), join(clt, 'ohpm/bin'),
+        join(clt, 'sdk/default/openharmony/native/llvm/bin'), join(home, 'usr/local/node/current/bin'), '/usr/bin:/bin'].join(':') };
+    const result = await toolchain.probePcToolchain({ form: 'desktop', env, home: env.DSHM_HOME,
+      userHome: home, cltBase: join(root, 'missing-hnp') });
+    check('PATH 反推 commandline-tools/current 作为 CLT 根',
+      result.clt.root === clt && result.hvigor.probe?.ok === true && result.ohpm.probe?.ok === true,
+      JSON.stringify(result.clt));
+    check('PATH 反推 SDK 与嵌套 npm devecocli，跳过旧自生成包装器',
+      result.sdk.apiVersion === '26' && result.devecocli.realPath === npmCli && result.ok === true,
+      JSON.stringify({ sdk: result.sdk, devecocli: result.devecocli.realPath, ok: result.ok }));
+    const probeEnv = toolchain.probeSpawnEnv(env, join(clt, 'node/bin/node'));
+    check('探针子进程 LD_LIBRARY_PATH 同时带系统库目录',
+      String(probeEnv.LD_LIBRARY_PATH || '').includes('/system/lib64'),
+      probeEnv.LD_LIBRARY_PATH);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+})();
 
 // 7) 静态接线
 {
@@ -370,6 +417,10 @@ await (async () => {
     !/hmos-clt_[0-9]/.test(sh) && !/hmos-clt_[0-9]/.test(tc) && !/hmos-clt_[0-9]/.test(wrappers));
   check('包装器调度仅在 desktop 分支',
     main.includes("if (process.env.DSHM_DEVICE_FORM === 'desktop' && binDir.length > 0)"));
+  check('node 库环境在包装器生成/探针之前设置且包装器自带 LD_LIBRARY_PATH',
+    main.indexOf('addLibDir(libsDir)') > 0 && main.indexOf('addLibDir(libsDir)') < main.indexOf('installPcDevecoWrappers({')
+      && wrappers.includes("export LD_LIBRARY_PATH=")
+      && main.includes('nativeLibs: NATIVE_LIBS'));
   check('开发环境 UI 分区仅 desktop 注册',
     ui.includes("if (readForm() === 'desktop') {") && ui.includes("id: 'dshm-dev-env'")
       && ui.includes("id: 'dshm-user-extensions'"));
@@ -380,13 +431,32 @@ await (async () => {
     ui.includes('ALLOW_USE_BM') && ui.includes('LOCAL_DEBUG_OTHER_APPS')
       && ui.includes('data.permissions') && ui.includes('perms.allowUseBm')
       && ui.includes('perms.localDebugOtherApps'));
+  check('开发环境 UI 展示全盘权限并提供系统设置引导与自动刷新',
+    ui.includes('ACCESS_USER_FULL_DISK') && ui.includes('perms.fullDisk')
+      && ui.includes('/dshm-pc-env/request-permission') && ui.includes('去开启全盘文件权限')
+      && ui.includes('awaitingGrant'));
+  check('PC 全盘权限引导端点写 permission.request 且仅支持 fullDisk',
+    main.includes("path: '/dshm-pc-env/request-permission'")
+      && main.includes("permission.request")
+      && main.includes("permission !== 'fullDisk'"));
+  check('PC 环境刷新同时重跑 shellEnv / wrappers / toolchain',
+    main.includes('PC_SHELL_ENV_STATUS = pcShellEnv.refreshPcShellEnv({')
+      && main.includes('PC_DEVECO_WRAPPERS_STATUS = await pcDevecoEnv.probeAndRecordPcDevecoWrappers({')
+      && main.includes('const toolchain = await pcToolchain.probePcToolchain({'));
   const launcher = readFileSync(join(ROOT, 'entry/src/main/ets/system/CuaLauncher.ets'), 'utf8');
   const service = readFileSync(join(ROOT, 'entry/src/main/ets/computercontrol/ComputerControlService.ets'), 'utf8');
-  check('ArkTS 主进程探针写入 bm / aa 权限与 devPermission',
+  check('ArkTS 主进程探针写入 bm / aa / 全盘权限与权限状态',
     launcher.includes("ohos.permission.ALLOW_USE_BM")
       && launcher.includes("ohos.permission.LOCAL_DEBUG_OTHER_APPS")
+      && launcher.includes("ohos.permission.ACCESS_USER_FULL_DISK")
       && launcher.includes('allowUseBm:') && launcher.includes('localDebugOtherApps:')
-      && launcher.includes('devPermission:'));
+      && launcher.includes('fullDisk:') && launcher.includes('devPermission:')
+      && launcher.includes('fullDiskPermission:'));
+  check('CuaLauncher / CUA 服务均可打开全盘权限设置页（避免争抢 permission.request）',
+    launcher.includes('openPermissionOnSetting(ctx, ACCESS_USER_FULL_DISK_PERMISSION)')
+      && launcher.includes("requested === 'fullDisk'")
+      && service.includes('openPermissionOnSetting(context, ACCESS_USER_FULL_DISK_PERMISSION)')
+      && service.includes("requested === 'fullDisk'"));
   check('ArkTS CUA 服务探针同步读取 bm / aa 状态但不参与 CUA 门禁',
     service.includes("ohos.permission.ALLOW_USE_BM")
       && service.includes("ohos.permission.LOCAL_DEBUG_OTHER_APPS")

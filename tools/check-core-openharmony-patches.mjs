@@ -155,7 +155,9 @@ const ROOT = join(HERE, '..');
  */
 const RECIPE = JSON.parse(readFileSync(join(ROOT, 'hostcore', 'core-recipe.json'), 'utf8'));
 /** 0.3.0 线：fs-local 的 link/errno 补丁已由上游重构吸收（见 pack-core 同名分支）。 */
-const CORE_030 = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(RECIPE.coreVersion.split('+')[0]);
+const CORE_030 = ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(RECIPE.coreVersion.split('+')[0]);
+/** 0.4.0 线：上游把 preset 里的 workflow-ptc / tool-workflow 换成 tool-registry-ptc。 */
+const CORE_040 = ['0.4.0-rc.1'].includes(RECIPE.coreVersion.split('+')[0]);
 const CORE = join(ROOT, 'dist', 'core', 'work', `dsh-core-${RECIPE.coreVersion}`,
   'node_modules', '@deepseek-ai');
 
@@ -526,6 +528,22 @@ function ptcWorkflowDisabledStructural(text) {
     if (!marker) {
       fails.push(`第 ${i + 1} 行的 ${m[2]} 缺少禁用标记 DSHM_PTC_WORKFLOW_DISABLED（补丁没跑到？）`);
     }
+  }
+  return fails;
+}
+
+function presetNoWorkflowToolsStructural(text) {
+  const fails = [];
+  if (/^\s*- id: (workflow-ptc|tool-workflow)\s*$/m.test(text)) {
+    fails.push('0.4+ preset 不应再出现 workflow-ptc / tool-workflow 条目（若上游重新引入需复核禁用策略）');
+  }
+  return fails;
+}
+
+function ptcRegistryStructural(text) {
+  const fails = presetNoWorkflowToolsStructural(text);
+  if (!/^\s*- id: tool-registry-ptc\s*$/m.test(text)) {
+    fails.push('0.4+ ptc 预设缺少 tool-registry-ptc 条目（PTC run_code 工具注册）');
   }
   return fails;
 }
@@ -1061,7 +1079,7 @@ const INJECTED_PATCHES = [
       forward: [
         ['process.env.DSHM_PUBLIC_DOWNLOAD || ""', '认领目录只认 ArkTS 给的 DSHM_PUBLIC_DOWNLOAD（没有就完全惰性）'],
         ['if (!Array.isArray(list)) {', '读不出注册表就 fail-closed（不撤回也不新增），绝不替用户加一条'],
-        ['const ours = list.filter((w) => isOurRow(w && w.path, target));', '只可能命中"指向认领目录"的记录（按路径末两段判，绝不碰用户自己的工作区）'],
+        ['const ours = list.filter((w) => isOurRow(workspacePathOf(registry, w), target));', '只可能命中"指向认领目录"的记录（按路径末两段判，绝不碰用户自己的工作区；v3 经 workspacePathOf 解析）'],
         ['if (ours.length === 0) {', '2026-10-13（docs/150）：没有指向认领目录的记录 ⇒ 一行都不碰；登记分支已整段删除（`registry.create(` 期望 0 次），撤完允许为空'],
         ['setTitle("应用专属目录")', '2026-10-18：官方 initializeDefault 自动建的"标题=包名"那条只改显示名、不删（删了客户端会重建；见内测平报复报）'],
         ['const legacy = ours.filter((w) => {', '只撤"标题精确为 `下载`（旧插件的写死标题）"那类历史自建行，官方建的不误删'],
@@ -1149,7 +1167,29 @@ const INJECTED_PATCHES = [
       + '（2026-10-16 用户拍板「PTC 模式必须有 run_code」⇒ 那份文件归 ⑧b 的"恢复启用"补丁管，方向正好相反；'
       + '本函数也显式 `continue` 跳过它，保证第二遍 pack 不会把 disabled 插回去）。'
       + 'minimal.patch.yml 干脆不声明这两个工具。',
-    sites: [
+    sites: CORE_040 ? [
+      {
+        rel: `${PRESET_DIR}/standard.patch.yml`,
+        markers: [['DSHM_WORKFLOW_DISABLED', 0]],
+        forward: [],
+        reverse: [],
+        structural: presetNoWorkflowToolsStructural,
+      },
+      {
+        rel: `${PRESET_DIR}/cordis.patch.yml`,
+        markers: [['DSHM_WORKFLOW_DISABLED', 0]],
+        forward: [],
+        reverse: [],
+        structural: presetNoWorkflowToolsStructural,
+      },
+      {
+        rel: `${PRESET_DIR}/minimal.patch.yml`,
+        markers: [['DSHM_WORKFLOW_DISABLED', 0]],
+        forward: [],
+        reverse: [],
+        structural: presetNoWorkflowToolsStructural,
+      },
+    ] : [
       {
         rel: `${PRESET_DIR}/standard.patch.yml`,
         markers: [['DSHM_WORKFLOW_DISABLED', 2]],
@@ -1185,11 +1225,13 @@ const INJECTED_PATCHES = [
       + ' 旧的 patchPtcPresetWorkflowEnabled() 已不再被 pack-core 调用。',
     sites: [{
       rel: `${PRESET_DIR}/ptc.patch.yml`,
-      markers: [['DSHM_PTC_WORKFLOW_DISABLED', 2], ['DSHM_PTC_WORKFLOW_ENABLED', 0]],
-      forward: [['# DSHM_PTC_WORKFLOW_DISABLED: 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用',
+      markers: CORE_040
+        ? [['DSHM_PTC_WORKFLOW_DISABLED', 0], ['DSHM_PTC_WORKFLOW_ENABLED', 0]]
+        : [['DSHM_PTC_WORKFLOW_DISABLED', 2], ['DSHM_PTC_WORKFLOW_ENABLED', 0]],
+      forward: CORE_040 ? [] : [['# DSHM_PTC_WORKFLOW_DISABLED: 端侧 spawn 被拒 / workflowEngine 不在 preset 作用域 ⇒ 保持禁用',
         '注入的注释行（workflow-ptc + tool-workflow 各一条，缩进与 disabled 行一致）']],
       reverse: [],
-      structural: ptcWorkflowDisabledStructural,
+      structural: CORE_040 ? ptcRegistryStructural : ptcWorkflowDisabledStructural,
     }],
   },
 
@@ -1585,7 +1627,7 @@ const INJECTED_PATCHES = [
       ],
       forward: [
         ['- id: optional-terminal-registry', '该 group 的第一条子项（保留）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ["- id: optional-terminal-panel\n          name: '@deepseek-ai/dsh-terminal-panel'\n          config:\n            preferredShells: !!js \"process.platform === 'win32' ? ['pwsh', 'powershell'] : []\"",
              'terminal-panel 行逐字保留，PowerShell 偏好仅限 Windows（0.2.3-alpha.2/3 实测与 rc.5 布局逐字一致，pack-core wantsPanel 同款白名单）'],
         ] : [
@@ -1605,7 +1647,7 @@ const INJECTED_PATCHES = [
       reverse: [
         ["          name: '@deepseek-ai/dsh-terminal-bash'\n          disabled: !!js process.platform !== 'win32'\n          config:\n            shellDialect: pwsh",
           '被摘掉的 pwsh 占位行的 name/disabled/config/shellDialect 四行逐字（`- id:` 行由上面那条 ×0 标记管）'],
-        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5'].includes(RECIPE.coreVersion.split('+')[0]) ? [
+        ...(['0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1'].includes(RECIPE.coreVersion.split('+')[0]) ? [
           ['        - id: optional-terminal-bash\n', '新布局不得复活旧 shell 后端行'],
         ] : []),
       ],
@@ -2562,35 +2604,59 @@ function selfTest() {
         expect: /注入段不在 module factory 内/,
         only: /注入段不在 module factory 内/,
       },
-      {
-        name: 'M7 preset 里 workflow-ptc 被"取消禁用"（注释与标记全在）→ 结构反向单独红',
-        run: () => mutateTree(`${PRESET_DIR}/standard.patch.yml`,
-          (t) => t.replace(/(# DSHM_WORKFLOW_DISABLED:[^\n]*\n *)(disabled: true)/g, '$1enabled: true')),
-        expect: /workflow-ptc 未带 disabled: true/,
-        only: /未带 disabled: true/,
-      },
-      {
-        /*
-         * M7b：⑧b「PTC 预设保持禁用」的结构判据必须自己也有牙 —— 只把标记后面的
-         * `disabled: true` 行摘掉（标记与正向片段一个都没动）⇒ 结构判据要单独红。
-         */
-        name: 'M7b ptc 预设里的 workflow 行被"重新启用"（标记与片段全在）→ 结构反向单独红',
-        run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
-          (t) => t.replace(/^[ \t]*disabled: true\r?\n/gm, '')),
-        expect: /未带 disabled: true/,
-        only: /未带 disabled: true/,
-      },
-      {
-        /*
-         * M7c：0.2.3-alpha.3 真机回归 —— 上游已有 disabled 时再插一行 ⇒ YAML 重复键，
-         * 整个 web-app 预设被跳过。结构判据必须对这种"禁用看着还在"的产物单独红。
-         */
-        name: 'M7c ptc 预设条目出现重复 disabled 键 → 结构判据单独红',
-        run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
-          (t) => t.replace(/(\n(\s*)disabled: true)/, '\n$2disabled: true$1')),
-        expect: /出现 2 条 disabled: true/,
-        only: /出现 2 条 disabled: true/,
-      },
+      ...(CORE_040 ? [
+        {
+          name: 'M7 0.4 preset 重新引入 workflow-ptc（已改用 tool-registry-ptc）→ 结构反向单独红',
+          run: () => mutateTree(`${PRESET_DIR}/standard.patch.yml`,
+            (t) => t + '\n    - id: workflow-ptc\n      name: \'@deepseek-ai/dsh-workflow-ptc\'\n'),
+          expect: /0\.4\+ preset 不应再出现 workflow-ptc/,
+          only: /0\.4\+ preset 不应再出现 workflow-ptc/,
+        },
+        {
+          name: 'M7b 0.4 ptc 预设缺少 tool-registry-ptc → 结构反向单独红',
+          run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
+            (t) => t.replace(/^[ \t]*- id: tool-registry-ptc[^\n]*\n(?:[ \t]*name:[^\n]*\n)?/m, '')),
+          expect: /0\.4\+ ptc 预设缺少 tool-registry-ptc/,
+          only: /0\.4\+ ptc 预设缺少 tool-registry-ptc/,
+        },
+        {
+          name: 'M7c 0.4 ptc 预设重新出现 tool-workflow → 结构反向单独红',
+          run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
+            (t) => t + '\n          - id: tool-workflow\n            name: \'@deepseek-ai/dsh-tool-workflow\'\n'),
+          expect: /0\.4\+ preset 不应再出现 workflow-ptc/,
+          only: /0\.4\+ preset 不应再出现 workflow-ptc/,
+        },
+      ] : [
+        {
+          name: 'M7 preset 里 workflow-ptc 被"取消禁用"（注释与标记全在）→ 结构反向单独红',
+          run: () => mutateTree(`${PRESET_DIR}/standard.patch.yml`,
+            (t) => t.replace(/(# DSHM_WORKFLOW_DISABLED:[^\n]*\n *)(disabled: true)/g, '$1enabled: true')),
+          expect: /workflow-ptc 未带 disabled: true/,
+          only: /未带 disabled: true/,
+        },
+        {
+          /*
+           * M7b：⑧b「PTC 预设保持禁用」的结构判据必须自己也有牙 —— 只把标记后面的
+           * `disabled: true` 行摘掉（标记与正向片段一个都没动）⇒ 结构判据要单独红。
+           */
+          name: 'M7b ptc 预设里的 workflow 行被"重新启用"（标记与片段全在）→ 结构反向单独红',
+          run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
+            (t) => t.replace(/^[ \t]*disabled: true\r?\n/gm, '')),
+          expect: /未带 disabled: true/,
+          only: /未带 disabled: true/,
+        },
+        {
+          /*
+           * M7c：0.2.3-alpha.3 真机回归 —— 上游已有 disabled 时再插一行 ⇒ YAML 重复键，
+           * 整个 web-app 预设被跳过。结构判据必须对这种"禁用看着还在"的产物单独红。
+           */
+          name: 'M7c ptc 预设条目出现重复 disabled 键 → 结构判据单独红',
+          run: () => mutateTree(`${PRESET_DIR}/ptc.patch.yml`,
+            (t) => t.replace(/(\n(\s*)disabled: true)/, '\n$2disabled: true$1')),
+          expect: /出现 2 条 disabled: true/,
+          only: /出现 2 条 disabled: true/,
+        },
+      ]),
       {
         name: 'M8 app-boot 多出一处裸赋值（3 处标记一个没少）→ 结构反向单独红',
         run: () => mutateTree(APP_BOOT_MAIN,

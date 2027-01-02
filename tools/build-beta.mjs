@@ -157,6 +157,9 @@ const BETA_ACLS = [
   /* 2026-12-22：PC/2in1 本地应用调测（bm / aa），与 release Profile DSHM1222 对齐。 */
   'ohos.permission.ALLOW_USE_BM',
   'ohos.permission.LOCAL_DEBUG_OTHER_APPS',
+  /* 2026-12-30：beta 测试用全局浮窗（TYPE_FLOAT，tablet）与系统闪控窗（floatView，phone）承载桌宠；正式包不声明。 */
+  'ohos.permission.SYSTEM_FLOAT_WINDOW',
+  'ohos.permission.FLOAT_VIEW',
 ];
 const BETA_ACL_JIT = 'ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY';
 const argv = process.argv.slice(2);
@@ -179,6 +182,55 @@ checkBetaPermissionOptions(argv, process.env);
 const BUILD_IDENTITY = ['beta', BETA_BUNDLE, CORE_VERSION, 'fulldisk=1', 'jit=1'].join('|');
 const FORCE_CLEAN = flag('--clean');
 
+/**
+ * Beta 专用：只在构建期临时注入桌宠测试权限。
+ *   · tablet：SYSTEM_FLOAT_WINDOW（TYPE_FLOAT 全局浮窗，沿用上一轮思路）；
+ *   · phone ：FLOAT_VIEW（API 26 系统闪控窗 floatView，FLOAT_VIEW 为 user_grant）；
+ * 正式源码的 module.json5 仍保持生产权限面（permission-surface 断言）；finally 逐字恢复。
+ */
+const BETA_TABLET_FLOAT_PERMISSION = 'ohos.permission.SYSTEM_FLOAT_WINDOW';
+const BETA_PHONE_FLOAT_VIEW_PERMISSION = 'ohos.permission.FLOAT_VIEW';
+const BETA_PET_TEST_PERMISSION = new Map([
+  ['tablet', BETA_TABLET_FLOAT_PERMISSION],
+  ['phone', BETA_PHONE_FLOAT_VIEW_PERMISSION],
+]);
+function injectBetaFloatPermission(text, permission) {
+  if (text.includes(permission)) return text;
+  const marker = '      {\n        "name": "ohos.permission.USE_FLOAT_BALL",';
+  if (!text.includes(marker)) {
+    throw new Error(`未找到 USE_FLOAT_BALL 权限块，无法注入 beta ${permission}`);
+  }
+  const block = '      {\n'
+    + `        "name": "${permission}",\n`
+    + '        "reason": "$string:perm_float_ball_reason",\n'
+    + '        "usedScene": {\n'
+    + '          "abilities": [\n'
+    + '            "EntryAbility"\n'
+    + '          ],\n'
+    + '          "when": "always"\n'
+    + '        }\n'
+    + '      },\n';
+  return text.replace(marker, block + marker);
+}
+
+/**
+ * beta 产物权限校验：tablet 必须带 SYSTEM_FLOAT_WINDOW、phone 必须带 FLOAT_VIEW，
+ * 其余权限仍与生产 permission-surface 精确一致；entry/hostruntime 不变。
+ */
+function assertBetaBuildPermissions(name, module) {
+  const required = BETA_PET_TEST_PERMISSION.get(name);
+  if (required === undefined) {
+    assertPermissions(name, module);
+    return;
+  }
+  const requests = module.requestPermissions ?? [];
+  if (!requests.some((item) => item?.name === required)) {
+    throw new Error(`beta ${name} 缺少测试权限 ${required}`);
+  }
+  const filtered = requests.filter((item) => item?.name !== required);
+  assertPermissions(name, { ...module, requestPermissions: filtered });
+}
+
 const TEXT_EDITS = [
   'AppScope/app.json5',
   'AppScope/resources/base/element/string.json',
@@ -189,7 +241,6 @@ const TEXT_EDITS = [
   'phone/src/main/resources/base/element/string.json',
   'phone/src/main/resources/en_US/element/string.json',
   'entry/src/main/ets/entryability/EntryAbility.ets',
-  'entry/src/main/resources/base/profile/agent_config.json',
   'entry/src/main/resources/base/profile/shortcuts_config.json',
   'entry/src/main/resources/base/element/string.json',
   'entry/src/main/resources/en_US/element/string.json',
@@ -583,6 +634,12 @@ try {
       /* Account Kit / Push Kit client_id 必须与包对应的 AGC 应用一致，否则登录超时或 getToken 报 1000900010。 */
       text = text.replaceAll(PROD_APP_ID, BETA_PUSH_CLIENT_ID);
     }
+    if (rel === 'tablet/src/main/module.json5') {
+      text = injectBetaFloatPermission(text, BETA_TABLET_FLOAT_PERMISSION);
+    }
+    if (rel === 'phone/src/main/module.json5') {
+      text = injectBetaFloatPermission(text, BETA_PHONE_FLOAT_VIEW_PERMISSION);
+    }
     write(rel, text);
   }
   {
@@ -656,7 +713,7 @@ try {
     const {app, module} = JSON.parse(zipText(path, 'module.json'));
     if (module?.name !== name || app?.bundleName !== BETA_BUNDLE || String(app.versionCode) !== APP_VERSION_CODE
         || app.buildMode !== 'debug' || app.debug !== true) throw new Error('Invalid beta module: ' + name);
-    assertPermissions(name, module);
+    assertBetaBuildPermissions(name, module);
   }
   assertShortcutSurface(hapSrc, 'phone', true);
   assertShortcutSurface(entrySrc, 'entry', false);
@@ -703,7 +760,7 @@ try {
       for (const name of Object.keys(permissions)) {
         const member = name + (name === 'hostruntime' ? '-default.hsp' : '-default.hap');
         run('unzip', ['-q', item.path, member, '-d', scratch]);
-        assertPermissions(name, JSON.parse(zipText(join(scratch, member), 'module.json')).module);
+        assertBetaBuildPermissions(name, JSON.parse(zipText(join(scratch, member), 'module.json')).module);
       }
     } finally { hardRemove(scratch); }
     const appPack = JSON.parse(zipText(item.path, 'pack.info', 32 * 1024 * 1024));

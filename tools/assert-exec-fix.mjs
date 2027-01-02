@@ -35,7 +35,8 @@ ok(/args: \['-C', TOOLCHAIN_DIR, 'ls-remote'/.test(c), 'Git -C 子进程路径�
 ok(/expectedOutput: 'refs\/heads\/dshm-probe'/.test(c), 'ls-remote 探针检查确定 ref 输出');
 ok(/args: \['-C', TOOLCHAIN_DIR, 'ls-remote'/.test(c), 'Git wrapper option-order probe is installed');
 ok(/unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0/.test(c), 'Git wrapper clears incomplete inherited config tuple');
-ok((shim.match(/if \(rc != EPERM\) return rc;/g) || []).length === 2, 'gitcompat preserves every non-EPERM result');
+ok((shim.match(/if \(rc != EPERM && !\(rc == -1 && saved == EPERM\)\) return rc;/g) || []).length === 2,
+  'gitcompat preserves every non-EPERM result（兼容 EPERM 直接返回与 -1+errno 两种约定）');
 ok(!shim.includes('GLIBC_') && shim.includes('return ENOSYS;'), 'gitcompat does not assume glibc symbols');
 ok(/probeExec\(t\.p, t\.args, t\.env, t\.strict === true, t\.expectedOutput\)/.test(c), 'required ref reaches the actual probe');
 /*
@@ -98,6 +99,17 @@ ok((codeOnly.match(/\( exec "\$/g) || []).length === 6,
 ok((c.match(/该设备系统策略禁止运行第三方原生二进制（execve 被拒），暂不可用/g) || []).length === 2,
   '降级文案字面量（helper+rg 各一条完整句）');
 ok(/unavailable\('git'\)/.test(c), 'git wrapper 调降级 helper（python3/pip3 已由 Phase 2 桥回退接管）');
+// ── 飞书 #146：git 子命令垫片必须带 `.codesign` 存活，且 libc.so 软链不得悬空 ──
+const buildProfile = readFileSync(new URL('../hostruntime/build-profile.json5', import.meta.url), 'utf8');
+ok(buildProfile.includes('"**/libdshm-gitcompat.so"'),
+  'hostruntime strip exclude 包含 libdshm-gitcompat.so（否则 .codesign 被剥、LD_PRELOAD 被内核跳过）');
+const entryBuildProfile = readFileSync(new URL('../entry/build-profile.json5', import.meta.url), 'utf8');
+ok(entryBuildProfile.includes('"**/libdshm-gitcompat.so"') && entryBuildProfile.includes('"strip": true'),
+  'entry HAP 的 strip exclude 同样包含 libdshm-gitcompat.so（entry CMake 也编这份垫片）');
+ok(c.includes('if [ -L "$G/usr/lib/libc.so" ] && [ ! -e "$G/usr/lib/libc.so" ];'),
+  'git wrapper 先清理旧的悬空 libc.so 软链');
+ok(c.includes('LIBC_TARGET=/system/lib64/libc.so') && c.includes('if [ -n "$LIBC_TARGET" ]; then'),
+  'git wrapper 仅在有真实 libc 目标时建链（Alpine 包内无 libc.musl-aarch64.so.1）');
 ok(/unavailable\('python3'\)/.test(c) === false && /pythonBridgeShimLines\(\s*'pip3'/.test(c), 'python3/pip3 wrapper 走桥回退而非死路 126');
 ok(/尚未就位（首次启动解包中）/.test(c), '解包中缺失与策略拒绝文案分离');
 ok(/exit 126'/.test(c), '降级退出码保持 126 语义');

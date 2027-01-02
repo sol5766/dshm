@@ -17,7 +17,7 @@ export declare const ACP_RELOAD_MUTATION_RPC_TIMEOUT_MS = 270000;
 export interface AcpRemoteSession {
     sessionId: string;
     cwd?: string;
-    mode?: 'agent' | 'plan' | 'ask';
+    mode?: 'agent' | 'plan' | 'ask' | 'build';
 }
 export interface AcpStream {
     streamId: string;
@@ -30,6 +30,7 @@ export declare class AgentAcpClient {
     constructor(core: RemoteClientCore, capabilities?: readonly string[]);
     updateCapabilities(capabilities: readonly string[]): void;
     supportsArchive(backend: string): boolean;
+    supportsSessionListPagination(): boolean;
     supportsHistoryPagination(): boolean;
     supportsMessageFork(): boolean;
     onSessionArchived(handler: (data: AcpSessionArchivedData) => void): () => void;

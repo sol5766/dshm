@@ -37,6 +37,8 @@ const ENDS = ['tablet', 'phone'];
 /** 两端职责完全相同、必须逐字节一致的纯共享文件（相对 src/main/ets）。 */
 const PURE_SHARED = new Set([
   'agentextability/AgentExtAbility.ets',
+  'agentuiextability/AgentUIExtAbility.ets',
+  'pages/AgentSessionCard.ets',
   'form/CardState.ets',
   'form/UsageFormAbility.ets',
   'form/pages/UsageCard.ets',               // 2026-12-09 P0-1 令牌化已三端同步

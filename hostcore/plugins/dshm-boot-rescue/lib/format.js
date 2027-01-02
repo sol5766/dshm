@@ -17,7 +17,9 @@ export const BACKUP_FORMAT = "dshm-backup";
 export const BACKUP_FORMAT_VERSION = 1;
 export const BACKUP_KINDS = ["manual", "baseline", "emergency", "pre-restore"];
 export const SESSION_FORMAT_VERSION = 4;
-export const WORKSPACE_DOMAIN_VERSION = 2;
+/** 当前官方 DSH workspace domain 版本（0.4.0 起为 v3；备份/恢复仍兼容读取 v2）。 */
+export const WORKSPACE_DOMAIN_VERSION = 3;
+export const WORKSPACE_DOMAIN_COMPATIBLE_VERSIONS = [2, 3];
 export const SESSION_LOG_BASENAME = "session.v4.jsonl.zstd";
 export const MANIFEST_ENTRY = "manifest.json";
 export const WORKSPACE_REGISTRY_ENTRY = "data/workspace.json";
@@ -281,7 +283,9 @@ export function validateManifest(manifest, options) {
   } else {
     if (!isNonEmptyString(source.coreVersion)) pushError(errors, "bad-source-coreVersion");
     if (source.sessionFormatVersion !== SESSION_FORMAT_VERSION) pushError(errors, "bad-source-sessionFormatVersion");
-    if (source.workspaceDomainVersion !== WORKSPACE_DOMAIN_VERSION) pushError(errors, "bad-source-workspaceDomainVersion");
+    if (WORKSPACE_DOMAIN_COMPATIBLE_VERSIONS.indexOf(source.workspaceDomainVersion) === -1) {
+      pushError(errors, "bad-source-workspaceDomainVersion");
+    }
     // 非关键来源元数据允许缺失或 null（coreDir 未确认时 platform/nodeVersion 可能取不到），
     // 不能因为展示性字段缺失让整份备份在内部清单校验阶段失败。
     if (source.nodeVersion !== undefined && source.nodeVersion !== null && typeof source.nodeVersion !== "string") pushError(errors, "bad-source-nodeVersion");
@@ -790,10 +794,31 @@ export function remapPathByPrefix(oldPath, mapping) {
 
 // ── workspace.json 改写 ────────────────────────────────────────────────────
 
+/**
+ * 解析一条工作区记录的主目录，兼容官方 v2/v3 两代结构：
+ *   · v2：record.path
+ *   · v3：tables.environments[record.defaultEnvironmentId].resources[0].path
+ */
+export function workspacePathOfRecord(record, environments) {
+  if (!isObject(record)) return null;
+  if (isAbsolutePosixPath(record.path)) return record.path;
+  var envId = record.defaultEnvironmentId;
+  if (typeof envId !== "string" || envId.length === 0 || !isObject(environments)) return null;
+  var env = environments[envId];
+  if (!isObject(env) || !Array.isArray(env.resources) || env.resources.length === 0) return null;
+  for (var i = 0; i < env.resources.length; i += 1) {
+    var resource = env.resources[i];
+    if (!isObject(resource) || !isAbsolutePosixPath(resource.path)) continue;
+    if (resource.kind === undefined || resource.kind === "dir") return resource.path;
+  }
+  return null;
+}
+
 export function validateWorkspaceRegistry(registry) {
   var errors = [];
   if (!isObject(registry)) return { ok: false, errors: ["registry-not-object"] };
-  if (!isObject(registry.unit) || registry.unit.name !== "workspace" || registry.unit.version !== WORKSPACE_DOMAIN_VERSION) {
+  if (!isObject(registry.unit) || registry.unit.name !== "workspace"
+    || WORKSPACE_DOMAIN_COMPATIBLE_VERSIONS.indexOf(registry.unit.version) === -1) {
     pushError(errors, "bad-unit");
   }
   var global = registry.global;
@@ -806,6 +831,8 @@ export function validateWorkspaceRegistry(registry) {
   }
   if (!isObject(registry.tables) || !isObject(registry.tables.workspaces)) {
     pushError(errors, "bad-tables");
+  } else if (isObject(registry.unit) && registry.unit.version === 3 && !isObject(registry.tables.environments)) {
+    pushError(errors, "bad-environments");
   }
   return { ok: errors.length === 0, errors: errors };
 }
@@ -826,11 +853,16 @@ export function rewriteWorkspaceRegistry(registry, mapping, options) {
   var clone = JSON.parse(JSON.stringify(registry));
   var targetSeen = {};
   var table = clone.tables.workspaces;
+  var environments = isObject(clone.tables.environments) ? clone.tables.environments : null;
   for (var id in table) {
     if (!Object.prototype.hasOwnProperty.call(table, id)) continue;
     var record = table[id];
     if (!isObject(record)) { pushError(errors, "bad-record", id); continue; }
-    var oldPath = record.path;
+    var oldPath = workspacePathOfRecord(record, environments);
+    if (oldPath === null) {
+      pushError(errors, "missing-workspace-path", id);
+      continue;
+    }
     var newPath = oldToNew[oldPath];
     if (newPath === undefined) {
       var remapped = remapPathByPrefix(oldPath, mapping);
@@ -839,7 +871,16 @@ export function rewriteWorkspaceRegistry(registry, mapping, options) {
     }
     if (targetSeen[newPath]) pushError(errors, "duplicate-workspace-target", newPath);
     targetSeen[newPath] = true;
-    record.path = newPath;
+    if (Object.prototype.hasOwnProperty.call(record, "path")) {
+      record.path = newPath;
+    } else {
+      var env = environments === null ? null : environments[record.defaultEnvironmentId];
+      if (!isObject(env) || !Array.isArray(env.resources) || env.resources.length === 0 || !isObject(env.resources[0])) {
+        pushError(errors, "missing-workspace-environment", id);
+        continue;
+      }
+      env.resources[0].path = newPath;
+    }
     if (!Array.isArray(record.sessionIds)) record.sessionIds = [];
   }
   var global = clone.global;
@@ -896,9 +937,10 @@ export function buildWorkspaceRegistryFromManifest(manifest, mapping, makeId) {
   var registry = {
     unit: { name: "workspace", version: WORKSPACE_DOMAIN_VERSION },
     global: { initialized: true, workspaceIds: [], archivedSessionIds: [], pinnedSessionIds: [] },
-    tables: { workspaces: {} },
+    tables: { workspaces: {}, environments: {} },
   };
   var usedIds = {};
+  var usedEnvIds = {};
   for (var i = 0; i < manifest.contents.workspaces.length; i += 1) {
     var ws = manifest.contents.workspaces[i];
     var targetPath = idToPath[ws.path];
@@ -907,12 +949,22 @@ export function buildWorkspaceRegistryFromManifest(manifest, mapping, makeId) {
     var id = typeof makeId === "function" ? makeId() : "ws-" + i;
     while (usedIds[id]) id = typeof makeId === "function" ? makeId() : "ws-" + i + "-" + Object.keys(usedIds).length;
     usedIds[id] = true;
+    var envId = "env-" + id;
+    while (usedEnvIds[envId]) envId = "env-" + id + "-" + Object.keys(usedEnvIds).length;
+    usedEnvIds[envId] = true;
+    var createdAt = typeof ws.createdAt === "string" ? ws.createdAt : new Date(0).toISOString();
+    var updatedAt = typeof ws.updatedAt === "string" ? ws.updatedAt : new Date(0).toISOString();
+    registry.tables.environments[envId] = {
+      resources: [{ kind: "dir", path: targetPath }],
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    };
     registry.tables.workspaces[id] = {
-      path: targetPath,
       title: typeof ws.title === "string" && ws.title.length > 0 ? ws.title : targetPath.split("/").pop(),
+      defaultEnvironmentId: envId,
       sessionIds: Array.isArray(ws.sessionIds) ? ws.sessionIds.slice() : [],
-      createdAt: typeof ws.createdAt === "string" ? ws.createdAt : new Date(0).toISOString(),
-      updatedAt: typeof ws.updatedAt === "string" ? ws.updatedAt : new Date(0).toISOString(),
+      createdAt: createdAt,
+      updatedAt: updatedAt,
     };
     registry.global.workspaceIds.push(id);
   }

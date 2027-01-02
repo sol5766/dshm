@@ -34,8 +34,8 @@
  */
 import { Fs, Radius, Sp, Sz } from '../ui/Tokens';
 import { controlMaterial, toggleSystemMaterial } from '../ui/ImmersiveMaterialKit';
-import { silentSignIn, SilentSignInKind, fetchAccountDisplayName } from '../system/HuaweiCloud';
-import type { SilentSignInResult, AccountDisplayNameResult } from '../system/HuaweiCloud';
+import { HuaweiAccountCenter } from '../account/HuaweiAccountCenter';
+import type { HuaweiSignInFeedback } from '../account/HuaweiAccountCenter';
 /* 云同步中枢与类型都在 platform 内部（同目录/上级目录的相对导入） */
 import { SyncEngine, SyncEngineState, SyncScopeSummary } from '../sync/SyncEngine';
 import { TaskProgress, progressRatio } from '../sync/SyncModel';
@@ -44,7 +44,6 @@ import { PluginSpec } from '../sync/PluginManifest';
 import { PluginDiff, PluginRestoreReport } from '../sync/PluginRestore';
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { BusinessError } from '@kit.BasicServicesKit';
 
 /**
  * 一组设置块的标题 + 卡片容器（与系统设置页同一构造）。
@@ -227,8 +226,8 @@ struct SyncProgressCard {
  * ── 三段结构 ──────────────────────────────────────────────────────────
  * ① **产品说明**：这个功能对用户意味着什么（会话/附件/插件跟着账号走）；
  * ② **同步范围**：明确"会上传什么、不会上传什么"（隐私预期前置，而不是藏在二级页面）；
- * ③ **登录区**：调用方传入登录动作，内部走 `silentSignIn()`（docs/322 方案 C）——
- *    **不弹登录页、不跳面板**，点一下就在本分区完成。
+ * ③ **登录区**：调用方传入登录动作，内部统一走 `HuaweiAccountCenter.confirmSignIn()`
+ *    （三端共享确认框与登录流程）—— **不跳面板**，点一下就在本分区完成。
  *
  * 【为什么不像系统设置那样只放一行"未登录 / 登录"】用户在这个页面要做的决定是
  * "要不要把数据交给云端"，而那个决定需要先说清代价与边界；一行按钮撑不起这个决定。
@@ -360,15 +359,6 @@ export struct CloudSyncSettings {
   onClose: () => void = (): void => {};
 
   /**
-   * 「从顶栏菜单直接登录」的一次性信号（2026-10-30 重构）。
-   *
-   * 宿主（WebApp）在设置分区点「登录」时置真；本页 aboutToAppear 检测到它就
-   * **直接尝试一次静默登录**（docs/322 方案 C：无弹窗、无跳转），随后清零 ——
-   * 不能留在本组件状态里：否则用户下次主动打开设置页（只是想看看开关）也会再登一次。
-   */
-  autoLogin: boolean = false;
-
-  /**
    * 仅显示「插件恢复」分组（Web 的「从云端恢复插件」入口专用）。
    * 该入口在网页侧已有完整的云备份分区；若再打开全量原生面板，用户会看到一套重复的
    * 账号 / 备份 / 恢复 / 同步内容界面。此开关把原生浮层收敛为只做插件勾选与安装。
@@ -408,67 +398,21 @@ export struct CloudSyncSettings {
    */
   @State private viewportHeightVp: number = 0;
 
-  /** 用户确认后发起 Account Kit 登录；系统页关闭后 Promise 返回到应用。 */
+  /** 登录确认与授权流程由 platform 共享账号中心统一处理，面板只消费回执。 */
   private confirmSignIn(): void {
-    this.getUIContext().showAlertDialog({
-      title: '登录华为账号',
-      message: '继续后将使用华为账号确定同步归属。若尚未登录，系统会打开华为账号登录/授权页面，完成后返回本应用。'
-        + '应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。',
-      autoCancel: true,
-      primaryButton: {
-        value: '取消',
-        action: (): void => {}
-      },
-      secondaryButton: {
-        value: '登录',
-        action: (): void => {
-          this.signIn();
-        }
-      }
-    });
-  }
-
-  private async signIn(): Promise<void> {
     if (this.loginBusy) {
       return;
     }
-    this.loginBusy = true;
-    const request: number = SyncEngine.beginLogin();
-    try {
-      /*
-       * 【2026-11-05 / docs/378】补传 context：docs/322 早已实证不传会在需要拉起
-       * 账号组件时返回 401，旧实现这里漏了。两个壳的 WebApp 一直有传，面板路径补齐。
-       */
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const result: SilentSignInResult = await silentSignIn(ctx);
-      if (request !== SyncEngine.currentGeneration()) { return; }
-      if (result.kind === SilentSignInKind.OK) {
-        /* 只把 UnionID 交给引擎；授权码 / idToken 本函数根本没读，也就无从泄漏 */
-        SyncEngine.adoptLogin(result.unionId);
-        const generation: number = SyncEngine.currentGeneration();
-        this.refresh();
-        this.setNotice('已登录华为账号', false);
-        /*
-         * docs/378：登录成功后尽力读取账号展示名，不 await（用户可能停在授权页上），
-         * `loginBusy` 立即释放；失败/拒绝授权一律降级为「已登录」。
-         */
-        fetchAccountDisplayName(ctx).then((profile: AccountDisplayNameResult): void => {
-          if (profile.ok && generation === SyncEngine.currentGeneration()) {
-            SyncEngine.adoptAccountLabel(profile.label);
-            this.refresh();
-          }
-        }).catch((): void => {
-          /* 资料读取失败不提示、不阻断：账号卡保持「已登录」 */
-        });
-      } else if (result.kind !== SilentSignInKind.CANCELED) {
-        this.setNotice(result.reason, true);
-      }
-    } catch (e) {
-      if (request === SyncEngine.currentGeneration()) { this.setNotice('登录失败，请稍后重试', true); }
-    } finally {
+    HuaweiAccountCenter.confirmSignIn(this.getUIContext(), (feedback: HuaweiSignInFeedback): void => {
       this.loginBusy = false;
-      SyncEngine.endLogin(request);
-    }
+      this.refresh();
+      if (feedback.message.length > 0) {
+        this.setNotice(feedback.message, feedback.isError);
+      }
+    }, (): void => {
+      this.loginBusy = true;
+      this.notice = '';
+    });
   }
 
   private setNotice(text: string, isError: boolean): void {
@@ -502,11 +446,11 @@ export struct CloudSyncSettings {
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    SyncEngine.attachAccount(ctx);
+    HuaweiAccountCenter.attachAccount(this.getUIContext());
     this.refresh();
     if (this.refreshTimer === -1) {
       this.refreshTimer = setInterval((): void => {
-        SyncEngine.attachAccount(ctx);
+        HuaweiAccountCenter.attachAccount(this.getUIContext());
         this.refreshState();
       }, 1000);
     }
@@ -526,13 +470,6 @@ export struct CloudSyncSettings {
       this.refresh();
     }).catch((): void => {
     });
-    if (this.autoLogin) {
-      /* 一次性：消费即清零（宿主传入的是值拷贝，清本组件即可） */
-      this.autoLogin = false;
-      if (!this.engineState.signedIn) {
-        this.confirmSignIn();
-      }
-    }
   }
 
   aboutToDisappear(): void {
@@ -889,9 +826,10 @@ export struct CloudSyncSettings {
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
                     .onClick((): void => {
-                      SyncEngine.signOut();
-                      this.refresh();
-                      this.setNotice('已退出华为账号', false);
+                      HuaweiAccountCenter.confirmSignOut(this.getUIContext(), (): void => {
+                        this.refresh();
+                        this.setNotice('已退出华为账号', false);
+                      });
                     })
                 }
                 SettingLine({
@@ -937,12 +875,13 @@ export struct CloudSyncSettings {
                 }
                 SettingLine({
                   title: '从云端恢复',
-                  subtitle: '拉取并导入本机缺少的内容；已有不同内容的文件不会被覆盖'
+                  subtitle: '仅拉取本设备自己的云端备份并导入；已有不同内容的文件不会被覆盖'
                 }) {
                   Button(this.busy ? '处理中…' : '恢复')
                     .buttonStyle(ButtonStyleMode.TEXTUAL)
                     .fontSize(Fs.SECONDARY)
-                    .enabled(this.engineState.enabled && !this.busy)
+                    /* 拉取只取回本设备内容，不涉及上传；与 decideCloudAction 口径一致，不受云备份开关限制 */
+                    .enabled(this.engineState.signedIn && !this.busy)
                     .onClick((): void => {
                       this.pullNow();
                     })

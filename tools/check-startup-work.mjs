@@ -50,12 +50,12 @@ export async function verifyStartupWork(text = main, implementation = production
   assert.equal(requestLines.filter((line) => /^\s*startupWork\.request\('pc-deveco-wrappers'/.test(line)).length, 1);
   assert.equal(requestLines.filter((line) => /^\s*startupWork\.request\('pc-toolchain'/.test(line)).length, 1);
   const requests = requestLines.filter((line) => /;\s*$/.test(line));
-  /* 2026-12-02 D3：新增 `boot-summary` 一条（READY 后落阶段耗时摘要）。
-     它属于"延后诊断"，不参与重活排程断言；这里把它排除，剩余 7 条仍按原顺序校验。 */
-  const scheduleRequests = requests.filter((line) => !line.includes("'boot-summary'"));
+  /* boot-summary 已改为 READY 后直接写：Web UI 心跳会持续 activity()，idle 队列可能饿死它。 */
+  const scheduleRequests = requests;
   assert.equal(scheduleRequests.length, 7);
-  assert.equal(requests.length, 8);
-  assert.match(requests.join('\n'), /startupWork\.request\('boot-summary', \(\) => writeBootSummaryAfterReady\(readyElapsedMs\)/);
+  assert.equal(requests.length, 7);
+  assert.match(text, /writeBootSummaryAfterReady\(readyElapsedMs\);/);
+  assert.ok(!requests.some((line) => line.includes("'boot-summary'")), 'boot-summary 不再依赖 idle 队列');
   // 2026-11-25：工具链解包从「BOOT_10 前直接调用」改为 `startupWork.request('toolchain', …)`
   // 包裹（READY 后 3s 再跑）。锚点随之从裸调用改为这条 request，切片仍覆盖 boot 段内的
   // exec / python 两条请求。
@@ -111,12 +111,12 @@ export async function verifyStartupWork(text = main, implementation = production
   for (const timer of timers) timer.run();
   timers.clear();
   await flush();
-  /* 2026-12-02 D3：READY 后多跑一条 boot-summary（诊断落盘），其余 5 条重活顺序不变。 */
-  assert.deepEqual([...calls].sort(), ['boot-summary', 'exec', 'python', 'runtime', 'toolchain', 'toolchain-extract']);
+  /* READY 后延后队列执行 5 条重活（boot-summary 已改为直接写）。 */
+  assert.deepEqual([...calls].sort(), ['exec', 'python', 'runtime', 'toolchain', 'toolchain-extract']);
   vm.runInContext(requests.join('\n'), context);
   work.markReady();
   await flush();
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 5);
   assert.equal(timers.size, 0);
   work.request('failure', () => { throw new Error('expected'); });
   work.request('rejection', async () => { throw new Error('expected async'); });

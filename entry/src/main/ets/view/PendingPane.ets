@@ -259,7 +259,7 @@ export struct PendingPane {
         })
         .width(24)
         .height(24)
-        .borderRadius(12)
+        .borderRadius(Radius.M)
         .systemMaterial(controlMaterial())
       Column({ space: 2 }) {
         Text(choice.label)

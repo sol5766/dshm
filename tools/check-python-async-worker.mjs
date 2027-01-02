@@ -39,14 +39,23 @@ try {
   const abort = new AbortController();
   const pending = run('import time; time.sleep(10)', { signal: abort.signal });
   abort.abort();
-  assert.match((await pending).errStderr, /cancelled/);
+  const aborted = await pending;
+  assert.match(String(aborted.errStderr || aborted.error || ''), /cancelled/);
   assert.equal((await run('print(42)')).stdout, '42\n');
   const missing = bridge.create({ ...options, executable: path.join(root, 'missing') });
   assert.match((await missing.run({ argv: ['-V'], timeoutMs: 5000 })).error, /ENOENT/);
+  /* 并发请求串行排队，不再立即报 Python busy。 */
+  const firstSlow = run('import time; time.sleep(0.3); print("first")');
+  const secondFast = run('print("second")');
+  const [slowOut, fastOut] = await Promise.all([firstSlow, secondFast]);
+  assert.equal(slowOut.rc, '0');
+  assert.equal(slowOut.stdout, 'first\n');
+  assert.equal(fastOut.rc, '0');
+  assert.equal(fastOut.stdout, 'second\n');
   const stopping = run('import time; time.sleep(5)');
-  assert.match((await run('print(0)')).error, /busy/);
   runner.shutdown();
-  assert.match((await stopping).errStderr, /host stopped/);
+  const stopped = await stopping;
+  assert.match(String(stopped.errStderr || stopped.error || ''), /host stopped/);
   assert.equal((await run('print(42)')).ok, false);
   console.log('Python subprocess behavior passed');
 } finally { runner.shutdown(); fs.rmSync(temp, { recursive: true, force: true }); }

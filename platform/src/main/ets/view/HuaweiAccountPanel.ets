@@ -9,8 +9,8 @@
 import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { Fs, Radius, Sp, Sz } from '../ui/Tokens';
-import { silentSignIn, SilentSignInKind, fetchAccountDisplayName } from '../system/HuaweiCloud';
-import type { SilentSignInResult, AccountDisplayNameResult } from '../system/HuaweiCloud';
+import { HuaweiAccountCenter } from '../account/HuaweiAccountCenter';
+import type { HuaweiSignInFeedback } from '../account/HuaweiAccountCenter';
 import { SyncEngine, SyncEngineState } from '../sync/SyncEngine';
 
 /**
@@ -63,11 +63,11 @@ export struct HuaweiAccountPanel {
 
   aboutToAppear(): void {
     const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    SyncEngine.attachAccount(ctx);
+    HuaweiAccountCenter.attachAccount(this.getUIContext());
     this.refresh();
     if (this.refreshTimer === -1) {
       this.refreshTimer = setInterval((): void => {
-        SyncEngine.attachAccount(ctx);
+        HuaweiAccountCenter.attachAccount(this.getUIContext());
         this.refreshState();
       }, 1000);
     }
@@ -103,83 +103,27 @@ export struct HuaweiAccountPanel {
     this.noticeIsError = isError;
   }
 
-  /** 先告知用途并确认，再拉起系统华为账号登录/授权页面。 */
+  /** 登录确认与授权流程由 platform 共享账号中心统一处理，面板只消费回执。 */
   private confirmSignIn(): void {
-    this.getUIContext().showAlertDialog({
-      title: '登录华为账号',
-      message: '登录后将使用华为账号识别你的账号，用于账号信息、云同步与后续会员服务。'
-        + '若尚未登录，系统会打开华为账号登录/授权页面，完成后返回本应用。'
-        + '应用还会请求 profile 授权以显示昵称或脱敏手机号/邮箱；可以取消，取消后不会登录。',
-      autoCancel: true,
-      primaryButton: {
-        value: '取消',
-        action: (): void => {}
-      },
-      secondaryButton: {
-        value: '登录',
-        action: (): void => {
-          this.signIn();
-        }
-      }
-    });
-  }
-
-  private async signIn(): Promise<void> {
     if (this.loginBusy) {
       return;
     }
-    this.loginBusy = true;
-    this.notice = '';
-    const request: number = SyncEngine.beginLogin();
-    try {
-      const ctx: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-      const result: SilentSignInResult = await silentSignIn(ctx);
-      if (request !== SyncEngine.currentGeneration()) {
-        return;
-      }
-      if (result.kind === SilentSignInKind.OK) {
-        SyncEngine.adoptLogin(result.unionId);
-        const generation: number = SyncEngine.currentGeneration();
-        this.refresh();
-        this.setNotice('已登录华为账号', false);
-        fetchAccountDisplayName(ctx).then((profile: AccountDisplayNameResult): void => {
-          if (profile.ok && generation === SyncEngine.currentGeneration()) {
-            SyncEngine.adoptAccountLabel(profile.label);
-            this.refresh();
-          }
-        }).catch((): void => {
-          /* 资料读取失败不阻断登录，降级显示默认账号名 */
-        });
-      } else if (result.kind !== SilentSignInKind.CANCELED) {
-        this.setNotice(result.reason, true);
-      }
-    } catch (e) {
-      if (request === SyncEngine.currentGeneration()) {
-        this.setNotice('登录失败，请稍后重试', true);
-      }
-    } finally {
+    HuaweiAccountCenter.confirmSignIn(this.getUIContext(), (feedback: HuaweiSignInFeedback): void => {
       this.loginBusy = false;
-      SyncEngine.endLogin(request);
-    }
+      this.refresh();
+      if (feedback.message.length > 0) {
+        this.setNotice(feedback.message, feedback.isError);
+      }
+    }, (): void => {
+      this.loginBusy = true;
+      this.notice = '';
+    });
   }
 
   private confirmSignOut(): void {
-    this.getUIContext().showAlertDialog({
-      title: '退出华为账号',
-      message: '退出后将同时关闭本机云同步开关，本机会话与数据不会被删除；再次使用需要重新登录。',
-      autoCancel: true,
-      primaryButton: {
-        value: '取消',
-        action: (): void => {}
-      },
-      secondaryButton: {
-        value: '退出登录',
-        action: (): void => {
-          SyncEngine.signOut();
-          this.refresh();
-          this.setNotice('已退出华为账号', false);
-        }
-      }
+    HuaweiAccountCenter.confirmSignOut(this.getUIContext(), (): void => {
+      this.refresh();
+      this.setNotice('已退出华为账号', false);
     });
   }
 

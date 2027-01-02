@@ -49,8 +49,7 @@ let coreStaged = false;
 const BUILD_IDENTITY = `agc|${BUNDLE}|release|release|${CORE_VERSION}`;
 const FORCE_CLEAN = process.argv.includes('--clean');
 // 指定设备侧载 Profile：1.1.6 轮次文件，仅 --device-sideload 使用；与当前 1.1.8/1010015 版本不联动（待核是否仍配套）。
-const DEVICE_PROFILE = './.certs/multihap-20261024/'
-  + 'DSHM-prod-1.1.6-1010007-specified-device-20261024.p7b';
+const DEVICE_PROFILE = './signing/release/DSHM1229LiveViewTest.p7b';
 /*
  * 【ACL 口径（2026-11-11 用户裁决）】**不再钉死"恒定几条"**。
  * 唯一事实源 = 发布 Profile 的 `allowed-acls`；这里只保留"哪些权限属于受控 ACL"的分类，

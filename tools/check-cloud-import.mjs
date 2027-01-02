@@ -5,8 +5,9 @@
  * 覆盖：
  *   · encodeSegment / projectKey / 会话规范文件名与核心规则一致（含固定测试向量）；
  *   · 会话头改写：明文 jsonl 与 zstd 多帧（只重压首帧，后续帧字节原样保留）；
- *   · executeCloudImport：会话/附件/技能落位、工作区注册表合并（保留既有记录）、
- *     重复导入跳过、本机已有不同内容拒绝覆盖、技能平台过滤、路径穿越拒绝。
+ *   · executeCloudImport：会话/附件/技能落位、工作区注册表合并（官方 v3 结构，
+ *     保留既有记录并兼容 v2 升级）、重复导入跳过、本机已有不同内容拒绝覆盖、
+ *     技能平台过滤、路径穿越拒绝。
  */
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -92,9 +93,26 @@ try {
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(path.join(home, 'storages'), { recursive: true });
   fs.writeFileSync(path.join(home, 'storages', 'workspace.json'), JSON.stringify({
-    version: 2,
+    unit: { name: 'workspace', version: 3 },
     global: { initialized: true, workspaceIds: ['w-old'], archivedSessionIds: [], pinnedSessionIds: [] },
-    tables: { workspaces: { 'w-old': { path: '/data/old', title: '旧工作区', sessionIds: ['old-sess'], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' } } },
+    tables: {
+      workspaces: {
+        'w-old': {
+          title: '旧工作区',
+          defaultEnvironmentId: 'env-old',
+          sessionIds: ['old-sess'],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+      environments: {
+        'env-old': {
+          resources: [{ kind: 'dir', path: '/data/old' }],
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    },
   }, null, 2) + '\n');
 
   const sessionHeader = JSON.stringify({ type: 'session', version: 4, id: 'sess-1', createdAt: 1700000000000, isSeeded: false, delegationDepth: 0, cwd: '/deviceA/work/proj' });
@@ -147,16 +165,24 @@ try {
     assert.ok(buf.subarray(headLen).equals(eventFrame), '事件帧应原样保留');
     assert.equal(res1.needsRestart, true);
   });
-  ok('首轮导入：工作区注册表合并（保留既有记录）', () => {
+  ok('首轮导入：工作区注册表按官方 v3 合并（保留既有记录）', () => {
     const reg = JSON.parse(fs.readFileSync(path.join(home, 'storages', 'workspace.json'), 'utf8'));
+    assert.deepEqual(reg.unit, { name: 'workspace', version: 3 });
+    assert.equal(reg.version, undefined);
     assert.deepEqual(reg.global.workspaceIds, ['w-old', 'ws-11111111']);
     assert.deepEqual(reg.tables.workspaces['w-old'].sessionIds, ['old-sess']);
+    assert.equal(reg.tables.workspaces['w-old'].path, undefined);
+    assert.equal(reg.tables.workspaces['w-old'].defaultEnvironmentId, 'env-old');
+    assert.equal(reg.tables.environments['env-old'].resources[0].path, '/data/old');
     const rec = reg.tables.workspaces['ws-11111111'];
-    assert.equal(rec.path, targetCwd);
+    assert.equal(rec.path, undefined);
+    assert.equal(typeof rec.defaultEnvironmentId, 'string');
     assert.equal(rec.title, '项目甲');
     assert.deepEqual(rec.sessionIds, ['sess-1']);
+    const env = reg.tables.environments[rec.defaultEnvironmentId];
+    assert.equal(env.resources[0].kind, 'dir');
+    assert.equal(env.resources[0].path, targetCwd);
     assert.deepEqual(reg.global.pinnedSessionIds, ['sess-1']);
-    assert.equal(reg.version, 2);
   });
 
   ok('重复导入：会话/附件/技能均跳过', () => {
@@ -198,7 +224,7 @@ try {
     assert.equal(fs.readFileSync(path.join(home, 'attachments', 'pic', 'a.bin'), 'utf8'), 'hello-attachment');
   });
 
-  ok('工作区缺元数据：按本机会话文件补 sessionIds', () => {
+  ok('工作区缺元数据：全新 home 生成合法 v3 并按会话补 sessionIds', () => {
     const home2 = path.join(root, 'home2');
     fs.mkdirSync(home2, { recursive: true });
     const buf = Buffer.concat([zst(JSON.stringify({ type: 'session', version: 4, id: 's2', createdAt: 1, isSeeded: false, delegationDepth: 0 }) + '\n'), zst('{"e":1}\n')]);
@@ -215,7 +241,51 @@ try {
     });
     assert.equal(res5.outcomes[0].outcome, 'ok');
     const reg = JSON.parse(fs.readFileSync(path.join(home2, 'storages', 'workspace.json'), 'utf8'));
-    assert.deepEqual(reg.tables.workspaces['ws-22222222'].sessionIds, ['s2']);
+    assert.deepEqual(reg.unit, { name: 'workspace', version: 3 });
+    assert.equal(reg.version, undefined);
+    const rec = reg.tables.workspaces['ws-22222222'];
+    assert.deepEqual(rec.sessionIds, ['s2']);
+    assert.equal(rec.path, undefined);
+    const env = reg.tables.environments[rec.defaultEnvironmentId];
+    assert.equal(env.resources[0].path, cwd2);
+  });
+
+  ok('旧版 v2 注册表导入后升级为 v3（保留原工作区路径）', () => {
+    const home3 = path.join(root, 'home3');
+    fs.mkdirSync(path.join(home3, 'storages'), { recursive: true });
+    fs.writeFileSync(path.join(home3, 'storages', 'workspace.json'), JSON.stringify({
+      unit: { name: 'workspace', version: 2 },
+      global: { initialized: true, workspaceIds: ['w-legacy'], archivedSessionIds: ['a1'], pinnedSessionIds: [] },
+      tables: {
+        workspaces: {
+          'w-legacy': {
+            path: '/old/legacy',
+            title: '旧版项目',
+            sessionIds: ['s-legacy'],
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+        },
+      },
+    }, null, 2) + '\n');
+    const cwd3 = path.join(home3, 'w3');
+    const res6 = mod.executeCloudImport({
+      home: home3, deviceForm: 'desktop',
+      body: {
+        workspaces: [{ workspaceId: 'ws-33333333', cwd: cwd3, title: '新项目', meta: '' }],
+        items: [],
+      },
+    });
+    assert.equal(res6.ok, true);
+    const reg = JSON.parse(fs.readFileSync(path.join(home3, 'storages', 'workspace.json'), 'utf8'));
+    assert.deepEqual(reg.unit, { name: 'workspace', version: 3 });
+    assert.equal(reg.tables.workspaces['w-legacy'].path, undefined);
+    const legacyEnv = reg.tables.environments[reg.tables.workspaces['w-legacy'].defaultEnvironmentId];
+    assert.equal(legacyEnv.resources[0].path, '/old/legacy');
+    assert.deepEqual(reg.tables.workspaces['w-legacy'].sessionIds, ['s-legacy']);
+    assert.deepEqual(reg.global.archivedSessionIds, ['a1']);
+    const addedEnv = reg.tables.environments[reg.tables.workspaces['ws-33333333'].defaultEnvironmentId];
+    assert.equal(addedEnv.resources[0].path, cwd3);
   });
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

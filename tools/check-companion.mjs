@@ -71,11 +71,36 @@ async function runtimeTests() {
   assert.equal(companion.gateDecision('guide', true, 'computer_type')?.code, 'companion_readonly');
   assert.equal(companion.gateDecision('guide', true, 'computer_future_write')?.code, 'companion_readonly', '新增写工具默认拦截');
   assert.equal(companion.gateDecision('drive', true, 'computer_click'), null, '执行模式放行写操作');
-  assert.ok(companion.buildPrompt('打开设置', 'dry-run').includes('预览'));
-  assert.ok(companion.buildPrompt('打开设置', 'guide').includes('禁止执行任何点击'));
-  assert.ok(companion.buildPrompt('打开设置', 'drive').includes('「执行」模式'));
-  assert.ok(companion.buildPrompt('打开设置', 'drive').includes('computer_actions'),
-    'P0-3 执行模式提示优先少轮次批量动作');
+  assert.ok(companion.buildPrompt('打开设置', 'dry-run').includes('[MOSS·预览]'));
+  assert.ok(companion.buildPrompt('打开设置', 'guide').includes('[MOSS·引导]'));
+  assert.equal(companion.buildPrompt('打开设置', 'drive'), '打开设置', '执行模式用户消息保持原话，不再塞长提示');
+  const driveScope = companion.companionScopeText('drive');
+  assert.ok(driveScope.includes('computer_get_state({app_ref})') && driveScope.includes('不截屏')
+    && driveScope.includes('computer_find_text'),
+  'PC MOSS 系统提示精简且基础打开应用不截屏');
+  assert.ok(!driveScope.includes('用户语音指令') && driveScope.length < 300, 'PC MOSS 提示不得退回长段落');
+  let scopeCleanupCd = false;
+  let scopeDeny = null;
+  let scopeText = null;
+  const fakeScopeAgent = {
+    ctx: {
+      tools: {
+        getAll: () => [{ name: 'computer_click' }, { name: 'read_image' }, { name: 'bash' }, { name: 'run_code' }],
+        restrict: (opts) => { scopeDeny = opts; return () => { scopeCleanupCd = true; }; },
+      },
+      systemPrompt: {
+        section: (spec) => { scopeText = spec.text(); return () => {}; },
+      },
+    },
+  };
+  const disposeScope = companion.bindCompanionScope(fakeScopeAgent, 'drive', () => {});
+  assert.ok(disposeScope && scopeDeny && scopeDeny.deny.includes('bash')
+    && !scopeDeny.deny.includes('computer_click') && !scopeDeny.deny.includes('read_image')
+    && !scopeDeny.deny.includes('run_code'),
+  'PC MOSS 本轮只保留 computer_* 与 read_image 工具，且不为保留 PTC 入口 run_code');
+  assert.ok(scopeText && scopeText.includes('computer_get_state({app_ref})'));
+  disposeScope();
+  assert.equal(scopeCleanupCd, true, '本轮结束必须恢复工具范围');
   assert.equal(companion.extractAssistantText({
     data: { message: { content: [{ type: 'text', text: '第一步' }, { type: 'tool-call' }, { type: 'text', text: '第二步' }] } },
   }), '第一步\n第二步');
@@ -83,14 +108,23 @@ async function runtimeTests() {
   /* —— 方案A：最早 Freefall 基线，不注入后续 Skydive 路由/图片/额外工具提示 —— */
   assert.equal(companion.gateDecision('dry-run', true, 'computer_zoom')?.code, 'companion_readonly',
     '方案A 只读白名单保持第一版');
-  assert.ok(!companion.buildPrompt('打开设置', 'drive').includes('computer_find_text'),
-    '方案A prompt 不注入后续 Skydive 工具提示');
-  assert.ok(!companion.buildPrompt('打开设置', 'drive').includes('verify_change'),
+  assert.ok(companion.companionScopeText('drive').includes('computer_find_text')
+    && companion.companionScopeText('drive').includes('非必要不截图'),
+    'PC MOSS 基础操作应直通，不强制先截屏识别');
+  assert.ok(!companion.companionScopeText('drive').includes('verify_change'),
     '方案A prompt 不注入 verify_change 提示');
 
   /* P2-1 Fast Pilot：短明确动作才进入快车道；复杂任务直接回退 DSH Agent。 */
   assert.equal(fastPilot.shouldTryFastPilot('点击左上角设置'), true);
   assert.equal(fastPilot.shouldTryFastPilot('在输入框输入 hello 然后回车'), true);
+  assert.equal(fastPilot.parseDirectOpenApp('打开浏览器'), '浏览器');
+  assert.equal(fastPilot.parseDirectOpenApp('打开设置'), '设置');
+  assert.equal(fastPilot.parseDirectOpenApp('打开浏览器搜索资料并总结'), '');
+  assert.equal(fastPilot.parseDirectBasicAction('按回车')?.kind, 'enter');
+  assert.deepEqual(fastPilot.parseDirectBasicAction('输入你好然后回车'), { kind: 'type_enter', text: '你好' });
+  assert.deepEqual(fastPilot.parseDirectBasicAction('在输入框输入 hello'), { kind: 'type', text: 'hello' });
+  assert.equal(fastPilot.parseDirectBasicAction('输入密码'), null);
+  assert.equal(fastPilot.parseDirectBasicAction('打开设置'), null);
   assert.equal(fastPilot.shouldTryFastPilot('帮我写一个脚本分析代码仓库'), false);
   assert.equal(fastPilot.shouldTryFastPilot('打开浏览器搜索资料并总结'), false);
   const planActions = fastPilot.parseFastPlan('```json\n{"type":"actions","actions":[{"kind":"click","target":{"x":10,"y":20}},{"kind":"type","text":"hello"}],"done":true,"say":"已完成"}\n```');
@@ -109,6 +143,8 @@ async function runtimeTests() {
   assert.equal(companion.classifyBusyUtterance('停止').action, 'stop', '执行中明确停止词应取消');
   assert.equal(companion.classifyBusyUtterance('先别点了').action, 'steer', '执行中明确纠偏应 steer');
   assert.equal(companion.classifyBusyUtterance('再问一句').action, 'busy', '非停止/纠偏仍应 busy');
+  assert.equal(companion.companionSupported({ DSHM_DEVICE_FORM: 'phone', DSHM_ENTRY_MODULE: 'phone' }), false, '手机不注册PC伴随路由（移动使用MOSS伴随实时操控）');
+  assert.equal(companion.companionSupported({ DSHM_DEVICE_FORM: 'tablet', DSHM_ENTRY_MODULE: 'tablet' }), false, '平板不注册PC伴随路由');
 
   /* —— 宿主路由 + CUA 门禁联动（真实 register 函数，假 ctx/webServer/sessionController） —— */
   const home = join(ROOT, 'dist', 'localtest', `companion-gate-${process.pid}`);
@@ -117,6 +153,7 @@ async function runtimeTests() {
   writeHostReady(home, 'companion-token');
   const routes = new Map();
   const events = [];
+  const claimedHandlers = [];
   const created = [];
   const prompts = [];
   const cancels = [];
@@ -154,6 +191,7 @@ async function runtimeTests() {
     webServer: { register(spec) { routes.set(spec.path, spec); } },
     on(name, handler) {
       if (name === 'session/event') events.push(handler);
+      if (name === 'agent/inbox/claimed') claimedHandlers.push(handler);
     },
     get(name) {
       if (name === 'sessionController') return sc;
@@ -180,13 +218,37 @@ async function runtimeTests() {
     const controlRoute = routes.get('/dshm-companion/control');
     const toolRoute = routes.get('/dshm-computer-control/tool');
     assert.ok(statusRoute && controlRoute && toolRoute, '注册路由齐全');
+    const directCalls = [];
+    const fastBridge = fastPilot.registerFastPilot(ctx, {
+      home, diag: () => {}, callTool: async (tool, args) => { directCalls.push({ tool, args }); return { shot_seq: 7 }; },
+    });
+    const openOutcome = await fastBridge.run({ text: '打开设置' });
+    assert.equal(openOutcome.status, 'done');
+    assert.equal(openOutcome.direct, true, '打开应用必须直通免模型识别');
+    assert.equal(directCalls.length, 1);
+    assert.equal(directCalls[0].tool, 'computer_get_state');
+    assert.deepEqual(directCalls[0].args, { app_ref: { name: '设置' }, skip_window_layout: true });
+    assert.equal('include_screenshot' in directCalls[0].args, false, '基础打开应用不得截屏');
+    directCalls.length = 0;
+    const typeOutcome = await fastBridge.run({ text: '输入你好然后回车' });
+    assert.equal(typeOutcome.status, 'done');
+    assert.equal(directCalls.length, 2);
+    assert.equal(directCalls[0].tool, 'computer_get_state');
+    assert.equal(directCalls[0].args.include_screenshot, true, '输入动作只需新鲜帧，不送视觉模型');
+    assert.equal(directCalls[1].tool, 'computer_actions');
+    assert.equal(directCalls[1].args.shot_seq, 7);
+    assert.deepEqual(directCalls[1].args.actions, [
+      { kind: 'type', text: '你好' },
+      { kind: 'key', text: 'Enter' },
+    ]);
+    fastBridge.dispose();
     const auth = { 'x-dshm-token': 'companion-token' };
 
     assert.equal((await invoke(statusRoute, fakeReq({}))).status, 401, '无 token 必须 401');
     const initial = await invoke(statusRoute, fakeReq({ headers: auth }));
     assert.equal(initial.status, 200);
     assert.equal(initial.json.armed, false);
-    assert.equal(initial.json.mode, 'dry-run');
+    assert.equal(initial.json.mode, 'drive', 'PC MOSS 默认直接执行（吸收移动端MOSS伴随操作逻辑）');
 
     const guide = await invoke(controlRoute, fakeReq({
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
@@ -229,8 +291,21 @@ async function runtimeTests() {
     assert.equal(prompts[0].request.sessionId, 'companion-session-1');
     assert.equal(prompts[0].request.mode, 'queue');
     assert.ok(prompts[0].request.requestId.startsWith('companion-'));
-    assert.ok(prompts[0].request.content[0].text.includes('[DSHM MOSS · 引导]'));
-    assert.ok(prompts[0].request.content[0].text.includes('用户语音指令：帮我打开设置'));
+      assert.ok(prompts[0].request.content[0].text.includes('[MOSS·引导] 帮我打开设置'));
+    assert.equal(claimedHandlers.length, 1, 'MOSS 应订阅 Agent 领取事件注入短系统提示');
+    let claimScopeText = '';
+    let claimScopeRestored = false;
+    for (const handler of claimedHandlers) {
+      handler({
+        agent: { id: 'companion-session-1', ctx: {
+          tools: { getAll: () => [{ name: 'computer_click' }, { name: 'bash' }], restrict: () => () => { claimScopeRestored = true; } },
+          systemPrompt: { section: (spec) => { claimScopeText = spec.text(); return () => {}; } },
+        } },
+        message: { source: { rpcId: prompts[0].request.requestId } },
+      });
+    }
+    assert.ok(claimScopeText.includes('只观察不操作') && !claimScopeRestored,
+      '本轮领取时应注入短系统提示且保持工具范围');
 
     for (const handler of events) {
       /* 其他会话事件不得污染当前伴随状态。 */
@@ -270,6 +345,7 @@ async function runtimeTests() {
       handler({ id: 'companion-session-1' }, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: '请点击左上角设置' }] } } });
       handler({ id: 'companion-session-1' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } });
     }
+    assert.equal(claimScopeRestored, true, 'turn/end 必须恢复本轮工具范围');
     snap = (await invoke(statusRoute, fakeReq({ headers: auth }))).json;
     assert.equal(snap.reply, '请点击左上角设置');
     assert.equal(snap.phase, 'done');
@@ -312,7 +388,7 @@ async function runtimeTests() {
     const lastPrompt = prompts[prompts.length - 1].request;
     assert.equal(lastPrompt.content.length, 1);
     assert.equal(lastPrompt.content[0].type, 'text');
-    assert.ok(lastPrompt.content[0].text.includes('用户语音指令：看看当前屏幕'));
+    assert.equal(lastPrompt.content[0].text, '看看当前屏幕');
     assert.equal(selection.reasoningEffort, 'off', '新会话再次启用快速档');
     await bridge.dispose();
     assert.equal(selection.reasoningEffort, 'high', 'dispose 也必须恢复会话原模型档位');
@@ -332,12 +408,24 @@ function facts() {
     place: read('tools/place-host-app.mjs'),
     sync: read('tools/assert-resfile-sync.mjs'),
     moduleEntry: read('entry/src/main/module.json5'),
-    overlay: read('entry/src/main/ets/pages/CompanionOverlay.ets'),
+    overlay: read('platform/src/main/ets/companion/CompanionOverlay.ets'),
     ability: read('entry/src/main/ets/entryability/CompanionAbility.ets'),
-    windowHolder: read('entry/src/main/ets/pages/CompanionWindowHolder.ets'),
+    windowHolder: read('platform/src/main/ets/companion/CompanionWindowHolder.ets'),
+    entryOverlayPage: read('entry/src/main/ets/pages/CompanionOverlay.ets'),
+    platformIndex: read('platform/src/main/ets/Index.ets'),
+    deviceControl: read('hostcore/app/dshm-device-control.cjs'),
+    sidebarClient: read('hostcore/plugins/dshm-remote-pc-entry/lib/client.js'),
+    entryShortcuts: read('entry/src/main/resources/base/profile/shortcuts_config.json'),
+    tabletShortcuts: read('tablet/src/main/resources/base/profile/shortcuts_config.json'),
+    phoneShortcuts: read('phone/src/main/resources/base/profile/shortcuts_config.json'),
+    tabletModule: read('tablet/src/main/module.json5'),
+    phoneModule: read('phone/src/main/module.json5'),
+    entryStrings: read('entry/src/main/resources/base/element/string.json'),
+    tabletStrings: read('tablet/src/main/resources/base/element/string.json'),
+    phoneStrings: read('phone/src/main/resources/base/element/string.json'),
     webApp: read('entry/src/main/ets/pages/WebApp.ets'),
     readAloud: read('platform/src/main/ets/system/ReadAloud.ets'),
-    speechRecognizer: read('entry/src/main/ets/speech/SystemSpeechRecognizer.ets'),
+    speechRecognizer: read('platform/src/main/ets/voice/SystemSpeechRecognizer.ets'),
     localPrefs: read('platform/src/main/ets/system/LocalPrefs.ets'),
     phoneWebApp: read('phone/src/main/ets/pages/WebApp.ets'),
     tabletWebApp: read('tablet/src/main/ets/pages/WebApp.ets'),
@@ -383,7 +471,8 @@ function evaluate(f) {
     && f.ability.includes('setWindowPrivacyMode(true)'),
   'B2 CompanionAbility 未用单窗口承载悬浮条或未启用防截屏隐私模式');
   need(f.overlay.includes('/dshm-companion/status') && f.overlay.includes('/dshm-companion/control'), 'B3 悬浮条未接伴随路由');
-  need(f.overlay.includes('SystemSpeechRecognizer') && f.overlay.includes('AudioCapturer') && f.overlay.includes("from 'platform'"), 'B4 悬浮条未接系统语音/播报');
+  need(f.overlay.includes('SystemSpeechRecognizer') && f.overlay.includes('AudioCapturer')
+    && f.overlay.includes("from '../system/ReadAloud'") && f.platformIndex.includes("export { CompanionOverlay } from './companion/CompanionOverlay'"), 'B4 悬浮条未接系统语音/播报');
   need(f.overlay.includes("postControl('close')") && f.overlay.includes("postControl('stop')"), 'B5 悬浮条缺 stop/close 调用');
   need(f.overlay.includes("detail.indexOf('code=3') === 0") && f.overlay.includes('scheduleAutoFinish')
     && f.overlay.includes('SILENCE_HOLD_MS'), 'B6 悬浮条缺说完自动发送（VAD/静音兜底）');
@@ -511,8 +600,52 @@ function evaluate(f) {
   need(f.webApp.includes("'openCompanion': (): string => this.openCompanionFromBridge()")
     && f.webApp.includes('CompanionAbility') && /methodList: \[[\s\S]{0,1200}?'openCompanion'/.test(f.webApp),
   'C1 WebApp 桥/拉起入口或 methodList 缺失');
-  need(f.webApp.includes("label: 'MOSS'"), 'C2 原生账号菜单缺语音伴随入口');
-  need(f.accountMenu.includes('function addCompanion') && f.accountMenu.includes('b.openCompanion()'), 'C3 Web 账号菜单兜底缺语音伴随入口');
+  need(!f.webApp.includes("label: 'MOSS伴随'") && !f.webApp.includes('dsh_account_moss_'),
+    'C2 PC 设置/账号菜单不得保留 MOSS伴随入口');
+  need(!f.accountMenu.includes('function addCompanion') && !f.accountMenu.includes("label.textContent = 'MOSS伴随'")
+    && !f.accountMenu.includes('b.openCompanion()'), 'C3 PC Web 账号菜单不得保留 MOSS伴随兜底入口');
+  need(f.host.includes('preferredSessionId') && f.host.includes('state.external = true;')
+    && f.host.includes('if (!state.external || state.ownsTurn) cancelActive(reason);')
+    && f.overlay.includes("AppStorage.get<string>('dshActiveSessionId')")
+    && f.overlay.includes('body.sessionId = activeSession'),
+  'C4 PC MOSS未吸收移动端实时操控做法（当前会话绑定/退出不误停）');
+  need(f.entryOverlayPage.includes('SharedCompanionOverlay') && f.platformIndex.includes("export { CompanionOverlay } from './companion/CompanionOverlay'")
+    && f.ability.includes("loadContent('pages/CompanionOverlay'"),
+  'C5 PC MOSS共享界面/悬浮窗路由缺失');
+  for (const [mod, web, shortcuts, strings, modJson] of [
+    ['phone', f.phoneWebApp, f.phoneShortcuts, f.phoneStrings, f.phoneModule],
+    ['tablet', f.tabletWebApp, f.tabletShortcuts, f.tabletStrings, f.tabletModule],
+  ]) {
+    need(!web.includes('CompanionOverlay') && !web.includes("'openCompanion'")
+      && !web.includes('dshCompanionInline') && web.includes('runRealtimeCompanionAction')
+      && web.includes("id === 'companion'"), mod + ' 应只保留改名为MOSS伴随的实时操控，不得出现PC MOSS伴随入口');
+    need(shortcuts.includes('"id_companion"') && shortcuts.includes('"dshAction": "companion"')
+      && shortcuts.includes('$media:ic_moss_companion') && strings.includes('"shortcut_companion"'),
+    mod + ' 桌面快捷方式缺 MOSS伴随/实时操控图标');
+    need(!modJson.includes('"name": "CompanionAbility"'), mod + ' 不应使用仅2in1的独立悬浮Ability');
+  }
+  need(f.entryShortcuts.includes('"id_companion"') && f.entryShortcuts.includes('"dshAction": "companion"')
+    && f.entryShortcuts.includes('$media:ic_moss_companion') && f.entryStrings.includes('"shortcut_companion"')
+    && f.webApp.includes("id === 'companion'"),
+  'C6 PC 桌面快捷方式/启动动作/图标缺 MOSS伴随');
+  need(f.host.includes('systemPrompt.section') && f.host.includes("name: 'dshm:moss'") && f.host.includes("name === 'run_code'")
+    && f.host.includes("ctx.on('agent/inbox/claimed'") && f.host.includes('tools.restrict({ deny })')
+    && f.host.includes('不截屏') && f.host.includes('computer_get_state({app_ref})')
+    && !f.host.includes('观察屏幕的唯一方式'), 'C8 PC MOSS 改为移动端式短系统提示且基础打开不截屏');
+  need(f.fastPilot.includes('const directApp = parseDirectOpenApp(text);')
+    && f.fastPilot.includes('parseDirectBasicAction(text)')
+    && f.fastPilot.includes("invokeTool('computer_get_state', { app_ref: { name: directApp }, skip_window_layout: true }")
+    && f.fastPilot.includes('direct: true'), 'C9 Fast Pilot 基础打开/输入直通缺失');
+  need(f.main.includes('warmComputer:') && f.cua.includes('warm: () =>') && f.cua.includes("['华为浏览器', 'com.huawei.hmos.browser']"),
+    'C11 PC MOSS 预热 CUA/华为浏览器别名缺失');
+  need(f.host.includes("mode: 'drive',") && f.overlay.includes("@State private mode: string = 'drive';"),
+    'C10 PC MOSS 默认模式应为直接执行（与移动端MOSS伴随一致）');
+  need(f.sidebarClient.includes('function CompanionFooter') && f.sidebarClient.includes("id: 'dshm-companion'")
+    && f.sidebarClient.includes('bridge.openCompanion') && f.sidebarClient.includes('__DSHM_REALTIME_START__') && f.sidebarClient.includes("if (readForm() === 'desktop')")
+    && f.sidebarClient.includes("className: 'dshm-moss'")
+    && f.sidebarClient.includes("退出MOSS伴随") && f.sidebarClient.includes("开启MOSS伴随")
+    && f.sidebarClient.split("M2 10v4m5-9v14M12 2v20M17 7v10m5-8v6").length - 1 >= 2,
+  'C7 左侧边栏缺 MOSS伴随直达入口/统一实时操控图标/改名');
   return fails;
 }
 
@@ -532,7 +665,7 @@ if (SELF_TEST) {
     ['M4 模块漏声明 CompanionAbility', (f) => ({ ...f, moduleEntry: f.moduleEntry.replace('"name": "CompanionAbility"', '"name": "RemovedAbility"') })],
     ['M5 悬浮条漏 close 通知', (f) => ({ ...f, overlay: f.overlay.replaceAll("postControl('close')", "postControl('noop')") })],
     ['M6 WebApp 漏桥方法', (f) => ({ ...f, webApp: f.webApp.replace("'openCompanion': (): string => this.openCompanionFromBridge()", "'xo': () => ''") })],
-    ['M7 Web 菜单漏兜底入口', (f) => ({ ...f, accountMenu: f.accountMenu.replace('b.openCompanion();', '') })],
+    ['M7 Web 菜单重新出现 MOSS伴随兜底入口', (f) => ({ ...f, accountMenu: f.accountMenu.replace('function addAbout', 'function addCompanion() {}\\n  function addAbout') })],
     ['M8 去掉说完自动发送', (f) => ({ ...f, overlay: f.overlay.replace("detail.indexOf('code=3') === 0", "detail.indexOf('code=9') === 0") })],
     ['M9 ReadAloud 退回多实例', (f) => ({ ...f, readAloud: f.readAloud.replace('static sharedInstance(): ReadAloud', 'static otherInstance(): ReadAloud') })],
     ['M10 去掉音色选择', (f) => ({ ...f, overlay: f.overlay.replace("const VOICE_KEYS: string[] = ['female', 'moss', 'online']", "const VOICE_KEYS: string[] = []") })],
@@ -546,8 +679,8 @@ if (SELF_TEST) {
     ['M18 去掉播报开关入口', (f) => ({ ...f, overlay: f.overlay.replaceAll('this.toggleSpeak()', 'this.togglePin()') })],
     ['M19 方案A 重新引入语音路由队列',
       (f) => ({ ...f, host: f.host.replace('const MODES =', 'const MAX_QUEUE_ITEMS = 8;\nconst MODES =') })],
-    ['M19b 方案A 重新引入 find_text 提示',
-      (f) => ({ ...f, host: f.host.replace('观察屏幕的唯一方式', 'computer_find_text / verify_change:true / 观察屏幕的唯一方式') })],
+    ['M19b 方案A 重新引入强制截图长提示',
+      (f) => ({ ...f, host: f.host.replace('用 computer_* 操作电脑。', '观察屏幕的唯一方式：先调用 computer_get_state（include_screenshot=true）。') })],
     ['M20 播报时仍弹出播放控制条', (f) => ({ ...f, overlay: f.overlay.replaceAll('this.readAloud.start(ctx, clean, true)', 'this.readAloud.start(ctx, clean)') })],
     ['M21 方案A 重新引入圈选截图',
       (f) => ({ ...f, overlay: f.overlay.replace('private speak(text: string): boolean {', 'private startLasso(): void {}\n  private speak(text: string): boolean {') })],
@@ -572,6 +705,15 @@ if (SELF_TEST) {
     ['M41 全双工采集退回普通 MIC（失去 3A）', (f) => ({ ...f, overlay: f.overlay.replace('SOURCE_TYPE_VOICE_COMMUNICATION', 'SOURCE_TYPE_MIC') })],
     ['M42 全双工播放流退回普通媒体流（失去 3A）', (f) => ({ ...f, readAloud: f.readAloud.replaceAll('STREAM_USAGE_VOICE_COMMUNICATION', 'STREAM_USAGE_MUSIC') })],
     ['M43 全双工收音轮换时仍 stop 正在播的 TTS', (f) => ({ ...f, overlay: f.overlay.replace('const keepSpeaking: boolean = this.fullDuplex && (this.speaking || this.waitingSpeechEnd)', 'const keepSpeaking: boolean = false') })],
+    ['M44 PC MOSS不绑定当前会话', (f) => ({ ...f, host: f.host.replace('state.external = true;', 'state.external = false;') })],
+    ['M45 手机快捷方式漏接MOSS伴随', (f) => ({ ...f, phoneWebApp: f.phoneWebApp.replaceAll("id === 'companion'", "id === 'other'") })],
+    ['M46 左侧边栏漏MOSS入口', (f) => ({ ...f, sidebarClient: f.sidebarClient.replace("id: 'dshm-companion'", "id: 'dshm-removed'") })],
+    ['M47 平板快捷方式漏MOSS', (f) => ({ ...f, tabletShortcuts: f.tabletShortcuts.replace('"dshAction": "companion"', '"dshAction": "other"') })],
+    ['M48 基础打开应用重新走截图识别', (f) => ({ ...f, fastPilot: f.fastPilot.replace('const directApp = parseDirectOpenApp(text);', "const directApp = '';") })],
+    ['M49 PC MOSS默认退回只读预览', (f) => ({ ...f, host: f.host.replace("mode: 'drive',", "mode: 'dry-run',") })],
+    ['M50 设置菜单重新加入MOSS伴随', (f) => ({ ...f, webApp: f.webApp.replace('private launchCompanion()', "private menuMoss(): void { const x = label: 'MOSS伴随'; }\n  private launchCompanion()") })],
+    ['M51 PC MOSS 短系统提示未注入', (f) => ({ ...f, host: f.host.replace("name: 'dshm:moss'", "name: 'dshm:removed'") })],
+    ['M52 预热 CUA 接线丢失', (f) => ({ ...f, main: f.main.replace('warmComputer:', 'warmOther:') })],
   ];
   for (const [label, mutate] of mutations) {
     const mutated = mutate(base);

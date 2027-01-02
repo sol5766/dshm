@@ -63,6 +63,9 @@ const FEISHU_AUTO_ATTACH_JS: string = `(function(){try{
   return JSON.stringify({ ok: true, stage: 'armed', fileInputs: inputCount, bodyLen: bodyLen, title: title, href: href });
 }catch(e){return JSON.stringify({ ok: false, error: String(e && e.message || e) });}})()`;
 
+/** 首次/重新抓取日志的总等待上限（含宿主接口 + 公共目录复制）。 */
+const FEEDBACK_CAPTURE_TIMEOUT_MS: number = 25000;
+
 @Component
 export struct FeedbackView {
   controller: FeedbackControllerApi | undefined = undefined;
@@ -103,6 +106,39 @@ export struct FeedbackView {
     }
   }
 
+  /**
+   * 给抓取全链加 UI 侧硬超时：宿主接口 / 文件复制任一环不返回时，也不能让
+   * 「抓取中」与禁用的按钮永久挂住（飞书 #146）。超时后可点「重新抓取日志」。
+   */
+  private prepareWithTimeout(c: FeedbackControllerApi): Promise<FeedbackReportPreview> {
+    return new Promise<FeedbackReportPreview>((resolve: (v: FeedbackReportPreview) => void,
+      reject: (e: Error) => void): void => {
+      let settled: boolean = false;
+      const timer: number = setTimeout((): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(new Error('抓取超时，请重试或直接打开飞书表单手动填写'));
+      }, FEEDBACK_CAPTURE_TIMEOUT_MS);
+      c.prepareReport().then((result: FeedbackReportPreview): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      }).catch((e: Error): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        reject(e);
+      });
+    });
+  }
+
   private async captureLogs(): Promise<void> {
     const c: FeedbackControllerApi | undefined = this.controller;
     if (c === undefined || this.capturing) {
@@ -112,7 +148,7 @@ export struct FeedbackView {
     this.notice = '';
     this.noticeOk = true;
     try {
-      const result: FeedbackReportPreview = await c.prepareReport();
+      const result: FeedbackReportPreview = await this.prepareWithTimeout(c);
       this.preview = result;
       if (!result.ok) {
         this.notice = result.message.length > 0 ? result.message : '抓取本地日志失败';

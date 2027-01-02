@@ -392,6 +392,8 @@ export declare const controlCapabilities: readonly ["transport.lan", "transport.
  */
 export declare const WORKSPACE_DOWNLOAD_CAPABILITY: "workspace.download.binary.v1";
 export declare const WORKSPACE_OFFICE_DOWNLOAD_CAPABILITY: "workspace.download.office.v1";
+export declare const WORKSPACE_DOWNLOAD_WINDOW_CAPABILITY: "workspace.download.window.4.v1";
+export declare const WORKSPACE_DOWNLOAD_WINDOW = 4;
 export declare const WORKSPACE_DOWNLOAD_LARGE_CHUNK_CAPABILITY: "workspace.download.chunk.1m.v1";
 export declare const AGENT_BACKENDS_CAPABILITY: "agent.backends.v1";
 export declare const DSH_GO_AGENTS_CAPABILITY: "dsh.go.agents.v1";
@@ -405,6 +407,7 @@ export declare const workspaceDownloadOpenSchema: z.ZodObject<{
     sessionId: z.ZodString;
     path: z.ZodString;
     chunkBytes: z.ZodOptional<z.ZodLiteral<number>>;
+    window: z.ZodOptional<z.ZodLiteral<4>>;
     office: z.ZodOptional<z.ZodEnum<{
         officeKit: "officeKit";
         officeToPdf: "officeToPdf";
@@ -420,6 +423,7 @@ export declare const workspaceDownloadDescriptorSchema: z.ZodObject<{
     transferId: z.ZodString;
     totalBytes: z.ZodNumber;
     chunkBytes: z.ZodOptional<z.ZodLiteral<number>>;
+    window: z.ZodOptional<z.ZodLiteral<4>>;
     office: z.ZodOptional<z.ZodObject<{
         absolutePath: z.ZodString;
         version: z.ZodString;
@@ -536,7 +540,11 @@ export interface DevicePresenceResponse {
     attentionDigest?: AttentionDigest;
 }
 export declare const MEMBER_RELAY_UPLOAD_CAPABILITY = "workspace.upload.relay.100m.v1";
-export declare function workspaceUploadMaxBytes(mode: string | undefined, member?: boolean): number;
+export declare const MAX_WORKSPACE_UPLOAD_BYTES: number;
+export declare const WORKSPACE_UPLOAD_RELAY_MAX_CAPABILITY_PREFIX = "workspace.upload.relay.max.";
+export declare function workspaceUploadRelayMaxCapability(bytes: number): string | undefined;
+export declare function parseWorkspaceUploadRelayMaxBytes(capabilities: readonly string[]): number | undefined;
+export declare function workspaceUploadMaxBytes(mode: string | undefined, member?: boolean, maxUploadBytes?: number): number;
 export interface TransportStats {
     memberRelayUpload?: boolean;
     mode: 'LAN' | 'P2P' | 'TURN' | 'Relay' | 'Disconnected';

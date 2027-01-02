@@ -7,6 +7,9 @@ export const credentialsLocalFile = core => join(core, 'node_modules/@deepseek-a
 const parseHeader = 'function parseCredentialsDocument(text, filename) {';
 const migrateHeader = 'function renderFlatLayoutMigration(text) {';
 const parse = 'parseDocument(text, {\n\t\tprettyErrors: true,\n\t\tuniqueKeys: true\n\t})';
+/* 0.4.0-rc.1 上游把 YAML 解析从 js-yaml 换成了 yaml 包，parseCredentialsDocument 多了
+ * LineCounter 与带 lineCounter 的 parseDocument 调用；两代布局都支持，按源码形态选择。 */
+const parseNewBefore = 'const lineCounter = new LineCounter();\n\tconst document = parseDocument(text, {\n\t\tprettyErrors: true,\n\t\tuniqueKeys: true,\n\t\tlineCounter\n\t});';
 // Embedded in the materialized ESM package. An undefined result selects the ordinary
 // async permission/absence/error handling, including its canonical ancestor validation.
 function readBoundedPrivateCredentials(filename, config, markRead, io = credentialFs, env = process.env) {
@@ -60,23 +63,34 @@ function ioEdit(traced) {
     (traced ? ' else {\n\t\t\t' + fastStamp + '\n\t\t}' : '');
   return [original, changed];
 }
-const edits = [
-  [parseHeader + '\n\tconst document = ' + parse + ';',
-    parseHeader + '\n\treturn credentialSnapshot(parseCredentialYaml(text), filename);\n}\n' +
-    'function parseCredentialYaml(text) {\n\treturn ' + parse + ';\n}\n' +
-    'function credentialSnapshot(document, filename) {'],
-  [migrateHeader + '\n\tconst document = ' + parse + ';',
-    migrateHeader + '\n\treturn flatCredentialMigration(text, parseCredentialYaml(text));\n}\n' +
-    'function flatCredentialMigration(text, document) {'],
-  ['\t\tif (renderFlatLayoutMigration(text) !== void 0) text = await this.migrateFlatDocument();',
-    '\t\tconst initialYaml = parseCredentialYaml(text);\n' +
-    '\t\tconst migrate = flatCredentialMigration(text, initialYaml) !== void 0;\n' +
-    '\t\tif (migrate) text = await this.migrateFlatDocument();'],
-  ['\t\tconst document = parseCredentialsDocument(text, this.spec.filename);',
-    '\t\tconst document = migrate ? parseCredentialsDocument(text, this.spec.filename) : credentialSnapshot(initialYaml, this.spec.filename);']
-];
+function editsFor(newShape) {
+  const parseBefore = newShape ? parseHeader + '\n\t' + parseNewBefore : parseHeader + '\n\tconst document = ' + parse + ';';
+  const parseYamlBody = newShape
+    ? 'const lineCounter = new LineCounter();\n\treturn {\n\t\tlineCounter,\n\t\tdocument: parseDocument(text, {\n\t\t\tprettyErrors: true,\n\t\t\tuniqueKeys: true,\n\t\t\tlineCounter\n\t\t})\n\t};'
+    : 'return ' + parse + ';';
+  const snapshotPreamble = newShape
+    ? 'function credentialSnapshot(snapshot, filename) {\n\tconst document = snapshot.document;\n\tconst lineCounter = snapshot.lineCounter;'
+    : 'function credentialSnapshot(document, filename) {';
+  const migrateArg = newShape ? 'parseCredentialYaml(text).document' : 'parseCredentialYaml(text)';
+  return [
+    [parseBefore,
+      parseHeader + '\n\treturn credentialSnapshot(parseCredentialYaml(text), filename);\n}\n' +
+      'function parseCredentialYaml(text) {\n\t' + parseYamlBody + '\n}\n' + snapshotPreamble],
+    [migrateHeader + '\n\tconst document = ' + parse + ';',
+      migrateHeader + '\n\treturn flatCredentialMigration(text, ' + migrateArg + ');\n}\n' +
+      'function flatCredentialMigration(text, document) {'],
+    ['\t\tif (renderFlatLayoutMigration(text) !== void 0) text = await this.migrateFlatDocument();',
+      '\t\tconst initialYaml = parseCredentialYaml(text);\n' +
+      '\t\tconst migrate = flatCredentialMigration(text, ' + migrateArg + ') !== void 0;\n' +
+      '\t\tif (migrate) text = await this.migrateFlatDocument();'],
+    ['\t\tconst document = parseCredentialsDocument(text, this.spec.filename);',
+      '\t\tconst document = migrate ? parseCredentialsDocument(text, this.spec.filename) : credentialSnapshot(initialYaml, this.spec.filename);']
+  ];
+}
 
 function transform(source, reverse = false, withFd = true) {
+  const newShape = source.includes('new LineCounter()');
+  const edits = editsFor(newShape);
   const replacements = withFd ? [
     ...edits, [fsImport, fdImport + '\n' + fsImport],
     [migrateHeader, readBoundedPrivateCredentials.toString().replace(/\r\n/g, '\n') + '\n' + migrateHeader], ioEdit(source.includes(readStamp))
@@ -94,7 +108,8 @@ function transform(source, reverse = false, withFd = true) {
 // the migration recognizer only inspects this tree, and the writer lock may return new text.
 const regions = [
   ['async function assertOwnerOnly(filename) {', '\n}', '1c947ca7e2a743706870794f242deaeaef23a5765a0e9e993df086e491028809'],
-  [parseHeader, '\n}', '989478895a92342241593cabcb0c00b6a28feaa7a0bc0ff6ea9eb7cd4eec9491'],
+  [parseHeader, '\n}', ['989478895a92342241593cabcb0c00b6a28feaa7a0bc0ff6ea9eb7cd4eec9491',
+    '368564d311ba89ee76d75086ccc1fc80069ebfa1e59a3c916fa5f887d3b496ce']],
   [migrateHeader, '\n}', 'f7f8ebbe81645131d8baabe905a425404933620120e9b3562a86743b358e44ec'],
   ['\tasync loadInitial() {', '\n\t}', 'a2594146670dc14ed327b2407cab1a946ec5b7e3f149ad7f12c5e29d58507384']
 ];
@@ -104,8 +119,9 @@ function validate(source) {
     const start = source.indexOf(header);
     const finish = source.indexOf(end + '\n', start);
     const block = source.slice(start, finish + end.length).replace(marks, '');
-    if (start < 0 || finish < 0 || start !== source.lastIndexOf(header) ||
-      createHash('sha256').update(block).digest('hex') !== digest) {
+    const actual = createHash('sha256').update(block).digest('hex');
+    const digestOk = Array.isArray(digest) ? digest.includes(actual) : actual === digest;
+    if (start < 0 || finish < 0 || start !== source.lastIndexOf(header) || !digestOk) {
       throw new Error('Review credentials-local YAML handling: ' + header);
     }
   }

@@ -1110,7 +1110,7 @@ try {
 /* ————————————————————— ③e 悬浮条回退/播报契约（静态断言） ————————————————————— */
 
 {
-  const overlayText = read('entry/src/main/ets/pages/CompanionOverlay.ets');
+  const overlayText = read('platform/src/main/ets/companion/CompanionOverlay.ets');
   const liveText = read('hostcore/app/dshm-live-vision.cjs');
   check('悬浮条 sendAsk 走 live ask', overlayText.includes('postLiveAsk(text)'));
   check('悬浮条含 no_frame/not_ready/model_failed 回退分支',

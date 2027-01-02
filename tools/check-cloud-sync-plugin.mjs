@@ -7,8 +7,9 @@
  *   · dshm-remote-pc-entry 客户端注册「鸿蒙特性设置」主面板，内含云同步卡片：
  *     读取 cloudSyncState/cloudSyncAction，文案含「上传本机数据（全量更新）」「拉取并导入」，
  *     使用 accountLabel 显示账号，且不再出现禁用占位文案；
- *   · 三端壳 cloudSyncStateJson 走 encodeCloudState()、cloudSyncAction 走共用判定
- *     decideCloudAction()，attachSyncRoot 注入账户恢复与宿主回环地址（attachHostOrigin）。
+ *   · 账号/云同步调度统一在 platform 的 HuaweiAccountCenter：状态读数走 encodeCloudState()、
+ *     动作走共用判定 decideCloudAction()，attach 注入账户恢复与宿主回环地址（attachHostOrigin）；
+ *     三端壳只把桥委托给共享中心并挂载 HuaweiAccountOverlay，不再各自维护分派方法。
  */
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -19,6 +20,7 @@ const CLOUD_SRC = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'src', 'c
 const CLOUD_LIB = join(ROOT, 'hostcore', 'plugins', 'dshm-cloud-sync', 'lib', 'client.js');
 const PANEL = join(ROOT, 'hostcore', 'plugins', 'dshm-remote-pc-entry', 'lib', 'client.js');
 const CLOUD_BACKUP = join(ROOT, 'platform', 'src', 'main', 'ets', 'system', 'CloudBackupSettings.ets');
+const CENTER = join(ROOT, 'platform', 'src', 'main', 'ets', 'account', 'HuaweiAccountCenter.ets');
 const SHELLS = [
   'entry/src/main/ets/pages/WebApp.ets',
   'tablet/src/main/ets/pages/WebApp.ets',
@@ -104,21 +106,41 @@ function panelProblems(src) {
   return out;
 }
 
+function centerProblems(src) {
+  const out = [];
+  if (src.includes(TEXT_DISABLED)) out.push('共享账号中心仍含禁用占位文案');
+  if (!src.includes('encodeCloudState()')) out.push('共享账号中心状态读数未走 encodeCloudState()');
+  if (!src.includes('decideCloudAction(') || !src.includes('encodeCloudActionReply(')) {
+    out.push('共享账号中心动作未走共用判定 decideCloudAction()');
+  }
+  if (!src.includes('SyncRoot.attach(') || !src.includes('SyncEngine.attachAccount(')
+    || !src.includes('attachHostOrigin(')) {
+    out.push('共享账号中心未注入同步根目录、账号恢复与宿主地址');
+  }
+  if (!src.includes('openCloudBackupSettings(')) out.push('共享账号中心未封装系统云备份页跳转');
+  if (!src.includes('static stateJson(') || !src.includes('static dispatchCloudAction(')
+    || !src.includes('static openPanel(') || !src.includes('static openCloudBackup(')) {
+    out.push('共享账号中心缺少统一入口状态/动作/浮层/云备份方法');
+  }
+  return out;
+}
+
 function shellProblems(text, label) {
   const problems = [];
-  const state = /private cloudSyncStateJson\(\): string \{([\s\S]*?)\n  \}/.exec(text);
-  if (!state || !state[1].includes('encodeCloudState()') || state[1].includes(TEXT_DISABLED)) {
-    problems.push(`${label} cloudSyncStateJson 未恢复 encodeCloudState()`);
+  if (!text.includes('HuaweiAccountCenter.stateJson(this.getUIContext(), this.launchUrl)')) {
+    problems.push(`${label} cloudSyncState 桥未委托共享账号中心`);
   }
-  const action = /private cloudSyncAction\([^\n]*\): string \{([\s\S]*?)\n  \}/.exec(text);
-  if (!action || !action[1].includes('decideCloudAction(') || !action[1].includes('encodeCloudActionReply(')
-    || action[1].includes(TEXT_DISABLED)) {
-    problems.push(`${label} cloudSyncAction 未恢复共用判定`);
+  if (!text.includes('HuaweiAccountCenter.dispatchCloudAction(')) {
+    problems.push(`${label} cloudSyncAction 桥未委托共享账号中心`);
   }
-  const attach = /private attachSyncRoot\(\): void \{([\s\S]*?)\n  \}/.exec(text);
-  if (!attach || !attach[1].includes('SyncRoot.attach(') || !attach[1].includes('SyncEngine.attachAccount(')
-    || !attach[1].includes('attachHostOrigin(')) {
-    problems.push(`${label} attachSyncRoot 未注入账户恢复与宿主地址`);
+  if (!text.includes('HuaweiAccountCenter.openCloudBackup(this.getUIContext())')) {
+    problems.push(`${label} openCloudBackupSettings 桥未委托共享账号中心`);
+  }
+  if (!text.includes('HuaweiAccountOverlay') || !text.includes('openAccountCenter(ACCOUNT_PANEL_CLOUD)')) {
+    problems.push(`${label} 未使用共享浮层/统一打开入口`);
+  }
+  for (const stale of ['private cloudSyncStateJson(', 'private cloudSyncAction(', 'private attachSyncRoot(']) {
+    if (text.includes(stale)) problems.push(`${label} 仍保留分立调度方法：${stale}`);
   }
   return problems;
 }
@@ -126,6 +148,7 @@ function shellProblems(text, label) {
 const cloudSrc = readFileSync(CLOUD_SRC, 'utf8');
 const cloudLib = readFileSync(CLOUD_LIB, 'utf8');
 const panelSrc = readFileSync(PANEL, 'utf8');
+const centerSrc = readFileSync(CENTER, 'utf8');
 
 // 0) 系统云备份开关直达：云空间 → 云同步（DSHM 开关）页面跳转
 {
@@ -157,7 +180,9 @@ const panelSrc = readFileSync(PANEL, 'utf8');
   for (const problem of panelProblems(panelSrc)) ok(`面板:${problem}`, false);
 }
 
-// 3) 三端壳桥
+// 3) 共享账号中心与三端壳桥
+for (const problem of centerProblems(centerSrc)) ok(`共享账号中心:${problem}`, false);
+ok('共享账号中心统一调度检查', centerProblems(centerSrc).length === 0);
 for (const rel of SHELLS) {
   const label = rel.split('/')[0];
   const text = readFileSync(join(ROOT, rel), 'utf8');
@@ -182,12 +207,17 @@ if (selfTest) {
   console.log((panelRed ? '  ✓ 变异体判红：' : '  ✗ 变异体未判红：') + '面板恢复禁用占位文案');
   if (!panelRed) failed += 1;
   const shellText = readFileSync(join(ROOT, SHELLS[0]), 'utf8');
-  for (const [name, mutated] of [
-    ['恢复禁用状态', shellText.replace(/private cloudSyncStateJson\(\): string \{[\s\S]*?\n  \}/,
-      `private cloudSyncStateJson(): string {\n    return '{"ready":false,"disabled":true,"message":"${TEXT_DISABLED}"}';\n  }`)],
-    ['去掉宿主地址注入', shellText.replace(/SyncEngine\.attachHostOrigin\(hostOriginOf\(this\.launchUrl\)\);/g, '')],
+  for (const [name, kind, mutated] of [
+    ['恢复禁用状态', 'center', centerSrc + `\nconst __disabled = "${TEXT_DISABLED}";\n`],
+    ['去掉共享账号中心宿主地址注入', 'center',
+      centerSrc.replace('SyncEngine.attachHostOrigin(hostOriginOf(launchUrl));', '')],
+    ['壳恢复分立状态读取', 'shell',
+      shellText.replace('HuaweiAccountCenter.stateJson(this.getUIContext(), this.launchUrl)', 'this.cloudSyncStateJson()')
+        .replace('platform', 'platform')],
+    ['壳重新私自实现状态方法', 'shell',
+      shellText.replace('private openHuaweiAccountPanel(): string {', 'private cloudSyncStateJson(): string { return \'\'; }\n\n  private openHuaweiAccountPanel(): string {')],
   ]) {
-    const red = shellProblems(mutated, 'entry').length > 0;
+    const red = kind === 'center' ? centerProblems(mutated).length > 0 : shellProblems(mutated, 'entry').length > 0;
     console.log((red ? '  ✓ 变异体判红：' : '  ✗ 变异体未判红：') + name);
     if (!red) failed += 1;
   }

@@ -25,11 +25,15 @@ import probe from 'libentryprobe.so';
 import {
   buildHostArgv,
   buildHostEnv,
+  buildUmlResourceEnv,
   HOST_DEFAULT_PORT,
   HostHandle,
+  parseUmlResourceConfig,
   RuntimeKind,
   RuntimePort,
-  RuntimeProbe
+  RuntimeProbe,
+  UML_RESOURCE_FILENAME,
+  UmlResourceConfig
 } from './RuntimePort';
 import { HostModulePaths, resolveHostModulePaths } from './HostModules';
 
@@ -510,10 +514,12 @@ export class NodeRuntime implements RuntimePort {
     const pcMode: boolean = AppStorage.get<boolean>('dshPcMode') === true;
     const recoveryDir: string = this.sandboxHome.length > 0
       ? `${this.sandboxHome}/dsh/recovery` : '';
-    const env: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
+    const umlResourceEnv: string[] = handheldShell ? this.readUmlResourceEnv(homeDir) : [];
+    const baseEnv: string[] = buildHostEnv(coreDir, homeDir, this.sandboxHome, port, profile,
       publicDownload, facts.form, facts.productModel, nativeTerminalOnly,
       familyModel, this.resolvedNativeLibsDir, this.resolvedResourceDir, this.pcResfileDir,
       this.compileCacheDir, umlRootFile, entryModule, pcMode, recoveryDir, safeMode);
+    const env: string[] = baseEnv.concat(umlResourceEnv);
     hilog.info(DOMAIN, TAG,
       'startHost 设备事实：form=%{public}s productModel=%{public}s marketName=%{public}s family=%{public}s module=%{public}s nativeTerminalOnly=%{public}s pcMode=%{public}s',
       facts.form, facts.productModel, facts.model, familyModel.length > 0 ? familyModel : '(空)',
@@ -639,6 +645,31 @@ export class NodeRuntime implements RuntimePort {
       await this.sleep(remaining);
     }
     return '';
+  }
+
+  /**
+   * 读移动端 UML 资源设置（$DSHM_HOME/dshm-uml-resources.json）并转成两个 env 对。
+   * 文件缺失/损坏/越界一律静默回退默认（返回空数组），不影响启动；仅手机/平板调用。
+   */
+  private readUmlResourceEnv(homeDir: string): string[] {
+    const file: string = `${homeDir}/${UML_RESOURCE_FILENAME}`;
+    try {
+      if (!fs.accessSync(file)) {
+        return [];
+      }
+      const settings: UmlResourceConfig | null = parseUmlResourceConfig(fs.readTextSync(file));
+      if (settings === null) {
+        hilog.warn(DOMAIN, TAG, 'UML 资源设置无效，已回退默认 4 vCPU / 1024 MiB');
+        return [];
+      }
+      const env: string[] = buildUmlResourceEnv(settings);
+      hilog.info(DOMAIN, TAG, 'UML 资源设置：%{public}s', env.join(' '));
+      return env;
+    } catch (e) {
+      const err = e as BusinessError;
+      hilog.warn(DOMAIN, TAG, '读取 UML 资源设置失败（回退默认）：%{public}s', err.message);
+      return [];
+    }
   }
 
   /** 读入口脚本落下的 authenticatedUrl（读不到/不是本次进程的都返回空串，绝不抛）。 */

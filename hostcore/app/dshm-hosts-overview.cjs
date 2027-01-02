@@ -124,12 +124,24 @@ async function localOverview(ctx, timeoutMs) {
   try {
     const registry = ctx && typeof ctx.get === 'function' ? ctx.get('workspaceRegistry') : null;
     if (registry && typeof registry.list === 'function') {
-      workspaces = registry.list().map((item) => ({
-        workspaceId: item.id !== undefined ? item.id : item.workspaceId,
-        path: item.path,
-        title: item.title,
-        sessionIds: item.sessionIds,
-      }));
+      workspaces = registry.list().map((item) => {
+        let pathText = typeof item.path === 'string' ? item.path : '';
+        if (pathText.length === 0 && typeof item.defaultEnvironmentId === 'string' && item.defaultEnvironmentId.length > 0) {
+          try {
+            const environments = registry.environments;
+            if (environments && typeof environments.mainDirectory === 'function') {
+              const resolved = environments.mainDirectory(item.defaultEnvironmentId);
+              if (typeof resolved === 'string') pathText = resolved;
+            }
+          } catch (_) { /* environment 不可用时保持空路径 */ }
+        }
+        return {
+          workspaceId: item.id !== undefined ? item.id : item.workspaceId,
+          path: pathText,
+          title: item.title,
+          sessionIds: item.sessionIds,
+        };
+      });
       if (Array.isArray(registry.archivedSessionIds)) archivedSessionIds = registry.archivedSessionIds;
     }
   } catch (error) { /* 本地工作区读取失败按空列表处理 */ }

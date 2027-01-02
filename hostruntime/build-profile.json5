@@ -6,6 +6,15 @@
      * `.codesign` 段一起剥掉（实测：仓内 126,818,360 B 带签名 ⇒ 打进包后又变回
      * 126,809,264 B 无签名），于是 exec 域 `dlopen(libnode)` 仍是 Permission denied。
      * 这里把它排除出 strip，签名才能活到设备上。
+     *
+     * 【同样不要 strip libdshm-gitcompat.so（飞书 #146）】它作为 LD_PRELOAD 垫片给
+     * Alpine git 接管 pthread_setcancelstate；被 strip 后同样会丢失 `.codesign`，
+     * 加载器跳过预加载 ⇒ clone/fetch/push 仍以 rc=134 中止。
+     *
+     * 【lxml / python_runner / libc++_shared 也不能 strip】前两者是 Python 进程
+     * dlopen 的预编译扩展/桥接库，后者是 libnode/CLT Node 的 C++ 运行库；strip 剥掉
+     * `.codesign` 后，子进程 dlopen 会直接 Permission denied（12-30 审核复测 DOCX/PPTX
+     * 失败与 Node CLI 缺 libc++_shared.so 的根因）。
      */
     "nativeLib": {
       "debugSymbol": {
@@ -14,7 +23,12 @@
           "**/libnode.so.147",
           "**/libnode.so.137",
           "**/libuml_kernel_image.so",
-          "**/libuml_shell_worker.so"
+          "**/libuml_shell_worker.so",
+          "**/libdshm-gitcompat.so",
+          "**/libdshm_lxml__elementpath.so",
+          "**/libdshm_lxml_etree.so",
+          "**/libpython_runner.so",
+          "**/libc++_shared.so"
         ]
       }
     },

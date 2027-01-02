@@ -312,10 +312,8 @@ function ensureBundledNodeCli(options = {}) {
       '  exit 127',
       'fi',
       'export DSHM_NODE_LIBNODE="$LIBNODE"',
-      'case ":${LD_LIBRARY_PATH:-}:" in',
-      '  *":$LIBS:"*) ;;',
-      '  *) export LD_LIBRARY_PATH="$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;',
-      'esac',
+      'SYSCLASS=/system/lib64:/system/lib64/platformsdk:/system/lib64/chipset-pub-sdk:/system/lib64/ndk',
+      'export LD_LIBRARY_PATH="$SYSCLASS:$LIBS${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"',
       'export UV_USE_IO_URING=0',
       '# 插件子进程使用 JIT：fetch/undici 需要 WebAssembly；Host 主进程仍独立运行 --jitless。',
       'exec "$CLI" "$@"',
@@ -416,12 +414,53 @@ function ensureForProfile(options = {}) {
   return base;
 }
 
+/**
+ * 把随包已签名的 libnode 复制到可写沙盒，供 exec 域子进程（nodecli/npm/pnpm/dsh）dlopen。
+ * 子进程直接 dlopen /data/storage/el1/bundle/libs/arm64 下库会被系统拒绝（Permission denied）；
+ * 同一份带 .codesign 的文件复制到 sandbox 后可正常加载。仅在 desktop 调用（移动端 bash 走 guest）。
+ */
+function ensureSandboxLibnode(options = {}) {
+  const nativeLibs = String(options.nativeLibs || '').trim();
+  const sandboxHome = String(options.sandboxHome || '').trim();
+  const diag = typeof options.diag === 'function' ? options.diag : () => {};
+  if (!nativeLibs || !sandboxHome) return { ok: false, error: 'missing nativeLibs or sandboxHome' };
+  try {
+    let src = '';
+    for (const ver of ['147', '137', '127']) {
+      const candidate = path.join(nativeLibs, 'libnode.so.' + ver);
+      try { if (fs.statSync(candidate).isFile()) { src = candidate; break; } } catch (_) { /* next */ }
+    }
+    if (!src) return { ok: false, error: 'libnode not found in ' + nativeLibs };
+    const dir = path.join(sandboxHome, 'node-runtime');
+    fs.mkdirSync(dir, { recursive: true });
+    const dst = path.join(dir, path.basename(src));
+    const markerFile = path.join(dir, 'libnode-copy.json');
+    const st = fs.statSync(src);
+    let marker = null;
+    try { marker = JSON.parse(fs.readFileSync(markerFile, 'utf8')); } catch (_) { marker = null; }
+    if (marker && marker.src === src && marker.size === st.size && marker.mtimeMs === st.mtimeMs
+      && marker.ino === st.ino && fs.existsSync(dst) && fs.statSync(dst).size === st.size) {
+      return { ok: true, path: dst, copied: false, src };
+    }
+    const tmp = dst + '.tmp-' + process.pid + '-' + Date.now();
+    fs.copyFileSync(src, tmp);
+    try { fs.chmodSync(tmp, 0o755); } catch (_) { /* ignore */ }
+    fs.renameSync(tmp, dst);
+    fs.writeFileSync(markerFile, JSON.stringify({ src, size: st.size, mtimeMs: st.mtimeMs, ino: st.ino }), 'utf8');
+    diag(`子进程 Node 库：已复制 signed libnode 到沙盒 ${dst}（${st.size}B）`);
+    return { ok: true, path: dst, copied: true, src };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message ? e.message : e).slice(0, 200) };
+  }
+}
+
 module.exports = {
   BUNDLED_SOURCE_REL,
   NODE_CLI_PLUGINS,
   RUNTIME_REL,
   candidateSources,
   ensureBundledNodeCli,
+  ensureSandboxLibnode,
   ensureForProfile,
   profileNeedsNodeCli,
   probeNode,

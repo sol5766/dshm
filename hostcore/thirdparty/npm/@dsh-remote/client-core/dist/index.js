@@ -29,7 +29,8 @@ export class RemoteClientCore {
             await this.transport.connect();
         }
         catch (error) {
-            this.unsubscribeTransport();
+            // close() can remove the listener while the dial is still pending.
+            this.unsubscribeTransport?.();
             this.unsubscribeTransport = undefined;
             this.unsubscribeClose?.();
             this.unsubscribeClose = undefined;

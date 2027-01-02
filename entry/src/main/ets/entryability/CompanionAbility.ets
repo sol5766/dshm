@@ -2,7 +2,7 @@ import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window, display } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { CompanionWindowHolder } from '../pages/CompanionWindowHolder';
+import { CompanionWindowHolder } from 'platform';
 
 const DOMAIN: number = 0xD5A2;
 const TAG: string = 'companion-ability';

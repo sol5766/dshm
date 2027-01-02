@@ -12,7 +12,8 @@
  * 【安全】探针只执行只读版本命令与 `devecocli auth status`；不构建、不安装、不签名；
  * 子进程环境剔除凭据类变量；输出截断，不打印 token 或整份环境。
  * 【权限读数】环境检测另读 ArkTS 主进程写的 `<filesDir>/computer-control/permission-probe.json`，
- * 暴露 bm（ALLOW_USE_BM）与 aa（LOCAL_DEBUG_OTHER_APPS）两项 PC 开发权限；仅读文件，不主动申请。
+ * 暴露 bm（ALLOW_USE_BM）、aa（LOCAL_DEBUG_OTHER_APPS）与全盘文件（ACCESS_USER_FULL_DISK）
+ * 三项 PC 开发权限；仅读文件，权限引导由设置页经 CuaLauncher 打开系统设置完成。
  */
 
 const fs = require('node:fs');
@@ -82,8 +83,10 @@ function readDevPermissionProbe(home, now = Date.now()) {
     localDebugOtherApps: false,
     controlDevice: false,
     screenCapture: false,
+    fullDisk: false,
     permission: 'unknown',
     devPermission: 'unknown',
+    fullDiskPermission: 'unknown',
   };
   if (!probeFile) return empty;
   const parsed = readJsonFile(probeFile);
@@ -99,6 +102,7 @@ function readDevPermissionProbe(home, now = Date.now()) {
   const screenCapture = fresh && perms.screenCapture === true;
   const allowUseBm = fresh && perms.allowUseBm === true;
   const localDebugOtherApps = fresh && perms.localDebugOtherApps === true;
+  const fullDisk = fresh && perms.fullDisk === true;
   return {
     available: true,
     fresh,
@@ -108,8 +112,10 @@ function readDevPermissionProbe(home, now = Date.now()) {
     localDebugOtherApps,
     controlDevice,
     screenCapture,
+    fullDisk,
     permission: !fresh ? 'stale' : (controlDevice && screenCapture ? 'granted' : 'needs-grant'),
     devPermission: !fresh ? 'stale' : (allowUseBm && localDebugOtherApps ? 'granted' : 'needs-grant'),
+    fullDiskPermission: !fresh ? 'stale' : (fullDisk ? 'granted' : 'needs-grant'),
   };
 }
 
@@ -188,6 +194,55 @@ function executableInPath(name, env, delimiter = ':') {
   return '';
 }
 
+function pathDirs(env) {
+  const raw = String((env && env.PATH) || '');
+  const out = [];
+  for (const item of raw.split(':')) {
+    const dir = String(item || '').trim().replace(/\/+$/, '');
+    if (dir.length > 0 && !out.includes(dir)) out.push(dir);
+  }
+  return out;
+}
+
+/** 从登录 shell PATH / 常见安装位置反推 DevEco CLT 根（适配 commandline-tools/current 等手工安装）。 */
+function cltRootCandidates(env, userHome) {
+  const out = [];
+  const add = (value, source) => {
+    if (typeof value !== 'string') return;
+    const dir = value.trim().replace(/\/+$/, '');
+    if (dir.length === 0 || out.some((item) => item.path === dir)) return;
+    out.push({ path: dir, source });
+  };
+  for (const [key, source] of [['DEVECO_HOME', 'DEVECO_HOME'], ['COMMAND_LINE_TOOL_PATH', 'env'], ['DEVECO_CLI_CLT_PATH', 'env']]) {
+    if (typeof env[key] === 'string' && env[key].trim().length > 0) add(env[key], source);
+  }
+  if (typeof userHome === 'string' && userHome.trim().length > 0) {
+    const home = userHome.trim().replace(/\/+$/, '');
+    for (const rel of ['usr/local/commandline-tools/current', 'commandline-tools/current', '.deveco/commandline-tools/current', 'usr/local/hmos-clt', '.local/commandline-tools/current']) {
+      add(path.join(home, rel), 'userHome');
+    }
+  }
+  for (const raw of pathDirs(env)) {
+    const dir = raw.replace(/\/+$/, '');
+    if (dir.endsWith('/hvigor/bin')) {
+      add(dir.slice(0, -'/hvigor/bin'.length), 'PATH');
+    } else if (dir.endsWith('/ohpm/bin')) {
+      add(dir.slice(0, -'/ohpm/bin'.length), 'PATH');
+    } else {
+      const sdkAt = dir.indexOf('/sdk/default/openharmony');
+      if (sdkAt > 0) {
+        add(dir.slice(0, sdkAt), 'PATH');
+      } else if (dir.endsWith('/bin') && (pathInfo(path.join(dir, 'hvigorw.js')).exists
+        || pathInfo(path.join(dir, '..', 'hvigor', 'bin', 'hvigorw.js')).exists)) {
+        add(path.dirname(dir), 'PATH');
+      } else if (pathInfo(path.join(dir, 'hvigor', 'bin', 'hvigorw.js')).exists) {
+        add(dir, 'PATH');
+      }
+    }
+  }
+  return out;
+}
+
 /** 扫 CLT 候选：先看显式 DEVECO_HOME，再按版本倒序扫描 hnp 基目录（不写死版本号）。 */
 function resolveClt(options = {}) {
   const env = options.env || process.env;
@@ -199,15 +254,17 @@ function resolveClt(options = {}) {
     .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
   const candidates = [];
   const addCandidate = (dir, source) => {
-    if (!dir || candidates.some((item) => item.path === dir)) return;
-    const info = pathInfo(dir);
+    if (!dir) return;
+    const normalized = String(dir).trim().replace(/\/+$/, '');
+    if (normalized.length === 0 || candidates.some((item) => item.path === normalized)) return;
+    const info = pathInfo(normalized);
     const markers = HVIGOR_MARKERS.map((rel) => {
-      const file = path.join(dir, rel);
+      const file = path.join(normalized, rel);
       const fi = pathInfo(file);
       return { path: file, exists: fi.exists, readable: fi.readable };
     });
     candidates.push({
-      path: dir,
+      path: normalized,
       source,
       exists: info.exists,
       readable: info.readable,
@@ -215,9 +272,7 @@ function resolveClt(options = {}) {
       hvigorMarkers: markers,
     });
   };
-  if (typeof env.DEVECO_HOME === 'string' && env.DEVECO_HOME.trim().length > 0) {
-    addCandidate(env.DEVECO_HOME.trim(), 'DEVECO_HOME');
-  }
+  for (const item of cltRootCandidates(env, options.userHome)) addCandidate(item.path, item.source);
   for (const name of names) addCandidate(path.join(base, name), 'hnp');
   const root = candidates.find((item) => item.hasHvigor) || candidates.find((item) => item.exists) || null;
   return {
@@ -299,16 +354,21 @@ function readSdkPackageInfo(sdkRoot) {
   return info;
 }
 
-function resolveSdk(cltRoot, env) {
+function resolveSdk(cltRoot, env, userHome = '') {
   const candidates = [];
-  for (const value of [env.DEVECO_SDK_HOME, env.OHOS_SDK_HOME, env.OHOS_BASE_SDK_HOME]) {
-    if (typeof value === 'string' && value.trim().length > 0 && !candidates.includes(value.trim())) {
-      candidates.push(value.trim());
-    }
+  const add = (value) => {
+    if (typeof value === 'string' && value.trim().length > 0 && !candidates.includes(value.trim())) candidates.push(value.trim());
+  };
+  for (const value of [env.DEVECO_SDK_HOME, env.OHOS_SDK_HOME, env.OHOS_BASE_SDK_HOME]) add(value);
+  if (cltRoot) add(path.join(cltRoot, 'sdk'));
+  if (userHome) {
+    add(path.join(userHome, 'usr/local/commandline-tools/current/sdk'));
+    add(path.join(userHome, 'commandline-tools/current/sdk'));
+    add(path.join(userHome, '.deveco/commandline-tools/current/sdk'));
   }
-  if (cltRoot) {
-    const local = path.join(cltRoot, 'sdk');
-    if (!candidates.includes(local)) candidates.push(local);
+  for (const dir of pathDirs(env)) {
+    const at = dir.indexOf('/sdk/default/openharmony');
+    if (at > 0) add(dir.slice(0, at + '/sdk'.length));
   }
   for (const candidate of candidates) {
     const info = readSdkPackageInfo(candidate);
@@ -327,22 +387,27 @@ function findNpmDevecoCli(userHome) {
   const roots = [
     path.join(userHome, '.npm-global', 'lib', 'node_modules', '@deveco'),
     path.join(userHome, '.npm', 'lib', 'node_modules', '@deveco'),
+    path.join(userHome, 'npm', 'lib', 'node_modules', '@deveco'),
+    path.join(userHome, 'usr', 'local', 'lib', 'node_modules', '@deveco'),
+    path.join(userHome, 'node_modules', '@deveco'),
   ];
   const walk = (dir, depth) => {
-    if (depth > 4) return;
+    if (depth > 5) return;
     const list = listDirSafe(dir);
     if (!list.ok) return;
     for (const name of list.names) {
       const full = path.join(dir, name);
       const info = pathInfo(full);
       if (info.isDir && name.startsWith('deveco-cli-')) {
-        const cli = path.join(full, 'dist', 'cli.js');
-        if (pathInfo(cli).exists) out.push(cli);
+        for (const rel of ['dist/cli.js', 'cli.js', 'bin/cli.js']) {
+          const cli = path.join(full, rel);
+          if (pathInfo(cli).exists) { out.push(cli); break; }
+        }
       }
-      if (info.isDir && name === 'node_modules') {
+      if (info.isDir && (name === 'node_modules' || name === '@deveco' || name.startsWith('deveco-'))) {
         walk(full, depth + 1);
-        const nested = path.join(full, '@deveco');
-        if (pathInfo(nested).isDir) walk(nested, depth + 1);
+        const nested = path.join(full, 'node_modules', '@deveco');
+        if (pathInfo(nested).isDir && name !== 'node_modules') walk(nested, depth + 1);
       }
     }
   };
@@ -357,6 +422,12 @@ function resolveWrapperJs(wrapper) {
   if (real.endsWith('.js')) return real;
   try {
     const text = fs.readFileSync(wrapper, 'utf8');
+    if (text.includes('DSHM PC devecocli wrapper')) {
+      const match = /exec\s+[^\n]*?'([^']+\.js)'\s+"\$@"/.exec(text);
+      const target = match && match[1] ? match[1] : '';
+      if (target.length > 0 && pathInfo(target).exists) return resolveWrapperJs(target);
+      return '';
+    }
     const match = /(\/[^\s'"]+\.js)/.exec(text);
     if (match && pathInfo(match[1]).exists) return match[1];
   } catch { /* 继续 */ }
@@ -373,12 +444,27 @@ function resolveDevecocli(root, env, userHome) {
   };
   add(env.DEVECO_CLI, 'DEVECO_CLI');
   if (root) add(path.join(root, 'bin', 'devecocli'), 'clt');
-  if (userHome) add(path.join(userHome, '.deveco', 'bin', 'devecocli'), 'home');
+  if (userHome) {
+    for (const rel of ['.deveco/bin/devecocli', 'npm/bin/devecocli', '.npm-global/bin/devecocli', '.local/bin/devecocli', 'usr/local/bin/devecocli']) {
+      add(path.join(userHome, rel), 'home');
+    }
+  }
   for (const cli of findNpmDevecoCli(userHome)) add(cli, 'npm-global');
   add(executableInPath('devecocli', env), 'PATH');
-  const first = candidates.find((item) => pathInfo(item.path).exists) || candidates[0] || null;
-  if (!first) return { wrapper: '', realPath: '', source: '', candidates, info: pathInfo('') };
-  const realPath = resolveWrapperJs(first.path);
+  let first = null;
+  let realPath = '';
+  for (const item of candidates) {
+    if (!pathInfo(item.path).exists) continue;
+    const resolved = resolveWrapperJs(item.path);
+    if (!resolved) continue;
+    first = item;
+    realPath = resolved;
+    break;
+  }
+  if (!first) {
+    const fallback = candidates[0] || null;
+    return { wrapper: fallback ? fallback.path : '', realPath: '', source: fallback ? fallback.source : '', candidates, info: pathInfo('') };
+  }
   return {
     wrapper: first.path,
     realPath,
@@ -428,6 +514,22 @@ function probeSpawnEnv(env, nodePath, cwd = '') {
   }
   const nodeDir = nodePath ? path.dirname(nodePath) : '';
   if (nodeDir) out.PATH = [nodeDir, out.PATH || ''].filter(Boolean).join(':');
+  /* 外部 CLT node / 随包 nodecli 都依赖 libc++_shared.so；只给 bundle libs 在部分 PC
+     会造成 spawn 出的 node 找不到库（飞书 #148/#151/#154）。系统库目录一并带入。 */
+  const libs = [];
+  const addLib = (value) => {
+    const dir = String(value || '').trim();
+    if (dir.length > 0 && !libs.includes(dir)) libs.push(dir);
+  };
+  /* 系统库优先：先命中系统已签名的 libc++_shared.so；bundle libs 置后兜底。 */
+  for (const dir of ['/system/lib64', '/system/lib64/platformsdk', '/system/lib64/chipset-pub-sdk', '/system/lib64/ndk']) addLib(dir);
+  if (typeof env.DSHM_NATIVE_LIBS === 'string') addLib(env.DSHM_NATIVE_LIBS);
+  const currentLibs = String(env.LD_LIBRARY_PATH || '').split(path.delimiter).filter((item) => item.length > 0);
+  const merged = libs.concat(currentLibs.filter((item) => !libs.includes(item)));
+  if (merged.length > 0) out.LD_LIBRARY_PATH = merged.join(path.delimiter);
+  if (!out.DSHM_NODE_LIBNODE && typeof env.DSHM_NODE_LIBNODE === 'string' && env.DSHM_NODE_LIBNODE.length > 0) {
+    out.DSHM_NODE_LIBNODE = env.DSHM_NODE_LIBNODE;
+  }
   if (cwd) out.PWD = cwd;
   return out;
 }
@@ -605,18 +707,29 @@ function resolveNodeVersionProbe(nodePath, env) {
 }
 
 function resolveHvigor(root, env) {
-  if (!root) return { path: '', source: '' };
-  for (const rel of HVIGOR_MARKERS) {
-    const file = path.join(root, rel);
-    if (pathInfo(file).exists) return { path: file, source: 'clt' };
+  if (root) {
+    for (const rel of HVIGOR_MARKERS) {
+      const file = path.join(root, rel);
+      if (pathInfo(file).exists) return { path: file, source: 'clt' };
+    }
+  }
+  for (const dir of pathDirs(env || {})) {
+    const file = path.join(dir, 'hvigorw.js');
+    if (pathInfo(file).isFile) return { path: file, source: 'PATH' };
   }
   return { path: '', source: '' };
 }
 
-function resolveOhpm(root) {
-  if (!root) return '';
-  const file = path.join(root, 'ohpm', 'bin', 'ohpm');
-  return pathInfo(file).exists ? file : '';
+function resolveOhpm(root, env) {
+  if (root) {
+    const file = path.join(root, 'ohpm', 'bin', 'ohpm');
+    if (pathInfo(file).exists) return file;
+  }
+  for (const dir of pathDirs(env || {})) {
+    const file = path.join(dir, 'ohpm');
+    if (pathInfo(file).isFile) return file;
+  }
+  return '';
 }
 
 async function probeToolVersion(command, args, env, timeoutMs = 5000) {
@@ -640,13 +753,13 @@ async function probePcToolchain(options = {}) {
   const home = String(options.home || env.DSHM_HOME || '').trim();
   const snapshotFile = shellEnv.snapshotFilePath(home);
   const snapshot = options.snapshot || (snapshotFile ? shellEnv.readSnapshot(snapshotFile) : null);
-  const clt = resolveClt({ env, cltBase: options.cltBase });
+  const clt = resolveClt({ env, cltBase: options.cltBase, userHome });
   const root = clt.root;
   const nodeRef = resolveNode(root, env, userHome);
   const hvigorRef = resolveHvigor(root, env);
-  const ohpmPath = resolveOhpm(root);
+  const ohpmPath = resolveOhpm(root, env);
   const cliRef = resolveDevecocli(root, env, userHome);
-  const sdk = resolveSdk(root, env);
+  const sdk = resolveSdk(root, env, userHome);
   const brewRef = resolveBrewPrefix(env, userHome);
   const brewBin = brewRef.prefix ? path.join(brewRef.prefix, 'bin') : '';
   const probeCwd = probeWorkingDir(env, options);
@@ -722,7 +835,8 @@ async function probePcToolchain(options = {}) {
     path: hdcPath,
     note: hdcPath.length > 0 ? 'PATH 中找到 hdc（仅探测，未执行）' : 'DSHM 当前未提供 hdc 开发客户端（P1 接入）',
   };
-  const ready = Boolean(node.probe && node.probe.ok && (hvigor.readable || devecocli.readable));
+  const ready = Boolean(node.probe && node.probe.ok && (
+    (hvigor.probe && hvigor.probe.ok) || (ohpm.probe && ohpm.probe.ok) || (devecocli.probe && devecocli.probe.ok)));
   const permissions = readDevPermissionProbe(home, options.now);
   const result = {
     ok: ready,
@@ -762,6 +876,7 @@ async function probeAndRecordPcToolchain(options = {}) {
       `sdk=${result.sdk.apiVersion || '?'}`,
       `bm=${result.permissions.allowUseBm ? 'OK' : 'NO'}`,
       `aa=${result.permissions.localDebugOtherApps ? 'OK' : 'NO'}`,
+      `fullDisk=${result.permissions.fullDisk ? 'OK' : 'NO'}`,
     ];
     options.diag(`PC 工具链探针：${parts.join(' ')}`);
   }
